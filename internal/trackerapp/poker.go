@@ -252,8 +252,7 @@ func (s *Service) admitPokerLocked(tp *ticketPump) {
 			tp.pokerRuns = map[*pokerRun]struct{}{}
 		}
 		tp.pokerRuns[run] = struct{}{}
-		s.workers.Add(1)
-		go s.runPoker(ctx, tp, run)
+		s.workers.Go(func() { s.runPoker(ctx, tp, run) })
 	case !admitted && run != nil:
 		run.cancel()
 		tp.poker.run = nil
@@ -265,7 +264,6 @@ func (s *Service) admitPokerLocked(tp *ticketPump) {
 // ticket's. The ticket's pump waits for it before it exits
 // (awaitPokerRuns), and Stop through s.workers.
 func (s *Service) runPoker(ctx context.Context, tp *ticketPump, run *pokerRun) {
-	defer s.workers.Done()
 	defer func() {
 		s.subMu.Lock()
 		delete(tp.pokerRuns, run)

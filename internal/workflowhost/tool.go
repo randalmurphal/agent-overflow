@@ -181,13 +181,13 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 		return fmt.Errorf(
 			"workflow runner: attempt %s was reported dead before its tool process could be started", runKey)
 	}
-	if r.toolsStopped {
+	leaveReapers, admitted := r.toolReapers.Enter()
+	if !admitted {
 		r.mu.Unlock()
 		cancel()
 		return fmt.Errorf("workflow runner: attempt %s cannot start a tool process: the app is shutting down", runKey)
 	}
 	r.tools[runKey] = attempt
-	r.toolReapers.Add(1)
 	r.mu.Unlock()
 
 	// A process the command left running in its group is kept: a command may
@@ -200,7 +200,7 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 		KeepLeftovers: true,
 	})
 	if err != nil {
-		r.toolReapers.Done()
+		leaveReapers()
 		close(attempt.reaped)
 		r.stopToolAttempt(runKey, workflowToolTornDown)
 		startErr := fmt.Errorf("workflow runner: start tool %s command %s: %w", run.label, workflowrunner.FormatArgv(run.argv), err)
@@ -216,7 +216,7 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 	}
 	r.mu.Unlock()
 
-	go r.awaitToolPhase(runKey, attempt, group)
+	r.toolReapers.GoEntered(leaveReapers, func() { r.awaitToolPhase(runKey, attempt, group) })
 
 	// A teardown that raced this startup found nothing to stop, so kill the
 	// process now rather than leaving it orphaned by its own success.
@@ -231,7 +231,6 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 // reports an outcome. It always writes the attempt narrative, including when
 // teardown owns the transition, so a killed command still explains itself.
 func (r *Runner) awaitToolPhase(runKey string, attempt *workflowToolAttempt, group *procutil.Group) {
-	defer r.toolReapers.Done()
 	defer close(attempt.reaped)
 	process, waitErr := group.Wait()
 	attempt.cancel()
@@ -561,7 +560,10 @@ func (r *Runner) stopToolAttempt(runKey string, stop workflowToolStop) (*workflo
 // app inside the grace. A later tool start is refused. Idempotent.
 func (r *Runner) StopTools() {
 	r.mu.Lock()
-	r.toolsStopped = true
+	// Under the runner lock, as startToolRun's admission is: a start admitted
+	// before this registered its attempt in the same hold, so it is stopped
+	// below, and every later one is refused.
+	r.toolReapers.Stop()
 	attempts := make([]*workflowToolAttempt, 0, len(r.tools))
 	for runKey := range r.tools {
 		if attempt, ok := r.stopToolAttemptLocked(runKey, workflowToolTornDown); ok {

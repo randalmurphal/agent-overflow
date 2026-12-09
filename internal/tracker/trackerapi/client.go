@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/workgroup"
 )
 
 const (
@@ -121,9 +123,9 @@ type Client struct {
 	// credential read, which reads joins.
 	life      context.Context
 	stop      context.CancelFunc
-	reads     sync.WaitGroup
+	reads     workgroup.Group
 	closeOnce sync.Once
-	mu        sync.Mutex // guards closed against a read starting
+	mu        sync.Mutex // guards closed against a NewSharing joining
 	closed    bool
 
 	// readMu guards reading, the one credential read in flight.
@@ -369,6 +371,7 @@ func (c *Client) Close() {
 		c.mu.Lock()
 		c.closed = true
 		c.mu.Unlock()
+		c.reads.Stop()
 		c.stop()
 		c.reads.Wait()
 		c.ForgetCredential()
@@ -376,16 +379,24 @@ func (c *Client) Close() {
 	})
 }
 
+// Life is the client's lifetime: Close ends it, before it joins the
+// credential read in flight. A client built on c runs its own work under
+// it.
+func (c *Client) Life() context.Context {
+	return c.life
+}
+
+// ClosedError is the *NotSentError a call on c refuses with once Close
+// has been called, for a client built on c that answers its own later
+// calls (a cache hit included) the same way.
+func (c *Client) ClosedError() error {
+	return &NotSentError{Err: fmt.Errorf("trackerapi: %s: %w", c.name, errClosed)}
+}
+
 // startRead runs read on the client's lifetime, or reports false after
 // Close.
 func (c *Client) startRead(read func()) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.closed {
-		return false
-	}
-	c.reads.Go(read)
-	return true
+	return c.reads.Go(read)
 }
 
 func sleep(ctx context.Context, d time.Duration) error {

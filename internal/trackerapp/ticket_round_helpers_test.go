@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/trackerapi"
 )
@@ -50,9 +51,9 @@ func (m *mirrorFixture) readSoon(issues ...tracker.IssueID) {
 // subscribers were told with what the service holds.
 func quiet(t *testing.T, s *Service) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	waitValue(t, 20*time.Second, "the ticket pumps to settle", func() (string, bool) {
 		s.subMu.Lock()
+		defer s.subMu.Unlock()
 		now, busy := s.now(), ""
 		for k, tp := range s.subs.tickets {
 			switch {
@@ -70,15 +71,28 @@ func quiet(t *testing.T, s *Service) {
 				busy = fmt.Sprint("the round of ", conn, " is reading")
 			}
 		}
-		s.subMu.Unlock()
-		if busy == "" {
-			return
+		return busy, busy == ""
+	})
+}
+
+// waitValue waits within bound until read reports ok and returns the
+// value it read then. A wait that fails logs the last value read.
+func waitValue[T any](t *testing.T, bound time.Duration, what string, read func() (T, bool)) T {
+	t.Helper()
+	var last T
+	waited := false
+	defer func() {
+		if !waited {
+			t.Logf("waiting for %s, last read %+v", what, last)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the ticket pumps did not settle: %s", busy)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	}()
+	waitfor.Within(t, bound, what, func() bool {
+		v, ok := read()
+		last = v
+		return ok
+	})
+	waited = true
+	return last
 }
 
 // trackerState is the scripted tracker's issues for ticket tests: each

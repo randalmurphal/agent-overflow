@@ -256,10 +256,11 @@ func (r *Runner) timerFired(runKey string) {
 
 	go func() {
 		// A resend runs after the start returned, on a session the start already
-		// proved: the start context is cancelled by then, and this send's bounded-wait
-		// story is the reliability ladder's — the watchdog armed just above.
+		// proved: the start context is cancelled by then, so the send ends with the
+		// app's lifetime, and its bounded-wait story is the reliability ladder's:
+		// the watchdog armed just above.
 		// A drop is owned and logged by the door; only an error is this caller's.
-		if _, err := r.sendIfActive(context.Background(), runKey, "the retry turn", message, schema, epoch); err != nil {
+		if _, err := r.sendIfActive(r.host.LifeCtx(), runKey, "the retry turn", message, schema, epoch); err != nil {
 			r.finish(runKey, engine.Outcome{
 				Kind:   engine.OutcomeExecutionFailure,
 				Detail: workflowFailureDetail("sending the retry turn failed: " + err.Error()),
@@ -339,7 +340,7 @@ func (r *Runner) interruptDetachedAttempt(runKey string, attempt *workflowAttemp
 		)
 		return
 	}
-	if err := r.interrupt(context.Background(), attempt.threadID, InterruptStoppedAttempt); err != nil {
+	if err := r.interrupt(r.host.LifeCtx(), attempt.threadID, InterruptStoppedAttempt); err != nil {
 		log.Printf("workflow runner: interrupt %s: %v", runKey, err)
 	}
 }
@@ -384,6 +385,12 @@ func (r *Runner) threadReclaimed(attempt *workflowAttempt) (string, bool) {
 //
 // What it does NOT bound is a send already past admission and wedged on provider
 // IO. A caller that cannot afford that wait uses `runBoundedBySendWait`.
+//
+// That is also why the goroutines the runner hands an attempt's sends,
+// interrupts and completions to are not joined: each may wait here, on a
+// `sendMu` held across a provider send that only shutdown's provider-session
+// close releases, and that close runs after StopTools, StopRemotes and the
+// engine's close, the last points that could join them.
 func (r *Runner) awaitInFlightSend(attempt *workflowAttempt) {
 	attempt.sendMu.Lock()
 	attempt.sendMu.Unlock()

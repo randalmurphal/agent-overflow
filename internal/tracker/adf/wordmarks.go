@@ -119,7 +119,7 @@ func levenshtein(a, b []rune) int {
 // longest common subsequence, then, between two pairs, each unpaired word
 // of f with the next unpaired word of o it is close to, in order. The
 // result maps an f word index to an o word index, or -1.
-func alignWords(ow, fw []wordSpan) []int {
+func alignWords(ctx context.Context, ow, fw []wordSpan) ([]int, error) {
 	a, b := make([]string, len(ow)), make([]string, len(fw))
 	for i, w := range ow {
 		a[i] = w.text
@@ -131,9 +131,9 @@ func alignWords(ow, fw []wordSpan) []int {
 	for j := range out {
 		out[j] = -1
 	}
-	m, err := lcs(context.Background(), a, b, alignmentCells)
+	m, err := lcs(ctx, a, b, alignmentCells)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	for i, j := range m {
 		if j >= 0 {
@@ -161,30 +161,36 @@ func alignWords(ow, fw []wordSpan) []int {
 			}
 		}
 	}
-	return out
+	return out, nil
 }
 
 // wordMarksFor gives each token of f the word marks it takes from o (see
 // the rule above), and srcOf, for each f word, the o word it survives
-// from, or -1.
-func wordMarksFor(o, f []runeTok) (add [][]Mark, srcOf []int, fw, ow []wordSpan) {
+// from, or -1. It fails only when ctx ends.
+func wordMarksFor(ctx context.Context, o, f []runeTok) (add [][]Mark, srcOf []int, fw, ow []wordSpan, err error) {
 	ow, fw = wordSpans(o), wordSpans(f)
-	srcOf = alignWords(ow, fw)
+	if srcOf, err = alignWords(ctx, ow, fw); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	add = make([][]Mark, len(f))
 	for j, i := range srcOf {
 		if i >= 0 {
-			markWord(o[ow[i].lo:ow[i].hi], f[fw[j].lo:fw[j].hi], add[fw[j].lo:fw[j].hi])
+			if err := markWord(ctx, o[ow[i].lo:ow[i].hi], f[fw[j].lo:fw[j].hi], add[fw[j].lo:fw[j].hi]); err != nil {
+				return nil, nil, nil, nil, err
+			}
 		}
 	}
-	markSeparators(o, f, ow, fw, srcOf, add)
+	if err := markSeparators(ctx, o, f, ow, fw, srcOf, add); err != nil {
+		return nil, nil, nil, nil, err
+	}
 	dropMovedComments(o, f, fw, srcOf, add)
-	return add, srcOf, fw, ow
+	return add, srcOf, fw, ow, nil
 }
 
 // markWord marks the characters of fresh word fs from original word os:
 // a kept character as it was; a changed one inside the word where the
 // kept ones beside it agree, or the whole word had the mark.
-func markWord(os, fs []runeTok, add [][]Mark) {
+func markWord(ctx context.Context, os, fs []runeTok, add [][]Mark) error {
 	a, b := make([]string, len(os)), make([]string, len(fs))
 	for i, t := range os {
 		a[i] = t.s
@@ -192,9 +198,9 @@ func markWord(os, fs []runeTok, add [][]Mark) {
 	for j, t := range fs {
 		b[j] = t.s
 	}
-	m, err := lcs(context.Background(), a, b, alignmentCells)
+	m, err := lcs(ctx, a, b, alignmentCells)
 	if err != nil {
-		return
+		return err
 	}
 	from := make([]int, len(fs))
 	for j := range from {
@@ -222,6 +228,7 @@ func markWord(os, fs []runeTok, add [][]Mark) {
 		}
 		add[j] = whole
 	}
+	return nil
 }
 
 // dropMovedComments settles each inline comment on f: it covers the text
@@ -336,7 +343,7 @@ func withWordMarks(ns []*Node, add [][]Mark) []*Node {
 // take from the inline runs origs, read as one text each in order (the
 // parts of a split paragraph, the sources of a merged one). from lists,
 // for each out run, the orig runs its surviving words come from.
-func restoreWordMarks(origs, outs [][]*Node) (res [][]*Node, from [][]int) {
+func restoreWordMarks(ctx context.Context, origs, outs [][]*Node) (res [][]*Node, from [][]int, err error) {
 	var o, f []runeTok
 	runOfO := []int{}
 	for i, r := range origs {
@@ -354,7 +361,10 @@ func restoreWordMarks(origs, outs [][]*Node) (res [][]*Node, from [][]int) {
 		f = append(f, runeToks(r, false)...)
 		f = append(f, runeTok{s: "\x00|"})
 	}
-	add, srcOf, fw, ow := wordMarksFor(o, f)
+	add, srcOf, fw, ow, err := wordMarksFor(ctx, o, f)
+	if err != nil {
+		return nil, nil, err
+	}
 	res = make([][]*Node, len(outs))
 	from = make([][]int, len(outs))
 	for k, r := range outs {
@@ -371,5 +381,5 @@ func restoreWordMarks(origs, outs [][]*Node) (res [][]*Node, from [][]int) {
 			}
 		}
 	}
-	return res, from
+	return res, from, nil
 }

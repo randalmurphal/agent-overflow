@@ -27,7 +27,7 @@ func TestCloseZeroesTheCredentialAndRefusesCalls(t *testing.T) {
 	_, doErr := c.Do(t.Context(), Request{Path: "me"})
 	_, streamErr := c.Stream(t.Context(), Request{Path: "me"}, &bytes.Buffer{}, 10)
 	_, locationErr := c.Location(t.Context(), Request{Path: "me"})
-	for _, err := range []error{doErr, streamErr, locationErr} {
+	for _, err := range []error{doErr, streamErr, locationErr, c.ClosedError()} {
 		if _, ok := errors.AsType[*NotSentError](err); !ok || !errors.Is(err, errClosed) {
 			t.Fatalf("after Close: %v, want a *NotSentError", err)
 		}

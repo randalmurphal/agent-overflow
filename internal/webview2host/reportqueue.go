@@ -3,6 +3,8 @@ package webview2host
 import (
 	"encoding/json"
 	"sync"
+
+	"agent-overflow/internal/serialqueue"
 )
 
 // ReportQueue delivers a host's reports one at a time, in the order they
@@ -21,15 +23,16 @@ import (
 // and never replace.
 type ReportQueue struct {
 	deliver func(pageID string, kind ReportKind, detail string)
+	serial  serialqueue.Queue
 
-	mu   sync.Mutex
-	jobs []*queuedReport
+	mu sync.Mutex
 	// progress is each waiting running snapshot that a newer one replaces,
 	// by page and download id.
 	progress map[progressKey]*queuedReport
-	busy     bool
 }
 
+// queuedReport is one waiting report. A replaced snapshot's detail is
+// rewritten under ReportQueue.mu until its job takes it.
 type queuedReport struct {
 	pageID string
 	kind   ReportKind
@@ -47,47 +50,31 @@ func NewReportQueue(deliver func(pageID string, kind ReportKind, detail string))
 // Submit queues one report and starts delivery if none is running.
 func (q *ReportQueue) Submit(pageID string, kind ReportKind, detail string) {
 	key, coalesce := progressKeyOf(pageID, kind, detail)
-	q.mu.Lock()
+	job := &queuedReport{pageID: pageID, kind: kind, detail: detail}
 	if coalesce {
+		q.mu.Lock()
 		if waiting := q.progress[key]; waiting != nil {
 			waiting.detail = detail
 			q.mu.Unlock()
 			return
 		}
-	}
-	job := &queuedReport{pageID: pageID, kind: kind, detail: detail}
-	if coalesce {
 		job.key = key
 		q.progress[key] = job
-	}
-	q.jobs = append(q.jobs, job)
-	if q.busy {
 		q.mu.Unlock()
-		return
 	}
-	q.busy = true
-	q.mu.Unlock()
-	go q.run()
+	q.serial.Go(func() { q.run(job, coalesce) })
 }
 
-func (q *ReportQueue) run() {
-	for {
-		q.mu.Lock()
-		if len(q.jobs) == 0 {
-			q.busy = false
-			q.mu.Unlock()
-			return
-		}
-		job := q.jobs[0]
-		q.jobs[0] = nil
-		q.jobs = q.jobs[1:]
-		if q.progress[job.key] == job {
-			delete(q.progress, job.key)
-		}
-		pageID, kind, detail := job.pageID, job.kind, job.detail
-		q.mu.Unlock()
-		q.deliver(pageID, kind, detail)
+// run delivers job, first ending its place as the snapshot newer ones
+// replace so a later one queues behind it.
+func (q *ReportQueue) run(job *queuedReport, coalesce bool) {
+	q.mu.Lock()
+	if coalesce {
+		delete(q.progress, job.key)
 	}
+	detail := job.detail
+	q.mu.Unlock()
+	q.deliver(job.pageID, job.kind, detail)
 }
 
 // progressKeyOf names the download a report is a running, unanswered

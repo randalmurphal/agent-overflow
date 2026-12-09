@@ -1,7 +1,6 @@
 package workflowhost
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 
@@ -240,9 +239,10 @@ func (r *Runner) observe(runKey string, event provider.ProviderEvent) {
 	r.mu.Unlock()
 	go func() {
 		// Post-start, on a session that has already run a turn: the start's context
-		// is gone by now, and the bound on this send is the attempt's own watchdog.
+		// is gone by now, so the send is bounded by the attempt's own watchdog and
+		// ends with the app's lifetime.
 		// A drop is owned and logged by the door; only an error is this caller's.
-		if _, err := r.sendIfActive(context.Background(), runKey, "the envelope-feedback turn", message, schema, epoch); err != nil {
+		if _, err := r.sendIfActive(r.host.LifeCtx(), runKey, "the envelope-feedback turn", message, schema, epoch); err != nil {
 			r.finish(runKey, engine.Outcome{
 				Kind: engine.OutcomeExecutionFailure, Envelope: payload,
 				Detail: workflowFailureDetail("sending the envelope-feedback turn failed: " + err.Error()),

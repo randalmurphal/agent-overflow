@@ -3,12 +3,14 @@
 package harnessclient
 
 import (
+	"fmt"
 	"os/exec"
 	"syscall"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A group whose leader has exited unreaped is gone once no member runs, and
@@ -35,13 +37,9 @@ func TestOwnedGroupAliveIgnoresExitedMembers(t *testing.T) {
 				_ = cmd.Wait()
 			})
 			// The leader exits at once and stays unreaped until cleanup.
-			deadline := time.Now().Add(5 * time.Second)
-			for procutil.RunningInGroup(pgid, pgid) {
-				if time.Now().After(deadline) {
-					t.Fatalf("leader %d never exited", pgid)
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitfor.Within(t, 5*time.Second, fmt.Sprintf("leader %d to exit", pgid), func() bool {
+				return !procutil.RunningInGroup(pgid, pgid)
+			})
 			if got := ownedGroupAliveOS(pgid); got != tc.alive {
 				t.Fatalf("ownedGroupAliveOS(%d) = %v, want %v", pgid, got, tc.alive)
 			}

@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/harness/trackerfake"
 	"agent-overflow/internal/secret"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker/trackerapi"
 )
 
@@ -76,17 +77,10 @@ func TestBoundClientSharesItsConnections(t *testing.T) {
 				t.Errorf("the check and the call opened %d connections, want 1", opened)
 			}
 			closeBoth(c)
-			deadline := time.Now().Add(5 * time.Second)
-			for {
+			waitfor.Within(t, 5*time.Second, "every connection closed after Close", func() bool {
 				opened, closed := conns.counts()
-				if closed == opened {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("%d of %d connections still open after Close", opened-closed, opened)
-				}
-				time.Sleep(10 * time.Millisecond)
-			}
+				return closed == opened
+			})
 		})
 	}
 }

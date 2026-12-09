@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"sync"
 	"testing"
-	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker/trackerapi"
 
 	"agent-overflow/internal/tracker/linear/lineartest"
@@ -79,12 +79,7 @@ func TestPageUsageIsItsOwnAnswer(t *testing.T) {
 	<-headersSent
 	// The first answer's headers have reached the client once its
 	// Usage reports them; only then is the second call made.
-	for i := 0; c.Usage().Complexity != 11; i++ {
-		if i == 5000 {
-			t.Fatal("the first answer's headers never reached Usage")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the first answer's headers to reach Usage", func() bool { return c.Usage().Complexity == 11 })
 	second, err := c.ListIssues(ctx, IssueQuery{}, "b")
 	close(otherDone)
 	wg.Wait()

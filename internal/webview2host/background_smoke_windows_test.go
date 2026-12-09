@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The backend sends a page's base on its own directive, whether or not the
@@ -107,8 +109,7 @@ func TestBackgroundSmokeReachesAHiddenPageWithNoBounds(t *testing.T) {
 	// dark canvas there, whatever the default background.)
 	cdp.call("Page.enable", map[string]any{}, attached.SessionID, nil)
 	cdp.call("Page.navigate", map[string]any{"url": "data:text/html,<title>t</title>"}, attached.SessionID, nil)
-	var got string
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+	waitfor.Within(t, 10*time.Second, "the hidden page's document captured on the base #1e1e2e", func() bool {
 		var shot struct {
 			Data string `json:"data"`
 		}
@@ -123,9 +124,6 @@ func TestBackgroundSmokeReachesAHiddenPageWithNoBounds(t *testing.T) {
 		}
 		b := img.Bounds()
 		r, g, bl, _ := img.At(b.Min.X+b.Dx()/2, b.Min.Y+b.Dy()/2).RGBA()
-		if got = fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, bl>>8); got == "#1e1e2e" {
-			return
-		}
-	}
-	t.Fatalf("the hidden page's document is captured on %s, want the base #1e1e2e", got)
+		return fmt.Sprintf("#%02x%02x%02x", r>>8, g>>8, bl>>8) == "#1e1e2e"
+	})
 }

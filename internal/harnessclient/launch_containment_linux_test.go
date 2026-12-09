@@ -58,6 +58,7 @@ func TestContainedLaunchTearsDownTheBackend(t *testing.T) {
 				_ = launched.cmd.Process.Kill()
 				t.Fatalf("backend %d survived %s", launched.PID, teardown)
 			}
+			assertContainmentReleased(t, launched)
 		})
 	}
 }

@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/startupprogress"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/workgroup"
 )
 
 // Joining an update in flight (docs/specs/app-update.md, Windows step 4).
@@ -97,7 +98,8 @@ type ProgressPublisher struct {
 	pending *startupprogress.Progress
 	wake    chan struct{}
 	closing chan struct{}
-	done    chan struct{}
+	// writer is the goroutine that writes reports; Close joins it.
+	writer workgroup.Group
 }
 
 // NewProgressPublisher publishes to path. The first failed write is logged;
@@ -111,9 +113,8 @@ func newProgressPublisher(path string, interval time.Duration, write func(string
 		path: path, interval: interval, write: write, logf: logf,
 		wake:    make(chan struct{}, 1),
 		closing: make(chan struct{}),
-		done:    make(chan struct{}),
 	}
-	go p.run()
+	p.writer.Go(p.run)
 	return p
 }
 
@@ -133,7 +134,6 @@ func (p *ProgressPublisher) signal() {
 }
 
 func (p *ProgressPublisher) run() {
-	defer close(p.done)
 	logged := false
 	for {
 		select {
@@ -174,7 +174,7 @@ func (p *ProgressPublisher) run() {
 // file.
 func (p *ProgressPublisher) Close() error {
 	close(p.closing)
-	<-p.done
+	p.writer.Close()
 	if err := os.Remove(p.path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("wsllauncher: remove the published update progress: %w", err)
 	}

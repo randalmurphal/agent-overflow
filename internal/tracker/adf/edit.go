@@ -72,7 +72,9 @@ func edit(ctx context.Context, orig *Node, md string, r Resolver) (*Node,
 	texts := newEditTexts(orig, md)
 	if changed {
 		e.restoreInline(texts, out)
-		restoreMoved(orig, &Node{Type: "doc", Content: out})
+		if err := restoreMoved(ctx, orig, &Node{Type: "doc", Content: out}); err != nil {
+			return nil, nil, err
+		}
 	}
 	for _, b := range e.used {
 		finish(b)

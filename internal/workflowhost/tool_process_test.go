@@ -10,11 +10,13 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/procutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflow/profile"
@@ -71,29 +73,25 @@ func (run *toolProcessRun) awaitOutcome(t *testing.T) engine.Outcome {
 // failure path writes it before startToolRun returns.
 func (run *toolProcessRun) awaitNarrative(t *testing.T) string {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(run.narrativePath); err == nil && len(data) > 0 {
-			return string(data)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("no narrative was written at %s", run.narrativePath)
-	return ""
+	var narrative string
+	waitfor.Within(t, 20*time.Second, "the narrative at "+run.narrativePath, func() bool {
+		data, err := os.ReadFile(run.narrativePath)
+		narrative = string(data)
+		return err == nil && len(data) > 0
+	})
+	return narrative
 }
 
 func (run *toolProcessRun) awaitFile(t *testing.T, name string) string {
 	t.Helper()
 	path := filepath.Join(run.workspace, name)
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if data, err := os.ReadFile(path); err == nil && strings.HasSuffix(string(data), "\n") {
-			return strings.TrimSpace(string(data))
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("the command never wrote %s", path)
-	return ""
+	var written string
+	waitfor.Within(t, 10*time.Second, "the command to write "+path, func() bool {
+		data, err := os.ReadFile(path)
+		written = string(data)
+		return err == nil && strings.HasSuffix(written, "\n")
+	})
+	return strings.TrimSpace(written)
 }
 
 func (run *toolProcessRun) recordedPID(t *testing.T) int {
@@ -124,13 +122,9 @@ func toolProcessRunning(pid int) bool {
 
 func awaitToolProcessExit(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for toolProcessRunning(pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("process %d is still running", pid)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, fmt.Sprintf("process %d to exit", pid), func() bool {
+		return !toolProcessRunning(pid)
+	})
 }
 
 func TestToolRunReportsAStartFailureFromStart(t *testing.T) {
@@ -243,12 +237,17 @@ func TestToolRunTeardownStopsTheGroupAndReportsNothing(t *testing.T) {
 func TestToolRunWatchdogStopsTheGroupAndReportsAStall(t *testing.T) {
 	fixture := newStartWatchdogFixture(t)
 	const watchdog = 50 * time.Millisecond
+	// The command writes no output, so the silence the watchdog measures is
+	// this clock's: it reads a full window once the test moves it.
+	start := time.Now()
+	var elapsed atomic.Int64
+	fixture.runner.now = func() time.Time { return start.Add(time.Duration(elapsed.Load())) }
 	run, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", stoppableToolScript()}, watchdog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pid := run.recordedPID(t)
-	time.Sleep(watchdog)
+	elapsed.Store(int64(watchdog))
 	fixture.awaitTimer(watchdog).fire()
 	if outcome := run.awaitOutcome(t); outcome.Kind != engine.OutcomeStalled {
 		t.Fatalf("outcome = %+v, want stalled", outcome)
@@ -326,13 +325,16 @@ func TestStopToolsReturnsOnlyOnceEveryToolProcessIsReapedAndRefusesLaterStarts(t
 	}
 
 	fixture.runner.StopTools()
+	spawns := fixture.host.processStarts.Load()
 	later, err := startToolProcess(t, fixture, []string{"/bin/sh", "-c", `echo ran > ran`}, time.Hour)
 	if err == nil || !strings.Contains(err.Error(), "the app is shutting down") {
 		t.Fatalf("a tool start after StopTools: %v", err)
 	}
-	time.Sleep(200 * time.Millisecond)
-	if _, statErr := os.Stat(filepath.Join(later.workspace, "ran")); !errors.Is(statErr, os.ErrNotExist) {
-		t.Fatalf("the refused command ran: %v", statErr)
+	if got := fixture.host.processStarts.Load(); got != spawns {
+		t.Fatalf("the refused start reached the process spawn (%d spawns, want %d)", got, spawns)
+	}
+	if later.registered() {
+		t.Fatal("the refused start registered an attempt")
 	}
 }
 

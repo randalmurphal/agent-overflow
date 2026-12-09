@@ -25,7 +25,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -174,9 +173,6 @@ func (a *launcherApp) ensureBrowserHost(bs *wsllauncher.Bootstrap) (*webview2hos
 	a.mu.Unlock()
 
 	log.Printf("browser host: ready, profiles in %s, cdp on 127.0.0.1:%d", userDataDir, host.CDPPort())
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	go tunnel.Run(ctx)
 	return host, nil
 }
@@ -309,9 +305,6 @@ func (a *launcherApp) deliverBrowserReport(pageID string, kind webview2host.Repo
 	if client == nil {
 		err = errors.New("bridge is down")
 	} else {
-		if ctx == nil {
-			ctx = context.Background()
-		}
 		err = client.ReportBrowserHost(ctx, pageID, kind, detail)
 	}
 	if err == nil {

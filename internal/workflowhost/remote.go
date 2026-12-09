@@ -889,9 +889,12 @@ func (r *Runner) settleRemote(attempt *remoteAttempt, receipt RemoteReceipt) {
 		attempt.complete(engine.Outcome{Kind: engine.OutcomeComputerUnavailable,
 			Detail: fmt.Sprintf("the outcome of %s on %s could not be recorded here; resume settles it", attempt.label, attempt.computerName)})
 	case settled:
-		attempt.complete(outcome)
+		// The collect is admitted before the outcome is reported, so a
+		// StopRemotes that follows the outcome joins it rather than refusing
+		// it.
 		computerID, dispatchID := attempt.computerID, attempt.dispatchID
 		r.remoteWork.Go(func() { r.collectRemote(computerID, dispatchID) })
+		attempt.complete(outcome)
 	default:
 		// Another path retired the dispatch, or a resume rebound it to its
 		// own attempt, first; that path owns the ending.

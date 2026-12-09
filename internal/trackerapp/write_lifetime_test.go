@@ -6,9 +6,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 )
 
@@ -109,15 +109,11 @@ func TestEndedDuringTheProviderCall(t *testing.T) {
 	// stop stops the service, which waits for the write.
 	stop := func(f *writeFixture) {
 		go f.svc.Stop()
-		for {
+		waitfor.Until(f.t, "Stop to mark the service stopped", func() bool {
 			f.svc.mu.Lock()
-			stopped := f.svc.stopped
-			f.svc.mu.Unlock()
-			if stopped {
-				return
-			}
-			time.Sleep(time.Millisecond)
-		}
+			defer f.svc.mu.Unlock()
+			return f.svc.stopped
+		})
 	}
 	cases := []struct {
 		name  string

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/secret"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/coder/websocket"
 )
@@ -231,7 +232,9 @@ type tunnelSession struct {
 	draining map[*tunnelStream]struct{}
 	closed   bool
 
-	pumps sync.WaitGroup
+	// pumps runs each stream's dial, writer and pump; runConnection joins
+	// it once the session is closed.
+	pumps workgroup.Group
 }
 
 // tunnelStream is one stream: a reservation while its dial runs (conn and
@@ -304,15 +307,13 @@ func (s *tunnelSession) openStream(ctx context.Context, id uint32) {
 	// The dial itself leaves the read loop: a dead CDP endpoint takes the
 	// full dial timeout to fail, and holding the loop for it would stall
 	// every other stream's data and close frames behind one corpse.
-	s.pumps.Add(1)
-	go s.finishOpen(ctx, id, placeholder)
+	s.pumps.Go(func() { s.finishOpen(ctx, id, placeholder) })
 }
 
 // finishOpen dials the registered CDP port for one reserved stream and
 // either registers the result or unwinds the reservation — but only its
 // own: the placeholder is the proof the id still means this open.
 func (s *tunnelSession) finishOpen(ctx context.Context, id uint32, placeholder *tunnelStream) {
-	defer s.pumps.Done()
 	conn, err := s.tunnel.dialStream(ctx, s.tunnel.cdpAddr)
 	if err != nil {
 		s.mu.Lock()
@@ -344,20 +345,15 @@ func (s *tunnelSession) finishOpen(ctx context.Context, id uint32, placeholder *
 	s.streams[id] = stream
 	s.mu.Unlock()
 
-	s.pumps.Add(2)
-	go func() {
-		defer s.pumps.Done()
-		stream.writer.Run()
-	}()
+	s.pumps.Go(stream.writer.Run)
 	s.sendControl(ctx, TunnelControl{Op: TunnelOpened, StreamID: id})
-	go s.pump(ctx, stream)
+	s.pumps.Go(func() { s.pump(ctx, stream) })
 }
 
 // pump copies CDP -> WebSocket until the socket ends, then tells the
 // backend the stream is finished. One goroutine and one reusable buffer
 // per stream.
 func (s *tunnelSession) pump(ctx context.Context, stream *tunnelStream) {
-	defer s.pumps.Done()
 	buf := make([]byte, TunnelChunkBytes)
 	frame := make([]byte, 0, 4+TunnelChunkBytes)
 	for {

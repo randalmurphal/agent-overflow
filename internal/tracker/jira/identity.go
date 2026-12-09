@@ -10,6 +10,7 @@ import (
 	"sync"
 
 	"agent-overflow/internal/tracker/trackerapi"
+	"agent-overflow/internal/workgroup"
 )
 
 // myselfPath is the sign-in check: who the credential belongs to. Jira
@@ -38,7 +39,7 @@ type identity struct {
 	cur    *signInCheck
 	next   *signInCheck
 	closed bool
-	tasks  sync.WaitGroup
+	tasks  workgroup.Group
 	// joined, set only by tests before first use, is told the check each
 	// 404 waits on.
 	joined func(*signInCheck)
@@ -92,7 +93,7 @@ func (id *identity) close() {
 		id.next = nil
 	}
 	id.mu.Unlock()
-	id.tasks.Wait()
+	id.tasks.Close()
 }
 
 // UnconfirmedError is a 404 the client could not tell from a refused
@@ -264,9 +265,10 @@ func (c *Client) confirmSignedIn(ctx context.Context) (trackerapi.CredentialMark
 	}
 }
 
-// startCheck runs f; the caller holds id.mu. The check outlives a caller
-// that stops waiting, for the others sharing it; the transport's timeout
-// and Close bound it.
+// startCheck runs f; the caller holds id.mu and has seen id.closed
+// false, so the group, which close stops only after setting it, admits
+// the check. The check outlives a caller that stops waiting, for the
+// others sharing it; the transport's timeout and Close bound it.
 func (c *Client) startCheck(ctx context.Context, f *signInCheck) {
 	checkCtx := context.WithoutCancel(ctx)
 	c.id.tasks.Go(func() { c.runSignInCheck(checkCtx, f) })

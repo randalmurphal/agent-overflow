@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"testing"
@@ -17,9 +18,26 @@ func TestLauncherLifetimeChild(t *testing.T) {
 	}
 	fmt.Println("ready")
 	if mode == "running" {
-		time.Sleep(time.Minute)
+		// Runs until it is killed: the test holds stdin open
+		// (holdLifetimeChild), and a test that dies closes it.
+		_, _ = io.Copy(io.Discard, os.Stdin)
 	}
 	os.Exit(0)
+}
+
+// holdLifetimeChild gives cmd, a TestLauncherLifetimeChild helper, a stdin
+// the test holds open until it ends, which keeps a "running" child up.
+func holdLifetimeChild(t *testing.T, cmd *exec.Cmd) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Stdin = r
+	t.Cleanup(func() {
+		_ = r.Close()
+		_ = w.Close()
+	})
 }
 
 func TestLauncherStopAfterWaitAndDuringWait(t *testing.T) {
@@ -37,6 +55,7 @@ func TestLauncherStopAfterWaitAndDuringWait(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			holdLifetimeChild(t, cmd)
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}

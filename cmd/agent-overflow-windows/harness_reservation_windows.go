@@ -31,7 +31,9 @@ const (
 // budget in the host-global governor. The Windows Job Object and the WSL
 // watchdog enforce the two namespace-local sides. The reservation is one
 // claim, so concurrent worktrees cannot each assume they own the full budget.
-func (a *launcherApp) acquireHarnessReservation(distro string) error {
+// Its monitor runs until releaseHarnessReservation, past the launch that
+// reserved it, so it is not cancelled with ctx.
+func (a *launcherApp) acquireHarnessReservation(ctx context.Context, distro string) error {
 	if activeProfile == "" {
 		return nil
 	}
@@ -76,7 +78,7 @@ func (a *launcherApp) acquireHarnessReservation(distro string) error {
 	if err != nil {
 		return fmt.Errorf("reserve combined Windows/WSL harness memory: %w", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	monitorCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	a.mu.Lock()
 	if a.memoryLease != nil {
 		a.mu.Unlock()
@@ -92,7 +94,7 @@ func (a *launcherApp) acquireHarnessReservation(distro string) error {
 	a.memoryLeaseCancel = cancel
 	a.mu.Unlock()
 
-	go a.monitorHarnessReservation(ctx, manager, lease)
+	go a.monitorHarnessReservation(monitorCtx, manager, lease)
 	return nil
 }
 

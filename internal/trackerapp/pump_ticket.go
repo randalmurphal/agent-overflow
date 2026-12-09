@@ -184,8 +184,7 @@ func (s *Service) SubscribeTicket(id string, issue tracker.IssueID, visible bool
 // (dropTicket). The caller holds subMu, inside the subscribe's call, so
 // Stop joins it.
 func (s *Service) launchTicketLocked(tp *ticketPump) {
-	s.workers.Add(1)
-	go s.runTicketPump(tp)
+	s.workers.Go(func() { s.runTicketPump(tp) })
 	s.followRoundLocked(tp.key.connection)
 }
 
@@ -305,7 +304,6 @@ func (s *Service) digestOf(v DetailView) uint64 {
 // Stop, and a read that found the pump ended; for a pump stopped before
 // its launch, its first read ends at once with its context.
 func (s *Service) runTicketPump(tp *ticketPump) {
-	defer s.workers.Done()
 	defer close(tp.exited)
 	defer s.dropTicket(tp)
 	defer s.awaitPokerRuns(tp)

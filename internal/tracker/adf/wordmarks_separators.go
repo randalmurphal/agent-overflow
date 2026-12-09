@@ -10,8 +10,11 @@ import (
 // stayed, where the original text there had it. A run cut where a
 // paragraph was split keeps the marks of the part of the original run
 // it still holds.
-func markSeparators(o, f []runeTok, ow, fw []wordSpan, srcOf []int, add [][]Mark) {
-	nodeOf := alignNodes(o, f) // f non-text token -> o token, or -1
+func markSeparators(ctx context.Context, o, f []runeTok, ow, fw []wordSpan, srcOf []int, add [][]Mark) error {
+	nodeOf, err := alignNodes(ctx, o, f) // f non-text token -> o token, or -1
+	if err != nil {
+		return err
+	}
 	wordEnd, wordStart := map[int]int{}, map[int]int{}
 	for k, w := range fw {
 		wordEnd[w.hi], wordStart[w.lo] = k, k
@@ -65,11 +68,12 @@ func markSeparators(o, f []runeTok, ow, fw []wordSpan, srcOf []int, add [][]Mark
 			}
 		}
 	}
+	return nil
 }
 
 // alignNodes pairs the inline nodes (and run ends) of f with those of o
 // by type, in order.
-func alignNodes(o, f []runeTok) []int {
+func alignNodes(ctx context.Context, o, f []runeTok) ([]int, error) {
 	var oi, fi []int
 	var a, b []string
 	for i, t := range o {
@@ -86,16 +90,16 @@ func alignNodes(o, f []runeTok) []int {
 	for j := range out {
 		out[j] = -1
 	}
-	m, err := lcs(context.Background(), a, b, alignmentCells)
+	m, err := lcs(ctx, a, b, alignmentCells)
 	if err != nil {
-		return out
+		return nil, err
 	}
 	for x, y := range m {
 		if y >= 0 {
 			out[fi[y]] = oi[x]
 		}
 	}
-	return out
+	return out, nil
 }
 
 func prefixOf(a, b []runeTok) bool {

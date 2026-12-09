@@ -15,17 +15,17 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"golang.org/x/sys/windows"
 )
 
 // waitRequests waits until name was requested n times.
 func (s *downloadSmoke) waitRequests(name string, n int) {
 	s.t.Helper()
-	for deadline := time.Now().Add(60 * time.Second); s.requests(name) < n; time.Sleep(50 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			s.t.Fatalf("%s was requested %d times, want %d", name, s.requests(name), n)
-		}
-	}
+	waitfor.Within(s.t, 60*time.Second, fmt.Sprintf("%s requested %d times", name, n), func() bool {
+		return s.requests(name) >= n
+	})
 }
 
 // settleAmong is settle, letting running reports of the other ids pass.
@@ -258,19 +258,15 @@ func (s *downloadSmoke) navigate(path string) {
 		s.t.Fatal(err)
 	}
 	loaded := fmt.Sprintf("location.href === %s && document.readyState === 'complete'", quoted)
-	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+	waitfor.Within(s.t, 30*time.Second, url+" to load", func() bool {
 		var answer struct {
 			Result struct {
 				Value bool `json:"value"`
 			} `json:"result"`
 		}
-		if refusal := s.cdp.try("Runtime.evaluate", map[string]any{"expression": loaded, "returnByValue": true}, s.session, &answer); refusal == "" && answer.Result.Value {
-			return
-		}
-		if time.Now().After(deadline) {
-			s.t.Fatalf("%s did not load", url)
-		}
-	}
+		refusal := s.cdp.try("Runtime.evaluate", map[string]any{"expression": loaded, "returnByValue": true}, s.session, &answer)
+		return refusal == "" && answer.Result.Value
+	})
 }
 
 func (s *downloadSmoke) evaluate(expression string) {
@@ -467,12 +463,7 @@ func smokeDownloadDialogOpen(view *iCoreWebView2) (int32, error) {
 // WebView2 lets go of what the smoke handed it.
 func awaitComRoots(t *testing.T, base int) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for comRootCount() != base {
-		if time.Now().After(deadline) {
-			t.Errorf("%d Go-backed COM objects are rooted after the smoke, want %d", comRootCount(), base)
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Within(t, 15*time.Second, fmt.Sprintf("the Go-backed COM objects rooted after the smoke to return to %d", base), func() bool {
+		return comRootCount() == base
+	})
 }

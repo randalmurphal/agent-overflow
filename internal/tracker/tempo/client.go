@@ -78,9 +78,9 @@ type Client struct {
 	http   *trackerapi.Client
 	issues IssueIDs
 	site   siteCache
-	// life ends at Close; calls into issues run under it too.
+	// life is the transport's lifetime, which Close ends; calls into
+	// issues run under it too.
 	life context.Context
-	stop context.CancelFunc
 }
 
 // New builds a Client. Nothing is sent until the first call.
@@ -117,8 +117,7 @@ func newClient(topts trackerapi.Options, issues IssueIDs) (*Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("tempo: %w", err)
 	}
-	life, stop := context.WithCancel(context.Background())
-	return &Client{http: h, issues: issues, life: life, stop: stop}, nil
+	return &Client{http: h, issues: issues, life: h.Life()}, nil
 }
 
 // Close ends the calls in flight, including calls into IssueIDs, whose
@@ -130,7 +129,6 @@ func (c *Client) Close() {
 	if c == nil || c.http == nil {
 		return
 	}
-	c.stop()
 	c.http.Close()
 	c.site.shut()
 }

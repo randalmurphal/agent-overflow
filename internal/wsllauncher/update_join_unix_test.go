@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/atomicfile"
@@ -365,25 +366,53 @@ func readPublished(t *testing.T, path string) (startupprogress.Progress, bool) {
 	return p, found
 }
 
+// writesTo is a publisher's write that hands each report it wrote to
+// written.
+func writesTo(written chan<- startupprogress.Progress) func(string, any) error {
+	return func(path string, v any) error {
+		if err := atomicfile.WriteJSON(path, v); err != nil {
+			return err
+		}
+		written <- v.(startupprogress.Progress)
+		return nil
+	}
+}
+
 // TestProgressPublisherWritesTheLatestReportAtItsInterval.
 func TestProgressPublisherWritesTheLatestReportAtItsInterval(t *testing.T) {
 	path := UpdateProgressPath(supervise.LauncherRecordPath(t.TempDir(), "prod", "Ubuntu"))
-	publisher := NewProgressPublisher(path, time.Second, t.Logf)
-	t.Cleanup(func() { _ = publisher.Close() })
-	report := func(detail string) startupprogress.Progress {
-		p := startupprogress.Progress{Phase: "update.trial", Detail: detail}
-		publisher.Report(p)
-		return p
-	}
-	first := report("first")
-	waitfor.Until(t, "the first report", func() bool { p, found := readPublished(t, path); return found && p == first })
-	report("second")
-	time.Sleep(200 * time.Millisecond) // well inside the interval
-	if p, _ := readPublished(t, path); p != first {
-		t.Fatalf("a report within the interval was written at once: %+v", p)
-	}
-	latest := report("third")
-	waitfor.Until(t, "the latest report", func() bool { p, _ := readPublished(t, path); return p == latest })
+	synctest.Test(t, func(t *testing.T) {
+		const interval = time.Second
+		written := make(chan startupprogress.Progress, 4)
+		publisher := newProgressPublisher(path, interval, writesTo(written), t.Logf)
+		defer func() {
+			if err := publisher.Close(); err != nil {
+				t.Error(err)
+			}
+		}()
+		report := func(detail string) startupprogress.Progress {
+			p := startupprogress.Progress{Phase: "update.trial", Detail: detail}
+			publisher.Report(p)
+			return p
+		}
+		start := time.Now()
+		first := report("first")
+		if got := <-written; got != first || time.Since(start) != 0 {
+			t.Fatalf("first write = %+v after %v, want %+v at once", got, time.Since(start), first)
+		}
+		report("second")
+		// The writer waits out its interval with the second report pending.
+		synctest.Wait()
+		select {
+		case got := <-written:
+			t.Fatalf("a report within the interval was written at once: %+v", got)
+		default:
+		}
+		latest := report("third")
+		if got := <-written; got != latest || time.Since(start) != interval {
+			t.Fatalf("next write = %+v after %v, want %+v after %v", got, time.Since(start), latest, interval)
+		}
+	})
 }
 
 // TestProgressPublisherCloseRemovesItsFileWithoutWaiting.
@@ -413,7 +442,25 @@ func TestProgressPublisherCloseRemovesItsFileWithoutWaiting(t *testing.T) {
 // while reports are written finds a whole report every time.
 func TestProgressPublisherNeverShowsAJoinerAPartialReport(t *testing.T) {
 	path := UpdateProgressPath(supervise.LauncherRecordPath(t.TempDir(), "prod", "Ubuntu"))
-	publisher := NewProgressPublisher(path, time.Millisecond, t.Logf)
+	// Each write's result, failed or not, so a write that keeps failing
+	// fails the test instead of leaving it waiting for a write that never
+	// lands. Once the test ends, a retried write is not handed over, so the
+	// cleanup's Close can join the publisher.
+	type writeResult struct {
+		p   startupprogress.Progress
+		err error
+	}
+	written := make(chan writeResult)
+	ended := t.Context().Done()
+	write := func(path string, v any) error {
+		err := atomicfile.WriteJSON(path, v)
+		select {
+		case written <- writeResult{v.(startupprogress.Progress), err}:
+		case <-ended:
+		}
+		return err
+	}
+	publisher := newProgressPublisher(path, time.Millisecond, write, t.Logf)
 	t.Cleanup(func() { _ = publisher.Close() })
 	// Large reports widen any window in which a write is visible half done.
 	body := strings.Repeat("x", 256<<10)
@@ -437,12 +484,18 @@ func TestProgressPublisherNeverShowsAJoinerAPartialReport(t *testing.T) {
 			reads++
 		}
 	}()
+	// Each report is written while the joiner reads.
 	for i := 0; i < 200; i++ {
 		last = startupprogress.Progress{Phase: "update.trial", Detail: fmt.Sprintf("%d %s", i, body)}
 		publisher.Report(last)
-		time.Sleep(time.Millisecond)
+		got := <-written
+		if got.err != nil {
+			t.Fatalf("write report %d: %v", i, got.err)
+		}
+		if got.p != last {
+			t.Fatalf("wrote report %q, want report %d", got.p.Detail[:8], i)
+		}
 	}
-	waitfor.Until(t, "the last report", func() bool { p, _ := readPublished(t, path); return p == last })
 	close(stop)
 	if err := <-readerDone; err != nil {
 		t.Fatalf("a joiner read a partial report after %d whole ones: %v", reads, err)
@@ -486,9 +539,13 @@ func TestProgressPublisherWritesARefusedReportAgain(t *testing.T) {
 			want = second
 		}
 		waitfor.Until(t, "the refused report written again", func() bool { p, found := readPublished(t, path); return found && p == want })
-		time.Sleep(100 * time.Millisecond) // several intervals
-		if p, _ := readPublished(t, path); p != want {
-			t.Fatalf("newer=%v: published %+v, want %+v", newer, p, want)
+		// The writer writes only what is pending: the refused report is not
+		// queued behind the one that replaced it, so nothing follows.
+		publisher.mu.Lock()
+		pending := publisher.pending
+		publisher.mu.Unlock()
+		if pending != nil {
+			t.Fatalf("newer=%v: %+v is still pending after %+v was written", newer, *pending, want)
 		}
 		if err := publisher.Close(); err != nil {
 			t.Fatal(err)
@@ -521,11 +578,13 @@ func TestWatchJoinerCallsOnlyWhileAJoinerRuns(t *testing.T) {
 		defer mu.Unlock()
 		return calls
 	}
-	time.Sleep(50 * time.Millisecond)
+	// Polls leave no trace while no joiner runs, so each phase is given
+	// several polling intervals in which joined must not be called.
+	time.Sleep(50 * time.Millisecond) // no joiner named
 	if err := atomicfile.WriteJSON(UpdateJoinerPath(recordPath), exitedProcess(t)); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(50 * time.Millisecond) // the named joiner exited
 	if n := count(); n != 0 {
 		t.Fatalf("joined called %d times without a running joiner", n)
 	}

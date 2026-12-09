@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"sync"
 	"time"
 
 	"agent-overflow/internal/startupprogress"
@@ -76,7 +77,7 @@ func (r UpdateCommandRunner) Run(ctx context.Context, payload, command string, a
 		return supervise.UpdateEvent{}, errors.New("wsllauncher: an update command needs a distro and a payload")
 	}
 	argv := append([]string{"-d", r.Distro, "--exec", payload, command}, args...)
-	cmd := r.command(argv...)
+	cmd := r.command(ctx, argv...)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		return supervise.UpdateEvent{}, fmt.Errorf("wire %s stdout: %w", command, err)
@@ -117,14 +118,15 @@ func (r UpdateCommandRunner) Run(ctx context.Context, payload, command string, a
 	return run.watch(ctx)
 }
 
-func (r UpdateCommandRunner) command(args ...string) *exec.Cmd {
+func (r UpdateCommandRunner) command(ctx context.Context, args ...string) *exec.Cmd {
 	runner := r.Command
 	if runner == nil {
 		runner = exec.CommandContext
 	}
-	// Not bound to the caller's context: a killed wsl.exe may leave its
-	// Linux process running, so every stop goes through updateCommandRun.stop.
-	cmd := runner(context.Background(), "wsl.exe", args...)
+	// Not cancelled with the caller's context: a killed wsl.exe may leave
+	// its Linux process running, so every stop goes through
+	// updateCommandRun.stop.
+	cmd := runner(context.WithoutCancel(ctx), "wsl.exe", args...)
 	hideConsole(cmd)
 	return cmd
 }
@@ -177,15 +179,15 @@ func (u *updateCommandRun) watch(ctx context.Context) (supervise.UpdateEvent, er
 			stall, silent := watch.Stall()
 			switch {
 			case silent:
-				return u.stopFor(fmt.Sprintf("the %s step reported nothing within %s", u.command, u.runner.rule().Window))
+				return u.stopFor(ctx, fmt.Sprintf("the %s step reported nothing within %s", u.command, u.runner.rule().Window))
 			case stall != nil:
-				return u.stopFor(fmt.Sprintf("the %s step did not finish: %v", u.command, stall))
+				return u.stopFor(ctx, fmt.Sprintf("the %s step did not finish: %v", u.command, stall))
 			}
 		case <-watch.Expired():
-			return u.stopFor(fmt.Sprintf("the %s step did not finish within %s%s",
+			return u.stopFor(ctx, fmt.Sprintf("the %s step did not finish within %s%s",
 				u.command, u.runner.rule().Ceiling, u.lastStep()))
 		case <-ctx.Done():
-			u.stop()
+			u.stop(ctx)
 			return supervise.UpdateEvent{}, ctx.Err()
 		}
 	}
@@ -219,9 +221,9 @@ func (u *updateCommandRun) finish() (supervise.UpdateEvent, error) {
 	return supervise.UpdateEvent{}, fmt.Errorf("the %s step exited without a result", u.command)
 }
 
-func (u *updateCommandRun) stopFor(reason string) (supervise.UpdateEvent, error) {
+func (u *updateCommandRun) stopFor(ctx context.Context, reason string) (supervise.UpdateEvent, error) {
 	u.runner.logf("wsllauncher: stopping %s: %s", u.command, reason)
-	u.stop()
+	u.stop(ctx)
 	return supervise.UpdateEvent{}, &UpdateCommandStoppedError{Reason: reason, Result: u.result}
 }
 
@@ -229,7 +231,7 @@ func (u *updateCommandRun) stopFor(reason string) (supervise.UpdateEvent, error)
 // running, so the signals go to the Linux pid the command reported, through
 // wsl.exe: SIGTERM, which lets a trial-run command stop its trial, then
 // SIGKILL, then wsl.exe itself. Reports that arrive meanwhile still count.
-func (u *updateCommandRun) stop() {
+func (u *updateCommandRun) stop(ctx context.Context) {
 	termGrace := u.runner.TermGrace
 	if termGrace <= 0 {
 		termGrace = updateCommandTermGrace
@@ -239,11 +241,11 @@ func (u *updateCommandRun) stop() {
 		killGrace = updateCommandKillGrace
 	}
 	if u.pid > 0 {
-		u.signal("TERM")
+		u.signal(ctx, "TERM")
 		if u.drainUntilExit(termGrace) {
 			return
 		}
-		u.signal("KILL")
+		u.signal(ctx, "KILL")
 		if u.drainUntilExit(killGrace) {
 			return
 		}
@@ -277,14 +279,17 @@ func (u *updateCommandRun) drainUntilExit(within time.Duration) bool {
 	}
 }
 
-func (u *updateCommandRun) signal(name string) {
-	cmd := u.runner.command("-d", u.runner.Distro, "--exec", "kill", "-"+name, strconv.Itoa(u.pid))
+func (u *updateCommandRun) signal(ctx context.Context, name string) {
+	cmd := u.runner.command(ctx, "-d", u.runner.Distro, "--exec", "kill", "-"+name, strconv.Itoa(u.pid))
 	if err := cmd.Start(); err != nil {
 		u.runner.logf("wsllauncher: send SIG%s to %s (pid %d): %v", name, u.command, u.pid, err)
 		return
 	}
+	// The sender is reaped on every path: a stalled one is killed first.
+	var reaper sync.WaitGroup
+	defer reaper.Wait()
 	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
+	reaper.Go(func() { done <- cmd.Wait() })
 	timer := time.NewTimer(updateSignalTimeout)
 	defer timer.Stop()
 	select {

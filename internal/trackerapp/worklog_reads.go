@@ -263,15 +263,14 @@ func (s *Service) startWorklogsLocked(id string, c *worklogConn) {
 	ctx, cancel := context.WithCancel(s.life)
 	run := &worklogRun{ctx: ctx, cancel: cancel}
 	c.run = run
-	s.workers.Add(1)
-	go s.runWorklogs(id, c, run, c.author, c.gen)
+	author, gen := c.author, c.gen
+	s.workers.Go(func() { s.runWorklogs(id, c, run, author, gen) })
 }
 
 // runWorklogs reads what c queues for author under gen, newest first, one
 // span at a time under the turn, until nothing is queued, a read fails or
 // the run is stopped, then tells the connection's boards.
 func (s *Service) runWorklogs(id string, c *worklogConn, run *worklogRun, author string, gen int64) {
-	defer s.workers.Done()
 	defer run.cancel()
 	for {
 		failure, err := s.readNextWorklogs(id, c, run, author, gen)

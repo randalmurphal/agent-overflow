@@ -2,6 +2,7 @@ package trackerapp
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 )
 
@@ -22,36 +24,28 @@ import (
 // the write numbered from on, that ok accepts, and returns it.
 func waitWritten(t *testing.T, gate *bindGate, issue tracker.IssueID, from int, ok func(store.MirrorTicket) bool) store.MirrorTicket {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		for _, tk := range gate.writesOf(issue, from) {
+	var written store.MirrorTicket
+	waitValue(t, 20*time.Second, fmt.Sprintf("an accepted write of %s", issue), func() ([]store.MirrorTicket, bool) {
+		writes := gate.writesOf(issue, from)
+		for _, tk := range writes {
 			if ok(tk) {
-				return tk
+				written = tk
+				return writes, true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no write of %s; the writes %+v", issue, gate.writesOf(issue, from))
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return writes, false
+	})
+	return written
 }
 
 // waitHalted waits until Stop has halted the subscriptions.
 func waitHalted(t *testing.T, s *Service) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	waitfor.Within(t, 20*time.Second, "Stop to halt the subscriptions", func() bool {
 		s.subMu.Lock()
-		halted := s.subs.halted
-		s.subMu.Unlock()
-		if halted {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("Stop did not halt the subscriptions")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer s.subMu.Unlock()
+		return s.subs.halted
+	})
 }
 
 // The round's full read of an open ticket is held as it stores its answer,

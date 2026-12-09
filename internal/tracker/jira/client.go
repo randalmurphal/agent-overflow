@@ -86,8 +86,8 @@ type Client struct {
 	api       *trackerapi.Client
 	maxImages int64
 
-	// closedErr is the transport's refusal of a call on a closed client;
-	// it is set before closed.
+	// closedErr is the transport's refusal of a call on a closed client
+	// (trackerapi.Client.ClosedError); it is set before closed.
 	closeOnce sync.Once
 	closed    atomic.Bool
 	closedErr error
@@ -184,13 +184,7 @@ func New(opts Options) (*Client, error) {
 func (c *Client) Close() {
 	c.closeOnce.Do(func() {
 		c.api.Close()
-		// A closed transport refuses a call before it sends or reads
-		// anything; its refusal is what every later call returns.
-		_, err := c.api.Do(context.Background(), trackerapi.Request{Path: myselfPath})
-		if _, ok := errors.AsType[*trackerapi.NotSentError](err); !ok {
-			err = &trackerapi.NotSentError{Err: fmt.Errorf("jira: the client is closed: %w", err)}
-		}
-		c.closedErr = err
+		c.closedErr = c.api.ClosedError()
 		c.closed.Store(true)
 	})
 	c.id.close()

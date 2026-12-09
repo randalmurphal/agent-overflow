@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness/trackerfake"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 )
 
@@ -98,13 +99,7 @@ func TestALateIdenticalObservationReplacesNothing(t *testing.T) {
 // waitHeld waits until a request on route is held.
 func waitHeld(t *testing.T, e *trackerfake.Engine, route string) {
 	t.Helper()
-	for deadline := time.Now().Add(20 * time.Second); ; {
-		if slices.ContainsFunc(e.Requests(0).Requests, func(r trackerfake.Request) bool { return r.Route == route && r.Held }) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no request on %s was held", route)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 20*time.Second, "a request on "+route+" to be held", func() bool {
+		return slices.ContainsFunc(e.Requests(0).Requests, func(r trackerfake.Request) bool { return r.Route == route && r.Held })
+	})
 }

@@ -24,7 +24,11 @@ func restoreBlock(ctx context.Context, orig, norm, fresh *Node,
 	restoreAttrs(orig, norm, fresh)
 	fresh.Marks = mergeMarks(orig.Marks, norm.Marks, fresh.Marks)
 	if isInlineParent(fresh.Type) {
-		fresh.Content = restoreRuns(orig.Content, norm.Content, fresh.Content)
+		runs, err := restoreRuns(ctx, orig.Content, norm.Content, fresh.Content)
+		if err != nil {
+			return err
+		}
+		fresh.Content = runs
 		return nil
 	}
 	if len(orig.Content) != len(norm.Content) || len(fresh.Content) == 0 {
@@ -161,17 +165,18 @@ func tokStrings(ts []runeTok) []string {
 // each character that survives the edit; text typed inside a run whose
 // characters on both sides take the same marks takes them too. Word
 // marks (colors, comments) go by word instead (see wordMarksFor). Inline
-// nodes pair by type with norm and by content with fresh.
-func restoreRuns(orig, norm, fresh []*Node) []*Node {
+// nodes pair by type with norm and by content with fresh. It fails only
+// when ctx ends.
+func restoreRuns(ctx context.Context, orig, norm, fresh []*Node) ([]*Node, error) {
 	o, n, f := runeToks(orig, false), runeToks(norm, false), runeToks(fresh, true)
 	nk := runeToks(norm, true)
-	on, err := lcs(context.Background(), tokStrings(o), tokStrings(n), alignmentCells)
+	on, err := lcs(ctx, tokStrings(o), tokStrings(n), alignmentCells)
 	if err != nil {
-		return fresh
+		return nil, err
 	}
-	nf, err := lcs(context.Background(), tokStrings(nk), tokStrings(f), alignmentCells)
+	nf, err := lcs(ctx, tokStrings(nk), tokStrings(f), alignmentCells)
 	if err != nil {
-		return fresh
+		return nil, err
 	}
 	origOf := make([]int, len(f)) // fresh token -> orig token, or -1
 	for j := range origOf {
@@ -231,9 +236,12 @@ func restoreRuns(orig, norm, fresh []*Node) []*Node {
 		}
 		j = end
 	}
-	add, _, _, _ := wordMarksFor(o, f)
+	add, _, _, _, err := wordMarksFor(ctx, o, f)
+	if err != nil {
+		return nil, err
+	}
 	if !changed {
-		return withWordMarks(fresh, add)
+		return withWordMarks(fresh, add), nil
 	}
 	var out []*Node
 	j := 0
@@ -258,7 +266,7 @@ func restoreRuns(orig, norm, fresh []*Node) []*Node {
 		}
 		j += len(rs)
 	}
-	return withWordMarks(mergeText(out), add)
+	return withWordMarks(mergeText(out), add), nil
 }
 
 // wordMarks are the marks md can't show that belong to a text's words: a
@@ -281,7 +289,7 @@ func withoutWordMarks(ms []Mark) []Mark {
 // is new and takes nothing. A part takes a block mark (alignment,
 // indentation) its sources agree on; a merge whose sources differ keeps
 // none, and the invariant refuses the loss.
-func restoreMoved(orig, doc *Node) {
+func restoreMoved(ctx context.Context, orig, doc *Node) error {
 	inOrig, inDoc := treeSet(orig), treeSet(doc)
 	var os, fs []*Node
 	under := map[*Node]string{} // the type of the node holding each
@@ -298,7 +306,7 @@ func restoreMoved(orig, doc *Node) {
 		}
 	})
 	if len(os) == 0 || len(fs) == 0 {
-		return
+		return nil
 	}
 	// An original that reads as another with other state could be either:
 	// identity is never guessed, so neither gives its state. Only those
@@ -321,7 +329,7 @@ func restoreMoved(orig, doc *Node) {
 		return len(states[renderInline(n.Content, ctxPara)]) != 1
 	})
 	if len(os) == 0 || len(fs) == 0 || len(os) > alignmentCells/len(fs) {
-		return
+		return nil
 	}
 	bags := func(ns []*Node) ([]map[string]int, []int) {
 		out, size := make([]map[string]int, len(ns)), make([]int, len(ns))
@@ -377,7 +385,10 @@ func restoreMoved(orig, doc *Node) {
 		for _, j := range g[1] {
 			dst = append(dst, fs[j].Content)
 		}
-		res, from := restoreWordMarks(src, dst)
+		res, from, err := restoreWordMarks(ctx, src, dst)
+		if err != nil {
+			return err
+		}
 		for k, j := range g[1] {
 			f := fs[j]
 			f.Content = res[k]
@@ -403,6 +414,7 @@ func restoreMoved(orig, doc *Node) {
 			}
 		}
 	}
+	return nil
 }
 
 // hiddenState is what of inline parent n md doesn't show: its block marks

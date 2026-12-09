@@ -3,6 +3,7 @@ package webview2host
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -10,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -481,13 +483,18 @@ func TestCDPTunnelCloseDuringDialDoesNotResurrectTheStream(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCDPTunnel: %v", err)
 	}
-	var dialOnce sync.Once
+	// The first dial is stream 9's and waits for releaseDial; a later one
+	// is the ordering probe's (stream 10) and fails at once.
+	var dials atomic.Int32
 	dialStarted := make(chan struct{})
 	releaseDial := make(chan struct{})
 	local, remote := net.Pipe()
 	t.Cleanup(func() { _ = local.Close(); _ = remote.Close() })
 	tunnel.dialCDP = func(ctx context.Context, _ string) (net.Conn, error) {
-		dialOnce.Do(func() { close(dialStarted) })
+		if dials.Add(1) > 1 {
+			return nil, errors.New("probe dial refused")
+		}
+		close(dialStarted)
 		select {
 		case <-releaseDial:
 		case <-ctx.Done():
@@ -508,11 +515,12 @@ func TestCDPTunnelCloseDuringDialDoesNotResurrectTheStream(t *testing.T) {
 		t.Fatal("timed out waiting for the stream dial to start")
 	}
 	stub.sendControl(t, TunnelControl{Op: TunnelClose, StreamID: 9})
-	// The read loop consumes frames in order, so once the dial below is
-	// released the close is already in. The sleep only widens the window
-	// in which a regressed implementation would adopt the socket; the
-	// assertions below are what fail.
-	time.Sleep(50 * time.Millisecond)
+	// The read loop handles frames in order, so the probe's answer proves
+	// the close of stream 9 is in before its dial is released.
+	stub.sendControl(t, TunnelControl{Op: TunnelOpen, StreamID: 10})
+	if got := stub.nextControl(t); got.Op != TunnelError || got.StreamID != 10 {
+		t.Fatalf("control = %#v, want the probe stream's dial error", got)
+	}
 	close(releaseDial)
 
 	// The launcher must close the dialed socket rather than adopt it.

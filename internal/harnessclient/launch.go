@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/harness/containment"
 	"agent-overflow/internal/harness/instanceinfo"
+	"agent-overflow/internal/workgroup"
 )
 
 // DefaultLaunchTimeout is how long a boot gets to print its bootstrap
@@ -109,7 +110,8 @@ type Launched struct {
 	exitProof    ownedGroupProof
 	exitProofErr error
 	// containment is retained by the handle until the process and its
-	// descendants are proven gone.
+	// descendants are proven gone. Whichever proves it first closes it:
+	// Terminate, Kill, the unverified cleanup or the post-launch reaper.
 	containment       containment.Group
 	containmentMu     sync.Mutex
 	containmentClosed bool
@@ -120,6 +122,10 @@ type Launched struct {
 	// been scheduled at all, and an error message that raced it would
 	// quote an empty tail — which is the one thing the reader needs.
 	stderrDone chan struct{}
+	// workers runs the waiter, the stderr drain, the bootstrap scanner and
+	// the post-launch reaper. Each ends once the backend has exited and the
+	// launch's pipes are closed.
+	workers workgroup.Group
 
 	mu         sync.Mutex
 	stderrTail []string
@@ -290,7 +296,7 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 		if err := ownedGroup.Adopt(cmd); err != nil {
 			launched.unverified = true
 			launched.startWaiter()
-			cleanupCtx, cancel := context.WithTimeout(context.Background(), postStartCleanupTimeout)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), postStartCleanupTimeout)
 			cleanupErr := launched.cleanupUnverified(cleanupCtx)
 			cancel()
 			return launched, fmt.Errorf("adopt backend into memory containment: %w", errors.Join(err, cleanupErr))
@@ -310,7 +316,7 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 
 	if stderrPipe != nil {
 		launched.stderrDone = make(chan struct{})
-		go launched.drainStderr(stderrPipe)
+		launched.workers.Go(func() { launched.drainStderr(stderrPipe) })
 	}
 	exited := launched.startWaiter()
 
@@ -321,6 +327,9 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 	waitCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	// A failed launch ends the backend it started even after ctx ended the
+	// wait for its bootstrap line.
+	cleanupCtx := context.WithoutCancel(ctx)
 	var bs Bootstrap
 	var bootstrapErr error
 	if stdoutPipe != nil {
@@ -329,7 +338,7 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 		bs, bootstrapErr = launched.awaitFromFile(waitCtx, opts.StdoutPath, exited)
 	}
 	if bootstrapErr != nil {
-		if killErr := launched.Kill(context.Background()); killErr != nil {
+		if killErr := launched.Kill(cleanupCtx); killErr != nil {
 			bootstrapErr = errors.Join(bootstrapErr, fmt.Errorf("terminate backend after launch failure: %w", killErr))
 		}
 		launched.awaitStderrDrain()
@@ -340,20 +349,20 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 	}
 	if bs.PID != launched.PID {
 		identityErr := fmt.Errorf("harness bootstrap pid %d does not match spawned pid %d", bs.PID, launched.PID)
-		if killErr := launched.Kill(context.Background()); killErr != nil {
+		if killErr := launched.Kill(cleanupCtx); killErr != nil {
 			identityErr = errors.Join(identityErr, fmt.Errorf("terminate backend after bootstrap identity mismatch: %w", killErr))
 		}
 		return launched, identityErr
 	}
 	if bs.StartupError != "" {
 		startupErr := fmt.Errorf("backend started but App.Start failed: %s", bs.StartupError)
-		if terminateErr := launched.Terminate(context.Background()); terminateErr != nil {
+		if terminateErr := launched.Terminate(cleanupCtx); terminateErr != nil {
 			startupErr = errors.Join(startupErr, fmt.Errorf("terminate backend after startup failure: %w", terminateErr))
 		}
 		return launched, startupErr
 	}
 	if identityErr != nil {
-		if killErr := launched.Kill(context.Background()); killErr != nil {
+		if killErr := launched.Kill(cleanupCtx); killErr != nil {
 			identityErr = errors.Join(identityErr, fmt.Errorf("terminate backend after identity capture failure: %w", killErr))
 		}
 		return launched, fmt.Errorf("capture backend process identity: %w", identityErr)
@@ -364,13 +373,13 @@ func Launch(ctx context.Context, opts LaunchOptions) (*Launched, error) {
 	// its child this way; a detached one is about to exit and must never
 	// block on a backend that runs for hours.
 	readersOwned = false
-	go func() {
+	launched.workers.Go(func() {
 		<-exited
 		closeLaunchPipes(stdoutPipe, stderrPipe)
 		if err := launched.closeContainment(); err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "harnessclient: close memory containment: %v\n", err)
 		}
-	}()
+	})
 	return launched, nil
 }
 
@@ -379,11 +388,11 @@ func (l *Launched) startWaiter() chan struct{} {
 		return l.waitDone
 	}
 	l.waitDone = make(chan struct{})
-	go func() {
+	l.workers.Go(func() {
 		l.exitProof, l.exitProofErr = recordExitCustody(l.PID)
 		_ = l.cmd.Wait()
 		close(l.waitDone)
-	}()
+	})
 	return l.waitDone
 }
 
@@ -459,10 +468,10 @@ func (l *Launched) awaitFromPipe(ctx context.Context, pipe io.Reader, exited <-c
 		err error
 	}
 	done := make(chan result, 1)
-	go func() {
+	l.workers.Go(func() {
 		bs, err := scanBootstrap(pipe, nil)
 		done <- result{bs, err}
-	}()
+	})
 	select {
 	case <-ctx.Done():
 		return Bootstrap{}, fmt.Errorf("harness did not print its bootstrap line within the deadline: %w", ctx.Err())
@@ -595,7 +604,10 @@ func (l *Launched) Terminate(ctx context.Context) error {
 	if err := terminateOwnedProcess(ctx, l.cmd.Process.Pid, l.identity, 5*time.Second, l.custody); err != nil {
 		return err
 	}
-	return waitForCommandExit(ctx, l)
+	if err := waitForCommandExit(ctx, l); err != nil {
+		return err
+	}
+	return l.closeContainment()
 }
 
 // Kill forcefully terminates the authenticated process group and waits for
@@ -612,15 +624,15 @@ func (l *Launched) Kill(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return waitForCommandAndGroup(ctx, l, proof)
+	if err := waitForCommandAndGroup(ctx, l, proof); err != nil {
+		return err
+	}
+	return l.closeContainment()
 }
 
 func (l *Launched) cleanupUnverified(ctx context.Context) error {
 	if l == nil || l.cmd == nil || l.cmd.Process == nil {
 		return nil
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc

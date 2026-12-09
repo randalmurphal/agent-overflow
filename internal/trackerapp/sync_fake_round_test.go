@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness/trackerfake"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/linear"
 )
@@ -149,20 +150,14 @@ func TestFakeRoundRequests(t *testing.T) {
 // and built the view it settled with.
 func settled(t *testing.T, s *Service) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	waitfor.Within(t, 20*time.Second, "the open tickets' first reads to settle", func() bool {
 		s.subMu.Lock()
-		ok := true
+		defer s.subMu.Unlock()
 		for _, tp := range s.subs.tickets {
-			ok = ok && tp.settled > 0 && tp.building == 0
+			if tp.settled == 0 || tp.building != 0 {
+				return false
+			}
 		}
-		s.subMu.Unlock()
-		if ok {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the open tickets' first reads did not settle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return true
+	})
 }

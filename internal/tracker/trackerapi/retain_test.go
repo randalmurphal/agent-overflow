@@ -84,6 +84,10 @@ func TestRetainedCredentialIsUnprintable(t *testing.T) {
 		if !ok {
 			t.Fatalf("%s: %v, want an *AuthError", name, err)
 		}
+		// An answer keeps its client, which the printers below walk field
+		// by field. The credential read ends its membership in c.reads
+		// after it hands the call its credential, so join it first.
+		c.reads.Wait()
 		type holder struct {
 			Resp    Response
 			Ptr     *Response

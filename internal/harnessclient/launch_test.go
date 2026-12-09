@@ -302,6 +302,18 @@ func assertLaunchTornDown(t *testing.T, launched *Launched, launchErr error) {
 		_ = launched.cmd.Process.Kill()
 		t.Fatalf("backend %d survived the failed launch: %v", launched.PID, launchErr)
 	}
+	assertContainmentReleased(t, launched)
+}
+
+// assertContainmentReleased fails when a launch that configured memory
+// containment returned from proving its backend gone without closing it.
+func assertContainmentReleased(t *testing.T, launched *Launched) {
+	t.Helper()
+	launched.containmentMu.Lock()
+	defer launched.containmentMu.Unlock()
+	if launched.containment != nil && !launched.containmentClosed {
+		t.Error("the backend is gone but its memory containment is still open")
+	}
 }
 
 func TestDetachedLaunchWritesItsLogsAndOutlivesTheLauncher(t *testing.T) {
@@ -372,6 +384,36 @@ func TestTerminateKillsOwnedProcessGroupDescendants(t *testing.T) {
 	}
 	if instanceinfo.ProcessAlive(childPID) {
 		t.Fatalf("child %d survived owned process-group teardown", childPID)
+	}
+}
+
+// Once its backend is gone, a launch leaves nothing running: the waiter,
+// the stderr drain, the bootstrap scanner and the reaper all end, whether
+// the boot succeeded and was terminated or failed and was cleaned up.
+func TestALaunchLeavesNoWorkerOnceItsBackendIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		succeed bool
+	}{
+		{"linger", true},
+		{"die", false},
+		{"wrong-pid", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			launched, err := Launch(context.Background(), fakeBackendOpts(t, tc.mode, t.TempDir()))
+			if (err == nil) != tc.succeed {
+				t.Fatalf("Launch error = %v, want success %v", err, tc.succeed)
+			}
+			if launched == nil {
+				t.Fatal("Launch returned no handle")
+			}
+			if err := launched.Kill(context.Background()); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+			if err := launched.workers.WaitContext(testContext(t)); err != nil {
+				t.Fatalf("%d launch workers still run after the backend is gone: %v", launched.workers.Members(), err)
+			}
+		})
 	}
 }
 
