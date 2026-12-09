@@ -147,6 +147,14 @@ func TestDetailsMissingIsTheIssuesOwnNotFound(t *testing.T) {
 // issue ID is refused before any request.
 func TestDetailsFailures(t *testing.T) {
 	f, p := detailSite(t, 1)
+	for _, ids := range [][]tracker.IssueID{{"10001", "10001"}, {"WEB-1"}} {
+		if _, err := p.Details(t.Context(), ids); !errors.Is(err, tracker.ErrInvalidInput) {
+			t.Errorf("%v: %v", ids, err)
+		}
+	}
+	if got := f.Requests(); len(got) != 0 {
+		t.Errorf("refused calls sent %v", got)
+	}
 	f.On("GET", "/rest/api/3/issue/20001", jiratest.Reply(http.StatusInternalServerError, `{"errorMessages":["test"]}`))
 	// The comments asked for beside the issue: their answer never decides
 	// a read whose issue failed.
@@ -154,14 +162,5 @@ func TestDetailsFailures(t *testing.T) {
 	f.On("GET", "/rest/api/3/issue/20001/remotelink", jiratest.Reply(http.StatusNotFound, notFoundJSON))
 	if _, err := p.Details(t.Context(), []tracker.IssueID{"10001", "20001"}); err == nil || !isStatus(err, http.StatusInternalServerError) {
 		t.Fatalf("a failed read: %v", err)
-	}
-	before := len(f.Requests())
-	for _, ids := range [][]tracker.IssueID{{"10001", "10001"}, {"WEB-1"}} {
-		if _, err := p.Details(t.Context(), ids); !errors.Is(err, tracker.ErrInvalidInput) {
-			t.Errorf("%v: %v", ids, err)
-		}
-	}
-	if got := f.Requests()[before:]; len(got) != 0 {
-		t.Errorf("refused calls sent %v", got)
 	}
 }
