@@ -132,9 +132,11 @@ export function trackerBoardListsChanged(backend: BackendKey): void {
 }
 
 /** Runs `listener` on every `tracker:setup_updated` from a computer: some
- * project's tracker setup there changed as it is stored. */
-export function onTrackerSetupUpdated(listener: (backend: BackendKey) => void): void {
+ * project's tracker setup there changed as it is stored. The returned
+ * function stops it. */
+export function onTrackerSetupUpdated(listener: (backend: BackendKey) => void): () => void {
   setupUpdated.add(listener);
+  return () => { setupUpdated.delete(listener); };
 }
 
 /** A `tracker:setup_updated` frame from `backend`. */

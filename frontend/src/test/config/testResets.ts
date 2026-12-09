@@ -78,9 +78,6 @@ export const POSTURE: readonly Step[] = [
   // every connection-gated store. A test that cares about an outage drives it.
   step<typeof TransportStatus, '__setTransportStatusForTest'>('src/lib/stores/transportStatus.svelte.ts', '__setTransportStatusForTest', (set) =>
     set({ status: 'connected', nextAttemptAt: null })),
-  // No socket in a unit test ever says hello; a test that needs one states
-  // it, and the next test starts without it.
-  step<typeof TransportStatus, '__setTransportHelloForTest'>('src/lib/stores/transportStatus.svelte.ts', '__setTransportHelloForTest', (set) => set(null)),
   // With no bootstrap fetch nothing resolves the page's grants, and scopes.ts
   // throws in test mode on a read before they resolve. Pin the embedded
   // webview's answer: the owner's own screen, every scope.

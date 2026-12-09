@@ -19,6 +19,7 @@
   "lib/stores/sendQueue.svelte.ts|collection|sendsPendingAnswerListeners",
   "lib/stores/sounds.svelte.ts|collection|listeners",
   "lib/stores/standingAgentEnded.ts|binding|observers",
+  "lib/stores/threads.svelte.ts|binding|threadRemovedObservers",
   "lib/stores/ticketPanes.svelte.ts|collection|changeListeners",
   "lib/stores/toolPanes.svelte.ts|binding|closeSettingsSurface",
   "lib/stores/toolPanes.svelte.ts|binding|closedObservers",

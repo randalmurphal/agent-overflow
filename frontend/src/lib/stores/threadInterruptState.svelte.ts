@@ -4,17 +4,19 @@
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { createStore } from '../utils/store.svelte';
+import { createSequence } from '../utils/sequence';
 
 const store = createStore();
 const pendingByThread = createKeyedSignalRegistry<number>(0);
 store.onReset(() => pendingByThread.reset());
 const pendingThreads = store.collection(new Set<string>());
-const nextToken = store.value(() => 0);
+// Outside the store: a token begun before a reset must not match one after it.
+const tokens = createSequence();
 
 /** Claim the one interrupt transaction allowed on a thread. */
 export function beginThreadInterrupt(threadId: string): number | null {
   if (!threadId || pendingByThread.get(threadId) !== 0) return null;
-  const token = ++nextToken.current;
+  const token = tokens.next();
   pendingThreads.add(threadId);
   pendingByThread.set(threadId, token);
   return token;

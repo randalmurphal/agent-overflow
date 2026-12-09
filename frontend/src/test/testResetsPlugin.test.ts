@@ -81,9 +81,9 @@ describe('registration', () => {
     evaluate(line!, { __setTransportStatusForTest: 1, __setTransportHelloForTest: 5, resetOtherForTest: 3, transportStatus: 4 }, {
       loaded: (...args: unknown[]) => seen.push(args),
     });
-    // The step's exports, and the reset that runs by name; not the module's
+    // The step's export, and the reset that runs by name; not the module's
     // other exports.
-    expect(seen).toEqual([[key, { resetOtherForTest: 3, __setTransportStatusForTest: 1, __setTransportHelloForTest: 5 }, ['resetOtherForTest']]]);
+    expect(seen).toEqual([[key, { resetOtherForTest: 3, __setTransportStatusForTest: 1 }, ['resetOtherForTest']]]);
   });
 
   it('has a source module without resets say when it has loaded, and leaves a package alone', () => {

@@ -2,7 +2,7 @@
 // §3.4). A gap carries no entity key, so the only safe answer is to
 // forget what we claimed to know about the backend's counters — in every
 // tier that holds a stamp, not just the registry.
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { applyTransportGap } from './eventsTransportGap';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import type { TransportHello } from '../transport/wsClient';
@@ -1326,7 +1326,7 @@ describe('transport gap — targeted surface recovery', () => {
   it('keybindings:updated and tracker:setup_updated run targeted recovery without a blanket refresh', async () => {
     const kb = setBindingMock('GetKeybindings', async () => ({ bindings: {}, warnings: [] }));
     const trackerSeen: string[] = [];
-    onTrackerSetupUpdated((backend) => trackerSeen.push(backend));
+    onTestFinished(onTrackerSetupUpdated((backend) => trackerSeen.push(backend)));
 
     applyTransportGap({ channel: 'keybindings:updated', seq: 1 });
     applyTransportGap({ channel: 'tracker:setup_updated', seq: 2 });

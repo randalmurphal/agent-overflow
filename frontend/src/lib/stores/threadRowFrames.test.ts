@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/models';
+import { resetRegistry } from '../../test/resetRegistry';
 import {
   forgetThreadRowFrames,
   noteThreadPatchFrame,
@@ -7,6 +8,7 @@ import {
   threadFramedSince,
   threadReplyRow,
   threadRowFrameMark,
+  threadRowFramedSince,
 } from './threadRowFrames';
 
 // The sequence is process-wide and only grows, so a mark taken in one test
@@ -86,5 +88,16 @@ describe('threadFramedSince', () => {
     expect(threadFramedSince('t-framed', later)).toBe(false);
     noteThreadRowFrame('t-framed');
     expect(threadFramedSince('t-framed', later)).toBe(true);
+  });
+});
+
+describe('across a reset', () => {
+  it('counts a frame recorded after the reset as newer than a mark taken before it', async () => {
+    noteThreadRowFrame('t-reset-a');
+    noteThreadRowFrame('t-reset-b');
+    const mark = threadRowFrameMark();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    noteThreadRowFrame('t-reset-a');
+    expect(threadRowFramedSince('t-reset-a', mark)).toBe(true);
   });
 });

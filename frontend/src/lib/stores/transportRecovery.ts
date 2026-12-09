@@ -26,8 +26,6 @@ interface Recovery {
   resumed: boolean;
 }
 const store = createStore();
-// A recovery a reset drops ends nothing: `complete` checks it is still the
-// backend's before it publishes.
 const active = store.collection(new Map<BackendKey, Recovery>());
 
 function cancel(backend: BackendKey): void {
@@ -35,6 +33,13 @@ function cancel(backend: BackendKey): void {
   active.delete(backend);
   recovery?.rejectReplay(new DisconnectedError('connection changed during conversation recovery'));
 }
+
+// A reset ends every recovery as a connection change does, so a read waiting
+// on its fence goes on; `complete` checks a recovery is still the backend's
+// before it publishes.
+store.onReset(() => {
+  for (const backend of active.keys()) cancel(backend);
+});
 
 function publish(backend: BackendKey, phase: RecoveryPhase): void {
   for (const listener of listeners) {

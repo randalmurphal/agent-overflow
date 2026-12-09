@@ -135,8 +135,11 @@ export async function askAboutTicket(t: TicketWriteContext, project: string): Pr
   const mark = threadRowFrameMark();
   try {
     const made = await StartTicketThread(project, { connectionId: t.ref.connection, issueId: t.ref.issue, origin: 'ask' });
+    // A reset since the Ask began ended it: it lists, opens and says nothing.
+    if (signal.aborted) return;
     await openTicketThread(prependThreadReply(made, mark));
   } catch (err) {
+    if (signal.aborted) return;
     addErrorToast(`Could not start a thread on ${t.label}: ${userFacingError(err)}`, err);
   } finally {
     // After a reset the guard of the key is a later Ask's.

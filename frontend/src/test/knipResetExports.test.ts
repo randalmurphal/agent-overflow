@@ -32,7 +32,7 @@ describe('dropCalledByName', () => {
     expect(options.counters.exports).toBe(4);
   });
 
-  it('exempts the exports a between-test step names, whatever their arguments', async () => {
+  it('exempts the export a between-test step names, whatever its arguments, and no other', async () => {
     const file = `${ROOT}/src/lib/stores/transportStatus.svelte.ts`;
     const names = ['__setTransportStatusForTest', '__setTransportHelloForTest', 'count'];
     const options = {
@@ -44,8 +44,8 @@ describe('dropCalledByName', () => {
       'export function __setTransportHelloForTest(next: unknown, backend?: string): void {}',
       'export function count(): number { return 0; }',
     ].join('\n'));
-    expect(Object.keys(options.issues.exports[file])).toEqual(['count']);
-    expect(options.counters.exports).toBe(1);
+    expect(Object.keys(options.issues.exports[file])).toEqual(['__setTransportHelloForTest', 'count']);
+    expect(options.counters.exports).toBe(2);
   });
 
   it('keeps reporting an exported store nothing imports', async () => {

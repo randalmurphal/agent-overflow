@@ -467,6 +467,29 @@ describe('worktree intent materialization', () => {
     expect(isWorktreeIntentApplying(source.id)).toBe(false);
   });
 
+  it('applies nothing from the answer of a mutation begun before a reset', async () => {
+    const source = thread();
+    setThreadEnvMode(source, 'new-worktree');
+    let answerStale!: (row: Thread) => void;
+    setBindingMock('AttachThreadWorktree', () => new Promise<Thread>((resolve) => { answerStale = resolve; }));
+    const stale = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    setThreadEnvMode(source, 'new-worktree');
+    let answerFresh!: (row: Thread) => void;
+    setBindingMock('AttachThreadWorktree', () => new Promise<Thread>((resolve) => { answerFresh = resolve; }));
+    const fresh = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+
+    answerStale(moved(source));
+    expect(await stale).toBeNull();
+    expect(worktreeIntentForThread(source).mode).toBe('new-worktree');
+    expect(isWorktreeIntentApplying(source.id)).toBe(true);
+
+    answerFresh(moved(source));
+    expect(await fresh).not.toBeNull();
+    expect(isWorktreeIntentApplying(source.id)).toBe(false);
+  });
+
   it('retries after a failed mutation instead of caching the rejection', async () => {
     const source = thread();
     setThreadEnvMode(source, 'new-worktree');

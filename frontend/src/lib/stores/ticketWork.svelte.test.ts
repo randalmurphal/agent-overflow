@@ -242,6 +242,22 @@ describe('Ask', () => {
     await fresh;
     expect(ticketAskPending('WEB-1')).toBe(false);
   });
+
+  it('lists, opens and says nothing for an Ask a reset ended, whatever it answers', async () => {
+    const answers: Array<{ resolve: (row: Thread) => void; reject: (err: unknown) => void }> = [];
+    setBindingMock('StartTicketThread', () => new Promise<Thread>((resolve, reject) => { answers.push({ resolve, reject }); }));
+    const made = askAboutTicket({ key: 'WEB-1', ref: REF, label: 'WEB-1' }, 'p1');
+    const refused = askAboutTicket({ key: 'WEB-2', ref: { ...REF, issue: '10102' }, label: 'WEB-2' }, 'p1');
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+
+    answers[0].resolve(thread('t-stale'));
+    answers[1].reject(new TransportError('internal', 'stale'));
+    await Promise.all([made, refused]);
+    expect(getThreadById('t-stale')).toBeUndefined();
+    expect(mounted('t-stale')).toBe(false);
+    expect(getToasts()).toEqual([]);
+  });
 });
 
 describe('Start work', () => {

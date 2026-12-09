@@ -1497,6 +1497,9 @@ async function openCard(view: ReturnType<typeof mount>, issue: string): Promise<
   await view.findAllByTestId('issues-card');
   const card = view.getAllByTestId('issues-card').find((c) => c.dataset.issue === issue)!;
   await fireEvent.click(within(card).getByTestId('issues-card-open'));
+  // The ticket screen loads on the first open; wait for its module, which a
+  // cold load under a busy machine can take past the render wait below.
+  await import('./TicketScreen.svelte');
   return waitFor(() => {
     const screen = view.getByTestId('ticket-screen');
     expect(screen.dataset.issue).toBe(issue);

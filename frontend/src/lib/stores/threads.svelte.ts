@@ -251,18 +251,19 @@ export function prependThreadReply(reply: Thread, mark: number): Thread {
   return row;
 }
 
-// Observers subscribe on first use, on their own store's lifetime, so a
-// reset that empties the list loses none that outlives it.
-const threadRemovedObservers = store.value<ReadonlyArray<(id: string) => void>>(() => []);
+// Other modules' stores subscribe here and remove their observer at their
+// own reset, so this store's reset keeps the list: a restart of this store
+// alone must not drop an observer another store still holds.
+let threadRemovedObservers: ReadonlyArray<(id: string) => void> = [];
 
 /**
  * Run `observer` after every `removeThread`: the thread was deleted or
  * archived, so per-thread state kept outside this store must go with it.
  */
 export function addThreadRemovedObserver(observer: (id: string) => void): () => void {
-  threadRemovedObservers.current = [...threadRemovedObservers.current, observer];
+  threadRemovedObservers = [...threadRemovedObservers, observer];
   return () => {
-    threadRemovedObservers.current = threadRemovedObservers.current.filter((existing) => existing !== observer);
+    threadRemovedObservers = threadRemovedObservers.filter((existing) => existing !== observer);
   };
 }
 
@@ -305,7 +306,7 @@ function removeThreadInternal(id: string, permanent: boolean): void {
   clearActiveDiffReviewSourceForThread(id);
   forgetLiveUsageSnapshot(id);
   releaseThreadTerminalState(id);
-  for (const observer of threadRemovedObservers.current) observer(id);
+  for (const observer of threadRemovedObservers) observer(id);
 }
 
 /**

@@ -45,7 +45,13 @@ import { createStore } from '../utils/store.svelte';
 const DISCONNECTED: TransportStatusSnapshot = { status: 'disconnected', nextAttemptAt: null };
 
 const store = createStore();
-const snapshot = store.raw<TransportStatusSnapshot>(() => DISCONNECTED);
+// One box per attached backend. Home is mirrored into it as well as into
+// `snapshot` below, so a surface that asks by id gets the same answer the
+// banner does rather than a second, subtly-later copy.
+const statusByBackend = createKeyedSignalRegistry<TransportStatusSnapshot>(DISCONNECTED);
+// Home's connection is the page's own socket, which outlives a reset, so the
+// reset keeps home's box (below) and the snapshot restores from it.
+const snapshot = store.raw<TransportStatusSnapshot>(() => statusByBackend.get(HOME_BACKEND));
 
 type TransportStatusListener = (snapshot: TransportStatusSnapshot) => void;
 
@@ -67,10 +73,6 @@ export function getTransportStatus(): TransportStatusSnapshot {
 // Per-backend status
 // ---------------------------------------------------------------------------
 
-// One box per attached backend. Home is mirrored into it as well as into
-// `snapshot` above, so a surface that asks by id gets the same answer the
-// banner does rather than a second, subtly-later copy.
-const statusByBackend = createKeyedSignalRegistry<TransportStatusSnapshot>(DISCONNECTED);
 // The same shape for the hello frame, and for the same reason: it is one
 // fact per connection, and the shell's bundle sync reads every attached
 // backend's rather than home's alone.
@@ -106,6 +108,17 @@ export { UNREACHABLE_SETTLE_MS };
 const unreachableSettled = createKeyedSignalRegistry<boolean>(false);
 /** Each computer's armed settle timer, as its release. */
 const settleTimers = store.collection(new Map<BackendKey, () => void>());
+// A reset forgets every hello and settled outage, and the status of every
+// computer but home, silently: a status edge here would reach every
+// listener as a reconnect. The subscriptions stay: they follow the attached
+// backends, whose next edge fills the boxes again.
+store.onReset(() => {
+  const home = statusByBackend.get(HOME_BACKEND);
+  statusByBackend.reset();
+  statusByBackend.set(HOME_BACKEND, home);
+  helloByBackend.reset();
+  unreachableSettled.reset();
+});
 
 function trackReachability(id: BackendKey, next: TransportStatusSnapshot): void {
   if (!isTransportOutage(next.status)) {

@@ -19,6 +19,7 @@
 // so an answer that says ready replaces a held row that says preparing.
 import type { Thread } from '../types/models';
 import { createStore } from '../utils/store.svelte';
+import { createSequence } from '../utils/sequence';
 
 type PatchedField = 'title' | 'model' | 'sessionRef';
 
@@ -32,7 +33,9 @@ interface ThreadFrames {
 }
 
 const store = createStore();
-const sequence = store.value(() => 0);
+// Outside the store: a mark taken before a reset must not pass a frame
+// recorded after it.
+const sequence = createSequence();
 // One entry per thread a row-changing frame named, dropped when the thread
 // is deleted: a deleted row has no surface left for a reply to reach.
 const framesByThread = store.collection(new Map<string, ThreadFrames>());
@@ -45,7 +48,7 @@ export function threadRowFrameMark(): number {
 /** Records a frame carrying the thread's whole row (full, listed, unlisted). */
 export function noteThreadRowFrame(threadId: string): void {
   const frames = framesFor(threadId);
-  frames.row = ++sequence.current;
+  frames.row = sequence.next();
 }
 
 /** Records a patch frame. An activity-only patch changes no row field. */
@@ -54,7 +57,7 @@ export function noteThreadPatchFrame(threadId: string, patch: Partial<Record<Pat
   for (const field of PATCHED_FIELDS) {
     if (patch[field] === undefined) continue;
     frames ??= framesFor(threadId);
-    frames.fields[field] = ++sequence.current;
+    frames.fields[field] = sequence.next();
   }
 }
 

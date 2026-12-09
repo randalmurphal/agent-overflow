@@ -148,6 +148,7 @@ async function runThreadMutation(
   opts: MaterializeWorktreeIntentOnThreadOptions,
 ): Promise<Thread | null> {
   const { targetThread, intent } = opts;
+  const { signal } = store.lifetime;
   let updated: Thread | null = null;
   const mark = threadRowFrameMark();
   if (intent.mode === 'new-worktree' && intent.creatingBranch) {
@@ -193,7 +194,9 @@ async function runThreadMutation(
     warnLeftBehind(state);
     updated = (await GetThread(targetThread.id)) as Thread | null;
   }
-  if (!updated) return null;
+  // A reset since the call began ended this mutation: its answer must not
+  // clear the intent a mutation begun after the reset staged.
+  if (!updated || signal.aborted) return null;
 
   // The store may keep a row from a frame that arrived during the call, and
   // that frame can predate this write (a creation echo that trails its own
