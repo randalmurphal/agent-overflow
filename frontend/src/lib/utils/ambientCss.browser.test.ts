@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // The real stylesheet: these tests exist to prove app.css's ambient
 // keyframes still render the waveforms the tables below specify.
 import '../../app.css';
@@ -293,6 +293,58 @@ describe('startAmbientPhase', () => {
     expect(elapsed, 'aligning 400 indicators').toBeLessThan(2500);
   });
 
+  // Every element app.css runs an ambient keyframe on, already running when
+  // the aligner installs. Each is parked half a period off the wall-clock
+  // beat first, so only the install sweep can put it on the beat.
+  it.each([
+    ['animate-pulse', '<span class="animate-pulse"></span>', 'ambient-pulse'],
+    ['stepped-spin', '<svg class="stepped-spin"></svg>', 'ambient-spin'],
+    ['working-led', '<span class="working-leds"><span class="working-led"></span></span>', 'ambient-led'],
+    [
+      'working-sprite-strip',
+      '<span class="working-sprite-strip" style="animation:working-sprite-run 1000ms steps(4) infinite"></span>',
+      'working-sprite-run',
+    ],
+  ])('the install sweep aligns a running %s', (kind, html, name) => {
+    const host = mount(html);
+    const el = host.querySelector(`.${kind}`) ?? host;
+    const animation = animationOf(el, name);
+    const duration = animation.effect!.getComputedTiming().duration as number;
+    const wallPhase = (): number => Date.now() % duration;
+    animation.currentTime = (wallPhase() + duration / 2) % duration;
+    const offBeat = (): number => {
+      const apart = Math.abs((animation.currentTime as number) % duration - wallPhase());
+      return Math.min(apart, duration - apart);
+    };
+    expect(offBeat()).toBeGreaterThan(duration / 4);
+
+    stop = startAmbientPhase();
+    expect(offBeat(), `${name} left off the wall-clock beat at install`).toBeLessThan(AMBIENT_SLOT_MS);
+  });
+
+  it('aligns new indicators without reading every animation in the document', async () => {
+    const getAnimations = vi.spyOn(document, 'getAnimations');
+    cleanup.push(() => getAnimations.mockRestore());
+    stop = startAmbientPhase();
+    const reference = animationOf(mount('<svg class="stepped-spin"></svg>'), 'ambient-spin');
+    await new Promise((r) => setTimeout(r, 320));
+    const host = mount('<div></div>');
+    host.innerHTML = '<svg class="stepped-spin" width="2" height="2"></svg>'.repeat(3);
+    const animations = [...host.children].map((el) => animationOf(el, 'ambient-spin'));
+    const phase = (animation: Animation): number =>
+      ((((animation.currentTime as number) % 1500) + 1500) % 1500);
+    const offBeat = (animation: Animation): boolean => {
+      const apart = Math.abs(phase(animation) - phase(reference));
+      return Math.min(apart, 1500 - apart) >= AMBIENT_SLOT_MS;
+    };
+    const deadline = performance.now() + 2000;
+    while (animations.some(offBeat) && performance.now() < deadline) {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    expect(animations.filter(offBeat).length, 'spinners off the reference beat').toBe(0);
+    expect(getAnimations).not.toHaveBeenCalled();
+  });
+
   // A long period makes the two outcomes unmistakable: an untouched
   // animation starts NOW, an aligned one is rewound by Date.now() % 60000
   // — on average half a minute earlier.
@@ -304,6 +356,12 @@ describe('startAmbientPhase', () => {
     ).toBeGreaterThan(startedAt - 250);
   };
 
+  const nextFrame = (): Promise<void> => new Promise((resolve) => requestAnimationFrame(() => resolve()));
+  // Two spinners around the foreign element, so the one subtree read that
+  // aligns them also hands the aligner the foreign animation.
+  const besideSpinners = (inner: string): HTMLElement =>
+    mount(`<div><svg class="stepped-spin"></svg>${inner}<svg class="stepped-spin"></svg></div>`);
+
   it('leaves a foreign CSS animation alone', async () => {
     const style = document.createElement('style');
     style.textContent = '@keyframes not-ours { to { opacity: 0; } }';
@@ -312,10 +370,13 @@ describe('startAmbientPhase', () => {
     stop = startAmbientPhase();
 
     const startedAt = document.timeline.currentTime as number;
-    const el = mount(`<span style="animation: not-ours ${FOREIGN_MS}ms linear infinite"></span>`);
-    await new Promise((r) => setTimeout(r, 60));
-    const animation = el.getAnimations()[0]!;
+    const host = besideSpinners(`<span style="animation: not-ours ${FOREIGN_MS}ms linear infinite"></span>`);
+    const animation = host.querySelector('span')!.getAnimations()[0]!;
     expect((animation as CSSAnimation).animationName).toBe('not-ours');
+    // Started, and the frame that delivers `animationstart` has run its pass.
+    await animation.ready;
+    await nextFrame();
+    await nextFrame();
     untouched(animation, startedAt);
   });
 
@@ -323,19 +384,18 @@ describe('startAmbientPhase', () => {
     // svelte's FLIP/transitions drive sidebar rows this way. A script animation
     // has no `animationName` at all, so a name check that only rejects
     // KNOWN-foreign strings would rewind it mid-flight.
-    const el = mount('<span></span>');
+    const host = besideSpinners('<span></span>');
     const startedAt = document.timeline.currentTime as number;
-    const animation = el.animate([{ opacity: 1 }, { opacity: 0 }], {
+    const animation = host.querySelector('span')!.animate([{ opacity: 1 }, { opacity: 0 }], {
       duration: FOREIGN_MS,
       iterations: Infinity,
     });
     cleanup.push(() => animation.cancel());
-    await new Promise((r) => setTimeout(r, 20));
+    await animation.ready;
 
     // Installed AFTER it starts: the install sweep is the path that sees
     // animations no `animationstart` of ours ever fired for.
     stop = startAmbientPhase();
-    await new Promise((r) => setTimeout(r, 40));
     untouched(animation, startedAt);
   });
 

@@ -34,6 +34,11 @@
 // pane skips the attempt WITHOUT stamping the floor, so the trim lands
 // on the first check after the reader has actually seen the stream.
 //
+// The same quiet window releases cold frontend caches on every platform
+// (`trimColdCaches`). Only Windows WebView2 has the CDP relay for the
+// forced GC; elsewhere the backend answers "unsupported" and the cache
+// release alone remains, collected by the engine's own incremental GC.
+//
 // Cost while active: four passive listeners doing one timestamp
 // assignment, and one comparison every few seconds. No per-event
 // allocation, no reactive state.
@@ -72,36 +77,51 @@ export const IDLE_TRIM_CHECK_MS = 5_000;
 const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const;
 
 /**
- * Install the idle detector. The desktop's own screen only: a `--connect`
- * client's or a remote browser's idleness says nothing about the desktop
- * renderer, and the trim RPC is host-scoped anyway — a session that still
- * gets the method refused disarms itself permanently. Returns an
- * idempotent stop that removes every listener and timer.
+ * Install the idle detector. Two legs share it:
+ *
+ * - The passive leg runs on every page: the first quiet check after new
+ *   input releases cold frontend caches (`trimColdCaches`, well under a
+ *   millisecond) so the engine's own incremental GC reclaims them. It
+ *   forces nothing.
+ * - The GC leg asks the backend for a forced memory-reducing GC. Only the
+ *   desktop's own screen sends it: a `--connect` client's or a remote
+ *   browser's idleness says nothing about the desktop renderer, and the
+ *   RPC is host-scoped. A backend that answers "unsupported" (no CDP relay:
+ *   macOS, Linux) or refuses the method turns the GC leg off for the page;
+ *   the passive leg stays armed.
+ *
+ * Returns an idempotent stop that removes every listener and timer.
  */
 export function startIdleMemoryTrim(): () => void {
-  // Two axes, both needed. `runMode` is the process-boot fact: a --connect
-  // stub trims the wrong renderer. Host presence is authorization, and a
-  // remote LAN browser boots with mode 'local' too, so only the manifest's
-  // locality marks it. Both are fixed for the page's lifetime, so this is
-  // a one-time decision, but NOT a mount-time one: the manifest is fetched
-  // by the WS client, which connects after App mounts. Reading
-  // `hasScope('host')` here answered the placeholder "no" and made the
-  // trim a permanent no-op on the merged build (2026-09-03: zero renderer
-  // GCs in an hour, ~50MB of idle renderer growth). Wait for the answer.
-  if (runMode() !== 'local') return () => {};
   const life = createLifetime();
-  // A stop before the answer leaves `life` disposed, and installing on a
-  // disposed lifetime acquires nothing.
-  void pageGrantsResolved().then(() => {
-    if (hasScope('host')) installIdleMemoryTrim(life);
-  });
+  // Two axes decide the GC leg, both needed. `runMode` is the process-boot
+  // fact: a --connect stub trims the wrong renderer. Host presence is
+  // authorization, and a remote LAN browser boots with mode 'local' too, so
+  // only the manifest's locality marks it. The manifest is fetched by the
+  // WS client, which connects after App mounts, so `hasScope('host')` read
+  // now would answer the placeholder "no" (2026-09-03: zero renderer GCs in
+  // an hour on the merged build). Until the answer lands the detector
+  // waits, so a GC-capable page keeps its trim-then-GC pairing.
+  const gc: GcLeg = { state: runMode() === 'local' ? 'pending' : 'off' };
+  if (gc.state === 'pending') {
+    void pageGrantsResolved().then(() => {
+      gc.state = hasScope('host') ? 'on' : 'off';
+    });
+  }
+  installIdleMemoryTrim(life, gc);
   return life.dispose;
+}
+
+/** Whether this page sends the GC request. `pending` until the manifest
+ * answers locality; `off` for good once it says no or the backend refuses. */
+interface GcLeg {
+  state: 'pending' | 'on' | 'off';
 }
 
 const INPUT_LISTENER_OPTIONS = { passive: true, capture: true };
 
-/** Runs until `life` is disposed, by the caller or by a refusal that disarms it. */
-function installIdleMemoryTrim(life: Lifetime): void {
+/** Runs until `life` is disposed. */
+function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
   let lastInputAt = Date.now();
   let lastAttemptAt = 0;
   let lastLocalTrimAt = 0;
@@ -122,12 +142,25 @@ function installIdleMemoryTrim(life: Lifetime): void {
     life.listen(window, name, onInput, INPUT_LISTENER_OPTIONS);
   }
 
+  // Local cache trims are gated on input since the last LOCAL trim (not
+  // backend acceptance) so long active turns returning skipped-active-turn
+  // and overnight idle never repeat cache trimmers without new user input.
+  const localTrimDue = (now: number): boolean =>
+    (lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt)
+    && now - lastLocalTrimAt >= IDLE_TRIM_REATTEMPT_MS;
+  // With the GC leg on, a local trim only ever runs paired with a request,
+  // so the request's pacing decides when a check proceeds.
+  const due = (now: number): boolean => {
+    if (gc.state === 'pending') return false;
+    if (gc.state === 'off') return localTrimDue(now);
+    return now >= retryAfterAt && now - lastAttemptAt >= IDLE_TRIM_REATTEMPT_MS;
+  };
+
   const check = async () => {
     if (document.hidden || inFlight) return;
     let now = Date.now();
     if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
-    if (now < retryAfterAt) return;
-    if (now - lastAttemptAt < IDLE_TRIM_REATTEMPT_MS) return;
+    if (!due(now)) return;
     // A pane mid-reveal means the reader is watching motion; a GC stall
     // there is a visible stutter, not an invisible pause. Skip WITHOUT
     // stamping the floor so the next 5s check retries — the trim lands
@@ -140,21 +173,18 @@ function installIdleMemoryTrim(life: Lifetime): void {
     // the stamp must be the send time, not the pre-await time.
     now = Date.now();
     if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
-    if (now < retryAfterAt || now - lastAttemptAt < IDLE_TRIM_REATTEMPT_MS) return;
-    inFlight = true;
-    const inputSinceLastTrim = lastInputAt >= lastTrimAcceptedAt;
-    const inputSinceLastLocalTrim = lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt;
+    if (!due(now)) return;
     // Release cold unretained frontend caches BEFORE sending the trim RPC so
     // the objects are already unreachable when the backend emits webview:trim
     // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
     // cache trimmers after input resumes or the lifetime is disposed).
-    // Gate on input since the last LOCAL trim (not backend acceptance) so long
-    // active turns returning skipped-active-turn and overnight idle never
-    // repeat cache trimmers without new user input.
-    if (inputSinceLastLocalTrim && now - lastLocalTrimAt >= IDLE_TRIM_REATTEMPT_MS) {
+    if (localTrimDue(now)) {
       trimColdCaches();
       lastLocalTrimAt = now;
     }
+    if (gc.state !== 'on') return;
+    inFlight = true;
+    const inputSinceLastTrim = lastInputAt >= lastTrimAcceptedAt;
     // Captured before the round trip so input landing DURING it stays
     // "since the last trim" for the next request. `>=` because the idle
     // threshold guarantees the accepted request's own input was seconds
@@ -173,7 +203,9 @@ function installIdleMemoryTrim(life: Lifetime): void {
           // retry promptly once the turn finishes.
           retryAfterAt = Date.now() + IDLE_TRIM_ACTIVE_TURN_RETRY_MS;
         } else if (outcome === 'unsupported') {
-          life.dispose();
+          // No forced GC on this platform (no CDP relay). The passive leg
+          // stays armed.
+          gc.state = 'off';
         } else {
           // 'skipped-no-activity' / 'skipped-recent': honor the normal floor.
           lastAttemptAt = requestedAt;
@@ -182,8 +214,9 @@ function installIdleMemoryTrim(life: Lifetime): void {
       (err: unknown) => {
         inFlight = false;
         if (isMethodUnavailableError(err)) {
-          // Not the desktop webview after all (or an old backend). Final.
-          life.dispose();
+          // Not the desktop webview after all (or an old backend). Final
+          // for the GC leg; the passive leg stays armed.
+          gc.state = 'off';
           return;
         }
         // Transient (reconnect window, timeout): stay armed, the next
