@@ -37,7 +37,7 @@ import { abandonedItemIds } from '../utils/discardedItems';
 const NO_ITEMS: readonly Item[] = Object.freeze([]);
 /** Shared empty error list for the successful commit path. */
 const NO_ERRORS: readonly unknown[] = Object.freeze([]);
-const EMPTY_DISCARDED_IDS: ReadonlySet<string> = new Set<string>();
+const EMPTY_DISCARDED_IDS: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 export interface TimelineCommitOptions {
   disposeDropped?: boolean;

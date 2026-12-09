@@ -1,4 +1,5 @@
 import type { ThreadActionCtx } from './threadRowActions';
+import { createStore } from '../utils/store.svelte';
 
 export type ThreadActionConfirmationKind = 'archive' | 'delete';
 
@@ -7,23 +8,20 @@ export interface ThreadActionConfirmation {
   ctx: ThreadActionCtx;
 }
 
-let pendingConfirmation: ThreadActionConfirmation | null = $state(null);
+const store = createStore();
+const pendingConfirmation = store.raw<ThreadActionConfirmation | null>(() => null);
 
 export function getPendingThreadActionConfirmation(): ThreadActionConfirmation | null {
-  return pendingConfirmation;
+  return pendingConfirmation.current;
 }
 
 export function requestThreadActionConfirmation(
   kind: ThreadActionConfirmationKind,
   ctx: ThreadActionCtx,
 ): void {
-  pendingConfirmation = { kind, ctx };
+  pendingConfirmation.current = { kind, ctx };
 }
 
 export function clearThreadActionConfirmation(): void {
-  pendingConfirmation = null;
-}
-
-export function resetThreadActionConfirmationsForTest(): void {
-  pendingConfirmation = null;
+  pendingConfirmation.current = null;
 }

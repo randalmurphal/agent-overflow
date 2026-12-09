@@ -74,16 +74,15 @@ describe('registration', () => {
     const line = registration(key, [
       'export function __setTransportStatusForTest(status) {}',
       'export function __setTransportHelloForTest(next, backend) {}',
-      'export function resetTransportStatusForTest() {}',
       'export function resetOtherForTest() {}',
       'export function transportStatus() {}',
     ].join('\n'));
     const seen: unknown[] = [];
-    evaluate(line!, { __setTransportStatusForTest: 1, __setTransportHelloForTest: 5, resetTransportStatusForTest: 2, resetOtherForTest: 3, transportStatus: 4 }, {
+    evaluate(line!, { __setTransportStatusForTest: 1, __setTransportHelloForTest: 5, resetOtherForTest: 3, transportStatus: 4 }, {
       loaded: (...args: unknown[]) => seen.push(args),
     });
-    // The step's export, and the reset that runs by name; not the reset
-    // listed as not run between tests, nor the module's other exports.
+    // The step's exports, and the reset that runs by name; not the module's
+    // other exports.
     expect(seen).toEqual([[key, { resetOtherForTest: 3, __setTransportStatusForTest: 1, __setTransportHelloForTest: 5 }, ['resetOtherForTest']]]);
   });
 

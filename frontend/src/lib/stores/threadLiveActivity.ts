@@ -27,6 +27,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { noteThread, threadBackend, threadIdsForBackend } from '../transport/entityIndex';
 import { hasScope } from '../transport/scopes';
+import { createStore } from '../utils/store.svelte';
 import type { ThreadLiveActivity } from '../../../bindings/agent-overflow/internal/app/models';
 import { ListThreadLiveActivity } from './bindings';
 import { compactingRevision, hydrateCompactingState } from './compactingState.svelte';
@@ -92,7 +93,8 @@ interface Reads {
   current: Promise<void> | null;
   queued: Promise<void> | null;
 }
-const readsByBackend = new Map<BackendKey, Reads>();
+const store = createStore();
+const readsByBackend = store.collection(new Map<BackendKey, Reads>());
 onBackendDetached(({ backendId }) => {
   readsByBackend.delete(backendId);
 });

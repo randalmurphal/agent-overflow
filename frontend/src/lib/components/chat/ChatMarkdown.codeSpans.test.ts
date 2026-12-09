@@ -85,7 +85,7 @@ function keywordText(container: HTMLElement): string[] {
 }
 
 import { OBSERVE_SCOPES, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 
 describe('<ChatMarkdown> code-block spans', () => {
   afterEach(() => {
@@ -575,7 +575,6 @@ describe('<ChatMarkdown> code-block spans', () => {
         expect(run).not.toHaveBeenCalled();
       } finally {
         resetToLocalPage();
-        resetToastsForTest();
       }
     });
 
@@ -590,7 +589,6 @@ describe('<ChatMarkdown> code-block spans', () => {
       await waitFor(() => {
         expect(getToasts().map((toast) => toast.message)).toContain('Failed to run the command');
       });
-      resetToastsForTest();
     });
   });
 

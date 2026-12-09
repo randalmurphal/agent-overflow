@@ -139,7 +139,6 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
 
 /** Reset-named exports that do not run by name, each with its reason. */
 export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
-  'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
   'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
   'src/lib/stores/terminalStore.svelte.ts#wiring': 'holds the warm-terminal evictor terminalWarmPool.ts installs when it loads, which it does not install again',
 };

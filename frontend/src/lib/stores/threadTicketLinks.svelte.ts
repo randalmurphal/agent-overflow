@@ -33,6 +33,7 @@ import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import type { BackendKey } from '../transport/backendKey';
 import type { ThreadPane } from './thread.svelte';
 import type { Thread } from '../types/models';
+import { createStore } from '../utils/store.svelte';
 import type { ThreadTicketLink } from '../../../bindings/agent-overflow/internal/store/models';
 
 /** What a thread no computer verifiably holds says, after "so". */
@@ -170,13 +171,14 @@ export interface ThreadTicketFinding {
 }
 
 // The one finder open; a later Link or Change replaces it.
-let finding = $state.raw<ThreadTicketFinding | null>(null);
+const store = createStore();
+const finding = store.raw<ThreadTicketFinding | null>(() => null);
 
 // The panes whose thread a link is being written to, from the pick to the
 // row the computer answers: the composer's empty-draft cleanup waits for
 // it (ticketLinkPending), since a New thread is materialized, empty, before
 // its link lands.
-const linkingPanes = new SvelteMap<string, number>();
+const linkingPanes = store.collection(new SvelteMap<string, number>());
 
 /** Whether a link is being written to the thread pane `paneId` shows;
  * reactive. */
@@ -198,16 +200,16 @@ export function findThreadTicket(thread: Thread, anchor: HTMLElement | undefined
   if (isDraftPlaceholderId(thread.id) && pane?.draftPlaceholder?.id !== thread.id) {
     throw new Error(`findThreadTicket: the New thread ${thread.id} needs the pane that shows it`);
   }
-  finding = { thread, backend, anchor, pane };
+  finding.current = { thread, backend, anchor, pane };
 }
 
 /** The finder open, or null; reactive. */
 export function threadTicketFinding(): ThreadTicketFinding | null {
-  return finding;
+  return finding.current;
 }
 
 export function closeThreadTicketFinder(): void {
-  finding = null;
+  finding.current = null;
 }
 
 /** A ticket as SetThreadTicket names it, with its key for what is said. */
@@ -239,6 +241,7 @@ async function threadToLink(found: ThreadTicketFinding, key: string): Promise<st
 export async function linkThreadTicket(found: ThreadTicketFinding, ticket: ThreadTicketChoice): Promise<void> {
   const key = ticket.key || 'the ticket';
   const paneId = found.pane?.paneId;
+  const { signal } = store.lifetime;
   if (paneId) linkingPanes.set(paneId, (linkingPanes.get(paneId) ?? 0) + 1);
   try {
     const threadId = await threadToLink(found, key);
@@ -250,15 +253,11 @@ export async function linkThreadTicket(found: ThreadTicketFinding, ticket: Threa
   } catch (err) {
     addErrorToast(`The thread was not linked to ${key}: ${userFacingError(err)}`, err);
   } finally {
-    if (paneId) {
+    // A reset since the pick emptied the slots; the count is not this link's.
+    if (paneId && !signal.aborted) {
       const left = (linkingPanes.get(paneId) ?? 1) - 1;
       if (left > 0) linkingPanes.set(paneId, left);
       else linkingPanes.delete(paneId);
     }
   }
-}
-
-export function resetThreadTicketFinderForTest(): void {
-  finding = null;
-  linkingPanes.clear();
 }

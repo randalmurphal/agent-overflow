@@ -7,8 +7,6 @@ import { render } from '@testing-library/svelte';
 import App from '../../App.svelte';
 import { flush, installAnimateShim, installAppDefaults, resetAppState } from './_helpers';
 import { setBindingMock } from '../mocks/bindings-app';
-import { resetCatalogLoadForTest } from '../../lib/stores/catalogLoad.svelte';
-import { resetThreadGroupsForTest } from '../../lib/stores/threadGroups.svelte';
 import type { Thread } from '../../lib/types/models';
 
 beforeAll(installAnimateShim);
@@ -16,8 +14,6 @@ beforeAll(installAnimateShim);
 describe('App integration: sidebar catalog boot', () => {
   beforeEach(() => {
     resetAppState();
-    resetCatalogLoadForTest();
-    resetThreadGroupsForTest();
     installAppDefaults();
   });
 

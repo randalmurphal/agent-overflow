@@ -7,7 +7,6 @@ import {
   entryRecordForTest,
   rememberedRowCountForTest,
   resetEntryListLimit,
-  resetSidebarEntryContinuityForTest,
   revealProject,
   setEntryExpanded,
   setEntryListLimit,
@@ -27,7 +26,7 @@ import {
 import { buildSidebarEntries } from '../components/sidebar/sidebarEntries';
 import { noteProject } from '../transport/entityIndex';
 import { stageBackend } from '../../test/helpers/backends';
-import { listCatalogTreesForTest, resetSidebarCatalogsForTest } from './sidebarCatalogs';
+import { listCatalogTreesForTest } from './sidebarCatalogs';
 import { appStorageGet, hydrateAppStorage, reinitAppStorageForTest } from './appStorage';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { THREAD_PREVIEW_LIMIT } from '../utils/sidebarThreadLimits';
@@ -35,6 +34,7 @@ import { getThreadListVisibleLimit } from './sidebar.svelte';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { detachBackend } from '../transport/backends';
 import type { Project } from '../types/models';
+import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
 
 const REPO = 'github:github.com:1';
 const FORGE = `forge:${REPO}`;
@@ -73,7 +73,7 @@ beforeEach(() => {
 });
 
 describe('a row whose key moves', () => {
-  it('keeps its fold and limit when its identity arrives, and keeps them persisted under the new key', () => {
+  it('keeps its fold and limit when its identity arrives, and keeps them persisted under the new key', async () => {
     addOn(HOME_BACKEND, mkProject('p'));
     settle();
     setEntryExpanded('p', false);
@@ -89,7 +89,7 @@ describe('a row whose key moves', () => {
     expect(JSON.parse(appStorageGet(LIMITS_RECORD)!)).toEqual({ [FORGE]: 28 });
 
     // A restart: nothing remembered, the records read back from storage.
-    resetSidebarEntryContinuityForTest();
+    await restartSidebarStores('continuity');
     syncSidebarEntryDisclosureFromAppStorage();
     startSidebarEntryContinuity();
     settle();
@@ -153,11 +153,11 @@ describe('a row whose key moves', () => {
     expect(persistedCollapsed()).toEqual([]);
   });
 
-  it('forgets every row it remembered when it is reset', () => {
+  it('forgets every row it remembered when it is reset', async () => {
     addOn(HOME_BACKEND, mkProject('p'));
     settle();
     expect(groupOf('p').rowKey).toBe('p');
-    resetSidebarEntryContinuityForTest();
+    await restartSidebarStores('continuity');
     // With nothing remembered, the row its identity lands on is a new one.
     updateProjectLocal(mkProject('p', { repositoryID: REPO }));
     expect(groupOf('p').rowKey).toBe(FORGE);
@@ -277,9 +277,9 @@ describe('what it remembers', () => {
     expect(records()).toEqual(KEPT);
   });
 
-  it('keeps the record of an entry whose computer no longer lists', () => {
+  it('keeps the record of an entry whose computer no longer lists', async () => {
     folded('laptop', 'p');
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     listCatalogTreesForTest([HOME_BACKEND]);
     settle();
     expect(sidebarEntryGroups()).toEqual([]);
@@ -322,9 +322,9 @@ describe('what it remembers', () => {
     expect(records()).toEqual({ collapsed: [FORGE], limits: {} });
   });
 
-  it("keeps the record of an entry whose other member, on an unlisted computer, still wears its key", () => {
+  it("keeps the record of an entry whose other member, on an unlisted computer, still wears its key", async () => {
     folded(HOME_BACKEND, 'p');
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     listCatalogTreesForTest([HOME_BACKEND]);
     addOn('laptop', mkProject('q', { repositoryID: REPO }));
     settle();
@@ -398,8 +398,8 @@ describe('a merge and a split', () => {
     expect(entryRecordForTest('p').expanded).toBe(true);
   });
 
-  it('keeps a row its fold when it merges with a checkout whose computer is not listed', () => {
-    resetSidebarCatalogsForTest();
+  it('keeps a row its fold when it merges with a checkout whose computer is not listed', async () => {
+    await restartSidebarStores('sidebarCatalogs');
     listCatalogTreesForTest([HOME_BACKEND]);
     addOn('laptop', mkProject('q', { repositoryID: REPO }));
     addOn(HOME_BACKEND, mkProject('p'));
@@ -554,10 +554,10 @@ describe('the records it keeps', () => {
     expect(entryRecordForTest('proj-stale').expanded).toBe(true);
   });
 
-  it('forgets the in-memory records on reset', () => {
+  it('forgets the in-memory records on reset', async () => {
     setEntryExpanded('p1', false);
     setEntryListLimit('p1', 30);
-    resetSidebarEntryContinuityForTest();
+    await restartSidebarStores('continuity');
     expect(entryRecordForTest('p1')).toEqual({ expanded: true, listLimit: THREAD_PREVIEW_LIMIT });
   });
 });

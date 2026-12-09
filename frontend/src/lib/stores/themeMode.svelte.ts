@@ -21,8 +21,8 @@
 // mermaid consumers. Do not add another listener —
 // read this instead.
 //
-// The listener is attached lazily on first `'system'` read and survives
-// until `teardownThemeModeForTest()` is called. In practice that first read
+// The listener is attached lazily on first `'system'` read and lasts until
+// the store resets. In practice that first read
 // is App.svelte's theme effect at mount (default `mode: 'system'`), i.e.
 // boot, a few ticks after `detectSystemModeOnce()` seeded the cache.
 
@@ -83,7 +83,3 @@ export function getResolvedTheme(): ResolvedTheme {
   return systemMode.current;
 }
 
-/** Used in tests to verify the listener is removed cleanly. */
-export function teardownThemeModeForTest(): void {
-  store.reset();
-}

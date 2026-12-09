@@ -20,9 +20,10 @@ import {
 } from '../../stores/projects.svelte';
 import { noteProject } from '../../transport/entityIndex';
 import { stageBackend } from '../../../test/helpers/backends';
-import { listCatalogTreesForTest, resetSidebarCatalogsForTest } from '../../stores/sidebarCatalogs';
+import { listCatalogTreesForTest } from '../../stores/sidebarCatalogs';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import type { Project } from '../../types/models';
+import { restartSidebarStores } from '../../../test/helpers/sidebarCatalogs';
 
 function mkProject(id: string, overrides: Partial<Project> = {}): Project {
   return {
@@ -94,8 +95,8 @@ describe('buildSidebarEntries', () => {
     expect(sidebarBucketOf('laptop')).toBe(entries[0]!.rowKey);
   });
 
-  it('leaves a computer holding its tree out of every entry', () => {
-    resetSidebarCatalogsForTest();
+  it('leaves a computer holding its tree out of every entry', async () => {
+    await restartSidebarStores('sidebarCatalogs');
     listCatalogTreesForTest([HOME_BACKEND]);
     addOn(HOME_BACKEND, mkProject('home'));
     addOn('laptop', mkProject('held'));
@@ -228,8 +229,8 @@ describe('projectTarget', () => {
   // The scope is over every checkout the client holds: a computer whose tree
   // is still held has its checkout in no entry, and the action does not
   // affect it, so its row comes back when that computer lists.
-  it('says one of several when the other checkout is on a computer the sidebar still holds', () => {
-    resetSidebarCatalogsForTest();
+  it('says one of several when the other checkout is on a computer the sidebar still holds', async () => {
+    await restartSidebarStores('sidebarCatalogs');
     listCatalogTreesForTest([HOME_BACKEND]);
     answer([[HOME_BACKEND, mkProject('home', { repositoryID: REPO }), 3], ['laptop', mkProject('laptop', { repositoryID: REPO }), 5]]);
     const entry = build()[0]!;

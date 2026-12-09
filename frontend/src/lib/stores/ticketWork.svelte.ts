@@ -56,6 +56,7 @@ import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { withBackendTarget } from '../transport/backends';
 import type { Thread } from '../types/models';
 import { userFacingError } from '../utils/userFacingError';
+import { createStore } from '../utils/store.svelte';
 
 /** The Work read of one ticket. */
 export interface TicketWorkRead {
@@ -74,13 +75,14 @@ export interface TicketWorkRead {
 }
 
 interface HeldRead extends TicketWorkRead {
-  readonly request: number;
+  /** The read's identity: a newer read, or one after a reset, is another. */
+  readonly request: object;
   /** The read's search answered, so its stored answer is not shown. */
   readonly searched: boolean;
 }
 
-const reads = new SvelteMap<string, HeldRead>();
-let nextRequest = 0;
+const store = createStore();
+const reads = store.collection(new SvelteMap<string, HeldRead>());
 
 /** The ticket's Work as last read; reactive. */
 export function ticketWork(key: string): TicketWorkRead | null {
@@ -95,10 +97,10 @@ export function ticketWork(key: string): TicketWorkRead | null {
 export async function loadTicketWork(key: string, ref: TrackerTicketRef): Promise<void> {
   const held = reads.get(key);
   if (!hasScope('git:operate', ref.backend)) {
-    reads.set(key, { request: ++nextRequest, work: null, loading: false, searching: false, searched: false, error: null, searchError: null, denied: true });
+    reads.set(key, { request: {}, work: null, loading: false, searching: false, searched: false, error: null, searchError: null, denied: true });
     return;
   }
-  const request = ++nextRequest;
+  const request = {};
   reads.set(key, { request, work: held?.work ?? null, loading: true, searching: true, searched: false, error: null, searchError: null, denied: false });
   const write = (next: (read: HeldRead) => Partial<HeldRead>) => {
     const read = reads.get(key);
@@ -116,7 +118,7 @@ export async function loadTicketWork(key: string, ref: TrackerTicketRef): Promis
   await Promise.all([stored, searched]);
 }
 
-const asking = new SvelteMap<string, true>();
+const asking = store.collection(new SvelteMap<string, true>());
 
 /** An Ask is being made for the ticket; reactive. */
 export function ticketAskPending(key: string): boolean {
@@ -129,6 +131,7 @@ export function ticketAskPending(key: string): boolean {
 export async function askAboutTicket(t: TicketWriteContext, project: string): Promise<void> {
   if (asking.has(t.key)) return;
   asking.set(t.key, true);
+  const signal = store.lifetime.signal;
   const mark = threadRowFrameMark();
   try {
     const made = await StartTicketThread(project, { connectionId: t.ref.connection, issueId: t.ref.issue, origin: 'ask' });
@@ -136,7 +139,8 @@ export async function askAboutTicket(t: TicketWriteContext, project: string): Pr
   } catch (err) {
     addErrorToast(`Could not start a thread on ${t.label}: ${userFacingError(err)}`, err);
   } finally {
-    asking.delete(t.key);
+    // After a reset the guard of the key is a later Ask's.
+    if (!signal.aborted) asking.delete(t.key);
   }
 }
 
@@ -224,7 +228,7 @@ export interface StartWorkRun {
   readonly running: boolean;
 }
 
-const runs = new SvelteMap<string, StartWorkRun>();
+const runs = store.collection(new SvelteMap<string, StartWorkRun>());
 
 /** The ticket's Start work run that has not ended; reactive. */
 export function startWorkRun(key: string): StartWorkRun | null {
@@ -468,10 +472,3 @@ onTrackerTicketClosed((key) => {
   reads.delete(key);
   runs.delete(key);
 });
-
-export function resetTicketWorkForTest(): void {
-  reads.clear();
-  asking.clear();
-  runs.clear();
-  nextRequest = 0;
-}

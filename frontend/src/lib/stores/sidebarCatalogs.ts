@@ -668,10 +668,3 @@ export function listCatalogTreesForTest(backends?: readonly BackendKey[]): void 
   for (const entry of attachedBackends()) if (backends === undefined || backends.includes(entry.id)) listed.set(entry.id, true);
 }
 
-/**
- * Test seam: back to a client that has listed no computer, mid-test, as the
- * sidebar tests' restart does.
- */
-export function resetSidebarCatalogsForTest(): void {
-  store.reset();
-}

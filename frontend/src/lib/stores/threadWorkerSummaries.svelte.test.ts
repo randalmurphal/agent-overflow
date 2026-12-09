@@ -15,6 +15,7 @@ import type { ThreadWorkerSummary, ThreadWorkerSummaryPage } from './bindings';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { detachBackend, takePinnedBackend } from '../transport/backends';
 import { stageBackend } from '../../test/helpers/backends';
+import { resetRegistry } from '../../test/resetRegistry';
 
 function summary(threadId: string, open: number, needYou = 0, background = 0): ThreadWorkerSummary {
   return { threadId, open, background, needYou };
@@ -502,5 +503,52 @@ describe('thread worker summaries', () => {
     await vi.advanceTimersByTimeAsync(500);
     expect(getThreadWorkerCounts('bg-only')).toEqual(counts(0, 0, 0));
     expect(threadWorkerSummaryRetentionForTest().counts).toBe(1);
+  });
+});
+
+describe('thread worker summaries across a reset', () => {
+  it('lands nothing from a read begun before the reset, and ends no read begun after it', async () => {
+    const stale = held<ThreadWorkerSummaryPage>();
+    setBindingMock('ListThreadWorkerSummaries', () => stale.promise);
+    const staleRead = refreshThreadWorkerSummaries();
+    await vi.waitFor(() => expect(getBindingMock('ListThreadWorkerSummaries')).toHaveBeenCalledOnce());
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    const fresh = held<ThreadWorkerSummaryPage>();
+    setBindingMock('ListThreadWorkerSummaries', () => fresh.promise);
+    const freshRead = refreshThreadWorkerSummaries();
+    await vi.waitFor(() => expect(getBindingMock('ListThreadWorkerSummaries')).toHaveBeenCalledOnce());
+
+    stale.answer(page([summary('stale', 2)]));
+    await staleRead;
+    expect(getThreadWorkerCounts('stale')).toEqual(counts(0));
+    expect(threadWorkerSummaryRetentionForTest()).toEqual(EMPTY_RETENTION);
+
+    fresh.answer(page([summary('fresh', 1)]));
+    await freshRead;
+    expect(getThreadWorkerCounts('fresh')).toEqual(counts(1));
+  });
+
+  it('keeps a newer thread read over a bulk read begun before it when a read from before the reset ends', async () => {
+    const stale = held<ThreadWorkerSummaryPage>();
+    setBindingMock('ListThreadWorkerSummaries', () => stale.promise);
+    const staleRead = refreshThreadWorkerSummaries();
+    await vi.waitFor(() => expect(getBindingMock('ListThreadWorkerSummaries')).toHaveBeenCalledOnce());
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    const bulk = held<ThreadWorkerSummaryPage>();
+    setBindingMock('ListThreadWorkerSummaries', () => bulk.promise);
+    const bulkRead = refreshThreadWorkerSummaries();
+    await vi.waitFor(() => expect(getBindingMock('ListThreadWorkerSummaries')).toHaveBeenCalledOnce());
+    const get = setBindingMock('GetThreadWorkerSummary', async (threadId: string) => summary(threadId, 5));
+    applyThreadAgentRowsChanged({ threadId: 'spawner' }, HOME_BACKEND);
+    await vi.waitFor(() => expect(getThreadWorkerCounts('spawner')).toEqual(counts(5)));
+    expect(get).toHaveBeenCalledOnce();
+
+    stale.answer(page([]));
+    await staleRead;
+    bulk.answer(page([summary('spawner', 3)]));
+    await bulkRead;
+    expect(getThreadWorkerCounts('spawner')).toEqual(counts(5));
   });
 });

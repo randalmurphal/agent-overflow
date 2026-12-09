@@ -36,6 +36,7 @@ import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { scopeGrant } from '../transport/scopes';
 import type { BoardChoice } from '../../../bindings/agent-overflow/internal/trackerapp/models';
+import { createStore } from '../utils/store.svelte';
 
 /** A board a project lists, with the computer that lists it. */
 export interface ListedBoardChoice {
@@ -59,25 +60,26 @@ interface Held {
 const READING: ComputerChoices = { kind: 'reading', rows: null };
 const OFFLINE: ComputerChoices = { kind: 'offline', rows: null };
 
-let byComputer = $state.raw<ReadonlyMap<BackendKey, Held>>(new Map());
+const store = createStore();
+const byComputer = store.raw<ReadonlyMap<BackendKey, Held>>(() => new Map());
 // The last read started of each computer, numbered across holds so an
 // answer of a read from an earlier hold never lands.
-const started = new Map<BackendKey, number>();
-let reads = 0;
-let holders = 0;
-let stopEffects: (() => void) | null = null;
+const started = store.collection(new Map<BackendKey, number>());
+const reads = store.value(() => 0);
+const holders = store.value(() => 0);
+const stopEffects = store.value<(() => void) | null>(() => null);
 
 function put(backend: BackendKey, next: Held): void {
-  const map = new Map(byComputer);
+  const map = new Map(byComputer.current);
   map.set(backend, next);
-  byComputer = map;
+  byComputer.current = map;
 }
 
 function drop(backend: BackendKey): void {
-  if (!byComputer.has(backend)) return;
-  const map = new Map(byComputer);
+  if (!byComputer.current.has(backend)) return;
+  const map = new Map(byComputer.current);
   map.delete(backend);
-  byComputer = map;
+  byComputer.current = map;
 }
 
 function grants(backend: BackendKey): boolean {
@@ -85,14 +87,17 @@ function grants(backend: BackendKey): boolean {
 }
 
 async function readComputer(backend: BackendKey): Promise<void> {
-  const mine = ++reads;
+  const mine = ++reads.current;
   started.set(backend, mine);
+  // A reset numbers reads from the start again, so a read begun before it
+  // is ended by it rather than by its number.
+  const signal = store.lifetime.signal;
   try {
     const rows = await withBackendTarget(backend, () => TrackerBoardChoices());
-    if (started.get(backend) === mine) put(backend, { state: { kind: 'answered', rows }, answeredBy: mine });
+    if (!signal.aborted && started.get(backend) === mine) put(backend, { state: { kind: 'answered', rows }, answeredBy: mine });
   } catch (err) {
-    if (started.get(backend) !== mine) return;
-    const was = byComputer.get(backend);
+    if (signal.aborted || started.get(backend) !== mine) return;
+    const was = byComputer.current.get(backend);
     const rows = was?.state.rows ?? null;
     if (isPassiveConnectionFailure(err)) {
       // The reconnect reads it again.
@@ -104,7 +109,7 @@ async function readComputer(backend: BackendKey): Promise<void> {
 }
 
 function readIfHeld(backend: BackendKey): void {
-  if (holders > 0 && grants(backend)) void readComputer(backend);
+  if (holders.current > 0 && grants(backend)) void readComputer(backend);
 }
 
 /**
@@ -114,9 +119,9 @@ function readIfHeld(backend: BackendKey): void {
  * component's setup).
  */
 export function acquireTrackerBoardChoices(): () => void {
-  holders += 1;
-  if (holders === 1) {
-    stopEffects = $effect.root(() => {
+  holders.current += 1;
+  if (holders.current === 1) {
+    stopEffects.current = store.lifetime.add($effect.root(() => {
       // Each computer is read once when it joins the computers that grant
       // tracker:read; the other triggers read it again.
       const seen = new Set<BackendKey>();
@@ -137,18 +142,18 @@ export function acquireTrackerBoardChoices(): () => void {
           }
         });
       });
-    });
+    }));
   }
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    holders -= 1;
-    if (holders > 0) return;
-    stopEffects?.();
-    stopEffects = null;
+    holders.current -= 1;
+    if (holders.current > 0) return;
+    stopEffects.current?.();
+    stopEffects.current = null;
     started.clear();
-    byComputer = new Map();
+    byComputer.current = new Map();
   };
 }
 
@@ -171,7 +176,7 @@ export function trackerBoardChoiceComputers(): readonly { readonly backend: Back
       continue;
     }
     if (!trackersOn(entry.id)) continue;
-    out.push({ backend: entry.id, state: byComputer.get(entry.id)?.state ?? READING });
+    out.push({ backend: entry.id, state: byComputer.current.get(entry.id)?.state ?? READING });
   }
   return out;
 }
@@ -191,7 +196,7 @@ export function trackerBoardChoicesReadStarted(backend: BackendKey): number {
 /** The number of the read whose answer `backend`'s rows are; 0 for none.
  * Reactive. */
 export function trackerBoardChoicesAnsweredBy(backend: BackendKey): number {
-  return byComputer.get(backend)?.answeredBy ?? 0;
+  return byComputer.current.get(backend)?.answeredBy ?? 0;
 }
 
 /** Every listed board, computer by computer in attach order; reactive. */
@@ -213,16 +218,5 @@ onTrackerBoardListsChanged(readIfHeld);
 
 onBackendDetached(({ backendId }) => {
   started.delete(backendId);
-  if (!byComputer.has(backendId)) return;
-  const map = new Map(byComputer);
-  map.delete(backendId);
-  byComputer = map;
+  drop(backendId);
 });
-
-export function resetTrackerBoardChoicesForTest(): void {
-  stopEffects?.();
-  stopEffects = null;
-  holders = 0;
-  started.clear();
-  byComputer = new Map();
-}

@@ -32,9 +32,9 @@ describe('dropCalledByName', () => {
     expect(options.counters.exports).toBe(4);
   });
 
-  it('exempts the export a between-test step names, whatever its arguments, and not a reset testResets.ts keeps out', async () => {
+  it('exempts the exports a between-test step names, whatever their arguments', async () => {
     const file = `${ROOT}/src/lib/stores/transportStatus.svelte.ts`;
-    const names = ['__setTransportStatusForTest', '__setTransportHelloForTest', 'resetTransportStatusForTest'];
+    const names = ['__setTransportStatusForTest', '__setTransportHelloForTest', 'count'];
     const options = {
       counters: { exports: 3 },
       issues: { exports: { [file]: Object.fromEntries(names.map((symbol) => [symbol, { symbol }])) } },
@@ -42,9 +42,9 @@ describe('dropCalledByName', () => {
     await dropCalledByName(options, ROOT, async () => [
       'export function __setTransportStatusForTest(status: unknown): void {}',
       'export function __setTransportHelloForTest(next: unknown, backend?: string): void {}',
-      'export function resetTransportStatusForTest(): void {}',
+      'export function count(): number { return 0; }',
     ].join('\n'));
-    expect(Object.keys(options.issues.exports[file])).toEqual(['resetTransportStatusForTest']);
+    expect(Object.keys(options.issues.exports[file])).toEqual(['count']);
     expect(options.counters.exports).toBe(1);
   });
 

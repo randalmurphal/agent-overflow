@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { resetRegistry } from '../../test/resetRegistry';
 import {
   confirmUnsentMessageRestore,
   hasPendingUnsentMessageConfirmation,
-  resetUnsentMessageConfirmationForTest,
   resolveUnsentMessageConfirmation,
 } from './unsentMessageConfirmation.svelte';
 
@@ -44,7 +44,7 @@ describe('unsent-message confirmation', () => {
 
   it('settles a pending question when the page is torn down', async () => {
     const pending = confirmUnsentMessageRestore();
-    resetUnsentMessageConfirmationForTest();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     // Never left hanging: an awaiting send would otherwise hold its snapshot
     // and its catch branch open forever.
     expect(await pending).toBe(false);

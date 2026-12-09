@@ -25,6 +25,7 @@ import { getSettings } from './settings.svelte';
 import { showableSprites } from '../workingIndicator/select';
 import { retainSpriteImages } from '../workingIndicator/retain';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 const KEY = 'app';
 
@@ -115,7 +116,7 @@ async function fetchCustomWorkingSprites(signal: AbortSignal): Promise<CustomWor
   return result;
 }
 
-const store = createEntityStore<CustomWorkingSprites, void>({
+const library = createEntityStore<CustomWorkingSprites, void>({
   name: 'workingSprites',
   backendForKey: () => usesFrontendAssetLibrary() ? null : '',
   source: async ({ apply, signal }) => {
@@ -126,32 +127,37 @@ const store = createEntityStore<CustomWorkingSprites, void>({
   },
 });
 
-let hold: EntityAttachment<CustomWorkingSprites> | null = null;
-let cancelWatch: (() => void) | null = null;
+const store = createStore();
+const hold = store.value<EntityAttachment<CustomWorkingSprites> | null>(() => null);
+// Drop the entry first, as a fresh module load would, then the hold.
+store.onReset(() => {
+  library.resetForTest();
+  hold.current?.release();
+});
 
 /** Load the list once, lazily. Safe to call from every consumer. */
 export function ensureCustomWorkingSprites(): void {
-  if (hold !== null) return;
+  if (hold.current !== null) return;
   // Subscribe with the hold rather than at module load so importing the app
   // graph on the pairing screen never triggers a premature backend connect.
-  cancelWatch = wailsEventOn('spinner:changed', () => {
-    if (!usesFrontendAssetLibrary()) store.invalidate(KEY);
-  });
-  hold = store.attach(KEY, undefined);
+  store.lifetime.add(wailsEventOn('spinner:changed', () => {
+    if (!usesFrontendAssetLibrary()) library.invalidate(KEY);
+  }));
+  hold.current = library.attach(KEY, undefined);
 }
 
 onFrontendAssetsChanged((kind) => {
-  if (kind === 'spinners' && hold !== null && usesFrontendAssetLibrary()) store.invalidate(KEY);
+  if (kind === 'spinners' && hold.current !== null && usesFrontendAssetLibrary()) library.invalidate(KEY);
 });
 
 const EMPTY: CustomWorkingSprites = { dir: '', sprites: [], warnings: [] };
 
 /** Reactive read; empty until the first load resolves. */
 export function peekCustomWorkingSprites(): CustomWorkingSprites {
-  return store.peek(KEY) ?? EMPTY;
+  return library.peek(KEY) ?? EMPTY;
 }
 
-export function customWorkingSpritesError(): string | null { return store.peekError(KEY); }
+export function customWorkingSpritesError(): string | null { return library.peekError(KEY); }
 
 /**
  * Ready the working-indicator sprites before any turn starts, for as long
@@ -177,13 +183,4 @@ export function installWorkingSpriteReadiness(): () => void {
     });
     return () => retainSpriteImages([]);
   });
-}
-
-/** Test seam: drop the entry and the hold, as a fresh module load would. */
-export function __resetCustomWorkingSpritesForTest(): void {
-  cancelWatch?.();
-  cancelWatch = null;
-  store.resetForTest();
-  hold?.release();
-  hold = null;
 }

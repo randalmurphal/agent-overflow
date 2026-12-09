@@ -26,6 +26,7 @@ import { onBackendDetached } from '../transport/backends';
 import { onTransportStatusChange } from './transportStatus.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
+import { createStore } from '../utils/store.svelte';
 
 /** Completion frame of one backend title-generation run. */
 export interface ThreadTitleGenerationEvent {
@@ -34,13 +35,15 @@ export interface ThreadTitleGenerationEvent {
   error: string;
 }
 
+const store = createStore();
 const pending = createKeyedSignalRegistry<boolean>(false);
+store.onReset(() => pending.reset());
 
 // Which keys currently hold a true flag. The registry deliberately has no
-// key enumeration (and its reset() is test-only), and the reconnect sweep
-// below needs to release exactly the flags that are up.
-const awaited = new Set<string>();
-let threadRemovalObserverInstalled = false;
+// key enumeration, and the reconnect sweep below needs to release exactly
+// the flags that are up.
+const awaited = store.collection(new Set<string>());
+const threadRemovalObserverInstalled = store.value(() => false);
 
 function dropThreadTitleGenerationState(threadId: string): void {
   awaited.delete(threadId);
@@ -48,12 +51,12 @@ function dropThreadTitleGenerationState(threadId: string): void {
 }
 
 function ensureThreadRemovalObserver(): void {
-  if (threadRemovalObserverInstalled) return;
-  threadRemovalObserverInstalled = true;
-  addThreadRemovedObserver(dropThreadTitleGenerationState);
-  onBackendDetached(({ threadIds }) => {
+  if (threadRemovalObserverInstalled.current) return;
+  threadRemovalObserverInstalled.current = true;
+  store.lifetime.add(addThreadRemovedObserver(dropThreadTitleGenerationState));
+  store.lifetime.add(onBackendDetached(({ threadIds }) => {
     for (const id of threadIds) dropThreadTitleGenerationState(id);
-  });
+  }));
 }
 
 function setPending(threadId: string, value: boolean): void {
@@ -80,14 +83,14 @@ export function releaseThreadTitleGenerationPending(): void {
   for (const threadId of Array.from(awaited)) setPending(threadId, false);
 }
 
-let wasDown = false;
+const wasDown = store.value(() => false);
 onTransportStatusChange((snapshot) => {
   if (snapshot.status !== 'connected') {
-    wasDown = true;
+    wasDown.current = true;
     return;
   }
-  if (!wasDown) return;
-  wasDown = false;
+  if (!wasDown.current) return;
+  wasDown.current = false;
   releaseThreadTitleGenerationPending();
 });
 
@@ -106,10 +109,13 @@ export function titleGenerationPending(threadId: string): boolean {
 export async function regenerateThreadTitle(threadId: string): Promise<void> {
   if (pending.get(threadId)) return;
   setPending(threadId, true);
+  const { signal } = store.lifetime;
   try {
     await RegenerateThreadTitle(threadId);
   } catch (err) {
     console.error('Regenerate thread title failed:', err);
+    // A reset since the click dropped the flag this run raised.
+    if (signal.aborted) return;
     setPending(threadId, false);
     surfaceFailure(threadId, errString(err), err);
   }
@@ -130,10 +136,4 @@ function surfaceFailure(threadId: string, message: string, err?: unknown): void 
   if (pane) pane.setGeneralError(text, err);
   else if (err === undefined) addToast('error', text);
   else addErrorToast(text, err);
-}
-
-export function resetThreadTitleGenerationForTest(): void {
-  awaited.clear();
-  wasDown = false;
-  pending.reset();
 }

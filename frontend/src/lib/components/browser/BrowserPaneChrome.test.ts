@@ -8,7 +8,6 @@ import { focusBrowserAddressBar } from '../../stores/browserAddressFocus.svelte'
 import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
 import { getPromotedPaneId, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createPane } from '../../stores/panes.svelte';
-import { resetToastsForTest } from '../../stores/toast.svelte';
 import { BROWSER_FILE_SEARCH_DEBOUNCE_MS } from './browserFileSearch.svelte';
 
 const THREAD = 'thread-1';
@@ -36,7 +35,6 @@ function listing(path: string) {
 }
 
 function resetAll(): void {
-  resetToastsForTest();
   setMainPaneLayoutForTest();
 }
 

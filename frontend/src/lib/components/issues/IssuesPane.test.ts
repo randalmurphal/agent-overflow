@@ -37,7 +37,6 @@ import { __setBackendStatusForTest } from '../../stores/transportStatus.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { detachBackend } from '../../transport/backends';
 import { takePinnedBackend } from '../../transport/backends';
-import { resetSidebarCatalogsForTest } from '../../stores/sidebarCatalogs';
 import { setCarriedSessionScopes } from '../../transport/scopes';
 import { DisconnectedError } from '../../transport/wsClient';
 import { hasPaneFindProvider, openPaneFind, paneFindRegionKey, paneFindTarget, setPaneFindQuery } from '../../stores/paneFind.svelte';
@@ -72,6 +71,7 @@ import { openNamedTicket } from '../../stores/ticketOpen';
 import { openLinkedTicket } from '../../stores/threadTicketLinks.svelte';
 import { makeThread } from '../../../test/helpers/chat';
 import { listThread } from '../../stores/threads.svelte';
+import { restartSidebarStores } from '../../../test/helpers/sidebarCatalogs';
 
 // The project of the thread the pane was opened from (toolPanes owns it).
 const openedFrom = vi.hoisted(() => ({ project: null as string | null }));
@@ -1392,7 +1392,7 @@ describe('the selection against its computer, its listing and the sidebar', () =
     setCarriedSessionScopes('laptop', ['tracker:read']);
     const mocks = install();
     // The sidebar has listed no computer's projects (a read failed or was refused).
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     const lists: Record<string, BoardChoice[]> = {
       [HOME_BACKEND]: [choice('2', { project: 'p1', connection_enabled: false })],
       laptop: [choice('5', { project: 'p9' })],

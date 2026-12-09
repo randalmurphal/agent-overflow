@@ -83,6 +83,10 @@ const stream = createSnapshotStream<WorktreeSetupEvent, unknown>({
   applySnapshot,
   applyFrame: applyEvent,
 });
+store.onReset(() => {
+  stream.reset();
+  views.reset();
+});
 
 /** Tracked read. Null means this key has nothing to show. */
 export function getWorktreeSetup(key: string): WorktreeSetupView | null {
@@ -354,12 +358,4 @@ function normalizeStepStatus(status: string): WorktreeSetupStepStatus {
     default:
       return 'pending';
   }
-}
-
-/** Test isolation only. */
-export function resetWorktreeSetupForTest(): void {
-  for (const release of successExpiry.values()) release();
-  successExpiry.clear();
-  stream.reset();
-  views.reset();
 }

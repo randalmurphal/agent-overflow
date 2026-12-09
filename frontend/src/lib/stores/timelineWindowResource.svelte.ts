@@ -5,6 +5,7 @@ import type { Item } from '../types/models';
 import type { TimelineMutation } from './timelineSurfaces';
 import type { RuledRead } from './bindings';
 import { holdBackendRecovery } from './transportRecovery';
+import { createStore } from '../utils/store.svelte';
 
 export type WindowObservation = TimelineMutation
   | { kind: 'snapshot'; page?: RuledRead<PagedItems> | null; scope?: TimelineScopeContext | null; gone: boolean; contextVersion: number; touched: ReadonlySet<string>; unheldItems: ReadonlyMap<string, Item> };
@@ -14,8 +15,9 @@ export interface WindowResource {
   apply(value: WindowObservation): void;
   endRead(signal: AbortSignal, completed: boolean): void;
 }
-const owners = new Map<string, WindowResource>();
-const pending = new Map<string, Promise<void>>();
+const store = createStore();
+const owners = store.collection(new Map<string, WindowResource>());
+const pending = store.collection(new Map<string, Promise<void>>());
 const resources = createEntityStore<WindowObservation, WindowResource>({
   name: 'timeline window',
   backendForKey: key => owners.get(key)?.backend(),
@@ -35,6 +37,7 @@ const resources = createEntityStore<WindowObservation, WindowResource>({
     return () => {};
   },
 });
+store.onReset(() => resources.resetForTest());
 
 export function attachTimelineWindow(key: string, owner: WindowResource) {
   if (owners.has(key)) throw new Error(`Timeline surface already attached: ${key}`);

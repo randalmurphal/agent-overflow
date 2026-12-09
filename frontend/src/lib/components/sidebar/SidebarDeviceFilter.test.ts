@@ -2,7 +2,6 @@ import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { render, fireEvent, waitFor, within } from '@testing-library/svelte';
 import { takePinnedBackend } from '../../transport/backends';
 import { TransportError, type TransportStatusSnapshot } from '../../transport/wsClient';
-import { resetCatalogLoadForTest } from '../../stores/catalogLoad.svelte';
 import { __setTransportStatusForTest } from '../../stores/transportStatus.svelte';
 import { normalizedTextContent } from '../../../test/helpers/textContent';
 import { tick } from 'svelte';
@@ -14,7 +13,7 @@ import { setBackendIdentityFromBootstrap } from '../../transport/backendIdentity
 import { noteProject, noteThread } from '../../transport/entityIndex';
 import { addProjectLocal, updateProjectLocal, touchProjectActivity } from '../../stores/projects.svelte';
 import { replaceAllThreads } from '../../stores/threads.svelte';
-import { listCatalogTreesForTest, loadSidebarCatalogs, resetSidebarCatalogsForTest } from '../../stores/sidebarCatalogs';
+import { listCatalogTreesForTest, loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import { upsertThreadGroup } from '../../stores/threadGroups.svelte';
 import { showAllSidebarDevices, setSidebarDeviceVisible, sidebarDevices } from '../../stores/sidebarDevices.svelte';
 import { setProjectSortMode } from '../../stores/sidebar.svelte';
@@ -27,6 +26,7 @@ import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-
 import { closeSettingsOverlay, getSettingsComputer, getSettingsSection, isSettingsOpen, requestedComputerConnectionDetails } from '../../stores/settingsOverlay.svelte';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { SCOPES } from '../../transport/scopes';
+import { restartSidebarStores } from '../../../test/helpers/sidebarCatalogs';
 
 function thread(id: string, projectId: string, groupId?: string): Thread {
   return { id, projectId, groupId, title: id, provider: 'claude', model: 'claude-sonnet-4-6', workspacePath: '/repo', projectPath: '/repo', createdAt: 1, updatedAt: 1, archived: false, pinnedAt: groupId ? undefined : 1 };
@@ -104,7 +104,7 @@ for (const compact of [false, true]) it(`filters merged projects and search with
 for (const compact of [false, true]) it(`names each computer's state in its menu row, with Retry on a failed load (${compact ? 'phone' : 'desktop'})`, async () => {
   setCompactLayoutForTest(compact);
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  resetCatalogLoadForTest(); resetSidebarCatalogsForTest();
+  await restartSidebarStores('catalogLoad', 'sidebarCatalogs');
   __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
   const gpu = stageBackend({ id: 'remote', backendId: 'remote-id', name: 'GPU' });
   let gpuFails = true;
@@ -149,7 +149,7 @@ for (const compact of [false, true]) it(`names each computer's state in its menu
       expect(document.querySelector('[role="menu"] [class*="animate-"], [role="menu"] [aria-busy="true"]')).toBeNull();
     }
   } finally {
-    resetCatalogLoadForTest(); resetSidebarCatalogsForTest(); resetBindingMocks(); vi.restoreAllMocks();
+    resetBindingMocks(); vi.restoreAllMocks();
   }
 });
 
@@ -185,7 +185,7 @@ it('opens an offline computer on Computers from its Details', async () => {
 // its Retry return.
 it('names the connection before a kept load error, and offers Retry only while it can be served', async () => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
-  resetCatalogLoadForTest(); resetSidebarCatalogsForTest();
+  await restartSidebarStores('catalogLoad', 'sidebarCatalogs');
   __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
   const gpu = stageBackend({ id: 'remote', backendId: 'remote-id', name: 'GPU' });
   setBindingMock('ListProjects', async () => {
@@ -211,7 +211,7 @@ it('names the connection before a kept load error, and offers Retry only while i
     gpu.setStatus('connected'); await tick();
     expect(normalizedTextContent(row())).toBe('GPU Database disk image is malformed. ✓ Retry');
   } finally {
-    resetCatalogLoadForTest(); resetSidebarCatalogsForTest(); resetBindingMocks(); vi.restoreAllMocks();
+    resetBindingMocks(); vi.restoreAllMocks();
   }
 });
 

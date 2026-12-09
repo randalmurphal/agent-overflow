@@ -14,7 +14,6 @@ import {
   noteToolUsed,
   openTool,
   registerPaneDetailProbe,
-  resetToolPanesForTest,
   syncToolPanesFromAppStorage,
   toggleTool,
   toolKindOf,
@@ -109,7 +108,6 @@ function threadLayout(items: PaneLayoutItem[], focus: string): void {
 }
 
 function resetAll(): void {
-  resetToolPanesForTest();
   setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([]);
   replaceAllThreads([]);

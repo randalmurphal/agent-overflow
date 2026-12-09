@@ -3,15 +3,18 @@
 
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
+const store = createStore();
 const pendingByThread = createKeyedSignalRegistry<number>(0);
-const pendingThreads = new Set<string>();
-let nextToken = 0;
+store.onReset(() => pendingByThread.reset());
+const pendingThreads = store.collection(new Set<string>());
+const nextToken = store.value(() => 0);
 
 /** Claim the one interrupt transaction allowed on a thread. */
 export function beginThreadInterrupt(threadId: string): number | null {
   if (!threadId || pendingByThread.get(threadId) !== 0) return null;
-  const token = ++nextToken;
+  const token = ++nextToken.current;
   pendingThreads.add(threadId);
   pendingByThread.set(threadId, token);
   return token;
@@ -35,11 +38,6 @@ export function isThreadInterruptCurrent(threadId: string, token: number): boole
 
 export function isThreadInterruptPending(threadId: string | null | undefined): boolean {
   return Boolean(threadId && pendingByThread.get(threadId) !== 0);
-}
-
-export function resetThreadInterruptStateForTest(): void {
-  pendingByThread.reset();
-  pendingThreads.clear();
 }
 
 onThreadHistoryInvalidated((owns) => {

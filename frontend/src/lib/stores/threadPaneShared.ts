@@ -10,27 +10,29 @@ import { activityRunWindowRows } from './activityRunPrefs.svelte';
 import type { DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import type { PageShape } from '../../../bindings/agent-overflow/internal/app/models';
 import { nowMs } from '../utils/clock';
+import { createStore } from '../utils/store.svelte';
 
 // Test-only injection: when set, every PerItemSmoother created by
 // `getOrCreateSmoothing` uses this clock instead of the default rAF +
 // performance.now() pair. Lets reveal-cadence tests run deterministically
 // without globally monkey-patching browser APIs.
-let smoothingClockForTest: SmoothingClock | undefined;
+const store = createStore();
+const smoothingClockForTest = store.value<SmoothingClock | undefined>(() => undefined);
 
 export function __setSmoothingClockForTest(
   clock: SmoothingClock | undefined,
 ): void {
-  smoothingClockForTest = clock;
+  smoothingClockForTest.current = clock;
 }
 
 export function getSmoothingClockForTest(): SmoothingClock | undefined {
-  return smoothingClockForTest;
+  return smoothingClockForTest.current;
 }
 
 // Live-content stamp timebase. Reuses the smoother's clock so a stamp
 // written from inside `onReveal` shares that callback's time source.
 export function nowForLiveContent(): number {
-  return smoothingClockForTest?.now() ?? nowMs();
+  return smoothingClockForTest.current?.now() ?? nowMs();
 }
 
 // Reasoning-tail kinds share the live 3-line tail UX — a smoother-driven

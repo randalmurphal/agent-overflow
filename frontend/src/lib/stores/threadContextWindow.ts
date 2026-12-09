@@ -4,6 +4,7 @@ import type { ContextWindow } from '../types/events';
 import type { Thread } from '../types/models';
 import { parseJsonObject } from '../utils/parseJsonObject';
 import { getSettings } from './settings.svelte';
+import { createStore } from '../utils/store.svelte';
 
 interface PersistedTokenUsage {
   usedTokens?: number;
@@ -42,19 +43,23 @@ interface PersistedTokenUsage {
 // Plain Map, deliberately non-reactive: every consult happens inside
 // imperative (re)seed paths, and per-event meter cadence on visible
 // panes still flows through pane.setContextWindow.
-const liveUsageSnapshotByThread = new Map<string, string>();
-const liveUsageRevisionByThread = new Map<string, number>();
-let liveUsageGlobalRev = 0;
+const store = createStore();
+const liveUsageSnapshotByThread = store.collection(new Map<string, string>());
+// A revision is an identity: a fresh object per change, so no revision
+// minted after a reset can equal one captured before it. A thread with no
+// change since the reset reads the store's epoch, which a reset replaces.
+const liveUsageRevisionByThread = store.collection(new Map<string, object>());
+const epoch = store.value<object>(() => ({}));
 
 function bumpLiveUsageRevision(threadId: string): void {
-  liveUsageGlobalRev += 1;
-  liveUsageRevisionByThread.set(threadId, liveUsageGlobalRev);
+  liveUsageRevisionByThread.set(threadId, {});
 }
 
 /** Current live-usage mutation revision for a thread; used by gap recovery to
- * fence out a stale GetThread reply when a newer live usage tick or reset landed. */
-export function liveUsageSnapshotRevision(threadId: string): number {
-  return liveUsageRevisionByThread.get(threadId) ?? 0;
+ * fence out a stale GetThread reply when a newer live usage tick or reset
+ * landed. Compare revisions by identity. */
+export function liveUsageSnapshotRevision(threadId: string): object {
+  return liveUsageRevisionByThread.get(threadId) ?? epoch.current;
 }
 
 /** Record the latest wire usage snapshot (JSON, the exact string that
@@ -87,12 +92,6 @@ export function takeLiveUsageSnapshot(threadId: string): string | undefined {
     liveUsageSnapshotByThread.delete(threadId);
   }
   return raw;
-}
-
-export function resetLiveUsageSnapshotsForTest(): void {
-  liveUsageSnapshotByThread.clear();
-  liveUsageRevisionByThread.clear();
-  liveUsageGlobalRev = 0;
 }
 
 function parsePersistedTokenUsage(raw: string): PersistedTokenUsage | null {

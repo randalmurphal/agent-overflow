@@ -25,22 +25,25 @@ import { threadTrackersOn, trackersOn } from './trackers.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { projectBackend } from '../transport/entityIndex';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 
 type SetupStore = typeof import('./trackerSetup.svelte');
 
-let setupStore = $state.raw<SetupStore | null>(null);
-let loading: Promise<void> | null = null;
+const store = createStore();
+const setupStore = store.raw<SetupStore | null>(() => null);
+const loading = store.value<Promise<void> | null>(() => null);
 /** The projects a thread header holds, with how many headers hold each. */
-const headerHolds = new SvelteMap<string, number>();
+const headerHolds = store.collection(new SvelteMap<string, number>());
 /** The setup store's hold of each project kept now. */
-const held = new Map<string, () => void>();
+const held = store.collection(new Map<string, () => void>());
+store.onReset(releaseLinkedThreadSetups);
 
 /** The group `thread`'s linked ticket's mark draws; none without a link. */
 export function linkMarkGroup(thread: Thread): string | undefined {
   const link = thread.ticketLink;
   if (!link || !threadTrackersOn(thread.id)) return undefined;
-  const store = setupStore;
-  const regroups = store && thread.projectId ? store.trackerRegroupsOf(thread.projectId, link.kind, link.site) : undefined;
+  const setup = setupStore.current;
+  const regroups = setup && thread.projectId ? setup.trackerRegroupsOf(thread.projectId, link.kind, link.site) : undefined;
   return markGroup(regroups, { id: link.statusId, group: link.statusGroup });
 }
 
@@ -73,7 +76,7 @@ export function keepLinkedThreadSetups(): void {
   for (const project of headerHolds.keys()) {
     if (trackersOn(projectBackend(project) ?? HOME_BACKEND)) wanted.add(project);
   }
-  const store = setupStore;
+  const setup = setupStore.current;
   untrack(() => {
     for (const [project, release] of held) {
       if (wanted.has(project)) continue;
@@ -81,23 +84,26 @@ export function keepLinkedThreadSetups(): void {
       held.delete(project);
     }
     if (wanted.size === 0) return;
-    if (!store) {
-      loading ??= loadSetupStore();
+    if (!setup) {
+      loading.current ??= loadSetupStore();
       return;
     }
     for (const project of wanted) {
-      if (!held.has(project)) held.set(project, store.acquireTrackerSetup(project));
+      if (!held.has(project)) held.set(project, setup.acquireTrackerSetup(project));
     }
   });
 }
 
 async function loadSetupStore(): Promise<void> {
+  const { signal } = store.lifetime;
   try {
-    setupStore = await import('./trackerSetup.svelte');
+    const loaded = await import('./trackerSetup.svelte');
+    if (!signal.aborted) setupStore.current = loaded;
   } catch (err) {
+    if (signal.aborted) return;
     // The marks draw the tracker's groups; the next change of the linked
     // threads tries again.
-    loading = null;
+    loading.current = null;
     reportFrontendDiagnostic("A linked ticket's status mark could not load its project's status groups", errString(err));
   }
 }
@@ -110,12 +116,5 @@ export function releaseLinkedThreadSetups(): void {
 
 /** Whether the setup store was asked for: its load started. */
 export function linkedThreadSetupsLoadStartedForTest(): boolean {
-  return loading !== null;
-}
-
-export function resetThreadLinkMarksForTest(): void {
-  releaseLinkedThreadSetups();
-  headerHolds.clear();
-  setupStore = null;
-  loading = null;
+  return loading.current !== null;
 }

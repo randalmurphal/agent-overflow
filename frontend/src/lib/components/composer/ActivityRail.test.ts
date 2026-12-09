@@ -14,7 +14,6 @@ import { getToasts, removeToast } from '../../stores/toast.svelte';
 import { applyCompactingState } from '../../stores/compactingState.svelte';
 import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
 import { BUILTIN_SPRITES } from '../../workingIndicator/catalog';
-import { __resetCustomWorkingSpritesForTest } from '../../stores/workingSprites.svelte';
 import { replaceQueueForThread } from '../../stores/sendQueue.svelte';
 import { LIVE_TODO_AUTOHIDE_MS } from '../../stores/liveTodoState.svelte';
 import type { QueueItem } from '../../stores/sendQueue.svelte';
@@ -1118,7 +1117,6 @@ describe('<ActivityRail>', () => {
       const slot = await findByTestId('activity-rail-sprite');
       expect(slot.querySelector('.working-sprite')).not.toBeNull();
       expect(queryByTestId('activity-rail-working-leds')).toBeNull();
-      __resetCustomWorkingSpritesForTest();
     });
 
     it('keeps the LED cluster when animations are on but every sprite is unchecked', async () => {
@@ -1132,7 +1130,6 @@ describe('<ActivityRail>', () => {
       await tick();
       expect(await findByTestId('activity-rail-working-leds')).toBeInTheDocument();
       expect(queryByTestId('activity-rail-sprite')).toBeNull();
-      __resetCustomWorkingSpritesForTest();
     });
 
     it('shows the default compaction sprite while compacting, even unchecked from the pool', async () => {
@@ -1153,7 +1150,6 @@ describe('<ActivityRail>', () => {
       await tick();
       const slot = await findByTestId('activity-rail-sprite');
       expect(slot.querySelector('.working-sprite')?.getAttribute('data-sprite-id')).toBe('crt-bot-compact');
-      __resetCustomWorkingSpritesForTest();
     });
   });
 });

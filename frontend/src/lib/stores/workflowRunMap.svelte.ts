@@ -83,8 +83,9 @@ export const INVALIDATE_DEBOUNCE_MS = 200;
 // a run that parked inside that window was drawn as running until something
 // unrelated refetched. Nothing else is acquired here, so a re-source has
 // nothing to release at all.
-const keysByMember = new Map<string, Set<string>>();
-const membersByKey = new Map<string, string[]>();
+const mapStore = createStore();
+const keysByMember = mapStore.collection(new Map<string, Set<string>>());
+const membersByKey = mapStore.collection(new Map<string, string[]>());
 
 function indexView(key: string, view: WorkflowRunMapView): void {
   forgetKey(key);
@@ -143,10 +144,9 @@ function sameMembers(key: string, view: WorkflowRunMapView): boolean {
 // Debounced reconciliation
 // ---------------------------------------------------------------------------
 
-const debounce = createStore();
-const pendingInvalidations = debounce.collection(new Set<string>());
+const pendingInvalidations = mapStore.collection(new Set<string>());
 /** Releases the armed debounce timer. */
-const cancelInvalidate = debounce.value<(() => void) | null>(() => null);
+const cancelInvalidate = mapStore.value<(() => void) | null>(() => null);
 
 /**
  * Re-source a key because an event could not be placed in its view. Coalesced
@@ -157,7 +157,7 @@ const cancelInvalidate = debounce.value<(() => void) | null>(() => null);
 function invalidateSoon(key: string): void {
   pendingInvalidations.add(key);
   if (cancelInvalidate.current !== null) return;
-  cancelInvalidate.current = debounce.lifetime.timeout(() => {
+  cancelInvalidate.current = mapStore.lifetime.timeout(() => {
     cancelInvalidate.current = null;
     const keys = [...pendingInvalidations];
     pendingInvalidations.clear();
@@ -189,41 +189,36 @@ function cancelPendingInvalidations(): void {
 // rather than a flag because a superseded run and its replacement are both in
 // flight for the same key, and the first to settle must not clear the mark the
 // second is still racing.
-const fetchesInFlight = new Map<string, number>();
-const racedDuringFetch = new Set<string>();
-/**
- * Which generation of the counters a fetch was counted into.
- *
- * The counter is balanced by a `finally`, and the reset seam clears the map out
- * from under fetches that have not settled yet — so the `finally` of a fetch
- * begun before a reset would decrement a counter belonging to a fetch begun
- * after it, drop that key to zero, and silently stop `markRacedFetch` from
- * recording anything for the rest of the live fetch. A stale `endFetch` is a
- * no-op instead: the counters it was balancing no longer exist.
- */
-let fetchEpoch = 0;
+//
+// A reset replaces the counters rather than clearing them, and a fetch
+// balances the map it was counted into: the `finally` of a fetch begun before
+// a reset then cannot decrement a count belonging to a fetch begun after it,
+// which dropped that key to zero and stopped `markRacedFetch` recording for
+// the rest of the live fetch.
+const fetchesInFlight = mapStore.value(() => new Map<string, number>());
+const racedDuringFetch = mapStore.collection(new Set<string>());
 
-function beginFetch(key: string): number {
-  fetchesInFlight.set(key, (fetchesInFlight.get(key) ?? 0) + 1);
-  return fetchEpoch;
+function beginFetch(key: string): Map<string, number> {
+  const counts = fetchesInFlight.current;
+  counts.set(key, (counts.get(key) ?? 0) + 1);
+  return counts;
 }
 
-function endFetch(key: string, epoch: number): void {
-  if (epoch !== fetchEpoch) return;
-  const outstanding = (fetchesInFlight.get(key) ?? 0) - 1;
-  if (outstanding > 0) fetchesInFlight.set(key, outstanding);
-  else fetchesInFlight.delete(key);
+function endFetch(key: string, counts: Map<string, number>): void {
+  const outstanding = (counts.get(key) ?? 0) - 1;
+  if (outstanding > 0) counts.set(key, outstanding);
+  else counts.delete(key);
 }
 
 /** Note that this key just took a patch a fetch already in the air may bury. */
 function markRacedFetch(key: string): void {
-  if (fetchesInFlight.has(key)) racedDuringFetch.add(key);
+  if (fetchesInFlight.current.has(key)) racedDuringFetch.add(key);
 }
 
 // Keys whose FIRST answer is in the air: nothing is indexed for them, so no
 // frame can be routed to them, and a patch another key of the same tree
 // takes may be one that answer predates.
-const firstLoads = new Set<string>();
+const firstLoads = mapStore.collection(new Set<string>());
 
 /** A live patch reached `patched`; a first load of another key may predate it. */
 function markRacedFirstLoads(patched: readonly string[]): void {
@@ -283,12 +278,12 @@ const store = createEntityStore<WorkflowRunMapView, void>({
   name: 'workflowRunMap',
   backendForKey: workflowItemBackend,
   source: async ({ key, apply, signal }) => {
-    const epoch = beginFetch(key);
+    const counts = beginFetch(key);
     const fetch = async (): Promise<WorkflowRunMapView> => {
       try {
         return (await WorkflowGetRunMap(key)) as WorkflowRunMapView;
       } finally {
-        endFetch(key, epoch);
+        endFetch(key, counts);
       }
     };
     // A superseded run applies nothing (the primitive drops it) and must not
@@ -327,6 +322,13 @@ const store = createEntityStore<WorkflowRunMapView, void>({
     pendingInvalidations.delete(key);
     racedDuringFetch.delete(key);
   },
+});
+
+// Drop every entry and held frame, as a fresh module load would, calling no
+// backend.
+mapStore.onReset(() => {
+  unrouted.reset();
+  store.resetForTest();
 });
 
 // ---------------------------------------------------------------------------
@@ -535,29 +537,4 @@ export function resyncWorkflowRunMapAfterGap(): void {
   // refetch, and firing them afterwards would re-source keys that just did.
   cancelPendingInvalidations();
   store.invalidateAll();
-}
-
-// ---------------------------------------------------------------------------
-// Test seam
-// ---------------------------------------------------------------------------
-
-/**
- * Drop every entry and index, as a fresh module load would, calling no
- * backend.
- */
-export function __resetWorkflowRunMapStoreForTest(): void {
-  cancelPendingInvalidations();
-  keysByMember.clear();
-  membersByKey.clear();
-  // Retire every outstanding fetch's claim on the counters BEFORE clearing
-  // them: a fetch still in the air has a `finally` that will decrement, and
-  // it must not decrement a count belonging to a fetch the next test starts.
-  // One dropped to zero that way silently stopped recording race marks for a
-  // live key.
-  fetchEpoch += 1;
-  fetchesInFlight.clear();
-  racedDuringFetch.clear();
-  firstLoads.clear();
-  unrouted.reset();
-  store.resetForTest();
 }

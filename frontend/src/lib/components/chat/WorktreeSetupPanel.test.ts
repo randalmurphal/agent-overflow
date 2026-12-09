@@ -21,7 +21,6 @@ vi.mock('../../stores/toast.svelte', () => ({
 const {
   applyWorktreeSetupEvent,
   getWorktreeSetup,
-  resetWorktreeSetupForTest,
 } = await import('../../stores/worktreeSetup.svelte');
 const { default: WorktreeSetupPanel } = await import('./WorktreeSetupPanel.svelte');
 
@@ -46,7 +45,6 @@ function finish(state: string, error = '', runId = 'run-1'): WorktreeSetupEvent 
 }
 
 beforeEach(() => {
-  resetWorktreeSetupForTest();
   DismissThreadWorktreeSetup.mockReset();
   GetThreadWorktreeSetup.mockReset();
   RetryThreadWorktreeSetup.mockReset();

@@ -61,29 +61,32 @@ const NO_WORKERS: ThreadWorkerCounts = Object.freeze({ open: 0, background: 0, n
 const REFRESH_DELAY_MS = 100;
 const REFRESH_MAX_WAIT_MS = 400;
 
+const store = createStore();
 const counts = createKeyedSignalRegistry<ThreadWorkerCounts>(NO_WORKERS);
+store.onReset(() => counts.reset());
 /** The computer that answered for each thread with open workers. */
-const owners = new Map<string, BackendKey>();
+const owners = store.collection(new Map<string, BackendKey>());
 /** The start sequence of the newest read that landed on each thread, while an older read is out. */
-const landed = new Map<string, number>();
+const landed = store.collection(new Map<string, number>());
 /** The start sequence of each computer's newest bulk read whose every page answered. */
-const snapshots = new Map<BackendKey, number>();
-/** The start sequences of the reads still out. */
-const outstanding = new Set<number>();
-let sequence = 0;
+const snapshots = store.collection(new Map<BackendKey, number>());
+/** The start sequences of the reads still out. A read that started before
+ * a reset ends with the store's lifetime signal, so it touches none of
+ * these again. */
+const outstanding = store.collection(new Set<number>());
+const sequence = store.value(() => 0);
 /** Threads a frame named since their last read, with the frame's computer. */
-const due = new Map<string, BackendKey>();
+const due = store.collection(new Map<string, BackendKey>());
 /** Computers the next scheduler run reads in bulk. */
-const bulkDue = new Set<BackendKey>();
+const bulkDue = store.collection(new Set<BackendKey>());
 /**
  * Threads, with their computer, and computers whose read failed, by that
  * read's start sequence. A failure stands until a read that started no
  * earlier answers: an older read's answer predates what the failed one
  * went to read.
  */
-const failedThreads = new Map<string, { backend: BackendKey; seq: number }>();
-const failedComputers = new Map<BackendKey, number>();
-const store = createStore();
+const failedThreads = store.collection(new Map<string, { backend: BackendKey; seq: number }>());
+const failedComputers = store.collection(new Map<BackendKey, number>());
 const retryDelayMs = store.value<number>(() => DEFAULT_RETRY.initialMs);
 /** Releases the armed retry. */
 const cancelRetry = store.value<(() => void) | null>(() => null);
@@ -94,7 +97,7 @@ export function getThreadWorkerCounts(threadId: string): ThreadWorkerCounts {
 }
 
 function beginRead(): number {
-  const seq = ++sequence;
+  const seq = ++sequence.current;
   outstanding.add(seq);
   return seq;
 }
@@ -110,13 +113,13 @@ function endRead(seq: number): void {
 /**
  * Whether the computer that answers is still the one attached when the read
  * started: not detached and attached again, and not another backend behind
- * the same key.
+ * the same key; and the store has not reset since (`signal`).
  */
-function backendLifetime(backend: BackendKey): () => boolean {
+function backendLifetime(backend: BackendKey, signal: AbortSignal): () => boolean {
   const entry = backendById(backend);
   const identity = getBackendIdentity(backend);
   return () => {
-    if (entry === undefined || backendById(backend) !== entry) return false;
+    if (signal.aborted || entry === undefined || backendById(backend) !== entry) return false;
     const current = getBackendIdentity(backend);
     return !identity.backendId || (identity.backendId === current.backendId && identity.generation === current.generation);
   };
@@ -190,7 +193,8 @@ async function readComputer(backend: BackendKey): Promise<void> {
   // hello reads it again.
   if (status !== 'connected' && status !== 'disconnected') return;
   const seq = beginRead();
-  const current = backendLifetime(backend);
+  const { signal } = store.lifetime;
+  const current = backendLifetime(backend, signal);
   try {
     const listed = new Map<string, ThreadWorkerSummary>();
     let after = '';
@@ -220,7 +224,7 @@ async function readComputer(backend: BackendKey): Promise<void> {
     if (seq >= (snapshots.get(backend) ?? 0)) failedComputers.set(backend, Math.max(seq, failedComputers.get(backend) ?? 0));
     failed('the bulk read', backend, err);
   } finally {
-    endRead(seq);
+    if (!signal.aborted) endRead(seq);
   }
 }
 
@@ -235,7 +239,8 @@ const scheduler = createRefreshScheduler({
     due.clear();
     await Promise.all([...computers.map(readComputer), ...reads.map(async ([threadId, backend]) => {
       const seq = beginRead();
-      const current = backendLifetime(backend);
+      const { signal } = store.lifetime;
+      const current = backendLifetime(backend, signal);
       try {
         const summary = await withBackendTarget(backend, () => GetThreadWorkerSummary(threadId));
         if (!token.isCurrent() || !current()) return;
@@ -249,11 +254,12 @@ const scheduler = createRefreshScheduler({
         failedThreads.set(threadId, { backend, seq: Math.max(seq, failedThreads.get(threadId)?.seq ?? 0) });
         failed(`the read of ${threadId}`, backend, err);
       } finally {
-        endRead(seq);
+        if (!signal.aborted) endRead(seq);
       }
     })]);
   },
 });
+store.onReset(() => scheduler.reset());
 
 /**
  * A thread was deleted: its counts go, a read queued for it never starts,
@@ -307,18 +313,3 @@ export function threadWorkerSummaryRetentionForTest(): { counts: number; owners:
   };
 }
 
-/** Test helper. */
-export function resetThreadWorkerSummariesForTest(): void {
-  scheduler.reset();
-  due.clear();
-  bulkDue.clear();
-  failedThreads.clear();
-  failedComputers.clear();
-  recovered();
-  owners.clear();
-  landed.clear();
-  snapshots.clear();
-  outstanding.clear();
-  counts.reset();
-  sequence = 0;
-}

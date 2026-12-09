@@ -344,10 +344,3 @@ export function rememberedRowCountForTest(): number {
   return remembered.current.length;
 }
 
-/**
- * Test seam: a restart mid-test, as the sidebar tests' does. Stops the
- * effect and forgets every remembered row and the records' in-memory copies.
- */
-export function resetSidebarEntryContinuityForTest(): void {
-  store.reset();
-}

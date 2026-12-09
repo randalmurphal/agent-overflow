@@ -74,6 +74,7 @@ import {
 } from '../utils/workspaceKey';
 import type { BackendKey } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
+import { createStore } from '../utils/store.svelte';
 
 // Turn and background-task events burst — a thread cycling wire rounds emits
 // several per second — and every live key answers each one. 100ms collapses
@@ -89,7 +90,7 @@ const SHELL_REASON = 'Workspace changes are unavailable while a shell command is
 const CHECKING_REASON = 'Checking workspace availability...';
 // Value is the workspace's live activity. `null` (no observation yet) and an
 // error both mean "unverified", which is locked.
-const store = createEntityStore<WorkspaceActivity, void>({
+const locks = createEntityStore<WorkspaceActivity, void>({
   name: 'workspaceChangeLock',
   backendForKey: workspaceKeyBackend,
   source: async ({ key, apply, fail, signal }) => {
@@ -192,6 +193,10 @@ const store = createEntityStore<WorkspaceActivity, void>({
   },
 });
 
+const store = createStore();
+// Drop every entry, as a fresh module load would.
+store.onReset(() => locks.resetForTest());
+
 // The primitive's transport edge does the right thing here for free: a
 // disconnect suspends, which leaves every lock in its unverified — locked —
 // state, and nothing can be verified over a dead wire anyway.
@@ -244,7 +249,7 @@ export function createWorkspaceChangeLockState(
 
   $effect(() => {
     if (!workspaceKey) return;
-    const handle = store.attach(workspaceKey, undefined);
+    const handle = locks.attach(workspaceKey, undefined);
     return () => handle.release();
   });
 
@@ -260,9 +265,9 @@ export function createWorkspaceChangeLockState(
   // has not answered (or cannot) says nothing about either entity, and
   // fail-safe means locked for both. Only the verified branch diverges.
   const unverifiedReason = (key: string): string | null => {
-    const error = store.peekError(key);
+    const error = locks.peekError(key);
     if (error !== null) return `Cannot check for running background tasks: ${error}`;
-    if (store.peek(key) === null) return CHECKING_REASON;
+    if (locks.peek(key) === null) return CHECKING_REASON;
     return null;
   };
   const ownThreadReason = (activity: WorkspaceActivity): string => {
@@ -279,7 +284,7 @@ export function createWorkspaceChangeLockState(
     if (!key) return '';
     const unverified = unverifiedReason(key);
     if (unverified !== null) return unverified;
-    const activity = store.peek(key)!;
+    const activity = locks.peek(key)!;
     if (activity.activeTurnThreads > 0) return TURN_REASON;
     return activity.runningBackgroundTasks > 0 ? TASKS_REASON : '';
   };
@@ -292,7 +297,7 @@ export function createWorkspaceChangeLockState(
     if (!key) return '';
     const unverified = unverifiedReason(key);
     if (unverified !== null) return unverified;
-    return ownThreadReason(store.peek(key)!);
+    return ownThreadReason(locks.peek(key)!);
   };
 
   return {
@@ -309,18 +314,18 @@ export function createWorkspaceChangeLockState(
       return threadReason();
     },
     get runningBackgroundCount() {
-      return workspaceKey ? (store.peek(workspaceKey)?.runningBackgroundTasks ?? 0) : 0;
+      return workspaceKey ? (locks.peek(workspaceKey)?.runningBackgroundTasks ?? 0) : 0;
     },
     refresh() {
-      if (workspaceKey) store.invalidate(workspaceKey);
+      if (workspaceKey) locks.invalidate(workspaceKey);
     },
   };
 }
 
 /** Re-check every held workspace on `backend` after a turn or background-task gap. */
 export function resyncWorkspaceChangeLockAfterGap(backend: BackendKey): void {
-  for (const key of store.keys()) {
-    if (workspaceKeyBackend(key) === backend) store.invalidate(key);
+  for (const key of locks.keys()) {
+    if (workspaceKeyBackend(key) === backend) locks.invalidate(key);
   }
 }
 
@@ -331,10 +336,5 @@ export function resyncWorkspaceChangeLockAfterGap(backend: BackendKey): void {
  * leak is only visible from here.
  */
 export function workspaceChangeLockKeys(): string[] {
-  return store.keys();
-}
-
-/** Test seam: drop every entry, as a fresh module load would. */
-export function __resetWorkspaceChangeLockForTest(): void {
-  store.resetForTest();
+  return locks.keys();
 }

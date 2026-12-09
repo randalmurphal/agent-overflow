@@ -25,7 +25,6 @@ import { createThreadPane } from '../../stores/thread.svelte';
 import { openTerminalThread } from '../../stores/threadCreation.svelte';
 import {
   applyThreadTitleGeneration,
-  resetThreadTitleGenerationForTest,
 } from '../../stores/threadTitleGeneration.svelte';
 import type { EditorInfo } from '../../stores/bindings';
 import type { Thread } from '../../types/models';
@@ -119,7 +118,6 @@ const row = (name: string | RegExp): HTMLElement => {
 describe('<ChatHeaderMenu> on desktop', () => {
   beforeEach(() => {
     resetBindingMocks();
-    resetThreadTitleGenerationForTest();
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
     vi.mocked(openTerminalThread).mockClear();

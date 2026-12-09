@@ -1,11 +1,13 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { flushSync } from 'svelte';
-import { getResolvedTheme, teardownThemeModeForTest } from './themeMode.svelte';
+import { getResolvedTheme } from './themeMode.svelte';
 import {
   setAppearance,
   type AppearanceMode,
 } from './appearance.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
+import { resetToLocalPage } from '../../test/helpers/scopes';
 
 interface FakeMediaQueryList {
   matches: boolean;
@@ -41,20 +43,19 @@ async function setTheme(mode: AppearanceMode): Promise<void> {
 }
 
 describe('themeMode', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     mediaList = makeFakeMatchMedia(true);
     vi.stubGlobal(
       'matchMedia',
       vi.fn(() => mediaList),
     );
-    teardownThemeModeForTest();
-    localStorage.clear();
+    // The store detected the scheme when it loaded; detect it again from the stub.
+    expect(await resetRegistry.reset()).toEqual([]);
+    resetToLocalPage();
     setBindingMock('SetAppearance', async () => undefined);
   });
 
   afterEach(() => {
-    teardownThemeModeForTest();
-    localStorage.clear();
     vi.unstubAllGlobals();
   });
 
@@ -74,10 +75,10 @@ describe('themeMode', () => {
     expect(getResolvedTheme()).toBe('dark');
   });
 
-  it('teardownThemeModeForTest removes the matchMedia listener', async () => {
+  it('a reset removes the matchMedia listener', async () => {
     await setTheme('system');
     getResolvedTheme();
-    teardownThemeModeForTest();
+    expect(await resetRegistry.reset()).toEqual([]);
     // After teardown, firing the now-detached query has no effect on
     // the cached state. The next read re-detects from matchMedia,
     // which is now the (refreshed) initial value.

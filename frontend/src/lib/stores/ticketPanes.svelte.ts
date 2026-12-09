@@ -70,6 +70,7 @@ import { activationIntent } from '../utils/modClick';
 import { createOpenFocusRequest, type OpenFocusRequest } from '../utils/openFocusRequest.svelte';
 import { randomId } from '../utils/randomId';
 import type { PaneLayoutPersistedTicket } from '../types/settings';
+import { createStore } from '../utils/store.svelte';
 
 /** What a ticket pane is saved as. */
 export type TicketPaneCarrier = Readonly<PaneLayoutPersistedTicket>;
@@ -87,12 +88,18 @@ export interface TicketPaneRecord {
   readonly focus: OpenFocusRequest<OpenTicket>;
 }
 
-const records = new SvelteMap<string, TicketPaneRecord>();
+const store = createStore();
+const records = store.collection(new SvelteMap<string, TicketPaneRecord>());
 // What holds the ticket until the pane's body subscribes it (a moved
 // ticket's subscription), released once it has or with the pane. Not
 // state: nothing draws it.
-const handoffs = new Map<string, () => void>();
+const handoffs = store.collection(new Map<string, () => void>());
+// Outlives a reset: trackerTicketWrites.svelte.ts subscribes at its load.
 const changeListeners = new Set<() => void>();
+store.onReset(() => {
+  for (const record of records.values()) record.focus.end();
+  for (const release of handoffs.values()) release();
+});
 
 function changed(): void {
   for (const listener of changeListeners) listener();
@@ -242,9 +249,4 @@ export function restoreTicketPane(paneId: string, carrier: TicketPaneCarrier): v
   records.get(paneId)?.focus.end();
   records.set(paneId, { ticket, trail: [], board: null, pullRequest: null, focus: createOpenFocusRequest<OpenTicket>(getFocusedPaneId) });
   changed();
-}
-
-export function resetTicketPanesForTest(): void {
-  for (const paneId of records.keys()) drop(paneId);
-  handoffs.clear();
 }

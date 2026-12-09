@@ -62,7 +62,6 @@ async function freshStores() {
       projects.updateProjectLocal(project);
     },
     reset() {
-      projects.resetProjectsForTest();
       entityIndex.__resetEntityIndexForTest();
       backends.resetStagedBackends();
     },

@@ -21,7 +21,7 @@ import {
 } from './settingsOverlay.svelte';
 import { createPane, focusPane, getFocusedPaneId } from './panes.svelte';
 import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest, toolPaneIdFor } from './paneLayout.svelte';
-import { closeToolPane, isToolOpen, resetToolPanesForTest } from './toolPanes.svelte';
+import { closeToolPane, isToolOpen } from './toolPanes.svelte';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
 import { KEYBINDING_DEFAULTS } from '../generated/keybindingDefaults';
 
@@ -43,7 +43,6 @@ function ctx(over: Record<string, unknown> = {}): CommandContext {
 }
 
 function resetPaneState(): void {
-  resetToolPanesForTest();
   setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([]);
 }

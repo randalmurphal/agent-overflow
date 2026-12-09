@@ -18,6 +18,7 @@
 // and the answer can overtake the ready frame. Readiness only moves forward,
 // so an answer that says ready replaces a held row that says preparing.
 import type { Thread } from '../types/models';
+import { createStore } from '../utils/store.svelte';
 
 type PatchedField = 'title' | 'model' | 'sessionRef';
 
@@ -30,20 +31,21 @@ interface ThreadFrames {
   fields: Partial<Record<PatchedField, number>>;
 }
 
-let sequence = 0;
+const store = createStore();
+const sequence = store.value(() => 0);
 // One entry per thread a row-changing frame named, dropped when the thread
 // is deleted: a deleted row has no surface left for a reply to reach.
-const framesByThread = new Map<string, ThreadFrames>();
+const framesByThread = store.collection(new Map<string, ThreadFrames>());
 
 /** The point an RPC starts from. Take it before sending the call. */
 export function threadRowFrameMark(): number {
-  return sequence;
+  return sequence.current;
 }
 
 /** Records a frame carrying the thread's whole row (full, listed, unlisted). */
 export function noteThreadRowFrame(threadId: string): void {
   const frames = framesFor(threadId);
-  frames.row = ++sequence;
+  frames.row = ++sequence.current;
 }
 
 /** Records a patch frame. An activity-only patch changes no row field. */
@@ -52,7 +54,7 @@ export function noteThreadPatchFrame(threadId: string, patch: Partial<Record<Pat
   for (const field of PATCHED_FIELDS) {
     if (patch[field] === undefined) continue;
     frames ??= framesFor(threadId);
-    frames.fields[field] = ++sequence;
+    frames.fields[field] = ++sequence.current;
   }
 }
 

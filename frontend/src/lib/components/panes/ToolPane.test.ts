@@ -29,7 +29,7 @@ import {
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from '../../stores/paneLayout.svelte';
-import { lastToolKind, resetToolPanesForTest } from '../../stores/toolPanes.svelte';
+import { lastToolKind } from '../../stores/toolPanes.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactThread } from '../../stores/layoutMode.svelte';
 import { installThreadSwitchMocks, makeThread } from '../../../test/helpers/chat';
 import { prependThread } from '../../stores/threads.svelte';
@@ -97,7 +97,6 @@ function answerPullsList(): void {
 }
 
 function resetAll(): void {
-  resetToolPanesForTest();
   setMainPaneLayoutForTest();
 }
 

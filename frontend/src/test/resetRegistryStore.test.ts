@@ -42,3 +42,12 @@ it('does not keep an instance nothing references', async () => {
   for (let round = 0; round < 20 && probe.deref() !== undefined; round += 1) await collectGarbage();
   expect(probe.deref()).toBeUndefined();
 });
+
+it('resets only the named modules mid-test, and fails a name not loaded', async () => {
+  held.bump();
+  const absent = 'src/test/fixtures/notLoaded.ts';
+  expect((await resetRegistry.resetModules([absent])).map(String)).toEqual([`Error: ${absent} is not loaded: nothing to reset`]);
+  expect(held.getCount()).toBe(1);
+  expect(await resetRegistry.resetModules(['src/test/fixtures/resetStoreModule.ts'])).toEqual([]);
+  expect(held.getCount()).toBe(0);
+});

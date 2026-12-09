@@ -27,7 +27,7 @@ import { createPane, focusPane, getPane } from './panes.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { attachBrowserPaneForTest, pageIdForTest, paneForTest } from '../../test/helpers/browserPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { getToasts, resetToastsForTest } from './toast.svelte';
+import { getToasts } from './toast.svelte';
 import { canPresentNativeBrowser, canUseNativeBrowser } from './browserCompanion.svelte';
 import { forgetBackendEntities, forgetThread, noteThread } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -140,7 +140,6 @@ describe('the chat header browser button', () => {
 
   // Two presses refused for one reason: one toast says it.
   it('a repeated press refused for the same reason raises one toast', async () => {
-    resetToastsForTest();
     const refusals: Array<(err: Error) => void> = [];
     setBindingMock('BrowserCompanionDo', vi.fn(() => new Promise((_resolve, reject) => { refusals.push(reject); })));
     const first = runBrowserHeaderIntent(browserHeaderIntent('thread-browser'));
@@ -332,7 +331,6 @@ describe('the chat header browser button', () => {
 
   // A backend from before the show-browser action refuses it by kind.
   it('a backend that lacks the show says so in a toast and focuses nothing', async () => {
-    resetToastsForTest();
     setBindingMock('BrowserCompanionDo', async () => {
       throw new Error('browser: unsupported companion action "show-browser"');
     });

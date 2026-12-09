@@ -52,6 +52,7 @@ import { dayInSentence } from './trackerTimeModel';
 import { LossConsent, refusalSentence, sendCall, sendWrite, type WriteOutcome, type WriteSubject } from './trackerWriteOutcome';
 import { errString } from '../utils/errors';
 import { formatTimeSpent } from '../utils/timeSpent';
+import { createStore } from '../utils/store.svelte';
 
 const WORKLOG_SUBJECT: WriteSubject = {
   look: "the day's logged time",
@@ -110,6 +111,7 @@ export interface WorklogWeeks {
   receipt(ctx: TimeWriteContext, days: readonly string[], sentence: string): boolean;
 }
 
+// Outlives a reset: trackerTime.svelte.ts sets it at its load.
 let weeks: WorklogWeeks | null = null;
 
 /** The weeks' store takes the writes when it loads. */
@@ -117,11 +119,12 @@ export function takeWorklogWrites(w: WorklogWeeks): void {
   weeks = w;
 }
 
-const writes = new SvelteMap<string, TimeWrite>();
-const holds = new Map<string, number>();
-const consent = new LossConsent((k) => {
+const store = createStore();
+const writes = store.collection(new SvelteMap<string, TimeWrite>());
+const holds = store.collection(new Map<string, number>());
+const consent = store.collection(new LossConsent((k) => {
   if (writes.get(k)?.saveAnyway) writes.delete(k);
-});
+}));
 
 /** A new worklog's target: one ticket's time on one day. */
 export function addTarget(issue: string, day: string): string {
@@ -492,10 +495,4 @@ export async function logDraftEntryAlone(
     saved(now);
   }
   return postDraftEntries(ctx, entryTarget(now.id), [now], true);
-}
-
-export function resetTrackerTimeWritesForTest(): void {
-  writes.clear();
-  holds.clear();
-  consent.clear();
 }

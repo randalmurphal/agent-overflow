@@ -28,7 +28,6 @@ import {
 } from '../../stores/projects.svelte';
 import {
   applyThreadTitleGeneration,
-  resetThreadTitleGenerationForTest,
 } from '../../stores/threadTitleGeneration.svelte';
 import type { Project, Thread } from '../../types/models';
 import { setCompactLayoutForTest, getCompactScreen, showCompactThread } from '../../stores/layoutMode.svelte';
@@ -91,7 +90,6 @@ describe('<ChatHeader>', () => {
   beforeEach(() => {
     resetBindingMocks();
     setMainPaneLayoutForTest();
-    resetThreadTitleGenerationForTest();
     // The header's actions menu loads the editor catalog on mount.
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));

@@ -21,6 +21,7 @@ import { InterruptTurn } from './bindings';
 import { refusedBackgroundAgents, type BackgroundKillAgent } from '../transport/backgroundKillRefusal';
 import { confirmBackgroundKill } from './backgroundKillConfirmation.svelte';
 import { hasLiveSubagentRunStates } from './subagentRunState.svelte';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * What a Stop reads off a pane. Callers pass a whole `ThreadPane`; the type
@@ -77,7 +78,8 @@ export type DirectSendOutcome = 'accepted' | 'refused' | 'unknown';
 
 // This client's direct sends whose SendMessageWithOptions call has not answered, by
 // thread.
-const unansweredSends = new Map<string, Promise<DirectSendOutcome>>();
+const store = createStore();
+const unansweredSends = store.collection(new Map<string, Promise<DirectSendOutcome>>());
 
 /**
  * Register this client's direct send of `threadId`. Returns how the send
@@ -91,10 +93,6 @@ export function trackDirectSend(threadId: string): (outcome: DirectSendOutcome) 
     if (unansweredSends.get(threadId) === outcome) unansweredSends.delete(threadId);
   });
   return settle;
-}
-
-export function resetDirectSendsForTest(): void {
-  unansweredSends.clear();
 }
 
 /**

@@ -12,16 +12,16 @@ import {
   catalogLoadState,
   CATALOG_RETRY_DELAYS_MS,
   CATALOG_RETRY_MAX_MS,
-  resetCatalogLoadForTest,
   retryCatalogLoad,
   settleCatalogRead,
 } from './catalogLoad.svelte';
-import { catalogTreeListed, loadSidebarCatalogs, resetSidebarCatalogsForTest } from './sidebarCatalogs';
+import { catalogTreeListed, loadSidebarCatalogs } from './sidebarCatalogs';
 import { getThreadGroups, upsertThreadGroup } from './threadGroups.svelte';
 import type { ThreadGroup } from '../types/models';
 import { refreshSidebarProjections } from './eventsThreadRows';
 import { addProjectLocal, getProjects } from './projects.svelte';
-import { getThreads, prependThread, resetThreadsForTest } from './threads.svelte';
+import { getThreads, prependThread } from './threads.svelte';
+import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
 
 function project(id: string): ProjectWithCounts {
   return { project: { id, name: id, path: `/repo/${id}`, sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false },
@@ -519,7 +519,7 @@ describe('the sidebar listing', () => {
     setBindingMock('ListProjects', async () => [project('p1')]);
     setBindingMock('ListThreads', async () => [makeThread({ id: 't1' })]);
     await loadSidebarCatalogs();
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     // Offline is every catalog failing with what it had standing in, so the
     // kept rows list. The groups answered no rows, and that empty answer is
     // held too.
@@ -575,7 +575,7 @@ describe('the sidebar listing', () => {
     setBindingMock('ListThreads', async () => [makeThread({ id: 't1' })]);
     setBindingMock('ListThreadGroups', async () => [group('g1')]);
     await loadSidebarCatalogs();
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     setBindingMock('ListThreads', offline);
     setBindingMock('ListThreadGroups', offline);
     await loadSidebarCatalogs().catch(() => null);
@@ -605,9 +605,7 @@ describe('the sidebar listing', () => {
     await loadSidebarCatalogs();
     // A session that holds this computer's groups and has never held its
     // threads: no thread rows, and no thread answer, even an empty one.
-    resetSidebarCatalogsForTest();
-    resetCatalogLoadForTest();
-    resetThreadsForTest();
+    await restartSidebarStores('sidebarCatalogs', 'catalogLoad', 'threads');
     setBindingMock('ListThreads', offline);
     setBindingMock('ListThreadGroups', offline);
     await expect(loadSidebarCatalogs()).rejects.toBeInstanceOf(DisconnectedError);
@@ -652,7 +650,7 @@ describe('the sidebar listing', () => {
     setBindingMock('ListThreads', async () => [makeThread({ id: 't1' })]);
     setBindingMock('ListThreadGroups', async () => [group('g1')]);
     await loadSidebarCatalogs();
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     setBindingMock('ListProjects', async () => [project('p1'), project('p2')]);
     setBindingMock('ListThreads', offline);
     setBindingMock('ListThreadGroups', offline);
@@ -681,7 +679,7 @@ describe('the sidebar listing', () => {
     setBindingMock('ListProjects', async () => [project('p1')]);
     setBindingMock('ListThreads', async () => [makeThread({ id: 't1' })]);
     await loadSidebarCatalogs();
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     prependThread(makeThread({ id: 't2' }));
     setBindingMock('ListProjects', offline);
     setBindingMock('ListThreads', offline);
@@ -703,7 +701,7 @@ describe('the sidebar listing', () => {
     setBindingMock('ListThreadGroups', offline);
     observeBackendGeneration('gen-2', HOME_BACKEND);
     await vi.advanceTimersByTimeAsync(0);
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('sidebarCatalogs');
     await expect(loadSidebarCatalogs()).rejects.toBeInstanceOf(DisconnectedError);
     expect(getThreads().map((row) => row.id)).toEqual(['t1']);
     expect(catalogTreeListed(HOME_BACKEND)).toBe(false);

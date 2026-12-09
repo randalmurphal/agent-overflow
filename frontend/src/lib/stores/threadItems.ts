@@ -3,7 +3,7 @@ import type { ItemDeltaEvent, ItemPatchEvent } from '../types/events';
 import { userMessageIdentity } from '../utils/userMessageIdentity';
 import { streamedTextPast, utf8Length } from '../utils/utf8Offsets';
 
-const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
+const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 /** An older live observation cannot reopen an item already settled by a snapshot. */
 export function isItemStatusRegression(previous: Item, incoming: Pick<Item, 'status'> & Partial<Pick<Item, 'updatedAt'>>): boolean {

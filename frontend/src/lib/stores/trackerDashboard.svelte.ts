@@ -94,6 +94,7 @@ import { prependThreadReply } from './threads.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
 import type { TrackerBoardRef } from './trackerBoard.svelte';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 const RANGE_KEY = 'issues-dashboard-range';
 const MINE_KEY = 'issues-dashboard-mine';
@@ -236,23 +237,20 @@ function savedPicks(): Record<string, string> {
  * as a pick there does, scrolled to `widget`. */
 export function pickDashboardNext(board: TrackerBoardRef, dashboard: string, widget: string): void {
   writeFrontendValue(PICK_KEY, { ...savedPicks(), [boardKey(board)]: dashboard });
-  shownWidget = { board: boardKey(board), widget };
+  shownWidget.current = { board: boardKey(board), widget };
 }
 
 // The widget the next Dashboards screen of a board scrolls to, once.
-let shownWidget: { board: string; widget: string } | null = null;
+const store = createStore();
+const shownWidget = store.value<{ board: string; widget: string } | null>(() => null);
 
 /** The widget the board's Dashboards screen opens scrolled to, which a
  * tile of the board's summary row asked for; '' for none. Asked once. */
 export function takeShownWidget(board: TrackerBoardRef): string {
-  const w = shownWidget;
+  const w = shownWidget.current;
   if (!w || w.board !== boardKey(board)) return '';
-  shownWidget = null;
+  shownWidget.current = null;
   return w.widget;
-}
-
-export function resetShownWidgetForTest(): void {
-  shownWidget = null;
 }
 
 function boardKey(b: TrackerBoardRef): string {

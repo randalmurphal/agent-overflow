@@ -31,6 +31,7 @@ import { createActivityRunLookup } from './activityRunLookup';
 import { activityRunLoadedItems, type RunWindowBounds } from './activityRunLoadedItems';
 export type { RunWindowBounds } from './activityRunLoadedItems';
 import { compositeKey } from '../utils/compositeKey';
+import { createStore } from '../utils/store.svelte';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import type { Item } from '../types/models';
 import type { PageShape } from '../../../bindings/agent-overflow/internal/app/models';
@@ -790,14 +791,15 @@ function rowIndexOfMember(
  * signal.
  */
 /** No rows leave the window: an append-only members mount. */
-const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
-const NO_RUN_SPANS: ReadonlyMap<string, ActivityRunSpan> = new Map();
+const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
+const NO_RUN_SPANS: ReadonlyMap<string, ActivityRunSpan> = Object.freeze(new Map<string, ActivityRunSpan>());
 const NO_ITEMS: readonly Item[] = Object.freeze([]);
 const NO_REFUSALS: readonly RunRefusal[] = Object.freeze([]);
 /** A window holding reads of both rules (`noteEdgeRead`). */
 const MIXED_READS = 'mixed-reads' as const;
 
-const reportedAnchorRuns = new Set<string>();
+const store = createStore();
+const reportedAnchorRuns = store.collection(new Set<string>());
 const MAX_REPORTED_ANCHOR_RUNS = 100;
 
 function resolvableAnchor(
@@ -826,11 +828,6 @@ function resolvableAnchor(
     );
   }
   return null;
-}
-
-/** Test hook: the once-per-run report ledger is module state. */
-export function resetActivityRunAnchorReportsForTest(): void {
-  reportedAnchorRuns.clear();
 }
 
 export function createThreadActivityRuns(

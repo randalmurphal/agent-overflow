@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { BackendKey } from '../transport/backendKey';
 import { bumpAllUsageRefresh, bumpUsageRefresh } from './usageRefresh.svelte';
 
@@ -16,11 +16,10 @@ import { noteThread, noteProject } from '../transport/entityIndex';
 import { takePinnedBackend } from '../transport/backends';
 import { UsageBucket, UsageQuery } from './bindings';
 import { createUsageStats } from './usageQuery.svelte';
-import { setTelemetrySelection, resetTelemetryForTest } from './telemetryComputers.svelte';
+import { setTelemetrySelection } from './telemetryComputers.svelte';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
 
 let release = () => {};
-beforeEach(resetTelemetryForTest);
 afterEach(() => { release(); vi.useRealTimers(); });
 async function flush() { flushSync(); await Promise.resolve(); await Promise.resolve(); flushSync(); }
 

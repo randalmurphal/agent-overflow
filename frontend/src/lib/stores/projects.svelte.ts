@@ -546,10 +546,3 @@ export function dropProjectsForDetachedBackend(ids: readonly string[]): void {
 
 onBackendDetached(({ projectIds }) => dropProjectsForDetachedBackend(projectIds));
 
-/**
- * Test seam: back to a client that has read no project, mid-test, as the
- * sidebar tests' restart does beside the catalog and thread stores' own.
- */
-export function resetProjectsForTest(): void {
-  store.reset();
-}

@@ -1,4 +1,4 @@
-import { readSidebarCatalogs } from '../../../../test/helpers/sidebarCatalogs';
+import { readSidebarCatalogs, restartSidebarStores } from '../../../../test/helpers/sidebarCatalogs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -7,11 +7,10 @@ import ProjectsSection from '../ProjectsSection.svelte';
 import { createThreadPane } from '../../../stores/thread.svelte';
 import { setProjectSortMode } from '../../../stores/sidebar.svelte';
 import {
-  resetProjectsForTest,
   touchProjectActivity,
   updateProjectLocal,
 } from '../../../stores/projects.svelte';
-import { catalogTreeListed, loadSidebarCatalogs, resetSidebarCatalogsForTest } from '../../../stores/sidebarCatalogs';
+import { catalogTreeListed, loadSidebarCatalogs } from '../../../stores/sidebarCatalogs';
 import { COMPUTER_READ_DEADLINE_MS } from '../../../stores/computerRows';
 import {
   ensureMainPane,
@@ -27,12 +26,9 @@ import { HOME_BACKEND } from '../../../transport/backendKey';
 import { takePinnedBackend } from '../../../transport/backends';
 import type { Project, ProjectWithCounts, Thread, ThreadGroup } from '../../../types/models';
 import { setThreadFilterQuery } from '../../../stores/threadFilter.svelte';
-import {
-  consumePendingGroupRename,
-  resetThreadGroupsForTest,
-} from '../../../stores/threadGroups.svelte';
+import { consumePendingGroupRename } from '../../../stores/threadGroups.svelte';
 import { createThreadGroupAction } from '../threadGroupActions';
-import { CATALOG_RETRY_MAX_MS, resetCatalogLoadForTest } from '../../../stores/catalogLoad.svelte';
+import { CATALOG_RETRY_MAX_MS } from '../../../stores/catalogLoad.svelte';
 import { applyProjectUpdated } from '../../../stores/eventsProjectRows';
 import { __setTransportStatusForTest, UNREACHABLE_SETTLE_MS } from '../../../stores/transportStatus.svelte';
 import { DisconnectedError, TransportError } from '../../../transport/wsClient';
@@ -83,7 +79,6 @@ async function seedProjects(items: ProjectWithCounts[]): Promise<void> {
 describe('<ProjectsSection>', () => {
   beforeEach(async () => {
     setMainPaneLayoutForTest();
-    resetThreadGroupsForTest();
     setBindingMock('ListProjects', async () => []);
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListThreadGroups', async () => []);
@@ -159,10 +154,9 @@ describe('<ProjectsSection>', () => {
       updatingTo: '',
     };
 
-    beforeEach(() => {
+    beforeEach(async () => {
       // Back to a computer that has not answered yet.
-      resetCatalogLoadForTest();
-      resetSidebarCatalogsForTest();
+      await restartSidebarStores('catalogLoad', 'sidebarCatalogs');
     });
 
     it('shows a loading row naming each catalog of one round, and never the empty hint until the tree loads', async () => {
@@ -195,7 +189,7 @@ describe('<ProjectsSection>', () => {
       await seedProjects([
         { project: mkProject('p1', { name: 'Project One' }), threadCount: 0, lastActive: 0 },
       ]);
-      resetCatalogLoadForTest();
+      await restartSidebarStores('catalogLoad');
       const { getByTestId, getAllByTestId } = render(ProjectsSection, { props: { pane: null } });
       await tick();
       expect(getByTestId('sidebar-catalog-loading')).toBeInTheDocument();
@@ -362,7 +356,7 @@ describe('<ProjectsSection>', () => {
 
   it('reads the project rows a number of times linear in the list length', async () => {
     const small = await rowReadsFor(50);
-    resetProjectsForTest();
+    await restartSidebarStores('projects');
     const large = await rowReadsFor(100);
     expect(large / small).toBeLessThan(2.6);
   });
@@ -541,15 +535,13 @@ describe('<ProjectsSection> threads and their groups', () => {
   }
 
   beforeEach(async () => {
-    resetThreadGroupsForTest();
-    resetCatalogLoadForTest();
+    await restartSidebarStores('catalogLoad');
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListThreadGroups', async () => []);
     // The project rows this suite's threads hang from, then back to a
     // computer whose tree has not listed: each case is its first listing.
     await seedProjects([{ project: mkProject('p1', { name: 'Project One' }), threadCount: 3, lastActive: 0 }]);
-    resetCatalogLoadForTest();
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('catalogLoad', 'sidebarCatalogs');
   });
   afterEach(() => { vi.useRealTimers(); });
 
@@ -943,7 +935,7 @@ describe('<ProjectsSection> threads and their groups', () => {
       await settle();
 
       // A restart: nothing remembered about the rows, the records read back.
-      continuity.resetSidebarEntryContinuityForTest();
+      await restartSidebarStores('continuity');
       continuity.syncSidebarEntryDisclosureFromAppStorage();
       continuity.startSidebarEntryContinuity();
       const { container } = render(ProjectsSection, { props: { pane: null } });
@@ -1552,10 +1544,7 @@ describe('<ProjectsSection> while a paired computer is not loaded', () => {
   // Answers a paired computer in `gpu` state; this computer answers `home`,
   // or never when it is null.
   async function renderWith(gpu: GpuState, home: ProjectWithCounts[] | null = homeRows()) {
-    resetProjectsForTest();
-    resetThreadGroupsForTest();
-    resetCatalogLoadForTest();
-    resetSidebarCatalogsForTest();
+    await restartSidebarStores('projects', 'catalogLoad', 'sidebarCatalogs');
     resetStagedBackends();
     __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     stageBackend({

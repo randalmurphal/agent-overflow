@@ -62,6 +62,8 @@ interface TrackerChannel<E> {
   gap(backend: BackendKey): Promise<void> | undefined;
 }
 
+// Each is filled by a store at its load and outlives a reset, as that
+// store's load-time wiring does.
 let boards: TrackerChannel<TrackerBoardEvent> | null = null;
 let tickets: TrackerChannel<TrackerIssueEvent> | null = null;
 // The weeks' store and the draft cards' store, each once it loads.

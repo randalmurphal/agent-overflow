@@ -269,7 +269,7 @@ function wireCursor(cursor: TimelineCursorLike | null): TimelineCursor {
 
 // Shared empty set for the "no live arrivals" page application. Frozen
 // by construction: nothing writes through this reference.
-const EMPTY_ID_SET: ReadonlySet<string> = new Set<string>();
+const EMPTY_ID_SET: ReadonlySet<string> = Object.freeze(new Set<string>());
 
 /**
  * How one backend refresh run ended. A superseded run read a window the

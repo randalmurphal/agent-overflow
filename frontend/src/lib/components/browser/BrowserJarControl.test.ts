@@ -10,7 +10,7 @@ import {
   browserActionError,
 } from '../../stores/browserCompanion.svelte';
 import { TransportError } from '../../transport/wsClient';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { setHostWindowFromBootstrap } from '../../transport/pageHost';
 
 const THREAD = 'thread-1';
@@ -109,7 +109,6 @@ describe('<BrowserJarControl>', () => {
   // chosen for closed: it changes nothing, and a toast says so, since that
   // pane has no banner left.
   it('says in a toast that a switch whose pane is gone changed nothing', async () => {
-    resetToastsForTest();
     act.mockImplementation(async () => {
       throw new TransportError('browser_jar_pane_gone', 'The cookie jar was not changed: the browser pane it was chosen in has closed');
     });

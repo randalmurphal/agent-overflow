@@ -72,7 +72,6 @@ import {
 } from './proposedPlans.svelte';
 import {
   liveUsageSnapshotRevision,
-  resetLiveUsageSnapshotsForTest,
 } from './threadContextWindow';
 import { applyUsageEvent } from './eventsProvider';
 import {
@@ -86,7 +85,6 @@ import {
 import {
   getUpdateState,
   initUpdates,
-  resetForTest as resetUpdatesForTest,
 } from './updates.svelte';
 import {
   getProviderRateLimits,
@@ -773,8 +771,6 @@ describe('transport gap — targeted surface recovery', () => {
   });
 
   afterEach(() => {
-    resetLiveUsageSnapshotsForTest();
-    resetUpdatesForTest();
     __setTransportHelloForTest(null);
     resetStagedBackends();
   });
@@ -1048,9 +1044,9 @@ describe('transport gap — targeted surface recovery', () => {
       expect(pane.thread?.lastTokenUsage).toBe('');
 
       // 3. Removing the thread releases its revision tracking entry.
-      expect(liveUsageSnapshotRevision('t-usage')).toBeGreaterThan(0);
+      expect(liveUsageSnapshotRevision('t-usage')).not.toBe(liveUsageSnapshotRevision('t-untouched'));
       removeThread('t-usage');
-      expect(liveUsageSnapshotRevision('t-usage')).toBe(0);
+      expect(liveUsageSnapshotRevision('t-usage')).toBe(liveUsageSnapshotRevision('t-untouched'));
     } finally {
       removeThread('t-usage');
     }

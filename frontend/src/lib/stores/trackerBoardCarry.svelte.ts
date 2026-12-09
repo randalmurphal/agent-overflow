@@ -37,13 +37,15 @@ import { trackerTicketKey } from './trackerTicket.svelte';
 import { moveTicket, moveTicketToSprint, RankPlaceError, rankTicket, ticketWrites, type TicketWrite, type TicketWriteContext } from './trackerTicketWrites.svelte';
 import type { WriteOutcome } from './trackerWriteOutcome';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 
-const waiting = new SvelteMap<string, { readonly board: string; readonly card: WaitingCard }>();
+const store = createStore();
+const waiting = store.collection(new SvelteMap<string, { readonly board: string; readonly card: WaitingCard }>());
 // The cards with a drop under way, by board and issue.
-const drops = new SvelteMap<string, symbol>();
+const drops = store.collection(new SvelteMap<string, symbol>());
 // The last rank or placed sprint move into each list of each board, which
 // the next one there waits for.
-const ranks = new Map<string, Promise<void>>();
+const ranks = store.collection(new Map<string, Promise<void>>());
 
 function waitKey(board: string, issue: string): string {
   return `${board}\n${issue}`;
@@ -250,10 +252,4 @@ function neighbors(board: string, list: string, issue: string, before: string | 
   const i = rows.findIndex((r) => r.card.id === before);
   if (i < 0) throw new RankPlaceError(`The card it was dropped before is no longer in ${at.name}, so it was not ${done}.`);
   return { prev: rows[i - 1]?.card.id ?? '', next: before };
-}
-
-export function resetTrackerBoardCarryForTest(): void {
-  waiting.clear();
-  drops.clear();
-  ranks.clear();
 }
