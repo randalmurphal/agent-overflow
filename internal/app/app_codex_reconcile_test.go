@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // fakeCodexProbe wires a deterministic Probe response into a test
@@ -553,20 +555,14 @@ func TestReconcileCodexRetiresUnderTheThreadLock(t *testing.T) {
 	old := registeredSession(t, a, threadID)
 
 	// A restart holds the thread lock from its stop through its start.
-	unlock := a.threadLocks().Lock(threadID)
+	unlock := sync.OnceFunc(a.threadLocks().Lock(threadID))
+	t.Cleanup(unlock)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		a.reconcileCodexAfterStart(threadID, old)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for a.threadLocks().Refs(threadID) < 2 {
-		if time.Now().After(deadline) {
-			unlock()
-			t.Fatal("the reconcile never waited for the thread lock")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the reconcile to wait for the thread lock", func() bool { return a.threadLocks().Refs(threadID) >= 2 })
 	putCodexSession(a, threadID, "new",
 		func(context.Context) (codex.ProbeResult, error) {
 			return codex.ProbeResult{Status: codex.ThreadStatusIdle}, nil

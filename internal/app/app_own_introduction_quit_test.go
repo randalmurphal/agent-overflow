@@ -23,6 +23,7 @@ import (
 	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/servercert"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 )
@@ -218,11 +219,7 @@ func TestQuitDuringAnIntroductionsRedemptionFinishesWithinTheDrain(t *testing.T)
 	if took := time.Since(started); took > transportShutdownDrainTimeout {
 		t.Fatalf("shutdown took %s, past the transport's %s drain deadline", took, transportShutdownDrainTimeout)
 	}
-	for deadline := time.Now().Add(2 * time.Second); !other.pairAbandoned.Load(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the redemption was still waiting on the other computer after shutdown")
-		}
-	}
+	waitfor.Within(t, 2*time.Second, "the redemption on the other computer to end after shutdown", other.pairAbandoned.Load)
 	if _, err := deviceclient.LoadSession(host.profile, other.backendID); !errors.Is(err, deviceclient.ErrNoSession) {
 		t.Fatalf("saved session after a cancelled introduction = %v; want none", err)
 	}
@@ -307,11 +304,7 @@ func TestQuitDuringAnIntroductionsRotationFinishesWithinTheDrain(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the introduction call was still open after shutdown")
 	}
-	for deadline := time.Now().Add(2 * time.Second); !other.rotationAbandoned.Load(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the rotation was still waiting on the other computer after shutdown")
-		}
-	}
+	waitfor.Within(t, 2*time.Second, "the rotation on the other computer to end after shutdown", other.rotationAbandoned.Load)
 }
 
 // The introduction's caller hears that the rotation failed, and the new

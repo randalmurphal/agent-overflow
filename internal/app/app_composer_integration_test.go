@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workspacefiles"
 
 	"github.com/google/uuid"
@@ -416,22 +417,15 @@ func TestComposer_SendMessageWithTerminalChipFormatsAsFencedCodeBlock(t *testing
 	_ = sess.Close()
 
 	// The session writer flushes synchronously, but the mock uses buffered
-	// shell I/O; give it a moment to complete.
-	deadline := time.Now().Add(2 * time.Second)
+	// shell I/O; wait for it to complete.
 	var captured []byte
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the mock to capture what the session sent", func() bool {
 		captured, err = os.ReadFile(capturePath)
 		if err != nil {
 			t.Fatalf("read capture: %v", err)
 		}
-		if len(captured) > 0 {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if len(captured) == 0 {
-		t.Fatal("mock captured no stdin; session did not send")
-	}
+		return len(captured) > 0
+	})
 
 	// The capture file contains a JSON frame whose content blocks include the
 	// outgoing text and a Claude-compatible image source.

@@ -169,8 +169,13 @@ func TestAPromptOfAWorkerWhoseSpawnerIsArchivedOutOfReachEndsWithTheArchive(t *t
 	if len(result.WorkersNotArchived) != 1 || !result.WorkersNotArchived[0].Pending {
 		t.Fatalf("WorkersNotArchived = %+v, want the worker pending there", result.WorkersNotArchived)
 	}
-	// Nothing reaches that computer now.
-	time.Sleep(3 * time.Second)
+	// Nothing reaches that computer now: a delivery pass of everything due
+	// lands nothing, and the archive stays owed.
+	p.source.deliverOwedOwnerOps(time.Now().Add(time.Hour))
+	p.source.threadRequestsWG.Wait()
+	if owed, err := p.source.store.DueOwnerOps(1<<62, 100); err != nil || len(owed) == 0 {
+		t.Fatalf("owed while out of reach = %+v, %v, want the archive", owed, err)
+	}
 	if route, open := p.routeThere("req-allow"); !open || route == nil || route.ThreadID != p.caller.ID || p.announcedToPerson("req-allow") {
 		t.Fatalf("the prompt there is routed to %+v (open %v) while its spawner's computer is out of reach, want it the spawner's", route, open)
 	}

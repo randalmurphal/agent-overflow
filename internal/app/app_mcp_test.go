@@ -3,6 +3,7 @@ package app
 import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"encoding/json"
 	"errors"
@@ -238,10 +239,9 @@ done
 		t.Fatalf("NewSession: %v", err)
 	}
 	t.Cleanup(func() { closeSessionChecked(t, sess) })
-	deadline := time.Now().Add(time.Second)
-	for sess.MCPStartupStates()["github"].State == "" && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the retained github startup state", func() bool {
+		return sess.MCPStartupStates()["github"].State != ""
+	})
 	if got := sess.MCPStartupStates()["github"].State; got != "failed" {
 		t.Fatalf("retained startup state = %q, want failed", got)
 	}

@@ -470,7 +470,7 @@ func TestPRListPumpHoldsNothingAfterTheLastUnsubscribe(t *testing.T) {
 	}
 
 	fake.set(func(f *prListFake) {
-		f.listGate = func(context.Context, gitops.RepoReference) { time.Sleep(50 * time.Millisecond) }
+		f.listGate = nil
 	})
 	again := subscribePRList(t, app)
 	if rows := prListProject(t, again.Snapshot, "p-a").Rows; len(rows) != 1 || again.Snapshot.Seq <= read.Seq {
@@ -496,6 +496,9 @@ func TestPRListPausesWhileHiddenAndCatchesUpOnResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := fake.listCount(prListRepoA)
+	// Negative window: the pump's ticker is a real 5 ms clock with no seam
+	// to count the ticks it skips while paused, so the test lets several
+	// ticks pass.
 	time.Sleep(60 * time.Millisecond)
 	if got := fake.listCount(prListRepoA); got != before {
 		t.Fatalf("hidden list read the forge %d times", got-before)
@@ -1083,8 +1086,12 @@ func TestPRListUnchangedTickRefreshesStoredReadAtWithoutPublishing(t *testing.T)
 		t.Fatal("expected non-zero stored ReadAt after initial read")
 	}
 
-	// Ensure wall-clock milliseconds advance before the unchanged refresh.
-	time.Sleep(5 * time.Millisecond)
+	// Age the stored read so the unchanged refresh's request starts after
+	// it, whatever millisecond the refresh lands in.
+	beforeReadAt -= time.Second.Milliseconds()
+	if touched, err := app.store.TouchPRListProjectReadAt(prListRepoA.Key(), beforeReadAt); err != nil || !touched {
+		t.Fatalf("age the stored read: touched %v, %v", touched, err)
+	}
 	if err := app.RefreshPRList(context.Background(), sub.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1117,19 +1124,39 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 	app := newTestAppWithStore(t)
 	app.prUpdates.interval = time.Hour
 	fake := newPRListFake(t, app)
-	var mu sync.Mutex
-	var started []time.Time
+	type heldRead struct {
+		at      time.Time
+		proceed chan struct{}
+	}
+	reads := make(chan heldRead)
 	fake.set(func(f *prListFake) {
 		f.projects = f.projects[:1]
 		f.rows[prListRepoA.Key()] = []gitops.PRListRow{prListRow(prListRepoA, 1, nil)}
-		f.listGate = func(context.Context, gitops.RepoReference) {
-			mu.Lock()
-			started = append(started, time.Now())
-			mu.Unlock()
-			// The read takes time, so its landing comes after its start.
-			time.Sleep(20 * time.Millisecond)
+		f.listGate = func(ctx context.Context, _ gitops.RepoReference) {
+			read := heldRead{at: time.Now(), proceed: make(chan struct{})}
+			select {
+			case reads <- read:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-read.proceed:
+			case <-ctx.Done():
+			}
 		}
 	})
+	// landRead lets the next read land once the clock has left the
+	// millisecond it started in, so a read_at taken from its landing
+	// differs from its start.
+	landRead := func() time.Time {
+		t.Helper()
+		read := <-reads
+		waitfor.Until(t, "the clock to pass the read's start", func() bool {
+			return time.Now().UnixMilli() > read.at.UnixMilli()
+		})
+		close(read.proceed)
+		return read.at
+	}
 	readAt := func() int64 {
 		t.Helper()
 		records, err := app.store.ListPRListProjects()
@@ -1138,12 +1165,15 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 		}
 		return records[prListRepoA.Key()].ReadAt
 	}
-	if _, err := app.prefetchPRList(context.Background()); err != nil {
+	prefetched := make(chan error, 1)
+	go func() {
+		_, err := app.prefetchPRList(context.Background())
+		prefetched <- err
+	}()
+	entered := landRead()
+	if err := <-prefetched; err != nil {
 		t.Fatal(err)
 	}
-	mu.Lock()
-	entered := started[0]
-	mu.Unlock()
 	if got := readAt(); got > entered.UnixMilli() {
 		t.Fatalf("the prefetch stored read_at %d, after its request started at %d", got, entered.UnixMilli())
 	}
@@ -1159,13 +1189,11 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		entered := landRead()
 		waitfor.Until(t, "the tick's stored read", func() bool { return readAt() != before })
 		if err := app.UnsubscribePRList(context.Background(), sub.ID); err != nil {
 			t.Fatal(err)
 		}
-		mu.Lock()
-		entered := started[i+1]
-		mu.Unlock()
 		if got := readAt(); got > entered.UnixMilli() {
 			t.Fatalf("tick %d stored read_at %d, after its request started at %d", i, got, entered.UnixMilli())
 		}

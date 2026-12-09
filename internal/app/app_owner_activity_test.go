@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -39,9 +40,7 @@ func TestOwnerActivityRefusesARepeatFromAClosingConnection(t *testing.T) {
 	// is begun and its release waits.
 	ended := make(chan struct{})
 	go func() { socket.RunCleanups(); close(ended) }()
-	for socket.Bound(ownerActivitySubscription) {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the connection's end to begin", func() bool { return !socket.Bound(ownerActivitySubscription) })
 	_, _, err := feed.watchLocked("phone", socket)
 	feed.mu.Unlock()
 	<-ended

@@ -75,12 +75,16 @@ func TestAppFixtureTeardownClosesTheSessionOfAStartInFlight(t *testing.T) {
 			t.Fatal(err)
 		}
 		app.sessionManager().put(standIn, session{Provider: string(provider.Claude)})
+		// Registered after the fixture's teardown, so it runs just before it.
+		teardownBegins := make(chan struct{})
+		t.Cleanup(func() { close(teardownBegins) })
 		entered := make(chan struct{})
 		app.setStartSessionFn(func(threadID string) error {
 			close(entered)
-			for !app.shuttingDown.Load() {
-				time.Sleep(time.Millisecond)
-			}
+			<-teardownBegins
+			// A correct teardown never takes the sessions while this start
+			// is in flight and gives no signal that it waits on it, so the
+			// window is real time.
 			for until := time.Now().Add(200 * time.Millisecond); time.Now().Before(until); time.Sleep(time.Millisecond) {
 				if _, held := app.sessionManager().get(standIn); !held {
 					break

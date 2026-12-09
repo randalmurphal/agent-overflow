@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil/reporoot"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -522,13 +524,7 @@ func checkConnectionTie(t *testing.T, tie connectionTie) {
 // runs in the background (holdReviewDiff).
 func awaitHeld(t *testing.T, tie connectionTie, want int, when string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for tie.held() != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d held %s, want %d", tie.held(), when, want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("%d held %s", want, when), func() bool { return tie.held() == want })
 }
 
 // countedLifetime is an app lifetime (App.appCtx) that counts the contexts

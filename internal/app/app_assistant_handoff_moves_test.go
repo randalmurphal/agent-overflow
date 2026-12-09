@@ -91,23 +91,38 @@ func TestAJobFinishingAfterAHandOffReachesTheSuccessor(t *testing.T) {
 }
 
 // A handoff racing the queueing of a completion the watcher read before it,
-// at varied offsets, then two more watcher passes: the completion lands
-// once, on the successor, every run.
+// then two more watcher passes: the completion lands once, on the
+// successor, every run. The watcher goes on as the handoff starts, once it
+// made its successor, once it committed, once it is ending, or once it
+// returned.
 func TestACompletionRacingAHandOffLandsOnce(t *testing.T) {
 	t.Parallel()
 	for run := range 20 {
 		a, old := remoteJobAssistant(t)
 		w := completedRemoteWatch(t, a, old)
 		handed := make(chan string, 1)
+		reached := make(chan struct{})
+		reach := sync.OnceFunc(func() { close(reached) })
+		switch run % 5 {
+		case 0:
+			reach()
+		case 1:
+			a.handOffSuccessorMadeForTest = func(string, string) { reach() }
+		case 2:
+			a.handOffCommittedForTest = func(string, string) { reach() }
+		case 3:
+			a.assistantHandOffEndedForTest = func(string) { reach() }
+		}
 		a.remoteCompletionReadForTest = func(store.RemoteWatch) {
 			go func() {
 				next, err := a.handOffNowForTest(t.Context(), old.ID)
 				if err != nil {
 					t.Errorf("run %d: hand off: %v", run, err)
 				}
+				reach()
 				handed <- next.ID
 			}()
-			time.Sleep(time.Duration(run%5) * 300 * time.Microsecond)
+			<-reached
 		}
 		a.checkRemoteWatch(w)
 		successor := <-handed

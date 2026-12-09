@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -260,22 +261,22 @@ func capturedFrames(t *testing.T, capturePath string) []string {
 // per-thread flush worker, so the send it causes lands on another goroutine.
 func waitForSteerFrames(t *testing.T, capturePath string, want int) []string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		var steered []string
+	var steered []string
+	defer func() {
+		if t.Failed() {
+			t.Logf("turn/steer frames = %d, want %d:\n%s", len(steered), want, strings.Join(steered, "\n"))
+		}
+	}()
+	waitfor.Until(t, "turn/steer frames", func() bool {
+		steered = steered[:0]
 		for _, frame := range capturedFrames(t, capturePath) {
 			if strings.Contains(frame, `"method":"turn/steer"`) {
 				steered = append(steered, frame)
 			}
 		}
-		if len(steered) >= want {
-			return steered
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("turn/steer frames = %d, want %d:\n%s", len(steered), want, strings.Join(steered, "\n"))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(steered) >= want
+	})
+	return steered
 }
 
 // assertNoProviderQueueWrite is the per-test half of the repo-wide guard

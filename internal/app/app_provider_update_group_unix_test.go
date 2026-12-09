@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/providerupdate"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // shellUpdateCommand runs script with /bin/sh in a temporary directory, as
@@ -59,13 +61,9 @@ func TestProviderUpdateCancellationEndsTheUpdatersChildren(t *testing.T) {
 	if !strings.Contains(got.out.Text, "installing") {
 		t.Errorf("output = %q", got.out.Text)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for syscall.Kill(pid, 0) == nil && !procutil.Exited(pid) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the updater's child %d outlived the cancelled run", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("the updater's child %d to end with the cancelled run", pid), func() bool {
+		return syscall.Kill(pid, 0) != nil || procutil.Exited(pid)
+	})
 }
 
 // A non-zero exit is the command's answer, carried with its interleaved
@@ -111,21 +109,17 @@ func TestProviderUpdateCommandStopsOnceDone(t *testing.T) {
 
 func readChildPID(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		raw, err := os.ReadFile(path)
-		if err == nil && strings.HasSuffix(string(raw), "\n") {
-			pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
-			if convErr != nil {
-				t.Fatal(convErr)
-			}
-			return pid
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the script did not report its child: %v", err)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var raw []byte
+	waitfor.Until(t, "the script to report its child", func() bool {
+		var err error
+		raw, err = os.ReadFile(path)
+		return err == nil && strings.HasSuffix(string(raw), "\n")
+	})
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
 	}
+	return pid
 }
 
 // Only a sweep that ended the leftovers says they were stopped; leftovers

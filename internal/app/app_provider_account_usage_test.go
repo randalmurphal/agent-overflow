@@ -252,6 +252,9 @@ func TestInactiveUsageRefreshesAreSerialized(t *testing.T) {
 	go refresh()
 	<-started
 	go refresh()
+	// Negative window: the second refresh parks on the provider's reconcile
+	// lock, which has no observable waiter count, so a real-clock pause is
+	// what gives a regressed second probe the chance to reach the server.
 	time.Sleep(100 * time.Millisecond)
 	if got := hits.Load(); got != 1 {
 		t.Fatalf("concurrent provider probes = %d, want 1", got)

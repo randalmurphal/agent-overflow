@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -527,7 +528,9 @@ func TestPRUpdatePollingPausesWhileInactiveAndCatchesUpOnResume(t *testing.T) {
 	}
 	// A tick already past the paused check may still complete one fetch;
 	// let it drain, then require the count to hold across many intervals.
-	time.Sleep(15 * time.Millisecond)
+	// The ticker is real and a paused pump signals nothing, so the window
+	// is real time.
+	settlePumps(t, app)
 	before := calls.Load()
 	time.Sleep(60 * time.Millisecond)
 	if after := calls.Load(); after != before {
@@ -577,9 +580,10 @@ func TestSetPRUpdatesActiveComposesAcrossSubscribers(t *testing.T) {
 		}
 	}
 	// idle reports no fetch across many intervals once an in-flight one
-	// drains; an absence has no event to wait for.
+	// drains; an absence has no event to wait for, so the window is real
+	// time.
 	idle := func() bool {
-		time.Sleep(15 * time.Millisecond)
+		settlePumps(t, app)
 		before := calls.Load()
 		time.Sleep(40 * time.Millisecond)
 		return calls.Load() == before
@@ -682,7 +686,9 @@ func TestSubscribingToAPausedPumpWakesIt(t *testing.T) {
 	if err := app.SetPRUpdatesActive(subA.ID, false); err != nil {
 		t.Fatalf("A hidden: %v", err)
 	}
-	// Let a tick elapse while paused so there is a catch-up poll owed.
+	// Let a tick elapse while paused so there is a catch-up poll owed. The
+	// owed poll is the pump goroutine's own state and the ticker is real, so
+	// the wait is real time.
 	time.Sleep(500 * time.Millisecond)
 
 	changed.Store(true)
@@ -918,6 +924,21 @@ func TestSubscribePRUpdatesCapsOutstandingHandles(t *testing.T) {
 	ids = append(ids, sub.ID)
 }
 
+// settleResumedPump waits until the pump goroutine has taken the wake a
+// resume queued, then settles the pumps: the goroutine finishes handling the
+// wake before it serves the settle request.
+func settleResumedPump(t *testing.T, app *App, prKey string) {
+	t.Helper()
+	app.prUpdates.mu.Lock()
+	pump := app.livePRUpdatePumpLocked(prKey)
+	app.prUpdates.mu.Unlock()
+	if pump == nil {
+		t.Fatal("no live pump for the subscription")
+	}
+	waitfor.Until(t, "the pump to take its wake", func() bool { return len(pump.Wake()) == 0 })
+	settlePumps(t, app)
+}
+
 func TestPRUpdateResumeWithoutMissedTickDoesNotPoll(t *testing.T) {
 	t.Parallel()
 	app := NewApp()
@@ -950,7 +971,7 @@ func TestPRUpdateResumeWithoutMissedTickDoesNotPoll(t *testing.T) {
 	if err := app.SetPRUpdatesActive(sub.ID, true); err != nil {
 		t.Fatalf("SetPRUpdatesActive(true): %v", err)
 	}
-	time.Sleep(60 * time.Millisecond)
+	settleResumedPump(t, app, sub.PRKey)
 	if got := calls.Load(); got != 1 {
 		t.Fatalf("resume without missed tick polled: calls = %d (want 1, the subscribe fetch)", got)
 	}
@@ -1205,11 +1226,7 @@ func TestPRUpdatePumpRetriesUntilTheBaseTipArrives(t *testing.T) {
 		t.Fatalf("subscribe base tip = %q, want none yet", sub.Detail.BaseRefSHA)
 	}
 	// The subscribe read once; the retry schedule keeps reading.
-	for deadline := time.Now().Add(5 * time.Second); fetches.Load() < 4; time.Sleep(5 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("fetches while the base tip was missing = %d, want the retry schedule polling", fetches.Load())
-		}
-	}
+	waitfor.Within(t, 5*time.Second, "the retry schedule to poll while the base tip is missing", func() bool { return fetches.Load() >= 4 })
 	expectNoPRUpdate(t, events, "unchanged polls while the base tip is missing")
 
 	preparing.Store(false)
@@ -1217,6 +1234,8 @@ func TestPRUpdatePumpRetriesUntilTheBaseTipArrives(t *testing.T) {
 	if filled.Detail.BaseRefSHA != "base-a" {
 		t.Fatalf("update base tip = %q, want base-a", filled.Detail.BaseRefSHA)
 	}
+	// The retry timer is the pump goroutine's own and real, so a retry
+	// left armed shows only across a real-time window.
 	settled := fetches.Load()
 	time.Sleep(100 * time.Millisecond)
 	if got := fetches.Load(); got != settled {

@@ -3,10 +3,10 @@ package app
 import (
 	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // collectProviderAccountEmissions captures every `provider:account`
@@ -31,27 +31,19 @@ func collectProviderAccountEmissions(a *App) (events *[]ProviderAccountEvent, mu
 	return events, mu
 }
 
-// waitForAccountEmissions polls the captured slice until it has at
-// least `want` entries or the deadline elapses. The probes run in
-// background goroutines spawned by probeStartupAccountInfo, so
-// observers must wait rather than read once.
-func waitForAccountEmissions(t *testing.T, events *[]ProviderAccountEvent, mu *sync.Mutex, want int, timeout time.Duration) []ProviderAccountEvent {
+// waitForAccountEmissions waits until the captured slice has at least
+// want entries and returns a copy. The probes run in background goroutines
+// spawned by probeStartupAccountInfo, so observers must wait rather than
+// read once.
+func waitForAccountEmissions(t *testing.T, events *[]ProviderAccountEvent, mu *sync.Mutex, want int) []ProviderAccountEvent {
 	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
+	var out []ProviderAccountEvent
+	waitfor.Until(t, "provider account emissions", func() bool {
 		mu.Lock()
-		got := len(*events)
-		if got >= want {
-			out := append([]ProviderAccountEvent(nil), (*events)...)
-			mu.Unlock()
-			return out
-		}
-		mu.Unlock()
-		time.Sleep(20 * time.Millisecond)
-	}
-	mu.Lock()
-	out := append([]ProviderAccountEvent(nil), (*events)...)
-	mu.Unlock()
+		defer mu.Unlock()
+		out = append(out[:0], (*events)...)
+		return len(out) >= want
+	})
 	return out
 }
 
@@ -74,7 +66,7 @@ func TestProbeStartupAccountInfoEmitsPerProvider(t *testing.T) {
 
 	events, mu := collectProviderAccountEmissions(app)
 	app.probeStartupAccountInfo()
-	got := waitForAccountEmissions(t, events, mu, 2, 5*time.Second)
+	got := waitForAccountEmissions(t, events, mu, 2)
 	if len(got) != 2 {
 		t.Fatalf("expected 2 emissions, got %d (%+v)", len(got), got)
 	}
@@ -115,7 +107,7 @@ func TestProbeStartupAccountInfoSwallowsFailure(t *testing.T) {
 	app.probeStartupAccountInfo()
 	// Wait long enough for the missing-binary spawn to fail and the
 	// claude probe to land.
-	got := waitForAccountEmissions(t, events, mu, 1, 5*time.Second)
+	got := waitForAccountEmissions(t, events, mu, 1)
 	if len(got) != 1 {
 		t.Fatalf("expected exactly 1 emission, got %d (%+v)", len(got), got)
 	}

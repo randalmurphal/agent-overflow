@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -418,18 +419,10 @@ func TestConcurrent_StartSessionCoalesces(t *testing.T) {
 
 	// Wait until the leader has registered its inflight entry. This is
 	// guaranteed to happen before startSessionFn starts blocking.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the leader to register an inflight entry", func() bool {
 		_, inflight := app.sessionManager().startState(thread.ID)
-		if inflight {
-			break
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	_, inflight := app.sessionManager().startState(thread.ID)
-	if !inflight {
-		t.Fatal("leader never registered an inflight entry")
-	}
+		return inflight
+	})
 
 	// Now launch 9 followers. Each hits beginSessionStart, finds the
 	// leader's entry, and parks on done.
@@ -437,18 +430,17 @@ func TestConcurrent_StartSessionCoalesces(t *testing.T) {
 	var wg sync.WaitGroup
 	wg.Add(followers)
 	errs := make([]error, followers)
+	ctx := &parkedFollowerContext{Context: context.Background()}
 	for i := 0; i < followers; i++ {
 		go func(i int) {
 			defer wg.Done()
-			errs[i] = app.startSession(context.Background(), thread.ID)
+			errs[i] = app.startSession(ctx, thread.ID)
 		}(i)
 	}
 
-	// Spin briefly to give followers time to reach beginSessionStart. Even
-	// if some followers haven't arrived yet, as long as the leader's
-	// startSessionFn hasn't returned, the inflight entry is still present
-	// — newcomers will become followers too.
-	time.Sleep(20 * time.Millisecond)
+	// Release the leader only once every follower parked on its entry: a
+	// follower that arrived after the leader finished would start again.
+	waitfor.Until(t, "every follower to park on the leader's start", func() bool { return ctx.parked.Load() == followers })
 
 	close(release)
 	<-leaderDone
@@ -462,4 +454,17 @@ func TestConcurrent_StartSessionCoalesces(t *testing.T) {
 			t.Fatalf("follower %d: %v", i, e)
 		}
 	}
+}
+
+// parkedFollowerContext counts the callers that asked for its Done channel.
+// A session start reads it only as a follower, waiting on the leader's
+// entry (runRegisteredSessionStart), so the count is the followers parked.
+type parkedFollowerContext struct {
+	context.Context
+	parked atomic.Int32
+}
+
+func (c *parkedFollowerContext) Done() <-chan struct{} {
+	c.parked.Add(1)
+	return c.Context.Done()
 }

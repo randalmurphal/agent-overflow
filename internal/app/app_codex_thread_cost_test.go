@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -125,33 +126,29 @@ func startThreadCostSession(t *testing.T, app *App, id, usageReply, capturePath 
 // completed_at — the "the turn persisted" signal every caller here needs.
 func waitForSettledTurn(t *testing.T, app *App, threadID string) store.Turn {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	var settled store.Turn
+	waitfor.Until(t, "a settled turn on "+threadID, func() bool {
 		turns, err := app.store.ListRecentTurns(threadID, 5)
-		if err == nil && len(turns) > 0 && turns[0].CompletedAt != nil {
-			return turns[0]
+		if err != nil || len(turns) == 0 || turns[0].CompletedAt == nil {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	turns, err := app.store.ListRecentTurns(threadID, 5)
-	t.Fatalf("no settled turn on %s: turns=%+v err=%v", threadID, turns, err)
-	return store.Turn{}
+		settled = turns[0]
+		return true
+	})
+	return settled
 }
 
 // waitForUsageReadAttempt blocks until the mock recorded an
 // `account/usage/read` request line.
 func waitForUsageReadAttempt(t *testing.T, capturePath string) string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		body, err := os.ReadFile(capturePath)
-		if err == nil && strings.TrimSpace(string(body)) != "" {
-			return string(body)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("no account/usage/read request reached the app-server (capture %s)", capturePath)
-	return ""
+	var body []byte
+	waitfor.Until(t, "an account/usage/read request (capture "+capturePath+")", func() bool {
+		var err error
+		body, err = os.ReadFile(capturePath)
+		return err == nil && strings.TrimSpace(string(body)) != ""
+	})
+	return string(body)
 }
 
 func threadLifetimeBucket(t *testing.T, app *App, threadID string) store.UsageBucket {
@@ -220,19 +217,15 @@ func TestCodexThreadCostReplacesTheThreadLifetimeCost(t *testing.T) {
 		t.Fatalf("account/usage/read did not carry the thread id: %s", request)
 	}
 
-	deadline := time.Now().Add(10 * time.Second)
 	var cost store.ProviderThreadCost
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the provider thread cost", func() bool {
 		got, found, err := app.store.GetProviderThreadCost(threadID)
 		if err != nil {
 			t.Fatalf("GetProviderThreadCost() error = %v", err)
 		}
-		if found {
-			cost = got
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		cost = got
+		return found
+	})
 	if cost.CostUSDMicros != 137500 {
 		t.Fatalf("provider cost = %+v, want 137500 usd micros", cost)
 	}

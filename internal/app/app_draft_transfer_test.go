@@ -7,12 +7,12 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
-	"time"
 
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"github.com/google/uuid"
 )
 
@@ -116,20 +116,13 @@ func testDraftProjectTransfer(t *testing.T, providerName string) {
 	if err != nil || string(data) != "portable file" {
 		t.Fatalf("file: %q %v", data, err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the source cleanup jobs to finish", func() bool {
 		jobs, err := source.store.NextThreadTransferJobs(10)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(jobs) == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("source cleanup did not finish: %+v", jobs)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(jobs) == 0
+	})
 	leftover, err := source.ListAttachments(thread.ID)
 	if err != nil || len(leftover) != 0 {
 		t.Fatalf("source attachments retained: %+v %v", leftover, err)

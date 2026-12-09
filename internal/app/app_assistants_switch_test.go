@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -82,26 +83,13 @@ func TestAssistantsOffPausesTheirWorkAndOnResumesIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send to the assistant: %v", err)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for f.receipt(t, ack.Token).State != store.ThreadReceiptRunning {
-		if time.Now().After(deadline) {
-			items, _ := a.store.ListItems(target.ID)
-			for _, item := range items {
-				t.Logf("item %s %s", item.Kind, item.Summary)
-			}
-			_, live := a.sessionManager().get(target.ID)
-			t.Fatalf("receipt = %+v live=%v queue=%+v", f.receipt(t, ack.Token), live, durableQueueRows(t, a, target.ID))
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitfor.Until(t, "the send's receipt to read running", func() bool {
+		return f.receipt(t, ack.Token).State == store.ThreadReceiptRunning
+	})
 	if err := a.fireAgentWake(watch, time.Now(), agentWakeFire{at: time.Now().UnixMilli()}); err != nil {
 		t.Fatal("the watch did not start")
 	}
-	for deadline := time.Now().Add(10 * time.Second); len(a.agentWatchDirs(target.ID)) != 1; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the watch script is not running: %+v", agentWake(t, a, watch.ID))
-		}
-	}
+	waitfor.Until(t, "the watch script to run", func() bool { return len(a.agentWatchDirs(target.ID)) == 1 })
 
 	setAssistants(t, a, false)
 

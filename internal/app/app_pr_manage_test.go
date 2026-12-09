@@ -8,9 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // Two description edits of one PR opened on the same text: the second
@@ -91,8 +91,15 @@ func overlappingDescriptionEdits(t *testing.T, firstPR, secondPR gitops.PRRefere
 	<-inPut
 	second := make(chan error, 1)
 	go func() { second <- edit(secondPR, "from B") }()
-	// B waits on A's write; give it the time to (wrongly) read.
-	time.Sleep(100 * time.Millisecond)
+	// B parks on A's management lock, past anything it could (wrongly) read
+	// first; a B that reads or writes instead ends the wait for the
+	// assertions below to report.
+	waitfor.Until(t, "the second edit to wait on the first's lock", func() bool {
+		mu.Lock()
+		strayed := readsDuringPut != 0 || puts != 1
+		mu.Unlock()
+		return strayed || app.prManage.Refs(firstPR.Identity()) == 2
+	})
 	close(release)
 	if err := <-first; err != nil {
 		t.Fatalf("first edit: %v", err)

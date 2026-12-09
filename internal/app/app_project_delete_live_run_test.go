@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/engine"
 )
 
@@ -108,18 +109,17 @@ func TestDeleteProjectCancelsLiveWorkflowRunBeforeTakingThreadLocks(t *testing.T
 // observable. Failing here means the test never reached its own precondition.
 func waitForLiveWorkflowPhaseTurn(t *testing.T, app *App, itemID string) string {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
+	var threadID string
+	waitfor.Until(t, "run "+itemID+" to reach a running phase with an open turn", func() bool {
 		item, err := app.store.GetWorkItem(itemID)
-		if err == nil && engine.State(item.State) == engine.StateRunning {
-			if threadID, ok := liveWorkflowPhaseThread(t, app, itemID); ok {
-				return threadID
-			}
+		if err != nil || engine.State(item.State) != engine.StateRunning {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("run %s never reached a running phase with an open turn", itemID)
-	return ""
+		var ok bool
+		threadID, ok = liveWorkflowPhaseThread(t, app, itemID)
+		return ok
+	})
+	return threadID
 }
 
 func liveWorkflowPhaseThread(t *testing.T, app *App, itemID string) (string, bool) {

@@ -23,6 +23,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
@@ -358,10 +359,12 @@ func TestAppFixtureTeardownEndsBackgroundWorkAndSessions(t *testing.T) {
 			t.Run("test", func(t *testing.T) {
 				app = tc.app(t)
 				app.sessionManager().put("teardown-thread", session{Provider: "claude"})
-				// The work outlasts the test body, so it is still running
-				// when the teardown begins.
+				// The work outlasts the test body: it is held until the
+				// teardown cancels the App, so it is still running when
+				// the teardown begins.
+				life := app.lifeCtx()
 				if tc.start != nil && !tc.start(app, func() {
-					time.Sleep(200 * time.Millisecond)
+					<-life.Done()
 					_, readErr = app.store.ListProjects()
 					done = true
 				}) {
@@ -1827,8 +1830,8 @@ func TestE2E_SendMessageTouchesThreadUpdatedAt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetThread: %v", err)
 	}
-	// Ensure clock ticks. UnixMilli has 1ms resolution.
-	time.Sleep(2 * time.Millisecond)
+	// The stamp has millisecond resolution: send once the clock has passed it.
+	waitfor.Until(t, "the clock to pass the thread's updated_at", func() bool { return time.Now().UnixMilli() > before.UpdatedAt })
 
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "touch", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage: %v", err)
@@ -1958,19 +1961,10 @@ func TestE2E_StartSessionTwiceReplacesOldSession(t *testing.T) {
 
 // --- Utilities private to this file ---
 
-// waitUntil polls until the predicate returns true or the deadline passes.
-// File-creation from an external process can't be observed without polling
-// — we keep the interval short.
+// waitUntil polls until the predicate returns true or d passes.
 func waitUntil(t *testing.T, d time.Duration, predicate func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if predicate() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("waitUntil: predicate still false after %v", d)
+	waitfor.Within(t, d, "waitUntil predicate", predicate)
 }
 
 func waitForFileText(t *testing.T, path string, predicate func(string) bool) string {
@@ -2069,9 +2063,8 @@ func TestE2E_ClaudeStoppedThreadPreInitErrorResultSurfaces(t *testing.T) {
 
 	// ...and persist an error item carrying the wire message on the
 	// retry's turn.
-	deadline := time.Now().Add(5 * time.Second)
 	var errorItem *store.Item
-	for errorItem == nil {
+	waitfor.Within(t, 5*time.Second, "an error item persisted for the pre-init failure", func() bool {
 		items, listErr := app.store.ListItems(thread.ID)
 		if listErr != nil {
 			t.Fatalf("ListItems: %v", listErr)
@@ -2079,17 +2072,11 @@ func TestE2E_ClaudeStoppedThreadPreInitErrorResultSurfaces(t *testing.T) {
 		for i := range items {
 			if items[i].Kind == "error" && strings.Contains(items[i].Summary, "No message found") {
 				errorItem = &items[i]
-				break
+				return true
 			}
 		}
-		if errorItem == nil {
-			if time.Now().After(deadline) {
-				items, _ := app.store.ListItems(thread.ID)
-				t.Fatalf("no error item persisted for the pre-init failure; items = %+v", items)
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-	}
+		return false
+	})
 
 	// The retry's user message itself persisted normally.
 	items, err := app.store.ListItems(thread.ID)
@@ -2118,15 +2105,8 @@ func TestE2E_ClaudeStoppedThreadPreInitErrorResultSurfaces(t *testing.T) {
 
 	// The dead-on-arrival session must be reaped (async goroutine —
 	// poll). Pre-fix the lingering process stayed registered forever.
-	deadline = time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Within(t, 5*time.Second, "the dead pre-init session to be reaped", func() bool {
 		_, stillRegistered := app.sessionManager().get(thread.ID)
-		if !stillRegistered {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("dead pre-init session still registered after 5s")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return !stillRegistered
+	})
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/workgroup"
@@ -81,6 +82,9 @@ type activation struct {
 	// deferredRuns joins in stop.
 	cancelDeferred context.CancelFunc
 	deferredRuns   workgroup.Group
+	// bootStepWaiters counts the waitForBootSteps calls held now, so a test
+	// proves work is parked at the gate instead of waiting out a clock.
+	bootStepWaiters atomic.Int32
 }
 
 // beginBoot holds waitForBootSteps until Run's first half finished. Start
@@ -118,6 +122,8 @@ func (a *App) waitForBootSteps(ctx context.Context) error {
 	if booting == nil {
 		return ctx.Err()
 	}
+	a.activation.bootStepWaiters.Add(1)
+	defer a.activation.bootStepWaiters.Add(-1)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()

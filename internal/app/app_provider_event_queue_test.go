@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // waitProviderEvents is the observation point for tests that call a session
@@ -94,23 +95,24 @@ func (r *seqRecorder) assertInOrder(t *testing.T, label string, want int) {
 	}
 }
 
-// waitForQueueWaiter reports whether a producer or a drain parks on the
-// thread's queue within the deadline. The queue's change channel exists only
-// while one is parked, and nothing closes it while the worker is blocked.
-func waitForQueueWaiter(qs *providerEventQueues, threadID string) bool {
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if q := qs.lookup(threadID); q != nil {
-			q.mu.Lock()
-			waiting := q.changed != nil
-			q.mu.Unlock()
-			if waiting {
-				return true
-			}
-		}
-		time.Sleep(time.Millisecond)
+// queueHasWaiter reports whether a producer or a drain is parked on the
+// thread's queue. The queue's change channel exists only while one is
+// parked, and nothing closes it while the worker is blocked.
+func queueHasWaiter(qs *providerEventQueues, threadID string) bool {
+	q := qs.lookup(threadID)
+	if q == nil {
+		return false
 	}
-	return false
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.changed != nil
+}
+
+// awaitQueueWaiter waits until a producer or a drain parks on the thread's
+// queue; what fails the test names the waiter it expected.
+func awaitQueueWaiter(t *testing.T, qs *providerEventQueues, threadID, waiter string) {
+	t.Helper()
+	waitfor.Until(t, waiter, func() bool { return queueHasWaiter(qs, threadID) })
 }
 
 // enqueueWithin fails the test instead of hanging when an enqueue that must
@@ -137,12 +139,29 @@ func TestProviderEventQueueKeepsEachThreadInOrderUnderLoad(t *testing.T) {
 	)
 	var qs providerEventQueues
 	recorders := make([]*seqRecorder, threads)
+	// Slow consumers hold their worker at these events until their producer
+	// has filled the queue and parked at its bound, so each slow producer
+	// blocks and resumes.
+	holdAt := []int{0, 2500}
+	type hold struct {
+		held, released chan struct{}
+		release        func()
+	}
+	holds := make([][]hold, threads)
 	var producers sync.WaitGroup
 	for i := range threads {
 		rec := &seqRecorder{seqs: make([]int, 0, perThread)}
 		recorders[i] = rec
 		threadID := fmt.Sprintf("thread-load-%d", i)
 		slow := i%2 == 1
+		if slow {
+			for range holdAt {
+				h := hold{held: make(chan struct{}), released: make(chan struct{})}
+				h.release = sync.OnceFunc(func() { close(h.released) })
+				holds[i] = append(holds[i], h)
+				t.Cleanup(h.release)
+			}
+		}
 		handle := func(evt provider.ProviderEvent) {
 			seq := eventSeq(evt)
 			rec.record(seq)
@@ -152,9 +171,9 @@ func TestProviderEventQueueKeepsEachThreadInOrderUnderLoad(t *testing.T) {
 			if seq%1000 == 999 {
 				qs.retireWhenIdle(threadID)
 			}
-			// Slow consumers fill their queue, so their producer blocks.
-			if slow && seq%16 == 0 {
-				time.Sleep(50 * time.Microsecond)
+			if k := slices.Index(holdAt, seq); slow && k >= 0 {
+				close(holds[i][k].held)
+				<-holds[i][k].released
 			}
 		}
 		producers.Add(1)
@@ -172,6 +191,14 @@ func TestProviderEventQueueKeepsEachThreadInOrderUnderLoad(t *testing.T) {
 				}
 			}
 		}()
+	}
+	for i, threadHolds := range holds {
+		threadID := fmt.Sprintf("thread-load-%d", i)
+		for k, h := range threadHolds {
+			<-h.held
+			awaitQueueWaiter(t, &qs, threadID, fmt.Sprintf("%s's producer to park at the queue bound behind event %d", threadID, holdAt[k]))
+			h.release()
+		}
 	}
 	producers.Wait()
 	if err := qs.drainAll(); err != nil {
@@ -234,9 +261,14 @@ func TestProviderEventQueueBlocksProducerAtItsBoundThenResumes(t *testing.T) {
 				qs.enqueue(threadID, seqEvent(blockedSeq, tc.blocked), handle)
 				close(resumed)
 			}()
-			if !waitForQueueWaiter(&qs, threadID) {
-				t.Fatal("producer was admitted past the queue bound")
-			}
+			waitfor.Until(t, "the producer to park at the queue bound", func() bool {
+				select {
+				case <-resumed:
+					t.Fatal("producer was admitted past the queue bound")
+				default:
+				}
+				return queueHasWaiter(&qs, threadID)
+			})
 			select {
 			case <-resumed:
 				t.Fatal("enqueue returned while the queue was at its bound")
@@ -330,9 +362,7 @@ func TestProviderEventDrainWaitsOnlyForEventsQueuedBeforeIt(t *testing.T) {
 
 	drained := make(chan error, 1)
 	go func() { drained <- qs.drain(threadID) }()
-	if !waitForQueueWaiter(&qs, threadID) {
-		t.Fatal("drain never waited")
-	}
+	awaitQueueWaiter(t, &qs, threadID, "the drain to wait")
 	enqueueWithin(t, &qs, threadID, seqEvent(1, 0), handle)
 	close(releaseFirst)
 	select {
@@ -612,9 +642,7 @@ func TestProviderEventProducerWokenOnARetiredQueueLooksItsQueueUpAgain(t *testin
 		workerEnds()
 		wake()
 	})
-	if !waitForQueueWaiter(&qs, threadID) {
-		t.Fatal("the producer did not wait on the full queue")
-	}
+	awaitQueueWaiter(t, &qs, threadID, "the producer to wait on the full queue")
 
 	// The queue retires before the producer is woken, which is what the
 	// producer finds when the worker wins the queue's lock.
@@ -714,10 +742,8 @@ func TestStopSessionPersistsEventsReadBeforeTheStop(t *testing.T) {
 	go func() { stopped <- app.StopSession(thread.ID) }()
 	// Release the worker once the stop is waiting on it, so the stop's own
 	// drain is what orders "second" ahead of CleanupThread.
-	go func() {
-		waitForQueueWaiter(&app.providerEvents, thread.ID)
-		releaseOnce()
-	}()
+	awaitQueueWaiter(t, &app.providerEvents, thread.ID, "the stop to wait on the worker")
+	releaseOnce()
 	select {
 	case err := <-stopped:
 		if err != nil {
@@ -811,22 +837,25 @@ func TestShutdownHandlesProviderEventsAlreadyRead(t *testing.T) {
 
 	atDrain, atClose := int32(-1), int32(-1)
 	var drainErr error
+	sessionsClosed := make(chan struct{})
 	app.shutdownStepFn = func(step string, err error) {
 		switch step {
 		case "close provider sessions":
-			// Let the worker go once shutdown is waiting on it, so the
-			// drain step is what holds the store open.
-			go func() {
-				waitForQueueWaiter(&app.providerEvents, threadID)
-				releaseOnce()
-			}()
+			close(sessionsClosed)
 		case "drain provider events":
 			atDrain, drainErr = handled.Load(), err
 		case "close store":
 			atClose = handled.Load()
 		}
 	}
-	if err := app.ServiceShutdown(); err != nil {
+	shutdown := make(chan error, 1)
+	go func() { shutdown <- app.ServiceShutdown() }()
+	// Let the worker go once shutdown is waiting on it, so the drain step
+	// is what holds the store open.
+	<-sessionsClosed
+	awaitQueueWaiter(t, &app.providerEvents, threadID, "shutdown to wait on the worker")
+	releaseOnce()
+	if err := <-shutdown; err != nil {
 		t.Fatalf("ServiceShutdown() error = %v", err)
 	}
 	if drainErr != nil {
@@ -927,9 +956,7 @@ func TestStopSessionHandlesTheSessionsFinalEvents(t *testing.T) {
 
 	stopped := make(chan error, 1)
 	go func() { stopped <- app.StopSession(thread.ID) }()
-	if !waitForQueueWaiter(&app.providerEvents, thread.ID) {
-		t.Fatal("StopSession never waited for the session's final events")
-	}
+	awaitQueueWaiter(t, &app.providerEvents, thread.ID, "StopSession to wait for the session's final events")
 	select {
 	case <-stopped:
 		t.Fatal("StopSession returned before its session's disconnect was handled")
@@ -992,9 +1019,7 @@ func TestCodexStartHandlesItsInitBeforeReturning(t *testing.T) {
 		err := app.startSessionTakingLock(context.Background(), thread.ID)
 		started <- startResult{err: err, initHandled: initHandled.Load()}
 	}()
-	if !waitForQueueWaiter(&app.providerEvents, thread.ID) {
-		t.Fatal("StartSession never waited for the events its provider emitted while starting")
-	}
+	awaitQueueWaiter(t, &app.providerEvents, thread.ID, "StartSession to wait for the events its provider emitted while starting")
 	select {
 	case result := <-started:
 		t.Fatalf("StartSession returned (err=%v) before its init was handled", result.err)

@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -181,15 +182,7 @@ func TestForkCancelledWhileWaitingForSourceAction(t *testing.T) {
 				}
 				done <- err
 			}()
-			deadline := time.After(2 * time.Second)
-			for app.threadLocks().Refs(source.ID) != 2 {
-				select {
-				case <-deadline:
-					t.Fatal("fork never waited on source action lock")
-				default:
-					time.Sleep(time.Millisecond)
-				}
-			}
+			waitfor.Within(t, 2*time.Second, "the fork to wait on the source action lock", func() bool { return app.threadLocks().Refs(source.ID) == 2 })
 			cancel()
 			select {
 			case err := <-done:

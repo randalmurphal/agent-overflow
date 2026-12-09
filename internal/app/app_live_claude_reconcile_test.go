@@ -4,6 +4,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"os"
 	"path/filepath"
@@ -143,23 +144,17 @@ func TestLiveClaudeReconcileCoalescesSavesDuringASweep(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		running, dirty := app.sessionManager().runtime.LiveClaudeReconcileState()
-		total := sweeps
-		if !running {
-			if dirty {
-				t.Fatal("the sweep loop exited with the dirty flag still set")
-			}
-			if total != 2 {
-				t.Fatalf("sweeps = %d, want 2 (the in-flight one plus one coalesced re-run)", total)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the sweep loop never settled (sweeps = %d)", total)
-		}
-		time.Sleep(5 * time.Millisecond)
+	var dirty bool
+	waitfor.Until(t, "the sweep loop to settle", func() bool {
+		var running bool
+		running, dirty = app.sessionManager().runtime.LiveClaudeReconcileState()
+		return !running
+	})
+	if dirty {
+		t.Fatal("the sweep loop exited with the dirty flag still set")
+	}
+	if sweeps != 2 {
+		t.Fatalf("sweeps = %d, want 2 (the in-flight one plus one coalesced re-run)", sweeps)
 	}
 }
 
@@ -298,17 +293,18 @@ done
 // waitForCaptured polls the fake CLI's capture file until it holds want.
 func waitForCaptured(t *testing.T, capture, want, whatFailed string) string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		body, err := os.ReadFile(capture)
-		if err == nil && strings.Contains(string(body), want) {
-			return string(body)
+	var body []byte
+	defer func() {
+		if t.Failed() {
+			t.Logf("captured control requests: %s", body)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s (captured control requests: %s)", whatFailed, string(body))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	}()
+	waitfor.Until(t, whatFailed, func() bool {
+		var err error
+		body, err = os.ReadFile(capture)
+		return err == nil && strings.Contains(string(body), want)
+	})
+	return string(body)
 }
 
 // B20 end to end, on the wire this time: the sweep covering a starting thread

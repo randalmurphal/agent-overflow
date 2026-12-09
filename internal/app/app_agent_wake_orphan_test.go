@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/orphanreaper"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A watch's script ends with the backend: its process group, with what the
@@ -20,20 +21,19 @@ import (
 // nothing.
 func awaitGroupReleased(t *testing.T, registry *orphanreaper.Registry, pgid int) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		records, err := registry.Load()
-		if err != nil {
+	var records []orphanreaper.Record
+	defer func() {
+		if t.Failed() {
+			t.Logf("after the run ended the registry holds %+v, group running %v", records, groupRunning(pgid))
+		}
+	}()
+	waitfor.Until(t, "the registry to empty and the process group to end", func() bool {
+		var err error
+		if records, err = registry.Load(); err != nil {
 			t.Fatal(err)
 		}
-		if len(records) == 0 && !groupRunning(pgid) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after the run ended the registry holds %+v, group running %v", records, groupRunning(pgid))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(records) == 0 && !groupRunning(pgid)
+	})
 }
 
 // requireWatchRecord checks that the record is the running group of watch.

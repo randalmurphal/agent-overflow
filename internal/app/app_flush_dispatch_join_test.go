@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
 )
@@ -40,15 +41,11 @@ func writeClaudeStdinRecorderBinary(t *testing.T, logPath string) string {
 // so the count is only stable after the child has echoed it to the file.
 func waitForRecordedUserEnvelopes(t *testing.T, logPath string, want int) []map[string]any {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
 	var got []map[string]any
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, fmt.Sprintf("%d recorded user envelopes", want), func() bool {
 		got = recordedUserEnvelopes(t, logPath)
-		if len(got) >= want {
-			return got
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(got) >= want
+	})
 	return got
 }
 
@@ -569,17 +566,12 @@ func capturedUserEnvelopeParts(t *testing.T, capturePath string) [][][2]string {
 
 func waitForCapturedUserEnvelopeParts(t *testing.T, capturePath string, want int) [][][2]string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		envelopes := capturedUserEnvelopeParts(t, capturePath)
-		if len(envelopes) >= want {
-			return envelopes
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %d outbound user messages; got %d", want, len(envelopes))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	var envelopes [][][2]string
+	waitfor.Until(t, fmt.Sprintf("%d outbound user messages", want), func() bool {
+		envelopes = capturedUserEnvelopeParts(t, capturePath)
+		return len(envelopes) >= want
+	})
+	return envelopes
 }
 
 // TestDispatchFlush_Claude_JoinRenumbersImageMarkers pins the marker/attachment

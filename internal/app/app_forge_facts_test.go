@@ -142,6 +142,7 @@ func TestGetGitBlobImageConcurrentCallsDeriveOnce(t *testing.T) {
 	<-deriving
 	go call()
 	// The second call reaches the derivation in flight, not a finished one.
+	// The image store shows no waiter, so its arrival is given real time.
 	time.Sleep(50 * time.Millisecond)
 	close(release)
 	for range 2 {

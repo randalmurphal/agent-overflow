@@ -4,7 +4,9 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -282,9 +284,9 @@ url = "https://mcp.atlassian.com/v1/sse"
 	if method := readCodexReloadCapture(t, captureDir, 3*time.Second); method != "config/mcpServer/reload" {
 		t.Fatalf("captured Codex method = %q, want config/mcpServer/reload", method)
 	}
-	// A duplicate would be issued by the same handler call, so it would
-	// already be in flight; a short settle is enough to catch it.
-	time.Sleep(300 * time.Millisecond)
+	// A duplicate would come from the reload runner the handler started, and
+	// the capture is written before the reply that settles each RPC.
+	waitCodexReloadSettled(t, app, thread.ID)
 	if n := countCaptureLines(t, captureDir); n != 1 {
 		t.Fatalf("captured %d reload RPCs, want exactly 1", n)
 	}
@@ -374,7 +376,7 @@ url = "https://mcp.atlassian.com/v1/sse"
 		t.Fatalf("open gate: %v", err)
 	}
 	waitForCaptureLineCount(t, captureDir, 2, 3*time.Second)
-	time.Sleep(300 * time.Millisecond)
+	waitCodexReloadSettled(t, app, thread.ID)
 	if n := countCaptureLines(t, captureDir); n != 2 {
 		t.Fatalf("captured %d reload RPCs, want exactly 2 (one in flight + one coalesced follow-up)", n)
 	}
@@ -402,9 +404,24 @@ url = "https://mcp.atlassian.com/v1/sse"
 
 	app.handleCodexMCPOAuthCompleted(thread.ID, "atlassian", false, "user cancelled")
 
-	if waitForMcpCapture(captureDir, 500*time.Millisecond) {
-		t.Fatalf("failed sign-in must not reload; capture observed at %s", captureDir)
+	// A reload registers its runner before the handler returns and writes
+	// the capture before its RPC settles, so no runner and no capture now
+	// means the failed sign-in never reloaded.
+	if app.mcpService().CodexReloadRunningForTesting(thread.ID) {
+		t.Fatal("failed sign-in must not reload; a reload runner is live")
 	}
+	if n := countCaptureLines(t, captureDir); n != 0 {
+		t.Fatalf("failed sign-in must not reload; captured %d reload RPCs", n)
+	}
+}
+
+// waitCodexReloadSettled waits until no reload runner is live for threadID,
+// so every reload RPC the test's requests caused has been answered.
+func waitCodexReloadSettled(t *testing.T, app *App, threadID string) {
+	t.Helper()
+	waitfor.Until(t, "the Codex MCP reload runner to settle", func() bool {
+		return !app.mcpService().CodexReloadRunningForTesting(threadID)
+	})
 }
 
 // newCodexMcpStatusSession spawns a codex.Session against a mock
@@ -508,14 +525,9 @@ func countCaptureLines(t *testing.T, captureDir string) int {
 
 func waitForCaptureLineCount(t *testing.T, captureDir string, want int, deadline time.Duration) {
 	t.Helper()
-	end := time.Now().Add(deadline)
-	for time.Now().Before(end) {
-		if countCaptureLines(t, captureDir) >= want {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("capture never reached %d lines (have %d)", want, countCaptureLines(t, captureDir))
+	waitfor.Within(t, deadline, fmt.Sprintf("the capture to reach %d lines", want), func() bool {
+		return countCaptureLines(t, captureDir) >= want
+	})
 }
 
 func TestCodexMCPMenuPreferencesAndGuards(t *testing.T) {

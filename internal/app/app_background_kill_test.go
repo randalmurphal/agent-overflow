@@ -408,9 +408,7 @@ func TestInterruptTurn_AgentWhoseLaunchIsStillQueuedIsRefused(t *testing.T) {
 	// The launch is stored only after the stop is seen waiting on the
 	// queue, so a stop that does not wait fails here instead of finding
 	// the agent already stored.
-	if !waitForQueueWaiter(&f.app.providerEvents, f.thread.ID) {
-		t.Fatal("the stop did not wait for the events already read from the provider")
-	}
+	awaitQueueWaiter(t, &f.app.providerEvents, f.thread.ID, "the stop to wait for the events already read from the provider")
 	releaseQueue()
 
 	select {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/notify"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/services/notifications"
@@ -92,17 +93,9 @@ func TestDesktopNotificationsAuthorizationIsAsynchronous(t *testing.T) {
 	}
 
 	platform.auth <- notificationAuthorizationResult{authorized: true}
-	deadline := time.Now().Add(time.Second)
-	for {
-		err = app.notifyOS(testSend(notify.Target{Kind: "none"}))
-		if err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("authorization never became ready: %v", err)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "authorization to become ready", func() bool {
+		return app.notifyOS(testSend(notify.Target{Kind: "none"})) == nil
+	})
 }
 
 func TestDesktopNotificationsStartupFailureDoesNotFailAppStartup(t *testing.T) {
@@ -145,18 +138,11 @@ func TestDesktopNotificationsAuthorizationFailureStates(t *testing.T) {
 			<-platform.authCalled
 			platform.auth <- test.result
 
-			deadline := time.Now().Add(time.Second)
-			for {
+			waitfor.Until(t, "authorization failure state "+string(test.code), func() bool {
 				err := app.notifyOS(testSend(notify.Target{Kind: "none"}))
 				var notificationErr *NotificationError
-				if errors.As(err, &notificationErr) && notificationErr.Code == test.code {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatalf("authorization failure state = %v, want %s", err, test.code)
-				}
-				time.Sleep(time.Millisecond)
-			}
+				return errors.As(err, &notificationErr) && notificationErr.Code == test.code
+			})
 			platform.mu.Lock()
 			defer platform.mu.Unlock()
 			if len(platform.sent) != 0 {
@@ -212,16 +198,9 @@ func newAuthorizedDesktopNotifications(t *testing.T) (*App, *fakeNotificationPla
 	}
 	<-platform.authCalled
 	platform.auth <- notificationAuthorizationResult{authorized: true}
-	deadline := time.Now().Add(time.Second)
-	for {
-		if err := app.notifyOS(testSend(notify.Target{Kind: "none"})); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("authorization never became ready")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "authorization to become ready", func() bool {
+		return app.notifyOS(testSend(notify.Target{Kind: "none"})) == nil
+	})
 	platform.mu.Lock()
 	platform.sent = nil
 	platform.mu.Unlock()

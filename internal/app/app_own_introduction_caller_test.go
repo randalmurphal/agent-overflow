@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/owndevices"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -33,11 +34,9 @@ func TestAnIntroductionCutWhileWaitingEndsAndItsRetryConnects(t *testing.T) {
 	probed := other.probes.Load()
 	introduction, cut := callOverTheWireUntilCut(t, host, "AcceptOwnDeviceIntroduction", other.invitation)
 	// The introduction's route check is its last request before it waits.
-	for deadline := time.Now().Add(10 * time.Second); other.probes.Load() == probed; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the introduction never checked the other computer's address")
-		}
-	}
+	waitfor.Until(t, "the introduction to check the other computer's address", func() bool {
+		return other.probes.Load() != probed
+	})
 	select {
 	case err := <-introduction:
 		t.Fatalf("the introduction answered %v while the person's pairing was in flight; want it to wait", err)
@@ -141,11 +140,7 @@ func TestAnIntroductionCutDuringItsRedemptionStoresNothing(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the cut introduction call did not return")
 	}
-	for deadline := time.Now().Add(5 * time.Second); !other.pairAbandoned.Load(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the redemption was still waiting on the other computer after its caller left")
-		}
-	}
+	waitfor.Until(t, "the redemption on the other computer to end after its caller left", other.pairAbandoned.Load)
 	if _, err := deviceclient.LoadSession(host.profile, other.backendID); !errors.Is(err, deviceclient.ErrNoSession) {
 		t.Fatalf("stored session after the cut = %v; want none", err)
 	}

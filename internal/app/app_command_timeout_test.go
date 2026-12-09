@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The ceiling is spawn-only: stamped from Settings on both Claude
@@ -77,17 +77,13 @@ func startClaudeTUIRecordingTimeout(t *testing.T, app *App, id string) string {
 		t.Fatalf("StartSession: %v", err)
 	}
 	t.Cleanup(func() { stopSessionChecked(t, app, thread.ID) })
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		data, err := os.ReadFile(record)
-		if err == nil {
-			return strings.TrimSpace(string(data))
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("claude-tui mock never recorded its environment: %v", err)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	var data []byte
+	waitfor.Until(t, "the claude-tui mock to record its environment", func() bool {
+		var err error
+		data, err = os.ReadFile(record)
+		return err == nil
+	})
+	return strings.TrimSpace(string(data))
 }
 
 // The claude-tui spawn builds its environment itself rather than through

@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
@@ -172,15 +171,18 @@ func TestMode_SetInteractionModeDoesNotBumpUpdatedAt(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 
-	thread, err := createTestThread(t, app, string(provider.Claude), "/tmp/ws-updated", "claude-sonnet-4-6", "")
-	if err != nil {
+	// The row's activity time is far in the past, so a regression that
+	// re-introduces the bump cannot false-pass by landing on the same
+	// millisecond.
+	thread := testThread("thread-mode-updated-at")
+	thread.Provider = string(provider.Claude)
+	thread.Model = "claude-sonnet-4-6"
+	thread.CreatedAt = 1
+	thread.UpdatedAt = 1
+	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 	originalUpdatedAt := thread.UpdatedAt
-
-	// Force a measurable gap so a regression that re-introduces the bump
-	// can't false-pass on a single-millisecond tick.
-	time.Sleep(5 * time.Millisecond)
 
 	updated, err := app.UpdateThreadMode(thread.ID, "plan")
 	if err != nil {

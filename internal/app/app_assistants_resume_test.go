@@ -286,6 +286,13 @@ func TestAWatchRefusedAsAssistantsComeBackOnKeepsOneProcess(t *testing.T) {
 		_, err := os.Stat(first)
 		return err == nil
 	})
+	// The supervisor whose restart the pause refuses.
+	a.agentWakes.mu.Lock()
+	refusedRun := a.agentWakes.runs[tail.ID]
+	a.agentWakes.mu.Unlock()
+	if refusedRun == nil {
+		t.Fatal("the long-running watch has no supervisor")
+	}
 	// Off and on again before an off convergence ran: the observer's pause
 	// holds while the setting reads on, and the supervisor's restart meets it.
 	a.store.PauseAssistants(true)
@@ -300,9 +307,20 @@ func TestAWatchRefusedAsAssistantsComeBackOnKeepsOneProcess(t *testing.T) {
 	a.convergeAssistants()
 	close(release)
 
+	// The refused supervisor ends, and the row holds one supervisor at a
+	// time, so the converged one is the only one left to start a process.
+	select {
+	case <-refusedRun.done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the refused supervisor did not end")
+	}
 	waitUntil(t, 10*time.Second, func() bool { return len(livePIDs(t, pids)) == 1 && agentWakeRunning(a, tail.ID) })
-	// Long enough for a second supervisor to start a second process.
-	time.Sleep(2 * agentWakeRestartBase)
+	a.agentWakes.mu.Lock()
+	current := a.agentWakes.runs[tail.ID]
+	a.agentWakes.mu.Unlock()
+	if current == refusedRun {
+		t.Fatal("the refused supervisor is still the watch's run")
+	}
 	if live := livePIDs(t, pids); len(live) != 1 || !agentWakeRunning(a, tail.ID) {
 		t.Fatalf("the long-running watch has %d processes alive (supervised=%v), want one", len(live), agentWakeRunning(a, tail.ID))
 	}

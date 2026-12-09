@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestClassifyForgeFailure(t *testing.T) {
@@ -254,13 +255,7 @@ func TestPRUpdateTransientFailureIsGracedOnce(t *testing.T) {
 	if sub.Error != "" || sub.HeadSHA != "head-a" {
 		t.Fatalf("subscribe = %+v", sub)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for len(script.calls()) < 4 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if len(script.calls()) < 4 {
-		t.Fatalf("polls = %d", len(script.calls()))
-	}
+	waitfor.Within(t, 2*time.Second, "four polls", func() bool { return len(script.calls()) >= 4 })
 	expectNoPRUpdate(t, events, "a graced transient failure and its recovery")
 }
 
@@ -409,22 +404,14 @@ func TestPRUpdateGitLabNotModifiedTickIsQuiet(t *testing.T) {
 		_ = app.UnsubscribePRUpdates(context.Background(), sub.ID)
 		app.prUpdates.wg.Wait()
 	})
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitfor.Within(t, 2*time.Second, "several 304 ticks", func() bool {
 		mu.Lock()
-		n := len(requests)
-		mu.Unlock()
-		if n >= 4*len(bodies) || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer mu.Unlock()
+		return len(requests) >= 4*len(bodies)
+	})
 	expectNoPRUpdate(t, events, "304 ticks")
 	mu.Lock()
 	defer mu.Unlock()
-	if len(requests) < 4*len(bodies) {
-		t.Fatalf("requests = %d, want several ticks", len(requests))
-	}
 	perPath := map[string]int{}
 	for i, req := range requests {
 		perPath[req.path]++
@@ -518,13 +505,7 @@ func TestPRCILogFollowOfALargeTraceIsCachedWhole(t *testing.T) {
 	if ranges.Load() != 0 {
 		t.Fatalf("Range requests = %d, want the whole trace in one read", ranges.Load())
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for notModified.Load() == 0 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
-	if notModified.Load() == 0 {
-		t.Fatal("the follow's next fetch did not revalidate with the trace's ETag")
-	}
+	waitfor.Within(t, 2*time.Second, "the follow's next fetch to revalidate with the trace's ETag", func() bool { return notModified.Load() != 0 })
 	if plain.Load() != 1 {
 		t.Fatalf("trace requests without If-None-Match = %d, want the one download", plain.Load())
 	}

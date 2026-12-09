@@ -440,16 +440,10 @@ func TestForgeHistoryReadsOneSourceOnceAtATime(t *testing.T) {
 // waitForHistoryOp waits until the forge has served n requests of op.
 func (f workSearchFixture) waitForHistoryOp(t *testing.T, op string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if ops, _ := f.historyOps(0); ops[op] >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the forge never served %d of %s", n, op)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("the forge to serve %d of %s", n, op), func() bool {
+		ops, _ := f.historyOps(0)
+		return ops[op] >= n
+	})
 }
 
 // A read its context ends stores nothing: the source keeps its last read

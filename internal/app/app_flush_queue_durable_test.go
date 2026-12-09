@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func durableQueueRows(t *testing.T, app *App, threadID string) []store.FlushQueueItem {
@@ -105,16 +106,11 @@ func TestDispatchedQueueItemDropsItsDurableRow(t *testing.T) {
 
 	// The start funnel hands the batch to the dispatch worker, which
 	// serializes behind the thread action lock StartSession holds.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if len(durableQueueRows(t, app, thread.ID)) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the durable row outlived the provider write — a delivered message would be restored into the composer at the next boot")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	// A durable row outliving the provider write would be restored into the
+	// composer at the next boot.
+	waitfor.Until(t, "the durable row to leave after the provider write", func() bool {
+		return len(durableQueueRows(t, app, thread.ID)) == 0
+	})
 }
 
 // The other durable endpoint. A session death puts the queue back in the

@@ -240,12 +240,15 @@ func TestStopBackgroundTasksClassifiesCodexLaunches(t *testing.T) {
 	}
 }
 
-// runBounded runs every call, never more than the bound at once.
+// runBounded runs every call, never more than the bound at once. The first
+// calls hold until the bound is full, so the peak reaches it.
 func TestRunBoundedKeepsTheBound(t *testing.T) {
 	t.Parallel()
 	var inFlight, peak atomic.Int32
 	var mu sync.Mutex
 	ran := map[int]bool{}
+	full := make(chan struct{})
+	fill := sync.OnceFunc(func() { close(full) })
 	runBounded(40, 4, func(i int) {
 		n := inFlight.Add(1)
 		for {
@@ -254,14 +257,17 @@ func TestRunBoundedKeepsTheBound(t *testing.T) {
 				break
 			}
 		}
-		time.Sleep(2 * time.Millisecond)
+		if n == 4 {
+			fill()
+		}
+		<-full
 		inFlight.Add(-1)
 		mu.Lock()
 		ran[i] = true
 		mu.Unlock()
 	})
-	if len(ran) != 40 || peak.Load() > 4 || peak.Load() < 2 {
-		t.Fatalf("ran %d calls with a peak of %d in flight, want 40 with at most 4", len(ran), peak.Load())
+	if len(ran) != 40 || peak.Load() != 4 {
+		t.Fatalf("ran %d calls with a peak of %d in flight, want 40 with exactly 4", len(ran), peak.Load())
 	}
 }
 

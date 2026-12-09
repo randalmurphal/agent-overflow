@@ -3,6 +3,7 @@ package app
 import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -148,20 +149,10 @@ exit 0
 	return path
 }
 
-// waitUntilE2E polls until predicate returns true or deadline passes.
-// Shared with app_e2e_lifecycle_test.go's waitUntil in spirit but
-// keeps this file self-contained — no dependency on the
-// sibling test file's helpers.
+// waitUntilE2E polls until predicate returns true or d passes.
 func waitUntilE2E(t *testing.T, d time.Duration, description string, predicate func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(d)
-	for time.Now().Before(deadline) {
-		if predicate() {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("waitUntilE2E: %s still false after %v", description, d)
+	waitfor.Within(t, d, description, predicate)
 }
 
 // seedBackgroundLaunchRow seeds a `tool_call` row that looks like a

@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
-	"time"
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitwatch"
@@ -266,13 +265,9 @@ func TestGitStatusSubscriptionWhoseWatcherStopsUntiesItsConnection(t *testing.T)
 		t.Fatal("the subscription is not tied to its connection")
 	}
 	app.gitWatch.Close()
-	deadline := time.Now().Add(10 * time.Second)
-	for state.Bound(gitStatusCleanupKey(res.ID)) {
-		if time.Now().After(deadline) {
-			t.Fatal("a subscription whose watcher stopped left its release bound")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the stopped watcher's subscription to unbind its release", func() bool {
+		return !state.Bound(gitStatusCleanupKey(res.ID))
+	})
 	if _, handles := app.gitApplication().StatusPumpCountsForTesting(); handles != 0 {
 		t.Fatalf("%d handles outlived their watcher", handles)
 	}

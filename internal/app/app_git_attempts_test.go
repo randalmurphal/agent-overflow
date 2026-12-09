@@ -14,6 +14,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // heldGate is a process the test holds open: it counts its runs in a file
@@ -63,13 +64,7 @@ func (g *heldGate) runs() int {
 
 func (g *heldGate) waitRunning() {
 	g.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for g.runs() == 0 {
-		if time.Now().After(deadline) {
-			g.t.Fatal("the held process never ran")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(g.t, "the held process to run", func() bool { return g.runs() != 0 })
 }
 
 // holdHook installs the git hook name in workspace as a held gate.

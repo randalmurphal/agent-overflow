@@ -123,7 +123,9 @@ func TestAParkedTrialTouchesNothingOutsideTheDatabaseBeforeItsCommit(t *testing.
 		t.Fatalf("Start: %v", err)
 	}
 
-	// Long enough for anything the boot left running to act.
+	// Long enough for anything the boot left running to act. A real-clock
+	// window: the claim covers every goroutine Start leaves, and none of them
+	// reports reaching a point the test could wait on.
 	time.Sleep(200 * time.Millisecond)
 	for _, path := range run.removed() {
 		if _, err := os.Stat(path); err != nil {
@@ -403,7 +405,9 @@ func TestShutdownWhileATrialIsParkedReturnsWithoutRunningItsBootSteps(t *testing
 		t.Fatal("Shutdown of a parked trial did not return")
 	}
 	ActivateUnattendedWork(a, ServiceUpdateOutcome{})
-	time.Sleep(bootStepsHeldFor)
+	// The gate's deferred run is the one goroutine that runs the boot's
+	// steps after a commit; join it.
+	a.activation.deferredRuns.Wait()
 
 	begun, _, _ := progress.snapshot()
 	for _, phase := range deferredBootPhases {

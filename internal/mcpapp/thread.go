@@ -325,6 +325,17 @@ type codexMCPReloadState struct {
 	names map[string]struct{}
 }
 
+// CodexReloadRunningForTesting reports whether a reload runner is live for
+// threadID. A request registers its runner before returning, so a test that
+// sees false after its requests knows every reload RPC they caused has
+// settled.
+func (a *Service) CodexReloadRunningForTesting(threadID string) bool {
+	a.codexReloadsMu.Lock()
+	defer a.codexReloadsMu.Unlock()
+	_, ok := a.codexReloads[threadID]
+	return ok
+}
+
 // requestCodexMCPReload schedules an async `config/mcpServer/reload` on
 // the thread's live Codex session. The RPC is a level trigger — it
 // re-reads the whole config — so N requests while one is in flight
