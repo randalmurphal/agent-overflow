@@ -9,6 +9,7 @@ import {
   IDLE_TRIM_CHECK_MS,
 } from './idleMemoryTrim';
 import { methodNotFound } from '../../test/helpers/olderComputer';
+import { __resetRunModeForTest } from '../transport/runMode';
 import { registerIdleCacheTrimmer } from './idleCacheTrim';
 
 // The drain gate reads the pane registry through revealDrainProbe; tests
@@ -221,26 +222,102 @@ describe('idleMemoryTrim', () => {
   });
 
   it.each(['unsupported', 'method_not_found'])(
-    '%s releases the timer and listeners permanently',
+    '%s stops the GC request and keeps the passive cache trim armed',
     async (outcome) => {
       setBindingMock('RequestWebviewMemoryTrim', () => outcome === 'unsupported'
         ? Promise.resolve(outcome)
         : Promise.reject(methodNotFound()),
       );
-      const remove = vi.spyOn(window, 'removeEventListener');
-      stop = startIdleMemoryTrim();
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(1);
-      expect(vi.getTimerCount()).toBe(0);
-      expect(remove).toHaveBeenCalledWith('keydown', expect.any(Function), expect.objectContaining({ capture: true }));
-      window.dispatchEvent(new Event('keydown'));
-      await vi.advanceTimersByTimeAsync(4 * IDLE_TRIM_REATTEMPT_MS);
-      expect(trimCalls()).toBe(1);
-      stop();
-      remove.mockRestore();
+      const cacheTrimmer = vi.fn();
+      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        expect(trimCalls()).toBe(1);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+        // Idle with no new input: nothing more to release, nothing sent.
+        await vi.advanceTimersByTimeAsync(2 * IDLE_TRIM_REATTEMPT_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+
+        // Each later idle window after new input releases caches again,
+        // and the refused RPC is never sent again.
+        for (let round = 2; round <= 3; round++) {
+          window.dispatchEvent(new Event('keydown'));
+          await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+          expect(cacheTrimmer).toHaveBeenCalledTimes(round);
+          await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS);
+        }
+        expect(trimCalls()).toBe(1);
+
+        stop();
+        stop = null;
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        unregister();
+      }
     },
   );
 
+  it('holds the local trim to the reattempt floor when input keeps resuming', async () => {
+    setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
+    const cacheTrimmer = vi.fn();
+    const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+    try {
+      stop = startIdleMemoryTrim();
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+      // Short quiet windows inside the floor do not trim again.
+      window.dispatchEvent(new Event('keydown'));
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS);
+      expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+    } finally {
+      unregister();
+    }
+  });
+
+  describe('a page that does not own the desktop renderer', () => {
+    function setPageMode(mode: string | undefined): void {
+      const search = mode === undefined ? '' : `?mode=${mode}`;
+      window.history.replaceState(null, '', window.location.pathname + search);
+      __resetRunModeForTest();
+    }
+    afterEach(() => {
+      setPageMode(undefined);
+      setPageGrantsFromBootstrap(false);
+    });
+
+    async function expectPassiveOnly(): Promise<void> {
+      const cacheTrimmer = vi.fn();
+      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(1);
+        window.dispatchEvent(new Event('keydown'));
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS + IDLE_TRIM_THRESHOLD_MS);
+        expect(cacheTrimmer).toHaveBeenCalledTimes(2);
+        expect(trimCalls()).toBe(0);
+      } finally {
+        unregister();
+      }
+    }
+
+    it.each(['frontend', 'client'])('a %s-mode page trims caches and never asks for a GC', async (mode) => {
+      setPageMode(mode);
+      // Before the manifest answers too: the mode alone rules the GC out.
+      __resetScopesForTest();
+      await expectPassiveOnly();
+    });
+
+    it('a networked browser trims caches and never asks for a GC', async () => {
+      __resetScopesForTest();
+      setPageGrantsFromBootstrap(true);
+      await expectPassiveOnly();
+    });
+  });
 
   describe('host presence arrives after mount', () => {
     // The real page: App mounts, THEN the WS client fetches the manifest
@@ -250,17 +327,31 @@ describe('idleMemoryTrim', () => {
     });
 
     it('installs once the manifest resolves to the host page', async () => {
-      __resetScopesForTest();
-      stop = startIdleMemoryTrim();
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(0);
+      const order: string[] = [];
+      setBindingMock('RequestWebviewMemoryTrim', () => {
+        order.push('rpc');
+        return Promise.resolve('requested');
+      });
+      const unregister = registerIdleCacheTrimmer(() => {
+        order.push('trim');
+      });
+      try {
+        __resetScopesForTest();
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+        // Neither leg runs until the manifest says whether the GC leg is on:
+        // a cache trim now would leave the first GC without one before it.
+        expect(order).toEqual([]);
 
-      setPageGrantsFromBootstrap(false);
-      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-      expect(trimCalls()).toBe(1);
+        setPageGrantsFromBootstrap(false);
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc']);
+      } finally {
+        unregister();
+      }
     });
 
-    it('never installs on a networked page', async () => {
+    it('never asks for a GC on a networked page', async () => {
       __resetScopesForTest();
       stop = startIdleMemoryTrim();
       setPageGrantsFromBootstrap(true);
@@ -268,22 +359,16 @@ describe('idleMemoryTrim', () => {
       expect(trimCalls()).toBe(0);
     });
 
-    it('a stop before the manifest resolves installs nothing later', async () => {
+    it('a stop before the manifest resolves leaves nothing armed', async () => {
       __resetScopesForTest();
       stop = startIdleMemoryTrim();
       stop();
       stop = null;
-      const add = vi.spyOn(window, 'addEventListener');
-      try {
-        setPageGrantsFromBootstrap(false);
-        await vi.advanceTimersByTimeAsync(0);
-        expect(add).not.toHaveBeenCalled();
-        expect(vi.getTimerCount()).toBe(0);
-        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
-        expect(trimCalls()).toBe(0);
-      } finally {
-        add.mockRestore();
-      }
+      setPageGrantsFromBootstrap(false);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + 2 * IDLE_TRIM_CHECK_MS);
+      expect(trimCalls()).toBe(0);
     });
   });
 });

@@ -54,8 +54,8 @@ type webviewTrimDirective struct {
 // caller's half of the activity gate — whether any user input landed after
 // the last trim this caller saw accepted. Returns what happened —
 // "requested", "skipped-active-turn", "skipped-recent",
-// "skipped-no-activity", or "unsupported". Unsupported clients disarm
-// their idle detector.
+// "skipped-no-activity", or "unsupported". An unsupported client stops
+// sending this request and keeps its frontend cache trim.
 // //ao:scope host: it reaches into the process that owns this window, so it
 // has no remote form.
 //

@@ -570,6 +570,15 @@ const RANDOM_ID_OWNER = 'lib/utils/randomId.ts';
 // A CALL, not the word: the comments at the converted call sites name the API
 // they no longer reach for, and must not read as offenders.
 const RANDOM_UUID_CALL = /\brandomUUID\s*\(/;
+// Every animation read hands script a wrapper per animation it returns, and
+// the wrappers keep the engine's animation objects alive until a full GC; a
+// read of the document or of a wide subtree wraps every scroll-driven fade,
+// transition and FLIP under it. One module owns the reads and keeps them to
+// the elements it aligns. Any mention outside it is an offender, so no
+// receiver (`document`, `documentElement`, `ownerDocument`, optional chains)
+// slips past.
+const GET_ANIMATIONS_OWNER = 'lib/utils/ambientPhase.ts';
+const GET_ANIMATIONS_MENTION = /\bgetAnimations\b/;
 // The wire text of a dispatcher refusal from a release before the frame's
 // "dispatch" field: a call it does not have, or one whose arguments did not
 // fit. Only the legacy table in its owner matches it; everything else reads
@@ -1269,6 +1278,7 @@ describe('architecture', () => {
       exports: parseExports(text),
       callsEventsOn: EVENTS_ON_CALL.test(text),
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
+      mentionsGetAnimations: GET_ANIMATIONS_MENTION.test(text),
       callsSetInterval: SET_INTERVAL_CALL.test(text),
       namesSendOptionsType: SEND_OPTIONS_TYPE.test(text),
       reactiveCollectionFindings: sourceAst.reactiveCollectionFindings,
@@ -2450,6 +2460,21 @@ describe('architecture', () => {
     `);
     expect(ok.reactiveCollectionFindings).toEqual([]);
     expect(ok.discardedEffectRoots).toEqual([]);
+  });
+
+  it('reads animations only in the module that owns them', () => {
+    const offenders = sources
+      .filter((source) => source.mentionsGetAnimations && source.path !== GET_ANIMATIONS_OWNER)
+      .map((source) => source.path);
+    expect(
+      offenders,
+      `getAnimations() wraps every animation it returns and pins them until a full GC; ${GET_ANIMATIONS_OWNER}`
+      + ' owns the reads and keeps them to the elements it aligns',
+    ).toEqual([]);
+    expect(
+      sources.some((source) => source.path === GET_ANIMATIONS_OWNER && source.mentionsGetAnimations),
+      `${GET_ANIMATIONS_OWNER} no longer reads animations; this rule is scanning for nothing`,
+    ).toBe(true);
   });
 
   // Module-level weighted LRU caches must release cold entries on idle/hide

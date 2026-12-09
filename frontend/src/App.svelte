@@ -662,8 +662,9 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     // (pulse dots, working-LED chase, status glows, stepped spinners).
     const stopAmbientTicker = startAmbientTicker();
 
-    // Report input idleness so the backend can direct a renderer
-    // memory-reducing GC between turns (app_webview_trim.go).
+    // On input quiet, release cold frontend caches, and on the desktop's
+    // own window ask the backend for a memory-reducing GC between turns
+    // (app_webview_trim.go).
     const stopIdleMemoryTrim = startIdleMemoryTrim();
 
     return () => {

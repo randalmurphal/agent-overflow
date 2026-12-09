@@ -18,9 +18,9 @@
 // (items.meta `codeSpans`, Item.payloadPreviewSpans) run up to
 // ~256 KB each; a count-only cap would let scroll-through of many
 // diff rows retain hundreds of megabytes of strings + parsed arrays
-// long after their rows unmounted. Eviction is FIFO via Map insertion
-// order — good enough; hot entries that get evicted early simply
-// reinsert on their next read (one fresh object identity, then stable).
+// long after their rows unmounted. Eviction is least-recently-read;
+// an entry evicted early simply reinserts on its next read (one fresh
+// object identity, then stable).
 
 import { createWeightedLruCache } from './weightedLruCache';
 
