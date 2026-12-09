@@ -2,7 +2,13 @@ import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import appCss from '../../app.css?raw';
-import { PAN_X_FADE_SUPPORTS, installPanXFade, observePanX, panXFadeAt } from './panXFade';
+import {
+  PAN_X_FADE_ATTR,
+  PAN_X_FADE_SUPPORTS,
+  installPanXFade,
+  observePanX,
+  panXFadeAt,
+} from './panXFade';
 
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc') as () => void;
@@ -58,6 +64,17 @@ describe('pan-x fade styles', () => {
   it('writes the factors on the engines whose mask uses them', () => {
     expect(appCss).toContain(`@supports (${PAN_X_FADE_SUPPORTS})`);
   });
+
+  it('gates mask-image and overscroll-behavior-x behind the overflow attribute', () => {
+    const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '');
+    const match = css.match(
+      /@supports\s*\(animation-timeline:\s*scroll\(self x\)\)\s*\{([^{]+)\{([^}]*)\}\s*\}/,
+    );
+    expect(match).not.toBeNull();
+    expect(match![1].trim()).toMatch(new RegExp(String.raw`:is\([^)]+\)\[${PAN_X_FADE_ATTR}\]$`));
+    expect(match![2]).toMatch(/mask-image:\s*linear-gradient\(/);
+    expect(match![2]).toMatch(/overscroll-behavior-x:\s*contain;/);
+  });
 });
 
 /** Answer the engine's `CSS.supports` (a prototype method: happy-dom
@@ -97,6 +114,7 @@ describe('pan-x fade bookkeeping', () => {
       observePanX(block);
       expect(supports).toHaveBeenCalledWith(PAN_X_FADE_SUPPORTS);
       expect(record.observed).toEqual([]);
+      expect(block.hasAttribute(PAN_X_FADE_ATTR)).toBe(false);
     } finally {
       release();
     }

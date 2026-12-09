@@ -75,16 +75,19 @@ describe('wide markdown tables', () => {
 
     // Fade at the far edge only while resting at the start ...
     await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '0', end: '1' }));
+    expect(wrapper.hasAttribute('data-pan-x-fade')).toBe(true);
     expect(getComputedStyle(wrapper).maskImage).toContain('calc(100% - 24px)');
+    expect(getComputedStyle(wrapper).overscrollBehaviorX).toBe('contain');
     // ... at both edges mid-pan ...
     wrapper.scrollLeft = (wrapper.scrollWidth - wrapper.clientWidth) / 2;
     await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '1', end: '1' }));
     // ... and at the near edge only once scrolled to the end.
     wrapper.scrollLeft = wrapper.scrollWidth;
     await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '1', end: '0' }));
+    expect(wrapper.hasAttribute('data-pan-x-fade')).toBe(true);
   });
 
-  it('leaves a table that fits without a scroller or a fade', async () => {
+  it('leaves a table that fits without a scroller, mask, or overscroll containment', async () => {
     const { column } = mount(NARROW_TABLE);
     const wrapper = await waitFor(() => {
       const found = column.querySelector<HTMLElement>('[data-streamdown-table]');
@@ -93,6 +96,9 @@ describe('wide markdown tables', () => {
     });
     expect(wrapper.scrollWidth).toBe(wrapper.clientWidth);
     expect(fadeWidths(wrapper)).toEqual({ start: '0', end: '0' });
+    expect(wrapper.hasAttribute('data-pan-x-fade')).toBe(false);
+    expect(getComputedStyle(wrapper).maskImage).toBe('none');
+    expect(getComputedStyle(wrapper).overscrollBehaviorX).toBe('auto');
   });
 });
 
@@ -119,10 +125,14 @@ describe('fenced code line wrapping', () => {
     expect(pre.scrollWidth).toBeGreaterThan(pre.clientWidth);
     expect(pre.getBoundingClientRect().width).toBeLessThanOrEqual(COLUMN_PX);
     await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '1' }));
+    expect(pre.hasAttribute('data-pan-x-fade')).toBe(true);
+    expect(getComputedStyle(pre).maskImage).toContain('linear-gradient');
 
     button.click();
     await waitFor(() => expect(getComputedStyle(pre).whiteSpace).toBe('pre-wrap'));
     expect(pre.scrollWidth).toBe(pre.clientWidth);
     await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '0' }));
+    expect(pre.hasAttribute('data-pan-x-fade')).toBe(false);
+    expect(getComputedStyle(pre).maskImage).toBe('none');
   });
 });

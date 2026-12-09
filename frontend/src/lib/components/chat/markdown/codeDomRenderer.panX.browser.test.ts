@@ -3,7 +3,13 @@
 // line tells the fade to read the block again (utils/panXFade.ts).
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import '../../../../app.css';
-import { installPanXFade, observePanX, PAN_X_FADE_END, PAN_X_FADE_START } from '../../../utils/panXFade';
+import {
+  installPanXFade,
+  observePanX,
+  PAN_X_FADE_ATTR,
+  PAN_X_FADE_END,
+  PAN_X_FADE_START,
+} from '../../../utils/panXFade';
 import { CodeDomRenderer } from './codeDomRenderer';
 
 let release: () => void = () => {};
@@ -29,8 +35,12 @@ function unwrappedCode(): { pre: HTMLElement; code: HTMLElement } {
   return { pre, code };
 }
 
-function fade(el: HTMLElement): { start: string; end: string } {
-  return { start: el.style.getPropertyValue(PAN_X_FADE_START), end: el.style.getPropertyValue(PAN_X_FADE_END) };
+function fade(el: HTMLElement): { start: string; end: string; attr: boolean } {
+  return {
+    start: el.style.getPropertyValue(PAN_X_FADE_START),
+    end: el.style.getPropertyValue(PAN_X_FADE_END),
+    attr: el.hasAttribute(PAN_X_FADE_ATTR),
+  };
 }
 
 function frames(count = 3): Promise<void> {
@@ -46,13 +56,16 @@ it('fades a code block once an appended line overflows it, and clears it when a 
   renderer.mount(code);
   observePanX(pre);
   await frames();
-  expect(fade(pre)).toEqual({ start: '', end: '' });
+  expect(fade(pre)).toEqual({ start: '', end: '', attr: false });
+  expect(getComputedStyle(pre).maskImage).toBe('none');
 
   renderer.append(` ${'wide '.repeat(80)}`);
   expect(pre.scrollWidth).toBeGreaterThan(pre.clientWidth);
-  await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1' });
+  await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1', attr: true });
+  expect(getComputedStyle(pre).maskImage).toContain('linear-gradient');
 
   renderer.replace('short');
   expect(pre.scrollWidth).toBe(pre.clientWidth);
-  await expect.poll(() => fade(pre)).toEqual({ start: '', end: '' });
+  await expect.poll(() => fade(pre)).toEqual({ start: '', end: '', attr: false });
+  expect(getComputedStyle(pre).maskImage).toBe('none');
 });

@@ -240,7 +240,6 @@
 				<div
 					data-streamdown-table={id}
 					class={`${streamdown.theme.table.base} group`}
-					style:overscroll-behavior-x="none"
 					{@attach panXFade}
 				>
 					<table class={streamdown.theme.table.table}>

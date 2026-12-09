@@ -22,24 +22,34 @@ describe('markdown CSS', () => {
     expect(appCss).toMatch(panRule);
     const body = appCss.match(panRule)[1];
     expect(body).toMatch(/overflow-x:\s*auto;/);
-    expect(body).toMatch(/overscroll-behavior-x:\s*contain;/);
     expect(body).toMatch(/scrollbar-width:\s*thin;/);
-    // The edge fade widths are two registered factors utils/panXFade.ts
-    // writes from the box's scroll position (absent while nothing
-    // overflows). The mask stays gated on `@supports (animation-timeline:
-    // scroll(self x))`, the engines the fade shipped on; the others keep
-    // the thin bar with no stuck mask layer. No scroll timeline: WebKit
-    // never frees its source element.
+    // Neither `mask-image` nor `overscroll-behavior-x` may apply to
+    // non-overflowing blocks: WebKit promotes `mask-image` into a backing
+    // store, and Blink promotes `overflow-x: auto` + `overscroll-behavior-x:
+    // contain` into a composited OverflowScrolling layer even when the block
+    // fits. Both stay gated on `[data-pan-x-fade]`, which utils/panXFade.ts
+    // toggles only while the block overflows.
+    expect(body).not.toMatch(/overscroll-behavior-x:/);
     expect(body).not.toMatch(/mask-image:/);
     expect(body).not.toMatch(/animation-timeline:/);
     const supportsFadeRule =
-      /@supports\s*\(animation-timeline:\s*scroll\(self x\)\)\s*\{\s*\.pan-x,\s*\n\s*\.markdown-body\s+\[data-streamdown-table\],\s*\n\s*\.markdown-body\s+\.streamdown-code-host\[data-code-unwrapped\]\s+pre\s*\{([^}]*)\}\s*\}/s;
+      /@supports\s*\(animation-timeline:\s*scroll\(self x\)\)\s*\{\s*:is\(\.pan-x,\s*\.markdown-body\s+\[data-streamdown-table\],\s*\.markdown-body\s+\.streamdown-code-host\[data-code-unwrapped\]\s+pre\)\[data-pan-x-fade\]\s*\{([^}]*)\}\s*\}/s;
     expect(appCss).toMatch(supportsFadeRule);
     const fadeBody = appCss.match(supportsFadeRule)[1];
+    expect(fadeBody).toMatch(/overscroll-behavior-x:\s*contain;/);
     expect(fadeBody).toMatch(/mask-image:\s*linear-gradient\(/);
     expect(fadeBody).toMatch(/var\(--pan-x-fade-start\) \* 1\.5rem/);
     expect(fadeBody).toMatch(/var\(--pan-x-fade-end\) \* 1\.5rem/);
     expect(fadeBody).not.toMatch(/animation/);
+    // Engines without `animation-timeline: scroll(self x)` never run
+    // panXFade.ts, so they keep unconditional horizontal overscroll
+    // containment without any mask.
+    const fallbackOverscrollRule =
+      /@supports\s+not\s*\(animation-timeline:\s*scroll\(self x\)\)\s*\{\s*:is\(\.pan-x,\s*\.markdown-body\s+\[data-streamdown-table\],\s*\.markdown-body\s+\.streamdown-code-host\[data-code-unwrapped\]\s+pre\)\s*\{([^}]*)\}\s*\}/s;
+    expect(appCss).toMatch(fallbackOverscrollRule);
+    const fallbackBody = appCss.match(fallbackOverscrollRule)[1];
+    expect(fallbackBody).toMatch(/overscroll-behavior-x:\s*contain;/);
+    expect(fallbackBody).not.toMatch(/mask-image:/);
     // Unwrapped code keeps line layout: no wrapping of any kind, on the pre
     // AND on the inner code element (which otherwise inherits the inline
     // code wrap rules).

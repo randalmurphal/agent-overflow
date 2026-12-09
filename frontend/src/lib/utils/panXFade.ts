@@ -34,6 +34,8 @@ const CANDIDATE_SELECTOR = '.pan-x, [data-streamdown-table], .streamdown-code-ho
 
 export const PAN_X_FADE_START = '--pan-x-fade-start';
 export const PAN_X_FADE_END = '--pan-x-fade-end';
+/** Attribute app.css gates `mask-image` and `overscroll-behavior-x: contain` on while a block overflows. */
+export const PAN_X_FADE_ATTR = 'data-pan-x-fade';
 
 /** The app.css `@supports` condition of the fade's mask. Where it fails the
  * mask is not applied, so the factors are not written either. */
@@ -88,6 +90,8 @@ function apply(el: HTMLElement): void {
     : [0, 0];
   write(el, PAN_X_FADE_START, start);
   write(el, PAN_X_FADE_END, end);
+  const active = start > 0 || end > 0;
+  if (active !== el.hasAttribute(PAN_X_FADE_ATTR)) el.toggleAttribute(PAN_X_FADE_ATTR, active);
 }
 
 function watch(state: Fader, target: Element): void {
@@ -169,6 +173,7 @@ export function unobservePanX(el: HTMLElement): void {
   release(state, el);
   el.style.removeProperty(PAN_X_FADE_START);
   el.style.removeProperty(PAN_X_FADE_END);
+  el.removeAttribute(PAN_X_FADE_ATTR);
 }
 
 /** Observe every candidate block in freshly inserted nodes. */
