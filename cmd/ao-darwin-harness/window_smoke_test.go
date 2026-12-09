@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -27,6 +28,9 @@ import (
 // It launches the built binaries in a macOS login session. The window is
 // the background one, so the run shows nothing and takes no focus.
 const windowSmokeEnv = "AO_NATIVE_HARNESS_WINDOW_SMOKE"
+
+// smokeMemoryLimit is the run's memory limit: 768 MiB.
+const smokeMemoryLimit = 768 << 20
 
 // savedMaximized is a saved placement that a foreground window restores
 // maximized at 900x700. The background window must ignore it.
@@ -66,25 +70,34 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	frontBefore := frontmost(t)
 	var output lockedBuffer
 	launcher := exec.Command(filepath.Join(bin, "ao-darwin-harness"),
 		"--binary", filepath.Join(bin, "agent-overflow"),
 		"--data-root", dataRoot,
 		"--plist", filepath.Join(root, "build", "darwin", "Info.dev.plist"),
 		"--driver", filepath.Join(bin, "ao-harness"),
+		// The run's tree is about 400 MB. up's 2 GiB default would not fit
+		// beside the host floor on a small CI runner.
+		"--memory-limit-bytes", strconv.FormatUint(smokeMemoryLimit, 10),
 		"--", "--harness", "--window")
 	launcher.Stdout = &output
 	launcher.Stderr = &output
 	if err := launcher.Start(); err != nil {
 		t.Fatal(err)
 	}
-	exited := make(chan error, 1)
-	go func() { exited <- launcher.Wait() }()
-	stopped := false
+	// exited closes when the launcher has exited, and launchErr is then its
+	// Wait result; both stay readable for every later check and the cleanup.
+	exited := make(chan struct{})
+	var launchErr error
+	go func() {
+		launchErr = launcher.Wait()
+		close(exited)
+	}()
 	t.Cleanup(func() {
-		if stopped {
+		select {
+		case <-exited:
 			return
+		default:
 		}
 		if out, err := harness(bin, dataRoot, "down"); err != nil {
 			t.Logf("down: %v: %s", err, out)
@@ -95,6 +108,7 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 			if err := launcher.Process.Kill(); err != nil {
 				t.Logf("kill launcher: %v", err)
 			}
+			<-exited
 		}
 		t.Logf("launcher output:\n%s", output.String())
 	})
@@ -106,8 +120,8 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	}
 	poll(t, "the instance to come up", func() bool {
 		select {
-		case err := <-exited:
-			t.Fatalf("the launcher exited before the instance came up: %v\n%s", err, output.String())
+		case <-exited:
+			t.Fatalf("the launcher exited before the instance came up: %v\n%s", launchErr, output.String())
 		default:
 		}
 		out, err := harness(bin, dataRoot, "-o", "json", "info")
@@ -151,7 +165,8 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 	if err := json.Unmarshal(out, &perf); err != nil {
 		t.Fatalf("decode perf: %v: %s", err, out)
 	}
-	if perf.Frontend.Frames.Frames < 60 || perf.Frontend.Frames.FPS < 30 {
+	// A throttled page draws next to nothing; a CI display may refresh at 30 Hz.
+	if perf.Frontend.Frames.Frames < 60 || perf.Frontend.Frames.FPS < 20 {
 		t.Fatalf("the background page rendered %d frames at %.1f fps, want full rate", perf.Frontend.Frames.Frames, perf.Frontend.Frames.FPS)
 	}
 
@@ -179,21 +194,21 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		t.Fatalf("reveal on the background window: err = %v, output %s; want the --foreground refusal", err, out)
 	}
 
-	if appType := applicationType(t, info.Info.PID); appType != "UIElement" {
+	backend := serialNumber(t, info.Info.PID)
+	if appType := applicationType(t, backend); appType != "UIElement" {
 		t.Fatalf("the backend app type is %q, want UIElement (the accessory policy)", appType)
 	}
-	if front := frontmost(t); front != frontBefore {
-		t.Fatalf("the frontmost app changed from %q to %q", frontBefore, front)
+	if front := frontmost(t); front == backend {
+		t.Fatalf("the harness app %s is frontmost", backend)
 	}
 
 	if out, err := harness(bin, dataRoot, "down"); err != nil {
 		t.Fatalf("down: %v: %s", err, out)
 	}
 	select {
-	case err := <-exited:
-		stopped = true
-		if err != nil {
-			t.Fatalf("the launcher failed: %v\n%s", err, output.String())
+	case <-exited:
+		if launchErr != nil {
+			t.Fatalf("the launcher failed: %v\n%s", launchErr, output.String())
 		}
 	case <-time.After(waitfor.Budget(t)):
 		t.Fatalf("the launcher did not exit after down\n%s", output.String())
@@ -246,25 +261,41 @@ func poll(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// frontmost names the frontmost application's process serial number.
+// asnPattern is an application serial number as lsappinfo prints it, before
+// the display name `find` appends and `front` leaves out.
+var asnPattern = regexp.MustCompile(`ASN:0x[0-9a-f]+-0x[0-9a-f]+`)
+
+// frontmost names the frontmost application's serial number, or "" when
+// no application is frontmost.
 func frontmost(t *testing.T) string {
 	t.Helper()
 	out, err := exec.Command("lsappinfo", "front").Output()
 	if err != nil {
 		t.Fatalf("lsappinfo front: %v", err)
 	}
-	return strings.TrimSpace(string(out))
+	return asnPattern.FindString(string(out))
 }
 
-// applicationType answers Launch Services' type for pid's application:
-// Foreground for a regular app, UIElement for an accessory.
-func applicationType(t *testing.T, pid int) string {
+// serialNumber names pid's application process serial number, as
+// frontmost does.
+func serialNumber(t *testing.T, pid int) string {
 	t.Helper()
-	asn, err := exec.Command("lsappinfo", "find", "pid="+strconv.Itoa(pid)).Output()
+	out, err := exec.Command("lsappinfo", "find", "pid="+strconv.Itoa(pid)).Output()
 	if err != nil {
 		t.Fatalf("lsappinfo find: %v", err)
 	}
-	out, err := exec.Command("lsappinfo", "info", "-only", "ApplicationType", strings.TrimSpace(string(asn))).Output()
+	asn := asnPattern.FindString(string(out))
+	if asn == "" {
+		t.Fatalf("lsappinfo find pid=%d printed %q", pid, out)
+	}
+	return asn
+}
+
+// applicationType answers Launch Services' type for the application asn
+// names: Foreground for a regular app, UIElement for an accessory.
+func applicationType(t *testing.T, asn string) string {
+	t.Helper()
+	out, err := exec.Command("lsappinfo", "info", "-only", "ApplicationType", asn).Output()
 	if err != nil {
 		t.Fatalf("lsappinfo info: %v", err)
 	}

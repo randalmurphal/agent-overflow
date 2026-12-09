@@ -18,6 +18,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -37,6 +38,7 @@ func main() {
 	driver := flags.String("driver", "", "path to the ao-harness driver")
 	mockProvider := flags.String("mock-provider", "", "path to ao-mockprovider (default: beside --binary)")
 	mockForge := flags.String("mock-forge", "", "path to ao-mockforge, the fake gh and glab (default: beside --binary when present)")
+	memoryLimit := flags.Uint64("memory-limit-bytes", 0, "the run's memory limit, passed to `ao-harness up` (default: up's default)")
 	if err := flags.Parse(os.Args[1:]); err != nil {
 		fatal(err)
 	}
@@ -70,7 +72,7 @@ func main() {
 			resolvedForge = sibling
 		}
 	}
-	upArgs, err := supervisedUpArgs(backendArgs, executable, *dataRoot, resolvedMock, resolvedForge)
+	upArgs, err := supervisedUpArgs(backendArgs, executable, *dataRoot, resolvedMock, resolvedForge, *memoryLimit)
 	if err != nil {
 		fatal(err)
 	}
@@ -88,7 +90,7 @@ func fileExists(path string) bool {
 	return err == nil && !info.IsDir()
 }
 
-func supervisedUpArgs(backendArgs []string, executable, dataRoot, mockProvider, mockForge string) ([]string, error) {
+func supervisedUpArgs(backendArgs []string, executable, dataRoot, mockProvider, mockForge string, memoryLimit uint64) ([]string, error) {
 	soak := slices.Contains(backendArgs, "--soak")
 	autopilot := slices.Contains(backendArgs, "--autopilot")
 	foreground := slices.Contains(backendArgs, "--foreground")
@@ -116,6 +118,9 @@ func supervisedUpArgs(backendArgs []string, executable, dataRoot, mockProvider, 
 	}
 	if strings.TrimSpace(mockForge) != "" {
 		args = append(args, "--mock-forge", mockForge)
+	}
+	if memoryLimit > 0 {
+		args = append(args, "--memory-limit-bytes", strconv.FormatUint(memoryLimit, 10))
 	}
 	if soak {
 		args = append(args, "--soak")
