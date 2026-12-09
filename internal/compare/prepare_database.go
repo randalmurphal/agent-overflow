@@ -11,7 +11,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func snapshotAndScrub(source, target string) (int64, error) {
+func snapshotAndScrub(source, target string) (_ int64, err error) {
 	if _, err := os.Stat(source); err != nil {
 		return 0, fmt.Errorf("open source database %s: %w", source, err)
 	}
@@ -24,7 +24,11 @@ func snapshotAndScrub(source, target string) (int64, error) {
 		return 0, fmt.Errorf("open source database read-only: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close source database: %w", closeErr))
+		}
+	}()
 	if err := db.Ping(); err != nil {
 		return 0, fmt.Errorf("open source database read-only: %w", err)
 	}
@@ -42,14 +46,18 @@ func snapshotAndScrub(source, target string) (int64, error) {
 	return info.Size(), nil
 }
 
-func scrubDatabase(path string) error {
+func scrubDatabase(path string) (err error) {
 	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
 	db, err := sql.Open("sqlite", "file:"+escaped+"?_pragma=busy_timeout(10000)")
 	if err != nil {
 		return fmt.Errorf("open snapshot for scrub: %w", err)
 	}
 	db.SetMaxOpenConns(1)
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close scrubbed snapshot: %w", closeErr))
+		}
+	}()
 	for _, statement := range []struct{ table, sql string }{
 		{"threads", `UPDATE threads SET session_ref = NULL, pending_fork_session_ref = NULL, pending_fork_resume_at = ''`},
 		{"thread_import_state", `UPDATE thread_import_state SET source_session_id = '', leaf_uuid = '', source_parent_session_id = ''`},
@@ -90,12 +98,16 @@ func tableExists(db *sql.DB, table string) (bool, error) {
 	return true, nil
 }
 
-func stashTriggers(db *sql.DB, table string) ([]trigger, error) {
+func stashTriggers(db *sql.DB, table string) (_ []trigger, err error) {
 	rows, err := db.Query(`SELECT name, sql FROM sqlite_master WHERE type='trigger' AND tbl_name=?`, table)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close trigger rows: %w", closeErr))
+		}
+	}()
 	var out []trigger
 	for rows.Next() {
 		var t trigger

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -297,7 +298,7 @@ func (s *postmortemScanner) scanFile(path, kind string) {
 	s.report.Artifacts = append(s.report.Artifacts, a)
 }
 
-func (s *postmortemScanner) read(path string) ([]byte, bool, error) {
+func (s *postmortemScanner) read(path string) (_ []byte, _ bool, err error) {
 	if s.seenBytes >= s.opt.MaxTotalBytes {
 		s.coverage("total byte limit reached; remaining files were not scanned")
 		return nil, true, nil
@@ -311,7 +312,7 @@ func (s *postmortemScanner) read(path string) ([]byte, bool, error) {
 	if err != nil {
 		return nil, false, err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil {
 		return nil, false, err
@@ -403,7 +404,11 @@ func (s *postmortemScanner) scanDatabase(path string) {
 		return
 	}
 	defer cleanup()
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			s.find("database_close", path, err.Error(), "error")
+		}
+	}()
 	var result string
 	if err := db.QueryRow("PRAGMA integrity_check").Scan(&result); err != nil {
 		s.find("database_integrity", path, err.Error(), "error")

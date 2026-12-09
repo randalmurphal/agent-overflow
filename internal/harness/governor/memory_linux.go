@@ -4,6 +4,7 @@ package governor
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
 	"strconv"
@@ -12,12 +13,12 @@ import (
 
 type linuxMemory struct{}
 
-func (linuxMemory) AvailableMemory() (uint64, error) {
+func (linuxMemory) AvailableMemory() (_ uint64, err error) {
 	f, err := os.Open("/proc/meminfo")
 	if err != nil {
 		return 0, fmt.Errorf("harness governor: open /proc/meminfo: %w", err)
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	s := bufio.NewScanner(f)
 	for s.Scan() {
 		fields := strings.Fields(s.Text())

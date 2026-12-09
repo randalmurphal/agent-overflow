@@ -224,14 +224,19 @@ func (a *softAuthenticator) authenticatorData(attested bool) []byte {
 
 // coseKey encodes the public half the way an authenticator does.
 func (a *softAuthenticator) coseKey() []byte {
+	// Uncompressed SEC 1 encoding: 0x04 || X || Y.
+	point, err := a.key.PublicKey.Bytes()
+	if err != nil {
+		panic("identity test: encode public key: " + err.Error())
+	}
 	key := webauthncose.EC2PublicKeyData{
 		PublicKeyData: webauthncose.PublicKeyData{
 			KeyType:   int64(webauthncose.EllipticKey),
 			Algorithm: int64(webauthncose.AlgES256),
 		},
 		Curve:  int64(webauthncose.P256),
-		XCoord: a.key.PublicKey.X.FillBytes(make([]byte, 32)),
-		YCoord: a.key.PublicKey.Y.FillBytes(make([]byte, 32)),
+		XCoord: point[1:33],
+		YCoord: point[33:65],
 	}
 	encoded, err := webauthncbor.Marshal(key)
 	if err != nil {

@@ -226,12 +226,12 @@ func waitForOwnedExit(ctx context.Context, pid int, proof ownedGroupProof) error
 	}
 }
 
-func snapshotProcessTreeOS(root int) ([]ownedTreeMember, error) {
+func snapshotProcessTreeOS(root int) (_ []ownedTreeMember, err error) {
 	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
 	if err != nil {
 		return nil, fmt.Errorf("snapshot processes: %w", err)
 	}
-	defer windows.CloseHandle(snapshot)
+	defer func() { err = errors.Join(err, windows.CloseHandle(snapshot)) }()
 	entry := windows.ProcessEntry32{Size: uint32(unsafe.Sizeof(windows.ProcessEntry32{}))}
 	parents := make(map[int]int)
 	if err := windows.Process32First(snapshot, &entry); err != nil {

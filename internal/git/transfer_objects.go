@@ -30,7 +30,7 @@ func validTransferOID(oid string) bool {
 		return false
 	}
 	for _, ch := range oid {
-		if !(ch >= '0' && ch <= '9') && !(ch >= 'a' && ch <= 'f') {
+		if (ch < '0' || ch > '9') && (ch < 'a' || ch > 'f') {
 			return false
 		}
 	}
@@ -91,7 +91,7 @@ func (c *Core) ReadTransferIndex(ctx context.Context, cwd string) ([]TransferInd
 			return nil, errors.New("transfer: invalid repository index response")
 		}
 		if fields[2] != "0" {
-			return nil, errors.New("Resolve the repository's merge conflicts before transferring its changes.")
+			return nil, errors.New("resolve the repository's merge conflicts before transferring its changes")
 		}
 		if len(entries) >= maxTransferIndexEntries {
 			return nil, errors.New("transfer: repository index exceeds the entry limit")

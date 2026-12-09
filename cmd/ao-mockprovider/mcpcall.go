@@ -145,8 +145,8 @@ func (e *engine) runMcpCall(vars scenario.Vars, turn int, step *scenario.McpCall
 	}()
 
 	text, callErr := mcpToolCall(ctx, target, call.tool, call.args)
-	switch {
-	case callErr == nil:
+	switch callErr {
+	case nil:
 		call.text = text
 		call.toolAnswered = true
 	default:

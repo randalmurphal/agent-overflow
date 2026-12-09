@@ -2,7 +2,6 @@ package identity
 
 import (
 	"bytes"
-	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/sha256"
@@ -292,11 +291,10 @@ func parseDeviceProof(raw string) (parsedDeviceProof, Reason) {
 // decodeProofKey turns the embedded JWK into a usable public key, refusing
 // anything that is not a point on P-256.
 //
-// The on-curve check is `ecdh.P256().NewPublicKey`, not the deprecated
-// elliptic.Unmarshal, which does not validate. ecdsa.Verify would refuse
-// an off-curve point too, but as an invalid signature — and "this is not a
-// key" is a different fact from "this signature is wrong", so it is said
-// where it is true.
+// ecdsa.ParseUncompressedPublicKey refuses a point that is not on the
+// curve. ecdsa.Verify would refuse an off-curve point too, but as an
+// invalid signature; "this is not a key" is a different fact from "this
+// signature is wrong", so it is said where it is true.
 func decodeProofKey(jwk deviceProofKey) (*ecdsa.PublicKey, Reason) {
 	if jwk.Kty != deviceProofKeyType || jwk.Crv != deviceProofCurve {
 		return nil, ReasonMalformedProof
@@ -313,14 +311,11 @@ func decodeProofKey(jwk deviceProofKey) (*ecdsa.PublicKey, Reason) {
 	point = append(point, 0x04) // uncompressed
 	point = append(point, x...)
 	point = append(point, y...)
-	if _, err := ecdh.P256().NewPublicKey(point); err != nil {
+	pub, err := ecdsa.ParseUncompressedPublicKey(elliptic.P256(), point)
+	if err != nil {
 		return nil, ReasonMalformedProof
 	}
-	return &ecdsa.PublicKey{
-		Curve: elliptic.P256(),
-		X:     new(big.Int).SetBytes(x),
-		Y:     new(big.Int).SetBytes(y),
-	}, ReasonNone
+	return pub, ReasonNone
 }
 
 // jwkThumbprint is RFC 7638 over an EC JWK: SHA-256 of the required

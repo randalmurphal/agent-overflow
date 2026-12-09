@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -148,33 +149,38 @@ func TestKnownChannelsCoversTheEventChannelRegistry(t *testing.T) {
 func parseEventChannelConstants(t *testing.T, dir string) []string {
 	t.Helper()
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, dir, nil, 0)
+	paths, err := filepath.Glob(filepath.Join(dir, "*.go"))
 	if err != nil {
-		t.Fatalf("parse %s: %v", dir, err)
+		t.Fatalf("list %s: %v", dir, err)
+	}
+	if len(paths) == 0 {
+		t.Fatalf("no Go files in %s", dir)
 	}
 	var names []string
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			for _, decl := range file.Decls {
-				gen, ok := decl.(*ast.GenDecl)
-				if !ok || gen.Tok != token.CONST {
+	for _, path := range paths {
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		for _, decl := range file.Decls {
+			gen, ok := decl.(*ast.GenDecl)
+			if !ok || gen.Tok != token.CONST {
+				continue
+			}
+			for _, spec := range gen.Specs {
+				value, ok := spec.(*ast.ValueSpec)
+				if !ok {
 					continue
 				}
-				for _, spec := range gen.Specs {
-					value, ok := spec.(*ast.ValueSpec)
-					if !ok {
+				if ident, ok := value.Type.(*ast.Ident); !ok || ident.Name != "Channel" {
+					continue
+				}
+				for _, expr := range value.Values {
+					literal, ok := expr.(*ast.BasicLit)
+					if !ok || literal.Kind != token.STRING {
 						continue
 					}
-					if ident, ok := value.Type.(*ast.Ident); !ok || ident.Name != "Channel" {
-						continue
-					}
-					for _, expr := range value.Values {
-						literal, ok := expr.(*ast.BasicLit)
-						if !ok || literal.Kind != token.STRING {
-							continue
-						}
-						names = append(names, strings.Trim(literal.Value, `"`))
-					}
+					names = append(names, strings.Trim(literal.Value, `"`))
 				}
 			}
 		}

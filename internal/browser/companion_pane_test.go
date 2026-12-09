@@ -110,7 +110,11 @@ func (e *recordingPaneHost) take() []string {
 func newPaneHostManager(t *testing.T) (*Manager, *recordingPaneHost, Access, string, string) {
 	t.Helper()
 	manager := NewManager(t.TempDir(), Config{Enabled: true}, ManagerOptions{FakeEngine: true})
-	t.Cleanup(func() { manager.Close() })
+	t.Cleanup(func() {
+		if err := manager.Close(); err != nil {
+			t.Errorf("close manager: %v", err)
+		}
+	})
 	engine := &recordingPaneHost{fakeEngine: manager.engine.(*fakeEngine)}
 	manager.engine = engine
 	access := manager.Bind(Caller{ThreadID: "thread", Workspace: t.TempDir()})
@@ -180,7 +184,7 @@ func TestPanePresentationHidesOthersThenSendsBoundsBeforeShow(t *testing.T) {
 	if boundsAt < 0 || showAt < 0 {
 		t.Fatalf("active page was not presented: %v", calls)
 	}
-	if !(hideAt < boundsAt && boundsAt < showAt) {
+	if hideAt >= boundsAt || boundsAt >= showAt {
 		t.Fatalf("presentation order must be hide-others, bounds, show; got %v", calls)
 	}
 }

@@ -129,9 +129,11 @@ func TestCreateRepoIgnoresInheritedGitDir(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, ".git", "HEAD")); err != nil {
 		t.Fatalf("fixture has no repository of its own: %v", err)
 	}
-	os.Unsetenv("GIT_DIR")
-	os.Unsetenv("GIT_WORK_TREE")
-	os.Unsetenv("GIT_INDEX_FILE")
+	for _, name := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"} {
+		if err := os.Unsetenv(name); err != nil {
+			t.Fatalf("unset %s: %v", name, err)
+		}
+	}
 	if got := strings.TrimSpace(gitOut(t, outer, "rev-parse", "HEAD")); got != outerHead {
 		t.Fatalf("fixture committed onto the enclosing repository: %s -> %s", outerHead, got)
 	}

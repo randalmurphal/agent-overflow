@@ -278,12 +278,12 @@ func (b *Bundle) build() (Manifest, error) {
 	}, nil
 }
 
-func (b *Bundle) releaseMetadata() ([]byte, error) {
+func (b *Bundle) releaseMetadata() (_ []byte, err error) {
 	file, err := b.fsys.Open(ReleaseFileName)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	data, err := io.ReadAll(io.LimitReader(file, 4097))
 	if err != nil {
 		return nil, err
@@ -323,12 +323,12 @@ func ID(files []File) string {
 // than fs.ReadFile: the largest entry in a production dist is a few MB,
 // and there is no reason for the manifest walk's peak to be the size of
 // the biggest chunk.
-func (b *Bundle) hashFile(name string, digest hash.Hash, copyBuf []byte) (string, int64, error) {
+func (b *Bundle) hashFile(name string, digest hash.Hash, copyBuf []byte) (_ string, _ int64, err error) {
 	file, err := b.fsys.Open(name)
 	if err != nil {
 		return "", 0, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	digest.Reset()
 	size, err := io.CopyBuffer(digest, file, copyBuf)
 	if err != nil {
@@ -380,12 +380,12 @@ func (b *Bundle) compress(manifest Manifest) ([]byte, error) {
 
 // copyVerified writes one file into the archive and hashes it on the way
 // through, so verification costs one read rather than two.
-func (b *Bundle) copyVerified(name string, dst io.Writer, digest hash.Hash, copyBuf []byte) (string, int64, error) {
+func (b *Bundle) copyVerified(name string, dst io.Writer, digest hash.Hash, copyBuf []byte) (_ string, _ int64, err error) {
 	file, err := b.fsys.Open(name)
 	if err != nil {
 		return "", 0, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	digest.Reset()
 	size, err := io.CopyBuffer(io.MultiWriter(dst, digest), file, copyBuf)
 	if err != nil {

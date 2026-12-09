@@ -318,7 +318,7 @@ func TestKeyOrderPreserved_unrelatedTopLevel(t *testing.T) {
 	idxZeta := strings.Index(out, `"zeta"`)
 	idxAlpha := strings.Index(out, `"alpha"`)
 	idxDelta := strings.Index(out, `"delta"`)
-	if !(idxZeta < idxAlpha && idxAlpha < idxDelta) {
+	if idxZeta >= idxAlpha || idxAlpha >= idxDelta {
 		t.Errorf("expected zeta < alpha < delta in output order; got zeta=%d alpha=%d delta=%d\n%s", idxZeta, idxAlpha, idxDelta, out)
 	}
 }

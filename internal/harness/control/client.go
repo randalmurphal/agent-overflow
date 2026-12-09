@@ -136,7 +136,7 @@ func (c *Client) Report(rep Report) {
 	}
 }
 
-func (c *Client) do(req *http.Request, out any) error {
+func (c *Client) do(req *http.Request, out any) (err error) {
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if req.Body != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -145,7 +145,7 @@ func (c *Client) do(req *http.Request, out any) error {
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode == http.StatusNoContent {
 		return nil
 	}

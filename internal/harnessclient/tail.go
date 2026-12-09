@@ -24,7 +24,7 @@ const maxTailBytes = 8 * 1024 * 1024
 // TailFile returns the last n lines of a file. A file shorter than the
 // window is returned whole; a missing file is an error, because "the
 // evidence file is not there" is a finding, not an empty result.
-func TailFile(path string, n int) ([]string, error) {
+func TailFile(path string, n int) (_ []string, err error) {
 	if n <= 0 {
 		return nil, nil
 	}
@@ -32,7 +32,7 @@ func TailFile(path string, n int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	info, err := f.Stat()
 	if err != nil {
 		return nil, err
@@ -163,13 +163,14 @@ func FollowFile(ctx context.Context, path string, emit func(string)) error {
 			return fmt.Errorf("open %s: %w", path, err)
 		}
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			f.Close()
-			return fmt.Errorf("seek %s: %w", path, err)
+			return errors.Join(fmt.Errorf("seek %s: %w", path, err), f.Close())
 		}
 		read, err := io.ReadAll(io.LimitReader(f, followReadCap))
-		f.Close()
 		if err != nil {
-			return fmt.Errorf("read %s: %w", path, err)
+			return errors.Join(fmt.Errorf("read %s: %w", path, err), f.Close())
+		}
+		if err := f.Close(); err != nil {
+			return fmt.Errorf("close %s: %w", path, err)
 		}
 		offset += int64(len(read))
 

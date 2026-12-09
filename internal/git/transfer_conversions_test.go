@@ -63,7 +63,11 @@ func TestTransferPreservesCleanConversionsWithoutDestinationFilters(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		if err := input.Close(); err != nil {
+			t.Errorf("close input: %v", err)
+		}
+	}()
 	stage := filepath.Join(t.TempDir(), "extracted")
 	if _, err := transferfiles.Extract(ctx, input, digest, stage); err != nil {
 		t.Fatal(err)
@@ -106,7 +110,11 @@ func TestTransferBlobDecoderHandlesSplitHeadersEmptyFilesAndLinks(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close root: %v", err)
+		}
+	}()
 	entries := []TransferIndexEntry{{OID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", Mode: "100644", Path: "empty"}, {OID: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", Mode: "100755", Path: "nested/body"}, {OID: "cccccccccccccccccccccccccccccccccccccccc", Mode: "120000", Path: "link"}}
 	w := &transferBlobWriter{root: root, entries: entries, sizes: []int64{0, 4, 11}}
 	defer w.close()

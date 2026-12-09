@@ -3,7 +3,9 @@ package frontendclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -74,7 +76,11 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.Body.Close()
+		defer func() {
+			if err := res.Body.Close(); err != nil {
+				t.Errorf("close bootstrap body: %v", err)
+			}
+		}()
 		if res.StatusCode != http.StatusOK {
 			t.Fatalf("bootstrap: %d", res.StatusCode)
 		}
@@ -94,7 +100,11 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	defer func() {
+		if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("close websocket: %v", err)
+		}
+	}()
 	call := func(method string, args ...any) transport.ServerFrame {
 		t.Helper()
 		params := make([]json.RawMessage, len(args))
@@ -145,7 +155,9 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(res.Body)
-	res.Body.Close()
+	if err := res.Body.Close(); err != nil {
+		t.Fatalf("close assets body: %v", err)
+	}
 	if err != nil || string(body) != "frontend fixture" {
 		t.Fatalf("assets: %q %v", body, err)
 	}

@@ -36,8 +36,7 @@ const networkSettle = 20 * time.Second
 
 func networkCommand(args []string, root string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_ = writeOutput(stderr, networkUsage)
-		return exitError
+		return fail(stderr, exitError, networkUsage)
 	}
 	var access string
 	enable := false
@@ -51,13 +50,11 @@ func networkCommand(args []string, root string, stdout, stderr io.Writer) int {
 	case "status":
 	case "lan", "tailnet":
 		if len(rest) == 0 || (rest[0] != "enable" && rest[0] != "disable") {
-			_ = writeOutput(stderr, fmt.Sprintf("agent-overflow network %s: want enable or disable\n", args[0])+networkUsage)
-			return exitError
+			return fail(stderr, exitError, fmt.Sprintf("agent-overflow network %s: want enable or disable\n", args[0])+networkUsage)
 		}
 		access, enable, rest = args[0], rest[0] == "enable", rest[1:]
 	default:
-		_ = writeOutput(stderr, fmt.Sprintf("agent-overflow network: unknown command %q\n", args[0])+networkUsage)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("agent-overflow network: unknown command %q\n", args[0])+networkUsage)
 	}
 	flags := flag.NewFlagSet("agent-overflow network", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)

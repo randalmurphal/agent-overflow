@@ -683,12 +683,16 @@ func (s *Server) manifestJSON(r *http.Request, remote bool, sessionScopes *[]str
 // readIndexHTML reads the SPA shell once at Serve time so each request
 // is a memcpy. Nothing is inserted into it: the page learns everything
 // it needs from /bootstrap.json on its own origin.
-func readIndexHTML(assets fs.FS) ([]byte, error) {
+func readIndexHTML(assets fs.FS) (_ []byte, err error) {
 	indexFile, err := assets.Open("index.html")
 	if err != nil {
 		return nil, fmt.Errorf("open index.html: %w", err)
 	}
-	defer indexFile.Close()
+	defer func() {
+		if closeErr := indexFile.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close index.html: %w", closeErr))
+		}
+	}()
 	raw, err := io.ReadAll(indexFile)
 	if err != nil {
 		return nil, fmt.Errorf("read index.html: %w", err)

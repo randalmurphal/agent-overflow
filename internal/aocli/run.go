@@ -113,29 +113,23 @@ func RunWithEnv(args []string, lookupEnv func(string) (string, bool), stdout, st
 			}
 			return exitOK
 		}
-		fmt.Fprintf(stderr, "agent-overflow: %v\n", err)
-		_ = writeOutput(stderr, rootUsage)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("agent-overflow: %v\n", err)+rootUsage)
 	}
 
 	rest := root.Args()
 	if len(rest) == 0 {
-		_ = writeOutput(stderr, rootUsage)
-		return exitError
+		return fail(stderr, exitError, rootUsage)
 	}
 	for _, command := range topLevelCommands {
 		if command.name != rest[0] {
 			continue
 		}
 		if command.remote && !buildvariant.RemoteAccess {
-			fmt.Fprintf(stderr, "agent-overflow %s: %v\n", command.name, buildvariant.ErrRemoteAccessUnavailable)
-			return exitError
+			return fail(stderr, exitError, fmt.Sprintf("agent-overflow %s: %v\n", command.name, buildvariant.ErrRemoteAccessUnavailable))
 		}
 		return command.run(rest[1:], *configRoot, lookupEnv, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "agent-overflow: unknown command %q\n", rest[0])
-	_ = writeOutput(stderr, rootUsage)
-	return exitError
+	return fail(stderr, exitError, fmt.Sprintf("agent-overflow: unknown command %q\n", rest[0])+rootUsage)
 }
 
 // resolveConfigRoot answers the data root a local command reads: the
@@ -155,6 +149,24 @@ func writeOutput(output io.Writer, value string) error {
 }
 
 func operationalError(stderr io.Writer, err error) int {
-	fmt.Fprintf(stderr, "agent-overflow: %v\n", err)
-	return exitError
+	return fail(stderr, exitError, fmt.Sprintf("agent-overflow: %v\n", err))
+}
+
+// succeed writes a command's result to stdout and returns exitOK, or reports
+// the failed write as an operational error.
+func succeed(stdout, stderr io.Writer, text string) int {
+	if err := writeOutput(stdout, text); err != nil {
+		return operationalError(stderr, err)
+	}
+	return exitOK
+}
+
+// fail writes a command's diagnostic to stderr and returns its exit code.
+// When stderr cannot be written, the exit status is the only report left, so
+// it becomes exitError even for an answer such as exitFindings.
+func fail(stderr io.Writer, code int, text string) int {
+	if err := writeOutput(stderr, text); err != nil {
+		return exitError
+	}
+	return code
 }

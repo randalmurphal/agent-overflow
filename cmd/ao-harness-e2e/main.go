@@ -74,6 +74,51 @@ func main() {
 }
 
 func run(args []string, stdout, stderr *os.File) int {
+	diag := &diagnostics{w: stderr}
+	code := runSuite(args, stdout, stderr, diag)
+	if code == 0 && diag.failed() != nil {
+		return 1
+	}
+	return code
+}
+
+// diagnostics writes the launcher's own lines to stderr. The first failed
+// write is kept so run fails a success it could not report. Safe for the
+// monitor and signal goroutines.
+type diagnostics struct {
+	w   io.Writer
+	mu  sync.Mutex
+	err error
+}
+
+func (d *diagnostics) println(args ...any) {
+	_, err := fmt.Fprintln(d.w, args...)
+	d.record(err)
+}
+
+func (d *diagnostics) printf(format string, args ...any) {
+	_, err := fmt.Fprintf(d.w, format, args...)
+	d.record(err)
+}
+
+func (d *diagnostics) record(err error) {
+	if err == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err == nil {
+		d.err = err
+	}
+}
+
+func (d *diagnostics) failed() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.err
+}
+
+func runSuite(args []string, stdout, stderr *os.File, diag *diagnostics) int {
 	// The suite's parent-death signal fires when the thread that starts it
 	// exits (configureParentDeath); this one lasts until the suite is
 	// waited for.
@@ -81,12 +126,12 @@ func run(args []string, stdout, stderr *os.File) int {
 	defer runtime.UnlockOSThread()
 	opts, err := parseArgs(args)
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e:", err)
+		diag.println("ao-harness-e2e:", err)
 		return 2
 	}
 	worktree, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: resolve working directory:", err)
+		diag.println("ao-harness-e2e: resolve working directory:", err)
 		return 1
 	}
 	// The suite dir is identified by its Playwright config, not by
@@ -97,50 +142,50 @@ func run(args []string, stdout, stderr *os.File) int {
 	if _, err := os.Stat(filepath.Join(testDir, "playwright.config.ts")); err != nil {
 		candidate := filepath.Join(worktree, "e2e")
 		if _, candidateErr := os.Stat(filepath.Join(candidate, "playwright.config.ts")); candidateErr != nil {
-			fmt.Fprintf(stderr, "ao-harness-e2e: no playwright.config.ts in %s or %s\n", worktree, candidate)
+			diag.printf("ao-harness-e2e: no playwright.config.ts in %s or %s\n", worktree, candidate)
 			return 1
 		}
 		testDir = candidate
 	}
 	worktree, err = filepath.Abs(worktree)
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: resolve working directory:", err)
+		diag.println("ao-harness-e2e: resolve working directory:", err)
 		return 1
 	}
 
 	if opts.mode == modeTypecheck {
 		if code, err := checkSuite(testDir, stdout, stderr); err != nil {
-			_, _ = fmt.Fprintln(stderr, "ao-harness-e2e:", err)
+			diag.println("ao-harness-e2e:", err)
 			return code
 		}
 		return 0
 	}
 	if code, err := ensureSuiteChecked(testDir, stdout, stderr); err != nil {
-		_, _ = fmt.Fprintln(stderr, "ao-harness-e2e:", err)
+		diag.println("ao-harness-e2e:", err)
 		return code
 	}
 	isolate := needsIsolation(opts.hostNetwork, netisolate.Inside())
 	if isolate {
 		if err := netisolate.Check(stderr); err != nil {
-			fmt.Fprintln(stderr, "ao-harness-e2e:", err, "(--host-network is only for suites that need host services)")
+			diag.println("ao-harness-e2e:", err, "(--host-network is only for suites that need host services)")
 			return 1
 		}
 	}
 
 	group, enforcement, err := containment.PrepareWithFallback(opts.limit)
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: install memory containment:", err)
+		diag.println("ao-harness-e2e: install memory containment:", err)
 		return 1
 	}
 	defer func() {
 		if closeErr := group.Close(); closeErr != nil {
-			fmt.Fprintln(stderr, "ao-harness-e2e: close memory containment:", closeErr)
+			diag.println("ao-harness-e2e: close memory containment:", closeErr)
 		}
 	}()
 
 	manager, err := governor.New(governor.Options{})
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: initialize memory governor:", err)
+		diag.println("ao-harness-e2e: initialize memory governor:", err)
 		return 1
 	}
 	runID := fmt.Sprintf("e2e-%d-%d", os.Getpid(), time.Now().UnixNano())
@@ -152,16 +197,16 @@ func run(args []string, stdout, stderr *os.File) int {
 		CeilingBytes: opts.limit,
 	})
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: reserve host memory:", err)
+		diag.println("ao-harness-e2e: reserve host memory:", err)
 		return 1
 	}
 	defer func() {
 		if releaseErr := manager.Release(lease); releaseErr != nil {
-			fmt.Fprintln(stderr, "ao-harness-e2e: release host memory:", releaseErr)
+			diag.println("ao-harness-e2e: release host memory:", releaseErr)
 		}
 	}()
 	if enforcement != "cgroup-v2" && enforcement != "kernel" {
-		fmt.Fprintf(stderr, "ao-harness-e2e: using %s; host-floor watchdog is active\n", enforcement)
+		diag.printf("ao-harness-e2e: using %s; host-floor watchdog is active\n", enforcement)
 	}
 
 	command := containedCommand(opts.mode, opts.args)
@@ -174,14 +219,14 @@ func run(args []string, stdout, stderr *os.File) int {
 	if isolate {
 		release, err := netisolate.Command(command, stderr)
 		if err != nil {
-			warn(stderr, "ao-harness-e2e: isolate the suite:", err)
+			diag.println("ao-harness-e2e: isolate the suite:", err)
 			return 1
 		}
 		// run returns once the suite's process tree has been waited for,
 		// a signal's teardown included.
 		defer func() {
 			if err := release(); err != nil {
-				warn(stderr, "ao-harness-e2e:", err)
+				diag.println("ao-harness-e2e:", err)
 			}
 		}()
 	}
@@ -191,7 +236,7 @@ func run(args []string, stdout, stderr *os.File) int {
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, interruptSignals...)
 	defer signal.Stop(signals)
-	identity, ok := startContained(command, group, stderr)
+	identity, ok := startContained(command, group, diag)
 	if !ok {
 		return 1
 	}
@@ -203,17 +248,17 @@ func run(args []string, stdout, stderr *os.File) int {
 	stop := func(reason string, event governor.Event) {
 		stopOnce.Do(func() {
 			stoppedForSafety = true
-			fmt.Fprintf(stderr, "ao-harness-e2e: stopping contained suite: %s rss=%d available=%d\n", reason, event.RSSBytes, event.AvailableBytes)
+			diag.printf("ao-harness-e2e: stopping contained suite: %s rss=%d available=%d\n", reason, event.RSSBytes, event.AvailableBytes)
 			if err := terminateProcessTreeVerified(command, group, identity); err != nil {
-				fmt.Fprintln(stderr, "ao-harness-e2e: terminate contained suite:", err)
+				diag.println("ao-harness-e2e: terminate contained suite:", err)
 			}
 		})
 	}
 	interrupted := haltOnSignal(ctx, signals, func(sig os.Signal) {
 		stopOnce.Do(func() {
-			warn(stderr, fmt.Sprintf("ao-harness-e2e: stopping contained suite: received %v", sig))
+			diag.println(fmt.Sprintf("ao-harness-e2e: stopping contained suite: received %v", sig))
 			if err := terminateProcessTreeVerified(command, group, identity); err != nil {
-				warn(stderr, "ao-harness-e2e: terminate contained suite:", err)
+				diag.println("ao-harness-e2e: terminate contained suite:", err)
 			}
 		})
 	})
@@ -236,13 +281,13 @@ func run(args []string, stdout, stderr *os.File) int {
 	// Joins a teardown a signal started; nil when none arrived.
 	sig := <-interrupted
 	if !waitForProcessTree(command, group, 2*time.Second) {
-		fmt.Fprintln(stderr, "ao-harness-e2e: Playwright left descendants running; terminating the owned process tree")
+		diag.println("ao-harness-e2e: Playwright left descendants running; terminating the owned process tree")
 		if err := terminateProcessTreeVerified(command, group, identity); err != nil {
-			fmt.Fprintln(stderr, "ao-harness-e2e: terminate owned process tree:", err)
+			diag.println("ao-harness-e2e: terminate owned process tree:", err)
 		}
 		if !waitForProcessTree(command, group, 5*time.Second) {
 			if runErr == nil {
-				runErr = fmt.Errorf("Playwright descendants survived teardown")
+				runErr = errors.New("descendants of the Playwright run survived teardown")
 			}
 		}
 	}
@@ -263,7 +308,7 @@ func run(args []string, stdout, stderr *os.File) int {
 		if errors.As(runErr, &exitErr) {
 			return exitErr.ExitCode()
 		}
-		fmt.Fprintln(stderr, "ao-harness-e2e: Playwright:", runErr)
+		diag.println("ao-harness-e2e: Playwright:", runErr)
 		return 1
 	}
 	return 0
@@ -287,12 +332,6 @@ func haltOnSignal(ctx context.Context, signals <-chan os.Signal, halt func(os.Si
 	return got
 }
 
-// warn writes a diagnostic line to stderr. A failed write to stderr has
-// nowhere better to be reported, so it changes no outcome.
-func warn(stderr io.Writer, args ...any) {
-	_, _ = fmt.Fprintln(stderr, args...)
-}
-
 // signalExitCode is the status a shell reports for a process a signal ended.
 func signalExitCode(sig os.Signal) int {
 	if number, ok := sig.(syscall.Signal); ok {
@@ -305,36 +344,45 @@ func signalExitCode(sig os.Signal) int {
 // Adopt, once the command runs inside the boundary rather than a containment
 // launcher. A failure is reported to stderr after the started tree is torn
 // down.
-func startContained(command *exec.Cmd, group containment.Group, stderr io.Writer) (instanceinfo.ProcessIdentity, bool) {
+func startContained(command *exec.Cmd, group containment.Group, diag *diagnostics) (instanceinfo.ProcessIdentity, bool) {
 	if err := group.Configure(command); err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: configure memory containment:", err)
+		diag.println("ao-harness-e2e: configure memory containment:", err)
 		return instanceinfo.ProcessIdentity{}, false
 	}
 	if err := command.Start(); err != nil {
-		fmt.Fprintln(stderr, "ao-harness-e2e: start Playwright:", err)
+		diag.println("ao-harness-e2e: start Playwright:", err)
 		return instanceinfo.ProcessIdentity{}, false
 	}
 	if err := group.Adopt(command); err != nil {
 		if killErr := terminateProcessTree(command, group); killErr != nil {
-			fmt.Fprintln(stderr, "ao-harness-e2e: clean up after containment adoption failure:", killErr)
+			diag.println("ao-harness-e2e: clean up after containment adoption failure:", killErr)
 		}
-		_ = command.Wait()
-		fmt.Fprintln(stderr, "ao-harness-e2e: adopt Playwright into memory containment:", err)
+		reapKilled(command, diag)
+		diag.println("ao-harness-e2e: adopt Playwright into memory containment:", err)
 		return instanceinfo.ProcessIdentity{}, false
 	}
 	identity, err := instanceinfo.CaptureProcessIdentity(command.Process.Pid)
 	if err != nil {
 		if killErr := terminateProcessTree(command, group); killErr != nil {
-			fmt.Fprintln(stderr, "ao-harness-e2e: clean up after identity failure:", killErr)
+			diag.println("ao-harness-e2e: clean up after identity failure:", killErr)
 		}
-		_ = command.Wait()
+		reapKilled(command, diag)
 		if !waitForProcessTree(command, group, 5*time.Second) {
-			fmt.Fprintln(stderr, "ao-harness-e2e: descendants survived identity failure cleanup")
+			diag.println("ao-harness-e2e: descendants survived identity failure cleanup")
 		}
-		fmt.Fprintln(stderr, "ao-harness-e2e: capture Playwright identity:", err)
+		diag.println("ao-harness-e2e: capture Playwright identity:", err)
 		return instanceinfo.ProcessIdentity{}, false
 	}
 	return identity, true
+}
+
+// reapKilled waits for a command this launcher just terminated. Its exit
+// status is the termination, so only a failure to wait is reported.
+func reapKilled(command *exec.Cmd, diag *diagnostics) {
+	var exitErr *exec.ExitError
+	if err := command.Wait(); err != nil && !errors.As(err, &exitErr) {
+		diag.println("ao-harness-e2e: reap terminated Playwright:", err)
+	}
 }
 
 func containedEnvironment() []string {

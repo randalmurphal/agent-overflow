@@ -54,19 +54,18 @@ func openPostmortemDatabase(path string) (*sql.DB, func(), error) {
 	return db, cleanup, nil
 }
 
-func copyPostmortemDBFile(source, target string) error {
+func copyPostmortemDBFile(source, target string) (err error) {
 	in, err := os.Open(source)
 	if err != nil {
 		return fmt.Errorf("open database copy source %s: %w", source, err)
 	}
-	defer in.Close()
+	defer func() { err = errors.Join(err, in.Close()) }()
 	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("create database copy %s: %w", target, err)
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		_ = out.Close()
-		return fmt.Errorf("copy database companion %s: %w", source, err)
+		return errors.Join(fmt.Errorf("copy database companion %s: %w", source, err), out.Close())
 	}
 	if err := out.Close(); err != nil {
 		return fmt.Errorf("close database copy %s: %w", target, err)

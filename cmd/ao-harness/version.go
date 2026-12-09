@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"runtime/debug"
 	"strings"
 
@@ -71,7 +70,7 @@ func (e *env) warnVersionSkew(bs harnessclient.Bootstrap) {
 	if backend == "" || version == "dev" || backend == version {
 		return
 	}
-	fmt.Fprintf(e.stderr,
+	e.eprintf(
 		"ao-harness: this CLI is %s but the instance is %s; rebuild with `make harness-build` if a command behaves oddly\n",
 		version, backend)
 }

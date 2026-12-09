@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -376,7 +377,12 @@ func readPointer(path string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	defer file.Close()
+	// Read-only: a failed close does not change what was read.
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.Printf("gitroot: close %s: %v", path, err)
+		}
+	}()
 	body, err := io.ReadAll(io.LimitReader(file, pointerFileLimit))
 	if err != nil {
 		return "", false

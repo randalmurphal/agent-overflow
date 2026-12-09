@@ -38,7 +38,9 @@ func candidateServer(t *testing.T, id string, serve func(http.ResponseWriter, *h
 					t.Errorf("health probe carried %s", key)
 				}
 			}
-			json.NewEncoder(w).Encode(map[string]string{"backendId": id})
+			if err := json.NewEncoder(w).Encode(map[string]string{"backendId": id}); err != nil {
+				t.Errorf("encode response: %v", err)
+			}
 			return
 		}
 		serve(w, r)
@@ -72,7 +74,7 @@ func routeRequest(client *Client, method, path string) error {
 	response, err := client.http.Do(req)
 	if err == nil {
 		_, err = io.Copy(io.Discard, response.Body)
-		response.Body.Close()
+		err = errors.Join(err, response.Body.Close())
 	}
 	return err
 }
@@ -83,7 +85,9 @@ func TestComputerRoutesDistinguishBrokenUpgradeFromAuthentication(t *testing.T) 
 			var originalCalls, alternateCalls atomic.Int32
 			first := httptest.NewServer(routeTestHandler(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/healthz" {
-					json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"})
+					if err := json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"}); err != nil {
+						t.Errorf("encode response: %v", err)
+					}
 				} else if r.Header.Get("Upgrade") == "websocket" {
 					w.WriteHeader(status)
 				} else {
@@ -108,7 +112,9 @@ func TestComputerRoutesDistinguishBrokenUpgradeFromAuthentication(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			response.Body.Close()
+			if err := response.Body.Close(); err != nil {
+				t.Errorf("close response: %v", err)
+			}
 			if response.StatusCode != status || alternateCalls.Load() != 0 {
 				t.Fatal("failed upgrade was hidden or replayed")
 			}
@@ -148,7 +154,10 @@ func TestComputerRoutesSwitchWithoutReplayingACommittedRequest(t *testing.T) {
 			t.Error(err)
 			return
 		}
-		connection.Close() // committed, but its answer was lost.
+		// Committed, but its answer was lost.
+		if err := connection.Close(); err != nil {
+			t.Error(err)
+		}
 	}))
 	t.Cleanup(first.Close)
 	client, _ := openAgainst(t, &backend{Server: first}, nil)
@@ -250,7 +259,9 @@ func TestComputerRouteSelectionCoalescesAndDoesNotWaitForAStalledRoute(t *testin
 			case <-r.Context().Done():
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]string{"backendId": client.Session().BackendID})
+			if err := json.NewEncoder(w).Encode(map[string]string{"backendId": client.Session().BackendID}); err != nil {
+				t.Errorf("encode response: %v", err)
+			}
 			return
 		}
 		calls.Add(1)
@@ -355,7 +366,9 @@ func TestComputerRoutesAllowColdVPNPath(t *testing.T) {
 		if r.URL.Path == "/healthz" {
 			select {
 			case <-time.After(3 * time.Second):
-				json.NewEncoder(w).Encode(map[string]string{"backendId": client.Session().BackendID})
+				if err := json.NewEncoder(w).Encode(map[string]string{"backendId": client.Session().BackendID}); err != nil {
+					t.Errorf("encode response: %v", err)
+				}
 			case <-r.Context().Done():
 			}
 			return

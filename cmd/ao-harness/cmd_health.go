@@ -182,7 +182,7 @@ func (e *env) collectHealth(ctx context.Context) (healthReport, error) {
 			Detail: "backend is running but refused a connection: " + err.Error(),
 		})
 	} else {
-		defer client.Close()
+		defer e.closeWarn("harness connection", client)
 		report.Sections = append(report.Sections,
 			autopilotSection(ctx, client, bs),
 			assetsSection(ctx, client),
@@ -201,7 +201,7 @@ func (e *env) collectHealth(ctx context.Context) (healthReport, error) {
 // next check its framing — it does not make this one wrong.
 func (e *env) warnCursor(dataDir string, cursor healthCursor) {
 	if err := saveHealthCursor(dataDir, cursor); err != nil {
-		fmt.Fprintf(e.stderr, "warning: health cursor not saved (%v); the next check re-reports from the same offsets\n", err)
+		e.eprintf("warning: health cursor not saved (%v); the next check re-reports from the same offsets\n", err)
 	}
 }
 

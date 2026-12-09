@@ -263,7 +263,7 @@ func (e *env) attach(ctx context.Context) (*harnessclient.Client, target, harnes
 		if t.Row.Version != "" && bs.Version != "" && t.Row.Version != bs.Version {
 			return nil, t, bs, fmt.Errorf("instance %s registry/bootstrap build version mismatch (%q vs %q)", t.ID, t.Row.Version, bs.Version)
 		}
-		if t.Row.PID != bs.PID || !t.Row.Identity.SameLifecycle(bs.Identity) {
+		if t.Row.PID != bs.PID || !t.Row.SameLifecycle(bs.Identity) {
 			return nil, t, bs, fmt.Errorf("instance %s registry/bootstrap identity mismatch (registry pid %d, bootstrap pid %d)", t.ID, t.Row.PID, bs.PID)
 		}
 	}
@@ -302,6 +302,6 @@ func (e *env) withClient(ctx context.Context, fn func(client *harnessclient.Clie
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer e.closeWarn("harness connection", client)
 	return fn(client, t, bs)
 }

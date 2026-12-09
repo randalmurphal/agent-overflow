@@ -7,6 +7,7 @@ package harnessrpc
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -275,12 +276,12 @@ func (h *Harness) HarnessRecordStop(ctx context.Context) (HarnessBundleMeta, err
 // the window is detected by file identity, not size — a replacement
 // file can grow past the start offset and would otherwise be sliced as
 // if it were the original.
-func (h *Harness) copyEventSlice(rec *harnessRecording) (int, error) {
+func (h *Harness) copyEventSlice(rec *harnessRecording) (_ int, err error) {
 	src, err := os.Open(h.eventLogPath(rec.ThreadID))
 	if err != nil {
 		return 0, fmt.Errorf("open event log (did the thread emit anything?): %w", err)
 	}
-	defer src.Close()
+	defer func() { err = errors.Join(err, src.Close()) }()
 
 	info, err := src.Stat()
 	if err != nil {

@@ -25,45 +25,54 @@ func main() {
 	os.Exit(run(os.Args, os.Stdin, os.Stdout, os.Stderr))
 }
 
+// run forwards one invocation. A failure's detail goes to stderr; a run
+// whose report stderr does not take exits 1, as the memory hook's does.
 func run(argv []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	code, err := forward(argv, stdin, stdout, stderr)
+	if err == nil {
+		return code
+	}
+	if _, writeErr := fmt.Fprintf(stderr, "ao-mockforge: %v\n", err); writeErr != nil {
+		return 1
+	}
+	return code
+}
+
+// forward asks the harness for the answer and writes it. A non-nil error
+// carries the status to exit with and the detail to report.
+func forward(argv []string, stdin io.Reader, stdout, stderr io.Writer) (int, error) {
 	cli := os.Getenv(gitops.ForgeCLINameEnv)
 	if cli == "" && len(argv) > 0 {
 		cli = filepath.Base(argv[0])
 	}
 	args := argv[1:]
 	if cli != "gh" && cli != "glab" && cli != "ssh" {
-		fmt.Fprintf(stderr, "ao-mockforge: %s is unset and argv[0] is %q; run me as gh, glab or ssh\n", gitops.ForgeCLINameEnv, cli)
-		return 2
+		return 2, fmt.Errorf("%s is unset and argv[0] is %q; run me as gh, glab or ssh", gitops.ForgeCLINameEnv, cli)
 	}
 	client, ok := control.FromEnv()
 	if !ok {
-		fmt.Fprintf(stderr, "ao-mockforge: %s: no harness control channel (%s, %s); this fake answers only inside an isolated boot\n",
+		return 1, fmt.Errorf("%s: no harness control channel (%s, %s); this fake answers only inside an isolated boot",
 			formatArgv(cli, args), control.EnvAddr, control.EnvToken)
-		return 1
 	}
 	input, err := io.ReadAll(stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "ao-mockforge: %s: read stdin: %v\n", formatArgv(cli, args), err)
-		return 1
+		return 1, fmt.Errorf("%s: read stdin: %w", formatArgv(cli, args), err)
 	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintf(stderr, "ao-mockforge: %s: getwd: %v\n", formatArgv(cli, args), err)
-		return 1
+		return 1, fmt.Errorf("%s: getwd: %w", formatArgv(cli, args), err)
 	}
 	result, err := client.Forge(control.ForgeCall{CLI: cli, Args: args, Cwd: cwd, Stdin: input, PID: os.Getpid()})
 	if err != nil {
-		fmt.Fprintf(stderr, "ao-mockforge: %s: the harness did not answer: %v\n", formatArgv(cli, args), err)
-		return 1
+		return 1, fmt.Errorf("%s: the harness did not answer: %w", formatArgv(cli, args), err)
 	}
 	if _, err := stdout.Write(result.Stdout); err != nil {
-		fmt.Fprintf(stderr, "ao-mockforge: write stdout: %v\n", err)
-		return 1
+		return 1, fmt.Errorf("write stdout: %w", err)
 	}
 	if _, err := io.WriteString(stderr, result.Stderr); err != nil {
-		return 1
+		return 1, fmt.Errorf("write stderr: %w", err)
 	}
-	return result.ExitCode
+	return result.ExitCode, nil
 }
 
 func formatArgv(cli string, args []string) string {

@@ -115,7 +115,11 @@ func (f *follower) append(t *testing.T, text string) {
 	if err != nil {
 		t.Fatalf("open for append: %v", err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close after append: %v", err)
+		}
+	}()
 	if _, err := file.WriteString(text); err != nil {
 		t.Fatalf("append: %v", err)
 	}

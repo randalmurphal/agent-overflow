@@ -3,6 +3,7 @@
 package containment
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -123,8 +124,8 @@ type linuxFallbackGroup struct {
 	launcherCmdline string
 }
 
-// launcherExecTimeout bounds Adopt's wait for the launcher, which runs two
-// shell builtins before its exec.
+// launcherExecTimeout bounds Adopt's wait for the exec: the fallback's
+// launcher runs two shell builtins before its exec.
 var launcherExecTimeout = 10 * time.Second
 
 func (g *linuxFallbackGroup) Configure(cmd *exec.Cmd) error {
@@ -161,29 +162,42 @@ func (g *linuxFallbackGroup) Adopt(cmd *exec.Cmd) error {
 	if g == nil || !g.configured {
 		return errors.New("harness containment: command was not configured")
 	}
-	pid := cmd.Process.Pid
+	return awaitExec(cmd.Process.Pid, g.launcherDone)
+}
+
+// awaitExec polls the process's /proc directory until done reports true,
+// bounded by launcherExecTimeout.
+func awaitExec(pid int, done func(proc string) (bool, error)) error {
 	proc := filepath.Join("/proc", strconv.Itoa(pid))
 	deadline := time.Now().Add(launcherExecTimeout)
 	for {
-		done, err := g.launcherDone(proc)
+		ok, err := done(proc)
 		if err != nil {
-			return fmt.Errorf("harness containment: inspect launcher %d: %w", pid, err)
+			return fmt.Errorf("harness containment: inspect process %d: %w", pid, err)
 		}
-		if done {
+		if ok {
 			return nil
 		}
 		if !time.Now().Before(deadline) {
-			return fmt.Errorf("harness containment: launcher %d did not exec the command within %s", pid, launcherExecTimeout)
+			return fmt.Errorf("harness containment: process %d did not exec the command within %s", pid, launcherExecTimeout)
 		}
 		time.Sleep(time.Millisecond)
 	}
 }
 
 // launcherDone reports whether the process has left the launcher, by exec or
-// by exit. An exec installs the new executable before it publishes the new
-// arguments, so an empty cmdline is an exec in progress while the process
-// still has an executable, and an exit once it has none.
+// by exit. cmd.Start can return while /proc still shows the forked child
+// before its exec of the launcher, with the parent's cmdline; the kernel
+// clears PF_FORKNOEXEC only after the exec replaces the address space, so
+// the flag is read before the cmdline. An exec installs the new executable
+// before it publishes the new arguments, so an empty cmdline is an exec in
+// progress while the process still has an executable, and an exit once it
+// has none.
 func (g *linuxFallbackGroup) launcherDone(proc string) (bool, error) {
+	waiting, err := awaitingExec(proc)
+	if err != nil || waiting {
+		return false, err
+	}
 	cmdline, err := os.ReadFile(filepath.Join(proc, "cmdline"))
 	if err != nil {
 		return false, err
@@ -198,6 +212,40 @@ func (g *linuxFallbackGroup) launcherDone(proc string) (bool, error) {
 		return false, err
 	}
 	return false, nil
+}
+
+// pfForkNoExec is the kernel's PF_FORKNOEXEC task flag: forked, not yet
+// exec'd.
+const pfForkNoExec = 0x40
+
+// awaitingExec reports whether the process at proc is alive and has not
+// exec'd since its fork. A child that exited before its exec keeps
+// PF_FORKNOEXEC as a zombie; it is not awaiting anything, and the caller's
+// wait reports its exit. The command name in stat is parenthesized and may
+// hold spaces, so fields are counted from the last ")": the state is the
+// first and the flags the seventh.
+func awaitingExec(proc string) (bool, error) {
+	stat, err := os.ReadFile(filepath.Join(proc, "stat"))
+	if err != nil {
+		return false, err
+	}
+	end := bytes.LastIndexByte(stat, ')')
+	if end < 0 {
+		return false, fmt.Errorf("malformed %s", filepath.Join(proc, "stat"))
+	}
+	fields := strings.Fields(string(stat[end+1:]))
+	if len(fields) < 7 {
+		return false, fmt.Errorf("malformed %s", filepath.Join(proc, "stat"))
+	}
+	switch fields[0] {
+	case "Z", "X", "x":
+		return false, nil
+	}
+	flags, err := strconv.ParseUint(fields[6], 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse flags in %s: %w", filepath.Join(proc, "stat"), err)
+	}
+	return flags&pfForkNoExec != 0, nil
 }
 
 func (g *linuxFallbackGroup) Close() error { return nil }
@@ -261,7 +309,22 @@ func (g *linuxGroup) Configure(cmd *exec.Cmd) error {
 	return nil
 }
 
-func (g *linuxGroup) Adopt(*exec.Cmd) error { return nil }
+// Adopt returns once the process has exec'd the command. The cgroup applies
+// from the clone, but cmd.Start can return while /proc still shows the forked
+// child, whose identity is the parent's.
+func (g *linuxGroup) Adopt(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return errors.New("harness containment: cannot adopt nil process")
+	}
+	return awaitExec(cmd.Process.Pid, execed)
+}
+
+// execed reports whether the process at proc has exec'd since its fork or
+// exited.
+func execed(proc string) (bool, error) {
+	waiting, err := awaitingExec(proc)
+	return err == nil && !waiting, err
+}
 
 func (g *linuxGroup) Close() error {
 	if g == nil {

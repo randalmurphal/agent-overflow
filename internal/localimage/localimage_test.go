@@ -49,7 +49,11 @@ func readAll(t *testing.T, s *Service, contentID string) (Content, []byte) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer content.Content.Close()
+	defer func() {
+		if err := content.Content.Close(); err != nil {
+			t.Errorf("close content: %v", err)
+		}
+	}()
 	data, err := io.ReadAll(content.Content)
 	if err != nil {
 		t.Fatalf("read content: %v", err)

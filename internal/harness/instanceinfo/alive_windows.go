@@ -4,6 +4,7 @@ package instanceinfo
 
 import (
 	"errors"
+	"log"
 	"syscall"
 )
 
@@ -25,7 +26,11 @@ func ProcessAlive(pid int) bool {
 		// failure (ERROR_INVALID_PARAMETER for an unknown pid) means gone.
 		return errors.Is(err, syscall.ERROR_ACCESS_DENIED)
 	}
-	defer syscall.CloseHandle(handle)
+	defer func() {
+		if err := syscall.CloseHandle(handle); err != nil {
+			log.Printf("instanceinfo: close process %d handle: %v", pid, err)
+		}
+	}()
 	var code uint32
 	if err := syscall.GetExitCodeProcess(handle, &code); err != nil {
 		return false

@@ -155,7 +155,11 @@ func TestOpenLogCreatesLogUnderAppData(t *testing.T) {
 			if err != nil {
 				t.Fatalf("openLog(%q): %v", tc.profile, err)
 			}
-			defer f.Close()
+			defer func() {
+				if err := f.Close(); err != nil {
+					t.Errorf("close log: %v", err)
+				}
+			}()
 
 			if want := filepath.Join(appData, "agent-overflow", tc.file); f.Name() != want {
 				t.Fatalf("log path = %q, want %q", f.Name(), want)

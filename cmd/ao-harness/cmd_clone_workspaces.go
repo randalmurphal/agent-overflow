@@ -61,8 +61,8 @@ type threadPathUpdate struct {
 
 // relocateClonedWorkspaces rewrites every workspace path in the copy and
 // builds the git fixtures those paths now name.
-func relocateClonedWorkspaces(e *env, targetDB, targetRoot, targetDir string, force bool) (workspaceRelocation, error) {
-	out := workspaceRelocation{
+func relocateClonedWorkspaces(e *env, targetDB, targetRoot, targetDir string, force bool) (out workspaceRelocation, err error) {
+	out = workspaceRelocation{
 		WorkspacesDir: filepath.Join(targetRoot, cloneWorkspacesDirName),
 		WorktreesDir:  filepath.Join(targetDir, cloneWorktreesDirName),
 	}
@@ -82,7 +82,7 @@ func relocateClonedWorkspaces(e *env, targetDB, targetRoot, targetDir string, fo
 	if err != nil {
 		return out, err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, closeDB(targetDB, db)) }()
 
 	if err := requireColumns(db, "projects", "id", "path", "slug", "name"); err != nil {
 		return out, err
@@ -120,12 +120,12 @@ func relocateClonedWorkspaces(e *env, targetDB, targetRoot, targetDir string, fo
 
 // buildProjectFixtures creates one throwaway repo per project row and
 // returns the fixture by project id plus the projects.path rewrites.
-func buildProjectFixtures(db *sql.DB, workspacesDir string) (map[string]*projectFixture, []projectPathUpdate, map[string]struct{}, error) {
+func buildProjectFixtures(db *sql.DB, workspacesDir string) (_ map[string]*projectFixture, _ []projectPathUpdate, _ map[string]struct{}, err error) {
 	rows, err := db.Query(`SELECT id, COALESCE(path,''), COALESCE(slug,''), COALESCE(name,'') FROM projects ORDER BY id`)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read projects: %w", err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, "projects")) }()
 
 	fixtures := make(map[string]*projectFixture)
 	used := make(map[string]struct{})
@@ -167,13 +167,13 @@ func createProjectFixture(workspacesDir string, used map[string]struct{}, base s
 // creating a linked worktree for each distinct real worktree path a
 // project's threads name. Threads sharing one real worktree share one
 // fixture worktree.
-func buildThreadFixtures(db *sql.DB, fixtures map[string]*projectFixture, usedDirNames map[string]struct{}, workspacesDir, worktreesDir string) ([]threadPathUpdate, map[string]string, int, error) {
+func buildThreadFixtures(db *sql.DB, fixtures map[string]*projectFixture, usedDirNames map[string]struct{}, workspacesDir, worktreesDir string) (_ []threadPathUpdate, _ map[string]string, _ int, err error) {
 	rows, err := db.Query(`SELECT id, COALESCE(project_id,''), COALESCE(workspace_path,''), COALESCE(worktree_path,'')
 	                         FROM threads ORDER BY id`)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("read threads: %w", err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, "threads")) }()
 
 	byRealWorktree := make(map[string]string)
 	// Orphan threads keep their own fixtures: threads.project_id is
@@ -242,12 +242,12 @@ func ensureFixtureWorktree(fixture *projectFixture, worktreesDir, realPath strin
 }
 
 func applyProjectPaths(db *sql.DB, updates []projectPathUpdate) error {
-	return withoutTableTriggers(db, "projects", func() error {
+	return withoutTableTriggers(db, "projects", func() (err error) {
 		statement, err := db.Prepare(`UPDATE projects SET path = ? WHERE id = ?`)
 		if err != nil {
 			return fmt.Errorf("prepare project path update: %w", err)
 		}
-		defer statement.Close()
+		defer func() { err = errors.Join(err, closeStatement(statement, "project path update")) }()
 		for _, update := range updates {
 			if _, err := statement.Exec(update.path, update.id); err != nil {
 				return fmt.Errorf("relocate project %s: %w", update.id, err)
@@ -258,7 +258,7 @@ func applyProjectPaths(db *sql.DB, updates []projectPathUpdate) error {
 }
 
 func applyThreadPaths(db *sql.DB, updates []threadPathUpdate) error {
-	return withoutTableTriggers(db, "threads", func() error {
+	return withoutTableTriggers(db, "threads", func() (err error) {
 		// A thread with no worktree keeps whatever worktree_path spelling it
 		// had (NULL or ''), because the column is nullable and rewriting it
 		// would change a value the relocation has no reason to touch.
@@ -266,12 +266,12 @@ func applyThreadPaths(db *sql.DB, updates []threadPathUpdate) error {
 		if err != nil {
 			return fmt.Errorf("prepare thread workspace update: %w", err)
 		}
-		defer workspaceOnly.Close()
+		defer func() { err = errors.Join(err, closeStatement(workspaceOnly, "thread workspace update")) }()
 		both, err := db.Prepare(`UPDATE threads SET workspace_path = ?, worktree_path = ? WHERE id = ?`)
 		if err != nil {
 			return fmt.Errorf("prepare thread worktree update: %w", err)
 		}
-		defer both.Close()
+		defer func() { err = errors.Join(err, closeStatement(both, "thread worktree update")) }()
 		for _, update := range updates {
 			if update.hasWorktree {
 				if _, err := both.Exec(update.workspace, update.worktree, update.id); err != nil {
@@ -298,7 +298,7 @@ func relocateWorkItemWorktrees(e *env, db *sql.DB, targetDB, table string, byRea
 		return scrubResult{}, err
 	}
 	if !present {
-		fmt.Fprintf(e.stderr, "ao-harness: %s has no %s table; no worktree paths to relocate there\n", targetDB, table)
+		e.eprintf("ao-harness: %s has no %s table; no worktree paths to relocate there\n", targetDB, table)
 		return scrubResult{What: table + " worktrees", Detail: "absent in this database"}, nil
 	}
 	if err := requireColumns(db, table, "worktree_path"); err != nil {
@@ -313,24 +313,24 @@ func relocateWorkItemWorktrees(e *env, db *sql.DB, targetDB, table string, byRea
 	for rows.Next() {
 		var path string
 		if err := rows.Scan(&path); err != nil {
-			rows.Close()
-			return scrubResult{}, fmt.Errorf("scan %s worktree path: %w", table, err)
+			return scrubResult{}, errors.Join(fmt.Errorf("scan %s worktree path: %w", table, err), closeRows(rows, table+" worktree paths"))
 		}
 		paths = append(paths, path)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return scrubResult{}, fmt.Errorf("read %s worktree paths: %w", table, err)
+		return scrubResult{}, errors.Join(fmt.Errorf("read %s worktree paths: %w", table, err), closeRows(rows, table+" worktree paths"))
 	}
-	rows.Close()
+	if err := closeRows(rows, table+" worktree paths"); err != nil {
+		return scrubResult{}, err
+	}
 
 	var mapped, cleared, affected int64
-	err = withoutTableTriggers(db, table, func() error {
+	err = withoutTableTriggers(db, table, func() (err error) {
 		statement, err := db.Prepare(`UPDATE "` + table + `" SET worktree_path = ? WHERE worktree_path = ?`)
 		if err != nil {
 			return fmt.Errorf("prepare %s worktree update: %w", table, err)
 		}
-		defer statement.Close()
+		defer func() { err = errors.Join(err, closeStatement(statement, table+" worktree update")) }()
 		for _, path := range paths {
 			replacement, ok := byRealWorktree[path]
 			result, err := statement.Exec(replacement, path)
@@ -376,7 +376,7 @@ func withoutTableTriggers(db *sql.DB, table string, fn func() error) error {
 
 // requireColumns fails loudly on a store this code does not understand,
 // rather than relocating part of it and leaving real paths behind.
-func requireColumns(db *sql.DB, table string, columns ...string) error {
+func requireColumns(db *sql.DB, table string, columns ...string) (err error) {
 	present, err := tableExists(db, table)
 	if err != nil {
 		return err
@@ -388,7 +388,7 @@ func requireColumns(db *sql.DB, table string, columns ...string) error {
 	if err != nil {
 		return fmt.Errorf("read %s columns: %w", table, err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, table+" columns")) }()
 	have := make(map[string]struct{})
 	for rows.Next() {
 		var name string

@@ -31,6 +31,7 @@ import (
 // and a heartbeat frame the client must skip. ThreadToolCall is never answered.
 type threadPeer struct {
 	*httptest.Server
+	t       *testing.T
 	id      string
 	tickets atomic.Int32
 	opened  atomic.Int32
@@ -49,7 +50,7 @@ type threadPeer struct {
 
 func newThreadPeer(t *testing.T) *threadPeer {
 	t.Helper()
-	p := &threadPeer{id: uuid.NewString(), closed: make(chan int32, 16), called: make(chan struct{}, 16)}
+	p := &threadPeer{t: t, id: uuid.NewString(), closed: make(chan int32, 16), called: make(chan struct{}, 16)}
 	p.Server = httptest.NewServer(http.HandlerFunc(p.route))
 	t.Cleanup(p.Close)
 	return p
@@ -68,7 +69,11 @@ func (p *threadPeer) route(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	defer conn.CloseNow()
+	defer func() {
+		if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+			p.t.Errorf("close websocket: %v", err)
+		}
+	}()
 	number := p.opened.Add(1)
 	p.mu.Lock()
 	p.conns = append(p.conns, conn)

@@ -133,7 +133,11 @@ func TestRecoverBackgroundRuntimeOnStartupPushesPastAFailedFlush(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer func() {
+		if err := raw.Close(); err != nil {
+			t.Errorf("close raw database: %v", err)
+		}
+	}()
 	if _, err := raw.Exec(`CREATE TRIGGER fail_flush BEFORE INSERT ON subagent_aggregates BEGIN SELECT RAISE(ABORT, 'injected flush failure'); END`); err != nil {
 		t.Fatal(err)
 	}

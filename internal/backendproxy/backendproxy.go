@@ -274,7 +274,7 @@ func (c *Carrier) FetchBootstrap(ctx context.Context) (status int, _ []byte, err
 	if err != nil {
 		return 0, nil, upstreamUnreachableError{err: err}
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBootstrapBytes))
 	if err != nil {
 		return resp.StatusCode, nil, err

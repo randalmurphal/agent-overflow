@@ -150,7 +150,9 @@ func TestArchiveHoldsExactlyTheManifest(t *testing.T) {
 		}
 		digest := sha256.New()
 		size, err := io.Copy(digest, rc)
-		rc.Close()
+		if closeErr := rc.Close(); closeErr != nil {
+			t.Fatalf("close %s: %v", entry.Name, closeErr)
+		}
 		if err != nil {
 			t.Fatalf("read %s: %v", entry.Name, err)
 		}

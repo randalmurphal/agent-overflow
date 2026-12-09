@@ -8,6 +8,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -113,7 +114,7 @@ func installPayload(ctx context.Context, distro, binPath string) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp)
+	defer removeStagedPayload(tmp)
 
 	if activeProfile == "" {
 		if dir, ok := wsldistro.WSLConfigDir(); ok {
@@ -131,7 +132,7 @@ func installPayload(ctx context.Context, distro, binPath string) error {
 // writeEmbeddedPayload drops the //go:embed payload to a temp file
 // on the Windows side. InstallPayload then reaches into that path
 // from inside WSL via the /mnt/c automount.
-func writeEmbeddedPayload() (string, error) {
+func writeEmbeddedPayload() (_ string, err error) {
 	dir, err := os.UserCacheDir()
 	if err != nil {
 		dir = os.TempDir()
@@ -144,12 +145,28 @@ func writeEmbeddedPayload() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer f.Close()
+	// Windows refuses to remove an open file, so a failed write closes
+	// before it removes.
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.Remove(f.Name()))
+		}
+	}()
 	if _, err := f.WriteString(linuxPayload); err != nil {
-		os.Remove(f.Name())
+		return "", errors.Join(err, f.Close())
+	}
+	if err := f.Close(); err != nil {
 		return "", err
 	}
 	return f.Name(), nil
+}
+
+// removeStagedPayload deletes the Windows-side copy InstallPayload read
+// from. The install's outcome stands either way, so a failure is logged.
+func removeStagedPayload(path string) {
+	if err := os.Remove(path); err != nil {
+		log.Printf("launcher: remove staged payload: %v", err)
+	}
 }
 
 // wslHomePath asks WSL for the user's HOME and joins the relative

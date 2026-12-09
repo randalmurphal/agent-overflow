@@ -29,7 +29,7 @@ func TestAcquiredParserCarriesCurrentTimeout(t *testing.T) {
 
 	parseTimeout = 0
 	lifted := acquireParser()
-	if got := lifted.TimeoutMicros(); got != 0 {
+	if got := lifted.TimeoutMicros(); got != 0 { //nolint:staticcheck // SA1019: acquireParser sets this deprecated deadline (pool.go).
 		t.Fatalf("lifted deadline: parser timeout %d µs, want 0", got)
 	}
 	releaseParser(lifted, 0)
@@ -40,7 +40,7 @@ func TestAcquiredParserCarriesCurrentTimeout(t *testing.T) {
 	if p != lifted {
 		t.Fatal("acquire did not reuse the pooled parser")
 	}
-	if got, want := p.TimeoutMicros(), uint64(prevTimeout.Microseconds()); got != want {
+	if got, want := p.TimeoutMicros(), uint64(prevTimeout.Microseconds()); got != want { //nolint:staticcheck // SA1019: acquireParser sets this deprecated deadline (pool.go).
 		t.Fatalf("pooled parser timeout %d µs, want %d", got, want)
 	}
 }

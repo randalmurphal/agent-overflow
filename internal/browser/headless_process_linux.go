@@ -49,7 +49,7 @@ func killChromium(cmd *exec.Cmd) error { return procutil.KillConfiguredGroup(cmd
 // and whoever its parent is. A kernel older than 5.3 has no pidfd, and
 // nothing else reports the exit of a process that is not this one's child,
 // so there the members' state is read every few milliseconds instead.
-func waitGroupExited(pgid int, timeout time.Duration) error {
+func waitGroupExited(pgid int, timeout time.Duration) (err error) {
 	members, err := groupMembers(pgid)
 	if err != nil {
 		return err
@@ -57,7 +57,7 @@ func waitGroupExited(pgid int, timeout time.Duration) error {
 	watched := make([]unix.PollFd, 0, len(members))
 	defer func() {
 		for _, member := range watched {
-			unix.Close(int(member.Fd))
+			err = errors.Join(err, closePidfd(int(member.Fd)))
 		}
 	}()
 	for _, pid := range members {
@@ -73,6 +73,7 @@ func waitGroupExited(pgid int, timeout time.Duration) error {
 		}
 	}
 	deadline := time.Now().Add(timeout)
+	var closed error
 	for len(watched) > 0 {
 		wait := time.Until(deadline)
 		if wait <= 0 {
@@ -87,9 +88,16 @@ func waitGroupExited(pgid int, timeout time.Duration) error {
 				running = append(running, member)
 				continue
 			}
-			unix.Close(int(member.Fd))
+			closed = errors.Join(closed, closePidfd(int(member.Fd)))
 		}
 		watched = running
+	}
+	return closed
+}
+
+func closePidfd(fd int) error {
+	if err := unix.Close(fd); err != nil {
+		return fmt.Errorf("close pidfd %d: %w", fd, err)
 	}
 	return nil
 }
@@ -113,8 +121,7 @@ func openMember(pid, pgid int) (int, error) {
 	// The pidfd pins the process it names. A process outside the group took
 	// the pid of a member that is gone.
 	if group, _, ok := readProcess(pid); !ok || group != pgid {
-		unix.Close(fd)
-		return -1, nil
+		return -1, closePidfd(fd)
 	}
 	return fd, nil
 }
@@ -148,7 +155,7 @@ func groupStillRunning(pgid int, timeout time.Duration) error {
 			running = append(running, pid)
 		}
 	}
-	return fmt.Errorf("Chromium processes %v were still running %s after their group (%d) was killed", running, timeout, pgid)
+	return fmt.Errorf("the Chromium processes %v were still running %s after their group (%d) was killed", running, timeout, pgid)
 }
 
 // groupMembers lists the processes in group pgid, exited or not.

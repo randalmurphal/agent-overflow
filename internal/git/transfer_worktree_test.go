@@ -37,7 +37,11 @@ func prepareTestTransferWorktree(t *testing.T, branch string) (*Core, TransferWo
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		if err := input.Close(); err != nil {
+			t.Errorf("close input: %v", err)
+		}
+	}()
 	stage := filepath.Join(t.TempDir(), "archive")
 	if _, err := transferfiles.Extract(ctx, input, digest, stage); err != nil {
 		t.Fatal(err)
@@ -95,7 +99,7 @@ func TestTransferWorktreeRetainsObjectsAndRecoversRenameBeforeRepair(t *testing.
 
 func TestTransferPreparationCleanupRecoversAfterWorktreeRemoval(t *testing.T) {
 	t.Parallel()
-	core, plan := prepareTestTransferWorktree(t, "cancel-copy")
+	_, plan := prepareTestTransferWorktree(t, "cancel-copy")
 	marker := plan.Stage + ".cleanup.json"
 	if err := atomicfile.WriteJSON(marker, plan); err != nil {
 		t.Fatal(err)
@@ -103,7 +107,7 @@ func TestTransferPreparationCleanupRecoversAfterWorktreeRemoval(t *testing.T) {
 	// Simulate the crash between removing the checkout and releasing its
 	// reserved branch. The remaining private marker proves the exact owner.
 	testutil.RunGit(t, plan.Repository, "worktree", "remove", "--force", "--force", plan.Stage)
-	core = NewCore()
+	core := NewCore()
 	for range 2 {
 		if err := core.DiscardTransferPreparation(context.Background(), plan.OperationID, plan.Repository, plan.Path, plan.Head, plan.Branch); err != nil {
 			t.Fatal(err)

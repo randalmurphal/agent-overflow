@@ -416,7 +416,33 @@ func startSleeperNamed(t *testing.T, name string) (int, <-chan struct{}) {
 			t.Errorf("child %d survived teardown", cmd.Process.Pid)
 		}
 	})
+	waitForExec(t, cmd.Process.Pid, path)
 	return cmd.Process.Pid, done
+}
+
+// waitForExec waits until /proc shows pid running path. cmd.Start can return
+// while /proc still shows the forked child under the test binary's name.
+func waitForExec(t *testing.T, pid int, path string) {
+	t.Helper()
+	want, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe := fmt.Sprintf("/proc/%d/exe", pid)
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+	deadline := time.After(forcedStopBudget)
+	for {
+		got, err := os.Readlink(exe)
+		if err == nil && got == want {
+			return
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			t.Fatalf("child %d did not exec %s: %s is %q (%v)", pid, want, exe, got, err)
+		}
+	}
 }
 
 func restoreProbe(t *testing.T, probe forceProbe) {

@@ -140,7 +140,9 @@ func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, err := io.ReadAll(response.Body)
-	response.Body.Close()
+	if err := response.Body.Close(); err != nil {
+		t.Fatalf("close preview body: %v", err)
+	}
 	if err != nil || response.StatusCode != 200 || string(body) != "<h1>ready</h1>" {
 		t.Fatalf("%d %q %v", response.StatusCode, body, err)
 	}
@@ -151,7 +153,9 @@ func TestLocalPreviewTicketsAndManagerLifetime(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unauthorized.Body.Close()
+	if err := unauthorized.Body.Close(); err != nil {
+		t.Fatalf("close unauthorized body: %v", err)
+	}
 	if unauthorized.StatusCode != 401 {
 		t.Fatalf("unauthorized status %d", unauthorized.StatusCode)
 	}

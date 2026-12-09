@@ -224,8 +224,12 @@ func (m *Manager) readRecordFile(path string) (pageRecordFile, error) {
 	if err != nil {
 		return file, err
 	}
-	defer handle.Close()
 	data, err := io.ReadAll(io.LimitReader(handle, maxPageRecordFileBytes+1))
+	// The bytes are read: a failed close of this read-only handle is logged,
+	// not a defect that would make the caller drop a valid file.
+	if closeErr := handle.Close(); closeErr != nil {
+		log.Printf("browser: close saved pages %s: %v", filepath.Base(path), closeErr)
+	}
 	if err != nil {
 		return file, err
 	}

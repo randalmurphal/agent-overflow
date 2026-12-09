@@ -28,7 +28,9 @@ func pageResponder(t *testing.T, network, addr, name string) *httptest.Server {
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte("http://" + name + "/\n"))
 	}))
-	srv.Listener.Close()
+	if err := srv.Listener.Close(); err != nil {
+		t.Fatalf("close default listener: %v", err)
+	}
 	srv.Listener = ln
 	srv.Start()
 	t.Cleanup(srv.Close)

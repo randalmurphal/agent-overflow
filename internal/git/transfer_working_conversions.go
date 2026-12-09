@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"hash"
 	"io"
 	"io/fs"
 	"os"
@@ -24,7 +23,7 @@ var transferConversionAttributes = []string{"filter", "text", "eol", "working-tr
 // conversions and encodings. Transfer actual working bytes whenever they differ
 // from the raw index blob, so destination filters never have to run. Ordinary
 // files without conversion attributes pay no content read here.
-func (c *Core) transferConvertedWorkingPaths(ctx context.Context, cwd string, index []TransferIndexEntry, known []string) ([]string, error) {
+func (c *Core) transferConvertedWorkingPaths(ctx context.Context, cwd string, index []TransferIndexEntry, known []string) (changed []string, err error) {
 	if len(index) == 0 {
 		return nil, nil
 	}
@@ -59,9 +58,8 @@ func (c *Core) transferConvertedWorkingPaths(ctx context.Context, cwd string, in
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	buffer := make([]byte, 128<<10)
-	var changed []string
 	for i, entry := range index {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -80,7 +78,7 @@ func (c *Core) transferConvertedWorkingPaths(ctx context.Context, cwd string, in
 	return changed, nil
 }
 
-func transferWorkingMatchesBlob(ctx context.Context, root *os.Root, entry TransferIndexEntry, buffer []byte) (bool, error) {
+func transferWorkingMatchesBlob(ctx context.Context, root *os.Root, entry TransferIndexEntry, buffer []byte) (same bool, err error) {
 	// The same path walk used by capture refuses traversal through old links.
 	working, before, err := readWorkingEntry(root, entry.Path)
 	if err != nil {
@@ -90,18 +88,20 @@ func transferWorkingMatchesBlob(ctx context.Context, root *os.Root, entry Transf
 		return false, nil
 	}
 	if before.Size() > transferfiles.MaxFileBytes {
-		return false, errors.New("The converted working file exceeds the transfer size limit.")
+		return false, errors.New("the converted working file exceeds the transfer size limit")
 	}
 	file, err := root.Open(filepath.FromSlash(entry.Path))
 	if err != nil {
 		return false, err
 	}
-	defer file.Close()
-	var digest hash.Hash = sha1.New()
+	defer func() { err = errors.Join(err, file.Close()) }()
+	digest := sha1.New()
 	if len(entry.OID) == 64 {
 		digest = sha256.New()
 	}
-	fmt.Fprintf(digest, "blob %d\x00", before.Size())
+	if _, err := fmt.Fprintf(digest, "blob %d\x00", before.Size()); err != nil {
+		return false, err
+	}
 	remaining := before.Size()
 	for remaining > 0 {
 		if err := ctx.Err(); err != nil {
@@ -123,7 +123,7 @@ func transferWorkingMatchesBlob(ctx context.Context, root *os.Root, entry Transf
 		return false, err
 	}
 	if !sameTransferWorkingFile(before, after) || !sameTransferWorkingFile(before, current) {
-		return false, errors.New("A converted working file changed while preparing the transfer. Retry after saving it.")
+		return false, errors.New("a converted working file changed while preparing the transfer; retry after saving it")
 	}
 	return fmt.Sprintf("%x", digest.Sum(nil)) == entry.OID, nil
 }

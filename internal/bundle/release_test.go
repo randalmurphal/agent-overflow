@@ -32,7 +32,11 @@ func TestReleaseMetadataBindsVersionToHashedArchive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close release metadata: %v", err)
+		}
+	}()
 	content, err := io.ReadAll(file)
 	if err != nil {
 		t.Fatal(err)

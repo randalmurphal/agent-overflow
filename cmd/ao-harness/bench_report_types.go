@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"strings"
 )
 
 const benchReportSchemaVersion = 2
@@ -23,14 +24,13 @@ type benchReportIdentity struct {
 }
 
 func fingerprintBenchParts(parts ...string) string {
-	h := sha256.New()
+	var framed strings.Builder
 	for _, part := range parts {
 		// Length framing prevents ["ab", "c"] and ["a", "bc"] from
 		// sharing an identity while keeping the representation stable.
-		fmt.Fprintf(h, "%d:", len(part))
-		_, _ = h.Write([]byte(part))
+		fmt.Fprintf(&framed, "%d:%s", len(part), part)
 	}
-	return fmt.Sprintf("sha256:%x", h.Sum(nil))
+	return fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(framed.String())))
 }
 
 // The shapes a bench report is built from, and the arithmetic over them.

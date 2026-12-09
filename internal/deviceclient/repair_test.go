@@ -93,7 +93,9 @@ func TestRepairAddressDoesNotRestoreTrustReplacedWhileChecking(t *testing.T) {
 	target := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		close(entered)
 		<-release
-		json.NewEncoder(w).Encode(map[string]string{"backendId": client.Session().BackendID})
+		if err := json.NewEncoder(w).Encode(map[string]string{"backendId": client.Session().BackendID}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
 	}))
 	t.Cleanup(target.Close)
 	t.Cleanup(unblock)

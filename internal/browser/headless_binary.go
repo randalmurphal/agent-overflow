@@ -90,7 +90,7 @@ func findChromium(override string, lookPath func(string) (string, error), goos s
 // setting beats a failed exec naming neither.
 func validateChromiumBinary(path string, lookPath func(string) (string, error)) error {
 	if _, err := lookPath(path); err != nil {
-		return fmt.Errorf("Chromium is not executable at %q; set %s to a Chromium binary or install one: %w", path, chromiumSettingKey, err)
+		return fmt.Errorf("cannot execute Chromium at %q; set %s to a Chromium binary or install one: %w", path, chromiumSettingKey, err)
 	}
 	return nil
 }

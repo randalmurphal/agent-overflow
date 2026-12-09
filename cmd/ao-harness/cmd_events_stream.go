@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -73,13 +74,13 @@ func eventsTail(e *env, args []string) error {
 		defer cancel()
 		ctx = timed
 	}
-	return e.withClient(ctx, func(client *harnessclient.Client, _ target, _ harnessclient.Bootstrap) error {
+	return e.withClient(ctx, func(client *harnessclient.Client, _ target, _ harnessclient.Bootstrap) (err error) {
 		output, boundedOutput, outputFile, err := eventOutput(e, *file, *maxBytes)
 		if err != nil {
 			return err
 		}
 		if outputFile != nil {
-			defer outputFile.Close()
+			defer func() { err = errors.Join(err, outputFile.Close()) }()
 		}
 		seen := 0
 		printed := make(chan error, 1)

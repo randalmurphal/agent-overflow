@@ -4,11 +4,23 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+// closeAfterTest closes c when the test ends and fails the test if the
+// close does.
+func closeAfterTest(t testing.TB, what string, c io.Closer) {
+	t.Helper()
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Errorf("close %s: %v", what, err)
+		}
+	})
+}
 
 func TestDBGuardAcceptsReads(t *testing.T) {
 	cases := []string{
@@ -147,13 +159,15 @@ func TestDBConnectionCannotWrite(t *testing.T) {
 	if _, err := seed.Exec(`CREATE TABLE t (id TEXT)`); err != nil {
 		t.Fatal(err)
 	}
-	seed.Close()
+	if err := seed.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	db, err := openReadOnly(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	closeAfterTest(t, "read-only database", db)
 	if _, err := db.Exec(`INSERT INTO t VALUES ('x')`); err == nil {
 		t.Fatal("a read-only connection accepted a write")
 	}

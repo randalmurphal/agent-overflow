@@ -214,7 +214,11 @@ func TestMCPServerRoutesCapabilityScopedCalls(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("revoked capability status = %d", resp.StatusCode)
 	}
@@ -237,7 +241,9 @@ func TestMCPRevokeThreadRetiresOnlyThatSessionsURL(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
 		return resp.StatusCode
 	}
 	server.SetThreadEnabled("thread", false)
@@ -366,7 +372,11 @@ func postRPC(t *testing.T, url string, request map[string]any) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
+	}()
 	var result map[string]any
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		t.Fatal(err)
@@ -470,7 +480,11 @@ func TestMCPPreflightIsRefusedWithoutCORSHeaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("preflight status = %d, want 405", resp.StatusCode)
 	}

@@ -317,7 +317,7 @@ func refuseSecondInstance(e *env, dataRoot string) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		// A file we cannot read is not proof of anything; say so and keep
 		// going rather than blocking a boot on a parse failure.
-		fmt.Fprintf(e.stderr, "ao-harness: ignoring unreadable %s: %v\n", harnessclient.InstanceFilePath(dataDir), err)
+		e.eprintf("ao-harness: ignoring unreadable %s: %v\n", harnessclient.InstanceFilePath(dataDir), err)
 	}
 	return nil
 }

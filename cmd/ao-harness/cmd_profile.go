@@ -119,7 +119,7 @@ func runProfileContext(ctx context.Context, e *env, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer conn.Close()
+		defer e.closeWarn("devtools connection", conn)
 		if !e.jsonOutput() {
 			e.printf("profiling %s on %s\n", truncate(row.Title, 48), orDash(page.URL))
 		}
@@ -249,7 +249,7 @@ func profileOneTurn(
 		return nil, err
 	}
 	if len(raw) == 0 {
-		return nil, fmt.Errorf("Profiler.stop returned no profile")
+		return nil, errors.New("no profile returned by Profiler.stop")
 	}
 	return raw, nil
 }

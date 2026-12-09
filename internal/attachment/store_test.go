@@ -589,7 +589,11 @@ func TestOpenThreadStreamsStoredBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenThread: %v", err)
 	}
-	defer content.File.Close()
+	defer func() {
+		if err := content.File.Close(); err != nil {
+			t.Errorf("close attachment: %v", err)
+		}
+	}()
 	if content.Record.ID != record.ID {
 		t.Fatalf("Record.ID = %q, want %q", content.Record.ID, record.ID)
 	}

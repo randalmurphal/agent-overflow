@@ -19,7 +19,11 @@ func TestFIFOAssetIsRefusedWithoutWaitingForAWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close root: %v", err)
+		}
+	}()
 	rr := httptest.NewRecorder()
 	files{root}.ServeHTTP(rr, httptest.NewRequest("GET", "/pipe.html", nil))
 	if rr.Code != 404 {

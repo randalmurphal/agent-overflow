@@ -45,17 +45,11 @@ func copyAssets(source, target string) ([]Asset, error) {
 		}
 		out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err != nil {
-			in.Close()
-			return err
+			return errors.Join(err, in.Close())
 		}
 		n, cpErr := io.Copy(out, in)
-		closeErr := out.Close()
-		in.Close()
-		if cpErr != nil {
-			return cpErr
-		}
-		if closeErr != nil {
-			return closeErr
+		if err := errors.Join(cpErr, out.Close(), in.Close()); err != nil {
+			return err
 		}
 		digest, hashErr := hashFile(dest)
 		if hashErr != nil {

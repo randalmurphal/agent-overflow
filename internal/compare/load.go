@@ -141,12 +141,16 @@ func underCapsulePath(path, root string) bool {
 	return path == root || (len(path) > len(root) && strings.HasPrefix(path, root+string(filepath.Separator)))
 }
 
-func validateEventFile(path string, expected []Event) error {
+func validateEventFile(path string, expected []Event) (err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("open capsule event stream: %w", err)
 	}
-	defer f.Close()
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close capsule event stream: %w", closeErr))
+		}
+	}()
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	for i := 0; i < len(expected); i++ {

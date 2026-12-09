@@ -59,7 +59,7 @@ func confirmInstanceRow(row instanceinfo.Row) error {
 	if bs.PID != row.PID {
 		return fmt.Errorf("the registry names pid %d but %s names pid %d; refusing to signal a pid the data root does not claim", row.PID, row.DataDir, bs.PID)
 	}
-	if !row.Identity.SameLifecycle(bs.Identity) {
+	if !row.SameLifecycle(bs.Identity) {
 		return fmt.Errorf("registry/bootstrap identity mismatch for %q; refusing to signal", row.ID)
 	}
 	if row.Version != "" && bs.Version != "" && row.Version != bs.Version {

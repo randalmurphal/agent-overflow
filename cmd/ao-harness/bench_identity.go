@@ -85,12 +85,6 @@ func benchReportIdentityFor(
 	if strings.TrimSpace(build) == "" {
 		build = bs.Version
 	}
-	meters := append([]string(nil), perf.Meters...)
-	if meters == nil {
-		meters = []string{"<all>"}
-	}
-	sort.Strings(meters)
-	meters = slices.Compact(meters)
 	monitorIDs := append([]string(nil), perf.Monitors...)
 	sort.Strings(monitorIDs)
 	monitorIDs = slices.Compact(monitorIDs)

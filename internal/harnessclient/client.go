@@ -347,7 +347,7 @@ func (c *Client) readLoop(ctx context.Context) {
 			c.dispatch(Event{Channel: frame.Channel, Seq: frame.Seq, Data: frame.Data, Gap: frame.Gap})
 		case frameTypeBatch:
 			for _, entry := range frame.Events {
-				c.dispatch(Event{Channel: entry.Channel, Seq: entry.Seq, Data: entry.Data, Gap: entry.Gap})
+				c.dispatch(Event(entry))
 			}
 		case frameTypeReplay:
 			c.completeReplay(frame.ID)

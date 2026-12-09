@@ -1,9 +1,7 @@
 package highlight
 
 import (
-	"fmt"
 	"hash/fnv"
-	"io"
 	"strconv"
 	"sync"
 
@@ -46,15 +44,16 @@ var (
 func SchemaVersion() string {
 	schemaVersionOnce.Do(func() {
 		h := fnv.New64a()
-		io.WriteString(h, encodingFormatVersion)
+		// hash.Hash.Write never returns an error.
+		h.Write([]byte(encodingFormatVersion))
 		h.Write([]byte{0})
-		io.WriteString(h, patchDocStrategyVersion)
+		h.Write([]byte(patchDocStrategyVersion))
 		h.Write([]byte{0})
 		for _, name := range classNames {
-			io.WriteString(h, name)
+			h.Write([]byte(name))
 			h.Write([]byte{0})
 		}
-		fmt.Fprintf(h, "%x", grammars.SchemaDigest())
+		h.Write(strconv.AppendUint(nil, grammars.SchemaDigest(), 16))
 		schemaVersion = strconv.FormatUint(h.Sum64(), 16)
 	})
 	return schemaVersion

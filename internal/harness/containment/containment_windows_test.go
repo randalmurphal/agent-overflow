@@ -20,7 +20,11 @@ func TestWindowsConfigurePassesAnInheritedJobHandle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer group.Close()
+	defer func() {
+		if err := group.Close(); err != nil {
+			t.Errorf("close group: %v", err)
+		}
+	}()
 	job := group.(*windowsGroup)
 	cmd := exec.Command(`C:\backend.exe`)
 	if err := group.Configure(cmd); err != nil {
@@ -42,7 +46,11 @@ func TestWindowsAdoptFailureTerminatesTheSuspendedProcess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer group.Close()
+	defer func() {
+		if err := group.Close(); err != nil {
+			t.Errorf("close group: %v", err)
+		}
+	}()
 	cmd := exec.Command(filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe"), "/c", "exit", "0")
 	if err := group.Configure(cmd); err != nil {
 		t.Fatal(err)

@@ -224,7 +224,7 @@ func requireActiveHarnessBoundary(t target, bootstrap harnessclient.Bootstrap) e
 	if evidence.LauncherPID != bootstrap.LauncherPid || evidence.LauncherStartTime != bootstrap.LauncherProcessStartTime || evidence.LauncherExecutable != bootstrap.LauncherExecutablePath || evidence.LauncherProfile != bootstrap.LauncherProfile || evidence.LauncherWebview != bootstrap.LauncherWebviewProfile {
 		return errors.New("WSL containment evidence does not match launcher identity")
 	}
-	if t.Row != nil && !t.Row.Identity.SameLifecycle(bootstrap.Identity) {
+	if t.Row != nil && !t.Row.SameLifecycle(bootstrap.Identity) {
 		return errors.New("WSL containment evidence backend identity does not match the registry")
 	}
 	return nil

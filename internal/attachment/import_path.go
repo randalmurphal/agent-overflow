@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,7 +63,13 @@ func (s *Store) ImportImageFromDir(threadID, allowedDir, sourcePath string, crea
 	if err != nil {
 		return store.Attachment{}, fmt.Errorf("attachment: open import source: %w", err)
 	}
-	defer file.Close()
+	// The source is only read; a failed close cannot undo or invalidate an
+	// upload that already committed, so it is logged rather than returned.
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			log.Printf("attachment: close import source %s: %v", resolved, closeErr)
+		}
+	}()
 
 	header := make([]byte, signatureBytes)
 	read, err := io.ReadFull(file, header)

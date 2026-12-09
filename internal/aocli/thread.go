@@ -19,8 +19,7 @@ import (
 func threadCommand(args []string, root string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
 		if len(args) == 0 {
-			_ = writeOutput(stderr, threadUsage)
-			return exitError
+			return fail(stderr, exitError, threadUsage)
 		}
 		if err := writeOutput(stdout, threadUsage); err != nil {
 			return operationalError(stderr, err)
@@ -28,8 +27,7 @@ func threadCommand(args []string, root string, stdout, stderr io.Writer) int {
 		return exitOK
 	}
 	if args[0] != "send" {
-		_ = writeOutput(stderr, fmt.Sprintf("agent-overflow thread: unknown command %q\n", args[0])+threadUsage)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("agent-overflow thread: unknown command %q\n", args[0])+threadUsage)
 	}
 	flags := flag.NewFlagSet("agent-overflow thread send", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
@@ -42,12 +40,10 @@ func threadCommand(args []string, root string, stdout, stderr io.Writer) int {
 			}
 			return exitOK
 		}
-		_ = writeOutput(stderr, fmt.Sprintf("%s: %v\n", flags.Name(), err)+threadUsage)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("%s: %v\n", flags.Name(), err)+threadUsage)
 	}
 	if flags.NArg() != 2 {
-		_ = writeOutput(stderr, fmt.Sprintf("%s: want a thread id and the text, got %d arguments\n", flags.Name(), flags.NArg())+threadUsage)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("%s: want a thread id and the text, got %d arguments\n", flags.Name(), flags.NArg())+threadUsage)
 	}
 	threadID, text := strings.TrimSpace(flags.Arg(0)), flags.Arg(1)
 	if threadID == "" || strings.TrimSpace(text) == "" {

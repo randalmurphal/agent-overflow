@@ -30,7 +30,9 @@ func TestProfileProcessLockHelper(t *testing.T) {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}()
-	fmt.Fprintln(os.Stdout, "profile-locked")
+	if _, err := fmt.Fprintln(os.Stdout, "profile-locked"); err != nil {
+		t.Fatal(err)
+	}
 	_, _ = io.Copy(io.Discard, os.Stdin)
 }
 
@@ -49,7 +51,12 @@ func TestProfileLockSurvivesContentionAndReleasesAfterProcessCrash(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		// Wait closes the pipe once the child exits.
+		if err := input.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close child stdin: %v", err)
+		}
+	}()
 	output, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

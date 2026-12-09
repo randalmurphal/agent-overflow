@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -31,7 +32,7 @@ const maxDBRows = 10_000
 // truncates at all.
 const defaultDBColWidth = 64
 
-func runDB(e *env, args []string) error {
+func runDB(e *env, args []string) (err error) {
 	flags := e.newFlagSet("db '<SELECT ...>'")
 	dbPath := flags.String("file", "", "database file to open (default: the instance's own)")
 	limit := flags.Int("limit", maxDBRows, "stop after this many rows")
@@ -79,7 +80,7 @@ func runDB(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, closeDB(path, db)) }()
 	for _, attachment := range attachments {
 		if err := attachReadOnly(db, attachment); err != nil {
 			return err
@@ -90,8 +91,32 @@ func runDB(e *env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("query %s: %w", path, err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, "query result")) }()
 	return e.printRows(rows, *limit, *colWidth)
+}
+
+// closeDB closes a database handle, naming the file in the error.
+func closeDB(path string, db *sql.DB) error {
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", path, err)
+	}
+	return nil
+}
+
+// closeStatement closes a prepared statement, naming it in the error.
+func closeStatement(statement *sql.Stmt, what string) error {
+	if err := statement.Close(); err != nil {
+		return fmt.Errorf("close %s statement: %w", what, err)
+	}
+	return nil
+}
+
+// closeRows closes a result set, naming what it held in the error.
+func closeRows(rows *sql.Rows, what string) error {
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", what, err)
+	}
+	return nil
 }
 
 // dbPath asks the running instance where its database is. Unlike `logs`
@@ -248,8 +273,7 @@ func openReadOnly(path string) (*sql.DB, error) {
 	// parallelise, and a pool would open the file several times.
 	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("open %s read-only: %w", path, err)
+		return nil, errors.Join(fmt.Errorf("open %s read-only: %w", path, err), closeDB(path, db))
 	}
 	return db, nil
 }
@@ -394,7 +418,7 @@ func (e *env) printRows(rows *sql.Rows, limit, colWidth int) error {
 	)
 	for rows.Next() {
 		if limit > 0 && count >= limit {
-			fmt.Fprintf(e.stderr, "ao-harness: stopped at --limit %d rows\n", limit)
+			e.eprintf("ao-harness: stopped at --limit %d rows\n", limit)
 			break
 		}
 		count++

@@ -32,7 +32,7 @@ func TestStartContainedRecordsTheCommandIdentity(t *testing.T) {
 	cmd := exec.Command(sleep, "30")
 	configureProcessGroup(cmd)
 	var stderr bytes.Buffer
-	identity, ok := startContained(cmd, group, &stderr)
+	identity, ok := startContained(cmd, group, &diagnostics{w: &stderr})
 	if !ok {
 		t.Fatalf("startContained failed: %s", stderr.String())
 	}

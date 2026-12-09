@@ -3,8 +3,10 @@
 package filepreview
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -59,12 +61,12 @@ func allowedPath(name string) bool {
 
 type files struct{ root *os.Root }
 
-func (f files) check(name string) error {
+func (f files) check(name string) (err error) {
 	file, err := openFile(f.root, name)
 	if err != nil {
 		return fmt.Errorf("open preview file: %w", err)
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	info, err := file.Stat()
 	if err != nil {
 		return err
@@ -103,7 +105,11 @@ func (f files) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			log.Printf("filepreview: close %s: %v", name, err)
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, r)

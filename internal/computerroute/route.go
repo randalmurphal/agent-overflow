@@ -42,7 +42,7 @@ func Normalize(route Route) (Route, error) {
 				return Route{}, errors.New("computer route has an invalid host")
 			}
 			for _, c := range label {
-				if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' {
 					return Route{}, errors.New("computer route has an invalid host")
 				}
 			}

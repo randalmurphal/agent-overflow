@@ -24,7 +24,11 @@ func TestPrepareWithFallbackInstallsInheritedDataLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer group.Close()
+	defer func() {
+		if err := group.Close(); err != nil {
+			t.Errorf("close group: %v", err)
+		}
+	}()
 	if mode == "cgroup-v2" {
 		t.Skip("host delegated cgroup v2; fallback is covered only on non-delegated hosts")
 	}
@@ -66,6 +70,113 @@ func TestFallbackAdoptReturnsAfterTheLauncherExecsTheCommand(t *testing.T) {
 		t.Fatalf("Adopt: %v", err)
 	}
 	// The caller records process identity next; it must name the command.
+	got, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", cmd.Process.Pid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != want {
+		t.Fatalf("executable after Adopt = %q, want %q", got, want)
+	}
+}
+
+func TestFallbackLauncherDoneWaitsForTheForkedChildToExec(t *testing.T) {
+	group := &linuxFallbackGroup{limit: 64 << 20}
+	if err := group.Configure(exec.Command("/usr/bin/sleep", "30")); err != nil {
+		t.Fatal(err)
+	}
+	// The forked child shares the parent's address space, so its cmdline is
+	// the parent's, which differs from the launcher's.
+	// A zombie has no cmdline and no executable link.
+	for _, tc := range []struct {
+		name    string
+		state   string
+		flags   uint64
+		cmdline string
+		want    bool
+	}{
+		{name: "forked, not exec'd", state: "R", flags: 0x400000 | pfForkNoExec, cmdline: "/parent\x00-flag\x00", want: false},
+		{name: "exec'd into the command", state: "R", flags: 0x400000, cmdline: "/parent\x00-flag\x00", want: true},
+		{name: "exited before its exec", state: "Z", flags: 0x400000 | pfForkNoExec, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := t.TempDir()
+			stat := fmt.Sprintf("42 (parent (x)) %s 1 42 42 0 -1 %d 1 0 0 0\n", tc.state, tc.flags)
+			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte(stat), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte(tc.cmdline), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.cmdline != "" {
+				if err := os.Symlink("/parent", filepath.Join(proc, "exe")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			done, err := group.launcherDone(proc)
+			if err != nil {
+				t.Fatalf("launcherDone: %v", err)
+			}
+			if done != tc.want {
+				t.Fatalf("launcherDone = %v, want %v", done, tc.want)
+			}
+		})
+	}
+}
+
+// The cgroup group's Adopt waits out the same forked-child window before the
+// caller records the process identity.
+func TestCgroupExecedWaitsForTheForkedChildToExec(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		state string
+		flags uint64
+		want  bool
+	}{
+		{name: "forked, not exec'd", state: "R", flags: 0x400000 | pfForkNoExec, want: false},
+		{name: "exec'd", state: "S", flags: 0x400000, want: true},
+		{name: "exited before its exec", state: "Z", flags: 0x400000 | pfForkNoExec, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := t.TempDir()
+			stat := fmt.Sprintf("42 (parent) %s 1 42 42 0 -1 %d 1 0 0 0\n", tc.state, tc.flags)
+			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte(stat), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			got, err := execed(proc)
+			if err != nil {
+				t.Fatalf("execed: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("execed = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCgroupAdoptReturnsAfterTheCommandExecs(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(sleep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(sleep, "30")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := cmd.Process.Kill(); err != nil {
+			t.Errorf("kill: %v", err)
+		}
+		if err := cmd.Wait(); err == nil {
+			t.Error("sleep exited cleanly after kill")
+		}
+	})
+	if err := (&linuxGroup{}).Adopt(cmd); err != nil {
+		t.Fatalf("Adopt: %v", err)
+	}
 	got, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", cmd.Process.Pid))
 	if err != nil {
 		t.Fatal(err)
@@ -130,6 +241,9 @@ func TestFallbackLauncherDoneReadsExecAndExit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := t.TempDir()
+			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte("42 (sh) S 1 42 42 0 -1 4194304 1 0 0 0\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte(tc.cmdline), 0o600); err != nil {
 				t.Fatal(err)
 			}

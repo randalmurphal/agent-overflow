@@ -226,7 +226,7 @@ func runAttach(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	defer client.Close()
+	defer e.closeWarn("harness connection", client)
 	if strings.TrimSpace(bs.PageMarker) == "" {
 		return fmt.Errorf("instance %s publishes no page marker; this build cannot prove which page attached", t.ID)
 	}

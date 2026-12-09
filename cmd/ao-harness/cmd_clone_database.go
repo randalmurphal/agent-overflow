@@ -20,12 +20,12 @@ import (
 // though the statement writes only to the output file. mode=ro is the
 // layer that actually enforces read-only against the source and permits
 // the copy.
-func snapshotDatabase(sourceDB, targetDB string) error {
+func snapshotDatabase(sourceDB, targetDB string) (err error) {
 	db, err := openSourceForSnapshot(sourceDB)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, closeDB(sourceDB, db)) }()
 	if _, err := db.Exec("VACUUM INTO '" + strings.ReplaceAll(targetDB, "'", "''") + "'"); err != nil {
 		return fmt.Errorf("snapshot %s into %s: %w", sourceDB, targetDB, err)
 	}
@@ -41,8 +41,7 @@ func openSourceForSnapshot(path string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("open %s read-only: %w", path, err)
+		return nil, errors.Join(fmt.Errorf("open %s read-only: %w", path, err), closeDB(path, db))
 	}
 	return db, nil
 }
@@ -112,13 +111,13 @@ type stashedTrigger struct {
 // stashTableTriggers reads and drops every trigger attached to the named
 // table, returning the DDL to recreate each one. Offline scrubbing must
 // temporarily bypass integrity triggers that reject neutralized values.
-func stashTableTriggers(db *sql.DB, table string) ([]stashedTrigger, error) {
+func stashTableTriggers(db *sql.DB, table string) (_ []stashedTrigger, err error) {
 	rows, err := db.Query(
 		`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ?`, table)
 	if err != nil {
 		return nil, fmt.Errorf("list triggers on %s: %w", table, err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, "triggers on "+table)) }()
 	var stashed []stashedTrigger
 	for rows.Next() {
 		var t stashedTrigger
@@ -154,12 +153,12 @@ func restoreTableTriggers(db *sql.DB, table string, stashed []stashedTrigger) er
 
 // scrubClonedDatabase runs neutralization against the COPY, opened
 // read-write. The source is never opened this way.
-func scrubClonedDatabase(e *env, targetDB string) ([]scrubResult, error) {
+func scrubClonedDatabase(e *env, targetDB string) (_ []scrubResult, err error) {
 	db, err := openClonedDatabase(targetDB)
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, closeDB(targetDB, db)) }()
 
 	results := make([]scrubResult, 0, len(scrubStatements()))
 	for _, statement := range scrubStatements() {
@@ -168,7 +167,7 @@ func scrubClonedDatabase(e *env, targetDB string) ([]scrubResult, error) {
 			return nil, err
 		}
 		if !present {
-			fmt.Fprintf(e.stderr, "ao-harness: %s has no %s table; nothing to scrub there\n", targetDB, statement.table)
+			e.eprintf("ao-harness: %s has no %s table; nothing to scrub there\n", targetDB, statement.table)
 			results = append(results, scrubResult{What: statement.what, Detail: "absent in this database"})
 			continue
 		}
@@ -202,19 +201,22 @@ func openClonedDatabase(targetDB string) (*sql.DB, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if err := db.Ping(); err != nil {
-		db.Close()
-		return nil, fmt.Errorf("open %s: %w", targetDB, err)
+		return nil, errors.Join(fmt.Errorf("open %s: %w", targetDB, err), closeDB(targetDB, db))
 	}
 	return db, nil
 }
 
-func readSchemaVersion(targetDB string) (int64, bool) {
+func readSchemaVersion(e *env, targetDB string) (int64, bool) {
 	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(targetDB)
 	db, err := sql.Open("sqlite", "file:"+escaped+"?mode=ro")
 	if err != nil {
 		return 0, false
 	}
-	defer db.Close()
+	defer func() {
+		if err := closeDB(targetDB, db); err != nil {
+			e.warnf("%v", err)
+		}
+	}()
 	db.SetMaxOpenConns(1)
 	var version sql.NullInt64
 	if err := db.QueryRow(`SELECT MAX(version) FROM migration_versions`).Scan(&version); err != nil || !version.Valid {

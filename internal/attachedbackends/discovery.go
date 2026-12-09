@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"sort"
@@ -151,7 +152,7 @@ type computerInfo struct {
 	Open      bool   `json:"open"`
 }
 
-func inspectComputer(ctx context.Context, client *http.Client, address string) (computerInfo, error) {
+func inspectComputer(ctx context.Context, client *http.Client, address string) (_ computerInfo, err error) {
 	endpoint, err := pairbootstrap.NormalizeAddress(address)
 	if err != nil {
 		return computerInfo{}, err
@@ -167,7 +168,7 @@ func inspectComputer(ctx context.Context, client *http.Client, address string) (
 	if err != nil {
 		return computerInfo{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode != http.StatusOK {
 		return computerInfo{}, pairbootstrap.ErrClosed
 	}

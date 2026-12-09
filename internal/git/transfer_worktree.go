@@ -121,12 +121,12 @@ func (c *Core) PrepareTransferWorktree(ctx context.Context, request TransferWork
 	if err != nil {
 		return plan, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	archive, err := os.OpenRoot(request.ArchiveRoot)
 	if err != nil {
 		return plan, err
 	}
-	defer archive.Close()
+	defer func() { err = errors.Join(err, archive.Close()) }()
 	if err = c.materializeTransferWorkspace(ctx, plan.Stage, root, archive, request.Workspace); err != nil {
 		return plan, err
 	}
@@ -399,12 +399,12 @@ func transferWorktreeCoordinates(plan TransferWorktree) TransferWorktree {
 
 // syncTransferTree never follows worktree symlinks. Bounds cover both file
 // count and bytes; no goroutine/fd is retained for every tracked file.
-func syncTransferTree(ctx context.Context, directory string, maxFiles int) error {
+func syncTransferTree(ctx context.Context, directory string, maxFiles int) (err error) {
 	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	var directories []string
 	count := 0
 	var bytes int64
