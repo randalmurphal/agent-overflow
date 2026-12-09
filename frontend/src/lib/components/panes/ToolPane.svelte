@@ -1,7 +1,7 @@
 <script module lang="ts">
   import { errString } from '../../utils/errors';
   import { createCachedComponentLoader, type CachedComponentLoader } from '../../utils/lazyComponent';
-  import type { ToolPaneKind } from '../../stores/paneLayout.svelte';
+  import type { ToolPaneKind } from '../../types/toolPane';
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const TOOL_LOADERS: Record<ToolPaneKind, CachedComponentLoader<any>> = {

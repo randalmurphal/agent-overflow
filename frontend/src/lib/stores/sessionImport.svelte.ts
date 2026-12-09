@@ -1,3 +1,4 @@
+import type { SessionImportStatus } from '../types/sessionImport';
 import { selectedBackend } from './selectedBackend.svelte';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
@@ -38,7 +39,6 @@ import { addToast } from './toast.svelte';
 import { createSnapshotStream } from './snapshotStream';
 import { createStore } from '../utils/store.svelte';
 
-export type SessionImportStatus = 'idle' | 'loading' | 'ready' | 'error';
 
 /**
  * Rolling tally over a run's per-row outcomes. Maintained incrementally by

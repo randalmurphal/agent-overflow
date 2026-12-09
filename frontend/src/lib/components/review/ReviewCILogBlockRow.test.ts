@@ -1,7 +1,8 @@
 import { flushSync, mount, tick, unmount } from 'svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import ReviewCILogBlockRow from './ReviewCILogBlockRow.svelte';
-import { CI_LOG_BLOCK_CACHE_MAX, CI_LOG_BLOCK_LINES, CILogBlockCache } from '../../stores/ciLogBlocks.svelte';
+import { CI_LOG_BLOCK_CACHE_MAX, CILogBlockCache } from '../../stores/ciLogBlocks.svelte';
+import { CI_LOG_BLOCK_LINES } from '../../utils/ciLogBlock';
 import { FakeCILog, numberedLines } from '../../../test/helpers/ciLog';
 
 const mounted: { app: object; host: HTMLElement }[] = [];

@@ -6,7 +6,7 @@ import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { onWatchedThreadsComposed } from './watchedThreads';
 import { itemsAreEqual } from './threadItems';
 import { threadMachine } from './attachedBackends.svelte';
-import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
 import { createStore } from '../utils/store.svelte';
 import type { BackendKey } from '../transport/backendKey';

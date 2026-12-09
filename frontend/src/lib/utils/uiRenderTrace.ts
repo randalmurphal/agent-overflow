@@ -1,6 +1,3 @@
-import { AppendUIRenderTraceBatch, BookmarkUIRenderTrace } from '../stores/bindings';
-import { getActiveTurn } from '../stores/threadStatuses.svelte';
-import type { ThreadPane } from '../stores/thread.svelte';
 import { redactDiagnosticText } from './diagnosticRedaction';
 import { UI_TRACE_MAX_LINE_BYTES } from './uiTraceLimits';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
@@ -95,6 +92,7 @@ let lastTraceFilePath: string | null = null;
 // element its build closure reads.
 const store = createStore();
 const bugReportHotkeyInstalled = store.value(() => false);
+const traceFile = store.value<UiTraceFile | null>(() => null);
 store.onReset(() => {
   clearUiRenderTrace();
   enabled = initialEnabled();
@@ -210,7 +208,22 @@ export function scheduleDomUiTrace(
   }
 }
 
-export function installUiRenderTraceApi(): void {
+/** The host's trace file, written through the store that owns its RPCs
+ * (`stores/uiTraceFile.ts`). */
+export interface UiTraceFile {
+  /** Appends lines; answers the trace file's path. */
+  append(lines: string[]): Promise<string>;
+  /** Freezes a copy of the trace and its rotated predecessor; answers its path. */
+  bookmark(): Promise<string>;
+}
+
+/** Sets where traced records are written. Until then they stay queued. */
+export function setUiTraceFile(file: UiTraceFile): void {
+  traceFile.current = file;
+}
+
+export function installUiRenderTraceApi(file: UiTraceFile): void {
+  setUiTraceFile(file);
   if (!UI_TRACE_BUILD_GATE || typeof window === 'undefined') return;
   window.__agentOverflowUiTrace = {
     enable: () => setUiRenderTraceEnabled(true),
@@ -313,7 +326,8 @@ async function captureBugReport(): Promise<void> {
   // lines would copy-out only after the next scheduled flush and the
   // marker could miss the bookmark.
   await flushUiRenderTrace();
-  if (!hasScope('host', HOME_BACKEND)) {
+  const file = traceFile.current;
+  if (!hasScope('host', HOME_BACKEND) || file === null) {
     console.info('[BugReport] Browser trace is available through __agentOverflowUiTrace.dump().');
     return;
   }
@@ -324,7 +338,7 @@ async function captureBugReport(): Promise<void> {
   // doesn't rotate — analysis can happen hours later.
   let bookmarkPath: string | null = null;
   try {
-    bookmarkPath = await BookmarkUIRenderTrace();
+    bookmarkPath = await file.bookmark();
   } catch (err) {
     console.warn('[BugReport] Failed to bookmark trace:', err);
   }
@@ -355,13 +369,14 @@ export async function flushUiRenderTrace(): Promise<string | null> {
     lastTraceFilePath = null;
     return null;
   }
-  if (!UI_TRACE_BUILD_GATE || pendingFileLines.length === 0) {
+  const file = traceFile.current;
+  if (!UI_TRACE_BUILD_GATE || pendingFileLines.length === 0 || file === null) {
     return lastTraceFilePath;
   }
 
   const lines = pendingFileLines.splice(0, pendingFileLines.length);
   try {
-    lastTraceFilePath = await AppendUIRenderTraceBatch(lines);
+    lastTraceFilePath = await file.append(lines);
   } catch (error) {
     console.warn('Failed to write UI render trace batch', error);
   }
@@ -415,49 +430,6 @@ function scheduleFileFlush(): void {
     // Keep the scheduled flush claimed while bootstrap is unresolved.
     void flushUiRenderTrace();
   }, FILE_FLUSH_DELAY_MS);
-}
-
-export function summarizePaneForTrace(pane: ThreadPane): Record<string, unknown> {
-  return {
-    threadId: pane.threadId,
-    provider: pane.thread?.provider ?? null,
-    mode: pane.thread?.mode ?? null,
-    loading: pane.loading,
-    itemCount: pane.items.length,
-    timelineRevision: pane.timelineRevision,
-    oldestLoadedTurnIndex: pane.oldestLoadedTurnIndex,
-    hasMoreHistory: pane.hasMoreHistory,
-    loadingOlder: pane.loadingOlder,
-    activeTurn: ((): { turnId: string; turnIndex: number; startedAt: number } | null => {
-      const turn = getActiveTurn(pane.threadId);
-      return turn
-        ? { turnId: turn.turnId, turnIndex: turn.turnIndex, startedAt: turn.startedAt }
-        : null;
-    })(),
-    latestSettledTurn: pane.latestSettledTurn
-      ? {
-          turnId: pane.latestSettledTurn.turnId,
-          turnIndex: pane.latestSettledTurn.turnIndex,
-          assistantMessageId: pane.latestSettledTurn.assistantMessageId,
-          stopReason: pane.latestSettledTurn.stopReason,
-        }
-      : null,
-    pendingApprovals: pane.pendingApprovals.map((approval) => ({
-      requestId: approval.requestId,
-      threadId: approval.threadId,
-      kind: approval.kind ?? '',
-      toolName: approval.toolName,
-    })),
-    showTerminal: pane.showTerminal,
-    showPlanSidebar: pane.showPlanSidebar,
-    showReviewPane: pane.showReviewPane,
-    // The items array used to live here. It dominated the trace file
-    // (single chat.state snapshot averaged ~45 KB on a 228-item thread,
-    // burning ~25% of the 10 MB rotation cap on data that changes very
-    // slowly between consecutive emissions). The DOM traces capture
-    // rendered row identity and scroll geometry; row text is intentionally
-    // omitted so DEBUG tracing does not walk every mounted row's text.
-  };
 }
 
 export function snapshotChatDomForTrace(root: HTMLElement | undefined): Record<string, unknown> {

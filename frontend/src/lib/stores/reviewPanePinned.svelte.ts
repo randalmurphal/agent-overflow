@@ -8,7 +8,7 @@ import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import { createReviewPaneState, type ReadIntent, type ReviewPaneState, type ReviewSubject } from './reviewPane.svelte';
 import type { BackendKey } from '../transport/backendKey';
-import { evictDiffSpansForThread } from '../utils/diffSpanCache.svelte';
+import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { prKey, type PRRef } from '../utils/prReference';
 import { composeWorkspaceKey, workspaceRefForProject } from '../utils/workspaceKey';
 import { createStore } from '../utils/store.svelte';

@@ -2,7 +2,7 @@
 // cannot show it, its menu, and the bar over the review the app shows.
 
 import { addToast } from '../../stores/toast.svelte';
-import { handleExternalURL } from '../../utils/externalLinks';
+import { handleExternalURL } from '../../stores/externalLinks';
 import { pullNumberLabel } from '../../stores/pullRowView';
 
 /** Opens `url`, the forge's page of pull request `number`; a link that is

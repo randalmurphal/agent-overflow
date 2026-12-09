@@ -1,6 +1,6 @@
 <script lang="ts">
   import { errString } from '../../utils/errors';
-  import { subagentExecutionItem } from '../../utils/codexSubagentRuntime';
+  import { subagentExecutionItem } from '../../stores/codexSubagentRuntime';
   // The pane shares composer controls but remains read-only. Execution
   // metadata owns Codex liveness; scoped turn/interrupt is its Stop action.
   import type { Item } from '../../types/models';
@@ -36,7 +36,7 @@
     deriveClaudeSubagentModel,
     readClaudeSubagentInput,
   } from '../../utils/claudeSubagentLabel';
-  import { claudeThreadSubagentEffortLabel, subagentEffortLabel } from '../../utils/subagentEffort';
+  import { claudeThreadSubagentEffortLabel, subagentEffortLabel } from '../../stores/subagentEffort';
   import {
     claudeResumeCarrierIdentity,
     codexSubagentLaunchInfo,

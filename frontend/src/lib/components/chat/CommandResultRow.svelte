@@ -23,7 +23,7 @@
   import {
     createPayloadExpansion,
     formatPayloadSize,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import {
     COMMAND_RESULT_PAYLOAD_EXPANSION_STATE_KEY,
     payloadVersionForItem,
@@ -39,7 +39,7 @@
   import { readCommandResultView } from './commandResultMeta';
   import { EMPTY_PATH_REFS, getAuthoredWorkspaceFromMeta, getPathRefsFromMeta } from '../../utils/pathLinkify';
   import { copyMarkdownToClipboard } from '../../utils/markdownClipboard';
-  import { ingestPersistedCodeSpans } from '../../utils/persistedSpans';
+  import { ingestPersistedCodeSpans } from '../../stores/persistedSpans';
 
   let { pane, item }: { pane?: PaneSession & RowUiRegistry & ScrollHost; item: Item } = $props();
 

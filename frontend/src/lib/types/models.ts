@@ -1,6 +1,7 @@
 import type { ProviderID } from './providers';
 import type { ReasoningEffort } from './settings';
 import type { ThreadTicketLink } from '../../../bindings/agent-overflow/internal/store/models';
+import type { ForgeFailureWire } from '../utils/forgeFailure';
 
 // Wire shapes re-exported so feature code does not import from the
 // generated bindings tree: what a delete removes with a thread
@@ -334,7 +335,7 @@ export interface Item {
   /**
    * Version-stamped highlight span blob (JSON, Go: PersistedPatchSpans)
    * for the inline-diff preview patches in `payloadMeta`. Ingested at
-   * row mount via `utils/persistedSpans.ts` so cold-mounted diff cards
+   * row mount via `stores/persistedSpans.ts` so cold-mounted diff cards
    * paint highlighted without an RPC; absent/empty means "not computed"
    * and the RPC path covers.
    */
@@ -1122,4 +1123,45 @@ export interface DirectoryListing {
   entries: DirectoryEntry[];
   truncated: boolean;
   exists: boolean;
+}
+
+/** A thread's live status, as the sidebar pill and pane header read it. */
+export type ThreadLiveStatus =
+  | 'idle'
+  | 'running'
+  | 'awaiting-input'
+  | 'pending-approval'
+  // 'plan-ready' and 'setup-failed' are never pushed as live statuses: both
+  // are resolved from durable thread-row columns
+  // (hasActionableProposedPlan, worktreeSetupState) by
+  // resolveEffectiveThreadStatus. The plan flag used to have a live mirror
+  // here fed by proposed_plan item upserts; it was removed when
+  // `provider:item_event` was narrowed to watched threads, since a sidebar
+  // pill exists precisely for the threads with no pane. The backend now
+  // broadcasts the row on `thread:updated` whenever a proposed-plan write
+  // moves the column.
+  | 'plan-ready'
+  | 'error'
+  | 'setup-failed'
+  | 'interrupted';
+
+/** A followed job's log as the wire's PRCILogState carries it: the index
+ * of the version the backend's cache holds, never its text. */
+export interface PRCILogWireState extends ForgeFailureWire {
+  /** The version the lines belong to; 0 while the cache holds none. */
+  version: number;
+  totalLines: number;
+  totalBytes: number;
+  /** How many leading lines of version - 1 this version keeps. */
+  stableLines: number;
+  /** The job's rows; a GitHub job's steps are listed before its log. */
+  sections: CILogSection[] | null;
+  /** False while the forge cannot serve the log: it has not published
+   * it yet (GitHub until the job's log blob exists, running or
+   * completed). A version held from before stays readable. */
+  available: boolean;
+  /** A cut download resumes on the backend's next poll. */
+  downloading: boolean;
+  error: string;
+  seq: number;
 }

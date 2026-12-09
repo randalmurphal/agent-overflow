@@ -44,7 +44,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { noteProject, noteThread, noteWorkflowItem, projectBackend, workflowItemBackend, workflowItemIdsForProject } from '../transport/entityIndex';
 import { addProjectDeletedObserver } from './projects.svelte';
 import { getAttachedBackends } from './attachedBackends.svelte';
-import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { createRefreshScheduler, type RefreshScheduler } from '../utils/refreshScheduler';
 import { createStore } from '../utils/store.svelte';
 

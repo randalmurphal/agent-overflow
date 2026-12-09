@@ -58,7 +58,7 @@
     type SidebarTreeVisibleRow,
   } from '../../utils/sidebarTreeView';
   import { THREAD_REVEAL_INCREMENT } from '../../utils/sidebarThreadLimits';
-  import { GROUP_RAIL_LEFT_PX } from '../../utils/sidebarRowMetrics';
+  import { GROUP_RAIL_LEFT_PX } from '../../stores/sidebarRowMetrics';
   import ThreadGroupRow from './ThreadGroupRow.svelte';
   import ThreadListMoreFooter from './ThreadListMoreFooter.svelte';
   import ThreadRow from './ThreadRow.svelte';

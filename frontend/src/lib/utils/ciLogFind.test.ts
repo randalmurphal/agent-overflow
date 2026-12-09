@@ -3,7 +3,7 @@ import { seededFraction } from '../../test/helpers/seededRandom';
 import { ciLogAnswerHits, ciLogFindHits, findCILogKey, placeCILogLine, resolveCILogHit, type CILogFindHit, type CILogResolution } from './ciLogFind';
 import { countFindMatches, findNeedle } from './findMatch';
 import { ansiShownText } from './ansiText';
-import { CI_LOG_BLOCK_LINES } from '../stores/ciLogBlocks.svelte';
+import { CI_LOG_BLOCK_LINES } from './ciLogBlock';
 import type { CILogSection } from '../types/models';
 
 function section(key: string, start: number, end: number): CILogSection {

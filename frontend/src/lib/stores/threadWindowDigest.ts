@@ -28,6 +28,7 @@ import {
   type Fnv1a64,
 } from '../utils/fnv1a';
 import type { Item } from '../types/models';
+import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import type { TimelineSelection, HeldWindow } from '../../../bindings/agent-overflow/internal/store/models';
 
 /**
@@ -47,13 +48,6 @@ export const UNSTAMPED_ITEM_REV = -1;
  * rows, and the verification read is `(id, rev)` off the ordering index.
  */
 export const MAX_HELD_WINDOW_ITEMS = 8000;
-
-/** Eligible direct rows of the selected transcript; mirrors the store filter. */
-export function isWindowedTimelineRow(item: Item, selection: TimelineSelection = {}): boolean {
-  if ((item.parentId ?? '') !== (selection.scopeRootId ?? '')) return false;
-  if (selection.tools && !['tool_call', 'tool_completion', 'terminal_interaction'].includes(item.kind)) return false;
-  return !(item.kind === 'notification' && item.toolName === 'plan_update');
-}
 
 /** One `(id, rev)` pair, the only thing the digest folds. */
 export interface WindowDigestRow {

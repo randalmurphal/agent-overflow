@@ -1,4 +1,3 @@
-import { isCompactLayout } from '../stores/layoutMode.svelte';
 import { createStore } from './store.svelte';
 
 // The budget for patch text the review surfaces hold, across every open
@@ -40,6 +39,9 @@ const pinnedHeld = store.value(() => 0);
 // Identifies the two counts above: a reset between tests starts new ones.
 const counts = store.value(() => ({}));
 const budgetForTest = store.value<number | null>(() => null);
+// Whether the phone layout is showing, which holds less text. The app
+// installs the layout store's reader at startup (installPatchTextLayout).
+const compactLayout = store.value<() => boolean>(() => () => false);
 // Every evictable resident chunk is in exactly one of these two lists and
 // leaves it the moment it stops being evictable: an entry keeps its store,
 // and so all of that store's text, alive.
@@ -57,9 +59,14 @@ export function patchTextVersion(): number {
   return version.current;
 }
 
+/** Installed once at startup with the layout store's compact reader. */
+export function installPatchTextLayout(isCompact: () => boolean): void {
+  compactLayout.current = isCompact;
+}
+
 function budget(): number {
   if (budgetForTest.current !== null) return budgetForTest.current;
-  return isCompactLayout() ? COMPACT_PATCH_TEXT_BUDGET_BYTES : PATCH_TEXT_BUDGET_BYTES;
+  return compactLayout.current() ? COMPACT_PATCH_TEXT_BUDGET_BYTES : PATCH_TEXT_BUDGET_BYTES;
 }
 
 function key(store: EvictableText, chunk: number): string {

@@ -11,9 +11,9 @@
 //     is a rejected design in this codebase and the one case the frame
 //     exists for is the platform having stopped running the app.
 //   - **The hardware back button** is Android's spelling of "one step
-//     back", and `utils/stepBack.ts` is the whole stack (it also answers
+//     back", and `stores/stepBack.ts` is the whole stack (it also answers
 //     a browser's Back in a phone-sized browser through
-//     `utils/compactHistoryBack.svelte.ts`). `answerBackPress` wraps the
+//     `stores/compactHistoryBack.svelte.ts`). `answerBackPress` wraps the
 //     stack for the shell: while the app lock is up the press is
 //     absorbed, because `inert` on the app root stops pointers and focus
 //     but not store calls, and a Back that navigated behind the cover
@@ -23,7 +23,7 @@ import { setClientLease } from '../transport/lease';
 import { appPlugin } from './plugins';
 import { isNativeShell } from './platform';
 import { isAppLocked } from './lock';
-import { stepBack } from '../utils/stepBack';
+import { stepBack } from '../stores/stepBack';
 
 /**
  * The shell's hardware back press. Answers whether the press was absorbed

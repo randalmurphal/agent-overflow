@@ -9,7 +9,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { tick } from 'svelte';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import DiffFileBlock from './DiffFileBlock.svelte';
-import { requestFileSpans } from '../../utils/diffSpanCache.svelte';
+import { requestFileSpans } from '../../stores/diffSpanCache.svelte';
 import type { PatchFile, PatchLine } from '../../utils/patchFiles';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -21,7 +21,7 @@ import { openReviewCompanion } from '../../stores/reviewPane.svelte';
 
 // Mocked so the collapse tests can assert that collapsed cards skip
 // the span request; line-tint rendering does not depend on it.
-vi.mock('../../utils/diffSpanCache.svelte', () => ({
+vi.mock('../../stores/diffSpanCache.svelte', () => ({
   requestFileSpans: vi.fn(async () => {}),
   getSpansForFile: vi.fn(() => null),
   needsFileSpanRetry: vi.fn(() => true),

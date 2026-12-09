@@ -26,7 +26,7 @@
   import { getWorkflowAttentionCount } from '../../stores/workflowRuns.svelte';
   import { activeToolKind, isToolAvailable, isToolOpen, openTool } from '../../stores/toolPanes.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
-  import type { ToolPaneKind } from '../../stores/paneLayout.svelte';
+  import type { ToolPaneKind } from '../../types/toolPane';
   import { activationIntent, type ActivationIntent } from '../../utils/modClick';
   import { roleButtonKeys, type RoleButtonKeys } from '../../utils/roleButtonKeys';
   import {

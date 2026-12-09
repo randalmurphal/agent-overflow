@@ -27,11 +27,11 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { focusTrap } from '../../utils/focusTrap';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
-  import type { ExpandedImagePreview, ImagePreviewItem } from '../../utils/attachmentPreview.svelte';
+  import type { ExpandedImagePreview, ImagePreviewItem } from '../../stores/attachmentPreview.svelte';
   import { untrack } from 'svelte';
   import { errString } from '../../utils/errors';
   import { formatBytes } from '../../utils/formatBytes';
-  import { fullSizeMaxWidth } from '../../utils/imageTiers';
+  import { fullSizeMaxWidth } from '../../stores/imageTiers';
   import { PanZoom, type ContentSize } from '../../utils/panZoom.svelte';
 
   interface Props {

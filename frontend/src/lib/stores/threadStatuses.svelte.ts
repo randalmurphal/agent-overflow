@@ -1,3 +1,4 @@
+import type { ThreadLiveStatus } from '../types/models';
 import type { ApprovalKind } from '../types/events';
 import type { Thread } from '../types/models';
 import { resolveEffectiveThreadStatus } from '../utils/threadStatusPill';
@@ -99,24 +100,6 @@ export function sameActiveTurn(left: ActiveTurn | null, right: ActiveTurn | null
 // Recalculation priority is: pending approval, awaiting input, running,
 // error, interrupted, idle.
 
-export type ThreadLiveStatus =
-  | 'idle'
-  | 'running'
-  | 'awaiting-input'
-  | 'pending-approval'
-  // 'plan-ready' and 'setup-failed' are never pushed as live statuses: both
-  // are resolved from durable thread-row columns
-  // (hasActionableProposedPlan, worktreeSetupState) by
-  // resolveEffectiveThreadStatus. The plan flag used to have a live mirror
-  // here fed by proposed_plan item upserts; it was removed when
-  // `provider:item_event` was narrowed to watched threads, since a sidebar
-  // pill exists precisely for the threads with no pane. The backend now
-  // broadcasts the row on `thread:updated` whenever a proposed-plan write
-  // moves the column.
-  | 'plan-ready'
-  | 'error'
-  | 'setup-failed'
-  | 'interrupted';
 
 const store = createStore();
 

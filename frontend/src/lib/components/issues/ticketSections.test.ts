@@ -13,15 +13,15 @@ import TicketAttachments from './TicketAttachments.svelte';
 import { ticketWriteSurfaceContext } from './ticketWriteSurface';
 import TicketPoker from './TicketPoker.svelte';
 import TicketMarkdown from './TicketMarkdown.svelte';
-import { TRACKER_MEDIA_CONTEXT, type TrackerMediaReader } from '../chat/markdown/trackerMediaContext';
+import { TRACKER_MEDIA_CONTEXT, type TrackerMediaReader } from '../../stores/trackerMediaContext';
 import { attachTrackerTicket, type TrackerTicketAttachment } from '../../stores/trackerTicket.svelte';
 import { setTicketPoints, type TicketWriteContext } from '../../stores/trackerTicketWrites.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { HOME_BACKEND } from '../../transport/backendKey';
-import { rememberImageTier } from '../../utils/imageTiers';
+import { rememberImageTier } from '../../stores/imageTiers';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
 import { getToasts } from '../../stores/toast.svelte';
-import { BROWSER_SAVE_MAX_BYTES } from '../../utils/trackerAttachments';
+import { BROWSER_SAVE_MAX_BYTES } from '../../stores/trackerAttachments';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 
 const REF = { backend: HOME_BACKEND, connection: 'c1', issue: '10101' };

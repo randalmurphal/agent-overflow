@@ -41,14 +41,14 @@
     inlineDiffOmittedFiles,
     inlineDiffPreviewFiles,
   } from '../../utils/inlineThreshold';
-  import { createPayloadExpansion } from '../../utils/payloadExpansion.svelte';
+  import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
   import {
     readItemProjectionSource,
     requestItemProjectionSource,
     retainItemProjectionSource,
     retryItemProjectionSource,
-  } from '../../utils/itemProjectionSource.svelte';
-  import { ingestPersistedPatchSpans } from '../../utils/persistedSpans';
+  } from '../../stores/itemProjectionSource.svelte';
+  import { ingestPersistedPatchSpans } from '../../stores/persistedSpans';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { uniqueEachKeys } from '../../utils/uniqueEachKeys';
   import Button from '../primitives/Button.svelte';

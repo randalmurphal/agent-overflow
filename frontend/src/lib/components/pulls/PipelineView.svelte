@@ -10,7 +10,7 @@
   import ReviewCILogView from '../review/ReviewCILogView.svelte';
   import type { CISubjectState } from '../../stores/ciSubject.svelte';
   import { ciStatusTextClass } from '../../utils/ciStatus';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { pullNumberLabel } from '../../stores/pullRowView';
   import type { PipelineRowView } from '../../stores/pipelineRowView';
 

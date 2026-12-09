@@ -21,7 +21,7 @@ import {
 } from './bindings';
 import type { ManagedProviderAccount, ProviderAccountResetResult } from './bindings';
 import type { ProviderAccountAutoSwitchEvent, ProviderAccountSignInEvent } from '../types/events';
-import { canUseHostOpenExternalURL } from '../utils/externalLinks';
+import { canUseHostOpenExternalURL } from './externalLinks';
 import { clearProviderAccount, setProviderAccount } from './accountInfo.svelte';
 import { clearProviderRateLimits, setProviderRateLimits } from './rateLimitsInfo.svelte';
 import { addErrorToast, addToast } from './toast.svelte';

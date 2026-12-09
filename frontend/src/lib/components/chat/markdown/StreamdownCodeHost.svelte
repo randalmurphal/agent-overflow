@@ -47,7 +47,7 @@
   // extends them, painting the same stale-prefix colors instead of
   // flashing plain for the round trip.
 
-  import type { EncodedLine } from '../../../utils/syntaxSpans';
+  import type { EncodedLine } from '../../../stores/syntaxSpans';
 
   /** Minimum spacing between request fires. Requests serialize on the
    * in-flight one, so this floor only matters when the round trip is

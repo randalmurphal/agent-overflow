@@ -11,7 +11,7 @@
   import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import { getSettings } from '../../stores/settings.svelte';
   import { truncateMiddle } from '../../utils/format';
-  import { placedThreadReason, placementLabel } from '../../utils/workflowPlacement';
+  import { placedThreadReason, placementLabel } from '../../stores/workflowPlacementLabel';
   import type { RunMapUnitChip } from '../../utils/workflowRunMap';
   import {
     runMapNodeStyle,

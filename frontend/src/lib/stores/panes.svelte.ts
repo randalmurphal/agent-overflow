@@ -10,15 +10,14 @@ import {
   getPaneLayoutItems,
   getPromotedPaneId,
   isSurfaceKind,
-  isToolKind,
   movePaneLayoutItem,
   notePaneLayoutMutation,
   promotePane,
   removePaneLayoutItem,
   sourcePaneIdOf,
   type PaneLayoutItem,
-  type ToolPaneKind,
 } from './paneLayout.svelte';
+import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import { getThreadById, replaceThread as replaceThreadInRegistry } from './threads.svelte';
 import { carryUnsavedDraftOffDeletedThread } from './deletedDraftThread';
 import { threadReplyRow } from './threadRowFrames';

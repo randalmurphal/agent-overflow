@@ -29,7 +29,7 @@
     parseProposedPlanItemMeta,
     parseProposedPlanPayloadMeta,
   } from '../../utils/proposedPlan';
-  import { createPlanSaveDialog } from '../../utils/planSaveDialog.svelte';
+  import { createPlanSaveDialog } from '../../stores/planSaveDialog.svelte';
   import { EMPTY_PATH_REFS, getAuthoredWorkspaceFromMeta, getPathRefsFromMeta } from '../../utils/pathLinkify';
   import { isUiRenderTraceEnabled, recordUiTrace, scheduleDomUiTrace } from '../../utils/uiRenderTrace';
   import Button from '../primitives/Button.svelte';

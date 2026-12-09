@@ -8,7 +8,7 @@
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
   import type { CIJob, CIPipeline } from '../../types/models';
   import { ciStatusDotClass, ciStatusTextClass, formatCIDuration } from '../../utils/ciStatus';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { uniqueEachKeys } from '../../utils/uniqueEachKeys';
   import { rateLimitMessage, type ForgeFailure } from '../../utils/forgeFailure';
 

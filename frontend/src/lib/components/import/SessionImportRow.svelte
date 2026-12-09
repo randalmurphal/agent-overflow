@@ -29,7 +29,7 @@
   import type { ImportRowResult, ImportableSession } from '../../types/sessionImport';
   import { countNoun, relativeTime } from '../../utils/format';
   import { getSessionImportBackend } from '../../stores/sessionImport.svelte';
-  import { formatPayloadSize } from '../../utils/payloadExpansion.svelte';
+  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
 
   interface Props {
     row: ImportableSession;

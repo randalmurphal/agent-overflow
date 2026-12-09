@@ -10,7 +10,7 @@ import type { CommentView, DetailView } from '../../../../bindings/agent-overflo
 import TicketComments from './TicketComments.svelte';
 import { ticketWriteSurfaceContext } from './ticketWriteSurface';
 import TicketText from './TicketText.svelte';
-import { externalURLForEventTarget, installExternalLinkDelegate } from '../../utils/externalLinks';
+import { externalURLForEventTarget, installExternalLinkDelegate } from '../../stores/externalLinks';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { HOME_BACKEND } from '../../transport/backendKey';
 

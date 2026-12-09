@@ -10,7 +10,7 @@ import { EMBEDDED_HTML_EXTENSIONS, Streamdown, sanitizeEmbeddedHtmlToken } from 
 import { chatMarkdownTheme } from '../chat/markdown/streamdownTheme';
 import { FORGE_ATTACHMENT_SOURCE_CONTEXT } from '../chat/markdown/forgeAttachmentContext';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
-import { __resetImageTiersForTest } from '../../utils/imageTiers';
+import { __resetImageTiersForTest } from '../../stores/imageTiers';
 import { __resetMediaBlobCacheForTest } from '../../utils/mediaBlobCache';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';

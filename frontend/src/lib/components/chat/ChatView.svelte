@@ -42,8 +42,8 @@
     recordUiTrace,
     scheduleDomUiTrace,
     snapshotChatDomForTrace,
-    summarizePaneForTrace,
   } from '../../utils/uiRenderTrace';
+  import { summarizePaneForTrace } from '../../stores/uiTraceFile';
 
   interface Props {
     pane: ThreadPane;

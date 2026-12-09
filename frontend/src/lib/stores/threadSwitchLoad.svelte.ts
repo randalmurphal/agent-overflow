@@ -34,9 +34,9 @@ import {
   type RefreshToken,
 } from '../utils/refreshScheduler';
 import { stashCompanions } from './companionStash';
-import { evictDiffSpansForThread } from '../utils/diffSpanCache.svelte';
+import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { invalidateProposedPlansLoaded } from './proposedPlans.svelte';
-import { clearItemProjectionSourcesForThread } from '../utils/itemProjectionSource.svelte';
+import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
 import {
   MAX_CACHED_SNAPSHOT_ITEMS,
   threadItemCache,

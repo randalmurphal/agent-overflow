@@ -13,7 +13,7 @@
 // shows it (ansiText.ts#ansiShownText, the escapes the backend's search
 // hides as well), never from other published matches.
 
-import { CI_LOG_BLOCK_LINES } from '../stores/ciLogBlocks.svelte';
+import { CI_LOG_BLOCK_LINES } from './ciLogBlock';
 import type { CILogSearch, CILogSection } from '../types/models';
 import { ansiShownText } from './ansiText';
 import { countFindMatches } from './findMatch';

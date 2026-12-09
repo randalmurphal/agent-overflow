@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { TAIL_WINDOW_KEEP_LINES } from '../components/chat/tailWindow';
+import { TAIL_WINDOW_KEEP_LINES } from './tailWindow';
 import {
   LIVE_WINDOW_KEEP_CHARS,
   LIVE_WINDOW_RECUT_CHARS,

@@ -1,5 +1,5 @@
 import { threadBackend } from '../transport/entityIndex';
-import { isWindowedTimelineRow } from './threadWindowDigest';
+import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import { tick } from 'svelte';
 import type { Item, Thread } from '../types/models';
 import type { TimelineSelection, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';

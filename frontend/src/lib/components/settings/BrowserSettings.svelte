@@ -8,7 +8,7 @@
   import SettingsHeader from './SettingsHeader.svelte';
   import { DANGER_BUTTON_CLASS, INPUT_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import Button from '../primitives/Button.svelte';
-  import { backendHasBrowser } from '../../utils/browserTools';
+  import { backendHasBrowser } from '../../stores/browserTools';
   import { refreshSetupTools } from '../../stores/computerSetup.svelte';
   import { settingsComputerName } from '../../stores/settings.svelte';
   import { errString } from '../../utils/errors';

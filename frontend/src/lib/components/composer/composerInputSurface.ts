@@ -16,7 +16,7 @@
 import type { Snippet } from 'svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { ComposerDraftStore } from '../../stores/composerDraft.svelte';
-import type { AttachmentPreviewCache } from '../../utils/attachmentPreview.svelte';
+import type { AttachmentPreviewCache } from '../../stores/attachmentPreview.svelte';
 import type { ControlAccess } from '../../transport/scopes';
 
 /** A textarea selection, as `setSelectionRange` takes it. */

@@ -100,7 +100,7 @@
   import { isPaneOnScreen } from '../../stores/paneLayout.svelte';
   import { getTerminalFocused } from '../../stores/terminalStore.svelte';
   import { errString } from '../../utils/errors';
-  import { implementProposedPlan, implementProposedPlanInNewThread } from '../../utils/proposedPlanImplementation';
+  import { implementProposedPlan, implementProposedPlanInNewThread } from '../../stores/proposedPlanImplementation';
   import { sourceFromProposedPlanItem } from '../../utils/proposedPlan';
   import { isShellInput, shellCommandFromInput } from '../../utils/shellInvocation';
   import { getShellRun, isShellRunActive, runShellCommand } from '../../stores/shellCommands.svelte';

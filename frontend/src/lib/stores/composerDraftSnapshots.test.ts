@@ -1,3 +1,4 @@
+import type { ComposerDraftSnapshot } from '../types/draft';
 import { describe, expect, it } from 'vitest';
 import type { Attachment } from '../types/attachment';
 import {
@@ -9,7 +10,6 @@ import {
   rememberDraftSnapshot,
   queueDraftSave,
   waitForActiveDraftSaves,
-  type ComposerDraftSnapshot,
 } from './composerDraftSnapshots';
 
 function attachment(id: string): Attachment {

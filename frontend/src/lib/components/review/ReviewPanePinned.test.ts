@@ -15,8 +15,8 @@ import type { PRRef } from '../../utils/prReference';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
 import { commitList } from '../../../test/helpers/commitList';
 import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
-import { __diffSpanCacheStatsForTest, resetDiffSpanCacheForTest } from '../../utils/diffSpanCache.svelte';
-import { resetSyntaxClassNamesForTest } from '../../utils/syntaxSpans';
+import { __diffSpanCacheStatsForTest, resetDiffSpanCacheForTest } from '../../stores/diffSpanCache.svelte';
+import { resetSyntaxClassNamesForTest } from '../../stores/syntaxSpans';
 
 // The review pane on the Pull requests page: a PR with no thread pane.
 

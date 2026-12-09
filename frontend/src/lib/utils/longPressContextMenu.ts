@@ -31,8 +31,6 @@
 // Editable targets are left alone entirely: a long press in the composer is
 // the engine's paste menu, and nothing here has a better one.
 
-import { isCompactLayout } from '../stores/layoutMode.svelte';
-
 /** How long a touch holds still before it is a long press. Android's own
  *  long-press timeout is 400ms, so an engine that raises `contextmenu`
  *  itself gets there first. */
@@ -57,17 +55,17 @@ interface Press {
 }
 
 interface Options {
-  /** Whether the detector is live. Defaults to the compact layout. */
-  isActive?: () => boolean;
+  /** Whether the detector is live: the app passes the compact layout. */
+  isActive: () => boolean;
 }
 
 /**
  * Install the detector on `window`. Called once from App.svelte; returns the
  * disposer.
  */
-export function installLongPressContextMenu(options: Options = {}): () => void {
+export function installLongPressContextMenu(options: Options): () => void {
   if (typeof window === 'undefined') return () => {};
-  const isActive = options.isActive ?? isCompactLayout;
+  const { isActive } = options;
 
   let press: Press | null = null;
   let swallowUntil = 0;

@@ -2,7 +2,7 @@
   // Settings → Typography: the two typefaces and the interface scale.
   //
   // The scale is stored as the base text size in pixels (`fontSize`,
-  // default 13) because that is what `utils/zoom.ts` puts on <html> and
+  // default 13) because that is what `stores/zoom.ts` puts on <html> and
   // what the zoom chord steps by one. It is SHOWN as a percentage of the
   // default, since it scales every part of the interface, chrome and
   // text alike, and "font size" undersold that. Every stored value has a

@@ -18,23 +18,21 @@ import { composeWorkspaceKey } from '../../utils/workspaceKey';
 import RepositoryImageHost from './markdown/RepositoryImageHost.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { Attachment } from '../../types/attachment';
-import type { ImagePreviewItem } from '../../utils/attachmentPreview.svelte';
+import type { ImagePreviewItem } from '../../stores/attachmentPreview.svelte';
 import type { ScopeGrant } from '../../transport/scopes';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import { closeImageLightbox, imageLightbox } from '../../stores/imageLightbox.svelte';
 import {
-  attachmentImageMenuTag,
   saveMenuImageGrant,
   copyLocalImageMarkdown,
   copyLocalImagePath,
   copyMenuImage,
   copyRepositoryImagePath,
-  localImageMenuTag,
-  repositoryImageMenuTag,
   saveMenuImage,
   saveMenuImageLabel,
-} from '../../utils/imageMenuActions';
-import { __reportImageBoxForTest } from '../../utils/imageTiers';
+} from '../../stores/imageMenuActions';
+import { attachmentImageMenuTag, localImageMenuTag, repositoryImageMenuTag } from '../../utils/imageMenuTags';
+import { __reportImageBoxForTest } from '../../stores/imageTiers';
 import { buildLocalImageHref } from '../../utils/pathLinkExtension';
 import ImageMenuHost from './ImageMenuHost.svelte';
 import StreamdownImageHost from './markdown/StreamdownImageHost.svelte';
@@ -43,8 +41,8 @@ import GeneratedImageMessage from './GeneratedImageMessage.svelte';
 import ExpandedImageDialog from './ExpandedImageDialog.svelte';
 import ComposerAttachmentRow from '../composer/ComposerAttachmentRow.svelte';
 
-vi.mock('../../utils/imageMenuActions', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../utils/imageMenuActions')>()),
+vi.mock('../../stores/imageMenuActions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stores/imageMenuActions')>()),
   copyMenuImage: vi.fn(async () => {}),
   copyLocalImagePath: vi.fn(async () => {}),
   copyLocalImageMarkdown: vi.fn(async () => {}),

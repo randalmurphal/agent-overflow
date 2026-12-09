@@ -19,7 +19,7 @@ import {
   getThreadProposedPlans,
   refreshThreadProposedPlans,
 } from './proposedPlans.svelte';
-import { trimColdCaches } from '../utils/idleCacheTrim';
+import { trimColdCaches } from './idleCacheTrim';
 import { applyItemStreamEvent } from './eventsItemStream';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';

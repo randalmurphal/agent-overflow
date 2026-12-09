@@ -23,15 +23,14 @@ import {
   addPaneLayoutItem,
   averagePaneWidthPx,
   getPaneLayoutItems,
-  isToolKind,
   movePaneLayoutItemToIndex,
   notePaneLayoutMutation,
   paneLayoutKindOf,
   removePaneLayoutItem,
   sourcePaneIdOf,
   toolPaneIdFor,
-  type ToolPaneKind,
 } from './paneLayout.svelte';
+import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import {
   addToolPaneReplacedObserver,
   destroyPane,
@@ -48,7 +47,6 @@ import { getAttachedBackends } from './attachedBackends.svelte';
 import { trackersOn } from './trackers.svelte';
 import { scopeGrant, type Scope } from '../transport/scopes';
 
-export type { ToolPaneKind } from './paneLayout.svelte';
 
 const LAST_TOOL_KEY = 'tools:last';
 // Listed whatever this window's grants, so the row always has a tool to

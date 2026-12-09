@@ -12,8 +12,8 @@ import { clearActiveDiffReviewSourceForThread } from './diffReviewComments.svelt
 import { owesRead } from '../utils/threadStatusPill';
 import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
-import { evictDiffSpansForThread } from '../utils/diffSpanCache.svelte';
-import { clearItemProjectionSourcesForThread } from '../utils/itemProjectionSource.svelte';
+import { evictDiffSpansForThread } from './diffSpanCache.svelte';
+import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
 import { ListThreads, MarkThreadRead, MarkThreadsRead, MarkThreadUnread } from './bindings';
 import { dropActivityRailUiPrefs, dropLiveTodoUiPrefs } from './liveTodoState.svelte';
 import { threadItemCache } from './threadItemCache';

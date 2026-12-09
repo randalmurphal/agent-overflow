@@ -11,7 +11,7 @@
   } from './reviewScroll';
   import type { DiffReviewComment, ReviewThread } from '../../types/models';
   import type { ExpandDirection } from '../../utils/diffContextExpansion';
-  import type { PaintedSpans, PatchScopeContext } from '../../utils/diffSpanCache.svelte';
+  import type { PaintedSpans, PatchScopeContext } from '../../stores/diffSpanCache.svelte';
   import type { DiffGap } from '../../utils/patchFiles';
   import type { ReviewFile } from '../../utils/patchParser';
   import {

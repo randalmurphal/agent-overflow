@@ -17,7 +17,7 @@ import { refreshSidebarProjections } from '../../stores/eventsThreadRows';
 import { iterPanes } from '../../stores/panes.svelte';
 import { addErrorToast, addToast } from '../../stores/toast.svelte';
 import type { ImportUpdateStatus } from '../../types/sessionImport';
-import type { ToastType } from '../../stores/toast.svelte';
+import type { ToastType } from '../../types/toast';
 import { countNoun } from '../../utils/format';
 import { userFacingError } from '../../utils/userFacingError';
 import type { ThreadActionCtx } from '../../stores/threadRowActions';

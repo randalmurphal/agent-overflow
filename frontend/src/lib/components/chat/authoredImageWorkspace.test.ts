@@ -18,7 +18,7 @@ import { installAnimateShim } from '../../../test/integration/_helpers';
 import { makePanelContext } from '../../stores/panelContext.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { Item } from '../../types/models';
-import { __reportImageBoxForTest } from '../../utils/imageTiers';
+import { __reportImageBoxForTest } from '../../stores/imageTiers';
 
 const THREAD_WORKSPACE = '/thread-now';
 const AUTHORED_WORKSPACE = '/written-in';

@@ -4,7 +4,7 @@
 // or another screen erased a new thread this one was typing into.
 
 import type { Thread } from '../types/models';
-import type { ComposerDraftSnapshot } from './composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../types/draft';
 import type { ComposerDraftStore } from './composerDraft.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { createDraftThread } from './threadDraftPlaceholder.svelte';

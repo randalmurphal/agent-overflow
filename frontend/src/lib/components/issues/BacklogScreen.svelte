@@ -63,7 +63,7 @@
     type MovedRow,
   } from '../../stores/trackerBacklogModel';
   import { copyToClipboard } from '../../utils/clipboard';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
 
   const IS_TEST = import.meta.env.MODE === 'test'
     && typeof window !== 'undefined' && 'happyDOM' in window;

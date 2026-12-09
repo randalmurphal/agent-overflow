@@ -15,7 +15,7 @@
     retainReviewFileSpanPin,
     type PaintedSpans,
     type PatchScopeContext,
-  } from '../../utils/diffSpanCache.svelte';
+  } from '../../stores/diffSpanCache.svelte';
   import { patchTextVersion } from '../../utils/patchMemory.svelte';
   import { stripPatchLinePrefix, type DiffGap, type PatchDisplayRow, type SplitDisplayRow } from '../../utils/patchFiles';
   import type { ReviewFile } from '../../utils/patchParser';

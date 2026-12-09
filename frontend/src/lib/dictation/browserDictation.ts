@@ -4,7 +4,7 @@
 import { isNativeShell } from '../native/platform';
 import { pauseReadAloud } from '../stores/readAloud.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { backgroundAction } from '../utils/reportedAction';
+import { backgroundAction } from '../stores/reportedAction';
 import type { DictationEnvironment, LevelMeter, PcmStream, RecorderLike, RecordingFormat } from './dictationSession.svelte';
 import { PCM_CAPTURE_PROCESSOR } from './pcmDownsampler';
 import pcmCaptureUrl from './pcmCapture.worklet.ts?worker&url';

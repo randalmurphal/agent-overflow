@@ -15,7 +15,6 @@
 // - Taking it ends it: it is taken once.
 
 import { untrack } from 'svelte';
-import { getFocusedPaneId } from '../stores/panes.svelte';
 
 /** One surface's request, for the opens it shows. */
 export interface OpenFocusRequest<T extends object> {
@@ -27,7 +26,8 @@ export interface OpenFocusRequest<T extends object> {
   end(): void;
 }
 
-export function createOpenFocusRequest<T extends object>(): OpenFocusRequest<T> {
+/** `focusedPaneId` reads the focused pane reactively (`stores/panes.svelte#getFocusedPaneId`). */
+export function createOpenFocusRequest<T extends object>(focusedPaneId: () => string | null): OpenFocusRequest<T> {
   let asked = $state.raw<T | null>(null);
   let stopListening: (() => void) | null = null;
   function end(): void {
@@ -41,9 +41,9 @@ export function createOpenFocusRequest<T extends object>(): OpenFocusRequest<T> 
       const options = { capture: true } as const;
       document.addEventListener('focusin', end, options);
       document.addEventListener('pointerdown', end, options);
-      const pane = getFocusedPaneId();
+      const pane = focusedPaneId();
       const stopWatching = $effect.root(() => {
-        $effect(() => { if (getFocusedPaneId() !== pane) untrack(end); });
+        $effect(() => { if (focusedPaneId() !== pane) untrack(end); });
       });
       stopListening = () => {
         document.removeEventListener('focusin', end, options);

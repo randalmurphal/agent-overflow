@@ -9,7 +9,7 @@ import { getWorkflowCatalog, getWorkflowRuns, isWorkflowOverlayMounted } from '.
 import { workflowHomeGroups, workflowHomeRowCount, type WorkflowHomeGroup } from './workflowData';
 import { getWorkflowProjectFilter } from './workflowsOverlay.svelte';
 import { findNeedle } from '../utils/findMatch';
-import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { SvelteSet } from 'svelte/reactivity';
 
 class WorkflowsHomeList {

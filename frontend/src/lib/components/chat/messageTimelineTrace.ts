@@ -5,7 +5,7 @@
 
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineSource } from '../../stores/threadPaneRoles';
-import { transformTranslateY } from './tailSlide';
+import { transformTranslateY } from '../../utils/tailSlide';
 import { timelineNodeTurnIndex, type TimelineNode } from '../../utils/subagentGrouping';
 import {
   isUiOracleTraceEnabled,

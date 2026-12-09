@@ -10,7 +10,7 @@ import type {
 import type { Item } from '../../types/models';
 import { compositeKey } from '../../utils/compositeKey';
 import { payloadVersionKey as cachePayloadVersionKey } from '../../utils/payloadDataCache';
-import type { PayloadExpansionHandle } from '../../utils/payloadExpansion.svelte';
+import type { PayloadExpansionHandle } from '../../stores/payloadExpansion.svelte';
 
 /** What a leased expansion handle needs: the row-UI registry, plus the pane id the lease is keyed by. */
 type LeaseHost = PaneSession & RowUiRegistry;

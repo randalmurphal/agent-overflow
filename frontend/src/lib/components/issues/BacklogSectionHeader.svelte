@@ -15,7 +15,8 @@
   import ReviewAvatar from '../review/ReviewAvatar.svelte';
   import type { BacklogSection, SectionNumbers } from '../../stores/trackerBacklogModel';
   import { measureOf, sectionName } from '../../stores/trackerBacklogModel';
-  import { formatEstimateSum, paceCreditWords, sectionLine, type PlanWord } from './boardFormat';
+  import { paceCreditWords, sectionLine, type PlanWord } from './boardFormat';
+  import { formatEstimateSum } from '../../utils/estimateFormat';
 
   interface Props {
     sec: BacklogSection;

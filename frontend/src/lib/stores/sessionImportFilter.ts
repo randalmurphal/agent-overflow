@@ -11,7 +11,7 @@ import type {
   ImportProviderStatus,
   ImportableSession,
 } from '../types/sessionImport';
-import type { SessionImportStatus } from './sessionImport.svelte';
+import type { SessionImportStatus } from '../types/sessionImport';
 
 /**
  * Which of the modal body's mutually-exclusive states applies.

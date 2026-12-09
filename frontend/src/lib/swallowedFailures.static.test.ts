@@ -7,11 +7,11 @@
 //   `.then`;
 // - a `catch` clause with no statements (empty or comment-only).
 //
-// The counts below are the sites that predate `utils/reportedAction.ts`;
+// The counts below are the sites that predate `stores/reportedAction.ts`;
 // they can only shrink. A handler that does something (`() => null`, a
 // fallback `catch { return null; }`) is not a swallow and is not counted.
 //
-// `utils/reportedAction.ts` loads the toast and diagnostic stores, and
+// `stores/reportedAction.ts` loads the toast and diagnostic stores, and
 // through the bindings the transport, so no module it loads may import it
 // back. The zero-import `utils/ignoreFailure.ts` is available everywhere.
 
@@ -112,12 +112,12 @@ function findSwallowedFailures(file: string, source: string): Finding[] {
 
 const FIX_HINT = [
   'Report the failure or name why it is dropped:',
-  '  reportedAction(what, run) (utils/reportedAction.ts) toasts a failed user action;',
-  '  backgroundAction(label, run) (utils/reportedAction.ts) records a diagnostic for background work;',
+  '  reportedAction(what, run) (stores/reportedAction.ts) toasts a failed user action;',
+  '  backgroundAction(label, run) (stores/reportedAction.ts) records a diagnostic for background work;',
   '  ignoreRejection(work, reason) or ignoreThrow(run, reason) (utils/ignoreFailure.ts) drops an expected',
   '    failure its owner reports, another owner observes, or that a best-effort write may have;',
   '  a catch that has a fallback says it in code (return or assign the default).',
-  'A module that utils/reportedAction.ts itself loads (the transport, the bindings, the toast and diagnostic',
+  'A module that stores/reportedAction.ts itself loads (the transport, the bindings, the toast and diagnostic',
   'stores) cannot import it; use utils/ignoreFailure.ts there, or the reporter the module already has.',
 ].join('\n');
 
@@ -199,7 +199,7 @@ describe('swallowed failures in the source tree', () => {
   });
 });
 
-const REPORTED_ACTION = 'lib/utils/reportedAction.ts';
+const REPORTED_ACTION = 'lib/stores/reportedAction.ts';
 const SCRIPT_BLOCK = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
 
 // `vite.config.ts` aliases the generated bindings' runtime to the transport shim.
@@ -322,7 +322,7 @@ describe('reportedAction import cycle', () => {
     expect(viteConfig).toContain(`"src/${RUNTIME_SHIM}"`);
     expect(
       closing,
-      'utils/reportedAction.ts loads these modules, so their import of it is an evaluation cycle through transport/wsClient.ts. Use utils/ignoreFailure.ts, or the reporter the module already has.',
+      'stores/reportedAction.ts loads these modules, so their import of it is an evaluation cycle through transport/wsClient.ts. Use utils/ignoreFailure.ts, or the reporter the module already has.',
     ).toEqual([]);
   });
 });

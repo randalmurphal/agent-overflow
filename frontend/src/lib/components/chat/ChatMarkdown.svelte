@@ -92,7 +92,7 @@
     ensureForgeAttachmentClickDelegate,
     ensureMarkdownCopyDelegate,
     ensurePathLinkClickDelegate,
-  } from '../../utils/markdownEnhance';
+  } from '../../stores/markdownEnhance';
   import { buildPathLinkExtension, type PathLinkMode } from '../../utils/pathLinkExtension';
   import { buildPreviewLinkExtension } from '../../utils/previewLinkExtension';
   import {

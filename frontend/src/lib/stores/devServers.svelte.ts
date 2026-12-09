@@ -53,8 +53,8 @@ import {
 import type { BackendKey } from '../transport/backendKey';
 import { hasScope } from '../transport/scopes';
 import { isScopeRefusal } from '../transport/scopeRefusal';
-import { handleExternalURL, installPreviewLinkActions } from '../utils/externalLinks';
-import { parsePreviewTarget } from '../utils/previewLinkExtension';
+import { handleExternalURL, installPreviewLinkActions } from './externalLinks';
+import { parsePreviewTarget, type PreviewAvailability, type PreviewLinkTarget } from '../utils/previewLinkExtension';
 import { userFacingError } from '../utils/userFacingError';
 
 export type { DevServerList };
@@ -227,11 +227,6 @@ export function attributedPreviewPorts(key: BackendKey): readonly AttributedPrev
   return rows;
 }
 
-/** Why a preview link is live, dead, or has nowhere to point. */
-export type PreviewAvailability =
-  | { kind: 'open' }
-  | { kind: 'not-shared' }
-  | { kind: 'no-address' };
 
 const PREVIEW_OPEN: PreviewAvailability = Object.freeze({ kind: 'open' });
 const PREVIEW_NOT_SHARED: PreviewAvailability = Object.freeze({ kind: 'not-shared' });
@@ -294,28 +289,6 @@ export function previewRouted(threadId: string): boolean {
 // What the markdown rewrite reads
 // ---------------------------------------------------------------------------
 
-/**
- * The answer the markdown link rewrite needs, resolved ONCE per change and
- * then read without touching this store again.
- *
- * `resolve` closes over a snapshot rather than reading the registry, and
- * that is deliberate: it is called from inside marked's tokenizer, during a
- * render, and a reactive read there would make every markdown tree in the
- * timeline a dependent of a list frame that concerns one thread.
- */
-export interface PreviewLinkTarget {
-  /** The thread whose machine the ports belong to. */
-  threadId: string;
-  /** That machine. */
-  backend: BackendKey;
-  /** What the reader calls it. */
-  machine: string;
-  /** Whether this session may offer to share a port that is not shared. */
-  canAllow: boolean;
-  /** Changes exactly when a rewritten link would render differently. */
-  key: string;
-  resolve(port: number): PreviewAvailability;
-}
 
 /**
  * Whether a thread's `localhost` links are the reader's own, and the state
@@ -503,7 +476,7 @@ let cancel: (() => void) | null = null;
  * Subscribe to `devserver:list` and read every attached machine's list on
  * its hello, now and on every reconnect. Also installs the two actions the
  * external-link delegate calls, which is why the delegate takes them by
- * REGISTRATION rather than by import: `utils/externalLinks.ts` is what this
+ * REGISTRATION rather than by import: `stores/externalLinks.ts` is what this
  * module opens a minted URL through, and an import back would close a ring.
  *
  * Idempotent; answers a teardown.

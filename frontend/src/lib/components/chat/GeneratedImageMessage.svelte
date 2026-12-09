@@ -22,10 +22,10 @@
     RowUiRegistry,
     ScrollHost,
   } from '../../stores/threadPaneRoles';
-  import { createAttachmentPreviews } from '../../utils/attachmentPreview.svelte';
+  import { createAttachmentPreviews } from '../../stores/attachmentPreview.svelte';
   import { openImageLightbox } from '../../stores/imageLightbox.svelte';
   import { generatedImageRow } from '../../utils/generatedImageMeta';
-  import { attachmentImageMenuTag } from '../../utils/imageMenuActions';
+  import { attachmentImageMenuTag } from '../../utils/imageMenuTags';
   import { formatTimeOfDay } from '../../utils/format';
 
   let {

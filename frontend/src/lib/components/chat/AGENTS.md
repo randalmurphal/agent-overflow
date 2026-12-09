@@ -39,7 +39,7 @@ in `MessageTimeline`. Generic measurement and windowing belong to
 - Heavy output, diffs, thinking, and subagent bodies load on expansion. Keep
   collapsed rows cheap and accessible.
 - A settled row must stop timers, observers, and live-only rendering work.
-  The shared image box observer (`utils/imageTiers.ts`) is layout, not
+  The shared image box observer (`stores/imageTiers.ts`) is layout, not
   liveness: it stays for as long as the image is mounted.
 - Model-authored repeated list keys use `utils/uniqueEachKeys.ts`; unexpected
   duplicate entity keys remain reportable defects.
@@ -102,7 +102,7 @@ islands, footnote popovers, selection preservation, and streamed reveal.
 - Keep completed Markdown blocks stable. Do not rebuild sealed DOM when only the
   volatile tail changes.
 - `markdown/MarkdownImage.svelte` paints a local, forge or repository image
-  at the display tier `utils/imageTiers.ts` picks for its box and opens the
+  at the display tier `stores/imageTiers.ts` picks for its box and opens the
   app-level lightbox; `StreamdownImageHost.svelte`,
   `ForgeAttachmentHost.svelte` and `RepositoryImageHost.svelte` only decide
   which source it gets. While its bytes load, an image whose box is known

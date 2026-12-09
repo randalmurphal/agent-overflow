@@ -4,7 +4,7 @@ import AgentRow from './AgentRow.svelte';
 import GenericToolCallRow from './GenericToolCallRow.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { buildPane, makeItem } from '../../../test/helpers/chat';
-import { createPayloadExpansion } from '../../utils/payloadExpansion.svelte';
+import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
 import type { Item } from '../../types/models';
 import {
   REMOTE_BACKEND_UUID,
@@ -12,7 +12,7 @@ import {
 } from '../../../test/helpers/backends';
 import { noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
-import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
+import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 

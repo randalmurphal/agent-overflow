@@ -36,7 +36,7 @@
   import { TransportError } from '../../transport/wsClient';
   import { copyToClipboard } from '../../utils/clipboard';
   import { errString } from '../../utils/errors';
-  import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL, safeExternalURL } from '../../stores/externalLinks';
   import { relativeTime } from '../../utils/format';
   import { formatBytes } from '../../utils/formatBytes';
   import {
@@ -45,7 +45,7 @@
     trackerAttachmentSaveLabel,
     trackerMarkdownImageSource,
     type TrackerAttachmentTicket,
-  } from '../../utils/trackerAttachments';
+  } from '../../stores/trackerAttachments';
 
   interface Props {
     ctx: TicketWriteContext;

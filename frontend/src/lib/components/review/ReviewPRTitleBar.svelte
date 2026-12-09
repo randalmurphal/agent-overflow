@@ -11,7 +11,7 @@
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
   import ReviewCIChips from './ReviewCIChips.svelte';
   import ReviewUnresolvedStepper from './ReviewUnresolvedStepper.svelte';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { truncateMiddle } from '../../utils/format';
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, readinessPill } from '../../utils/reviewReadiness';

@@ -9,7 +9,7 @@
   import {
     createAttachmentPreviews,
     type AttachmentPreviewSource,
-  } from '../../utils/attachmentPreview.svelte';
+  } from '../../stores/attachmentPreview.svelte';
   import { openImageLightbox } from '../../stores/imageLightbox.svelte';
   import CopyButton from '../primitives/CopyButton.svelte';
   import UserMessageBody from './UserMessageBody.svelte';
@@ -38,7 +38,7 @@
   import { formatTimeOfDay } from '../../utils/format';
   import type { UserMessageActions } from './userMessageActions';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
-  import { attachmentImageMenuTag } from '../../utils/imageMenuActions';
+  import { attachmentImageMenuTag } from '../../utils/imageMenuTags';
 
   interface Props {
     item: Item;

@@ -4,8 +4,8 @@
 // rather than aborting the rest. Kept apart from the body so the wording is
 // tested on its own.
 
-import type { ThreadAgentStop } from '../stores/bindings';
-import type { ToastType } from '../stores/toast.svelte';
+import type { ThreadAgentStop } from '../../../bindings/agent-overflow/internal/app/models';
+import type { ToastType } from '../types/toast';
 
 export interface AgentStopReport {
   tone: ToastType;

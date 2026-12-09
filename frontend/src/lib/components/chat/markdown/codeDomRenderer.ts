@@ -7,7 +7,7 @@
 // anchor nodes, and `anchor.before()` churn on every streamed chunk or pushed
 // highlight patch.
 
-import { spanSegments, type EncodedLine } from '../../../utils/syntaxSpans';
+import { spanSegments, type EncodedLine } from '../../../stores/syntaxSpans';
 
 /** The runs `spanSegments` colors with, or undefined for a plain line. */
 function colorRuns(line: EncodedLine | null): number[] | undefined {

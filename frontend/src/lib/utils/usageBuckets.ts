@@ -1,4 +1,4 @@
-import { UsageBucket } from '../stores/bindings';
+import { UsageBucket } from '../../../bindings/agent-overflow/internal/store/models.js';
 
 const totals = ['inputTokens', 'outputTokens', 'cacheReadInputTokens', 'cacheCreationInputTokens',
   'reasoningOutputTokens', 'costUsd', 'turnCount', 'sessionCount', 'unpricedRows', 'pendingRows'] as const;

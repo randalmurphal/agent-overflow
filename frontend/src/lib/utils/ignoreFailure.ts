@@ -1,6 +1,6 @@
 // Drops an expected failure, for a reason the caller must name. It imports
 // nothing, so any module can use it. A failure nobody else reports goes
-// through `reportedAction` or `backgroundAction` (`utils/reportedAction.ts`)
+// through `reportedAction` or `backgroundAction` (`stores/reportedAction.ts`)
 // instead; `lib/swallowedFailures.static.test.ts` refuses a bare
 // `.catch(() => {})` or an empty `catch {}`.
 

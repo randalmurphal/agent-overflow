@@ -12,7 +12,7 @@ import ChatMarkdown from './ChatMarkdown.svelte';
 import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
 import { closeImageLightbox, imageLightbox } from '../../stores/imageLightbox.svelte';
 import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
-import { __resetImageTiersForTest } from '../../utils/imageTiers';
+import { __resetImageTiersForTest } from '../../stores/imageTiers';
 import { __resetMediaBlobCacheForTest } from '../../utils/mediaBlobCache';
 import { browserUrlForForgeAttachment, type ForgeAttachmentSource } from '../../utils/forgeAttachments';
 import { mockLocalImage } from '../../../test/mocks/attachmentTransfer';

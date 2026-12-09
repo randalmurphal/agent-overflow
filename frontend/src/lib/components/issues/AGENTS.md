@@ -182,7 +182,7 @@ board methods, events and the patch read in
   its form and entry are gone. It does not import the weeks: the weeks'
   store takes what a write asks of them (`takeWorklogWrites`), so a
   surface that only logs time loads no week.
-- `utils/trackerAttachments.ts` is what saving an attachment does on this
+- `stores/trackerAttachments.ts` is what saving an attachment does on this
   page (`fileSaveAction`: the ticket's computer writes it, a connected
   browser downloads it up to 256 MB), its bytes, and the images a ticket's
   text shows in place, held in the media cache until the ticket's last

@@ -20,7 +20,7 @@
   import {
     createPayloadExpansion,
     keepExpandedPayloadFresh,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import Scissors from '@lucide/svelte/icons/scissors';
   import Icon from '../primitives/Icon.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';

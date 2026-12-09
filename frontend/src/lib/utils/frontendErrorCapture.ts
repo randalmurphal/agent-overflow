@@ -1,7 +1,4 @@
-import { ReportFrontendErrorBatch } from '../stores/bindings';
-import { isMethodUnavailableError } from '../stores/transportStatus.svelte';
 import { installDiagnosticsSinkEverywhere } from '../transport/backends';
-import { isScopeRefusal } from '../transport/scopeRefusal';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { UI_TRACE_MAX_LINE_BYTES } from './uiTraceLimits';
 import { redactDiagnosticText } from './diagnosticRedaction';
@@ -13,7 +10,8 @@ import { DisconnectedError } from '../transport/wsClient';
  * Always-on global error capture. Window `error` and `unhandledrejection`
  * events, and the document's `securitypolicyviolation` events, are
  * serialized to JSONL and appended (batched) to
- * <configDir>/ui-trace/frontend-errors.jsonl via ReportFrontendErrorBatch.
+ * <configDir>/ui-trace/frontend-errors.jsonl through the sink the app
+ * installs (`stores/frontendErrorLog.ts`, ReportFrontendErrorBatch).
  *
  * Why this exists: a render-path exception in Svelte aborts the updating
  * reaction after any freshly-created deriveds it read have already been
@@ -24,6 +22,15 @@ import { DisconnectedError } from '../transport/wsClient';
  * Errors here are user-facing state, not log noise — they must land
  * somewhere a human can find after the fact.
  */
+
+/** Where captured lines are persisted. */
+export interface FrontendErrorSink {
+  /** Appends one batch of JSONL lines to the host's error log. */
+  append(lines: string[]): Promise<unknown>;
+  /** Whether a failed append means the backend refuses persistence for the
+   * rest of this connection's life. */
+  refusesForever(err: unknown): boolean;
+}
 
 interface CapturedErrorRecord {
   at: number;
@@ -74,13 +81,21 @@ let consecutiveFlushFailures = 0;
 // Set when the page is off the host or the backend refuses the method
 // (ReportFrontendErrorBatch is host-scoped). See standDown.
 let reporterUnavailable = false;
+// Captured lines wait in pendingLines, bounded, until a sink is set.
+let sink: FrontendErrorSink | null = null;
 let diagnosticObserverForTest: ((message: string, detail?: string) => void) | null = null;
 
 export function setFrontendDiagnosticObserverForTest(observer: (message: string, detail?: string) => void): void {
   diagnosticObserverForTest = observer;
 }
 
-export function installFrontendErrorCapture(): void {
+/** Sets where captured lines are persisted. */
+export function setFrontendErrorSink(next: FrontendErrorSink | null): void {
+  sink = next;
+}
+
+export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void {
+  setFrontendErrorSink(persistTo);
   if (listenerAbort !== null || typeof window === 'undefined') return;
   listenerAbort = new AbortController();
   const { signal } = listenerAbort;
@@ -304,7 +319,8 @@ function scheduleFlush(): void {
 }
 
 export async function flushFrontendErrors(): Promise<void> {
-  if (flushInFlight || reporterUnavailable) return;
+  const out = sink;
+  if (flushInFlight || reporterUnavailable || out === null) return;
   flushInFlight = true;
   try {
     // ReportFrontendErrorBatch is host-scoped, so a page off the host never
@@ -318,10 +334,10 @@ export async function flushFrontendErrors(): Promise<void> {
     while (pendingLines.length > 0) {
       const batch = takeBatch();
       try {
-        await ReportFrontendErrorBatch(batch);
+        await out.append(batch);
         consecutiveFlushFailures = 0;
       } catch (err) {
-        if (isMethodUnavailableError(err) || isScopeRefusal(err)) {
+        if (out.refusesForever(err)) {
           // The backend will refuse this connection for its whole life.
           standDown('the backend refuses error persistence for this connection');
           return;
@@ -372,6 +388,7 @@ function takeBatch(): string[] {
 /** Test hook: detach listeners and reset module state between cases. */
 export function resetFrontendErrorCaptureForTest(): void {
   diagnosticObserverForTest = null;
+  sink = null;
   installDiagnosticsSinkEverywhere(null);
   setClipboardDiagnosticsSink(null);
   setDispatchRefusalDiagnosticsSink(null);

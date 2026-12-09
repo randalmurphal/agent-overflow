@@ -1,5 +1,5 @@
 <script module lang="ts">
-  import { PANE_FIND_BAR_ATTR } from '../../utils/paneFindSeed';
+  import { PANE_FIND_BAR_ATTR } from '../../stores/paneFindSeed';
 
   /** Types `text` at the caret of the find input that holds focus, as the
    * keyboard would. False when no find input does. */

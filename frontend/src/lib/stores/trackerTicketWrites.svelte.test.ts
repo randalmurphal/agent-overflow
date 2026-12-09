@@ -12,7 +12,7 @@ import {
 import { trackerTicketKey } from './trackerTicket.svelte';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { FORM_READ_AGE_MS } from '../pageTiming';
-import { trimColdCaches } from '../utils/idleCacheTrim';
+import { trimColdCaches } from './idleCacheTrim';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';

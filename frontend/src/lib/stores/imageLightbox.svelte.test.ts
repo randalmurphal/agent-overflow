@@ -1,7 +1,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, describe, expect, it, vi, type Mock } from 'vitest';
 
-import type { ExpandedImagePreview } from '../utils/attachmentPreview.svelte';
+import type { ExpandedImagePreview } from './attachmentPreview.svelte';
 import { closeImageLightbox, imageLightbox, openImageLightbox } from './imageLightbox.svelte';
 
 function preview(id: string): ExpandedImagePreview & { dispose: Mock<() => void> } {

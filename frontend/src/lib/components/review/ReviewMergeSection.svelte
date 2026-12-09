@@ -15,7 +15,7 @@
   import { PR_MANAGE_ACTION_LABEL } from '../../stores/prManage.svelte';
   import { canBypass, dismissibleChangeRequests, methodHasCommitMessage } from '../../utils/prManage';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { relativeTime } from '../../utils/format';
   import { authorDisplayName } from '../../utils/reviewIdentity';
   import { READINESS_PILL_CLASS, mergeMethodLabel, mergeQueueNoun, mergeQueuePlace, readinessPill } from '../../utils/reviewReadiness';

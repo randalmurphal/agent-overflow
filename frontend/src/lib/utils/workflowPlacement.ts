@@ -1,4 +1,3 @@
-import { backendDisplayName, getAttachedBackends } from '../stores/attachedBackends.svelte';
 import type { WorkflowRunMapView } from '../types/workflow';
 
 /**
@@ -58,28 +57,4 @@ export function unitPlacementInMap(view: WorkflowRunMapView | null, itemId: stri
     if (unit.unitId === unitId && (!newest || unit.attempt >= newest.attempt)) newest = unit;
   }
   return newest ? placementOf(newest.computer, newest.computerName) : null;
-}
-
-/**
- * The name to show for a placement. This window's own name for the computer
- * wins, so a nickname set here applies; then the run's computer's name for
- * it; then the start of its ID, said to be not paired, because a computer
- * neither side can name is one a person has to pair or edit the workflow
- * for.
- */
-export function placementLabel(placement: RunMapPlacement): string {
-  const attached = getAttachedBackends().find((entry) => entry.backendId === placement.computerId);
-  if (attached) return backendDisplayName(attached);
-  if (placement.name) return placement.name;
-  return `computer ${placement.computerId.slice(0, 8)} (not paired)`;
-}
-
-/** Why a placed phase or unit's thread does not open from here. */
-export function placedThreadReason(placement: RunMapPlacement): string {
-  return `Runs on ${placementLabel(placement)}; open it from that computer`;
-}
-
-/** Why a placed unit cannot be taken over from here. */
-export function placedTakeOverReason(placement: RunMapPlacement): string {
-  return `Runs on ${placementLabel(placement)}; take over is not available for work on another computer`;
 }

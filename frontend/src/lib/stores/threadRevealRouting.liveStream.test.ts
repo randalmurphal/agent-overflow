@@ -1,5 +1,5 @@
 // An expanded reasoning row's payload keeps the live stream its reveals
-// arrive on (utils/payloadExpansion.svelte.ts). The stream reads the
+// arrive on (stores/payloadExpansion.svelte.ts). The stream reads the
 // smoother's text, and the expansion outlives the smoother, so the stream
 // must let go of that text once the smoother is disposed.
 import { beforeEach, expect, it } from 'vitest';
@@ -8,7 +8,7 @@ import { getSettings } from './settings.svelte';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import { FakeSmoothingClock, installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import type { LiveRevealStream } from '../utils/payloadExpansion.svelte';
+import type { LiveRevealStream } from './payloadExpansion.svelte';
 import {
   THINKING_PAYLOAD_EXPANSION_STATE_KEY,
   thinkingPayloadVersionForItem,

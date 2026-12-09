@@ -32,8 +32,8 @@
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { hasScope } from '../../transport/scopes';
   import { errString } from '../../utils/errors';
-  import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
-  import { openPaneFindForReader, paneFindSeed } from '../../utils/paneFindSeed';
+  import { handleExternalURL, safeExternalURL } from '../../stores/externalLinks';
+  import { openPaneFindForReader, paneFindSeed } from '../../stores/paneFindSeed';
   import { forgeLabels } from '../../utils/forgeLabels';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import GitActionsControl from '../git/GitActionsControl.svelte';

@@ -4,7 +4,7 @@
    * Save Image, on a thread's image attachments, on forge images in PR and
    * MR bodies and comments, on files of a PR's repository its body shows,
    * which add Copy Path, and on images an agent wrote as a local path,
-   * which add Copy Path and Copy Markdown (`utils/imageMenuActions.ts`).
+   * which add Copy Path and Copy Markdown (`stores/imageMenuActions.ts`).
    *
    * Mounted once from `App.svelte`, built like `DiagramInteractionHost`:
    * one delegated `contextmenu` listener on `document` finds an element
@@ -33,9 +33,8 @@
     copyRepositoryImagePath,
     saveMenuImage,
     saveMenuImageLabel,
-    taggedMenuImage,
-    type ImageMenuTarget,
-  } from '../../utils/imageMenuActions';
+  } from '../../stores/imageMenuActions';
+  import { taggedMenuImage, type ImageMenuTarget } from '../../utils/imageMenuTags';
 
   type MenuState = {
     x: number;

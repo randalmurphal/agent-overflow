@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
+import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { NO_AO_NAMES, READONLY_TOOLS_SERVER, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, TRACKER_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER, type AoToolNames } from './aoTools';
 import {
   PREVIEW_MAX,

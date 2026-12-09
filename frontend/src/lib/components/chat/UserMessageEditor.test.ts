@@ -16,7 +16,7 @@ import { mockAttachmentDownload } from '../../../test/mocks/attachmentTransfer';
 import {
   createComposerDraftStore,
 } from '../../stores/composerDraft.svelte';
-import type { ComposerDraftSnapshot } from '../../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../../types/draft';
 import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import {
   projectTurnCompleted,

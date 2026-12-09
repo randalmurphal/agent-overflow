@@ -9,7 +9,7 @@
 // prefix-STRIPPED source text, matching what the highlighter spans
 // cover.
 
-import type { SpanSegment } from './syntaxSpans';
+import type { SpanSegment } from '../types/syntaxSpan';
 
 export interface IntralineRange {
   start: number;

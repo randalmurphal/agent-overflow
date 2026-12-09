@@ -32,7 +32,7 @@ import { commitList } from '../../test/helpers/commitList';
 import { grantBackendScopes, pairViewOnly, resetToLocalPage, revokeBackendScopes } from '../../test/helpers/scopes';
 import { stageBackend } from '../../test/helpers/backends';
 import { displayRowCount, FILE_START, materializeRows } from '../utils/patchRows';
-import { trimColdCaches } from '../utils/idleCacheTrim';
+import { trimColdCaches } from './idleCacheTrim';
 
 const OWNER = 'tools-1';
 const PROJECT = 'project-1';

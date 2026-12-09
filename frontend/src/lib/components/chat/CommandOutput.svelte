@@ -13,13 +13,13 @@
   import { deriveCompletionStatus } from '../../utils/toolCompletionStatus';
   import ToolDecisionChip from './ToolDecisionChip.svelte';
   import DevServerChip from './DevServerChip.svelte';
-  import { loopbackDevServerURL } from '../../utils/externalLinks';
+  import { loopbackDevServerURL } from '../../stores/externalLinks';
   import { previewChipFor, previewRouted } from '../../stores/devServers.svelte';
   import {
     createPayloadExpansion,
     formatPayloadSize,
     keepExpandedPayloadFresh,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import AnsiText from './AnsiText.svelte';
   import BackgroundTaskLiveTail from './BackgroundTaskLiveTail.svelte';
   import {

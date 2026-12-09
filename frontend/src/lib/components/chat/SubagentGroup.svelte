@@ -57,7 +57,7 @@
   import {
     claudeThreadSubagentEffortLabel,
     subagentEffortLabel,
-  } from '../../utils/subagentEffort';
+  } from '../../stores/subagentEffort';
   import { joinLabelParts } from '../../utils/effortLabels';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import {

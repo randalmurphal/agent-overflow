@@ -1,4 +1,4 @@
-import type { ComposerDraftSnapshot } from '../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../types/draft';
 import type { Item } from '../types/models';
 import { ensureImagePlaceholders } from './imagePlaceholders';
 import {

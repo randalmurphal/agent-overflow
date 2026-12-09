@@ -23,7 +23,7 @@ import {
 } from '../../stores/forgeFacts.svelte';
 import type { ForgeAttachmentSource } from '../../utils/forgeAttachments';
 import { imageFactKey, linesFactKey, type ForgeFact } from '../../utils/forgeFacts';
-import { __resetImageTiersForTest } from '../../utils/imageTiers';
+import { __resetImageTiersForTest } from '../../stores/imageTiers';
 import { __resetMediaBlobCacheForTest, mediaBlobCacheStats } from '../../utils/mediaBlobCache';
 import { buildLocalImageHref } from '../../utils/pathLinkExtension';
 import { prKey } from '../../utils/prReference';

@@ -4,7 +4,7 @@ import {
   intralineRanges,
   segmentLine,
 } from './intralineDiff';
-import type { SpanSegment } from './syntaxSpans';
+import type { SpanSegment } from '../types/syntaxSpan';
 
 describe('intralineRanges', () => {
   it('finds the changed middle and snaps it to word bounds', () => {

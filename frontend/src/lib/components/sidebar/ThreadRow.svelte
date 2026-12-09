@@ -80,7 +80,7 @@
     sidebarGroupMemberPaddingLeftPx,
     sidebarRowPaddingLeftPx,
     sidebarTimeLabel,
-  } from '../../utils/sidebarRowMetrics';
+  } from '../../stores/sidebarRowMetrics';
   import { threadBackend } from '../../transport/entityIndex';
   import { HOME_BACKEND } from '../../transport/backendKey';
   import { threadScopeGrant } from '../../transport/entityScopes';
@@ -388,7 +388,7 @@
     ctxOpen = false;
   }
 
-  // Indent + pin gutter come from utils/sidebarRowMetrics so a group row and
+  // Indent + pin gutter come from stores/sidebarRowMetrics so a group row and
   // the member rows under it line up to the pixel.
   let rowPaddingLeftPx = $derived(
     inGroup ? sidebarGroupMemberPaddingLeftPx(indent) : sidebarRowPaddingLeftPx(indent),

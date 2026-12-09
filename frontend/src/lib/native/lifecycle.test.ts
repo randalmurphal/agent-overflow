@@ -10,7 +10,8 @@ const lockState = vi.hoisted(() => ({ locked: false }));
 vi.mock('./lock', () => ({ isAppLocked: () => lockState.locked }));
 
 import { answerBackPress } from './lifecycle';
-import { stepBack } from '../utils/stepBack';
+import { setStepBackTerminalToggle, stepBack } from '../stores/stepBack';
+import { runTerminalToggle } from '../components/terminal/terminalToggle';
 import {
   getCompactScreen,
   setCompactLayoutForTest,
@@ -59,6 +60,8 @@ function rect(left: number, right: number): DOMRect {
 beforeEach(() => {
   resetPaneLayoutForTest();
   installCompanionPanes();
+  // The app installs the terminal drawer's toggle at startup.
+  setStepBackTerminalToggle(runTerminalToggle);
   setCompactLayoutForTest(true);
   showCompactThread();
 });

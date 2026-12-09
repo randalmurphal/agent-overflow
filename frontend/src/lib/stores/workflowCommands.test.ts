@@ -176,7 +176,7 @@ describe('workflows commands', () => {
     expect(isToolOpen('workflows')).toBe(true);
   });
 
-  // The phone's Back runs surface-dismissal commands (utils/stepBack.ts). A
+  // The phone's Back runs surface-dismissal commands (stores/stepBack.ts). A
   // gate that passed at home would report the press consumed while doing
   // nothing, and Back could never leave the pane.
   it('declines a surface dismissal at home so Back can leave the pane', () => {

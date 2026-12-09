@@ -29,7 +29,7 @@
 // `chat/UserMessageEditor` → `chat/UserMessage` → `chat/TimelineLeaf` →
 // `chat/WaitGroup`), because the surface runs `/` commands and reaches
 // `makeCommandContext` plus the whole command-action surface; and
-// `utils/uiRenderTrace.ts#summarizePaneForTrace`, which exists to
+// `stores/uiTraceFile.ts#summarizePaneForTrace`, which exists to
 // summarise the pane and whose honest narrowest type IS the pane. A role
 // for either would just re-describe `ThreadPane` under a new name.
 // `stores/agentScopeView.svelte.ts` inherits that: it BUILDS a pane the
@@ -61,8 +61,8 @@ import type {
   TodoStep,
   UserInputRequest,
 } from '../types/events';
-import type { AttachmentPreviewCache } from '../utils/attachmentPreview.svelte';
-import type { PayloadExpansionHandle } from '../utils/payloadExpansion.svelte';
+import type { AttachmentPreviewCache } from './attachmentPreview.svelte';
+import type { PayloadExpansionHandle } from './payloadExpansion.svelte';
 import type { RevealBoundary } from '../utils/subagentGrouping';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import type { PaneErrorRow } from './threadPaneErrors.svelte';

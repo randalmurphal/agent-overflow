@@ -7,7 +7,8 @@ import {
 import { resetComposerDraftSnapshotStateForTest } from './composerDraftSnapshots';
 import type { Attachment } from '../types/attachment';
 import { getToasts } from './toast.svelte';
-import { flushFrontendErrors, resetFrontendErrorCaptureForTest } from '../utils/frontendErrorCapture';
+import { flushFrontendErrors, resetFrontendErrorCaptureForTest, setFrontendErrorSink } from '../utils/frontendErrorCapture';
+import { frontendErrorLog } from './frontendErrorLog';
 import { DraftThreadDeletedError, getRememberedDraftSnapshot } from './composerDraftSnapshots';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
@@ -791,6 +792,7 @@ describe('empty-draft cleanup of a thread another screen may hold', () => {
     setBindingMock('SaveDraft', async (id: string, content: string) => { stored[id] = content; });
     reports = [];
     setBindingMock('ReportFrontendErrorBatch', async (lines: string[]) => { reports.push(...lines); });
+    setFrontendErrorSink(frontendErrorLog);
   });
   afterEach(resetFrontendErrorCaptureForTest);
 

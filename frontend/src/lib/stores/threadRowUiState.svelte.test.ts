@@ -5,7 +5,7 @@ import {
   readPayloadCache,
   writePayloadCache,
 } from '../utils/payloadDataCache';
-import type { LiveRevealStream } from '../utils/payloadExpansion.svelte';
+import type { LiveRevealStream } from './payloadExpansion.svelte';
 import { THINKING_PAYLOAD_EXPANSION_STATE_KEY } from '../utils/payloadVersion';
 import { payloadRetentionKey } from '../utils/rowUiRetention';
 import { createThreadRowUiState } from './threadRowUiState.svelte';

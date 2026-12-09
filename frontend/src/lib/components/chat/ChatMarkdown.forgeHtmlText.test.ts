@@ -6,7 +6,7 @@ import ForgeAttachmentChatHarness from './ForgeAttachmentChatHarness.svelte';
 import { __resetForgeEmojiForTest, loadForgeEmoji } from '../../utils/forgeEmoji.svelte';
 import * as extensionModule from '../../utils/forgeEmojiExtension';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
-import { __reportImageBoxForTest, __resetImageTiersForTest } from '../../utils/imageTiers';
+import { __reportImageBoxForTest, __resetImageTiersForTest } from '../../stores/imageTiers';
 import { __resetMediaBlobCacheForTest } from '../../utils/mediaBlobCache';
 import { parseForgeAttachmentHref, type ForgeAttachmentSource } from '../../utils/forgeAttachments';
 

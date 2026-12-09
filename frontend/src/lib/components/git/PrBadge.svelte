@@ -15,7 +15,7 @@
   // gates rendering, mirroring the delegate's own scheme/host validation.
   import type { GitStatus } from '../../types/git';
   import { forgeLabels } from '../../utils/forgeLabels';
-  import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL, safeExternalURL } from '../../stores/externalLinks';
   import { isModClick } from '../../utils/modClick';
   import { isMacPlatform } from '../../utils/platform';
 

@@ -17,8 +17,8 @@ import {
 } from '../../../test/helpers/timelineBrowserHarness';
 import type { Item } from '../../types/models';
 import { LIVE_WINDOW_RECUT_CHARS } from '../../utils/liveText';
-import { stepSlide, transformTranslateY } from './tailSlide';
-import { TAIL_WINDOW_KEEP_LINES } from './tailWindow';
+import { stepSlide, transformTranslateY } from '../../utils/tailSlide';
+import { TAIL_WINDOW_KEEP_LINES } from '../../utils/tailWindow';
 
 setupTimelineHarness();
 

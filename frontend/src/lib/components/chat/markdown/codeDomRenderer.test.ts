@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { CodeDomRenderer } from './codeDomRenderer';
-import { initSyntaxClassNames, type EncodedLine } from '../../../utils/syntaxSpans';
+import { initSyntaxClassNames, type EncodedLine } from '../../../stores/syntaxSpans';
 
 function spans(runs: number[]): EncodedLine {
   return { r: runs };

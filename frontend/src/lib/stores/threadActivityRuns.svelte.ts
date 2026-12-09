@@ -43,13 +43,11 @@ import {
   groupActivityRunSpans,
   isActivityRunAbsorbedRow,
   isActivityRunMemberRow,
+  isWindowedTimelineRow,
   type ActivityRunRule,
   type ActivityRunSpan,
 } from '../utils/activityRunSpans';
-import {
-  isWindowedTimelineRow,
-  type HeldRunFold,
-} from './threadWindowDigest';
+import type { HeldRunFold } from './threadWindowDigest';
 import {
   compareCoordinates,
   foldedStub,

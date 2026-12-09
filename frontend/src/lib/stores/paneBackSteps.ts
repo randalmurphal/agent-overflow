@@ -2,7 +2,7 @@
 // of before the pane goes: the review's CI log, conflict view and, on
 // compact, the open file-tree rail. The hosted surface registers its step
 // under the layout pane hosting it; the pane's Back (the companion rung of
-// `utils/stepBack.ts`, the Pull requests page's `stepBack`) runs it first.
+// `stores/stepBack.ts`, the Pull requests page's `stepBack`) runs it first.
 
 type BackStep = () => boolean;
 

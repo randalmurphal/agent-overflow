@@ -3,7 +3,7 @@ import { prependDraftSnapshot } from '../utils/mergeDraftSnapshots';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { threadHasScope } from '../transport/entityScopes';
 import type { Attachment } from '../types/attachment';
-import type { Draft, TerminalChip } from '../types/draft';
+import type { ComposerDraftSnapshot, Draft, TerminalChip } from '../types/draft';
 import type { SourceProposedPlan } from '../types/models';
 import {
   GetDraft,
@@ -26,7 +26,6 @@ import {
   queueDraftThreadCleanup,
   unsavedDraftSnapshot,
   waitForActiveDraftSaves,
-  type ComposerDraftSnapshot,
 } from './composerDraftSnapshots';
 import { TransportError } from '../transport/wsClient';
 import { addErrorToast } from './toast.svelte';

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import threadStates from '../../../../internal/threadtools/testdata/thread_states.json';
-import type { ThreadLiveStatus } from '../stores/threadStatuses.svelte';
-import type { Thread } from '../types/models';
+import type { Thread, ThreadLiveStatus } from '../types/models';
 import {
   attentionKindOf,
   hasUnread,

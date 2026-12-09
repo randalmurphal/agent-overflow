@@ -1399,7 +1399,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
      * row, this answers it for the pane, in one map-size read.
      *
      * It exists for MEASUREMENT and nothing else — the harness's
-     * reveal-drain probe (utils/revealDrainProbe.ts) polls it so a bench or
+     * reveal-drain probe (stores/revealDrainProbe.ts) polls it so a bench or
      * a profile window can end when the user-visible stream has actually
      * finished rather than when the wire did. Nothing here may be used to
      * skip, rush or pop the drain.

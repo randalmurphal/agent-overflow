@@ -2,8 +2,8 @@ import { captureError, type CapturedError } from './errorReports.svelte';
 import { TOAST_MS } from '../pageTiming';
 import { refusalReason } from '../utils/errorReport';
 import { userFacingError } from '../utils/userFacingError';
+import type { ToastType } from '../types/toast';
 
-export type ToastType = 'success' | 'error' | 'warning' | 'info';
 export interface ToastAction {
   label: string;
   run: () => void;

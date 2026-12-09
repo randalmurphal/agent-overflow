@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { subagentExecutionItem } from '../../utils/codexSubagentRuntime';
+  import { subagentExecutionItem } from '../../stores/codexSubagentRuntime';
   // One row of the activity rail's Background body. The rail owns task
   // grouping and stop dispatch; chat row components own the actual tool
   // presentation so background rows do not drift from transcript styling.

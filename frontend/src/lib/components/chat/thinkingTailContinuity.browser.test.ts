@@ -30,8 +30,8 @@ import {
   type QuietBottomOptions,
 } from '../../../test/helpers/timelineBrowserHarness';
 import type { Item } from '../../types/models';
-import { stepSlide } from './tailSlide';
-import { TAIL_CLAMP_LINES } from './tailWindow';
+import { stepSlide } from '../../utils/tailSlide';
+import { TAIL_CLAMP_LINES } from '../../utils/tailWindow';
 
 setupTimelineHarness();
 

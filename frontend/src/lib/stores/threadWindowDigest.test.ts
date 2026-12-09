@@ -11,7 +11,6 @@ import {
   NO_HELD_RUNS,
   UNSTAMPED_ITEM_REV,
   heldWindowOf,
-  isWindowedTimelineRow,
   windowDigest,
 } from './threadWindowDigest';
 import { FNV1A64_ZERO, formatFnv1a64, parseFnv1a64, xorFnv1a64 } from '../utils/fnv1a';
@@ -91,21 +90,6 @@ describe('windowDigest', () => {
     // The top half must actually carry entropy: a broken carry between
     // the two 32-bit halves shows up as a constant high word.
     expect(digest.slice(0, 8)).not.toBe(windowDigest(rows.slice(0, 999)).slice(0, 8));
-  });
-});
-
-describe('isWindowedTimelineRow', () => {
-  it('keeps ordinary top-level rows', () => {
-    expect(isWindowedTimelineRow(row('i0', 1))).toBe(true);
-    expect(isWindowedTimelineRow(row('i0', 1, { kind: 'notification' }))).toBe(true);
-    expect(isWindowedTimelineRow(row('i0', 1, { toolName: 'plan_update' }))).toBe(true);
-  });
-
-  it('drops subagent children and plan_update notifications', () => {
-    expect(isWindowedTimelineRow(row('c0', 1, { parentId: 'anchor' }))).toBe(false);
-    expect(
-      isWindowedTimelineRow(row('p0', 1, { kind: 'notification', toolName: 'plan_update' })),
-    ).toBe(false);
   });
 });
 

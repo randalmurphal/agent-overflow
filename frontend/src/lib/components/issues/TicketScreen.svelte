@@ -50,7 +50,7 @@
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import X from '@lucide/svelte/icons/x';
   import { setContext, tick, untrack } from 'svelte';
-  import { TRACKER_MEDIA_CONTEXT } from '../chat/markdown/trackerMediaContext';
+  import { TRACKER_MEDIA_CONTEXT } from '../../stores/trackerMediaContext';
   import Button from '../primitives/Button.svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -84,7 +84,7 @@
   import TicketMoveForm from './TicketMoveForm.svelte';
   import TicketPicker, { type PickItem } from './TicketPicker.svelte';
   import { cardEditor, cardFieldName, fieldEditor, labelsEditor, pointsLabel, saveEstimate, ticketTarget, type EditorTarget } from './ticketEditors';
-  import { formatEstimate } from './boardFormat';
+  import { formatEstimate } from '../../utils/estimateFormat';
   import type {
     CardView,
     FieldEditInput,
@@ -159,10 +159,10 @@
   import { setTicketTextLink } from './ticketTextLink';
   import { TrackerLookup } from '../../stores/bindings';
   import { withBackendTarget } from '../../transport/backends';
-  import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL, safeExternalURL } from '../../stores/externalLinks';
   import { clipboardFiles, hasFilePayload } from '../../utils/filePayload';
   import { relativeTime } from '../../utils/format';
-  import { trackerMediaReader, type TrackerAttachmentTicket } from '../../utils/trackerAttachments';
+  import { trackerMediaReader, type TrackerAttachmentTicket } from '../../stores/trackerAttachments';
 
   /** A person's own scroll or press in the content. */
   const TAKES_SCROLL = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;

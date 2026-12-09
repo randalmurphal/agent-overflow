@@ -20,7 +20,7 @@ import {
   stopSetupClone,
 } from './computerSetup.svelte';
 import { getToasts } from './toast.svelte';
-import { backendHasBrowser } from '../utils/browserTools';
+import { backendHasBrowser } from './browserTools';
 import { vi } from 'vitest';
 import { addProjectLocal } from './projects.svelte';
 import { getProviderStatus } from './providerStatus.svelte';

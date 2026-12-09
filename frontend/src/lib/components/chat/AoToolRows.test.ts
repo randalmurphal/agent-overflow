@@ -12,7 +12,7 @@ import { noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { replaceAllThreads } from '../../stores/threads.svelte';
 import { clearThreadStatus, projectSendResolved, projectSendStarted, setThreadStatus } from '../../stores/threadStatuses.svelte';
-import { createPayloadExpansion } from '../../utils/payloadExpansion.svelte';
+import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
 import type { Item } from '../../types/models';
 import { applyThreadAgentRowsChanged, applyThreadAgentRowsGap } from '../../stores/eventsThreadAgentRows';
 

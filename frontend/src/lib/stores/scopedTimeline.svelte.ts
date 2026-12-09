@@ -22,7 +22,7 @@ import { requireEntityBackend } from '../transport/backends';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { getThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { includesDigestItem, withinDigestExecution } from './timelineDigest';
-import { isWindowedTimelineRow } from './threadWindowDigest';
+import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import { appendPositionedDelta, applyItemPatchFields, compareItemsByTimelinePosition, isItemStatusRegression, snapshotRowSupersedesLive } from './threadItems';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';

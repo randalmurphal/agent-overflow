@@ -12,7 +12,7 @@ import type { TimelineSelection } from '../../../bindings/agent-overflow/interna
 import { createThreadItemWindow } from './threadItemWindow.svelte';
 import { applyItemUpsertsToWindow } from './threadItemUpserts';
 import { compareItemsByTimelinePosition } from './threadItems';
-import { isWindowedTimelineRow } from './threadWindowDigest';
+import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 
 const threadId = 't';
 

@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import app from '../../../App.svelte?raw';
-import { attachmentImageMenuTag } from '../../utils/imageMenuActions';
+import { attachmentImageMenuTag } from '../../utils/imageMenuTags';
 import DiagramInteractionHost from '../chat/DiagramInteractionHost.svelte';
 import ImageMenuHost from '../chat/ImageMenuHost.svelte';
 import ExternalLinkContextHost from './ExternalLinkContextHost.svelte';

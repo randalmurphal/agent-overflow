@@ -13,7 +13,7 @@
   import type { RowView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
   import type { CardField } from '../../stores/issuesPane.svelte';
   import { fieldTarget, type TicketWrite } from '../../stores/trackerTicketWrites.svelte';
-  import { formatEstimate } from './boardFormat';
+  import { formatEstimate } from '../../utils/estimateFormat';
   import type { CardEditField } from './ticketEditors';
 
   interface Props {

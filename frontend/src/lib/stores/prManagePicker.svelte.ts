@@ -13,7 +13,7 @@ import { debounce } from '../utils/debounce';
 
 import { SearchPRCandidates } from './bindings';
 import { captureError } from './errorReports.svelte';
-import type { PRManageError } from './prManage.svelte';
+import type { PRManageError } from './prManageError';
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import type { PRLabel, PRPerson } from '../types/models';

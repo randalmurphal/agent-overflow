@@ -51,7 +51,7 @@ import {
 import { aoToolServer, NO_AO_NAMES } from './aoTools';
 import { commandHeaderText } from './commandDisplay';
 import { createMarkdownFindTextCache } from './markdown/markdownFindText';
-import { registerIdleCacheTrimmer } from '../../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from '../../stores/idleCacheTrim';
 import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
 import { reasoningBodyText } from './reasoningTailSource';
 import { presentToolCardInputPreview } from './toolCardPreview';

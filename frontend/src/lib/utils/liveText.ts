@@ -14,7 +14,7 @@
 // The smoother keeps the whole text, and the registry retains it again once
 // the row settles (stores/threadRevealSmoothers.ts).
 
-import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, newlineCutOffset } from '../components/chat/tailWindow';
+import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, newlineCutOffset } from './tailWindow';
 
 /**
  * `text + delta` as a string that holds only its own characters once `text`

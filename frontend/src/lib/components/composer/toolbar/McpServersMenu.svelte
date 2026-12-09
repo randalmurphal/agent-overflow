@@ -38,7 +38,7 @@
   import { addErrorToast, addToast } from '../../../stores/toast.svelte';
   import { HOME_BACKEND } from '../../../transport/backendKey';
   import { errString } from '../../../utils/errors';
-  import { canUseHostOpenExternalURL, handleExternalURL, safeExternalURL } from '../../../utils/externalLinks';
+  import { canUseHostOpenExternalURL, handleExternalURL, safeExternalURL } from '../../../stores/externalLinks';
   import type { PopoverCloseReason } from '../../../utils/popoverOwnership';
 
   interface Props {

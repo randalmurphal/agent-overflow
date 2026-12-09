@@ -155,7 +155,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
 import { FORM_READ_AGE_MS } from '../pageTiming';
-import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { ignoreRejection } from '../utils/ignoreFailure';
 import { createStore } from '../utils/store.svelte';
 

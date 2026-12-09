@@ -30,6 +30,7 @@
 // its Details row, Dismiss's and Bypass's on the changes-requested
 // blocker row. The state menu's items toast, since their menu is gone.
 
+import type { PRManageError } from './prManageError';
 import { untrack } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
 import {
@@ -42,7 +43,7 @@ import {
   SetPRReviewers,
   SetPRState,
 } from './bindings';
-import { captureError, type CapturedError } from './errorReports.svelte';
+import { captureError } from './errorReports.svelte';
 import { toastLostWrite } from './lostWrite';
 import { createPRMergeMessageState, type PRMergeMessageView } from './prMergeMessage.svelte';
 import { createPRPickerState, type PRManageTarget, type PRPickerView } from './prManagePicker.svelte';
@@ -105,12 +106,6 @@ export const PR_MANAGE_ACTION_LABEL: Readonly<Record<PRManageActionKind, string>
 export interface PRManagePending {
   readonly kind: PRManageActionKind;
   readonly target: string;
-}
-
-/** A failure shown on the surface that caused it. */
-export interface PRManageError {
-  readonly message: string;
-  readonly captured: CapturedError;
 }
 
 /** Hover text of a control that cannot be dismissed while it saves. */

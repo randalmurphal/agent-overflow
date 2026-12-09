@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { Lexer } from '../markdown';
 import { previewOfToken } from '../markdown/render/previewLink';
 import type { PreviewLinkRender } from '../markdown/render/previewLink';
-import type { PreviewLinkTarget } from '../stores/devServers.svelte';
-import { buildPreviewLinkExtension, parsePreviewTarget } from './previewLinkExtension';
+import { buildPreviewLinkExtension, parsePreviewTarget, type PreviewLinkTarget } from './previewLinkExtension';
 
 // The extension is driven through a real Lexer rather than by calling its
 // tokenizer directly, because half of what it must get right is WHERE marked

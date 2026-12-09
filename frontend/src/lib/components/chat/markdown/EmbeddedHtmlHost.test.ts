@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import EmbeddedHtmlHost from './EmbeddedHtmlHost.svelte';
 import { MEDIA_CLAIM_ATTR } from '../../../markdown';
-import { __reportImageBoxForTest } from '../../../utils/imageTiers';
+import { __reportImageBoxForTest } from '../../../stores/imageTiers';
 import {
   buildForgeAttachmentHref,
   type ForgeAttachmentSource,
@@ -11,8 +11,8 @@ import {
 // The bytes never arrive: a mounted host is the claim this file is about.
 const acquired: string[] = [];
 const released: string[] = [];
-vi.mock('../../../utils/forgeAttachmentCache', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../utils/forgeAttachmentCache')>()),
+vi.mock('../../../stores/forgeAttachmentCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../stores/forgeAttachmentCache')>()),
   acquireForgeAttachment: (_backend: string, _pr: unknown, href: string) => {
     acquired.push(href);
     return {

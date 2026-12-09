@@ -31,6 +31,7 @@ import {
 import { attachTrackerTicket, trackerTicketKey, type TrackerTicketAttachment, type TrackerTicketRef } from './trackerTicket.svelte';
 import { closeTicketPane, sameTicketRef, setTicketPanePullRequest, setTicketPaneTicket, takeTicketPaneHandoff, ticketPaneRecord } from './ticketPanes.svelte';
 import { createOpenFocusRequest, type OpenFocusRequest } from '../utils/openFocusRequest.svelte';
+import { getFocusedPaneId } from './panes.svelte';
 import { holdTicketDrafts } from './trackerTicketWrites.svelte';
 import type { CommentOrder } from './trackerTicketModel';
 import { mondayOf } from './trackerTimeModel';
@@ -693,7 +694,7 @@ export function localTicketTrailState(): TicketTrailState {
     setPullRequest(pr) {
       pullRequest = pr;
     },
-    focus: createOpenFocusRequest<OpenTicket>(),
+    focus: createOpenFocusRequest<OpenTicket>(getFocusedPaneId),
     takeHandoff: () => null,
   };
 }

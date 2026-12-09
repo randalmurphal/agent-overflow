@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ensureForgeAttachmentClickDelegate,
-} from './markdownEnhance';
+} from '../stores/markdownEnhance';
 import { buildForgeAttachmentHref } from './forgeAttachments';
 import { PATH_LINK_HREF_PREFIX } from './pathLinkExtension';
 
 const open = vi.hoisted(() => vi.fn());
-vi.mock('./forgeAttachmentActions', () => ({
+vi.mock('../stores/forgeAttachmentActions', () => ({
   openForgeAttachment: (...args: unknown[]) => open(...args),
 }));
 

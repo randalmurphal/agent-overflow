@@ -4,7 +4,7 @@
     RowUiRegistry,
     ScrollHost,
   } from '../../stores/threadPaneRoles';
-  import type { PayloadExpansionHandle } from '../../utils/payloadExpansion.svelte';
+  import type { PayloadExpansionHandle } from '../../stores/payloadExpansion.svelte';
   import ExpandablePayloadBody from './ExpandablePayloadBody.svelte';
   import RowError from './RowError.svelte';
   import type { RowErrorData } from '../../utils/chatRowState';

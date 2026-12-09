@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { render } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
 import TailClampedText from './TailClampedText.svelte';
-import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_MIN_KEEP_CHARS } from './tailWindow';
+import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_MIN_KEEP_CHARS } from '../../utils/tailWindow';
 import { observeDisplayFrameStepMs } from '../../utils/scroll/cadence';
 import { installFakeRafClock } from '../../../test/helpers/fakeRafClock';
 

@@ -30,7 +30,7 @@ import {
   seedDefaultWorktreeIntentForDraft,
 } from './worktreeIntent.svelte';
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
-import { adoptDiffSpanOwner } from '../utils/diffSpanCache.svelte';
+import { adoptDiffSpanOwner } from './diffSpanCache.svelte';
 import { draftPlaceholderId, type DraftPlaceholderMode } from '../utils/draftPlaceholderId';
 import {
   cancelDraftDefaultsSeed,

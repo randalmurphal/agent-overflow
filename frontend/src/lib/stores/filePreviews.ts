@@ -1,7 +1,7 @@
 import type { BackendKey } from '../transport/backendKey';
 import { backendById, withBackendTarget } from '../transport/backends';
 import { hasScope } from '../transport/scopes';
-import { handleExternalURL } from '../utils/externalLinks';
+import { handleExternalURL } from './externalLinks';
 import { MintFilePreviewURL } from './bindings';
 import { getTransportHelloFor } from './transportStatus.svelte';
 

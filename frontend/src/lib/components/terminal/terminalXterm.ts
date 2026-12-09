@@ -40,7 +40,7 @@ import { getXtermTheme } from './terminalTheme';
 import { eventEscapesTerminalToCommand } from '../../stores/keybindings.svelte';
 import { TERMINAL_ESCAPE_COMMAND_IDS } from '../../stores/paneNavCommands';
 import { copyToClipboard } from '../../utils/clipboard';
-import { handleExternalURL } from '../../utils/externalLinks';
+import { handleExternalURL } from '../../stores/externalLinks';
 import { addErrorToast, addToast } from '../../stores/toast.svelte';
 import { errString } from '../../utils/errors';
 import { clipboardChordFor, isFontZoomChord } from './terminalKeys';

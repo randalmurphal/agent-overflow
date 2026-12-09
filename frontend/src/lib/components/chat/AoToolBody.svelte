@@ -10,14 +10,14 @@
   // A reply past the payload preview is read whole before it is decoded,
   // and text no decoder reads is reported, not painted, until "Show raw".
   // Nothing here renders the JSON the model read by default.
-  import type { PayloadExpansionHandle } from '../../utils/payloadExpansion.svelte';
+  import type { PayloadExpansionHandle } from '../../stores/payloadExpansion.svelte';
   import type {
     PaneSession,
     RowUiRegistry,
     ScrollHost,
   } from '../../stores/threadPaneRoles';
   import type { BackendKey } from '../../transport/backendKey';
-  import { formatPayloadSize } from '../../utils/payloadExpansion.svelte';
+  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import AnsiText from './AnsiText.svelte';
   import AoFoldedText from './AoFoldedText.svelte';

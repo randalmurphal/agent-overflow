@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import schemas from '../../../../../internal/threadtools/schemas.go?raw';
 import readonlyTools from '../../../../../internal/readonlytools/tools.go?raw';
-import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
+import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import {
   AO_TOOL_SERVERS,
   REMOTE_TOOLS_SERVER,

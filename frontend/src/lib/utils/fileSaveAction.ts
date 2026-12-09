@@ -24,7 +24,6 @@ import type { BackendKey } from '../transport/backendKey';
 import { hasScope } from '../transport/scopes';
 import { isWebviewHosted } from '../transport/pageHost';
 import { isNativeShell } from '../native/platform';
-import { attachedBackendEntry, backendDisplayName } from '../stores/attachedBackends.svelte';
 
 export type FileSaveAction = 'save-here' | 'open-externally' | 'save-there' | 'download';
 
@@ -39,15 +38,15 @@ export function fileSaveAction(backend: BackendKey, browserUrl: string | null): 
 }
 
 /**
- * The toast for a file the owning computer wrote at `path`. A save there
- * names the computer: a bare path would read as a file on this one.
+ * The toast for a file the owning computer, called `computer`, wrote at
+ * `path`. A save there names the computer: a bare path would read as a
+ * file on this one.
  */
 export function savedFileMessage(
   action: 'save-here' | 'save-there',
-  backend: BackendKey,
+  computer: string,
   path: string,
 ): string {
   if (action === 'save-here') return `Saved to ${path}`;
-  const entry = attachedBackendEntry(backend);
-  return `Saved on ${entry ? backendDisplayName(entry) : backend}: ${path}`;
+  return `Saved on ${computer}: ${path}`;
 }

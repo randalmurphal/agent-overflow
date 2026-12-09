@@ -38,7 +38,7 @@
   import { deriveCompletionStatus } from '../../utils/toolCompletionStatus';
   import { formatTimeOfDay } from '../../utils/format';
   import { parseJsonObject } from '../../utils/parseJsonObject';
-  import { createPayloadExpansion } from '../../utils/payloadExpansion.svelte';
+  import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import ToolHeaderMeta from './ToolHeaderMeta.svelte';
   import ToolKindIcon from './ToolKindIcon.svelte';

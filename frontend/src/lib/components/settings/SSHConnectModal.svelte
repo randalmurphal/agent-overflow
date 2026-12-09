@@ -7,7 +7,7 @@
   import { ProbeSSHHost, StartSSHConnection, ConfirmSSHConnection, CancelSSHConnection, ListSSHConfigHosts } from '../../stores/bindings';
   import { errString } from '../../utils/errors';
   import { createLifetime } from '../../utils/lifetime';
-  import { reportedAction } from '../../utils/reportedAction';
+  import { reportedAction } from '../../stores/reportedAction';
   import { copyToClipboard } from '../../utils/clipboard';
   import { releaseSSHSetup, retrySSHSetup, sshSetup, trackSSHSetup } from '../../stores/computerSSH.svelte';
   import { canSetUpComputer, openComputerSetup } from '../../stores/computerSetup.svelte';
