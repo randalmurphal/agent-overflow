@@ -923,11 +923,40 @@ clear on delivery (the attempt row persists first, so a crash in the gap
 and leave a feedback note on the attempt that ran with them. Delivery is
 only ever at that boundary: continuation resumes leave the slot pending
 (and say so: `pendingGuidance` rides the run's status), phases that
-render no prompt are skipped with entries retained, and **nothing is ever
-injected into an in-flight turn**. The mid-turn half of correction remains
-explicitly deferred. A called run may be guided directly (its row, its
-prompts, the same ownership truth as `run_amend`). Entries are system-stamped
-with author and time; a phase's guidance names the run that wrote it.
+render no prompt are skipped with entries retained, and guidance is never
+injected into an in-flight turn; that is `run_steer`, below. A called run may
+be guided directly (its row, its prompts, the same ownership truth as
+`run_amend`). Entries are system-stamped with author and time; a phase's
+guidance names the run that wrote it.
+
+**Live steering reaches the turn in flight (D79).** `run_steer` hands one
+instruction to the provider turn a running run has open now, without
+interrupting it and without a takeover: the turn takes it in through the
+provider's native mid-turn input and still ends with the phase's envelope, so
+the gate routes on that envelope as usual. The instruction is framed as an
+operator steer (author stamped from the caller's credential, text quoted as
+data, a reminder that the envelope contract stands) and appears in the phase
+thread as the user row the provider confirmed. The engine picks the targets
+from the run row and the resident attempt in one turn of its command loop;
+the runner delivers under the attempt's send lock, which every send to that
+turn and every stop already serialize on, so no new turn can open on the
+thread while a steer is in flight. Every target reports an outcome:
+`delivered_live`, `missed_turn_ended` (the turn ended before the steer
+landed), `queued_as_guide` (the caller asked for a miss to become one
+`run_guide` entry), `parked_needs_human` (a park is never settled by a steer;
+a gate or question takes `run_resolve`), `not_steerable` (with the reason),
+or `error` (a failed or unacknowledged write, never reported as delivered).
+A fan-out has no single turn: the caller names units or asks for all running
+units, and a steer with neither is refused with the running units listed.
+Only Codex is steered, because `turn/steer` joins the turn it names and is
+refused once that turn ends. Claude Code runs stdin input it cannot drain
+mid-turn as a new turn after the result that carries the envelope, and the
+Antigravity steer can open a fresh turn when the running one closes during
+the call; either would leave a turn working on the phase thread after the
+attempt settled, so both report `not_steerable`. Tool, call and remote
+elements, a unit that has not started, a turn between retry-ladder rungs, a
+dead session, a takeover, and a Codex review or compaction turn report
+`not_steerable` too.
 
 **Sending a message takes over.** If the turn is **in-flight**, sending
 **interrupts it first** (forces it to yield); your messages then run as

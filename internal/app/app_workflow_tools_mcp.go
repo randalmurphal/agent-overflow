@@ -403,6 +403,13 @@ func (w workflowToolsAdapter) GuideRun(ctx context.Context, runID, text string) 
 	return w.a.workflowAgentGuideRun(ctx, WorkflowAgentGuideRunInput{ItemID: runID, Text: text})
 }
 
+func (w workflowToolsAdapter) SteerRun(ctx context.Context, input workflowtools.SteerInput) (any, error) {
+	return w.a.workflowAgentSteerRun(ctx, WorkflowAgentSteerRunInput{
+		ItemID: input.RunID, Text: input.Text, UnitIDs: input.UnitIDs,
+		AllUnits: input.AllUnits, FallbackToGuide: input.FallbackToGuide,
+	})
+}
+
 func (w workflowToolsAdapter) ResolveRun(ctx context.Context, input workflowtools.ResolveInput) error {
 	done, err := w.admitCallerWork(ctx)
 	if err != nil {

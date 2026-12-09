@@ -47,6 +47,8 @@ type App interface {
 	ControlRun(ctx context.Context, input ControlInput) (ControlDone, error)
 	AmendSeeds(ctx context.Context, runID string, seeds json.RawMessage) (any, error)
 	GuideRun(ctx context.Context, runID, text string) (any, error)
+	// SteerRun delivers one instruction into the run's running turn or units.
+	SteerRun(ctx context.Context, input SteerInput) (any, error)
 	ResolveRun(ctx context.Context, input ResolveInput) error
 	AddMemory(ctx context.Context, input MemoryInput) (any, error)
 	ListMemory(ctx context.Context, runID, kind string) (any, error)
@@ -176,6 +178,16 @@ type ControlInput struct {
 	UnitID     string
 	Note       string
 	Clear      bool
+}
+
+// SteerInput is run_steer's request. UnitIDs and AllUnits are exclusive; the
+// server refuses both before the app sees them.
+type SteerInput struct {
+	RunID           string
+	Text            string
+	UnitIDs         []string
+	AllUnits        bool
+	FallbackToGuide bool
 }
 
 // ResolveInput is run_resolve's request.

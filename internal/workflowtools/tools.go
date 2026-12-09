@@ -70,6 +70,7 @@ var toolTable = []toolSpec{
 	{name: "run_control", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runControlSchema)},
 	{name: "run_amend", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runAmendSchema)},
 	{name: "run_guide", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runGuideSchema)},
+	{name: "run_steer", effect: effectRun, grants: []def.Grant{def.GrantStartRun}, schema: staticSchema(runSteerSchema)},
 	{name: "run_resolve", effect: effectRun, grants: []def.Grant{def.GrantResolve}, schema: staticSchema(runResolveSchema)},
 	{name: "memory_add", effect: effectWrite, schema: staticSchema(memoryAddSchema)},
 	{name: "memory_list", effect: effectRead, schema: staticSchema(memoryListSchema)},
@@ -359,6 +360,21 @@ func runGuideSchema() map[string]any {
 		map[string]any{
 			"run_id": runIDProperty(),
 			"text":   stringProperty(""),
+		}, "run_id", "text")
+}
+
+func runSteerSchema() map[string]any {
+	return tool("run_steer",
+		"Deliver a brief instruction into the turn a run has in flight; the turn still ends with its envelope. Reports an outcome per target and never resolves a gate or question. A fan-out phase needs unit_ids or all_units.",
+		map[string]any{
+			"run_id": runIDProperty(),
+			"text":   stringProperty(""),
+			"unit_ids": map[string]any{
+				"type": "array", "items": map[string]any{"type": "string"},
+				"description": "Fan-out units to steer.",
+			},
+			"all_units":         map[string]any{"type": "boolean", "default": false, "description": "Steer every running unit of the fan-out."},
+			"fallback_to_guide": map[string]any{"type": "boolean", "default": false, "description": "If the turn already ended, queue the text for the next fresh phase entry instead."},
 		}, "run_id", "text")
 }
 

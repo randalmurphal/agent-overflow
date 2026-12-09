@@ -153,7 +153,7 @@ func TestWorkflowMCPPhaseSessionSeesItsGrants(t *testing.T) {
 	want := []string{
 		"workflow_list", "workflow_validate", "workflow_schema",
 		"run_start", "run_status", "run_watch", "run_output", "run_inspect", "run_narrative",
-		"run_control", "run_amend", "run_guide", "memory_list",
+		"run_control", "run_amend", "run_guide", "run_steer", "memory_list",
 	}
 	if got := workflowMCPToolNames(t, endpoint); !slices.Equal(got, want) {
 		t.Fatalf("read-only start-run phase sees %v\nwant %v", got, want)

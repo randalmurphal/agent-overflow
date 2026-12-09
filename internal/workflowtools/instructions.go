@@ -33,7 +33,7 @@ func (s *Server) Instructions(caller Caller) string {
 	}
 	if has("run_control") {
 		paragraphs = append(paragraphs,
-			"Acting. Resting runs name the next call. `done` with `readError` means an action took effect. `run_control` `resume` continues (`phase_id` restarts that phase); `run_amend` edits resting seeds; `run_guide` queues guidance for the next fresh phase entry. `cleanup` removes a cancelled or disposed run's worktrees and keeps its branches.")
+			"Acting. Resting runs name the next call. `done` with `readError` means an action took effect. `run_control` `resume` continues (`phase_id` restarts that phase); `run_amend` edits resting seeds; `run_guide` queues guidance for the next fresh phase entry; `run_steer` reaches the turn in flight and reports per target whether it landed. `cleanup` removes a cancelled or disposed run's worktrees and keeps its branches.")
 	}
 	if has("run_resolve") {
 		paragraphs = append(paragraphs,

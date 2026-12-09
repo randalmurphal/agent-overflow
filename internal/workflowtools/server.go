@@ -177,6 +177,8 @@ func (s *Server) Call(ctx context.Context, caller Caller, name string, args json
 		return call.runAmend(ctx, args)
 	case "run_guide":
 		return call.runGuide(ctx, args)
+	case "run_steer":
+		return call.runSteer(ctx, args)
 	case "run_resolve":
 		return call.runResolve(ctx, args)
 	case "memory_add":

@@ -13,9 +13,9 @@ import (
 //
 // It is the thread→run direction of `notify:` (D54), and it exists because
 // steering a free-running run previously meant parking it. Delivery happens at a
-// FRESH PHASE ENTRY and nowhere else — there is no mid-turn injection, by design
-// — so this block is always the first thing the round reads, alongside the
-// phase's own instructions.
+// FRESH PHASE ENTRY and nowhere else, so this block is always the first thing the
+// round reads, alongside the phase's own instructions. A live steer into a
+// running turn is a separate message (steer.go).
 
 // MaxGuidanceRunes bounds one entry as it is rendered. The engine already
 // refuses a longer one at the door (engine.MaxGuidanceEntryBytes), so this can

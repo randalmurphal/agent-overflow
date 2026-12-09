@@ -31,6 +31,7 @@ type fakeApp struct {
 	status  Observed
 	control ControlInput
 	resolve ResolveInput
+	steer   SteerInput
 	err     error
 	// fail answers the named method with an error, after the calls before it
 	// succeeded.
@@ -179,6 +180,12 @@ func (f *fakeApp) GuideRun(context.Context, string, string) (any, error) {
 	return map[string]any{}, f.err
 }
 
+func (f *fakeApp) SteerRun(_ context.Context, input SteerInput) (any, error) {
+	f.record("SteerRun")
+	f.steer = input
+	return map[string]any{"outcome": "delivered_live"}, f.errFor("SteerRun")
+}
+
 func (f *fakeApp) ResolveRun(_ context.Context, input ResolveInput) error {
 	f.record("ResolveRun")
 	f.resolve = input
@@ -260,7 +267,7 @@ func TestToolListFollowsTheCallersGrants(t *testing.T) {
 		{"read-only phase granted start-run", phase(true, def.GrantStartRun), []string{
 			"workflow_list", "workflow_validate", "workflow_schema",
 			"run_start", "run_status", "run_watch", "run_output", "run_inspect", "run_narrative",
-			"run_control", "run_amend", "run_guide", "memory_list",
+			"run_control", "run_amend", "run_guide", "run_steer", "memory_list",
 		}},
 		{"phase granted introspect", phase(true, def.GrantIntrospect), []string{
 			"workflow_list", "workflow_validate", "workflow_schema",
