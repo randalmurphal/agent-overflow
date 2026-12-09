@@ -1669,7 +1669,6 @@ export function createThreadActivityRuns(
   }
 
   function threadDefaultCollapsed(): boolean {
-    void revision;
     return bulkCollapsed ?? options.defaultCollapsed();
   }
 

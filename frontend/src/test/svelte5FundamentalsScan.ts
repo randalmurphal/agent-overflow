@@ -214,6 +214,75 @@ function isPlainRead(expr: ts.Expression): boolean {
   return ts.isPropertyAccessExpression(expr) && isPlainRead(expr.expression);
 }
 
+/** The names a binding pattern (or a plain name) declares. */
+function boundNames(name: ts.BindingName): string[] {
+  if (ts.isIdentifier(name)) return [name.text];
+  return name.elements.flatMap((element) => (ts.isOmittedExpression(element) ? [] : boundNames(element.name)));
+}
+
+/** The declaration `name` resolves to in the scopes enclosing `from`, if this file declares it. */
+function declarationOf(name: string, from: ts.Node): ts.Node | null {
+  for (let current = from.parent; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) {
+      const param = current.parameters.find((p) => boundNames(p.name).includes(name));
+      if (param) return param;
+    }
+    if (!ts.isBlock(current) && !ts.isSourceFile(current)) continue;
+    for (const statement of current.statements) {
+      if (ts.isVariableStatement(statement)) {
+        const declaration = statement.declarationList.declarations.find((d) => boundNames(d.name).includes(name));
+        if (declaration) return declaration;
+      } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name?.text === name) {
+        return statement;
+      } else if (ts.isImportDeclaration(statement) && statement.importClause) {
+        const clause = statement.importClause;
+        const named = clause.namedBindings;
+        if (clause.name?.text === name
+          || (named && ts.isNamespaceImport(named) && named.name.text === name)
+          || (named && ts.isNamedImports(named) && named.elements.some((element) => element.name.text === name))) return statement;
+      }
+    }
+  }
+  return null;
+}
+
+const SIGNAL_DECLARATIONS = new Set(['$state', '$state.raw', '$derived', '$derived.by', '$props', 'store.state', 'store.raw']);
+
+/** Whether `declaration`'s name is read anywhere in `scope` besides `except` and the declaration itself. */
+function readElsewhere(name: string, scope: ts.Node, declaration: ts.VariableDeclaration, except: ts.Identifier): boolean {
+  let found = false;
+  walk(scope, (node) => {
+    if (found || node === except || !ts.isIdentifier(node) || node.text !== name) return;
+    if (declarationOf(name, node) !== declaration) return;
+    const parent = node.parent;
+    if (ts.isPropertyAccessExpression(parent) && parent.name === node) return;
+    if (ts.isPropertyAssignment(parent) && parent.name === node) return;
+    if (ts.isBindingElement(parent) && parent.propertyName === node) return;
+    let owner: ts.Node = node;
+    while (ts.isBindingElement(owner.parent) || ts.isObjectBindingPattern(owner.parent) || ts.isArrayBindingPattern(owner.parent)) owner = owner.parent;
+    if (owner.parent === declaration && declaration.name === owner) return;
+    found = true;
+  });
+  return found;
+}
+
+/**
+ * Whether `id` names a plain binding: a parameter, an import, or a variable
+ * no rune or store cell declares that is used besides this read. Reading one
+ * bare subscribes to nothing, so `void reason;` that names an unused
+ * parameter is not a tracking read. A local computed only to be discarded
+ * (`const deps = [a.b, c]; void deps;`) is the tracking read moved into an
+ * initializer, and a name this file does not declare stays suspect.
+ */
+function plainBinding(id: ts.Identifier): boolean {
+  const declaration = declarationOf(id.text, id);
+  if (!declaration) return false;
+  if (!ts.isVariableDeclaration(declaration)) return true;
+  const init = declaration.initializer ? unwrap(declaration.initializer) : undefined;
+  if (init && ts.isCallExpression(init) && SIGNAL_DECLARATIONS.has(text(init.expression))) return false;
+  return readElsewhere(id.text, declaration.parent.parent.parent, declaration, id);
+}
+
 function isAssignmentOperator(kind: ts.SyntaxKind): boolean {
   return kind >= ts.SyntaxKind.FirstAssignment && kind <= ts.SyntaxKind.LastAssignment;
 }
@@ -366,10 +435,10 @@ function scanScripts(path: string, parsed: Parsed[], bound: Set<string>): Found[
         const expr = node.expression;
         if (ts.isVoidExpression(expr) && isPlainRead(unwrap(expr.expression))) {
           const read = unwrap(expr.expression);
-          if (!(ts.isPropertyAccessExpression(read) && LAYOUT_READ.test(read.name.text))) {
+          if (!(ts.isPropertyAccessExpression(read) && LAYOUT_READ.test(read.name.text)) && !(ts.isIdentifier(read) && plainBinding(read))) {
             found.push({ rule: 'coarseReactivity', node, signature: `void ${text(read)}`, parsed: entry });
           }
-        } else if (ts.isIdentifier(expr)) {
+        } else if (ts.isIdentifier(expr) && !plainBinding(expr)) {
           found.push({ rule: 'coarseReactivity', node, signature: `${expr.text};`, parsed: entry });
         }
       }

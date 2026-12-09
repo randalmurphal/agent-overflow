@@ -26,7 +26,7 @@
   import { revealProject } from '../../stores/sidebarEntryContinuity.svelte';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { autoPinNewThread } from '../../stores/threadAutoPin';
-  import { getActiveTurn, getThreadStatus, projectThreadViewed } from '../../stores/threadStatuses.svelte';
+  import { getThreadStatus, projectThreadViewed } from '../../stores/threadStatuses.svelte';
   import { hydrateWorktreeSetupForThread } from '../../stores/eventsWorktreeSetup';
   import { hasWorktreeSetupSurface } from '../../stores/worktreeSetup.svelte';
   import type { Item, Thread } from '../../types/models';
@@ -374,19 +374,11 @@
 
   $effect(() => {
     if (!UI_TRACE_BUILD_GATE) return;
-    void pane.threadId;
-    void pane.loading;
-    void pane.items.length;
-    void pane.timelineRevision;
-    void pane.pendingApprovals.length;
-    void getActiveTurn(pane.threadId)?.turnId;
-    void pane.latestSettledTurn?.turnId;
-    void pane.showTerminal;
-    void pane.showPlanSidebar;
-    void pane.showReviewPane;
-
+    // Summarized before the enabled check, so a trace turned on later
+    // records at the pane's next change.
+    const state = summarizePaneForTrace(pane);
     if (!isUiRenderTraceEnabled()) return;
-    recordUiTrace('chat.state', summarizePaneForTrace(pane));
+    recordUiTrace('chat.state', state);
     scheduleDomUiTrace('chat', 'chat.dom', () => snapshotChatDomForTrace(chatRoot));
   });
 

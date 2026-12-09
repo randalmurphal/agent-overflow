@@ -54,18 +54,17 @@
   let compact = $derived(isCompactLayout());
   let threadInert = $derived(compact && getCompactScreen() !== 'thread');
   let focusedPaneId = $derived(getFocusedPaneId());
-  // Source panes that currently have a paired take-control terminal pane. Keyed
-  // on layout membership so divider-drag width updates do not reallocate a Set.
-  let pairedSourceIds = $derived.by(() => {
-    void paneStructureKey;
-    return untrack(() => {
-      const ids = new Set<string>();
-      for (const item of layoutItems) {
-        if (item.kind === 'take-control' && item.sourcePaneId) ids.add(item.sourcePaneId);
-      }
-      return ids;
-    });
+  // Source panes that currently have a paired take-control terminal pane. The
+  // ids as one string first, so divider-drag width updates do not reallocate
+  // the Set.
+  let pairedSourceKey = $derived.by(() => {
+    let key = '';
+    for (const item of layoutItems) {
+      if (item.kind === 'take-control' && item.sourcePaneId) key += `${item.sourcePaneId}\n`;
+    }
+    return key;
   });
+  let pairedSourceIds = $derived(new Set(pairedSourceKey.split('\n')));
   let stripEl: HTMLDivElement | undefined = $state(undefined);
   let hostEl: HTMLDivElement | undefined = $state(undefined);
   // The sections' offsets and the strip width they were measured at, one

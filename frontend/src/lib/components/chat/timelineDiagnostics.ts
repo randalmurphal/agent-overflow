@@ -16,6 +16,7 @@ import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import {
   recordTimelineRenderTrace,
+  timelineTraceState,
   startTimelineRowResizeTrace,
   startRowMarginDivergenceTrace,
   startReasoningTailJumpTrace,
@@ -67,14 +68,12 @@ export function createTimelineDiagnostics(
   // dep tracking.
   function recordRenderTrace(): void {
     if (!UI_TRACE_BUILD_GATE) return;
-    const pane = options.getPane();
+    // Both read before the enabled check, so a trace turned on later
+    // records at the timeline's next change.
+    const state = timelineTraceState(options.getPane());
     const revealedNodes = options.getRevealedNodes();
-    void pane.threadId;
-    void pane.items.length;
-    void pane.timelineRevision;
-    void revealedNodes.length;
     if (!isUiRenderTraceEnabled()) return;
-    recordTimelineRenderTrace(pane, revealedNodes, options.getScrollEl(), options.getListRef());
+    recordTimelineRenderTrace(state, revealedNodes, options.getScrollEl(), options.getListRef());
   }
 
   function memoryDiagnosticsSnapshotInstall(): () => void {

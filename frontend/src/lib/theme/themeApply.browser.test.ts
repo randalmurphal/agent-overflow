@@ -37,7 +37,7 @@ function input(overrides: Partial<ResolveInput> = {}): ResolveInput {
     mode: 'dark',
     appearance: { uiTheme: 'default', codeTheme: 'github' },
     themes: [],
-    revision: 1,
+    filesStamp: 'test',
     ...overrides,
   };
 }

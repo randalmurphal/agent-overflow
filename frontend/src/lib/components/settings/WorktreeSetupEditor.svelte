@@ -76,11 +76,14 @@
     return null;
   }
 
-  async function load(): Promise<void> {
+  // Reads `id`'s recipe. A project picked while the read was out takes the
+  // editor: the late answer, or its failure, is dropped.
+  async function load(id: string): Promise<void> {
     loading = true;
     saveError = null;
     try {
-      const config = await GetProjectWorktreeSetup(projectId);
+      const config = await GetProjectWorktreeSetup(id);
+      if (id !== projectId) return;
       const next: Draft = {
         copy: [...(config?.copy ?? [])],
         commands: (config?.run ?? []).map((argv) => formatArgv(argv)),
@@ -89,9 +92,9 @@
       draft = next;
       saved = cloneDraft(next);
     } catch (err) {
-      addErrorToast(`Failed to load worktree setup: ${errString(err)}`, err);
+      if (id === projectId) addErrorToast(`Failed to load worktree setup: ${errString(err)}`, err);
     } finally {
-      loading = false;
+      if (id === projectId) loading = false;
     }
   }
 
@@ -130,8 +133,8 @@
   }
 
   $effect(() => {
-    void projectId;
-    untrack(() => void load());
+    const id = projectId;
+    untrack(() => void load(id));
   });
 </script>
 

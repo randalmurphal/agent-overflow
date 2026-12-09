@@ -1,5 +1,5 @@
 import { reportBrowserPaneRect } from '../../stores/browserPaneRectReports';
-import { airspaceIntersects, airspaceRevision } from '../../utils/paneAirspace.svelte';
+import { airspaceIntersects, onAirspaceChange } from '../../utils/paneAirspace.svelte';
 import { promotedLayerClip, promotedLayerFrame } from '../../utils/panePromotion.svelte';
 import { rgbChannels, toConcreteColor } from '../../utils/cssColorProbe';
 import { getPaneLayoutItems } from '../../stores/paneLayout.svelte';
@@ -204,10 +204,12 @@ export function createBrowserPaneGeometry(options: BrowserPaneGeometryOptions): 
   });
 
   // A surface over the window appearing, going or changing size re-evaluates
-  // obscurity; the mount acquiring its pane id re-sends the rect a too-early
-  // report dropped.
+  // obscurity.
+  $effect(() => onAirspaceChange(scheduleRect));
+
+  // The mount acquiring its pane id re-sends the rect a too-early report
+  // dropped.
   $effect(() => {
-    airspaceRevision();
     options.mount();
     scheduleRect();
   });

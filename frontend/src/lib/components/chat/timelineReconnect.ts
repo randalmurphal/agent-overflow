@@ -5,14 +5,17 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import type { UseStickToBottomController, ReconnectScrollRecovery } from '../../utils/scroll/types';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 
-/** One mounted timeline's recovery. No state survives a thread switch. */
+/**
+ * One mounted timeline's recovery for the thread it shows. No state
+ * survives a thread switch: the caller installs again for the next thread.
+ */
 export function installTimelineReconnect(options: {
   pane: ThreadPane;
+  threadId: string | null;
   stick: UseStickToBottomController;
   getList?(): TimelineVirtualizerHandle | undefined;
 }): () => void {
-  const { pane, stick } = options;
-  const threadId = pane.threadId;
+  const { pane, threadId, stick } = options;
   let pending: ReconnectScrollRecovery | undefined;
   let frame = 0;
   function cancel(): void {

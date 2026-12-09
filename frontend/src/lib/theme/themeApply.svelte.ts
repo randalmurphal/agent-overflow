@@ -82,7 +82,7 @@ export const THEME_BOOT_STORAGE_KEY = 'agent-overflow:theme:boot';
 export const THEME_BOOT_MAX_CSS = 32 * 1024;
 
 export interface AppliedTheme {
-  /** `uiTheme|codeTheme|revision`. Pair it with the resolved mode. */
+  /** `uiTheme|codeTheme|filesStamp`. Pair it with the resolved mode. */
   readonly paletteIdentity: string;
   readonly mode: ResolvedMode;
   /** What was actually written, after per-token rejection. */

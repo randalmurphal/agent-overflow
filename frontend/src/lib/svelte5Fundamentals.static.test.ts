@@ -132,6 +132,37 @@ describe('svelte 5 fundamentals scan', () => {
       .toEqual(['void generation', 'version;']);
   });
 
+  it('coarseReactivity: flags a bare read of a signal binding, not of a parameter, import or plain local', () => {
+    const sites = scanSource('lib/x.svelte.ts', `
+      import { shared } from './y';
+      let generation = $state(0);
+      const doubled = $derived(generation * 2);
+      const cell = store.raw(() => 0);
+      const plain = new Map();
+      export function noted(reason: string, { node }: { node: Element }) { void reason; void node; void shared; void plain; plain.clear(); }
+      export function shadowed(generation: number) { void generation; generation; }
+      export function tracked() { void generation; void doubled; cell; void unknown; }
+      export function laundered() { const deps = [doubled, cell.current]; void deps; const { id: key } = row; void key; }
+      export function used() { const seen = generation; void seen; return seen; }
+    `);
+    expect(signatures(sites, 'coarseReactivity')).toEqual(['void generation', 'void doubled', 'cell;', 'void unknown', 'void deps', 'void key']);
+    const props = scanSource('lib/Sample.svelte', component(`
+      let { open, label = '' }: Props = $props();
+      const fixed = 'x';
+      $effect(() => { void open; void label; void fixed; sync(fixed); });
+    `));
+    expect(signatures(props, 'coarseReactivity')).toEqual(['void open', 'void label']);
+    expect(scanSource('lib/utils/plain.ts', 'export function enter(node: Element) { void node; return {}; }')).toEqual([]);
+    const shadowed = scanSource('lib/Sample.svelte', component(`
+      $effect(() => {
+        const revision = pane.timelineRevision;
+        void revision;
+        return () => { const revision = later(); use(revision); };
+      });
+    `));
+    expect(signatures(shadowed, 'coarseReactivity')).toEqual(['void revision']);
+  });
+
   it('templateAlloc: flags markup allocations and literal props, not handlers, scripts or constants', () => {
     const sites = scanSource('lib/Sample.svelte', component(
       'const all = rows.filter(Boolean);',

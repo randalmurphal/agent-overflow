@@ -104,17 +104,26 @@ function createDeferredRowTracker(
   };
 }
 
+/** The pane's scalar timeline state a `timeline.state` record carries. */
+export interface TimelineTraceState {
+  threadId: string | null;
+  itemCount: number;
+  timelineRevision: number;
+}
+
+export function timelineTraceState(pane: TimelineSource): TimelineTraceState {
+  return { threadId: pane.threadId, itemCount: pane.items.length, timelineRevision: pane.timelineRevision };
+}
+
 export function recordTimelineRenderTrace(
-  pane: TimelineSource,
+  state: TimelineTraceState,
   groupedNodes: readonly TimelineNode[],
   scrollEl: HTMLElement | undefined,
   listRef: TimelineVirtualizerHandle | undefined,
 ): void {
   if (!isUiRenderTraceEnabled()) return;
   recordUiTrace('timeline.state', {
-    threadId: pane.threadId,
-    itemCount: pane.items.length,
-    timelineRevision: pane.timelineRevision,
+    ...state,
     groupedNodeCount: groupedNodes.length,
     // Per-node thread ids are redundant with the top-level `threadId`
     // and omitting them shaves ~60 bytes per node (`itemThreadId` is a
@@ -195,7 +204,7 @@ export function recordTimelineRenderTrace(
     // scroll geometry; the kind/turn information is in `nodes` above.
   });
   scheduleDomUiTrace('timeline', 'timeline.dom', () => ({
-    threadId: pane.threadId,
+    threadId: state.threadId,
     rowCount: scrollEl?.querySelectorAll('[data-item-id]').length ?? 0,
     rows: Array.from(scrollEl?.querySelectorAll<HTMLElement>('[data-item-id]') ?? [])
       .slice(0, MAX_TRACE_DOM_ROWS)

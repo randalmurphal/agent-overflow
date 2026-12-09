@@ -357,10 +357,7 @@
     },
   });
 
-  $effect(() => {
-    void pane.threadId;
-    return installTimelineReconnect({ pane, stick, getList: () => listRef });
-  });
+  $effect(() => installTimelineReconnect({ pane, threadId: pane.threadId, stick, getList: () => listRef }));
 
   function markMarkdownSettled(): void {
     if (anyMarkdownSettledSinceArm) return;

@@ -25,7 +25,7 @@ function resolve(overrides: Partial<ResolveInput> & { mode: ResolvedMode }) {
   return resolveTheme({
     appearance: { uiTheme: 'default', codeTheme: 'github' },
     themes: [],
-    revision: 1,
+    filesStamp: 'test',
     ...overrides,
   });
 }
@@ -214,7 +214,7 @@ describe('resolveTheme', () => {
     expect(cssOf(resolved)).toBe('');
     expect(resolved.warnings).toEqual([]);
     expect(resolved.windowBackground).toBeUndefined();
-    expect(resolved.paletteIdentity).toBe('default|github|1');
+    expect(resolved.paletteIdentity).toBe('default|github|test');
     expect(resolved.ui.fallback).toBe(false);
     expect(resolved.code.fallback).toBe(false);
   });
@@ -278,7 +278,7 @@ describe('resolveTheme', () => {
     expect(declOf(cssOf(resolved), ':root', 'syntax-keyword')).toBe('hotpink');
     expect(declOf(cssOf(resolved), 'html.light', 'surface-0')).toBe('ivory');
     expect(declOf(cssOf(resolved), 'html.light', 'syntax-keyword')).toBe('hotpink');
-    expect(resolved.paletteIdentity).toBe('duo|monokai-ish|1');
+    expect(resolved.paletteIdentity).toBe('duo|monokai-ish|test');
   });
 
   it('takes only its own axis from a file that serves both', () => {
@@ -312,7 +312,7 @@ describe('resolveTheme', () => {
     expect(resolved.code).toEqual({ id: 'github', name: 'GitHub', source: 'builtin', fallback: true });
     expect(resolved.warnings.map((w) => w.code)).toEqual(['unknown-theme', 'unknown-theme']);
     expect(resolved.warnings.map((w) => w.path)).toEqual(['uiTheme', 'codeTheme']);
-    expect(resolved.paletteIdentity).toBe('default|github|1');
+    expect(resolved.paletteIdentity).toBe('default|github|test');
   });
 
   it('falls back when a theme is selected on an axis it does not serve', () => {
@@ -583,15 +583,15 @@ describe('resolveTheme', () => {
     ).toBe(':root {\n  --surface-0: black;\n}');
   });
 
-  it('bumps the palette identity on a revision change and nothing else', () => {
-    const a = resolve({ mode: 'dark', revision: 7 });
-    const b = resolve({ mode: 'dark', revision: 8 });
-    expect(a.paletteIdentity).toBe('default|github|7');
-    expect(b.paletteIdentity).toBe('default|github|8');
+  it('moves the palette identity on a files-stamp change and nothing else', () => {
+    const a = resolve({ mode: 'dark', filesStamp: '1:a' });
+    const b = resolve({ mode: 'dark', filesStamp: '1:b' });
+    expect(a.paletteIdentity).toBe('default|github|1:a');
+    expect(b.paletteIdentity).toBe('default|github|1:b');
     expect(cssOf(a)).toBe(cssOf(b));
     // Mode is deliberately not part of the identity; consumers pair it with
     // the resolved mode they already read.
-    expect(resolve({ mode: 'light', revision: 7 }).paletteIdentity).toBe(a.paletteIdentity);
+    expect(resolve({ mode: 'light', filesStamp: '1:a' }).paletteIdentity).toBe(a.paletteIdentity);
   });
 
   it('never throws when the caller supplies its own builtins', () => {
@@ -600,7 +600,7 @@ describe('resolveTheme', () => {
       appearance: { uiTheme: 'nope', codeTheme: 'nope' },
       themes: [],
       builtins: [],
-      revision: 0,
+      filesStamp: '0:0',
     });
     expect(cssOf(resolved)).toBe('');
     expect(resolved.ui.id).toBe('default');
@@ -639,7 +639,7 @@ describe('builtins', () => {
       appearance: { uiTheme: 'default', codeTheme: 'curated' },
       themes: [],
       builtins: [...BUILTIN_THEMES, curated],
-      revision: 2,
+      filesStamp: '2:f',
     });
     expect(declOf(cssOf(resolved), 'html.light', 'syntax-keyword')).toBe('hotpink');
     expect(resolved.code.source).toBe('builtin');

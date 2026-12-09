@@ -1184,11 +1184,9 @@ export function createReviewPaneState(
   let patchKey = $state('');
   let loading = $state(false);
   let error: string | null = $state(null);
-  // Hunk-gap expansions, per file path. The map itself is plain state:
-  // merges mutate entries in place and bump the version counter, which
-  // is the sole reactive signal the `files` derived reads.
-  const contextExpansions = new Map<string, ContextExpansionState>();
-  let contextExpansionVersion = $state(0);
+  // Hunk-gap expansions, per file path. A merge stores a new entry (its
+  // `lines` map grows in place), so the `files` derived re-runs for it.
+  const contextExpansions = new SvelteMap<string, ContextExpansionState>();
   // Drafts being sent to a thread; a PR review's submit is its PR's
   // (`review.submitting`).
   let sendingToThread = $state(false);
@@ -1444,12 +1442,11 @@ export function createReviewPaneState(
     }
     return copy;
   }
-  // Hunk-gap expansions overlay per file, keyed by the version counter.
-  // Expansion clicks and edit gap gating re-run only this overlay, so
-  // every unexpanded file keeps its identity and the per-file memos
-  // downstream (display rows, span keys) stay warm.
+  // Hunk-gap expansions overlay per file. Expansion clicks and edit gap
+  // gating re-run only this overlay, so every unexpanded file keeps its
+  // identity and the per-file memos downstream (display rows, span keys)
+  // stay warm.
   const files = $derived.by(() => {
-    void contextExpansionVersion;
     let parsed = loadedFiles;
     if (scope === 'edits') {
       // Gap arrows are verification-gated (merged files included): a
@@ -2377,9 +2374,7 @@ export function createReviewPaneState(
   function clearContextExpansions(): void {
     unexpandableEditPaths.clear();
     editExpandablePaths.clear();
-    if (contextExpansions.size === 0) return;
     contextExpansions.clear();
-    contextExpansionVersion += 1;
   }
 
   // The scope fields the priming RPCs resolve new-side file content
@@ -2629,16 +2624,17 @@ export function createReviewPaneState(
       const headings = contextExpansions.get(path)?.headings
         ?? (source ? await readHunkHeadings(source.body) : undefined);
       if (seq !== loadSeq || disposed) return;
-      const state = contextExpansions.get(path)
-        ?? { lines: new Map<number, string>(), eofLine: null, version: 0 };
-      state.headings ??= headings;
+      const held = contextExpansions.get(path);
+      const state: ContextExpansionState = {
+        lines: held?.lines ?? new Map<number, string>(),
+        headings: held?.headings ?? headings,
+        eofLine: result.eof ? result.totalLines : held?.eofLine ?? null,
+        version: nextExpansionVersion(),
+      };
       const lines = result.lines ?? [];
       for (let index = 0; index < lines.length; index += 1) {
         state.lines.set(result.startLine + index, lines[index]);
       }
-      if (result.eof) state.eofLine = result.totalLines;
-      state.version = nextExpansionVersion();
-      contextExpansionVersion += 1;
       contextExpansions.set(path, state);
       error = null;
     } catch (err) {

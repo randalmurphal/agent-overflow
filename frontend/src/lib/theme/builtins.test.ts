@@ -189,7 +189,7 @@ describe('curated built-in themes', () => {
             codeTheme: spec.id,
           },
           themes: [],
-          revision: 1,
+          filesStamp: 'test',
         });
         expect(resolved.warnings, `${spec.id} in ${mode} mode`).toEqual([]);
         expect(resolved.code.id).toBe(spec.id);
@@ -210,7 +210,7 @@ describe('curated built-in themes', () => {
       mode: 'light',
       appearance: { uiTheme: BUILTIN_UI_THEME_ID, codeTheme: 'monokai' },
       themes: [],
-      revision: 1,
+      filesStamp: 'test',
     });
     expect(resolved.declarations.light.find((d) => d.key === 'code-block')?.value).toBe('#272822');
     expect(resolved.declarations.light.find((d) => d.key === 'syntax-keyword')?.value).toBe(
@@ -230,7 +230,7 @@ describe('curated built-in themes', () => {
         mode,
         appearance: { uiTheme: 'high-contrast', codeTheme: 'high-contrast' },
         themes: [],
-        revision: 1,
+        filesStamp: 'test',
       });
       expect(resolved.ui.id).toBe('high-contrast');
       expect(resolved.ui.fallback).toBe(false);

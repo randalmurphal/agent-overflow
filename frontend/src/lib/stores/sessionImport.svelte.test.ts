@@ -518,19 +518,26 @@ describe('progress folding', () => {
   });
 });
 
-// The results map is mutated in place — a clone per frame is thousands of
-// copies of a growing map on a real "Import all" — so the reactive signal is
-// a version counter and the tally is maintained incrementally. These pin the
-// bookkeeping that replaces the fold.
+// The results map is mutated in place (a clone per frame is thousands of
+// copies of a growing map on a real "Import all"), each row's reader wakes
+// for its own outcome, and the tally is maintained incrementally. These pin
+// the bookkeeping that replaces the fold.
 describe('per-row results and the tally', () => {
-  it('bumps the version on every stamp so readers can gate on it', async () => {
+  it('wakes a row reader for its own outcome, not for another row', async () => {
     await startRun();
-    expect(getSessionImportRun()?.resultsVersion).toBe(0);
-
-    applyImportProgress(frame({ completed: 1, id: 'claude:a', status: 'imported', threadIds: ['t1'] }));
-    expect(getSessionImportRun()?.resultsVersion).toBe(1);
-    applyImportProgress(frame({ completed: 2, id: 'codex:b', status: 'failed', error: 'boom' }));
-    expect(getSessionImportRun()?.resultsVersion).toBe(2);
+    const row = probeReactivity(() => getImportRowResult('claude:a')?.status);
+    try {
+      applyImportProgress(frame({ completed: 1, id: 'claude:a', status: 'imported', threadIds: ['t1'] }));
+      flushSync();
+      expect(row.latest).toBe('imported');
+      const seen = row.evaluations;
+      applyImportProgress(frame({ completed: 2, id: 'codex:b', status: 'failed', error: 'boom' }));
+      flushSync();
+      expect(row.evaluations).toBe(seen);
+      applyImportProgress(frame({ completed: 2, id: 'claude:a', status: 'failed', error: 'late' }));
+      flushSync();
+      expect(row.latest).toBe('failed');
+    } finally { row.dispose(); }
   });
 
   it('reads one row through the accessor, and nothing for a row not reported', async () => {

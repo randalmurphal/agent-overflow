@@ -116,11 +116,12 @@ export interface ResolveInput {
   /** Overridable for tests; defaults to {@link BUILTIN_THEMES}. */
   readonly builtins?: readonly ParsedTheme[];
   /**
-   * Bumps on ANY theme-file change. Part of the palette identity so consumers
-   * that cache rendered output (mermaid's SVG cache, the xterm bridge) redraw
-   * when a file is edited under a selection that did not change.
+   * A digest of the theme files' content, which moves on ANY theme-file
+   * change. Part of the palette identity so consumers that cache rendered
+   * output (mermaid's SVG cache, the xterm bridge) redraw when a file is
+   * edited under a selection that did not change.
    */
-  readonly revision: number;
+  readonly filesStamp: string;
 }
 
 export interface ResolvedThemeRef {
@@ -144,7 +145,7 @@ export interface ResolvedTheme {
    */
   readonly declarations: ResolvedDeclarations;
   /**
-   * `uiTheme|codeTheme|revision`. Consumers that must redraw on a palette
+   * `uiTheme|codeTheme|filesStamp`. Consumers that must redraw on a palette
    * change key on this.
    *
    * The MODE is deliberately absent. It is not forgotten: it already flows to
@@ -560,7 +561,7 @@ function warnModeInvariantSplits(
  * emission model and the safety gates.
  */
 export function resolveTheme(input: ResolveInput): ResolvedTheme {
-  const { mode, appearance, themes, revision } = input;
+  const { mode, appearance, themes, filesStamp } = input;
   const warnings: ThemeWarning[] = [];
   const catalog = buildThemeCatalog(themes, input.builtins ?? BUILTIN_THEMES);
 
@@ -605,7 +606,7 @@ export function resolveTheme(input: ResolveInput): ResolvedTheme {
 
   return {
     declarations,
-    paletteIdentity: `${ui.ref.id}|${code.ref.id}|${revision}`,
+    paletteIdentity: `${ui.ref.id}|${code.ref.id}|${filesStamp}`,
     windowBackground,
     warnings,
     ui: ui.ref,

@@ -238,7 +238,7 @@ describe('<ThemeSettings> — broken files', () => {
       mode: 'dark',
       appearance: { uiTheme: 'picked', codeTheme: 'github' },
       themes: getAppearanceThemes(),
-      revision: 1,
+      filesStamp: 'test',
     });
     const { getByTestId } = render(ThemeSettings);
     const items = [...getByTestId('settings-theme-warnings').querySelectorAll('li li')];
@@ -254,7 +254,7 @@ describe('<ThemeSettings> — broken files', () => {
       mode: 'dark',
       appearance: { uiTheme: 'ghost', codeTheme: 'github' },
       themes: [],
-      revision: 1,
+      filesStamp: 'test',
     });
     const { container, getByTestId } = render(ThemeSettings);
     expect(getByTestId('settings-theme-warnings').textContent).toContain('ghost');

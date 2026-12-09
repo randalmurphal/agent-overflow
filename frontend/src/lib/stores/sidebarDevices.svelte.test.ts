@@ -24,6 +24,20 @@ it('loads frontend exclusions before the first render and follows identity acros
   expect(store.sidebarDevices().some((device) => device.id === 'computer-id')).toBe(false);
 });
 
+it('hides a computer once its identity arrives naming an excluded UUID', async () => {
+  localStorage.setItem(KEY, JSON.stringify(['computer-id']));
+  const store = await import('./sidebarDevices.svelte');
+  const { stageBackend, resetStagedBackends } = await import('../../test/helpers/backends');
+  const { setBackendIdentityFromBootstrap } = await import('../transport/backendIdentity');
+  stageBackend({ id: 'lan', backendId: '', name: 'Workhorse' });
+  expect(store.sidebarBackendVisible('lan')).toBe(true);
+  expect(store.sidebarDevices().find((device) => device.backend === 'lan')?.visible).toBe(true);
+  setBackendIdentityFromBootstrap('computer-id', 'gen', 'Workhorse', 'lan');
+  expect(store.sidebarBackendVisible('lan')).toBe(false);
+  expect(store.sidebarDevices().find((device) => device.backend === 'lan')?.visible).toBe(false);
+  resetStagedBackends();
+});
+
 it('persists UUIDs locally and reacts to this frontend’s other windows without modifying transport', async () => {
   const store = await import('./sidebarDevices.svelte');
   const { stageBackend, resetStagedBackends } = await import('../../test/helpers/backends');

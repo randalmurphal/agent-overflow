@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import {
   dispatchKey,
   keybindingForCommand,
@@ -209,6 +210,19 @@ describe('keybindings store — dispatch', () => {
       { key: 'mod+shift+p', command: 'palette.open' },
     ]);
     expect(keybindingForCommand('palette.open')).toBe('mod+shift+p');
+  });
+
+  it('keybindingForCommand wakes a reader on a rebind', () => {
+    setKeybindingsForTest([{ key: 'mod+k', command: 'palette.open' }]);
+    let chord: string | null = null;
+    const stop = $effect.root(() => { $effect(() => { chord = keybindingForCommand('palette.open'); }); });
+    try {
+      flushSync();
+      expect(chord).toBe('mod+k');
+      setKeybindingsForTest([{ key: 'mod+o', command: 'palette.open' }]);
+      flushSync();
+      expect(chord).toBe('mod+o');
+    } finally { stop(); }
   });
 
   it('detects whether an event matches an allowed command binding without running it', () => {

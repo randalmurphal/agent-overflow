@@ -55,7 +55,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
           ],
         }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -87,7 +86,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
           ],
         }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -111,7 +109,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
       props: {
         request: request(),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve,
         onResolved: vi.fn(),
@@ -142,7 +139,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
         request: request(),
         access: 'offline',
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve,
         onResolved: vi.fn(),
@@ -178,7 +174,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
       props: {
         request: request(),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve,
         onResolved: vi.fn(),
@@ -201,7 +196,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
     const props = {
       request: request(),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -236,7 +230,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
       props: {
         request: request(),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve,
         onResolved: vi.fn(),
@@ -260,7 +253,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
     const props = {
       request: request(),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -277,22 +269,21 @@ describe('<ComposerPendingUserInputPanel>', () => {
     expect(onResolve).not.toHaveBeenCalled();
   });
 
-  it('uses submitSignal to submit a final custom answer from composer Enter', async () => {
+  it('submits a final custom answer from composer Enter', async () => {
     const onResolve = vi.fn<(response: UserInputResponse) => Promise<void>>(async () => {});
     const props = {
       request: request({ questions: [{ id: 'name', header: 'Name', question: 'Name?' }] }),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
       onError: vi.fn(),
       threadId: 'thread-1',
     };
-    const { rerender } = render(ComposerPendingUserInputPanel, { props });
+    const { component, rerender } = render(ComposerPendingUserInputPanel, { props });
 
     await rerender({ ...props, customAnswer: 'Alex' });
-    await rerender({ ...props, customAnswer: 'Alex', submitSignal: 1 });
+    await component.advanceOrSubmit();
 
     expect(onResolve).toHaveBeenCalledTimes(1);
     expect(onResolve.mock.calls[0][0].answers).toEqual({ name: 'Alex' });
@@ -324,7 +315,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
       props: {
         request: request({ questions }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -357,7 +347,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
           ],
         }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -396,7 +385,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
           ],
         }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -434,7 +422,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
       props: {
         request: request(),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -481,7 +468,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
           ],
         }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -506,7 +492,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
     const props = {
       request: request(),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -549,7 +534,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
         ],
       }),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -581,7 +565,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
           ],
         }),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -605,7 +588,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
       props: {
         request: request(),
         customAnswer: '',
-        submitSignal: 0,
         setCustomAnswerText: vi.fn(),
         onResolve: vi.fn(),
         onResolved: vi.fn(),
@@ -630,7 +612,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
         ],
       }),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve: vi.fn(),
       onResolved: vi.fn(),
@@ -671,7 +652,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
         ],
       }),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -702,7 +682,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
         ],
       }),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -710,15 +689,15 @@ describe('<ComposerPendingUserInputPanel>', () => {
       threadId: 'thread-1',
       collapsed: false,
     };
-    const { getByTestId, getByText, rerender } = render(ComposerPendingUserInputPanel, { props });
+    const { component, getByTestId, getByText, rerender } = render(ComposerPendingUserInputPanel, { props });
 
     await fireEvent.click(getByTestId('user-input-option-1')); // answer Q1 only
     await rerender({ ...props, collapsed: true });
-    await rerender({ ...props, collapsed: true, submitSignal: 1 });
+    await component.advanceOrSubmit();
 
     expect(onResolve).not.toHaveBeenCalled();
 
-    await rerender({ ...props, collapsed: false, submitSignal: 1 });
+    await rerender({ ...props, collapsed: false });
     expect(getByText('Q1')).toBeTruthy(); // still on Q1 — no hidden advance
   });
 
@@ -727,7 +706,6 @@ describe('<ComposerPendingUserInputPanel>', () => {
     const props = {
       request: request(),
       customAnswer: '',
-      submitSignal: 0,
       setCustomAnswerText: vi.fn(),
       onResolve,
       onResolved: vi.fn(),
@@ -735,11 +713,11 @@ describe('<ComposerPendingUserInputPanel>', () => {
       threadId: 'thread-1',
       collapsed: false,
     };
-    const { getByTestId, rerender } = render(ComposerPendingUserInputPanel, { props });
+    const { component, getByTestId, rerender } = render(ComposerPendingUserInputPanel, { props });
 
     await fireEvent.click(getByTestId('user-input-option-2')); // complete (single question)
     await rerender({ ...props, collapsed: true });
-    await rerender({ ...props, collapsed: true, submitSignal: 1 });
+    await component.advanceOrSubmit();
 
     expect(onResolve).toHaveBeenCalledTimes(1);
     expect(onResolve.mock.calls[0][0].answers).toEqual({ framework: 'Svelte' });

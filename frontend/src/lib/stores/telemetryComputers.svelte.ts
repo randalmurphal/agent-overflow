@@ -1,8 +1,7 @@
 // Frontend-only choices; a thread focus change never retargets telemetry.
-import { getAttachedBackends, backendConnecting, backendDisplayName, backendReachable, backendStarting } from './attachedBackends.svelte';
+import { getAttachedBackends, backendComputerId, backendConnecting, backendDisplayName, backendReachable, backendStarting } from './attachedBackends.svelte';
 import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from './frontendStorage';
 import { SELECTED_BACKEND_KEY } from './selectedBackend.svelte';
-import { onBackendIdentity } from '../transport/backendIdentity';
 import type { BackendKey } from '../transport/backendKey';
 import { pageGrantsKnownTracked } from '../transport/scopes';
 
@@ -15,14 +14,12 @@ function read(kind: TelemetryKind): string[] | null {
 }
 let usage = $state.raw(read('usage'));
 let system = $state.raw(read('system'));
-let identityRevision = $state(0);
-onBackendIdentity(() => { identityRevision++; });
 onFrontendValueChanged(keys.usage, () => { usage = read('usage'); });
 onFrontendValueChanged(keys.system, () => { system = read('system'); });
 
-/** The stored id of a computer: stable across the addresses it is reached at. */
-function telemetryId(computer: { id: BackendKey; backendId: string; home: boolean }): string {
-  return computer.backendId || (computer.home ? '@local' : computer.id);
+/** The stored id of a computer: stable across the addresses it is reached at. Reactive. */
+function telemetryId(computer: { id: BackendKey; home: boolean }): string {
+  return backendComputerId(computer.id) || (computer.home ? '@local' : computer.id);
 }
 /**
  * The chosen computers, or null for the default.
@@ -35,7 +32,6 @@ function telemetryId(computer: { id: BackendKey; backendId: string; home: boolea
 export function telemetrySelection(kind: TelemetryKind): readonly string[] | null {
   if (kind === 'usage') return usage;
   if (system === null || !pageGrantsKnownTracked()) return system;
-  void identityRevision;
   const chosen = system;
   return getAttachedBackends().some((computer) => chosen.includes(telemetryId(computer)) || (computer.home && chosen.includes('@local')))
     ? system : null;
@@ -53,7 +49,6 @@ export function setTelemetrySelection(kind: TelemetryKind, next: readonly string
 }
 
 export function telemetryComputers(kind: TelemetryKind) {
-  void identityRevision;
   const computers = getAttachedBackends();
   const selection = telemetrySelection(kind);
   const preferred = readFrontendValue(SELECTED_BACKEND_KEY);

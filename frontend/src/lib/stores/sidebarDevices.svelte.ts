@@ -1,10 +1,9 @@
 // Sidebar visibility belongs to this frontend. Exclusions use computer UUIDs,
 // never mutable route slots; newly paired computers are visible by default.
-import { onBackendIdentity } from '../transport/backendIdentity';
 import type { BackendKey } from '../transport/backendKey';
 import type { Thread } from '../types/models';
 import { computerConnectionDetailsAvailable } from './computerConnectionDetails';
-import { backendDisplayName, backendOfflineLabel, getAttachedBackends, threadMachine } from './attachedBackends.svelte';
+import { backendComputerId, backendDisplayName, backendOfflineLabel, getAttachedBackends, threadMachine } from './attachedBackends.svelte';
 import { computerCatalogPending } from './sidebarCatalogs';
 import { catalogReadServable } from './computerRows';
 import { getTransportStatusFor } from './transportStatus.svelte';
@@ -21,22 +20,18 @@ function readHidden(): ReadonlySet<string> {
   ) : []);
 }
 let hidden = $state.raw(readHidden());
-let identityRevision = $state(0);
-onBackendIdentity(() => { identityRevision++; });
 onFrontendValueChanged(KEY, () => { hidden = readHidden(); });
 
 const hiddenRoutes = $derived.by(() => {
-  void identityRevision;
   // A build without remote access offers no filter, so a stored exclusion
   // must not hide projects the person has no control to show again.
   if (!remoteAccessAvailable()) return new Set<BackendKey>();
-  return new Set(getAttachedBackends().filter((entry) => entry.backendId && hidden.has(entry.backendId)).map((entry) => entry.id));
+  return new Set(getAttachedBackends().filter((entry) => hidden.has(backendComputerId(entry.id))).map((entry) => entry.id));
 });
 const devices = $derived.by(() => {
-  void identityRevision;
   const seen = new Set<string>();
   return getAttachedBackends().flatMap((entry) => {
-    const id = entry.backendId;
+    const id = backendComputerId(entry.id);
     const key = id || `unknown:${entry.id}`;
     if (seen.has(key)) return [];
     seen.add(key);

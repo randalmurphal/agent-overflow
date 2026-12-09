@@ -175,7 +175,6 @@ function evictEpoch(threadId: string): number {
 // `baseGenerations`.
 let generation = $state(0);
 let evictionGeneration = $state(0);
-let resetGeneration = $state(0);
 let nextBaseVersion = 0;
 const baseGenerations = new SvelteMap<string, number>();
 const baseEntryCounts = new Map<string, number>();
@@ -854,9 +853,8 @@ export function getSpansForLine(
   return painted?.lookup(file.path, line) ?? null;
 }
 
-/** Subscribe the running reaction to `base`'s entry, and to a test reset. */
+/** Subscribe the running reaction to `base`'s entry. */
 function trackBase(base: string): void {
-  void resetGeneration;
   void baseGenerations.get(base);
 }
 
@@ -1142,7 +1140,6 @@ export function resetDiffSpanCacheForTest(): void {
   totalBytes = 0;
   generation = 0;
   evictionGeneration += 1;
-  resetGeneration += 1;
 }
 
 /** Test-only inspection. */

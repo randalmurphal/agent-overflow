@@ -31,7 +31,6 @@
   interface Props {
     request: UserInputRequest;
     customAnswer: string;
-    submitSignal: number;
     setCustomAnswerText: (value: string) => void;
     onResolve: (response: UserInputResponse) => Promise<void>;
     onResolved: () => void;
@@ -60,7 +59,6 @@
   let {
     request,
     customAnswer,
-    submitSignal,
     setCustomAnswerText,
     onResolve,
     onResolved,
@@ -80,7 +78,6 @@
   let answers: UserInputAnswers = $state(createUserInputAnswers());
   let customAnswers: Record<string, string> = $state.raw(Object.create(null));
   let responding = $state(false);
-  let handledSubmitSignal = $state(0);
   let autoAdvanceTimer: ReturnType<typeof setTimeout> | undefined;
 
   const question = $derived(request.questions[index]);
@@ -118,15 +115,6 @@
     });
     if (!value.trim() && !previousCustomAnswer.trim()) return;
     answers = setCustomAnswer(untrack(() => answers), activeQuestion, value);
-  });
-
-  $effect(() => {
-    const signal = submitSignal;
-    if (signal === handledSubmitSignal) return;
-    handledSubmitSignal = signal;
-    if (signal > 0) {
-      void advanceOrSubmit();
-    }
   });
 
   function clearAutoAdvanceTimer(): void {
@@ -303,7 +291,8 @@
     }
   }
 
-  async function advanceOrSubmit(): Promise<void> {
+  /** The composer's Enter: the next question, or the answers once complete. */
+  export async function advanceOrSubmit(): Promise<void> {
     if (!question || responding || !hasAnswer(answers, question)) return;
     // While collapsed the body is hidden, so never advance to a question the
     // user can't see — only submit (a no-op unless every answer is complete).

@@ -3,7 +3,7 @@ import {
   getAppearance,
   getAppearanceFileWarnings,
   getAppearanceLoadError,
-  getAppearanceRevision,
+  getAppearanceFilesStamp,
   getAppearanceThemes,
   getThemeDirectory,
   getThemeParseWarnings,
@@ -65,8 +65,8 @@ afterEach(() => {
 });
 
 describe('loadAppearance', () => {
-  it('parses the files, adopts the selection, and bumps the revision', async () => {
-    const before = getAppearanceRevision();
+  it('parses the files, adopts the selection, and moves the files stamp', async () => {
+    const before = getAppearanceFilesStamp();
     await loadAppearance();
 
     expect(isAppearanceLoaded()).toBe(true);
@@ -80,7 +80,7 @@ describe('loadAppearance', () => {
       windowBackground: '',
     });
     expect(getAppearanceThemes().map((theme) => theme.name)).toEqual(['Nord']);
-    expect(getAppearanceRevision()).toBeGreaterThan(before);
+    expect(getAppearanceFilesStamp()).not.toBe(before);
   });
 
   it('mirrors the selection into localStorage as this client’s durable copy', async () => {
@@ -297,27 +297,28 @@ describe('loadAppearance — concurrency', () => {
   });
 });
 
-describe('revision', () => {
-  it('does not bump on a boot with no user themes', async () => {
+describe('files stamp', () => {
+  it('does not move on a boot with no user themes', async () => {
+    const before = getAppearanceFilesStamp();
     setBindingMock('GetThemeFiles', async () =>
       files({ themes: [], appearance: { mode: 'system', uiTheme: 'default', codeTheme: 'github' } }),
     );
     await loadAppearance();
-    // Every bump remounts every mermaid diagram and re-atlases every terminal.
-    expect(getAppearanceRevision()).toBe(0);
+    // Every move remounts every mermaid diagram and re-atlases every terminal.
+    expect(getAppearanceFilesStamp()).toBe(before);
   });
 
-  it('does not bump for an answer that changed no file', async () => {
+  it('does not move for an answer that changed no file', async () => {
     await loadAppearance();
-    const before = getAppearanceRevision();
+    const before = getAppearanceFilesStamp();
     await loadAppearance();
     await loadAppearance();
-    expect(getAppearanceRevision()).toBe(before);
+    expect(getAppearanceFilesStamp()).toBe(before);
   });
 
-  it('bumps when a file’s content actually moves', async () => {
+  it('moves when a file’s content actually moves', async () => {
     await loadAppearance();
-    const before = getAppearanceRevision();
+    const before = getAppearanceFilesStamp();
     setBindingMock('GetThemeFiles', async () =>
       files({
         themes: [
@@ -326,16 +327,16 @@ describe('revision', () => {
       }),
     );
     await loadAppearance();
-    expect(getAppearanceRevision()).toBe(before + 1);
+    expect(getAppearanceFilesStamp()).not.toBe(before);
   });
 
-  it('does not bump for a selection change, which moves the identity itself', async () => {
+  it('does not move for a selection change, which moves the identity itself', async () => {
     await loadAppearance();
-    const before = getAppearanceRevision();
+    const before = getAppearanceFilesStamp();
     await setAppearance({ uiTheme: 'default' });
     // The palette identity already moves through its uiTheme component; a
-    // second bump would charge one pick two remounts.
-    expect(getAppearanceRevision()).toBe(before);
+    // second move would charge one pick two remounts.
+    expect(getAppearanceFilesStamp()).toBe(before);
   });
 });
 
