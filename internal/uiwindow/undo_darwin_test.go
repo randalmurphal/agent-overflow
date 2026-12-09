@@ -176,9 +176,13 @@ func TestNativeUndoBoundReappliedOnNavigation(t *testing.T) {
 	}))
 }
 
-// TestNativeUndoBoundCapsWebKitEdits types more separate edits than the bound
-// into the window's WKWebView and checks the undo stack the shell page and a
-// browser-pane-hosted page share keeps no more than the bound.
+// TestNativeUndoBoundCapsWebKitEdits checks that the levelsOfUndo New sets
+// bounds the steps WebKit records: the shell page and a browser-pane-hosted
+// page record on the window's undo manager, and a bound on that manager
+// trims their recorded edits. It types past a small bound of its own rather
+// than past undoLevels: a hidden window's page runs in the background
+// scheduling tier, where each edit's round trip took about half a second on
+// the macOS CI runner.
 func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 	native := nativeWindow(t, nativeWindows.beforeRun)
 	waitfor.Until(t, "the bound", onMain(func() bool { return undoprobe.Levels(native) == undoLevels }))
@@ -186,11 +190,16 @@ func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 	if !application.InvokeSyncWithResult(func() bool { return undoprobe.HostedSharesUndo(native) }) {
 		t.Fatal("a WKWebView nested in the window, as the browser pane hosts pages, does not use the window's undo manager")
 	}
-	// Start from an empty stack so earlier tests' navigations cannot count.
-	application.InvokeSync(func() { undoprobe.Drain(native) })
+	const bound = 10
+	application.InvokeSync(func() {
+		// Start from an empty stack so earlier tests' navigations cannot count.
+		undoprobe.Drain(native)
+		undoprobe.SetLevels(native, bound)
+	})
+	t.Cleanup(func() { application.InvokeSync(func() { undoprobe.SetLevels(native, undoLevels) }) })
 
-	// Every edit is one group, so a few past the bound show it.
-	const edits = undoLevels + 20
+	// Every edit is one group, so typing past the bound shows it.
+	const edits = 2 * bound
 	type typed struct {
 		timing string
 		err    error
@@ -209,7 +218,7 @@ func TestNativeUndoBoundCapsWebKitEdits(t *testing.T) {
 		t.Fatalf("timed out typing edits: %s", application.InvokeSyncWithResult(undoprobe.Progress))
 	}
 	depth := application.InvokeSyncWithResult(func() int { return undoprobe.Drain(native) })
-	if depth != undoLevels {
-		t.Fatalf("undo stack after %d separate edits holds %d steps, want the bound %d", edits, depth, undoLevels)
+	if depth != bound {
+		t.Fatalf("undo stack after %d separate edits holds %d steps, want the bound %d", edits, depth, bound)
 	}
 }

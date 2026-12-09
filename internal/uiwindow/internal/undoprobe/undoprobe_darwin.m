@@ -66,9 +66,8 @@ static const NSTimeInterval stallLimit = 15;
 // application event and wait until the undo group the edit opened has
 // closed. AppKit closes an open group at the end of each event it
 // dispatches, as it does after every real keystroke, so every edit is
-// exactly one group. The close notification starts the next edit rather
-// than a polling timer: a hidden background app's timers can be coalesced
-// to seconds.
+// exactly one group. The close notification starts the next edit, so a
+// run spends no time polling.
 @interface AOEditRun : NSObject
 @end
 
@@ -89,7 +88,6 @@ static const NSTimeInterval stallLimit = 15;
   NSTimeInterval _inScript;
   NSTimeInterval _inGroupClose;
   NSDate *_closeSince;
-  id<NSObject> _activity;
 }
 
 // aoCurrentRun is the run in progress, for aoUndoProbeProgress.
@@ -123,9 +121,6 @@ static __weak AOEditRun *aoCurrentRun;
     [self checkStall];
   });
   dispatch_resume(_watchdog);
-  // Keep App Nap from throttling the run in this hidden, background app.
-  _activity = [[NSProcessInfo processInfo] beginActivityWithOptions:NSActivityUserInitiated | NSActivityLatencyCritical
-                                                             reason:@"uiwindow undo probe typing edits"];
   _started = [NSDate date];
   aoCurrentRun = self;
   [self typeNext];
@@ -253,7 +248,6 @@ static __weak AOEditRun *aoCurrentRun;
   _finished = YES;
   dispatch_source_cancel(_watchdog);
   [[NSNotificationCenter defaultCenter] removeObserver:_observer];
-  [[NSProcessInfo processInfo] endActivity:_activity];
   aoUndoProbeEditsDone(_handle, failure == nil ? NULL : strdup([failure UTF8String]), strdup([[self timing] UTF8String]));
 }
 
