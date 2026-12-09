@@ -368,7 +368,7 @@ func (p *Parser) parseModelFallbackEvent(
 	}
 	originalModel := boundedClaudeFallbackField(
 		readRawStringAny(raw, "original_model", "originalModel"), maxClaudeFallbackModelRunes)
-	reason := truncate(strings.TrimSpace(readRawString(raw["content"])), maxClaudeFallbackReasonRunes)
+	reason := stringsx.TruncateRunes(strings.TrimSpace(readRawString(raw["content"])), maxClaudeFallbackReasonRunes, "...")
 	if reason == "" {
 		reason = fallbackReasonFallbackCopy(subtype, originalModel, fallbackModel)
 	}
@@ -379,7 +379,7 @@ func (p *Parser) parseModelFallbackEvent(
 		"reason":                 reason,
 		"trigger":                boundedClaudeFallbackField(readRawStringAny(raw, "trigger"), maxClaudeFallbackLabelRunes),
 		"apiRefusalCategory":     boundedClaudeFallbackField(readRawStringAny(raw, "api_refusal_category", "apiRefusalCategory"), maxClaudeFallbackLabelRunes),
-		"apiRefusalExplanation":  truncate(readRawStringAny(raw, "api_refusal_explanation", "apiRefusalExplanation"), maxClaudeFallbackExplanationRunes),
+		"apiRefusalExplanation":  stringsx.TruncateRunes(readRawStringAny(raw, "api_refusal_explanation", "apiRefusalExplanation"), maxClaudeFallbackExplanationRunes, "..."),
 		"refusedUserMessageUuid": boundedClaudeFallbackField(readRawStringAny(raw, "refused_user_message_uuid", "refusedUserMessageUuid"), maxClaudeFallbackIDRunes),
 	}
 	// model_consent_fallback's own two fields: WHICH consent choice the
@@ -453,10 +453,10 @@ func parseModelRefusalNoFallbackEvent(
 		readRawStringAny(raw, "original_model", "originalModel"), maxClaudeFallbackModelRunes)
 	category := boundedClaudeFallbackField(
 		readRawStringAny(raw, "api_refusal_category", "apiRefusalCategory"), maxClaudeFallbackLabelRunes)
-	explanation := truncate(
-		readRawStringAny(raw, "api_refusal_explanation", "apiRefusalExplanation"), maxClaudeFallbackExplanationRunes)
+	explanation := stringsx.TruncateRunes(
+		readRawStringAny(raw, "api_refusal_explanation", "apiRefusalExplanation"), maxClaudeFallbackExplanationRunes, "...")
 
-	summary := truncate(strings.TrimSpace(readRawString(raw["content"])), maxClaudeFallbackReasonRunes)
+	summary := stringsx.TruncateRunes(strings.TrimSpace(readRawString(raw["content"])), maxClaudeFallbackReasonRunes, "...")
 	if summary == "" {
 		named := originalModel
 		if named == "" {
@@ -635,9 +635,10 @@ func parsePermissionDeniedEvent(
 		readRawStringAny(raw, "agent_id", "agentId"), maxClaudePermissionIDRunes)
 	reasonType := boundedClaudeFallbackField(
 		readRawStringAny(raw, "decision_reason_type", "decisionReasonType"), maxClaudeFallbackLabelRunes)
-	reason := truncate(
-		readRawStringAny(raw, "decision_reason", "decisionReason"), maxClaudePermissionReasonRunes)
-	message := truncate(readRawStringAny(raw, "message"), maxClaudePermissionReasonRunes)
+	reason := stringsx.TruncateRunes(
+		readRawStringAny(raw, "decision_reason", "decisionReason"), maxClaudePermissionReasonRunes, "...")
+
+	message := stringsx.TruncateRunes(readRawStringAny(raw, "message"), maxClaudePermissionReasonRunes, "...")
 
 	// The detail line prefers `decision_reason` (the deciding component's
 	// own words) over `message` (the sentence handed to the MODEL, which
@@ -777,7 +778,7 @@ func parsePermissionRetryEvent(
 	line []byte,
 ) ([]provider.ProviderEvent, error) {
 	commands := normalizePermissionRetryCommands(raw["commands"])
-	summary := truncate(strings.TrimSpace(readRawString(raw["content"])), maxClaudePermissionReasonRunes)
+	summary := stringsx.TruncateRunes(strings.TrimSpace(readRawString(raw["content"])), maxClaudePermissionReasonRunes, "...")
 	if summary == "" {
 		if len(commands) == 0 {
 			summary = "Retrying — a permission-mode change allowed previously-denied commands"
@@ -1865,7 +1866,7 @@ func normalizeMCPServerErrors(errs []provider.MCPServerError) []provider.MCPServ
 		out = append(out, provider.MCPServerError{
 			Name:    name,
 			Type:    boundedClaudeFallbackField(e.Type, maxClaudeFallbackLabelRunes),
-			Message: truncate(strings.TrimSpace(e.Message), maxClaudeMCPServerErrorMessageRunes),
+			Message: stringsx.TruncateRunes(strings.TrimSpace(e.Message), maxClaudeMCPServerErrorMessageRunes, "..."),
 		})
 	}
 	if len(out) == 0 {

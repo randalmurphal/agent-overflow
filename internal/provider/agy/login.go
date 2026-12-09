@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/workgroup"
 )
 
@@ -132,7 +133,7 @@ func StartLogin(ctx context.Context, cfg LoginConfig) (*LoginSession, error) {
 		return session, nil
 	case err := <-session.waitDone:
 		_ = session.Close()
-		detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonBlank(tail.summary(), proc.StderrTail())))
+		detail := strings.TrimSpace(provider.SanitizeChildStderr(stringsx.FirstNonBlank(tail.summary(), proc.StderrTail())))
 		if detail != "" {
 			return nil, fmt.Errorf("agy login exited before providing a sign-in link: %s", detail)
 		}
@@ -173,7 +174,7 @@ func (s *LoginSession) SubmitCode(ctx context.Context, pasted string) error {
 	select {
 	case err := <-s.waitDone:
 		if err != nil {
-			detail := strings.TrimSpace(provider.SanitizeChildStderr(firstNonBlank(s.proc.StderrTail(), s.outputTail.summary())))
+			detail := strings.TrimSpace(provider.SanitizeChildStderr(stringsx.FirstNonBlank(s.proc.StderrTail(), s.outputTail.summary())))
 			if detail != "" {
 				return fmt.Errorf("agy login failed: %s", detail)
 			}

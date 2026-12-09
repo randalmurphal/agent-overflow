@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/stringsx"
 )
 
 // ForgeActionError is a forge failure as the user reads it: one sentence
@@ -186,7 +187,7 @@ func explainForgeError(ref RepoReference, name string, action ForgeAction, err e
 	case errors.As(err, &kept):
 		reason := trimSentence(kept.Err.Error())
 		if errors.As(kept.Err, &status) {
-			reason = firstNonBlank(trimSentence(forgeBodyMessage(status.Body)), fmt.Sprintf("HTTP %d", status.Status))
+			reason = stringsx.FirstNonBlank(trimSentence(forgeBodyMessage(status.Body)), fmt.Sprintf("HTTP %d", status.Status))
 		}
 		return wrap(ForgeErrorForge, fmt.Sprintf("Merged %s, but %s kept the branch %s: %s", name, labels.name, kept.Branch, reason))
 	case errors.As(err, &setup):
@@ -296,7 +297,7 @@ func refusalSentence(refused *forgeapi.RefusalError, labels forgeLabelSet, ref R
 	if refused.Step == forgeapi.RefusalStepProbe {
 		return ForgeErrorTransient, fmt.Sprintf("%s refused to %s %s (HTTP 401), so nothing was changed, and checking the `%s` login failed: %s. Try again in a moment.", labels.name, action, name, labels.binary, reason)
 	}
-	host := firstNonBlank(ref.Host, labels.publicHost)
+	host := stringsx.FirstNonBlank(ref.Host, labels.publicHost)
 	return ForgeErrorSetup, fmt.Sprintf("%s refused the `%s` login's token (HTTP 401), so it did not %s %s, and reading the login again failed: %s. Run `%s auth status --hostname %s` to check the login, then try again.", labels.name, labels.binary, action, name, reason, labels.binary, host)
 }
 

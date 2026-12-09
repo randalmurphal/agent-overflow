@@ -31,3 +31,15 @@ func FirstNonEmptyTrimmed(values ...string) string {
 	}
 	return ""
 }
+
+// FirstNonBlank returns the first value that is not blank after TrimSpace,
+// unchanged: unlike FirstNonEmptyTrimmed it keeps the value's own
+// whitespace. Returns "" if every value is blank.
+func FirstNonBlank(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}

@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // The launcher's half of a page's popups (popup.go). Every function here
@@ -169,7 +171,7 @@ func (h *Host) newWindowRequested(opener *hostPage, args *iNewWindowRequestedEve
 		h.config.Logf("browser host: page %s: %v", opener.id, err)
 	}
 	uri := strings.ToValidUTF8(rawURI, "\uFFFD")
-	prefix := truncateUTF8(uri, MaxPopupURLBytes)
+	prefix := stringsx.ClipRunes(uri, MaxPopupURLBytes)
 	if len(prefix) < len(uri) {
 		prefix = strings.Clone(prefix)
 	}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub's merge readiness, merge options and forge events, derived from
@@ -325,7 +327,7 @@ func (in githubMergeInputs) conditions(status string) (blockers, settled []Merge
 	var counted, approvedBy, changesBy []string
 	var changeRequests []ChangeRequest
 	for _, review := range in.pull.LatestOpinionatedReviews.Nodes {
-		name := firstNonBlank(review.Author.Name, review.Author.Login)
+		name := stringsx.FirstNonBlank(review.Author.Name, review.Author.Login)
 		switch strings.ToUpper(review.State) {
 		case "APPROVED":
 			approvedBy = append(approvedBy, name)
@@ -713,7 +715,7 @@ func githubReviewEvents(items []githubTimelineItemRaw) []ReviewEvent {
 		case "ReviewRequestedEvent":
 			event.Kind = EventReviewRequested
 			if reviewer := item.RequestedReviewer; reviewer != nil {
-				event.Ref = firstNonBlank(reviewer.Login, reviewer.CombinedSlug)
+				event.Ref = stringsx.FirstNonBlank(reviewer.Login, reviewer.CombinedSlug)
 			}
 		default:
 			continue

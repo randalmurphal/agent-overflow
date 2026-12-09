@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 // command_result.go: the persisted row for a slash command the provider CLI
@@ -88,7 +89,7 @@ func BuildCommandResultRowWithAgentResult(
 }
 
 func buildCommandResultRow(text string, agentResult *provider.CommandAgentResultMeta) (CommandResultRow, error) {
-	preview := truncateRunes(text, commandResultInlineRunes)
+	preview := stringsx.TruncateRunes(text, commandResultInlineRunes, "...")
 	truncated := preview != text
 	meta := commandResultMeta{
 		Kind:        itemKindCommandResult,
@@ -221,9 +222,9 @@ func sanitizeCommandAgentResult(source *provider.CommandAgentResultMeta) *provid
 		return nil
 	}
 	clean := &provider.CommandAgentResultMeta{
-		LaunchID:   truncateRunes(strings.TrimSpace(source.LaunchID), commandAgentResultLaunchRunes),
-		SourceKind: truncateRunes(strings.TrimSpace(source.SourceKind), commandAgentResultKindRunes),
-		SourceName: truncateRunes(strings.TrimSpace(source.SourceName), commandAgentResultNameRunes),
+		LaunchID:   stringsx.TruncateRunes(strings.TrimSpace(source.LaunchID), commandAgentResultLaunchRunes, "..."),
+		SourceKind: stringsx.TruncateRunes(strings.TrimSpace(source.SourceKind), commandAgentResultKindRunes, "..."),
+		SourceName: stringsx.TruncateRunes(strings.TrimSpace(source.SourceName), commandAgentResultNameRunes, "..."),
 	}
 	if clean.LaunchID == "" || clean.SourceKind == "" || clean.SourceName == "" {
 		return nil

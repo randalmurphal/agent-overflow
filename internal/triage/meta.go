@@ -237,7 +237,7 @@ func ExtractThinkingMeta(content string) ThinkingMeta {
 	return ThinkingMeta{
 		// Rough token estimate: runes / 4.
 		TokenCount: utf8.RuneCountInString(content) / 4,
-		Preview:    truncateRunes(content, metaPreviewRunes),
+		Preview:    stringsx.TruncateRunes(content, metaPreviewRunes, "..."),
 	}
 }
 
@@ -247,7 +247,7 @@ func ExtractThinkingMeta(content string) ThinkingMeta {
 // data blob.
 func ExtractCompactionMeta(summary string) CompactionMeta {
 	return CompactionMeta{
-		SummaryPreview: truncateRunes(summary, metaPreviewRunes),
+		SummaryPreview: stringsx.TruncateRunes(summary, metaPreviewRunes, "..."),
 		SummaryChars:   utf8.RuneCountInString(summary),
 	}
 }

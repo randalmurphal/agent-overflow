@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/stringsx"
 )
 
 // GitHub's management actions (ForgeManager) and the Details read they
@@ -415,7 +416,7 @@ func (f *githubForge) SetPRLabels(ctx context.Context, ref PRReference, change P
 	}
 	for i, label := range change.Add {
 		if i >= len(raw.Nodes) || raw.Nodes[i] == nil || raw.Nodes[i].Typename != "Label" || raw.Nodes[i].Repository == nil || raw.Nodes[i].Repository.ID != raw.Repository.ID {
-			return &ForgeActionError{Kind: ForgeErrorNotFound, Message: fmt.Sprintf("The label %s is not one of %s's labels. Search the labels again.", firstNonBlank(label.Name, label.ID), ref.Project())}
+			return &ForgeActionError{Kind: ForgeErrorNotFound, Message: fmt.Sprintf("The label %s is not one of %s's labels. Search the labels again.", stringsx.FirstNonBlank(label.Name, label.ID), ref.Project())}
 		}
 	}
 	pullID := raw.Repository.PullRequest.ID

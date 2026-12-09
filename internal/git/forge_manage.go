@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/stringsx"
 )
 
 // Managing a PR: its title and description, reviewers, assignees and
@@ -229,7 +230,7 @@ func (c PRLabelChange) Validate() error {
 		case strings.TrimSpace(key) == "":
 			return fmt.Errorf("label %q carries no id", label.Name)
 		case seen[key]:
-			return fmt.Errorf("label %s is named twice", firstNonBlank(label.Name, key))
+			return fmt.Errorf("label %s is named twice", stringsx.FirstNonBlank(label.Name, key))
 		}
 		seen[key] = true
 	}

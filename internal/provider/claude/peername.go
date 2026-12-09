@@ -3,6 +3,8 @@ package claude
 import (
 	"strings"
 	"unicode"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // peername.go — the peer-visible session name.
@@ -76,7 +78,9 @@ func SanitizePeerSessionName(name string) string {
 		}
 		b.WriteRune(r)
 	}
-	return strings.TrimSpace(truncateRunes(b.String(), MaxPeerSessionNameRunes))
+	// No ellipsis: the cut mirrors the CLI's own `.slice(0, 200)`, so the
+	// name AO records stays identical to the name the session registers.
+	return strings.TrimSpace(stringsx.TruncateRunes(b.String(), MaxPeerSessionNameRunes, ""))
 }
 
 // PeerSessionNameUsableAsArg reports whether a SANITIZED peer name can be
@@ -112,24 +116,4 @@ func isPeerNameSeparatorRune(r rune) bool {
 		return true
 	}
 	return unicode.In(r, unicode.Cc, unicode.Cf)
-}
-
-// truncateRunes cuts to at most n code points without splitting one.
-//
-// Unlike `truncate` (json_helpers.go) it appends NO ellipsis: this cut
-// mirrors the CLI's own `.slice(0, 200)`, and a trailing "…" would make the
-// name AO records differ from the name the session registers — which is the
-// one thing this whole file exists to keep identical.
-func truncateRunes(s string, n int) string {
-	if n <= 0 {
-		return ""
-	}
-	count := 0
-	for i := range s {
-		if count == n {
-			return s[:i]
-		}
-		count++
-	}
-	return s
 }

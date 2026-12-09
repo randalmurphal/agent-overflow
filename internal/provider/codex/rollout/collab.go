@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/stringsx"
 )
 
 // Collab-agent records in a PARENT rollout.
@@ -457,14 +458,14 @@ func (c *converter) applyCollabEnd(env envelope, kind collabEndKind) {
 		what:     "collab agent result",
 		enrich:   toolEnrichment{extra: map[string]any{}},
 	}
-	agent := firstNonBlank(p.NewAgentNickname, p.ReceiverAgentNickname)
+	agent := stringsx.FirstNonBlank(p.NewAgentNickname, p.ReceiverAgentNickname)
 	if agent != "" {
 		ev.enrich.extra["agentNickname"] = agent
 	}
-	if role := firstNonBlank(p.NewAgentRole, p.ReceiverAgentRole); role != "" {
+	if role := stringsx.FirstNonBlank(p.NewAgentRole, p.ReceiverAgentRole); role != "" {
 		ev.enrich.extra["agentRole"] = role
 	}
-	if childID := firstNonBlank(p.NewThreadID, p.ReceiverThreadID); childID != "" {
+	if childID := stringsx.FirstNonBlank(p.NewThreadID, p.ReceiverThreadID); childID != "" {
 		ev.enrich.extra["agentThreadId"] = childID
 	}
 	if p.Prompt != "" {

@@ -9,7 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // A pane page's downloads are the launcher's. WebView2's own download
@@ -170,7 +171,7 @@ func readDownloadAddress(uri string, err error) downloadAddress {
 	if err != nil || uri == "" {
 		return downloadAddress{}
 	}
-	shown := truncateUTF8(uri, maxDownloadURIBytes)
+	shown := stringsx.ClipRunes(uri, maxDownloadURIBytes)
 	if len(shown) < len(uri) {
 		shown = strings.Clone(shown)
 	}
@@ -184,7 +185,7 @@ func readDownloadAddress(uri string, err error) downloadAddress {
 // snapshot then carries the name alone, and a completed one says why it
 // names no file (DownloadPathTooLongReason).
 func (r DownloadReport) Encode() (string, error) {
-	r.Name = truncateUTF8(r.Name, maxDownloadNameBytes)
+	r.Name = stringsx.ClipRunes(r.Name, maxDownloadNameBytes)
 	for {
 		data, err := encodeReport(r)
 		if err != nil {
@@ -198,7 +199,7 @@ func (r DownloadReport) Encode() (string, error) {
 			// Each byte of the address is at least one byte of the report,
 			// so this cut alone brings the report within the bound unless
 			// the rest is too long anyway.
-			r.URI = truncateUTF8(r.URI, max(len(r.URI)-over, 0))
+			r.URI = stringsx.ClipRunes(r.URI, max(len(r.URI)-over, 0))
 		case r.Path != "":
 			r.Path = ""
 			if r.State == DownloadCompleted && r.Reason == "" {
@@ -332,17 +333,6 @@ func (g *progressGate) due(now time.Time) bool {
 	}
 	g.last = now
 	return true
-}
-
-func truncateUTF8(s string, limit int) string {
-	if len(s) <= limit {
-		return s
-	}
-	cut := limit
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
 }
 
 // endedDownloads is a page's terminal snapshots, kept to answer a

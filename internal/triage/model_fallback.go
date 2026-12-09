@@ -84,15 +84,15 @@ func (r *Router) handleModelFallback(evt provider.ProviderEvent) error {
 		}
 	}
 	meta.Kind = strings.TrimSpace(meta.Kind)
-	meta.Choice = truncateRunes(strings.TrimSpace(meta.Choice), maxModelFallbackLabelRunes)
+	meta.Choice = stringsx.TruncateRunes(strings.TrimSpace(meta.Choice), maxModelFallbackLabelRunes, "...")
 	meta.OriginalModel = strings.TrimSpace(meta.OriginalModel)
-	meta.OriginalModel = truncateRunes(meta.OriginalModel, maxModelFallbackModelRunes)
-	meta.FallbackModel = truncateRunes(strings.TrimSpace(meta.FallbackModel), maxModelFallbackModelRunes)
-	meta.Reason = truncateRunes(strings.TrimSpace(meta.Reason), maxModelFallbackReasonRunes)
-	meta.Category = truncateRunes(strings.TrimSpace(meta.Category), maxModelFallbackLabelRunes)
-	meta.Explanation = truncateRunes(strings.TrimSpace(meta.Explanation), maxModelFallbackExplanationRunes)
-	meta.Trigger = truncateRunes(strings.TrimSpace(meta.Trigger), maxModelFallbackLabelRunes)
-	meta.RefusedUserMessageUUID = truncateRunes(strings.TrimSpace(meta.RefusedUserMessageUUID), maxModelFallbackIDRunes)
+	meta.OriginalModel = stringsx.TruncateRunes(meta.OriginalModel, maxModelFallbackModelRunes, "...")
+	meta.FallbackModel = stringsx.TruncateRunes(strings.TrimSpace(meta.FallbackModel), maxModelFallbackModelRunes, "...")
+	meta.Reason = stringsx.TruncateRunes(strings.TrimSpace(meta.Reason), maxModelFallbackReasonRunes, "...")
+	meta.Category = stringsx.TruncateRunes(strings.TrimSpace(meta.Category), maxModelFallbackLabelRunes, "...")
+	meta.Explanation = stringsx.TruncateRunes(strings.TrimSpace(meta.Explanation), maxModelFallbackExplanationRunes, "...")
+	meta.Trigger = stringsx.TruncateRunes(strings.TrimSpace(meta.Trigger), maxModelFallbackLabelRunes, "...")
+	meta.RefusedUserMessageUUID = stringsx.TruncateRunes(strings.TrimSpace(meta.RefusedUserMessageUUID), maxModelFallbackIDRunes, "...")
 	if meta.FallbackModel == "" {
 		return fmt.Errorf("decode model fallback: empty fallback model")
 	}
@@ -102,7 +102,7 @@ func (r *Router) handleModelFallback(evt provider.ProviderEvent) error {
 	}
 	evt.Meta = boundedMeta
 
-	reason := truncateRunes(stringsx.FirstNonEmptyTrimmed(strings.TrimSpace(evt.Content), meta.Reason), maxModelFallbackReasonRunes)
+	reason := stringsx.TruncateRunes(stringsx.FirstNonEmptyTrimmed(strings.TrimSpace(evt.Content), meta.Reason), maxModelFallbackReasonRunes, "...")
 	if reason == "" {
 		reason = fmt.Sprintf("%s could not handle this request and switched to %s.", meta.OriginalModel, meta.FallbackModel)
 	}

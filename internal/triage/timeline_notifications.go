@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 type timelineNotificationMeta struct {
@@ -148,7 +149,7 @@ func decodeTodoSteps(raw json.RawMessage) []TodoStep {
 		if len(steps) >= maxTodoSteps {
 			break
 		}
-		step := truncateRunes(strings.TrimSpace(item.Step), maxTodoStepRunes)
+		step := stringsx.TruncateRunes(strings.TrimSpace(item.Step), maxTodoStepRunes, "...")
 		if step == "" {
 			continue
 		}
@@ -158,9 +159,9 @@ func decodeTodoSteps(raw json.RawMessage) []TodoStep {
 			// completed), but it arrives provider-controlled like the other
 			// fields and the cap is what makes that a fact about the blob
 			// rather than about the provider's good behavior.
-			Status: truncateRunes(strings.TrimSpace(item.Status), maxTodoStatusRunes),
-			ID:     truncateRunes(strings.TrimSpace(item.ID), maxTodoIDRunes),
-			Owner:  truncateRunes(strings.TrimSpace(item.Owner), maxTodoOwnerRunes),
+			Status: stringsx.TruncateRunes(strings.TrimSpace(item.Status), maxTodoStatusRunes, "..."),
+			ID:     stringsx.TruncateRunes(strings.TrimSpace(item.ID), maxTodoIDRunes, "..."),
+			Owner:  stringsx.TruncateRunes(strings.TrimSpace(item.Owner), maxTodoOwnerRunes, "..."),
 		})
 	}
 	return steps
@@ -399,7 +400,9 @@ func addTrackerWriteNotificationMeta(meta map[string]any, raw json.RawMessage) {
 	if json.Unmarshal(raw, &row) != nil {
 		return
 	}
-	cut := func(s string) string { return truncateRunes(strings.TrimSpace(s), maxTrackerWriteRunes) }
+	cut := func(s string) string {
+		return stringsx.TruncateRunes(strings.TrimSpace(s), maxTrackerWriteRunes, "...")
+	}
 	tickets := make([]map[string]any, 0, min(len(row.Tickets), maxTrackerWriteTickets))
 	for _, t := range row.Tickets[:min(len(row.Tickets), maxTrackerWriteTickets)] {
 		applied := make([]string, 0, min(len(t.Applied), maxTrackerWriteSteps))
@@ -439,7 +442,9 @@ func addTimeDraftNotificationMeta(meta map[string]any, raw json.RawMessage) {
 	if json.Unmarshal(raw, &row) != nil {
 		return
 	}
-	cut := func(s string) string { return truncateRunes(strings.TrimSpace(s), maxTrackerWriteRunes) }
+	cut := func(s string) string {
+		return stringsx.TruncateRunes(strings.TrimSpace(s), maxTrackerWriteRunes, "...")
+	}
 	days := make([]string, 0, min(len(row.Days), maxTimeDraftDays))
 	for _, d := range row.Days[:min(len(row.Days), maxTimeDraftDays)] {
 		days = append(days, cut(d))
@@ -473,7 +478,9 @@ func addTimePostNotificationMeta(meta map[string]any, raw json.RawMessage) {
 	if json.Unmarshal(raw, &row) != nil {
 		return
 	}
-	cut := func(s string) string { return truncateRunes(strings.TrimSpace(s), maxTrackerWriteRunes) }
+	cut := func(s string) string {
+		return stringsx.TruncateRunes(strings.TrimSpace(s), maxTrackerWriteRunes, "...")
+	}
 	list := func(in []string, most int) []string {
 		out := make([]string, 0, min(len(in), most))
 		for _, v := range in[:min(len(in), most)] {
@@ -508,7 +515,7 @@ func addBackgroundWakeNotificationMeta(meta map[string]any, raw json.RawMessage)
 	if json.Unmarshal(raw, &wake) != nil {
 		return
 	}
-	if value := truncateRunes(strings.TrimSpace(wake.Detail), maxBackgroundWakeDetailRunes); value != "" {
+	if value := stringsx.TruncateRunes(strings.TrimSpace(wake.Detail), maxBackgroundWakeDetailRunes, "..."); value != "" {
 		meta["detail"] = value
 	}
 	if value := strings.TrimSpace(wake.TaskID); value != "" {
@@ -609,7 +616,7 @@ func addHookNotificationMeta(meta map[string]any, raw json.RawMessage) {
 		if len(entries) >= maxTimelineHookEntries {
 			break
 		}
-		text := truncateRunes(strings.TrimSpace(entry.Text), maxTimelineHookEntryRunes)
+		text := stringsx.TruncateRunes(strings.TrimSpace(entry.Text), maxTimelineHookEntryRunes, "...")
 		if text == "" {
 			continue
 		}
@@ -639,19 +646,3 @@ const (
 	maxTodoIDRunes     = 64
 	maxTodoStatusRunes = 32
 )
-
-func truncateRunes(value string, maxRunes int) string {
-	if maxRunes <= 0 {
-		return ""
-	}
-	// Fast path: byte length is an upper bound on rune count, so the
-	// great majority of inputs return without allocating []rune.
-	if len(value) <= maxRunes {
-		return value
-	}
-	runes := []rune(value)
-	if len(runes) <= maxRunes {
-		return value
-	}
-	return string(runes[:maxRunes]) + "..."
-}

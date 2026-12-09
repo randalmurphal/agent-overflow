@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"agent-overflow/internal/stringsx"
 )
 
 // GitStatus summarizes repository state for a thread workspace.
@@ -524,7 +526,7 @@ func (c *Core) CountWorkingTreeChangesInert(ctx context.Context, cwd string) (in
 // inert (inert.go).
 func (c *Core) RemoveWorktreeInert(ctx context.Context, cwd, path string) error {
 	if _, stderr, err := c.executeInert(ctx, cwd, "worktree", "remove", "--", path); err != nil {
-		return fmt.Errorf("git worktree remove failed: %s", firstNonBlank(strings.TrimSpace(stderr), err.Error()))
+		return fmt.Errorf("git worktree remove failed: %s", stringsx.FirstNonBlank(strings.TrimSpace(stderr), err.Error()))
 	}
 	return nil
 }

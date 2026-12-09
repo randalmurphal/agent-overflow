@@ -20,6 +20,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/stringsx"
 )
 
 // apiRetryHideAttemptsBelow is the visibility threshold. Mirrors
@@ -231,7 +232,7 @@ func apiRetryItemID(turnIndex int) string {
 // cap it before interpolation so a malformed retry meta can't push a
 // multi-line summary onto the timeline.
 func apiRetrySummary(meta retryEventMeta) string {
-	errStr := truncateRunes(strings.TrimSpace(meta.Error), maxAPIRetryErrorChars)
+	errStr := stringsx.TruncateRunes(strings.TrimSpace(meta.Error), maxAPIRetryErrorChars, "...")
 	switch {
 	case meta.Attempt > 0 && meta.MaxRetries > 0 && errStr != "":
 		return fmt.Sprintf("Retrying (%d/%d, %s)", meta.Attempt, meta.MaxRetries, errStr)

@@ -109,3 +109,31 @@ func TestCompleteRunePrefix(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncateRunes(t *testing.T) {
+	cases := []struct {
+		name   string
+		in     string
+		n      int
+		suffix string
+		want   string
+	}{
+		{"shorter than n", "hello", 10, "...", "hello"},
+		{"exactly n runes", "hello", 5, "...", "hello"},
+		{"longer than n gets the suffix", "hello world", 5, "...", "hello..."},
+		{"empty suffix is a plain cut", "hello world", 5, "", "hello"},
+		{"counts runes not bytes", "日本語テキスト", 3, "…", "日本語…"},
+		{"multi-byte input of n runes is kept", "日本語", 3, "...", "日本語"},
+		{"empty string", "", 3, "...", ""},
+		{"zero n", "hello", 0, "...", ""},
+		{"negative n", "hello", -1, "...", ""},
+		{"an invalid byte counts as one rune", "a\xffbc", 2, "", "a\xff"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := TruncateRunes(tc.in, tc.n, tc.suffix); got != tc.want {
+				t.Fatalf("TruncateRunes(%q, %d, %q) = %q, want %q", tc.in, tc.n, tc.suffix, got, tc.want)
+			}
+		})
+	}
+}
