@@ -454,7 +454,7 @@ func healthProbe(ctx context.Context, step string, client *http.Client, endpoint
 	if err != nil {
 		return 0, nil, nil, err
 	}
-	defer response.Body.Close()
+	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
 		return 0, nil, nil, err

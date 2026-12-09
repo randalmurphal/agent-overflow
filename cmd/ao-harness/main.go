@@ -94,18 +94,18 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	e := newEnv(stdout, stderr)
 	if len(args) > 0 && args[0] == "--watchdog" {
 		if err := runDetachedWatchdog(context.Background(), args[1:]); err != nil {
-			fmt.Fprintf(stderr, "ao-harness watchdog: %v\n", err)
+			e.eprintf("ao-harness watchdog: %v\n", err)
 			return exitError
 		}
 		return exitOK
 	}
 	if len(args) >= 1 && args[0] == "--generate-docs" {
 		if len(args) != 2 {
-			fmt.Fprintln(stderr, "ao-harness: --generate-docs needs exactly one output path")
+			e.eprintf("ao-harness: --generate-docs needs exactly one output path\n")
 			return exitUsage
 		}
 		if err := writeReferenceDoc(args[1]); err != nil {
-			fmt.Fprintf(stderr, "ao-harness: generate docs: %v\n", err)
+			e.eprintf("ao-harness: generate docs: %v\n", err)
 			return exitError
 		}
 		return exitOK
@@ -115,12 +115,12 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	// it is a question about the binary, not about an instance.
 	for _, arg := range args {
 		if arg == "-h" || arg == "--help" || arg == "-help" {
-			fmt.Fprint(stdout, usage())
-			return exitOK
+			e.printf("%s", usage())
+			return e.exit(nil)
 		}
 		if arg == "--version" || arg == "-version" || arg == "-v" {
-			fmt.Fprintf(stdout, "%s\n", version)
-			return exitOK
+			e.printf("%s\n", version)
+			return e.exit(nil)
 		}
 		if !strings.HasPrefix(arg, "-") {
 			break
@@ -136,7 +136,7 @@ func Run(args []string, stdout, stderr io.Writer) int {
 	}
 	rest := root.Args()
 	if len(rest) == 0 {
-		fmt.Fprint(stderr, usage())
+		e.eprintf("%s", usage())
 		return exitUsage
 	}
 	if e.format != "text" && e.format != "json" {
@@ -146,12 +146,21 @@ func Run(args []string, stdout, stderr io.Writer) int {
 		if c.name != rest[0] {
 			continue
 		}
-		if err := c.run(e, rest[1:]); err != nil {
-			return fail(e, err)
-		}
-		return exitOK
+		return e.exit(c.run(e, rest[1:]))
 	}
 	return fail(e, usagef("unknown command %q", rest[0]))
+}
+
+// exit is the exit code for a command that returned err. A command that
+// succeeded but could not write its output failed.
+func (e *env) exit(err error) int {
+	if e.writeErr != nil && (err == nil || errors.Is(err, errHelp)) {
+		err = fmt.Errorf("write output: %w", e.writeErr)
+	}
+	if err == nil {
+		return exitOK
+	}
+	return fail(e, err)
 }
 
 // fail prints an error the way a script wants to read it: prose on
@@ -163,11 +172,10 @@ func fail(e *env, err error) int {
 	}
 	var usage usageErr
 	if errors.As(err, &usage) {
-		fmt.Fprintf(e.stderr, "ao-harness: %v\n", err)
-		fmt.Fprint(e.stderr, usageHint())
+		e.eprintf("ao-harness: %v\n%s", err, usageHint())
 		return exitUsage
 	}
-	fmt.Fprintf(e.stderr, "ao-harness: %v\n", err)
+	e.eprintf("ao-harness: %v\n", err)
 	var coded exitCodeError
 	if errors.As(err, &coded) {
 		return coded.code

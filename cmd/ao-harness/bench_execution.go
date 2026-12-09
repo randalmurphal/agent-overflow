@@ -329,7 +329,7 @@ func executeBenchRun(ctx context.Context, run *benchRun, perf benchPerfSpec) (pe
 			return perfReport{}, err
 		}
 		run.cdp = conn
-		defer conn.Close()
+		defer run.env.closeWarn("devtools connection", conn)
 		run.env.progressf("tracing %s\n", orDash(page.URL))
 	}
 	if len(run.threadIDs) > 0 {

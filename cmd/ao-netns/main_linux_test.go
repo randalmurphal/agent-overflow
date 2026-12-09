@@ -353,3 +353,20 @@ func TestMissingProgramIsReported(t *testing.T) {
 		t.Fatalf("exit %d, want 127", code)
 	}
 }
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// A diagnostic that could not be written is kept, so run can fail a
+// success it could not report.
+func TestDiagnosticsKeepTheFirstWriteFailure(t *testing.T) {
+	first := errors.New("stderr closed")
+	diag := &diagnostics{w: failingWriter{err: first}}
+	diag.println("ao-netns: one")
+	diag.w = failingWriter{err: errors.New("later")}
+	diag.println("ao-netns: two")
+	if err := diag.failed(); !errors.Is(err, first) {
+		t.Fatalf("failed() = %v, want %v", err, first)
+	}
+}

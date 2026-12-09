@@ -214,7 +214,12 @@ func main() {
 		// stderr) gets live output as before.
 		log.SetOutput(tolerantMultiWriter(os.Stderr, logFile))
 		log.Printf("launcher: started, log=%s", logFile.Name())
-		defer logFile.Close()
+		defer func() {
+			// Still reaches stderr when the file is what failed.
+			if err := logFile.Close(); err != nil {
+				log.Printf("launcher: close log: %v", err)
+			}
+		}()
 	}
 
 	// Same opt-in env var as the WSL backend (WSLENV forwards it across
@@ -1277,7 +1282,11 @@ func fetchWebviewPageURL(port int, token string) (pagehost.Answer, error) {
 	if err != nil {
 		return pagehost.Answer{}, err
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			log.Printf("launcher: close page url response: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return pagehost.Answer{}, fmt.Errorf("GET %s: status %d", endpoint, resp.StatusCode)
 	}

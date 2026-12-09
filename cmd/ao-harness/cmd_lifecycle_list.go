@@ -36,7 +36,7 @@ func runList(e *env, args []string) error {
 			continue
 		}
 		if err := instanceinfo.RemoveIn(dir, row.ID); err != nil {
-			fmt.Fprintf(e.stderr, "ao-harness: prune %s: %v\n", row.ID, err)
+			e.eprintf("ao-harness: prune %s: %v\n", row.ID, err)
 			kept = append(kept, row)
 			continue
 		}

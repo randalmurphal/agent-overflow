@@ -13,6 +13,7 @@ package main
 
 import (
 	"database/sql"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -25,40 +26,43 @@ import (
 func main() {
 	dbFlag := flag.String("db", "", "path to existing sqlite db; if empty, build fresh from source via store.New")
 	flag.Parse()
+	if err := run(*dbFlag); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
 
-	dbPath := *dbFlag
+func run(dbPath string) (err error) {
 	if dbPath == "" {
-		dir, err := os.MkdirTemp("", "dump-schema-")
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "mkdir:", err)
-			os.Exit(1)
+		dir, mkdirErr := os.MkdirTemp("", "dump-schema-")
+		if mkdirErr != nil {
+			return fmt.Errorf("mkdir: %w", mkdirErr)
 		}
-		defer os.RemoveAll(dir)
+		defer func() { err = errors.Join(err, os.RemoveAll(dir)) }()
 		dbPath = filepath.Join(dir, "fresh.db")
-		s, err := store.New(dbPath)
-		if err != nil {
-			fmt.Fprintln(os.Stderr, "store.New:", err)
-			os.Exit(1)
+		s, newErr := store.New(dbPath)
+		if newErr != nil {
+			return fmt.Errorf("store.New: %w", newErr)
 		}
-		s.Close()
+		if closeErr := s.Close(); closeErr != nil {
+			return fmt.Errorf("close fresh store: %w", closeErr)
+		}
 	}
 
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "sql.Open:", err)
-		os.Exit(1)
+		return fmt.Errorf("sql.Open: %w", err)
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, db.Close()) }()
 
 	rows, err := db.Query(`
 		SELECT type, name, tbl_name, COALESCE(sql, '')
 		FROM sqlite_master
 		WHERE name NOT LIKE 'sqlite_%'`)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "query:", err)
-		os.Exit(1)
+		return fmt.Errorf("query: %w", err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 
 	type obj struct {
 		Type, Name, Table, SQL string
@@ -67,14 +71,12 @@ func main() {
 	for rows.Next() {
 		var o obj
 		if err := rows.Scan(&o.Type, &o.Name, &o.Table, &o.SQL); err != nil {
-			fmt.Fprintln(os.Stderr, "scan:", err)
-			os.Exit(1)
+			return fmt.Errorf("scan: %w", err)
 		}
 		objs = append(objs, o)
 	}
 	if err := rows.Err(); err != nil {
-		fmt.Fprintln(os.Stderr, "rows.Err:", err)
-		os.Exit(1)
+		return fmt.Errorf("rows.Err: %w", err)
 	}
 
 	sort.SliceStable(objs, func(i, j int) bool {
@@ -98,18 +100,20 @@ func main() {
 
 	versions, err := db.Query(`SELECT version, name FROM migration_versions ORDER BY version`)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "versions query:", err)
-		os.Exit(1)
+		return fmt.Errorf("versions query: %w", err)
 	}
-	defer versions.Close()
+	defer func() { err = errors.Join(err, versions.Close()) }()
 	fmt.Println("-- migration_versions")
 	for versions.Next() {
 		var v int
 		var n string
 		if err := versions.Scan(&v, &n); err != nil {
-			fmt.Fprintln(os.Stderr, "versions scan:", err)
-			os.Exit(1)
+			return fmt.Errorf("versions scan: %w", err)
 		}
 		fmt.Printf("-- v%d %s\n", v, n)
 	}
+	if err := versions.Err(); err != nil {
+		return fmt.Errorf("versions rows: %w", err)
+	}
+	return nil
 }

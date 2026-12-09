@@ -40,7 +40,7 @@ func runDown(e *env, args []string) error {
 			if row.Stale {
 				continue
 			}
-			if err := row.Row.Validate(); err != nil {
+			if err := row.Validate(); err != nil {
 				failures = append(failures, fmt.Errorf("instance %s: invalid registry identity: %w", row.ID, err))
 				continue
 			}
@@ -185,7 +185,7 @@ func planVictim(t target, force bool) (victim, error) {
 	if !force || t.Row == nil || !isNoManifest(err) {
 		return victim{}, err
 	}
-	if rowErr := t.Row.Row.Validate(); rowErr != nil {
+	if rowErr := t.Row.Validate(); rowErr != nil {
 		return victim{}, fmt.Errorf("instance %s: invalid registry identity: %w", t.ID, rowErr)
 	}
 	return victim{id: t.ID, pid: t.Row.PID, dataRoot: t.DataRoot, forced: true, row: t.Row.Row}, nil

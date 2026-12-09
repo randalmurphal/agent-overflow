@@ -106,7 +106,7 @@ func (e *env) logPath(stream string) (string, error) {
 	ctx := context.Background()
 	client, t, _, err := e.attach(ctx)
 	if err == nil {
-		defer client.Close()
+		defer e.closeWarn("harness connection", client)
 		info, err = client.Info(ctx)
 		if err != nil {
 			return "", err

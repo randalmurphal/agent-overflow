@@ -14,7 +14,7 @@ import (
 // repository/worktree while pointing at the destination's LOCAL index and
 // object directory. Git still writes its own index format; no index crosses
 // computers and no destination checkout/global attributes can execute here.
-func (c *Core) restoreTransferIntentIndex(ctx context.Context, cwd string, entries []TransferIndexEntry, sha256 bool) error {
+func (c *Core) restoreTransferIntentIndex(ctx context.Context, cwd string, entries []TransferIndexEntry, sha256 bool) (err error) {
 	if len(entries) == 0 {
 		return nil
 	}
@@ -48,7 +48,7 @@ func (c *Core) restoreTransferIntentIndex(ctx context.Context, cwd string, entri
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(temporary)
+	defer func() { err = errors.Join(err, os.RemoveAll(temporary)) }()
 	args := []string{"init", "--quiet", "--template="}
 	if sha256 {
 		args = append(args, "--object-format=sha256")
@@ -66,7 +66,7 @@ func (c *Core) restoreTransferIntentIndex(ctx context.Context, cwd string, entri
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	var paths strings.Builder
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {

@@ -108,14 +108,14 @@ func NewPinnedTransport(certFingerprint string, opts ...Option) *http.Transport 
 	cloned.DialContext = pinnedDialer.DialContext
 	if dial := resolveOptions(opts).dial; dial != nil {
 		cloned.DialContext = dial
-		cloned.DialTLSContext, cloned.DialTLS = nil, nil
+		cloned.DialTLSContext = nil
 		cloned.Proxy = nil
 	}
 	if !buildvariant.RemoteAccess {
 		// Every connection to another computer is made through a pinned
 		// transport, so a build without remote access refuses them here.
 		cloned.DialContext = refuseRemoteDial
-		cloned.DialTLSContext, cloned.DialTLS = nil, nil
+		cloned.DialTLSContext = nil
 		cloned.Proxy = nil
 	}
 	cloned.TLSClientConfig = pinnedTLSConfig(certFingerprint)

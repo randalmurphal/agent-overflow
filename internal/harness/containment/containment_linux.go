@@ -3,6 +3,7 @@
 package containment
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -180,10 +181,18 @@ func (g *linuxFallbackGroup) Adopt(cmd *exec.Cmd) error {
 }
 
 // launcherDone reports whether the process has left the launcher, by exec or
-// by exit. An exec installs the new executable before it publishes the new
-// arguments, so an empty cmdline is an exec in progress while the process
-// still has an executable, and an exit once it has none.
+// by exit. cmd.Start can return while /proc still shows the forked child
+// before its exec of the launcher, with the parent's cmdline; the kernel
+// clears PF_FORKNOEXEC only after the exec replaces the address space, so
+// the flag is read before the cmdline. An exec installs the new executable
+// before it publishes the new arguments, so an empty cmdline is an exec in
+// progress while the process still has an executable, and an exit once it
+// has none.
 func (g *linuxFallbackGroup) launcherDone(proc string) (bool, error) {
+	forked, err := forkedWithoutExec(proc)
+	if err != nil || forked {
+		return false, err
+	}
 	cmdline, err := os.ReadFile(filepath.Join(proc, "cmdline"))
 	if err != nil {
 		return false, err
@@ -198,6 +207,33 @@ func (g *linuxFallbackGroup) launcherDone(proc string) (bool, error) {
 		return false, err
 	}
 	return false, nil
+}
+
+// pfForkNoExec is the kernel's PF_FORKNOEXEC task flag: forked, not yet
+// exec'd.
+const pfForkNoExec = 0x40
+
+// forkedWithoutExec reports whether the process at proc has not exec'd since
+// its fork. The command name in stat is parenthesized and may hold spaces, so
+// fields are counted from the last ")": the flags are the seventh.
+func forkedWithoutExec(proc string) (bool, error) {
+	stat, err := os.ReadFile(filepath.Join(proc, "stat"))
+	if err != nil {
+		return false, err
+	}
+	end := bytes.LastIndexByte(stat, ')')
+	if end < 0 {
+		return false, fmt.Errorf("malformed %s", filepath.Join(proc, "stat"))
+	}
+	fields := strings.Fields(string(stat[end+1:]))
+	if len(fields) < 7 {
+		return false, fmt.Errorf("malformed %s", filepath.Join(proc, "stat"))
+	}
+	flags, err := strconv.ParseUint(fields[6], 10, 64)
+	if err != nil {
+		return false, fmt.Errorf("parse flags in %s: %w", filepath.Join(proc, "stat"), err)
+	}
+	return flags&pfForkNoExec != 0, nil
 }
 
 func (g *linuxFallbackGroup) Close() error { return nil }

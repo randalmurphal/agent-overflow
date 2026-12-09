@@ -3,6 +3,7 @@ package appupdate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -68,12 +69,12 @@ func (f *githubFeed) readSidecar(ctx context.Context, asset apiAsset, limit int6
 	return f.getRaw(ctx, asset.downloadURL(), limit)
 }
 
-func (f *githubFeed) getJSON(ctx context.Context, endpoint string, dst any) error {
+func (f *githubFeed) getJSON(ctx context.Context, endpoint string, dst any) (err error) {
 	resp, err := f.do(ctx, endpoint, "application/vnd.github+json")
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		snippet, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
 		return fmt.Errorf("GET %s: HTTP %d: %s", endpoint, resp.StatusCode, strings.TrimSpace(string(snippet)))
@@ -81,12 +82,12 @@ func (f *githubFeed) getJSON(ctx context.Context, endpoint string, dst any) erro
 	return json.NewDecoder(io.LimitReader(resp.Body, maxReleaseListBytes)).Decode(dst)
 }
 
-func (f *githubFeed) getRaw(ctx context.Context, endpoint string, limit int64) ([]byte, error) {
+func (f *githubFeed) getRaw(ctx context.Context, endpoint string, limit int64) (_ []byte, err error) {
 	resp, err := f.do(ctx, endpoint, "application/octet-stream")
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("GET %s: HTTP %d", endpoint, resp.StatusCode)
 	}

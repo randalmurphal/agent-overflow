@@ -72,7 +72,7 @@ type Bootstrap struct {
 // selected. A payload from another root must never be attached just because
 // its port happens to answer.
 func (b Bootstrap) ValidateFor(dataRoot, dataDir string) error {
-	if err := b.Identity.Validate(dataRoot, dataDir); err != nil {
+	if err := b.Validate(dataRoot, dataDir); err != nil {
 		return err
 	}
 	if b.DataRoot != "" {
@@ -138,13 +138,8 @@ func (b Bootstrap) dialAddr() string {
 	if b.DataDir == "" {
 		return main
 	}
-	file, err := os.Open(filepath.Join(b.DataDir, controlFileName))
-	if err != nil {
-		return main
-	}
-	defer file.Close()
-	var endpoint controlEndpoint
-	if err := json.NewDecoder(io.LimitReader(file, maxControlFileBytes)).Decode(&endpoint); err != nil || endpoint.Token != b.Token {
+	endpoint, err := readControlEndpoint(filepath.Join(b.DataDir, controlFileName))
+	if err != nil || endpoint.Token != b.Token {
 		return main
 	}
 	addr, err := netip.ParseAddrPort(endpoint.Address)
@@ -152,6 +147,16 @@ func (b Bootstrap) dialAddr() string {
 		return main
 	}
 	return endpoint.Address
+}
+
+func readControlEndpoint(path string) (endpoint controlEndpoint, err error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return controlEndpoint{}, err
+	}
+	defer func() { err = errors.Join(err, file.Close()) }()
+	err = json.NewDecoder(io.LimitReader(file, maxControlFileBytes)).Decode(&endpoint)
+	return endpoint, err
 }
 
 // pageURLPath is the transport route that answers a page URL carrying a
@@ -179,7 +184,7 @@ const maxPageURLBytes = 8192
 // one. The session token goes in a header: the query slot on the
 // transport's routes belongs to the page ticket, and a header keeps the
 // credential out of process listings and logs.
-func (b Bootstrap) PageURL(ctx context.Context) (string, error) {
+func (b Bootstrap) PageURL(ctx context.Context) (_ string, err error) {
 	if b.Port == 0 || b.Token == "" {
 		return "", errors.New("harnessclient: bootstrap carries no port/token")
 	}
@@ -195,7 +200,7 @@ func (b Bootstrap) PageURL(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("GET %s: status %d", endpoint, resp.StatusCode)
 	}

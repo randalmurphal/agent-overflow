@@ -35,7 +35,7 @@ func TestStubShipsTheProductionPolicy(t *testing.T) {
 			if err != nil {
 				t.Fatalf("GET %s: %v", tc.path, err)
 			}
-			defer resp.Body.Close()
+			defer closeBody(t, resp.Body)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("GET %s: status %d, want 200", tc.path, resp.StatusCode)
 			}
@@ -106,7 +106,7 @@ func TestStubDoesNotAnswerUnknownPathsWithTheShell(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /not-a-bundle-file: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}

@@ -129,7 +129,7 @@ func Run(ctx context.Context, opts RunOptions, runner Runner, progress func(Repo
 					}
 				}
 			}
-			if !opts.KeepRoots && root != "" && !(legReport.Status != "ok" && legReport.SupervisorManifest != "") {
+			if !opts.KeepRoots && root != "" && (legReport.Status == "ok" || legReport.SupervisorManifest == "") {
 				if removeErr := removeDisposableRoot(root, rootIdentity); removeErr != nil {
 					runErrs = append(runErrs, fmt.Sprintf("remove compare root %s: %v", root, removeErr))
 				}

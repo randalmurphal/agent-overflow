@@ -132,11 +132,11 @@ func (c *Core) materializeTransferWorkspace(ctx context.Context, cwd string, roo
 			intents = append(intents, entry)
 		}
 		if expanded > transferfiles.MaxTotalBytes {
-			return errors.New("The expanded workspace exceeds the transfer size limit.")
+			return errors.New("the expanded workspace exceeds the transfer size limit")
 		}
 	}
 	if expanded > transferfiles.MaxTotalBytes {
-		return errors.New("The expanded workspace exceeds the transfer size limit.")
+		return errors.New("the expanded workspace exceeds the transfer size limit")
 	}
 	if err := c.RestoreTransferIndex(ctx, cwd, entries); err != nil {
 		return err
@@ -251,7 +251,7 @@ func removeTransferWorkingFile(root *os.Root, path string) error {
 	return nil
 }
 
-func copyTransferWorkingFile(ctx context.Context, archive, workspace *os.Root, source, destination string, remaining int64, buffer []byte) (int64, error) {
+func copyTransferWorkingFile(ctx context.Context, archive, workspace *os.Root, source, destination string, remaining int64, buffer []byte) (copied int64, err error) {
 	info, err := archive.Lstat(filepath.FromSlash(source))
 	if err != nil {
 		return 0, err
@@ -263,7 +263,7 @@ func copyTransferWorkingFile(ctx context.Context, archive, workspace *os.Root, s
 	if err != nil {
 		return 0, err
 	}
-	defer in.Close()
+	defer func() { err = errors.Join(err, in.Close()) }()
 	mode := fs.FileMode(0o600)
 	if info.Mode()&0o100 != 0 {
 		mode = 0o700
@@ -272,8 +272,7 @@ func copyTransferWorkingFile(ctx context.Context, archive, workspace *os.Root, s
 	if err != nil {
 		return 0, err
 	}
-	defer out.Close()
-	var copied int64
+	defer func() { err = errors.Join(err, out.Close()) }()
 	for copied < info.Size() {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -293,5 +292,5 @@ func copyTransferWorkingFile(ctx context.Context, archive, workspace *os.Root, s
 	if n, err := in.Read(extra[:]); n != 0 || err != io.EOF {
 		return 0, errors.New("transfer: working file changed after verification")
 	}
-	return copied, out.Close()
+	return copied, nil
 }

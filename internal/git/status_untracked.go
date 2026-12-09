@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,7 +147,11 @@ func countUntrackedFileLines(mode fs.FileMode, path string, budget int) (inserti
 	if err != nil {
 		return 0, 0 // vanished mid-scan - routine while an agent is writing
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			log.Printf("git: close untracked file %s: %v", path, err)
+		}
+	}()
 	data, err := io.ReadAll(io.LimitReader(f, int64(budget)))
 	if err != nil {
 		return 0, len(data)

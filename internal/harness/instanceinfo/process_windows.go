@@ -20,7 +20,7 @@ type ProcessIdentity struct {
 	Namespace  string
 }
 
-func CaptureProcessIdentity(pid int) (ProcessIdentity, error) {
+func CaptureProcessIdentity(pid int) (_ ProcessIdentity, err error) {
 	if pid <= 0 {
 		return ProcessIdentity{}, fmt.Errorf("process identity: %d is not a pid", pid)
 	}
@@ -28,7 +28,7 @@ func CaptureProcessIdentity(pid int) (ProcessIdentity, error) {
 	if err != nil {
 		return ProcessIdentity{}, fmt.Errorf("open process %d: %w", pid, err)
 	}
-	defer windows.CloseHandle(h)
+	defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
 	buf := make([]uint16, windows.MAX_PATH)
 	sz := uint32(len(buf))
 	if err := windows.QueryFullProcessImageName(h, 0, &buf[0], &sz); err != nil {
@@ -59,7 +59,7 @@ func ProcessStart(pid int) (start string, alive bool, err error) {
 		}
 		return "", false, fmt.Errorf("open process %d: %w", pid, err)
 	}
-	defer windows.CloseHandle(h)
+	defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
 	return HandleStart(pid, h)
 }
 

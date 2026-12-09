@@ -457,7 +457,7 @@ func validateBranchName(name string) error {
 		return fmt.Errorf("invalid branch name %q: must not start with -", name)
 	}
 	if strings.Contains(name, "..") {
-		return fmt.Errorf("invalid branch name %q: must not contain ..", name)
+		return fmt.Errorf("invalid branch name %q: must not contain \"..\"", name)
 	}
 	if strings.ContainsRune(name, 0) {
 		return fmt.Errorf("invalid branch name %q: must not contain NUL", name)

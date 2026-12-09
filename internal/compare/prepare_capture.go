@@ -12,52 +12,51 @@ import (
 	"strings"
 )
 
-func readLogicalPanes(path string) ([]LogicalPane, error) {
+// readLogicalPanes reads the pane layout of the first ui_state scope, in
+// scope order, that has one.
+func readLogicalPanes(path string) (_ []LogicalPane, err error) {
 	escaped := strings.NewReplacer("%", "%25", "?", "%3F", "#", "%23").Replace(path)
 	db, err := sql.Open("sqlite", "file:"+escaped+"?mode=ro")
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close source database: %w", closeErr))
+		}
+	}()
 	if present, tableErr := tableExists(db, "ui_state"); tableErr != nil {
 		return nil, fmt.Errorf("inspect ui_state table: %w", tableErr)
 	} else if !present {
 		return []LogicalPane{}, nil
 	}
-	rows, err := db.Query(`SELECT key, value FROM ui_state WHERE key='paneLayout' ORDER BY scope`)
+	var scope, value string
+	err = db.QueryRow(`SELECT scope, value FROM ui_state WHERE key='paneLayout' ORDER BY scope LIMIT 1`).Scan(&scope, &value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return []LogicalPane{}, nil
+	}
 	if err != nil {
 		return nil, fmt.Errorf("read pane layout: %w", err)
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var key, value string
-		if err := rows.Scan(&key, &value); err != nil {
-			return nil, err
-		}
-		var layout struct {
-			Panes []struct {
-				PaneID       string  `json:"paneId"`
-				Kind         string  `json:"kind"`
-				ThreadID     string  `json:"threadId"`
-				SourcePaneID string  `json:"sourcePaneId"`
-				WidthPX      float64 `json:"widthPx"`
-			} `json:"panes"`
-		}
-		if err := json.Unmarshal([]byte(value), &layout); err != nil {
-			return nil, fmt.Errorf("parse pane layout in scope %q: %w", key, err)
-		}
-		out := make([]LogicalPane, 0, len(layout.Panes))
-		for _, p := range layout.Panes {
-			if p.PaneID != "" {
-				out = append(out, LogicalPane{PaneID: p.PaneID, Kind: p.Kind, ThreadID: p.ThreadID, SourcePaneID: p.SourcePaneID, WidthPX: p.WidthPX})
-			}
-		}
-		return out, nil
+	var layout struct {
+		Panes []struct {
+			PaneID       string  `json:"paneId"`
+			Kind         string  `json:"kind"`
+			ThreadID     string  `json:"threadId"`
+			SourcePaneID string  `json:"sourcePaneId"`
+			WidthPX      float64 `json:"widthPx"`
+		} `json:"panes"`
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if err := json.Unmarshal([]byte(value), &layout); err != nil {
+		return nil, fmt.Errorf("parse pane layout in scope %q: %w", scope, err)
 	}
-	return []LogicalPane{}, nil
+	out := make([]LogicalPane, 0, len(layout.Panes))
+	for _, p := range layout.Panes {
+		if p.PaneID != "" {
+			out = append(out, LogicalPane{PaneID: p.PaneID, Kind: p.Kind, ThreadID: p.ThreadID, SourcePaneID: p.SourcePaneID, WidthPX: p.WidthPX})
+		}
+	}
+	return out, nil
 }
 
 type eventInput struct {
@@ -99,36 +98,11 @@ func collectEvents(root, target string) (EventStream, error) {
 	sort.Strings(files)
 	var records []eventInput
 	for _, path := range files {
-		f, err := os.Open(path)
+		fileRecords, err := readEventFile(path)
 		if err != nil {
 			return EventStream{}, err
 		}
-		scanner := bufio.NewScanner(f)
-		scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-		lineNo := 0
-		for scanner.Scan() {
-			lineNo++
-			raw := bytesTrim(scanner.Bytes())
-			if len(raw) == 0 {
-				continue
-			}
-			var rec eventInput
-			if err := json.Unmarshal(raw, &rec); err != nil {
-				f.Close()
-				return EventStream{}, fmt.Errorf("parse replay %s line %d: %w", path, lineNo, err)
-			}
-			if rec.Kind == "" {
-				f.Close()
-				return EventStream{}, fmt.Errorf("replay %s line %d has no kind", path, lineNo)
-			}
-			rec.file, rec.line = path, lineNo
-			records = append(records, rec)
-		}
-		if err := scanner.Err(); err != nil {
-			f.Close()
-			return EventStream{}, err
-		}
-		f.Close()
+		records = append(records, fileRecords...)
 	}
 	sort.SliceStable(records, func(i, j int) bool {
 		if records[i].Timestamp != records[j].Timestamp {
@@ -161,6 +135,41 @@ func collectEvents(root, target string) (EventStream, error) {
 		return EventStream{}, fmt.Errorf("write event stream: %w", err)
 	}
 	return EventStream{Path: "events.jsonl", Count: len(events), SHA256: hashBytes(stream), Events: events}, nil
+}
+
+func readEventFile(path string) (records []eventInput, err error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close replay %s: %w", path, closeErr))
+		}
+	}()
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	lineNo := 0
+	for scanner.Scan() {
+		lineNo++
+		raw := bytesTrim(scanner.Bytes())
+		if len(raw) == 0 {
+			continue
+		}
+		var rec eventInput
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return nil, fmt.Errorf("parse replay %s line %d: %w", path, lineNo, err)
+		}
+		if rec.Kind == "" {
+			return nil, fmt.Errorf("replay %s line %d has no kind", path, lineNo)
+		}
+		rec.file, rec.line = path, lineNo
+		records = append(records, rec)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return records, nil
 }
 
 func bytesTrim(b []byte) []byte { return []byte(strings.TrimSpace(string(b))) }

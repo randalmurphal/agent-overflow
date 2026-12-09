@@ -357,7 +357,7 @@ func (m *Manager) pruneOwnProfiles(snapshot owndevices.List) (bool, error) {
 	}
 	changed := false
 	for _, session := range sessions {
-		if !session.OwnDevice || !(removed[session.BackendID] || (known && self.Removed)) {
+		if !session.OwnDevice || (!removed[session.BackendID] && (!known || !self.Removed)) {
 			continue
 		}
 		dropped, err := m.retireOwnProfile(session.BackendID, session.SessionID)

@@ -56,8 +56,7 @@ func NewLogger(path string, maxBytes int64) (*Logger, error) {
 
 	info, err := f.Stat()
 	if err != nil {
-		f.Close()
-		return nil, fmt.Errorf("logging: stat file: %w", err)
+		return nil, errors.Join(fmt.Errorf("logging: stat file: %w", err), f.Close())
 	}
 
 	return &Logger{

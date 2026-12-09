@@ -65,7 +65,7 @@ func scenarioFromThread(e *env, args []string) error {
 	}
 
 	ctx := context.Background()
-	return e.withClient(ctx, func(client *harnessclient.Client, _ target, _ harnessclient.Bootstrap) error {
+	return e.withClient(ctx, func(client *harnessclient.Client, _ target, _ harnessclient.Bootstrap) (err error) {
 		if *set {
 			if err := requireHarnessProtocol(client, capabilityRequirements{Methods: []string{"HarnessSetScenario"}}); err != nil {
 				return err
@@ -86,7 +86,7 @@ func scenarioFromThread(e *env, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer db.Close()
+		defer func() { err = errors.Join(err, closeDB(info.DBPath, db)) }()
 
 		recorded, err := readRecordedTurns(db, row.ID, *turns)
 		if err != nil {
@@ -291,14 +291,12 @@ func readRecordedTurns(db *sql.DB, threadID string, want int) ([]recordedTurn, e
 		if err := rows.Scan(&row.item.ID, &row.item.TurnIndex, &row.item.ItemIndex, &row.item.Kind, &row.item.Role,
 			&row.item.ToolName, &row.item.CompletionOf, &row.item.Summary,
 			&row.item.Status, &row.item.CreatedAtMs, &row.item.UpdatedAtMs, &row.payloadID, &row.inputID); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("read items for thread %s: %w", threadID, err)
+			return nil, errors.Join(fmt.Errorf("read items for thread %s: %w", threadID, err), closeRows(rows, "thread items"))
 		}
 		scanned = append(scanned, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("read items for thread %s: %w", threadID, err)
+		return nil, errors.Join(fmt.Errorf("read items for thread %s: %w", threadID, err), closeRows(rows, "thread items"))
 	}
 	if err := rows.Close(); err != nil {
 		return nil, fmt.Errorf("read items for thread %s: %w", threadID, err)
@@ -348,7 +346,7 @@ func readRecordedTurns(db *sql.DB, threadID string, want int) ([]recordedTurn, e
 // items at. It reads the ITEMS rather than the `turns` table on purpose:
 // a turn row with no items rebuilds as an empty Turn, and the window the
 // caller asked for is "the last N turns that produced something".
-func readTurnIndexes(db *sql.DB, threadID string) ([]int, error) {
+func readTurnIndexes(db *sql.DB, threadID string) (_ []int, err error) {
 	rows, err := db.Query(
 		`SELECT DISTINCT turn_index FROM timeline_items WHERE thread_id = ? ORDER BY turn_index`,
 		threadID,
@@ -356,7 +354,7 @@ func readTurnIndexes(db *sql.DB, threadID string) ([]int, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read turn indexes for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, "turn indexes")) }()
 	var out []int
 	for rows.Next() {
 		var index int
@@ -380,10 +378,10 @@ func readTurnIndexes(db *sql.DB, threadID string) ([]int, error) {
 // A payload row that is gone is not an error. Payload GC is real, and a
 // missing blob means the item replays with empty content, which the
 // caller counts and reports.
-func readPayloadPieces(db *sql.DB, threadID, payloadID string) ([]recordedPiece, error) {
+func readPayloadPieces(db *sql.DB, threadID, payloadID string) (_ []recordedPiece, err error) {
 	var head []byte
 	var headAt int64
-	err := db.QueryRow(
+	err = db.QueryRow(
 		`SELECT data, COALESCE(created_at, 0) FROM timeline_payloads WHERE thread_id = ? AND id = ?`, threadID, payloadID,
 	).Scan(&head, &headAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -399,7 +397,7 @@ func readPayloadPieces(db *sql.DB, threadID, payloadID string) ([]recordedPiece,
 	if err != nil {
 		return nil, fmt.Errorf("read payload chunks %s of thread %s: %w", payloadID, threadID, err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, closeRows(rows, "payload chunks")) }()
 
 	var pieces []recordedPiece
 	if len(head) > 0 {

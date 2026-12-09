@@ -55,7 +55,6 @@ func runClone(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	targetDir := filepath.Join(targetRoot, appDataDirName)
 	if err := refuseUnsafeDataRoot(targetRoot); err != nil {
 		return err
 	}
@@ -63,7 +62,7 @@ func runClone(e *env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("canonicalize --data-dir: %w", err)
 	}
-	targetDir = filepath.Join(targetRoot, appDataDirName)
+	targetDir := filepath.Join(targetRoot, appDataDirName)
 	if err := refuseSecondInstance(e, targetRoot); err != nil {
 		return err
 	}
@@ -91,7 +90,7 @@ func runClone(e *env, args []string) error {
 	if err != nil {
 		return err
 	}
-	schemaVersion, schemaKnown := readSchemaVersion(targetDB)
+	schemaVersion, schemaKnown := readSchemaVersion(e, targetDB)
 	return writeCloneReceipt(e, cloneReceipt{
 		sourceDir: sourceDir, targetRoot: targetRoot, targetDir: targetDir,
 		sourceDB: sourceDB, targetDB: targetDB, scrubbed: scrubbed,

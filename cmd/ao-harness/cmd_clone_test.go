@@ -64,9 +64,13 @@ func newCloneSource(t *testing.T, opts cloneSourceOptions) string {
 		t.Fatal(err)
 	}
 	if opts.leaveOpen {
-		t.Cleanup(func() { db.Close() })
+		closeAfterTest(t, "source database", db)
 	} else {
-		defer db.Close()
+		defer func() {
+			if err := db.Close(); err != nil {
+				t.Errorf("close source database: %v", err)
+			}
+		}()
 	}
 
 	// The columns are the real ones, spelled as the schema spells them:
@@ -253,7 +257,7 @@ func openClone(t *testing.T, path string) *sql.DB {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { db.Close() })
+	closeAfterTest(t, "clone database", db)
 	return db
 }
 
@@ -500,9 +504,9 @@ func TestCloneLeavesTheSourceDatabaseByteIdentical(t *testing.T) {
 	}
 	for _, entry := range entries {
 		name := entry.Name()
-		switch {
-		case name == storeFileName, name == attachmentsDirName:
-		case name == storeFileName+"-wal", name == storeFileName+"-shm":
+		switch name {
+		case storeFileName, attachmentsDirName:
+		case storeFileName + "-wal", storeFileName + "-shm":
 			// SQLite's WAL index. Documented in snapshotDatabase: a
 			// read-only reader creates it when it is absent, and a live app
 			// already has both.
@@ -664,14 +668,11 @@ func cloneWorkspacePaths(t *testing.T, db *sql.DB) []clonePathValue {
 		for rows.Next() {
 			var id, value string
 			if err := rows.Scan(&id, &value); err != nil {
-				rows.Close()
-				t.Fatalf("%s: %v", query.label, err)
+				t.Fatalf("%s: %v", query.label, errors.Join(err, rows.Close()))
 			}
 			out = append(out, clonePathValue{label: query.label + " " + id, value: value})
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 			t.Fatalf("%s: %v", query.label, err)
 		}
 	}
@@ -982,7 +983,9 @@ func TestCloneRefusesAStoreMissingAWorkspaceColumn(t *testing.T) {
 	if _, err := db.Exec(`ALTER TABLE threads DROP COLUMN worktree_path`); err != nil {
 		t.Fatal(err)
 	}
-	db.Close()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	e, _, _ := testEnv(t.TempDir())
 	err = runClone(e, []string{"--from", source, "--data-dir", filepath.Join(t.TempDir(), "root")})

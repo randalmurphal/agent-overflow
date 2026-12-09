@@ -91,12 +91,12 @@ func (g *windowsGroup) Adopt(cmd *exec.Cmd) error {
 	return err
 }
 
-func (g *windowsGroup) adopt(pid uint32) error {
+func (g *windowsGroup) adopt(pid uint32) (err error) {
 	proc, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE|windows.PROCESS_SUSPEND_RESUME, false, pid)
 	if err != nil {
 		return fmt.Errorf("OpenProcess pid=%d: %w", pid, err)
 	}
-	defer windows.CloseHandle(proc)
+	defer func() { err = errors.Join(err, windows.CloseHandle(proc)) }()
 	if err := assignProcessToJob(g.handle, proc); err != nil {
 		return fmt.Errorf("AssignProcessToJobObject: %w", err)
 	}

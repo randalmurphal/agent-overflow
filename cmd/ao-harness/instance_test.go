@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -133,7 +134,12 @@ func startScriptedBackend(t *testing.T, token string, answer func(method string)
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() {
+			// The peer closing first is the normal end of a session.
+			if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Logf("close scripted backend connection: %v", err)
+			}
+		}()
 		for {
 			_, data, err := conn.Read(r.Context())
 			if err != nil {
@@ -278,7 +284,7 @@ func TestAttachAcceptsAuthenticatedBackendAcrossPIDNamespace(t *testing.T) {
 	if err != nil {
 		t.Fatalf("attach across PID namespace: %v", err)
 	}
-	defer client.Close()
+	closeAfterTest(t, "harness connection", client)
 	if stderr.Len() != 0 {
 		t.Fatalf("attach warned: %s", stderr.String())
 	}

@@ -72,10 +72,10 @@ func quoteCapabilities(names []string) string {
 
 func warnCapabilities(e *env, caps harnessclient.HarnessCapabilities, err error) {
 	if err != nil {
-		fmt.Fprintf(e.stderr, "ao-harness: WARNING: HarnessCapabilities is unavailable (%v); read-only diagnostics remain available, but mutations, arbitrary rpc, bench, profile and replay are refused\n", err)
+		e.warnf("HarnessCapabilities is unavailable (%v); read-only diagnostics remain available, but mutations, arbitrary rpc, bench, profile and replay are refused", err)
 		return
 	}
 	if caps.ProtocolRevision != cliHarnessProtocolRevision {
-		fmt.Fprintf(e.stderr, "ao-harness: WARNING: instance speaks harness protocol revision %d, CLI requires %d; read-only diagnostics remain available, but mutations, arbitrary rpc, bench, profile and replay are refused\n", caps.ProtocolRevision, cliHarnessProtocolRevision)
+		e.warnf("instance speaks harness protocol revision %d, CLI requires %d; read-only diagnostics remain available, but mutations, arbitrary rpc, bench, profile and replay are refused", caps.ProtocolRevision, cliHarnessProtocolRevision)
 	}
 }

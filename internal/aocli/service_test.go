@@ -269,6 +269,28 @@ func TestServiceOnWindowsNamesTheLauncher(t *testing.T) {
 	}
 }
 
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, os.ErrClosed }
+
+// A result or diagnostic that cannot be written is an operational error: the
+// exit status is then the only report the command has left.
+func TestServiceReportsUnwritableOutput(t *testing.T) {
+	var stderr bytes.Buffer
+	if code := serviceCommand([]string{"uninstall"}, testServiceEnv(t, &recordingRunner{}), failingWriter{}, &stderr); code != exitError {
+		t.Errorf("uninstall with a failing stdout exit = %d, want %d", code, exitError)
+	}
+	if !strings.Contains(stderr.String(), "write command output") {
+		t.Errorf("stderr does not report the failed write: %q", stderr.String())
+	}
+	env := testServiceEnv(t, &recordingRunner{})
+	env.goos = "windows"
+	var stdout bytes.Buffer
+	if code := serviceCommand([]string{"status"}, env, &stdout, failingWriter{}); code != exitError {
+		t.Errorf("unsupported host with a failing stderr exit = %d, want %d", code, exitError)
+	}
+}
+
 func TestServiceReportsAHostItCannotDescribe(t *testing.T) {
 	env := testServiceEnv(t, &recordingRunner{})
 	env.home = ""

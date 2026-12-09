@@ -51,36 +51,47 @@ func main() {
 		os.Exit(2)
 	}
 
-	db, err := sql.Open("sqlite", *dbPath)
-	if err != nil {
-		log.Fatalf("open %s: %v", *dbPath, err)
+	if err := run(*dbPath, *dryRun, *skipVacuum); err != nil {
+		log.Fatal(err)
 	}
-	defer db.Close()
+}
+
+func run(dbPath string, dryRun, skipVacuum bool) (err error) {
+	db, err := sql.Open("sqlite", dbPath)
+	if err != nil {
+		return fmt.Errorf("open %s: %w", dbPath, err)
+	}
+	defer func() {
+		if closeErr := db.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close %s: %w", dbPath, closeErr))
+		}
+	}()
 	db.SetMaxOpenConns(1)
 
 	if _, err := db.Exec("PRAGMA busy_timeout=10000"); err != nil {
-		log.Fatalf("set busy_timeout: %v", err)
+		return fmt.Errorf("set busy_timeout: %w", err)
 	}
 
 	plan, err := assessRebake(db)
 	if err != nil {
-		log.Fatalf("assess: %v", err)
+		return fmt.Errorf("assess: %w", err)
 	}
 	plan.print()
 
 	if !plan.needsWork() {
 		log.Printf("nothing to do — database already matches canonical v1 schema")
-		return
+		return nil
 	}
-	if *dryRun {
+	if dryRun {
 		log.Printf("--dry-run: stopping before writes")
-		return
+		return nil
 	}
 
-	if err := rebake(db, plan, *skipVacuum); err != nil {
-		log.Fatalf("rebake: %v", err)
+	if err := rebake(db, plan, skipVacuum); err != nil {
+		return fmt.Errorf("rebake: %w", err)
 	}
 	log.Printf("rebake complete — database now matches canonical v1 schema")
+	return nil
 }
 
 type plan struct {
@@ -134,12 +145,12 @@ func assessRebake(db *sql.DB) (plan, error) {
 	return p, nil
 }
 
-func tableSet(db *sql.DB) (map[string]bool, error) {
+func tableSet(db *sql.DB) (_ map[string]bool, err error) {
 	rows, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table'`)
 	if err != nil {
 		return nil, fmt.Errorf("list tables: %w", err)
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	out := make(map[string]bool)
 	for rows.Next() {
 		var n string
@@ -155,7 +166,7 @@ func containsTimeoutInDecisionCHECK(itemsSQL string) bool {
 	return strings.Contains(itemsSQL, "'timeout'")
 }
 
-func rebake(db *sql.DB, p plan, skipVacuum bool) error {
+func rebake(db *sql.DB, p plan, skipVacuum bool) (err error) {
 	// foreign_keys must be toggled OUTSIDE any transaction — SQLite
 	// silently no-ops the pragma when a BEGIN is active. So we toggle
 	// off here, run all DDL/DML inside a single BEGIN/COMMIT (so a
@@ -172,10 +183,13 @@ func rebake(db *sql.DB, p plan, skipVacuum bool) error {
 	if err != nil {
 		return fmt.Errorf("begin rebake transaction: %w", err)
 	}
-	// Rollback is a no-op after a successful Commit, so this defer is
-	// safe to leave in place as a belt-and-braces guard against any
-	// early return below.
-	defer tx.Rollback()
+	// Rollback after a successful Commit reports ErrTxDone, so this defer
+	// is a guard against any early return below.
+	defer func() {
+		if rollbackErr := tx.Rollback(); rollbackErr != nil && !errors.Is(rollbackErr, sql.ErrTxDone) {
+			err = errors.Join(err, fmt.Errorf("roll back rebake: %w", rollbackErr))
+		}
+	}()
 
 	if p.itemsTimeoutRowCount > 0 {
 		log.Printf("step: clear items.decision='timeout' on %d row(s)", p.itemsTimeoutRowCount)

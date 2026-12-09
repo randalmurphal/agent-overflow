@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"cmp"
 	"crypto/sha256"
-	"io"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -637,13 +636,13 @@ func highlightHunkDoc(eng *engine, lang Lang, prime, suffix string, doc []byte, 
 	if memo != nil {
 		h := sha256.New()
 		if prime != "" {
-			io.WriteString(h, prime)
+			h.Write([]byte(prime))
 			h.Write([]byte{'\n'})
 		}
 		h.Write(doc)
 		if suffix != "" {
 			h.Write([]byte{'\n'})
-			io.WriteString(h, suffix)
+			h.Write([]byte(suffix))
 		}
 		h.Sum(key[:0])
 		if res, ok := memo[key]; ok {

@@ -3,6 +3,7 @@ package cdpclient
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -178,7 +179,7 @@ func debuggerHTTPBase(wsURL string) (string, error) {
 const targetListTimeout = 10 * time.Second
 
 // ListTargets reads the debugger's target listing.
-func ListTargets(ctx context.Context, httpBase string) ([]Target, error) {
+func ListTargets(ctx context.Context, httpBase string) (_ []Target, err error) {
 	listURL := strings.TrimSuffix(httpBase, "/") + "/json/list"
 	ctx, cancel := context.WithTimeout(ctx, targetListTimeout)
 	defer cancel()
@@ -190,7 +191,7 @@ func ListTargets(ctx context.Context, httpBase string) ([]Target, error) {
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", listURL, err)
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	// Bounded: the listing is a handful of small objects, and an endpoint
 	// that answers with something else entirely should not be read into
 	// memory unbounded on the strength of its port number.

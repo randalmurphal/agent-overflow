@@ -60,7 +60,7 @@ func TestDiscoveryProbesRealTLSWithoutCredentialsAndAggregatesReachableRoutes(t 
 	manager, _ := newManager(t)
 	id := entityid.New()
 	serve := func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(computerInfo{BackendID: id, Name: "Actual device name", Open: true})
+		writeTestJSON(t, w, computerInfo{BackendID: id, Name: "Actual device name", Open: true})
 	}
 	lan := discoveryServer(t, serve)
 	tailnet := discoveryServer(t, serve)
@@ -95,27 +95,27 @@ func TestDiscoveryRejectsMismatchedClosedAndMalformedHosts(t *testing.T) {
 	var redirectRequests atomic.Int32
 	redirect := discoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
 		redirectRequests.Add(1)
-		json.NewEncoder(w).Encode(computerInfo{BackendID: id, Name: "Redirect target", Open: true})
+		writeTestJSON(t, w, computerInfo{BackendID: id, Name: "Redirect target", Open: true})
 	})
 	cases := []struct {
 		name   string
 		handle func(http.ResponseWriter, *http.Request)
 	}{
 		{"different identity", func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(computerInfo{BackendID: entityid.New(), Name: "Other", Open: true})
+			writeTestJSON(t, w, computerInfo{BackendID: entityid.New(), Name: "Other", Open: true})
 		}},
 		{"pairing closed", func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(computerInfo{BackendID: id, Name: "Closed", Open: false})
+			writeTestJSON(t, w, computerInfo{BackendID: id, Name: "Closed", Open: false})
 		}},
 		{"not available", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) }},
-		{"malformed JSON", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, `{"backendId":`) }},
+		{"malformed JSON", func(w http.ResponseWriter, r *http.Request) { writeTestBody(t, w, `{"backendId":`) }},
 		{"invalid identity", func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(computerInfo{BackendID: "not-a-backend-id", Name: "Bad ID", Open: true})
+			writeTestJSON(t, w, computerInfo{BackendID: "not-a-backend-id", Name: "Bad ID", Open: true})
 		}},
 		{"missing name", func(w http.ResponseWriter, r *http.Request) {
-			json.NewEncoder(w).Encode(computerInfo{BackendID: id, Open: true})
+			writeTestJSON(t, w, computerInfo{BackendID: id, Open: true})
 		}},
-		{"oversized body", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, strings.Repeat(" ", 4097)) }},
+		{"oversized body", func(w http.ResponseWriter, r *http.Request) { writeTestBody(t, w, strings.Repeat(" ", 4097)) }},
 		{"redirect", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, redirect.URL+pairbootstrap.Path, http.StatusTemporaryRedirect)
 		}},
@@ -142,11 +142,11 @@ func TestDiscoveryExcludesSelfAndSavedProfilesBeforeAndAfterProbing(t *testing.T
 	var calls atomic.Int32
 	selfServer := discoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		json.NewEncoder(w).Encode(computerInfo{BackendID: self, Name: "Self", Open: true})
+		writeTestJSON(t, w, computerInfo{BackendID: self, Name: "Self", Open: true})
 	})
 	knownServer := discoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
-		json.NewEncoder(w).Encode(computerInfo{BackendID: known, Name: "Saved", Open: true})
+		writeTestJSON(t, w, computerInfo{BackendID: known, Name: "Saved", Open: true})
 	})
 	candidates := []DiscoveredComputer{{BackendID: self, Address: selfServer.URL, Network: "lan"}, {BackendID: known, Address: knownServer.URL, Network: "lan"}}
 	got, err := manager.probeCandidates(context.Background(), candidates)
@@ -183,7 +183,7 @@ func TestDisabledLANDiscoverySendsNoMulticast(t *testing.T) {
 	}
 	id := entityid.New()
 	hinted := discoveryServer(t, func(w http.ResponseWriter, r *http.Request) {
-		json.NewEncoder(w).Encode(computerInfo{BackendID: id, Name: "Typed computer", Open: true})
+		writeTestJSON(t, w, computerInfo{BackendID: id, Name: "Typed computer", Open: true})
 	})
 	got, err := manager.Discover(context.Background(), []DiscoveredComputer{{Address: hinted.URL, Network: "tailnet"}})
 	want := []DiscoveredComputer{{BackendID: id, Name: "Typed computer", Address: hinted.URL, Network: "tailnet"}}
@@ -192,5 +192,21 @@ func TestDisabledLANDiscoverySendsNoMulticast(t *testing.T) {
 	}
 	if n := scans.Load(); n != 0 {
 		t.Fatalf("disabled LAN discovery enumerated interfaces for %d multicast scans", n)
+	}
+}
+
+// writeTestJSON answers a fixture request with v; a failed write fails the
+// test from the handler goroutine.
+func writeTestJSON(t *testing.T, w io.Writer, v any) {
+	t.Helper()
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		t.Errorf("write fixture response: %v", err)
+	}
+}
+
+func writeTestBody(t *testing.T, w io.Writer, body string) {
+	t.Helper()
+	if _, err := io.WriteString(w, body); err != nil {
+		t.Errorf("write fixture response: %v", err)
 	}
 }

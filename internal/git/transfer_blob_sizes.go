@@ -36,14 +36,14 @@ func (c *Core) transferBlobSizes(ctx context.Context, cwd string, entries []Tran
 	for line := range strings.SplitSeq(strings.TrimSuffix(output, "\n"), "\n") {
 		fields := strings.Fields(line)
 		if len(sizes) >= len(entries) || len(fields) != 3 || fields[0] != entries[len(sizes)].OID || fields[1] != "blob" {
-			return nil, errors.New("The transferred workspace references a missing or invalid Git blob.")
+			return nil, errors.New("the transferred workspace references a missing or invalid Git blob")
 		}
 		size, err := strconv.ParseInt(fields[2], 10, 64)
 		if err != nil || size < 0 || size > transferfiles.MaxFileBytes || size > remaining {
-			return nil, errors.New("The expanded workspace exceeds the transfer size limit.")
+			return nil, errors.New("the expanded workspace exceeds the transfer size limit")
 		}
 		if entries[len(sizes)].Mode == "120000" && size > 4096 {
-			return nil, errors.New("The workspace contains an oversized symbolic link.")
+			return nil, errors.New("the workspace contains an oversized symbolic link")
 		}
 		remaining -= size
 		sizes = append(sizes, size)

@@ -52,7 +52,7 @@ func assertEvaluateSemantics(t *testing.T, engine evaluateEngine, evaluate, read
 		}
 		return note
 	}
-	failsFrom := func(t *testing.T, run evaluator, code string, wantParts ...string) error {
+	failsFrom := func(t *testing.T, run evaluator, code string, wantParts ...string) {
 		t.Helper()
 		got, _, err := run(code, nil)
 		if err == nil {
@@ -63,7 +63,6 @@ func assertEvaluateSemantics(t *testing.T, engine evaluateEngine, evaluate, read
 				t.Fatalf("evaluate %q error %q does not mention %q", code, err, part)
 			}
 		}
-		return err
 	}
 	expect := func(t *testing.T, code string, want any, argument ...string) {
 		t.Helper()
@@ -71,9 +70,9 @@ func assertEvaluateSemantics(t *testing.T, engine evaluateEngine, evaluate, read
 			t.Fatalf("evaluate %q carried the note %q", code, note)
 		}
 	}
-	fails := func(t *testing.T, code string, wantParts ...string) error {
+	fails := func(t *testing.T, code string, wantParts ...string) {
 		t.Helper()
-		return failsFrom(t, evaluate, code, wantParts...)
+		failsFrom(t, evaluate, code, wantParts...)
 	}
 	element := `<p id="x" class="a b">hi</p>`
 	// indescribable throws a SyntaxError from the code that describes it.
@@ -168,7 +167,10 @@ func assertEvaluateSemantics(t *testing.T, engine evaluateEngine, evaluate, read
 		fails(t, `throw "plain"`, "Uncaught plain")
 		fails(t, `throw {code: 1}`, `Uncaught {"code":1}`)
 		fails(t, `({get x() { throw new Error("getter"); }})`, "Uncaught Error: getter")
-		err := fails(t, `throw new Error("m".repeat(5000))`, "Uncaught Error: mmm")
+		_, _, err := call(t, evaluate, `throw new Error("m".repeat(5000))`)
+		if err == nil || !strings.Contains(err.Error(), "Uncaught Error: mmm") {
+			t.Fatalf("a thrown long message: %v", err)
+		}
 		if strings.Contains(err.Error(), strings.Repeat("m", 1000)) {
 			t.Fatalf("a thrown message reached the tool unbounded: %d bytes", len(err.Error()))
 		}

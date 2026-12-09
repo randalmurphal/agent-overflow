@@ -20,7 +20,7 @@ func TestReadRunPlanBoundsUntrustedInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	closeAfterTest(t, "run plan", file)
 	os.Stdin = file
 	if _, err := file.Write(bytes.Repeat([]byte{'x'}, (4<<20)+1)); err != nil {
 		t.Fatal(err)

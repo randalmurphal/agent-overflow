@@ -24,7 +24,11 @@ func TestPrepareWithFallbackInstallsInheritedDataLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer group.Close()
+	defer func() {
+		if err := group.Close(); err != nil {
+			t.Errorf("close group: %v", err)
+		}
+	}()
 	if mode == "cgroup-v2" {
 		t.Skip("host delegated cgroup v2; fallback is covered only on non-delegated hosts")
 	}
@@ -72,6 +76,41 @@ func TestFallbackAdoptReturnsAfterTheLauncherExecsTheCommand(t *testing.T) {
 	}
 	if got != want {
 		t.Fatalf("executable after Adopt = %q, want %q", got, want)
+	}
+}
+
+func TestFallbackLauncherDoneWaitsForTheForkedChildToExec(t *testing.T) {
+	group := &linuxFallbackGroup{limit: 64 << 20}
+	if err := group.Configure(exec.Command("/usr/bin/sleep", "30")); err != nil {
+		t.Fatal(err)
+	}
+	// The forked child shares the parent's address space, so its cmdline is
+	// the parent's, which differs from the launcher's.
+	for _, tc := range []struct {
+		name  string
+		flags uint64
+		want  bool
+	}{
+		{name: "forked, not exec'd", flags: 0x400000 | pfForkNoExec, want: false},
+		{name: "exec'd into the command", flags: 0x400000, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			proc := t.TempDir()
+			stat := fmt.Sprintf("42 (parent (x)) R 1 42 42 0 -1 %d 1 0 0 0\n", tc.flags)
+			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte(stat), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte("/parent\x00-flag\x00"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			done, err := group.launcherDone(proc)
+			if err != nil {
+				t.Fatalf("launcherDone: %v", err)
+			}
+			if done != tc.want {
+				t.Fatalf("launcherDone = %v, want %v", done, tc.want)
+			}
+		})
 	}
 }
 
@@ -130,6 +169,9 @@ func TestFallbackLauncherDoneReadsExecAndExit(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := t.TempDir()
+			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte("42 (sh) S 1 42 42 0 -1 4194304 1 0 0 0\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 			if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte(tc.cmdline), 0o600); err != nil {
 				t.Fatal(err)
 			}

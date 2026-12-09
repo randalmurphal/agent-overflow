@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"runtime"
+	"sync"
 	"syscall"
 
 	"agent-overflow/internal/netisolate"
@@ -42,17 +43,53 @@ func main() {
 var forwarded = []os.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP, syscall.SIGQUIT}
 
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	diag := &diagnostics{w: stderr}
+	code := runIsolated(args, stdin, stdout, stderr, diag)
+	if code == 0 && diag.failed() != nil {
+		return 1
+	}
+	return code
+}
+
+// diagnostics writes ao-netns's own lines to stderr. The first failed
+// write is kept so run fails a success it could not report. Safe for the
+// signal-forwarding goroutine.
+type diagnostics struct {
+	w   io.Writer
+	mu  sync.Mutex
+	err error
+}
+
+func (d *diagnostics) println(args ...any) {
+	_, err := fmt.Fprintln(d.w, args...)
+	if err == nil {
+		return
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.err == nil {
+		d.err = err
+	}
+}
+
+func (d *diagnostics) failed() error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.err
+}
+
+func runIsolated(args []string, stdin io.Reader, stdout, stderr io.Writer, diag *diagnostics) int {
 	// The program's parent-death signal fires when the thread that starts it
 	// exits (netisolate.Command); this one lasts until the program is waited for.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: ao-netns <program> [args...]")
+		diag.println("usage: ao-netns <program> [args...]")
 		return 2
 	}
 	path, err := exec.LookPath(args[0])
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-netns:", err)
+		diag.println("ao-netns:", err)
 		return 127
 	}
 	command := exec.Command(path, args[1:]...)
@@ -60,15 +97,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command.Stdin, command.Stdout, command.Stderr = stdin, stdout, stderr
 	release, err := netisolate.Command(command, stderr)
 	if err != nil {
-		fmt.Fprintln(stderr, "ao-netns:", err)
+		diag.println("ao-netns:", err)
 		return 1
 	}
 	// Runs after the program has exited, whatever ended it; a signal
 	// reaches the program, not this process.
 	defer func() {
 		if err := release(); err != nil {
-			// A failed write to stderr has nowhere better to be reported.
-			_, _ = fmt.Fprintln(stderr, "ao-netns:", err)
+			diag.println("ao-netns:", err)
 		}
 	}()
 
@@ -76,7 +112,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	signal.Notify(signals, forwarded...)
 	defer signal.Stop(signals)
 	if err := command.Start(); err != nil {
-		fmt.Fprintln(stderr, "ao-netns: start in an isolated network namespace (unprivileged user namespaces must be enabled):", err)
+		diag.println("ao-netns: start in an isolated network namespace (unprivileged user namespaces must be enabled):", err)
 		return 1
 	}
 	done := make(chan struct{})
@@ -85,7 +121,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			select {
 			case sig := <-signals:
 				if err := command.Process.Signal(sig); err != nil && !errors.Is(err, os.ErrProcessDone) {
-					fmt.Fprintln(stderr, "ao-netns: forward", sig, "to the program:", err)
+					diag.println("ao-netns: forward", sig, "to the program:", err)
 				}
 			case <-done:
 				return
@@ -94,16 +130,16 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}()
 	err = command.Wait()
 	close(done)
-	return exitStatus(err, stderr)
+	return exitStatus(err, diag)
 }
 
-func exitStatus(err error, stderr io.Writer) int {
+func exitStatus(err error, diag *diagnostics) int {
 	if err == nil {
 		return 0
 	}
 	var exitErr *exec.ExitError
 	if !errors.As(err, &exitErr) {
-		fmt.Fprintln(stderr, "ao-netns:", err)
+		diag.println("ao-netns:", err)
 		return 1
 	}
 	if status, ok := exitErr.Sys().(syscall.WaitStatus); ok && status.Signaled() {

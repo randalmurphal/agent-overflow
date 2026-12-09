@@ -3,6 +3,7 @@ package harness
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"sync"
@@ -95,12 +96,12 @@ func NewReplayer(emit func(kind string, data json.RawMessage), progress func(Rep
 // crash can cut the final line), tolerated only when the file actually
 // lacks a terminating newline. A malformed but newline-complete final
 // line is corruption and fails like any other line.
-func loadRecords(path, threadFilter string) ([]replay.Record, error) {
+func loadRecords(path, threadFilter string) (_ []replay.Record, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("harness: open recording: %w", err)
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 
 	var records []replay.Record
 	scanner := bufio.NewScanner(f)

@@ -35,7 +35,7 @@ func (b *httpLogBuffer) Write(p []byte) (int, error) {
 	}
 	return n, err
 }
-func (b *httpLogBuffer) text() string { b.mu.Lock(); defer b.mu.Unlock(); return b.Buffer.String() }
+func (b *httpLogBuffer) text() string { b.mu.Lock(); defer b.mu.Unlock(); return b.String() }
 
 // Exercise net/http's actual idle-channel warning, including its asynchronous
 // arrival after a successful response. No connection behavior is replaced.
@@ -53,7 +53,11 @@ func TestUnsolicitedHTTPWarningIncludesConnectionCandidates(t *testing.T) {
 			serverErr <- err
 			return
 		}
-		defer conn.Close()
+		defer func() {
+			if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Errorf("close hijacked connection: %v", err)
+			}
+		}()
 		if _, err := rw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"); err != nil {
 			serverErr <- err
 			return

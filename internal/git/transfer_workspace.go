@@ -119,7 +119,7 @@ func (c *Core) readTransferWorkspace(ctx context.Context, cwd string) (TransferW
 			return w, nil, errors.New("transfer: workspace index contains a reserved path")
 		}
 		if entry.Mode == "160000" {
-			return w, nil, errors.New("This workspace contains submodules. Transfer the conversation without workspace changes, or use a checkout without submodules.")
+			return w, nil, errors.New("this workspace contains submodules; transfer the conversation without workspace changes, or use a checkout without submodules")
 		}
 	}
 	w.Flags, err = c.readTransferIndexFlags(ctx, cwd)
@@ -154,7 +154,7 @@ func (c *Core) readTransferWorkspace(ctx context.Context, cwd string) (TransferW
 // CaptureTransferWorkspace does not write the source checkout or index. The
 // caller builds its archive from Sources then calls VerifyTransferWorkspace
 // before publishing that archive's durable completion marker.
-func (c *Core) CaptureTransferWorkspace(ctx context.Context, cwd string) (WorkspaceCapture, error) {
+func (c *Core) CaptureTransferWorkspace(ctx context.Context, cwd string) (_ WorkspaceCapture, err error) {
 	w, paths, err := c.readTransferWorkspace(ctx, cwd)
 	if err != nil {
 		return WorkspaceCapture{}, err
@@ -163,7 +163,7 @@ func (c *Core) CaptureTransferWorkspace(ctx context.Context, cwd string) (Worksp
 	if err != nil {
 		return WorkspaceCapture{}, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	capture := WorkspaceCapture{Workspace: w}
 	var total int64
 	for i, path := range paths {
@@ -232,7 +232,7 @@ func readWorkingEntry(root *os.Root, path string) (TransferWorkingFile, fs.FileI
 	return file, info, nil
 }
 
-func (c *Core) VerifyTransferWorkspace(ctx context.Context, cwd string, capture WorkspaceCapture) error {
+func (c *Core) VerifyTransferWorkspace(ctx context.Context, cwd string, capture WorkspaceCapture) (err error) {
 	w, paths, err := c.readTransferWorkspace(ctx, cwd)
 	if err != nil {
 		return err
@@ -240,13 +240,13 @@ func (c *Core) VerifyTransferWorkspace(ctx context.Context, cwd string, capture 
 	expected := capture.Workspace
 	expected.Working = nil
 	if !reflect.DeepEqual(w, expected) || len(paths) != len(capture.stamps) || len(paths) != len(capture.Workspace.Working) {
-		return errors.New("The workspace changed during transfer preparation. Retry to capture its current state.")
+		return errors.New("the workspace changed during transfer preparation; retry to capture its current state")
 	}
 	root, err := os.OpenRoot(cwd)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	for i, path := range paths {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -261,7 +261,7 @@ func (c *Core) VerifyTransferWorkspace(ctx context.Context, cwd string, capture 
 			changed = !os.SameFile(before, stamp) || before.Mode() != stamp.Mode() || before.Size() != stamp.Size() || !before.ModTime().Equal(stamp.ModTime())
 		}
 		if changed || file != capture.Workspace.Working[i] {
-			return errors.New("The workspace changed during transfer preparation. Retry to capture its current state.")
+			return errors.New("the workspace changed during transfer preparation; retry to capture its current state")
 		}
 	}
 	return nil

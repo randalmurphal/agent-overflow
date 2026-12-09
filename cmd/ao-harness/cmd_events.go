@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -82,7 +81,7 @@ func (e *env) warnUnknownChannels(channels []string) {
 		if slices.Contains(known, channel) {
 			continue
 		}
-		fmt.Fprintf(e.stderr,
+		e.eprintf(
 			"ao-harness: %q is not a registered event channel; it may still carry traffic (the harness emits onto caller-named channels), but check the spelling — `ao-harness events channels %s` lists the near ones\n",
 			channel, channelHint(channel))
 	}

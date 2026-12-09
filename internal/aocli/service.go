@@ -63,8 +63,7 @@ func hostServiceEnv(lookupEnv func(string) (string, bool)) serviceEnv {
 
 func serviceCommand(args []string, env serviceEnv, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_ = writeOutput(stderr, serviceUsage)
-		return exitError
+		return fail(stderr, exitError, serviceUsage)
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
@@ -83,9 +82,7 @@ func serviceCommand(args []string, env serviceEnv, stdout, stderr io.Writer) int
 	case "status":
 		return serviceStatus(args[1:], env, stdout, stderr)
 	}
-	fmt.Fprintf(stderr, "agent-overflow service: unknown command %q\n", args[0])
-	_ = writeOutput(stderr, serviceUsage)
-	return exitError
+	return fail(stderr, exitError, fmt.Sprintf("agent-overflow service: unknown command %q\n", args[0])+serviceUsage)
 }
 
 // Control an already installed service without rewriting its unit or data.
@@ -105,8 +102,7 @@ func serviceControl(action string, args []string, env serviceEnv, stdout, stderr
 			cancel()
 			if err == nil {
 				client.Close()
-				fmt.Fprintln(stdout, "Agent Overflow is already running. Use agent-overflow pair to connect.")
-				return exitOK
+				return succeed(stdout, stderr, "Agent Overflow is already running. Use agent-overflow pair to connect.\n")
 			}
 		}
 	}
@@ -132,11 +128,9 @@ func serviceControl(action string, args []string, env serviceEnv, stdout, stderr
 		return operationalError(stderr, err)
 	}
 	if action == "start" {
-		fmt.Fprintln(stdout, "Started the Agent Overflow service.")
-	} else {
-		fmt.Fprintln(stdout, "Stopped the Agent Overflow service. It remains installed for the next login.")
+		return succeed(stdout, stderr, "Started the Agent Overflow service.\n")
 	}
-	return exitOK
+	return succeed(stdout, stderr, "Stopped the Agent Overflow service. It remains installed for the next login.\n")
 }
 
 func serviceInstall(args []string, env serviceEnv, stdout, stderr io.Writer) int {
@@ -156,14 +150,15 @@ func serviceInstall(args []string, env serviceEnv, stdout, stderr io.Writer) int
 		return operationalError(stderr, err)
 	}
 
-	fmt.Fprintf(stdout, "Installed the Agent Overflow service.\n")
-	fmt.Fprintf(stdout, "  Manager: %s\n", manager.Name())
-	fmt.Fprintf(stdout, "  Unit:    %s\n", manager.UnitPath())
-	fmt.Fprintf(stdout, "  Starts:  %s\n", strings.Join(serviceStartCommand(config), " "))
+	var text strings.Builder
+	text.WriteString("Installed the Agent Overflow service.\n")
+	fmt.Fprintf(&text, "  Manager: %s\n", manager.Name())
+	fmt.Fprintf(&text, "  Unit:    %s\n", manager.UnitPath())
+	fmt.Fprintf(&text, "  Starts:  %s\n", strings.Join(serviceStartCommand(config), " "))
 	for _, note := range manager.Notes() {
-		fmt.Fprintf(stdout, "\n%s\n", note)
+		fmt.Fprintf(&text, "\n%s\n", note)
 	}
-	return exitOK
+	return succeed(stdout, stderr, text.String())
 }
 
 // serviceUpdate is the LOCAL update path: the operator is standing at the
@@ -193,8 +188,7 @@ func serviceUpdate(args []string, env serviceEnv, stdout, stderr io.Writer) int 
 		return code
 	}
 	if env.configRootErr != nil {
-		fmt.Fprintf(stderr, "agent-overflow service: cannot find the config root: %v\n", env.configRootErr)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("agent-overflow service: cannot find the config root: %v\n", env.configRootErr))
 	}
 	layout, err := supervise.NewLayout(env.configRoot)
 	if err != nil {
@@ -210,9 +204,8 @@ func serviceUpdate(args []string, env serviceEnv, stdout, stderr io.Writer) int 
 		return operationalError(stderr, err)
 	}
 	if err := supervise.ValidVersion(answer.Version); err != nil {
-		fmt.Fprintf(stderr, "agent-overflow service: %s reports version %q, which cannot name a directory: %v\n",
-			config.Executable, answer.Version, err)
-		return exitError
+		return fail(stderr, exitError, fmt.Sprintf("agent-overflow service: %s reports version %q, which cannot name a directory: %v\n",
+			config.Executable, answer.Version, err))
 	}
 
 	if err := manager.Stop(context.Background()); err != nil {
@@ -232,11 +225,10 @@ func serviceUpdate(args []string, env serviceEnv, stdout, stderr io.Writer) int 
 		return operationalError(stderr, err)
 	}
 
-	fmt.Fprintf(stdout, "Updated the Agent Overflow service to version %s.\n", answer.Version)
-	fmt.Fprintf(stdout, "  Manager: %s\n", manager.Name())
-	fmt.Fprintf(stdout, "  Staged:  %s\n", filepath.Join(mustVersionDir(layout, answer.Version), supervise.BinaryName))
-	fmt.Fprintf(stdout, "  Starts:  %s\n", strings.Join(serviceStartCommand(config), " "))
-	return exitOK
+	return succeed(stdout, stderr, fmt.Sprintf("Updated the Agent Overflow service to version %s.\n", answer.Version)+
+		fmt.Sprintf("  Manager: %s\n", manager.Name())+
+		fmt.Sprintf("  Staged:  %s\n", filepath.Join(mustVersionDir(layout, answer.Version), supervise.BinaryName))+
+		fmt.Sprintf("  Starts:  %s\n", strings.Join(serviceStartCommand(config), " ")))
 }
 
 // servicePreflight runs the staged binary's own answer through the injected
@@ -287,9 +279,8 @@ func serviceUninstall(args []string, env serviceEnv, stdout, stderr io.Writer) i
 	if err := manager.Uninstall(context.Background()); err != nil {
 		return operationalError(stderr, err)
 	}
-	fmt.Fprintf(stdout, "Removed the Agent Overflow service (%s).\n", manager.UnitPath())
-	fmt.Fprintf(stdout, "Nothing else was touched: the config root, its data and its credentials are still there.\n")
-	return exitOK
+	return succeed(stdout, stderr, fmt.Sprintf("Removed the Agent Overflow service (%s).\n", manager.UnitPath())+
+		"Nothing else was touched: the config root, its data and its credentials are still there.\n")
 }
 
 // serviceStatus exits 1 when the service is not running. That is this CLI's
@@ -352,15 +343,13 @@ func serviceManager(env serviceEnv, binary, listen string, stderr io.Writer) (se
 	}
 	if config.Executable == "" {
 		if env.executableErr != nil {
-			fmt.Fprintf(stderr, "agent-overflow service: cannot find this binary's own path (%v). "+
-				"Name it with --binary.\n", env.executableErr)
-			return nil, config, exitError
+			return nil, config, fail(stderr, exitError, fmt.Sprintf("agent-overflow service: cannot find this binary's own path (%v). "+
+				"Name it with --binary.\n", env.executableErr))
 		}
 		config.Executable = env.executable
 	}
 	if env.homeErr != nil {
-		fmt.Fprintf(stderr, "agent-overflow service: cannot find your home directory: %v\n", env.homeErr)
-		return nil, config, exitError
+		return nil, config, fail(stderr, exitError, fmt.Sprintf("agent-overflow service: cannot find your home directory: %v\n", env.homeErr))
 	}
 	config.HomeDir = env.home
 
@@ -369,11 +358,11 @@ func serviceManager(env serviceEnv, binary, listen string, stderr io.Writer) (se
 		// An unsupported host is not a usage mistake and not a failure of
 		// this machine: it is an answer. It still exits non-zero, because a
 		// script that asked for a service did not get one.
-		fmt.Fprintf(stderr, "agent-overflow service: %v\n", err)
+		code := exitError
 		if errors.Is(err, serviceinstall.ErrUnsupported) {
-			return nil, config, exitFindings
+			code = exitFindings
 		}
-		return nil, config, exitError
+		return nil, config, fail(stderr, code, fmt.Sprintf("agent-overflow service: %v\n", err))
 	}
 	return manager, config, exitOK
 }
@@ -399,14 +388,10 @@ func parseServiceFlags(flags *flag.FlagSet, args []string, usage string, stdout,
 			}
 			return exitOK, true
 		}
-		fmt.Fprintf(stderr, "%s: %v\n", flags.Name(), err)
-		_ = writeOutput(stderr, usage)
-		return exitError, true
+		return fail(stderr, exitError, fmt.Sprintf("%s: %v\n", flags.Name(), err)+usage), true
 	}
 	if flags.NArg() != 0 {
-		fmt.Fprintf(stderr, "%s: unexpected positional arguments\n", flags.Name())
-		_ = writeOutput(stderr, usage)
-		return exitError, true
+		return fail(stderr, exitError, fmt.Sprintf("%s: unexpected positional arguments\n", flags.Name())+usage), true
 	}
 	return exitOK, false
 }

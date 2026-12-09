@@ -67,7 +67,11 @@ func makeSource(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close source database: %v", err)
+		}
+	}()
 	for _, stmt := range []string{
 		`CREATE TABLE threads (id TEXT PRIMARY KEY, session_ref TEXT, pending_fork_session_ref TEXT, pending_fork_resume_at TEXT NOT NULL DEFAULT '')`,
 		`INSERT INTO threads VALUES ('thread-1','real-session','pending-session','cursor')`,
@@ -136,7 +140,11 @@ func TestPrepareBuildsVerifiedImmutableCapsule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close snapshot: %v", err)
+		}
+	}()
 	var refs int
 	if err := db.QueryRow(`SELECT count(*) FROM threads WHERE session_ref IS NOT NULL OR pending_fork_session_ref IS NOT NULL OR pending_fork_resume_at <> ''`).Scan(&refs); err != nil {
 		t.Fatal(err)
@@ -560,6 +568,55 @@ func TestReadLogicalPanesRejectsMalformedJSON(t *testing.T) {
 	_ = db.Close()
 	if _, err := readLogicalPanes(path); err == nil {
 		t.Fatal("malformed pane layout was silently ignored")
+	}
+}
+
+// The first scope in scope order that has a layout supplies the panes; a
+// table without one yields none, and the malformed scope is named.
+func TestReadLogicalPanesReadsFirstScopeLayout(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "db")
+	db, err := sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE ui_state (scope TEXT, key TEXT, value TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`INSERT INTO ui_state VALUES ('client:a', 'other', '{}')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	panes, err := readLogicalPanes(path)
+	if err != nil || panes == nil || len(panes) != 0 {
+		t.Fatalf("no layout = %+v, %v; want an empty list", panes, err)
+	}
+
+	db, err = sql.Open("sqlite", "file:"+path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []string{
+		`INSERT INTO ui_state VALUES ('client:z', 'paneLayout', '{malformed')`,
+		`INSERT INTO ui_state VALUES ('client:b', 'paneLayout', '{"panes":[{"paneId":"left","threadId":"thread-b"}]}')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	panes, err = readLogicalPanes(path)
+	if err != nil || len(panes) != 1 || panes[0].ThreadID != "thread-b" {
+		t.Fatalf("panes = %+v, %v; want client:b's layout", panes, err)
+	}
+	if _, err := db.Exec(`INSERT INTO ui_state VALUES ('client:a', 'paneLayout', '{malformed')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readLogicalPanes(path); err == nil || !strings.Contains(err.Error(), `scope "client:a"`) {
+		t.Fatalf("malformed first scope = %v; want an error naming it", err)
 	}
 }
 

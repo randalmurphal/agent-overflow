@@ -30,11 +30,15 @@ func recoveryClient(t *testing.T) (*Client, *atomic.Int32) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set(RefreshRecoveryHeader, "1")
 		if r.URL.Path == "/healthz" {
-			json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"}); err != nil {
+				t.Errorf("encode response: %v", err)
+			}
 			return
 		}
 		if r.URL.Path == authTicketPath {
-			json.NewEncoder(w).Encode(map[string]string{"ticket": "ticket"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"ticket": "ticket"}); err != nil {
+				t.Errorf("encode response: %v", err)
+			}
 			return
 		}
 		if r.URL.Path != authTokenRecoverPath {
@@ -60,12 +64,14 @@ func recoveryClient(t *testing.T) (*Client, *atomic.Int32) {
 		if used && old != body.Next {
 			mu.Unlock()
 			t.Error("two processes chose different successors")
-			http.Error(w, "conflicting renewal", 401)
+			http.Error(w, "conflicting renewal", http.StatusUnauthorized)
 			return
 		}
 		operations[body.RefreshSecret] = body.Next
 		mu.Unlock()
-		json.NewEncoder(w).Encode(grant{SessionID: "session-1", Credential: "credential-" + body.Next, RefreshSecret: body.Next, ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()})
+		if err := json.NewEncoder(w).Encode(grant{SessionID: "session-1", Credential: "credential-" + body.Next, RefreshSecret: body.Next, ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli()}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
 	}))
 	t.Cleanup(server.Close)
 	be := &backend{Server: server}
@@ -81,8 +87,7 @@ func TestRecoverableRenewalSurvivesLostReplyAndClientRestart(t *testing.T) {
 		if err != nil {
 			return response, err
 		}
-		response.Body.Close()
-		return nil, io.ErrUnexpectedEOF
+		return nil, errors.Join(io.ErrUnexpectedEOF, response.Body.Close())
 	})
 	if err := client.renew(t.Context()); err == nil {
 		t.Fatal("lost reply reported success")
@@ -124,8 +129,10 @@ func TestRecoverableRenewalLateReplyCannotOverwriteNewerGeneration(t *testing.T)
 				case <-r.Context().Done():
 				}
 				if refusal && response != nil {
-					response.Body.Close()
-					response.StatusCode = 401
+					if err := response.Body.Close(); err != nil {
+						t.Errorf("close response: %v", err)
+					}
+					response.StatusCode = http.StatusUnauthorized
 					response.Body = io.NopCloser(strings.NewReader(`{"reason":"refresh_reused"}`))
 				}
 				return response, err

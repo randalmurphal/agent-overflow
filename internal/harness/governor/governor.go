@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -94,7 +95,7 @@ func New(opts Options) (*Manager, error) {
 // claim holds no memory whatever its clock says). The available-memory sample is taken
 // while the OS lock is held, so concurrent worktrees cannot pass the same
 // capacity check.
-func (m *Manager) Reserve(req Request) (Lease, error) {
+func (m *Manager) Reserve(req Request) (_ Lease, err error) {
 	if err := validateRequest(req); err != nil {
 		return Lease{}, err
 	}
@@ -106,7 +107,7 @@ func (m *Manager) Reserve(req Request) (Lease, error) {
 	if err != nil {
 		return Lease{}, err
 	}
-	defer lock.Close()
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	now := m.clock()
 	state, err := m.load()
 	if err != nil {
@@ -169,7 +170,7 @@ func canonicalPath(path string) string {
 	return filepath.Clean(abs)
 }
 
-func (m *Manager) Renew(lease Lease) (Lease, error) {
+func (m *Manager) Renew(lease Lease) (_ Lease, err error) {
 	if lease.ID == "" {
 		return Lease{}, errors.New("harness governor: lease id is required")
 	}
@@ -179,7 +180,7 @@ func (m *Manager) Renew(lease Lease) (Lease, error) {
 	if err != nil {
 		return Lease{}, err
 	}
-	defer lock.Close()
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	state, err := m.load()
 	if err != nil {
 		return Lease{}, err
@@ -201,7 +202,7 @@ func (m *Manager) Renew(lease Lease) (Lease, error) {
 	return Lease{}, ErrLeaseNotFound
 }
 
-func (m *Manager) Release(lease Lease) error {
+func (m *Manager) Release(lease Lease) (err error) {
 	if lease.ID == "" {
 		return errors.New("harness governor: lease id is required")
 	}
@@ -211,7 +212,7 @@ func (m *Manager) Release(lease Lease) error {
 	if err != nil {
 		return err
 	}
-	defer lock.Close()
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	state, err := m.load()
 	if err != nil {
 		return err
@@ -232,14 +233,14 @@ func (m *Manager) Release(lease Lease) error {
 // Snapshot reads leases and prunes verified-dead owners. Alive owners are
 // never removed merely because their TTL elapsed. Removing a dead owner even
 // before TTL expiry is what lets a crashed detached `up` release capacity.
-func (m *Manager) Snapshot() (Snapshot, error) {
+func (m *Manager) Snapshot() (_ Snapshot, err error) {
 	m.local.Lock()
 	defer m.local.Unlock()
 	lock, err := m.lock()
 	if err != nil {
 		return Snapshot{}, err
 	}
-	defer lock.Close()
+	defer func() { err = errors.Join(err, lock.Close()) }()
 	state, err := m.load()
 	if err != nil {
 		return Snapshot{}, err
@@ -299,7 +300,7 @@ func (m *Manager) load() (persisted, error) {
 	return state, nil
 }
 
-func (m *Manager) save(state persisted) error {
+func (m *Manager) save(state persisted) (err error) {
 	data, err := json.Marshal(state)
 	if err != nil {
 		return fmt.Errorf("harness governor: encode state: %w", err)
@@ -309,7 +310,12 @@ func (m *Manager) save(state persisted) error {
 		return fmt.Errorf("harness governor: create state temp: %w", err)
 	}
 	name := tmp.Name()
-	defer os.Remove(name)
+	defer func() {
+		// Gone after a successful rename; otherwise the temp must not linger.
+		if rmErr := os.Remove(name); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+			err = errors.Join(err, fmt.Errorf("harness governor: remove state temp: %w", rmErr))
+		}
+	}()
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
 		return fmt.Errorf("harness governor: chmod state temp: %w", err)

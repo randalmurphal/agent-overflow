@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +36,7 @@ const (
 // step has to frame.
 type mcpTestServer struct {
 	*httptest.Server
+	t *testing.T
 
 	mu        sync.Mutex
 	callArgs  json.RawMessage
@@ -49,7 +51,7 @@ type mcpTestServer struct {
 
 func startMcpTestServer(t *testing.T) *mcpTestServer {
 	t.Helper()
-	s := &mcpTestServer{}
+	s := &mcpTestServer{t: t}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/mcp/"+mcpTestToken, s.handle)
 	s.Server = httptest.NewServer(mux)
@@ -57,7 +59,7 @@ func startMcpTestServer(t *testing.T) *mcpTestServer {
 	return s
 }
 
-func (s *mcpTestServer) url() string { return s.Server.URL + "/mcp/" + mcpTestToken }
+func (s *mcpTestServer) url() string { return s.URL + "/mcp/" + mcpTestToken }
 
 // wasListed reports whether the client asked for tools/list.
 func (s *mcpTestServer) wasListed() bool {
@@ -98,7 +100,7 @@ func (s *mcpTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.initialized = false
 		s.mu.Unlock()
-		writeMcpJSON(w, req.ID, `{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1.0.0"},"instructions":"`+mcpTestInstructions+`"}`)
+		s.writeJSON(w, req.ID, `{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"test","version":"1.0.0"},"instructions":"`+mcpTestInstructions+`"}`)
 	case "notifications/initialized":
 		s.mu.Lock()
 		s.initialized = true
@@ -108,21 +110,21 @@ func (s *mcpTestServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.listed = true
 		s.mu.Unlock()
-		writeMcpJSON(w, req.ID, `{"tools":[{"name":"json_ok"},{"name":"sse_ok"},{"name":"tool_refuses"}]}`)
+		s.writeJSON(w, req.ID, `{"tools":[{"name":"json_ok"},{"name":"sse_ok"},{"name":"tool_refuses"}]}`)
 	case "tools/call":
 		s.mu.Lock()
 		s.callTool, s.callArgs = req.Params.Name, req.Params.Arguments
 		s.mu.Unlock()
 		s.answerCall(w, r, req.ID, req.Params.Name)
 	default:
-		writeMcpError(w, req.ID, -32601, "method not found")
+		s.writeError(w, req.ID, -32601, "method not found")
 	}
 }
 
 func (s *mcpTestServer) answerCall(w http.ResponseWriter, r *http.Request, id json.RawMessage, tool string) {
 	switch tool {
 	case "json_ok":
-		writeMcpJSON(w, id, `{"content":[{"type":"text","text":"noted: turn-1"},{"type":"text","text":"second block"}]}`)
+		s.writeJSON(w, id, `{"content":[{"type":"text","text":"noted: turn-1"},{"type":"text","text":"second block"}]}`)
 	case "sse_ok":
 		// The streaming shape the thread tools use for a parked call:
 		// comment keepalives, then one `event: message` carrying the
@@ -134,34 +136,43 @@ func (s *mcpTestServer) answerCall(w http.ResponseWriter, r *http.Request, id js
 			return
 		}
 		for range 3 {
-			fmt.Fprint(w, ": keepalive\n\n")
+			s.write(w, ": keepalive\n\n")
 			flusher.Flush()
 		}
-		fmt.Fprintf(w, "event: message\ndata: %s\n\n",
+		s.write(w, "event: message\ndata: %s\n\n",
 			fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"streamed answer"}]}}`, string(id)))
 		flusher.Flush()
 	case "tool_refuses":
-		writeMcpJSON(w, id, `{"isError":true,"content":[{"type":"text","text":"[thread_tools_disabled] Thread tools are disabled for this conversation."}]}`)
+		s.writeJSON(w, id, `{"isError":true,"content":[{"type":"text","text":"[thread_tools_disabled] Thread tools are disabled for this conversation."}]}`)
 	case "rpc_error":
-		writeMcpError(w, id, -32602, "invalid tools/call params")
+		s.writeError(w, id, -32602, "invalid tools/call params")
 	case "slow":
 		select {
 		case <-r.Context().Done():
 		case <-time.After(30 * time.Second):
 		}
 	default:
-		writeMcpError(w, id, -32601, "unknown tool")
+		s.writeError(w, id, -32601, "unknown tool")
 	}
 }
 
-func writeMcpJSON(w http.ResponseWriter, id json.RawMessage, result string) {
+func (s *mcpTestServer) writeJSON(w http.ResponseWriter, id json.RawMessage, result string) {
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, string(id), result)
+	s.write(w, `{"jsonrpc":"2.0","id":%s,"result":%s}`, string(id), result)
 }
 
-func writeMcpError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
+func (s *mcpTestServer) writeError(w http.ResponseWriter, id json.RawMessage, code int, message string) {
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%q}}`, string(id), code, message)
+	s.write(w, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":%q}}`, string(id), code, message)
+}
+
+// write sends part of a response. A client that hung up fails its own
+// assertions, so a failed write is logged as the server-side evidence.
+// Handlers finish before the server's cleanup closes it, inside the test.
+func (s *mcpTestServer) write(w io.Writer, format string, args ...any) {
+	if _, err := fmt.Fprintf(w, format, args...); err != nil {
+		s.t.Logf("mcp test server: write response: %v", err)
+	}
 }
 
 // mcpControl starts an in-test control server that assigns sc and

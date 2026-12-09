@@ -86,6 +86,10 @@ type env struct {
 	// pageID selects one registered frontend when an instance has multiple
 	// pages. Empty is safe only when the backend has exactly one page.
 	pageID string
+	// writeErr is the first failed write through the print helpers. Run
+	// reports it when the command otherwise succeeded, so a closed pipe
+	// or a full disk is never a silent exit 0.
+	writeErr error
 }
 
 func (e *env) jsonOutput() bool { return e.format == "json" }
@@ -176,9 +180,7 @@ func (e *env) parse(flags *flag.FlagSet, args []string) ([]string, error) {
 	rest, err := parsePermuted(flags, args)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			fmt.Fprintf(e.stdout, "usage: %s\n\nflags:\n", flags.Name())
-			flags.SetOutput(e.stdout)
-			flags.PrintDefaults()
+			e.printf("usage: %s\n\nflags:\n%s", flags.Name(), flagDefaults(flags))
 			return nil, errHelp
 		}
 		// A rejected flag is answered with THIS command's flag list. The
@@ -217,8 +219,8 @@ func groupHelp(e *env, group string, args []string, fallback ...string) (bool, e
 		if descriptor, ok := commandByName(group); ok && len(descriptor.children) > 0 {
 			subcommands = commandNames(descriptor.children)
 		}
-		fmt.Fprintf(e.stdout, "usage: ao-harness %s <%s> [flags]\n\n", group, strings.Join(subcommands, "|"))
-		fmt.Fprintf(e.stdout, "Run `ao-harness %s <subcommand> -h` for one subcommand's flags.\n", group)
+		e.printf("usage: ao-harness %s <%s> [flags]\n\n", group, strings.Join(subcommands, "|"))
+		e.printf("Run `ao-harness %s <subcommand> -h` for one subcommand's flags.\n", group)
 		return true, nil
 	}
 	return false, nil
@@ -262,8 +264,22 @@ func (e *env) writeRawJSON(raw json.RawMessage) error {
 	return err
 }
 
+// recordWrite keeps the first output failure for Run to report.
+func (e *env) recordWrite(err error) {
+	if err != nil && e.writeErr == nil {
+		e.writeErr = err
+	}
+}
+
 func (e *env) printf(format string, args ...any) {
-	fmt.Fprintf(e.stdout, format, args...)
+	_, err := fmt.Fprintf(e.stdout, format, args...)
+	e.recordWrite(err)
+}
+
+// eprintf is printf for stderr.
+func (e *env) eprintf(format string, args ...any) {
+	_, err := fmt.Fprintf(e.stderr, format, args...)
+	e.recordWrite(err)
 }
 
 // progressf keeps stdout a single JSON document when a command is run with
@@ -271,7 +287,7 @@ func (e *env) printf(format string, args ...any) {
 // must never corrupt a pipeline consuming the JSON result.
 func (e *env) progressf(format string, args ...any) {
 	if e.jsonOutput() {
-		fmt.Fprintf(e.stderr, format, args...)
+		e.eprintf(format, args...)
 		return
 	}
 	e.printf(format, args...)
@@ -281,30 +297,50 @@ func (e *env) progressf(format string, args ...any) {
 // Always stderr, in both formats: a warning must not corrupt a JSON
 // pipeline, and it must not be silently dropped either.
 func (e *env) warnf(format string, args ...any) {
-	fmt.Fprintf(e.stderr, "ao-harness: WARNING: "+format+"\n", args...)
+	e.eprintf("ao-harness: WARNING: "+format+"\n", args...)
+}
+
+// closeWarn closes a connection whose command result already stands and
+// reports a failed close as a warning rather than dropping it.
+func (e *env) closeWarn(what string, c io.Closer) {
+	if err := c.Close(); err != nil {
+		e.warnf("close %s: %v", what, err)
+	}
 }
 
 // table writes aligned rows. Terse by design: a terminal reader wants
 // the columns that identify a row, and -o json carries everything else.
 func (e *env) table(header []string, rows [][]string) error {
-	_, err := io.WriteString(e.stdout, tableString(header, rows))
-	return err
+	return writeTable(e.stdout, header, rows)
 }
 
-// tableString is table's renderer, split out because the bench and health
-// rollups compose a table INTO a larger block of prose rather than writing
-// it straight to the terminal.
+// tableString renders a table for the bench and health rollups, which
+// compose it INTO a larger block of prose rather than writing it straight
+// to the terminal.
 func tableString(header []string, rows [][]string) string {
-	var buf bytes.Buffer
-	w := tabwriter.NewWriter(&buf, 0, 4, 2, ' ', 0)
+	var b strings.Builder
+	if err := writeTable(&b, header, rows); err != nil {
+		// Only the destination can fail a tabwriter, and a strings.Builder
+		// never does.
+		panic(fmt.Sprintf("render table: %v", err))
+	}
+	return b.String()
+}
+
+// writeTable is table's renderer.
+func writeTable(out io.Writer, header []string, rows [][]string) error {
+	var input bytes.Buffer
 	if len(header) > 0 {
-		fmt.Fprintln(w, strings.Join(header, "\t"))
+		input.WriteString(strings.Join(header, "\t") + "\n")
 	}
 	for _, row := range rows {
-		fmt.Fprintln(w, strings.Join(row, "\t"))
+		input.WriteString(strings.Join(row, "\t") + "\n")
 	}
-	_ = w.Flush()
-	return buf.String()
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	if _, err := w.Write(input.Bytes()); err != nil {
+		return err
+	}
+	return w.Flush()
 }
 
 // truncate keeps a table cell readable. Runes, not bytes: a title is

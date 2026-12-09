@@ -16,7 +16,7 @@ import (
 // Page lets a local desktop window adopt a backend the service already owns.
 // The credential stays in a header and the returned ticket stays outside the
 // navigation URL, exactly as it does when shell and backend share a process.
-func Page(ctx context.Context, endpoint Endpoint) (pagehost.Answer, error) {
+func Page(ctx context.Context, endpoint Endpoint) (_ pagehost.Answer, err error) {
 	var answer pagehost.Answer
 	if err := endpoint.validate(); err != nil {
 		return answer, err
@@ -33,7 +33,7 @@ func Page(ctx context.Context, endpoint Endpoint) (pagehost.Answer, error) {
 	if err != nil {
 		return answer, errors.New("the local backend is unavailable")
 	}
-	defer response.Body.Close()
+	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	if response.StatusCode != http.StatusOK {
 		return answer, errors.New("the local backend did not provide a desktop page")
 	}

@@ -1,9 +1,36 @@
 package main
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
+
+type failingWriter struct{ err error }
+
+func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
+
+// A diagnostic that could not be written is kept, so run can fail a
+// success it could not report.
+func TestDiagnosticsKeepTheFirstWriteFailure(t *testing.T) {
+	first := errors.New("stderr closed")
+	diag := &diagnostics{w: failingWriter{err: first}}
+	diag.println("ao-harness-e2e: one")
+	diag.w = failingWriter{err: errors.New("later")}
+	diag.printf("ao-harness-e2e: %s\n", "two")
+	if err := diag.failed(); !errors.Is(err, first) {
+		t.Fatalf("failed() = %v, want %v", err, first)
+	}
+}
+
+func TestSkippedChecksFailWhenTheNoticeCannotBeWritten(t *testing.T) {
+	t.Setenv(typecheckedEnv, "1")
+	closed := errors.New("stdout closed")
+	code, err := ensureSuiteChecked(t.TempDir(), failingWriter{err: closed}, failingWriter{err: closed})
+	if code == 0 || !errors.Is(err, closed) {
+		t.Fatalf("ensureSuiteChecked = %d, %v; want a failure wrapping %v", code, err, closed)
+	}
+}
 
 func TestParseArgsKeepsPlaywrightFlags(t *testing.T) {
 	opts, err := parseArgs([]string{"--memory-limit-bytes=1234", "--", "tests/harness.spec.ts", "--workers=1"})

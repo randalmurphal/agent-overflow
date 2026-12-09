@@ -17,10 +17,11 @@ func TestSchemaVersionStableAndNonEmpty(t *testing.T) {
 }
 
 func TestSchemaDigestDeterministic(t *testing.T) {
-	if grammars.SchemaDigest() != grammars.SchemaDigest() {
+	first, second := grammars.SchemaDigest(), grammars.SchemaDigest()
+	if first != second {
 		t.Fatal("SchemaDigest() must be deterministic")
 	}
-	if grammars.SchemaDigest() == 0 {
+	if first == 0 {
 		t.Fatal("SchemaDigest() over embedded queries must not be zero")
 	}
 }

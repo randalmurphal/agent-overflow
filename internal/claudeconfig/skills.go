@@ -159,7 +159,7 @@ func collectSkillDir(dir, scope, pluginName string, byName map[string]Skill) err
 // the directory holds no skill (no SKILL.md) or one the CLI would not
 // load (malformed frontmatter). A file WITHOUT a frontmatter fence is
 // still a skill — the directory name is its name, description empty.
-func readSkillFile(path, dirName string) (Skill, bool, error) {
+func readSkillFile(path, dirName string) (_ Skill, _ bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -167,7 +167,7 @@ func readSkillFile(path, dirName string) (Skill, bool, error) {
 		}
 		return Skill{}, false, err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	head, err := io.ReadAll(io.LimitReader(f, skillFrontmatterLimit))
 	if err != nil {
 		return Skill{}, false, err

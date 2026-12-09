@@ -53,7 +53,7 @@ func Publish(root, address, token string) error {
 	}
 	return atomicfile.WriteJSON(filepath.Join(root, Filename), endpoint)
 }
-func Read(root string) (Endpoint, error) {
+func Read(root string) (_ Endpoint, err error) {
 	var endpoint Endpoint
 	if root == "" {
 		return endpoint, errors.New("local control requires an app data directory")
@@ -62,7 +62,7 @@ func Read(root string) (Endpoint, error) {
 	if err != nil {
 		return endpoint, errors.New("no running backend was found; start agent-overflow serve or agent-overflow service start")
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	decoder := json.NewDecoder(io.LimitReader(file, 4096))
 	if err := decoder.Decode(&endpoint); err != nil {
 		return Endpoint{}, errors.New("invalid local control file")

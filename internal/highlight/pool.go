@@ -152,7 +152,7 @@ func acquireParser() *tree_sitter.Parser {
 	// on every acquire so a pooled parser carries the current
 	// parseTimeout. Revisit when upgrading past v0.25 (0.26 removes
 	// this API).
-	p.SetTimeoutMicros(uint64(parseTimeout.Microseconds()))
+	p.SetTimeoutMicros(uint64(parseTimeout.Microseconds())) //nolint:staticcheck // SA1019: the replacement leaks per call in v0.25.0, see above.
 	return p
 }
 

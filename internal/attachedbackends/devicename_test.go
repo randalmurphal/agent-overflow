@@ -3,6 +3,8 @@ package attachedbackends
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -30,14 +32,18 @@ func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 			var renamed atomic.Bool
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/auth/ticket" {
-					json.NewEncoder(w).Encode(map[string]string{"ticket": "test"})
+					writeTestJSON(t, w, map[string]string{"ticket": "test"})
 					return
 				}
 				conn, err := websocket.Accept(w, r, nil)
 				if err != nil {
 					return
 				}
-				defer conn.CloseNow()
+				defer func() {
+					if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Errorf("close websocket: %v", err)
+					}
+				}()
 				ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 				defer cancel()
 				caps := []string{}
@@ -56,7 +62,9 @@ func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 					t.Error("wrong RPC")
 				}
 				var name string
-				json.Unmarshal(frame.Params[0], &name)
+				if err := json.Unmarshal(frame.Params[0], &name); err != nil {
+					t.Errorf("decode name param: %v", err)
+				}
 				expected := "Studio"
 				failingRename := tc.name == "rename during failure" && call == 1
 				if failingRename {
@@ -70,7 +78,9 @@ func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 				if tc.refuse || failingRename {
 					response["error"] = map[string]string{"code": "denied", "message": "denied"}
 				}
-				wsjson.Write(ctx, conn, response)
+				if err := wsjson.Write(ctx, conn, response); err != nil {
+					t.Errorf("write rpc response: %v", err)
+				}
 			}))
 			defer server.Close()
 			manager, dir := newManager(t)

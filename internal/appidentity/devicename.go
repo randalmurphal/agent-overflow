@@ -44,11 +44,11 @@ func NewDeviceName(configDir string) *DeviceName {
 func NormalizeDeviceName(name string) (string, error) {
 	name = strings.TrimSpace(name)
 	if !utf8.ValidString(name) || utf8.RuneCountInString(name) > 80 {
-		return "", errors.New("Device name must contain at most 80 valid characters.")
+		return "", errors.New("device name must contain at most 80 valid characters")
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) {
-			return "", errors.New("Device name cannot contain control characters.")
+			return "", errors.New("device name cannot contain control characters")
 		}
 	}
 	return name, nil
@@ -97,7 +97,7 @@ func (n *DeviceName) Set(name string) error {
 		return err
 	}
 	if n == nil || n.path == "" {
-		return errors.New("This installation has no configuration directory.")
+		return errors.New("this installation has no configuration directory")
 	}
 	if err := atomicfile.WriteJSON(n.path, struct {
 		Name string `json:"name"`

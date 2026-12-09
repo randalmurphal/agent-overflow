@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,10 +50,12 @@ func newFakeDevtools(t *testing.T, respond func(*fakeSession, map[string]any)) *
 	mux := http.NewServeMux()
 	mux.HandleFunc("/json/list", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `[
+		if _, err := fmt.Fprintf(w, `[
   {"id":"1","type":"page","title":"Agent Overflow","url":"http://127.0.0.1:4321/?token=t",
    "webSocketDebuggerUrl":"%s"}
-]`, "ws"+strings.TrimPrefix(fake.server.URL, "http")+"/devtools/page/1")
+]`, "ws"+strings.TrimPrefix(fake.server.URL, "http")+"/devtools/page/1"); err != nil {
+			t.Errorf("fake devtools list: %v", err)
+		}
 	})
 	mux.HandleFunc("/devtools/page/1", func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
@@ -60,7 +63,11 @@ func newFakeDevtools(t *testing.T, respond func(*fakeSession, map[string]any)) *
 			t.Logf("fake devtools accept: %v", err)
 			return
 		}
-		defer conn.CloseNow()
+		defer func() {
+			if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Logf("fake devtools close: %v", err)
+			}
+		}()
 		ctx := r.Context()
 		session := &fakeSession{t: t, conn: conn, ctx: ctx}
 		for {
@@ -111,7 +118,11 @@ func TestAttachAndCallCorrelatesOutOfOrderReplies(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close cdp connection: %v", err)
+		}
+	}()
 	if target.ID != "1" {
 		t.Fatalf("attached to target %+v, want the listed page", target)
 	}
@@ -149,7 +160,11 @@ func TestCallSurfacesProtocolErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close cdp connection: %v", err)
+		}
+	}()
 
 	_, err = conn.Call(ctx, "Tracing.start", map[string]any{"transferMode": "ReturnAsStream"})
 	var protoErr *ProtocolError
@@ -178,7 +193,11 @@ func TestSubscriptionFiltersAndDelivers(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close cdp connection: %v", err)
+		}
+	}()
 
 	sub := conn.Subscribe("Tracing.tracingComplete")
 	defer sub.Close()
@@ -213,7 +232,11 @@ func TestCallFailsWhenTheBrowserGoesAway(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Errorf("close cdp connection: %v", err)
+		}
+	}()
 
 	if _, err := conn.Call(ctx, "Profiler.stop", nil); err == nil {
 		t.Fatal("a closed connection must fail the parked call")

@@ -182,11 +182,9 @@ func TestImportImageFromDirRefusesEmptyAndOversizedSources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := file.Truncate(maxSize + 1); err != nil {
-		file.Close()
+	if err := errors.Join(file.Truncate(maxSize+1), file.Close()); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	file.Close()
 	// Unreadable, so an import that got as far as opening it would fail with
 	// a permission error instead of the size refusal under test.
 	if err := os.Chmod(huge, 0o000); err != nil {

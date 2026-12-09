@@ -62,7 +62,11 @@ func fakeBackendMain(mode string) {
 		if path := os.Getenv(fakeBackendChildPID); path != "" {
 			_ = os.WriteFile(path, []byte(strconv.Itoa(child.Process.Pid)), 0o600)
 		}
-		defer child.Wait()
+		defer func() {
+			if err := child.Wait(); err != nil {
+				fmt.Fprintf(os.Stderr, "fake backend: child wait: %v\n", err)
+			}
+		}()
 	}
 
 	switch mode {

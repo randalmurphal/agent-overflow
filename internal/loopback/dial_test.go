@@ -57,7 +57,11 @@ func TestDialerHonoursALoopbackLiteral(t *testing.T) {
 	if err != nil {
 		t.Skipf("127.0.0.1:%s is taken by another process: %v", port, err)
 	}
-	defer v4.Close()
+	defer func() {
+		if err := v4.Close(); err != nil {
+			t.Errorf("close ipv4 listener: %v", err)
+		}
+	}()
 	for _, want := range []net.Listener{v4, v6} {
 		host, _, _ := net.SplitHostPort(want.Addr().String())
 		conn, err := Dialer(2*time.Second)(context.Background(), "tcp", net.JoinHostPort(host, port))
@@ -115,12 +119,20 @@ func TestDialerPrefersIPv6Loopback(t *testing.T) {
 	if err != nil {
 		t.Skipf("127.0.0.1:%s is taken by another process: %v", port, err)
 	}
-	defer ipv4.Close()
+	defer func() {
+		if err := ipv4.Close(); err != nil {
+			t.Errorf("close ipv4 listener: %v", err)
+		}
+	}()
 	conn, err := Dialer(2*time.Second)(context.Background(), "tcp", net.JoinHostPort("localhost", port))
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close connection: %v", err)
+		}
+	}()
 	if host, _, _ := net.SplitHostPort(conn.RemoteAddr().String()); host != "::1" {
 		t.Fatalf("dialed %s, want ::1 first", conn.RemoteAddr())
 	}

@@ -164,12 +164,12 @@ func reconcileAttachmentTarget(targetDir string, sourceFiles map[string]string, 
 	return nil
 }
 
-func copyFile(source, destination string) (int64, error) {
+func copyFile(source, destination string) (_ int64, err error) {
 	in, err := os.Open(source)
 	if err != nil {
 		return 0, err
 	}
-	defer in.Close()
+	defer func() { err = errors.Join(err, in.Close()) }()
 	if err := os.MkdirAll(filepath.Dir(destination), 0o700); err != nil {
 		return 0, err
 	}

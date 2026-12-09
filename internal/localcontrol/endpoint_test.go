@@ -3,8 +3,10 @@ package localcontrol
 import (
 	"agent-overflow/internal/transport"
 	"context"
+	"errors"
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -61,7 +63,11 @@ func TestClientUsesExistingRPCWireWithoutSubscribing(t *testing.T) {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer func() {
+			if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+				t.Errorf("close websocket: %v", err)
+			}
+		}()
 		_ = wsjson.Write(r.Context(), conn, map[string]any{"type": "hello"})
 		var request transport.ClientFrame
 		if err := wsjson.Read(r.Context(), conn, &request); err != nil {

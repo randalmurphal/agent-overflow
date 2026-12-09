@@ -99,7 +99,11 @@ func TestTransferWorkspacePreservesIndexWorkingFilesAndHiddenFlags(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer input.Close()
+	defer func() {
+		if err := input.Close(); err != nil {
+			t.Errorf("close input: %v", err)
+		}
+	}()
 	stage := filepath.Join(t.TempDir(), "extracted")
 	if _, err := transferfiles.Extract(ctx, input, digest, stage); err != nil {
 		t.Fatal(err)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"strings"
 	"testing"
@@ -268,6 +269,32 @@ func TestVersionPrintsTheBuildStamp(t *testing.T) {
 	}
 	if strings.TrimSpace(flagOut) != version {
 		t.Fatalf("--version printed %q, want %q", flagOut, version)
+	}
+}
+
+// failingWriter refuses every write, as a closed pipe or a full disk does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("pipe closed") }
+
+// Output a command could not deliver is a failure, whichever path wrote it:
+// a command's printf, a flag set's -h, or the root's --version.
+func TestUnwritableStdoutFailsTheCommand(t *testing.T) {
+	for _, args := range [][]string{
+		{"version"},
+		{"--version"},
+		{"-h"},
+		{"db", "-h"},
+		{"events", "-h"},
+	} {
+		var stderr bytes.Buffer
+		code := Run(args, failingWriter{}, &stderr)
+		if code != exitError {
+			t.Errorf("%v: exit = %d, want %d", args, code, exitError)
+		}
+		if !strings.Contains(stderr.String(), "write output: pipe closed") {
+			t.Errorf("%v: stderr = %q", args, stderr.String())
+		}
 	}
 }
 

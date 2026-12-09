@@ -173,12 +173,12 @@ func confinedPath(root, rel string) (string, error) {
 	return p, nil
 }
 
-func digestFile(path string) (string, int64, error) {
+func digestFile(path string) (_ string, _ int64, err error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", 0, err
 	}
-	defer f.Close()
+	defer func() { err = errors.Join(err, f.Close()) }()
 	st, err := f.Stat()
 	if err != nil {
 		return "", 0, err
@@ -194,7 +194,7 @@ func digestFile(path string) (string, int64, error) {
 	return hex.EncodeToString(h.Sum(nil)), n, nil
 }
 
-func copyDurable(src, dst, expectedSHA string) error {
+func copyDurable(src, dst, expectedSHA string) (err error) {
 	if dst == "" {
 		return nil
 	}
@@ -212,7 +212,7 @@ func copyDurable(src, dst, expectedSHA string) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { err = errors.Join(err, in.Close()) }()
 	tmp, err := os.CreateTemp(parent, ".run-artifact-*")
 	if err != nil {
 		return err

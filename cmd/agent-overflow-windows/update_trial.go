@@ -219,7 +219,7 @@ func (preflightHost) InstallEmbeddedPayload(ctx context.Context, distro, staged 
 	if err != nil {
 		return fmt.Errorf("write the new backend: %w", err)
 	}
-	defer os.Remove(tmp)
+	defer removeStagedPayload(tmp)
 	return wsllauncher.InstallPayload(ctx, distro, tmp, staged)
 }
 
@@ -666,7 +666,7 @@ func distroDiskPaths(distro string) (base, vhd string, err error) {
 	if err != nil {
 		return "", "", err
 	}
-	defer root.Close()
+	defer closeRegistryKey(root, lxssKey)
 	names, err := root.ReadSubKeyNames(-1)
 	if err != nil {
 		return "", "", err
@@ -679,7 +679,7 @@ func distroDiskPaths(distro string) (base, vhd string, err error) {
 		registered, _, nameErr := key.GetStringValue("DistributionName")
 		base, _, baseErr := key.GetStringValue("BasePath")
 		file, _, fileErr := key.GetStringValue("VhdFileName")
-		key.Close()
+		closeRegistryKey(key, lxssKey+`\`+name)
 		if nameErr != nil || !strings.EqualFold(registered, distro) {
 			continue
 		}
@@ -695,6 +695,14 @@ func distroDiskPaths(distro string) (base, vhd string, err error) {
 		return base, filepath.Join(base, file), nil
 	}
 	return "", "", fmt.Errorf("%s is not registered under HKCU\\%s", distro, lxssKey)
+}
+
+// closeRegistryKey closes a key opened only for reading. What was read
+// stands, so a failure is logged.
+func closeRegistryKey(key registry.Key, path string) {
+	if err := key.Close(); err != nil {
+		log.Printf("launcher: close registry key HKCU\\%s: %v", path, err)
+	}
 }
 
 // driveFreeBytes is the free space, for this user, on the drive that holds

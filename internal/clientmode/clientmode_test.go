@@ -25,6 +25,23 @@ import (
 	"github.com/coder/websocket"
 )
 
+// closeBody closes a response body, reporting a failure to the test.
+func closeBody(t *testing.T, body io.Closer) {
+	t.Helper()
+	if err := body.Close(); err != nil {
+		t.Errorf("close response body: %v", err)
+	}
+}
+
+// closeConnNow drops a WebSocket. One its peer already closed answers
+// net.ErrClosed, which is not a failure.
+func closeConnNow(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close websocket: %v", err)
+	}
+}
+
 // splitAddrForTest mirrors net.SplitHostPort's behaviour but returns a
 // typed error so the test surface stays small. Used to extract the
 // resolved port from a Server.Addr() string for the Host-header test
@@ -176,7 +193,7 @@ func TestServe_ServesTheShellVerbatim(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET / status = %d, want 200", resp.StatusCode)
 	}
@@ -285,7 +302,7 @@ func TestServe_ManifestNamesThisOriginAndCarriesNoCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /bootstrap.json: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)
@@ -429,7 +446,7 @@ func TestServe_RejectsRebindHost(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Do: %v", err)
 			}
-			defer resp.Body.Close()
+			defer closeBody(t, resp.Body)
 			if resp.StatusCode != http.StatusNotFound {
 				t.Fatalf("Host=%q path=%q status = %d, want 404", c.host, c.path, resp.StatusCode)
 			}
@@ -479,7 +496,7 @@ func TestServe_AcceptsLoopbackHosts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Do: %v", err)
 			}
-			defer resp.Body.Close()
+			defer closeBody(t, resp.Body)
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("Host=%q status = %d, want 200", host, resp.StatusCode)
 			}
@@ -555,7 +572,7 @@ func TestHandleBootstrap_RelaysVerdicts(t *testing.T) {
 			t.Fatalf("GET /bootstrap.json: %v", err)
 		}
 		body, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
+		closeBody(t, resp.Body)
 		if err != nil {
 			t.Fatalf("read body: %v", err)
 		}
@@ -602,7 +619,7 @@ func TestHandleBootstrap_UnreachableUpstreamIsTransient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /bootstrap.json: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("dead upstream: stub status = %d, want 503", resp.StatusCode)
 	}
@@ -633,7 +650,7 @@ func TestHandleBootstrap_PassesOnUpstreamStartingReport(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GET /bootstrap.json: %v", err)
 		}
-		defer resp.Body.Close()
+		defer closeBody(t, resp.Body)
 		body, err := io.ReadAll(resp.Body)
 		if err != nil {
 			t.Fatalf("read body: %v", err)
@@ -668,7 +685,7 @@ func exchangeStubCookie(t *testing.T, srv *Server) *http.Cookie {
 	if err != nil {
 		t.Fatalf("GET /bootstrap.json: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("bootstrap status = %d, want 200", resp.StatusCode)
 	}
@@ -716,7 +733,7 @@ func TestHandleWS_CarriesTheUpgradeWithTheUpstreamCredential(t *testing.T) {
 			t.Errorf("upstream accept: %v", err)
 			return
 		}
-		defer conn.CloseNow()
+		defer closeConnNow(t, conn)
 		typ, data, err := conn.Read(r.Context())
 		if err != nil {
 			return
@@ -738,7 +755,7 @@ func TestHandleWS_CarriesTheUpgradeWithTheUpstreamCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial the stub's /ws with the page cookie: %v", err)
 	}
-	defer conn.CloseNow()
+	defer closeConnNow(t, conn)
 
 	if err := conn.Write(ctx, websocket.MessageText, []byte("ping")); err != nil {
 		t.Fatalf("write through the proxy: %v", err)
@@ -812,7 +829,7 @@ func TestHandleWS_RefusesUnauthenticatedAndForeignOrigin(t *testing.T) {
 			defer cancel()
 			conn, resp, err := websocket.Dial(ctx, "ws://"+srv.Addr()+"/ws", &websocket.DialOptions{HTTPHeader: tc.header})
 			if err == nil {
-				conn.CloseNow()
+				closeConnNow(t, conn)
 				t.Fatal("the stub carried an upgrade it should have refused")
 			}
 			if resp != nil && resp.StatusCode != http.StatusNotFound {
@@ -872,7 +889,7 @@ func newSessionForwardingUpstream(t *testing.T, credential string) *sessionForwa
 				t.Errorf("upstream accept: %v", err)
 				return
 			}
-			conn.CloseNow()
+			closeConnNow(t, conn)
 		default:
 			http.NotFound(w, r)
 		}
@@ -892,7 +909,7 @@ func dialThroughStub(t *testing.T, srv *Server, cookie *http.Cookie) error {
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws://"+srv.Addr()+"/ws", &websocket.DialOptions{HTTPHeader: header})
 	if conn != nil {
-		conn.CloseNow()
+		closeConnNow(t, conn)
 	}
 	return err
 }
@@ -977,7 +994,7 @@ func TestHandleWS_ForwardsNoCredentialItDidNotFetch(t *testing.T) {
 	defer cancel()
 	conn, _, err := websocket.Dial(ctx, "ws://"+srv.Addr()+"/ws", &websocket.DialOptions{HTTPHeader: header})
 	if conn != nil {
-		conn.CloseNow()
+		closeConnNow(t, conn)
 	}
 	if err != nil {
 		t.Fatalf("dial through the stub: %v", err)
@@ -1079,7 +1096,7 @@ func TestHandleBootstrap_PairedProbeCarriesTheDeviceSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /bootstrap.json: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("bootstrap status = %d, want 200", resp.StatusCode)
 	}
@@ -1128,7 +1145,7 @@ func TestHandleWS_PairedUpgradeCarriesAFreshTicket(t *testing.T) {
 			t.Errorf("upstream accept: %v", err)
 			return
 		}
-		conn.CloseNow()
+		closeConnNow(t, conn)
 	}))
 	t.Cleanup(upstream.Close)
 	paired := &fakePaired{credential: "ao1.device-session"}
@@ -1190,7 +1207,7 @@ func TestHandleWS_PairedTicketFailureIsTransient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET /ws: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("stub status = %d, want 503", resp.StatusCode)
 	}
@@ -1276,7 +1293,7 @@ func TestHandleAttachmentTransfer_CarriesBytesWithoutACredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PUT through stub: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}
@@ -1313,7 +1330,7 @@ func TestHandleAttachmentTransfer_RefusesWithoutThePageCredential(t *testing.T) 
 	if err != nil {
 		t.Fatalf("GET through stub: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeBody(t, resp.Body)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}

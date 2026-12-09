@@ -212,8 +212,9 @@ func (c *chromiumProcess) read() {
 // close asks the browser over DevTools to exit and waits, up to timeout, for
 // it to do so. The request goes over a connection of its own: chromedp sends
 // Browser.close only for a browser it launched itself. An error means the
-// browser did not exit in time; stop kills it either way.
-func (c *chromiumProcess) close(parent context.Context, timeout time.Duration) error {
+// request failed or the browser did not exit in time; stop kills it either
+// way.
+func (c *chromiumProcess) close(parent context.Context, timeout time.Duration) (err error) {
 	select {
 	case <-c.exited:
 		return nil
@@ -225,7 +226,11 @@ func (c *chromiumProcess) close(parent context.Context, timeout time.Duration) e
 	if err != nil {
 		return fmt.Errorf("connect to its DevTools endpoint: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close its DevTools connection: %w", closeErr))
+		}
+	}()
 	request := &cdproto.Message{ID: 1, Method: cdproto.MethodType(cdpbrowser.CommandClose)}
 	if err := conn.Write(ctx, request); err != nil {
 		return fmt.Errorf("send %s: %w", cdpbrowser.CommandClose, err)
@@ -282,7 +287,7 @@ func (c *chromiumProcess) kill() error {
 	select {
 	case <-c.exited:
 	case <-timer.C:
-		return fmt.Errorf("Chromium (pid %d) was still running %s after it was killed", pid, chromiumExitTimeout)
+		return fmt.Errorf("the Chromium process (pid %d) was still running %s after it was killed", pid, chromiumExitTimeout)
 	}
 	err := waitGroupExited(pid, chromiumExitTimeout)
 	if c.cmd.ProcessState == nil {

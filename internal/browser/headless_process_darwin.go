@@ -36,12 +36,12 @@ func awaitExit(pid int) error { return awaitChildExit(pid, notifyOnExit) }
 // process from the moment it begins to exit until it is a zombie, so the
 // state of a child that is already exiting is read every few milliseconds
 // until it is one.
-func awaitChildExit(pid int, notify func(kq, pid int) error) error {
+func awaitChildExit(pid int, notify func(kq, pid int) error) (err error) {
 	kq, err := unix.Kqueue()
 	if err != nil {
 		return err
 	}
-	defer unix.Close(kq)
+	defer func() { err = errors.Join(err, closeKqueue(kq)) }()
 	if err := notify(kq, pid); err != nil {
 		if !errors.Is(err, unix.ESRCH) {
 			return err
@@ -73,7 +73,7 @@ func waitGroupExited(pgid int, timeout time.Duration) error {
 
 // waitMembersExited is waitGroupExited with the kqueue registration as a
 // parameter, so a test can hold a member in the state kqueue refuses.
-func waitMembersExited(pgid int, timeout time.Duration, notify func(kq, pid int) error) error {
+func waitMembersExited(pgid int, timeout time.Duration, notify func(kq, pid int) error) (err error) {
 	members, err := procutil.RunningGroupMembers(pgid)
 	if err != nil {
 		return err
@@ -82,7 +82,7 @@ func waitMembersExited(pgid int, timeout time.Duration, notify func(kq, pid int)
 	if err != nil {
 		return fmt.Errorf("wait for Chromium's process group (%d): %w", pgid, err)
 	}
-	defer unix.Close(kq)
+	defer func() { err = errors.Join(err, closeKqueue(kq)) }()
 	waiting := make(map[uint64]bool, len(members))
 	var exiting []int
 	for _, pid := range members {
@@ -127,6 +127,13 @@ func waitMembersExited(pgid int, timeout time.Duration, notify func(kq, pid int)
 	}
 }
 
+func closeKqueue(kq int) error {
+	if err := unix.Close(kq); err != nil {
+		return fmt.Errorf("close kqueue: %w", err)
+	}
+	return nil
+}
+
 // notifyOnExit registers kq for pid's exit, once.
 func notifyOnExit(kq, pid int) error {
 	change := unix.Kevent_t{
@@ -141,5 +148,5 @@ func notifyOnExit(kq, pid int) error {
 
 func groupStillRunning(pgid int, timeout time.Duration) error {
 	members, _ := procutil.RunningGroupMembers(pgid)
-	return fmt.Errorf("Chromium processes %v were still running %s after their group (%d) was killed", members, timeout, pgid)
+	return fmt.Errorf("the Chromium processes %v were still running %s after their group (%d) was killed", members, timeout, pgid)
 }

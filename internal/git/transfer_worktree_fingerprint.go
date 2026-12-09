@@ -20,7 +20,7 @@ import (
 // The private activation recipe binds actual working bytes and semantic index
 // state. Ignore index stat caches: background git status may refresh those.
 // Preparation hashes and flushes in one walk; activation only verifies.
-func (c *Core) transferWorktreeFingerprint(ctx context.Context, directory string, flush bool) (string, error) {
+func (c *Core) transferWorktreeFingerprint(ctx context.Context, directory string, flush bool) (_ string, err error) {
 	index, err := c.transferIndexFingerprint(ctx, directory)
 	if err != nil {
 		return "", err
@@ -31,7 +31,7 @@ func (c *Core) transferWorktreeFingerprint(ctx context.Context, directory string
 	if err != nil {
 		return "", err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	var directories []string
 	var total int64
 	count := 0
@@ -141,12 +141,12 @@ func (c *Core) transferIndexFingerprint(ctx context.Context, directory string) (
 	return hex.EncodeToString(digest.Sum(nil)), nil
 }
 
-func hashTransferWorkingFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, digest hash.Hash, buffer []byte, flush bool) error {
+func hashTransferWorkingFile(ctx context.Context, root *os.Root, name string, before fs.FileInfo, digest hash.Hash, buffer []byte, flush bool) (err error) {
 	file, err := root.Open(filepath.FromSlash(name))
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	opened, err := file.Stat()
 	if err != nil || !sameTransferWorkingFile(before, opened) {
 		return errors.New("transfer: prepared file was replaced while checking it")
@@ -176,7 +176,7 @@ func hashTransferWorkingFile(ctx context.Context, root *os.Root, name string, be
 	if err != nil || !sameTransferWorkingFile(before, after) || !sameTransferWorkingFile(before, current) {
 		return errors.New("transfer: prepared file changed while checking it")
 	}
-	return file.Close()
+	return nil
 }
 
 func (c *Core) verifyTransferWorktreeFingerprint(ctx context.Context, plan TransferWorktree, directory string) error {
@@ -188,7 +188,7 @@ func (c *Core) verifyTransferWorktreeFingerprint(ctx context.Context, plan Trans
 		return err
 	}
 	if actual != plan.Fingerprint {
-		return errors.New("The prepared destination workspace changed. Restore its prepared files and index before retrying this transfer.")
+		return errors.New("the prepared destination workspace changed; restore its prepared files and index before retrying this transfer")
 	}
 	return nil
 }

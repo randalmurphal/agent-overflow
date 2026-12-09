@@ -244,6 +244,7 @@ func TestPostmortemDatabaseReadDoesNotTouchWALSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	closeAfterTest(t, "evidence database", db)
 	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
 		t.Fatal(err)
 	}
@@ -260,20 +261,16 @@ func TestPostmortemDatabaseReadDoesNotTouchWALSource(t *testing.T) {
 	}
 	report, err := inspectPostmortem(root, postmortemOptions{Root: root})
 	if err != nil {
-		db.Close()
 		t.Fatal(err)
 	}
 	after, err := snapshotTree(root)
 	if err != nil {
-		db.Close()
 		t.Fatal(err)
 	}
 	if !bytes.Equal(before, after) {
-		db.Close()
 		t.Fatal("postmortem changed database/WAL evidence")
 	}
 	if len(report.Databases) != 1 || !report.Databases[0].ReadOnly || report.Databases[0].Integrity != "ok" {
-		db.Close()
 		t.Fatalf("database report = %+v", report.Databases)
 	}
 	if err := db.Close(); err != nil {
@@ -287,7 +284,7 @@ func snapshotTree(root string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf((*byteBuffer)(&out), "%s|%o|%d|%d\x00", path, info.Mode(), info.Size(), info.ModTime().UnixNano())
+		out = fmt.Appendf(out, "%s|%o|%d|%d\x00", path, info.Mode(), info.Size(), info.ModTime().UnixNano())
 		if info.Mode().IsRegular() {
 			data, err := os.ReadFile(path)
 			if err != nil {
@@ -301,13 +298,4 @@ func snapshotTree(root string) ([]byte, error) {
 		return nil
 	})
 	return out, err
-}
-
-// byteBuffer adapts the existing byte-slice tree snapshot to fmt.Fprintf
-// without allocating a bytes.Buffer for each test call.
-type byteBuffer []byte
-
-func (b *byteBuffer) Write(p []byte) (int, error) {
-	*b = append(*b, p...)
-	return len(p), nil
 }

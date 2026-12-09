@@ -14,7 +14,11 @@ func TestLogProviderEventWritesExpectedShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	if err := lg.LogProviderEvent(ProviderEventEntry{
 		ThreadID:  "thread-1",

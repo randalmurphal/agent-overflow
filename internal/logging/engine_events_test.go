@@ -14,7 +14,11 @@ func TestLogEngineEventWritesExpectedShape(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	if err := lg.LogEngineEvent(EngineEventEntry{
 		Event: "park", ItemID: "run-1", ProjectID: "project-1",
@@ -65,7 +69,9 @@ func TestNewEngineEventLoggerNeedsNoEnvGate(t *testing.T) {
 		t.Fatalf("NewProviderEventLogger: %v", err)
 	}
 	if providerLogger != nil {
-		providerLogger.Close()
+		if err := providerLogger.Close(); err != nil {
+			t.Errorf("close provider logger: %v", err)
+		}
 		t.Fatal("the provider-event logger opened without its env gate")
 	}
 
@@ -76,7 +82,11 @@ func TestNewEngineEventLoggerNeedsNoEnvGate(t *testing.T) {
 	if engineLogger == nil {
 		t.Fatal("the engine logger declined to open")
 	}
-	defer engineLogger.Close()
+	defer func() {
+		if err := engineLogger.Close(); err != nil {
+			t.Errorf("close engine logger: %v", err)
+		}
+	}()
 	if err := engineLogger.LogEngineEvent(EngineEventEntry{Event: "park", ItemID: "run-1"}); err != nil {
 		t.Fatalf("LogEngineEvent: %v", err)
 	}

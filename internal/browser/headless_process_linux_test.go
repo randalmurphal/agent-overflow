@@ -109,7 +109,11 @@ func TestStopWaitsForAProcessOfTheGroupThatIsStillExiting(t *testing.T) {
 		t.Fatalf("start the helper: %v", err)
 	}
 	pid := helper.Process.Pid
-	defer helper.Process.Release()
+	defer func() {
+		if err := helper.Process.Release(); err != nil {
+			t.Errorf("release helper.Process: %v", err)
+		}
+	}()
 	defer releaseTracee(t, pid)
 	var status syscall.WaitStatus
 	if _, err := syscall.Wait4(pid, &status, syscall.WALL, nil); err != nil || !status.Stopped() {
@@ -287,7 +291,9 @@ func TestOpenMemberSkipsAMemberThatIsGone(t *testing.T) {
 	if err != nil || fd < 0 {
 		t.Fatalf("openMember(running member) = %d, %v", fd, err)
 	}
-	unix.Close(fd)
+	if err := unix.Close(fd); err != nil {
+		t.Fatalf("close the member's pidfd: %v", err)
+	}
 	if err := member.Process.Kill(); err != nil {
 		t.Fatalf("kill the member: %v", err)
 	}

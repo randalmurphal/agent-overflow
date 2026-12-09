@@ -20,7 +20,11 @@ func TestLogWritesNDJSON(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	entries := []LogEntry{
 		{Level: "info", Component: "store", Message: "opened"},
@@ -77,7 +81,11 @@ func TestNewLoggerUsesPrivatePermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	assertMode(t, dir, 0o700)
 	assertMode(t, path, 0o600)
@@ -89,7 +97,11 @@ func TestLogSetsTimestamp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	if err := lg.Log(LogEntry{Level: "info", Component: "test", Message: "hello"}); err != nil {
 		t.Fatalf("Log: %v", err)
@@ -169,7 +181,11 @@ func TestNewLoggerCreatesParentDirs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger with nested path: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	if err := lg.Log(LogEntry{Level: "info", Component: "test", Message: "deep"}); err != nil {
 		t.Fatalf("Log: %v", err)
@@ -238,7 +254,11 @@ func TestConcurrentLogging(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close log file: %v", err)
+		}
+	}()
 
 	lineCount := 0
 	scanner := bufio.NewScanner(f)
@@ -269,7 +289,11 @@ func TestNewLoggerUsesDefaultMaxBytesAndExistingSize(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	if lg.maxBytes != defaultMaxBytes {
 		t.Fatalf("maxBytes = %d, want %d", lg.maxBytes, defaultMaxBytes)
@@ -301,7 +325,11 @@ func TestLogReturnsMarshalError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer lg.Close()
+	defer func() {
+		if err := lg.Close(); err != nil {
+			t.Errorf("close logger: %v", err)
+		}
+	}()
 
 	err = lg.Log(LogEntry{
 		Level:     "info",

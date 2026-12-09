@@ -26,7 +26,9 @@ func TestCustomNetworkDialSurvivesPairOpenAndRouteRepairWithoutChangingTLS(t *te
 			if r.Header.Get(SessionCredentialHeader) != "" {
 				t.Error("health carried credentials")
 			}
-			json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"})
+			if err := json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"}); err != nil {
+				t.Errorf("encode response: %v", err)
+			}
 			return
 		}
 		be.route(w, r)
@@ -73,7 +75,9 @@ func TestCustomNetworkDialSurvivesPairOpenAndRouteRepairWithoutChangingTLS(t *te
 	client := http.Client{Transport: wrong}
 	response, err := client.Get("https://third.invalid")
 	if response != nil {
-		response.Body.Close()
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close response: %v", err)
+		}
 	}
 	if !errors.Is(err, ErrCertificateMismatch) {
 		t.Fatalf("custom dial bypassed pin: %v", err)
@@ -95,7 +99,9 @@ func TestPinnedTransportDialsThroughTheBoundedDialerByDefault(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response.Body.Close()
+	if err := response.Body.Close(); err != nil {
+		t.Errorf("close response: %v", err)
+	}
 	if dials.Load() != 1 || saved.Timeout != dialTimeout {
 		t.Fatalf("dials through the bounded dialer = %d, default timeout %v", dials.Load(), saved.Timeout)
 	}

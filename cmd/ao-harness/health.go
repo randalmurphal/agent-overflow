@@ -106,7 +106,7 @@ func scanNewLines(path string, from healthFileCursor) (lines []string, next heal
 	if err != nil {
 		return nil, from, rotated, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	if start > 0 {
 		if _, err := file.Seek(start, io.SeekStart); err != nil {
 			return nil, from, rotated, err

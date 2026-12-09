@@ -4,6 +4,7 @@ package deviceclient
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -63,8 +64,7 @@ func get(ctx context.Context, client *http.Client, url string) error {
 		return err
 	}
 	_, err = io.Copy(io.Discard, response.Body)
-	response.Body.Close()
-	return err
+	return errors.Join(err, response.Body.Close())
 }
 
 func TestPinnedTransportRedialsAfterItsIdleWindow(t *testing.T) {
@@ -107,8 +107,7 @@ func TestAFailedRequestLeavesItsRouteNoIdleConnection(t *testing.T) {
 			return err
 		}
 		_, err = io.Copy(io.Discard, response.Body)
-		response.Body.Close()
-		return err
+		return errors.Join(err, response.Body.Close())
 	}
 	var held sync.WaitGroup
 	for range 2 {

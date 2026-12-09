@@ -126,7 +126,11 @@ func TestAuthRequired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close body: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("unauthenticated register = %d, want 404", resp.StatusCode)
 	}
@@ -231,8 +235,12 @@ func TestClearMocksDropsRegistrationsKeepsIDSequence(t *testing.T) {
 func TestFromEnvAbsent(t *testing.T) {
 	t.Setenv(EnvAddr, "")
 	t.Setenv(EnvToken, "")
-	os.Unsetenv(EnvAddr)
-	os.Unsetenv(EnvToken)
+	if err := os.Unsetenv(EnvAddr); err != nil {
+		t.Fatalf("unset addr: %v", err)
+	}
+	if err := os.Unsetenv(EnvToken); err != nil {
+		t.Fatalf("unset token: %v", err)
+	}
 	if _, ok := FromEnv(); ok {
 		t.Fatal("FromEnv reported configured without env vars")
 	}

@@ -32,7 +32,7 @@ func newTimelineDB(t *testing.T) *sql.DB {
 	// items scan loop). An uncapped test pool would happily hand the nested
 	// query a second connection and green-light the regression.
 	db.SetMaxOpenConns(1)
-	t.Cleanup(func() { db.Close() })
+	closeAfterTest(t, "items database", db)
 	schema := []string{
 		`CREATE TABLE items (
 		    id               TEXT NOT NULL,

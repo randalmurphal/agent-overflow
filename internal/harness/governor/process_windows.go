@@ -3,6 +3,7 @@
 package governor
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"sync"
@@ -16,7 +17,7 @@ type windowsProcesses struct {
 	buffer []byte
 }
 
-func (*windowsProcesses) State(pid int) (ProcessState, error) {
+func (*windowsProcesses) State(pid int) (_ ProcessState, err error) {
 	if pid <= 0 {
 		return ProcessState{}, nil
 	}
@@ -27,7 +28,7 @@ func (*windowsProcesses) State(pid int) (ProcessState, error) {
 		}
 		return ProcessState{}, fmt.Errorf("harness governor: open process %d: %w", pid, err)
 	}
-	defer windows.CloseHandle(h)
+	defer func() { err = errors.Join(err, windows.CloseHandle(h)) }()
 	var created, exited, kernel, user windows.Filetime
 	if err := windows.GetProcessTimes(h, &created, &exited, &kernel, &user); err != nil {
 		return ProcessState{}, fmt.Errorf("harness governor: process %d creation time: %w", pid, err)
