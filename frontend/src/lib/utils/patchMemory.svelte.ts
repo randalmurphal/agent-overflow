@@ -15,8 +15,8 @@ import { createStore } from './store.svelte';
 // not counted: the budget is met from the rest, so a pin never pushes out
 // the text that would otherwise stay.
 
-export const PATCH_TEXT_BUDGET_BYTES = 256 * 1024 * 1024;
-export const COMPACT_PATCH_TEXT_BUDGET_BYTES = 64 * 1024 * 1024;
+export const PATCH_TEXT_BUDGET_BYTES = 48 * 1024 * 1024;
+export const COMPACT_PATCH_TEXT_BUDGET_BYTES = 32 * 1024 * 1024;
 
 /** A store whose chunks can be evicted and read again. */
 export interface EvictableText {
@@ -26,6 +26,9 @@ export interface EvictableText {
   pinned(chunk: number): boolean;
   /** Drops the chunk's text. Returns the bytes freed. */
   evict(chunk: number): number;
+  /** Whether text is still arriving. A trim leaves such a store to the
+   * budget, so one that fits still releases its handle when it ends. */
+  streaming(): boolean;
 }
 
 interface Entry {
@@ -144,6 +147,23 @@ export const patchMemory = {
     }
   },
 
+  /** Evicts every evictable chunk not pinned, whatever the budget. The
+   * trim when the page hides calls it (stores/idleCacheTrim.ts); a row that
+   * needs the text again reads it back from its handle. A store still
+   * streaming is left to the budget. */
+  trim(): void {
+    for (const [id, entry] of unread) {
+      if (entry.store.pinned(entry.chunk) || entry.store.streaming()) continue;
+      unread.delete(id);
+      held.current -= entry.store.evict(entry.chunk);
+    }
+    for (const [id, entry] of read) {
+      if (entry.store.pinned(entry.chunk) || entry.store.streaming()) continue;
+      read.delete(id);
+      held.current -= entry.store.evict(entry.chunk);
+    }
+  },
+
   /** Reports that evicted text, or something built from it, is back. */
   restored(): void {
     version.current += 1;
@@ -174,6 +194,11 @@ export function patchTextPinnedBytes(): number {
  * alive. */
 export function patchTextEvictableChunks(): number {
   return unread.size + read.size;
+}
+
+/** See `patchMemory.trim`. */
+export function trimPatchText(): void {
+  patchMemory.trim();
 }
 
 export function setPatchTextBudgetForTest(bytes: number | null): void {

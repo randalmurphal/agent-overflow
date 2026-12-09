@@ -55,7 +55,7 @@
 //
 //   - A memory miss in `getThreadSizePriors` falls through to
 //     `adapter.load()`; a hit there is installed back into the LRU.
-//   - A memory eviction past `MAX_ENTRIES` never calls `adapter.remove()`
+//   - A memory eviction past `MAX_SIZE_PRIORS_THREADS` never calls `adapter.remove()`
 //     — eviction is memory housekeeping (the thread's priors are still
 //     on disk and rehydrate on its next visit), not a deletion.
 //   - Only `clearThreadSizePriors` (a real thread deletion — see
@@ -175,11 +175,12 @@ export function setSizePriorsStorageAdapter(adapter: SizePriorsStorageAdapter | 
 
 // Each entry holds ~one float per loaded row plus its signature string,
 // times its geometry buckets (MAX_BUCKETS_PER_THREAD below); all of that
-// scales with the live window and is bounded here. 50 recently
-// visited threads is a generous working set; older threads fall back to
-// the adapter (if the thread is still stored) or kind estimates, which is
-// correct, just not pixel-exact until the next capture.
-const MAX_ENTRIES = 50;
+// scales with the live window and is bounded here. 12 recently
+// visited threads covers every mounted pane and the threads a reader
+// switches among; an older thread reloads from the adapter (a synchronous
+// read) on its next visit, or falls back to kind estimates when it is not
+// stored, which is correct, just not pixel-exact until the next capture.
+export const MAX_SIZE_PRIORS_THREADS = 12;
 
 /**
  * Geometry buckets kept per thread. The geometries a reader actually
@@ -203,7 +204,7 @@ export const MAX_ROWS_PER_BUCKET = 2400;
 
 const entries = new Map<string, SizePriorsEntry>();
 
-function evictOverCap(limit = MAX_ENTRIES): void {
+function evictOverCap(limit = MAX_SIZE_PRIORS_THREADS): void {
   // Memory-only eviction: the store below is the persistent copy, so
   // dropping a thread from this LRU never calls adapter.remove().
   while (entries.size > limit) {
@@ -215,7 +216,7 @@ function evictOverCap(limit = MAX_ENTRIES): void {
 
 /** Drop cold in-memory thread priors down to `maxEntries` MRU threads.
  *  Persisted entries stay in localStorage and rehydrate lazily on revisit. */
-export function trimSizePriors(maxEntries = 8): void {
+export function trimSizePriors(maxEntries = 2): void {
   evictOverCap(Math.max(0, maxEntries));
 }
 

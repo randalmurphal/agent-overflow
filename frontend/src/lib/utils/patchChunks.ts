@@ -93,6 +93,7 @@ export class PatchChunks implements EvictableText {
   private reloadChain: Promise<unknown> = Promise.resolve();
   private lastRead = -1;
   private evicted = false;
+  private done = false;
   private disposed = false;
   private lost: PatchTextLost | null = null;
   private lostListeners: ((err: PatchTextLost) => void)[] = [];
@@ -142,6 +143,7 @@ export class PatchChunks implements EvictableText {
   /** The patch ended, its last line complete. When no chunk was evicted,
    * every chunk stays resident and the source is released. */
   ended(): void {
+    this.done = true;
     if (this.openFirst >= 0) {
       for (let chunk = this.openFirst; chunk < this.texts.length; chunk += 1) this.addPin(chunk, -1);
       this.openFirst = -1;
@@ -242,6 +244,10 @@ export class PatchChunks implements EvictableText {
     const source = this.source;
     this.source = null;
     source?.release();
+  }
+
+  streaming(): boolean {
+    return !this.done && !this.disposed;
   }
 
   pinned(chunk: number): boolean {

@@ -47,8 +47,12 @@
 		_katexHtmlCache.clear();
 	}
 
-	registerIdleCacheTrimmer(() =>
-		_katexHtmlCache.trimTo({ maxEntries: _KATEX_IDLE_KEEP, maxWeight: 512 * 1024 })
+	// KaTeX renders synchronously, so a hidden page keeps no rendered HTML;
+	// a visible one keeps a warm floor for remounts.
+	registerIdleCacheTrimmer((mode) =>
+		mode === 'hidden'
+			? _katexHtmlCache.clear()
+			: _katexHtmlCache.trimTo({ maxEntries: _KATEX_IDLE_KEEP, maxWeight: 512 * 1024 })
 	);
 </script>
 

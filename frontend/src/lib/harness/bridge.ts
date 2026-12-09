@@ -217,8 +217,8 @@ async function dispatchOpen(threadId: string, newPane: boolean): Promise<unknown
 // ---------------------------------------------------------------------------
 // review-diff-memory
 //
-// The review diff text budget (utils/patchMemory.svelte.ts) is 256 MiB, or
-// 64 MiB compact: a spec would stream hundreds of megabytes to cross it.
+// The review diff text budget (utils/patchMemory.svelte.ts) is 48 MiB, or
+// 32 MiB compact: a spec would stream tens of megabytes to cross it.
 // `budgetBytes` sets it for this page (null restores the default) and
 // enforces it at once; the answer reads what the budget holds. It is the
 // same seam the unit tests set, reached only through this harness-only

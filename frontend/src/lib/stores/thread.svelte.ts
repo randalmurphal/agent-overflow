@@ -122,7 +122,7 @@ export type {
  */
 export function createThreadPane(options: ThreadPaneOptions = {}) {
   const paneId = options.paneId ?? 'pane';
-  let thread: Thread | null = $state(null);
+  let thread: Thread | null = $state.raw(null);
   const shownThreadRegistry = createKeyedSignalRegistry<boolean>(false);
   let shownThreadKey: string | null = null;
   // THE one write to `thread`. Every path that puts a different thread (or

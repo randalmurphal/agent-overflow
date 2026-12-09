@@ -12,7 +12,11 @@
 // height would clamp the viewport and glide it.
 //
 // Bytes, not entries, are the real bound: one 40 MiB screen recording
-// outweighs two hundred avatars. The cache evicts on both, and an evicted
+// outweighs two hundred avatars. A raster image a host displays counts its
+// decoded pixels too (four bytes each), which a compressed screenshot
+// outweighs its file by several times. Once no host holds it, the engine
+// drops the bitmap and only the file stays, so a released image weighs its
+// file alone. The cache evicts on both, and an evicted
 // entry's object URL is revoked, because a blob URL pins its data for as
 // long as it lives. An entry a mounted host is still displaying is
 // RETAINED and skipped by eviction: revoking underneath a playing <video>
@@ -54,6 +58,13 @@ export interface ImageSize {
    * computer that predates it, whose answer for such an image is 0x0.
    */
   fluid?: boolean;
+  /**
+   * Pixels of the variant served, which a downscaled tier makes fewer
+   * than `width` x `height`: what the decoded bitmap holds, counted
+   * against the cache budget. Absent when the load knows only the
+   * painted size.
+   */
+  pixels?: number;
 }
 
 export interface MediaHandle<V extends MediaBytes> {
@@ -83,13 +94,16 @@ export type MediaSizeSink = (size: ImageSize) => void;
  * original's when known, else the served variant's (MarkdownImage.svelte);
  * a fluid answer's ratio (it is served as itself) marked fluid. */
 export function paintedSize(answer: { width: number; height: number; originalWidth: number; originalHeight: number; fluid?: boolean }): ImageSize {
-  const size = answer.originalWidth > 0 && answer.originalHeight > 0
+  const size: ImageSize = answer.originalWidth > 0 && answer.originalHeight > 0
     ? { width: answer.originalWidth, height: answer.originalHeight }
     : { width: answer.width, height: answer.height };
-  return answer.fluid === true ? { ...size, fluid: true } : size;
+  if (answer.fluid === true) return { ...size, fluid: true };
+  if (answer.width > 0 && answer.height > 0) size.pixels = answer.width * answer.height;
+  return size;
 }
 
-/** Total decoded bytes the cache may pin at once. */
+/** Total bytes the cache may pin at once: file bytes plus the decoded
+ * pixels of the images hosts display (`reweigh`). */
 export const MEDIA_CACHE_MAX_BYTES = 64 * 1024 * 1024;
 /** Entries the cache may hold at once, whatever they weigh. */
 export const MEDIA_CACHE_MAX_ENTRIES = 256;
@@ -103,6 +117,16 @@ interface CacheEntry {
   settled: MediaBytes | undefined;
   /** Object URL to revoke on eviction; '' for a data URL or before settle. */
   objectURL: string;
+  /** The decoded pixels the load answered, if it knew a raster size. */
+  pixels: number | undefined;
+  /** What the settled value holds whatever its holders: the file and a
+   * data URL's base64 copy. */
+  fileBytes: number;
+  /** A raster image's decoded RGBA bitmap, counted while a host holds it. */
+  decodedBytes: number;
+  /** Whether `bytes` is in `cachedBytes`: settled and still in the cache. */
+  counted: boolean;
+  /** What the entry counts against the budget now. */
   bytes: number;
   retained: number;
   /** Dropped by discardMediaBlobs while held: no longer in the cache, so
@@ -139,12 +163,19 @@ export function acquireMediaBlob<V extends MediaBytes>(
       }),
       settled: undefined,
       objectURL: '',
+      pixels: undefined,
+      fileBytes: 0,
+      decodedBytes: 0,
+      counted: false,
       bytes: 0,
       retained: 0,
       discarded: false,
     };
     const answerSize = (known: ImageSize | undefined) => {
-      size?.(known && known.width > 0 && known.height > 0 ? (known.fluid ? { width: known.width, height: known.height, fluid: true } : { width: known.width, height: known.height }) : undefined);
+      if (size === null) return;
+      const answer = known && known.width > 0 && known.height > 0 ? (known.fluid ? { width: known.width, height: known.height, fluid: true } : { width: known.width, height: known.height }) : undefined;
+      created.pixels = answer && !answer.fluid ? (known?.pixels ?? answer.width * answer.height) : undefined;
+      size(answer);
       size = null;
     };
     created.value = load(answerSize).then(
@@ -161,10 +192,10 @@ export function acquireMediaBlob<V extends MediaBytes>(
         } else if (entries.get(key) === created) {
           created.settled = resolved;
           created.objectURL = resolved.url.startsWith('blob:') ? resolved.url : '';
-          // A data URL is a second, base64 copy beside the Blob.
-          created.bytes = resolved.blob.size
-            + (resolved.url.startsWith('data:') ? resolved.url.length : 0);
-          cachedBytes += created.bytes;
+          created.fileBytes = resolved.blob.size + (resolved.url.startsWith('data:') ? resolved.url.length : 0);
+          created.decodedBytes = decodedBytes(resolved, created.pixels);
+          created.counted = true;
+          reweigh(created);
           evict();
         } else if (resolved.url.startsWith('blob:')) {
           revoke(resolved.url);
@@ -182,6 +213,11 @@ export function acquireMediaBlob<V extends MediaBytes>(
   }
   const held = entry;
   held.retained += 1;
+  if (held.retained === 1 && held.counted) {
+    // Displayed again: its bitmap is decoded again.
+    reweigh(held);
+    if (overBudget()) evict();
+  }
   let released = false;
   return {
     get settled() {
@@ -194,6 +230,7 @@ export function acquireMediaBlob<V extends MediaBytes>(
       released = true;
       held.retained = Math.max(0, held.retained - 1);
       if (held.retained > 0) return;
+      reweigh(held);
       if (held.discarded) {
         if (held.objectURL) revoke(held.objectURL);
       } else if (overBudget()) {
@@ -219,7 +256,7 @@ export function discardMediaBlobs(prefix: string): void {
     if (entry.retained > 0) {
       entry.discarded = true;
       entries.delete(key);
-      cachedBytes -= entry.bytes;
+      uncount(entry);
       void ignoreRejection(entry.value, 'observed-elsewhere');
     } else {
       drop(key, entry);
@@ -299,6 +336,27 @@ export function __setMediaBlobCacheLimitsForTest(limits: { maxBytes?: number; ma
   maxEntries = limits.maxEntries ?? MEDIA_CACHE_MAX_ENTRIES;
 }
 
+/** A raster image's decoded RGBA bitmap, from its known pixel count or,
+ * unknown, four times its file; nothing for anything else. */
+function decodedBytes(value: MediaBytes, pixels: number | undefined): number {
+  if (!RASTER_IMAGE_MIME.test(value.mimeType)) return 0;
+  return pixels !== undefined ? pixels * 4 : value.blob.size * 4;
+}
+
+/** Brings a counted entry's weight in line with whether a host holds it. */
+function reweigh(entry: CacheEntry): void {
+  if (!entry.counted) return;
+  const bytes = entry.fileBytes + (entry.retained > 0 ? entry.decodedBytes : 0);
+  cachedBytes += bytes - entry.bytes;
+  entry.bytes = bytes;
+}
+
+function uncount(entry: CacheEntry): void {
+  if (entry.counted) cachedBytes -= entry.bytes;
+  entry.counted = false;
+  entry.bytes = 0;
+}
+
 function overBudget(): boolean {
   return cachedBytes > maxBytes || entries.size > maxEntries;
 }
@@ -316,7 +374,7 @@ function evict(): void {
 
 function drop(key: string, entry: CacheEntry): void {
   entries.delete(key);
-  cachedBytes -= entry.bytes;
+  uncount(entry);
   if (entry.objectURL) revoke(entry.objectURL);
   // Swallow a rejection nobody is awaiting any more.
   void ignoreRejection(entry.value, 'observed-elsewhere');
@@ -327,6 +385,7 @@ function revoke(url: string): void {
 }
 
 const SVG_MIME = /^image\/svg\+xml\b/i;
+const RASTER_IMAGE_MIME = /^image\/(?!svg\+xml\b)/i;
 
 /**
  * SVG becomes a `data:` URL; everything else an object URL.

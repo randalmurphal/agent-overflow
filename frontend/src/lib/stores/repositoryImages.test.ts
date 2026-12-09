@@ -111,7 +111,9 @@ describe('the repository image cache', () => {
     mockGitBlobImage(() => ({ blob: new Blob(['12345'], { type: 'image/png' }) }));
     const first = acquireRepositoryImage(claim(), 720);
     const painted = await first.value;
-    expect(mediaBlobCacheStats()).toEqual({ entries: 1, bytes: 5, retained: 1, loading: 0, objectURLs: 1 });
+    // A png of no known size counts its 5-byte file and four times that
+    // for its decoded pixels.
+    expect(mediaBlobCacheStats()).toEqual({ entries: 1, bytes: 25, retained: 1, loading: 0, objectURLs: 1 });
     // Held, it outlives the budget.
     const second = acquireRepositoryImage(claim({ oid: OTHER_OID }), 720);
     await second.value;
@@ -124,7 +126,7 @@ describe('the repository image cache', () => {
     const third = acquireRepositoryImage(claim({ oid: 'f'.repeat(40) }), 720);
     await third.value;
     expect(revoked).toContain(painted.url);
-    expect(mediaBlobCacheStats()).toMatchObject({ entries: 1, bytes: 5, objectURLs: 1, retained: 1 });
+    expect(mediaBlobCacheStats()).toMatchObject({ entries: 1, bytes: 25, objectURLs: 1, retained: 1 });
     third.release();
   });
 

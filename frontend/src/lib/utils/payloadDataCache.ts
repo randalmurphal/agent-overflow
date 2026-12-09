@@ -13,10 +13,11 @@ import { createWeightedLruCache } from './weightedLruCache';
 // bounded before key construction so large provider metadata cannot
 // hide uncounted megabytes in Map keys.
 //
-// Cache is bytes-aware rather than entry-count: 16 MB ≈ 50 typical
-// preview-loaded diffs, comfortably bigger than any realistic
-// per-thread visible-row working set, while still bounding worst-case
-// heap if the user opens a long string of large threads in sequence.
+// Cache is bytes-aware rather than entry-count: 16 MiB of UTF-16 text
+// (8M chars) is ~25 typical preview-loaded diffs, comfortably bigger than
+// any realistic per-thread visible-row working set, while still bounding
+// worst-case heap if the user opens a long string of large threads in
+// sequence.
 const PAYLOAD_CACHE_MAX_BYTES = 16 * 1024 * 1024;
 const PAYLOAD_CACHE_MAX_ENTRIES = 512;
 
@@ -76,11 +77,10 @@ export function writePayloadCache(
   entry: Omit<PayloadCacheEntry, 'bytes'>,
 ): void {
   const key = payloadCacheKey(threadId, payloadId, version);
-  // String length is UTF-16 code units; the actual heap footprint is
-  // ~2× this value because V8 stores strings as UTF-16 internally.
-  // The cap name reflects "char budget" — see PAYLOAD_CACHE_MAX_BYTES.
+  // Two bytes per UTF-16 code unit: a chunk decoded from a backend
+  // reply is stored two-byte whenever it holds any non-Latin-1 char.
   let bytes = 0;
-  for (const c of entry.chunks) bytes += c.length;
+  for (const c of entry.chunks) bytes += c.length * 2;
   payloadCache.set(key, { ...entry, bytes });
 }
 
@@ -94,7 +94,7 @@ export function clearPayloadCacheForThread(threadId: string): void {
 /** Trim oldest entries down to `maxBytes` and `maxEntries` during
  *  idle/background memory trim, keeping the most recently accessed thread
  *  previews warm. */
-export function trimPayloadCache(maxBytes = 2 * 1024 * 1024, maxEntries = 128): void {
+export function trimPayloadCache(maxBytes = 1024 * 1024, maxEntries = 128): void {
   payloadCache.trimTo({ maxEntries, maxWeight: maxBytes });
 }
 

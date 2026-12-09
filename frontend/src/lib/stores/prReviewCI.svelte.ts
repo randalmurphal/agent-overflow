@@ -67,7 +67,7 @@ class PRCIEntry {
   /** The pump's CI poll failure, as the subscribe result or a frame said,
    * and its kind. */
   pumpError = $state<string | null>(null);
-  pumpFailure = $state<ForgeFailure | null>(null);
+  pumpFailure = $state.raw<ForgeFailure | null>(null);
   /** The failure of this client's last RefreshPRCI. The pump emits only on
    * change, so it is cleared by the next refresh or pipeline frame. */
   refreshError = $state<string | null>(null);

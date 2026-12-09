@@ -13,6 +13,7 @@ import {
   sizePriorsGeometryKey,
   sizePriorsStats,
   trimSizePriors,
+  MAX_SIZE_PRIORS_THREADS,
   MAX_ROWS_PER_BUCKET,
   type SizePriorsBucket,
   type SizePriorsEntry,
@@ -226,40 +227,40 @@ describe('thread size priors store', () => {
   it('evicts the least recently used memory entry past the cap without touching the adapter', () => {
     const adapter = fakeAdapter();
     setSizePriorsStorageAdapter(adapter);
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < MAX_SIZE_PRIORS_THREADS; i++) {
       setThreadSizePriors(`t${i}`, geom(800), bucket());
     }
     expect(peekThreadSizePriorsForTest('t0')).toBeDefined();
 
-    setThreadSizePriors('t50', geom(800), bucket());
+    setThreadSizePriors(`t${MAX_SIZE_PRIORS_THREADS}`, geom(800), bucket());
     // Evicted from the in-memory LRU...
     expect(peekThreadSizePriorsForTest('t0')).toBeUndefined();
     expect(peekThreadSizePriorsForTest('t1')).toBeDefined();
-    expect(peekThreadSizePriorsForTest('t50')).toBeDefined();
+    expect(peekThreadSizePriorsForTest(`t${MAX_SIZE_PRIORS_THREADS}`)).toBeDefined();
     // ...but eviction is memory housekeeping only — the adapter never sees a remove.
     expect(adapter.removeCalls).toEqual([]);
     expect(adapter.store.has('t0')).toBe(true);
   });
 
   it('bumps recency on a successful get', () => {
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < MAX_SIZE_PRIORS_THREADS; i++) {
       setThreadSizePriors(`t${i}`, geom(800), bucket());
     }
     // t0 becomes most recent; the next eviction takes t1 instead.
     getThreadSizePriors('t0');
 
-    setThreadSizePriors('t50', geom(800), bucket());
+    setThreadSizePriors(`t${MAX_SIZE_PRIORS_THREADS}`, geom(800), bucket());
     expect(peekThreadSizePriorsForTest('t0')).toBeDefined();
     expect(peekThreadSizePriorsForTest('t1')).toBeUndefined();
   });
 
   it('bumps recency on re-set of an existing thread', () => {
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < MAX_SIZE_PRIORS_THREADS; i++) {
       setThreadSizePriors(`t${i}`, geom(800), bucket());
     }
     setThreadSizePriors('t0', geom(999), bucket());
 
-    setThreadSizePriors('t50', geom(800), bucket());
+    setThreadSizePriors(`t${MAX_SIZE_PRIORS_THREADS}`, geom(800), bucket());
     expect(peekThreadSizePriorsForTest('t0')?.byGeometry.has(key(999))).toBe(true);
     expect(peekThreadSizePriorsForTest('t1')).toBeUndefined();
   });
@@ -267,7 +268,7 @@ describe('thread size priors store', () => {
   it('installing an entry from an adapter hit past the cap also evicts memory-only', () => {
     const adapter = fakeAdapter();
     setSizePriorsStorageAdapter(adapter);
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < MAX_SIZE_PRIORS_THREADS; i++) {
       setThreadSizePriors(`t${i}`, geom(800), bucket());
     }
     adapter.store.set('overflow', entry());

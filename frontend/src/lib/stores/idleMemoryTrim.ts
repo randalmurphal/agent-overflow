@@ -39,6 +39,15 @@
 // forced GC; elsewhere the backend answers "unsupported" and the cache
 // release alone remains, collected by the engine's own incremental GC.
 //
+// The cache release has its own, shorter pacing. It is due after new
+// input OR new streamed frames (`utils/cacheActivity.ts`) since the last
+// release, at most once a minute, and only once frames have been quiet
+// for half a minute: an unattended turn brings no input, yet fills the
+// caches as much as an attended one. The GC request waits only for the
+// input threshold's quiet after the last frame, so it still lands ~10s
+// after a turn ends, and a release with anything new to release runs
+// right before it whatever the half-minute gate says.
+//
 // Cost while active: four passive listeners doing one timestamp
 // assignment, and one comparison every few seconds. No per-event
 // allocation, no reactive state.
@@ -48,6 +57,7 @@ import { runMode } from '../transport/runMode';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { revealDrainStats } from './revealDrainProbe';
 import { trimColdCaches } from './idleCacheTrim';
+import { cacheActivityCount } from '../utils/cacheActivity';
 import { createLifetime, type Lifetime } from '../utils/lifetime';
 
 /** Input silence before a trim request. A pause this long means reading,
@@ -66,6 +76,16 @@ export const IDLE_TRIM_REATTEMPT_MS = 5 * 60_000;
  * completes instead of locking out for the full 5-minute floor. */
 export const IDLE_TRIM_ACTIVE_TURN_RETRY_MS = 10_000;
 
+/** Floor between two local cache releases. A release costs a couple of
+ * milliseconds and forces no GC, so it may run far more often than the
+ * GC request. */
+export const LOCAL_TRIM_COOLDOWN_MS = 60_000;
+
+/** Quiet after the last streamed frame before a cache release or a GC
+ * request: a turn's frames arrive in bursts, and a release between two
+ * bursts would drop entries the next burst reads again. */
+export const LOCAL_TRIM_ACTIVITY_QUIET_MS = 30_000;
+
 /** How often idleness is re-evaluated. Must stay below the threshold or
  * short quiet windows are missed entirely. */
 export const IDLE_TRIM_CHECK_MS = 5_000;
@@ -80,8 +100,9 @@ const INPUT_EVENTS = ['pointerdown', 'pointermove', 'keydown', 'wheel'] as const
  * Install the idle detector. Two legs share it:
  *
  * - The passive leg runs on every page: the first quiet check after new
- *   input releases cold frontend caches (`trimColdCaches`) so the engine's
- *   own GC reclaims them. It forces no GC.
+ *   input or streamed frames releases cold frontend caches
+ *   (`trimColdCaches`) so the engine's own GC reclaims them. It forces no
+ *   GC.
  * - The GC leg asks the backend for a forced memory-reducing GC. Only the
  *   desktop's own screen sends it: a `--connect` client's or a remote
  *   browser's idleness says nothing about the desktop renderer, and the
@@ -134,6 +155,11 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
   // reclaims nothing (717 of those in one overnight window, 2026-08-26).
   let lastTrimAcceptedAt = 0;
 
+  // When a streamed frame was last seen: the activity count is sampled on
+  // each check, so this is late by at most one check interval.
+  let seenActivity = cacheActivityCount();
+  let lastActivityAt = 0;
+
   const onInput = () => {
     lastInputAt = Date.now();
   };
@@ -141,21 +167,34 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
     life.listen(window, name, onInput, INPUT_LISTENER_OPTIONS);
   }
 
-  // Local cache trims are gated on input since the last LOCAL trim (not
-  // backend acceptance) so long active turns returning skipped-active-turn
-  // and overnight idle never repeat cache trimmers without new user input.
-  const localTrimDue = (now: number): boolean =>
-    (lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt)
-    && now - lastLocalTrimAt >= IDLE_TRIM_REATTEMPT_MS;
-  // With the GC leg on, a local trim only ever runs paired with a request,
-  // so the request's pacing decides when a check proceeds.
-  const due = (now: number): boolean => {
-    if (gc.state === 'pending') return false;
-    if (gc.state === 'off') return localTrimDue(now);
-    return now >= retryAfterAt && now - lastAttemptAt >= IDLE_TRIM_REATTEMPT_MS;
-  };
+  const activityQuiet = (now: number): boolean =>
+    now - lastActivityAt >= LOCAL_TRIM_ACTIVITY_QUIET_MS;
+  // Local cache trims are gated on input or streamed frames since the last
+  // LOCAL trim (not backend acceptance), so long active turns returning
+  // skipped-active-turn and overnight idle never repeat cache trimmers
+  // with nothing new to release.
+  const localTrimPending = (now: number): boolean =>
+    (lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt || lastActivityAt >= lastLocalTrimAt)
+    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
+  const localTrimDue = (now: number): boolean => localTrimPending(now) && activityQuiet(now);
+  // Frames quiet for the input threshold, as input is: the GC lands in the
+  // first quiet window after a turn, not half a minute later.
+  const requestDue = (now: number): boolean =>
+    gc.state === 'on'
+    && now >= retryAfterAt
+    && now - lastAttemptAt >= IDLE_TRIM_REATTEMPT_MS
+    && now - lastActivityAt >= IDLE_TRIM_THRESHOLD_MS;
+  // Until the manifest answers whether the GC leg is on, neither leg runs,
+  // so a GC-capable page's first GC follows a cache release.
+  const due = (now: number): boolean =>
+    gc.state !== 'pending' && (localTrimDue(now) || requestDue(now));
 
   const check = async () => {
+    const activity = cacheActivityCount();
+    if (activity !== seenActivity) {
+      seenActivity = activity;
+      lastActivityAt = Date.now();
+    }
     if (document.hidden || inFlight) return;
     let now = Date.now();
     if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
@@ -177,11 +216,12 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
     // the objects are already unreachable when the backend emits webview:trim
     // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
     // cache trimmers after input resumes or the lifetime is disposed).
-    if (localTrimDue(now)) {
-      trimColdCaches();
+    const request = requestDue(now);
+    if (localTrimPending(now) && (request || activityQuiet(now))) {
+      trimColdCaches('idle');
       lastLocalTrimAt = now;
     }
-    if (gc.state !== 'on') return;
+    if (!request) return;
     inFlight = true;
     const inputSinceLastTrim = lastInputAt >= lastTrimAcceptedAt;
     // Captured before the round trip so input landing DURING it stays

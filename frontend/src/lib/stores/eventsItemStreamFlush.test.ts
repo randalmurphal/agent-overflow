@@ -22,6 +22,7 @@ import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { applyItemStreamEvent, flushItemEventQueue, resetItemEventQueue } from './eventsItemStream';
 import { registerTimelineSurface, type TimelineMutation } from './timelineSurfaces';
 import type { Item } from '../types/models';
+import { cacheActivityCount } from '../utils/cacheActivity';
 import type { ItemStreamEvent } from '../types/events';
 
 beforeEach(installThreadPaneTestEnv);
@@ -48,6 +49,16 @@ function tool(id: string, itemIndex: number, overrides: Partial<Item> = {}): Ite
 }
 
 describe('item event flush', () => {
+  it('records cache activity for the idle trim when it applies frames, and none when empty', async () => {
+    await buildPane(makeThread({ id: threadId }));
+    const before = cacheActivityCount();
+    flushItemEventQueue();
+    expect(cacheActivityCount()).toBe(before);
+    push(upsert(tool('tool-a', 1)));
+    flushItemEventQueue();
+    expect(cacheActivityCount()).toBe(before + 1);
+  });
+
   it('commits a burst of interleaved upserts, patches, metas and deltas once', async () => {
     const pane = await buildPane(makeThread({ id: threadId }), [makeItem({ id: 'prompt', threadId, turnIndex: 1, itemIndex: 0, kind: 'user_text', role: 'user' })]);
     const apply = vi.spyOn(pane, 'applyProviderItemUpserts');

@@ -184,7 +184,7 @@ The highlight key hashes one file's decoded text. Neither depends on how
 the chunks arrived.
 
 Patch text read from a diff counts against one budget shared by every
-surface (`utils/patchMemory.svelte.ts`): 256 MiB, or 64 MiB in compact
+surface (`utils/patchMemory.svelte.ts`): 48 MiB, or 32 MiB in compact
 layout. The budget counts the `byteLength` of every chunk held. Past it,
 chunk text is evicted; line indexes, kinds and hunks stay, so file lists,
 row counts, line numbers and anchors never wait for text.
@@ -193,7 +193,9 @@ large diff keeps its beginning. Read text goes after, least recently read
 first. Pinned text (a line still arriving, a range a reader holds) is not
 evicted and does not count while it is held; a chunk pinned twice counts
 once, and pinned text that is evicted, waiting to be read again, or that
-the budget never counted (a store built in memory), counts nothing.
+the budget never counted (a store built in memory), counts nothing. The
+trim when the page hides evicts every evictable chunk not pinned, except
+those of a diff still streaming (`stores/idleCacheTrim.ts`).
 
 The store releases the handle when the patch ends with all of its text
 held. A read that
