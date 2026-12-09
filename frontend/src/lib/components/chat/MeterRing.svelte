@@ -11,7 +11,7 @@
   // geometry definition so the header meters always line up visually.
   //
   // The label is SVG <text> in the ring's own viewBox, not an HTML
-  // span centered over the ring. The app zoom (utils/zoom.ts) makes
+  // span centered over the ring. The app zoom (stores/zoom.ts) makes
   // the root font-size fractional at every non-default step, and
   // Blink rounds a line box's ascent/descent to whole CSS pixels
   // before grid-fitting glyphs to the device pixel grid — so an HTML

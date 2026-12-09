@@ -9,7 +9,7 @@
     RowUiRegistry,
     ScrollHost,
   } from '../../stores/threadPaneRoles';
-  import { createPayloadExpansion } from '../../utils/payloadExpansion.svelte';
+  import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
   import { useLeasedItemExpansion } from './useLeasedPayloadExpansion.svelte';
   import {
     COMPACTION_PAYLOAD_EXPANSION_STATE_KEY,

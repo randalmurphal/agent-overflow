@@ -12,7 +12,7 @@ vi.mock('../transport/backends', () => ({
   backendById: (key: string) => key === 'gpu' ? state.owner : undefined,
   withBackendTarget: (key: string, call: () => unknown) => { state.target = key; return call(); },
 }));
-vi.mock('../utils/externalLinks', () => ({ handleExternalURL: state.opened }));
+vi.mock('./externalLinks', () => ({ handleExternalURL: state.opened }));
 
 import { canPreviewFiles, openFilePreview } from './filePreviews';
 

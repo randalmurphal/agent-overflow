@@ -1,6 +1,7 @@
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 // Each computer owns a settings snapshot and save queue. This frontend owns
 // its presentation preferences, overlaid on every computer's projection.
+import { installLowPowerModeReader } from '../utils/reducedMotion';
 import { FRONTEND_DEVICE_SETTINGS_KEYS, SETTINGS_DEFAULTS, SETTINGS_KEYS_OMITTED_WHEN_EMPTY } from '../generated/settingsDefaults';
 import type { Settings } from '../types/settings';
 import { GetSettings, UpdateSettings } from './bindings';
@@ -133,6 +134,10 @@ export function getSettings(backend: BackendKey = HOME_BACKEND): Settings {
   return value;
 }
 
+// The one motion gate (utils/reducedMotion.ts) reads the low-power setting
+// from here.
+installLowPowerModeReader(() => getSettings().lowPowerMode);
+
 /** Authoritative computer-saved settings without optimistic pending writes. */
 export function getSavedSettings(backend: BackendKey = HOME_BACKEND): Settings {
   return computers.get(backend).saved;
@@ -148,7 +153,7 @@ export function getSavedSettings(backend: BackendKey = HOME_BACKEND): Settings {
  * Every field here is a FRONTEND preference (`FRONTEND_SETTINGS_KEYS`), so
  * it reads the same on every computer and needs no backend argument:
  *
- *   - `fontSize`     root font scale on <html> (utils/zoom.ts), so it
+ *   - `fontSize`     root font scale on <html> (stores/zoom.ts), so it
  *                    rescales every row.
  *   - `sansFont`     `--font-sans` typeface; metrics shift line counts and
  *                    line heights at a fixed width.

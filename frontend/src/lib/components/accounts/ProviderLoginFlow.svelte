@@ -34,7 +34,7 @@
   } from '../../stores/providerAccounts.svelte';
   import type { ProviderID } from '../../types/providers';
   import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
 
   let { provider, login, backend = HOME_BACKEND }: { provider: ProviderID; login: ProviderLoginState; backend?: BackendKey } = $props();
 

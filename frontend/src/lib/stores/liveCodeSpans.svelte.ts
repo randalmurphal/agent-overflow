@@ -29,7 +29,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { FNV_OFFSET_BASIS_32 } from '../utils/fnv1a';
-import type { EncodedLine } from '../utils/syntaxSpans';
+import type { EncodedLine } from './syntaxSpans';
 import type { BackendKey } from '../transport/backendKey';
 import { ResyncLiveCode } from './bindings';
 import { seedFinalBlockSpans } from './codeSpanCache';

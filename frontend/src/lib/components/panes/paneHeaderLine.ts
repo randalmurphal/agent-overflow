@@ -1,9 +1,6 @@
-import type { AttentionKind, Thread } from '../../types/models';
+import type { AttentionKind, Thread, ThreadLiveStatus } from '../../types/models';
 import { ATTENTION_KINDS, attentionKindOf, hasUnread, pendingAttention } from '../../utils/threadStatusPill';
-import {
-  getEffectiveThreadStatus,
-  type ThreadLiveStatus,
-} from '../../stores/threadStatuses.svelte';
+import { getEffectiveThreadStatus } from '../../stores/threadStatuses.svelte';
 import { getFocusedPaneId } from '../../stores/panes.svelte';
 import { getPaneLayoutItems } from '../../stores/paneLayout.svelte';
 import { isCompactLayout } from '../../stores/layoutMode.svelte';

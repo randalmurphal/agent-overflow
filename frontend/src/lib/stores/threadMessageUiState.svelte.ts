@@ -1,5 +1,5 @@
 import type { Item } from '../types/models';
-import type { AttachmentPreviewCache, ImagePreviewItem } from '../utils/attachmentPreview.svelte';
+import type { AttachmentPreviewCache, ImagePreviewItem } from './attachmentPreview.svelte';
 import { userMessageIdentity } from '../utils/userMessageIdentity';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 

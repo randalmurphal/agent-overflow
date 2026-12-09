@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import TicketMarkdown from './TicketMarkdown.svelte';
 import { ticketTextLinkContext } from './ticketTextLink';
 import { lex } from '../../markdown';
-import { installExternalLinkDelegate } from '../../utils/externalLinks';
+import { installExternalLinkDelegate } from '../../stores/externalLinks';
 import { ticketLinkOf, trackerTicketLinkExtension } from '../../utils/trackerTicketLink';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 

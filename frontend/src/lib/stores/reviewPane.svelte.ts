@@ -136,7 +136,7 @@ import {
   PaintedSpans,
   evictPrimedDiffSpansForOwner,
   type PatchScopeContext,
-} from '../utils/diffSpanCache.svelte';
+} from './diffSpanCache.svelte';
 import { conflictPatchFile } from '../utils/conflictFile';
 import { hunkExcerptForComment } from '../utils/prHunkExcerpt';
 import {

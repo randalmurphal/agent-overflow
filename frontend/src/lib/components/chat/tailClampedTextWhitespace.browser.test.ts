@@ -4,7 +4,7 @@ import { tick } from 'svelte';
 import '../../../app.css';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import TailClampedText from './TailClampedText.svelte';
-import { TAIL_WINDOW_CAP_CHARS } from './tailWindow';
+import { TAIL_WINDOW_CAP_CHARS } from '../../utils/tailWindow';
 
 const hosts: HTMLElement[] = [];
 afterEach(() => {

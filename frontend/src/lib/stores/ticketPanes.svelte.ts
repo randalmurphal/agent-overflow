@@ -64,7 +64,7 @@ import {
   paneLayoutKindOf,
   requestPaneLayoutPersistence,
 } from './paneLayout.svelte';
-import { focusPane, removeSurfacePaneFromLayout, resolveNewPaneInsertIndex, revealPane } from './panes.svelte';
+import { focusPane, getFocusedPaneId, removeSurfacePaneFromLayout, resolveNewPaneInsertIndex, revealPane } from './panes.svelte';
 import type { TrackerTicketRef } from './trackerTicket.svelte';
 import { activationIntent } from '../utils/modClick';
 import { createOpenFocusRequest, type OpenFocusRequest } from '../utils/openFocusRequest.svelte';
@@ -155,7 +155,7 @@ export function openTicketPane(open: OpenTicket, options: OpenTicketPaneOptions)
     return paneId;
   }
   const paneId = `ticket-${randomId()}`;
-  const focus = createOpenFocusRequest<OpenTicket>();
+  const focus = createOpenFocusRequest<OpenTicket>(getFocusedPaneId);
   records.set(paneId, { ticket: open, trail: [], board: options.board, pullRequest: null, focus });
   if (options.handoff) handoffs.set(paneId, options.handoff);
   notePaneLayoutMutation();
@@ -240,7 +240,7 @@ export function restoreTicketPane(paneId: string, carrier: TicketPaneCarrier): v
     project: null,
   };
   records.get(paneId)?.focus.end();
-  records.set(paneId, { ticket, trail: [], board: null, pullRequest: null, focus: createOpenFocusRequest<OpenTicket>() });
+  records.set(paneId, { ticket, trail: [], board: null, pullRequest: null, focus: createOpenFocusRequest<OpenTicket>(getFocusedPaneId) });
   changed();
 }
 

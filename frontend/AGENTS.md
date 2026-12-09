@@ -36,9 +36,11 @@ through `stores/layoutMode.svelte.ts`.
   `transport/` imports neither `stores/` nor `components/` and has no import
   cycle; `stores/` does not import `components/`. A store that needs DOM work
   takes it as a hook from the component that owns it (`BuiltinCommandHooks`,
-  `setWarmTerminalEvictor`). `utils/` imports of `stores/` and `components/`
-  are frozen per target and only shrink. `src/lib/architecture.test.ts`
-  enforces all of it, type-only imports included.
+  `setWarmTerminalEvictor`). `utils/` imports neither `stores/` nor
+  `components/`: a util takes a store's value as an argument or an
+  installed reader, and a module that reads or changes store state lives in
+  `stores/`. `src/lib/architecture.test.ts` enforces all of it, type-only
+  imports included.
 - Reuse the primitives in `components/primitives/` for menus, popovers,
   dropdowns, drawers, and modals. `utils/popoverOwnership.ts` defines shared
   ownership and clipping behavior.
@@ -84,7 +86,7 @@ mode. Every component must work in desktop and compact layouts.
   its trigger is hidden (the toolbar roll-up) is given the visible button as
   its anchor through the picker registry.
 - Android Back dismisses surfaces through `native/lifecycle.ts`, which runs
-  the ladder in `utils/stepBack.ts`. Only commands marked `dismissesSurface`
+  the ladder in `stores/stepBack.ts`. Only commands marked `dismissesSurface`
   may run from that path.
 - Tailwind emits `hover:` and `group-hover:` inside `@media (hover: hover)`,
   so a control revealed only on hover never appears on a touch screen. Any
@@ -102,7 +104,7 @@ mode. Every component must work in desktop and compact layouts.
   on the window acts for a pane only while the person sees it
   (`stores/paneLayout.svelte#isPaneOnScreen`).
 - A browser's Back runs the same ladder through the history sentinel in
-  `utils/compactHistoryBack.svelte.ts`. "Away from root" is the layout
+  `stores/compactHistoryBack.svelte.ts`. "Away from root" is the layout
   store's screen plus the airspace registry; do not add a second surface list.
 
 ## Rendering and diagnostics
@@ -118,7 +120,7 @@ surface can show its details and copy a report with the backend log
 Wrap new top-level regions in `shared/RenderBoundary.svelte`. Report production
 errors through `reportFrontendDiagnostic`; console-only errors are invisible in
 normal builds. Run a user action whose failure must toast with
-`utils/reportedAction.ts#reportedAction`, background work with
+`stores/reportedAction.ts#reportedAction`, background work with
 `backgroundAction`, and drop an expected failure for a named reason with
 `utils/ignoreFailure.ts`; `lib/swallowedFailures.static.test.ts` refuses
 new empty catch clauses and do-nothing rejection handlers. Clipboard failures
@@ -142,7 +144,7 @@ per-token root style writes. Theme architecture is documented in
   streams cannot defer work forever.
 - Listeners, timers and observers belong to a `utils/lifetime.ts#createLifetime`;
   one that lasts the page is created by a function the app calls at startup
-  (as in `utils/idleMemoryTrim.ts#startIdleMemoryTrim`), never at module
+  (as in `stores/idleMemoryTrim.ts#startIdleMemoryTrim`), never at module
   load. Elapsed time reads `utils/clock.ts#nowMs`.
   `src/lib/lifetimeRatchet.test.ts` freezes the remaining unowned sites.
 - Reactivity tracks what changed: no version counters or bare reads (a

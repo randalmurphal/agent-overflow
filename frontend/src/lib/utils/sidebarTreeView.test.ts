@@ -4,8 +4,7 @@
 // `sidebarTree.test.ts`.
 
 import { describe, expect, it } from 'vitest';
-import type { ThreadLiveStatus } from '../stores/threadStatuses.svelte';
-import type { Thread, ThreadGroup } from '../types/models';
+import type { Thread, ThreadGroup, ThreadLiveStatus } from '../types/models';
 import {
   buildSidebarThreadTree,
   sidebarTreeNodeId,

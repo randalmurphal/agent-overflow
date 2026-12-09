@@ -2,8 +2,8 @@
   import type { Snippet } from 'svelte';
   import AnsiText from './AnsiText.svelte';
   import CopyFooter from './CopyFooter.svelte';
-  import type { PayloadExpansionHandle } from '../../utils/payloadExpansion.svelte';
-  import { formatPayloadSize } from '../../utils/payloadExpansion.svelte';
+  import type { PayloadExpansionHandle } from '../../stores/payloadExpansion.svelte';
+  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
   import type {
     PaneSession,
     RowUiRegistry,

@@ -56,7 +56,7 @@ import {
   getSpansForReviewLine,
   resetDiffSpanCacheForTest,
   type PaintedSpans,
-} from '../utils/diffSpanCache.svelte';
+} from './diffSpanCache.svelte';
 import { getBindingMock, setBindingMock, setReviewDiffMock } from '../../test/mocks/bindings-app';
 import { commitList } from '../../test/helpers/commitList';
 import { REVIEW_DIFF_READ_BYTES } from './reviewDiffStream';

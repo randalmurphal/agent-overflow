@@ -33,7 +33,7 @@
   import { provideHostedBack } from '../panes/hostedBack';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import { copyToClipboard } from '../../utils/clipboard';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { forgeLabels } from '../../utils/forgeLabels';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import { appStorageGet, appStorageSet } from '../../stores/appStorage';

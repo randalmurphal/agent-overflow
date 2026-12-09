@@ -23,7 +23,7 @@ import {
 } from '../../stores/liveCodeSpans.svelte';
 import { contentKey } from '../../utils/fnv1a';
 import { __resetAnimationFrameCoordinatorForTest } from '../../utils/animationFrameBatcher';
-import { ensureSyntaxClassNames } from '../../utils/syntaxSpans';
+import { ensureSyntaxClassNames } from '../../stores/syntaxSpans';
 
 // Integration coverage for the backend-span code-block host
 // (StreamdownCodeHost + codeSpanCache) mounted through a real

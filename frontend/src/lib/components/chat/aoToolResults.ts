@@ -15,7 +15,7 @@
 // browser server the message alone. `aoToolError` splits the code off so
 // the row shows the message with the code as a chip.
 
-import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
+import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatDurationMs, formatTimeOfDay, formatCalendarDate } from '../../utils/format';
 import { formatAmount, unitWord, type DashboardUnit } from '../../utils/dashboardAmount';
 import {

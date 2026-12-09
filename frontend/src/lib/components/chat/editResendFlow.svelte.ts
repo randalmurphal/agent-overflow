@@ -42,7 +42,7 @@ import {
   type ComposerDraftStore,
 } from '../../stores/composerDraft.svelte';
 import { prependDraftSnapshot } from '../../utils/mergeDraftSnapshots';
-import type { ComposerDraftSnapshot } from '../../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../../types/draft';
 import { applyUserMessageReverted, onUserMessageReverted, consumeResendRevertMarker } from '../../stores/eventsMessageRevert';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { addErrorToast, addToast } from '../../stores/toast.svelte';

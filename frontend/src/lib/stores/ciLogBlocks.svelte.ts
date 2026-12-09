@@ -27,9 +27,8 @@ import { withBackendTarget } from '../transport/backends';
 import type { CILogLines } from '../types/models';
 import type { RepoReferenceWire } from '../utils/prReference';
 import { errString } from '../utils/errors';
+import { CI_LOG_BLOCK_LINES } from '../utils/ciLogBlock';
 
-/** Lines per block: a row of the view shows at most one block's lines. */
-export const CI_LOG_BLOCK_LINES = 200;
 /** Blocks kept: a few viewports of lines on either side of the render
  * window, which a 200-line block spans several of. */
 export const CI_LOG_BLOCK_CACHE_MAX = 24;

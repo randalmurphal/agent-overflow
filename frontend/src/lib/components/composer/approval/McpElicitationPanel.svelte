@@ -6,7 +6,7 @@
   import { ApprovalResponse, ElicitationResolution } from '../../../stores/bindings';
   import { parseElicitationSchema, type ElicitationField } from '../../../utils/elicitationSchema';
   import { errString } from '../../../utils/errors';
-  import { handleExternalURL, safeExternalURL } from '../../../utils/externalLinks';
+  import { handleExternalURL, safeExternalURL } from '../../../stores/externalLinks';
   import McpElicitationField from './McpElicitationField.svelte';
   import Button from '../../primitives/Button.svelte';
   import {

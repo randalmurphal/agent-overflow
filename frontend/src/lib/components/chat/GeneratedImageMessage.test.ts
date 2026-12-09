@@ -7,7 +7,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import GeneratedImageMessage from './GeneratedImageMessage.svelte';
 import type { Item } from '../../types/models';
 import { closeImageLightbox, imageLightbox } from '../../stores/imageLightbox.svelte';
-import { attachmentImageMenuTag } from '../../utils/imageMenuActions';
+import { attachmentImageMenuTag } from '../../utils/imageMenuTags';
 
 const attachment = {
   id: 'att-1',

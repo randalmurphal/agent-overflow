@@ -32,7 +32,7 @@
   } from '../../stores/bindings';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
-  import { reportedAction } from '../../utils/reportedAction';
+  import { reportedAction } from '../../stores/reportedAction';
   import { relativeTime } from '../../utils/format';
   import {
     answerChallenge,

@@ -1,7 +1,7 @@
 <script lang="ts" module>
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
-	import { registerIdleCacheTrimmer } from '../../../utils/idleCacheTrim';
+	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrim';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
 	// Module-level SVG cache and loaded Mermaid singleton. `mermaid.render` is

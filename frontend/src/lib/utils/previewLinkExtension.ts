@@ -17,7 +17,7 @@
 // a dev server, and previewing it is not a thing anyone asked for.
 //
 // The wildcard bind addresses are accepted here and refused by
-// `loopbackDevServerURL` in `utils/externalLinks.ts`, which is not a
+// `loopbackDevServerURL` in `stores/externalLinks.ts`, which is not a
 // contradiction: that helper answers "can this browser navigate there", and
 // nothing navigates to a preview anchor. The click mints a URL on the port
 // gateway instead, so `0.0.0.0:5173` in agent prose is simply how that agent
@@ -29,7 +29,36 @@
 import type { DestinationHook } from '../markdown';
 import type { PreviewLinkRender } from '../markdown/render/previewLink';
 import { previewLinkTitle } from '../markdown/render/previewLink';
-import type { PreviewLinkTarget } from '../stores/devServers.svelte';
+import type { BackendKey } from '../transport/backendKey';
+
+/** Why a preview link is live, dead, or has nowhere to point. */
+export type PreviewAvailability =
+  | { kind: 'open' }
+  | { kind: 'not-shared' }
+  | { kind: 'no-address' };
+
+/**
+ * The answer the markdown link rewrite needs, resolved ONCE per change and
+ * then read without touching the store that resolved it again.
+ *
+ * `resolve` closes over a snapshot rather than reading the registry, and
+ * that is deliberate: it is called from inside marked's tokenizer, during a
+ * render, and a reactive read there would make every markdown tree in the
+ * timeline a dependent of a list frame that concerns one thread.
+ */
+export interface PreviewLinkTarget {
+  /** The thread whose machine the ports belong to. */
+  threadId: string;
+  /** That machine. */
+  backend: BackendKey;
+  /** What the reader calls it. */
+  machine: string;
+  /** Whether this session may offer to share a port that is not shared. */
+  canAllow: boolean;
+  /** Changes exactly when a rewritten link would render differently. */
+  key: string;
+  resolve(port: number): PreviewAvailability;
+}
 
 interface PreviewLinkExtension {
   name: 'previewLink';

@@ -4,7 +4,8 @@
   import Info from '@lucide/svelte/icons/info';
   import XCircle from '@lucide/svelte/icons/x-circle';
   import ToastItem from './ToastItem.svelte';
-  import { getToasts, type ToastType } from '../../stores/toast.svelte';
+  import { getToasts } from '../../stores/toast.svelte';
+  import type { ToastType } from '../../types/toast';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any

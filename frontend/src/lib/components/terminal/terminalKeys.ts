@@ -40,7 +40,7 @@ export function clipboardChordFor(
   return null;
 }
 
-// The app's font-scale chords (utils/zoom.ts: mod + / = - 0). They are
+// The app's font-scale chords (stores/zoom.ts: mod + / = - 0). They are
 // handled by a window keydown listener, so a focused xterm must skip its own
 // handling and let the event bubble; the terminal's font size follows the same
 // setting, so the chord zooms the terminal too. Mirrors zoom.ts's match

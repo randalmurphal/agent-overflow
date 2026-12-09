@@ -54,7 +54,7 @@
     requestFileSpans,
     resolvePatchLineSpan,
     retainFileSpanPin,
-  } from '../../utils/diffSpanCache.svelte';
+  } from '../../stores/diffSpanCache.svelte';
   import { openReviewForItem, isPromoteModifier } from './reviewTrigger';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
   import { classifyToolName } from './toolCardHeader';

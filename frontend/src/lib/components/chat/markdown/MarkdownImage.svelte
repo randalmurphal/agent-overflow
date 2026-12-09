@@ -1,7 +1,7 @@
 <script lang="ts">
   import { isLocalEnter } from '../../../utils/localEnter';
   // One local or forge image in rendered markdown, painted from a display
-  // tier of its bytes (utils/imageTiers.ts) and opened in the lightbox on
+  // tier of its bytes (stores/imageTiers.ts) and opened in the lightbox on
   // click.
   //
   // Box: the <img> carries the ORIGINAL's pixel size as width and height
@@ -62,10 +62,10 @@
     lastImageTier,
     observeImageBox,
     rememberImageTier,
-  } from '../../../utils/imageTiers';
+  } from '../../../stores/imageTiers';
   import type { ImageSize } from '../../../markdown';
-  import { localImageFailureReason } from '../../../utils/localImageCache';
-  import type { MarkdownImageSource, MarkdownImageVariant } from '../../../utils/markdownImageSource';
+  import { localImageFailureReason } from '../../../stores/localImageCache';
+  import type { MarkdownImageSource, MarkdownImageVariant } from '../../../stores/markdownImageSource';
   import { rememberDecodedSize, type ImageSize as PixelSize, type MediaHandle } from '../../../utils/mediaBlobCache';
   import { fillsLine, reservedImageBox } from '../../../utils/imageBox';
   import MarkdownImageBox from './MarkdownImageBox.svelte';

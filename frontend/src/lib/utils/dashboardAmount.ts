@@ -3,7 +3,7 @@
 // from the screen's model so a thread, which loads at startup, reads the
 // same rule without the Issues stores (lib/architecture.test.ts).
 
-import { formatEstimate } from '../components/issues/boardFormat';
+import { formatEstimate } from './estimateFormat';
 
 /** A metric's unit, as trackerdash.Unit. */
 export type DashboardUnit = 'tickets' | 'estimate' | 'days' | 'time';

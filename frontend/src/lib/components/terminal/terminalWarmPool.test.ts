@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { BuiltTerminal } from './terminalXterm';
 import { parkWarmTerminal, takeWarmTerminal } from './terminalWarmPool';
 import { removePaneLayoutItem, setPaneLayoutItems } from '../../stores/paneLayout.svelte';
-import { trimColdCaches } from '../../utils/idleCacheTrim';
+import { trimColdCaches } from '../../stores/idleCacheTrim';
 import { getThreadTerminalState, releaseThreadTerminalState } from '../../stores/terminalStore.svelte';
 import { reconcileTerminalSurfaces, resyncTerminalOutputs } from '../../stores/eventsTerminal';
 

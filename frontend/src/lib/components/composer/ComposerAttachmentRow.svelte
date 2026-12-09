@@ -8,9 +8,9 @@
   import {
     createAttachmentPreviews,
     type AttachmentPreviewCache,
-  } from '../../utils/attachmentPreview.svelte';
+  } from '../../stores/attachmentPreview.svelte';
   import { openImageLightbox } from '../../stores/imageLightbox.svelte';
-  import { attachmentImageMenuTag } from '../../utils/imageMenuActions';
+  import { attachmentImageMenuTag } from '../../utils/imageMenuTags';
   import { shellOutcomeLabel } from '../../utils/shellInvocation';
 
   interface Props {

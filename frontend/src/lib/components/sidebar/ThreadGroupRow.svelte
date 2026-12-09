@@ -17,7 +17,7 @@
     renameThreadGroupAction,
   } from './threadGroupActions';
   import { isImeComposingEvent } from '../../utils/imeComposition';
-  import { GROUP_ROW_PADDING_LEFT_PX } from '../../utils/sidebarRowMetrics';
+  import { GROUP_ROW_PADDING_LEFT_PX } from '../../stores/sidebarRowMetrics';
   import {
     canDropThreadInGroup,
     endThreadRowDrag,
@@ -25,7 +25,7 @@
   } from '../../utils/threadDragPayload';
   import { projectScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
-  import type { ThreadLiveStatus } from '../../stores/threadStatuses.svelte';
+  import type { ThreadLiveStatus } from '../../types/models';
   import type { ThreadStatusPill } from '../../utils/threadStatusPill';
 
   interface Props {

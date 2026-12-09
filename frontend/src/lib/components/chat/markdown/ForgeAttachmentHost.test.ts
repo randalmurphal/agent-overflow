@@ -4,27 +4,27 @@ import { tick } from 'svelte';
 import ForgeAttachmentHost from './ForgeAttachmentHost.svelte';
 import { closeImageLightbox, imageLightbox } from '../../../stores/imageLightbox.svelte';
 import { buildForgeAttachmentHref } from '../../../utils/forgeAttachments';
-import { forgeImageMenuTag } from '../../../utils/imageMenuActions';
+import { forgeImageMenuTag } from '../../../utils/imageMenuTags';
 import {
   __reportImageBoxForTest,
   lastImageTier,
   rememberImageTier,
-} from '../../../utils/imageTiers';
+} from '../../../stores/imageTiers';
 import type { PRRef } from '../../../utils/prReference';
 import {
   forgeAttachmentCacheKey,
   type ResolvedForgeAttachment,
-} from '../../../utils/forgeAttachmentCache';
+} from '../../../stores/forgeAttachmentCache';
 
 const acquire = vi.hoisted(() => vi.fn());
 const release = vi.hoisted(() => vi.fn());
 const open = vi.hoisted(() => vi.fn());
 
-vi.mock('../../../utils/forgeAttachmentCache', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../utils/forgeAttachmentCache')>()),
+vi.mock('../../../stores/forgeAttachmentCache', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../stores/forgeAttachmentCache')>()),
   acquireForgeAttachment: (...args: unknown[]) => acquire(...args),
 }));
-vi.mock('../../../utils/forgeAttachmentActions', () => ({
+vi.mock('../../../stores/forgeAttachmentActions', () => ({
   openForgeAttachment: (...args: unknown[]) => open(...args),
 }));
 

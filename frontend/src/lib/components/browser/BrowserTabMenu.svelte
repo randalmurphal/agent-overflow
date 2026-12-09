@@ -5,7 +5,7 @@
   import { chordHintForCommand } from '../../stores/keybindings.svelte';
   import { addToast } from '../../stores/toast.svelte';
   import { copyToClipboard } from '../../utils/clipboard';
-  import { handleExternalURL, openableExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL, openableExternalURL } from '../../stores/externalLinks';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import MenuDivider from '../primitives/MenuDivider.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';

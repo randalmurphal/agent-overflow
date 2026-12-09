@@ -17,11 +17,11 @@ import {
 import {
   seedPayloadPatchSpans,
   type PatchSpanSeedWire,
-} from '../utils/diffSpanCache.svelte';
-import { ensureSyntaxClassNames, syntaxClassNamesReady } from '../utils/syntaxSpans';
+} from './diffSpanCache.svelte';
+import { ensureSyntaxClassNames, syntaxClassNamesReady } from './syntaxSpans';
 import { getThreadById } from './threads.svelte';
 import type { EventOrigin } from '../transport/handle';
-import { assertHighlightSource, provenHighlightSource, requireHighlightSchema } from '../utils/highlightService';
+import { assertHighlightSource, provenHighlightSource, requireHighlightSchema } from './highlightService';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { backendKeyForOrigin } from '../transport/backends';
 import { onClientLeaseChange } from '../transport/lease';

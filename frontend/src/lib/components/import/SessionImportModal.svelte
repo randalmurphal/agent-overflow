@@ -68,7 +68,7 @@
   import { resolveImportKeyAction } from './sessionImportKeyboard';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
-  import { formatPayloadSize } from '../../utils/payloadExpansion.svelte';
+  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
   import { randomId } from '../../utils/randomId';
 
   // Instance-scoped so two mounted surfaces could never mint the same row id.

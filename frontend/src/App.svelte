@@ -40,7 +40,8 @@
   } from './lib/stores/settingsOverlay.svelte';
   import { hydrateWorkflowAttention } from './lib/stores/workflowRuns.svelte';
   import { syncSidebarLayoutFromAppStorage } from './lib/stores/sidebarLayout.svelte';
-  import { installLayoutMode } from './lib/stores/layoutMode.svelte';
+  import { installLayoutMode, isCompactLayout } from './lib/stores/layoutMode.svelte';
+  import { installPatchTextLayout } from './lib/utils/patchMemory.svelte';
   import {
     installScreenPresence,
     refreshScreenPresence,
@@ -49,7 +50,8 @@
   import { installDictationSourcesRefresh } from './lib/stores/dictation.svelte';
   import { installReadAloudSourceRefresh } from './lib/stores/readAloudSource.svelte';
   import { installLongPressContextMenu } from './lib/utils/longPressContextMenu';
-  import { installCompactHistoryBack } from './lib/utils/compactHistoryBack.svelte';
+  import { installCompactHistoryBack } from './lib/stores/compactHistoryBack.svelte';
+  import { setStepBackTerminalToggle } from './lib/stores/stepBack';
   import { syncUsagePeriodFromSettings } from './lib/stores/usagePeriod.svelte';
   import { preloadProviderModelsForSettings } from './lib/stores/providerModels.svelte';
   import { applyThemeClass } from './lib/utils/theme';
@@ -77,9 +79,9 @@
   import { installMcpEventListeners } from './lib/stores/mcpServers.svelte';
   import { installGitStatusEventListener } from './lib/stores/gitStatusStore.svelte';
   import { installShellChords } from './lib/native/shellChords.svelte';
-  import { startIdleMemoryTrim } from './lib/utils/idleMemoryTrim';
-  import { trimColdCaches } from './lib/utils/idleCacheTrim';
-  import { applyFontScale, installZoomKeybindings } from './lib/utils/zoom';
+  import { startIdleMemoryTrim } from './lib/stores/idleMemoryTrim';
+  import { trimColdCaches } from './lib/stores/idleCacheTrim';
+  import { applyFontScale, installZoomKeybindings } from './lib/stores/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
   import PaneHost from './lib/components/panes/PaneHost.svelte';
   import StartupScreen from './lib/components/shared/StartupScreen.svelte';
@@ -117,11 +119,12 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   import { navigateToAdjacentPane } from './lib/components/panes/paneNavigation';
   import { runTerminalToggle } from './lib/components/terminal/terminalToggle';
   import { installUiRenderTraceApi } from './lib/utils/uiRenderTrace';
+  import { uiTraceFile } from './lib/stores/uiTraceFile';
   import { installLoafTrace } from './lib/utils/loafTrace';
   import { installHarnessBridge } from './lib/stores/harnessBridge';
-  import { warmHighlightTables } from './lib/utils/syntaxSpans';
+  import { warmHighlightTables } from './lib/stores/syntaxSpans';
   import { dispatchTextEditing } from './lib/utils/textEditingKeymap';
-  import { installExternalLinkDelegate } from './lib/utils/externalLinks';
+  import { installExternalLinkDelegate } from './lib/stores/externalLinks';
   import { getSidebarJumpThreadIds } from './lib/stores/sidebarThreadOrder';
   import { setAppShellWidth } from './lib/stores/layoutMetrics.svelte';
   import DiagramInteractionHost from './lib/components/chat/DiagramInteractionHost.svelte';
@@ -455,6 +458,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     void loadAppearance();
     const cleanupAppearance = installAppearanceEvents();
     const cleanupLayoutMode = installLayoutMode();
+    installPatchTextLayout(isCompactLayout);
     // Launch and hourly update checks + updater:* event bridge. No-op on builds
     // without an updater; never downloads or installs without an explicit click.
     const cleanupUpdates = initUpdates();
@@ -486,7 +490,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     // Highlight schema-version + class-name tables, warmed in parallel
     // with the layout restore and awaited (bounded) before PaneHost
     // mounts, so the first history rows' persisted-span ingest seeds
-    // synchronously (utils/persistedSpans.ts) instead of deferring past
+    // synchronously (stores/persistedSpans.ts) instead of deferring past
     // their children's cache reads and RPCing anyway. Never rejects;
     // the race deadline keeps a hung backend from holding boot hostage
     // (past it, the first rows fall back to the RPC path).
@@ -581,7 +585,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     // or dismissed OS notification never loses a parked run. Summaries only.
     void hydrateWorkflowAttention();
     void loadSettingsAndWarmModelCatalogs();
-    installUiRenderTraceApi();
+    installUiRenderTraceApi(uiTraceFile);
     const cleanupLoafTrace = installLoafTrace();
     // Harness ui-query bridge. In an ordinary boot this reads one
     // bootstrap boolean and registers a callback nothing ever fires; the
@@ -591,9 +595,10 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     const cleanupExternalLinks = installExternalLinkDelegate();
     // The phone's right-click: a held touch under the compact layout raises
     // `contextmenu` at the pressed element, so every menu opens on the phone.
-    const cleanupLongPress = installLongPressContextMenu();
+    const cleanupLongPress = installLongPressContextMenu({ isActive: isCompactLayout });
     // The phone browser's Back: a history sentinel under compact that runs
     // the shell's back ladder. No-op in the native shell and off compact.
+    setStepBackTerminalToggle(runTerminalToggle);
     const cleanupCompactHistoryBack = installCompactHistoryBack();
     const cleanupZoomKeys = installZoomKeybindings();
     const cleanupScreenPresence = installScreenPresence();

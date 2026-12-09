@@ -29,9 +29,9 @@
     getPromotedPaneId,
     isCompanionKind,
     isSurfaceKind,
-    isToolKind,
     type PaneLayoutItem,
   } from '../../stores/paneLayout.svelte';
+  import { isToolKind } from '../../types/toolPane';
   import { setPaneHostWidth } from '../../stores/layoutMetrics.svelte';
   import { REVEAL_PANE_EVENT } from '../../stores/eventNames';
   import { compactShownPaneId, getCompactScreen, isCompactLayout, noteCompactPaneShown } from '../../stores/layoutMode.svelte';

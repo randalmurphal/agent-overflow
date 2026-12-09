@@ -1,7 +1,7 @@
 import { fireEvent, render } from '@testing-library/svelte';
 import { describe, expect, it, vi } from 'vitest';
 import type { ThreadPane } from '../../stores/thread.svelte';
-import type { PayloadExpansionHandle } from '../../utils/payloadExpansion.svelte';
+import type { PayloadExpansionHandle } from '../../stores/payloadExpansion.svelte';
 import ExpandablePayloadBody from './ExpandablePayloadBody.svelte';
 
 function expansionHandle(overrides: Partial<PayloadExpansionHandle> = {}): PayloadExpansionHandle {

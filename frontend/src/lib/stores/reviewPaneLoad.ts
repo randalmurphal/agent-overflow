@@ -29,7 +29,7 @@ import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import type { BranchCommit, GitBranch, WorkspaceRef } from '../types/git';
 import type { DiffReviewComment, DiffReviewScope, ReviewLineComment } from '../types/models';
-import { seedPayloadPatchSpans } from '../utils/diffSpanCache.svelte';
+import { seedPayloadPatchSpans } from './diffSpanCache.svelte';
 import { mergePatchFilesByPath } from '../utils/patchFiles';
 import { anchorRow, displayRowCount } from '../utils/patchRows';
 import { whenResident } from '../utils/patchBody';

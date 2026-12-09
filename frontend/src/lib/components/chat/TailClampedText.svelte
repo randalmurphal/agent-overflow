@@ -53,7 +53,7 @@
   import {
     getObservedDisplayFramePeriodMs,
   } from '../../utils/scroll/cadence';
-  import { slideDecision, stepSlide, type SlideObservation } from './tailSlide';
+  import { slideDecision, stepSlide, type SlideObservation } from '../../utils/tailSlide';
   import {
     TAIL_CLAMP_LINES,
     TAIL_WINDOW_CAP_CHARS,
@@ -64,7 +64,7 @@
     isMonotonicAppend,
     measuredLineStartOffset,
     newlineCutOffset,
-  } from './tailWindow';
+  } from '../../utils/tailWindow';
 
   let {
     text,

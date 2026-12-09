@@ -10,7 +10,7 @@ import {
 } from '../../stores/threadStatuses.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { createComposerDraftStore } from '../../stores/composerDraft.svelte';
-import type { ComposerDraftSnapshot } from '../../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../../types/draft';
 import UserMessage from './UserMessage.svelte';
 import type { UserMessageActions, UserMessageEditSession } from './userMessageActions';
 import { createUserMessageEditUiState } from './userMessageEditUi.svelte';
@@ -18,7 +18,7 @@ import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { stageBackend, resetStagedBackends, REMOTE_BACKEND_UUID } from '../../../test/helpers/backends';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { USER_MESSAGE_CLAMP_LINES } from './userMessageClamp';
-import { attachmentImageMenuTag } from '../../utils/imageMenuActions';
+import { attachmentImageMenuTag } from '../../utils/imageMenuTags';
 import { closeImageLightbox, imageLightbox } from '../../stores/imageLightbox.svelte';
 
 describe('<UserMessage>', () => {

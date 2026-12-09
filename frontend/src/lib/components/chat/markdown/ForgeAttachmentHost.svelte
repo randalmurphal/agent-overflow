@@ -9,7 +9,7 @@
   // anything.
   //
   // The first fetch is also the image's first display tier
-  // (utils/imageTiers.ts), so an image is fetched once, not once for its
+  // (stores/imageTiers.ts), so an image is fetched once, not once for its
   // kind and again for its size: the tier the page last asked for this
   // attachment, or else the one the loading chip's container measures. A
   // picture is then handed to `MarkdownImage` with this host's claim on
@@ -48,22 +48,22 @@
     forgeAttachmentName,
     parseForgeAttachmentHref,
   } from '../../../utils/forgeAttachments';
-  import { openForgeAttachment } from '../../../utils/forgeAttachmentActions';
-  import { forgeImageMenuTag } from '../../../utils/imageMenuActions';
+  import { openForgeAttachment } from '../../../stores/forgeAttachmentActions';
+  import { forgeImageMenuTag } from '../../../utils/imageMenuTags';
   import {
     acquireForgeAttachment,
     forgeAttachmentCacheKey,
     type ForgeAttachmentHandle,
     type ResolvedForgeAttachment,
-  } from '../../../utils/forgeAttachmentCache';
+  } from '../../../stores/forgeAttachmentCache';
   import {
     imageBoxContainer,
     imageTierFor,
     lastImageTier,
     observeImageBox,
     rememberImageTier,
-  } from '../../../utils/imageTiers';
-  import { claimedInLink, forgeMarkdownImageSource } from '../../../utils/markdownImageSource';
+  } from '../../../stores/imageTiers';
+  import { claimedInLink, forgeMarkdownImageSource } from '../../../stores/markdownImageSource';
   import MarkdownImage from './MarkdownImage.svelte';
   import MarkdownImageBox from './MarkdownImageBox.svelte';
   import { reservedImageBox } from '../../../utils/imageBox';

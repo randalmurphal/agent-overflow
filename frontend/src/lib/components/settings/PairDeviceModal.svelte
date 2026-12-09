@@ -40,7 +40,7 @@
     type PairingStatusView,
     type PasskeyHost,
   } from '../../stores/bindings';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { getTransportHello, getTransportHelloFor } from '../../stores/transportStatus.svelte';
   import { HOME_BACKEND } from '../../transport/backendKey';
   import { addErrorToast } from '../../stores/toast.svelte';

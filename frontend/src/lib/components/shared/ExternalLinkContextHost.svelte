@@ -9,7 +9,7 @@
    * URL string.
    *
    * Left-click opening stays where it was — `installExternalLinkDelegate`
-   * in `utils/externalLinks.ts`; both resolve the target through the same
+   * in `stores/externalLinks.ts`; both resolve the target through the same
    * `externalURLForEventTarget`, so the menu can never appear on something
    * the click path would not open.
    */
@@ -17,7 +17,7 @@
   import { onMount } from 'svelte';
   import ContextMenu from '../primitives/ContextMenu.svelte';
   import MenuItem from '../primitives/MenuItem.svelte';
-  import { externalURLForEventTarget, handleExternalURL } from '../../utils/externalLinks';
+  import { externalURLForEventTarget, handleExternalURL } from '../../stores/externalLinks';
   import { copyToClipboard } from '../../utils/clipboard';
   import { addToast } from '../../stores/toast.svelte';
 

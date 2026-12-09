@@ -57,7 +57,7 @@
   } from '../../stores/trackerBoardModel';
   import { copyToClipboard } from '../../utils/clipboard';
   import { errString } from '../../utils/errors';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
 
   interface Props {
     boardKey: string;

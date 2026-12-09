@@ -17,13 +17,13 @@ import { ListThreads } from './bindings';
 import {
   getPaneLayoutItems,
   isSurfaceKind,
-  isToolKind,
   paneLayoutMutationRevision,
   setPaneLayoutPersistenceHandlers,
   setPaneLayoutItems,
   toolPaneIdFor,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
+import { isToolKind } from '../types/toolPane';
 import { getMinPaneWidth } from './paneDensity.svelte';
 import { FALLBACK_PANE_WIDTH_PX, normalizePaneWidthPx } from '../utils/paneWidths';
 import { restoreCompanion, type PersistedCompanionKind } from './companionPanes.svelte';

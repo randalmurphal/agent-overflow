@@ -8,7 +8,7 @@
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { PAGE_VERSION } from '../../pageVersion';
   import { formatMB } from '../../utils/format';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import {
     allowApkInstalls,
     apkBuildAdvertised,

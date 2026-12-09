@@ -32,7 +32,7 @@
 // the family prefix and its body the compact argument list.
 
 import type { ToolKindIcon } from './toolCardHeader';
-import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
+import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatCalendarDate, formatTimeOfDay } from '../../utils/format';
 
 /** Mirrors `internal/app/app_remote_mcp.go#remoteMCPName`. */

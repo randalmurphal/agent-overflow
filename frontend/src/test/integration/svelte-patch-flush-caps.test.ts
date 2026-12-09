@@ -62,6 +62,7 @@ import {
   startSameBatchCycle,
 } from './svelte-patch-fixtures/flushCapCycles.svelte';
 import { installFrontendErrorCapture } from '../../lib/utils/frontendErrorCapture';
+import { frontendErrorLog } from '../../lib/stores/frontendErrorLog';
 import { installDiagnosticsCapture } from '../helpers/diagnostics';
 
 /** The runtime is usable when a fresh root still mounts, reacts and settles. */
@@ -261,7 +262,7 @@ describe('svelte patch: an aborted flush is recorded in ui-trace', () => {
   const diagnostics = installDiagnosticsCapture();
 
   it('persists the loop name and patch reference through the real capture path', async () => {
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
     const cycle = startBatchPerLapCycle(queueSvelteMicroTask);
     let thrown: unknown;
 

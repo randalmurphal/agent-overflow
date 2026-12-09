@@ -25,7 +25,7 @@
   import type { PatchLine } from '../../utils/patchFiles';
   import { prefixTintClass } from '../../utils/diffLineTint';
   import { segmentLine, type IntralineRange } from '../../utils/intralineDiff';
-  import { spanSegments, type EncodedLine } from '../../utils/syntaxSpans';
+  import { spanSegments, type EncodedLine } from '../../stores/syntaxSpans';
 
   export type { PatchLine };
 </script>

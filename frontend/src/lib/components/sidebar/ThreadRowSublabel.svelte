@@ -11,7 +11,7 @@
     hasMultipleBackends,
     threadMachine,
   } from '../../stores/attachedBackends.svelte';
-  import { backendHasBrowser } from '../../utils/browserTools';
+  import { backendHasBrowser } from '../../stores/browserTools';
   import { hasScope } from '../../transport/scopes';
   import { HOME_BACKEND } from '../../transport/backendKey';
   import { pathBasename } from '../../utils/pathDisplay';

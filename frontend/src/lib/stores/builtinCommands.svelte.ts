@@ -38,7 +38,7 @@ import {
 } from './panes.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
 import { closePaneFind, hasPaneFindBarFocus, hasPaneFindProvider, isPaneFindOpen, paneFindTarget } from './paneFind.svelte';
-import { openPaneFindForReader } from '../utils/paneFindSeed';
+import { openPaneFindForReader } from './paneFindSeed';
 import { closePaneById } from './companionPanes.svelte';
 import { closeFocusedBrowserTab, isBrowserAddressUnavailable, isBrowserClosedTabMissing, isBrowserPaneUnattached } from './browserActions';
 import { isReplayingBrowserPageChord } from './browserPageChords';

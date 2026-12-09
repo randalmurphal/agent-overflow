@@ -1,4 +1,4 @@
-import type { ComposerDraftSnapshot } from '../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../types/draft';
 import { remapImagePlaceholders } from './imagePlaceholders';
 
 type DraftFragment = Pick<ComposerDraftSnapshot, 'content' | 'attachments'>

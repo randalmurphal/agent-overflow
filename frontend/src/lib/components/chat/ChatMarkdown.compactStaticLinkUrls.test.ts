@@ -2,11 +2,11 @@ import { render, waitFor } from '@testing-library/svelte';
 import { describe, expect, it } from 'vitest';
 import CompactStaticMarkdownHarness from './CompactStaticMarkdownHarness.svelte';
 import { PATH_LINK_HREF_PREFIX } from '../../utils/pathLinkExtension';
-import { buildPreviewLinkExtension } from '../../utils/previewLinkExtension';
-import type {
-  PreviewAvailability,
-  PreviewLinkTarget,
-} from '../../stores/devServers.svelte';
+import {
+  buildPreviewLinkExtension,
+  type PreviewAvailability,
+  type PreviewLinkTarget,
+} from '../../utils/previewLinkExtension';
 import type { Extension } from '../../markdown';
 
 // One href corpus, both render paths, per-case naming.

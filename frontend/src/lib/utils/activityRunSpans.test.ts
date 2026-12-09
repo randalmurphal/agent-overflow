@@ -8,6 +8,7 @@ import {
   MEMBERS_ON_SIGHT_RULE,
   groupActivityRunSpans,
   isActivityRailRow,
+  isWindowedTimelineRow,
 } from './activityRunSpans';
 import { makeItem } from '../../test/helpers/chat';
 import type { Item } from '../types/models';
@@ -67,5 +68,20 @@ describe('groupActivityRunSpans', () => {
 
   it('allocates nothing for a prose-only window', () => {
     expect(groupActivityRunSpans([prose('p0'), prose('p1')], MEMBERS_ON_SIGHT_RULE)).toEqual([]);
+  });
+});
+
+describe('isWindowedTimelineRow', () => {
+  it('keeps ordinary top-level rows', () => {
+    expect(isWindowedTimelineRow(row('i0'))).toBe(true);
+    expect(isWindowedTimelineRow(row('i0', { kind: 'notification' }))).toBe(true);
+    expect(isWindowedTimelineRow(row('i0', { toolName: 'plan_update' }))).toBe(true);
+  });
+
+  it('drops subagent children and plan_update notifications', () => {
+    expect(isWindowedTimelineRow(row('c0', { parentId: 'anchor' }))).toBe(false);
+    expect(
+      isWindowedTimelineRow(row('p0', { kind: 'notification', toolName: 'plan_update' })),
+    ).toBe(false);
   });
 });

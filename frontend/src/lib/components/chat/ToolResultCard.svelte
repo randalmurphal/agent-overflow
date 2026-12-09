@@ -25,7 +25,7 @@
     createPayloadExpansion,
     formatPayloadSize,
     keepExpandedPayloadFresh,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import { openReviewForItem } from './reviewTrigger';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import ToolKindIcon from './ToolKindIcon.svelte';

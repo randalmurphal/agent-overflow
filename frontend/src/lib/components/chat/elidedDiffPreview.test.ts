@@ -19,7 +19,7 @@ import {
   clearItemProjectionSourcesForThread,
   readItemProjectionSource,
   trimItemProjectionSources,
-} from '../../utils/itemProjectionSource.svelte';
+} from '../../stores/itemProjectionSource.svelte';
 import type { Item, ToolResultMeta } from '../../types/models';
 import DiffFileStack from './DiffFileStack.svelte';
 

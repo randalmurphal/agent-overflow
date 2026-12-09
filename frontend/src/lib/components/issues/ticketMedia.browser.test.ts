@@ -6,8 +6,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mount, unmount } from 'svelte';
 import '../../../app.css';
 import TicketMarkdown from './TicketMarkdown.svelte';
-import { TRACKER_MEDIA_CONTEXT, type TrackerMediaReader } from '../chat/markdown/trackerMediaContext';
-import type { MarkdownImageSource, MarkdownImageVariant } from '../../utils/markdownImageSource';
+import { TRACKER_MEDIA_CONTEXT, type TrackerMediaReader } from '../../stores/trackerMediaContext';
+import type { MarkdownImageSource, MarkdownImageVariant } from '../../stores/markdownImageSource';
 import { waitFor } from '../../../test/helpers/browserFrames';
 
 const mounted: { app: object; host: HTMLElement }[] = [];

@@ -6,7 +6,7 @@
   //     `backend`, the thread's computer, at the display tier its box needs,
   //     and painted by `MarkdownImage`, which owns the tier, the box, the
   //     loading and failure chips and the lightbox. It carries the local
-  //     image menu (utils/imageMenuActions.ts). Nothing model-authored
+  //     image menu (stores/imageMenuActions.ts). Nothing model-authored
   //     reaches the webview as a file URI.
   //   - A forge-hosted attachment the parse claimed
   //     (`agent-overflow:forge?nonce=…`, utils/forgeAttachments.ts): fetched
@@ -29,8 +29,8 @@
   // failure, so a corrupt or mislabeled file never leaves a blank gap.
   import { imageSizeOf, type MediaImageToken, type Tokens } from '../../../markdown';
   import type { BackendKey } from '../../../transport/backendKey';
-  import { localImageMenuTag } from '../../../utils/imageMenuActions';
-  import { claimedInLink, localMarkdownImageSource } from '../../../utils/markdownImageSource';
+  import { localImageMenuTag } from '../../../utils/imageMenuTags';
+  import { claimedInLink, localMarkdownImageSource } from '../../../stores/markdownImageSource';
   import { parseLocalImageHref } from '../../../utils/pathLinkExtension';
   import { parseForgeAttachmentHref } from '../../../utils/forgeAttachments';
   import ForgeAttachmentHost from './ForgeAttachmentHost.svelte';

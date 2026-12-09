@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { stepSlide } from '../../lib/components/chat/tailSlide';
+import { stepSlide } from '../../lib/utils/tailSlide';
 import { createFrameStep } from '../../lib/utils/scroll/cadence';
 import { paintedSlideDt, type TimedFrame } from './tailSlideFrameDt';
 

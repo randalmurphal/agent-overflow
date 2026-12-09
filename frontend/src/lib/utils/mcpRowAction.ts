@@ -19,7 +19,7 @@
 //
 // `canReconnect` is the caller's judgment (row came from THIS pane's live
 // session — see mcpRowsSourceThreadId), not derivable from the row alone.
-import type { ThreadMCPServer } from '../stores/bindings';
+import type { ThreadMCPServer } from '../../../bindings/agent-overflow/internal/app/models';
 
 export type McpRowActionKind = 'sign-in' | 'reconnect' | 'refresh';
 

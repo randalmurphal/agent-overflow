@@ -8,14 +8,19 @@ import {
   recordUiTrace,
   scheduleDomUiTrace,
   setUiRenderTraceEnabled,
+  setUiTraceFile,
   snapshotChatDomForTrace,
 } from './uiRenderTrace';
+import { uiTraceFile } from '../stores/uiTraceFile';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { pairViewOnly, resetToLocalPage } from '../../test/helpers/scopes';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
 
 describe('uiRenderTrace', () => {
-  beforeEach(resetToLocalPage);
+  beforeEach(() => {
+    resetToLocalPage();
+    setUiTraceFile(uiTraceFile);
+  });
   afterEach(() => {
     clearUiRenderTrace();
     setUiRenderTraceEnabled(false);
@@ -138,7 +143,7 @@ describe('uiRenderTrace', () => {
     const append = setBindingMock('AppendUIRenderTraceBatch', async () => '/tmp/ui-render.jsonl');
     const bookmark = setBindingMock('BookmarkUIRenderTrace', async () => '/tmp/bookmark.jsonl');
     await pairViewOnly();
-    installUiRenderTraceApi();
+    installUiRenderTraceApi(uiTraceFile);
     setUiRenderTraceEnabled(true);
     recordUiTrace('chat.state', { threadId: 'remote-thread' });
     await expect(flushUiRenderTrace()).resolves.toBeNull();
@@ -165,7 +170,7 @@ describe('uiRenderTrace', () => {
 
   it('installs the dev console API', async () => {
     setBindingMock('AppendUIRenderTraceBatch', async () => '/tmp/ui-render.jsonl');
-    installUiRenderTraceApi();
+    installUiRenderTraceApi(uiTraceFile);
 
     window.__agentOverflowUiTrace?.enable();
     recordUiTrace('timeline.state', { itemCount: 2 });
@@ -191,7 +196,7 @@ describe('uiRenderTrace', () => {
       configurable: true,
       value: { writeText: vi.fn(async (text: string) => { clipboardText = text; }) },
     });
-    installUiRenderTraceApi();
+    installUiRenderTraceApi(uiTraceFile);
     window.__agentOverflowUiTrace?.enable();
 
     // Stub the stick-state hook so the marker carries something
@@ -234,7 +239,7 @@ describe('uiRenderTrace', () => {
       configurable: true,
       value: { writeText: vi.fn(async () => {}) },
     });
-    installUiRenderTraceApi();
+    installUiRenderTraceApi(uiTraceFile);
     window.__agentOverflowUiTrace?.enable();
 
     // Arm: stub the rolling-buffer read hook with three frames.
@@ -278,7 +283,7 @@ describe('uiRenderTrace', () => {
       configurable: true,
       value: { writeText: vi.fn(async (text: string) => { clipboardText = text; }) },
     });
-    installUiRenderTraceApi();
+    installUiRenderTraceApi(uiTraceFile);
     window.__agentOverflowUiTrace?.enable();
 
     const event = new KeyboardEvent('keydown', {

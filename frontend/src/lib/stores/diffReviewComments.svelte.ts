@@ -6,7 +6,7 @@ import {
   UpdateDiffReviewComment,
 } from './bindings';
 import { createDraftSourceCache } from './draftSourceCache.svelte';
-import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { threadMachine } from './attachedBackends.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import type {

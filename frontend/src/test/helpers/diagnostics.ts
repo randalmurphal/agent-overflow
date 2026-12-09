@@ -23,7 +23,9 @@ import { afterEach, beforeEach, vi } from 'vitest';
 import {
   flushFrontendErrors,
   resetFrontendErrorCaptureForTest,
+  setFrontendErrorSink,
 } from '../../lib/utils/frontendErrorCapture';
+import { frontendErrorLog } from '../../lib/stores/frontendErrorLog';
 import { setBindingMock } from '../mocks/bindings-app';
 
 export interface CapturedDiagnostic {
@@ -63,6 +65,7 @@ export function installDiagnosticsCapture(): DiagnosticsCapture {
 
   beforeEach(() => {
     resetFrontendErrorCaptureForTest();
+    setFrontendErrorSink(frontendErrorLog);
     captured = [];
     warned = [];
     vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {

@@ -21,7 +21,7 @@
   import type { ImageSize } from '../../../utils/mediaBlobCache';
   import MarkdownImage from './MarkdownImage.svelte';
   import MarkdownImageBox from './MarkdownImageBox.svelte';
-  import { TRACKER_MEDIA_CONTEXT, type TrackerMediaReader } from './trackerMediaContext';
+  import { TRACKER_MEDIA_CONTEXT, type TrackerMediaReader } from '../../../stores/trackerMediaContext';
 
   let { token }: { token: Pick<Tokens.Image, 'text'> } = $props();
 

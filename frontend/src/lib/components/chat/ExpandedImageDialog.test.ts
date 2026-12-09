@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import ExpandedImageDialog from './ExpandedImageDialog.svelte';
-import type { ExpandedImagePreview, ImagePreviewItem } from '../../utils/attachmentPreview.svelte';
+import type { ExpandedImagePreview, ImagePreviewItem } from '../../stores/attachmentPreview.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 
 type Deferred = { promise: Promise<Blob>; resolve: (blob: Blob) => void; reject: (err: unknown) => void };

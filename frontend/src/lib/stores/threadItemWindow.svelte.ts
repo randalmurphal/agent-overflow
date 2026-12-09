@@ -29,7 +29,7 @@ import type { ThreadRowUiState } from './threadRowUiState.svelte';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import type { ThreadSwitchLoad } from './threadSwitchLoad.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { isWindowedTimelineRow } from './threadWindowDigest';
+import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
 import { abandonedItemIds } from '../utils/discardedItems';
 

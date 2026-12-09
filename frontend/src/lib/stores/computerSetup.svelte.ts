@@ -28,7 +28,7 @@ import {
 import { backendDisplayName, backendReachable, getAttachedBackends } from './attachedBackends.svelte';
 import { computerHasSetting, getSavedSettings, loadSettings, resyncSettings } from './settings.svelte';
 import { applyProviderStatusesSnapshot } from './providerStatus.svelte';
-import { noteBrowserFound } from '../utils/browserTools';
+import { noteBrowserFound } from './browserTools';
 import { addProjectLocal, getProject, getProjects, updateProjectLocal } from './projects.svelte';
 import type { Settings } from '../types/settings';
 import { isPortableSetting, portableSettingLabel } from './portableSettings';

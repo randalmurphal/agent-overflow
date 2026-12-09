@@ -516,7 +516,7 @@ export {
   // Always-on frontend runtime-error log
   ReportFrontendErrorBatch,
 
-  // Idle renderer memory trim (utils/idleMemoryTrim.ts)
+  // Idle renderer memory trim (stores/idleMemoryTrim.ts)
   RequestWebviewMemoryTrim,
 
   // Turn lifecycle

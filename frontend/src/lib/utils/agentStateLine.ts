@@ -3,7 +3,7 @@
 // The supervisor supplies the next fire and the missed count; the agent's
 // own labels say what each row is. Pure: the row passes the clock in.
 
-import type { ThreadWakeRow } from '../stores/bindings';
+import type { ThreadWakeRow } from '../../../bindings/agent-overflow/internal/app/models';
 import { formatCountdownSpan } from './format';
 
 export interface AgentStateLine {

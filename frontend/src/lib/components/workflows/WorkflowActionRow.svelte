@@ -27,10 +27,9 @@
   } from '../../utils/workflowActionRows';
   import {
     phasePlacementInMap,
-    placedTakeOverReason,
-    placedThreadReason,
     unitPlacementInMap,
   } from '../../utils/workflowPlacement';
+  import { placedTakeOverReason, placedThreadReason } from '../../stores/workflowPlacementLabel';
   import { peekWorkflowRunMap } from '../../stores/workflowRunMap.svelte';
   import { workflowActionConfirmationKey, type WorkflowActionRequest } from '../../stores/workflowActions';
   import { resolveWorkflowRun } from '../../stores/workflowResolve';

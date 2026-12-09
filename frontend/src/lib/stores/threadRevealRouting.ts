@@ -35,7 +35,7 @@ import {
   thinkingPayloadVersionForItem,
 } from '../utils/payloadVersion';
 import type { ProvenAppend } from '../markdown';
-import type { LiveRevealStream } from '../utils/payloadExpansion.svelte';
+import type { LiveRevealStream } from './payloadExpansion.svelte';
 import { LiveTextWindow } from '../utils/liveText';
 import { streamedTextPast, utf8Length } from '../utils/utf8Offsets';
 import type { RevealGate } from './threadRevealGate.svelte';

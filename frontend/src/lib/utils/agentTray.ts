@@ -2,7 +2,7 @@
 // the backend's rows a pane shows, and with what identity. Kept beside
 // backgroundTray.ts, whose memo and depth contract they follow.
 
-import type { ThreadAgentRow } from '../stores/bindings';
+import type { ThreadAgentRow } from '../../../bindings/agent-overflow/internal/app/models';
 
 /** Request states that are settled. */
 const SETTLED_STATES: ReadonlySet<string> = new Set([

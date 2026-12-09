@@ -5,42 +5,14 @@
 import type { ChoiceView, IssueTypeView, PaceView, SectionTotal, SupportView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import type { ScreenColumn, ShownColumn } from '../../stores/trackerBoardModel';
 import type { SectionNumbers } from '../../stores/trackerBacklogModel';
+import { formatEstimateSum, trimToTenth } from '../../utils/estimateFormat';
 
 const DAY_MS = 86_400_000;
-
-/** A row's estimate in the board's unit: points with every digit they
- * hold, the shortest that reads back as the same number, as the ticket's
- * field and an agent's read print them (Go's trackertools `estimate`), so
- * a value passed back is the value held; time (seconds) as hours or
- * minutes; null for a board without estimates or a row with none. */
-export function formatEstimate(value: number | null | undefined, unit: string): string | null {
-  return estimateIn(value, unit, String);
-}
-
-/** A sum of estimates, or an average of them, as `formatEstimate` words
- * one but with points to one decimal: a sum of fractions prints no
- * floating-point remainder. */
-export function formatEstimateSum(value: number | null | undefined, unit: string): string | null {
-  return estimateIn(value, unit, trim);
-}
-
-function estimateIn(value: number | null | undefined, unit: string, points: (n: number) => string): string | null {
-  if (value == null || unit === 'none' || unit === '') return null;
-  if (unit === 'time') {
-    if (value < 3600) return `${Math.round(value / 60)}m`;
-    return `${trim(value / 3600)}h`;
-  }
-  return points(value);
-}
-
-function trim(n: number): string {
-  return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
-}
 
 /** A sum in the unit a board is counted in, with no word: points or
  * time as `formatEstimateSum` words them, tickets as a count. */
 function bareAmount(v: number, unit: string): string {
-  return unit === 'points' || unit === 'time' ? (formatEstimateSum(v, unit) ?? '0') : trim(v);
+  return unit === 'points' || unit === 'time' ? (formatEstimateSum(v, unit) ?? '0') : trimToTenth(v);
 }
 
 /** The word after a sum in `unit`: none for time, which carries its own. */

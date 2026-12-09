@@ -61,7 +61,7 @@
   import {
     claudeThreadSubagentEffortLabel,
     subagentEffortLabel,
-  } from '../../utils/subagentEffort';
+  } from '../../stores/subagentEffort';
   import { joinLabelParts } from '../../utils/effortLabels';
   import {
     agentScopeRootId,

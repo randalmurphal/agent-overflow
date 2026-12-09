@@ -8,7 +8,7 @@ import { formatTimeOfDay } from '../../utils/format';
 import type { ForgeFailure } from '../../utils/forgeFailure';
 import type { CIJob } from '../../types/models';
 import type { PRCILogState } from '../../stores/prReviewCI.svelte';
-import { CI_LOG_BLOCK_LINES } from '../../stores/ciLogBlocks.svelte';
+import { CI_LOG_BLOCK_LINES } from '../../utils/ciLogBlock';
 import { FakeCILog, numberedLines, section } from '../../../test/helpers/ciLog';
 
 // The follow itself needs real geometry (a grown chunk re-measures through

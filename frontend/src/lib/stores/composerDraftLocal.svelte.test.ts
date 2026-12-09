@@ -11,7 +11,7 @@ import {
 } from './composerDraft.svelte';
 import { getRememberedDraftSnapshot } from './composerDraftSnapshots';
 import type { Attachment } from '../types/attachment';
-import type { ComposerDraftSnapshot } from './composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../types/draft';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
 function sampleAttachment(id: string): Attachment {

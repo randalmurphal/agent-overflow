@@ -24,9 +24,9 @@
 import { HighlightCode } from './bindings';
 import { addToast } from './toast.svelte';
 import { appendFNV1a32, contentKey, fnv1a32 } from '../utils/fnv1a';
-import { ensureSyntaxClassNames, type EncodedLine } from '../utils/syntaxSpans';
+import { ensureSyntaxClassNames, type EncodedLine } from './syntaxSpans';
 import { matchesProvenAppend, type ProvenAppend } from '../markdown';
-import { withHighlightService } from '../utils/highlightService';
+import { withHighlightService } from './highlightService';
 import { createWeightedLruCache } from '../utils/weightedLruCache';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { createStore } from '../utils/store.svelte';

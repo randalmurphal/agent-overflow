@@ -7,6 +7,7 @@ import {
   resetFrontendErrorCaptureForTest,
   setFrontendDiagnosticObserverForTest,
 } from './frontendErrorCapture';
+import { frontendErrorLog } from '../stores/frontendErrorLog';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { copyToClipboard, reportCopyFailure } from './clipboard';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
@@ -70,7 +71,7 @@ describe('frontendErrorCapture', () => {
 
   it('persists caught clipboard failures with write-time state and no copied text', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const activation = { isActive: true };
@@ -112,7 +113,7 @@ describe('frontendErrorCapture', () => {
 
   it('persists structural copy-button failures through the same diagnostic path', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
     reportCopyFailure('[static-code-copy] handler failed', new Error('code host is incomplete'));
@@ -125,7 +126,7 @@ describe('frontendErrorCapture', () => {
 
   it('persists window error events with message, stack, and location', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('render boom');
     await flushFrontendErrors();
@@ -145,7 +146,7 @@ describe('frontendErrorCapture', () => {
 
   it('prefers the event message when the thrown value is not an Error', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     // WebKitGTK shape for a non-Error throw: the event message is the
     // only signal and must not be shadowed by String(null) ("null").
@@ -159,7 +160,7 @@ describe('frontendErrorCapture', () => {
 
   it('stringifies a non-Error thrown value when the event has no message', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('', { error: { code: 5 } });
     await flushFrontendErrors();
@@ -169,7 +170,7 @@ describe('frontendErrorCapture', () => {
 
   it('persists unhandled rejections, including non-Error reasons', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchRejection(new Error('lease failed'));
     dispatchRejection({ code: 'ECONN' });
@@ -189,7 +190,7 @@ describe('frontendErrorCapture', () => {
 
   it('keeps a connection failure\'s close code and cause beside the sentence naming its computer', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
     installComputerNamer((key) => (key === 'nexus' ? { name: 'Nexus', local: false } : null));
 
     dispatchRejection(new DisconnectedError('socket closed', { backend: 'nexus', closeCode: 1012, closeReason: 'restarting' }));
@@ -203,7 +204,7 @@ describe('frontendErrorCapture', () => {
 
   it('persists Content-Security-Policy refusals with the directive and the blocked load', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchCspViolation({
       effectiveDirective: 'img-src',
@@ -227,7 +228,7 @@ describe('frontendErrorCapture', () => {
 
   it('caps repeated signatures and samples the overflow', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     const error = new Error('same throw site');
     for (let i = 0; i < 120; i++) {
@@ -243,7 +244,7 @@ describe('frontendErrorCapture', () => {
 
   it('keeps the seen counter across flushes', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     const error = new Error('recurring');
     dispatchError('recurring', { error });
@@ -256,7 +257,7 @@ describe('frontendErrorCapture', () => {
 
   it('folds high-cardinality signatures into a bounded overflow bucket', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     for (let i = 0; i < 1_100; i++) {
       const message = `failed for item-${i}`;
@@ -281,8 +282,8 @@ describe('frontendErrorCapture', () => {
 
   it('installs listeners only once', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('once');
     await flushFrontendErrors();
@@ -294,7 +295,7 @@ describe('frontendErrorCapture', () => {
 
   it('ignores resource-load error events with no payload', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     window.dispatchEvent(new Event('error'));
     await flushFrontendErrors();
@@ -304,7 +305,7 @@ describe('frontendErrorCapture', () => {
 
   it('redacts credential-like query params from messages and stacks', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     const error = new Error(
       'ws connect failed: ws://host/ws?token=supersecret123&access_token=access456&api_key=key789&ticket=ticketABC&proof=proofABC&x=1',
@@ -329,7 +330,7 @@ describe('frontendErrorCapture', () => {
 
   it('falls back to a stripped record when a line exceeds the byte cap', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     // Control characters JSON-escape to 6 chars each, so capped fields
     // (message 2048 + stack 8192 + source 2048 chars) serialize to ~74KB
@@ -354,7 +355,7 @@ describe('frontendErrorCapture', () => {
       if (failures-- > 0) throw new Error('transport blip');
       return '/tmp/frontend-errors.jsonl';
     });
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('boom during reconnect');
     await flushFrontendErrors();
@@ -373,7 +374,7 @@ describe('frontendErrorCapture', () => {
     setBindingMock('ReportFrontendErrorBatch', async () => {
       throw new Error('persistent failure');
     });
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('poisoned?');
     await flushFrontendErrors();
@@ -395,7 +396,7 @@ describe('frontendErrorCapture', () => {
     setBindingMock('ReportFrontendErrorBatch', async () => {
       throw refusal;
     });
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('refused once');
     await flushFrontendErrors();
@@ -414,7 +415,7 @@ describe('frontendErrorCapture', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
     __resetScopesForTest();
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     // Captured before the manifest answers locality, as a connection failure
     // on a pairing page is.
@@ -432,7 +433,7 @@ describe('frontendErrorCapture', () => {
   it('holds captures until the manifest places the page on the host', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
     __resetScopesForTest();
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('during startup');
     const flushed = flushFrontendErrors();
@@ -446,7 +447,7 @@ describe('frontendErrorCapture', () => {
 
   it('chunks large flushes under the batch byte budget', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     // Control-char stacks escape to ~6 bytes per char, so each record
     // serializes to ~49KB even after the 8K-char stack cap — 30 of them
@@ -475,7 +476,7 @@ describe('frontendErrorCapture', () => {
     vi.useFakeTimers();
     try {
       setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-      installFrontendErrorCapture();
+      installFrontendErrorCapture(frontendErrorLog);
 
       dispatchError('timer flush');
       expect(getBindingMock('ReportFrontendErrorBatch')?.mock.calls ?? []).toHaveLength(0);
@@ -489,7 +490,7 @@ describe('frontendErrorCapture', () => {
 
   it('flushes on pagehide', async () => {
     setBindingMock('ReportFrontendErrorBatch', async () => '/tmp/frontend-errors.jsonl');
-    installFrontendErrorCapture();
+    installFrontendErrorCapture(frontendErrorLog);
 
     dispatchError('closing now');
     window.dispatchEvent(new Event('pagehide'));

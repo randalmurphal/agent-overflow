@@ -7,7 +7,8 @@ import {
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
-import { setThreadStatus, type ThreadLiveStatus } from '../../stores/threadStatuses.svelte';
+import { setThreadStatus } from '../../stores/threadStatuses.svelte';
+import type { ThreadLiveStatus } from '../../types/models';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { makeThread } from '../../../test/helpers/chat';
 

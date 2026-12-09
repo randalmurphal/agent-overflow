@@ -15,7 +15,7 @@
     shellOutcomeLabel,
     type ShellOutputMeta,
   } from '../../utils/shellInvocation';
-  import { createShellOutputReader } from '../../utils/shellOutput.svelte';
+  import { createShellOutputReader } from '../../stores/shellOutput.svelte';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import CopyButton from '../primitives/CopyButton.svelte';
   import Icon from '../primitives/Icon.svelte';

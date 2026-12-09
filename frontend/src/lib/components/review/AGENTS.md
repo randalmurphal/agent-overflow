@@ -109,7 +109,7 @@ PR stores; components own presentation and interaction.
   a pick closes it). Back steps out of the CI log, the conflict view and
   the compact rail before the review: `ReviewPane` registers that step
   under its host pane (`stores/paneBackSteps.ts`), which the companion
-  rung of `utils/stepBack.ts` and the Pull requests page run first. The
+  rung of `stores/stepBack.ts` and the Pull requests page run first. The
   conversation refresh is on the Conversation section's header. The PR title bar (`ReviewPRTitleBar`) is four
   fixed-minimum-height lines: title, author and state, refs and verdicts,
   CI with its pipeline actions menu and refresh inside the wrapping chip

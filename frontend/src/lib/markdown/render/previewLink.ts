@@ -6,7 +6,7 @@
 // answers on that port of the READER's machine, or nothing. So the markdown
 // parse rewrites those links into anchors that carry where they really point
 // (`utils/previewLinkExtension.ts`), and the document click delegate opens
-// them through the port gateway (`utils/externalLinks.ts`).
+// them through the port gateway (`stores/externalLinks.ts`).
 //
 // The attributes live here rather than in either renderer because
 // `Element.svelte` and `staticHtml.ts` are two realizations of one token

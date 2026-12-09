@@ -6,8 +6,7 @@
 //
 // Pure logic, no Svelte / DOM imports — table-drivable from unit tests.
 
-import type { ThreadLiveStatus } from '../stores/threadStatuses.svelte';
-import type { Thread } from '../types/models';
+import type { Thread, ThreadLiveStatus } from '../types/models';
 import {
   lastKnownThreadStatusPill,
   resolveEffectiveThreadStatus,

@@ -12,7 +12,7 @@
   //
   // Back has one meaning at a time. With a detail step open the tool passes
   // `onBack` and the control steps back to its list; otherwise the compact
-  // layout's control takes the phone's one step back (`utils/stepBack.ts`):
+  // layout's control takes the phone's one step back (`stores/stepBack.ts`):
   // what is open on the page (a find bar, a menu) closes first, then the
   // tool returns to the thread list.
   import type { Snippet } from 'svelte';
@@ -25,8 +25,8 @@
   import PanePromoteButton from './PanePromoteButton.svelte';
   import { togglePanePromotion } from '../../stores/panes.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
-  import { stepBack } from '../../utils/stepBack';
-  import type { ToolPaneKind } from '../../stores/paneLayout.svelte';
+  import { stepBack } from '../../stores/stepBack';
+  import type { ToolPaneKind } from '../../types/toolPane';
   import { toolPaneMeta } from './toolPaneMeta';
 
   type Props = {

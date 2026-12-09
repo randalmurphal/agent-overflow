@@ -8,8 +8,8 @@ import '../../../app.css';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { getSettings } from '../../stores/settings.svelte';
 import TailClampedText from './TailClampedText.svelte';
-import { transformTranslateY } from './tailSlide';
-import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, heightAbove } from './tailWindow';
+import { transformTranslateY } from '../../utils/tailSlide';
+import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, heightAbove } from '../../utils/tailWindow';
 
 // happy-dom reports zero geometry, so the tail-visibility invariant below can
 // only be checked in a real layout engine. This file runs in the `browser`

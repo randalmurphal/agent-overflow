@@ -35,8 +35,7 @@
 // holds (sidebarPinGroup). The builder runs per list, on what the bucketing
 // (sidebarBuckets.ts) filed there.
 
-import type { ThreadLiveStatus } from '../stores/threadStatuses.svelte';
-import type { Thread, ThreadGroup } from '../types/models';
+import type { Thread, ThreadGroup, ThreadLiveStatus } from '../types/models';
 import {
   resolveEffectiveThreadStatus,
   lastKnownThreadStatusPill,

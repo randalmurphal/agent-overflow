@@ -2,7 +2,7 @@ import { flushSync } from 'svelte';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createOpenFocusRequest } from './openFocusRequest.svelte';
 import { setPaneLayoutItemsForTest } from '../stores/paneLayout.svelte';
-import { focusPane } from '../stores/panes.svelte';
+import { focusPane, getFocusedPaneId } from '../stores/panes.svelte';
 
 describe('the focus an open asks for', () => {
   beforeEach(() => {
@@ -14,7 +14,7 @@ describe('the focus an open asks for', () => {
   });
 
   it('belongs to the one open that asked, until another ask, its taking or a close ends it', () => {
-    const request = createOpenFocusRequest<object>();
+    const request = createOpenFocusRequest<object>(getFocusedPaneId);
     const first = {};
     const second = {};
     request.ask(first);
@@ -29,7 +29,7 @@ describe('the focus an open asks for', () => {
   });
 
   it('ends on a focus or a press anywhere after the open', () => {
-    const request = createOpenFocusRequest<object>();
+    const request = createOpenFocusRequest<object>(getFocusedPaneId);
     const open = {};
     request.ask(open);
     const input = document.body.appendChild(document.createElement('input'));
@@ -42,7 +42,7 @@ describe('the focus an open asks for', () => {
   });
 
   it('ends on a move to another pane that leaves the page focus where it was', () => {
-    const request = createOpenFocusRequest<object>();
+    const request = createOpenFocusRequest<object>(getFocusedPaneId);
     const open = {};
     request.ask(open);
     flushSync();
@@ -57,7 +57,7 @@ describe('the focus an open asks for', () => {
   });
 
   it('stops listening once ended', () => {
-    const request = createOpenFocusRequest<object>();
+    const request = createOpenFocusRequest<object>(getFocusedPaneId);
     const open = {};
     request.ask(open);
     request.end();

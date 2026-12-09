@@ -5,7 +5,6 @@
 // scrollTop spring glides, rAF-driven style writes, FLIP inversions —
 // has to check for itself. Every JS motion site gates here so the OS
 // preference and the app-level low-power setting always ride together.
-import { getSettings } from '../stores/settings.svelte';
 
 // Cached MediaQueryList — some callers check inside 60Hz ticks, and
 // parsing the query plus constructing a fresh `MediaQueryList` per call
@@ -14,6 +13,14 @@ import { getSettings } from '../stores/settings.svelte';
 // stubbing `window.matchMedia` is a new identity, so its stub takes
 // effect without a test-only reset hook.
 let query: MediaQueryList | null = null;
+// The app's low-power setting, read live. The settings store installs its
+// reader when it loads; before then no setting asks for less motion.
+let lowPowerMode: () => boolean = () => false;
+
+/** Installed once, by the settings store, which owns the setting. */
+export function installLowPowerModeReader(read: () => boolean): void {
+  lowPowerMode = read;
+}
 let cachedFrom: typeof window.matchMedia | null = null;
 
 /**
@@ -47,5 +54,5 @@ export function prefersReducedMotion(): boolean {
  * applies to the next decision without any subscription).
  */
 export function motionReduced(): boolean {
-  return prefersReducedMotion() || getSettings().lowPowerMode;
+  return prefersReducedMotion() || lowPowerMode();
 }

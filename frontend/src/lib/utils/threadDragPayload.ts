@@ -1,4 +1,4 @@
-import { isToolKind, type ToolPaneKind } from '../stores/paneLayout.svelte';
+import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 
 export const THREAD_ROW_DRAG_MIME = 'application/x-agent-overflow-thread';
 export const TOOL_PANE_DRAG_MIME = 'application/x-agent-overflow-tool';

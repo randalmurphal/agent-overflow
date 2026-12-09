@@ -15,7 +15,7 @@
   // is not it. The click mints a URL on that machine's port gateway
   // instead (`stores/devServers#openPreview`), which is a different
   // destination and so a different sentence on the button.
-  import { devServerLabel, handleExternalURL } from '../../utils/externalLinks';
+  import { devServerLabel, handleExternalURL } from '../../stores/externalLinks';
   import { openPreview, type PreviewChip } from '../../stores/devServers.svelte';
 
   let { url, preview }: { url: string; preview?: PreviewChip } = $props();

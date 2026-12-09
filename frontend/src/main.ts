@@ -9,6 +9,7 @@ import { appTitleForEnv } from './appTitle';
 import { installBrowserHistoryGuard } from './lib/utils/browserHistoryGuard';
 import { installIOSInputZoomGuard } from './lib/utils/iosInputZoom';
 import { installFrontendErrorCapture } from './lib/utils/frontendErrorCapture';
+import { frontendErrorLog } from './lib/stores/frontendErrorLog';
 import { installStaleBundleReload } from './lib/utils/staleBundleReload';
 import { installStepUpProof } from './lib/transport/stepUp';
 import { installVersionMismatchWording } from './lib/stores/versionMismatch';
@@ -26,11 +27,11 @@ import {
   installNativeShell,
   prepareNativeShell,
 } from './lib/native/boot';
-import type { MemoryReport } from './lib/utils/memoryReport';
+import type { MemoryReport } from './lib/stores/memoryReport';
 import {
   revealDrainStats,
   type RevealDrainSummary,
-} from './lib/utils/revealDrainProbe';
+} from './lib/stores/revealDrainProbe';
 import { pendingItemEventsSettled } from './lib/stores/itemEventSettlement';
 
 import './fonts';
@@ -39,7 +40,7 @@ import './app.css';
 document.title = appTitleForEnv(import.meta.env);
 
 // Install before mount so mount-time exceptions are captured too.
-installFrontendErrorCapture();
+installFrontendErrorCapture(frontendErrorLog);
 installBrowserHistoryGuard();
 installIOSInputZoomGuard();
 installStaleBundleReload();
@@ -61,7 +62,7 @@ installConnectionErrorNaming();
 // the collector chunk out of the startup graph entirely; the dynamic
 // import resolves from the module cache on every call after the first.
 (window as Window & { __aoMemoryReport?: () => Promise<MemoryReport> }).__aoMemoryReport = () =>
-  import('./lib/utils/memoryReport').then((m) => m.collectMemoryReport());
+  import('./lib/stores/memoryReport').then((m) => m.collectMemoryReport());
 // How much of the reveal queue is still draining, for a bench or a profile
 // whose measurement window has to outlast `provider:turn_completed`. Same
 // Unlike the memory report, the idle-memory-trim gate already needs this

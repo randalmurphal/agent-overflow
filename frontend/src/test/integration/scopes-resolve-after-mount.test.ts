@@ -13,7 +13,7 @@ import {
 } from './_helpers';
 import { getBindingMock, setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../lib/transport/scopes';
-import { IDLE_TRIM_CHECK_MS, IDLE_TRIM_THRESHOLD_MS } from '../../lib/utils/idleMemoryTrim';
+import { IDLE_TRIM_CHECK_MS, IDLE_TRIM_THRESHOLD_MS } from '../../lib/stores/idleMemoryTrim';
 import { __setTransportStatusForTest } from '../../lib/stores/transportStatus.svelte';
 import { getAllPanes, mountThreadInPane } from '../../lib/stores/panes.svelte';
 import { getThreads } from '../../lib/stores/threads.svelte';

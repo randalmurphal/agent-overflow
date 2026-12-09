@@ -23,7 +23,7 @@
 
 import type { Item } from '../types/models';
 import type { ItemPatchEvent } from '../types/events';
-import type { LiveRevealStream } from '../utils/payloadExpansion.svelte';
+import type { LiveRevealStream } from './payloadExpansion.svelte';
 import type { TextWindow } from '../utils/liveText';
 import { classifyRevealText, classifyStreamedText } from './threadRevealText';
 import type { RevealBoundary } from '../utils/subagentGrouping';

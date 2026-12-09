@@ -12,8 +12,8 @@ import {
   __resetImageTiersForTest,
   lastImageTier,
   rememberImageTier,
-} from '../../../utils/imageTiers';
-import type { MarkdownImageSource, MarkdownImageVariant } from '../../../utils/markdownImageSource';
+} from '../../../stores/imageTiers';
+import type { MarkdownImageSource, MarkdownImageVariant } from '../../../stores/markdownImageSource';
 import type { MediaHandle } from '../../../utils/mediaBlobCache';
 import { setFrontendDiagnosticObserverForTest } from '../../../utils/frontendErrorCapture';
 const reportFrontendDiagnostic = vi.fn();

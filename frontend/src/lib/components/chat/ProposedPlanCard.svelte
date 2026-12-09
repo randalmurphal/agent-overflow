@@ -14,7 +14,7 @@
     proposedPlanVersionForItem,
     shouldCapProposedPlanBody,
   } from '../../utils/proposedPlan';
-  import { createPlanSaveDialog } from '../../utils/planSaveDialog.svelte';
+  import { createPlanSaveDialog } from '../../stores/planSaveDialog.svelte';
   import { EMPTY_PATH_REFS, getAuthoredWorkspaceFromMeta, getPathRefsFromMeta } from '../../utils/pathLinkify';
   import ProposedPlanActions from './ProposedPlanActions.svelte';
   import ProposedPlanBody from './ProposedPlanBody.svelte';

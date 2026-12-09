@@ -6,7 +6,7 @@ import type { TimelineCursorLike } from './threadItems';
 import type { SettledTurn } from './threadTurnProjection';
 import type { ThreadHistoryStamp } from './threadHistoryStamps';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
-import { registerIdleCacheTrimmer } from '../utils/idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrim';
 
 /**
  * Snapshot of a thread's hydrated timeline state captured at the moment

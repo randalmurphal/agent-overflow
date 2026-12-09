@@ -6,7 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
 import { flush, installAnimateShim, installAppDefaults, resetAppState } from './_helpers';
-import type { ExpandedImagePreview, ImagePreviewItem } from '../../lib/utils/attachmentPreview.svelte';
+import type { ExpandedImagePreview, ImagePreviewItem } from '../../lib/stores/attachmentPreview.svelte';
 import {
   closeImageLightbox,
   imageLightbox,

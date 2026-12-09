@@ -20,7 +20,7 @@
     recordProviderStatus,
     type ProviderStatusEvent,
   } from '../../stores/providerStatus.svelte';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { backendById, withBackendTarget } from '../../transport/backends';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';

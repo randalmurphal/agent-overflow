@@ -18,7 +18,7 @@
   import { formatTimeOfDay } from '../../utils/format';
   import { getSettings } from '../../stores/settings.svelte';
   import { copyMarkdownToClipboard } from '../../utils/markdownClipboard';
-  import { ingestPersistedCodeSpans } from '../../utils/persistedSpans';
+  import { ingestPersistedCodeSpans } from '../../stores/persistedSpans';
   import { splitAtBoundary } from '../../markdown/boundary/split';
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { RawJsonFenceFormatter } from './markdown/rawJsonFence';

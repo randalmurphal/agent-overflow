@@ -16,13 +16,14 @@
   import ReviewCISectionStatusIcon from './ReviewCISectionStatusIcon.svelte';
   import ReviewIconButton from './ReviewIconButton.svelte';
   import { hostedBackReader } from '../panes/hostedBack';
-  import { CI_LOG_BLOCK_LINES, CILogBlockCache, type CILogFetch } from '../../stores/ciLogBlocks.svelte';
+  import { CILogBlockCache, type CILogFetch } from '../../stores/ciLogBlocks.svelte';
+  import { CI_LOG_BLOCK_LINES } from '../../utils/ciLogBlock';
   import type { PRCILogState } from '../../stores/prReviewCI.svelte';
   import type { CILogView } from '../../stores/ciSubject.svelte';
   import type { CIActionsView } from '../../stores/ciSubjectActions.svelte';
   import type { CILogSection } from '../../types/models';
   import { ciJobLive, ciStatusDotClass, ciStatusTextClass, formatCIDuration } from '../../utils/ciStatus';
-  import { handleExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { reportReaderNavigation } from '../../utils/scroll/readerInput';
   import type { RowEstimate } from '../../utils/virtual/types';

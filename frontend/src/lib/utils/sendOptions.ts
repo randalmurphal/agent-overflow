@@ -1,5 +1,5 @@
 import type { SourceDiffReview, SourceProposedPlan } from '../types/models';
-import type { ComposerDraftSnapshot } from '../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../types/draft';
 import type { DraftSnapshot } from '../types/draft';
 import { randomId } from './randomId';
 

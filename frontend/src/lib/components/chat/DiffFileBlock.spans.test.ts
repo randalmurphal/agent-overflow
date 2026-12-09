@@ -11,7 +11,7 @@ import {
   evictDiffSpansForThread,
   getSpansForFile,
   requestFileSpans,
-} from '../../utils/diffSpanCache.svelte';
+} from '../../stores/diffSpanCache.svelte';
 import type { PatchFile, PatchLine } from '../../utils/patchFiles';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';

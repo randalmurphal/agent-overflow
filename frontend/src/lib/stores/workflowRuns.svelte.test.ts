@@ -39,7 +39,7 @@ import {
 } from './workflowsOverlay.svelte';
 import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, resetBindingMocks, setBindingMock } from '../../test/mocks/bindings-app';
-import { trimColdCaches } from '../utils/idleCacheTrim';
+import { trimColdCaches } from './idleCacheTrim';
 import { addProjectLocal, deleteProjectLocal, resetProjectsForTest } from './projects.svelte';
 import { resolveWorkflowRun } from './workflowResolve';
 import { advanceWorkflowSweep } from './workflowSweep';

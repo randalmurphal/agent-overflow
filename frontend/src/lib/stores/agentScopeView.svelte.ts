@@ -5,7 +5,7 @@ import type { ThreadPane } from './thread.svelte';
 import type { Item } from '../types/models';
 import { createScopedTimeline } from './scopedTimeline.svelte';
 import { liveCodexAgent } from './subagentProgress.svelte';
-import { subagentExecutionItem } from '../utils/codexSubagentRuntime';
+import { subagentExecutionItem } from './codexSubagentRuntime';
 import type { TimelineTurnFacet } from './threadTurnProjection';
 
 /** The turn facet groups the scope under its own execution lifecycle. */

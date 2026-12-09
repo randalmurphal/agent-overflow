@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   CI_LOG_BLOCK_CACHE_MAX,
-  CI_LOG_BLOCK_LINES,
   CI_LOG_CACHE_CHARS_MAX,
   CI_LOG_READ_LINES_MAX,
   CILogBlockCache,
   readCILogLines,
 } from './ciLogBlocks.svelte';
+import { CI_LOG_BLOCK_LINES } from '../utils/ciLogBlock';
 import type { CILogLines } from '../types/models';
 
 const B = CI_LOG_BLOCK_LINES;

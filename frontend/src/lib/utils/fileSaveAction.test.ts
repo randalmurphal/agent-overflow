@@ -13,11 +13,6 @@ vi.mock('../transport/scopes', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../transport/scopes')>()),
   hasScope: (scope: string) => scope === 'host' && hostScope.value,
 }));
-vi.mock('../stores/attachedBackends.svelte', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../stores/attachedBackends.svelte')>()),
-  attachedBackendEntry: (key: string) => (key === 'gpu' ? { id: 'gpu', name: 'gpu-box' } : undefined),
-  backendDisplayName: (entry: { name: string }) => entry.name,
-}));
 
 const BROWSER_URL = 'https://gitlab.example.test/group/widget/uploads/0123/report.pdf';
 
@@ -66,16 +61,15 @@ describe('deciding what saving a file does on this page', () => {
 
 describe('describing a saved file', () => {
   it('gives the bare path for a save on this computer', () => {
-    expect(savedFileMessage('save-here', 'gpu', '/home/u/Downloads/a.png')).toBe(
+    expect(savedFileMessage('save-here', 'gpu-box', '/home/u/Downloads/a.png')).toBe(
       'Saved to /home/u/Downloads/a.png',
     );
   });
 
-  it('names the computer for a save on another one, by its key when it has no entry', () => {
-    expect(savedFileMessage('save-there', 'gpu', '/home/u/Downloads/a.png')).toBe(
+  it('names the computer for a save on another one', () => {
+    expect(savedFileMessage('save-there', 'gpu-box', '/home/u/Downloads/a.png')).toBe(
       'Saved on gpu-box: /home/u/Downloads/a.png',
     );
-    expect(savedFileMessage('save-there', 'lost', '/x/a.png')).toBe('Saved on lost: /x/a.png');
   });
 });
 

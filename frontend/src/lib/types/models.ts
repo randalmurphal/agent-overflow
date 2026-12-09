@@ -334,7 +334,7 @@ export interface Item {
   /**
    * Version-stamped highlight span blob (JSON, Go: PersistedPatchSpans)
    * for the inline-diff preview patches in `payloadMeta`. Ingested at
-   * row mount via `utils/persistedSpans.ts` so cold-mounted diff cards
+   * row mount via `stores/persistedSpans.ts` so cold-mounted diff cards
    * paint highlighted without an RPC; absent/empty means "not computed"
    * and the RPC path covers.
    */
@@ -1123,3 +1123,23 @@ export interface DirectoryListing {
   truncated: boolean;
   exists: boolean;
 }
+
+/** A thread's live status, as the sidebar pill and pane header read it. */
+export type ThreadLiveStatus =
+  | 'idle'
+  | 'running'
+  | 'awaiting-input'
+  | 'pending-approval'
+  // 'plan-ready' and 'setup-failed' are never pushed as live statuses: both
+  // are resolved from durable thread-row columns
+  // (hasActionableProposedPlan, worktreeSetupState) by
+  // resolveEffectiveThreadStatus. The plan flag used to have a live mirror
+  // here fed by proposed_plan item upserts; it was removed when
+  // `provider:item_event` was narrowed to watched threads, since a sidebar
+  // pill exists precisely for the threads with no pane. The backend now
+  // broadcasts the row on `thread:updated` whenever a proposed-plan write
+  // moves the column.
+  | 'plan-ready'
+  | 'error'
+  | 'setup-failed'
+  | 'interrupted';

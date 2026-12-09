@@ -10,7 +10,7 @@
     compactPayloadVersion,
     formatPayloadSize,
     keepExpandedPayloadFresh,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import AnsiText from './AnsiText.svelte';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';

@@ -2,7 +2,7 @@
 // row whose item carries a version-stamped span blob must paint
 // highlighted WITHOUT any highlight RPC — the architectural point of
 // persisting spans with history. The ingest happens at component init
-// (utils/persistedSpans.ts), before the code/diff hosts mount and take
+// (stores/persistedSpans.ts), before the code/diff hosts mount and take
 // their synchronous cache reads. A version-mismatched blob must fall
 // back to the RPC path instead of coloring by an old grammar's spans.
 
@@ -17,7 +17,7 @@ import { contentKey } from '../../utils/fnv1a';
 import {
   ensureHighlightSchemaVersion,
   ensureSyntaxClassNames,
-} from '../../utils/syntaxSpans';
+} from '../../stores/syntaxSpans';
 import AssistantMessage from './AssistantMessage.svelte';
 import DiffFileStack from './DiffFileStack.svelte';
 

@@ -25,7 +25,7 @@
   import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
-  import { formatPayloadSize } from '../../utils/payloadExpansion.svelte';
+  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
 
   let { threadId, launchId }: { threadId: string; launchId: string } = $props();
 

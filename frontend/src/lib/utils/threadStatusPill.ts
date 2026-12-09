@@ -12,8 +12,7 @@
 // Keep this file free of Svelte imports so its behaviour stays
 // table-drivable from unit tests.
 
-import type { ThreadLiveStatus } from '../stores/threadStatuses.svelte';
-import type { AttentionKind, Thread, ThreadAttention } from '../types/models';
+import type { AttentionKind, Thread, ThreadAttention, ThreadLiveStatus } from '../types/models';
 
 export interface ThreadStatusPill {
   /** Accessible name and tooltip of the dot. Never rendered as text. */

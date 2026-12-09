@@ -5,7 +5,7 @@ import { SLICE_AROUND_ITEM_BUDGET, type TimelinePageShape } from './threadPaneSh
 import { compareCursors, mergeItemsById } from './threadItems';
 import { groupActivityRunSpans } from '../utils/activityRunSpans';
 import { refreshRetainedRunWindows } from './threadRetainedRunRefresh';
-import { isWindowedTimelineRow } from './threadWindowDigest';
+import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
 import type { ThreadTimelineWindow } from './threadTimelineWindow.svelte';
 import { requireEntityBackend, withBackendTarget } from '../transport/backends';

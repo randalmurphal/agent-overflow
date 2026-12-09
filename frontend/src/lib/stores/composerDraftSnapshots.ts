@@ -1,16 +1,8 @@
-import type { Attachment } from '../types/attachment';
-import type { DraftSnapshot, TerminalChip } from '../types/draft';
+import type { ComposerDraftSnapshot, DraftSnapshot } from '../types/draft';
 import type { SourceProposedPlan } from '../types/models';
 import { ignoreRejection } from '../utils/ignoreFailure';
 
 const MAX_CACHED_DRAFTS = 100;
-
-export interface ComposerDraftSnapshot {
-  content: string;
-  attachments: Attachment[];
-  terminalChips: TerminalChip[];
-  sourceProposedPlan: SourceProposedPlan | null;
-}
 
 // Unsaved local edits are kept here so a fast A -> B -> A switch can restore
 // immediately even before the debounce write reaches SQLite. Entries are

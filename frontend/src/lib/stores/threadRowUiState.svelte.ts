@@ -5,8 +5,8 @@ import {
   type LiveRevealStream,
   type PayloadExpansionHandle,
   type PayloadExpansionOptions,
-} from '../utils/payloadExpansion.svelte';
-import type { AttachmentPreviewCache } from '../utils/attachmentPreview.svelte';
+} from './payloadExpansion.svelte';
+import type { AttachmentPreviewCache } from './attachmentPreview.svelte';
 import { createThreadMessageUiState } from './threadMessageUiState.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { compositeKey } from '../utils/compositeKey';

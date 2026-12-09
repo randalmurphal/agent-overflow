@@ -18,7 +18,7 @@
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { forgeLabels } from '../../utils/forgeLabels';
-  import { handleExternalURL, safeExternalURL } from '../../utils/externalLinks';
+  import { handleExternalURL, safeExternalURL } from '../../stores/externalLinks';
   import { OPEN_GIT_DIALOG_EVENT, type OpenGitDialogDetail } from '../../stores/eventNames';
   import ConfirmDialog from '../shared/ConfirmDialog.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';

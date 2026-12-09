@@ -26,7 +26,7 @@
   import {
     createPayloadExpansion,
     keepExpandedPayloadFresh,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import ChatMarkdown from './ChatMarkdown.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
   import { formatDurationMs, formatTimeOfDay } from '../../utils/format';

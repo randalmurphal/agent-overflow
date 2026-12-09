@@ -8,7 +8,7 @@
 // preview is disposed, so a throwing `dispose` cannot leave the store
 // pointing at a released preview.
 
-import type { ExpandedImagePreview } from '../utils/attachmentPreview.svelte';
+import type { ExpandedImagePreview } from './attachmentPreview.svelte';
 
 // Raw: writers replace the preview wholesale, and its items carry functions
 // the dialog calls; a deep proxy would buy nothing.

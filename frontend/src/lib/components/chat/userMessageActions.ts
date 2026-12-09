@@ -1,6 +1,6 @@
 import type { ComposerInputSelection } from '../composer/composerInputSurface';
 import type { ComposerDraftStore } from '../../stores/composerDraft.svelte';
-import type { ComposerDraftSnapshot } from '../../stores/composerDraftSnapshots';
+import type { ComposerDraftSnapshot } from '../../types/draft';
 import type { Item } from '../../types/models';
 
 /** Stage of the edit-and-resend flow (see `editResendFlow.svelte.ts`). */

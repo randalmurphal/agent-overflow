@@ -1,3 +1,4 @@
+import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import { untrack } from 'svelte';
 import {
   FALLBACK_PANE_WIDTH_PX,
@@ -33,13 +34,8 @@ import type { AgentPaneScopeSnapshot } from '../types/settings';
 // leads its block as a tool pane does and has no ThreadPane either, but
 // there is one per ticket, under a generated id; which ticket it shows is
 // ticketPanes.svelte.ts's.
-export type ToolPaneKind = 'pulls' | 'workflows' | 'issues';
 export type CompanionPaneKind = 'take-control' | 'browser' | 'plan' | 'review' | 'agent' | 'side-chat' | 'agent-thread';
 export type PaneLayoutKind = 'thread' | CompanionPaneKind | ToolPaneKind | 'ticket';
-
-export function isToolKind(kind: unknown): kind is ToolPaneKind {
-  return kind === 'pulls' || kind === 'workflows' || kind === 'issues';
-}
 
 /** A block lead with no ThreadPane behind it: a tool pane or a ticket
  * pane. */

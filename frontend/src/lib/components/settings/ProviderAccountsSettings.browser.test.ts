@@ -13,7 +13,7 @@ import { hideSettingsRail } from '../../stores/settingsOverlay.svelte';
 import { resetForTest as resetProviderAccountsForTest } from '../../stores/providerAccounts.svelte';
 import { setProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
 import { applyFonts } from '../../utils/fonts';
-import { applyFontScale } from '../../utils/zoom';
+import { applyFontScale } from '../../stores/zoom';
 import type { SansFont } from '../../types/settings';
 import { PRIMARY_BUTTON_CLASS } from './styles';
 

@@ -3,7 +3,7 @@
   // by the parse with what its fact answered (utils/repositoryImageHref.ts,
   // utils/forgeRepositoryFiles.ts):
   //
-  //   found    `MarkdownImage` from the blob's bytes (utils/repositoryImages.ts),
+  //   found    `MarkdownImage` from the blob's bytes (stores/repositoryImages.ts),
   //            with the fact's pixel size as the box from the first frame:
   //            the same tiers, lightbox, retention and remount as a forge
   //            attachment's picture. Bytes are read only once this mounts.
@@ -14,10 +14,10 @@
   //            one, else the loading chip.
   import { imageSizeOf, UNAVAILABLE_IMAGE_CLASS, unavailableImageText, type Tokens } from '../../../markdown';
   import { reservedImageBox } from '../../../utils/imageBox';
-  import { repositoryImageMenuTag } from '../../../utils/imageMenuActions';
-  import { claimedInLink } from '../../../utils/markdownImageSource';
+  import { repositoryImageMenuTag } from '../../../utils/imageMenuTags';
+  import { claimedInLink } from '../../../stores/markdownImageSource';
   import { parseRepositoryImageHref } from '../../../utils/repositoryImageHref';
-  import { repositoryMarkdownImageSource } from '../../../utils/repositoryImages';
+  import { repositoryMarkdownImageSource } from '../../../stores/repositoryImages';
   import MarkdownImage from './MarkdownImage.svelte';
   import MarkdownImageBox from './MarkdownImageBox.svelte';
 

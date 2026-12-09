@@ -13,8 +13,8 @@ import {
 } from './liveCodeSpans.svelte';
 import {
   getSpansForLine,
-} from '../utils/diffSpanCache.svelte';
-import { requireHighlightSchema } from '../utils/highlightService';
+} from './diffSpanCache.svelte';
+import { requireHighlightSchema } from './highlightService';
 import { HOME_BACKEND } from '../transport/backends';
 import { parsePatchFiles } from '../utils/patchFiles';
 import { makeThread } from '../../test/helpers/chat';

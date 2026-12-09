@@ -36,7 +36,7 @@ import { hideSettingsRail, resetSettingsOverlayForTest } from '../../lib/stores/
 import { loadProviderAccounts, resetForTest as resetProviderAccountsForTest } from '../../lib/stores/providerAccounts.svelte';
 import { resetForTest as resetRateLimitsForTest, setProviderRateLimits } from '../../lib/stores/rateLimitsInfo.svelte';
 import { applyFonts } from '../../lib/utils/fonts';
-import { applyFontScale } from '../../lib/utils/zoom';
+import { applyFontScale } from '../../lib/stores/zoom';
 import type { SansFont } from '../../lib/types/settings';
 
 const DAY_MS = 24 * 3600_000;

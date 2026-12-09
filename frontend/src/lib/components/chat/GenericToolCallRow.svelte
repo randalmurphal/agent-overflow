@@ -19,7 +19,7 @@
   import {
     createPayloadExpansion,
     keepExpandedPayloadFresh,
-  } from '../../utils/payloadExpansion.svelte';
+  } from '../../stores/payloadExpansion.svelte';
   import ExpandablePayloadBody from './ExpandablePayloadBody.svelte';
   import EditorLink from '../common/EditorLink.svelte';
   import TranscriptDisclosureHeader from './TranscriptDisclosureHeader.svelte';
@@ -48,12 +48,12 @@
     readItemProjectionSource,
     requestItemProjectionSource,
     retainItemProjectionSource,
-  } from '../../utils/itemProjectionSource.svelte';
+  } from '../../stores/itemProjectionSource.svelte';
   import { getThreadById, getThreads } from '../../stores/threads.svelte';
   import { getEffectiveThreadStatus } from '../../stores/threadStatuses.svelte';
   import { getWorkflowRun } from '../../stores/workflowRuns.svelte';
   import AoToolBody from './AoToolBody.svelte';
-  import { BROWSER_TOOLS_SERVER } from '../../utils/browserTools';
+  import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
   import {
     attachedBackendEntry,
     backendDisplayName,

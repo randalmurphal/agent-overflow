@@ -16,7 +16,7 @@
   import { biometricStepUpSnapshot } from '../../transport/biometricStepUpState';
   import { PasskeyAbandonedError, passkeysUsable } from '../../transport/passkey';
   import { addToast } from '../../stores/toast.svelte';
-  import { reportedAction } from '../../utils/reportedAction';
+  import { reportedAction } from '../../stores/reportedAction';
   import { relativeTime } from '../../utils/format';
   import { createLifetime } from '../../utils/lifetime';
 
