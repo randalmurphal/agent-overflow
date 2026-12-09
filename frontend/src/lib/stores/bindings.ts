@@ -404,7 +404,7 @@ export {
   //
   // Attachment BYTES do not cross here: they ride HTTP, admitted by a
   // single-use ticket whose Mint call lib/transport/attachmentTransfer.ts
-  // makes itself. GetAttachmentThumbnail is the deliberate exception —
+  // makes itself. GetAttachmentThumbnail is the deliberate exception:
   // ~10-30 KB is not a large body, and a grid would pay a mint round trip
   // per tile.
   //

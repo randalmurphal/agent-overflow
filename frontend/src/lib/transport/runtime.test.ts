@@ -102,6 +102,14 @@ describe('Call', () => {
     expect(mockClient.callByName).not.toHaveBeenCalled();
   });
 
+  it('refuses a selected-routed call before the selection store installs its resolver', async () => {
+    // The selection store arms the route when it loads, and nothing this
+    // file imports loads it: this is the transport with no store above it.
+    const GET_CLAUDE_SKILLS = 1573335127; // route `selected`
+    await expect(Call.ByID(GET_CLAUDE_SKILLS)).rejects.toThrow('selected route resolver not installed');
+    expect(mockClient.callByID).not.toHaveBeenCalled();
+  });
+
   it('ByName delegates to wsClient.callByName and rejects on transport error', async () => {
     const err = new Error('boom');
     mockClient.callByName.mockRejectedValueOnce(err);

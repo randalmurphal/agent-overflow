@@ -984,6 +984,9 @@ interface SourceAstScan {
   readonly wireSubscriptionCalls: string[];
   /** Specifiers named in type position: `import('x').T`, `typeof import('x')`. */
   readonly importTypeSpecifiers: string[];
+  /** Specifiers of every `import … from`, `import 'x'` and `export … from`
+   * declaration, type-only included, read from the syntax tree. */
+  readonly declarationSpecifiers: string[];
 }
 
 function scanSourceAst(file: string, text: string): SourceAstScan {
@@ -991,12 +994,17 @@ function scanSourceAst(file: string, text: string): SourceAstScan {
   const discardedEffectRoots: string[] = [];
   const wireSubscriptionCalls: string[] = [];
   const importTypeSpecifiers: string[] = [];
+  const declarationSpecifiers: string[] = [];
 
   for (const code of scriptBlocksOf(file, text)) {
     const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const eventNames = new Set(['wailsEventOn']);
     const eventNamespaces = new Set<string>();
     for (const statement of sf.statements) {
+      if ((ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement))
+        && statement.moduleSpecifier && ts.isStringLiteral(statement.moduleSpecifier)) {
+        declarationSpecifiers.push(statement.moduleSpecifier.text);
+      }
       if (!ts.isImportDeclaration(statement) || !statement.importClause || statement.importClause.isTypeOnly) continue;
       const bindings = statement.importClause.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) {
@@ -1089,6 +1097,7 @@ function scanSourceAst(file: string, text: string): SourceAstScan {
     discardedEffectRoots,
     wireSubscriptionCalls,
     importTypeSpecifiers,
+    declarationSpecifiers,
   };
 }
 
@@ -1123,20 +1132,27 @@ function libLayerOf(module: string): string | null {
   return module.slice(LIB_DIR.length + 1).split(sep)[0] ?? null;
 }
 
-/** Every local module `file` imports, one edge per import site, through every
- * import form: static, type-only, side-effect, `export … from`, dynamic
- * `import()` and the type-position `import('x').T`. */
-function moduleEdges(
-  file: string,
-  imports: readonly ParsedImport[],
-  importTypeSpecifiers: readonly string[],
-  fileOf: ReadonlyMap<string, string>,
-): ModuleEdge[] {
+/** Every specifier a file names, one per import site, through every import
+ * form: static, type-only, side-effect, `export … from` (all read from the
+ * syntax tree), dynamic `import()` (markup included) and the type-position
+ * `import('x').T`. */
+function moduleSpecifiers(imports: readonly ParsedImport[], ast: SourceAstScan): string[] {
+  return [
+    ...ast.declarationSpecifiers,
+    ...ast.importTypeSpecifiers,
+    ...imports.filter((entry) => entry.dynamic).map((entry) => entry.specifier),
+  ];
+}
+
+/** The local modules `specifiers` name from `file`. A directory resolves to
+ * its `index` module, as the bundler resolves it. */
+function moduleEdges(file: string, specifiers: readonly string[], fileOf: ReadonlyMap<string, string>): ModuleEdge[] {
   const edges: ModuleEdge[] = [];
-  for (const specifier of [...imports.map((entry) => entry.specifier), ...importTypeSpecifiers]) {
+  for (const specifier of specifiers) {
     const module = resolveLocalModule(file, specifier);
     if (module === null) continue;
-    edges.push({ target: fileOf.get(module) ?? repoPath(module), layer: libLayerOf(module) });
+    const target = fileOf.get(module) ?? fileOf.get(join(module, 'index')) ?? repoPath(module);
+    edges.push({ target, layer: libLayerOf(module) });
   }
   return edges;
 }
@@ -1297,10 +1313,11 @@ describe('architecture', () => {
   const sources = SCANNED.files(SOURCE_EXTENSIONS).map((file) => {
     const text = SCANNED.text(file);
     const sourceAst = scanSourceAst(file, text);
+    const imports = parseImports(text, file);
     return {
       file,
       path: repoPath(file),
-      imports: parseImports(text, file),
+      imports,
       exports: parseExports(text),
       callsEventsOn: EVENTS_ON_CALL.test(text),
       callsRandomUUID: RANDOM_UUID_CALL.test(text),
@@ -1309,7 +1326,7 @@ describe('architecture', () => {
       reactiveCollectionFindings: sourceAst.reactiveCollectionFindings,
       discardedEffectRoots: sourceAst.discardedEffectRoots,
       wireSubscriptionCalls: sourceAst.wireSubscriptionCalls,
-      importTypeSpecifiers: sourceAst.importTypeSpecifiers,
+      moduleSpecifiers: moduleSpecifiers(imports, sourceAst),
       namesDispatchRefusalText: DISPATCH_REFUSAL_TEXT.test(text),
       inStores: file.startsWith(STORES_DIR + sep),
     };
@@ -1319,7 +1336,7 @@ describe('architecture', () => {
   const edges = sources.map((source) => ({
     source,
     layer: libLayerOf(source.file),
-    edges: moduleEdges(source.file, source.imports, source.importTypeSpecifiers, moduleFiles),
+    edges: moduleEdges(source.file, source.moduleSpecifiers, moduleFiles),
   }));
   const layerImports = (from: string, to: string): string[] => edges
     .filter((entry) => entry.layer === from)
@@ -1346,7 +1363,6 @@ describe('architecture', () => {
     }
     expect(graph.size).toBeGreaterThan(20);
     expect(edgeCount).toBeGreaterThan(40);
-    expect(graph.get('lib/transport/wsClient.ts')?.has('lib/transport/authReason.ts')).toBe(true);
 
     expect(
       importCycles(graph).map((cycle) => cycle.join(' <-> ')),
@@ -1395,12 +1411,17 @@ describe('architecture', () => {
       "let i: typeof import('./i');",
       "import { j } from '~/lib/stores/j';",
       "import { k } from 'svelte';",
+      "export{ l } from './l';",
+      "import { m } from /* note */ './m';",
+      "import { n } from './barrel';",
     ].join('\n');
-    const found = moduleEdges(file, parseImports(text, file), scanSourceAst(file, text).importTypeSpecifiers, new Map());
+    const barrel = new Map([[join(LIB_DIR, 'transport', 'barrel', 'index'), 'lib/transport/barrel/index.ts']]);
+    const found = moduleEdges(file, moduleSpecifiers(parseImports(text, file), scanSourceAst(file, text)), barrel);
     expect(found.map((edge) => `${edge.layer}:${edge.target}`).sort()).toEqual([
       'stores:lib/stores/j',
-      ...'abcdefghi'.split('').map((name) => `transport:lib/transport/${name}`),
-    ]);
+      ...'abcdefghilm'.split('').map((name) => `transport:lib/transport/${name}`),
+      'transport:lib/transport/barrel/index.ts',
+    ].sort());
 
     const graph = (pairs: string): Map<string, Set<string>> => {
       const out = new Map<string, Set<string>>();

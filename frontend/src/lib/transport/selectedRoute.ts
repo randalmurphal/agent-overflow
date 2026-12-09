@@ -10,14 +10,9 @@ import type { BackendKey } from './backendKey';
 
 let resolver: (() => BackendKey) | null = null;
 
-/** Install the `selected` route's resolver. Returns what puts back the one
- * it replaced, for a test that stands one in. */
-export function setSelectedRouteResolver(resolve: () => BackendKey): () => void {
-  const previous = resolver;
+/** Install the `selected` route's resolver. */
+export function setSelectedRouteResolver(resolve: () => BackendKey): void {
   resolver = resolve;
-  return () => {
-    resolver = previous;
-  };
 }
 
 /** The backend a `selected` call goes to. */

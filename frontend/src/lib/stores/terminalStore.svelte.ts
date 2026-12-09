@@ -660,7 +660,7 @@ const mountedTerminalSurfaces = store.collection(new Set<MountedTerminalSurface>
 
 /**
  * Register a mounted surface so a computer that reconnects or loses terminal
- * events can re-read its list (../../stores/eventsTerminal.ts). Returns the
+ * events can re-read its list (./eventsTerminal.ts). Returns the
  * unregister.
  */
 export function registerTerminalSurface(threadID: string, relist: () => Promise<void>): () => void {
@@ -686,7 +686,7 @@ const mountedTerminalBodies = store.collection(new Set<MountedTerminalBody>());
 
 /**
  * Register a mounted TerminalBody so a `terminal:output` gap on its backend
- * replays missed PTY bytes in stream order (../../stores/eventsTerminal.ts).
+ * replays missed PTY bytes in stream order (./eventsTerminal.ts).
  */
 export function registerMountedTerminalBody(
   terminalID: string,

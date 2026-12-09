@@ -53,7 +53,7 @@ function putTicketedBytes(backend: BackendKey, url: string, body: Blob): Promise
     // Load-bearing under `--connect`: that stub checks its OWN page
     // cookie before relaying, so a request with no credentials would be
     // refused there while working everywhere else. Same-origin is also
-    // the default — stated because the default changing would be a
+    // the default, stated because the default changing would be a
     // silent break in one boot only. A shell page has no cookie for the
     // backend's origin at all and omits instead; the ticket is the whole
     // admission there, exactly as the route's header argues.
