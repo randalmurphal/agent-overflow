@@ -5,7 +5,13 @@ page-ticket delivery, and size-preserving reveal behavior. It is imported only
 by GUI binaries.
 
 Create app-shell windows through New. It disables unused automatic Wails event
-forwarding while retaining native hooks and explicit ExecJS delivery.
+forwarding while retaining native hooks and explicit ExecJS delivery. On macOS
+it also caps the window's NSUndoManager (boundUndo): WKWebView records edits
+from the shell page and every browser-pane page in that one window-level
+stack, and the web content process retains each recorded step's commands and
+text nodes. Do not clear the stack instead; that would drop browser-pane
+history too. The real-window tests run with `AO_NATIVE_WINDOW_SMOKE=1`
+(undo_darwin_test.go); their windows stay hidden and the app never activates.
 RestoreAndTrack runs from ApplicationStarted, after Wails can materialize the
 window synchronously. Restore normal bounds before deferred maximize or
 fullscreen actions to avoid visible flashes and wrong-monitor placement.
