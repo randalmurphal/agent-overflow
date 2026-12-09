@@ -26,6 +26,9 @@ export interface EvictableText {
   pinned(chunk: number): boolean;
   /** Drops the chunk's text. Returns the bytes freed. */
   evict(chunk: number): number;
+  /** Whether text is still arriving. A trim leaves such a store to the
+   * budget, so one that fits still releases its handle when it ends. */
+  streaming(): boolean;
 }
 
 interface Entry {
@@ -144,19 +147,18 @@ export const patchMemory = {
     }
   },
 
-  /** Evicts every evictable chunk `scope` names, whatever the budget:
-   * `unread` the text no row has shown yet, `all` every chunk not pinned.
-   * The idle and hidden trims call it (stores/idleCacheTrim.ts); a row that
-   * needs the text again reads it back from its handle. */
-  trim(scope: 'unread' | 'all'): void {
+  /** Evicts every evictable chunk not pinned, whatever the budget. The
+   * trim when the page hides calls it (stores/idleCacheTrim.ts); a row that
+   * needs the text again reads it back from its handle. A store still
+   * streaming is left to the budget. */
+  trim(): void {
     for (const [id, entry] of unread) {
-      if (entry.store.pinned(entry.chunk)) continue;
+      if (entry.store.pinned(entry.chunk) || entry.store.streaming()) continue;
       unread.delete(id);
       held.current -= entry.store.evict(entry.chunk);
     }
-    if (scope === 'unread') return;
     for (const [id, entry] of read) {
-      if (entry.store.pinned(entry.chunk)) continue;
+      if (entry.store.pinned(entry.chunk) || entry.store.streaming()) continue;
       read.delete(id);
       held.current -= entry.store.evict(entry.chunk);
     }
@@ -195,8 +197,8 @@ export function patchTextEvictableChunks(): number {
 }
 
 /** See `patchMemory.trim`. */
-export function trimPatchText(scope: 'unread' | 'all'): void {
-  patchMemory.trim(scope);
+export function trimPatchText(): void {
+  patchMemory.trim();
 }
 
 export function setPatchTextBudgetForTest(bytes: number | null): void {

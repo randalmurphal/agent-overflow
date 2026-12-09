@@ -381,7 +381,7 @@ describe('idleMemoryTrim', () => {
       }
     });
 
-    it('with the GC leg on, holds the request for the quiet window and keeps the trim before it', async () => {
+    it('with the GC leg on, requests ~10s after the last frame and releases right before it', async () => {
       const order: string[] = [];
       setBindingMock('RequestWebviewMemoryTrim', () => {
         order.push('rpc');
@@ -399,9 +399,12 @@ describe('idleMemoryTrim', () => {
         await stream(IDLE_TRIM_REATTEMPT_MS + IDLE_TRIM_CHECK_MS);
         expect(order).toEqual(['trim', 'rpc']);
 
-        // Quiet: the release, then the request, in one check.
-        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_ACTIVITY_QUIET_MS + IDLE_TRIM_CHECK_MS);
+        // The turn ends: the request lands in the first window the input
+        // threshold calls quiet, well inside the half-minute release gate,
+        // with the release ahead of it.
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
         expect(order).toEqual(['trim', 'rpc', 'trim', 'rpc']);
+        expect(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS).toBeLessThan(LOCAL_TRIM_ACTIVITY_QUIET_MS);
 
         // The request keeps its five-minute floor while the release, with
         // nothing new to release, stays put.

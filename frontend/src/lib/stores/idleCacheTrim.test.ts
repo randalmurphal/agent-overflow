@@ -207,11 +207,15 @@ describe('idleCacheTrim', () => {
     }
     const diff = streamPatch(lines.join('\n') + '\n', 160);
     try {
-      expect(patchTextEvictableChunks()).toBeGreaterThan(0);
+      // A row shows the first file; the rest is text no row has shown.
+      const shown = diff.files[0].body;
+      for (let line = 0; line < shown.lineCount; line++) shown.text(line);
+      const evictable = patchTextEvictableChunks();
       fill();
       trimColdCaches('idle');
-      // Nothing was shown, so the idle trim gives all of it up too.
-      expect(patchTextEvictableChunks()).toBe(0);
+      // Idle leaves review text alone: a reader holding still over a diff
+      // would scroll into rows that read it back.
+      expect(patchTextEvictableChunks()).toBe(evictable);
       expect(payloadCacheStats().entries).toBeGreaterThan(0);
       expect(parseJsonObjectCacheStats().entries).toBeGreaterThan(0);
       expect(codeSpanCacheStats().entries).toBeGreaterThan(0);
@@ -226,6 +230,8 @@ describe('idleCacheTrim', () => {
       trimColdCaches('hidden');
       expect(parseJsonObjectCacheStats()).toEqual({ entries: 0, bytes: 0 });
       expect(parsePatchCacheStats().entries).toBe(0);
+      // Hidden gives up all of it, shown or not.
+      expect(patchTextEvictableChunks()).toBe(0);
       expect(sizePriorsStats().threads).toBe(1);
       // A miss here paints a placeholder or plain text first: the same
       // floor as idle.

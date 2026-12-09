@@ -43,8 +43,10 @@
 // input OR new streamed frames (`utils/cacheActivity.ts`) since the last
 // release, at most once a minute, and only once frames have been quiet
 // for half a minute: an unattended turn brings no input, yet fills the
-// caches as much as an attended one. The GC request waits for the same
-// frame quiet, so a release still runs before the GC it pairs with.
+// caches as much as an attended one. The GC request waits only for the
+// input threshold's quiet after the last frame, so it still lands ~10s
+// after a turn ends, and a release with anything new to release runs
+// right before it whatever the half-minute gate says.
 //
 // Cost while active: four passive listeners doing one timestamp
 // assignment, and one comparison every few seconds. No per-event
@@ -171,15 +173,17 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
   // LOCAL trim (not backend acceptance), so long active turns returning
   // skipped-active-turn and overnight idle never repeat cache trimmers
   // with nothing new to release.
-  const localTrimDue = (now: number): boolean =>
+  const localTrimPending = (now: number): boolean =>
     (lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt || lastActivityAt >= lastLocalTrimAt)
-    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS
-    && activityQuiet(now);
+    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
+  const localTrimDue = (now: number): boolean => localTrimPending(now) && activityQuiet(now);
+  // Frames quiet for the input threshold, as input is: the GC lands in the
+  // first quiet window after a turn, not half a minute later.
   const requestDue = (now: number): boolean =>
     gc.state === 'on'
     && now >= retryAfterAt
     && now - lastAttemptAt >= IDLE_TRIM_REATTEMPT_MS
-    && activityQuiet(now);
+    && now - lastActivityAt >= IDLE_TRIM_THRESHOLD_MS;
   // Until the manifest answers whether the GC leg is on, neither leg runs,
   // so a GC-capable page's first GC follows a cache release.
   const due = (now: number): boolean =>
@@ -212,11 +216,12 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
     // the objects are already unreachable when the backend emits webview:trim
     // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
     // cache trimmers after input resumes or the lifetime is disposed).
-    if (localTrimDue(now)) {
+    const request = requestDue(now);
+    if (localTrimPending(now) && (request || activityQuiet(now))) {
       trimColdCaches('idle');
       lastLocalTrimAt = now;
     }
-    if (!requestDue(now)) return;
+    if (!request) return;
     inFlight = true;
     const inputSinceLastTrim = lastInputAt >= lastTrimAcceptedAt;
     // Captured before the round trip so input landing DURING it stays

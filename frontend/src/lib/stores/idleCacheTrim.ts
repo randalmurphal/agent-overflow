@@ -68,12 +68,13 @@ export function trimColdCaches(mode: CacheTrimMode = 'idle'): void {
     trimParsePatchCache(0);
     // Priors reload synchronously from storage; keep the MRU thread's.
     trimSizePriors(1);
-    trimPatchText('all');
+    // Not on idle: a reader holding still over a large diff would scroll
+    // into rows that read their text back.
+    trimPatchText();
   } else {
     trimParseJsonObjectCache();
     trimParsePatchCache();
     trimSizePriors();
-    trimPatchText('unread');
   }
   clearPathLinkExtensionCache();
   clearPathRefsMemo();

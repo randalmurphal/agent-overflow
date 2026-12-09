@@ -12,7 +12,7 @@ import { whenResident } from './patchBody';
 import { PatchParser, parseReviewFiles, type ReviewFile } from './patchParser';
 import { PatchTextLost, PatchTextNotResident } from './patchChunks';
 import { LINE_ADD, PatchStore } from './patchStore';
-import { streamPatch, type StreamedPatch } from '../../test/helpers/streamedPatch';
+import { patchChunks, streamPatch, type StreamedPatch } from '../../test/helpers/streamedPatch';
 import { resetRegistry } from '../../test/resetRegistry';
 
 // Patch text past the memory budget: what is evicted first, how it is read
@@ -57,7 +57,7 @@ function load(file: ReviewFile, lines = file.body.lineCount): Promise<void> {
 }
 
 describe('patch text past the memory budget', () => {
-  it('an idle trim gives up the text no row has shown, a hidden trim all of it, and both read back', async () => {
+  it('a trim gives up every evictable chunk, shown or not, and both read back', async () => {
     setPatchTextBudgetForTest(1600);
     const { files } = stream(patchOf(20, 6), 160);
     // A row shows the first file.
@@ -67,24 +67,40 @@ describe('patch text past the memory budget', () => {
     const held = patchTextHeldBytes();
     const shown = files[0].body.text(4);
 
-    trimPatchText('unread');
-    expect(resident(files[0])).toBe(true);
-    expect(resident(files[1])).toBe(false);
-    expect(patchTextHeldBytes()).toBeLessThan(held);
-
-    trimPatchText('all');
+    trimPatchText();
     expect(resident(files[0])).toBe(false);
+    expect(resident(files[1])).toBe(false);
     expect(patchTextEvictableChunks()).toBe(0);
+    expect(patchTextHeldBytes()).toBeLessThan(held);
 
     await load(files[0]);
     expect(resident(files[0])).toBe(true);
     expect(files[0].body.text(4)).toBe(shown);
   });
 
+  it('a trim leaves a diff still streaming to the budget, so it releases its handle when it ends', () => {
+    const spans = patchChunks(patchOf(4, 6), 160);
+    const source = { read: vi.fn(), release: vi.fn() };
+    const parser = new PatchParser();
+    disposers.push(() => parser.store.dispose());
+    parser.store.attachSource(source);
+    for (const span of spans.slice(0, -1)) parser.append(span.data, span);
+    expect(patchTextEvictableChunks()).toBeGreaterThan(0);
+
+    trimPatchText();
+    expect(parser.files.every(resident)).toBe(true);
+
+    const last = spans.at(-1)!;
+    parser.append(last.data, last);
+    parser.end();
+    expect(source.release).toHaveBeenCalledOnce();
+    expect(parser.files.every(resident)).toBe(true);
+  });
+
   it('a trim leaves a diff that fit the budget whole: it has no handle to read it back', () => {
     const { files, source } = stream(patchOf(2, 6), 160);
     expect(source.release).toHaveBeenCalled();
-    trimPatchText('all');
+    trimPatchText();
     expect(resident(files[0])).toBe(true);
     expect(resident(files[1])).toBe(true);
   });

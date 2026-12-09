@@ -194,9 +194,8 @@ first. Pinned text (a line still arriving, a range a reader holds) is not
 evicted and does not count while it is held; a chunk pinned twice counts
 once, and pinned text that is evicted, waiting to be read again, or that
 the budget never counted (a store built in memory), counts nothing. The
-idle cache trim evicts the evictable text no row has shown, and the trim
-when the page hides evicts every evictable chunk not pinned
-(`stores/idleCacheTrim.ts`).
+trim when the page hides evicts every evictable chunk not pinned, except
+those of a diff still streaming (`stores/idleCacheTrim.ts`).
 
 The store releases the handle when the patch ends with all of its text
 held. A read that

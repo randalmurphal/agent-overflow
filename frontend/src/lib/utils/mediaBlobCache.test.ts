@@ -87,25 +87,60 @@ describe('the media blob cache', () => {
     held.release();
   });
 
-  it('counts a raster image\'s decoded pixels, and evicts by them', async () => {
-    // 10x10 RGBA is 400 bytes beside a 5-byte file: two such images pass
-    // a 600-byte budget their files alone would never reach.
+  it('counts a displayed image\'s decoded pixels, and only its file once released', async () => {
+    // 10x10 RGBA is 400 bytes beside a 5-byte file.
+    const shown = acquireMediaBlob('shown', async (sized) => {
+      sized({ width: 10, height: 10 });
+      return png('12345');
+    });
+    await shown.value;
+    expect(mediaBlobCacheStats().bytes).toBe(405);
+    shown.release();
+    expect(mediaBlobCacheStats().bytes).toBe(5);
+    // Displayed again: the bitmap counts again.
+    const again = acquireMediaBlob('shown', async () => {
+      throw new Error('cached entry was reloaded');
+    });
+    expect(mediaBlobCacheStats().bytes).toBe(405);
+    again.release();
+    expect(mediaBlobCacheStats().bytes).toBe(5);
+  });
+
+  it('keeps many released screenshots a budget would hold only a few of while displayed', async () => {
+    // Twenty 10x10 images: 8100 bytes displayed at once, 100 released,
+    // against a 1000-byte budget.
+    __setMediaBlobCacheLimitsForTest({ maxBytes: 1000 });
+    for (let index = 0; index < 20; index++) {
+      const handle = acquireMediaBlob(`shot-${index}`, async (sized) => {
+        sized({ width: 10, height: 10 });
+        return png(`${index}`.padStart(5, '0'));
+      });
+      await handle.value;
+      handle.release();
+    }
+    expect(mediaBlobCacheStats()).toMatchObject({ entries: 20, bytes: 100 });
+  });
+
+  it('evicts released entries when displayed images pass the budget', async () => {
     __setMediaBlobCacheLimitsForTest({ maxBytes: 600 });
+    const cold = acquireMediaBlob('cold', async () => bytes('cold!'));
+    await cold.value;
+    cold.release();
     const first = acquireMediaBlob('first', async (sized) => {
       sized({ width: 10, height: 10 });
       return png('12345');
     });
     await first.value;
-    first.release();
-    expect(mediaBlobCacheStats().bytes).toBe(405);
     const second = acquireMediaBlob('second', async (sized) => {
       sized({ width: 10, height: 10 });
       return png('abcde');
     });
     await second.value;
-    expect(__mediaBlobCacheKeysForTest()).toEqual(['second']);
-    expect(mediaBlobCacheStats().bytes).toBe(405);
+    // 810 displayed: the released entry goes, the displayed ones stay.
+    expect(__mediaBlobCacheKeysForTest()).toEqual(['first', 'second']);
+    first.release();
     second.release();
+    expect(mediaBlobCacheStats().bytes).toBe(10);
   });
 
   it('counts the served variant\'s pixels when a downscaled tier names them', async () => {
@@ -132,6 +167,18 @@ describe('the media blob cache', () => {
     expect(mediaBlobCacheStats().bytes).toBe(25 + 6 + 'data:image/svg+xml;base64,AA=='.length);
     unsized.release();
     fluid.release();
+  });
+
+  it('takes a discarded displayed image off the budget at once, and counts nothing at its release', async () => {
+    const held = acquireMediaBlob('diff-9/a', async (sized) => {
+      sized({ width: 10, height: 10 });
+      return png('12345');
+    });
+    await held.value;
+    discardMediaBlobs('diff-9/');
+    expect(mediaBlobCacheStats().bytes).toBe(0);
+    held.release();
+    expect(mediaBlobCacheStats().bytes).toBe(0);
   });
 
   it('evicts on entry count whatever the entries weigh', async () => {
