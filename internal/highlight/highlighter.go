@@ -919,7 +919,10 @@ func (e *engine) paint(src []byte, ranges []tree_sitter.Range, classes []uint16,
 // paint.
 func (e *engine) paintCaptures(tree *tree_sitter.Tree, src []byte, lo, hi int, classes []uint16) {
 	qc := acquireQueryCursor()
-	defer releaseQueryCursor(qc, hi-lo)
+	// The query visits only the tree's nodes: an injected tree's root
+	// spans its ranges, not the host document.
+	root := tree.RootNode()
+	defer releaseQueryCursor(qc, min(hi, int(root.EndByte()))-max(lo, int(root.StartByte())))
 	spansPtr := paintSpanPool.Get().(*[]paintSpan)
 	spans := e.paintCapturesWith(qc, (*spansPtr)[:0], tree, src, lo, hi, classes)
 	if cap(spans) <= maxRetainedPaintSpanCap {

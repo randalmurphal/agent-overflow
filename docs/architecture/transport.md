@@ -493,8 +493,9 @@ without a gap. The harness measures that burst at about 150 frames/s on
 (`e2e/tests/transport-replay-burst.spec.ts`), and
 `eventbus_ring_budget_test.go` pins the bounds to the budget. One ring serves
 every thread, so threads bursting at once share the window. A channel whose
-policy sets `BulkOutput` (raw terminal and log output that a pull RPC serves
-again on a gap) keeps `BulkOutputRingBytes` instead. All rings together
+policy sets `BulkOutput` (raw terminal, background-command and CI log output
+whose client recovers a gap from the output's own source; a terminal keeps
+only its newest 256 KiB there) keeps `BulkOutputRingBytes` instead. All rings together
 retain at most `RingBytesCeiling`; past it, an emit evicts the oldest frames
 of the ring retaining the most bytes, never a ring's newest frame. A frame on a
 default-retention channel is also released once it is older than
@@ -531,7 +532,7 @@ ring or sent to another client.
 The client moves its cursor forward to a watermark's `seq`, never back, and
 dispatches nothing. During replay it buffers watermarks with other events and
 applies them in sequence order. When a connection drops, its cursor therefore
-trails the newest withheld frame by at most 30 s, which leaves 1.5 minutes of
+trails the newest withheld frame by at most 30 s, which leaves 4.5 minutes of
 `RingRetainFor` for the outage and the reconnect backoff.
 
 ### Gap markers

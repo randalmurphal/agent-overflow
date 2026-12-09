@@ -8,8 +8,9 @@
 // the CLI writes them. The page is offline from the first streamed line
 // until the last completion is pushed, so its cursor on every channel
 // predates the whole burst. The harness client, which receives every frame
-// live, measures the frames each channel carried per second; they are
-// reported as annotations and on stdout.
+// live, measures the frames each channel carried per second, and the page
+// measures the size of the item frames it replayed; both are reported as
+// annotations and on stdout.
 import type { WebSocketRoute } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import {
@@ -154,6 +155,20 @@ test('a reconnect after a 100-agent burst replays every channel without a gap', 
   online = true;
   await expect(page.getByTestId('activity-rail-background-toggle')).toHaveCount(0, { timeout: 60_000 });
   await expect(page.getByTestId('subagent-group').last()).toContainText(report(AGENTS - 1));
+  // The replayed item frames' encoded size, which RingByteBudget bounds
+  // (eventbus_ring_budget_test.go burstItemFrameBytes).
+  const itemFrameBytes = afterReconnect
+    .filter((event) => event.channel === 'provider:item_event' && !event.gap)
+    .map((event) => JSON.stringify(event).length);
+  const itemBytes = itemFrameBytes.reduce((sum, n) => sum + n, 0);
+  const frameSize = {
+    frames: itemFrameBytes.length,
+    meanBytes: Math.round(itemBytes / Math.max(1, itemFrameBytes.length)),
+    maxBytes: Math.max(0, ...itemFrameBytes),
+    totalBytes: itemBytes,
+  };
+  test.info().annotations.push({ type: 'item frame size', description: JSON.stringify(frameSize) });
+  console.log(`replay-burst: provider:item_event replay ${JSON.stringify(frameSize)}`);
   const gaps = afterReconnect.filter((event) => event.gap).map((event) => event.channel);
   expect(gaps, 'channels the reconnect replay reported a gap on').toEqual([]);
   expect(afterReconnect.filter((event) => event.channel === 'provider:item_event').length).toBeGreaterThan(0);

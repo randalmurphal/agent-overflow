@@ -9,11 +9,12 @@ import (
 
 // The reconnect budget (eventbus.go DefaultRingCapacity): 30 s of a
 // 100-agent burst at the rate transport-replay-burst.spec.ts measures on
-// provider:item_event, the busiest channel, with the frame size it sends.
+// provider:item_event, the busiest channel, with the frame size it
+// measures (1,382 bytes on average, rounded up).
 const (
 	reconnectBudgetSeconds      = 30
 	burstItemFramesPerSecond    = 150
-	burstItemFrameBytes         = 1024
+	burstItemFrameBytes         = 1400
 	reconnectBudgetFrameCount   = reconnectBudgetSeconds * burstItemFramesPerSecond
 	reconnectBudgetRetainsBytes = reconnectBudgetFrameCount * burstItemFrameBytes
 )

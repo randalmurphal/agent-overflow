@@ -30,20 +30,20 @@ var eventPayloadBufPool = sync.Pool{
 // gap while a thread runs 100 agents at the rate the CLI writes them. The
 // harness measures that burst at about 150 frames/s on the busiest
 // channel, provider:item_event (e2e/tests/transport-replay-burst.spec.ts),
-// at about 1 KiB a frame: 4.5 MiB over 30 s. RingByteBudget holds 40 s of
-// it. One ring serves every thread, so threads bursting at once share the
-// window. Tests can configure smaller rings to exercise overflow.
+// whose replayed frames that spec measures at 1,382 bytes on average:
+// about 6.2 MB over 30 s. RingByteBudget holds 40 s of it. One ring serves
+// every thread, so threads bursting at once share the window. Tests can
+// configure smaller rings to exercise overflow.
 const DefaultRingCapacity = 8192
 
 // RingByteBudget bounds the wire bytes one ring retains, so a channel of
 // large frames keeps what fits in it rather than DefaultRingCapacity of
 // them. The newest frame is always retained.
-const RingByteBudget = 6 << 20
+const RingByteBudget = 8 << 20
 
 // BulkOutputRingBytes is the byte budget of a ChannelPolicy.BulkOutput
-// ring: raw output whose client re-reads it through the channel's pull RPC
-// when replay answers a gap, so a reconnect costs that read rather than
-// lost output.
+// ring: output whose client recovers a gap from the output's own source
+// (the policy's membership rule), so its ring need not hold a large burst.
 const BulkOutputRingBytes = 2 << 20
 
 // RingBytesCeiling bounds the wire bytes every ring retains together. Each
@@ -60,7 +60,7 @@ const RingBytesCeiling = 24 << 20
 // serves no reconnect the client attempts on its own. A cursor below a
 // released frame replays as gap:true. A latest-only ring's frame does not
 // age: it is the channel's current value.
-const RingRetainFor = 2 * time.Minute
+const RingRetainFor = 5 * time.Minute
 
 // RingSweepEvery is how often the bus releases aged frames from every
 // ring, so a channel that stops emitting does not keep its last burst.
@@ -69,8 +69,8 @@ const RingSweepEvery = 30 * time.Second
 // WatermarkEvery is how often a connection's pump sends watermarks for
 // the frames its subscriber withheld (Subscriber.takeWithheld). When a
 // connection drops, the client's cursor trails the newest frame withheld
-// from it by at most WatermarkEvery. Of RingRetainFor's 2 minutes that
-// leaves 1.5 minutes for the outage and the reconnect backoff (capped at
+// from it by at most WatermarkEvery. Of RingRetainFor's 5 minutes that
+// leaves 4.5 minutes for the outage and the reconnect backoff (capped at
 // 30 s for a remote client, 5 s for a local one), within which the
 // reconnect replays without an age gap.
 const WatermarkEvery = 30 * time.Second

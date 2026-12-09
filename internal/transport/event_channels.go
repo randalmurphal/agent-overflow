@@ -225,10 +225,15 @@ type ChannelPolicy struct {
 	// BulkOutput bounds the channel's ring to BulkOutputRingBytes rather
 	// than RingByteBudget.
 	//
-	// MEMBERSHIP RULE: the frames are raw output (PTY bytes, log text)
-	// that a pull RPC serves again, and the client re-reads it through
-	// that RPC when replay answers a gap. Losing the ring's older frames
-	// then costs a re-read, never output.
+	// MEMBERSHIP RULE: the frames are raw output (PTY bytes, a background
+	// command's output, CI log text) whose client recovers from a gap by
+	// reading the output's own source again rather than from the ring: a
+	// terminal from its session's replay buffer (the newest 256 KiB), a
+	// take-control terminal from its provider terminal replay, a background
+	// command from its output file, a CI log by sending its follows again,
+	// which read on from the log's index. A gap past the ring costs that
+	// read; a terminal's output older than its replay buffer is lost to the
+	// client as on any terminal gap.
 	BulkOutput bool
 	// Why records the decision.
 	Why string

@@ -1,11 +1,18 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -428,4 +435,71 @@ func TestAppMemoryIdleReleaseTrimsTheImageAndImportOwners(t *testing.T) {
 	if scanned.Value() != nil {
 		t.Fatal("the release kept an expired import listing")
 	}
+}
+
+// The release trims the local image service's memory cache: with no cache
+// directory, derivatives are held in memory, and the coldest go first.
+func TestAppMemoryIdleReleaseTrimsLocalImages(t *testing.T) {
+	t.Parallel()
+	a := &App{} // no configDir: derivatives stay in memory
+	workspace := t.TempDir()
+	rng := rand.New(rand.NewPCG(1, 2))
+	ids := make([]string, 4)
+	var held int64
+	for i := range ids {
+		// Noise, so each derivative stays near its raw size.
+		img := image.NewNRGBA(image.Rect(0, 0, 1200, 1200))
+		for p := range img.Pix {
+			img.Pix[p] = byte(rng.Uint32())
+		}
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, img); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(workspace, fmt.Sprintf("noise-%d.png", i))
+		if err := os.WriteFile(path, buf.Bytes(), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		resolved, err := a.localImages().Resolve(path, workspace, 720)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !resolved.Derived {
+			t.Fatalf("image %d served undecorated; the test needs derivatives held in memory", i)
+		}
+		ids[i] = resolved.ContentID
+		held += localImageBytes(t, a, resolved.ContentID)
+	}
+	// Read last to first: the last image is the coldest, the first the hottest.
+	for i := len(ids) - 1; i >= 0; i-- {
+		localImageBytes(t, a, ids[i])
+	}
+	if held <= 4<<20+localImageBytes(t, a, ids[0]) {
+		t.Fatalf("the derivatives hold %d bytes; the test needs more than the floor plus one", held)
+	}
+
+	a.releaseOwnersIdleMemory()
+
+	if _, err := a.localImages().Open(ids[len(ids)-1]); err == nil {
+		t.Fatal("the release kept the coldest derivative past the idle floor")
+	}
+	localImageBytes(t, a, ids[0]) // the hottest stays servable
+}
+
+// localImageBytes reads a served local image's content, which also marks
+// it most recently used.
+func localImageBytes(t *testing.T, a *App, contentID string) int64 {
+	t.Helper()
+	content, err := a.localImages().Open(contentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n, err := io.Copy(io.Discard, content.Content)
+	if closeErr := content.Content.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

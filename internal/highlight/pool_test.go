@@ -103,8 +103,8 @@ func TestOversizedParsesAreNotPooled(t *testing.T) {
 	if res := Highlight(LangMarkdown, []byte(doc)); res.Incomplete {
 		t.Fatal("the markdown parse did not complete")
 	}
-	if parserPool.len() == 0 {
-		t.Fatal("a small injection in a large document pooled no parser")
+	if parserPool.len() == 0 || queryCursorPool.len() == 0 {
+		t.Fatalf("a small injection in a large document pooled %d parsers and %d query cursors, want both pooled", parserPool.len(), queryCursorPool.len())
 	}
 }
 
