@@ -67,6 +67,7 @@ require (
 	golang.org/x/sys v0.49.0
 	golang.org/x/text v0.43.0
 	modernc.org/libc v1.80.1
+	modernc.org/memory v1.12.1
 	modernc.org/sqlite v1.63.0
 	mvdan.cc/sh/v3 v3.12.0
 	tailscale.com v1.104.1
@@ -298,7 +299,6 @@ require (
 	honnef.co/go/tools v0.8.1 // indirect
 	howett.net/plist v1.0.2-0.20250314012144-ee69052608d9 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
-	modernc.org/memory v1.12.1 // indirect
 )
 
 tool github.com/wailsapp/wails/v3/cmd/wails3
@@ -357,7 +357,10 @@ tool github.com/wailsapp/wails/v3/cmd/wails3
 //     ProcessFailed rebuild-upgrade and budget-exhaustion recovery.
 replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261202161859-fb68bef6a102
 
-// Local patch on top of modernc.org/memory v1.12.1: Darwin uses
+// Local patch on top of modernc.org/memory v1.12.1
+// (https://gitlab.com/cznic/memory/-/work_items/6): Darwin uses
 // MADV_FREE_REUSABLE / MADV_FREE_REUSE instead of MADV_DONTNEED so pooled
-// regions past the 4 MiB hot window drop out of macOS phys_footprint.
+// regions past the hot window drop out of macOS phys_footprint, the hot window
+// is bounded globally across size classes, and Store.ReleaseIdleMemory can
+// trim retained regions while idle.
 replace modernc.org/memory v1.12.1 => ./third_party/modernc-memory

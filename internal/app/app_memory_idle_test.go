@@ -442,6 +442,7 @@ func TestAppMemoryIdleReleaseTrimsTheImageAndImportOwners(t *testing.T) {
 func TestAppMemoryIdleReleaseTrimsLocalImages(t *testing.T) {
 	t.Parallel()
 	a := &App{} // no configDir: derivatives stay in memory
+	t.Cleanup(a.localImages().Close)
 	workspace := t.TempDir()
 	rng := rand.New(rand.NewPCG(1, 2))
 	ids := make([]string, 4)

@@ -6,6 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"modernc.org/libc"
+	"modernc.org/memory"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ReleaseIdleMemory returns the SQLite memory the store holds for work that
@@ -24,9 +28,10 @@ import (
 // (stmtCacheConn.releaseUnused), so a call keeps the statements of the
 // activity since the previous one, and a second call with no activity
 // between finalizes them too. Then PRAGMA shrink_memory on the writer frees
-// the unpinned pages of the page cache. modernc.org/sqlite builds SQLite
-// with SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages share one
-// cache and the pragma frees the read connections' unpinned pages too.
+// the unpinned pages of the page cache, and trimSQLiteAllocator trims
+// modernc.org/memory's retained empty regions back to the OS. modernc.org/sqlite
+// builds SQLite with SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages
+// share one cache and the pragma frees the read connections' unpinned pages too.
 //
 // A store whose file a restore or the incremental-vacuum conversion owns is
 // not idle; the call then trims nothing and returns nil.
@@ -60,6 +65,7 @@ func (s *Store) ReleaseIdleMemory(ctx context.Context) error {
 		if err := writer.Close(); err != nil {
 			errs = append(errs, fmt.Errorf("return the writer: %w", err))
 		}
+		trimSQLiteAllocator()
 	}
 	if err := errors.Join(errs...); err != nil {
 		return fmt.Errorf("store: release idle memory: %w", err)
@@ -99,6 +105,20 @@ func releaseIdleReaders(ctx context.Context, read *sql.DB) error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// trimSQLiteAllocator asks modernc.org/memory to trim its retained empty
+// regions once the next region release runs under modernc.org/libc's
+// allocator lock, then triggers a single dedicated-page (>16 KiB) allocation
+// and free through SQLite so the trim executes synchronously and race-free.
+func trimSQLiteAllocator() {
+	tls := libc.NewTLS()
+	defer tls.Close()
+	p := sqlite3.Xsqlite3_malloc64(tls, 32<<10)
+	memory.RequestIdleTrim()
+	if p != 0 {
+		sqlite3.Xsqlite3_free(tls, p)
+	}
 }
 
 // trimConn finalizes conn's statements unused since the previous trim and,

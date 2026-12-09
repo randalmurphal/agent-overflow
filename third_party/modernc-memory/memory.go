@@ -70,6 +70,7 @@ import (
 	"fmt"
 	"math/bits"
 	"os"
+	"sync/atomic"
 	"unsafe"
 )
 
@@ -119,9 +120,20 @@ type Allocator struct {
 	freed     map[int][]uintptr    // empty regions retained for reuse, keyed by region size
 	freedSize int                  // total bytes in freed
 	cold      map[int]int          // the bottom cold[size] regions of freed[size] are decommitted
+	hotSize   int                  // total committed (non-cold) bytes in freed across all size classes
+	hotSeq    uint64               // monotonic counter for LRU hot-class eviction
+	hotUse    map[int]uint64       // last hotSeq a size class retained or reused a region
+	trimEpoch uint64               // last observed idleTrimEpoch
 	live      int                  // bytes mapped and not in freed
 	hiLive    int                  // high-water mark of live
 }
+
+var idleTrimEpoch atomic.Uint64
+
+// RequestIdleTrim requests that every Allocator trim its retained empty
+// regions on its next region release (while its caller holds whatever lock
+// guards the Allocator). Safe to call concurrently with any Allocator.
+func RequestIdleTrim() { idleTrimEpoch.Add(1) }
 
 // maxFreedSize returns the bound on the total bytes retained in
 // a.freed: a fixed floor plus the high-water mark of the live mapping.
@@ -174,6 +186,7 @@ func (a *Allocator) mmap(size int) (uintptr /* *page */, error) {
 	size = mmapSize(size)
 	if s := a.freed[size]; len(s) != 0 {
 		p := s[len(s)-1]
+		wasCold := false
 		if canDecommit {
 			if c := a.cold[size]; c >= len(s) { // popping from the decommitted prefix
 				if err := recommit(p, size); err != nil {
@@ -181,10 +194,19 @@ func (a *Allocator) mmap(size int) (uintptr /* *page */, error) {
 				}
 
 				a.cold[size] = len(s) - 1
+				wasCold = true
 			}
 		}
 		a.freed[size] = s[:len(s)-1]
 		a.freedSize -= size
+		if canDecommit {
+			if !wasCold {
+				a.hotSize -= size
+			}
+			if size <= hotBytes {
+				a.touchHotClass(size)
+			}
+		}
 		a.addLive(size)
 		pg := (*page)(unsafe.Pointer(p))
 		pg.brk = 0
@@ -238,6 +260,7 @@ func (a *Allocator) reg(p uintptr, size int) uintptr {
 	}
 	if a.regs == nil {
 		a.regs = map[uintptr]struct{}{}
+		a.trimEpoch = idleTrimEpoch.Load()
 	}
 	(*page)(unsafe.Pointer(p)).size = size
 	a.regs[p] = struct{}{}
@@ -286,6 +309,15 @@ func (a *Allocator) unmap(p uintptr /* *page */) error {
 // the counters; Trim and Close return them to the OS.
 func (a *Allocator) release(p uintptr /* *page */) error {
 	size := (*page)(unsafe.Pointer(p)).size
+	if epoch := idleTrimEpoch.Load(); epoch != a.trimEpoch {
+		a.trimEpoch = epoch
+		a.live -= size
+		err := a.unmap(p)
+		if trimErr := a.Trim(); trimErr != nil && err == nil {
+			err = trimErr
+		}
+		return err
+	}
 	if a.canRetain(size) {
 		a.retain(p, size)
 		return nil
@@ -295,43 +327,74 @@ func (a *Allocator) release(p uintptr /* *page */) error {
 	return a.unmap(p)
 }
 
-// hotBytes is how much of the retained pool stays committed per size class.
-// 4 MiB costs nothing measurable against not decommitting at all (speedtest1
-// and production simulations) while returning the hoard above it.
+// hotBytes is how much of the retained pool stays committed globally across
+// all size classes combined. Keeping a global cap rather than per-class 4 MiB
+// prevents multi-class SQLite workloads from hoarding 24-52+ MiB hot while
+// keeping active working sets (especially 64 KiB slabs) completely hot.
+// Regions larger than hotBytes are decommitted immediately on retain.
 const hotBytes = 4 << 20
+
+func (a *Allocator) touchHotClass(size int) {
+	a.hotSeq++
+	if a.hotUse == nil {
+		a.hotUse = map[int]uint64{}
+	}
+	a.hotUse[size] = a.hotSeq
+}
 
 // retain puts the empty size-byte region at p into a.freed.
 func (a *Allocator) retain(p uintptr, size int) {
 	if a.freed == nil {
 		a.freed = map[int][]uintptr{}
 	}
-	a.freed[size] = append(a.freed[size], p)
+	s := append(a.freed[size], p)
+	a.freed[size] = s
 	a.freedSize += size
 	a.live -= size
 	if !canDecommit {
 		return
 	}
-
-	// Keep the newest hotBytes worth of this class committed: those are the
-	// regions a churning workload takes straight back, where decommitting only
-	// buys a page fault. What falls out of that window is hoard - it is holding
-	// a resident set the workload has stopped using - so hand its pages back
-	// while keeping the mapping.
-	//
-	// a.cold counts the stack's already-decommitted bottom, so only a region
-	// newly falling out of the hot window pays a syscall: a pool oscillating
-	// around the boundary would otherwise re-madvise the same region on every
-	// retain.
-	hot := hotBytes / size
-	if hot < 1 {
-		hot = 1
+	if a.cold == nil {
+		a.cold = map[int]int{}
 	}
-	if s := a.freed[size]; len(s)-a.cold[size] > hot {
-		if a.cold == nil {
-			a.cold = map[int]int{}
+
+	// A region larger than the entire global hot budget is never kept hot;
+	// decommit it immediately instead of evicting active smaller classes.
+	// Every prior region of this class was also decommitted on retain, so
+	// cold[size] == len(s)-1 and p is at index cold[size].
+	if size > hotBytes {
+		decommit(p, size)
+		a.cold[size] = len(s)
+		return
+	}
+
+	a.hotSize += size
+	a.touchHotClass(size)
+
+	// Keep the newest hotBytes worth of pooled regions committed across all
+	// size classes combined. When the global hot budget is exceeded, decommit
+	// the oldest hot region from the least-recently-used class (breaking ties
+	// toward larger regions so 64 KiB slabs stay hot longest).
+	for a.hotSize > hotBytes {
+		victimSize := 0
+		var victimSeq uint64
+		for sz, stack := range a.freed {
+			if len(stack) <= a.cold[sz] {
+				continue
+			}
+			seq := a.hotUse[sz]
+			if victimSize == 0 || seq < victimSeq || (seq == victimSeq && sz > victimSize) {
+				victimSize = sz
+				victimSeq = seq
+			}
 		}
-		decommit(s[a.cold[size]], size)
-		a.cold[size]++
+		if victimSize == 0 {
+			break
+		}
+		c := a.cold[victimSize]
+		decommit(a.freed[victimSize][c], victimSize)
+		a.cold[victimSize] = c + 1
+		a.hotSize -= victimSize
 	}
 }
 
@@ -634,6 +697,9 @@ func (a *Allocator) Trim() (err error) {
 	a.freed = nil
 	a.freedSize = 0
 	a.cold = nil
+	a.hotSize = 0
+	a.hotUse = nil
+	a.hiLive = a.live
 	return err
 }
 

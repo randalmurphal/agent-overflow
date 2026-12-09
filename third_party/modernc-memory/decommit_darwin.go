@@ -3,8 +3,10 @@
 // license that can be found in the LICENSE file.
 
 // Local patch on top of upstream modernc.org/memory v1.12.1.
+// Upstream issue: https://gitlab.com/cznic/memory/-/work_items/6
 // Remove this vendored copy and the go.mod replace directive once upstream
-// adopts MADV_FREE_REUSABLE / MADV_FREE_REUSE on Darwin.
+// adopts MADV_FREE_REUSABLE / MADV_FREE_REUSE on Darwin and bounded
+// multi-class hot retention + idle trimming.
 
 //go:build darwin
 
