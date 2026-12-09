@@ -8,7 +8,7 @@ import { replaceAllThreads } from '../../stores/threads.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { makeSettings } from '../../../test/helpers/settings';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { projectTurnStarted } from '../../stores/threadStatuses.svelte';
 import { runInterrupt } from '../../stores/threadInterrupt.svelte';
 import { isThreadInterruptPending } from '../../stores/threadInterruptState.svelte';
@@ -128,7 +128,6 @@ describe('dispatchSend', () => {
     },
   ])('leaves the text to the assistant\'s $case', async ({ code, message }) => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    resetToastsForTest();
     setBindingMock('SendMessageWithOptions', async () => {
       throw new TransportError(code, message);
     });

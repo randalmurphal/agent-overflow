@@ -51,7 +51,7 @@ import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { UsageBucket } from '../../stores/bindings';
 import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import {
   applyShellCommandEvent,
   dismissShellRun,
@@ -1217,7 +1217,6 @@ describe('<Composer>', () => {
   it.each(['while the delete is in flight', 'after the delete returns'])(
     'carries text typed during an empty-draft delete to the replacement thread, saving it %s',
     async (when) => {
-      resetToastsForTest();
       const pane = createThreadPane({ paneId: `cleanup-carry-${when}` });
       registerPaneForTest(`cleanup-carry-${when}`, pane);
       const project = makeProject({ id: `project-cleanup-carry-${when}` });
@@ -1274,7 +1273,6 @@ describe('<Composer>', () => {
   );
 
   async function startEmptyDraftCleanup(name: string, remove: (threadId: string) => Promise<boolean>) {
-    resetToastsForTest();
     const pane = createThreadPane({ paneId: name });
     registerPaneForTest(name, pane);
     const project = makeProject({ id: `project-${name}` });
@@ -1436,7 +1434,6 @@ describe('<Composer>', () => {
 
   describe('a new thread another screen erases', () => {
     async function openSharedDraft(name: string) {
-      resetToastsForTest();
       const row = makeTestThread({ id: `${name}-shared`, isDraft: true, projectId: `project-${name}`, projectPath: '/repo', workspacePath: '/repo', mode: 'chat' });
       const replacement = makeTestThread({ id: `${name}-own`, isDraft: true, projectId: row.projectId, projectPath: '/repo', workspacePath: '/repo', mode: 'chat' });
       const pane = await buildPane(row, [], name);

@@ -72,6 +72,7 @@ import { onBackendStatusChange } from './transportStatus.svelte';
 import { ignoreRejection } from '../utils/ignoreFailure';
 import { onTrackerSetupUpdated } from './trackerBoardEvents';
 import { createTrackerHolds, type TrackerHold } from './trackerHolds.svelte';
+import { createStore } from '../utils/store.svelte';
 import type { Regroups } from './statusMarkGroup';
 
 /** A held read: its answer, whether it is the stored one, its failure. */
@@ -293,13 +294,14 @@ class HeldForgeAccounts extends HeldRead<ForgeAccountsView> {
 
 // None leaves with its computer: an entry goes when its last holder
 // releases it.
-const setups = createTrackerHolds<string, HeldSetup>();
-const forgeAccounts = createTrackerHolds<string, HeldForgeAccounts>();
-const statuses = createTrackerHolds<string, HeldStatuses>();
-const paces = createTrackerHolds<string, HeldPace>();
-const fields = createTrackerHolds<string, HeldSiteFields>();
-const checks = createTrackerHolds<string, HeldTicketCheck>();
-const supports = createTrackerHolds<string, HeldSupport>();
+const store = createStore();
+const setups = store.collection(createTrackerHolds<string, HeldSetup>());
+const forgeAccounts = store.collection(createTrackerHolds<string, HeldForgeAccounts>());
+const statuses = store.collection(createTrackerHolds<string, HeldStatuses>());
+const paces = store.collection(createTrackerHolds<string, HeldPace>());
+const fields = store.collection(createTrackerHolds<string, HeldSiteFields>());
+const checks = store.collection(createTrackerHolds<string, HeldTicketCheck>());
+const supports = store.collection(createTrackerHolds<string, HeldSupport>());
 
 /** A project's setup as a surface shows it. */
 export interface TrackerSetupState {
@@ -720,7 +722,7 @@ export interface ForgeAccountsState {
   readonly saving: ReadonlySet<string>;
 }
 
-const NO_SAVING: ReadonlySet<string> = new Set();
+const NO_SAVING: ReadonlySet<string> = Object.freeze(new Set<string>());
 const NO_FORGE_ACCOUNTS: ForgeAccountsState = { view: null, error: null, reading: false, saving: NO_SAVING };
 
 /** The forge accounts of `connection` on `backend` as held. Reactive. */
@@ -780,12 +782,3 @@ onBackendStatusChange((backend, status) => {
   }
 });
 
-export function resetTrackerSetupForTest(): void {
-  setups.clear();
-  statuses.clear();
-  paces.clear();
-  fields.clear();
-  checks.clear();
-  supports.clear();
-  forgeAccounts.clear();
-}

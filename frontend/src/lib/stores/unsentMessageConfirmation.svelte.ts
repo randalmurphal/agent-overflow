@@ -13,15 +13,21 @@
  * once at the app root and settles whatever is pending.
  */
 
+import { createStore } from '../utils/store.svelte';
+
 interface PendingUnsentMessage {
   resolve: (restore: boolean) => void;
 }
 
-let pending: PendingUnsentMessage | null = $state(null);
+const store = createStore();
+const pending = store.raw<PendingUnsentMessage | null>(() => null);
+// A torn-down page leaves no asker hanging: the open question settles as
+// "leave it".
+store.onReset(() => pending.current?.resolve(false));
 
 /** True while the question is on screen. */
 export function hasPendingUnsentMessageConfirmation(): boolean {
-  return pending !== null;
+  return pending.current !== null;
 }
 
 /**
@@ -34,9 +40,9 @@ export function hasPendingUnsentMessageConfirmation(): boolean {
  * behind the text the newer answer is about.
  */
 export function confirmUnsentMessageRestore(): Promise<boolean> {
-  const previous = pending;
+  const previous = pending.current;
   const promise = new Promise<boolean>((resolve) => {
-    pending = { resolve };
+    pending.current = { resolve };
   });
   previous?.resolve(false);
   return promise;
@@ -44,13 +50,7 @@ export function confirmUnsentMessageRestore(): Promise<boolean> {
 
 /** Settle the open question. No-op when nothing is pending. */
 export function resolveUnsentMessageConfirmation(restore: boolean): void {
-  const current = pending;
-  pending = null;
+  const current = pending.current;
+  pending.current = null;
   current?.resolve(restore);
-}
-
-export function resetUnsentMessageConfirmationForTest(): void {
-  const current = pending;
-  pending = null;
-  current?.resolve(false);
 }

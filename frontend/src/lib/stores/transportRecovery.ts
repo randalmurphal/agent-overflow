@@ -6,10 +6,15 @@ import type { BackendKey } from '../transport/backendKey';
 import { pendingItemEventsSettled } from './itemEventSettlement';
 import { DisconnectedError } from '../transport/wsClient';
 import { ignoreRejection } from '../utils/ignoreFailure';
+import { createStore } from '../utils/store.svelte';
 
 export type RecoveryPhase = 'start' | 'complete' | 'cancel';
 type Listener = (backend: BackendKey, phase: RecoveryPhase) => void;
+// Filled by other modules at their load, so a reset keeps it.
 const listeners = new Set<Listener>();
+// Mirrors the attached backends through the onBackendsChanged wiring below,
+// which outlives a reset: clearing it would orphan a live client's
+// subscription that nothing makes again.
 const subscriptions = new Map<BackendKey, () => void>();
 interface Recovery {
   pending: Set<Promise<unknown>>;
@@ -20,13 +25,21 @@ interface Recovery {
   /** The connection replaced an earlier one of the backend's client. */
   resumed: boolean;
 }
-const active = new Map<BackendKey, Recovery>();
+const store = createStore();
+const active = store.collection(new Map<BackendKey, Recovery>());
 
 function cancel(backend: BackendKey): void {
   const recovery = active.get(backend);
   active.delete(backend);
   recovery?.rejectReplay(new DisconnectedError('connection changed during conversation recovery'));
 }
+
+// A reset ends every recovery as a connection change does, so a read waiting
+// on its fence goes on; `complete` checks a recovery is still the backend's
+// before it publishes.
+store.onReset(() => {
+  for (const backend of active.keys()) cancel(backend);
+});
 
 function publish(backend: BackendKey, phase: RecoveryPhase): void {
   for (const listener of listeners) {

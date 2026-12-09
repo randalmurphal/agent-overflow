@@ -9,7 +9,7 @@ import type { GitStatus } from '../../../types/git';
 import { getBindingMock, setBindingMock } from '../../../../test/mocks/bindings-app';
 import {
   enterCreateBranchMode,
-  resetForTest as resetWorktreeIntent,
+  clearWorktreeIntent,
   setThreadEnvMode,
   worktreeIntentForThread,
 } from '../../../stores/worktreeIntent.svelte';
@@ -240,9 +240,9 @@ describe('<BranchPicker> tags', () => {
       [detachedAt(), 'detached at abc1234', 'Commit: abc1234'],
       [status(), 'main', 'Branch: main'],
     ] as const) {
-      resetWorktreeIntent();
       __seedGitStatusForTest('/repo', { ...at, hasChanges: true });
       const pane = await buildPane('');
+      clearWorktreeIntent(pane.thread!.id);
       mockLists();
       const view = await openWithTags(pane);
       const trigger = view.getByTestId('branch-picker-trigger');

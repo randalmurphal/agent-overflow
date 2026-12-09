@@ -29,12 +29,10 @@ import {
 import {
   getWorkflowsHomeGroups,
   isWorkflowRecentOpen,
-  resetWorkflowsHomeForTest,
   toggleWorkflowRecent,
 } from './workflowsHome.svelte';
 import {
   getWorkflowProjectFilter,
-  resetWorkflowsOverlayForTest,
   setWorkflowProjectFilter,
 } from './workflowsOverlay.svelte';
 import { getToasts, removeToast } from './toast.svelte';
@@ -451,7 +449,6 @@ describe('workflowRuns store', () => {
   });
 
   it('resets workflowsHome derived cache on idle trim only when the overlay is unmounted', async () => {
-    resetWorkflowsHomeForTest();
     overlayBindings([item('run-1')]);
     const release = retainWorkflowOverlay();
     await loadWorkflowsOverlayData(['p1']);
@@ -466,12 +463,9 @@ describe('workflowRuns store', () => {
     trimColdCaches();
     expect(getWorkflowCatalog('p1')).toBeUndefined();
     expect(getWorkflowsHomeGroups()[0]?.definitions ?? []).toEqual([]);
-    resetWorkflowsHomeForTest();
   });
 
   it('drops workflow runs, caches, orphan costs, filter state, and entityIndex hints for a deleted project without touching sibling projects or other computers', async () => {
-    resetWorkflowsOverlayForTest();
-    resetWorkflowsHomeForTest();
     const projectRow = (id: string): Project => ({
       id,
       name: id,
@@ -558,8 +552,6 @@ describe('workflowRuns store', () => {
     expect(getWorkflowProjectFilter()).toBe('');
     expect(isWorkflowRecentOpen('p1')).toBe(false);
     expect(isWorkflowRecentOpen('p2')).toBe(true);
-    resetWorkflowsOverlayForTest();
-    resetWorkflowsHomeForTest();
   });
 
   it('drops an in-flight unindexed workflow detail and keeps routing cleared when its project is deleted mid-flight', async () => {

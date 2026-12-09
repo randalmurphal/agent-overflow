@@ -1,4 +1,5 @@
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
+import { resetRegistry } from '../../test/resetRegistry';
 import { describe, expect, it } from 'vitest';
 import type { Thread } from '../types/models';
 import {
@@ -8,7 +9,6 @@ import {
   liveUsageSnapshotRevision,
   normalizeContextWindowForThread,
   recordLiveUsageSnapshot,
-  resetLiveUsageSnapshotsForTest,
   seedContextWindow,
 } from './threadContextWindow';
 
@@ -158,25 +158,35 @@ describe('threadContextWindow', () => {
     });
   });
 
-  it('tracks monotonic revisions across record/clear and releases entries on forget', () => {
-    resetLiveUsageSnapshotsForTest();
+  it('changes the revision on record/clear and releases entries on forget', () => {
     const thread = makeFixtureThread({ id: 't-rev', contextWindow: 100 });
-    expect(liveUsageSnapshotRevision('t-rev')).toBe(0);
+    const untouched = liveUsageSnapshotRevision('t-rev');
+    expect(untouched).toBe(liveUsageSnapshotRevision('t-other'));
 
     recordLiveUsageSnapshot('t-rev', '{"usedTokens":10,"maxTokens":100,"contextPercent":10}');
     const afterRecord = liveUsageSnapshotRevision('t-rev');
-    expect(afterRecord).toBeGreaterThan(0);
+    expect(afterRecord).not.toBe(untouched);
     expect(seedContextWindow(thread)?.usedTokens).toBe(10);
 
-    // Clearing keeps advancing the per-thread revision so an in-flight GetThread
+    // Clearing keeps changing the per-thread revision so an in-flight GetThread
     // started before a live reset sees the revision mismatch.
     clearLiveUsageSnapshot('t-rev');
     const afterClear = liveUsageSnapshotRevision('t-rev');
-    expect(afterClear).toBeGreaterThan(afterRecord);
+    expect(afterClear).not.toBe(afterRecord);
     expect(seedContextWindow(thread)?.usedTokens).toBe(0);
 
     // Forgetting on thread removal releases the revision map entry too.
     forgetLiveUsageSnapshot('t-rev');
-    expect(liveUsageSnapshotRevision('t-rev')).toBe(0);
+    expect(liveUsageSnapshotRevision('t-rev')).toBe(untouched);
+  });
+
+  it('matches no revision captured before a reset', async () => {
+    const before = liveUsageSnapshotRevision('t-rev');
+    recordLiveUsageSnapshot('t-other', '{"usedTokens":10,"maxTokens":100,"contextPercent":10}');
+    const recorded = liveUsageSnapshotRevision('t-other');
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    expect(liveUsageSnapshotRevision('t-rev')).not.toBe(before);
+    recordLiveUsageSnapshot('t-other', '{"usedTokens":10,"maxTokens":100,"contextPercent":10}');
+    expect(liveUsageSnapshotRevision('t-other')).not.toBe(recorded);
   });
 });

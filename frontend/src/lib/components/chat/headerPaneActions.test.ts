@@ -8,7 +8,7 @@ import { takeControlState, toggleTakeControl } from './headerPaneActions';
 import { companionForSource, installCompanionPanes } from '../../stores/companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
-import { resetToastsForTest, getToasts } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { OBSERVE_SCOPES, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { resetBindingMocks } from '../../../test/mocks/bindings-app';
@@ -23,13 +23,11 @@ describe('take control', () => {
   beforeEach(() => {
     resetBindingMocks();
     installCompanionPanes();
-    resetToastsForTest();
   });
 
   afterEach(() => {
     setMainPaneLayoutForTest();
     resetToLocalPage();
-    resetToastsForTest();
   });
 
   it('opens and closes the paired pane for a claude-tui thread, and reports it open', async () => {

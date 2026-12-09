@@ -13,6 +13,8 @@ import {
 import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { getToasts, removeToast } from './toast.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
+import { removeThread } from './threads.svelte';
 
 function clearToasts(): void {
   for (const toast of getToasts()) removeToast(toast.id);
@@ -94,5 +96,14 @@ describe('threadTitleGeneration', () => {
     applyThreadTitleGeneration(null);
     applyThreadTitleGeneration({ threadId: '', error: 'x' });
     expect(getToasts()).toEqual([]);
+  });
+
+  it('drops a removed thread\'s pending flag after the threads store restarts alone', async () => {
+    setBindingMock('RegenerateThreadTitle', async () => {});
+    await regenerateThreadTitle('t-restart');
+    expect(titleGenerationPending('t-restart')).toBe(true);
+    await restartSidebarStores('threads');
+    removeThread('t-restart');
+    expect(titleGenerationPending('t-restart')).toBe(false);
   });
 });

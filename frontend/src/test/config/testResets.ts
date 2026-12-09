@@ -78,9 +78,6 @@ export const POSTURE: readonly Step[] = [
   // every connection-gated store. A test that cares about an outage drives it.
   step<typeof TransportStatus, '__setTransportStatusForTest'>('src/lib/stores/transportStatus.svelte.ts', '__setTransportStatusForTest', (set) =>
     set({ status: 'connected', nextAttemptAt: null })),
-  // No socket in a unit test ever says hello; a test that needs one states
-  // it, and the next test starts without it.
-  step<typeof TransportStatus, '__setTransportHelloForTest'>('src/lib/stores/transportStatus.svelte.ts', '__setTransportHelloForTest', (set) => set(null)),
   // With no bootstrap fetch nothing resolves the page's grants, and scopes.ts
   // throws in test mode on a read before they resolve. Pin the embedded
   // webview's answer: the owner's own screen, every scope.
@@ -139,7 +136,6 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
 
 /** Reset-named exports that do not run by name, each with its reason. */
 export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
-  'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
   'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
   'src/lib/stores/terminalStore.svelte.ts#wiring': 'holds the warm-terminal evictor terminalWarmPool.ts installs when it loads, which it does not install again',
 };

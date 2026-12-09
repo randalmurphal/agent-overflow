@@ -38,7 +38,8 @@ import { PANE_NAV_COMMAND_IDS, TERMINAL_ESCAPE_COMMAND_IDS } from './paneNavComm
 import { getPaneLayoutItems, getPromotedPaneId, promotePane, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { applyBrowserCompanionState } from './browserCompanion.svelte';
 import { closeMessageSearch, isMessageSearchOpen } from './messageSearch.svelte';
-import { getToasts, resetToastsForTest } from './toast.svelte';
+import { getToasts } from './toast.svelte';
+import { dismissToasts } from '../../test/helpers/toasts';
 import {
   PANE_FIND_DETAIL_REGION,
   PANE_FIND_LIST_REGION,
@@ -619,7 +620,6 @@ describe('git push and pull commands', () => {
       const command = getCommand(id);
       if (!command) throw new Error(`${id} was not registered`);
 
-      resetToastsForTest();
       setBindingMock(binding, async () => {
         throw new TransportError('method_error', message, { detail: { ref: 'r1', method: binding, at: 1, chain } });
       });
@@ -627,7 +627,7 @@ describe('git push and pull commands', () => {
       await vi.waitFor(() => expect(getToasts()).toHaveLength(1));
       const direct = getToasts()[0]!.message;
 
-      resetToastsForTest();
+      dismissToasts();
       setBindingMock(binding, async () => {
         throw new DisconnectedError('socket closed');
       });

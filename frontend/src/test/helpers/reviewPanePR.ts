@@ -8,7 +8,7 @@ import { expect } from 'vitest';
 import ReviewPane from '../../lib/components/review/ReviewPane.svelte';
 import { makeStubPanelContext } from './panelContext';
 import { reinitAppStorageForTest } from '../../lib/stores/appStorage';
-import { resetToastsForTest } from '../../lib/stores/toast.svelte';
+import { dismissToasts } from './toasts';
 import { setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { commitList } from './commitList';
 import { __seedGitStatusForTest } from '../../lib/stores/gitStatusStore.svelte';
@@ -73,7 +73,7 @@ function patch(): string {
 export function resetReviewPanePR(): void {
   localStorage.clear();
   reinitAppStorageForTest();
-  resetToastsForTest();
+  dismissToasts();
   setBindingMock('GetGitStatus', async () => ({}));
   setBindingMock('UpdateThreadBranch', async () => []);
   setReviewDiffMock('OpenWorkspaceDiff', async () => patch());

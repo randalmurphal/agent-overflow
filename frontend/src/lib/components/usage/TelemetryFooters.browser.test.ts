@@ -7,11 +7,11 @@ import UsageModal from './UsageModal.svelte';
 import { stageBackend } from '../../../test/helpers/backends';
 import { __setTransportStatusForTest } from '../../stores/transportStatus.svelte';
 import { setSystemStats } from '../../stores/systemStats.svelte';
-import { resetTelemetryForTest, setTelemetrySelection } from '../../stores/telemetryComputers.svelte';
+import { setTelemetrySelection } from '../../stores/telemetryComputers.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { UsageBucket } from '../../stores/bindings';
 
-beforeEach(() => { resetTelemetryForTest(); __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null }); });
+beforeEach(() => { __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null }); });
 
 it.each([360, 1280])('fits multiple named computer stats and usage filters at %ipx', async (width) => {
   await page.viewport(width, 800);

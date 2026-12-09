@@ -14,6 +14,7 @@ import {
   PrepareThreadWorktree,
 } from './bindings';
 import { workspaceKeyForThread, workspaceRefForThread } from '../utils/workspaceKey';
+import { createStore } from '../utils/store.svelte';
 import { checkoutRef, currentCheckout } from '../utils/checkout';
 import { peekGitStatus, withCheckoutAnswer } from './gitStatusStore.svelte';
 import { warnLeftBehind } from './gitLeftBehind';
@@ -61,7 +62,8 @@ interface MaterializeWorktreeIntentOnThreadOptions extends WorktreePrepareCallba
 // One mutation per row. Confirm and send can race, and a double worktree cut
 // is not idempotent. Every caller awaits the same promise while its own UI
 // callback bracket remains balanced.
-const inFlight = new Map<string, Promise<Thread | null>>();
+const store = createStore();
+const inFlight = store.collection(new Map<string, Promise<Thread | null>>());
 
 async function withCallbacks<T>(
   callbacks: WorktreePrepareCallbacks,
@@ -125,9 +127,12 @@ function applyIntentToThread(
   if (existing) return existing;
 
   markWorktreeIntentApplying(threadId, true);
+  // Only the row's current mutation settles its slot: one a reset dropped
+  // must not clear the mark or the slot of a mutation begun after it.
   const run = runThreadMutation(opts).finally(() => {
-    markWorktreeIntentApplying(threadId, false);
+    if (inFlight.get(threadId) !== run) return;
     inFlight.delete(threadId);
+    markWorktreeIntentApplying(threadId, false);
   });
   inFlight.set(threadId, run);
   return run;
@@ -143,6 +148,7 @@ async function runThreadMutation(
   opts: MaterializeWorktreeIntentOnThreadOptions,
 ): Promise<Thread | null> {
   const { targetThread, intent } = opts;
+  const { signal } = store.lifetime;
   let updated: Thread | null = null;
   const mark = threadRowFrameMark();
   if (intent.mode === 'new-worktree' && intent.creatingBranch) {
@@ -188,7 +194,9 @@ async function runThreadMutation(
     warnLeftBehind(state);
     updated = (await GetThread(targetThread.id)) as Thread | null;
   }
-  if (!updated) return null;
+  // A reset since the call began ended this mutation: its answer must not
+  // clear the intent a mutation begun after the reset staged.
+  if (!updated || signal.aborted) return null;
 
   // The store may keep a row from a frame that arrived during the call, and
   // that frame can predate this write (a creation echo that trails its own
@@ -202,9 +210,4 @@ async function runThreadMutation(
     clearWorktreeIntent(opts.clearIntentThreadId ?? targetThread.id);
   }
   return updated;
-}
-
-/** Test isolation only. */
-export function resetWorktreeIntentMaterializeForTest(): void {
-  inFlight.clear();
 }

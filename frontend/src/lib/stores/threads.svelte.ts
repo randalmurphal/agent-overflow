@@ -34,6 +34,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { claimLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
 import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 import { settleCatalogAnswers } from './catalogLoad.svelte';
+import { createStore } from '../utils/store.svelte';
 
 type ThreadReadStatePatch = Partial<Pick<Thread, 'lastReadAt' | 'hasIncompleteTurn' | 'hasFailedTurn'>>;
 
@@ -42,7 +43,8 @@ type ThreadReadStatePatch = Partial<Pick<Thread, 'lastReadAt' | 'hasIncompleteTu
 // trap call to every field read of every row, and each thread event reads
 // all of them several times (lookups by id, the row transform, the catalog
 // write).
-let threads: readonly Thread[] = $state.raw([]);
+const store = createStore();
+const threads = store.raw<readonly Thread[]>(() => []);
 // The rows this store made. A row from outside is copied on its way in: a
 // caller may hand over a pane's reactive row, and the store's copy must
 // neither be that proxy nor change when the pane writes to it. The list is
@@ -58,7 +60,7 @@ function storeThreads(rows: readonly Thread[]): void {
     owned.add(row);
     next[i] = row;
   }
-  threads = import.meta.env.DEV ? Object.freeze(next) : next;
+  threads.current = import.meta.env.DEV ? Object.freeze(next) : next;
 }
 
 // Every write to the list passes here except dropThreadsForDetachedBackend,
@@ -67,18 +69,18 @@ function storeThreads(rows: readonly Thread[]): void {
 // takes its agent-only state with it. A computer detaching keeps that
 // state: its assistants are still assistants.
 function setThreads(rows: readonly Thread[]): void {
-  const before = threads;
+  const before = threads.current;
   storeThreads(oneCurrentThreadPerAssistant(before, rows));
   let currentThreadOf: Map<string, string> | null = null;
   for (const row of before) {
     if (!row.agentId) continue;
-    currentThreadOf ??= new Map(threads.flatMap((t) => (t.agentId ? [[t.agentId, t.id] as const] : [])));
+    currentThreadOf ??= new Map(threads.current.flatMap((t) => (t.agentId ? [[t.agentId, t.id] as const] : [])));
     if (currentThreadOf.get(row.agentId) === row.id) continue;
     // The wakes store reads this one, so it listens rather than being called.
     notifyStandingAgentEnded(row.id);
   }
 }
-const catalogWriter = computerCatalogWriter('threads', () => threads as Thread[], setThreads, (row) => threadBackend(row.id), { rowsAreValues: true });
+const catalogWriter = computerCatalogWriter('threads', () => threads.current as Thread[], setThreads, (row) => threadBackend(row.id), { rowsAreValues: true });
 
 /**
  * An assistant has one current thread. A handoff lists the new thread
@@ -129,9 +131,10 @@ onThreadOwnershipChanged((_id, previousBackend) => {
 // through getThreadLiveActivityAt; the durable row catches up on the
 // next full row sync.
 const liveActivityAt = createKeyedSignalRegistry<number>(0);
+store.onReset(() => liveActivityAt.reset());
 
 export function getThreads(): readonly Thread[] {
-  return threads;
+  return threads.current;
 }
 
 async function listThreadRows(): Promise<Thread[]> {
@@ -152,7 +155,7 @@ function threadRowOwner(row: Thread): BackendKey | undefined {
  * once and only from its current owner.
  */
 export function threadRowsWith(result: ComputerRows<Thread>): Thread[] {
-  return currentRows(retainUnavailableComputerRows(threads, result, threadRowOwner));
+  return currentRows(retainUnavailableComputerRows(threads.current, result, threadRowOwner));
 }
 
 // Every thread answer, on time, late or retried, merges with live local
@@ -202,12 +205,6 @@ export function replaceAllThreads(rows: Thread[]): void {
   liveActivityAt.reset();
 }
 
-/** Test-only: an empty catalog with no live-activity bumps. */
-export function resetThreadsForTest(): void {
-  setThreads([]);
-  liveActivityAt.reset();
-}
-
 export function prependThread(thread: Thread): void {
   catalogWriter.mutate(threadBackend(thread.id), (rows) => [thread, ...rows.filter((t) => t.id !== thread.id)]);
 }
@@ -254,7 +251,10 @@ export function prependThreadReply(reply: Thread, mark: number): Thread {
   return row;
 }
 
-let threadRemovedObservers: Array<(id: string) => void> = [];
+// Other modules' stores subscribe here and remove their observer at their
+// own reset, so this store's reset keeps the list: a restart of this store
+// alone must not drop an observer another store still holds.
+let threadRemovedObservers: ReadonlyArray<(id: string) => void> = [];
 
 /**
  * Run `observer` after every `removeThread`: the thread was deleted or
@@ -532,7 +532,7 @@ export function clearThreadGroupMembership(groupId: string): void {
   }
   // A group's members live on the group's computer; a read of it in flight
   // may carry members this client has not listed yet.
-  const backends = [threadGroupBackend(groupId), ...threads.filter((t) => t.groupId === groupId).map((t) => threadBackend(t.id))];
+  const backends = [threadGroupBackend(groupId), ...threads.current.filter((t) => t.groupId === groupId).map((t) => threadBackend(t.id))];
   catalogWriter.mutate(backends, (rows) => rows.map((t) => t.groupId === groupId
     ? { ...t, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined }
     : t));
@@ -566,8 +566,8 @@ export function dropThreadsForDetachedBackend(ids: readonly string[]): void {
     releaseThreadTerminalState(id);
   }
   const gone = new Set(ids);
-  const kept = threads.filter((t) => !gone.has(t.id));
-  if (kept.length !== threads.length) storeThreads(kept);
+  const kept = threads.current.filter((t) => !gone.has(t.id));
+  if (kept.length !== threads.current.length) storeThreads(kept);
 }
 
 onBackendDetached(({ threadIds }) => dropThreadsForDetachedBackend(threadIds));
@@ -589,18 +589,19 @@ export function assistantCurrentThread(agentId: string): Thread | undefined {
 // Every write replaces the list's array, so the index is rebuilt on the
 // first lookup after one. Reading `threads` keeps a reactive caller
 // subscribed to the list, as the scan it replaces did.
-let indexedRows: readonly Thread[] | null = null;
-let indexes = { byId: new Map<string, Thread>(), currentByAgent: new Map<string, Thread>() };
-function threadIndex(): typeof indexes {
-  const rows = threads;
-  if (rows === indexedRows) return indexes;
+// Written by readers, which can run inside a $derived, so not reactive.
+const indexedRows = store.value<readonly Thread[] | null>(() => null);
+const indexes = store.value(() => ({ byId: new Map<string, Thread>(), currentByAgent: new Map<string, Thread>() }));
+function threadIndex(): typeof indexes.current {
+  const rows = threads.current;
+  if (rows === indexedRows.current) return indexes.current;
   const byId = new Map<string, Thread>();
   const currentByAgent = new Map<string, Thread>();
   for (const row of rows) {
     byId.set(row.id, row);
     if (row.agentId && !currentByAgent.has(row.agentId)) currentByAgent.set(row.agentId, row);
   }
-  indexedRows = rows;
-  indexes = { byId, currentByAgent };
-  return indexes;
+  indexedRows.current = rows;
+  indexes.current = { byId, currentByAgent };
+  return indexes.current;
 }

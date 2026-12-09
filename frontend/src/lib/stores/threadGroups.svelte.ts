@@ -4,6 +4,7 @@ import { computerCatalog, retainUnavailableComputerRows, type CatalogPart, type 
 import { settleCatalogAnswers } from './catalogLoad.svelte';
 import { forgetThreadGroup, noteThreadGroup, threadGroupBackend } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
+import { createStore } from '../utils/store.svelte';
 // Thread groups: the named, collapsible sidebar rows that gather threads
 // of one project. Entity-keyed on the GROUP, not on the sidebar surface
 // that renders it — the tree builder, the context menus and the drop
@@ -25,8 +26,9 @@ import { collapseThreadList } from './sidebar.svelte';
 import type { ThreadGroup } from '../types/models';
 import type { ThreadGroupUpdateEvent } from '../types/events';
 
-let threadGroups: ThreadGroup[] = $state.raw([]);
-const catalogWriter = computerCatalogWriter('groups', () => threadGroups, (rows) => { threadGroups = rows; }, (row) => threadGroupBackend(row.id), { rowsAreValues: true });
+const store = createStore();
+const threadGroups = store.raw<ThreadGroup[]>(() => []);
+const catalogWriter = computerCatalogWriter('groups', () => threadGroups.current, (rows) => { threadGroups.current = rows; }, (row) => threadGroupBackend(row.id), { rowsAreValues: true });
 
 // Shared empty bucket so a project with no groups hands every reader the
 // same reference — an identity cutoff downstream can't be defeated by a
@@ -39,12 +41,13 @@ export const NO_GROUPS: readonly ThreadGroup[] = Object.freeze([]);
 // are element-identical. ProjectsSection / SidebarTreeList read this
 // per render, so a group write in project A must not re-mint project B's
 // array and wake its tree derived.
-let bucketSource: ThreadGroup[] | null = null;
-let buckets = new Map<string, readonly ThreadGroup[]>();
+// Written by readers, which can run inside a $derived, so not reactive.
+const bucketSource = store.value<ThreadGroup[] | null>(() => null);
+const buckets = store.value(() => new Map<string, readonly ThreadGroup[]>());
 
 function projectBuckets(): Map<string, readonly ThreadGroup[]> {
-  const all = threadGroups;
-  if (bucketSource === all) return buckets;
+  const all = threadGroups.current;
+  if (bucketSource.current === all) return buckets.current;
   const next = new Map<string, ThreadGroup[]>();
   for (const group of all) {
     if (!group.projectId) continue;
@@ -54,19 +57,19 @@ function projectBuckets(): Map<string, readonly ThreadGroup[]> {
   }
   const reconciled = new Map<string, readonly ThreadGroup[]>();
   for (const [projectId, bucket] of next) {
-    const prev = buckets.get(projectId);
+    const prev = buckets.current.get(projectId);
     const unchanged = prev !== undefined
       && prev.length === bucket.length
       && bucket.every((group, i) => prev[i] === group);
     reconciled.set(projectId, unchanged ? prev : bucket);
   }
-  bucketSource = all;
-  buckets = reconciled;
-  return buckets;
+  bucketSource.current = all;
+  buckets.current = reconciled;
+  return reconciled;
 }
 
 export function getThreadGroups(): readonly ThreadGroup[] {
-  return threadGroups;
+  return threadGroups.current;
 }
 
 /** The project's groups, in backend order. Stable identity while unchanged. */
@@ -76,7 +79,7 @@ export function getThreadGroupsForProject(projectId: string): readonly ThreadGro
 }
 
 export function getThreadGroupById(id: string): ThreadGroup | undefined {
-  return threadGroups.find((group) => group.id === id);
+  return threadGroups.current.find((group) => group.id === id);
 }
 
 /**
@@ -88,15 +91,15 @@ export function getThreadGroupById(id: string): ThreadGroup | undefined {
 export function dropThreadGroupsForDetachedBackend(ids: readonly string[]): void {
   if (ids.length === 0) return;
   const gone = new Set(ids);
-  const kept = threadGroups.filter((group) => !gone.has(group.id));
-  if (kept.length === threadGroups.length) return;
-  threadGroups = kept;
+  const kept = threadGroups.current.filter((group) => !gone.has(group.id));
+  if (kept.length === threadGroups.current.length) return;
+  threadGroups.current = kept;
 }
 
 onBackendDetached(({ threadGroupIds }) => dropThreadGroupsForDetachedBackend(threadGroupIds));
 
 function commitGroupRows(result: ComputerRows<ThreadGroup>): void {
-  threadGroups = retainUnavailableComputerRows(threadGroups, result, (row) => threadGroupBackend(row.id));
+  threadGroups.current = retainUnavailableComputerRows(threadGroups.current, result, (row) => threadGroupBackend(row.id));
   settleCatalogAnswers('groups', result.answered);
 }
 
@@ -184,23 +187,16 @@ export function applyThreadGroupUpdated(evt: ThreadGroupUpdateEvent): void {
  * row's position: the editor opens focused, and a keyed-each reorder moves
  * the row's DOM node, which blurs the input and blur commits the rename.
  */
-let pendingGroupRenameId = $state<string | null>(null);
+const pendingGroupRenameId = store.state<string | null>(() => null);
 
 export function requestGroupRename(groupId: string): void {
-  pendingGroupRenameId = groupId || null;
+  pendingGroupRenameId.current = groupId || null;
 }
 
 /** True once, for the group that asked. Clears the request. */
 export function consumePendingGroupRename(groupId: string): boolean {
-  if (!groupId || pendingGroupRenameId !== groupId) return false;
-  pendingGroupRenameId = null;
+  if (!groupId || pendingGroupRenameId.current !== groupId) return false;
+  pendingGroupRenameId.current = null;
   return true;
 }
 
-/** Test helper: drops every row and the bucket cache. */
-export function resetThreadGroupsForTest(): void {
-  threadGroups = [];
-  bucketSource = null;
-  buckets = new Map();
-  pendingGroupRenameId = null;
-}

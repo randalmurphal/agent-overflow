@@ -46,7 +46,7 @@ import { appStorageGet, appStorageSet } from './appStorage';
 import { getAttachedBackends } from './attachedBackends.svelte';
 import { trackersOn } from './trackers.svelte';
 import { scopeGrant, type Scope } from '../transport/scopes';
-
+import { createStore } from '../utils/store.svelte';
 
 const LAST_TOOL_KEY = 'tools:last';
 // Listed whatever this window's grants, so the row always has a tool to
@@ -75,9 +75,10 @@ function parseLastTool(raw: string | null): ToolPaneKind {
   return isToolKind(raw) ? raw : DEFAULT_TOOL;
 }
 
-let lastTool = $state<ToolPaneKind>(parseLastTool(appStorageGet(LAST_TOOL_KEY)));
+const store = createStore();
+const lastTool = store.state<ToolPaneKind>(() => parseLastTool(appStorageGet(LAST_TOOL_KEY)));
 
-const openedFromProject = new Map<ToolPaneKind, string | null>();
+const openedFromProject = store.collection(new Map<ToolPaneKind, string | null>());
 
 /** The project of the thread focused when the tool last opened, null when
  * none was. Not reactive: a tool reads it when its pane mounts. */
@@ -103,31 +104,32 @@ export function isToolOpen(kind: ToolPaneKind): boolean {
 
 /** The tool opened or focused last, persisted per client. */
 export function lastToolKind(): ToolPaneKind {
-  return lastTool;
+  return lastTool.current;
 }
 
 /** The sidebar's labelled tool: the focused tool pane, else the last used. */
 export function activeToolKind(): ToolPaneKind {
-  const kind = focusedToolKind() ?? lastTool;
+  const kind = focusedToolKind() ?? lastTool.current;
   return isToolAvailable(kind) ? kind : DEFAULT_TOOL;
 }
 
 /** Record use of a tool. ToolPane calls it whenever its pane takes focus. */
 export function noteToolUsed(kind: ToolPaneKind): void {
-  if (lastTool === kind) return;
-  lastTool = kind;
+  if (lastTool.current === kind) return;
+  lastTool.current = kind;
   appStorageSet(LAST_TOOL_KEY, kind);
 }
 
 /** Adopt the durable copy once appStorage hydration lands (App.svelte boot). */
 export function syncToolPanesFromAppStorage(): void {
-  lastTool = parseLastTool(appStorageGet(LAST_TOOL_KEY));
+  lastTool.current = parseLastTool(appStorageGet(LAST_TOOL_KEY));
 }
 
 /**
  * Settings is a layer over the pane strip, so a tool opened under it would be
  * invisible. Injected by the settings store at its module init, which keeps
- * the import one-way (settings → this module).
+ * the import one-way (settings → this module). Outlives a reset, as the
+ * settings store sets it only at its load.
  */
 let closeSettingsSurface: () => void = () => {};
 
@@ -136,6 +138,7 @@ export function setToolPaneOpenExclusion(closeSettings: () => void): void {
 }
 
 type ToolPaneClosedObserver = (kind: ToolPaneKind) => void;
+// Outlives a reset: workflowsOverlay.svelte.ts observes at its load.
 let closedObservers: readonly ToolPaneClosedObserver[] = [];
 
 /**
@@ -159,6 +162,8 @@ function notifyToolPaneClosed(kind: ToolPaneKind): void {
 // trail), so the `toolDetailOpen` command flag can gate its surface-dismissal
 // command: Escape and the phone's Back step back before they leave the pane.
 // Keyed by layout pane id; a pane with no probe has no detail step.
+// Outlives a reset: workflowsOverlay.svelte.ts registers its probe at its
+// load, and a pane's goes when it unmounts.
 const detailProbes = new Map<string, () => boolean>();
 
 /** Register a pane's probe. Returns a disposer that restores the previous one. */
@@ -178,11 +183,13 @@ export function focusedPaneDetailOpen(): boolean {
   return paneId !== null && (detailProbes.get(paneId)?.() ?? false);
 }
 
-let unsubscribeReplaced: (() => void) | null = null;
+const installed = store.value(() => false);
 
+/** Arms the replaced-in-place notice, once; App calls it at startup. */
 export function installToolPanes(): void {
-  unsubscribeReplaced?.();
-  unsubscribeReplaced = addToolPaneReplacedObserver((_paneId, kind) => notifyToolPaneClosed(kind));
+  if (installed.current) return;
+  installed.current = true;
+  store.lifetime.add(addToolPaneReplacedObserver((_paneId, kind) => notifyToolPaneClosed(kind)));
 }
 
 /**
@@ -313,11 +320,4 @@ export function closeToolPane(paneId: string): void {
 export function toggleTool(kind: ToolPaneKind): void {
   if (focusedToolKind() === kind) closeToolPane(toolPaneIdFor(kind));
   else openTool(kind);
-}
-
-export function resetToolPanesForTest(): void {
-  lastTool = DEFAULT_TOOL;
-  openedFromProject.clear();
-  unsubscribeReplaced?.();
-  unsubscribeReplaced = null;
 }

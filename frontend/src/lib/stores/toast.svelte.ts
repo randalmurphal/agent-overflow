@@ -24,15 +24,14 @@ interface Toast {
   text?: string;
 }
 
-let nextId = 0;
-
-let toasts = $state.raw<Toast[]>([]);
 const store = createStore();
+const nextId = store.value(() => 0);
+const toasts = store.raw<Toast[]>(() => []);
 /** Each toast's armed dismiss timer, by id, as its release. */
 const timers = store.collection(new Map<string, () => void>());
 
 export function getToasts(): Toast[] {
-  return toasts;
+  return toasts.current;
 }
 
 export function addToast(
@@ -46,8 +45,8 @@ export function addToast(
     const repeat = repeatOfShownError(message, undefined);
     if (repeat !== undefined) return repeat;
   }
-  const id = `toast-${++nextId}`;
-  toasts = [...toasts, { id, type, message, duration, action, captured }];
+  const id = `toast-${++nextId.current}`;
+  toasts.current = [...toasts.current, { id, type, message, duration, action, captured }];
   startTimer(id, duration);
   return id;
 }
@@ -90,7 +89,7 @@ export function addErrorToast(
 // showing it stays its full time from now; one the person is holding keeps
 // being held.
 function repeatOfShownError(message: string, reason: string | undefined): string | undefined {
-  const showing = toasts.find((toast) => toast.type === 'error' && toast.action === undefined && toast.text === undefined
+  const showing = toasts.current.find((toast) => toast.type === 'error' && toast.action === undefined && toast.text === undefined
     && toast.message === message && toast.captured?.report.reason === reason && toast.captured?.report.refusal === undefined);
   if (showing === undefined) return undefined;
   if (timers.has(showing.id)) {
@@ -103,7 +102,7 @@ function repeatOfShownError(message: string, reason: string | undefined): string
 // The toast already showing this refusal under this headline. It stays
 // until dismissed, so there is no delay to restart.
 function shownRefusal(message: string, refusal: string): string | undefined {
-  return toasts.find((toast) => toast.type === 'error' && toast.message === message
+  return toasts.current.find((toast) => toast.type === 'error' && toast.message === message
     && toast.captured?.report.refusal === refusal)?.id;
 }
 
@@ -115,7 +114,7 @@ function shownRefusal(message: string, refusal: string): string | undefined {
  */
 export function showToastText(id: string, message: string, text: string): void {
   holdToast(id);
-  toasts = toasts.map((toast) => toast.id === id ? { ...toast, message, text, duration: 0, action: undefined } : toast);
+  toasts.current = toasts.current.map((toast) => toast.id === id ? { ...toast, message, text, duration: 0, action: undefined } : toast);
 }
 
 /**
@@ -124,7 +123,7 @@ export function showToastText(id: string, message: string, text: string): void {
  * dismissed stays dismissed.
  */
 export function withdrawToastAction(id: string): void {
-  toasts = toasts.map((toast) => toast.id === id ? { ...toast, action: undefined } : toast);
+  toasts.current = toasts.current.map((toast) => toast.id === id ? { ...toast, action: undefined } : toast);
 }
 
 // An actionable failure may remain until retried or explicitly dismissed.
@@ -143,19 +142,11 @@ export function holdToast(id: string): void {
 
 /** Restart a held toast's full dismiss delay. */
 export function releaseToast(id: string): void {
-  const toast = toasts.find((t) => t.id === id);
+  const toast = toasts.current.find((t) => t.id === id);
   if (toast) startTimer(id, toast.duration);
 }
 
 export function removeToast(id: string): void {
   holdToast(id);
-  toasts = toasts.filter((t) => t.id !== id);
-}
-
-/** Test-only: no toasts, no dismiss timers, ids from the start. */
-export function resetToastsForTest(): void {
-  for (const release of timers.values()) release();
-  timers.clear();
-  toasts = [];
-  nextId = 0;
+  toasts.current = toasts.current.filter((t) => t.id !== id);
 }

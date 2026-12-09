@@ -1,13 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import { stageBackend, REMOTE_BACKEND_UUID } from '../../test/helpers/backends';
 import { setSelectedBackend } from './selectedBackend.svelte';
-import { resetTelemetryForTest, selectedTelemetryComputers, setTelemetrySelection, telemetrySelection, toggleTelemetryComputer } from './telemetryComputers.svelte';
+import { selectedTelemetryComputers, setTelemetrySelection, telemetrySelection, toggleTelemetryComputer } from './telemetryComputers.svelte';
 import { detachBackend } from '../transport/backends';
 import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
 import { setBackendIdentityFromBootstrap } from '../transport/backendIdentity';
-
-beforeEach(resetTelemetryForTest);
 
 describe('telemetry computer choices', () => {
   it('defaults usage to all computers and system stats to the local host, independent of thread selection', () => {

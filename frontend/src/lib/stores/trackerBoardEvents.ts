@@ -62,6 +62,8 @@ interface TrackerChannel<E> {
   gap(backend: BackendKey): Promise<void> | undefined;
 }
 
+// Each is filled by a store at its load and outlives a reset, as that
+// store's load-time wiring does.
 let boards: TrackerChannel<TrackerBoardEvent> | null = null;
 let tickets: TrackerChannel<TrackerIssueEvent> | null = null;
 // The weeks' store and the draft cards' store, each once it loads.
@@ -130,9 +132,11 @@ export function trackerBoardListsChanged(backend: BackendKey): void {
 }
 
 /** Runs `listener` on every `tracker:setup_updated` from a computer: some
- * project's tracker setup there changed as it is stored. */
-export function onTrackerSetupUpdated(listener: (backend: BackendKey) => void): void {
+ * project's tracker setup there changed as it is stored. The returned
+ * function stops it. */
+export function onTrackerSetupUpdated(listener: (backend: BackendKey) => void): () => void {
   setupUpdated.add(listener);
+  return () => { setupUpdated.delete(listener); };
 }
 
 /** A `tracker:setup_updated` frame from `backend`. */

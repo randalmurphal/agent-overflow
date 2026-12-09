@@ -13,7 +13,7 @@ import { closePaneFind, hasPaneFindProvider, isPaneFindOpen, openPaneFind } from
 import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createPane } from '../../stores/panes.svelte';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { forgetBackendEntities, forgetThread, noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
@@ -376,7 +376,6 @@ describe('<BrowserPane> find', () => {
 
 describe('<BrowserPane> tab lifecycle', () => {
   function resetAll(): void {
-    resetToastsForTest();
     setMainPaneLayoutForTest();
   }
 

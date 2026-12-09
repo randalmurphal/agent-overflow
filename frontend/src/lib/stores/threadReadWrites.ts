@@ -27,16 +27,19 @@
 // settle must not clear the second's claim. The newest claim's VALUE is
 // the one that wins, because it is the newest thing this client did.
 //
-// Plain module state, not a rune: it is read from the event fan-out while
+// A plain collection, not a rune: it is read from the event fan-out while
 // merging a row, never from a template, so a signal here would wake every
 // sidebar reader for a write nobody renders.
+
+import { createStore } from '../utils/store.svelte';
 
 interface ReadMarkerClaim {
   count: number;
   lastReadAt: number | undefined;
 }
 
-const claims = new Map<string, ReadMarkerClaim>();
+const store = createStore();
+const claims = store.collection(new Map<string, ReadMarkerClaim>());
 
 /**
  * Claim the read marker of `threadId` at `lastReadAt` for the duration of
@@ -99,9 +102,4 @@ export function pendingLocalReadMarker(
   const claim = claims.get(threadId);
   if (!claim) return { held: false, lastReadAt: undefined };
   return { held: true, lastReadAt: claim.lastReadAt };
-}
-
-/** Test-only. Drops a claim a torn-down component never released. */
-export function resetLocalReadMarkersForTest(): void {
-  claims.clear();
 }

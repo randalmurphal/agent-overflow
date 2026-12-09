@@ -50,6 +50,7 @@ import { readTrackerProjectBoardsOf } from './trackerProjectBoards.svelte';
 import { trackerBoardListsChanged } from './trackerBoardEvents';
 import { createTrackerHolds } from './trackerHolds.svelte';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 class HeldConnections {
   list = $state.raw<TrackerConnection[]>([]);
@@ -155,10 +156,11 @@ function listenForReturn(): () => void {
 
 // A computer's list goes when it is detached; the window's return is
 // listened for while any list is held.
-const held = createTrackerHolds<BackendKey, HeldConnections>({
+const store = createStore();
+const held = store.collection(createTrackerHolds<BackendKey, HeldConnections>({
   computerOf: (entry) => entry.backend,
   whileAnyHeld: listenForReturn,
-});
+}));
 
 /** What a computer answered when asked for its connections. */
 export type TrackerReadAnswer = 'none' | 'list' | 'older' | 'refused';
@@ -270,7 +272,3 @@ export function removeTrackerConnection(backend: BackendKey, id: string): Promis
 onBackendStatusChange((backend, status) => {
   if (status.status === 'connected') void held.get(backend)?.reconnected();
 });
-
-export function resetTrackerConnectionsForTest(): void {
-  held.clear();
-}

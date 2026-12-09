@@ -211,8 +211,8 @@ interface Live {
 /** Event IDs past which a patch is not read (trackerapp maxEventIssues). */
 const MAX_PATCH_IDS = 100;
 
-const NO_SECTIONS: ReadonlySet<string> = new Set();
-const NO_SECTION_ERRORS: ReadonlyMap<string, unknown> = new Map();
+const NO_SECTIONS: ReadonlySet<string> = Object.freeze(new Set<string>());
+const NO_SECTION_ERRORS: ReadonlyMap<string, unknown> = Object.freeze(new Map<string, unknown>());
 
 const FIRST_STATE: TrackerBoardState = {
   held: null, failure: null, readAt: 0, firstRead: false, ended: false, paging: NO_SECTIONS, sectionErrors: NO_SECTION_ERRORS,
@@ -231,14 +231,15 @@ export function isSubscriptionGone(err: unknown): boolean {
   return err instanceof TransportError && SUBSCRIPTION_GONE.has(err.code);
 }
 
-const lives = new Map<string, Live>();
+const store = createStore();
+const lives = store.collection(new Map<string, Live>());
 // Whether the pane shows each held board, before the window's own
 // visibility; kept across a re-subscribe.
-const shownByKey = new Map<string, boolean>();
+const shownByKey = store.collection(new Map<string, boolean>());
 // Whether a filter is on over each held board; kept across a re-subscribe.
-const filteredByKey = new Map<string, boolean>();
+const filteredByKey = store.collection(new Map<string, boolean>());
 // How many panes are on Backlog over each board; kept across a re-subscribe.
-const planHolds = new Map<string, number>();
+const planHolds = store.collection(new Map<string, number>());
 
 function planning(key: string): boolean {
   return (planHolds.get(key) ?? 0) > 0;
@@ -257,7 +258,7 @@ export function trackerBoardOnComputer(ref: Omit<TrackerBoardRef, 'projectId'>):
   return composeWorkspaceKey(ref.backend, `${ref.connection}\n${ref.board}`);
 }
 
-const store = createEntityStore<TrackerBoardState, TrackerBoardRef>({
+const entities = createEntityStore<TrackerBoardState, TrackerBoardRef>({
   name: 'trackerBoard',
   backendForKey: workspaceKeyBackend,
   source: subscribe,
@@ -271,6 +272,15 @@ const store = createEntityStore<TrackerBoardState, TrackerBoardRef>({
     shownByKey.delete(key);
     filteredByKey.delete(key);
   },
+});
+
+store.onReset(() => {
+  entities.resetForTest();
+  for (const live of lives.values()) {
+    live.aborted = true;
+    settleWaiters(live);
+  }
+  votes.resetForTest();
 });
 
 type SourceArgs = EntitySourceArgs<TrackerBoardState, TrackerBoardRef>;
@@ -496,7 +506,7 @@ async function run(live: Live): Promise<void> {
       if (err instanceof DisconnectedError) return;
       if (isSubscriptionGone(err)) {
         // The handle is gone on its computer: subscribe again.
-        store.invalidate(live.key);
+        entities.invalidate(live.key);
         return;
       }
       // Only a full or patch read fails here: a page read keeps its own.
@@ -739,7 +749,7 @@ export async function refreshTrackerBoard(key: string): Promise<void> {
   if (!live?.id || live.state.refreshing) return;
   update(live, { refreshing: true, refreshNotice: null });
   const notice = await requestTrackerRefresh(live.ref.backend, live.id);
-  if (notice?.kind === 'failed' && isSubscriptionGone(notice.error)) store.invalidate(live.key);
+  if (notice?.kind === 'failed' && isSubscriptionGone(notice.error)) entities.invalidate(live.key);
   if (lives.get(key) !== live) return;
   const next: StateChange = { refreshing: false, refreshNotice: notice };
   releaseRetries(live, next);
@@ -766,7 +776,7 @@ export async function requestTrackerRefresh(backend: BackendKey, id: string): Pr
 /** Subscribes an ended board again: its computer lists it as openable
  * again. Nothing for a board that has not ended. */
 export function renewEndedTrackerBoard(key: string): void {
-  if (store.snapshot(key)?.ended) store.invalidate(key);
+  if (entities.snapshot(key)?.ended) entities.invalidate(key);
 }
 
 /** Drops what a Refresh answered. */
@@ -801,8 +811,7 @@ function handleVisibilityChange(): void {
   for (const live of lives.values()) vote(live);
 }
 
-const visibility = createStore();
-const watchVisibility = lazyVisibilityWatch(visibility, handleVisibilityChange);
+const watchVisibility = lazyVisibilityWatch(store, handleVisibilityChange);
 
 /** A surface's hold on a board until its release. */
 export interface TrackerBoardAttachment {
@@ -820,7 +829,7 @@ export interface TrackerBoardAttachment {
 export function attachTrackerBoard(ref: TrackerBoardRef, shown: boolean): TrackerBoardAttachment {
   const key = trackerBoardKey(ref);
   shownByKey.set(key, shown);
-  const handle = store.attach(key, ref);
+  const handle = entities.attach(key, ref);
   return {
     key,
     get current() {
@@ -833,15 +842,3 @@ export function attachTrackerBoard(ref: TrackerBoardRef, shown: boolean): Tracke
   };
 }
 
-export function resetTrackerBoardsForTest(): void {
-  store.resetForTest();
-  for (const live of lives.values()) {
-    live.aborted = true;
-    settleWaiters(live);
-  }
-  lives.clear();
-  shownByKey.clear();
-  filteredByKey.clear();
-  planHolds.clear();
-  votes.resetForTest();
-}

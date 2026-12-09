@@ -6,6 +6,7 @@ import { registerWatchedScopeSource, registerWatchedThreadSource, refreshWatched
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
 import { holdBackendRecovery } from './transportRecovery';
+import { createStore } from '../utils/store.svelte';
 
 export type TimelineMutation =
   | { kind: 'upsert'; items: Item[] }
@@ -32,7 +33,8 @@ export interface TimelineSurface {
   snapToReceived(): void;
 }
 
-const surfaces = new Set<TimelineSurface>();
+const store = createStore();
+const surfaces = store.collection(new Set<TimelineSurface>());
 registerWatchedThreadSource(() => Array.from(surfaces, surface => surface.threadId));
 registerWatchedScopeSource(function* () {
   for (const surface of surfaces) {

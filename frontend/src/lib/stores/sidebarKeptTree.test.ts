@@ -17,13 +17,13 @@ import { replicaDatabaseName } from '../replica/purge';
 import * as replicaSession from '../replica/session';
 import { __replicaSweepForTest, __resetReplicaForTest, initReplica, replicaCatalogStamp } from '../replica/session';
 import type { ProjectWithCounts, Thread, ThreadGroup } from '../types/models';
-import { resetCatalogLoadForTest } from './catalogLoad.svelte';
 import { CATALOG_WRITE_SPACING_MS } from './computerCatalogWriter';
 import { openCatalogReadsForTest } from './computerCatalogReads';
-import { getProjects, listProjectLocal, resetProjectsForTest } from './projects.svelte';
-import { catalogTreeListed, loadSidebarCatalogs, resetSidebarCatalogsForTest } from './sidebarCatalogs';
-import { getThreadGroups, resetThreadGroupsForTest } from './threadGroups.svelte';
-import { getThreads, removeThread, resetThreadsForTest } from './threads.svelte';
+import { getProjects, listProjectLocal } from './projects.svelte';
+import { catalogTreeListed, loadSidebarCatalogs } from './sidebarCatalogs';
+import { getThreadGroups } from './threadGroups.svelte';
+import { getThreads, removeThread } from './threads.svelte';
+import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
 
 installFakeIndexedDB();
 
@@ -37,12 +37,8 @@ function project(id: string): ProjectWithCounts {
 }
 const group = (id: string): ThreadGroup => ({ id, projectId: 'p1', name: id, createdAt: 0, updatedAt: 0 });
 
-function forgetSession(): void {
-  resetSidebarCatalogsForTest();
-  resetCatalogLoadForTest();
-  resetProjectsForTest();
-  resetThreadsForTest();
-  resetThreadGroupsForTest();
+async function forgetSession(): Promise<void> {
+  await restartSidebarStores('sidebarCatalogs', 'catalogLoad', 'projects', 'threads', 'threadGroups');
   __resetEntityIndexForTest();
 }
 
@@ -54,7 +50,7 @@ beforeEach(async () => {
     if (name) await new Promise<void>((resolve) => { const drop = indexedDB.deleteDatabase(name); drop.onsuccess = () => resolve(); });
   }
   await new Promise((resolve) => setTimeout(resolve, 0));
-  forgetSession();
+  await forgetSession();
   vi.spyOn(console, 'error').mockImplementation(() => {});
   // The writer's spacing passes on the fake clock.
   fakeTimeoutsBesideIndexedDB();
@@ -74,7 +70,7 @@ async function connect(): Promise<void> {
 /** Close the client and open it again with this computer asleep: only the replica holds its rows. */
 async function reopenAsleep(): Promise<void> {
   for (const list of LISTS) setBindingMock(list, offline);
-  forgetSession();
+  await forgetSession();
   await __replicaSweepForTest();
   __resetReplicaForTest();
   rememberIdentity(HOME_BACKEND, identity);

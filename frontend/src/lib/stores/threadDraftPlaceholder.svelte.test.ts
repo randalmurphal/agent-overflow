@@ -9,7 +9,6 @@ import { createThreadPane } from './thread.svelte';
 import { openEmptyPane } from './panes.svelte';
 import { wsClient } from '../transport/wsClient';
 import {
-  resetForTest as resetWorktreeIntent,
   setAttachBranch,
   setThreadEnvMode,
   worktreeIntentForThread,
@@ -87,47 +86,42 @@ describe('threadDraftPlaceholder', () => {
     // (no Thread points at them) but stay in the store until reset.
     // Verify startDraftPlaceholder cleans them up before staging the
     // next placeholder.
-    resetWorktreeIntent();
-    try {
-      const pane = createThreadPane();
-      const projectA: Project = {
-        id: 'p-1',
-        path: '/tmp/p1',
-        name: 'p1',
-        sortPosition: 0,
-        createdAt: 0,
-        updatedAt: 0,
-        archived: false,
-      };
-      const projectB: Project = {
-        ...projectA,
-        id: 'p-2',
-        path: '/tmp/p2',
-        name: 'p2',
-      };
+    const pane = createThreadPane();
+    const projectA: Project = {
+      id: 'p-1',
+      path: '/tmp/p1',
+      name: 'p1',
+      sortPosition: 0,
+      createdAt: 0,
+      updatedAt: 0,
+      archived: false,
+    };
+    const projectB: Project = {
+      ...projectA,
+      id: 'p-2',
+      path: '/tmp/p2',
+      name: 'p2',
+    };
 
-      pane.startDraftPlaceholder(projectA, 'chat');
-      const firstPlaceholder = pane.thread;
-      expect(firstPlaceholder).not.toBeNull();
-      expect(draftPlaceholderProjectId(firstPlaceholder!.id)).toBe(projectA.id);
+    pane.startDraftPlaceholder(projectA, 'chat');
+    const firstPlaceholder = pane.thread;
+    expect(firstPlaceholder).not.toBeNull();
+    expect(draftPlaceholderProjectId(firstPlaceholder!.id)).toBe(projectA.id);
 
-      setThreadEnvMode(firstPlaceholder!, 'new-worktree');
-      setAttachBranch(firstPlaceholder!, 'feature/x');
+    setThreadEnvMode(firstPlaceholder!, 'new-worktree');
+    setAttachBranch(firstPlaceholder!, 'feature/x');
 
-      expect(worktreeIntentForThread(firstPlaceholder!).attachBranch).toBe(
-        'feature/x',
-      );
+    expect(worktreeIntentForThread(firstPlaceholder!).attachBranch).toBe(
+      'feature/x',
+    );
 
-      pane.startDraftPlaceholder(projectB, 'chat');
-      expect(pane.thread?.id).not.toBe(firstPlaceholder!.id);
+    pane.startDraftPlaceholder(projectB, 'chat');
+    expect(pane.thread?.id).not.toBe(firstPlaceholder!.id);
 
-      // The intent stores key by thread.id — query against the prior
-      // placeholder thread to confirm the entries are gone.
-      expect(worktreeIntentForThread(firstPlaceholder!).mode).toBe('local');
-      expect(worktreeIntentForThread(firstPlaceholder!).attachBranch).toBe('');
-    } finally {
-      resetWorktreeIntent();
-    }
+    // The intent stores key by thread.id: query against the prior
+    // placeholder thread to confirm the entries are gone.
+    expect(worktreeIntentForThread(firstPlaceholder!).mode).toBe('local');
+    expect(worktreeIntentForThread(firstPlaceholder!).attachBranch).toBe('');
   });
 
   it('closes placeholder terminals when "+ New" replaces an unsent draft', () => {
@@ -430,36 +424,31 @@ describe('threadDraftPlaceholder', () => {
   });
 
   it('migrates worktree intent when an empty materialized draft returns to a placeholder', async () => {
-    resetWorktreeIntent();
-    try {
-      const pane = await buildPane(
-        makeThread({
-          id: 'materialized-draft',
-          projectId: 'p-1',
-          projectPath: '/tmp/project',
-          workspacePath: '/tmp/project',
-          mode: 'chat',
-          isDraft: true,
-        }),
-      );
+    const pane = await buildPane(
+      makeThread({
+        id: 'materialized-draft',
+        projectId: 'p-1',
+        projectPath: '/tmp/project',
+        workspacePath: '/tmp/project',
+        mode: 'chat',
+        isDraft: true,
+      }),
+    );
 
-      setThreadEnvMode(pane.thread!, 'new-worktree');
-      setAttachBranch(pane.thread!, 'feature/x');
-      expect(worktreeIntentForThread(pane.thread!).attachBranch).toBe(
-        'feature/x',
-      );
+    setThreadEnvMode(pane.thread!, 'new-worktree');
+    setAttachBranch(pane.thread!, 'feature/x');
+    expect(worktreeIntentForThread(pane.thread!).attachBranch).toBe(
+      'feature/x',
+    );
 
-      const oldThread = pane.thread!;
-      expect(pane.dematerializeEmptyDraftThread()).toBe(true);
-      expect(pane.thread?.id).not.toBe(oldThread.id);
-      expect(draftPlaceholderProjectId(pane.thread!.id)).toBe('p-1');
-      expect(worktreeIntentForThread(oldThread).mode).toBe('local');
-      expect(worktreeIntentForThread(pane.thread!).attachBranch).toBe(
-        'feature/x',
-      );
-    } finally {
-      resetWorktreeIntent();
-    }
+    const oldThread = pane.thread!;
+    expect(pane.dematerializeEmptyDraftThread()).toBe(true);
+    expect(pane.thread?.id).not.toBe(oldThread.id);
+    expect(draftPlaceholderProjectId(pane.thread!.id)).toBe('p-1');
+    expect(worktreeIntentForThread(oldThread).mode).toBe('local');
+    expect(worktreeIntentForThread(pane.thread!).attachBranch).toBe(
+      'feature/x',
+    );
   });
 
   it('builds the placeholder an emptied draft returns to from its settings alone, with nothing its row held', async () => {

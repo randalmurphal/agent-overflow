@@ -150,10 +150,11 @@ interface Week {
 
 const EMPTY: TrackerWeekState = { days: null, failure: null, readError: null, refreshing: false, receipts: [] };
 
-const weeks = new Map<string, Week>();
+const store = createStore();
+const weeks = store.collection(new Map<string, Week>());
 // The state each surface reads, by key: a week's reactive box.
-const states = new SvelteMap<string, TrackerWeekState>();
-let nextReceipt = 1;
+const states = store.collection(new SvelteMap<string, TrackerWeekState>());
+const nextReceipt = store.value(() => 1);
 
 export function trackerWeekKey(ref: TrackerWeekRef): string {
   return `${ref.backend}\n${ref.connection}\n${ref.author}\n${ref.monday}`;
@@ -402,7 +403,7 @@ export async function refreshTrackerWorklogDays(backend: string, connection: str
  * days; false when none does. */
 function receiptOnDays(backend: string, connection: string, author: string, days: readonly string[], sentence: string): boolean {
   const held = weeksOfDays(backend, connection, author, days).filter((w) => w.holders > 0);
-  const id = nextReceipt++;
+  const id = nextReceipt.current++;
   for (const week of held) setReceipts(week, [...week.receipts, { id, sentence, after: week.started }]);
   return held.length > 0;
 }
@@ -411,7 +412,7 @@ function receiptOnDays(backend: string, connection: string, author: string, days
 export const DRAFT_REREAD_DELAY_MS = 100;
 
 // The shown weeks a draft frame named since the last coalesced read.
-const draftChanged = new Set<Week>();
+const draftChanged = store.collection(new Set<Week>());
 const draftRereads = createRefreshScheduler({
   name: 'trackerTimeDraftRereads',
   delayMs: DRAFT_REREAD_DELAY_MS,
@@ -422,6 +423,7 @@ const draftRereads = createRefreshScheduler({
     for (const week of changed) void oweStoredRead(week);
   },
 });
+store.onReset(() => draftRereads.reset());
 
 takeTrackerTimeEntriesChannel({
   event(event, backend) {
@@ -446,8 +448,7 @@ function handleVisibilityChange(): void {
   for (const week of weeks.values()) settle(week);
 }
 
-const visibility = createStore();
-const watchVisibility = lazyVisibilityWatch(visibility, handleVisibilityChange);
+const watchVisibility = lazyVisibilityWatch(store, handleVisibilityChange);
 
 // The computer connected again: what it holds may have changed meanwhile.
 onBackendStatusChange((backend, status) => {
@@ -458,10 +459,3 @@ onBackendStatusChange((backend, status) => {
     else week.refreshedAt = 0;
   }
 });
-
-export function resetTrackerTimeForTest(): void {
-  weeks.clear();
-  states.clear();
-  draftChanged.clear();
-  draftRereads.reset();
-}

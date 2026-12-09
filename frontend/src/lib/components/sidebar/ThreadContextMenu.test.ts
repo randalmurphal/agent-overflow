@@ -19,7 +19,7 @@ import { getThreadById, replaceAllThreads } from '../../stores/threads.svelte';
 import { closeAssistantProjectsDialog, getAssistantProjectsAgentId } from '../../stores/newAssistant.svelte';
 import { getPreviousThreads } from '../../stores/assistantPastThreads.svelte';
 import { getPane } from '../../stores/panes.svelte';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { buildPane } from '../../../test/helpers/chat';
 import { noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -206,7 +206,6 @@ describe('<ThreadContextMenu> Archive Thread', () => {
   // not go to that pane.
   it('toasts a failed archive in a bulk archive that closed its own pane', async () => {
     await primeSettings({ confirmArchive: false });
-    resetToastsForTest();
     const first = makeFixtureThread({ id: 'thread-1' });
     replaceAllThreads([first, makeFixtureThread({ id: 'thread-2' })]);
     setBindingMock('ArchiveThread', async (id: string) => {
@@ -360,7 +359,6 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
   // refusal is a toast, not that pane's error.
   it('toasts a refused bulk delete and keeps the selection', async () => {
     await primeSettings({ confirmDelete: false });
-    resetToastsForTest();
     setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
     setBindingMock('DeleteThreads', async () => { throw new Error('delete refused'); });
     const first = makeFixtureThread({ id: 'thread-1' });

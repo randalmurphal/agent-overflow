@@ -26,7 +26,7 @@ import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { isMethodUnavailableError } from './transportStatus.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { hasPendingServiceUpdate } from './serviceUpdate.svelte';
-import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 export type { ReleaseSummary };
 
@@ -59,54 +59,59 @@ const checkFailedMessage = 'Could not check for updates.';
 /** How often an open page asks the release source again after the launch check. */
 export const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 
-const state = $state({
-  // supported is false on builds that can't self-update (dev builds) and on
-  // remote sessions, where the updater RPCs are `host`-scoped and no grant
-  // reaches them; the UI hides the section and the badge stays dark.
-  supported: true,
-  phase: 'idle' as UpdaterPhase,
-  currentVersion: '',
-  latestVersion: '',
-  releaseName: '',
-  releaseNotes: '',
-  written: 0,
-  total: 0,
-  error: '',
-  // waitingFor is what a 'waiting' restart waits for, in the backend's words.
-  waitingFor: '',
-  // waitingKind is 'terminals' when open terminals are all it waits for.
-  waitingKind: '',
-  canceling: false,
-  cancelError: '',
-  closingTerminals: false,
-  closeTerminalsError: '',
-  // lastApplyFailure mirrors the backend's boot-detected notice that the
-  // PREVIOUS session's staged update never got applied. It is backend-owned
-  // process-lifetime state, so this store copies whatever each check returns
-  // rather than latching it: that is what makes the notice both survive
-  // re-checks (the backend keeps returning it) and disappear the moment a
-  // check stops reporting it. Unlike `error` it is not a phase — it stays
-  // visible through checking / available / downloading alike.
-  lastApplyFailure: '',
+function initialState() {
+  return {
+    // supported is false on builds that can't self-update (dev builds) and on
+    // remote sessions, where the updater RPCs are `host`-scoped and no grant
+    // reaches them; the UI hides the section and the badge stays dark.
+    supported: true,
+    phase: 'idle' as UpdaterPhase,
+    currentVersion: '',
+    latestVersion: '',
+    releaseName: '',
+    releaseNotes: '',
+    written: 0,
+    total: 0,
+    error: '',
+    // waitingFor is what a 'waiting' restart waits for, in the backend's words.
+    waitingFor: '',
+    // waitingKind is 'terminals' when open terminals are all it waits for.
+    waitingKind: '',
+    canceling: false,
+    cancelError: '',
+    closingTerminals: false,
+    closeTerminalsError: '',
+    // lastApplyFailure mirrors the backend's boot-detected notice that the
+    // PREVIOUS session's staged update never got applied. It is backend-owned
+    // process-lifetime state, so this store copies whatever each check returns
+    // rather than latching it: that is what makes the notice both survive
+    // re-checks (the backend keeps returning it) and disappear the moment a
+    // check stops reporting it. Unlike `error` it is not a phase; it stays
+    // visible through checking / available / downloading alike.
+    lastApplyFailure: '',
 
-  // Version selection (the Other versions disclosure). Lazily populated by
-  // loadVersions the first time the user expands it — the common path only
-  // ever installs the latest and never pays for this list.
-  availableVersions: [] as ReleaseSummary[],
-  versionsLoaded: false,
-  versionsLoading: false,
-  versionsError: '',
-  // selectedTag is the release the Other versions picker will install. '' until the
-  // list loads, then defaulted to the latest stable. A specific (possibly
-  // older) tag here drives a by-tag download — the rollback path.
-  selectedTag: '',
-});
+    // Version selection (the Other versions disclosure). Lazily populated by
+    // loadVersions the first time the user expands it; the common path only
+    // ever installs the latest and never pays for this list.
+    availableVersions: [] as ReleaseSummary[],
+    versionsLoaded: false,
+    versionsLoading: false,
+    versionsError: '',
+    // selectedTag is the release the Other versions picker will install. '' until the
+    // list loads, then defaulted to the latest stable. A specific (possibly
+    // older) tag here drives a by-tag download, the rollback path.
+    selectedTag: '',
+  };
+}
 
-export type UpdateState = typeof state;
+const store = createStore();
+const state = store.state(initialState);
+
+export type UpdateState = ReturnType<typeof initialState>;
 
 /** getUpdateState returns the live reactive updater state. */
 export function getUpdateState(): UpdateState {
-  return state;
+  return state.current;
 }
 
 /**
@@ -122,19 +127,19 @@ export function getUpdateState(): UpdateState {
  * is not asked again.
  */
 export function hasPendingUpdate(): boolean {
-  return (state.supported && state.latestVersion !== '') || hasPendingServiceUpdate(state.supported);
+  return (state.current.supported && state.current.latestVersion !== '') || hasPendingServiceUpdate(state.current.supported);
 }
 
 // errorFromCheck is whether the current 'error' phase came from a release
 // check. A background check may replace that error with its own answer. An
 // error from a download or a restart stays until the user acts on it. fail is
 // the only writer of the 'error' phase, so the two cannot disagree.
-let errorFromCheck = false;
+const errorFromCheck = store.value(() => false);
 
 function fail(message: string, fromCheck = false): void {
-  state.phase = 'error';
-  state.error = message;
-  errorFromCheck = fromCheck;
+  state.current.phase = 'error';
+  state.current.error = message;
+  errorFromCheck.current = fromCheck;
 }
 
 /** isDownloadInFlight reports whether the phase is one of the active
@@ -172,16 +177,16 @@ export function runUpdateCheck(): Promise<void> {
 }
 
 // newestCheck settles once the newest check has applied or dropped its answer.
-let newestCheck: Promise<void> = Promise.resolve();
+const newestCheck = store.value<Promise<void>>(() => Promise.resolve());
 
 function startCheck(background: boolean): Promise<void> {
-  newestCheck = check(background);
-  return newestCheck;
+  newestCheck.current = check(background);
+  return newestCheck.current;
 }
 
-// checkSeq numbers the checks so a reply applies only while its check is the
-// newest one.
-let checkSeq = 0;
+// The newest check's identity: a reply applies only while its check is the
+// newest one, and a reset leaves every earlier check stale.
+const latestCheck = store.value<object | null>(() => null);
 
 /**
  * check runs one release check. A background check is the repeating one
@@ -201,11 +206,11 @@ async function check(background: boolean): Promise<void> {
   // most here: a re-check would re-resolve the same release and flip the phase
   // back to 'available', dropping the user from "Restart to update" to
   // "Download" even though the staged build is still valid and waiting.
-  if (isUpdateFlowBusy(state.phase)) {
+  if (isUpdateFlowBusy(state.current.phase)) {
     return;
   }
   // The error of a download or a restart is the user's to read.
-  if (background && state.phase === 'error' && !errorFromCheck) {
+  if (background && state.current.phase === 'error' && !errorFromCheck.current) {
     return;
   }
   if (!hasScope('host')) {
@@ -213,30 +218,31 @@ async function check(background: boolean): Promise<void> {
     return;
   }
   if (!background) {
-    state.phase = 'checking';
-    state.error = '';
+    state.current.phase = 'checking';
+    state.current.error = '';
   }
-  const seq = ++checkSeq;
-  const startedIn = state.phase;
+  const token = {};
+  latestCheck.current = token;
+  const startedIn = state.current.phase;
   // A reply is stale once a newer check started or the phase moved on under
   // it: a download the user started, or a flow event from the backend. What
   // moved the phase owns it.
-  const stale = () => seq !== checkSeq || state.phase !== startedIn;
+  const stale = () => latestCheck.current !== token || state.current.phase !== startedIn;
   try {
     const result = await CheckForUpdate();
     if (stale()) return;
-    state.currentVersion = result.currentVersion;
+    state.current.currentVersion = result.currentVersion;
     if (!result.supported) {
       markUnsupported();
       return;
     }
-    state.supported = true;
-    state.lastApplyFailure = result.lastApplyFailure ?? '';
+    state.current.supported = true;
+    state.current.lastApplyFailure = result.lastApplyFailure ?? '';
     if (result.restartingTo) {
       // A restart handed off before this page loaded: the process is about
       // to be replaced, so nothing may be offered again.
-      state.latestVersion = result.restartingTo;
-      state.phase = 'restarting';
+      state.current.latestVersion = result.restartingTo;
+      state.current.phase = 'restarting';
       return;
     }
     if (result.restartWaitingFor) {
@@ -257,17 +263,17 @@ async function check(background: boolean): Promise<void> {
       fail(userFacingError(result.checkError, checkFailedMessage), true);
       return;
     }
-    state.error = '';
+    state.current.error = '';
     if (result.available) {
-      state.latestVersion = result.latestVersion ?? '';
-      state.releaseName = result.releaseName ?? '';
-      state.releaseNotes = result.releaseNotes ?? '';
-      state.phase = 'available';
+      state.current.latestVersion = result.latestVersion ?? '';
+      state.current.releaseName = result.releaseName ?? '';
+      state.current.releaseNotes = result.releaseNotes ?? '';
+      state.current.phase = 'available';
     } else {
-      state.latestVersion = '';
-      state.releaseName = '';
-      state.releaseNotes = '';
-      state.phase = 'up-to-date';
+      state.current.latestVersion = '';
+      state.current.releaseName = '';
+      state.current.releaseNotes = '';
+      state.current.phase = 'up-to-date';
     }
   } catch (err) {
     if (stale()) return;
@@ -301,12 +307,12 @@ async function check(background: boolean): Promise<void> {
  * behind.
  */
 function markUnsupported(): void {
-  state.supported = false;
-  state.phase = 'idle';
-  state.latestVersion = '';
-  state.releaseName = '';
-  state.releaseNotes = '';
-  state.lastApplyFailure = '';
+  state.current.supported = false;
+  state.current.phase = 'idle';
+  state.current.latestVersion = '';
+  state.current.releaseName = '';
+  state.current.releaseNotes = '';
+  state.current.lastApplyFailure = '';
 }
 
 /**
@@ -320,25 +326,25 @@ function markUnsupported(): void {
  * backend resolves it on demand rather than relying on a staged pending release.
  */
 export async function startUpdateDownload(tag = ''): Promise<void> {
-  if (!state.supported) return;
+  if (!state.current.supported) return;
   if (tag === '') {
-    if (state.phase !== 'available') return;
+    if (state.current.phase !== 'available') return;
     // A background check may be asking right now, and the backend runs this
     // download after it, on whatever release that check resolves. Wait for
     // its answer so the download starts from the offer the page then shows,
     // or not at all.
-    await newestCheck;
-    if (state.phase !== 'available') return;
-  } else if (isUpdateFlowBusy(state.phase)) {
+    await newestCheck.current;
+    if (state.current.phase !== 'available') return;
+  } else if (isUpdateFlowBusy(state.current.phase)) {
     return;
   }
-  liveEventSeq += 1;
-  state.error = '';
-  state.written = 0;
-  state.total = 0;
+  liveEvent.current = {};
+  state.current.error = '';
+  state.current.written = 0;
+  state.current.total = 0;
   // Flip to downloading immediately so the button can't be double-fired; the
   // backend confirms via updater:download-started / updater:progress.
-  state.phase = 'downloading';
+  state.current.phase = 'downloading';
   try {
     await DownloadUpdate(tag);
   } catch (err) {
@@ -351,12 +357,12 @@ export async function startUpdateDownload(tag = ''): Promise<void> {
  * running app, so it is only ever wired to an explicit button.
  */
 export async function restartForUpdate(): Promise<void> {
-  if (state.phase !== 'ready') return;
-  liveEventSeq += 1;
+  if (state.current.phase !== 'ready') return;
+  liveEvent.current = {};
   // Latch out of 'ready' before the RPC so the button cannot double-fire; see
   // the 'restarting' phase comment for why the process may outlive this call.
-  state.phase = 'restarting';
-  state.cancelError = '';
+  state.current.phase = 'restarting';
+  state.current.cancelError = '';
   try {
     await RestartToUpdate();
     // Desktop: the app is shutting down and the swap helper relaunches the new
@@ -375,35 +381,35 @@ export async function restartForUpdate(): Promise<void> {
  * The update stays downloaded, so the phase returns to 'ready'.
  */
 export async function cancelRestartForUpdate(): Promise<void> {
-  if (state.phase !== 'waiting' || state.canceling) return;
-  liveEventSeq += 1;
-  state.canceling = true;
-  state.cancelError = '';
+  if (state.current.phase !== 'waiting' || state.current.canceling) return;
+  liveEvent.current = {};
+  state.current.canceling = true;
+  state.current.cancelError = '';
   try {
     await CancelRestartToUpdate();
-    if (state.phase === 'waiting') {
-      state.phase = 'ready';
+    if (state.current.phase === 'waiting') {
+      state.current.phase = 'ready';
       clearWaiting();
     }
   } catch (err) {
-    state.cancelError = userFacingError(err, 'Could not cancel the update.');
+    state.current.cancelError = userFacingError(err, 'Could not cancel the update.');
   } finally {
-    state.canceling = false;
+    state.current.canceling = false;
   }
 }
 
 function setWaiting(waitingFor: string | undefined, waitingKind: string | undefined): void {
   // A refused close belongs to the wait it was shown for.
-  state.closeTerminalsError = '';
-  state.phase = 'waiting';
-  state.waitingFor = waitingFor ?? '';
-  state.waitingKind = waitingKind ?? '';
+  state.current.closeTerminalsError = '';
+  state.current.phase = 'waiting';
+  state.current.waitingFor = waitingFor ?? '';
+  state.current.waitingKind = waitingKind ?? '';
 }
 
 function clearWaiting(): void {
-  state.waitingFor = '';
-  state.waitingKind = '';
-  state.closeTerminalsError = '';
+  state.current.waitingFor = '';
+  state.current.waitingKind = '';
+  state.current.closeTerminalsError = '';
 }
 
 /**
@@ -413,16 +419,19 @@ function clearWaiting(): void {
  * returns to rest and asks again what is on offer.
  */
 function returnToRestAfterCancel(): void {
-  state.phase = 'idle';
-  state.written = 0;
-  state.total = 0;
+  state.current.phase = 'idle';
+  state.current.written = 0;
+  state.current.total = 0;
   clearWaiting();
   void runUpdateCheck();
 }
 
-let initialized = false;
-let liveEventSeq = 0;
-let resyncRequestSeq = 0;
+const initialized = store.value(() => false);
+// Identities, replaced by each updater:* event or user action that moves the
+// phase and by each resync, so a resync applies only while nothing moved the
+// phase under it and no newer resync started. A reset replaces both.
+const liveEvent = store.value(() => ({}));
+const latestResync = store.value<object | null>(() => null);
 
 /**
  * Re-read the host's authoritative in-app updater/restart phase after an
@@ -431,18 +440,18 @@ let resyncRequestSeq = 0;
  */
 export async function resyncUpdaterAfterGap(): Promise<void> {
   if (!hasScope('host')) return;
-  const seqAtStart = liveEventSeq;
-  resyncRequestSeq += 1;
-  const reqSeq = resyncRequestSeq;
+  const live = liveEvent.current;
+  const request = {};
+  latestResync.current = request;
   try {
     const status = await GetUpdaterStatus();
-    if (liveEventSeq !== seqAtStart || resyncRequestSeq !== reqSeq || !status) return;
+    if (liveEvent.current !== live || latestResync.current !== request || !status) return;
     switch (status.restartPhase) {
       case 'waiting':
         setWaiting(status.waitingFor, status.waitingKind);
         return;
       case 'restarting':
-        state.phase = 'restarting';
+        state.current.phase = 'restarting';
         clearWaiting();
         return;
       case 'failed':
@@ -450,12 +459,12 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
         fail(userFacingError(status.restartError, restartFailedMessage));
         return;
       case 'canceled':
-        if (status.phase === 'ready' || state.phase === 'waiting' || state.phase === 'restarting') {
-          state.phase = 'ready';
+        if (status.phase === 'ready' || state.current.phase === 'waiting' || state.current.phase === 'restarting') {
+          state.current.phase = 'ready';
           clearWaiting();
           return;
         }
-        if (isDownloadInFlight(state.phase) && !isDownloadInFlight(status.phase as UpdaterPhase)) {
+        if (isDownloadInFlight(state.current.phase) && !isDownloadInFlight(status.phase as UpdaterPhase)) {
           returnToRestAfterCancel();
           return;
         }
@@ -464,18 +473,18 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
     clearWaiting();
     switch (status.phase) {
       case 'downloading':
-        state.phase = 'downloading';
-        state.written = status.written ?? 0;
-        state.total = status.total ?? 0;
+        state.current.phase = 'downloading';
+        state.current.written = status.written ?? 0;
+        state.current.total = status.total ?? 0;
         break;
       case 'verifying':
-        state.phase = 'verifying';
+        state.current.phase = 'verifying';
         break;
       case 'installing':
-        state.phase = 'installing';
+        state.current.phase = 'installing';
         break;
       case 'ready':
-        state.phase = 'ready';
+        state.current.phase = 'ready';
         break;
       case 'error': {
         const stage = status.errorStage ? `${status.errorStage} ` : '';
@@ -496,47 +505,47 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
  * once from the app root.
  */
 export function initUpdates(): () => void {
-  if (initialized) return () => {};
-  initialized = true;
+  if (initialized.current) return () => {};
+  initialized.current = true;
 
   const cancels = [
     wailsEventOn('updater:download-started', () => {
-      liveEventSeq += 1;
-      state.phase = 'downloading';
+      liveEvent.current = {};
+      state.current.phase = 'downloading';
     }),
     wailsEventOn('updater:progress', (p) => {
-      liveEventSeq += 1;
-      state.phase = 'downloading';
-      state.written = p?.written ?? 0;
-      state.total = p?.total ?? 0;
+      liveEvent.current = {};
+      state.current.phase = 'downloading';
+      state.current.written = p?.written ?? 0;
+      state.current.total = p?.total ?? 0;
     }),
     wailsEventOn('updater:verifying', () => {
-      liveEventSeq += 1;
-      state.phase = 'verifying';
+      liveEvent.current = {};
+      state.current.phase = 'verifying';
     }),
     wailsEventOn('updater:installing', () => {
-      liveEventSeq += 1;
-      state.phase = 'installing';
+      liveEvent.current = {};
+      state.current.phase = 'installing';
     }),
     wailsEventOn('updater:ready', () => {
-      liveEventSeq += 1;
-      state.phase = 'ready';
+      liveEvent.current = {};
+      state.current.phase = 'ready';
     }),
     wailsEventOn('updater:restart', (e) => {
-      liveEventSeq += 1;
+      liveEvent.current = {};
       switch (e?.phase) {
         case 'waiting':
           setWaiting(e.waitingFor, e.waitingKind);
           return;
         case 'restarting':
-          state.phase = 'restarting';
+          state.current.phase = 'restarting';
           break;
         case 'canceled':
-          if (isDownloadInFlight(state.phase)) {
+          if (isDownloadInFlight(state.current.phase)) {
             returnToRestAfterCancel();
             return;
           }
-          if (state.phase === 'waiting' || state.phase === 'restarting') state.phase = 'ready';
+          if (state.current.phase === 'waiting' || state.current.phase === 'restarting') state.current.phase = 'ready';
           break;
         case 'failed':
           fail(userFacingError(e.error, restartFailedMessage));
@@ -546,7 +555,7 @@ export function initUpdates(): () => void {
       clearWaiting();
     }),
     wailsEventOn('updater:error', (e) => {
-      liveEventSeq += 1;
+      liveEvent.current = {};
       const stage = e?.stage ? `${e.stage} ` : '';
       fail(e?.message ? `Update ${stage}failed: ${e.message}` : 'Update failed.');
     }),
@@ -554,46 +563,11 @@ export function initUpdates(): () => void {
 
   // Launch check — surfaces availability without installing anything.
   void runUpdateCheck();
-  const life = createLifetime();
+  const life = store.lifetime.child();
   life.add(() => {
     for (const cancel of cancels) cancel();
-    initialized = false;
+    initialized.current = false;
   });
   life.interval(() => void startCheck(true), UPDATE_CHECK_INTERVAL_MS);
   return life.dispose;
-}
-
-/**
- * resetForTest restores the singleton store to its initial state and clears the
- * initialized guard so each test starts clean. Test-only seam (mirrors the
- * other runes stores, e.g. providerStatus).
- */
-export function resetForTest(): void {
-  state.supported = true;
-  state.phase = 'idle';
-  state.currentVersion = '';
-  state.latestVersion = '';
-  state.releaseName = '';
-  state.releaseNotes = '';
-  state.written = 0;
-  state.total = 0;
-  state.error = '';
-  state.waitingFor = '';
-  state.waitingKind = '';
-  state.canceling = false;
-  state.cancelError = '';
-  state.closingTerminals = false;
-  state.closeTerminalsError = '';
-  state.lastApplyFailure = '';
-  state.availableVersions = [];
-  state.versionsLoaded = false;
-  state.versionsLoading = false;
-  state.versionsError = '';
-  state.selectedTag = '';
-  errorFromCheck = false;
-  checkSeq += 1;
-  liveEventSeq = 0;
-  resyncRequestSeq = 0;
-  newestCheck = Promise.resolve();
-  initialized = false;
 }

@@ -1,4 +1,4 @@
-import { beforeEach, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import UsageFooter from '../sidebar/UsageFooter.svelte';
 // UsageFooter imports the modal lazily. Loaded with the file, the case waits
@@ -8,10 +8,8 @@ import './UsageModal.svelte';
 import { stageBackend } from '../../../test/helpers/backends';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { takePinnedBackend } from '../../transport/backends';
-import { resetTelemetryForTest } from '../../stores/telemetryComputers.svelte';
 import { UsageBucket, CodexAccountUsage, type UsageQuery } from '../../stores/bindings';
 
-beforeEach(resetTelemetryForTest);
 
 it('shares the modal multi-computer selection with footer totals and names separate account reports', async () => {
   stageBackend({ id: 'gpu', name: 'Nexus' });

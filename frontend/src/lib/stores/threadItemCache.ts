@@ -7,6 +7,7 @@ import type { SettledTurn } from './threadTurnProjection';
 import type { ThreadHistoryStamp } from './threadHistoryStamps';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { registerIdleCacheTrimmer } from './idleCacheTrim';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * Snapshot of a thread's hydrated timeline state captured at the moment
@@ -262,7 +263,8 @@ function estimateSnapshotChars(snapshot: ThreadItemSnapshot): number {
  * assumption (a few panes share a small set of hot threads) ever stops
  * matching usage.
  */
-export const threadItemCache: ThreadItemCache = createThreadItemCache();
+const store = createStore();
+export const threadItemCache: ThreadItemCache = store.collection(createThreadItemCache());
 
 // A backend identity change (new backend, or a generation re-mint after
 // a database restore) makes every snapshot's paired `historyStamp` a
@@ -277,9 +279,3 @@ onThreadHistoryInvalidated((owns) => threadItemCache.evictMatching(owns));
 // windows rehydrate from the IndexedDB replica on revisit without pinning
 // multi-megabyte item/meta strings in V8 heap.
 registerIdleCacheTrimmer(() => threadItemCache.trimTo(1));
-
-/** Test helper: drop every cached snapshot. Real code should use
- *  `evict(threadId)` for the targeted-eviction path. */
-export function clearThreadItemCacheForTest(): void {
-  threadItemCache.clear();
-}

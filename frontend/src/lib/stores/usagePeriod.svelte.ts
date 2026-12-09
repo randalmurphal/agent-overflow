@@ -19,7 +19,8 @@
 // cell whenever yesterday evening had usage.
 
 import { getSettings, updateSettingsPatch } from './settings.svelte';
-import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
+import { readStorageValue, writeStorageValue } from '../utils/webStorage';
+import { createStore } from '../utils/store.svelte';
 
 const STORAGE_KEY = 'agent-overflow:usage:period';
 const DEFAULT_PERIOD: UsagePeriod = 'month';
@@ -58,14 +59,15 @@ function write(value: UsagePeriod): void {
   writeStorageValue(STORAGE_KEY, value);
 }
 
-let period: UsagePeriod = $state(readPersistedPeriod());
+const store = createStore();
+const period = store.state<UsagePeriod>(() => readPersistedPeriod());
 
 export function getUsagePeriod(): UsagePeriod {
-  return period;
+  return period.current;
 }
 
 export function setUsagePeriod(next: UsagePeriod): void {
-  period = next;
+  period.current = next;
   write(next);
   void updateSettingsPatch({ usagePeriod: next });
 }
@@ -81,12 +83,12 @@ export function setUsagePeriod(next: UsagePeriod): void {
 export function syncUsagePeriodFromSettings(): void {
   const raw = getSettings().usagePeriod;
   const goPeriod = isUsagePeriod(raw) ? raw : DEFAULT_PERIOD;
-  if (goPeriod === DEFAULT_PERIOD && period !== DEFAULT_PERIOD) {
-    void updateSettingsPatch({ usagePeriod: period });
+  if (goPeriod === DEFAULT_PERIOD && period.current !== DEFAULT_PERIOD) {
+    void updateSettingsPatch({ usagePeriod: period.current });
     return;
   }
-  if (period !== goPeriod) {
-    period = goPeriod;
+  if (period.current !== goPeriod) {
+    period.current = goPeriod;
     write(goPeriod);
   }
 }
@@ -94,7 +96,7 @@ export function syncUsagePeriodFromSettings(): void {
 /** Advances to the next period in a fixed rotation. Used by the footer's
  *  period label click target. */
 export function cycleUsagePeriod(): void {
-  const index = VALID_PERIODS.indexOf(period);
+  const index = VALID_PERIODS.indexOf(period.current);
   setUsagePeriod(VALID_PERIODS[(index + 1) % VALID_PERIODS.length]);
 }
 
@@ -118,10 +120,4 @@ export function periodFromMillis(selected: UsagePeriod, nowMs: number): number {
     start.setDate(1);
   }
   return start.getTime();
-}
-
-/** Test helper — restore the default + wipe storage between unit tests. */
-export function resetUsagePeriodForTest(): void {
-  period = DEFAULT_PERIOD;
-  removeStorageValue(STORAGE_KEY);
 }

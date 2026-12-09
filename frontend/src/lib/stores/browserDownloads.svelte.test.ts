@@ -9,7 +9,8 @@ import {
   downloadSourceHost,
   downloadStatus,
 } from './browserDownloads.svelte';
-import { getToasts, resetToastsForTest } from './toast.svelte';
+import { getToasts } from './toast.svelte';
+import { dismissToasts } from '../../test/helpers/toasts';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { setHostWindowFromBootstrap } from '../transport/pageHost';
 import { TransportError, type TransportHello } from '../transport/wsClient';
@@ -133,7 +134,7 @@ describe('browser downloads', () => {
     announceBrowserDownload(finished({ downloadsGen: 0 }));
     expect(getToasts()).toMatchObject([{ type: 'success', message: 'Downloaded report.pdf' }]);
     expect(getToasts()[0].action).toBeUndefined();
-    resetToastsForTest();
+    dismissToasts();
     // The clear's state overtook the announcement.
     applyBrowserCompanionState(state(6, 2));
     announceBrowserDownload(finished());

@@ -28,6 +28,7 @@ import {
   setBindingMock,
 } from '../../test/mocks/bindings-app';
 import { makeThread } from '../../test/helpers/chat';
+import { resetRegistry } from '../../test/resetRegistry';
 import { applyThreadUpdated } from './eventsThreadRows';
 import type { Thread } from '../types/models';
 
@@ -437,6 +438,56 @@ describe('worktree intent materialization', () => {
     await expect(run).rejects.toThrow('branch busy');
     expect(isWorktreeIntentApplying(source.id)).toBe(false);
     expect(worktreeIntentForThread(source).mode).toBe('new-worktree');
+  });
+
+  it('leaves the slot and mark of a mutation begun after a reset to that mutation', async () => {
+    const source = thread();
+    setThreadEnvMode(source, 'new-worktree');
+    let rejectStale!: (error: Error) => void;
+    setBindingMock('AttachThreadWorktree', () => new Promise((_resolve, reject) => { rejectStale = reject; }));
+    const stale = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    setThreadEnvMode(source, 'new-worktree');
+    let answerFresh!: (row: Thread) => void;
+    const attach = setBindingMock('AttachThreadWorktree', () => new Promise<Thread>((resolve) => { answerFresh = resolve; }));
+    const fresh = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+    expect(attach).toHaveBeenCalledTimes(1);
+
+    rejectStale(new Error('connection lost'));
+    await expect(stale).rejects.toThrow('connection lost');
+    expect(isWorktreeIntentApplying(source.id)).toBe(true);
+    // The fresh mutation still holds the row's slot, so another call joins it.
+    const joined = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+    await Promise.resolve();
+    expect(attach).toHaveBeenCalledTimes(1);
+
+    answerFresh(moved(source));
+    await Promise.all([fresh, joined]);
+    expect(isWorktreeIntentApplying(source.id)).toBe(false);
+  });
+
+  it('applies nothing from the answer of a mutation begun before a reset', async () => {
+    const source = thread();
+    setThreadEnvMode(source, 'new-worktree');
+    let answerStale!: (row: Thread) => void;
+    setBindingMock('AttachThreadWorktree', () => new Promise<Thread>((resolve) => { answerStale = resolve; }));
+    const stale = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    setThreadEnvMode(source, 'new-worktree');
+    let answerFresh!: (row: Thread) => void;
+    setBindingMock('AttachThreadWorktree', () => new Promise<Thread>((resolve) => { answerFresh = resolve; }));
+    const fresh = prepareThreadWorktreeIntent({ pane: paneFor(source) });
+
+    answerStale(moved(source));
+    expect(await stale).toBeNull();
+    expect(worktreeIntentForThread(source).mode).toBe('new-worktree');
+    expect(isWorktreeIntentApplying(source.id)).toBe(true);
+
+    answerFresh(moved(source));
+    expect(await fresh).not.toBeNull();
+    expect(isWorktreeIntentApplying(source.id)).toBe(false);
   });
 
   it('retries after a failed mutation instead of caching the rejection', async () => {

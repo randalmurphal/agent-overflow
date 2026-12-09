@@ -5,6 +5,7 @@ import { getSettings } from './settings.svelte';
 import { generateWorktreeBranchName } from '../utils/worktreeBranchName';
 import { branchRef } from '../utils/gitRef';
 import type { PaneCheckoutSource } from '../utils/checkout';
+import { createStore } from '../utils/store.svelte';
 
 export type WorktreeIntentMode = 'local' | 'new-worktree';
 
@@ -66,7 +67,8 @@ const LOCAL_INTENT: WorktreeIntent = {
   attachBranch: '',
 };
 
-const intents = new SvelteMap<string, WorktreeIntent>();
+const store = createStore();
+const intents = store.collection(new SvelteMap<string, WorktreeIntent>());
 
 export function worktreeIntentForThread(thread: Thread | null | undefined): WorktreeIntent {
   if (!thread) return LOCAL_INTENT;
@@ -222,7 +224,7 @@ export function clearWorktreeIntent(threadId: string): void {
 // Threads with a workspace RPC in flight against their persisted row.
 // Reactive so the composer's empty-draft cleanup cannot delete the row
 // while the backend is creating and binding its branch or worktree.
-const applyingThreadIds = new SvelteSet<string>();
+const applyingThreadIds = store.collection(new SvelteSet<string>());
 
 export function markWorktreeIntentApplying(threadId: string, applying: boolean): void {
   if (threadId === '') return;
@@ -245,9 +247,4 @@ export function migrateWorktreeIntent(fromThreadId: string, toThreadId: string):
   if (!existing) return;
   intents.delete(fromThreadId);
   intents.set(toThreadId, existing);
-}
-
-export function resetForTest(): void {
-  intents.clear();
-  applyingThreadIds.clear();
 }

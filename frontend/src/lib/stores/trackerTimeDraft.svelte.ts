@@ -29,6 +29,7 @@ import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
 
 /** One time_draft call of a thread, on the computer the thread runs on. */
 export interface DraftCallRef {
@@ -62,8 +63,9 @@ interface Card {
 
 const EMPTY: DraftCallState = { entries: null, readError: null };
 
-const cards = new Map<string, Card>();
-const states = new SvelteMap<string, DraftCallState>();
+const store = createStore();
+const cards = store.collection(new Map<string, Card>());
+const states = store.collection(new SvelteMap<string, DraftCallState>());
 
 export function draftCallKey(ref: DraftCallRef): string {
   return `${ref.backend}\n${ref.thread}\n${ref.call}`;
@@ -124,7 +126,7 @@ export function attachDraftCall(ref: DraftCallRef): DraftCallAttachment {
 export const DRAFT_CARD_REREAD_DELAY_MS = 100;
 
 // The cards a frame named since the last coalesced read.
-const changed = new Set<Card>();
+const changed = store.collection(new Set<Card>());
 const rereads = createRefreshScheduler({
   name: 'trackerTimeDraftCards',
   delayMs: DRAFT_CARD_REREAD_DELAY_MS,
@@ -137,6 +139,7 @@ const rereads = createRefreshScheduler({
     }
   },
 });
+store.onReset(() => rereads.reset());
 
 function cardsOf(backend: string): Card[] {
   return [...cards.values()].filter((c) => c.ref.backend === backend);
@@ -161,10 +164,3 @@ onBackendStatusChange((backend, status) => {
   if (status.status !== 'connected') return;
   for (const card of cardsOf(backend)) void read(card);
 });
-
-export function resetTrackerTimeDraftForTest(): void {
-  cards.clear();
-  states.clear();
-  changed.clear();
-  rereads.reset();
-}

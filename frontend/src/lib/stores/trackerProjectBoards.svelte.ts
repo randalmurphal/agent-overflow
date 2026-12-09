@@ -32,6 +32,7 @@ import { TransportError } from '../transport/wsClient';
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { trackerBoardListsChanged } from './trackerBoardEvents';
 import { createTrackerHolds } from './trackerHolds.svelte';
+import { createStore } from '../utils/store.svelte';
 
 class HeldBoards {
   list = $state.raw<TrackerBoardChoice[]>([]);
@@ -112,7 +113,8 @@ function heldOf(list: readonly TrackerBoardChoice[]): TrackerBoardRef[] {
   return list.map((b) => ({ connection: b.connection, board: b.board, opens_first: b.opens_first }));
 }
 
-const held = createTrackerHolds<string, HeldBoards>({ computerOf: (entry) => entry.backend });
+const store = createStore();
+const held = store.collection(createTrackerHolds<string, HeldBoards>({ computerOf: (entry) => entry.backend }));
 
 function keyOf(backend: BackendKey, projectId: string): string {
   return `${backend}\u0000${projectId}`;
@@ -223,7 +225,3 @@ export function readTrackerProjectBoardsOf(backend: BackendKey): void {
 onBackendStatusChange((backend, status) => {
   if (status.status === 'connected') readTrackerProjectBoardsOf(backend);
 });
-
-export function resetTrackerProjectBoardsForTest(): void {
-  held.clear();
-}

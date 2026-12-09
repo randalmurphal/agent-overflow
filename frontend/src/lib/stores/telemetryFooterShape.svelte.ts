@@ -6,6 +6,7 @@
 // sidebar above it.
 import { untrack } from 'svelte';
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
 
 export interface FooterShape {
   readonly lines: number;
@@ -35,8 +36,9 @@ function readShapes(): ReadonlyMap<string, FooterShape> {
   return out;
 }
 
-let shapes = $state.raw(readShapes());
-onFrontendValueChanged(STORAGE_KEY, () => { shapes = readShapes(); });
+const store = createStore();
+const shapes = store.raw(readShapes);
+onFrontendValueChanged(STORAGE_KEY, () => { shapes.current = readShapes(); });
 
 /** One key per footer, computer selection (null is the default) and, for usage, period. */
 export function telemetryFooterShapeKey(footer: 'usage' | 'system', selection: readonly string[] | null, period = ''): string {
@@ -44,7 +46,7 @@ export function telemetryFooterShapeKey(footer: 'usage' | 'system', selection: r
 }
 
 export function getTelemetryFooterShape(key: string): FooterShape | null {
-  return shapes.get(key) ?? null;
+  return shapes.current.get(key) ?? null;
 }
 
 /** Records a settled shape. Every record refreshes the key's recency, so
@@ -53,7 +55,7 @@ export function getTelemetryFooterShape(key: string): FooterShape | null {
  *  footer recorded. */
 export function recordTelemetryFooterShape(key: string, shape: FooterShape): void {
   const value = { lines: clampLines(shape.lines), picker: shape.picker };
-  const previous = untrack(() => shapes);
+  const previous = untrack(() => shapes.current);
   const current = previous.get(key);
   const last = [...previous.keys()].at(-1);
   if (last === key && current?.lines === value.lines && current.picker === value.picker) return;
@@ -61,11 +63,7 @@ export function recordTelemetryFooterShape(key: string, shape: FooterShape): voi
   next.delete(key);
   next.set(key, value);
   while (next.size > MAX_FOOTER_SHAPES) next.delete(next.keys().next().value!);
-  shapes = next;
+  shapes.current = next;
   writeFrontendValue(STORAGE_KEY, [...next].map(([k, v]) => [k, v.lines, v.picker ? 1 : 0]));
 }
 
-export function resetTelemetryFooterShapesForTest(): void {
-  shapes = new Map();
-  writeFrontendValue(STORAGE_KEY, null);
-}

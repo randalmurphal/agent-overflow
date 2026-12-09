@@ -419,11 +419,3 @@ export function __catalogRetryCountForTest(): number {
   return count;
 }
 
-/**
- * Test seam: back to a client that has heard from no computer, mid-test,
- * as the sidebar tests' restart does. Readers and tree observers are module
- * wiring and stay.
- */
-export function resetCatalogLoadForTest(): void {
-  store.reset();
-}

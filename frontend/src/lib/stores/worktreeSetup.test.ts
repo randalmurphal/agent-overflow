@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorktreeSetupEvent } from '../types/events';
+import { resetRegistry } from '../../test/resetRegistry';
 
 const DismissThreadWorktreeSetup = vi.fn();
 const GetThreadWorktreeSetup = vi.fn();
@@ -21,7 +22,6 @@ const {
   getWorktreeSetup,
   hasWorktreeSetupSurface,
   hydrateWorktreeSetup,
-  resetWorktreeSetupForTest,
   retryWorktreeSetup,
   SUCCESS_LINGER_MS,
 } = await import('./worktreeSetup.svelte');
@@ -47,7 +47,6 @@ function output(seq: number, chunk: string, runId = 'run-1'): WorktreeSetupEvent
 }
 
 beforeEach(() => {
-  resetWorktreeSetupForTest();
   DismissThreadWorktreeSetup.mockReset();
   GetThreadWorktreeSetup.mockReset();
   RetryThreadWorktreeSetup.mockReset();
@@ -400,7 +399,7 @@ describe('hydration', () => {
     let release: (value: unknown) => void = () => {};
     GetThreadWorktreeSetup.mockReturnValue(new Promise((resolve) => { release = resolve; }));
     const pending = hydrateWorktreeSetup(THREAD);
-    resetWorktreeSetupForTest();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     release({
       threadId: THREAD, runId: 'run-1', state: 'failed',
       steps: [], stepStatuses: [], output: '', outputSeq: 0, error: 'stale',

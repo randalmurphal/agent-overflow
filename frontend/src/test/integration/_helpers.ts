@@ -17,10 +17,6 @@ import { setBindingMock } from '../mocks/bindings-app';
 import type { Project, ProjectWithCounts, Thread } from '../../lib/types/models';
 import type { GitStatus } from '../../lib/types/git';
 import { revealProject } from '../../lib/stores/sidebarEntryContinuity.svelte';
-import { resetThreadActionConfirmationsForTest } from '../../lib/stores/threadActionConfirmations.svelte';
-import { resetForTest as resetUpdatesForTest } from '../../lib/stores/updates.svelte';
-import { resetWorkflowsOverlayForTest } from '../../lib/stores/workflowsOverlay.svelte';
-import { resetToolPanesForTest } from '../../lib/stores/toolPanes.svelte';
 import { closeAccountSwitcher } from '../../lib/stores/accountSwitcher.svelte';
 import {
   getQueueForThread,
@@ -52,12 +48,6 @@ export function resetAppState(): void {
   closePalette();
   setMainPaneLayoutForTest();
   replaceAllThreads([]);
-  resetThreadActionConfirmationsForTest();
-  // A release one case's launch check found would show the sidebar's Update
-  // button in the next.
-  resetUpdatesForTest();
-  resetWorkflowsOverlayForTest();
-  resetToolPanesForTest();
   closeAccountSwitcher();
   clearThreadScrollSnapshotsForTest();
 }

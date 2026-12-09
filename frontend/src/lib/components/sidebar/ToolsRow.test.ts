@@ -5,7 +5,6 @@ import { makeSettings } from '../../../test/helpers/settings';
 import type { WorkItem } from '../../types/workflow';
 import ToolsRow from './ToolsRow.svelte';
 import { hydrateWorkflowAttention } from '../../stores/workflowRuns.svelte';
-import { resetWorkflowsOverlayForTest } from '../../stores/workflowsOverlay.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { buttonClasses } from '../primitives/buttonClasses';
 import {
@@ -18,7 +17,6 @@ import {
 import {
   isToolOpen,
   noteToolUsed,
-  resetToolPanesForTest,
 } from '../../stores/toolPanes.svelte';
 import { createPane, focusPane, getFocusedPaneId } from '../../stores/panes.svelte';
 import {
@@ -59,10 +57,8 @@ function toolDataTransfer(): DataTransfer {
 
 function resetAll(): void {
   resetBindingMocks();
-  resetWorkflowsOverlayForTest();
   endToolPaneDrag();
   setCompactLayoutForTest(false);
-  resetToolPanesForTest();
   setMainPaneLayoutForTest();
 }
 

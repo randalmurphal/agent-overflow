@@ -18,7 +18,8 @@ import { takePinnedBackend } from '../transport/backends';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { STEP_UP_REFUSAL } from '../transport/scopeRefusal';
-import { getToasts, resetToastsForTest } from './toast.svelte';
+import { getToasts } from './toast.svelte';
+import { dismissToasts } from '../../test/helpers/toasts';
 import { applyTransportGap } from './eventsTransportGap';
 import { listenProviderUpdates } from '../../test/helpers/providerUpdates';
 import { readFrontendValue } from './frontendStorage';
@@ -432,7 +433,7 @@ describe('providerUpdates store', () => {
     it('shows a step-up refusal beside the control and as a toast, until the next check', async () => {
       listenProviderUpdates();
       emitWailsEvent('provider:updates', [available('claude', '1.1.0')]);
-      resetToastsForTest();
+      dismissToasts();
       setBindingMock('RunProviderUpdate', async () => { throw new TransportError('step_up_required', 'step-up required'); });
       await runProviderUpdate('claude', HOME_BACKEND);
       const shown = `${STEP_UP_REFUSAL.title} ${STEP_UP_REFUSAL.hint}`;

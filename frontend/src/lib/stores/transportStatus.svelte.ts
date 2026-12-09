@@ -44,45 +44,51 @@ import { createStore } from '../utils/store.svelte';
 
 const DISCONNECTED: TransportStatusSnapshot = { status: 'disconnected', nextAttemptAt: null };
 
-let snapshot = $state<TransportStatusSnapshot>({
-  status: 'disconnected',
-  nextAttemptAt: null,
-});
+const store = createStore();
+// One box per attached backend. Home is mirrored into it as well as into
+// `snapshot` below, so a surface that asks by id gets the same answer the
+// banner does rather than a second, subtly-later copy.
+const statusByBackend = createKeyedSignalRegistry<TransportStatusSnapshot>(DISCONNECTED);
+// Home's connection is the page's own socket, which outlives a reset, so the
+// reset keeps home's box (below) and the snapshot restores from it.
+const snapshot = store.raw<TransportStatusSnapshot>(() => statusByBackend.get(HOME_BACKEND));
 
 type TransportStatusListener = (snapshot: TransportStatusSnapshot) => void;
 
+// Filled by other modules at their load, so a reset keeps it.
 const edgeListeners = new Set<TransportStatusListener>();
 
 function publish(next: TransportStatusSnapshot): void {
-  snapshot = next;
+  snapshot.current = next;
   for (const listener of edgeListeners) listener(next);
 }
 
-let unsubscribe: (() => void) | null = wsClient.onStatusChange(publish);
+wsClient.onStatusChange(publish);
 
 export function getTransportStatus(): TransportStatusSnapshot {
-  return snapshot;
+  return snapshot.current;
 }
 
 // ---------------------------------------------------------------------------
 // Per-backend status
 // ---------------------------------------------------------------------------
 
-// One box per attached backend. Home is mirrored into it as well as into
-// `snapshot` above, so a surface that asks by id gets the same answer the
-// banner does rather than a second, subtly-later copy.
-const statusByBackend = createKeyedSignalRegistry<TransportStatusSnapshot>(DISCONNECTED);
 // The same shape for the hello frame, and for the same reason: it is one
 // fact per connection, and the shell's bundle sync reads every attached
 // backend's rather than home's alone.
 const helloByBackend = createKeyedSignalRegistry<TransportHello | null>(null);
+// Mirrors the attached backends through the onBackendsChanged wiring below,
+// which outlives a reset: clearing it would orphan a live socket's
+// subscription that nothing makes again.
 const backendStatusSubscriptions = new Map<BackendKey, () => void>();
 
 type BackendHelloListener = (backendId: BackendKey, hello: TransportHello | null) => void;
 
 // Declared here rather than beside `onBackendHelloChange` below, because
 // the module-load sweep publishes into it: a `const` further down the
-// file would be in its temporal dead zone when the first hello lands.
+// file would be in its temporal dead zone when the first hello lands. It and
+// the status listeners are filled by other modules at their load, so a reset
+// keeps them.
 const helloEdgeListeners = new Set<BackendHelloListener>();
 type BackendStatusListener = (backend: BackendKey, status: TransportStatusSnapshot) => void;
 const backendStatusListeners = new Set<BackendStatusListener>();
@@ -100,9 +106,19 @@ const backendStatusListeners = new Set<BackendStatusListener>();
 // measure (transport/wsClient.ts UNREACHABLE_SETTLE_MS).
 export { UNREACHABLE_SETTLE_MS };
 const unreachableSettled = createKeyedSignalRegistry<boolean>(false);
-const store = createStore();
 /** Each computer's armed settle timer, as its release. */
 const settleTimers = store.collection(new Map<BackendKey, () => void>());
+// A reset forgets every hello and settled outage, and the status of every
+// computer but home, silently: a status edge here would reach every
+// listener as a reconnect. The subscriptions stay: they follow the attached
+// backends, whose next edge fills the boxes again.
+store.onReset(() => {
+  const home = statusByBackend.get(HOME_BACKEND);
+  statusByBackend.reset();
+  statusByBackend.set(HOME_BACKEND, home);
+  helloByBackend.reset();
+  unreachableSettled.reset();
+});
 
 function trackReachability(id: BackendKey, next: TransportStatusSnapshot): void {
   if (!isTransportOutage(next.status)) {
@@ -257,16 +273,16 @@ export function onBackendHelloChange(listener: BackendHelloListener): () => void
 // the status snapshot: it changes on a connection edge, and consumers
 // render from it. Subscribed at module load so a $derived can read it
 // without mutating state inside a derive.
-let hello = $state<TransportHello | null>(null);
+const hello = store.raw<TransportHello | null>(() => null);
 
-let unsubscribeHello: (() => void) | null = wsClient.onHelloChange((next) => {
-  hello = next;
+wsClient.onHelloChange((next) => {
+  hello.current = next;
 });
 
 /** What the attached backend said about itself, or null before any hello
  *  has arrived. Reactive; safe to read from a `$derived`. */
 export function getTransportHello(): TransportHello | null {
-  return hello;
+  return hello.current;
 }
 
 /**
@@ -285,7 +301,7 @@ export function getTransportHello(): TransportHello | null {
  * the backend re-checks every RPC regardless.
  */
 export function backendHasCapability(capability: string): boolean {
-  return hello?.capabilities.includes(capability) ?? false;
+  return hello.current?.capabilities.includes(capability) ?? false;
 }
 
 /**
@@ -300,7 +316,7 @@ export function backendHasCapability(capability: string): boolean {
  * later, which is pure overhead for a listener that renders nothing.
  */
 export function onTransportStatusChange(listener: TransportStatusListener): () => void {
-  listener(snapshot);
+  listener(snapshot.current);
   edgeListeners.add(listener);
   return () => {
     edgeListeners.delete(listener);
@@ -487,35 +503,12 @@ export function redialAfterSignIn(): Promise<void> {
   return wsClient.redialAfterPairing();
 }
 
-/** Test-only helper. Tears down the subscription so a subsequent test
- * can re-seed the singleton from a fresh wsClient. */
-export function resetTransportStatusForTest(): void {
-  for (const cancel of backendStatusSubscriptions.values()) cancel();
-  backendStatusSubscriptions.clear();
-  for (const release of settleTimers.values()) release();
-  settleTimers.clear();
-  unreachableSettled.reset();
-  statusByBackend.reset();
-  helloByBackend.reset();
-  helloEdgeListeners.clear();
-  if (unsubscribe) {
-    unsubscribe();
-    unsubscribe = null;
-  }
-  if (unsubscribeHello) {
-    unsubscribeHello();
-    unsubscribeHello = null;
-  }
-  snapshot = { status: 'disconnected', nextAttemptAt: null };
-  hello = null;
-}
-
 /**
  * Test seam: drive the hello snapshot without a live socket. The unit
  * suite has no transport, so nothing would ever populate it; a test that
  * exercises a capability-gated path sets what it needs.
  */
 export function __setTransportHelloForTest(next: TransportHello | null, backend: BackendKey = HOME_BACKEND): void {
-  if (backend === HOME_BACKEND) hello = next;
+  if (backend === HOME_BACKEND) hello.current = next;
   helloByBackend.set(backend, next);
 }

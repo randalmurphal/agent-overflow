@@ -36,7 +36,6 @@ import {
   cancelRestartForUpdate,
   resyncUpdaterAfterGap,
   initUpdates,
-  resetForTest,
   UPDATE_CHECK_INTERVAL_MS,
   type ReleaseSummary,
 } from './updates.svelte';
@@ -54,6 +53,7 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { pairWithScopes, resetToLocalPage } from '../../test/helpers/scopes';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { deferred } from '../../test/helpers/providerAccounts';
+import { resetRegistry } from '../../test/resetRegistry';
 import {
   emitWailsEvent,
   wailsListenerCount,
@@ -609,6 +609,29 @@ describe('updates store', () => {
     });
   });
 
+  describe('resync across a reset', () => {
+    it('drops the answer of a resync begun before the reset', async () => {
+      let answerStale!: (status: { phase: string; restartPhase: string }) => void;
+      setBindingMock('GetUpdaterStatus', () => new Promise((resolve) => { answerStale = resolve; }));
+      const stale = resyncUpdaterAfterGap();
+
+      expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+      resetToLocalPage();
+      let answerFresh!: (status: { phase: string; restartPhase: string }) => void;
+      setBindingMock('GetUpdaterStatus', () => new Promise((resolve) => { answerFresh = resolve; }));
+      const fresh = resyncUpdaterAfterGap();
+      await vi.waitFor(() => expect(answerFresh).toBeDefined());
+
+      answerStale({ phase: 'ready', restartPhase: '' });
+      await stale;
+      expect(getUpdateState().phase).toBe('idle');
+
+      answerFresh({ phase: 'verifying', restartPhase: '' });
+      await fresh;
+      expect(getUpdateState().phase).toBe('verifying');
+    });
+  });
+
   describe('restart waiting for running work', () => {
     const waitingFor = 'Waiting for provider turns to finish…';
     let cleanup: () => void;
@@ -708,8 +731,8 @@ describe('updates store', () => {
     });
 
     it('a reloaded page picks up a restart that is still waiting', async () => {
-      cleanup();
-      resetForTest();
+      expect(await resetRegistry.reset()).toEqual([]); // as a reload
+      resetToLocalPage();
       mockCheck.mockResolvedValue(availability({ available: true, latestVersion: '2.0.0', restartWaitingFor: waitingFor }));
       cleanup = initUpdates();
       await tick();
@@ -808,8 +831,8 @@ describe('updates store', () => {
       });
 
       it('a reloaded page and a gap recovery keep the kind', async () => {
-        cleanup();
-        resetForTest();
+        expect(await resetRegistry.reset()).toEqual([]); // as a reload
+        resetToLocalPage();
         mockCheck.mockResolvedValue(availability({ restartWaitingFor: terminalsReason, restartWaitingKind: 'terminals' }));
         cleanup = initUpdates();
         await tick();
@@ -825,8 +848,8 @@ describe('updates store', () => {
     });
 
     it('a reloaded page shows a restart that already handed off', async () => {
-      cleanup();
-      resetForTest();
+      expect(await resetRegistry.reset()).toEqual([]); // as a reload
+      resetToLocalPage();
       mockCheck.mockResolvedValue(availability({ available: true, latestVersion: '2.0.0', restartingTo: '2.0.0' }));
       cleanup = initUpdates();
       await tick();

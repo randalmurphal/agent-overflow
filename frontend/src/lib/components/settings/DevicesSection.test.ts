@@ -5,7 +5,7 @@ import { getSettingsSection } from '../../stores/settingsOverlay.svelte';
 import { takeAddDeviceFlow } from '../../stores/addDevice.svelte';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { setRunMode, resetRunMode } from '../../../test/runMode';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
 import { __setTransportHelloForTest, __setTransportStatusForTest } from '../../stores/transportStatus.svelte';
 import { TransportError, type TransportStatusSnapshot } from '../../transport/wsClient';
 
@@ -370,7 +370,6 @@ describe('<DevicesSection>', () => {
       load.mockResolvedValue(overview({ devices: [{ ...PHONE, label: 'iPhone' }] }));
       throw new TransportError('pairing_already_allowed', 'this device is already allowed');
     });
-    resetToastsForTest();
     const { findByText, findByRole } = render(DevicesSection);
     await fireEvent.click(await findByRole('button', { name: 'It matches — allow' }));
     await waitFor(() => expect(getToasts().map((toast) => [toast.type, toast.message])).toContainEqual(['info', 'iPhone is already allowed.']));
@@ -388,7 +387,6 @@ describe('<DevicesSection>', () => {
     setBindingMock('ConfirmDevicePairing', async () => {
       throw new TransportError('pairing_access_ended', 'this device was allowed, and its access has since ended or expired; pair it again');
     });
-    resetToastsForTest();
     const { findByRole } = render(DevicesSection);
     await fireEvent.click(await findByRole('button', { name: 'It matches — allow' }));
     await waitFor(() => expect(getToasts().map((toast) => [toast.type, toast.message])).toContainEqual(

@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import {
-  __resetWorkflowRunMapStoreForTest,
   __workflowRunMapKeysForTest,
   applyWorkflowRunMapItemState,
   applyWorkflowRunMapPhaseState,
@@ -30,6 +29,7 @@ import {
   skeletonPhase,
 } from '../../test/fixtures/runMap';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
 
 const ROOT = 'root';
@@ -185,7 +185,6 @@ describe('workflowRunMap — attach, source, release', () => {
       expect(attachment.error).toContain('computer that owns this item is unknown');
       expect(getBindingMock('WorkflowGetRunMap')).toHaveBeenCalledWith(ROOT);
     } finally {
-      __resetWorkflowRunMapStoreForTest();
       __setBackendStatusForTest('', { status: 'connected', nextAttemptAt: null });
     }
   });
@@ -631,20 +630,21 @@ describe('workflowRunMap — events during an outstanding fetch', () => {
     expect(peekWorkflowRunMap(ROOT)!.runs[1]!.state).toBe('needs-human');
   });
 
-  // The reset seam clears the in-flight counters, and a fetch begun before it
+  // A reset replaces the in-flight counters, and a fetch begun before it
   // still has a `finally` to run. Unguarded, that stale balance decremented a
   // NEWER fetch's count to zero, so every patch that landed while the newer one
   // was in the air recorded no race mark and was silently reverted by its
   // answer. Test-only in origin, a real correctness hole in the counter.
-  it('a fetch outliving the reset seam cannot unbalance the counters of the next one', async () => {
-    const mock = deferredMock();
+  it('a fetch outliving a reset cannot unbalance the counters of the next one', async () => {
+    const before = deferredMock();
     await attached();
-    expect(mock.pending).toBe(1);
+    expect(before.pending).toBe(1);
 
     // The reset lands while that first fetch is still out, and the next
     // attach's fetch answers first.
-    const abandoned = mock.take();
-    __resetWorkflowRunMapStoreForTest();
+    const abandoned = before.take();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    const mock = deferredMock();
     await attached();
     expect(mock.pending).toBe(1);
     mock.resolve(campaign());

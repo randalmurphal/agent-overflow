@@ -15,12 +15,14 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { applyThemeClass } from './theme';
-import { getResolvedTheme, teardownThemeModeForTest } from '../stores/themeMode.svelte';
+import { getResolvedTheme } from '../stores/themeMode.svelte';
 import {
   setAppearance,
   type AppearanceMode,
 } from '../stores/appearance.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
+import { resetToLocalPage } from '../../test/helpers/scopes';
 
 interface FakeMediaQueryList {
   matches: boolean;
@@ -116,21 +118,20 @@ describe('applyThemeClass', () => {
 });
 
 describe('theme pipeline (App.svelte wiring)', () => {
-  beforeEach(() => {
+  beforeEach(async () => {
     mediaList = makeFakeMatchMedia(true);
     vi.stubGlobal(
       'matchMedia',
       vi.fn(() => mediaList),
     );
-    teardownThemeModeForTest();
-    localStorage.clear();
+    // The store detected the scheme when it loaded; detect it again from the stub.
+    expect(await resetRegistry.reset()).toEqual([]);
+    resetToLocalPage();
     setBindingMock('SetAppearance', async () => undefined);
     document.documentElement.classList.remove('light', 'dark');
   });
 
   afterEach(() => {
-    teardownThemeModeForTest();
-    localStorage.clear();
     vi.unstubAllGlobals();
   });
 
@@ -255,10 +256,10 @@ describe('theme pipeline (App.svelte wiring)', () => {
     } finally {
       stop();
     }
-    // The store's teardown is what every suite's `beforeEach` relies on;
-    // a leak here means listeners accumulate across the whole run and an
-    // OS flip in one test moves another test's document.
-    teardownThemeModeForTest();
+    // The store's reset is what runs between tests; a leak here means
+    // listeners accumulate across the whole run and an OS flip in one test
+    // moves another test's document.
+    expect(await resetRegistry.reset()).toEqual([]);
     expect(mediaList.listenerCount).toBe(0);
   });
 });

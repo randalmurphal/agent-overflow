@@ -12,6 +12,7 @@
 // restart, not just a reload, and reopening the pane restores where you were.
 
 import { SvelteMap } from 'svelte/reactivity';
+import { createStore } from '../utils/store.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
 import { toolPaneIdFor } from './paneLayout.svelte';
 import { addProjectDeletedObserver } from './projects.svelte';
@@ -86,23 +87,29 @@ export function parsePersistedOverlayState(raw: string | null): PersistedOverlay
   };
 }
 
-const initial = parsePersistedOverlayState(appStorageGet(STACK_KEY));
-
-let stack = $state.raw<WorkflowsOverlayEntry[]>(initial.stack);
-let projectFilter = $state(initial.projectFilter);
-let sweepActive = $state(initial.sweepActive);
-let sweepIndex = $state(initial.sweepIndex);
-let dialog = $state<WorkflowsOverlayDialog>(null);
-let armedAction = $state<string | null>(null);
+const store = createStore();
+// Read before the cells below, which restore in declaration order from it.
+const initial = store.value(() => parsePersistedOverlayState(appStorageGet(STACK_KEY)));
+const stack = store.raw<WorkflowsOverlayEntry[]>(() => initial.current.stack);
+const projectFilter = store.state(() => initial.current.projectFilter);
+const sweepActive = store.state(() => initial.current.sweepActive);
+const sweepIndex = store.state(() => initial.current.sweepIndex);
+const dialog = store.state<WorkflowsOverlayDialog>(() => null);
+const armedAction = store.state<string | null>(() => null);
 
 function persist(): void {
-  appStorageSet(STACK_KEY, JSON.stringify({ stack, projectFilter, sweepActive, sweepIndex }));
+  appStorageSet(STACK_KEY, JSON.stringify({
+    stack: stack.current,
+    projectFilter: projectFilter.current,
+    sweepActive: sweepActive.current,
+    sweepIndex: sweepIndex.current,
+  }));
 }
 
 /** Level changes reset transient state (§2.2): armed confirms, open dialogs. */
 function clearTransient(): void {
-  dialog = null;
-  armedAction = null;
+  dialog.current = null;
+  armedAction.current = null;
 }
 
 /** The RAW focused pane is the workflows pane: its chords are live. */
@@ -116,15 +123,15 @@ export function isWorkflowsPaneFocused(): boolean {
  * they leave the pane (`workflows.escape`, gated on `toolDetailOpen`).
  */
 export function isWorkflowsDetailOpen(): boolean {
-  return armedAction !== null || dialog !== null || stack.length > 1;
+  return armedAction.current !== null || dialog.current !== null || stack.current.length > 1;
 }
 
 export function getWorkflowsOverlayStack(): readonly WorkflowsOverlayEntry[] {
-  return stack;
+  return stack.current;
 }
 
 export function getWorkflowsOverlayTop(): WorkflowsOverlayEntry {
-  return stack[stack.length - 1] ?? HOME;
+  return stack.current[stack.current.length - 1] ?? HOME;
 }
 
 export function getWorkflowsOverlayRunId(): string {
@@ -157,11 +164,11 @@ export function pushWorkflowRunDetail(itemId: string, options: { sweep?: boolean
   const top = getWorkflowsOverlayTop();
   // Sweeping replaces the current run rather than deepening the stack: the
   // sweep is one level with a moving target, not a trail of visited runs.
-  stack = top.level === 'run' || top.level === 'all-clear'
-    ? [...stack.slice(0, -1), { level: 'run', itemId }]
-    : [...stack, { level: 'run', itemId }];
-  if (options.sweep !== undefined) sweepActive = options.sweep;
-  if (options.sweepIndex !== undefined) sweepIndex = options.sweepIndex;
+  stack.current = top.level === 'run' || top.level === 'all-clear'
+    ? [...stack.current.slice(0, -1), { level: 'run', itemId }]
+    : [...stack.current, { level: 'run', itemId }];
+  if (options.sweep !== undefined) sweepActive.current = options.sweep;
+  if (options.sweepIndex !== undefined) sweepIndex.current = options.sweepIndex;
   touchRunMapExpansion();
   persist();
 }
@@ -169,66 +176,66 @@ export function pushWorkflowRunDetail(itemId: string, options: { sweep?: boolean
 export function pushWorkflowAllClear(): void {
   clearTransient();
   const top = getWorkflowsOverlayTop();
-  stack = top.level === 'home' ? [...stack, { level: 'all-clear' }] : [...stack.slice(0, -1), { level: 'all-clear' }];
-  sweepActive = false;
-  sweepIndex = -1;
+  stack.current = top.level === 'home' ? [...stack.current, { level: 'all-clear' }] : [...stack.current.slice(0, -1), { level: 'all-clear' }];
+  sweepActive.current = false;
+  sweepIndex.current = -1;
   persist();
 }
 
 /** Back / Esc / Backspace at run depth. Returns false at home. */
 export function popWorkflowsOverlay(): boolean {
-  if (stack.length <= 1) return false;
+  if (stack.current.length <= 1) return false;
   clearTransient();
-  stack = stack.slice(0, -1);
-  sweepActive = false;
-  sweepIndex = -1;
+  stack.current = stack.current.slice(0, -1);
+  sweepActive.current = false;
+  sweepIndex.current = -1;
   touchRunMapExpansion();
   persist();
   return true;
 }
 
 export function getWorkflowProjectFilter(): string {
-  return projectFilter;
+  return projectFilter.current;
 }
 
 export function setWorkflowProjectFilter(projectId: string): void {
-  if (projectFilter === projectId) return;
-  projectFilter = projectId;
+  if (projectFilter.current === projectId) return;
+  projectFilter.current = projectId;
   // The filter narrows the sweep set too (§3.1), so the cursor's anchor is no
   // longer meaningful against the new set.
-  sweepIndex = -1;
+  sweepIndex.current = -1;
   persist();
 }
 
 export function isWorkflowSweepActive(): boolean {
-  return sweepActive;
+  return sweepActive.current;
 }
 
 export function getWorkflowSweepIndex(): number {
-  return sweepIndex;
+  return sweepIndex.current;
 }
 
 export function setWorkflowSweepCursor(active: boolean, index: number): void {
-  sweepActive = active;
-  sweepIndex = index;
+  sweepActive.current = active;
+  sweepIndex.current = index;
   persist();
 }
 
 export function getWorkflowsOverlayDialog(): WorkflowsOverlayDialog {
-  return dialog;
+  return dialog.current;
 }
 
 export function setWorkflowsOverlayDialog(next: WorkflowsOverlayDialog): void {
-  dialog = next;
-  if (next !== null) armedAction = null;
+  dialog.current = next;
+  if (next !== null) armedAction.current = null;
 }
 
 export function getWorkflowArmedAction(): string | null {
-  return armedAction;
+  return armedAction.current;
 }
 
 export function setWorkflowArmedAction(next: string | null): void {
-  armedAction = next;
+  armedAction.current = next;
 }
 
 // ---------------------------------------------------------------------------
@@ -264,7 +271,7 @@ export interface WorkflowRunMapExpansion {
 
 const RUN_MAP_EXPANSION_LIMIT = 8;
 
-const runMapExpansion = new SvelteMap<string, WorkflowRunMapExpansion>();
+const runMapExpansion = store.collection(new SvelteMap<string, WorkflowRunMapExpansion>());
 
 /**
  * A run with nothing expanded. FRESH each time, never a shared singleton: the
@@ -355,12 +362,12 @@ export function toggleWorkflowRunMapLane(runId: string, branchKey: string): void
 export type WorkflowsEscapeOutcome = 'disarmed' | 'dialog-closed' | 'popped' | null;
 
 export function consumeWorkflowsOverlayEscape(): WorkflowsEscapeOutcome {
-  if (armedAction !== null) {
-    armedAction = null;
+  if (armedAction.current !== null) {
+    armedAction.current = null;
     return 'disarmed';
   }
-  if (dialog !== null) {
-    dialog = null;
+  if (dialog.current !== null) {
+    dialog.current = null;
     return 'dialog-closed';
   }
   if (popWorkflowsOverlay()) return 'popped';
@@ -393,14 +400,14 @@ export function openWorkflowRunBeside(itemId: string): void {
  */
 export function pruneWorkflowsOverlayStack(runExists: (itemId: string) => boolean): void {
   const pruned: WorkflowsOverlayEntry[] = [];
-  for (const entry of stack) {
+  for (const entry of stack.current) {
     if (entry.level === 'run' && !runExists(entry.itemId)) break;
     pruned.push(entry);
   }
-  if (pruned.length === stack.length) return;
-  stack = pruned.length > 0 ? pruned : [HOME];
-  sweepActive = false;
-  sweepIndex = -1;
+  if (pruned.length === stack.current.length) return;
+  stack.current = pruned.length > 0 ? pruned : [HOME];
+  sweepActive.current = false;
+  sweepIndex.current = -1;
   clearTransient();
   touchRunMapExpansion();
   persist();
@@ -411,24 +418,13 @@ export function syncWorkflowsOverlayFromAppStorage(): void {
   const raw = appStorageGet(STACK_KEY);
   if (raw === null) return;
   const parsed = parsePersistedOverlayState(raw);
-  stack = parsed.stack;
-  projectFilter = parsed.projectFilter;
-  sweepActive = parsed.sweepActive;
-  sweepIndex = parsed.sweepIndex;
+  stack.current = parsed.stack;
+  projectFilter.current = parsed.projectFilter;
+  sweepActive.current = parsed.sweepActive;
+  sweepIndex.current = parsed.sweepIndex;
   touchRunMapExpansion();
 }
 
-export function resetWorkflowsOverlayForTest(): void {
-  const fresh = defaults();
-  stack = fresh.stack;
-  projectFilter = fresh.projectFilter;
-  sweepActive = fresh.sweepActive;
-  sweepIndex = fresh.sweepIndex;
-  dialog = null;
-  armedAction = null;
-  runMapExpansion.clear();
-}
-
 addProjectDeletedObserver((_key, projectId) => {
-  if (projectFilter === projectId) setWorkflowProjectFilter('');
+  if (projectFilter.current === projectId) setWorkflowProjectFilter('');
 });

@@ -18,6 +18,7 @@ import {
   retryStartWork,
   startWork,
   startWorkRun,
+  ticketAskPending,
   ticketWork,
   type StartWorkPlan,
 } from './ticketWork.svelte';
@@ -28,6 +29,8 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { methodNotFound } from '../../test/helpers/olderComputer';
+import { resetToLocalPage } from '../../test/helpers/scopes';
+import { resetRegistry } from '../../test/resetRegistry';
 import type { Thread } from '../types/models';
 
 const REF: TrackerTicketRef = { backend: HOME_BACKEND, connection: 'c1', issue: '10101' };
@@ -219,6 +222,41 @@ describe('Ask', () => {
     await askAboutTicket(ctx, 'p1');
     expect(getToasts().at(-1)?.message).toBe('Could not start a thread on WEB-1: The project is not on this computer.');
     ticket.release();
+  });
+
+  it('keeps an Ask begun after a reset pending when the one begun before it settles', async () => {
+    const fails: Array<(err: unknown) => void> = [];
+    const mock = () => setBindingMock('StartTicketThread', () => new Promise((_resolve, reject) => { fails.push(reject); }));
+    const ctx: TicketWriteContext = { key: 'WEB-1', ref: REF, label: 'WEB-1' };
+    mock();
+    const stale = askAboutTicket(ctx, 'p1');
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    mock();
+    const fresh = askAboutTicket(ctx, 'p1');
+    await vi.waitFor(() => expect(fails).toHaveLength(2));
+
+    fails[0](new TransportError('internal', 'stale'));
+    await stale;
+    expect(ticketAskPending('WEB-1')).toBe(true);
+    fails[1](new TransportError('internal', 'fresh'));
+    await fresh;
+    expect(ticketAskPending('WEB-1')).toBe(false);
+  });
+
+  it('lists, opens and says nothing for an Ask a reset ended, whatever it answers', async () => {
+    const answers: Array<{ resolve: (row: Thread) => void; reject: (err: unknown) => void }> = [];
+    setBindingMock('StartTicketThread', () => new Promise<Thread>((resolve, reject) => { answers.push({ resolve, reject }); }));
+    const made = askAboutTicket({ key: 'WEB-1', ref: REF, label: 'WEB-1' }, 'p1');
+    const refused = askAboutTicket({ key: 'WEB-2', ref: { ...REF, issue: '10102' }, label: 'WEB-2' }, 'p1');
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+
+    answers[0].resolve(thread('t-stale'));
+    answers[1].reject(new TransportError('internal', 'stale'));
+    await Promise.all([made, refused]);
+    expect(getThreadById('t-stale')).toBeUndefined();
+    expect(mounted('t-stale')).toBe(false);
+    expect(getToasts()).toEqual([]);
   });
 });
 
@@ -498,5 +536,30 @@ describe('Start work', () => {
     expect(save).toHaveBeenCalledWith('p1', 'r7', expect.anything());
     expect(startWorkRun(ticket.key)?.steps.defaults).toMatchObject({ kind: 'failed', text: expect.stringMatching(/^This change may or may not be stored: .*before you change it again\.$/) });
     ticket.release();
+  });
+});
+
+describe('the Work read across a reset', () => {
+  it('lands no answer of a read begun before the reset on the read begun after it', async () => {
+    const answers: Array<(v: unknown) => void> = [];
+    const mock = () => {
+      setBindingMock('GetTicketWork', () => new Promise((resolve) => { answers.push(resolve); }));
+      setBindingMock('SearchTicketWork', async () => null);
+    };
+    mock();
+    const stale = loadTicketWork('WEB-1', REF);
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    resetToLocalPage();
+    mock();
+    const fresh = loadTicketWork('WEB-1', REF);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+
+    answers[0]({ key: 'WEB-1', pullRequests: [], branches: [{ projectId: 'p1', name: 'WEB-1-stale' }], problems: [] });
+    await stale;
+    expect(ticketWork('WEB-1')).toMatchObject({ work: null, loading: true });
+
+    answers[1]({ key: 'WEB-1', pullRequests: [], branches: [{ projectId: 'p1', name: 'WEB-1-fresh' }], problems: [] });
+    await fresh;
+    expect(ticketWork('WEB-1')?.work?.branches.map((b) => b.name)).toEqual(['WEB-1-fresh']);
   });
 });

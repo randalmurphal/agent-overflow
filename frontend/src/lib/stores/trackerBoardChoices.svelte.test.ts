@@ -27,6 +27,8 @@ import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import { answerAsV0019 } from '../../test/helpers/olderComputer';
+import { resetToLocalPage } from '../../test/helpers/scopes';
+import { resetRegistry } from '../../test/resetRegistry';
 
 function board(id: string, extra: Partial<BoardChoice> = {}): BoardChoice {
   return {
@@ -103,6 +105,28 @@ describe('the boards the pane picks from', () => {
     await settle();
     expect(trackerBoardChoices().map((c) => c.choice.board)).toEqual(['new']);
     expect(trackerBoardChoicesAnsweredBy(HOME_BACKEND)).toBe(trackerBoardChoicesReadStarted(HOME_BACKEND));
+  });
+
+  it('lands no answer of a read begun before a reset, which numbers reads from the start again', async () => {
+    const answers: Array<(rows: BoardChoice[]) => void> = [];
+    const mock = () => setBindingMock('TrackerBoardChoices', () => new Promise<BoardChoice[]>((resolve) => answers.push(resolve)));
+    mock();
+    hold();
+    await settle();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    resetToLocalPage();
+    enableTrackers();
+    mock();
+    hold();
+    await settle();
+    expect(answers).toHaveLength(2);
+
+    answers[0]([board('stale')]);
+    await settle();
+    expect(trackerBoardChoices()).toEqual([]);
+    answers[1]([board('fresh')]);
+    await settle();
+    expect(trackerBoardChoices().map((c) => c.choice.board)).toEqual(['fresh']);
   });
 
   it('keeps the last answer beside a failure, and tells a computer it never reached from one that answered', async () => {

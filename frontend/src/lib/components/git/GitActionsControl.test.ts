@@ -24,14 +24,15 @@ import { idleWorkspaceActivity, busyWorkspaceActivity } from '../../../test/help
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 import {
   enterCreateBranchMode,
-  resetForTest as resetWorktreeIntent,
+  clearWorktreeIntent,
   setThreadEnvMode,
   worktreeIntentForThread,
 } from '../../stores/worktreeIntent.svelte';
 import { peekGitStatus } from '../../stores/gitStatusStore.svelte';
 import { checkoutPickerRow } from '../composer/workspace/branchPickerCheckout';
 import type { PickerRow } from '../composer/workspace/branchPickerRows';
-import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
+import { getToasts } from '../../stores/toast.svelte';
+import { dismissToasts } from '../../../test/helpers/toasts';
 
 // GitActionsControl is a pure consumer of the shared workspace-keyed
 // git-status store — it owns no subscription (ChatHeaderActions attaches).
@@ -238,8 +239,8 @@ describe('<GitActionsControl> on a detached checkout', () => {
     // stages another base and worktree first: the action must replace them.
     it(`branches the current checkout in place over a staged worktree and base (${layout})`, async () => {
       for (const [tag, hasChanges] of [['v2', false], [undefined, false], ['v2', true]] as const) {
-        resetWorktreeIntent();
         const pane = await buildPane();
+        clearWorktreeIntent(pane.thread!.id);
         __seedGitStatusForTest(WORKSPACE, { ...detached(tag), hasChanges });
         setThreadEnvMode(pane.thread!, 'new-worktree');
         enterCreateBranchMode(pane.thread!, 'main');
@@ -489,7 +490,7 @@ describe('<GitActionsControl> palette dialog event', () => {
   // Its failure belongs to the conversation it was started from.
   it('reports a failed fetch on the pane banner, or as a toast once the pane shows another conversation', async () => {
     for (const moved of [false, true]) {
-      resetToastsForTest();
+      dismissToasts();
       const pane = await buildPane();
       let fail!: (err: Error) => void;
       setBindingMock('GitFetchOrigin', vi.fn(() => new Promise((_resolve, reject) => { fail = reject; })));

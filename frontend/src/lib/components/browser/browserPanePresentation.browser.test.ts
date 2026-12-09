@@ -22,7 +22,7 @@ import { revealPane } from '../../stores/panes.svelte';
 import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactList, showCompactThread } from '../../stores/layoutMode.svelte';
 import { airspaceSurfaces } from '../../utils/paneAirspace.svelte';
-import { addToast, removeToast, resetToastsForTest } from '../../stores/toast.svelte';
+import { addToast, removeToast } from '../../stores/toast.svelte';
 import Toast from '../shared/Toast.svelte';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { mountBrowserPaneStrip, type BrowserPaneStrip } from '../../../test/helpers/browserPaneStrip';
@@ -127,7 +127,6 @@ it('hides the view while a toast covers it, as the stack appears, grows and goes
     await waitFor(() => reports.at(-1)?.visible === true, 'the browser view shown once the toasts went');
   } finally {
     await unmount(toasts);
-    resetToastsForTest();
   }
 });
 

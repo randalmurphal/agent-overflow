@@ -207,7 +207,8 @@ const FIRST_STATE: TrackerTicketState = {
 // entity store does not retry them.
 const ENDING_REFUSALS: ReadonlySet<string> = new Set(['tracker_connection_off', 'tracker_connection_missing']);
 
-const lives = new Map<string, Live>();
+const store = createStore();
+const lives = store.collection(new Map<string, Live>());
 
 /** One surface of a ticket: whether it shows the ticket now, and whether
  * its poker part is on screen. */
@@ -216,12 +217,11 @@ interface Surface {
   poker: boolean;
 }
 
-// Each ticket's surfaces, by surface.
-const surfaces = new Map<string, Map<number, Surface>>();
-let nextSurface = 0;
+// Each ticket's surfaces.
+const surfaces = store.collection(new Map<string, Set<Surface>>());
 // The earlier comment pages each held ticket's surfaces loaded; kept
 // across a re-subscribe, dropped with the last surface.
-const earlierByKey = new Map<string, HeldPages>();
+const earlierByKey = store.collection(new Map<string, HeldPages>());
 // Each held ticket's tracker. What must keep true:
 // - Not answered yet (no record) and answered with no account (`account`
 //   null) are different states: only an answer says there is no account.
@@ -235,9 +235,11 @@ const earlierByKey = new Map<string, HeldPages>();
 //   `waiting`).
 // - It is this store's alone: written by the subscribe and its reads,
 //   kept across re-subscribes, dropped with the ticket's last surface.
-const trackers = new SvelteMap<string, TicketTracker>();
+const trackers = store.collection(new SvelteMap<string, TicketTracker>());
 // The change to each ticket's held pages last queued (`onPages`).
-const pageWork = new Map<string, Promise<void>>();
+const pageWork = store.collection(new Map<string, Promise<void>>());
+// Outlive a reset: ticketWork, trackerAttachments and trackerTicketWrites
+// listen at their load.
 const closedListeners = new Set<(key: string) => void>();
 const detailListeners = new Set<(key: string, detail: DetailView) => void>();
 
@@ -255,7 +257,7 @@ export function trackerTicketKey(ref: TrackerTicketRef): string {
   return composeWorkspaceKey(ref.backend, `${ref.connection}\n${ref.issue}`);
 }
 
-const store = createEntityStore<TrackerTicketState, TrackerTicketRef>({
+const entities = createEntityStore<TrackerTicketState, TrackerTicketRef>({
   name: 'trackerTicket',
   backendForKey: workspaceKeyBackend,
   source: subscribe,
@@ -264,6 +266,12 @@ const store = createEntityStore<TrackerTicketState, TrackerTicketRef>({
     if (live) live.aborted = true;
     lives.delete(key);
   },
+});
+
+store.onReset(() => {
+  entities.resetForTest();
+  for (const live of lives.values()) live.aborted = true;
+  votes.resetForTest();
 });
 
 type SourceArgs = EntitySourceArgs<TrackerTicketState, TrackerTicketRef>;
@@ -413,7 +421,7 @@ async function run(live: Live): Promise<void> {
     } catch (err) {
       if (live.aborted || err instanceof DisconnectedError) return;
       if (isSubscriptionGone(err)) {
-        store.invalidate(live.key);
+        entities.invalidate(live.key);
         return;
       }
       live.dirty = true;
@@ -563,7 +571,7 @@ export function refreshTrackerTicket(key: string): Promise<TrackerRefreshNotice 
     update(live, { refreshing: true, refreshNotice: null });
     const notice = await requestTrackerRefresh(live.ref.backend, live.id);
     live.refresh = null;
-    if (notice?.kind === 'failed' && isSubscriptionGone(notice.error)) store.invalidate(live.key);
+    if (notice?.kind === 'failed' && isSubscriptionGone(notice.error)) entities.invalidate(live.key);
     if (lives.get(key) !== live) return notice;
     live.retryHeld = false;
     if (live.state.readError) live.dirty = true;
@@ -724,8 +732,7 @@ async function runPoker(live: Live): Promise<void> {
   }
 }
 
-const visibility = createStore();
-const watchVisibility = lazyVisibilityWatch(visibility, () => {
+const watchVisibility = lazyVisibilityWatch(store, () => {
   for (const live of lives.values()) {
     vote(live);
     follow(live);
@@ -752,7 +759,7 @@ export type PokerSupportState =
   | { readonly available: boolean }
   | { readonly failed: string };
 
-const pokerSupport = new SvelteMap<string, Exclude<PokerSupportState, 'unasked'>>();
+const pokerSupport = store.collection(new SvelteMap<string, Exclude<PokerSupportState, 'unasked'>>());
 
 /** Whether the connection's site has planning poker, as last known;
  * reactive. */
@@ -833,15 +840,14 @@ export interface TrackerTicketAttachment {
  * carries. */
 export function attachTrackerTicket(ref: TrackerTicketRef, shown: boolean): TrackerTicketAttachment {
   const key = trackerTicketKey(ref);
-  const surface = nextSurface++;
   let held = surfaces.get(key);
   if (!held) {
-    held = new Map();
+    held = new Set();
     surfaces.set(key, held);
   }
   const mine: Surface = { shown, poker: false };
-  held.set(surface, mine);
-  const handle = store.attach(key, ref);
+  held.add(mine);
+  const handle = entities.attach(key, ref);
   const live = lives.get(key);
   if (live) vote(live);
   let released = false;
@@ -877,7 +883,7 @@ export function attachTrackerTicket(ref: TrackerTicketRef, shown: boolean): Trac
       if (released) return;
       released = true;
       const all = surfaces.get(key);
-      all?.delete(surface);
+      all?.delete(mine);
       const last = !!all && all.size === 0;
       if (last) {
         surfaces.delete(key);
@@ -891,16 +897,4 @@ export function attachTrackerTicket(ref: TrackerTicketRef, shown: boolean): Trac
       if (last) for (const listener of closedListeners) listener(key);
     },
   };
-}
-
-export function resetTrackerTicketsForTest(): void {
-  store.resetForTest();
-  for (const live of lives.values()) live.aborted = true;
-  lives.clear();
-  surfaces.clear();
-  earlierByKey.clear();
-  trackers.clear();
-  pokerSupport.clear();
-  pageWork.clear();
-  votes.resetForTest();
 }

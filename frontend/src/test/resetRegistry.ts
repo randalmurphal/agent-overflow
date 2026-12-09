@@ -70,6 +70,9 @@ export type ResetRegistry = {
   takeUnansweredBindings(): string[];
   /** Runs the registered FIRST and auto module resets and returns any errors. */
   reset(): Promise<Error[]>;
+  /** Runs the auto resets of the named loaded modules only, in load order,
+   * and returns any errors: a mid-test restart of part of the client. */
+  resetModules(keys: readonly string[]): Promise<Error[]>;
   /** Registers the between-test hooks of the test file being collected. */
   installFileHooks(): void;
   /** Whether `installFileHooks` ran since the last call, which clears it. */
@@ -155,15 +158,11 @@ function createRegistry(): ResetRegistry {
     }
   }
 
-  async function runResets(): Promise<Error[]> {
-    const errors: unknown[] = pending.map(({ loaded, step }) => new Error(
-      `${loaded.key} loaded during the test, and its posture step ${step.name} could not run before the test ended: it read a module that was still loading`,
-    ));
-    pending = [];
-    await runSteps(FIRST, errors);
+  async function runAuto(errors: unknown[], only?: ReadonlySet<string>): Promise<void> {
     const ran = new Set<unknown>();
     // A copy: a reset may load a module.
     for (const loaded of modules.slice()) {
+      if (only !== undefined && !only.has(loaded.key)) continue;
       const exports = exportsOf(loaded);
       if (exports === null) continue;
       for (const name of loaded.auto) {
@@ -177,8 +176,28 @@ function createRegistry(): ResetRegistry {
         }
       }
     }
-    modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+  }
+
+  function asErrors(errors: unknown[]): Error[] {
     return errors.map((error) => (error instanceof Error ? error : new Error(String(error))));
+  }
+
+  async function runResets(): Promise<Error[]> {
+    const errors: unknown[] = pending.map(({ loaded, step }) => new Error(
+      `${loaded.key} loaded during the test, and its posture step ${step.name} could not run before the test ended: it read a module that was still loading`,
+    ));
+    pending = [];
+    await runSteps(FIRST, errors);
+    await runAuto(errors);
+    modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+    return asErrors(errors);
+  }
+
+  async function resetModules(keys: readonly string[]): Promise<Error[]> {
+    const loadedKeys = new Set(modules.map((loaded) => loaded.key));
+    const errors: unknown[] = keys.filter((key) => !loadedKeys.has(key)).map((key) => new Error(`${key} is not loaded: nothing to reset`));
+    await runAuto(errors, new Set(keys));
+    return asErrors(errors);
   }
 
   function installFileHooks(): void {
@@ -226,6 +245,7 @@ function createRegistry(): ResetRegistry {
     },
     takeUnansweredBindings: takeUnanswered,
     reset: runResets,
+    resetModules,
     installFileHooks,
     takeFileHooksInstalled() {
       const installed = hooked;

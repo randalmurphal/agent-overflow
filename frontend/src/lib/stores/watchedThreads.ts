@@ -37,6 +37,8 @@ import type { WatchScope } from '../transport/frames';
 type WatchedThreadSource = () => Iterable<string>;
 type WatchedScopeSource = () => Iterable<WatchScope>;
 
+// The sources and listeners are filled by other modules at their load, so
+// none of them is reset between tests.
 const sources = new Set<WatchedThreadSource>();
 const scopeSources = new Set<WatchedScopeSource>();
 const composedListeners = new Set<(threadIds: ReadonlySet<string>) => void>();

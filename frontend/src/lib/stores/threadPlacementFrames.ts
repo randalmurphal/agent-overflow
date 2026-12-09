@@ -7,10 +7,12 @@
 // subscribes for the threads it shows.
 
 import type { BackendKey } from '../transport/backendKey';
+import { createStore } from '../utils/store.svelte';
 
 type Listener = (threadId: string, placement: string, backend: BackendKey) => void;
 
-const listeners = new Set<Listener>();
+const store = createStore();
+const listeners = store.collection(new Set<Listener>());
 
 /** Calls `listener` with each placement a thread's computer announces; returns a disposer. */
 export function onThreadPlacementFrame(listener: Listener): () => void {

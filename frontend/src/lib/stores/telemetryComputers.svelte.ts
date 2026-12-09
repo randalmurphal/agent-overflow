@@ -4,6 +4,7 @@ import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from '.
 import { SELECTED_BACKEND_KEY } from './selectedBackend.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import { pageGrantsKnownTracked } from '../transport/scopes';
+import { createStore } from '../utils/store.svelte';
 
 export type TelemetryKind = 'usage' | 'system';
 const keys = { usage: 'usage-computers', system: 'system-stats-computers' };
@@ -12,10 +13,11 @@ function read(kind: TelemetryKind): string[] | null {
   return Array.isArray(raw) && raw.length > 0 && raw.length <= 256 && raw.every((id) => typeof id === 'string' && id.length <= 128)
     ? [...new Set(raw)] : null;
 }
-let usage = $state.raw(read('usage'));
-let system = $state.raw(read('system'));
-onFrontendValueChanged(keys.usage, () => { usage = read('usage'); });
-onFrontendValueChanged(keys.system, () => { system = read('system'); });
+const store = createStore();
+const usage = store.raw(() => read('usage'));
+const system = store.raw(() => read('system'));
+onFrontendValueChanged(keys.usage, () => { usage.current = read('usage'); });
+onFrontendValueChanged(keys.system, () => { system.current = read('system'); });
 
 /** The stored id of a computer: stable across the addresses it is reached at. Reactive. */
 function telemetryId(computer: { id: BackendKey; home: boolean }): string {
@@ -30,11 +32,11 @@ function telemetryId(computer: { id: BackendKey; home: boolean }): string {
  * the choice. Usage keeps its choice, which its always-mounted picker resets.
  */
 export function telemetrySelection(kind: TelemetryKind): readonly string[] | null {
-  if (kind === 'usage') return usage;
-  if (system === null || !pageGrantsKnownTracked()) return system;
-  const chosen = system;
+  if (kind === 'usage') return usage.current;
+  const chosen = system.current;
+  if (chosen === null || !pageGrantsKnownTracked()) return chosen;
   return getAttachedBackends().some((computer) => chosen.includes(telemetryId(computer)) || (computer.home && chosen.includes('@local')))
-    ? system : null;
+    ? chosen : null;
 }
 export function setTelemetrySelection(kind: TelemetryKind, next: readonly string[] | null): void {
   if (next?.length === 0) return;
@@ -44,8 +46,8 @@ export function setTelemetrySelection(kind: TelemetryKind, next: readonly string
     return computer ? telemetryId(computer) : id;
   }))];
   if (!writeFrontendValue(keys[kind], value)) return;
-  if (kind === 'usage') usage = value;
-  else system = value;
+  if (kind === 'usage') usage.current = value;
+  else system.current = value;
 }
 
 export function telemetryComputers(kind: TelemetryKind) {
@@ -90,8 +92,3 @@ export function telemetrySelectionLabel(kind: TelemetryKind): string {
   return selected.length === 1 ? selected[0].name : selected.length === 0 ? 'Choose computers' : `${selected.length} computers`;
 }
 
-export function resetTelemetryForTest(): void {
-  usage = system = null;
-  writeFrontendValue(keys.usage, null);
-  writeFrontendValue(keys.system, null);
-}

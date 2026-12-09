@@ -11,6 +11,7 @@ import { getWorkflowProjectFilter } from './workflowsOverlay.svelte';
 import { findNeedle } from '../utils/findMatch';
 import { registerIdleCacheTrimmer } from './idleCacheTrim';
 import { SvelteSet } from 'svelte/reactivity';
+import { createStore } from '../utils/store.svelte';
 
 class WorkflowsHomeList {
   query = $state('');
@@ -31,18 +32,19 @@ class WorkflowsHomeList {
   readonly rowCount = $derived(workflowHomeRowCount(this.groups));
 }
 
-let home = $state.raw(new WorkflowsHomeList());
+const store = createStore();
+const home = store.raw(() => new WorkflowsHomeList());
 
 // Release Svelte's cached `$derived` groups (including displayed workflow
 // definitions) when idle trim clears catalogs while the overlay is closed.
 registerIdleCacheTrimmer(() => {
   if (isWorkflowOverlayMounted()) return;
-  home = new WorkflowsHomeList();
+  home.current = new WorkflowsHomeList();
 });
 
 // The projects whose Recent history the reader expanded. Held here, not in
 // the group component, so a group the filter removes and restores keeps it.
-const recentOpen = new SvelteSet<string>();
+const recentOpen = store.collection(new SvelteSet<string>());
 
 addProjectDeletedObserver((_key, projectId) => {
   recentOpen.delete(projectId);
@@ -57,26 +59,21 @@ export function toggleWorkflowRecent(projectId: string): void {
   if (!recentOpen.delete(projectId)) recentOpen.add(projectId);
 }
 
-export function resetWorkflowsHomeForTest(): void {
-  recentOpen.clear();
-  home = new WorkflowsHomeList();
-}
-
 /** Reactive: home's groups, filtered by the project filter and the query. */
 export function getWorkflowsHomeGroups(): readonly WorkflowHomeGroup[] {
-  return home.groups;
+  return home.current.groups;
 }
 
 /** Reactive: the run and definition rows home lists. */
 export function getWorkflowsHomeRowCount(): number {
-  return home.rowCount;
+  return home.current.rowCount;
 }
 
 /** Reactive: the query narrowing home; '' when it lists every row. */
 export function getWorkflowsHomeQuery(): string {
-  return home.query;
+  return home.current.query;
 }
 
 export function setWorkflowsHomeQuery(query: string): void {
-  if (home.query !== query) home.query = query;
+  if (home.current.query !== query) home.current.query = query;
 }

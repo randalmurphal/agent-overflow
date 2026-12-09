@@ -11,7 +11,7 @@ import { trackersOn } from './trackers.svelte';
 import { isToolAvailable } from './toolPanes.svelte';
 import { getSettingsSection, isSettingsOpen } from './settingsOverlay.svelte';
 import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
-import { restoreTicketPane, resetTicketPanesForTest } from './ticketPanes.svelte';
+import { restoreTicketPane } from './ticketPanes.svelte';
 import { searchHitKey, searchSettings } from '../components/settings/settingsSearch';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { makeSettings } from '../../test/helpers/settings';
@@ -21,7 +21,6 @@ import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 describe('experimental feature gating', () => {
   afterEach(() => {
     setMainPaneLayoutForTest();
-    resetTicketPanesForTest();
   });
 
   it('hides the Issues tool from isToolAvailable and ToolsRow while issueTrackersEnabled is off, and shows it when on', async () => {

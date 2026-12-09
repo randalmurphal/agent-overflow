@@ -11,6 +11,7 @@
 // registers a target here and the commands dispatch through it.
 
 import { registerCommand } from './commandRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 import type { WorkflowActionKey } from '../utils/workflowActionRows';
 import {
   consumeWorkflowsOverlayEscape,
@@ -32,17 +33,18 @@ export interface WorkflowsActionTarget {
   enter(): void;
 }
 
-let actionTarget: WorkflowsActionTarget | null = null;
+const store = createStore();
+const actionTarget = store.value<WorkflowsActionTarget | null>(() => null);
 
 export function registerWorkflowsActionTarget(target: WorkflowsActionTarget): () => void {
-  actionTarget = target;
+  actionTarget.current = target;
   return () => {
-    if (actionTarget === target) actionTarget = null;
+    if (actionTarget.current === target) actionTarget.current = null;
   };
 }
 
 export function getWorkflowsActionTargetForTest(): WorkflowsActionTarget | null {
-  return actionTarget;
+  return actionTarget.current;
 }
 
 export function registerWorkflowCommands(): void {
@@ -100,7 +102,7 @@ export function registerWorkflowCommands(): void {
       id,
       label,
       when: 'workflowsRunDetail',
-      run: () => actionTarget?.action(key),
+      run: () => actionTarget.current?.action(key),
     });
   };
   actionCommand('workflows.action.primary', 'Workflows: Primary Action', 'a');
@@ -112,6 +114,6 @@ export function registerWorkflowCommands(): void {
     id: 'workflows.action.enter',
     label: 'Workflows: Confirm',
     when: 'workflowsRunDetail',
-    run: () => actionTarget?.enter(),
+    run: () => actionTarget.current?.enter(),
   });
 }

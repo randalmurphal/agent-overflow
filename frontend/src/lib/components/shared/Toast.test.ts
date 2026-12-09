@@ -1,7 +1,7 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import Toast from './Toast.svelte';
-import { addErrorToast, addToast, getToasts, removeToast, resetToastsForTest } from '../../stores/toast.svelte';
+import { addErrorToast, addToast, getToasts, removeToast } from '../../stores/toast.svelte';
 import { TransportError, transportErrorFromFrame } from '../../transport/wsClient';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import forwardedFrames from '../../../test/fixtures/forwardedRefusalFrames.json';
@@ -25,7 +25,6 @@ function revertFailure(): TransportError {
 
 describe('<Toast> error reports', () => {
   beforeEach(() => {
-    resetToastsForTest();
     resetBindingMocks();
     setBindingMock('Version', async () => '1.2.3');
     setBindingMock('GetErrorLogLines', async () => ({ lines: ['transport: failed (id: rKVz)'], found: true }));

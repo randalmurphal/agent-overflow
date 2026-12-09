@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { resetRegistry } from '../../test/resetRegistry';
 
 vi.hoisted(() => { vi.resetModules(); });
 
@@ -165,4 +166,13 @@ it('awaitBackendReplay is undefined while no replay is pending so idle reads lea
   expect(awaitBackendReplay('')).toBeInstanceOf(Promise);
   replay(fixture.home, 'complete');
   expect(awaitBackendReplay('')).toBeUndefined();
+});
+
+it('awaitBackendReplay settles when a reset ends the recovery it waits on', async () => {
+  replay(fixture.home, 'start');
+  let settled = false;
+  void awaitBackendReplay('')!.then(() => { settled = true; });
+  expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+  await vi.waitFor(() => expect(settled).toBe(true));
+  expect(isBackendRecovering('')).toBe(false);
 });
