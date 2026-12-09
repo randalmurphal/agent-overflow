@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/tracker/adf"
 	"agent-overflow/internal/tracker/jira"
 	"agent-overflow/internal/tracker/trackerapi"
+	"agent-overflow/internal/workgroup"
 )
 
 // commentPage is the most comments a page holds.
@@ -142,24 +143,20 @@ func (p *Provider) readIssue(ctx context.Context, issue tracker.IssueID) (read i
 	)
 	bctx, end := context.WithCancel(ctx)
 	defer end()
-	answered := make(chan struct{})
-	go func() {
-		defer close(answered)
+	var besides workgroup.Group
+	besides.Go(func() {
 		start := time.Now()
 		beside, besideErr = p.latestComments(bctx, issue)
 		took = time.Since(start)
-	}()
-	linked := make(chan struct{})
-	go func() {
-		defer close(linked)
+	})
+	besides.Go(func() {
 		read.links, linksErr = p.webLinks(bctx, issue)
-	}()
+	})
 	full, err := p.jira.IssueDetail(ctx, string(issue))
 	if err != nil {
 		end()
 	}
-	<-answered
-	<-linked
+	besides.Wait()
 	switch {
 	case err != nil:
 		return issueRead{}, fmt.Errorf("jiraprovider: detail of %s: %w", issue, err)

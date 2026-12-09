@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 
+	"agent-overflow/internal/workgroup"
+
 	"github.com/coder/websocket"
 )
 
@@ -62,7 +64,10 @@ type Client struct {
 	cap             HarnessCapabilities
 	capErr          error
 
+	// readDone closes when the read loop exits; loops runs it and Close
+	// joins it.
 	readDone chan struct{}
+	loops    workgroup.Group
 }
 
 // CheckCapabilities performs the one handshake for this connection and
@@ -144,7 +149,10 @@ func DialURL(ctx context.Context, wsURL string, opts Options) (*Client, error) {
 		logCap:          logCap,
 		readDone:        make(chan struct{}),
 	}
-	go c.readLoop()
+	// The read loop runs until Close or the server closes the socket, not
+	// until the dial's deadline.
+	readCtx := context.WithoutCancel(ctx)
+	c.loops.Go(func() { c.readLoop(readCtx) })
 	return c, nil
 }
 
@@ -158,7 +166,7 @@ func (c *Client) Close() error {
 	c.closed = true
 	c.mu.Unlock()
 	err := c.conn.Close(websocket.StatusNormalClosure, "client closing")
-	<-c.readDone
+	c.loops.Wait()
 	return err
 }
 
@@ -316,10 +324,10 @@ func (c *Client) write(ctx context.Context, frame clientFrame) error {
 	return nil
 }
 
-func (c *Client) readLoop() {
+func (c *Client) readLoop(ctx context.Context) {
 	defer close(c.readDone)
 	for {
-		_, data, err := c.conn.Read(context.Background())
+		_, data, err := c.conn.Read(ctx)
 		if err != nil {
 			c.failAll(err, true)
 			return

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/trackerapi"
 )
@@ -196,17 +197,11 @@ func TestARefreshTellsAnOpenTicketOnceWhenItSettles(t *testing.T) {
 	waitClosed(t, "the held call", call.arrived)
 	tp := f.svc.ticketPumpOf(f.conn.ID, "10001")
 	// Any build a nudge asked for ends before the hold is judged.
-	for deadline := time.Now().Add(20 * time.Second); ; time.Sleep(time.Millisecond) {
+	waitfor.Within(t, 20*time.Second, "the ticket's build to end", func() bool {
 		f.svc.subMu.Lock()
-		idle := len(tp.viewChanged) == 0 && tp.building == 0
-		f.svc.subMu.Unlock()
-		if idle {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the ticket's build did not end")
-		}
-	}
+		defer f.svc.subMu.Unlock()
+		return len(tp.viewChanged) == 0 && tp.building == 0
+	})
 	f.svc.subMu.Lock()
 	owed := tp.dirty != tp.built
 	f.svc.subMu.Unlock()

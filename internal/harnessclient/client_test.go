@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -209,11 +211,19 @@ func TestWaitForEventHonoursThePredicate(t *testing.T) {
 func TestWaitForEventDeliversAnEventThatArrivesLater(t *testing.T) {
 	backend := newFakeBackend(t)
 	client := backend.dial(t)
+	type result struct {
+		event Event
+		err   error
+	}
+	waited := make(chan result, 1)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		backend.pushEvent(t, "workflow:item-state", map[string]any{"state": "done"})
+		event, err := client.WaitForEvent(testContext(t), "workflow:item-state", nil)
+		waited <- result{event, err}
 	}()
-	event, err := client.WaitForEvent(testContext(t), "workflow:item-state", nil)
+	waitForWaiters(t, client, 1)
+	backend.pushEvent(t, "workflow:item-state", map[string]any{"state": "done"})
+	got := <-waited
+	event, err := got.event, got.err
 	if err != nil {
 		t.Fatalf("WaitForEvent: %v", err)
 	}
@@ -326,11 +336,16 @@ func TestClosedConnectionFailsAWaitAndLaterCalls(t *testing.T) {
 	client := backend.dial(t)
 	// Force the server side down under a wait.
 	conn := backend.waitConn(t)
+	waited := make(chan error, 1)
 	go func() {
-		time.Sleep(50 * time.Millisecond)
-		_ = conn.CloseNow()
+		_, err := client.WaitForEvent(testContext(t), "never:emitted", nil)
+		waited <- err
 	}()
-	if _, err := client.WaitForEvent(testContext(t), "never:emitted", nil); err == nil {
+	waitForWaiters(t, client, 1)
+	if err := conn.CloseNow(); err != nil {
+		t.Fatalf("close the server side: %v", err)
+	}
+	if err := <-waited; err == nil {
 		t.Fatal("a wait survived the connection closing")
 	}
 	if _, err := client.Call(testContext(t), "HarnessInfo"); err == nil {
@@ -378,14 +393,21 @@ func TestInfoDecodesTheTypedResult(t *testing.T) {
 // way to say that.
 func waitForCount(t *testing.T, client *Client, channel string, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if client.Count(channel, nil) >= n {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatalf("client never received %d events on %s (has %d)", n, channel, client.Count(channel, nil))
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("%d events on %s", n, channel), func() bool {
+		return client.Count(channel, nil) >= n
+	})
+}
+
+// waitForWaiters returns once the client has n event waits parked, so a
+// test can deliver an event or close the connection after a wait began
+// rather than before it.
+func waitForWaiters(t *testing.T, client *Client, n int) {
+	t.Helper()
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("%d parked waits", n), func() bool {
+		client.mu.Lock()
+		defer client.mu.Unlock()
+		return len(client.waiters) >= n
+	})
 }
 
 // newLogOnlyClient is a Client with just the event-log machinery wired:
@@ -514,17 +536,9 @@ func TestShutdownSurfacesAnErrorReply(t *testing.T) {
 // test can order a close after a call's request.
 func waitForPendingCalls(t *testing.T, client *Client, n int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("%d pending calls", n), func() bool {
 		client.mu.Lock()
-		count := len(client.pending)
-		client.mu.Unlock()
-		if count >= n {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d calls pending after 5s, want %d", count, n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer client.mu.Unlock()
+		return len(client.pending) >= n
+	})
 }

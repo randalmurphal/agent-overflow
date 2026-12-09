@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 )
 
 // directiveLanes runs browser-host directives off the read loop in the order
@@ -24,6 +25,9 @@ import (
 // lane by one directive per frame.
 type directiveLanes struct {
 	run func(webview2host.Directive)
+	// drains holds each busy lane's drain. Its owner stops submitting
+	// before it waits for them.
+	drains *workgroup.Group
 
 	mu sync.Mutex
 	// lanes holds each busy lane's waiting directives. A key is present
@@ -43,9 +47,10 @@ type laneItem struct {
 	done chan struct{}
 }
 
-func newDirectiveLanes(run func(webview2host.Directive)) *directiveLanes {
+func newDirectiveLanes(run func(webview2host.Directive), drains *workgroup.Group) *directiveLanes {
 	return &directiveLanes{
 		run:     run,
+		drains:  drains,
 		lanes:   make(map[string][]laneItem),
 		closing: make(map[string]chan struct{}),
 	}
@@ -86,7 +91,7 @@ func (l *directiveLanes) submit(d webview2host.Directive) {
 	l.lanes[key] = waiting
 	l.mu.Unlock()
 	if !busy {
-		go l.drain(key)
+		l.drains.Go(func() { l.drain(key) })
 	}
 }
 

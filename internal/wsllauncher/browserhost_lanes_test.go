@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 )
 
 // A page's bounds, show and hide reach the handler in the order the backend
@@ -76,6 +77,7 @@ func TestDirectiveLanesCollapseOnlyAdjacentBounds(t *testing.T) {
 	var mu sync.Mutex
 	var got []string
 	finished := make(chan struct{}, 16)
+	var drains workgroup.Group
 	lanes := newDirectiveLanes(func(d webview2host.Directive) {
 		if d.Op == webview2host.OpCreate {
 			<-release
@@ -84,7 +86,7 @@ func TestDirectiveLanesCollapseOnlyAdjacentBounds(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s:%g", d.Op, d.X))
 		mu.Unlock()
 		finished <- struct{}{}
-	})
+	}, &drains)
 	bounds := func(x float64) webview2host.Directive {
 		return webview2host.Directive{Op: webview2host.OpBounds, PageID: "p", X: x, W: 1, H: 1}
 	}
@@ -107,19 +109,13 @@ func TestDirectiveLanesCollapseOnlyAdjacentBounds(t *testing.T) {
 	if want := []string{"create:0", "bounds:2", "hide:0", "bounds:4"}; !slices.Equal(got, want) {
 		t.Fatalf("ran %v, want %v", got, want)
 	}
-	// An idle lane is gone, so the map holds only busy pages.
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		lanes.mu.Lock()
-		n := len(lanes.lanes)
-		lanes.mu.Unlock()
-		if n == 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%d lanes left after draining", n)
-		}
-		time.Sleep(time.Millisecond)
+	// An idle lane is gone, so the map holds only busy pages: a drain
+	// removes its lane before it returns.
+	drains.Wait()
+	lanes.mu.Lock()
+	defer lanes.mu.Unlock()
+	if n := len(lanes.lanes); n != 0 {
+		t.Fatalf("%d lanes left after draining", n)
 	}
 }
 
@@ -149,7 +145,7 @@ func TestACreateWaitsForItsProfilesEarlierClose(t *testing.T) {
 		}
 		mu.Unlock()
 		finished <- string(d.Op) + ":" + d.PageID + d.ProfileID
-	})
+	}, &workgroup.Group{})
 	lanes.submit(webview2host.Directive{Op: webview2host.OpCloseProfile, ProfileID: "jar"})
 	lanes.submit(webview2host.Directive{Op: webview2host.OpCreate, PageID: "new", ProfileID: "jar"})
 	lanes.submit(webview2host.Directive{Op: webview2host.OpCreate, PageID: "other", ProfileID: "elsewhere"})
@@ -201,7 +197,7 @@ func TestAFocusFollowsItsPagesShow(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s:%g", d.Op, d.X))
 		mu.Unlock()
 		finished <- struct{}{}
-	})
+	}, &workgroup.Group{})
 	bounds := func(x float64) webview2host.Directive {
 		return webview2host.Directive{Op: webview2host.OpBounds, PageID: "p", X: x, W: 1, H: 1}
 	}

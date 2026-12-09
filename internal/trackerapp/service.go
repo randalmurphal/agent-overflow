@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/trackerdash"
+	"agent-overflow/internal/workgroup"
 )
 
 // Store is the tracker connection and mirror accessors the service uses.
@@ -278,9 +279,12 @@ type Service struct {
 	// never held with it.
 	subMu sync.Mutex
 	subs  subscriptions
-	// workers joins every pump goroutine and the linked loop; Stop waits
-	// for it after stopping them.
-	workers sync.WaitGroup
+	// workers joins every pump goroutine, the linked loop, the ticket
+	// rounds, the poker runs and the reads of logged time; Stop waits for
+	// it after stopping them and joining inflight. It is never stopped, so
+	// Go always admits: after Stop's halt a member starts only from a call
+	// in flight or from another member, and either is joined first.
+	workers workgroup.Group
 }
 
 // New makes the service. It refuses a missing dependency, and reads,

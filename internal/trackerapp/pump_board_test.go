@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/trackerapi"
 )
@@ -76,22 +77,14 @@ func (s *Service) boardPumpOf(scope Scope) *boardPump {
 // ticks, which read every unit, ended.
 func (m *mirrorFixture) firstTicksEnded(t *testing.T, boards ...tracker.BoardID) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
 	for _, b := range boards {
 		scope := Scope{Connection: m.conn.ID, Board: b}
-		for {
+		waitfor.Within(t, 20*time.Second, fmt.Sprintf("the first tick of board %s to end", b), func() bool {
 			m.svc.subMu.Lock()
+			defer m.svc.subMu.Unlock()
 			p := m.svc.subs.boards[scope]
-			read := p != nil && p.sync.ReadAt != 0
-			m.svc.subMu.Unlock()
-			if read {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("the first tick of board %s did not end", b)
-			}
-			time.Sleep(time.Millisecond)
-		}
+			return p != nil && p.sync.ReadAt != 0
+		})
 	}
 }
 

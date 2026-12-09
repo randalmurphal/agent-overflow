@@ -81,12 +81,11 @@ type Runner struct {
 	// dispatches; StopRemotes joins them before the store closes.
 	remoteWork workgroup.Group
 	tools      map[string]*workflowToolAttempt
-	// toolsStopped refuses a tool start once StopTools ran; toolReapers counts
-	// the registered attempts whose process has not been reaped.
-	toolsStopped bool
-	toolReapers  sync.WaitGroup
-	schemas      map[string]json.RawMessage
-	takeovers    map[string]workflowTakeover
+	// toolReapers joins the reaper of every registered tool attempt; StopTools
+	// stops it, which refuses a later tool start, and joins it.
+	toolReapers workgroup.Group
+	schemas     map[string]json.RawMessage
+	takeovers   map[string]workflowTakeover
 	// startProgress holds one entry per in-flight Runner.Start, keyed the same
 	// way runs are. It is where the start deadline and its once-guard live. See
 	// start_watchdog.go.

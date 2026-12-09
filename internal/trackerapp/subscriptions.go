@@ -360,8 +360,7 @@ func (s *Service) launchLocked(core *pump.Core[readRequest], exited chan struct{
 		close(exited)
 		return
 	}
-	s.workers.Add(1)
-	go run()
+	s.workers.Go(run)
 }
 
 // haltSubscriptions stops every pump and the linked loop, with no event,

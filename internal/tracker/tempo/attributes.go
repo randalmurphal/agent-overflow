@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/tracker/trackerapi"
+	"agent-overflow/internal/workgroup"
 )
 
 // AttributeType is a work attribute's type as Tempo names it.
@@ -228,7 +229,7 @@ type cached[T any] struct {
 	mark     trackerapi.CredentialMark
 	gen      uint64 // advanced by drop, so a read started before it is not kept
 	inflight *loading[T]
-	reads    sync.WaitGroup // the reads in flight, joined by shut
+	reads    workgroup.Group // the reads in flight, joined by shut
 	closed   bool
 }
 
@@ -278,6 +279,8 @@ func (c *cached[T]) get(ctx context.Context, now func() trackerapi.CredentialMar
 			l = &loading[T]{done: make(chan struct{})}
 			c.inflight = l
 			gen := c.gen
+			// c.closed, false under c.mu, is set before shut stops the
+			// group, so the group admits the read.
 			c.reads.Go(func() { c.run(trackerapi.OutsideWalk(context.WithoutCancel(ctx)), gen, l, load) })
 		}
 		c.mu.Unlock()
@@ -333,6 +336,6 @@ func (c *cached[T]) shut() {
 	c.mu.Lock()
 	c.closed = true
 	c.mu.Unlock()
-	c.reads.Wait()
+	c.reads.Close()
 	c.drop()
 }

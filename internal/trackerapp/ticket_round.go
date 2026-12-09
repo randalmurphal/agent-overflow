@@ -71,8 +71,7 @@ func (s *Service) followRoundLocked(conn string) <-chan struct{} {
 			s.subs.rounds = map[string]*ticketRound{}
 		}
 		s.subs.rounds[conn] = rd
-		s.workers.Add(1)
-		go s.runTicketRound(rd)
+		s.workers.Go(func() { s.runTicketRound(rd) })
 	case shown != nil && rd != nil:
 		nudge(rd.wake)
 	case shown == nil && rd != nil:
@@ -102,7 +101,6 @@ func (s *Service) stopRoundLocked(conn string) <-chan struct{} {
 // runTicketRound is a round's goroutine: it waits for the earliest due
 // time of the shown tickets, or a wake, and reads the tickets then due.
 func (s *Service) runTicketRound(rd *ticketRound) {
-	defer s.workers.Done()
 	defer close(rd.done)
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()

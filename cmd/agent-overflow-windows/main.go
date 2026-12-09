@@ -241,12 +241,12 @@ func main() {
 	// The new launcher's preflight for an in-app update is headless and
 	// writes its answer file; it never reaches Wails or single-instance.
 	if flags.UpdatePreflight != "" {
-		os.Exit(runUpdatePreflightMode(flags))
+		os.Exit(runUpdatePreflightMode(context.Background(), flags))
 	}
 	// A launcher started by the one it replaces waits for that one to exit
 	// before claiming the single-instance identity.
 	if flags.Wait.PID > 0 {
-		if err := waitForParentLauncher(flags.Wait); err != nil {
+		if err := waitForParentLauncher(context.Background(), flags.Wait); err != nil {
 			log.Printf("launcher: %v", err)
 			if flags.UpdateApply != "" {
 				failUpdateBeforeApply(flags.UpdateApply, flags.Distro, err)
@@ -539,8 +539,9 @@ type launcherApp struct {
 	// narrow WS bridge back to the WSL backend; notificationCancel stops its
 	// reconnect loop on backend exit or launcher shutdown. All are guarded by
 	// mu because activation callbacks run independently of launchAndShow.
-	notificationService     *launcherNotificationService
-	notificationClient      *wsllauncher.NotificationClient
+	notificationService *launcherNotificationService
+	notificationClient  *wsllauncher.NotificationClient
+	// notificationContext is set by buildApp, so it is never nil.
 	notificationContext     context.Context
 	notificationCancel      context.CancelFunc
 	notificationActivations *wsllauncher.NotificationActivationQueue
@@ -763,7 +764,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 
 	// The distro's update record is reconciled before anything runs in it.
 	// A launch it hands off or blocks owns the window from there.
-	if !a.reconcileUpdate(distro, transient) {
+	if !a.reconcileUpdate(ctx, distro, transient) {
 		return nil
 	}
 
@@ -798,7 +799,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 	// Only the refusal itself: one joined to a failed stop leaves a backend
 	// that may still hold the database, and takes the failure page below.
 	if pending, ok := err.(*wsllauncher.MigrationsPendingError); ok {
-		if !a.migrateBeforeLaunch(distro, binPath, pending, transient, retryMigration) {
+		if !a.migrateBeforeLaunch(ctx, distro, binPath, pending, transient, retryMigration) {
 			return nil
 		}
 		l, bs, err = a.launchAndProbe(ctx, distro, binPath)
@@ -994,7 +995,7 @@ func profileBackendArgs() ([]string, error) {
 // profile's own flags.
 func (a *launcherApp) launchBackend(ctx context.Context, distro, binPath string, extraArgs []string) (*wsllauncher.Launcher, *wsllauncher.Bootstrap, error) {
 	phaseStarted := time.Now()
-	if err := a.acquireHarnessReservation(distro); err != nil {
+	if err := a.acquireHarnessReservation(ctx, distro); err != nil {
 		return nil, nil, err
 	}
 	profileArgs, err := profileBackendArgs()
@@ -1601,7 +1602,7 @@ func buildApp(distros []wsllauncher.Distro, initialURL, chosen string, transient
 // failure; this goroutine just logs.
 func (a *launcherApp) afterWindow(chosen string, transient bool) {
 	if a.updateApplyID != "" {
-		a.runUpdateApply(a.updateApplyID, a.updateApplyDistro, a.updateApplyTransient)
+		a.runUpdateApply(context.Background(), a.updateApplyID, a.updateApplyDistro, a.updateApplyTransient)
 		return
 	}
 	if chosen == "" || !a.launching.CompareAndSwap(false, true) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"log"
 	"os"
 	"runtime"
@@ -296,13 +297,23 @@ func TestDrainStream_ClosedStreamStopsQuietly(t *testing.T) {
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(previous) })
 
+	// The drain forwards a first line, so the close lands while it reads
+	// the stream rather than before it began.
+	forwarded := make(chan struct{}, 1)
 	drained := make(chan struct{})
 	go func() {
 		defer close(drained)
-		drainStream(newStreamScanner(pr), pr, "stdout", func(string) {})
+		drainStream(newStreamScanner(pr), pr, "stdout", func(string) {
+			select {
+			case forwarded <- struct{}{}:
+			default:
+			}
+		})
 	}()
-
-	time.Sleep(20 * time.Millisecond) // let the drain park inside Read
+	if _, err := pw.Write([]byte("chatter\n")); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	<-forwarded
 	if err := pr.Close(); err != nil {
 		t.Fatalf("close read half: %v", err)
 	}
@@ -359,7 +370,9 @@ func TestReadBootstrapLine_RejectsABadStdout(t *testing.T) {
 func TestReadBootstrapLine_TimeoutFires(t *testing.T) {
 	// blockingReader simulates a child that never prints the bootstrap.
 	// We expect the context cancellation to surface as the error.
-	r := blockingReader{}
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	r := blockingReader{release: release}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	_, err := readBootstrapLine(ctx, r, DefaultBootstrapPrefix, nil)
@@ -436,12 +449,13 @@ func TestLauncherWait_NilCommand(t *testing.T) {
 	}
 }
 
-// blockingReader.Read blocks until the caller cancels the underlying
-// context — used to simulate a child that prints nothing.
-type blockingReader struct{}
+// blockingReader.Read blocks until release is closed, then reports EOF:
+// a child that prints nothing for as long as the test runs.
+type blockingReader struct {
+	release <-chan struct{}
+}
 
-func (blockingReader) Read(p []byte) (int, error) {
-	// Block long enough that any reasonable timeout fires first.
-	time.Sleep(time.Hour)
-	return 0, nil
+func (r blockingReader) Read([]byte) (int, error) {
+	<-r.release
+	return 0, io.EOF
 }

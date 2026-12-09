@@ -141,6 +141,7 @@ func TestAFailedLaunchReapsItsChild(t *testing.T) {
 		CommandRunner: func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 			child = exec.CommandContext(ctx, executable, "-test.run=^TestLauncherLifetimeChild$")
 			child.Env = append(os.Environ(), "AO_TEST_LAUNCHER_LIFETIME=running")
+			holdLifetimeChild(t, child)
 			return child
 		},
 	})

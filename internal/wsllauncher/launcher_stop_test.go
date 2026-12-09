@@ -36,6 +36,7 @@ func startStopTestChild(t *testing.T, mode string, platform platformLauncher, ki
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, executable, "-test.run=^TestLauncherLifetimeChild$")
 	cmd.Env = append(os.Environ(), "AO_TEST_LAUNCHER_LIFETIME="+mode)
+	holdLifetimeChild(t, cmd)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)

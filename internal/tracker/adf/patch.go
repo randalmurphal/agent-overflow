@@ -108,14 +108,17 @@ func patchEdits(ctx context.Context, orig, norm, fresh *Node) *Node {
 	if p == nil {
 		return nil
 	}
-	reWordMark(orig, p)
+	if reWordMark(ctx, orig, p) != nil {
+		return nil
+	}
 	return p
 }
 
 // reWordMark gives each inline run of p, orig patched, the word marks its
 // words take from orig's (see wordMarksFor): text typed beside a colored
-// word lands in that word's node, but takes no color.
-func reWordMark(orig, p *Node) {
+// word lands in that word's node, but takes no color. It fails only when
+// ctx ends.
+func reWordMark(ctx context.Context, orig, p *Node) error {
 	var os, ps []*Node
 	walk(orig, func(n, _ *Node) {
 		if isInlineParent(n.Type) {
@@ -128,12 +131,16 @@ func reWordMark(orig, p *Node) {
 		}
 	})
 	if len(os) != len(ps) {
-		return
+		return nil
 	}
 	for i, n := range ps {
-		add, _, _, _ := wordMarksFor(runeToks(os[i].Content, false), runeToks(n.Content, false))
+		add, _, _, _, err := wordMarksFor(ctx, runeToks(os[i].Content, false), runeToks(n.Content, false))
+		if err != nil {
+			return err
+		}
 		n.Content = withWordMarks(n.Content, add)
 	}
+	return nil
 }
 
 // reordered reports whether, anywhere in norm and fresh (one skeleton),

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A popup's life from its window request to its announcement
@@ -224,16 +226,10 @@ func TestAPopupKeepsNoOpenerThatWent(t *testing.T) {
 		r.takeReports()
 		openerPage, opener = popup, controller
 	}
-	for range 10 {
+	waitfor.Within(t, 5*time.Second, fmt.Sprintf("%d closed openers to be let go", rounds-1), func() bool {
 		runtime.GC()
-		time.Sleep(10 * time.Millisecond)
-		if finalized.Load() >= rounds-1 {
-			break
-		}
-	}
-	if n := finalized.Load(); n < rounds-1 {
-		t.Fatalf("%d of %d closed openers were let go", n, rounds)
-	}
+		return finalized.Load() >= rounds-1
+	})
 	r.done()
 }
 

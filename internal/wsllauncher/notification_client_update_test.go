@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/selfupdate"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/coder/websocket"
 )
@@ -105,6 +106,55 @@ func TestNotificationClientDispatchesInstallDirective(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for the install directive")
 	}
+}
+
+// Run returns only once the directive handlers it started have returned,
+// so nothing the bridge started outlives it.
+func TestNotificationClientRunJoinsItsHandlers(t *testing.T) {
+	wsURL := startBridgeStub(t, func(ctx context.Context, conn *websocket.Conn, _ int) error {
+		if err := expectSubscribeAndReplay(ctx, conn); err != nil {
+			return err
+		}
+		if err := pushInstallDirective(ctx, conn, mustJSON(t, validInstallDirective())); err != nil {
+			return nil
+		}
+		<-ctx.Done()
+		return nil
+	})
+	dispatched := make(chan struct{})
+	release := make(chan struct{})
+	releaseHandler := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseHandler)
+	client, _ := newTestBridgeClient(t, wsURL, func(selfupdate.InstallDirective) {
+		close(dispatched)
+		<-release
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	runDone := make(chan struct{})
+	go func() {
+		defer close(runDone)
+		client.Run(ctx)
+	}()
+	closed := func(ch <-chan struct{}) func() bool {
+		return func() bool {
+			select {
+			case <-ch:
+				return true
+			default:
+				return false
+			}
+		}
+	}
+
+	waitfor.Within(t, 10*time.Second, "the install directive to reach its handler", closed(dispatched))
+	cancel()
+	waitfor.Within(t, 10*time.Second, "Run to wait for its handler", client.handlers.Waiting)
+	if closed(runDone)() {
+		t.Fatal("Run returned while its handler ran")
+	}
+	releaseHandler()
+	waitfor.Within(t, 10*time.Second, "Run to return after its handler", closed(runDone))
 }
 
 // TestNotificationClientDropsUnusableInstallDirective pins the trust boundary:

@@ -137,12 +137,19 @@ func TestWaitSkipHistoryOnlySeesLaterEvents(t *testing.T) {
 	backend.pushEvent(t, "harness:mock", map[string]any{"n": "old"})
 	waitForCount(t, client, "harness:mock", 1)
 
+	type result struct {
+		event Event
+		err   error
+	}
+	waited := make(chan result, 1)
 	go func() {
-		time.Sleep(30 * time.Millisecond)
-		backend.pushEvent(t, "harness:mock", map[string]any{"n": "new"})
+		event, err := client.WaitForEventOpts(testContext(t), "harness:mock", WaitOptions{SkipHistory: true}, nil)
+		waited <- result{event, err}
 	}()
-
-	event, err := client.WaitForEventOpts(testContext(t), "harness:mock", WaitOptions{SkipHistory: true}, nil)
+	waitForWaiters(t, client, 1)
+	backend.pushEvent(t, "harness:mock", map[string]any{"n": "new"})
+	got := <-waited
+	event, err := got.event, got.err
 	if err != nil {
 		t.Fatalf("WaitForEventOpts: %v", err)
 	}

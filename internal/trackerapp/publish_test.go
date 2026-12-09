@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 )
 
@@ -21,19 +22,11 @@ import (
 // no healthy run reaches.
 func toldWhileHeld(t *testing.T, s *Service, tp *ticketPump, before uint64) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Within(t, 10*time.Second, "the ticket to be told of the stored card while the run's next call is held", func() bool {
 		s.subMu.Lock()
-		nudged := tp.nudged
-		s.subMu.Unlock()
-		if nudged > before {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the ticket was not told of the stored card while the run's next call was held")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer s.subMu.Unlock()
+		return tp.nudged > before
+	})
 }
 
 // nudgeOf is tp's nudge stamp now.
@@ -194,19 +187,11 @@ func TestARoundsStoredTicketIsToldBeforeItsHistoryRead(t *testing.T) {
 			t.Cleanup(release)
 			m.readSoon(issues[1])
 			waitClosed(t, "the round's history read", h.arrived)
-			deadline := time.Now().Add(10 * time.Second)
-			for {
+			waitfor.Within(t, 10*time.Second, "the linking ticket to be told of the stored card while the history read is held", func() bool {
 				m.svc.subMu.Lock()
-				moved := linking.dirty != dirty
-				m.svc.subMu.Unlock()
-				if moved {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("the linking ticket was not told of the stored card while the history read was held")
-				}
-				time.Sleep(time.Millisecond)
-			}
+				defer m.svc.subMu.Unlock()
+				return linking.dirty != dirty
+			})
 			release()
 			quiet(t, m.svc)
 		})

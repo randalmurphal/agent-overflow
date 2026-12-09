@@ -10,6 +10,8 @@ import (
 	"time"
 	"unsafe"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"golang.org/x/sys/windows"
 )
 
@@ -525,15 +527,11 @@ func (r *popupRig) pump() int {
 // awaitQueued waits a moment for work queued for the test's thread.
 func (r *popupRig) awaitQueued() {
 	r.t.Helper()
-	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	waitfor.Within(r.t, time.Second, "work queued for the UI thread", func() bool {
 		r.mu.Lock()
-		n := len(r.queue)
-		r.mu.Unlock()
-		if n > 0 {
-			return
-		}
-	}
-	r.t.Fatal("nothing was queued for the UI thread")
+		defer r.mu.Unlock()
+		return len(r.queue) > 0
+	})
 }
 
 // awaitReport pumps until page reports kind, and answers the reports until

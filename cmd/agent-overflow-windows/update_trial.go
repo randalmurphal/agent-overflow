@@ -56,7 +56,7 @@ var errLegacyTarget = errors.New("the new launcher predates trial updates")
 // Choosing the swap is logged on swap, as the branch taken: skipped for the
 // running version, and for a target that writes no preflight answer the
 // handoff's time with branch=swap, never a failed handoff.
-func (a *launcherApp) beginTrialUpdate(directive selfupdate.InstallDirective, staged string, digest []byte, swap *supervise.SwapTiming) (err error) {
+func (a *launcherApp) beginTrialUpdate(ctx context.Context, directive selfupdate.InstallDirective, staged string, digest []byte, swap *supervise.SwapTiming) (err error) {
 	// The same version has the same schema: nothing for a trial to prove.
 	if directive.Version == payloadVersion {
 		swap.Phases().Skip("handoff", "the target is the running version")
@@ -105,7 +105,7 @@ func (a *launcherApp) beginTrialUpdate(directive selfupdate.InstallDirective, st
 	}
 
 	answerPath := wsllauncher.PreflightAnswerPath(dir, id)
-	answer, found, err := runLauncherPreflight(launcherPath, answerPath, id, distro, stable)
+	answer, found, err := runLauncherPreflight(ctx, launcherPath, answerPath, id, distro, stable)
 	if removeErr := os.Remove(answerPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
 		log.Printf("updater: remove the preflight answer: %v", removeErr)
 	}
@@ -128,7 +128,7 @@ func (a *launcherApp) beginTrialUpdate(directive selfupdate.InstallDirective, st
 	payloads := newUpdatePayloads()
 	if answer.Version != directive.Version {
 		discardLauncher()
-		if err := payloads.RemoveStagedPayload(context.Background(), record); err != nil {
+		if err := payloads.RemoveStagedPayload(ctx, record); err != nil {
 			log.Printf("updater: remove the staged backend: %v", err)
 		}
 		return fmt.Errorf("the downloaded %s reports version %s", directive.Version, answer.Version)
@@ -136,7 +136,7 @@ func (a *launcherApp) beginTrialUpdate(directive selfupdate.InstallDirective, st
 	recordPath := supervise.LauncherRecordPath(dir, launcherRuntimeMode(), distro)
 	if _, err := wsllauncher.BeginLauncherUpdate(recordPath, record, payloadVersion, directive.Version, id, time.Now()); err != nil {
 		discardLauncher()
-		if removeErr := payloads.RemoveStagedPayload(context.Background(), record); removeErr != nil {
+		if removeErr := payloads.RemoveStagedPayload(ctx, record); removeErr != nil {
 			log.Printf("updater: remove the staged backend: %v", removeErr)
 		}
 		return fmt.Errorf("record the update: %w", err)
@@ -165,8 +165,8 @@ func (a *launcherApp) beginTrialUpdate(directive selfupdate.InstallDirective, st
 
 // runLauncherPreflight runs the new launcher's --update-preflight and reads
 // its answer. found is false when the launcher wrote none.
-func runLauncherPreflight(launcherPath, answerPath, id, distro, stable string) (wsllauncher.PreflightAnswer, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), updatePreflightTimeout)
+func runLauncherPreflight(ctx context.Context, launcherPath, answerPath, id, distro, stable string) (wsllauncher.PreflightAnswer, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, updatePreflightTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, launcherPath, launcherArgs(
 		"--update-preflight", answerPath, "--update-id", id, "--distro", distro, "--update-stable", stable)...)
@@ -186,8 +186,8 @@ func runLauncherPreflight(launcherPath, answerPath, id, distro, stable string) (
 // payload beside the stable one and ask it what it is and whether the
 // update's database snapshot fits (wsllauncher.PreflightStagedPayload). The
 // answer file is the whole result.
-func runUpdatePreflightMode(flags launcherFlags) int {
-	answer := preflightStagedPayload(flags)
+func runUpdatePreflightMode(ctx context.Context, flags launcherFlags) int {
+	answer := preflightStagedPayload(ctx, flags)
 	if !answer.OK {
 		log.Printf("updater: preflight for update %s failed: %s", flags.UpdateID, answer.Reason)
 	}
@@ -198,8 +198,8 @@ func runUpdatePreflightMode(flags launcherFlags) int {
 	return 0
 }
 
-func preflightStagedPayload(flags launcherFlags) wsllauncher.PreflightAnswer {
-	ctx, cancel := context.WithTimeout(context.Background(), updatePreflightTimeout)
+func preflightStagedPayload(ctx context.Context, flags launcherFlags) wsllauncher.PreflightAnswer {
+	ctx, cancel := context.WithTimeout(ctx, updatePreflightTimeout)
 	defer cancel()
 	return wsllauncher.PreflightStagedPayload(ctx, preflightHost{launcherUpdateHost{UpdatePayloads: newUpdatePayloads()}},
 		wsllauncher.PreflightRequest{
@@ -228,9 +228,9 @@ func (preflightHost) InstallEmbeddedPayload(ctx context.Context, distro, staged 
 // a handle to the process whose creation time matches, so a reused process
 // id is never waited on. The wait is the previous launcher's shutdown, an
 // update's phase, so it is timed.
-func waitForParentLauncher(parent supervise.ProcessRef) error {
+func waitForParentLauncher(ctx context.Context, parent supervise.ProcessRef) error {
 	waiting := supervise.NewPhaseLog(log.Printf, "launcher", nil).Begin("wait-previous")
-	err := supervise.WaitForExit(context.Background(), parent, updateParentExitTimeout)
+	err := supervise.WaitForExit(ctx, parent, updateParentExitTimeout)
 	waiting.End(err, "pid", parent.PID)
 	if err != nil {
 		return fmt.Errorf("the previous launcher (pid %d): %w", parent.PID, err)
@@ -335,7 +335,7 @@ func (a *launcherApp) updateSequence(dir, distro string) wsllauncher.UpdateSeque
 // runs joins the update (wsllauncher.Join): this window hides for it, and
 // once the update ends this launcher quits and leaves the rest to it.
 // transient is the choice of distro the install path is started with.
-func (a *launcherApp) runUpdateApply(id, distro string, transient bool) {
+func (a *launcherApp) runUpdateApply(ctx context.Context, id, distro string, transient bool) {
 	w := a.win()
 	a.updateRunning.Store(true)
 	w.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
@@ -352,7 +352,7 @@ func (a *launcherApp) runUpdateApply(id, distro string, transient bool) {
 	}
 	a.loading.Begin(time.Now())
 	sequence := a.updateSequence(dir, distro)
-	go wsllauncher.WatchJoiner(context.Background(), sequence.RecordPath, wsllauncher.UpdateJoinPoll, a.yieldToJoiner, log.Printf)
+	go wsllauncher.WatchJoiner(ctx, sequence.RecordPath, wsllauncher.UpdateJoinPoll, a.yieldToJoiner, log.Printf)
 	self, err := supervise.CurrentProcessRef()
 	if err != nil {
 		a.updateRunning.Store(false)
@@ -377,7 +377,7 @@ func (a *launcherApp) runUpdateApply(id, distro string, transient bool) {
 		}
 		sequence.Progress(startupprogress.Progress{Phase: "update.start", Detail: "Preparing the update"})
 	}
-	end, err := sequence.Apply(context.Background(), id)
+	end, err := sequence.Apply(ctx, id)
 	if closeErr := publisher.Close(); closeErr != nil {
 		log.Printf("updater: update %s: %v", id, closeErr)
 	}
@@ -448,19 +448,19 @@ func (a *launcherApp) relaunchInstallPath(recordPath, distro string, transient b
 // must not start the backend: it handed off to the new launcher, left the
 // launch to the install path, or shows why it cannot start. transient is
 // launchAndShow's: the choice of distro a launcher it starts carries.
-func (a *launcherApp) reconcileUpdate(distro string, transient bool) bool {
+func (a *launcherApp) reconcileUpdate(ctx context.Context, distro string, transient bool) bool {
 	dir, ok := wsldistro.WSLConfigDir()
 	if !ok {
 		return true
 	}
 	sequence := a.updateSequence(dir, distro)
 	fingerprint := embeddedPayloadFingerprint()
-	decision, err := sequence.Reconcile(context.Background(), fingerprint)
+	decision, err := sequence.Reconcile(ctx, fingerprint)
 	for err == nil && decision.Action == wsllauncher.ReconcileJoin {
 		if sequence.Self, err = supervise.CurrentProcessRef(); err != nil {
 			break
 		}
-		decision, err = sequence.Join(context.Background(), decision.Record, fingerprint)
+		decision, err = sequence.Join(ctx, decision.Record, fingerprint)
 		// The applier's last report is not this launch's.
 		a.loading.ClearProgress()
 	}
@@ -498,7 +498,7 @@ func (a *launcherApp) reconcileUpdate(distro string, transient bool) bool {
 		return false
 	case wsllauncher.ReconcileResume:
 		log.Printf("updater: resuming migration %s", decision.Record.Update.ID)
-		if end := sequence.ResumeMigration(context.Background(), decision.Record); !end.Launch {
+		if end := sequence.ResumeMigration(ctx, decision.Record); !end.Launch {
 			a.showUpdateFailure(end.Title, end.Detail)
 			return false
 		}
@@ -528,7 +528,7 @@ func (a *launcherApp) reconcileUpdate(distro string, transient bool) bool {
 // trial of this build over this schema version stops the migration unless
 // retry is set; its page offers Retry, which runs this launch again with
 // retry set.
-func (a *launcherApp) migrateBeforeLaunch(distro, payload string, pending *wsllauncher.MigrationsPendingError, transient, retry bool) bool {
+func (a *launcherApp) migrateBeforeLaunch(ctx context.Context, distro, payload string, pending *wsllauncher.MigrationsPendingError, transient, retry bool) bool {
 	log.Printf("updater: %v; migrating the database through a trial", pending)
 	dir, ok := wsldistro.WSLConfigDir()
 	if !ok {
@@ -538,7 +538,7 @@ func (a *launcherApp) migrateBeforeLaunch(distro, payload string, pending *wslla
 	}
 	// The refused boot's last report is not the upgrade's.
 	a.loading.ClearProgress()
-	end := a.updateSequence(dir, distro).Migrate(context.Background(), wsllauncher.MigrationRequest{
+	end := a.updateSequence(dir, distro).Migrate(ctx, wsllauncher.MigrationRequest{
 		Distro: distro, Payload: payload, Version: payloadVersion, Schema: pending.Database, Retry: retry,
 	})
 	if !end.Launch && end.Retry {

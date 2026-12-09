@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -63,6 +64,9 @@ type fakeHost struct {
 	emit           func(eventchan.Channel, any)
 	requireEngine  func() (*engine.Engine, error)
 	lifeCtx        context.Context
+	// processStarts counts ProcessReaper calls: the runner asks for the
+	// reaper as it spawns a tool process.
+	processStarts atomic.Int32
 
 	observerMu     sync.Mutex
 	observers      map[string]map[int]func(string, provider.ProviderEvent)
@@ -305,7 +309,10 @@ func (h *fakeHost) RequireWorkflowEngine() (*engine.Engine, error) {
 	return h.requireEngine()
 }
 
-func (h *fakeHost) ProcessReaper() procutil.Reaper { return procutiltest.Reaper() }
+func (h *fakeHost) ProcessReaper() procutil.Reaper {
+	h.processStarts.Add(1)
+	return procutiltest.Reaper()
+}
 
 func (h *fakeHost) LifeCtx() context.Context {
 	if h.lifeCtx == nil {

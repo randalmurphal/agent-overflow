@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"github.com/coder/websocket"
 )
 
@@ -93,17 +95,15 @@ func TestCrashSmokeReportsTheRendererAndKeepsTheHost(t *testing.T) {
 		if navErr != nil {
 			t.Fatalf("NavigateToString: %v", navErr)
 		}
-		deadline := time.Now().Add(20 * time.Second)
-		for got := ""; got != title; time.Sleep(200 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("page %s never loaded; title %q", pageID, got)
-			}
+		waitfor.Within(t, 20*time.Second, "page "+pageID+" to load", func() bool {
+			var got string
 			var titleErr error
 			ui.do(func() { got, titleErr = smokeDocumentTitle(viewOf(pageID)) })
 			if titleErr != nil {
 				t.Fatal(titleErr)
 			}
-		}
+			return got == title
+		})
 	}
 
 	host.Apply(Directive{Op: OpCreate, PageID: "page-1", ProfileID: "smoke"})

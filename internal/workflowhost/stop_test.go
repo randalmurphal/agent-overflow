@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/engine"
 )
 
@@ -170,13 +171,9 @@ func TestWorkflowStopSkipsTheWaitWhileAnEarlierStopIsWedged(t *testing.T) {
 	if !seen[h.attempt.threadID] || !seen["sibling-thread"] {
 		t.Fatalf("interrupted threads = %v, want both wedged attempts' threads", seen)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for h.runner.wedgedStops.Load() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("wedgedStops never drained after the wedge cleared")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 5*time.Second, "wedgedStops to drain after the wedge cleared", func() bool {
+		return h.runner.wedgedStops.Load() == 0
+	})
 }
 
 // The late interrupt's guard. By the time a wedged send clears, the thread may

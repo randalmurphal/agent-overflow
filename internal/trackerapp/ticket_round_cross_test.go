@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 )
 
@@ -134,13 +135,7 @@ func (f *crossFixture) shows(t *testing.T, desc, title string, changes int) {
 	// nothing new.
 	tp := f.svc.ticketPumpOf(f.conn.ID, "10001")
 	nudge(tp.viewChanged)
-	deadline := time.Now().Add(20 * time.Second)
-	for len(tp.viewChanged) > 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the pump did not take its nudge")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 20*time.Second, "the pump to take its nudge", func() bool { return len(tp.viewChanged) == 0 })
 	quiet(t, f.svc)
 	v := f.ticketView(t, f.sub.ID)
 	if !v.Loaded || v.Detail.Description != desc || v.Detail.Links[0].Issue.Title != title {

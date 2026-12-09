@@ -13,6 +13,8 @@ import (
 	"time"
 	"unsafe"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"github.com/coder/websocket"
 	"golang.org/x/sys/windows"
 )
@@ -135,17 +137,15 @@ func TestProcessSmokeBrowserExitsWithItsLastController(t *testing.T) {
 	if navErr != nil {
 		t.Fatalf("NavigateToString: %v", navErr)
 	}
-	deadline := time.Now().Add(20 * time.Second)
-	for title := ""; title != "ao process smoke"; time.Sleep(200 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the page never loaded; title %q", title)
-		}
+	waitfor.Within(t, 20*time.Second, "the page to load", func() bool {
+		var title string
 		var titleErr error
 		ui.do(func() { title, titleErr = smokeDocumentTitle(viewOf("page-2")) })
 		if titleErr != nil {
 			t.Fatal(titleErr)
 		}
-	}
+		return title == "ao process smoke"
+	})
 }
 
 // smokeBrowserProcessID is ICoreWebView2::get_BrowserProcessId. UI thread.

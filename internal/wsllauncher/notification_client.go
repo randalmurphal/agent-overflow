@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/secret"
 	"agent-overflow/internal/selfupdate"
 	"agent-overflow/internal/webview2host"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/coder/websocket"
 )
@@ -108,6 +109,10 @@ type NotificationClient struct {
 	// launcher's pane host in order per page; nil when the channel is not
 	// subscribed.
 	browserHostLanes *directiveLanes
+	// handlers holds every directive handler running off the read loop,
+	// browser-host lane drains included. Only Run's read loop starts one,
+	// so Run joins them once it stops reading.
+	handlers workgroup.Group
 	// channels is the exact subscribe-frame payload, fixed at construction so
 	// every reconnect asks for the same set.
 	channels []string
@@ -198,12 +203,7 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 		channels = append(channels, string(eventchan.PowerKeepAwake))
 		levelChannels = append(levelChannels, string(eventchan.PowerKeepAwake))
 	}
-	var lanes *directiveLanes
-	if config.HandleBrowserHost != nil {
-		lanes = newDirectiveLanes(config.HandleBrowserHost)
-	}
-	return &NotificationClient{
-		browserHostLanes:  lanes,
+	c := &NotificationClient{
 		wsURL:             parsed.String(),
 		token:             config.Token,
 		session:           newSessionCredentialSource(parsed.String(), config.Token),
@@ -219,7 +219,11 @@ func NewNotificationClient(config NotificationClientConfig) (*NotificationClient
 		rpcTimeout:        notificationBridgeRPCTimeout,
 		pending:           make(map[string]pendingRPC),
 		connReady:         make(chan struct{}),
-	}, nil
+	}
+	if config.HandleBrowserHost != nil {
+		c.browserHostLanes = newDirectiveLanes(config.HandleBrowserHost, &c.handlers)
+	}
+	return c, nil
 }
 
 // newSessionCredentialSource points a relaysession.Source at the backend
@@ -239,9 +243,11 @@ func newSessionCredentialSource(wsURL, token string) *relaysession.Source {
 	return relaysession.New(bootstrap, token, nil)
 }
 
-// Run reconnects until ctx is cancelled. Connection and presentation errors
-// are diagnostic state, not launcher-fatal errors.
+// Run reconnects until ctx is cancelled, then returns once every directive
+// handler it started has returned. Connection and presentation errors are
+// diagnostic state, not launcher-fatal errors.
 func (c *NotificationClient) Run(ctx context.Context) {
+	defer c.handlers.Wait()
 	wait := c.minWait
 	for ctx.Err() == nil {
 		attemptStarted := time.Now()
@@ -488,7 +494,7 @@ func (c *NotificationClient) handleInstallDirective(data json.RawMessage) {
 	}
 	// Off the read loop: the handler answers by posting an RPC over this same
 	// connection and can only see the response if the read loop keeps running.
-	go c.handleInstall(directive)
+	c.handlers.Go(func() { c.handleInstall(directive) })
 }
 
 // handleWebviewTrimDirective decodes one webview:trim frame and hands its
@@ -509,7 +515,7 @@ func (c *NotificationClient) handleWebviewTrimDirective(data json.RawMessage) {
 		c.logf("webview trim: ignore malformed directive: %v", err)
 		return
 	}
-	go c.handleWebviewTrim(directive.Reason)
+	c.handlers.Go(func() { c.handleWebviewTrim(directive.Reason) })
 }
 
 // handleBrowserHostDirective decodes and validates one browser:host frame
@@ -574,7 +580,7 @@ func (c *NotificationClient) handleKeepAwakeDirective(data json.RawMessage) {
 	c.keepAwakeDrain = true
 	c.keepAwakeMu.Unlock()
 	if startDrain {
-		go c.drainKeepAwake()
+		c.handlers.Go(c.drainKeepAwake)
 	}
 }
 

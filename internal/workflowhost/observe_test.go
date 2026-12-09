@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 )
@@ -180,18 +181,12 @@ func (h *observeHarness) fire(extra time.Duration) {
 // the arming is not ordered against the send stub returning.
 func (h *observeHarness) waitForMode(want workflowTimerMode) observeState {
 	h.t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		state := h.state()
-		if state.mode == want {
-			return state
-		}
-		if time.Now().After(deadline) {
-			h.t.Fatalf("timer mode = %v, want %v", state.mode, want)
-			return state
-		}
-		time.Sleep(time.Millisecond)
-	}
+	var state observeState
+	waitfor.Within(h.t, 2*time.Second, fmt.Sprintf("timer mode %v", want), func() bool {
+		state = h.state()
+		return state.mode == want
+	})
+	return state
 }
 
 func (h *observeHarness) refuteSend(reason string) {

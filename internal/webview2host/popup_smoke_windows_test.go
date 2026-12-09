@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"golang.org/x/sys/windows"
 )
 
@@ -305,9 +307,9 @@ func startPopupSmoke(t *testing.T) *popupSmoke {
 	s.opener = s.attach(s.openerTarget)
 	s.sessions["page-1"] = s.opener
 	s.cdp.call("Page.navigate", map[string]any{"url": s.server.URL + "/opener"}, s.opener, nil)
-	for s.eval(s.opener, `String(document.readyState === "complete" && !!window.__msgs)`, false) != "true" {
-		time.Sleep(50 * time.Millisecond)
-	}
+	waitfor.Within(t, 30*time.Second, "the opener page to load", func() bool {
+		return s.eval(s.opener, `String(document.readyState === "complete" && !!window.__msgs)`, false) == "true"
+	})
 	return s
 }
 
@@ -546,30 +548,23 @@ func (s *popupSmoke) clickWith(session, id, button string, modifiers int) {
 func (s *popupSmoke) title(pageID string) string {
 	s.t.Helper()
 	var title string
-	for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(50 * time.Millisecond) {
+	waitfor.Within(s.t, 10*time.Second, "popup "+pageID+" to read whether it has an opener", func() bool {
 		s.ui.do(func() {
 			if page := s.page(pageID); page != nil && page.view != nil {
 				title, _ = smokeDocumentTitle(page.view)
 			}
 		})
-		if strings.HasPrefix(title, "opener:") {
-			return title
-		}
-	}
-	s.t.Fatalf("popup %s reads %q", pageID, title)
-	return ""
+		return strings.HasPrefix(title, "opener:")
+	})
+	return title
 }
 
 // expectMessages waits for the opener to have heard want.
 func (s *popupSmoke) expectMessages(want string) {
 	s.t.Helper()
-	var got string
-	for start := time.Now(); time.Since(start) < 10*time.Second; time.Sleep(50 * time.Millisecond) {
-		if got = s.eval(s.opener, `JSON.stringify(window.__msgs.splice(0))`, false); strings.Contains(got, `"`+want+`"`) {
-			return
-		}
-	}
-	s.t.Fatalf("the opener heard %s, want %q", got, want)
+	waitfor.Within(s.t, 10*time.Second, fmt.Sprintf("the opener to hear %q", want), func() bool {
+		return strings.Contains(s.eval(s.opener, `JSON.stringify(window.__msgs.splice(0))`, false), `"`+want+`"`)
+	})
 }
 
 // downloaded waits for a download of name in pageID to complete, reported

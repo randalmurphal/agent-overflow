@@ -8,6 +8,7 @@ import (
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/adf"
 	"agent-overflow/internal/tracker/jira"
+	"agent-overflow/internal/workgroup"
 )
 
 // addHour is the hour of the author's day a new Jira worklog starts at:
@@ -74,14 +75,13 @@ func (t *jiraTime) Worklogs(ctx context.Context, q tracker.WorklogQuery) ([]trac
 		searchErr error
 	)
 	searchCtx, stopSearch := context.WithCancel(ctx)
-	searched := make(chan struct{})
-	go func() {
-		defer close(searched)
+	var search workgroup.Group
+	search.Go(func() {
 		res, searchErr = t.jira.SearchAll(searchCtx, jira.SearchQuery{JQL: jql, Fields: []string{"worklog", "summary"}}, 0)
 		if t.searched != nil {
 			t.searched(searchErr)
 		}
-	}()
+	})
 	author, err := t.jira.User(ctx, string(q.Author))
 	if err != nil {
 		err = fmt.Errorf("jiraprovider: worklogs of %s: %w: %w", q.Author, tracker.ErrWorklogAuthor, err)
@@ -93,7 +93,7 @@ func (t *jiraTime) Worklogs(ctx context.Context, q tracker.WorklogQuery) ([]trac
 	if err != nil {
 		stopSearch()
 	}
-	<-searched
+	search.Wait()
 	stopSearch()
 	switch {
 	case err != nil:

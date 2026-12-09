@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
+
 	"github.com/coder/websocket"
 )
 
@@ -157,11 +159,7 @@ func TestPolicySmokeOneBrowserWideInterception(t *testing.T) {
 	}
 	await := func(what string, done func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(20 * time.Second); !done(); time.Sleep(100 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				t.Fatalf("%s never happened", what)
-			}
-		}
+		waitfor.Within(t, 20*time.Second, what, done)
 	}
 	step := func(name string, run func()) {
 		t.Helper()

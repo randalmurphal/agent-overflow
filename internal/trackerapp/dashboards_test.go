@@ -482,6 +482,9 @@ func TestACountOverlappingAKeepFindsTheWidgetOnce(t *testing.T) {
 func waitBlockedIn[T any](t *testing.T, fn string, ended chan T) {
 	t.Helper()
 	buf := make([]byte, 1<<20)
+	// Each probe stops the world to dump every goroutine, so the probes are
+	// spaced by a sleep rather than polled back to back, which would starve
+	// the package's parallel tests.
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		select {
 		case v := <-ended:

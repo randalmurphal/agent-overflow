@@ -96,31 +96,21 @@ func (s *fakeScenario) gatewayCalls(op string) int {
 // subscriptions' lock, which the event log's must not wait on.
 func waitPoker(t *testing.T, s *Service, sub, what string, ok func(PokerView) bool) PokerView {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	return waitValue(t, 20*time.Second, what, func() (PokerView, bool) {
 		v, err := s.Poker(sub)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok(v) {
-			return v
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("waited for %s; the votes %+v", what, v)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return v, ok(v)
+	})
 }
 
 func waitCount(t *testing.T, what string, count func() int, atLeast int) {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for count() < atLeast {
-		if time.Now().After(deadline) {
-			t.Fatalf("waited for %d %s; %d made", atLeast, what, count())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitValue(t, 20*time.Second, fmt.Sprintf("%d %s", atLeast, what), func() (int, bool) {
+		n := count()
+		return n, n >= atLeast
+	})
 }
 
 // voteOf is account's vote in v, and whether there is one.

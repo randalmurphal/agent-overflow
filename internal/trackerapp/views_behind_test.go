@@ -155,17 +155,10 @@ func (g *detailGate) of(detail func(tracker.IssueID) (tracker.Detail, error)) fu
 // eventuallyView waits for sub's view to satisfy ok.
 func eventuallyView(t *testing.T, m *mirrorFixture, sub string, ok func(TicketView) bool) TicketView {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	return waitValue(t, 20*time.Second, "the ticket's view", func() (TicketView, bool) {
 		v := m.ticketView(t, sub)
-		if ok(v) {
-			return v
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the ticket's view %+v", v.Detail)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return v, ok(v)
+	})
 }
 
 // An open ticket's full read of version 2 meets a board read of version 3,

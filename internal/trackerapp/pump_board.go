@@ -285,7 +285,6 @@ func (s *Service) RefreshSubscription(ctx context.Context, id string) error {
 // on a person's request, and on the retry schedule while ticks fail. It
 // exits when the core stops.
 func (s *Service) runBoardPump(p *boardPump) {
-	defer s.workers.Done()
 	defer close(p.exited)
 	next := time.NewTimer(p.every)
 	defer next.Stop()

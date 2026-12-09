@@ -244,17 +244,10 @@ func (g *bindGate) bodies(issue tracker.IssueID, bind store.MirrorBind) []store.
 // brought n bodies, and returns their outcomes.
 func (g *bindGate) waitBodies(t *testing.T, issue tracker.IssueID, bind store.MirrorBind, n int) []store.MirrorBodyOutcome {
 	t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	return waitValue(t, 20*time.Second, fmt.Sprintf("%d bodies of %s under bind %+v", n, issue, bind), func() ([]store.MirrorBodyOutcome, bool) {
 		got := g.bodies(issue, bind)
-		if len(got) >= n {
-			return got
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the bodies of %s under bind %+v are %v; want %d", issue, bind, got, n)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return got, len(got) >= n
+	})
 }
 
 // bindOf is tp's bind.

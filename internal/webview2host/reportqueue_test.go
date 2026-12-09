@@ -58,10 +58,11 @@ func TestReportQueueCoalescesWaitingProgressInPlace(t *testing.T) {
 			t.Fatalf("delivered %v, then stalled", got)
 		}
 	}
+	q.serial.Wait()
 	select {
 	case extra := <-delivered:
 		t.Fatalf("delivered %v, then %q", got, extra)
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("delivered\n%v\nwant\n%v", got, want)
@@ -69,7 +70,7 @@ func TestReportQueueCoalescesWaitingProgressInPlace(t *testing.T) {
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if len(q.progress) != 0 || len(q.jobs) != 0 {
-		t.Fatalf("drained queue holds %d jobs and %d progress entries", len(q.jobs), len(q.progress))
+	if len(q.progress) != 0 {
+		t.Fatalf("drained queue holds %d progress entries", len(q.progress))
 	}
 }

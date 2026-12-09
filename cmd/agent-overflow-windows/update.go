@@ -67,7 +67,13 @@ func (a *launcherApp) handleUpdateInstall(directive selfupdate.InstallDirective)
 		return
 	}
 
-	err := a.installStagedUpdate(directive)
+	// The install outlives the bridge that delivered it: a backend that
+	// exits mid-install ends the bridge, and the install must still finish
+	// or fail on its own terms.
+	a.mu.Lock()
+	ctx := context.WithoutCancel(a.notificationContext)
+	a.mu.Unlock()
+	err := a.installStagedUpdate(ctx, directive)
 	if err == nil {
 		// The swap helper is running and the app is quitting. Nothing left to
 		// report, and the guard stays claimed for the rest of this process.
@@ -94,7 +100,7 @@ func (a *launcherApp) handleUpdateInstall(directive selfupdate.InstallDirective)
 // returns nil only once the swap helper is running and the app is quitting —
 // after that point the process is on its way out and there is nothing left to
 // report.
-func (a *launcherApp) installStagedUpdate(directive selfupdate.InstallDirective) (err error) {
+func (a *launcherApp) installStagedUpdate(ctx context.Context, directive selfupdate.InstallDirective) (err error) {
 	dir, ok := wsldistro.WSLConfigDir()
 	if !ok {
 		return errors.New(`resolve %APPDATA%\agent-overflow`)
@@ -144,7 +150,7 @@ func (a *launcherApp) installStagedUpdate(directive selfupdate.InstallDirective)
 	// it, or the running version again, is swapped in as before; swap times
 	// that branch, and a failure on it ends with its summary.
 	swap := supervise.NewSwapTiming(log.Printf, directive.Version, nil)
-	if err := a.beginTrialUpdate(directive, staged, digest, swap); !errors.Is(err, errLegacyTarget) {
+	if err := a.beginTrialUpdate(ctx, directive, staged, digest, swap); !errors.Is(err, errLegacyTarget) {
 		return err
 	}
 	log.Printf("updater: %s predates trial updates; replacing the launcher directly", directive.Version)
@@ -194,14 +200,14 @@ func (a *launcherApp) installStagedUpdate(directive selfupdate.InstallDirective)
 		return err
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), updateInstallTimeout)
+	installCtx, cancel := context.WithTimeout(ctx, updateInstallTimeout)
 	defer cancel()
 	// CheckAndInstall streams the staged file through the Updater's hash and
 	// compares it against the directive's digest — that IS the launcher-side
 	// integrity gate. The file crossed a filesystem the backend does not own
 	// between staging and now, so re-verifying here is the point, and a
 	// separate pre-hash would only read the bytes twice.
-	if err := u.CheckAndInstall(ctx); err != nil {
+	if err := u.CheckAndInstall(installCtx); err != nil {
 		err = fmt.Errorf("verify staged update: %w", err)
 		verifying.End(err)
 		return err

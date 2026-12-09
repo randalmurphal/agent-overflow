@@ -375,6 +375,36 @@ func TestTerminateKillsOwnedProcessGroupDescendants(t *testing.T) {
 	}
 }
 
+// Once its backend is gone, a launch leaves nothing running: the waiter,
+// the stderr drain, the bootstrap scanner and the reaper all end, whether
+// the boot succeeded and was terminated or failed and was cleaned up.
+func TestALaunchLeavesNoWorkerOnceItsBackendIsGone(t *testing.T) {
+	for _, tc := range []struct {
+		mode    string
+		succeed bool
+	}{
+		{"linger", true},
+		{"die", false},
+		{"wrong-pid", false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			launched, err := Launch(context.Background(), fakeBackendOpts(t, tc.mode, t.TempDir()))
+			if (err == nil) != tc.succeed {
+				t.Fatalf("Launch error = %v, want success %v", err, tc.succeed)
+			}
+			if launched == nil {
+				t.Fatal("Launch returned no handle")
+			}
+			if err := launched.Kill(context.Background()); err != nil {
+				t.Fatalf("Kill: %v", err)
+			}
+			if err := launched.workers.WaitContext(testContext(t)); err != nil {
+				t.Fatalf("%d launch workers still run after the backend is gone: %v", launched.workers.Members(), err)
+			}
+		})
+	}
+}
+
 func TestLaunchRefusesADetachWithNowhereToWrite(t *testing.T) {
 	opts := fakeBackendOpts(t, "linger", t.TempDir())
 	opts.Detach = true

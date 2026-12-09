@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflow/profile"
@@ -172,13 +173,7 @@ func (f *startWatchdogFixture) awaitTimer(delay time.Duration) *fakeWorkflowTime
 
 func (f *startWatchdogFixture) await(what string, ready func() bool) {
 	f.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !ready() {
-		if time.Now().After(deadline) {
-			f.t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(f.t, 5*time.Second, what, ready)
 }
 
 func (f *startWatchdogFixture) refuteOutcome(reason string) {

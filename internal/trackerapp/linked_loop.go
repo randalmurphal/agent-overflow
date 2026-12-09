@@ -108,8 +108,8 @@ func (s *Service) followLoopLocked(rows []store.TrackerConnection, listErr error
 	case on && l.cancel == nil && !s.subs.halted:
 		ctx, cancel := context.WithCancel(s.life)
 		l.cancel, l.done = cancel, make(chan struct{})
-		s.workers.Add(1)
-		go s.runLinkedLoop(ctx, l.done)
+		done := l.done
+		s.workers.Go(func() { s.runLinkedLoop(ctx, done) })
 	case !on && l.cancel != nil:
 		return s.stopLoopLocked()
 	}
@@ -131,7 +131,6 @@ func (s *Service) stopLoopLocked() <-chan struct{} {
 
 // runLinkedLoop is the loop's goroutine; it exits when ctx ends.
 func (s *Service) runLinkedLoop(ctx context.Context, done chan struct{}) {
-	defer s.workers.Done()
 	defer close(done)
 	if err := s.settled(ctx); err != nil {
 		if ctx.Err() != nil {
