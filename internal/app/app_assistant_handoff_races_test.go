@@ -399,18 +399,27 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 		done := make(chan struct{})
 		before, atSuccessor, between, late := run == 1, run == 3, run == 4, run >= 5
 		committed, successorMade, moved := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		// A handoff that returns without reaching its point, as one that
+		// fails does, lets the send go so the handoff's error is reported.
+		returned := make(chan struct{})
+		at := func(point <-chan struct{}) {
+			select {
+			case <-point:
+			case <-returned:
+			}
+		}
 		go func() {
 			defer close(done)
 			switch {
 			case atSuccessor:
-				<-successorMade
+				at(successorMade)
 			case between:
-				<-committed
+				at(committed)
 			case late:
 				// The handoff ends once the composer moved and the move
 				// recorded the text it took (MovedDraftOf), which is what
 				// the refusal reads.
-				<-moved
+				at(moved)
 			}
 			_, sendErr = f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "typed note", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "typed note"}})
 		}()
@@ -432,6 +441,7 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 			}
 		}
 		successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
+		close(returned)
 		<-done
 		if err != nil {
 			t.Fatalf("run %d: handoff: %v", run, err)

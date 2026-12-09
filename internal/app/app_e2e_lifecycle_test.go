@@ -25,6 +25,7 @@ import (
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
+	"agent-overflow/internal/workgroup"
 
 	"github.com/google/uuid"
 )
@@ -338,41 +339,92 @@ func setupE2EAppWithStore(t *testing.T, st *store.Store, settingsDir string) (*A
 func TestAppFixtureTeardownEndsBackgroundWorkAndSessions(t *testing.T) {
 	t.Parallel()
 	e2eApp := func(t *testing.T) *App { app, _ := setupE2EApp(t); return app }
+	// The groups whose join holds the teardown until the work ends. A
+	// settlement is joined by both threadRequestsWG's close and
+	// closeLeftSessions' wait for the settlements, so either may hold it.
+	noticeJoin := func(app *App) []*workgroup.Group { return []*workgroup.Group{&app.agentNoticeWork.wg} }
+	settlementJoin := func(app *App) []*workgroup.Group {
+		return []*workgroup.Group{&app.threadRequestsWG, &app.threadRequestSettling}
+	}
 	for _, tc := range []struct {
 		name  string
 		app   func(t *testing.T) *App
 		start func(app *App, work func()) bool
+		join  func(app *App) []*workgroup.Group
 	}{
-		{"setupE2EApp notice work", e2eApp, func(app *App, work func()) bool { return app.goAgentNoticeWork("teardown", work) }},
-		{"setupE2EApp request settlement", e2eApp, (*App).goThreadRequestSettling},
-		{"newTestApp", newTestApp, nil},
-		{"newTestAppWithStore request settlement", newTestAppWithStore, (*App).goThreadRequestSettling},
-		{"setupCascadeApp", func(t *testing.T) *App { app, _, _ := setupCascadeApp(t); return app }, nil},
+		{"setupE2EApp notice work", e2eApp, func(app *App, work func()) bool { return app.goAgentNoticeWork("teardown", work) }, noticeJoin},
+		{"setupE2EApp request settlement", e2eApp, (*App).goThreadRequestSettling, settlementJoin},
+		{"newTestApp", newTestApp, nil, nil},
+		{"newTestAppWithStore request settlement", newTestAppWithStore, (*App).goThreadRequestSettling, settlementJoin},
+		{"setupCascadeApp", func(t *testing.T) *App { app, _, _ := setupCascadeApp(t); return app }, nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			var (
-				app     *App
-				done    bool
-				readErr error
-			)
-			t.Run("test", func(t *testing.T) {
-				app = tc.app(t)
-				app.sessionManager().put("teardown-thread", session{Provider: "claude"})
-				// The work outlasts the test body: it is held until the
-				// teardown cancels the App, so it is still running when
-				// the teardown begins.
-				life := app.lifeCtx()
-				if tc.start != nil && !tc.start(app, func() {
-					<-life.Done()
-					_, readErr = app.store.ListProjects()
-					done = true
-				}) {
-					t.Fatal("the work was refused before the test ended")
+			// The work is held until the teardown waits on its join, so it
+			// is still running when the teardown begins and is let go only
+			// once the join under test is what holds the teardown.
+			release := make(chan struct{})
+			let := sync.OnceFunc(func() { close(release) })
+			type result struct{ readErr error }
+			finished := make(chan result, 1)
+			built := make(chan *App, 1)
+			ended := make(chan struct{})
+			// The inner test runs on its own goroutine so this one can watch
+			// its teardown while it runs.
+			go func() {
+				defer close(ended)
+				t.Run("test", func(t *testing.T) {
+					app := tc.app(t)
+					built <- app
+					app.sessionManager().put("teardown-thread", session{Provider: "claude"})
+					if tc.start != nil && !tc.start(app, func() {
+						<-release
+						_, err := app.store.ListProjects()
+						finished <- result{readErr: err}
+					}) {
+						t.Fatal("the work was refused before the test ended")
+					}
+				})
+			}()
+			// A failed wait below still lets the work go and joins the inner
+			// test, which must return before this one does.
+			defer func() {
+				let()
+				<-ended
+			}()
+			var app *App
+			select {
+			case app = <-built:
+			case <-ended:
+				t.Fatal("the test ended before it built its App")
+			}
+			if tc.start != nil {
+				joins := tc.join(app)
+				waitfor.Until(t, "the teardown to wait on the work's join", func() bool {
+					select {
+					case <-ended:
+						return true
+					default:
+						return slices.ContainsFunc(joins, (*workgroup.Group).Waiting)
+					}
+				})
+				select {
+				case <-ended:
+					t.Error("the teardown ended without waiting for the work")
+				default:
 				}
-			})
-			if tc.start != nil && (!done || readErr != nil) {
-				t.Errorf("the teardown did not wait for the work (finished %v, store read %v)", done, readErr)
+				let()
+			}
+			<-ended
+			if tc.start != nil {
+				select {
+				case r := <-finished:
+					if r.readErr != nil {
+						t.Errorf("the work's store read after the teardown let it go: %v", r.readErr)
+					}
+				default:
+					t.Error("the teardown returned before the work finished")
+				}
 			}
 			if open := len(app.sessionManager().runtime.Snapshot()); open != 0 {
 				t.Errorf("the App holds %d sessions after its test ended", open)

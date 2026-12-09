@@ -81,6 +81,10 @@ func overlappingDescriptionEdits(t *testing.T, firstPR, secondPR gitops.PRRefere
 	})
 	app := NewApp()
 	isolatedForgeCore(t, app, handler)
+	// Registered after the server's close, so a failed wait below still
+	// lets the held write go before the server waits on its handlers.
+	let := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(let)
 	edit := func(pr gitops.PRReference, text string) error {
 		expected := "old"
 		_, err := app.EditPR(context.Background(), pr, gitops.PREdit{Description: &text, ExpectedDescription: &expected})
@@ -92,15 +96,15 @@ func overlappingDescriptionEdits(t *testing.T, firstPR, secondPR gitops.PRRefere
 	second := make(chan error, 1)
 	go func() { second <- edit(secondPR, "from B") }()
 	// B parks on A's management lock, past anything it could (wrongly) read
-	// first; a B that reads or writes instead ends the wait for the
+	// first; a B that reads, writes or returns instead ends the wait for the
 	// assertions below to report.
 	waitfor.Until(t, "the second edit to wait on the first's lock", func() bool {
 		mu.Lock()
 		strayed := readsDuringPut != 0 || puts != 1
 		mu.Unlock()
-		return strayed || app.prManage.Refs(firstPR.Identity()) == 2
+		return strayed || len(second) > 0 || app.prManage.Refs(firstPR.Identity()) == 2
 	})
-	close(release)
+	let()
 	if err := <-first; err != nil {
 		t.Fatalf("first edit: %v", err)
 	}

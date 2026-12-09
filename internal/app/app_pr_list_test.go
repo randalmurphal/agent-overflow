@@ -1086,12 +1086,10 @@ func TestPRListUnchangedTickRefreshesStoredReadAtWithoutPublishing(t *testing.T)
 		t.Fatal("expected non-zero stored ReadAt after initial read")
 	}
 
-	// Age the stored read so the unchanged refresh's request starts after
-	// it, whatever millisecond the refresh lands in.
-	beforeReadAt -= time.Second.Milliseconds()
-	if touched, err := app.store.TouchPRListProjectReadAt(prListRepoA.Key(), beforeReadAt); err != nil || !touched {
-		t.Fatalf("age the stored read: touched %v, %v", touched, err)
-	}
+	// The refresh's request starts once the clock has left the stored
+	// read's millisecond, so its read_at is later and writing the initial
+	// read's time back fails the check below.
+	waitfor.Until(t, "the clock to pass the stored read", func() bool { return time.Now().UnixMilli() > beforeReadAt })
 	if err := app.RefreshPRList(context.Background(), sub.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1147,10 +1145,20 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 	})
 	// landRead lets the next read land once the clock has left the
 	// millisecond it started in, so a read_at taken from its landing
-	// differs from its start.
-	landRead := func() time.Time {
+	// differs from its start. A caller that returns before it reads
+	// (exited) fails the test at once.
+	landRead := func(exited <-chan error) time.Time {
 		t.Helper()
-		read := <-reads
+		budget := time.NewTimer(waitfor.Budget(t))
+		defer budget.Stop()
+		var read heldRead
+		select {
+		case read = <-reads:
+		case err := <-exited:
+			t.Fatalf("the list's caller returned (%v) before it read the forge", err)
+		case <-budget.C:
+			t.Fatal("timed out waiting for a list read")
+		}
 		waitfor.Until(t, "the clock to pass the read's start", func() bool {
 			return time.Now().UnixMilli() > read.at.UnixMilli()
 		})
@@ -1170,7 +1178,7 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 		_, err := app.prefetchPRList(context.Background())
 		prefetched <- err
 	}()
-	entered := landRead()
+	entered := landRead(prefetched)
 	if err := <-prefetched; err != nil {
 		t.Fatal(err)
 	}
@@ -1189,7 +1197,7 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		entered := landRead()
+		entered := landRead(nil)
 		waitfor.Until(t, "the tick's stored read", func() bool { return readAt() != before })
 		if err := app.UnsubscribePRList(context.Background(), sub.ID); err != nil {
 			t.Fatal(err)

@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/eventchan"
@@ -240,35 +241,47 @@ func TestStopBackgroundTasksClassifiesCodexLaunches(t *testing.T) {
 	}
 }
 
-// runBounded runs every call, never more than the bound at once. The first
-// calls hold until the bound is full, so the peak reaches it.
+// runBounded runs every call, never more than the bound at once. Each call
+// is held until the test lets one go; inside a synctest bubble the test sees
+// the moment every goroutine is blocked, so it counts exactly how many calls
+// runBounded let in before it waited for a free slot.
 func TestRunBoundedKeepsTheBound(t *testing.T) {
 	t.Parallel()
-	var inFlight, peak atomic.Int32
-	var mu sync.Mutex
-	ran := map[int]bool{}
-	full := make(chan struct{})
-	fill := sync.OnceFunc(func() { close(full) })
-	runBounded(40, 4, func(i int) {
-		n := inFlight.Add(1)
-		for {
-			p := peak.Load()
-			if n <= p || peak.CompareAndSwap(p, n) {
-				break
+	synctest.Test(t, func(t *testing.T) {
+		const calls, limit = 40, 4
+		var inFlight atomic.Int32
+		var mu sync.Mutex
+		ran := map[int]bool{}
+		release := make(chan struct{})
+		abandon := make(chan struct{})
+		defer close(abandon)
+		returned := make(chan struct{})
+		go func() {
+			defer close(returned)
+			runBounded(calls, limit, func(i int) {
+				inFlight.Add(1)
+				select {
+				case <-release:
+				case <-abandon:
+				}
+				inFlight.Add(-1)
+				mu.Lock()
+				ran[i] = true
+				mu.Unlock()
+			})
+		}()
+		for left := calls; left > 0; left-- {
+			synctest.Wait()
+			if got, want := inFlight.Load(), int32(min(left, limit)); got != want {
+				t.Fatalf("%d calls in flight with %d still to finish, want %d", got, left, want)
 			}
+			release <- struct{}{}
 		}
-		if n == 4 {
-			fill()
+		<-returned
+		if len(ran) != calls {
+			t.Fatalf("ran %d calls, want %d", len(ran), calls)
 		}
-		<-full
-		inFlight.Add(-1)
-		mu.Lock()
-		ran[i] = true
-		mu.Unlock()
 	})
-	if len(ran) != 40 || peak.Load() != 4 {
-		t.Fatalf("ran %d calls with a peak of %d in flight, want 40 with exactly 4", len(ran), peak.Load())
-	}
 }
 
 // trayFrameRecorder keeps the provider:background_tray frames a router

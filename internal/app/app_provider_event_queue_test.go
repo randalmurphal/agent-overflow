@@ -192,10 +192,26 @@ func TestProviderEventQueueKeepsEachThreadInOrderUnderLoad(t *testing.T) {
 			}
 		}()
 	}
+	// A failed wait below lets every held worker go and joins the producers
+	// before the test ends.
+	t.Cleanup(func() {
+		for _, threadHolds := range holds {
+			for _, h := range threadHolds {
+				h.release()
+			}
+		}
+		producers.Wait()
+	})
+	budget := time.NewTimer(waitfor.Budget(t))
+	defer budget.Stop()
 	for i, threadHolds := range holds {
 		threadID := fmt.Sprintf("thread-load-%d", i)
 		for k, h := range threadHolds {
-			<-h.held
+			select {
+			case <-h.held:
+			case <-budget.C:
+				t.Fatalf("%s's worker never reached event %d", threadID, holdAt[k])
+			}
 			awaitQueueWaiter(t, &qs, threadID, fmt.Sprintf("%s's producer to park at the queue bound behind event %d", threadID, holdAt[k]))
 			h.release()
 		}
