@@ -363,7 +363,8 @@ it.each(ACCOUNT_STATES.flatMap(([label, state]) => [1024, 1280].map((width) => [
 );
 
 // Where the resets button sits, and what it moves, is
-// ProviderAccountResetsPlacement.browser.test.ts.
+// src/test/helpers/resetsPlacement.ts and its ProviderAccountResetsPlacement
+// browser tests.
 const WITH_RESETS = {
   usageResets: { revision: 1, options: [{ id: 'a', kind: 'full', label: 'Full reset', refills: '', expiresAt: 0, usable: true }] },
 };
