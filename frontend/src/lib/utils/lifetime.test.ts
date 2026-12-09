@@ -348,15 +348,6 @@ describe('observe', () => {
     expect(observer.disconnect).toHaveBeenCalledTimes(1);
   });
 
-  it('takes ownership without observing when given no target', () => {
-    const life = createLifetime();
-    const observer = fakeObserver();
-    expect(life.observe(observer)).toBe(observer);
-    expect(observer.observe).not.toHaveBeenCalled();
-    life.dispose();
-    expect(observer.disconnect).toHaveBeenCalledTimes(1);
-  });
-
   it('checks observe arguments against the observer at compile time', () => {
     const life = createLifetime();
     const target = document.createElement('div');

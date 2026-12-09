@@ -441,6 +441,7 @@ const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'lib/components/shared/ToastItem.svelte|backdrop filter': { count: 1, reason: 'a shown toast, unmounted on dismiss' },
   'lib/components/workflows/WorkflowActionRow.svelte|sticky position': { count: 1, reason: 'the workflow action footer' },
   'lib/components/workflows/WorkflowRunMap.svelte|sticky position': { count: 1, reason: 'the run map corner controls' },
+  'lib/utils/panXFade.ts|scroll-driven animation': { count: 1, reason: 'the app.css @supports condition the fade writes under, a feature query' },
 };
 const PERFPROBE_SOURCES = import.meta.glob<string>('../../../scripts/perfprobe/**/*.mjs', { query: '?raw', import: 'default', eager: true });
 

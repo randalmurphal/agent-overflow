@@ -466,8 +466,7 @@
 					block,
 					index,
 					align,
-					static: false,
-					compactStaticHtml: false
+					static: false
 				}
 			});
 			const nodes: ChildNode[] = [];

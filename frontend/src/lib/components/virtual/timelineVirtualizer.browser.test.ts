@@ -295,6 +295,15 @@ describe('mount + tail seeding', () => {
     expect(getComputedStyle(firstMounted.parentElement as HTMLElement).visibility).toBe('visible');
   });
 
+  it('isolates the row plane its rows paint in', async () => {
+    // Without it WebKit composites every row after a horizontally scrolling
+    // block into one pane-sized backing store (TimelineVirtualizer.svelte).
+    const { scrollEl } = mountHarness();
+    await waitFor(() => mountedRowIndexes(scrollEl).length > 0, 'rows to mount');
+    const plane = scrollEl.querySelector('[data-virtual-row-plane]') as HTMLElement;
+    expect(getComputedStyle(plane).isolation).toBe('isolate');
+  });
+
   it('renderAll mounts every row', async () => {
     const { scrollEl } = mountHarness({ renderAll: true });
     await waitFor(

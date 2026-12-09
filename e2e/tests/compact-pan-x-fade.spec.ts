@@ -1,7 +1,8 @@
 // The pan-x edge fade (frontend/src/lib/utils/panXFade.ts) on a streamed
 // table wider than the phone: the far edge fades at rest, panning to the
 // end moves the fade to the near edge, and the mask shows it on the
-// engines that have the fade. Runs under the compact (Chromium) and
+// engines that have the fade (and nothing is written where the mask is
+// not applied). Runs under the compact (Chromium) and
 // mobile-webkit projects, the touch layouts the fade is the affordance for.
 import { test, expect } from './fixtures.js';
 import {
@@ -54,16 +55,20 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
       start: el.style.getPropertyValue('--pan-x-fade-start'),
       end: el.style.getPropertyValue('--pan-x-fade-end'),
     }));
-  await expect.poll(fade).toEqual({ start: '', end: '1' });
-
-  const masked = await table.evaluate((el) => ({
-    supported: CSS.supports('animation-timeline: scroll(self x)'),
+  const engine = await table.evaluate((el) => ({
+    // The app.css @supports condition of the mask (utils/panXFade.ts).
+    fades: CSS.supports('animation-timeline: scroll(self x)'),
     mask: getComputedStyle(el).maskImage || getComputedStyle(el).getPropertyValue('-webkit-mask-image'),
   }));
-  if (masked.supported) expect(masked.mask).toContain('linear-gradient');
+  const atRest = engine.fades ? { start: '', end: '1' } : { start: '', end: '' };
+  const atEnd = engine.fades ? { start: '1', end: '' } : { start: '', end: '' };
+  test.info().annotations.push({ type: 'pan-x fade', description: engine.fades ? 'engine fades' : 'engine has no fade' });
+  if (engine.fades) expect(engine.mask).toContain('linear-gradient');
+  else expect(engine.mask === '' || engine.mask === 'none').toBe(true);
+  await expect.poll(fade).toEqual(atRest);
 
   await table.evaluate((el) => {
     el.scrollLeft = el.scrollWidth;
   });
-  await expect.poll(fade).toEqual({ start: '1', end: '' });
+  await expect.poll(fade).toEqual(atEnd);
 });

@@ -99,7 +99,7 @@ const FINDING_PATTERNS: readonly FindingPattern[] = [
   },
   {
     kind: 'scroll-driven animation',
-    expression: /(?<![\w-])(?:(?:animation|scroll|view)-timeline(?:-name|-axis)?\s*:|(?:animation|scroll|view)Timeline\s*[:=])/g,
+    expression: /(?<![\w-])(?:(?:animation|scroll|view)-timeline(?:-name|-axis)?\s*:|(?:animation|scroll|view)Timeline\s*[:=])|(?<![\w$])(?:Scroll|View)Timeline\s*\(/g,
   },
   {
     // A function value distinguishes a CSS filter from TS `filter:` keys.
@@ -170,7 +170,12 @@ function withoutComments(source: string): string {
   // otherwise open a template or string and hide the comments after it.
   let previous: ts.SyntaxKind = ts.SyntaxKind.Unknown;
   for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
-    if ((token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken) && !ENDS_OPERAND.has(previous)) {
+    // A `/` after `<` closes a Svelte or HTML tag (`</div>`), never a regex.
+    if (
+      (token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken)
+      && !ENDS_OPERAND.has(previous)
+      && previous !== ts.SyntaxKind.LessThanToken
+    ) {
       token = scanner.reScanSlashToken();
     }
     if (token !== ts.SyntaxKind.SingleLineCommentTrivia && token !== ts.SyntaxKind.MultiLineCommentTrivia) {

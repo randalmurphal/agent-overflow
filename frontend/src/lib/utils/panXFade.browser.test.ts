@@ -56,6 +56,47 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** A `.pan-x` box `width` CSS px wide holding content `overflow` px wider,
+ * under `zoom` (how Chromium applies page zoom). */
+function zoomedBox(zoom: string, width: number, overflow: number): HTMLElement {
+  const host = document.body.appendChild(document.createElement('div'));
+  host.style.zoom = zoom;
+  const box = host.appendChild(document.createElement('div'));
+  box.className = 'pan-x';
+  box.style.width = `${width}px`;
+  const content = box.appendChild(document.createElement('div'));
+  content.style.cssText = `width: ${width + overflow}px; height: 10px`;
+  return box;
+}
+
+describe('pan-x fade under page zoom', () => {
+  // Chromium reports a fractional scrollLeft against integer scrollWidth and
+  // clientWidth: panned to the end it stops short of (or past) the integer
+  // range, and a fraction of a pixel of overflow reads as a 1px range.
+  it.each([
+    ['1.1', 13.7],
+    ['1.25', 13.7],
+    ['1.25', 250.45],
+  ])('clears the end fade at the end of the range at zoom %s (overflow %spx)', async (zoom, overflow) => {
+    const box = zoomedBox(zoom, 150, overflow);
+    observePanX(box);
+    await expect.poll(() => fade(box)).toEqual({ start: '', end: '1' });
+    box.scrollLeft = box.scrollWidth;
+    await expect.poll(() => fade(box)).toEqual({ start: '1', end: '' });
+  });
+
+  it.each([
+    ['1', 0.3],
+    ['1.5', 0.5],
+  ])('gives a box overflowing by a fraction of a pixel no fade at zoom %s', async (zoom, overflow) => {
+    const box = zoomedBox(zoom, 157.3, overflow);
+    observePanX(box);
+    expect(box.scrollWidth - box.clientWidth, 'the engine reports a 1px range').toBe(1);
+    await frames();
+    expect(fade(box)).toEqual({ start: '', end: '' });
+  });
+});
+
 describe('pan-x fade', () => {
   it('fades an inserted block that overflows and follows its scroll', async () => {
     const host = column();
@@ -112,6 +153,19 @@ describe('pan-x fade', () => {
 
     refreshPanX(pre);
     await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1' });
+  });
+
+  it('leaves wrapped code alone when its streamed lines are refreshed', async () => {
+    const host = column();
+    host.innerHTML = '<div class="streamdown-code-host"><pre><code>short</code></pre></div>';
+    const pre = host.querySelector('pre')!;
+    observePanXIn([host]);
+    await frames();
+    const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve');
+    const observe = vi.spyOn(ResizeObserver.prototype, 'observe');
+    refreshPanX(pre);
+    expect(unobserve).not.toHaveBeenCalled();
+    expect(observe).not.toHaveBeenCalled();
   });
 
   it('stops observing a block once it leaves the document', async () => {

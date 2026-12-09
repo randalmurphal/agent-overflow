@@ -12,7 +12,9 @@
 // The values are the old keyframes: each edge fades across 1.5rem while
 // there is content to reveal on that side, and the fade ramps to nothing
 // within the last 1% of the scroll range on the side that has none left. A
-// block that does not overflow has no fade, as an inactive timeline had.
+// block that does not overflow has no fade, as an inactive timeline had,
+// and a pixel from an edge counts as at it (EDGE_SLOP_PX). Nothing runs on
+// an engine without the mask's @supports condition.
 //
 // One ResizeObserver sees every observed block appear, resize, grow and
 // leave the document (a detached target reports once more and is then
@@ -33,19 +35,35 @@ const CANDIDATE_SELECTOR = '.pan-x, [data-streamdown-table], .streamdown-code-ho
 export const PAN_X_FADE_START = '--pan-x-fade-start';
 export const PAN_X_FADE_END = '--pan-x-fade-end';
 
+/** The app.css `@supports` condition of the fade's mask. Where it fails the
+ * mask is not applied, so the factors are not written either. */
+export const PAN_X_FADE_SUPPORTS = 'animation-timeline: scroll(self x)';
+
 /** Share of the scroll range over which a fade ramps out at either end. */
 const RAMP = 0.01;
 
+/** Distance from an edge, in CSS px, that counts as at it. Under page zoom
+ * Chromium reports a fractional scrollLeft against integer scrollWidth and
+ * clientWidth: a box panned to its end stops short of the integer range,
+ * and a box overflowing by a fraction of a pixel reports a 1px range. */
+const EDGE_SLOP_PX = 1;
+
 /** Fade factors (0 none, 1 the full 1.5rem) for a scroll offset. */
 export function panXFadeAt(offset: number, maxOffset: number): readonly [start: number, end: number] {
-  if (!(maxOffset > 0)) return [0, 0];
-  const progress = Math.min(1, Math.max(0, offset / maxOffset));
-  return [Math.min(1, progress / RAMP), Math.min(1, (1 - progress) / RAMP)];
+  if (!(maxOffset > EDGE_SLOP_PX)) return [0, 0];
+  const clamped = Math.min(maxOffset, Math.max(0, offset));
+  const progress = clamped / maxOffset;
+  return [
+    clamped <= EDGE_SLOP_PX ? 0 : Math.min(1, progress / RAMP),
+    maxOffset - clamped <= EDGE_SLOP_PX ? 0 : Math.min(1, (1 - progress) / RAMP),
+  ];
 }
 
 interface Fader {
   readonly life: Lifetime;
-  readonly observer: ResizeObserver;
+  /** Created with the first block, which it is owned with. */
+  observer: ResizeObserver | null;
+  readonly report: ResizeObserverCallback;
   /** Observed blocks, held weakly: a block removed before it was ever
    *  laid out is not reported again, so it may never be released. */
   readonly blocks: WeakSet<HTMLElement>;
@@ -72,13 +90,18 @@ function apply(el: HTMLElement): void {
   write(el, PAN_X_FADE_END, end);
 }
 
+function watch(state: Fader, target: Element): void {
+  if (state.observer) state.observer.observe(target);
+  else state.observer = state.life.observe(new ResizeObserver(state.report), target);
+}
+
 function release(state: Fader, block: HTMLElement): void {
   state.blocks.delete(block);
-  state.observer.unobserve(block);
+  state.observer?.unobserve(block);
   const content = state.contentOf.get(block);
   if (content) {
     state.contentOf.delete(block);
-    state.observer.unobserve(content);
+    state.observer?.unobserve(content);
   }
 }
 
@@ -87,15 +110,15 @@ function install(doc: Document): Fader {
   const blocks = new WeakSet<HTMLElement>();
   const contentOf = new WeakMap<HTMLElement, Element>();
   const blockOf = new WeakMap<Element, HTMLElement>();
-  const observer: ResizeObserver = life.observe(new ResizeObserver((entries) => {
+  const report: ResizeObserverCallback = (entries) => {
     for (const entry of entries) {
       const block = blockOf.get(entry.target);
       if (!block || !blocks.has(block)) continue;
       if (!block.isConnected) release(state, block);
       else apply(block);
     }
-  }));
-  const state: Fader = { life, observer, blocks, contentOf, blockOf };
+  };
+  const state: Fader = { life, observer: null, report, blocks, contentOf, blockOf };
   life.listen(doc, 'scroll', (event) => {
     const target = event.target;
     if (target instanceof HTMLElement && blocks.has(target)) apply(target);
@@ -104,10 +127,12 @@ function install(doc: Document): Fader {
 }
 
 /**
- * Start the fade for the page. Idempotent and reference-counted; the
- * returned function releases this caller's hold.
+ * Start the fade for the page, on an engine that applies its mask.
+ * Idempotent and reference-counted; the returned function releases this
+ * caller's hold.
  */
 export function installPanXFade(doc: Document = document): () => void {
+  if (!doc.defaultView?.CSS.supports(PAN_X_FADE_SUPPORTS)) return () => {};
   if (installs === 0) fader = install(doc);
   installs += 1;
   let held = true;
@@ -128,12 +153,12 @@ export function observePanX(el: HTMLElement): void {
   if (!state || state.blocks.has(el)) return;
   state.blocks.add(el);
   state.blockOf.set(el, el);
-  state.observer.observe(el);
+  watch(state, el);
   const content = el.firstElementChild;
   if (content) {
     state.contentOf.set(el, content);
     state.blockOf.set(content, el);
-    state.observer.observe(content);
+    watch(state, content);
   }
 }
 
@@ -158,13 +183,15 @@ export function observePanXIn(nodes: Iterable<Node>): void {
 
 /**
  * Re-read `el` after its content changed without resizing a box the
- * observer watches (an unwrap toggle, a streamed code line growing).
- * Observing again makes the observer report it once more after the next
- * layout, so this forces no layout of its own.
+ * observer watches (a streamed code line growing). Observing again makes
+ * the observer report it once more after the next layout, so this forces
+ * no layout of its own. A block that does not pan now (wrapped code) has
+ * nothing to re-read; the box it changes when it starts panning is
+ * observed.
  */
 export function refreshPanX(el: HTMLElement): void {
   const state = fader;
-  if (!state || !state.blocks.has(el)) return;
+  if (!state?.observer || !state.blocks.has(el) || !el.matches(PAN_X_SELECTOR)) return;
   state.observer.unobserve(el);
   state.observer.observe(el);
 }

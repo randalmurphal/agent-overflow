@@ -33,6 +33,8 @@ describe('compositor source scan', () => {
     ['animation-timeline', '.pan { animation-timeline: scroll(self x); }', 'scroll-driven animation'],
     ['view-timeline-name', '.row { view-timeline-name: --row; }', 'scroll-driven animation'],
     ['DOM animationTimeline', 'el.style.animationTimeline = timeline;', 'scroll-driven animation'],
+    ['JS ScrollTimeline', 'const timeline = new ScrollTimeline({ source: el, axis: "x" });', 'scroll-driven animation'],
+    ['JS ViewTimeline', 'el.animate(frames, { timeline: new ViewTimeline({ subject: el }) });', 'scroll-driven animation'],
     ['CSS filter function', '.glyph { filter: drop-shadow(0 0 1px black); }', 'filter'],
     ['Tailwind blur', '<img class="blur-sm">', 'filter'],
     ['Tailwind drop-shadow', '<svg class="drop-shadow">', 'filter'],
@@ -87,6 +89,13 @@ describe('compositor source scan', () => {
     expect(findCompositorSourceFindings(source)).toEqual([
       { kind: 'sticky position', line: 4, source: '<div class="sticky">' },
     ]);
+  });
+
+  it('reads the slash of a closing tag as markup, not a regex', () => {
+    // Read as a regex, `/span><style>/` would swallow the comment's opener
+    // and leave its text scanned.
+    const source = '<span>a</span><style>/* .x { backdrop-filter: blur(2px); } */</style>';
+    expect(findCompositorSourceFindings(source)).toEqual([]);
   });
 
   it('names every GPU surface kind it can report', () => {

@@ -58,9 +58,8 @@ export interface Lifetime {
   timeout(fn: () => void, ms: number): Release;
   /** Runs `fn` every `ms` until released or disposed. */
   interval(fn: () => void, ms: number): Release;
-  /** Calls `observer.observe(...args)` and disconnects the observer at dispose. Returns `observer`.
-   *  With no arguments it only takes ownership, for an observer whose targets come later. */
-  observe<O extends Observing>(observer: O, ...args: Parameters<O['observe']> | []): O;
+  /** Calls `observer.observe(...args)` and disconnects the observer at dispose. Returns `observer`. */
+  observe<O extends Observing>(observer: O, ...args: Parameters<O['observe']>): O;
   /** A lifetime disposed with this one, and unlinked from it when disposed first. */
   child(): Lifetime;
   /**
@@ -137,14 +136,14 @@ class LifetimeImpl implements Lifetime {
     return this.add(() => clearInterval(handle));
   }
 
-  observe<O extends Observing>(observer: O, ...args: Parameters<O['observe']> | []): O {
+  observe<O extends Observing>(observer: O, ...args: Parameters<O['observe']>): O {
     if (this.#live === null) return observer;
     const observed = (this.#observed ??= new Set());
     if (!observed.has(observer)) {
       observed.add(observer);
       this.add(() => observer.disconnect());
     }
-    if (args.length > 0) observer.observe(...(args as never[]));
+    observer.observe(...(args as never[]));
     return observer;
   }
 

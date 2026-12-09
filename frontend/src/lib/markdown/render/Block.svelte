@@ -54,7 +54,6 @@
 	} from '../parser/extensions/align';
 	import LiteralHost from './LiteralHost.svelte';
 	import { setBlockScope, useStreamdown } from './context.svelte';
-	import { renderStaticTokenHtml } from './staticHtml';
 	import { tableCellRenders } from './elements/url';
 	import { headingAnchor } from '../parser/documentScope';
 
@@ -63,7 +62,6 @@
 		append,
 		static: isStatic = false,
 		directAppendTail = false,
-		compactStaticHtml = false,
 		align = null,
 		index
 	}: {
@@ -74,7 +72,6 @@
 		append?: ProvenAppend;
 		static?: boolean;
 		directAppendTail?: boolean;
-		compactStaticHtml?: boolean;
 		/** The alignment in force before this block (extensions/align.ts). */
 		align?: Alignment;
 	} = $props();
@@ -132,11 +129,6 @@
 		return held === block ? blockTokens : lexBlock(held, heldLexCache);
 	});
 	const id = $props.id();
-	const staticHtml = $derived(
-		compactStaticHtml && streamdown.parseIncompleteMarkdown === false
-			? renderStaticTokenHtml(tokens, streamdown, id, align)
-			: null
-	);
 	// Top-level tokens with the alignment each renders under; null when none
 	// is in force, so unaligned content renders exactly as before.
 	const aligned = $derived(
@@ -358,9 +350,7 @@
 	{/each}
 {/snippet}
 
-{#if staticHtml !== null}
-	{@html staticHtml}
-{:else if aligned !== null}
+{#if aligned !== null}
 	{#each aligned as entry, index}
 		{#if entry.align !== null}
 			<div

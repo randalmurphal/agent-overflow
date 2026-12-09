@@ -558,7 +558,6 @@
 					directAppendTail={
 						parseIncompleteMarkdown === true && index === blocksState.values.length - 1
 					}
-					{compactStaticHtml}
 				/>
 				{/if}
 			{/each}
