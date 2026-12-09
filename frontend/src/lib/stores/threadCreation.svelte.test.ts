@@ -18,7 +18,7 @@ import { createThreadPane } from './thread.svelte';
 import {
   addProjectLocal,
 } from './projects.svelte';
-import { getPaneLayoutItems, resetPaneLayoutForTest } from './paneLayout.svelte';
+import { getPaneLayoutItems, setMainPaneLayoutForTest } from './paneLayout.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactList } from './layoutMode.svelte';
 import { focusPane, getFocusedPaneId, registerPaneForTest } from './panes.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
@@ -137,7 +137,7 @@ describe('resolveDraftTargetProject', () => {
 
 describe('openDraftThreadForProject', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   afterEach(() => setCompactLayoutForTest(false));

@@ -26,25 +26,28 @@ import { forgetProject, forgetProjectWorkflowItems, projectBackend, noteProject 
 import { onBackendDetached } from '../transport/backends';
 import { hasMultipleBackends } from './attachedBackends.svelte';
 import { clearBranchSelections } from './branchMru';
+import { createStore } from '../utils/store.svelte';
 
-let projects: ProjectWithCounts[] = $state.raw([]);
-let loaded = $state(false);
+const store = createStore();
+const projectRows = store.raw<ProjectWithCounts[]>(() => []);
+const loaded = store.state(() => false);
 
 // Per-project live-activity bumps (streaming beats). Kept out of the
 // `projects` array signal for the same reason as the threads store's
 // liveActivityAt box: a bump is a field patch, and rewriting the array
 // re-sorted and re-rendered the whole sidebar on every streamed item.
 const liveActivityAt = createKeyedSignalRegistry<number>(0);
+store.onReset(() => liveActivityAt.reset());
 
 /** Read-only view of the current project list for consumers. */
 export function getProjects(): readonly ProjectWithCounts[] {
-  return projects;
+  return projectRows.current;
 }
 
 // Indexed, not scanned: a project row is looked up per rendered row (its
 // entry's members) and per entry of several projections, so a scan here made
 // the cost of showing the list quadratic in its length.
-const rowById = $derived.by(() => new Map(projects.map((row) => [row.project.id, row])));
+const rowById = $derived.by(() => new Map(projectRows.current.map((row) => [row.project.id, row])));
 
 /** Lookup helper. Returns undefined when the id isn't in the store. */
 export function getProject(id: string): ProjectWithCounts | undefined {
@@ -127,7 +130,7 @@ export function representativeOf(members: readonly ProjectWithCounts[]): Project
 // computer exactly as with several, because what it keys is persisted and
 // rendered state, not the merge.
 const entryKeys = $derived.by(() => {
-  const wrapped = projects.map((row) => ({ project: row.project, computer: computerOf(row.project.id) }));
+  const wrapped = projectRows.current.map((row) => ({ project: row.project, computer: computerOf(row.project.id) }));
   const keys = new Map(wrapped.map((item) => [item.project.id, item.project.id]));
   for (const [key, chosen] of groupRepositories(wrapped).members) {
     for (const item of chosen) keys.set(item.project.id, key);
@@ -193,7 +196,7 @@ function mergeProjectRows(rows: readonly ProjectWithCounts[]): MergedProjects {
   return { entries, entryOf, members, repoKeyOf };
 }
 
-const merged = $derived.by(() => mergeProjectRows(projects));
+const merged = $derived.by(() => mergeProjectRows(projectRows.current));
 
 /** The repository key of the merged entry `projectId` is a member of; ''
  *  when it is in no merged entry. */
@@ -218,7 +221,7 @@ export function checkoutMatchesProject(
     },
     threadCount: 0,
   };
-  const { keyOf } = groupRows([...projects, candidate], new Map([[candidate, computer]]));
+  const { keyOf } = groupRows([...projectRows.current, candidate], new Map([[candidate, computer]]));
   const key = keyOf.get(projectId) ?? '';
   return key !== '' && keyOf.get(candidate.project.id) === key;
 }
@@ -307,16 +310,21 @@ interface OrderRequest {
   reject: (err: unknown) => void;
 }
 
-let pendingOrder: ReadonlyMap<string, number> | null = $state.raw(null);
-let orderInFlight = false;
-let orderWaiting: OrderRequest | null = null;
+const pendingOrder = store.raw<ReadonlyMap<string, number> | null>(() => null);
+// The write loop running and the request waiting behind it. A loop keeps
+// going only while it is the current one, so a loop a reset abandoned sends
+// nothing more and leaves a later loop alone.
+interface OrderWrites {
+  waiting: OrderRequest | null;
+}
+const orderWrites = store.value<OrderWrites | null>(() => null);
 
 /**
  * The position the sidebar sorts `row` by: the order still out while a
  * reorder has not settled, else the position the row carries.
  */
 export function projectOrderPosition(row: ProjectWithCounts): number {
-  return pendingOrder?.get(row.project.id) ?? row.project.sortPosition;
+  return pendingOrder.current?.get(row.project.id) ?? row.project.sortPosition;
 }
 
 /**
@@ -332,12 +340,13 @@ export function projectOrderPosition(row: ProjectWithCounts): number {
 export function reorderProjects(orderedIds: readonly string[]): Promise<void> {
   const ids = [...orderedIds];
   const order = new Map(ids.map((id, index) => [id, index]));
-  pendingOrder = order;
+  pendingOrder.current = order;
   return new Promise<void>((resolve, reject) => {
     const request: OrderRequest = { ids, order, resolve, reject };
-    if (orderInFlight) {
-      orderWaiting?.resolve();
-      orderWaiting = request;
+    const writes = orderWrites.current;
+    if (writes) {
+      writes.waiting?.resolve();
+      writes.waiting = request;
       return;
     }
     void driveOrderWrites(request);
@@ -345,7 +354,8 @@ export function reorderProjects(orderedIds: readonly string[]): Promise<void> {
 }
 
 async function driveOrderWrites(first: OrderRequest): Promise<void> {
-  orderInFlight = true;
+  const writes: OrderWrites = { waiting: null };
+  orderWrites.current = writes;
   try {
     let request: OrderRequest | null = first;
     while (request !== null) {
@@ -358,20 +368,20 @@ async function driveOrderWrites(first: OrderRequest): Promise<void> {
       // Only when the overlay is still the order this write carried: a
       // newer request has replaced it otherwise, and that order is what
       // the sidebar must keep showing until its own write settles.
-      if (pendingOrder === request.order) pendingOrder = null;
+      if (pendingOrder.current === request.order) pendingOrder.current = null;
       if (error === null) request.resolve();
       else request.reject(error);
-      request = orderWaiting;
-      orderWaiting = null;
+      request = orderWrites.current === writes ? writes.waiting : null;
+      writes.waiting = null;
     }
   } finally {
-    orderInFlight = false;
+    if (orderWrites.current === writes) orderWrites.current = null;
   }
 }
 
 /** True once a round has committed at least one computer's project rows. */
 export function isLoaded(): boolean {
-  return loaded;
+  return loaded.current;
 }
 
 function listProjectRows(): Promise<ProjectWithCounts[]> {
@@ -387,8 +397,8 @@ function projectCatalog() {
 }
 
 function commitProjectRows(result: ComputerRows<ProjectWithCounts>): void {
-  projects = retainUnavailableComputerRows(projects, result, (row) => projectBackend(row.project.id));
-  loaded = true;
+  projectRows.current = retainUnavailableComputerRows(projectRows.current, result, (row) => projectBackend(row.project.id));
+  loaded.current = true;
   settleCatalogAnswers('projects', result.answered);
 }
 
@@ -414,7 +424,7 @@ export function projectCatalogPart(): CatalogPart<ProjectWithCounts> {
  * wraps it as ProjectWithCounts with zero counts — the next refresh will
  * reconcile actual totals.
  */
-const catalogWriter = computerCatalogWriter('projects', () => projects, (rows) => { projects = rows; }, (row) => projectBackend(row.project.id), { rowsAreValues: true });
+const catalogWriter = computerCatalogWriter('projects', () => projectRows.current, (rows) => { projectRows.current = rows; }, (row) => projectBackend(row.project.id), { rowsAreValues: true });
 
 export function addProjectLocal(p: Project): void {
   const wrapped: ProjectWithCounts = {
@@ -476,6 +486,7 @@ export function getProjectLiveActivityAt(p: ProjectWithCounts): number {
   return Math.max(p.lastActive ?? 0, liveActivityAt.get(p.project.id));
 }
 
+// Filled by other modules at their load, so a reset keeps it.
 let projectDeletedObservers: Array<(key: string, projectId: string) => void> = [];
 
 /**
@@ -518,7 +529,6 @@ export function removeProjectLocal(id: string): void {
   liveActivityAt.drop(id);
 }
 
-/** Test helper — clears state between tests. */
 /**
  * Drop every project row a detached backend owned, for the reason
  * `threads.svelte.ts` states about its own: the entity index has already
@@ -529,18 +539,17 @@ export function dropProjectsForDetachedBackend(ids: readonly string[]): void {
   if (ids.length === 0) return;
   for (const id of ids) liveActivityAt.drop(id);
   const gone = new Set(ids);
-  const kept = projects.filter((p) => !gone.has(p.project.id));
-  if (kept.length === projects.length) return;
-  projects = kept;
+  const kept = projectRows.current.filter((p) => !gone.has(p.project.id));
+  if (kept.length === projectRows.current.length) return;
+  projectRows.current = kept;
 }
 
 onBackendDetached(({ projectIds }) => dropProjectsForDetachedBackend(projectIds));
 
+/**
+ * Test seam: back to a client that has read no project, mid-test, as the
+ * sidebar tests' restart does beside the catalog and thread stores' own.
+ */
 export function resetProjectsForTest(): void {
-  projects = [];
-  loaded = false;
-  liveActivityAt.reset();
-  pendingOrder = null;
-  orderInFlight = false;
-  orderWaiting = null;
+  store.reset();
 }

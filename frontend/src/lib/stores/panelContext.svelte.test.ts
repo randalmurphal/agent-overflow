@@ -3,7 +3,7 @@ import { makePanelContext } from './panelContext.svelte';
 import { createThreadPane } from './thread.svelte';
 import { registerPaneForTest } from './panes.svelte';
 import {
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
   getPaneLayoutItems,
 } from './paneLayout.svelte';
@@ -27,12 +27,12 @@ async function mountedPane(items = [makeItem({ id: 'item-1' })]) {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 describe('makePanelContext', () => {

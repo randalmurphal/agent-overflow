@@ -6,7 +6,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import {
-  __resetPullsPageForTest,
   applyPullsSnapshot,
   attachPullsPage,
   clearSelection,
@@ -505,8 +504,8 @@ describe('row projection', () => {
     await flush();
     setMRFilters(HOME_BACKEND, { filter: 'all' });
     const first = groupKeys();
-    applyPullsSnapshot(listed('p2-first'), HOME_BACKEND);
-    __resetPullsPageForTest();
+    detachPullsPage(PANE);
+    await flush();
     installListMocks(listed('p2-first'));
     attachPullsPage(PANE, HOME_BACKEND);
     await flush();

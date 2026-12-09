@@ -63,7 +63,6 @@ async function freshStores() {
     },
     reset() {
       projects.resetProjectsForTest();
-      sidebar.resetSidebarForTest();
       entityIndex.__resetEntityIndexForTest();
       backends.resetStagedBackends();
     },

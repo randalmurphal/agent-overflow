@@ -7,16 +7,8 @@ import { vi } from 'vitest';
 import { setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { commitList } from './commitList';
 import { installPRDraftsFake } from './prDraftsFake';
-import { __resetPullsPageForTest } from '../../lib/stores/pullsPage.svelte';
-import { __resetPullsPageAgentForTest } from '../../lib/stores/pullsPageAgent.svelte';
-import { resetPullsFiltersForTest } from '../../lib/stores/pullsPageFilters.svelte';
-import { __resetPipelinesPageForTest } from '../../lib/stores/pipelinesPage.svelte';
-import { __resetPipelineCIForTest } from '../../lib/stores/pipelineCI.svelte';
-import { __resetPRReviewStoreForTest } from '../../lib/stores/prReviewStore.svelte';
-import { resetPanesForTest } from '../../lib/stores/panes.svelte';
 import { setCompactLayoutForTest } from '../../lib/stores/layoutMode.svelte';
 import { resetToastsForTest } from '../../lib/stores/toast.svelte';
-import { resetPullsCommandsForTest } from '../../lib/stores/pullsCommands.svelte';
 import type { PRListItem, PRListSnapshot, ProjectPRList } from '../../lib/stores/bindings';
 import { HOME_BACKEND } from '../../lib/transport/backendKey';
 import { prKey, type PRRef } from '../../lib/utils/prReference';
@@ -168,14 +160,6 @@ export function installPullsPaneMocks(snapshot: PRListSnapshot = pullsSnapshot()
 
 /** Clears every store the page touches. */
 export function resetPullsPane(): void {
-  __resetPullsPageForTest();
-  __resetPullsPageAgentForTest();
-  __resetPipelinesPageForTest();
-  __resetPipelineCIForTest();
-  __resetPRReviewStoreForTest();
-  resetPullsFiltersForTest();
-  resetPullsCommandsForTest();
-  resetPanesForTest();
   resetToastsForTest();
   setCompactLayoutForTest(false);
 }

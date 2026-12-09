@@ -2,11 +2,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { pairViewOnly, resetToLocalPage } from '../../test/helpers/scopes';
 import { stageBackend } from '../../test/helpers/backends';
+import { resetRegistry } from '../../test/resetRegistry';
 import { attachedBackends, backendById } from '../transport/backends';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { onPurgeClientState } from '../transport/clientPurge';
 import {
-  __resetSystemsForTest,
   addSystem,
   applyBackendAttach,
   applyBackendSetChange,
@@ -72,17 +72,19 @@ describe('systems store', () => {
     expect(manifestBackendDescriptors()).toEqual([]);
   });
 
-  it('loads the list once, and not at all for a session without host', async () => {
+  it('loads the list once', async () => {
     const list = setBindingMock('ListBackends', async () => [LAPTOP]);
     await Promise.all([loadSystems(), loadSystems()]);
     expect(list).toHaveBeenCalledTimes(1);
     expect(publishedRows()).toEqual([['laptop', 'Laptop', '']]);
     expect(systemsLoaded()).toBe(true);
+  });
 
-    __resetSystemsForTest();
+  it('does not load for a session without host', async () => {
+    const list = setBindingMock('ListBackends', async () => [LAPTOP]);
     await pairViewOnly();
     await loadSystems();
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
     expect(systemsLoaded()).toBe(false);
   });
 
@@ -401,20 +403,45 @@ describe('systems store', () => {
   });
 });
 
+describe('systems store across a reset', () => {
+  it('ends a read begun before the reset: no publish, no re-read, and the read after it stays in flight', async () => {
+    let answerStale: ((rows: typeof LAPTOP[]) => void) | undefined;
+    setBindingMock('ListBackends', () => new Promise<typeof LAPTOP[]>((resolve) => { answerStale = resolve; }));
+    const stale = loadSystems();
+    await vi.waitFor(() => expect(answerStale).toBeDefined());
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    resetToLocalPage();
+    let answerFresh: ((rows: typeof LAPTOP[]) => void) | undefined;
+    const list = setBindingMock('ListBackends', () => new Promise<typeof LAPTOP[]>((resolve) => { answerFresh = resolve; }));
+    const fresh = loadSystems();
+    await vi.waitFor(() => expect(answerFresh).toBeDefined());
+
+    let staleEnded = false;
+    void stale.then(() => { staleEnded = true; });
+    answerStale!([LAPTOP]);
+    await vi.waitFor(() => expect(staleEnded).toBe(true));
+    expect(loadSystems()).toBe(fresh);
+    expect(list).toHaveBeenCalledOnce();
+    expect(backendById('laptop')).toBeUndefined();
+    expect(publishedRows()).toEqual([]);
+
+    answerFresh!([]);
+    await fresh;
+    expect(systemsLoaded()).toBe(true);
+  });
+});
+
 describe('systems store without remote access', () => {
 
   it('lists no computers, including on a membership event or gap', async () => {
     let calls = 0;
     setBindingMock('ListBackends', async () => { calls += 1; return []; });
-    await loadSystems();
-    expect(calls).toBe(1);
-
-    __resetSystemsForTest();
     stageNoRemoteBuild();
     await loadSystems();
     applyBackendSetChange({ action: 'membership', id: '' });
     await Promise.resolve();
-    expect(calls).toBe(1);
+    expect(calls).toBe(0);
     expect(systemsLoaded()).toBe(false);
     expect(getToasts()).toEqual([]);
   });

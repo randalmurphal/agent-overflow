@@ -10,15 +10,17 @@
 // the decoration.
 
 import { getVisibleSidebarThreadIds } from './sidebarThreadOrder';
+import { createStore } from '../utils/store.svelte';
 
-let cursorThreadId: string | null = $state(null);
+const store = createStore();
+const cursorThreadId = store.state<string | null>(() => null);
 
 export function getSidebarCursorThreadId(): string | null {
-  return cursorThreadId;
+  return cursorThreadId.current;
 }
 
 export function clearSidebarCursor(): void {
-  cursorThreadId = null;
+  cursorThreadId.current = null;
 }
 
 /**
@@ -32,10 +34,10 @@ export function clearSidebarCursor(): void {
 export function stepSidebarCursor(delta: -1 | 1, fallbackThreadId: string | null): void {
   const ids = getVisibleSidebarThreadIds();
   if (ids.length === 0) {
-    cursorThreadId = null;
+    cursorThreadId.current = null;
     return;
   }
-  const currentIndex = cursorThreadId ? ids.indexOf(cursorThreadId) : -1;
+  const currentIndex = cursorThreadId.current ? ids.indexOf(cursorThreadId.current) : -1;
   const cursorMissing = currentIndex === -1;
   let baseIndex = currentIndex;
   if (cursorMissing && fallbackThreadId) {
@@ -54,14 +56,14 @@ export function stepSidebarCursor(delta: -1 | 1, fallbackThreadId: string | null
   } else {
     nextIndex = (baseIndex + delta + ids.length) % ids.length;
   }
-  cursorThreadId = ids[nextIndex];
+  cursorThreadId.current = ids[nextIndex];
 }
 
 /** Test seed — bypasses the DOM walk. */
 export function setSidebarCursorForTest(threadId: string | null): void {
-  cursorThreadId = threadId;
+  cursorThreadId.current = threadId;
 }
 
 export function resetSidebarCursorStore(): void {
-  cursorThreadId = null;
+  cursorThreadId.current = null;
 }

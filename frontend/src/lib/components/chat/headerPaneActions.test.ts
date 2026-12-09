@@ -6,8 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { takeControlState, toggleTakeControl } from './headerPaneActions';
 import { companionForSource, installCompanionPanes } from '../../stores/companionPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
-import { resetPanesForTest } from '../../stores/panes.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
 import { resetToastsForTest, getToasts } from '../../stores/toast.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
@@ -23,13 +22,12 @@ const takeControlPane = (pane: ThreadPane) => companionForSource(pane.paneId, 't
 describe('take control', () => {
   beforeEach(() => {
     resetBindingMocks();
-    resetPanesForTest();
     installCompanionPanes();
     resetToastsForTest();
   });
 
   afterEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetToLocalPage();
     resetToastsForTest();
   });

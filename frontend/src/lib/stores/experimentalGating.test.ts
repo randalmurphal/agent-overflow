@@ -9,8 +9,8 @@ import ToolsRow from '../components/sidebar/ToolsRow.svelte';
 import { applySettingsSnapshot, updateSettingsPatch } from './settings.svelte';
 import { trackersOn } from './trackers.svelte';
 import { isToolAvailable } from './toolPanes.svelte';
-import { getSettingsSection, isSettingsOpen, resetSettingsOverlayForTest } from './settingsOverlay.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { getSettingsSection, isSettingsOpen } from './settingsOverlay.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { restoreTicketPane, resetTicketPanesForTest } from './ticketPanes.svelte';
 import { searchHitKey, searchSettings } from '../components/settings/settingsSearch';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -20,8 +20,7 @@ import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 
 describe('experimental feature gating', () => {
   afterEach(() => {
-    resetSettingsOverlayForTest();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetTicketPanesForTest();
   });
 

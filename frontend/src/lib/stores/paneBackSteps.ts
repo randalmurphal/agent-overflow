@@ -4,9 +4,12 @@
 // under the layout pane hosting it; the pane's Back (the companion rung of
 // `stores/stepBack.ts`, the Pull requests page's `stepBack`) runs it first.
 
+import { createStore } from '../utils/store.svelte';
+
 type BackStep = () => boolean;
 
-const steps = new Map<string, BackStep>();
+const store = createStore();
+const steps = store.collection(new Map<string, BackStep>());
 
 /** Registers `step` for `paneId`; the disposer removes it only while it
  * is still the registered step, so a remount's successor survives. */

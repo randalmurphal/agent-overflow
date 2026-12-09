@@ -27,7 +27,7 @@ import {
   paneFindTarget,
   registerPaneFindProvider,
 } from '../../stores/paneFind.svelte';
-import { setPaneLayoutItemsForTest, resetPaneLayoutForTest, removePaneLayoutItem } from '../../stores/paneLayout.svelte';
+import { setPaneLayoutItemsForTest, setMainPaneLayoutForTest, removePaneLayoutItem } from '../../stores/paneLayout.svelte';
 import { terminalFindCalls, resetTerminalFocusCalls } from '../../../test/mocks/terminalBodyFocusRecorder';
 
 function terminalSummary(terminalID: string) {
@@ -114,7 +114,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   document.body.replaceChildren();
 });
 

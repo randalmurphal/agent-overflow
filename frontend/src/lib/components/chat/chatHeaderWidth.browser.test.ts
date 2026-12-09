@@ -10,7 +10,7 @@ import '../../../app.css';
 import ChatHeader from './ChatHeader.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
-import { addProjectLocal, resetProjectsForTest } from '../../stores/projects.svelte';
+import { listProjectLocal } from '../../stores/projects.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { __seedGitStatusForTest } from '../../stores/gitStatusStore.svelte';
 import { PANE_DENSITY_MIN_WIDTHS } from '../../utils/paneWidths';
@@ -28,8 +28,7 @@ let host: HTMLDivElement;
 const mounted: ReturnType<typeof mount>[] = [];
 
 function addProject(name: string): void {
-  resetProjectsForTest();
-  addProjectLocal({
+  listProjectLocal({
     id: 'project-1',
     path: '/tmp/workspace',
     name,

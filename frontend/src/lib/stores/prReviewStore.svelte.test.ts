@@ -19,7 +19,6 @@ import {
   prReviewKeys,
   resyncPRReviewAfterGap,
   setPRThreadResolveOverride,
-  __resetPRReviewStoreForTest,
 } from './prReviewStore.svelte';
 import { prSubscriptionId } from './prReviewSubscriptions';
 import { ciHandle } from './ciHandles';
@@ -206,22 +205,56 @@ describe('prReviewStore — one entity, many holders', () => {
   });
 });
 
+// The two tests run in order: the first leaves a PR held, and the reset
+// between them runs after the binding mocks are gone, so a call it made
+// would fail as unanswered.
 describe('prReviewStore — the test reset', () => {
-  it("drops a held PR's subscription id and CI handle, and calls no backend", async () => {
-    const { unsubscribe } = installSubscribeMock();
-    const setActive = setBindingMock('SetPRUpdatesActive', async () => undefined);
+  it('leaves a held PR for the reset after it', async () => {
+    installSubscribeMock();
     attachPR(KEY, { ref: REF });
     await flush();
     expect(prSubscriptionId(KEY)).toBe('sub-1');
     expect(ciHandle(KEY)).not.toBeNull();
+  });
 
-    __resetPRReviewStoreForTest();
+  it("starts the next test with no subscription id, CI handle or vote, having called no backend", async () => {
+    const setActive = setBindingMock('SetPRUpdatesActive', async () => undefined);
     await flush();
+    expect(prReviewKeys()).toEqual([]);
     expect(prSubscriptionId(KEY)).toBeNull();
     expect(ciHandle(KEY)).toBeNull();
     handlePRVisibilityChange();
     expect(setActive).not.toHaveBeenCalled();
-    expect(unsubscribe).not.toHaveBeenCalled();
+  });
+
+  // A subscribe the reset outlived lands during the next test's join: its
+  // end must not close the join window the next test opened.
+  let landStale: (() => void) | null = null;
+  it('leaves a subscribe in flight for the reset after it', async () => {
+    setBindingMock('SubscribePRUpdates', () => new Promise((resolve) => {
+      landStale = () => resolve({ id: 'sub-stale', prKey: KEY, detail: detailStub(), threads: [], headSHA: 'sha-stale', seq: 1 });
+    }));
+    attachPR(KEY, { ref: REF });
+    await flush();
+    expect(landStale).not.toBeNull();
+  });
+
+  it('keeps the next join buffering after the stale subscribe ends', async () => {
+    let land!: () => void;
+    setBindingMock('SubscribePRUpdates', () => new Promise((resolve) => {
+      land = () => resolve({ id: 'sub-1', prKey: KEY, detail: detailStub(), threads: [], headSHA: 'sha-a', seq: 7 });
+    }));
+    setBindingMock('UnsubscribePRUpdates', async () => undefined);
+    const a = attachPR(KEY, { ref: REF });
+    await flush();
+    landStale?.();
+    await flush();
+    applyPRUpdatedEvent({ prKey: KEY, detail: detailStub({ headSHA: 'sha-b' }), threads: [], headSHA: 'sha-b', seq: 8 });
+    land();
+    await flush();
+    expect(a.snapshot?.headSHA).toBe('sha-b');
+    a.release();
+    await flush();
   });
 });
 

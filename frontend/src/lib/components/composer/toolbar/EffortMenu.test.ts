@@ -12,7 +12,6 @@ import {
 import {
   ensureProviderModels,
   invalidateProviderModels,
-  resetProviderModelsForTest,
 } from "../../../stores/providerModels.svelte";
 import {
   buildPane as buildRegisteredPane,
@@ -190,7 +189,7 @@ describe("<EffortMenu>", () => {
     const pane = await buildPane(makeFixtureThread({ provider: "claude" }));
     // Clear any catalog warmed by the pane switch and make the fetch fail, so
     // the eager preload actually reaches its error path.
-    resetProviderModelsForTest();
+    invalidateProviderModels();
     setBindingMock("GetModelsForProvider", async () => {
       throw new Error("catalog unavailable");
     });

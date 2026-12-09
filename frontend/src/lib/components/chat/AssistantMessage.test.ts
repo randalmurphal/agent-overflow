@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { makeItem } from '../../../test/helpers/chat';
-import { getSettings, resetSettingsForTest } from '../../stores/settings.svelte';
+import { getSettings } from '../../stores/settings.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
@@ -75,24 +75,20 @@ describe('<AssistantMessage>', () => {
     // settles. This is the user-visible half of the setting; orthogonal
     // to low power, which only strips the reveal animation.
     getSettings().streamingEnabled = false;
-    try {
-      const { getByTestId } = render(AssistantMessage, {
-        props: {
-          item: makeItem({ status: 'streaming', summary: SPLIT_FIXTURE }),
-        },
-      });
-      const body = getByTestId('assistant-message-body');
-      await waitFor(() => {
-        expect(body.textContent).toContain('done body text.');
-      });
-      expect(body.textContent).not.toContain('still in progress');
-      // A committed block is on screen, so the meta row appears with it.
-      await waitFor(() => {
-        expect(getByTestId('assistant-message-meta')).toBeInTheDocument();
-      });
-    } finally {
-      resetSettingsForTest();
-    }
+    const { getByTestId } = render(AssistantMessage, {
+      props: {
+        item: makeItem({ status: 'streaming', summary: SPLIT_FIXTURE }),
+      },
+    });
+    const body = getByTestId('assistant-message-body');
+    await waitFor(() => {
+      expect(body.textContent).toContain('done body text.');
+    });
+    expect(body.textContent).not.toContain('still in progress');
+    // A committed block is on screen, so the meta row appears with it.
+    await waitFor(() => {
+      expect(getByTestId('assistant-message-meta')).toBeInTheDocument();
+    });
   });
 
   it('streams the volatile tail while streaming when streaming is enabled', async () => {
@@ -216,37 +212,33 @@ describe('<AssistantMessage>', () => {
     // not float over an empty body. A single unterminated paragraph has no
     // committed prefix, so the whole row must be empty.
     getSettings().streamingEnabled = false;
-    try {
-      const item = makeItem({
-        status: 'streaming',
-        summary: '**On the ports:** still typing this first section',
-      });
-      const { getByTestId, queryByTestId, rerender } = render(AssistantMessage, {
-        props: { item },
-      });
-      expect(getByTestId('assistant-message-body').textContent?.trim()).toBe('');
-      expect(queryByTestId('assistant-message-meta')).toBeNull();
+    const item = makeItem({
+      status: 'streaming',
+      summary: '**On the ports:** still typing this first section',
+    });
+    const { getByTestId, queryByTestId, rerender } = render(AssistantMessage, {
+      props: { item },
+    });
+    expect(getByTestId('assistant-message-body').textContent?.trim()).toBe('');
+    expect(queryByTestId('assistant-message-meta')).toBeNull();
 
-      // The section terminates (blank line) and a second one begins — the
-      // first block commits, so the meta row latches on.
-      await rerender({
-        item: {
-          ...item,
-          summary:
-            '**On the ports:** first section done.\n\n**On the fans:** next section',
-        },
-      });
-      await waitFor(() => {
-        expect(queryByTestId('assistant-message-meta')).toBeInTheDocument();
-      });
-
-      // Latched: the row is no longer split on later updates, so a summary
-      // with no committed prefix leaves it shown.
-      await rerender({ item: { ...item, summary: '**On the ports:** no boundary here' } });
+    // The section terminates (blank line) and a second one begins — the
+    // first block commits, so the meta row latches on.
+    await rerender({
+      item: {
+        ...item,
+        summary:
+          '**On the ports:** first section done.\n\n**On the fans:** next section',
+      },
+    });
+    await waitFor(() => {
       expect(queryByTestId('assistant-message-meta')).toBeInTheDocument();
-    } finally {
-      resetSettingsForTest();
-    }
+    });
+
+    // Latched: the row is no longer split on later updates, so a summary
+    // with no committed prefix leaves it shown.
+    await rerender({ item: { ...item, summary: '**On the ports:** no boundary here' } });
+    expect(queryByTestId('assistant-message-meta')).toBeInTheDocument();
   });
 
   it('shows the meta row immediately for normal streaming (setting on)', () => {

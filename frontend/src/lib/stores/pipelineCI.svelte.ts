@@ -48,6 +48,9 @@ import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey'
 import { createStore } from '../utils/store.svelte';
 import { lazyVisibilityWatch } from '../utils/visibilityWatch';
 
+// Owns the subscriptions, their aliases, watermarks and visibility votes.
+const store = createStore();
+
 interface PipelineCtx {
   backend: BackendKey;
   repo: RepoRef;
@@ -67,17 +70,17 @@ export interface PipelineCIAttachment {
 // internal/app/app_pipeline_pump.go), on its computer, to the local keys
 // it routes to, each stamped with the source run that installed it: a
 // superseded run's late cleanup must not remove the live run's alias.
-const localKeysByWireKey = new Map<string, Map<string, symbol>>();
+const localKeysByWireKey = store.collection(new Map<string, Map<string, symbol>>());
 // The highest sequence applied per local key: the subscribe result's or a
 // frame's. Cleared when a source run starts, since a restarted backend's
 // pump numbers from one again. Reactive, so a CI action can wait on it
 // (ciActions.svelte.ts).
-const appliedSeqByKey = new SvelteMap<string, number>();
+const appliedSeqByKey = store.collection(new SvelteMap<string, number>());
 // The latest source run per key, settled either way: a gap resync hands
 // the runs it started to the recovery fence.
-const sourceRunByKey = new Map<string, Promise<void>>();
+const sourceRunByKey = store.collection(new Map<string, Promise<void>>());
 // The live handle per local key, for the visibility votes.
-const subscriptionByKey = new Map<string, { backend: BackendKey; id: string }>();
+const subscriptionByKey = store.collection(new Map<string, { backend: BackendKey; id: string }>());
 // The frames routed to a key while its subscribe is in flight, stamped
 // with the source run that opened the window: the newest pipeline frame,
 // and the newest error-only frame after it (a pipeline frame clears the
@@ -87,7 +90,7 @@ interface JoinFrames {
   pipeline: PipelineUpdatedEvent | null;
   error: PipelineUpdatedEvent | null;
 }
-const joiningByKey = new Map<string, JoinFrames>();
+const joiningByKey = store.collection(new Map<string, JoinFrames>());
 
 const votes = createPumpVotes('pipelineCI', (id, active) => SetPipelineActive(id, active));
 
@@ -137,7 +140,7 @@ function replayJoin(key: string, join: JoinFrames | null): void {
 
 type PipelineSourceArgs = EntitySourceArgs<{ readonly seq: number }, PipelineCtx>;
 
-const store = createEntityStore<{ readonly seq: number }, PipelineCtx>({
+const entities = createEntityStore<{ readonly seq: number }, PipelineCtx>({
   name: 'pipelineCI',
   backendForKey: workspaceKeyBackend,
   source: (args) => {
@@ -153,6 +156,8 @@ const store = createEntityStore<{ readonly seq: number }, PipelineCtx>({
     dropPRCI(key);
   },
 });
+store.onReset(() => entities.resetForTest());
+store.onReset(() => votes.resetForTest());
 
 async function subscribePipeline({ key, getCtx, apply, signal }: PipelineSourceArgs): Promise<() => Promise<void>> {
   {
@@ -229,7 +234,7 @@ export function attachPipelineCI(backend: BackendKey, repo: RepoRef, pipelineId:
   const key = ciKeyFor({ kind: 'pipeline', backend, repo, pipelineId });
   // Before the attach can source the key: the subscribe result seeds it.
   ensurePRCI(key);
-  const handle = store.attach(key, { backend, repo, pipelineId });
+  const handle = entities.attach(key, { backend, repo, pipelineId });
   return {
     key,
     get error() {
@@ -269,10 +274,10 @@ export function applyPipelineLogFrame(event: PipelineCILogEvent, backend: Backen
  * of the subscribes it started, or undefined when none did. */
 export function resyncPipelinesAfterGap(backend: BackendKey): Promise<void> | undefined {
   const runs: Promise<void>[] = [];
-  for (const key of store.keys()) {
+  for (const key of entities.keys()) {
     if (workspaceKeyBackend(key) !== backend) continue;
     const before = sourceRunByKey.get(key);
-    store.invalidate(key);
+    entities.invalidate(key);
     const run = sourceRunByKey.get(key);
     if (run && run !== before) runs.push(run);
   }
@@ -291,20 +296,9 @@ export function handlePipelineVisibilityChange(): void {
   for (const { backend, id } of subscriptionByKey.values()) votes.setActive(backend, id, active);
 }
 
-const visibility = createStore();
-const watchVisibility = lazyVisibilityWatch(visibility, handlePipelineVisibilityChange);
+const watchVisibility = lazyVisibilityWatch(store, handlePipelineVisibilityChange);
 
 /** Tests: the pipelines held. */
 export function pipelineCIKeys(): string[] {
-  return store.keys();
-}
-
-export function __resetPipelineCIForTest(): void {
-  store.resetForTest();
-  localKeysByWireKey.clear();
-  appliedSeqByKey.clear();
-  sourceRunByKey.clear();
-  joiningByKey.clear();
-  subscriptionByKey.clear();
-  votes.resetForTest();
+  return entities.keys();
 }

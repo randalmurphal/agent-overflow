@@ -45,7 +45,7 @@ import {
   notifyTerminalFocus,
 } from '../../stores/terminalStore.svelte';
 import { focusPane, getPane, registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { UsageBucket } from '../../stores/bindings';
@@ -217,7 +217,7 @@ describe('<Composer>', () => {
     // pane id ('main' after reset) — without this, any test that moves
     // logical focus would silently change which composers may take
     // initial focus for every later test in the file.
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installDraftMocks();
     setBindingMock('SendMessageWithOptions', async () => makeTestThread({ runtimeMode: 'full-access' }));
     setBindingMock('InterruptTurn', async () => {});

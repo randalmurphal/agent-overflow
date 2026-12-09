@@ -20,24 +20,28 @@ import { catalogWithdrawals, describeWithdrawals } from '../utils/catalogWithdra
 import { ignoreRejection } from '../utils/ignoreFailure';
 import { createStore } from '../utils/store.svelte';
 
+const store = createStore();
 const models = createKeyedSignalRegistry<ModelInfo[] | null>(null);
-const inFlight = new Map<string, Promise<ModelInfo[]>>();
-const generations = new Map<string, number>();
-const refreshAfter = new Map<string, number>();
+store.onReset(() => models.reset());
+const inFlight = store.collection(new Map<string, Promise<ModelInfo[]>>());
+// Each key's load generation, an identity so a load begun before a reset
+// never matches one begun after it.
+const generations = store.collection(new Map<string, object>());
+const refreshAfter = store.collection(new Map<string, number>());
 // The last catalog the backend vouched for per key. A shipped list is a
 // placeholder until the account probe answers, so it neither warns nor
 // becomes the baseline; a warning names what an authoritative answer
 // withdrew relative to the previous authoritative one.
-const authoritative = new Map<string, ModelInfo[]>();
+const authoritative = store.collection(new Map<string, ModelInfo[]>());
 const EMPTY: ModelInfo[] = [];
 // A provider with no list yet keeps asking: a failed load schedules the next
 // attempt until one answers, so the picker shows Loading rather than an empty
 // list. `retrying` is the reactive half pickers read.
 const retrying = createKeyedSignalRegistry<boolean>(false);
-const store = createStore();
+store.onReset(() => retrying.reset());
 // Each key's armed retry, released by cancelRetry or a reset.
 const retryTimers = store.collection(new Map<string, () => void>());
-const retryAttempts = new Map<string, number>();
+const retryAttempts = store.collection(new Map<string, number>());
 const RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000, 60_000];
 
 /** Whether the provider has no list yet and a load is in flight or scheduled. */
@@ -90,19 +94,20 @@ export async function ensureProviderModels(provider: ProviderID, backend: Backen
 export async function refreshProviderModels(provider: ProviderID, backend: BackendKey = HOME_BACKEND): Promise<ModelInfo[]> {
   if (!hasScope('threads:operate', backend)) return Promise.resolve(EMPTY);
   const key = compositeKey(backend, provider);
-  generations.set(key, (generations.get(key) ?? 0) + 1);
+  generations.set(key, {});
   return loadProviderModels(provider, backend);
 }
 
 function loadProviderModels(provider: ProviderID, backend: BackendKey): Promise<ModelInfo[]> {
   const key = compositeKey(backend, provider);
-  const generation = generations.get(key) ?? 0;
+  let generation = generations.get(key);
+  if (!generation) generations.set(key, (generation = {}));
   const target = backendById(backend);
   let request: Promise<ModelInfo[]>;
   request = (async () => {
     const result = await withBackendTarget(backend, () => GetModelsForProvider(provider));
     if (backendById(backend) !== target) throw new Error('Computer was removed while loading its models.');
-    if ((generations.get(key) ?? 0) !== generation) {
+    if (generations.get(key) !== generation) {
       // A superseded caller joins the newer load instead of publishing its
       // old account's models. Retain an already loaded current catalog.
       const cached = models.get(key);
@@ -129,7 +134,7 @@ function loadProviderModels(provider: ProviderID, backend: BackendKey): Promise<
   };
   void request.then(() => clear(5 * 60_000), () => {
     clear(15_000);
-    if ((generations.get(key) ?? 0) === generation) scheduleRetry(provider, backend, key);
+    if (generations.get(key) === generation) scheduleRetry(provider, backend, key);
   });
   return request;
 }
@@ -171,7 +176,7 @@ export function invalidateProviderModels(
   const selected = provider == null ? PROVIDER_IDS : [asProviderID(provider)].filter(Boolean) as ProviderID[];
   for (const id of selected) {
     const key = compositeKey(backend, id);
-    generations.set(key, (generations.get(key) ?? 0) + 1);
+    generations.set(key, {});
     models.drop(key);
     inFlight.delete(key);
     refreshAfter.delete(key);
@@ -179,19 +184,7 @@ export function invalidateProviderModels(
   }
 }
 
-export function resetProviderModelsForTest(): void {
-  for (const key of new Set([...generations.keys(), ...inFlight.keys()])) {
-    generations.set(key, (generations.get(key) ?? 0) + 1);
-  }
-  models.reset();
-  inFlight.clear();
-  refreshAfter.clear();
-  authoritative.clear();
-  for (const key of retryTimers.keys()) cancelRetry(key);
-  retrying.reset();
-  retryAttempts.clear();
-}
-
+// Permanent wiring: a detached computer's catalogs go with it.
 onBackendDetached(({ backendId }) => {
   invalidateProviderModels(null, backendId);
   for (const id of PROVIDER_IDS) authoritative.delete(compositeKey(backendId, id));

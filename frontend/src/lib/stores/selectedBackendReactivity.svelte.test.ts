@@ -11,7 +11,6 @@ import * as index from '../transport/entityIndex';
 let restoreResolvers: Array<() => void> = [];
 
 beforeEach(() => {
-  selection.__resetSelectedBackendForTest();
   restoreResolvers = [selection.setFocusedThreadResolver(() => null), selection.setActiveBackendPaneResolver(() => null)];
   index.__resetEntityIndexForTest();
 });

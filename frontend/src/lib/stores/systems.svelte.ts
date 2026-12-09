@@ -55,6 +55,7 @@ import {
   publishManifestBackends,
   manifestBackendDescriptors,
 } from '../transport/manifestBackends';
+import { createStore } from '../utils/store.svelte';
 
 /** What the `backend:attach` channel carries (internal/app BackendAttachOutcome). */
 export interface BackendAttachEvent {
@@ -103,25 +104,28 @@ export interface SystemStatus {
   routes: readonly ComputerRouteStatus[];
 }
 
-let statuses = $state.raw<ReadonlyMap<string, SystemStatus>>(new Map());
-let loaded = $state(false);
-let pending = $state.raw<readonly PendingAttachment[]>([]);
-let loadInFlight: Promise<void> | null = null;
-let revision = 0;
+const store = createStore();
+const statuses = store.raw<ReadonlyMap<string, SystemStatus>>(() => new Map());
+const loaded = store.state(() => false);
+const pending = store.raw<readonly PendingAttachment[]>(() => []);
+const loadInFlight = store.value<Promise<void> | null>(() => null);
+// Replaced by every mutation of the set, so a read begun before one
+// re-reads instead of publishing its stale answer.
+const revision = store.value(() => ({}));
 
 /** The status fields the last load recorded for one machine. */
 export function systemStatus(id: string): SystemStatus | undefined {
-  return statuses.get(id);
+  return statuses.current.get(id);
 }
 
 /** Whether a load has completed since boot (or the last reset). */
 export function systemsLoaded(): boolean {
-  return loaded;
+  return loaded.current;
 }
 
 /** Pairings started from this page that the far owner has not confirmed. */
 export function getPendingAttachments(): readonly PendingAttachment[] {
-  return pending;
+  return pending.current;
 }
 
 /**
@@ -131,25 +135,29 @@ export function getPendingAttachments(): readonly PendingAttachment[] {
  */
 export function loadSystems(): Promise<void> {
   if (!hasScope('host') || !remoteAccessAvailable()) return Promise.resolve();
-  if (loadInFlight) return loadInFlight;
-  loadInFlight = (async () => {
+  if (loadInFlight.current) return loadInFlight.current;
+  // A read that outlives a reset ends there: what it would publish, re-read
+  // or clear belongs to the store after the reset.
+  const signal = store.lifetime.signal;
+  loadInFlight.current = (async () => {
     try {
       // A response started before a removal/rename cannot bring its old
       // profile back: the guard covers the PUBLISH, which is the list's
       // one owner. Re-read the authoritative set when a mutation raced it.
       for (;;) {
-        const before = revision;
+        const before = revision.current;
         const rows = await ListBackends();
-        if (before !== revision) continue;
+        if (signal.aborted) return;
+        if (before !== revision.current) continue;
         publishSystems(rows);
         break;
       }
-      loaded = true;
+      loaded.current = true;
     } finally {
-      loadInFlight = null;
+      if (!signal.aborted) loadInFlight.current = null;
     }
   })();
-  return loadInFlight;
+  return loadInFlight.current;
 }
 
 /**
@@ -165,7 +173,7 @@ function publishSystems(rows: readonly AttachedBackend[]): void {
   }
   publishManifestBackends(rows.map((row) =>
     descriptorForAttachedId(row.id, systemLabel(row), '', row.nickname ?? '', row.backendId)));
-  statuses = new Map(rows.map((row) => [row.id, {
+  statuses.current = new Map(rows.map((row) => [row.id, {
     lastReachedMs: row.lastReachedMs ?? 0,
     deviceNameSyncError: row.deviceNameSyncError ?? '',
     ownDeviceSyncError: row.ownDeviceSyncError ?? '',
@@ -180,14 +188,14 @@ function publishSystems(rows: readonly AttachedBackend[]): void {
 export async function addSystem(pairingLink: string): Promise<PendingAttachment> {
   let row!: PendingAttachment;
   await attachOutcomes.claim(null, () => AddBackend(pairingLink), (attachment) => {
-    revision++;
+    revision.current = {};
     row = {
       id: attachment.id,
       name: attachment.name,
       endpoint: attachment.endpoint,
       verificationNumber: attachment.verificationNumber,
     };
-    pending = [...pending.filter((p) => p.id !== row.id), row];
+    pending.current = [...pending.current.filter((p) => p.id !== row.id), row];
   });
   return row;
 }
@@ -213,12 +221,12 @@ export async function removeSystem(id: string, abandon = false): Promise<void> {
  * `purgeClientState` is a deletion of state that is by then gone.
  */
 function forgetSystem(id: string): void {
-  revision++;
-  pending = pending.filter((p) => p.id !== id);
-  if (statuses.has(id)) {
-    const next = new Map(statuses);
+  revision.current = {};
+  pending.current = pending.current.filter((p) => p.id !== id);
+  if (statuses.current.has(id)) {
+    const next = new Map(statuses.current);
     next.delete(id);
-    statuses = next;
+    statuses.current = next;
   }
   // Both: the manifest list forgets it so the next sync does not re-open
   // it, and the socket closes now rather than at that sync.
@@ -252,7 +260,7 @@ export function applyBackendSetChange(
 ): void {
   if (origin !== HOME_BACKEND || !evt) return;
   if (evt.action === 'membership') {
-    revision++;
+    revision.current = {};
     void loadSystems().catch((err) => addErrorToast(`Could not refresh device connections: ${errString(err)}`, err));
     return;
   }
@@ -275,7 +283,7 @@ export function applyBackendSetChange(
   // re-read it. The bumped revision keeps an older in-flight read from
   // publishing the superseded answer over the fresh one.
   if (evt.action === 'renamed' || evt.action === 'device-name-sync') {
-    revision++;
+    revision.current = {};
     void loadSystems().catch((err) => addErrorToast(`Could not refresh device connections: ${errString(err)}`, err));
   }
 }
@@ -306,6 +314,7 @@ const attachOutcomes = createSnapshotStream<BackendAttachEvent>({
   name: 'systems',
   applyFrame: (_id, evt) => settleAttachment(evt),
 });
+store.onReset(() => attachOutcomes.reset());
 
 /**
  * `backend:attach` — how one pairing ended. Called by events.ts. Retires
@@ -330,8 +339,8 @@ export function applyBackendAttach(evt: BackendAttachEvent, origin: BackendKey =
 }
 
 function settleAttachment(evt: BackendAttachEvent): void {
-  const row = pending.find((p) => p.id === evt.id);
-  pending = pending.filter((p) => p.id !== evt.id);
+  const row = pending.current.find((p) => p.id === evt.id);
+  pending.current = pending.current.filter((p) => p.id !== evt.id);
   const name = row?.name ?? evt.id;
   if (evt.attached) {
     // Another window's result (or a delayed result after removal) is only
@@ -354,14 +363,4 @@ function settleAttachment(evt: BackendAttachEvent): void {
   // the answer itself.
   if (!row) return;
   addToast('error', `Could not attach ${name}: ${evt.error || 'the pairing was not confirmed'}`);
-}
-
-/** Test seam. */
-export function __resetSystemsForTest(): void {
-  revision++;
-  attachOutcomes.reset();
-  statuses = new Map();
-  loaded = false;
-  pending = [];
-  loadInFlight = null;
 }

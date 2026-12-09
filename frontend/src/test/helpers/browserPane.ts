@@ -14,8 +14,8 @@ import {
 } from '../../lib/stores/browserCompanion.svelte';
 import { pageIdOf, type PageId } from '../../lib/stores/browserActionWire';
 import { installCompanionPanes } from '../../lib/stores/companionPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
-import { createPane, resetPanesForTest } from '../../lib/stores/panes.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
+import { createPane } from '../../lib/stores/panes.svelte';
 import { makeThread } from './chat';
 import type { EntityAttachment } from '../../lib/stores/entityStore.svelte';
 import { setBindingMock } from '../mocks/bindings-app';
@@ -39,8 +39,7 @@ export async function attachBrowserPaneForTest(threadId: string, mount: string):
  * pane on one tab, not attached yet; the stores involved are reset first.
  */
 export function showBrowserPaneForTest(threadId: string): void {
-  resetPaneLayoutForTest();
-  resetPanesForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
   createPane('main').replaceThread(makeThread({ id: threadId }));

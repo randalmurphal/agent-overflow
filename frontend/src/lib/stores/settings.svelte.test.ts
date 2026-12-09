@@ -2,7 +2,6 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
   getSettings,
   loadSettings,
-  resetSettingsForTest,
   resyncSettings,
   typographySignature,
   updateSetting,
@@ -11,6 +10,7 @@ import { __setFrontendPreferencesForTest } from './frontendPreferences.svelte';
 import type { Settings } from '../types/settings';
 import { setBindingMock, getBindingMock } from '../../test/mocks/bindings-app';
 import { makeSettings } from '../../test/helpers/settings';
+import { resetRegistry } from '../../test/resetRegistry';
 
 const FULL_SETTINGS: Settings = makeSettings({
   timestampFormat: 'locale',
@@ -65,7 +65,6 @@ describe('settings store', () => {
     it('merges the first GetSettings result over defaults for migration', async () => {
       localStorage.clear();
       __setFrontendPreferencesForTest({});
-      resetSettingsForTest();
       setBindingMock('GetSettings', async () => ({
         timestampFormat: '24-hour',
         diffWordWrap: true,
@@ -118,13 +117,18 @@ describe('settings store', () => {
     });
 
     it('answers dropped when the store resets before the computer answers', async () => {
-      let answer: (value: Settings) => void = () => {};
+      let answer: ((value: Settings) => void) | undefined;
       setBindingMock('UpdateSettings', () => new Promise<Settings>((resolve) => { answer = resolve; }));
       const pending = updateSetting('codexEnabled', true);
-      await Promise.resolve();
-      resetSettingsForTest();
-      answer({ ...FULL_SETTINGS, codexEnabled: true });
+      await vi.waitFor(() => expect(answer).toBeDefined());
+
+      expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      await loadSettings();
+      answer!({ ...FULL_SETTINGS, codexEnabled: true });
+
       expect((await pending).status).toBe('dropped');
+      expect(getSettings().codexEnabled).toBe(false);
     });
 
     it('answers local for a frontend preference, which the computer does not store', async () => {
@@ -159,9 +163,10 @@ describe('settings store', () => {
 
       await updateSetting('timestampFormat', newValue);
 
-      // This frontend is authoritative, including across a restart.
+      // This frontend is authoritative, including over the computer's answer.
       expect(getSettings().timestampFormat).toBe(newValue);
-      resetSettingsForTest();
+      await resyncSettings();
+      expect(getBindingMock('GetSettings')).toHaveBeenCalledTimes(2);
       expect(getSettings().timestampFormat).toBe(newValue);
       consoleErr.mockRestore();
     });
@@ -357,21 +362,16 @@ describe('settings store', () => {
     // to move it and every setting that does not must leave it alone —
     // a signature that moves on an unrelated toggle throws away a whole
     // thread's measured heights on every flip.
-    it('moves for each height-affecting display setting', async () => {
+    it.each([
+      ['fontSize', 18],
+      ['sansFont', 'system'],
+      ['monoFont', 'system'],
+      ['collapseDiffPreviews', false],
+      ['diffWordWrap', false],
+    ] as const)('moves for the height-affecting display setting %s', async (key, value) => {
       const before = typographySignature();
-      for (const [key, value] of [
-        ['fontSize', 18],
-        ['sansFont', 'system'],
-        ['monoFont', 'system'],
-        ['collapseDiffPreviews', false],
-        ['diffWordWrap', false],
-      ] as const) {
-        resetSettingsForTest();
-        setBindingMock('GetSettings', async () => FULL_SETTINGS);
-        await loadSettings();
-        await updateSetting(key, value as never);
-        expect(typographySignature(), key).not.toBe(before);
-      }
+      await updateSetting(key, value as never);
+      expect(typographySignature()).not.toBe(before);
     });
 
     it('is stable across settings that cannot change a settled row height', async () => {

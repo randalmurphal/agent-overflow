@@ -9,13 +9,20 @@ import type { ProviderAccountAutoSwitchEvent, ProviderAccountSignInEvent } from 
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { attachedBackends, onBackendsChanged } from '../transport/backends';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 export { providerLabel, providerAccountName, providerAccountOrgLabel, providerAccountActionLabel, providerAccountLoginExpiry } from './providerAccountLabels';
 
-
-
+const store = createStore();
 const computers = createKeyedSignalRegistry<ComputerAccounts | null>(null);
-const retained = new Map<BackendKey, ComputerAccounts>();
-let EMPTY = new ComputerAccounts(HOME_BACKEND);
+// One owner per live computer, HOME included once synced.
+const retained = store.collection(new Map<BackendKey, ComputerAccounts>());
+// What a read of a computer with no owner answers.
+const empty = store.value(() => new ComputerAccounts(HOME_BACKEND));
+store.onReset(() => {
+  for (const value of retained.values()) value.dispose();
+  empty.current.dispose();
+  computers.reset();
+});
 function syncComputers(): void {
   const live = new Set(attachedBackends().map((entry) => entry.id));
   live.add(HOME_BACKEND);
@@ -32,21 +39,17 @@ function syncComputers(): void {
     computers.drop(backend);
   }
 }
+// Permanent wiring: the attached set decides which owners exist.
 onBackendsChanged(syncComputers);
 syncComputers();
-function readComputer(backend: BackendKey): ComputerAccounts { return computers.get(backend) ?? EMPTY; }
+function readComputer(backend: BackendKey): ComputerAccounts { return computers.get(backend) ?? empty.current; }
 function editComputer(backend: BackendKey): ComputerAccounts {
+  // HOME always has an owner once synced, so an empty set means a reset
+  // dropped them since.
+  if (retained.size === 0) syncComputers();
   const value = computers.get(backend);
   if (!value) throw new Error('This computer is no longer connected.');
   return value;
-}
-export function resetForTest(): void {
-  for (const value of retained.values()) value.dispose();
-  EMPTY.dispose();
-  EMPTY = new ComputerAccounts(HOME_BACKEND);
-  retained.clear();
-  computers.reset();
-  syncComputers();
 }
 
 export function getProviderAccountsFor(provider: ProviderID, backend: BackendKey = HOME_BACKEND): ManagedProviderAccount[] {

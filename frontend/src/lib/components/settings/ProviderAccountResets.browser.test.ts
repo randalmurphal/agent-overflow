@@ -9,7 +9,6 @@ import '../../../app.css';
 import ProviderAccountResets from './ProviderAccountResets.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { account } from '../../../test/helpers/providerAccounts';
-import { resetForTest as resetProviderAccounts } from '../../stores/providerAccounts.svelte';
 import type { ManagedProviderAccount, ProviderAccountResetOption } from '../../stores/bindings';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
@@ -35,14 +34,12 @@ const menu = () => document.querySelector('[data-testid="provider-account-resets
 const focusedLabel = () => document.activeElement?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
 
 beforeEach(() => {
-  resetProviderAccounts();
   setBindingMock('ListProviderAccounts', async () => []);
   setBindingMock('SpendProviderAccountReset', async () => ({ message: 'Reset used.', spent: true, readingLanded: true }));
   setBindingMock('FinishProviderAccountReset', async () => ({ message: 'Reset used.', spent: true, readingLanded: true }));
 });
 afterEach(() => {
   cleanup();
-  resetProviderAccounts();
 });
 
 async function openFromKeyboard(trigger: HTMLElement): Promise<void> {

@@ -8,7 +8,7 @@ import GitActionsControl from './GitActionsControl.svelte';
 // wrongly opened dialog cannot pass a negative check by still being in flight.
 import './CommitDialog.svelte';
 import './CreatePRDialog.svelte';
-import { resetPanesForTest } from '../../stores/panes.svelte';
+import { destroyPane } from '../../stores/panes.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import type { GitStatus } from '../../types/git';
 import type { Project, Thread } from '../../types/models';
@@ -311,7 +311,6 @@ describe('<GitActionsControl> after a checkout', () => {
       [status({ branch: 'other', isDefaultBranch: false, hasUpstream: false }), 'Push'],
       [status({ branch: '', isDefaultBranch: false, hasUpstream: false, tag: 'v2', headCommit: 'feedface' }), 'Create branch from here'],
     ] as const) {
-      resetPanesForTest();
       const pane = await buildPane();
       __seedGitStatusForTest(WORKSPACE, { ...AHEAD, aheadCount: 0, behindCount: 0 });
       const view = render(GitActionsControl, { props: { pane } });
@@ -322,6 +321,7 @@ describe('<GitActionsControl> after a checkout', () => {
       await fireEvent.click(await view.findByLabelText('More git actions'));
       expect((await view.findByRole('menuitem', { name: item })).getAttribute('aria-disabled')).not.toBe('true');
       view.unmount();
+      destroyPane(pane.paneId);
     }
   });
 

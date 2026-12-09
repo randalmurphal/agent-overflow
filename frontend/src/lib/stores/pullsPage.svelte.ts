@@ -73,12 +73,13 @@ const UNGRANTED_MESSAGE = 'This device is not allowed to read pull requests on t
 
 // The highest snapshot sequence applied per computer. Cleared when a
 // source run starts: a restarted backend's pump numbers from one again.
-const appliedSeqByBackend = new Map<BackendKey, number>();
+const store = createStore();
+const appliedSeqByBackend = store.collection(new Map<BackendKey, number>());
 // The live handle per computer, for the votes and the refresh.
-const subscriptionByBackend = new Map<BackendKey, string>();
+const subscriptionByBackend = store.collection(new Map<BackendKey, string>());
 // The latest source run per computer, settled either way: a gap resync
 // hands it to the recovery fence.
-const sourceRunByBackend = new Map<BackendKey, Promise<void>>();
+const sourceRunByBackend = store.collection(new Map<BackendKey, Promise<void>>());
 const votes = createPumpVotes('pullsPage', (id, active) => SetPRListActive(id, active));
 
 function admit(backend: BackendKey, seq: number): boolean {
@@ -97,6 +98,7 @@ const listStore = createEntityStore<PRListSnapshot, BackendKey>({
     return run;
   },
 });
+store.onReset(() => listStore.resetForTest());
 
 async function subscribeList(
   backend: BackendKey,
@@ -168,7 +170,7 @@ class PullsPageBackend {
   }
 }
 
-const pages = new SvelteMap<BackendKey, PullsPageBackend>();
+const pages = store.collection(new SvelteMap<BackendKey, PullsPageBackend>());
 
 // ---------------------------------------------------------------------------
 // Per pane
@@ -188,13 +190,19 @@ class PaneEntry {
   );
   readonly listedCount = $derived(this.groups.reduce((sum, group) => sum + group.rows.length, 0));
   readonly needsYou: number = $derived(countNeedsYouInAdmitted(this.admitted));
-  constructor(readonly backend: BackendKey, readonly attachment: number) {}
+  constructor(readonly backend: BackendKey) {}
 }
 
-const paneEntries = new SvelteMap<string, PaneEntry>();
-let nextAttachment = 0;
+const paneEntries = store.collection(new SvelteMap<string, PaneEntry>());
+// Every page goes as its pane would: its list hold, review states and
+// observers' state with it.
+store.onReset(() => {
+  for (const paneId of paneEntries.keys()) detachPullsPage(paneId);
+  votes.resetForTest();
+});
 
 type PullsPageDetachedObserver = (paneId: string) => void;
+// pullsPageAgent.svelte.ts observes from its module load, so a reset keeps them.
 let detachedObservers: readonly PullsPageDetachedObserver[] = [];
 
 /** Observes a pane's page detaching, for state kept beside the page that
@@ -205,14 +213,14 @@ export function onPullsPageDetached(observer: PullsPageDetachedObserver): () => 
     detachedObservers = detachedObservers.filter((existing) => existing !== observer);
   };
 }
-let receiverInstalled = false;
+const receiverInstalled = store.value(() => false);
 
 /** Installs the page's handlers on the Pull requests channels
  * (pullsStore.svelte.ts). Idempotent; the first page or pipeline surface
  * to attach installs them. */
 export function installPullsReceiver(): void {
-  if (receiverInstalled) return;
-  receiverInstalled = true;
+  if (receiverInstalled.current) return;
+  receiverInstalled.current = true;
   setPullsReceiver({
     pulls: applyPullsSnapshot,
     pipeline: applyPipelineFrame,
@@ -235,7 +243,7 @@ export function attachPullsPage(paneId: string, backend: BackendKey): void {
       page = new PullsPageBackend(backend);
       pages.set(backend, page);
     }
-    paneEntries.set(paneId, new PaneEntry(backend, ++nextAttachment));
+    paneEntries.set(paneId, new PaneEntry(backend));
     page.panes.add(paneId);
   });
 }
@@ -277,8 +285,7 @@ export function resyncPullsAfterGap(backend: BackendKey): Promise<void> | undefi
   return run === before ? undefined : run;
 }
 
-const visibility = createStore();
-const watchVisibility = lazyVisibilityWatch(visibility, () => {
+const watchVisibility = lazyVisibilityWatch(store, () => {
   const active = !documentHidden();
   for (const [backend, id] of subscriptionByBackend) votes.setActive(backend, id, active);
 });
@@ -292,10 +299,10 @@ export function pullsPageBackend(paneId: string): BackendKey | null {
   return paneEntries.get(paneId)?.backend ?? null;
 }
 
-/** The pane's page attachment, new on every attach (the pane id outlives
- * a closed and reopened page); null while no page is attached. */
-export function pullsPageAttachment(paneId: string): number | null {
-  return untrack(() => paneEntries.get(paneId)?.attachment ?? null);
+/** The pane's page attachment, a new identity on every attach (the pane
+ * id outlives a closed and reopened page); null while no page is attached. */
+export function pullsPageAttachment(paneId: string): object | null {
+  return untrack(() => paneEntries.get(paneId) ?? null);
 }
 
 function pageOf(paneId: string): PullsPageBackend | null {
@@ -446,18 +453,4 @@ export function clearSelection(paneId: string): void {
 /** The compact probe: a PR's review is open above the list. */
 export function detailOpen(paneId: string): boolean {
   return (paneEntries.get(paneId)?.selection ?? null) !== null;
-}
-
-// ---------------------------------------------------------------------------
-// Test seam
-// ---------------------------------------------------------------------------
-
-export function __resetPullsPageForTest(): void {
-  listStore.resetForTest();
-  for (const paneId of paneEntries.keys()) detachPullsPage(paneId);
-  appliedSeqByBackend.clear();
-  subscriptionByBackend.clear();
-  sourceRunByBackend.clear();
-  votes.resetForTest();
-  receiverInstalled = false;
 }

@@ -7,7 +7,7 @@ import {
   setUsagePeriod,
   syncUsagePeriodFromSettings,
 } from './usagePeriod.svelte';
-import { loadSettings, resetSettingsForTest } from './settings.svelte';
+import { loadSettings } from './settings.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
 const STORAGE_KEY = 'agent-overflow:usage:period';
@@ -80,7 +80,6 @@ describe('usage period store', () => {
       // still holds the factory default. Migration must push local →
       // Go instead of clobbering the user's choice.
       setUsagePeriod('week');
-      resetSettingsForTest(); // Go side back at the factory default
 
       const updateMock = setBindingMock('UpdateSettings', async () => null);
       syncUsagePeriodFromSettings();

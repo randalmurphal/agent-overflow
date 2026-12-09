@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import {
-  __resetCustomSoundsForTest,
   addCustomSound,
   customSoundUrl,
   customSoundsError,
@@ -219,36 +219,33 @@ describe('custom sounds store', () => {
     expect(getBindingMock('GetSoundFiles')).toHaveBeenCalled();
   });
 
-  // Releasing the last hold is the one moment nothing on screen references the
-  // URLs, so it is the one moment they can be revoked.
-  it('revokes every URL when the library is dropped', async () => {
+});
+
+describe('custom sounds across a reset', () => {
+  // Dropping the library is the one moment nothing on screen references the
+  // URLs, so it is the one moment they can be revoked. The listener stays:
+  // its subscriber owns it, and would otherwise hold revoked URLs forever.
+  it('revokes every URL and keeps the listener registered', async () => {
+    let changes = 0;
+    const cancel = onCustomSoundsChanged(() => { changes += 1; });
     seedListing([
       { id: 'a', wav: wireWav([1]) },
       { id: 'b', wav: wireWav([2]) },
     ]);
     await load();
     const minted = peekCustomSounds().sounds.map((sound) => sound.url);
+    changes = 0;
 
-    __resetCustomSoundsForTest();
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
 
-    expect(revoked.sort()).toEqual([...minted].sort());
+    expect([...revoked].sort()).toEqual([...minted].sort());
     expect(customSoundUrl('a')).toBeNull();
-  });
+    expect(customSoundsLoaded()).toBe(false);
+    expect(changes).toBe(1);
 
-  // The player registers ONE module-scope listener and never registers again,
-  // so a reset that dropped it would leave it holding revoked URLs forever.
-  it('keeps listeners registered across a reset', async () => {
-    const changed = vi.fn();
-    const cancel = onCustomSoundsChanged(changed);
-    seedListing([{ id: 'desk-bell', wav: wireWav([1]) }]);
-    await load();
-    const before = changed.mock.calls.length;
-
-    __resetCustomSoundsForTest();
     seedListing([{ id: 'chime', wav: wireWav([2]) }]);
     await load();
-
-    expect(changed.mock.calls.length).toBeGreaterThan(before);
+    expect(changes).toBe(2);
     cancel();
   });
 });

@@ -19,7 +19,7 @@ import {
 import { installCompanionStash, stashCompanions } from './companionStash';
 import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 import { onPaneReveal } from './uiChannels';
-import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
   closePanesShowingThread,
   createPane,
@@ -69,7 +69,7 @@ async function openSideChatOn(sourcePaneId: string, thread: Thread = SIDE): Prom
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
   installCompanionStash();
   installPaneMocks();
@@ -81,7 +81,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   replaceAllThreads([]);
 });
 

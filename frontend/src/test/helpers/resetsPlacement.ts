@@ -32,9 +32,9 @@ import AccountSwitcher from '../../lib/components/accounts/AccountSwitcher.svelt
 import { seedSettingsPages } from './settingsPages';
 import { setBindingMock } from '../mocks/bindings-app';
 import { setCompactLayoutForTest } from '../../lib/stores/layoutMode.svelte';
-import { hideSettingsRail, resetSettingsOverlayForTest } from '../../lib/stores/settingsOverlay.svelte';
-import { loadProviderAccounts, resetForTest as resetProviderAccountsForTest } from '../../lib/stores/providerAccounts.svelte';
-import { resetForTest as resetRateLimitsForTest, setProviderRateLimits } from '../../lib/stores/rateLimitsInfo.svelte';
+import { hideSettingsRail } from '../../lib/stores/settingsOverlay.svelte';
+import { loadProviderAccounts } from '../../lib/stores/providerAccounts.svelte';
+import { setProviderRateLimits } from '../../lib/stores/rateLimitsInfo.svelte';
 import { applyFonts } from '../../lib/utils/fonts';
 import { applyFontScale } from '../../lib/stores/zoom';
 import type { SansFont } from '../../lib/types/settings';
@@ -237,16 +237,12 @@ export function setupResetsPlacement(): ResetsPlacement {
     }
   });
   beforeEach(async () => {
-    resetProviderAccountsForTest();
     await seedSettingsPages();
     freshHost();
   });
   afterEach(() => {
     cleanup();
     host?.remove();
-    resetProviderAccountsForTest();
-    resetRateLimitsForTest();
-    resetSettingsOverlayForTest();
     setCompactLayoutForTest(false);
     applyFonts('geist', 'geist');
     applyFontScale(13);
@@ -297,6 +293,8 @@ export function setupResetsPlacement(): ResetsPlacement {
       let listing = [account(rest)];
       setBindingMock('ListProviderAccounts', async () => listing);
       setBindingMock('RefreshProviderAccountUsage', () => new Promise<void>(() => {}));
+      // The previous form's accounts give way to this form's listing.
+      await loadProviderAccounts();
       applyFonts(font, 'geist');
       applyFontScale(size);
       setCompactLayoutForTest(compact);
@@ -392,7 +390,6 @@ export function setupResetsPlacement(): ResetsPlacement {
       }
 
       cleanup();
-      resetProviderAccountsForTest();
       freshHost();
     }
   }

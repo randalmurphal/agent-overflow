@@ -21,7 +21,7 @@ import {
 import { addressFocusIntent, armAddressFocus, focusBrowserAddressBar, hasAddressFocusBoxForTest, registerBrowserAddressBar, settleAddressFocus, takeAddressFocus } from './browserAddressFocus.svelte';
 import { removeDeletedThread } from './threads.svelte';
 import { closeCompanion, companionForSource, installCompanionPanes } from './companionPanes.svelte';
-import { getPromotedPaneId, promotePane, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { getPromotedPaneId, promotePane, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { onPaneReveal } from './uiChannels';
 import { createPane, focusPane, getPane } from './panes.svelte';
 import { makeThread } from '../../test/helpers/chat';
@@ -50,7 +50,7 @@ const page = (url: string, title: string) => ({ id: 'page-1', url, title, canGoB
 
 describe('the chat header browser button', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: 'thread-browser' }));
@@ -210,7 +210,7 @@ describe('the chat header browser button', () => {
 
       applyBrowserCompanionState(none(2) as never);
       expect(companionForSource('main', 'browser')).toBeNull();
-      resetPaneLayoutForTest();
+      setMainPaneLayoutForTest();
       setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
       applyBrowserCompanionState(shown(3) as never);
       expect(reveals).toEqual(['browser-main']);
@@ -345,7 +345,7 @@ describe('the chat header browser button', () => {
 
 describe('pane.close on a browser companion', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: 'thread-browser' }));
@@ -577,7 +577,7 @@ describe('a thread whose ownership two computers claim', () => {
   };
 
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     stageBackend({ id: 'remote', backendId: 'remote' });
     noteThread(THREAD, HOME_BACKEND, 4);
@@ -618,7 +618,7 @@ describe('opening a browser tab', () => {
   });
 
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
@@ -748,7 +748,7 @@ describe('numbering the user\'s tab selections', () => {
   let mounts: string[];
 
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));

@@ -11,10 +11,9 @@ import {
   focusPane,
   getAllPanes,
   registerPaneForTest,
-  resetPanesForTest,
 } from '../../stores/panes.svelte';
 import {
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 import {
@@ -26,9 +25,7 @@ import { createThreadPane } from '../../stores/thread.svelte';
 import { setBindingMock, resetBindingMocks } from '../../../test/mocks/bindings-app';
 import {
   addProjectLocal,
-  resetProjectsForTest,
 } from '../../stores/projects.svelte';
-import { resetSidebarForTest } from '../../stores/sidebar.svelte';
 import {
   applyThreadTitleGeneration,
   resetThreadTitleGenerationForTest,
@@ -93,10 +90,7 @@ async function buildPane(thread: Thread = makeFixtureThread()) {
 describe('<ChatHeader>', () => {
   beforeEach(() => {
     resetBindingMocks();
-    resetProjectsForTest();
-    resetSidebarForTest();
-    resetPanesForTest();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetThreadTitleGenerationForTest();
     // The header's actions menu loads the editor catalog on mount.
     setBindingMock('ListAvailableEditors', async () => []);

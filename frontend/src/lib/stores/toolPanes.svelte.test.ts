@@ -35,11 +35,10 @@ import {
   openThreadFromNavigation,
   openThreadIdInNewPane,
   openThreadInPane,
-  resetPanesForTest,
 } from './panes.svelte';
 import {
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
@@ -54,7 +53,7 @@ import { appStorageGet, appStorageSet } from './appStorage';
 import { onPaneReveal } from './uiChannels';
 import { prependThread, replaceAllThreads } from './threads.svelte';
 import { openDraftThreadForProject } from './threadCreation.svelte';
-import { addProjectLocal, resetProjectsForTest } from './projects.svelte';
+import { addProjectLocal } from './projects.svelte';
 import { openWorkflowThreadById } from './workflowThreads';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { openTicketPane, ticketPaneRecord } from './ticketPanes.svelte';
@@ -111,8 +110,7 @@ function threadLayout(items: PaneLayoutItem[], focus: string): void {
 
 function resetAll(): void {
   resetToolPanesForTest();
-  resetPanesForTest();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([]);
   replaceAllThreads([]);
   setCompactLayoutForTest(false);
@@ -502,7 +500,6 @@ describe('a thread opened while a tool pane is focused', () => {
   });
 
   it('opens a new-thread draft in the tool pane\'s place', async () => {
-    resetProjectsForTest();
     addProjectLocal(makeProject());
     setBindingMock('GetThreadDefaults', async () => ({
       provider: 'claude', model: 'claude-sonnet-4-6', reasoningEffort: 'high', fastMode: false,
@@ -513,7 +510,6 @@ describe('a thread opened while a tool pane is focused', () => {
     expect(pane?.hasDraftPlaceholder).toBe(true);
     expect(layoutIds()).toEqual(['left', pane!.paneId]);
     expect(isToolOpen('workflows')).toBe(false);
-    resetProjectsForTest();
   });
 
   it('opens a workflow thread from the run map in the workflows pane\'s place', async () => {

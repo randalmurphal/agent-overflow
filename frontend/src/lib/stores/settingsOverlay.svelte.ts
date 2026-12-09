@@ -20,13 +20,13 @@ import {
   type SettingsSection,
 } from './settingsSections';
 
-let open = $state(false);
-let section = $state<SettingsSection>(DEFAULT_SETTINGS_SECTION);
-let computer = $state<BackendKey | null>(null);
+const store = createStore();
+const open = store.state(() => false);
+const section = store.state<SettingsSection>(() => DEFAULT_SETTINGS_SECTION);
+const computer = store.state<BackendKey | null>(() => null);
 // The project a deep link asked the Boards page to show, until the page
 // takes it.
-let boardsProject = $state<string | null>(null);
-const store = createStore();
+const boardsProject = store.state<string | null>(() => null);
 // The computer whose connection details a deep link (an offline computer's
 // status strip) asked to open, until its card takes it.
 const connectionDetails = store.state<BackendKey | null>(() => null);
@@ -35,9 +35,9 @@ const connectionDetails = store.state<BackendKey | null>(() => null);
 // the user's pick.
 const chosenComputer = store.state<BackendKey | null>(() => null);
 
-export function getSettingsComputer(): BackendKey | null { return computer; }
+export function getSettingsComputer(): BackendKey | null { return computer.current; }
 export function setSettingsComputer(backend: BackendKey): void {
-  computer = backend;
+  computer.current = backend;
   chosenComputer.current = backend;
 }
 /** The last computer named since Settings opened, or null when none was. Reactive. */
@@ -48,22 +48,22 @@ export function getChosenSettingsComputer(): BackendKey | null { return chosenCo
 // lives here rather than in the view so the `settings.close` command — the
 // path Esc and the phone's hardware back both take — can answer rail-first.
 // Desktop ignores it: both columns stay visible.
-let railOpen = $state(true);
+const railOpen = store.state(() => true);
 
 export function isSettingsOpen(): boolean {
-  return open;
+  return open.current;
 }
 
 export function getSettingsSection(): SettingsSection {
-  return section;
+  return section.current;
 }
 
 export function isSettingsRailOpen(): boolean {
-  return railOpen;
+  return railOpen.current;
 }
 
 export function showSettingsRail(): void {
-  railOpen = true;
+  railOpen.current = true;
 }
 
 /**
@@ -71,9 +71,9 @@ export function showSettingsRail(): void {
  * rail's choice is the overlay's section, so a later deep link to it from
  * another page is a change.
  */
-export function hideSettingsRail(next: SettingsSection = section): void {
-  section = next;
-  railOpen = false;
+export function hideSettingsRail(next: SettingsSection = section.current): void {
+  section.current = next;
+  railOpen.current = false;
 }
 
 /**
@@ -81,16 +81,16 @@ export function hideSettingsRail(next: SettingsSection = section): void {
  * last shown. A page this build does not offer opens Settings on the default
  * page instead.
  */
-export function openSettingsOverlay(nextSection: SettingsSection = section, backend?: BackendKey): void {
+export function openSettingsOverlay(nextSection: SettingsSection = section.current, backend?: BackendKey): void {
   const target = settingsSectionAvailable(nextSection) ? nextSection : DEFAULT_SETTINGS_SECTION;
-  section = target;
-  computer = backend ?? null;
-  if (backend !== undefined || !open) chosenComputer.current = backend ?? null;
+  section.current = target;
+  computer.current = backend ?? null;
+  if (backend !== undefined || !open.current) chosenComputer.current = backend ?? null;
   // A deep link to a specific section lands on that page directly.
-  railOpen = target === DEFAULT_SETTINGS_SECTION;
-  boardsProject = null;
+  railOpen.current = target === DEFAULT_SETTINGS_SECTION;
+  boardsProject.current = null;
   connectionDetails.current = null;
-  open = true;
+  open.current = true;
 }
 
 /**
@@ -99,17 +99,17 @@ export function openSettingsOverlay(nextSection: SettingsSection = section, back
  */
 export function openTrackerBoardsSettings(projectId: string, backend: BackendKey): void {
   openSettingsOverlay('tracker-boards', backend);
-  boardsProject = projectId;
+  boardsProject.current = projectId;
 }
 
 /** The project a deep link asked the Boards page for, if the page has not taken it. Reactive. */
 export function requestedTrackerBoardsProject(): string | null {
-  return boardsProject;
+  return boardsProject.current;
 }
 
 /** The Boards page has chosen the requested project. */
 export function takeRequestedTrackerBoardsProject(): void {
-  boardsProject = null;
+  boardsProject.current = null;
 }
 
 /**
@@ -144,10 +144,10 @@ export function takeRequestedComputerConnectionDetails(): void {
  * user was typing in.
  */
 export function closeSettingsOverlay(): void {
-  if (!open) return;
+  if (!open.current) return;
   const active = document.activeElement;
   if (active instanceof HTMLElement) active.blur();
-  open = false;
+  open.current = false;
 }
 
 /**
@@ -155,11 +155,11 @@ export function closeSettingsOverlay(): void {
  * back to the rail, everywhere else it is the close above.
  */
 export function escapeSettingsOverlay(): void {
-  if (!open) return;
-  if (isCompactLayout() && !railOpen) {
+  if (!open.current) return;
+  if (isCompactLayout() && !railOpen.current) {
     const active = document.activeElement;
     if (active instanceof HTMLElement) active.blur();
-    railOpen = true;
+    railOpen.current = true;
     return;
   }
   closeSettingsOverlay();
@@ -170,11 +170,3 @@ export function escapeSettingsOverlay(): void {
 // no registration order and no test's reset can disarm it. The import runs
 // one way (this store → toolPanes) so the pair never forms a cycle.
 setToolPaneOpenExclusion(closeSettingsOverlay);
-
-export function resetSettingsOverlayForTest(): void {
-  open = false;
-  section = DEFAULT_SETTINGS_SECTION;
-  railOpen = true;
-  computer = null;
-  boardsProject = null;
-}

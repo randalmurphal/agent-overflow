@@ -7,9 +7,10 @@ import {
   getPaneLayoutItems,
   paneLayoutMutationRevision,
   addPaneLayoutItem,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   applyPaneBoundaryDrag,
   setPaneLayoutItemsForTest,
+  setPaneLayoutPersistenceHandlers,
 } from './paneLayout.svelte';
 import { getCompanionPane } from './companionPanes.svelte';
 import {
@@ -24,13 +25,13 @@ import {
   getFocusedPaneId,
   mountThreadInPane,
   openEmptyPane,
-  resetPanesForTest,
+  resetPaneRegistry,
+  setPanePersistenceHandler,
 } from './panes.svelte';
 import {
   installPaneLayoutPersistence,
   loadPersistedPaneLayout,
   persistPaneLayout,
-  resetPaneLayoutPersistenceForTest,
   waitForPaneLayoutPersistenceForTest,
 } from './paneLayoutPersistence';
 import {
@@ -109,6 +110,14 @@ function makeSavedLayoutV1(
   return { version: 1, panes, focusedPaneId };
 }
 
+// A reload: the closing page's panes go without saving the layout, and the
+// next page saves again.
+function reloadPanes(): void {
+  setPanePersistenceHandler(null);
+  resetPaneRegistry('main');
+  installPaneLayoutPersistence();
+}
+
 function persistedPaneLayout(): unknown {
   const raw = appStorageGet('paneLayout');
   return raw === null ? null : JSON.parse(raw);
@@ -143,7 +152,7 @@ describe('pane layout persistence', () => {
 
   beforeEach(async () => {
     localStorage.removeItem(LEGACY_KEY);
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installPaneLayoutPersistence();
     await installUIStateMock();
   });
@@ -151,6 +160,26 @@ describe('pane layout persistence', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  // An ordered pair: the first test ends with a restore waiting on its
+  // thread read, the second answers that read after the reset.
+  let answerAbandonedRead: (() => void) | null = null;
+  it('ends with a restore waiting on its thread read', async () => {
+    const left = makeFixtureThread({ id: 'left-thread' });
+    await installUIStateMock(makeSavedLayout([{ paneId: 'left', threadId: 'left-thread', widthPx: 660 }], 'left'));
+    setBindingMock('ListThreads', () => new Promise<Thread[]>((resolve) => { answerAbandonedRead = () => resolve([left]); }));
+    void loadPersistedPaneLayout();
+    await vi.waitFor(() => expect(answerAbandonedRead).not.toBeNull());
+  });
+
+  it('applies nothing from a restore begun before the reset', async () => {
+    installPaneMocks();
+    answerAbandonedRead?.();
+    answerAbandonedRead = null;
+    for (let i = 0; i < 10; i += 1) await Promise.resolve();
+    expect(getPaneLayoutItems().map((item) => item.paneId)).toEqual(['main']);
+    expect(getAllPanes().has('left')).toBe(false);
   });
 
   it('round-trips panes, review/plan companions, and the focused pane id through appStorage', async () => {
@@ -169,7 +198,7 @@ describe('pane layout persistence', () => {
 
     persistPaneLayout();
     await waitForPaneLayoutPersistenceForTest();
-    resetPanesForTest();
+    reloadPanes();
     setPaneLayoutItemsForTest([]);
 
     await loadPersistedPaneLayout([left, right]);
@@ -213,7 +242,7 @@ describe('pane layout persistence', () => {
 
     persistPaneLayout();
     await waitForPaneLayoutPersistenceForTest();
-    resetPanesForTest();
+    reloadPanes();
     setPaneLayoutItemsForTest([]);
 
     await loadPersistedPaneLayout([left]);
@@ -245,7 +274,7 @@ describe('pane layout persistence', () => {
 
     persistPaneLayout();
     await waitForPaneLayoutPersistenceForTest();
-    resetPanesForTest();
+    reloadPanes();
     setPaneLayoutItemsForTest([]);
 
     await loadPersistedPaneLayout([left, right]);
@@ -280,7 +309,7 @@ describe('pane layout persistence', () => {
 
     persistPaneLayout();
     await waitForPaneLayoutPersistenceForTest();
-    resetPanesForTest();
+    reloadPanes();
     setPaneLayoutItemsForTest([]);
     expect(ticketPaneRecord('ticket-a')).toBeNull();
 
@@ -469,7 +498,7 @@ describe('pane layout persistence', () => {
     // and a close persists, so the boot reads the snapshot saved above.
     const saved = persistedPaneLayout();
     disposeAgentStateForPane('left');
-    resetPanesForTest();
+    reloadPanes();
     setPaneLayoutItemsForTest([]);
     await installUIStateMock(saved);
 
@@ -537,11 +566,10 @@ describe('pane layout persistence', () => {
     const read = setBindingMock('GetUIState', async () => ({
       paneLayout: JSON.stringify(makeSavedLayout([{ paneId: 'left', threadId: 'left-thread', widthPx: 660 }], 'left')),
     }));
-    resetPaneLayoutPersistenceForTest();
+    setPaneLayoutPersistenceHandlers(null);
     disposeAgentStateForPane('left');
-    resetPanesForTest();
+    reloadPanes();
     setPaneLayoutItemsForTest([]);
-    installPaneLayoutPersistence();
     reinitAppStorageForTest();
 
     expect(await hydrateAppStorage()).toBe(true);
@@ -591,7 +619,7 @@ describe('pane layout persistence', () => {
       { scopeItemId: 'launch-1', breadcrumb: 'nope' },
       { scopeItemId: 7, breadcrumb: [{ itemId: 'launch-1', label: 'x' }] },
     ]) {
-      resetPanesForTest();
+      reloadPanes();
       disposeAgentStateForPane('main');
       setPaneLayoutItemsForTest([]);
       await installUIStateMock({
@@ -870,8 +898,8 @@ describe('pane layout persistence', () => {
       { version: 4, panes: [{ paneId: 'main', kind: 'thread', threadId: 'left-thread', widthPx: 900 }], focusedPaneId: 'main' },
     ];
     for (const paneLayout of cases) {
-      resetPanesForTest();
-      resetPaneLayoutForTest();
+      reloadPanes();
+      setMainPaneLayoutForTest();
       seedPane('left', makeFixtureThread({ id: 'left-thread' }));
       setPaneLayoutItemsForTest([{ id: 'left', paneId: 'left', kind: 'thread', widthPx: 1 }]);
       await installUIStateMock(paneLayout);

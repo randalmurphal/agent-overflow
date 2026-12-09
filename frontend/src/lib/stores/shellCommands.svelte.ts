@@ -28,6 +28,7 @@ import {
 } from './bindings';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { createSnapshotStream } from './snapshotStream';
+import { createStore } from '../utils/store.svelte';
 
 export interface ShellRunView {
   runId: string;
@@ -54,19 +55,21 @@ export interface ShellRunView {
  */
 export const OUTPUT_TAIL_CHARS = 16 * 1024;
 
+const store = createStore();
 const views = createKeyedSignalRegistry<ShellRunView | null>(null);
+store.onReset(() => views.reset());
 // Bumped on every applied frame, so a live-state read that started before a
 // frame cannot overrule it (reconcileShellRun). Held only while the thread
 // has a view.
-const revisions = new Map<string, number>();
+const revisions = store.collection(new Map<string, number>());
 // The start request in flight per thread, so Stop waits until the backend
 // knows the run it is asked to stop.
-const starting = new Map<string, Promise<unknown>>();
+const starting = store.collection(new Map<string, Promise<unknown>>());
 // A start whose reply was lost keeps its run id. Running the same command
 // again asks the backend about that run instead of starting a second one
 // (RunThreadShellCommand answers a repeated id), until a frame or a reply
 // says what became of it.
-const uncertainStarts = new Map<string, { command: string; runId: string }>();
+const uncertainStarts = store.collection(new Map<string, { command: string; runId: string }>());
 
 type RunningCommands = Awaited<ReturnType<typeof GetThreadShellCommands>>;
 const stream = createSnapshotStream<ShellCommandEvent, RunningCommands>({
@@ -75,6 +78,7 @@ const stream = createSnapshotStream<ShellCommandEvent, RunningCommands>({
   applySnapshot,
   applyFrame: applyEvent,
 });
+store.onReset(() => stream.reset());
 
 /** Tracked read. Null means the thread has no command to show. */
 export function getShellRun(threadId: string | null | undefined): ShellRunView | null {
@@ -339,11 +343,3 @@ function applyEvent(threadId: string, evt: ShellCommandEvent): void {
   }
 }
 
-/** Test seam: forget every run. */
-export function resetShellRunsForTest(): void {
-  views.reset();
-  revisions.clear();
-  starting.clear();
-  uncertainStarts.clear();
-  stream.reset();
-}

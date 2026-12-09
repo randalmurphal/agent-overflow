@@ -106,14 +106,19 @@ function defaultMainPaneLayoutItem(): PaneLayoutItem {
 
 const store = createStore();
 const layoutItems = store.raw<PaneLayoutItem[]>(() => []);
-let mutationRevision = 0;
-export function paneLayoutMutationRevision(): number { return mutationRevision; }
+// Replaced on every layout mutation; a restore compares the token it began
+// with by identity, so one begun before a reset never matches after it.
+const mutationRevision = store.value<object>(() => ({}));
+export function paneLayoutMutationRevision(): object { return mutationRevision.current; }
 // Records layout intent independently of writing a snapshot, so a startup
 // restore that is still loading cannot replace a pane the user opened.
-export function notePaneLayoutMutation(): void { mutationRevision++; }
+export function notePaneLayoutMutation(): void { mutationRevision.current = {}; }
 
-let persistenceHandlers: PaneLayoutPersistenceHandlers | null = null;
+// Installed at startup by installPaneLayoutPersistence.
+const persistenceHandlers = store.value<PaneLayoutPersistenceHandlers | null>(() => null);
 
+// Filled by other modules at their load (paneFind, ticketPanes,
+// terminalWarmPool), so a reset keeps it.
 const removalListeners = new Set<(paneIds: readonly string[]) => void>();
 
 /**
@@ -184,16 +189,17 @@ function replaceLayoutItems(next: PaneLayoutItem[]): void {
 }
 
 export function setPaneLayoutPersistenceHandlers(handlers: PaneLayoutPersistenceHandlers | null): void {
-  persistenceHandlers = handlers;
+  persistenceHandlers.current = handlers;
 }
 
 function requestLayoutPersistence(debounced = false): void {
-  mutationRevision++;
-  if (!persistenceHandlers) return;
+  notePaneLayoutMutation();
+  const handlers = persistenceHandlers.current;
+  if (!handlers) return;
   if (debounced) {
-    persistenceHandlers.debounced();
+    handlers.debounced();
   } else {
-    persistenceHandlers.immediate();
+    handlers.immediate();
   }
 }
 
@@ -209,7 +215,7 @@ export function requestPaneLayoutPersistence(): void {
 }
 
 export function flushPaneLayoutPersistence(): Promise<void> {
-  return persistenceHandlers?.flush() ?? Promise.resolve();
+  return persistenceHandlers.current?.flush() ?? Promise.resolve();
 }
 
 function shouldPersist(options?: PaneLayoutMutationOptions): boolean {
@@ -536,7 +542,8 @@ export function averagePaneWidthPx(): number {
   return total / layoutItems.current.length;
 }
 
-export function resetPaneLayoutForTest(): void {
+/** Tests: the main thread pane alone in the layout, nothing promoted. */
+export function setMainPaneLayoutForTest(): void {
   promotedPaneId.current = null;
   replaceLayoutItems([defaultMainPaneLayoutItem()]);
 }

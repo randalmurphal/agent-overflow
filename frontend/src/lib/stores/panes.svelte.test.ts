@@ -27,6 +27,7 @@ import {
   panesShowingThread,
   registerPaneForTest,
   revealPane,
+  setPanePersistenceHandler,
   syncThread,
 } from './panes.svelte';
 import { onPaneReveal } from './uiChannels';
@@ -38,7 +39,7 @@ import {
 import {
   addPaneLayoutItem,
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from './paneLayout.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
@@ -67,7 +68,7 @@ function mockThreadSwitch(thread: Thread): void {
 describe('panes store', () => {
   beforeEach(() => {
     // Module state is shared across tests; drain between cases.
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setBindingMock('AutoResumeThread', async () => {});
   });
 
@@ -630,6 +631,31 @@ describe('panes store', () => {
 
       expect(listPanes().map((pane) => pane.paneId)).toEqual(['a']);
       expect(getFocusedPaneId()).toBe('a');
+    });
+
+    // An ordered pair: the first test ends with a restore still out, the
+    // second lets it finish after the reset between them.
+    let finishRestore: (() => void) | null = null;
+    it('ends with a restore still out', async () => {
+      const thread = makeFixtureThread({ id: 'restore-held' });
+      mockThreadSwitch(thread);
+      setBindingMock('SwitchThread', () => new Promise<Thread>((resolve) => { finishRestore = () => resolve(thread); }));
+      void hydrateRestoredPaneRegistry([{ paneId: 'a', thread }], 'a');
+      await vi.waitFor(() => expect(finishRestore).not.toBeNull());
+    });
+
+    it('saves a thread change once a restore begun before the reset finishes', async () => {
+      const thread = makeFixtureThread({ id: 'after-reset' });
+      mockThreadSwitch(thread);
+      const persisted = vi.fn();
+      setPanePersistenceHandler(persisted);
+      finishRestore?.();
+      finishRestore = null;
+      for (let i = 0; i < 10; i += 1) await Promise.resolve();
+      persisted.mockClear();
+
+      createPane('b').replaceThread(thread);
+      expect(persisted).toHaveBeenCalled();
     });
 
     it('restores distinct threads into their own panes', async () => {

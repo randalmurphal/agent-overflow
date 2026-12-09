@@ -7,6 +7,7 @@
 
 import { appStorageGet, appStorageSet } from './appStorage';
 import type { BackendKey } from '../transport/backendKey';
+import { createStore } from '../utils/store.svelte';
 
 export type PullsFilter = 'needs_you' | 'mine' | 'reviewing' | 'all';
 
@@ -103,7 +104,8 @@ class BackendFilters {
   }
 }
 
-const filtersByBackend = new Map<BackendKey, BackendFilters>();
+const store = createStore();
+const filtersByBackend = store.collection(new Map<BackendKey, BackendFilters>());
 
 /** Allocates a computer's filters from storage. Called where a page
  * attaches, never from a getter a `$derived` reads. */
@@ -139,8 +141,4 @@ export function setPipelineFilters(backend: BackendKey, next: Partial<PipelineFi
 /** Adopt the durable copies once appStorage hydration lands. */
 export function syncPullsFiltersFromAppStorage(): void {
   for (const entry of filtersByBackend.values()) entry.sync();
-}
-
-export function resetPullsFiltersForTest(): void {
-  filtersByBackend.clear();
 }

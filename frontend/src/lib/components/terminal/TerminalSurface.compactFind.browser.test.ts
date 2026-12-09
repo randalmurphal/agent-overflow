@@ -24,7 +24,7 @@ import {
   isPaneFindOpen,
   setPaneFindQuery,
 } from '../../stores/paneFind.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 
@@ -113,7 +113,7 @@ beforeEach(async () => {
 afterEach(() => {
   if (component) unmount(component);
   component = null;
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   setCompactLayoutForTest(false);
   document.body.replaceChildren();
 });

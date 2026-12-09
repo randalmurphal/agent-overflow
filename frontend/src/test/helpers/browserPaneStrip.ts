@@ -10,8 +10,8 @@ import '../../app.css';
 import PaneHost from '../../lib/components/panes/PaneHost.svelte';
 // Loaded up front, so the companion's lazy import of it resolves at once.
 import '../../lib/components/browser/BrowserPane.svelte';
-import { createPane, resetPanesForTest } from '../../lib/stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
+import { createPane } from '../../lib/stores/panes.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { installCompanionPanes, openCompanion } from '../../lib/stores/companionPanes.svelte';
 import type { BrowserPaneRectReport } from '../../lib/stores/browserPaneRectSender';
 import { resetAirspaceForTest } from '../../lib/utils/paneAirspace.svelte';
@@ -60,8 +60,7 @@ export async function mountBrowserPaneStrip(options: BrowserPaneStripOptions): P
     async teardown() {
       await unmount(app);
       host.remove();
-      resetPaneLayoutForTest();
-      resetPanesForTest();
+      setMainPaneLayoutForTest();
       resetAirspaceForTest();
       resetBindingMocks();
       __setTransportStatusForTest(transportBefore);

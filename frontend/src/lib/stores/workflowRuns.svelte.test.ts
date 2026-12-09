@@ -40,7 +40,7 @@ import {
 import { getToasts, removeToast } from './toast.svelte';
 import { getBindingMock, resetBindingMocks, setBindingMock } from '../../test/mocks/bindings-app';
 import { trimColdCaches } from './idleCacheTrim';
-import { addProjectLocal, deleteProjectLocal, resetProjectsForTest } from './projects.svelte';
+import { addProjectLocal, deleteProjectLocal } from './projects.svelte';
 import { resolveWorkflowRun } from './workflowResolve';
 import { advanceWorkflowSweep } from './workflowSweep';
 import { getWorkflowsOverlayTop } from './workflowsOverlay.svelte';
@@ -470,7 +470,6 @@ describe('workflowRuns store', () => {
   });
 
   it('drops workflow runs, caches, orphan costs, filter state, and entityIndex hints for a deleted project without touching sibling projects or other computers', async () => {
-    resetProjectsForTest();
     resetWorkflowsOverlayForTest();
     resetWorkflowsHomeForTest();
     const projectRow = (id: string): Project => ({
@@ -564,7 +563,6 @@ describe('workflowRuns store', () => {
   });
 
   it('drops an in-flight unindexed workflow detail and keeps routing cleared when its project is deleted mid-flight', async () => {
-    resetProjectsForTest();
     noteProject('p1', HOME_BACKEND);
     noteProject('p2', HOME_BACKEND);
     const projectRow = (id: string): Project => ({
@@ -616,7 +614,6 @@ describe('workflowRuns store', () => {
 
   it('reconciles surviving runs without reviving deleted project runs when a post-deadline unresolved list reply arrives after runsReadsInFlight returns to 0', async () => {
     vi.useFakeTimers();
-    resetProjectsForTest();
     const remoteId = 'remote-late';
     stageBackend({ id: remoteId });
     noteProject('p-remote', remoteId);

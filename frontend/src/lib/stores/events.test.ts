@@ -22,7 +22,6 @@ import { getToasts } from './toast.svelte';
 import { getProjectLiveActivityAt, getProjects } from './projects.svelte';
 import {
   getProviderRateLimitsForWindow,
-  resetForTest as resetRateLimitsInfo,
 } from './rateLimitsInfo.svelte';
 import {
   getProviderStatus,
@@ -268,7 +267,6 @@ describe('setupEventListeners', () => {
 
   it('hydrates rate limits retained before the frontend connected', async () => {
     cleanup();
-    resetRateLimitsInfo();
     setBindingMock('GetRateLimitsSnapshots', async () => [{
       provider: 'codex',
       limits: [
@@ -3158,7 +3156,6 @@ describe('setupEventListeners', () => {
 
   it('clears retired account limits from provider:usage', async () => {
     const rateLimits = await import('./rateLimitsInfo.svelte');
-    rateLimits.resetForTest();
     rateLimits.setProviderRateLimits({
       provider: 'codex',
       accountId: 'retired',
@@ -3183,7 +3180,6 @@ describe('setupEventListeners', () => {
     });
 
     expect(rateLimits.getProviderRateLimits('codex', 'retired')).toEqual([]);
-    rateLimits.resetForTest();
   });
 
   it('routes provider session identity only to the matching thread pane', async () => {

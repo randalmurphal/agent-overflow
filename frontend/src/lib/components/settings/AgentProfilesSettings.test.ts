@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, within } from '@testing-library/svelte';
 import AgentProfilesSettings from './AgentProfilesSettings.svelte';
 import pageSource from './AgentProfilesSettings.svelte?raw';
-import { applySettingsSnapshot, loadSettings, resetSettingsForTest } from '../../stores/settings.svelte';
+import { applySettingsSnapshot, loadSettings } from '../../stores/settings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { methodNotFound, settingsAsV0019 } from '../../../test/helpers/olderComputer';
@@ -247,7 +247,6 @@ describe('<AgentProfilesSettings>', () => {
       expect(view.queryByTestId('agent-profiles-restore-refusal')).toBeNull();
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 
@@ -410,7 +409,6 @@ describe('<AgentProfilesSettings>', () => {
         expect(view.getAllByTestId('agent-profile').map((row) => row.dataset.profileName)).toEqual([PROFILE.name]);
       } finally {
         resetStagedBackends();
-        resetSettingsForTest();
       }
     });
 
@@ -439,7 +437,6 @@ describe('<AgentProfilesSettings>', () => {
         expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, provider: 'claude', model: 'claude-opus-5' }] });
       } finally {
         resetStagedBackends();
-        resetSettingsForTest();
       }
     });
   });
@@ -599,7 +596,6 @@ describe('<AgentProfilesSettings>', () => {
           expect((view.getByLabelText('Model') as HTMLInputElement).value).toBe('claude-opus');
         } finally {
           resetStagedBackends();
-          resetSettingsForTest();
         }
       });
     }
@@ -617,7 +613,6 @@ describe('<AgentProfilesSettings>', () => {
         expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, provider: 'claude', model: 'claude-opus' }] });
       } finally {
         resetStagedBackends();
-        resetSettingsForTest();
       }
     });
 
@@ -636,7 +631,6 @@ describe('<AgentProfilesSettings>', () => {
         expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, provider: 'claude', model: 'claude-opus-5' }] });
       } finally {
         resetStagedBackends();
-        resetSettingsForTest();
       }
     });
   });
@@ -659,7 +653,6 @@ describe('<AgentProfilesSettings>', () => {
       expect(view.queryByTestId('agent-profile-error')).toBeNull();
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 

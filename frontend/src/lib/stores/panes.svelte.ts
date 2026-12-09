@@ -38,6 +38,7 @@ import {
   watchThreadsBeforeMount,
 } from './watchedThreads';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 
 // Active panes, keyed by pane ID. PaneHost mounts panes from layout order;
 // command routing and sidebar actions resolve explicit pane targets through
@@ -45,22 +46,24 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 // because `destroyPane` deletes the entry in the same flush that unmounts the
 // pane's components, whose teardown cleanups rely on Svelte's `old_values`
 // snapshot still resolving the departing `ThreadPane`.
-let panes: ReadonlyMap<string, ThreadPane> = $state.raw(new Map());
-let focusedPaneId: string | null = $state('main');
+const store = createStore();
+const registry = store.raw<ReadonlyMap<string, ThreadPane>>(() => new Map());
+const focused = store.state<string | null>(() => 'main');
 export type PaneActivation = 'preview' | 'committed';
-let paneActivationById: ReadonlyMap<string, PaneActivation> = $state.raw(new Map());
-let nextGeneratedPaneId = 1;
+const activationById = store.raw<ReadonlyMap<string, PaneActivation>>(() => new Map());
+const nextPaneNumber = store.value(() => 1);
 
 // Per-thread open membership for sidebar rows and tree previews so switching
 // a thread or opening a pane wakes only the threads whose open state flipped,
 // rather than every ThreadRow in the sidebar.
 const openThreads = createKeyedSignalRegistry<boolean>(false);
-const openThreadIdSet = new Set<string>();
+store.onReset(() => openThreads.reset());
+const openThreadIdSet = store.collection(new Set<string>());
 
 function syncOpenThreads(): void {
   untrack(() => {
     const current = new Set<string>();
-    for (const pane of panes.values()) {
+    for (const pane of registry.current.values()) {
       if (pane.threadId) current.add(pane.threadId);
     }
     for (const id of openThreadIdSet) {
@@ -84,9 +87,12 @@ onWatchedThreadsComposed(() => syncOpenThreads());
 export function dropOpenThreadSignal(id: string): void {
   openThreadIdSet.delete(id);
   openThreads.drop(id);
-  for (const pane of panes.values()) pane.dropShownThreadSignal(id);
+  for (const pane of registry.current.values()) pane.dropShownThreadSignal(id);
 }
-let panePersistenceHandler: (() => void) | null = null;
+// Installed at startup by installPaneLayoutPersistence.
+const persistenceHandler = store.value<(() => void) | null>(() => null);
+// The observer lists below are filled by other modules, at their load or on
+// their own lifetimes, and each removes its own; a reset keeps them.
 // Notified with a paneId after that pane (a ThreadPane) is destroyed.
 // Companion stores register here to cascade-close panes paired to a closing
 // source pane. Kept as a registration hook (not direct imports) so
@@ -100,7 +106,7 @@ let paneThreadMountedObservers: Array<(paneId: string, threadId: string) => void
 let toolPaneReplacedObservers: Array<(paneId: string, kind: ToolPaneKind) => void> = [];
 
 onThreadOwnershipChanged((id) => {
-  for (const pane of panes.values()) if (pane.threadId === id) void pane.refreshOwnership();
+  for (const pane of registry.current.values()) if (pane.threadId === id) void pane.refreshOwnership();
 });
 
 // Every open pane's thread is watched, foreground and background alike —
@@ -109,13 +115,13 @@ onThreadOwnershipChanged((id) => {
 // load rather than from a component, so the set is composed by the registry
 // that owns it and no mount order can leave it unregistered.
 registerWatchedThreadSource(function* paneThreadIds() {
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId) yield pane.threadId;
   }
 });
 
 export function setPanePersistenceHandler(handler: (() => void) | null): void {
-  panePersistenceHandler = handler;
+  persistenceHandler.current = handler;
 }
 
 export function addPaneDestroyedObserver(observer: (paneId: string) => void): () => void {
@@ -146,7 +152,7 @@ export function addPaneThreadMountedObserver(
 }
 
 function requestPanePersistence(): void {
-  panePersistenceHandler?.();
+  persistenceHandler.current?.();
 }
 
 /**
@@ -189,8 +195,8 @@ function addThreadPaneToLayout(paneId: string, insertIndex?: number): void {
 export function resolveNewPaneInsertIndex(insertIndex?: number): number {
   if (insertIndex !== undefined) return insertIndex;
   const layoutItems = getPaneLayoutItems();
-  const focusedIndex = focusedPaneId
-    ? layoutItems.findIndex((item) => item.paneId === focusedPaneId)
+  const focusedIndex = focused.current
+    ? layoutItems.findIndex((item) => item.paneId === focused.current)
     : -1;
   return focusedIndex >= 0 ? focusedIndex + 1 : layoutItems.length;
 }
@@ -203,7 +209,7 @@ export function resolveNewPaneInsertIndex(insertIndex?: number): number {
  */
 export function ensurePaneInLayout(paneId: string): void {
   addThreadPaneToLayout(paneId);
-  focusedPaneId = paneId;
+  focused.current = paneId;
   revealPane(paneId);
   requestPanePersistence();
 }
@@ -212,20 +218,20 @@ function nextPaneId(): string {
   // `main` is free only when neither the registry nor the layout holds it: a
   // registry with no thread panes can still sit beside tool panes, and a
   // `main` minted twice would put two layout items under one id.
-  if (panes.size === 0 && !hasLayoutPane('main')) return 'main';
-  let id = `pane-${nextGeneratedPaneId}`;
-  while (panes.has(id) || hasLayoutPane(id)) {
-    nextGeneratedPaneId += 1;
-    id = `pane-${nextGeneratedPaneId}`;
+  if (registry.current.size === 0 && !hasLayoutPane('main')) return 'main';
+  let id = `pane-${nextPaneNumber.current}`;
+  while (registry.current.has(id) || hasLayoutPane(id)) {
+    nextPaneNumber.current += 1;
+    id = `pane-${nextPaneNumber.current}`;
   }
-  nextGeneratedPaneId += 1;
+  nextPaneNumber.current += 1;
   return id;
 }
 
 function orderedPaneIds(): string[] {
   return getPaneLayoutItems()
     .map((item) => item.paneId)
-    .filter((paneId) => panes.has(paneId));
+    .filter((paneId) => registry.current.has(paneId));
 }
 
 // The panes focus can land on after a close: thread panes, tool panes and
@@ -233,7 +239,7 @@ function orderedPaneIds(): string[] {
 // hands focus back to their source.
 function focusablePaneIds(): string[] {
   return getPaneLayoutItems()
-    .filter((item) => panes.has(item.paneId) || isSurfaceKind(item.kind))
+    .filter((item) => registry.current.has(item.paneId) || isSurfaceKind(item.kind))
     .map((item) => item.paneId);
 }
 
@@ -242,31 +248,46 @@ function focusablePaneIds(): string[] {
 // thread the pane no longer shows. Restoring the registry from the saved
 // layout is not an edit to it: those identity changes save nothing, or a
 // reload mid-restore would find a partial layout.
-let registryRestores = 0;
+// One token per restore in flight; a reset forgets them, so a restore that
+// settles after it removes nothing.
+const restores = store.collection(new Set<object>());
+// A reset models a reload: each pane lets its thread go without saving the
+// layout, and the watched set drops the panes' threads.
+store.onReset(() => {
+  const restore = {};
+  restores.add(restore);
+  try {
+    for (const pane of registry.current.values()) pane.clear();
+  } finally {
+    restores.delete(restore);
+  }
+  registry.current = new Map();
+  refreshWatchedThreads();
+});
 
 function newThreadPane(paneId: string): ThreadPane {
   return createThreadPane({
     paneId,
     onThreadChanged: () => {
       syncOpenThreads();
-      if (registryRestores === 0) requestPanePersistence();
+      if (restores.size === 0) requestPanePersistence();
     },
   });
 }
 
 function registerPane(id: string, pane: ThreadPane, activation: PaneActivation = 'committed'): ThreadPane {
-  const nextPanes = new Map(panes);
+  const nextPanes = new Map(registry.current);
   nextPanes.set(id, pane);
-  panes = nextPanes;
-  const nextActivation = new Map(paneActivationById);
+  registry.current = nextPanes;
+  const nextActivation = new Map(activationById.current);
   nextActivation.set(id, activation);
-  paneActivationById = nextActivation;
+  activationById.current = nextActivation;
   syncOpenThreads();
   return pane;
 }
 
 export function ensureMainPane(): ThreadPane {
-  let main = panes.get('main');
+  let main = registry.current.get('main');
   if (!main) {
     main = newThreadPane('main');
     registerPane('main', main, 'committed');
@@ -275,7 +296,7 @@ export function ensureMainPane(): ThreadPane {
 }
 
 export function getMainPane(): ThreadPane {
-  const main = panes.get('main');
+  const main = registry.current.get('main');
   if (!main) {
     throw new Error('Pane registry is missing the main pane.');
   }
@@ -283,14 +304,14 @@ export function getMainPane(): ThreadPane {
 }
 
 export function createPane(id: string): ThreadPane {
-  const existing = panes.get(id);
+  const existing = registry.current.get(id);
   if (existing) return existing;
   const pane = newThreadPane(id);
   return registerPane(id, pane, 'committed');
 }
 
 export function getPane(id: string): ThreadPane | undefined {
-  return panes.get(id);
+  return registry.current.get(id);
 }
 
 export function registerPaneForTest(id: string, pane: ThreadPane): void {
@@ -300,7 +321,7 @@ export function registerPaneForTest(id: string, pane: ThreadPane): void {
 export function getFocusedPane(): ThreadPane {
   const pane = getFocusedPaneOrNull();
   if (!pane) {
-    throw new Error(`Focused pane "${focusedPaneId ?? 'none'}" is not registered.`);
+    throw new Error(`Focused pane "${focused.current ?? 'none'}" is not registered.`);
   }
   return pane;
 }
@@ -313,7 +334,7 @@ export function getFocusedPane(): ThreadPane {
 // per-frame read-mark gates) don't re-run on divider-drag width churn.
 function resolveThreadPaneId(paneId: string | null): string | null {
   if (!paneId) return null;
-  if (panes.has(paneId)) return paneId;
+  if (registry.current.has(paneId)) return paneId;
   return sourcePaneIdOf(paneId);
 }
 
@@ -325,7 +346,7 @@ function resolveThreadPaneId(paneId: string | null): string | null {
  * `getFocusedPaneId()` instead so they act on the companion itself.
  */
 export function getFocusedPaneOrNull(): ThreadPane | null {
-  return getThreadPaneOf(focusedPaneId);
+  return getThreadPaneOf(focused.current);
 }
 
 /**
@@ -335,7 +356,7 @@ export function getFocusedPaneOrNull(): ThreadPane | null {
  */
 export function getThreadPaneOf(paneId: string | null): ThreadPane | null {
   const threadPaneId = resolveThreadPaneId(paneId);
-  return threadPaneId ? panes.get(threadPaneId) ?? null : null;
+  return threadPaneId ? registry.current.get(threadPaneId) ?? null : null;
 }
 
 /** Why an open that awaited something is refused: its pane moved on. */
@@ -348,12 +369,12 @@ export const PANE_MOVED_ON = 'The pane moved on before the thread opened.';
  */
 export function paneUnchanged(pane: ThreadPane): () => boolean {
   const threadId = pane.thread?.id ?? null;
-  return () => panes.get(pane.paneId) === pane && (pane.thread?.id ?? null) === threadId;
+  return () => registry.current.get(pane.paneId) === pane && (pane.thread?.id ?? null) === threadId;
 }
 
 /** `getFocusedPaneOrNull()`'s pane id, without requiring the pane object. */
 export function getFocusedThreadPaneId(): string | null {
-  return resolveThreadPaneId(focusedPaneId);
+  return resolveThreadPaneId(focused.current);
 }
 
 /**
@@ -362,14 +383,14 @@ export function getFocusedThreadPaneId(): string | null {
  * navigation intent pair this with `revealPane`.
  */
 export function focusPane(id: string): void {
-  if (focusedPaneId === id) return;
-  if (!panes.has(id) && !hasLayoutPane(id)) return;
-  focusedPaneId = id;
+  if (focused.current === id) return;
+  if (!registry.current.has(id) && !hasLayoutPane(id)) return;
+  focused.current = id;
   requestPanePersistence();
 }
 
 export function getFocusedPaneId(): string | null {
-  return focusedPaneId;
+  return focused.current;
 }
 
 /**
@@ -384,7 +405,7 @@ export function getFocusedPaneId(): string | null {
  */
 export function paneCommandTarget(): string | null {
   if (isCompactLayout()) return getCompactScreen() === 'thread' ? compactShownPaneId() : null;
-  return getPromotedPaneId() ?? focusedPaneId;
+  return getPromotedPaneId() ?? focused.current;
 }
 
 /**
@@ -413,15 +434,15 @@ export function togglePanePromotion(paneId: string): void {
 }
 
 export function getAllPanes(): ReadonlyMap<string, ThreadPane> {
-  return panes;
+  return registry.current;
 }
 
 export function listPanes(): ThreadPane[] {
-  return Array.from(panes.values());
+  return Array.from(registry.current.values());
 }
 
 export function iterPanes(): IterableIterator<ThreadPane> {
-  return panes.values();
+  return registry.current.values();
 }
 
 export function panesShowingThread(threadId: string): ThreadPane[] {
@@ -448,7 +469,7 @@ export function isThreadOpen(threadId: string): boolean {
  */
 export function openThreadIds(): Set<string> {
   const ids = new Set<string>();
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId) ids.add(pane.threadId);
   }
   return ids;
@@ -468,7 +489,7 @@ export function forEachDraftPlaceholderPane(
   fn: (pane: ThreadPane) => void,
 ): void {
   if (!projectId) return;
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (!pane.hasDraftPlaceholder) continue;
     if (pane.thread?.projectId !== projectId) continue;
     fn(pane);
@@ -476,7 +497,7 @@ export function forEachDraftPlaceholderPane(
 }
 
 export function destroyPane(id: string): void {
-  const pane = panes.get(id);
+  const pane = registry.current.get(id);
   if (!pane) return;
   const order = focusablePaneIds();
   const removedIndex = order.indexOf(id);
@@ -489,12 +510,12 @@ export function destroyPane(id: string): void {
   // here — unmount happens on the flush after the registry update below.
   pane.snapshotForClose();
   pane.clear();
-  const nextPanes = new Map(panes);
+  const nextPanes = new Map(registry.current);
   nextPanes.delete(id);
-  panes = nextPanes;
-  const nextActivation = new Map(paneActivationById);
+  registry.current = nextPanes;
+  const nextActivation = new Map(activationById.current);
   nextActivation.delete(id);
-  paneActivationById = nextActivation;
+  activationById.current = nextActivation;
   // The pane's staged machine goes with the pane. Left behind it is a map
   // entry that grows for the life of the session and, if a pane id is ever
   // reused, stages a machine nobody picked.
@@ -506,8 +527,8 @@ export function destroyPane(id: string): void {
   for (const observer of paneDestroyedObservers) observer(id);
   // Focus fixup AFTER the cascade: focus may have pointed at this pane OR
   // at one of its just-closed companions — both leave a dangling id.
-  if (focusedPaneId && !panes.has(focusedPaneId) && !hasLayoutPane(focusedPaneId)) {
-    focusedPaneId = nextFocusId;
+  if (focused.current && !registry.current.has(focused.current) && !hasLayoutPane(focused.current)) {
+    focused.current = nextFocusId;
     if (nextFocusId) revealPane(nextFocusId);
   }
   // The thread screen with nothing on it is the list. Compact has no close
@@ -540,8 +561,8 @@ export function removeSurfacePaneFromLayout(paneId: string): boolean {
     : order.find((candidate) => candidate !== paneId) ?? null;
   notePaneLayoutMutation();
   removePaneLayoutItem(paneId, { persist: false });
-  if (focusedPaneId === paneId) {
-    focusedPaneId = nextFocusId;
+  if (focused.current === paneId) {
+    focused.current = nextFocusId;
     if (nextFocusId) revealPane(nextFocusId);
   }
   if (getPaneLayoutItems().length === 0) showCompactList();
@@ -551,7 +572,7 @@ export function removeSurfacePaneFromLayout(paneId: string): boolean {
 
 export function closePanesShowingThread(threadId: string): void {
   const toDestroy: string[] = [];
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId === threadId) toDestroy.push(pane.paneId);
   }
   for (const id of toDestroy) destroyPane(id);
@@ -564,7 +585,7 @@ export function closePanesShowingThread(threadId: string): void {
  */
 export function followDeletedThread(threadId: string): void {
   const toDestroy: string[] = [];
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId !== threadId) continue;
     if (!carryUnsavedDraftOffDeletedThread(pane, threadId)) toDestroy.push(pane.paneId);
   }
@@ -575,7 +596,7 @@ export function closePanesShowingThreads(threadIds: Iterable<string>): void {
   const idSet = new Set(threadIds);
   if (idSet.size === 0) return;
   const toDestroy: string[] = [];
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId && idSet.has(pane.threadId)) toDestroy.push(pane.paneId);
   }
   for (const id of toDestroy) destroyPane(id);
@@ -598,7 +619,7 @@ export function closeDraftPlaceholderPanes(
   const idSet = new Set(projectIds);
   if (idSet.size === 0) return;
   const toDestroy: ThreadPane[] = [];
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     const placeholder = pane.draftPlaceholder;
     if (placeholder && idSet.has(placeholder.projectId)) toDestroy.push(pane);
   }
@@ -609,40 +630,23 @@ export function closeDraftPlaceholderPanes(
 }
 
 export function getPaneActivation(id: string): PaneActivation {
-  return paneActivationById.get(id) ?? 'committed';
+  return activationById.current.get(id) ?? 'committed';
 }
 
 export function commitPanePreview(id: string): void {
-  if (!panes.has(id)) return;
-  if (paneActivationById.get(id) === 'committed') return;
-  const nextActivation = new Map(paneActivationById);
+  if (!registry.current.has(id)) return;
+  if (activationById.current.get(id) === 'committed') return;
+  const nextActivation = new Map(activationById.current);
   nextActivation.set(id, 'committed');
-  paneActivationById = nextActivation;
-}
-
-export function resetPanesForTest(): void {
-  // Models the module state a reload drops; the saved layout stays as is.
-  registryRestores++;
-  try {
-    for (const pane of panes.values()) pane.clear();
-  } finally {
-    registryRestores--;
-  }
-  panes = new Map();
-  paneActivationById = new Map();
-  focusedPaneId = 'main';
-  nextGeneratedPaneId = 1;
-  openThreadIdSet.clear();
-  openThreads.reset();
-  refreshWatchedThreads();
+  activationById.current = nextActivation;
 }
 
 export function resetPaneRegistry(nextFocusedPaneId: string | null = null): void {
-  for (const pane of panes.values()) pane.clear();
-  panes = new Map();
-  paneActivationById = new Map();
-  focusedPaneId = nextFocusedPaneId;
-  nextGeneratedPaneId = 1;
+  for (const pane of registry.current.values()) pane.clear();
+  registry.current = new Map();
+  activationById.current = new Map();
+  focused.current = nextFocusedPaneId;
+  nextPaneNumber.current = 1;
   syncOpenThreads();
   refreshWatchedThreads();
 }
@@ -651,11 +655,12 @@ export async function hydrateRestoredPaneRegistry(
   entries: Array<{ paneId: string; thread: Thread }>,
   nextFocusedPaneId: string | null,
 ): Promise<void> {
-  registryRestores++;
+  const restore = {};
+  restores.add(restore);
   try {
     await restorePaneRegistry(entries, nextFocusedPaneId);
   } finally {
-    registryRestores--;
+    restores.delete(restore);
   }
 }
 
@@ -663,7 +668,7 @@ async function restorePaneRegistry(
   entries: Array<{ paneId: string; thread: Thread }>,
   nextFocusedPaneId: string | null,
 ): Promise<void> {
-  for (const pane of panes.values()) pane.clear();
+  for (const pane of registry.current.values()) pane.clear();
   const nextPanes = new Map<string, ThreadPane>();
   const nextActivation = new Map<string, PaneActivation>();
   const hydratedPanes: Array<{ pane: ThreadPane; thread: Thread }> = [];
@@ -690,10 +695,10 @@ async function restorePaneRegistry(
     nextActivation.set(entry.paneId, 'committed');
     hydratedPanes.push({ pane, thread: entry.thread });
   }
-  panes = nextPanes;
-  paneActivationById = nextActivation;
-  focusedPaneId = nextFocusedPaneId && panes.has(nextFocusedPaneId) ? nextFocusedPaneId : null;
-  nextGeneratedPaneId = 1;
+  registry.current = nextPanes;
+  activationById.current = nextActivation;
+  focused.current = nextFocusedPaneId && registry.current.has(nextFocusedPaneId) ? nextFocusedPaneId : null;
+  nextPaneNumber.current = 1;
   // The other door into a mount, and it opens every restored pane's loads
   // at once — so the whole restored set is watched before any of them fire,
   // for the reason replaceThreadInPane watches ahead of its own switch.
@@ -714,16 +719,16 @@ async function restorePaneRegistry(
   }
   // Skipped duplicates were never registered, so only their layout slot needs
   // clearing; the map deletes below are no-ops for them.
-  const remainingPanes = new Map(panes);
-  const remainingActivation = new Map(paneActivationById);
+  const remainingPanes = new Map(registry.current);
+  const remainingActivation = new Map(activationById.current);
   for (const paneId of droppedPaneIds) {
     remainingPanes.get(paneId)?.clear();
     remainingPanes.delete(paneId);
     remainingActivation.delete(paneId);
     removePaneLayoutItem(paneId, { persist: false });
   }
-  panes = remainingPanes;
-  paneActivationById = remainingActivation;
+  registry.current = remainingPanes;
+  activationById.current = remainingActivation;
   // One recompute for the whole drop pass, after the registry has settled.
   syncOpenThreads();
   refreshWatchedThreads();
@@ -734,14 +739,14 @@ async function restorePaneRegistry(
   // and every keyboard pane command a no-op until the user clicks one.
   if (
     nextFocusedPaneId !== null
-    && (focusedPaneId === null || droppedPaneIds.has(focusedPaneId))
+    && (focused.current === null || droppedPaneIds.has(focused.current))
   ) {
-    focusedPaneId = orderedPaneIds()[0] ?? null;
+    focused.current = orderedPaneIds()[0] ?? null;
   }
 }
 
 export function findPaneShowingThread(threadId: string): ThreadPane | null {
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId !== threadId) continue;
     return pane;
   }
@@ -760,7 +765,7 @@ export function findPaneShowingThread(threadId: string): ThreadPane | null {
  * a diagnostic signature per thread and bypass the per-signature cap.
  */
 function reportDuplicateMount(threadId: string, targetPaneId: string): void {
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.paneId === targetPaneId || pane.threadId !== threadId) continue;
     const detail = `thread ${threadId} already in pane ${pane.paneId}, mounting into ${targetPaneId}`;
     console.error(`[panes] duplicate thread mount (${detail})`);
@@ -790,7 +795,7 @@ function reportDuplicateMount(threadId: string, targetPaneId: string): void {
 export function threadHostPane(pane: ThreadPane): ThreadPane {
   if (!pane.threadId) return pane;
   const sourceId = sourcePaneIdOf(pane.paneId);
-  const source = sourceId ? panes.get(sourceId) : undefined;
+  const source = sourceId ? registry.current.get(sourceId) : undefined;
   return source ?? pane;
 }
 
@@ -801,23 +806,23 @@ async function replaceThreadInPane(
   mountOptions: MountThreadOptions = {},
 ): Promise<ThreadPane> {
   const requested = typeof targetPane === 'string'
-    ? panes.get(targetPane)
+    ? registry.current.get(targetPane)
     : targetPane;
   if (!requested) {
     throw new Error(`Target pane "${targetPane}" is not registered.`);
   }
   const target = mountOptions.inPlace ? requested : threadHostPane(requested);
   reportDuplicateMount(thread.id, target.paneId);
-  if (!panes.has(target.paneId)) {
+  if (!registry.current.has(target.paneId)) {
     registerPane(target.paneId, target, activation);
   } else {
-    const nextActivation = new Map(paneActivationById);
+    const nextActivation = new Map(activationById.current);
     nextActivation.set(target.paneId, activation);
-    paneActivationById = nextActivation;
+    activationById.current = nextActivation;
   }
   addThreadPaneToLayout(target.paneId);
   if (!mountOptions.background) {
-    focusedPaneId = target.paneId;
+    focused.current = target.paneId;
     revealPane(target.paneId);
   }
   // Ahead of switchThread, which is what issues this thread's history and
@@ -856,7 +861,7 @@ function revealThreadIfOpen(threadId: string, activation: PaneActivation): Threa
   const pane = findPaneShowingThread(threadId);
   if (!pane) return null;
   if (activation === 'committed') commitPanePreview(pane.paneId);
-  focusedPaneId = pane.paneId;
+  focused.current = pane.paneId;
   requestPanePersistence();
   revealPane(pane.paneId);
   return pane;
@@ -879,7 +884,7 @@ function replaceSurfacePane(surfacePaneId: string | null): ThreadPane | null {
   notePaneLayoutMutation();
   removePaneLayoutItem(surface.paneId, { persist: false });
   addPaneLayoutItem({ id: paneId, paneId, kind: 'thread', widthPx: surface.widthPx }, index, { persist: false });
-  focusedPaneId = paneId;
+  focused.current = paneId;
   if (isToolKind(surface.kind)) {
     const kind = surface.kind;
     for (const observer of toolPaneReplacedObservers) observer(surface.paneId, kind);
@@ -896,7 +901,7 @@ function replaceSurfacePane(surfacePaneId: string | null): ThreadPane | null {
  * deep link or a drop.
  */
 export function focusedOpenTargetPane(): ThreadPane {
-  return getFocusedPaneOrNull() ?? replaceSurfacePane(focusedPaneId) ?? ensureMainPane();
+  return getFocusedPaneOrNull() ?? replaceSurfacePane(focused.current) ?? ensureMainPane();
 }
 
 function resolveOpenTargetPane(targetPane?: string | ThreadPane | null): string | ThreadPane {
@@ -1026,7 +1031,7 @@ export function openEmptyPane(insertIndex?: number): ThreadPane {
   const paneId = nextPaneId();
   const pane = createPane(paneId);
   addThreadPaneToLayout(paneId, resolveNewPaneInsertIndex(insertIndex));
-  focusedPaneId = paneId;
+  focused.current = paneId;
   revealPane(paneId);
   requestPanePersistence();
   return pane;
@@ -1050,24 +1055,24 @@ export async function openThreadIdInNewPane(threadId: string, insertIndex?: numb
  */
 export function focusAdjacentPane(direction: -1 | 1): PaneLayoutItem | null {
   const items = getPaneLayoutItems();
-  const index = focusedPaneId
-    ? items.findIndex((item) => item.paneId === focusedPaneId)
+  const index = focused.current
+    ? items.findIndex((item) => item.paneId === focused.current)
     : -1;
   if (index < 0) return null;
   const next = items[index + direction];
   if (!next) return null;
-  focusedPaneId = next.paneId;
+  focused.current = next.paneId;
   requestPanePersistence();
   revealPane(next.paneId);
   return next;
 }
 
 export function moveFocusedPane(direction: -1 | 1): void {
-  if (!focusedPaneId || !hasLayoutPane(focusedPaneId)) return;
+  if (!focused.current || !hasLayoutPane(focused.current)) return;
   // A focused companion moves its whole [source + companions] block —
   // movePaneLayoutItem resolves the block from any member pane.
-  movePaneLayoutItem(focusedPaneId, direction);
-  revealPane(focusedPaneId);
+  movePaneLayoutItem(focused.current, direction);
+  revealPane(focused.current);
 }
 
 /**
@@ -1101,7 +1106,7 @@ export function moveFocusedPane(direction: -1 | 1): void {
  */
 export function syncThread(thread: Thread): void {
   replaceThreadInRegistry(thread);
-  for (const pane of panes.values()) {
+  for (const pane of registry.current.values()) {
     if (pane.threadId !== thread.id || !pane.thread) continue;
     pane.replaceThread(thread);
   }
@@ -1137,7 +1142,7 @@ setFocusedThreadResolver(() => getFocusedPaneOrNull()?.thread ?? null);
 // The second half of the same question: which PANE's staged machine the
 // `selected` route should prefer when the focused pane holds a draft that
 // has no indexed thread yet. A resolver rather than a write on every focus
-// change, for the reason above and one more: `focusedPaneId` is assigned
+// change, for the reason above and one more: the focused pane is assigned
 // in eight places, and a push from each is a rule somebody has to
 // remember. Pulling closes the class instead.
 setActiveBackendPaneResolver(() => getFocusedThreadPaneId());
@@ -1161,7 +1166,7 @@ setGitStatusPaneBridge({
     // since the key carries both. A pane that has moved on is not shown an
     // error about a checkout it left, and a pane on another machine is not
     // shown one about a directory that merely shares a name.
-    for (const pane of panes.values()) {
+    for (const pane of registry.current.values()) {
       if (workspaceKeyForThread(pane.thread ?? null) !== workspaceKey) continue;
       pane.setGeneralError(message, err);
     }

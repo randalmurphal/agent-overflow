@@ -1,9 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import ProviderAccountResets from './ProviderAccountResets.svelte';
 import { getBindingMock, resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { account } from '../../../test/helpers/providerAccounts';
-import { resetForTest as resetProviderAccounts } from '../../stores/providerAccounts.svelte';
 import type { ManagedProviderAccount, ProviderAccountResetOption } from '../../stores/bindings';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { formatCalendarDate } from '../../utils/format';
@@ -45,10 +44,8 @@ function rowText(el: Element): string {
 
 beforeEach(() => {
   resetBindingMocks();
-  resetProviderAccounts();
   setBindingMock('ListProviderAccounts', async () => []);
 });
-afterEach(() => resetProviderAccounts());
 
 describe('<ProviderAccountResets>', () => {
   it('shows no button for an account with nothing to show, and keeps its box', () => {

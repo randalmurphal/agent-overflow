@@ -9,6 +9,7 @@
 // setter per frame and flushes once on pointer-up.
 
 import { appStorageGet, appStorageSet } from './appStorage';
+import { createStore } from '../utils/store.svelte';
 
 export type ReviewSectionId = 'merge' | 'description' | 'conversation';
 
@@ -48,19 +49,20 @@ export function readPersistedSectionHeights(): Partial<Record<ReviewSectionId, n
   }
 }
 
-const heights = $state<Partial<Record<ReviewSectionId, number>>>(readPersistedSectionHeights());
+const store = createStore();
+const heights = store.raw<Partial<Record<ReviewSectionId, number>>>(readPersistedSectionHeights);
 
 /** The dragged height in px, or null when the default cap applies. */
 export function reviewSectionHeight(section: ReviewSectionId): number | null {
-  return heights[section] ?? null;
+  return heights.current[section] ?? null;
 }
 
 /** Live update for the drag — in-memory only, safe at pointer rate. */
 export function setReviewSectionHeightLive(section: ReviewSectionId, px: number): void {
-  heights[section] = clampHeight(px);
+  heights.current = { ...heights.current, [section]: clampHeight(px) };
 }
 
 /** Flush the current heights to appStorage. Idempotent. */
 export function persistReviewSectionHeights(): void {
-  appStorageSet(STORAGE_KEY, JSON.stringify(heights));
+  appStorageSet(STORAGE_KEY, JSON.stringify(heights.current));
 }

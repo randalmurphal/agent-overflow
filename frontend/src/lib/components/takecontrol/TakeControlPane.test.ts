@@ -10,13 +10,13 @@ import TakeControlPane from './TakeControlPane.svelte';
 import { installPaneMocks, makeThread } from '../../../test/helpers/chat';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { isCompanionOpen, openCompanion } from '../../stores/companionPanes.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 
 describe('TakeControlPane', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   async function mountWithClaudeTuiThread() {

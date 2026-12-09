@@ -27,6 +27,7 @@ import { notificationTag } from '../notifications/tag';
 import { pushPlugin, type PushNotificationPlugin } from '../native/plugins';
 import { clientLease } from '../transport/lease';
 import { wailsEventOn } from './wailsEvents';
+import { createStore } from '../utils/store.svelte';
 
 /** The `notify.Send` shape, as the wire spells it. */
 interface NotificationSend {
@@ -38,8 +39,10 @@ interface NotificationSend {
   target?: unknown;
 }
 
-let plugin: PushNotificationPlugin | null = null;
-let cancel: (() => void) | null = null;
+const store = createStore();
+const plugin = store.value<PushNotificationPlugin | null>(() => null);
+// Ends the `notification:send` subscription, which the store's lifetime holds.
+const cancel = store.value<(() => void) | null>(() => null);
 
 /**
  * Start presenting backend notifications on this phone's tray.
@@ -48,26 +51,26 @@ let cancel: (() => void) | null = null;
  * nothing's critical path.
  */
 export async function startPushPresenter(): Promise<() => void> {
-  if (!isNativeShell() || cancel !== null) return stopPushPresenter;
-  plugin = await pushPlugin();
-  if (plugin === null) return stopPushPresenter;
+  if (!isNativeShell() || cancel.current !== null) return stopPushPresenter;
+  plugin.current = await pushPlugin();
+  if (plugin.current === null) return stopPushPresenter;
 
-  cancel = wailsEventOn('notification:send', (send, origin) => {
+  cancel.current = store.lifetime.add(wailsEventOn('notification:send', (send, origin) => {
     void present(send, origin.backendId);
-  });
+  }));
   return stopPushPresenter;
 }
 
 /** Drop the subscription. */
 export function stopPushPresenter(): void {
-  cancel?.();
-  cancel = null;
-  plugin = null;
+  cancel.current?.();
+  cancel.current = null;
+  plugin.current = null;
 }
 
 
 async function present(send: NotificationSend, backendId: string): Promise<void> {
-  const bridge = plugin;
+  const bridge = plugin.current;
   if (bridge === null) return;
   const id = typeof send.id === 'string' ? send.id : '';
   if (id === '') return;

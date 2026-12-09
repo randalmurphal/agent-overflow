@@ -118,6 +118,23 @@ describe('read-aloud sources', () => {
     expect(answers).toHaveLength(1);
   });
 
+  it('drops a read from before a detach once the computer is attached again', async () => {
+    const answers = heldAnswers();
+    const before = refreshReadAloudSource('laptop');
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    detachBackend('laptop');
+    attachLaptop();
+    const after = refreshReadAloudSource('laptop');
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0](true);
+    await before;
+    expect(readAloudSourceVoiceNames('laptop')).toEqual([]);
+    answers[1](false);
+    await after;
+    expect(readAloudSourceAvailable('laptop')).toBe(false);
+    expect(readAloudSourceVoiceNames('laptop')).toEqual(VOICES);
+  });
+
   it('re-reads on a settings change naming the switch, only for a computer someone asked about', async () => {
     setBindingMock('GetSettings', async () => null);
     const cleanup = setupEventListeners();

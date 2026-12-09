@@ -3,7 +3,6 @@ import '../../../app.css';
 import {
   applySettingsSnapshot,
   getSettings,
-  resetSettingsForTest,
 } from '../../stores/settings.svelte';
 import { waitFor } from '../../../test/helpers/browserFrames';
 import {
@@ -32,7 +31,6 @@ afterEach(() => {
 
 describe('timeline user-message overflow measurement', () => {
   it('remeasures a mounted message when the root font size changes', async () => {
-    resetSettingsForTest();
     const threadId = 'user-overflow-typography';
     const items = seedTimelineItems(threadId, PROSE);
     const target = items[items.length - 2];

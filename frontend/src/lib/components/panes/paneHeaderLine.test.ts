@@ -5,7 +5,7 @@ import {
   type PaneHeaderLineInput,
 } from './paneHeaderLine';
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { setThreadStatus } from '../../stores/threadStatuses.svelte';
 import type { ThreadLiveStatus } from '../../types/models';
@@ -82,7 +82,7 @@ describe('resolvePaneHeaderLine', () => {
 
 describe('paneHeaderLineFor', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setCompactLayoutForTest(false);
   });
 

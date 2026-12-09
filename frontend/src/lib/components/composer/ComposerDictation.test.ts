@@ -14,7 +14,7 @@ import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { mockAttachmentDownload } from '../../../test/mocks/attachmentTransfer';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import type { DictationEnvironment } from '../../dictation/dictationSession.svelte';
 import { noteThread } from '../../transport/entityIndex';
@@ -60,7 +60,7 @@ async function mountComposer() {
 
 describe('<Composer> dictation', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetToLocalPage();
     installComposerMocks();
   });
@@ -178,7 +178,7 @@ describe('<Composer> dictation', () => {
 
 describe('<Composer> live caption', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetToLocalPage();
     installComposerMocks();
   });

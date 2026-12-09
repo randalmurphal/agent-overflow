@@ -13,7 +13,6 @@ import { render, waitFor, within } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeItem } from '../../../test/helpers/chat';
 import { makeSettings } from '../../../test/helpers/settings';
-import { resetSettingsForTest } from '../../stores/settings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import {
   clearItemProjectionSourcesForThread,
@@ -208,7 +207,6 @@ describe('a diff file whose preview the wire projection removed', () => {
     // `collapseDiffPreviews` off means the client asked for inline
     // previews; a file elided anyway is over the byte budget, and its
     // card paints expanded, so the recovery is due immediately.
-    resetSettingsForTest();
     setBindingMock('GetSettings', async () => makeSettings({ collapseDiffPreviews: false }));
     await loadSettings();
 

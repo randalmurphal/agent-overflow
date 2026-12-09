@@ -14,7 +14,7 @@ import { makeThread } from '../../../test/helpers/chat';
 import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { TransportError } from '../../transport/wsClient';
 import type { Project } from '../../types/models';
-import { applySettingsSnapshot, resetSettingsForTest } from '../../stores/settings.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 
@@ -340,7 +340,6 @@ describe('<NewAssistantDialog>', () => {
     } finally {
       setSelectedBackend(HOME_BACKEND);
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 });

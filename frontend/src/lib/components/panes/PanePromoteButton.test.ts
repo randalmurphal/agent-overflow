@@ -11,14 +11,14 @@ import PanePromoteButton from './PanePromoteButton.svelte';
 import PaneTitleHandle from './PaneTitleHandle.svelte';
 import { focusPane, getFocusedPaneId, registerPaneForTest } from '../../stores/panes.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { getPromotedPaneId, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { getPromotedPaneId, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { resetKeybindingsStore, setKeybindingsForTest } from '../../stores/keybindings.svelte';
 import { makeThread } from '../../../test/helpers/chat';
 
 describe('pane promote controls', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     registerPaneForTest('a', createThreadPane({ paneId: 'a' }));
     registerPaneForTest('b', createThreadPane({ paneId: 'b' }));
     setPaneLayoutItemsForTest([
@@ -32,7 +32,7 @@ describe('pane promote controls', () => {
   afterEach(() => {
     setCompactLayoutForTest(false);
     resetKeybindingsStore();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   it('the button focuses and promotes its pane, then restores it, naming the shortcut', async () => {

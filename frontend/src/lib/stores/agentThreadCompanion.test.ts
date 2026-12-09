@@ -17,7 +17,7 @@ import {
 } from './companionPanes.svelte';
 import { installCompanionStash } from './companionStash';
 import { onPaneReveal } from './uiChannels';
-import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import {
   createPane,
   getFocusedPaneId,
@@ -50,7 +50,7 @@ async function source(): Promise<void> {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
   installCompanionStash();
   installPaneMocks();
@@ -64,7 +64,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   replaceAllThreads([]);
 });
 

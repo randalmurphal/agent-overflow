@@ -20,10 +20,10 @@ import {
   noteToolUsed,
   resetToolPanesForTest,
 } from '../../stores/toolPanes.svelte';
-import { createPane, focusPane, getFocusedPaneId, resetPanesForTest } from '../../stores/panes.svelte';
+import { createPane, focusPane, getFocusedPaneId } from '../../stores/panes.svelte';
 import {
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
@@ -63,8 +63,7 @@ function resetAll(): void {
   endToolPaneDrag();
   setCompactLayoutForTest(false);
   resetToolPanesForTest();
-  resetPanesForTest();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 }
 
 describe('ToolsRow', () => {

@@ -43,10 +43,9 @@ import {
   destroyPane,
   focusPane,
   registerPaneForTest,
-  resetPanesForTest,
 } from '../../lib/stores/panes.svelte';
 import {
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../lib/stores/paneLayout.svelte';
 import { projectSendStarted } from '../../lib/stores/threadStatuses.svelte';
@@ -134,8 +133,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   resetBindingMocks();
-  resetPanesForTest();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 describe('closed chat pane DOM is collectable', () => {

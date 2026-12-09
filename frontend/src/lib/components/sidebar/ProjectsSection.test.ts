@@ -22,7 +22,7 @@ import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { isSidebarSectionExpanded } from '../../stores/sidebar.svelte';
 import { closeNewAssistantDialog, getNewAssistantRequest } from '../../stores/newAssistant.svelte';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
-import { applySettingsSnapshot, resetSettingsForTest } from '../../stores/settings.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { __resetEntityIndexForTest, noteThread } from '../../transport/entityIndex';
@@ -179,7 +179,6 @@ describe('ProjectsSection assistants and projects', () => {
     } finally {
       resetStagedBackends();
       __resetEntityIndexForTest();
-      resetSettingsForTest();
     }
   });
 

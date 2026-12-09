@@ -8,7 +8,7 @@ import {
   openPaneFind,
   registerPaneFindProvider,
 } from '../../stores/paneFind.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { clearCommandRegistry, registerCommand } from '../../stores/commandRegistry.svelte';
 import { makeCommandContext } from '../../stores/builtinCommands.svelte';
 import {
@@ -35,7 +35,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   document.body.replaceChildren();
 });
 

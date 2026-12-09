@@ -8,7 +8,7 @@ import { tick } from 'svelte';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import ProjectItem from './ProjectItem.svelte';
 import ProjectList from './ProjectList.svelte';
-import { addProjectLocal, resetProjectsForTest, updateProjectLocal } from '../../stores/projects.svelte';
+import { addProjectLocal, removeProjectLocal, updateProjectLocal } from '../../stores/projects.svelte';
 import { storeEntries, storeEntryFor } from '../../../test/helpers/sidebarEntry';
 import { listCatalogTreesForTest } from '../../stores/sidebarCatalogs';
 import type { ProjectDeletionPreview } from '../../types/workflow';
@@ -160,12 +160,10 @@ describe('ProjectList label', () => {
   });
 
   it('drops the prefix again once the conflicting project is gone', async () => {
-    const a = makeProject('a', 'web', '/work/clients/web');
-    addProjectLocal(a);
+    addProjectLocal(makeProject('a', 'web', '/work/clients/web'));
     addProjectLocal(makeProject('b', 'web', '/work/personal/web'));
     const view = renderList();
-    resetProjectsForTest();
-    addProjectLocal(a);
+    removeProjectLocal('b');
     await tick();
     expect(labelOf(view, '/work/clients/web').textContent?.replace(/\s+/g, '')).toBe('web');
   });

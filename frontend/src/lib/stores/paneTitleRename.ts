@@ -17,13 +17,15 @@ import { syncThreadReply } from './panes.svelte';
 import { threadRowFrameMark } from './threadRowFrames';
 import type { Thread } from '../types/models';
 import { errString } from '../utils/errors';
+import { createStore } from '../utils/store.svelte';
 
 export interface PaneTitleRenameHandle {
   /** Opens the inline editor seeded with the current title. */
   start: () => void;
 }
 
-const handles = new Map<string, PaneTitleRenameHandle>();
+const store = createStore();
+const handles = store.collection(new Map<string, PaneTitleRenameHandle>());
 
 export function registerPaneTitleRename(
   paneId: string,
@@ -83,8 +85,4 @@ export async function renameThreadTitle(
     console.error('Rename thread failed:', err);
     return { ok: false, error: `Failed to rename thread: ${errString(err)}`, cause: err };
   }
-}
-
-export function resetPaneTitleRenameForTest(): void {
-  handles.clear();
 }

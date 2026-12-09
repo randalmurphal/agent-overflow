@@ -7,7 +7,7 @@ import type { Item } from '../../types/models';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { ProviderID } from '../../providers/catalog';
 import { tick } from 'svelte';
-import { applySubagentProgress, resetForTest } from '../../stores/subagentProgress.svelte';
+import { applySubagentProgress } from '../../stores/subagentProgress.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { replaceSubagentRunStates } from '../../stores/subagentRunState.svelte';
 
@@ -467,16 +467,12 @@ describe('<BackgroundTaskTrayRow> doors (agent-visibility)', () => {
       progress: { toolUses: 3, totalTokens: 18_227, activity: 'Scanning the parser for drift' },
       updatedAt: 1,
     });
-    try {
-      const { getByTestId } = renderTrayRow(taskFor(launch), 'claude');
-      expect(getByTestId('background-task-tray-row-tools').textContent?.trim()).toBe('3 tools');
-      expect(getByTestId('background-task-tray-row-tokens').textContent?.trim()).toBe('18.2k tokens');
-      expect(getByTestId('background-task-tray-row-activity').textContent).toContain(
-        'Scanning the parser for drift',
-      );
-    } finally {
-      resetForTest();
-    }
+    const { getByTestId } = renderTrayRow(taskFor(launch), 'claude');
+    expect(getByTestId('background-task-tray-row-tools').textContent?.trim()).toBe('3 tools');
+    expect(getByTestId('background-task-tray-row-tokens').textContent?.trim()).toBe('18.2k tokens');
+    expect(getByTestId('background-task-tray-row-activity').textContent).toContain(
+      'Scanning the parser for drift',
+    );
   });
 
   it('shows a Codex agent’s tool count live and off its completion once settled', () => {
@@ -498,28 +494,24 @@ describe('<BackgroundTaskTrayRow> doors (agent-visibility)', () => {
       progress: { taskId: 'child-1', toolUses: 2, totalTokens: 3_400 },
       updatedAt: 1,
     });
-    try {
-      const running = renderTrayRow(taskFor(launch));
-      expect(running.getByTestId('background-task-tray-row-tools').textContent?.trim()).toBe('2 tools');
-      expect(running.getByTestId('background-task-tray-row-tokens').textContent?.trim()).toBe('3.4k tokens');
-      running.unmount();
+    const running = renderTrayRow(taskFor(launch));
+    expect(running.getByTestId('background-task-tray-row-tools').textContent?.trim()).toBe('2 tools');
+    expect(running.getByTestId('background-task-tray-row-tokens').textContent?.trim()).toBe('3.4k tokens');
+    running.unmount();
 
-      const completion = makeItem({
-        id: 'complete:codex-spawn:turn:A',
-        threadId: 'thread-1',
-        kind: 'tool_completion',
-        toolName: 'collab_agent',
-        completionOf: 'codex-spawn',
-        status: 'completed',
-        isBackground: true,
-        meta: JSON.stringify({ subagentProgress: { taskId: 'child-1', toolUses: 3, totalTokens: 3_900 } }),
-      });
-      const settled = renderTrayRow(taskFor(launch, { completion, status: 'completed' }));
-      expect(settled.getByTestId('background-task-tray-row-tools').textContent?.trim()).toBe('3 tools');
-      expect(settled.getByTestId('background-task-tray-row-tokens').textContent?.trim()).toBe('3.9k tokens');
-    } finally {
-      resetForTest();
-    }
+    const completion = makeItem({
+      id: 'complete:codex-spawn:turn:A',
+      threadId: 'thread-1',
+      kind: 'tool_completion',
+      toolName: 'collab_agent',
+      completionOf: 'codex-spawn',
+      status: 'completed',
+      isBackground: true,
+      meta: JSON.stringify({ subagentProgress: { taskId: 'child-1', toolUses: 3, totalTokens: 3_900 } }),
+    });
+    const settled = renderTrayRow(taskFor(launch, { completion, status: 'completed' }));
+    expect(settled.getByTestId('background-task-tray-row-tools').textContent?.trim()).toBe('3 tools');
+    expect(settled.getByTestId('background-task-tray-row-tokens').textContent?.trim()).toBe('3.9k tokens');
   });
 });
 

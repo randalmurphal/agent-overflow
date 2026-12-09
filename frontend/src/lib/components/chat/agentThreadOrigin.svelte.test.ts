@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { agentThreadOpener, agentThreadOriginChip, openAgentThreadOrigin } from './agentThreadOrigin';
 import { onPaneReveal } from '../../stores/uiChannels';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import {
   createPane,
   findPaneShowingThread,
@@ -98,13 +98,13 @@ describe('agentThreadOriginChip', () => {
 
 describe('openAgentThreadOrigin', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installPaneMocks();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
     createPane('main');
   });
   afterEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     replaceAllThreads([]);
     for (const toast of getToasts()) removeToast(toast.id);
   });

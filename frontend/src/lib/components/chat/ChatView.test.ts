@@ -18,7 +18,7 @@ import { makeSettings } from '../../../test/helpers/settings';
 // transforming the surface's component graph, which is load-dependent.
 import '../terminal/TerminalView.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { focusPane, registerPaneForTest, resetPanesForTest } from '../../stores/panes.svelte';
+import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { getThreads } from '../../stores/threads.svelte';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
@@ -36,7 +36,7 @@ import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { installPaneMocks, installThreadSwitchMocks, makeItem } from '../../../test/helpers/chat';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import {
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
 } from '../../stores/paneLayout.svelte';
 import { resetEditResendExecutionForTest } from './editResendFlow.svelte';
 import appCss from '../../../app.css?raw';
@@ -80,8 +80,7 @@ beforeEach(() => {
   vi.stubGlobal('innerWidth', 1400);
   // The composer loads its provider's model list.
   setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
-  resetPaneLayoutForTest();
-  resetPanesForTest();
+  setMainPaneLayoutForTest();
   // The per-thread execute lane is module-level and released on settle;
   // tests that park the destructive RPC forever never settle, so the
   // reset is what stops one leaking into the next test's submit.
@@ -1026,7 +1025,7 @@ describe('<ChatView>', () => {
   it('leaves an unfocused pane unread when a turn completes on its thread', async () => {
     vi.useFakeTimers();
     try {
-      // Two panes: 'main' is focused (default after resetPanesForTest),
+      // Two panes: 'main' is focused (the panes store's default),
       // 'background' is mounted but not focused. A turn completes on
       // the background pane's thread; the attention dot must stay
       // because the user hasn't actually seen it yet.

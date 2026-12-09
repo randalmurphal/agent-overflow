@@ -1,5 +1,5 @@
 import type { Item } from '../types/models';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
   activeSubagentReadCountForTest,
   applySubagentProgress,
@@ -7,11 +7,9 @@ import {
   clearSubagentProgressForThread,
   liveCodexAgent,
   liveSubagentProgress,
-  resetForTest,
 } from './subagentProgress.svelte';
 
 describe('subagentProgress', () => {
-  beforeEach(resetForTest);
 
   it('is empty for every launch until a tick lands', () => {
     expect(liveSubagentProgress('t1', 'toolu_1')).toBeUndefined();
@@ -56,7 +54,6 @@ describe('subagentProgress', () => {
 });
 
 describe('live progress hydration', () => {
-  beforeEach(resetForTest);
   const tick = (itemId: string, toolUses: number, threadId = 't1') =>
     ({ threadId, itemId, updatedAt: toolUses, progress: { toolUses } });
 
@@ -107,7 +104,6 @@ describe('live progress hydration', () => {
 });
 
 describe('Codex runtime hydration', () => {
-  beforeEach(resetForTest);
   const agent = (threadId = 't1'): Item => ({
     rev: 0,
     threadId, id: 'spawn', kind: 'tool_call', toolName: 'collab_agent', role: 'assistant',

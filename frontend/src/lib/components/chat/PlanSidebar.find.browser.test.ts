@@ -13,7 +13,7 @@ import { setupEventListeners } from '../../stores/events';
 import { makePanelContext } from '../../stores/panelContext.svelte';
 import { closePaneFind, getPaneFind, openPaneFind } from '../../stores/paneFind.svelte';
 import { companionForSource, installCompanionPanes } from '../../stores/companionPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 
 let cleanupEvents: (() => void) | null = null;
 let component: ReturnType<typeof mount> | null = null;
@@ -37,7 +37,7 @@ afterEach(() => {
   host?.remove();
   host = null;
   cleanupEvents?.();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 it('returns focus into the plan pane when a replacement plan removed the comment editor it came from', async () => {

@@ -40,20 +40,26 @@ import { initialComputer, isFrontendOnly } from '../transport/runMode';
 import { setSelectedRouteResolver } from '../transport/selectedRoute';
 import { readFrontendValue, writeFrontendValue } from './frontendStorage';
 import { SvelteMap } from 'svelte/reactivity';
+import { createStore } from '../utils/store.svelte';
 
 /** The frontend-storage key the app-wide choice is remembered under. */
 export const SELECTED_BACKEND_KEY = 'selected-computer';
-const remembered = readFrontendValue(SELECTED_BACKEND_KEY);
-const initial = initialComputer() || (typeof remembered === 'string' && remembered.length <= 128 ? remembered : HOME_BACKEND);
-let selected = $state<BackendKey>(initial);
+
+function rememberedChoice(): BackendKey {
+  const remembered = readFrontendValue(SELECTED_BACKEND_KEY);
+  return initialComputer() || (typeof remembered === 'string' && remembered.length <= 128 ? remembered : HOME_BACKEND);
+}
+
+const store = createStore();
+const selected = store.state<BackendKey>(rememberedChoice);
 
 /** Boot only: a frontend without a local computer starts on its first saved one.
  * An explicit choice is not judged here: a shell calls this while its
  * computers are still attaching one by one, so a missing one is not yet a
  * removed one. The catalog listener below answers for those. */
 export function initializeSelectedBackend(computers: readonly { id: BackendKey }[], preferred?: BackendKey): void {
-  if (selected === HOME_BACKEND && !computers.some((computer) => computer.id === HOME_BACKEND)) {
-    selected = computers.find((computer) => computer.id === preferred)?.id ?? computers[0]?.id ?? HOME_BACKEND;
+  if (selected.current === HOME_BACKEND && !computers.some((computer) => computer.id === HOME_BACKEND)) {
+    selected.current = computers.find((computer) => computer.id === preferred)?.id ?? computers[0]?.id ?? HOME_BACKEND;
   }
 }
 // The focused thread pane's thread, supplied by stores/panes.svelte.
@@ -61,7 +67,7 @@ export function initializeSelectedBackend(computers: readonly { id: BackendKey }
 // gitStatusStore → transport` already exists and importing panes from a
 // transport-adjacent leaf would close that ring. The pane module arms this
 // when IT loads, the same shape as `setGitStatusPaneBridge`, so there is
-// no registration order to get right.
+// no registration order to get right. Outlives a reset for the same reason.
 let focusedThread: (() => Pick<Thread, 'id' | 'projectId'> | null) | null = null;
 
 /** Arm the focused-pane resolver. Called once, by stores/panes.svelte.
@@ -78,7 +84,7 @@ export function setFocusedThreadResolver(resolve: () => Pick<Thread, 'id' | 'pro
 // machine. Keyed by pane id, dropped when the pane closes
 // (`stores/panes.svelte.ts`'s `destroyPane`). Routing and mounted controls
 // read the same keyed choice, including a picker change in an existing pane.
-const byPane = new SvelteMap<string, BackendKey>();
+const byPane = store.collection(new SvelteMap<string, BackendKey>());
 // Which pane's override to prefer, as a RESOLVER rather than a value.
 //
 // The first shipped form was a setter somebody had to call on every focus
@@ -86,7 +92,8 @@ const byPane = new SvelteMap<string, BackendKey>();
 // the app, so every `setPaneBackend` write was dead and the project
 // picker's machine choice reached routing through nothing at all. A pull
 // cannot be forgotten, which is the same argument `focusedThread` above
-// makes and the same shape `setGitStatusPaneBridge` uses.
+// makes and the same shape `setGitStatusPaneBridge` uses. Armed when the
+// pane module loads, so it outlives a reset.
 let activePaneId: (() => string | null) | null = null;
 
 /**
@@ -107,7 +114,7 @@ export function selectedBackend(): BackendKey {
   }
   const paneId = activePaneId?.() ?? null;
   const override = paneId === null ? undefined : byPane.get(paneId);
-  return override ?? selected;
+  return override ?? selected.current;
 }
 
 // The transport's `selected` route answers through this (transport/selectedRoute.ts).
@@ -115,7 +122,7 @@ setSelectedRouteResolver(selectedBackend);
 
 /** Set the app-wide choice. The picker's write. */
 export function setSelectedBackend(backendId: BackendKey): void {
-  selected = backendId;
+  selected.current = backendId;
   writeFrontendValue(SELECTED_BACKEND_KEY, backendId);
 }
 
@@ -134,7 +141,7 @@ export function setSelectedBackend(backendId: BackendKey): void {
 
 // A removal while this frontend runs.
 onBackendDetached(({ backendId }) => {
-  if (backendId === HOME_BACKEND || selected !== backendId) return;
+  if (backendId === HOME_BACKEND || selected.current !== backendId) return;
   setSelectedBackend(attachedBackends()[0]?.id ?? HOME_BACKEND);
 });
 
@@ -146,7 +153,7 @@ onBackendCatalogSynced(() => {
   // unresolved choice follows the catalog while the window runs: the first
   // computer may be paired after boot, or after the last one was removed.
   if (isFrontendOnly()) initializeSelectedBackend(attachedBackends());
-  if (selected === HOME_BACKEND || backendById(selected)) return;
+  if (selected.current === HOME_BACKEND || backendById(selected.current)) return;
   const first = attachedBackends()[0];
   if (first) setSelectedBackend(first.id);
 });
@@ -168,13 +175,4 @@ export function setActiveBackendPaneResolver(resolve: () => string | null): () =
   return () => {
     activePaneId = previous;
   };
-}
-
-/** Test seam: back to the single-backend answer. */
-export function __resetSelectedBackendForTest(): void {
-  selected = HOME_BACKEND;
-  byPane.clear();
-  // Neither resolver is cleared. Both are module wiring armed by
-  // stores/panes.svelte at ITS load, not per-test state, and clearing them
-  // would silently unarm the rules for every later test in the run.
 }

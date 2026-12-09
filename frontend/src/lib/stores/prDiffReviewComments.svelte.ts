@@ -22,6 +22,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { withBackendTarget } from '../transport/backends';
 import { composeWorkspaceKey } from '../utils/workspaceKey';
 import { prKey, prReferenceWire, type PRRef } from '../utils/prReference';
+import { createStore } from '../utils/store.svelte';
 import type {
   DiffReviewComment,
   DiffReviewCommentInput,
@@ -40,11 +41,16 @@ export type SendPRDiffReviewCommentsInput = Parameters<typeof SendPRDiffReviewCo
 
 const MAX_CACHED_PR_DRAFT_SOURCES = 16;
 const EMPTY: readonly DiffReviewComment[] = Object.freeze([]);
-// Plain, as diffReviewComments' seq map: a read's bookkeeping must not
-// read or write the reactive cache it is about to fill.
-const fetchSeqBySource = new Map<string, number>();
-const commentsBySource = createDraftSourceCache(MAX_CACHED_PR_DRAFT_SOURCES, (key) => fetchSeqBySource.delete(key));
+const store = createStore();
+// The latest read per source, by identity, so a read that outlives a reset
+// never matches one begun after it. Plain, as diffReviewComments' seq map:
+// a read's bookkeeping must not read or write the reactive cache it is
+// about to fill.
+const fetchBySource = store.collection(new Map<string, object>());
+const commentsBySource = createDraftSourceCache(MAX_CACHED_PR_DRAFT_SOURCES, (key) => fetchBySource.delete(key));
+store.onReset(() => commentsBySource.clear());
 
+// Installed once at module load for the page's life, so it stays off the store.
 registerIdleCacheTrimmer(() => commentsBySource.trim());
 
 /** The computer PR key a target's drafts are held under. */
@@ -75,17 +81,17 @@ export async function refreshPRDiffReviewComments(
   sourceKey: string,
 ): Promise<readonly DiffReviewComment[]> {
   const key = cacheKey(prDraftsKey(target), scope, sourceKey);
-  const seq = (fetchSeqBySource.get(key) ?? 0) + 1;
-  fetchSeqBySource.set(key, seq);
+  const read = {};
+  fetchBySource.set(key, read);
   const wire = prReferenceWire(target.pr);
   let comments: DiffReviewComment[];
   try {
     comments = normalizeComments(await withBackendTarget(target.backend, () => ListPRDiffReviewComments(wire, scope, sourceKey)));
   } catch (err) {
-    if (fetchSeqBySource.get(key) === seq && !commentsBySource.has(key)) fetchSeqBySource.delete(key);
+    if (fetchBySource.get(key) === read && !commentsBySource.has(key)) fetchBySource.delete(key);
     throw err;
   }
-  if (fetchSeqBySource.get(key) !== seq) return commentsBySource.get(key) ?? EMPTY;
+  if (fetchBySource.get(key) !== read) return commentsBySource.get(key) ?? EMPTY;
   commentsBySource.put(key, comments);
   return comments;
 }
@@ -155,9 +161,4 @@ export async function sendPRDiffReviewComments(
     SendPRDiffReviewComments(wire, threadId, scope, sourceKey, [...commentIds], input));
   await refreshPRDiffReviewComments(target, scope, sourceKey);
   return thread as Thread;
-}
-
-export function resetPRDiffReviewCommentsForTest(): void {
-  commentsBySource.clear();
-  fetchSeqBySource.clear();
 }

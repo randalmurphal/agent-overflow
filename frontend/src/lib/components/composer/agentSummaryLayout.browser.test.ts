@@ -1,16 +1,15 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
 import { raf } from '../../../test/helpers/browserFrames';
-import { applySubagentProgress, resetForTest } from '../../stores/subagentProgress.svelte';
+import { applySubagentProgress } from '../../stores/subagentProgress.svelte';
 import type { TrayTask } from '../../utils/backgroundTray';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import BackgroundTaskTrayRow from './BackgroundTaskTrayRow.svelte';
 import SubagentGroupTestHarness from '../chat/SubagentGroupTestHarness.svelte';
 
 const activity = 'Searching for Reuters March coverage and checking the original sources';
-afterEach(resetForTest);
 
 function host(): HTMLDivElement {
   const target = document.createElement('div');

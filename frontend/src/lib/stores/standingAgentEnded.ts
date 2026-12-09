@@ -3,6 +3,7 @@
 // it and the stores that read the thread store listen, so neither imports
 // the other.
 
+// Outlives a reset: threadWakes.svelte.ts subscribes at its module load.
 let observers: Array<(threadId: string) => void> = [];
 
 /** Run `observer` with the thread id each time a standing agent ends. */

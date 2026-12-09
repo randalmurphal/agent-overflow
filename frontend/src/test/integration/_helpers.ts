@@ -12,19 +12,12 @@ import { tick } from 'svelte';
 import { clearCommandRegistry } from '../../lib/stores/commandRegistry.svelte';
 import { closePalette } from '../../lib/stores/palette.svelte';
 import { resetKeybindingsStore } from '../../lib/stores/keybindings.svelte';
-import { resetPanesForTest } from '../../lib/stores/panes.svelte';
-import { resetPaneLayoutForTest } from '../../lib/stores/paneLayout.svelte';
-import { resetPaneLayoutPersistenceForTest } from '../../lib/stores/paneLayoutPersistence';
+import { setMainPaneLayoutForTest } from '../../lib/stores/paneLayout.svelte';
 import { setBindingMock } from '../mocks/bindings-app';
 import type { Project, ProjectWithCounts, Thread } from '../../lib/types/models';
 import type { GitStatus } from '../../lib/types/git';
-import { resetProjectsForTest } from '../../lib/stores/projects.svelte';
-import { resetSidebarForTest } from '../../lib/stores/sidebar.svelte';
 import { revealProject } from '../../lib/stores/sidebarEntryContinuity.svelte';
-import { resetProviderModelsForTest } from '../../lib/stores/providerModels.svelte';
-import { resetSettingsForTest } from '../../lib/stores/settings.svelte';
 import { resetThreadActionConfirmationsForTest } from '../../lib/stores/threadActionConfirmations.svelte';
-import { resetSettingsOverlayForTest } from '../../lib/stores/settingsOverlay.svelte';
 import { resetForTest as resetUpdatesForTest } from '../../lib/stores/updates.svelte';
 import { resetWorkflowsOverlayForTest } from '../../lib/stores/workflowsOverlay.svelte';
 import { resetToolPanesForTest } from '../../lib/stores/toolPanes.svelte';
@@ -32,7 +25,6 @@ import { closeAccountSwitcher } from '../../lib/stores/accountSwitcher.svelte';
 import {
   getQueueForThread,
   replaceQueueForThread,
-  resetForTest as resetSendQueueForTest,
 } from '../../lib/stores/sendQueue.svelte';
 import { getThreads, replaceAllThreads } from '../../lib/stores/threads.svelte';
 import { clearThreadScrollSnapshotsForTest } from '../../lib/utils/threadScrollSnapshots';
@@ -58,30 +50,15 @@ export function resetAppState(): void {
   clearCommandRegistry();
   resetKeybindingsStore();
   closePalette();
-  resetPanesForTest();
-  resetPaneLayoutForTest();
-  resetPaneLayoutPersistenceForTest();
-  // Reset the projects-first sidebar state so tests that expect a clean
-  // project list / collapsed chevrons don't inherit from a prior case.
-  resetProjectsForTest();
+  setMainPaneLayoutForTest();
   replaceAllThreads([]);
-  resetSidebarForTest();
-  resetSettingsForTest();
   resetThreadActionConfirmationsForTest();
-  // Settings and the workflows navigation are module state, so an open one
-  // would otherwise ride into the next test.
-  resetSettingsOverlayForTest();
   // A release one case's launch check found would show the sidebar's Update
   // button in the next.
   resetUpdatesForTest();
   resetWorkflowsOverlayForTest();
   resetToolPanesForTest();
   closeAccountSwitcher();
-  resetProviderModelsForTest();
-  // Per-thread send queue is in-memory only; clear it between tests
-  // so a stale queued item from a prior case doesn't drain into the
-  // next test's first SendMessageWithOptions call.
-  resetSendQueueForTest();
   clearThreadScrollSnapshotsForTest();
 }
 

@@ -16,9 +16,12 @@
 import { untrack } from 'svelte';
 import type { SubagentRunState } from '../utils/subagentRunState';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
+const store = createStore();
 const statesByKey = createKeyedSignalRegistry<SubagentRunState | null>(null);
-const keysByThread = new Map<string, Set<string>>();
+store.onReset(() => statesByKey.reset());
+const keysByThread = store.collection(new Map<string, Set<string>>());
 
 function stateKey(threadId: string, launchId: string): string {
   return `${threadId}:${launchId}`;
@@ -93,10 +96,4 @@ export function clearSubagentRunStatesForThread(threadId: string): void {
   if (!keys) return;
   for (const key of keys) statesByKey.drop(key);
   keysByThread.delete(threadId);
-}
-
-/** Test-only fixture isolation, matching the sibling stores. */
-export function resetForTest(): void {
-  statesByKey.reset();
-  keysByThread.clear();
 }

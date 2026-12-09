@@ -10,6 +10,7 @@ import { getTransportStatusFor } from './transportStatus.svelte';
 import { startupStatusText } from '../transport/startupProgress';
 import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
 import { remoteAccessAvailable } from '../transport/buildVariant';
+import { createStore } from '../utils/store.svelte';
 
 const KEY = 'sidebar-hidden-computers';
 const MAX_HIDDEN = 128;
@@ -19,14 +20,16 @@ function readHidden(): ReadonlySet<string> {
     (id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 128,
   ) : []);
 }
-let hidden = $state.raw(readHidden());
-onFrontendValueChanged(KEY, () => { hidden = readHidden(); });
+const store = createStore();
+const hidden = store.raw(readHidden);
+// Permanent wiring: another window's write reaches this one.
+onFrontendValueChanged(KEY, () => { hidden.current = readHidden(); });
 
 const hiddenRoutes = $derived.by(() => {
   // A build without remote access offers no filter, so a stored exclusion
   // must not hide projects the person has no control to show again.
   if (!remoteAccessAvailable()) return new Set<BackendKey>();
-  return new Set(getAttachedBackends().filter((entry) => hidden.has(backendComputerId(entry.id))).map((entry) => entry.id));
+  return new Set(getAttachedBackends().filter((entry) => hidden.current.has(backendComputerId(entry.id))).map((entry) => entry.id));
 });
 const devices = $derived.by(() => {
   const seen = new Set<string>();
@@ -35,7 +38,7 @@ const devices = $derived.by(() => {
     const key = id || `unknown:${entry.id}`;
     if (seen.has(key)) return [];
     seen.add(key);
-    return [{ key, id, backend: entry.id, name: backendDisplayName(entry), visible: !id || !hidden.has(id) }];
+    return [{ key, id, backend: entry.id, name: backendDisplayName(entry), visible: !id || !hidden.current.has(id) }];
   });
 });
 
@@ -92,12 +95,12 @@ export function sidebarThreadVisible(thread: Pick<Thread, 'id' | 'projectId'>): 
 }
 export function setSidebarDeviceVisible(id: string, visible: boolean): void {
   if (!id || !devices.some((device) => device.id === id)) return;
-  const next = new Set(hidden);
+  const next = new Set(hidden.current);
   next.delete(id);
   if (!visible) next.add(id);
   while (next.size > MAX_HIDDEN) next.delete(next.values().next().value!);
-  if (writeFrontendValue(KEY, [...next])) hidden = next;
+  if (writeFrontendValue(KEY, [...next])) hidden.current = next;
 }
 export function showAllSidebarDevices(): void {
-  if (writeFrontendValue(KEY, [])) hidden = new Set();
+  if (writeFrontendValue(KEY, [])) hidden.current = new Set();
 }

@@ -385,7 +385,7 @@ export interface ReviewPaneState extends ReviewCommentActionsState, ReviewCommen
   readonly conflicts: PRConflicts | null;
   readonly conflictsLoading: boolean;
   readonly conflictsError: string | null;
-  readonly conflictContentByPath: SvelteMap<string, string>;
+  readonly conflictContentByPath: ReadonlyMap<string, string>;
   readonly conflictCollapsedPaths: SvelteSet<string>;
   readonly conflictFiles: ReviewFile[];
   /** The hidden lines of each collapsed fold of a conflict file, by fold

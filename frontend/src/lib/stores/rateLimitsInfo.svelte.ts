@@ -18,25 +18,25 @@ const RESET_JITTER_TOLERANCE_SECONDS = 60;
 type LimitMap = ReadonlyMap<string, RateLimitEntry>;
 type AccountMap = ReadonlyMap<string, LimitMap>;
 
-let limitsByProvider = $state.raw<ReadonlyMap<string, AccountMap>>(new Map());
 const store = createStore();
+const limitsByProvider = store.raw<ReadonlyMap<string, AccountMap>>(() => new Map());
 // Releases the armed expiry timer.
 const cancelExpiry = store.value<(() => void) | null>(() => null);
 // Bumped when a stored reset boundary passes so getter-driven $deriveds
 // re-read. The stored entries themselves are never rewritten at expiry —
 // see entriesForAccount.
-let expiryGeneration = $state(0);
+const expiryGeneration = store.state(() => 0);
 // Monotonic per-account live mutation counter + per-backend hydration tracking
 // so overlapping GetRateLimitsSnapshots calls cannot overwrite each other and a
 // stale read never reinserts an account cleared by a newer live
 // rate_limits_removed event or deletes one added by a newer live push. Entries
 // are recorded only while a hydration for that backend is in flight and purged
-// once its last in-flight hydration finishes.
-let liveMutationRev = 0;
-const liveMutationRevByAccount = new Map<string, number>();
-const inFlightHydrationsByBackend = new Map<BackendKey, Set<number>>();
-let hydrationSeq = 0;
-const latestHydrationSeqByBackend = new Map<BackendKey, number>();
+// once its last in-flight hydration finishes. A hydration is an identity, so
+// one begun before a reset never matches one begun after it.
+const liveMutationRev = store.value(() => 0);
+const liveMutationRevByAccount = store.collection(new Map<string, number>());
+const inFlightHydrationsByBackend = store.collection(new Map<BackendKey, Set<object>>());
+const latestHydrationByBackend = store.collection(new Map<BackendKey, object>());
 
 function clearBackendLiveMutationRevs(backend: BackendKey): void {
   const prefix = compositeKey(backend, '');
@@ -47,31 +47,31 @@ function clearBackendLiveMutationRevs(backend: BackendKey): void {
 
 function bumpLiveAccountRev(backend: BackendKey, provider: string, acctKey: string): void {
   if (!inFlightHydrationsByBackend.has(backend)) return;
-  liveMutationRev += 1;
-  liveMutationRevByAccount.set(compositeKey(backend, provider, acctKey), liveMutationRev);
+  liveMutationRev.current += 1;
+  liveMutationRevByAccount.set(compositeKey(backend, provider, acctKey), liveMutationRev.current);
 }
 
 /**
  * Claim the latest hydration slot for `backend` and capture the current live
  * mutation watermark before calling `GetRateLimitsSnapshots`.
  */
-export function beginRateLimitsHydration(backend: BackendKey): { requestSeq: number; liveRev: number } {
-  hydrationSeq += 1;
-  latestHydrationSeqByBackend.set(backend, hydrationSeq);
+export function beginRateLimitsHydration(backend: BackendKey): { requestSeq: object; liveRev: number } {
+  const request = {};
+  latestHydrationByBackend.set(backend, request);
   let active = inFlightHydrationsByBackend.get(backend);
   if (!active) {
-    active = new Set<number>();
+    active = new Set<object>();
     inFlightHydrationsByBackend.set(backend, active);
   }
-  active.add(hydrationSeq);
-  return { requestSeq: hydrationSeq, liveRev: liveMutationRev };
+  active.add(request);
+  return { requestSeq: request, liveRev: liveMutationRev.current };
 }
 
 /**
  * Release an in-flight hydration slot for `backend` and discard per-account
  * live mutation markers once no hydration remains active on that backend.
  */
-export function finishRateLimitsHydration(backend: BackendKey, requestSeq: number): void {
+export function finishRateLimitsHydration(backend: BackendKey, requestSeq: object): void {
   const active = inFlightHydrationsByBackend.get(backend);
   if (!active || !active.delete(requestSeq)) return;
   if (active.size === 0) {
@@ -97,7 +97,7 @@ function applyProviderRateLimits(snapshot: RateLimitsSnapshot, backend: BackendK
   const provider = asProviderID(snapshot.provider);
   if (!provider) return;
 
-  const providerAccounts = limitsByProvider.get(compositeKey(backend, provider)) ?? new Map<string, LimitMap>();
+  const providerAccounts = limitsByProvider.current.get(compositeKey(backend, provider)) ?? new Map<string, LimitMap>();
   const key = accountKey(snapshot);
   if (recordLiveMutation) bumpLiveAccountRev(backend, provider, key);
   const existing = providerAccounts.get(key) ?? new Map<string, RateLimitEntry>();
@@ -161,9 +161,9 @@ function applyProviderRateLimits(snapshot: RateLimitsSnapshot, backend: BackendK
 
   const nextAccounts = new Map(providerAccounts);
   nextAccounts.set(key, merged);
-  const next = new Map(limitsByProvider);
+  const next = new Map(limitsByProvider.current);
   next.set(compositeKey(backend, provider), nextAccounts);
-  limitsByProvider = next;
+  limitsByProvider.current = next;
   scheduleExpiry();
 }
 
@@ -180,7 +180,7 @@ function activeAccountKey(provider: ProviderID, backend: BackendKey): string {
 }
 
 function limitsForAccount(provider: ProviderID, accountId: string | undefined, backend: BackendKey): LimitMap | undefined {
-  const accounts = limitsByProvider.get(compositeKey(backend, provider));
+  const accounts = limitsByProvider.current.get(compositeKey(backend, provider));
   if (!accounts) return undefined;
   const explicitAccount = accountId?.trim();
   if (explicitAccount) return accounts.get(explicitAccount);
@@ -198,7 +198,7 @@ function limitsForAccount(provider: ProviderID, accountId: string | undefined, b
 // server-reported boundary for the stale-reading guard in
 // setProviderRateLimits.
 function entriesForAccount(provider: ProviderID, accountId: string | undefined, backend: BackendKey): RateLimitEntry[] {
-  void expiryGeneration;
+  void expiryGeneration.current;
   const nowSeconds = Date.now() / 1000;
   return [...(limitsForAccount(provider, accountId, backend)?.values() ?? [])]
     .map((entry) => projectExpired(entry, nowSeconds));
@@ -348,18 +348,18 @@ export function getProviderRateLimits(
 export function clearProviderRateLimits(provider: ProviderID, accountId: string, backend: BackendKey = HOME_BACKEND): void {
   const normalized = accountId.trim() || LEGACY_ACCOUNT;
   bumpLiveAccountRev(backend, provider, normalized);
-  const providerAccounts = limitsByProvider.get(compositeKey(backend, provider));
+  const providerAccounts = limitsByProvider.current.get(compositeKey(backend, provider));
   if (!providerAccounts?.has(accountId) && !providerAccounts?.has(normalized)) return;
   const nextAccounts = new Map(providerAccounts);
   nextAccounts.delete(accountId);
   nextAccounts.delete(normalized);
-  const next = new Map(limitsByProvider);
+  const next = new Map(limitsByProvider.current);
   if (nextAccounts.size > 0) {
     next.set(compositeKey(backend, provider), nextAccounts);
   } else {
     next.delete(compositeKey(backend, provider));
   }
-  limitsByProvider = next;
+  limitsByProvider.current = next;
   scheduleExpiry();
 }
 
@@ -374,9 +374,9 @@ export function reconcileBackendRateLimits(
   backend: BackendKey,
   snapshots: readonly RateLimitsSnapshot[],
   startedAtLiveRev: number,
-  requestSeq: number,
+  requestSeq: object,
 ): void {
-  if (latestHydrationSeqByBackend.get(backend) !== requestSeq) return;
+  if (latestHydrationByBackend.get(backend) !== requestSeq) return;
   const present = new Set<string>();
   for (const snapshot of snapshots) {
     if (!snapshot?.limits?.length) continue;
@@ -391,7 +391,7 @@ export function reconcileBackendRateLimits(
 
   const prefix = compositeKey(backend, '');
   let next: Map<string, AccountMap> | null = null;
-  for (const [providerKey, accounts] of limitsByProvider) {
+  for (const [providerKey, accounts] of limitsByProvider.current) {
     if (!providerKey.startsWith(prefix)) continue;
     const provider = providerKey.slice(prefix.length);
     let nextAccounts: Map<string, LimitMap> | null = null;
@@ -403,12 +403,12 @@ export function reconcileBackendRateLimits(
       nextAccounts.delete(acct);
     }
     if (!nextAccounts) continue;
-    if (!next) next = new Map(limitsByProvider);
+    if (!next) next = new Map(limitsByProvider.current);
     if (nextAccounts.size > 0) next.set(providerKey, nextAccounts);
     else next.delete(providerKey);
   }
   if (next) {
-    limitsByProvider = next;
+    limitsByProvider.current = next;
     scheduleExpiry();
   }
 }
@@ -421,7 +421,7 @@ function scheduleExpiry(): void {
   cancelExpiry.current = null;
   let nextReset = Number.POSITIVE_INFINITY;
   const nowSeconds = Date.now() / 1000;
-  for (const accounts of limitsByProvider.values()) {
+  for (const accounts of limitsByProvider.current.values()) {
     for (const limits of accounts.values()) {
       for (const entry of limits.values()) {
         if (entry.resetsAt > nowSeconds && entry.resetsAt < nextReset) {
@@ -434,7 +434,7 @@ function scheduleExpiry(): void {
   const delay = Math.min(MAX_TIMER_DELAY, Math.max(1, (nextReset - nowSeconds) * 1000));
   cancelExpiry.current = store.lifetime.timeout(() => {
     cancelExpiry.current = null;
-    expiryGeneration += 1;
+    expiryGeneration.current += 1;
     scheduleExpiry();
   }, delay);
 }
@@ -443,22 +443,12 @@ export function getRateLimitsTrackedMutationCountForTest(): number {
   return liveMutationRevByAccount.size;
 }
 
-export function resetForTest(): void {
-  cancelExpiry.current?.();
-  cancelExpiry.current = null;
-  limitsByProvider = new Map();
-  liveMutationRevByAccount.clear();
-  inFlightHydrationsByBackend.clear();
-  liveMutationRev = 0;
-  latestHydrationSeqByBackend.clear();
-  hydrationSeq = 0;
-}
-
+// Permanent wiring: a detached computer's quotas go with it.
 onBackendDetached(({ backendId }) => {
   const prefix = compositeKey(backendId, '');
-  limitsByProvider = new Map([...limitsByProvider].filter(([key]) => !key.startsWith(prefix)));
+  limitsByProvider.current = new Map([...limitsByProvider.current].filter(([key]) => !key.startsWith(prefix)));
   clearBackendLiveMutationRevs(backendId);
   inFlightHydrationsByBackend.delete(backendId);
-  latestHydrationSeqByBackend.delete(backendId);
+  latestHydrationByBackend.delete(backendId);
   scheduleExpiry();
 });

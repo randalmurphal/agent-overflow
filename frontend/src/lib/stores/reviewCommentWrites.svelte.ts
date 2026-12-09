@@ -75,13 +75,13 @@ export function threadWhere(thread: Pick<ReviewThread, 'path' | 'line' | 'origin
 }
 
 /** What each write is keyed by, so its editor reads its state. */
-export const commentWriteKey = {
+export const commentWriteKey = Object.freeze({
   editor: (editorId: string) => `editor:${editorId}`,
   reply: (threadId: string) => `reply:${threadId}`,
   edit: (threadId: string, commentId: string) => `edit:${threadId}\u0000${commentId}`,
   delete: (threadId: string, commentId: string) => `delete:${threadId}\u0000${commentId}`,
   prComment: 'pr-comment',
-} as const;
+} as const);
 
 /** The thread a write's key belongs to: every key of a thread's write
  * starts `<kind>:<threadId>` (a reply, an edit, a delete, and

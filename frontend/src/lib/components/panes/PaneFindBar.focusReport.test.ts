@@ -6,7 +6,7 @@ import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import PaneFindBar from './PaneFindBar.svelte';
 import { closePaneFind, isPaneFindBarFocused, openPaneFind, registerPaneFindProvider } from '../../stores/paneFind.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { fakeFindProvider } from '../../../test/helpers/paneFind.svelte';
 
 beforeEach(() => {
@@ -15,7 +15,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   document.body.replaceChildren();
 });
 
