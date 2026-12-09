@@ -381,16 +381,14 @@ func scanProposedPlanComment(scanner interface{ Scan(...any) error }) (ProposedP
 }
 
 func (s *Store) proposedPlanCommentCountsByItemID(q sqlQueryer, threadID string, itemIDs []string) (map[string]proposedPlanCommentCounts, error) {
-	query := `SELECT plan_item_id, status, COUNT(*)
-	            FROM proposed_plan_comments
-	           WHERE thread_id = ? AND plan_item_id IN (` + placeholders(len(itemIDs)) + `)
-	           GROUP BY plan_item_id, status`
-	args := make([]any, 0, 1+len(itemIDs))
-	args = append(args, threadID)
-	for _, id := range itemIDs {
-		args = append(args, id)
+	list, err := jsonList(itemIDs)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := q.Query(query, args...)
+	rows, err := q.Query(`SELECT plan_item_id, status, COUNT(*)
+	            FROM proposed_plan_comments
+	           WHERE thread_id = ? AND plan_item_id IN (SELECT value FROM json_each(?))
+	           GROUP BY plan_item_id, status`, threadID, list)
 	if err != nil {
 		return nil, fmt.Errorf("store: list proposed plan comment counts: %w", err)
 	}

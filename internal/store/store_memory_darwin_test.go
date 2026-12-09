@@ -173,3 +173,85 @@ func TestStoreSQLiteBurstReleasesDarwinPhysFootprint(t *testing.T) {
 			dropped>>20, peak.PhysFootprint>>20, after.PhysFootprint>>20, minDrop>>20)
 	}
 }
+
+// TestReleaseIdleMemoryReturnsDarwinPhysFootprint holds a 64 MiB burst of
+// table pages in the writer's page cache, with the writer's statement
+// cache filled, and requires ReleaseIdleMemory to return phys_footprint to
+// near its level before the burst while the store stays open. The
+// footprint read between the burst and the call shows the memory stays
+// held without it. The writer's cache_size is raised so the page cache
+// holds the whole burst: at the production size it holds fewer pages, not
+// different ones. The rows fit in their pages because SQLite reads
+// overflow pages from the file around the page cache. The first burst in a
+// process grows modernc.org/memory's per-size-class pools, which it keeps
+// by design, so the test measures from the state one burst and release
+// leave.
+//
+// Do not mark t.Parallel: phys_footprint measures the whole test process.
+func TestReleaseIdleMemoryReturnsDarwinPhysFootprint(t *testing.T) {
+	stabilize := func() {
+		runtime.GC()
+		debug.FreeOSMemory()
+		runtime.GC()
+		debug.FreeOSMemory()
+	}
+	s, err := seededTestTemplate.open(t.Context(), filepath.Join(t.TempDir(), "idle.sqlite"))
+	if err != nil {
+		t.Fatalf("open scratch store: %v", err)
+	}
+	t.Cleanup(func() {
+		if err := s.Close(); err != nil {
+			t.Errorf("close scratch store: %v", err)
+		}
+	})
+	mustExec(t, s.db, `PRAGMA cache_size = -131072`)
+	// burst writes 64 MiB of 3000-byte rows, one per 4 KiB page, to a new
+	// table and fills the writer's statement cache with reads of it.
+	burst := func(table string) {
+		t.Helper()
+		mustExec(t, s.db, `CREATE TABLE `+table+` (data BLOB NOT NULL)`)
+		mustExec(t, s.db, `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 16384)
+INSERT INTO `+table+` (data) SELECT randomblob(3000) FROM n`)
+		for i := range stmtCacheSize - 8 {
+			var n int
+			if err := s.db.QueryRow(fmt.Sprintf(`SELECT COUNT(*) FROM %s WHERE rowid > %d`, table, i)).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	release := func() {
+		t.Helper()
+		for range 2 {
+			if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	burst("warm_burst")
+	release()
+	stabilize()
+	base := procstate.ReadDarwinVMInfo(t)
+
+	burst("idle_burst")
+	stabilize()
+	held := procstate.ReadDarwinVMInfo(t)
+
+	release()
+	if cached := s.PoolStats().Writer.CachedStatements; cached != 0 {
+		t.Fatalf("the writer kept %d statements", cached)
+	}
+	stabilize()
+	after := procstate.ReadDarwinVMInfo(t)
+
+	heldGain := int64(held.PhysFootprint) - int64(base.PhysFootprint)
+	retained := int64(after.PhysFootprint) - int64(base.PhysFootprint)
+	t.Logf("64 MiB burst: base=%d MiB, held=%d MiB (+%d MiB), after ReleaseIdleMemory=%d MiB (retained %+d MiB)",
+		base.PhysFootprint>>20, held.PhysFootprint>>20, heldGain>>20, after.PhysFootprint>>20, retained>>20)
+	if heldGain < 48<<20 {
+		t.Fatalf("the burst held only %d MiB after it ended; the test cannot show a release", heldGain>>20)
+	}
+	if retained > heldGain/8 {
+		t.Fatalf("phys_footprint kept %d MiB of the %d MiB burst after ReleaseIdleMemory, want at most %d MiB",
+			retained>>20, heldGain>>20, heldGain/8>>20)
+	}
+}

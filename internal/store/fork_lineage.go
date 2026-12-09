@@ -76,7 +76,10 @@ func scanInheritedRows(q sqlQueryer, viewer, query string, args []any) ([]inheri
 func inheritedRowsByID(q sqlQueryer, viewer string, ids []string) ([]inheritedRow, error) {
 	var out []inheritedRow
 	for start := 0; start < len(ids); start += forkCopyBatch {
-		clause, args := inClause("items.id", ids[start:min(start+forkCopyBatch, len(ids))])
+		clause, args, err := inClause("items.id", ids[start:min(start+forkCopyBatch, len(ids))])
+		if err != nil {
+			return nil, err
+		}
 		rows, err := queryInheritedRows(q, viewer, timelineSelection{KeyFirst: true, Where: clause, WhereArgs: args})
 		if err != nil {
 			return nil, err
@@ -165,7 +168,10 @@ func snapshotRowsTx(tx *sql.Tx, keeper string, rows []inheritedRow) error {
 		group := groups[owner]
 		for start := 0; start < len(group); start += forkCopyBatch {
 			batch := group[start:min(start+forkCopyBatch, len(group))]
-			clause, args := inClause("items.id", batch)
+			clause, args, err := inClause("items.id", batch)
+			if err != nil {
+				return err
+			}
 			binds := append([]any{keeper, owner}, args...)
 			binds = append(append(binds, keeper, owner), args...)
 			result, err := tx.Exec(itemInsertPrefix+`

@@ -156,7 +156,7 @@ func threadLastActivityExpr(alias string) string {
 //
 // It does not render the ThreadIDs restriction: the search applies that to
 // the index row it already has in hand, the listing to the thread id.
-func (f ThreadSearchFilter) threadRowConditions(alias string) ([]string, []any) {
+func (f ThreadSearchFilter) threadRowConditions(alias string) ([]string, []any, error) {
 	var conditions []string
 	var args []any
 
@@ -164,7 +164,10 @@ func (f ThreadSearchFilter) threadRowConditions(alias string) ([]string, []any) 
 
 	visible := alias + "mode <> ?"
 	if len(f.ScratchThreadIDs) > 0 {
-		scratchClause, scratchArgs := inClause(alias+"id", f.ScratchThreadIDs)
+		scratchClause, scratchArgs, err := inClause(alias+"id", f.ScratchThreadIDs)
+		if err != nil {
+			return nil, nil, err
+		}
 		conditions = append(conditions, "("+visible+" OR "+scratchClause+")")
 		args = append(args, threadmode.ModeScratch)
 		args = append(args, scratchArgs...)
@@ -213,7 +216,7 @@ func (f ThreadSearchFilter) threadRowConditions(alias string) ([]string, []any) 
 		conditions = append(conditions, spawnerOfSQL(alias+"id")+` = ?`)
 		args = append(args, f.SpawnedBy)
 	}
-	return conditions, args
+	return conditions, args, nil
 }
 
 // SearchThreads runs one FTS5 query over settled message text, tool-call
@@ -256,12 +259,18 @@ func (s *Store) SearchThreads(query string, filter ThreadSearchFilter) ([]Thread
 	var conditions []string
 	args := []any{trimmed}
 
-	rowConditions, rowArgs := filter.threadRowConditions("t.")
+	rowConditions, rowArgs, err := filter.threadRowConditions("t.")
+	if err != nil {
+		return nil, fmt.Errorf("store: search threads: %w", err)
+	}
 	conditions = append(conditions, rowConditions...)
 	args = append(args, rowArgs...)
 
 	if len(filter.ThreadIDs) > 0 {
-		clause, clauseArgs := inClause("r.thread_id", filter.ThreadIDs)
+		clause, clauseArgs, err := inClause("r.thread_id", filter.ThreadIDs)
+		if err != nil {
+			return nil, fmt.Errorf("store: search threads: %w", err)
+		}
 		conditions = append(conditions, clause)
 		args = append(args, clauseArgs...)
 	}
@@ -271,7 +280,10 @@ func (s *Store) SearchThreads(query string, filter ThreadSearchFilter) ([]Thread
 				return nil, fmt.Errorf("store: search threads: invalid kind %q", kind)
 			}
 		}
-		clause, clauseArgs := inClause("r.kind", filter.Kinds)
+		clause, clauseArgs, err := inClause("r.kind", filter.Kinds)
+		if err != nil {
+			return nil, fmt.Errorf("store: search threads: %w", err)
+		}
 		conditions = append(conditions, clause)
 		args = append(args, clauseArgs...)
 	}
@@ -852,13 +864,14 @@ func indexThreadTitleTx(tx *sql.Tx, threadID, title string) error {
 	return indexThreadSearchRowTx(tx, threadID, "", ThreadSearchSourceItem, ThreadSearchKindTitle, title)
 }
 
-// inClause renders `column IN (?, ?, ...)` with its bind arguments.
-func inClause(column string, values []string) (string, []any) {
-	args := make([]any, len(values))
-	for i, value := range values {
-		args[i] = value
+// inClause renders `column IN (...)` over values bound as one JSON array, so
+// every list length runs the same cached statement (stmt_cache.go).
+func inClause(column string, values []string) (string, []any, error) {
+	list, err := jsonList(values)
+	if err != nil {
+		return "", nil, err
 	}
-	return column + " IN (" + strings.TrimRight(strings.Repeat("?,", len(values)), ",") + ")", args
+	return column + " IN (SELECT value FROM json_each(?))", []any{list}, nil
 }
 
 // normalizeSearchQuery quotes every word FTS5 would reject as a bareword, so

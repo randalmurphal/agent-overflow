@@ -31,7 +31,10 @@ func stripSubagentStampsForTest(t *testing.T, s *Store, threadID string, ids ...
 	t.Helper()
 	where, args := "thread_id = ?", []any{threadID}
 	if len(ids) > 0 {
-		clause, idArgs := inClause("item_id", ids)
+		clause, idArgs, err := inClause("item_id", ids)
+		if err != nil {
+			t.Fatal(err)
+		}
 		where += " AND " + clause
 		args = append(args, idArgs...)
 	}

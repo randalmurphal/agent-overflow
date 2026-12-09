@@ -327,15 +327,13 @@ func (s *Store) decorateProposedPlanItems(q sqlQueryer, threadID string, items [
 }
 
 func (s *Store) proposedPlanStatesByItemID(q sqlQueryer, threadID string, itemIDs []string) (map[string]ProposedPlanState, error) {
-	query := `SELECT ` + proposedPlanStateColumns + `
-	            FROM proposed_plans
-	           WHERE thread_id = ? AND item_id IN (` + placeholders(len(itemIDs)) + `)`
-	args := make([]any, 0, 1+len(itemIDs))
-	args = append(args, threadID)
-	for _, id := range itemIDs {
-		args = append(args, id)
+	list, err := jsonList(itemIDs)
+	if err != nil {
+		return nil, err
 	}
-	rows, err := q.Query(query, args...)
+	rows, err := q.Query(`SELECT `+proposedPlanStateColumns+`
+	            FROM proposed_plans
+	           WHERE thread_id = ? AND item_id IN (SELECT value FROM json_each(?))`, threadID, list)
 	if err != nil {
 		return nil, fmt.Errorf("store: list proposed plan states: %w", err)
 	}

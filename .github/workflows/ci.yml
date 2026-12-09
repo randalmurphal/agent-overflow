@@ -149,10 +149,11 @@ jobs:
         env:
           AO_NATIVE_WINDOW_SMOKE: "1"
         run: make go-test GO_TEST_PKGS=./internal/uiwindow GO_TEST_FLAGS="-count=1 -v -run TestNativeUndo"
-      # The vendored modernc.org/memory Darwin decommit patch and its
-      # store-level physical-footprint test only compile and run on macOS.
-      - name: Run Darwin SQLite physical-footprint decommit test
-        run: make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS="-count=1 -run TestStoreSQLiteBurstReleasesDarwinPhysFootprint"
+      # The vendored modernc.org/memory Darwin decommit patch and the
+      # store-level physical-footprint tests (the burst decommit and
+      # ReleaseIdleMemory) only compile and run on macOS.
+      - name: Run Darwin SQLite physical-footprint tests
+        run: make go-test GO_TEST_PKGS=./internal/store GO_TEST_FLAGS="-count=1 -run 'TestStoreSQLiteBurstReleasesDarwinPhysFootprint|TestReleaseIdleMemoryReturnsDarwinPhysFootprint'"
       # procrss reads phys_footprint through libproc, and the perf sampler
       # carries it, only on macOS. -v shows whether the reusable-memory test
       # ran or skipped because the runner reclaimed its pages.
