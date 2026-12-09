@@ -385,6 +385,22 @@ describe("provider page — provider accounts", () => {
     expect(await findByRole("button", { name: "next@example.com is active" })).toBeTruthy();
   });
 
+  it("names under each account its email when a display name stands for it, and its organization", async () => {
+    await seed();
+    setBindingMock("ListProviderAccounts", async () => [
+      { id: "claude-a", provider: "claude", displayName: "Ann", email: "a@x.com", orgName: "Northwind", addedAt: 4, autoSwitch: true, active: true },
+      { id: "claude-b", provider: "claude", displayName: "Bo", email: "b@y.com", addedAt: 3, autoSwitch: true, active: false },
+      { id: "claude-c", provider: "claude", email: "c@z.com", orgName: "Contoso", addedAt: 2, autoSwitch: true, active: false },
+      { id: "claude-d", provider: "claude", email: "d@w.com", addedAt: 1, autoSwitch: true, active: false },
+    ]);
+    const { findByTestId } = render(ClaudeSettings);
+    const card = async (id: string) => (await findByTestId(`provider-account-name-${id}`)).closest("button")!.textContent!.replace(/\s+/g, " ").trim();
+    expect(await card("claude-a")).toBe("Ann Active a@x.com · Northwind");
+    expect(await card("claude-b")).toBe("Bo b@y.com");
+    expect(await card("claude-c")).toBe("c@z.com Contoso");
+    expect(await card("claude-d")).toBe("d@w.com");
+  });
+
   it("allows removing the final saved account with an explicit sign-out confirmation", async () => {
     await seed();
     let accounts = [{

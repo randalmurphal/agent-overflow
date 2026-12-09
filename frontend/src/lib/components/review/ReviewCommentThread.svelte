@@ -47,6 +47,7 @@
   let busy = $state(false);
   const editing = $derived(editBody !== null);
   const canSave = $derived((editBody ?? '').trim().length > 0 && !busy);
+  const savePrimary = $derived({ label: 'Save', run: saveEdit, disabled: !canSave });
   const quote = $derived(comment.selectedText.trim().replace(/\s+/g, ' '));
 
   const range = $derived(draftRange(comment));
@@ -117,7 +118,7 @@
         <ReviewCommentEditorShell
           body={editBody ?? ''}
           onBodyChange={(body) => onEditBodyChange(comment.id, body)}
-          primary={{ label: 'Save', run: saveEdit, disabled: !canSave }}
+          primary={savePrimary}
           onCancel={cancelEdit}
           {preview}
           {previewSource}

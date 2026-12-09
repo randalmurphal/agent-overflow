@@ -92,7 +92,7 @@
         // right beneath it.
         composition.collapsed ? `${style.border} ${style.fill} ${style.glow}` : '',
         composition.toggleable ? 'hover:bg-surface-2/50' : 'cursor-default',
-      ].filter(Boolean).join(' ')}
+      ]}
       disabled={!composition.toggleable}
       aria-expanded={!composition.collapsed}
       onclick={() => onToggleComposition(composition.itemId)}

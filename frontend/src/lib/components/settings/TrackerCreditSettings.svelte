@@ -184,6 +184,15 @@
     return { types: [...types].map(([id, name]) => ({ id, name })), reading, failed: failed.filter((f, i) => failed.findIndex((g) => g.key === f.key) === i) };
   }
 
+  // Each site with its support pick, the read of its types, and the types
+  // it offers: those read, then each picked type the read does not hold.
+  const siteViews = $derived(sites.map((s) => {
+    const picked = supportOf(s.site);
+    const read = typesOf(s);
+    const unknown = picked.types.filter((id) => !read.types.some((t) => t.id === id));
+    return { s, picked, read, types: [...read.types, ...unknown.map((id) => ({ id, name: `Type ${id}` }))] };
+  }));
+
   let labelDraft = $state.raw<Record<string, string>>({});
 
   function addLabel(site: string): void {
@@ -312,15 +321,12 @@
             <span class="text-[0.8125rem] text-fg">Which tickets are support</span>
             <span class="text-[0.71875rem] text-fg-hint">A ticket of a type, with a label or on a board picked here is a support ticket while it has no estimate.</span>
           </div>
-          {#each sites as s (s.site)}
-            {@const picked = supportOf(s.site)}
-            {@const read = typesOf(s)}
-            {@const unknown = picked.types.filter((id) => !read.types.some((t) => t.id === id))}
+          {#each siteViews as { s, picked, read, types } (s.site)}
             <div class="flex flex-col gap-1.5 pl-2" data-testid="tracker-credit-site" data-site={s.site}>
               {#if sites.length > 1}<span class="text-[0.75rem] text-fg-muted">{s.site}</span>{/if}
               <div class="flex flex-wrap items-center gap-1.5" data-testid="tracker-credit-types">
                 <span class="w-14 text-[0.75rem] text-fg-muted">Types</span>
-                {#each [...read.types, ...unknown.map((id) => ({ id, name: `Type ${id}` }))] as t (t.id)}
+                {#each types as t (t.id)}
                   {@const chosen = picked.types.includes(t.id)}
                   <button
                     type="button"

@@ -95,6 +95,7 @@
   let viewer = $derived(threadMachine(item.threadId, null));
   let headerSender = $derived(senderOf(message.sender, message.senderThread));
   let time = $derived(formatTimeOfDay(item.createdAt));
+  let timestampMeta = $derived({ testId: 'agent-message-time', value: item.createdAt, label: time });
 
   function toggle(event: MouseEvent): void {
     void preservePaneScrollAnchor(pane, event, () => {
@@ -168,6 +169,13 @@
     }
     return facts;
   }
+
+  /** Each digest thread's facts, indexed like `message.parts` and each part's `wake.threads`. */
+  let digestThreadFacts = $derived(
+    message.parts.map((part) =>
+      (part.wake?.threads ?? []).map((thread) => [...answererFacts(thread), ...tokenFacts(thread.tokens)]),
+    ),
+  );
 </script>
 
 {#snippet senderName(sender: Sender, testId: string, extra: string)}
@@ -237,7 +245,7 @@
     {#snippet actions()}
       <ToolHeaderMeta
         statusSlotTestId="agent-message-status-slot"
-        timestamp={{ testId: 'agent-message-time', value: item.createdAt, label: time }}
+        timestamp={timestampMeta}
       />
     {/snippet}
   </TranscriptDisclosureHeader>
@@ -266,7 +274,7 @@
                 senderOf(thread.title || thread.threadId, digestThreadOrigin(thread), thread.computer),
                 'agent-message-thread-source',
               )}
-              {@render factList([...answererFacts(thread), ...tokenFacts(thread.tokens)])}
+              {@render factList(digestThreadFacts[index][threadIndex])}
             </div>
           {/each}
         </section>

@@ -40,9 +40,12 @@
     return err !== null ? `The project's boards could not be read: ${userFacingError(err)}` : null;
   }
 
-  /** The project's Jira boards, which the page's settings are for. */
-  function jiraBoards(project: string): BoardPace[] {
-    return (trackerPaceOf(project).boards ?? []).filter((b) => b.connection_kind === 'jira');
+  /** The project's Jira boards, which the page's settings are for, and
+   * those whose pace sprint planning reads: each that plans sprints or is
+   * not read yet. */
+  function jiraBoards(project: string): { boards: BoardPace[]; planning: BoardPace[] } {
+    const boards = (trackerPaceOf(project).boards ?? []).filter((b) => b.connection_kind === 'jira');
+    return { boards, planning: boards.filter((b) => !b.read || b.plans_sprints) };
   }
 
   /** The pick of the boards' estimates, named as the boards estimate:
@@ -90,8 +93,7 @@
   reading="Reading the project's boards…"
 >
   {#snippet body(page: TrackerProjectPage)}
-    {@const boards = jiraBoards(page.project)}
-    {@const planning = boards.filter((b) => !b.read || b.plans_sprints)}
+    {@const { boards, planning } = jiraBoards(page.project)}
     {@const locked = page.lockReason !== ''}
     <ul class="flex flex-col gap-3">
       <li class="flex min-w-0 gap-x-3 gap-y-2 {compact ? 'flex-col' : 'items-center'}" data-testid="tracker-points-worth">

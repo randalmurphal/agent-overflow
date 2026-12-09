@@ -334,6 +334,13 @@
     () => isRunning && durationLabel === '' && !isBackgroundedLaunch,
     () => item.createdAt,
   );
+  let durationMeta = $derived({
+    testId: 'tool-call-card-duration',
+    label: durationLabel || (durationMs !== null ? formatDurationMs(durationMs) : ticker.label),
+  });
+  let timestampMeta = $derived(
+    showTimestamp ? { testId: 'tool-call-card-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
+  );
 
   let deferredOutputState = $derived.by(() => {
     if (!itemMeta) return '';
@@ -412,13 +419,8 @@
   <ToolDecisionChip decision={item.decision} reason={permissionDenialReason} />
   <ToolHeaderMeta
     statusSlotTestId="tool-call-card-status-slot"
-    duration={{
-      testId: 'tool-call-card-duration',
-      label: durationLabel || (durationMs !== null ? formatDurationMs(durationMs) : ticker.label),
-    }}
-    timestamp={showTimestamp
-      ? { testId: 'tool-call-card-time', value: effectiveStatusItem.createdAt, label: time }
-      : undefined}
+    duration={durationMeta}
+    timestamp={timestampMeta}
     actions={hostActions}
   >
     {#snippet status()}

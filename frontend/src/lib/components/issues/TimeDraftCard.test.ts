@@ -57,6 +57,9 @@ describe('a time draft card', () => {
     // The frame's read is coalesced (DRAFT_CARD_REREAD_DELAY_MS).
     await waitFor(() => expect(view.getByTestId('time-draft-card-header').dataset.state).toBe('logged'));
     expect(view.getByTestId('time-draft-card-header')).toHaveTextContent('Logged 2h 2 worklogs');
+    const days = view.getAllByTestId('time-draft-card-day');
+    expect(days[0]).toHaveTextContent('logged 1h 30m');
+    expect(days[1]).toHaveTextContent('logged 30m');
     expect(view.queryByTestId('time-draft-card-approve')).toBeNull();
     expect(view.getByTestId('time-draft-card-approve-write-outcome')).toHaveTextContent('Posted 2 of 2 entries for Wed Nov 11 and Thu Nov 12.');
   });

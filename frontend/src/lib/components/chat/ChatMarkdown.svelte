@@ -626,7 +626,7 @@
   bind:this={markdownRoot}
   data-computer={threadMachine(threadId, null)}
   {@attach publishFootnoteSource}
-  class={['markdown-body', className].filter(Boolean).join(' ')}
+  class={['markdown-body', className]}
 >
   {#if committedPrefix}
     {@render streamdownInstance(

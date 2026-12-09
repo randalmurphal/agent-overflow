@@ -165,8 +165,8 @@
       data-testid="tracker-status-group"
     >
       <option value="">{own ? `${groupName(own)} (${tracker}'s)` : `${tracker}'s group`}</option>
-      {#each STATUS_GROUPS.filter((g) => g !== own) as group (group)}
-        <option value={group}>{GROUP_NAMES[group]}</option>
+      {#each STATUS_GROUPS as group (group)}
+        {#if group !== own}<option value={group}>{GROUP_NAMES[group]}</option>{/if}
       {/each}
     </select>
   </li>

@@ -26,6 +26,7 @@
   const id = paneId;
   const record = $derived(ticketPaneRecord(id));
   const compact = $derived(isCompactLayout());
+  const pane = $derived({ id, onDragStart: onPaneDragStart });
   const trail = createTicketTrail({ state: ticketPaneTrailState(id), shown: () => isPaneOnScreen(id) });
 
   let host: TicketHost | undefined = $state();
@@ -46,7 +47,7 @@
     {trail}
     board={record.board}
     {compact}
-    pane={{ id, onDragStart: onPaneDragStart }}
+    {pane}
     hostPaneId={id}
   />
 {/if}

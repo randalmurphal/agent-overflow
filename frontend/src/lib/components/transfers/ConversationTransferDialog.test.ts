@@ -76,3 +76,14 @@ it.each([
   await fireEvent.click(shown.move);
   expect(form().submit?.textContent?.trim()).toBe('Move conversation');
 });
+
+// A move or copy stops the running session, so the dialog names each
+// recurring job it ends.
+it('names the recurring jobs the transfer ends', async () => {
+  const jobs = (...ids: string[]) => ids.map((id) => ({ id, cron: `0 ${id.length} * * *` })) as TransferRequest['recurringJobs'];
+  const { rerender } = render(ConversationTransferDialog, { request: request({ recurringJobs: jobs('a') }) });
+  const line = () => screen.getByTestId('transfer-recurring-jobs').textContent?.replace(/\s+/g, ' ').trim();
+  expect(line()).toBe('The transfer stops this conversation’s running session, which ends its recurring job: 0 1 * * * (a).');
+  await rerender({ request: request({ recurringJobs: jobs('a', 'bb') }) });
+  expect(line()).toBe('The transfer stops this conversation’s running session, which ends its 2 recurring jobs: 0 1 * * * (a), 0 2 * * * (bb).');
+});

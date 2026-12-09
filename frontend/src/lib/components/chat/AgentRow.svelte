@@ -182,6 +182,7 @@
     description ||
       presentToolCardInputPreview(effectiveDisplayItem, summaryMeta, displayMeta, paneWorkspacePath(pane)).text,
   );
+  let previewTitle = $derived([agentLabel, modelLabel, inputPreview].filter(Boolean).join(' · '));
   let time = $derived(formatTimeOfDay(effectiveStatusItem.createdAt));
 
   // A backgrounded launch never leaves `running`, so it gets no elapsed
@@ -198,6 +199,13 @@
     const d = summaryMeta?.durationMs;
     return typeof d === 'number' && d >= 0 ? d : null;
   });
+  let durationMeta = $derived({
+    testId: 'agent-row-duration',
+    label: durationLabel || (durationMs !== null ? formatDurationMs(durationMs) : ticker.label),
+  });
+  let timestampMeta = $derived(
+    showTimestamp ? { testId: 'agent-row-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
+  );
   // The output-file state triage stamped on this row.
   // Only the ERROR is rendered — 'loading' and 'loaded' describe payload
   // availability the card and pane own now.
@@ -272,7 +280,7 @@
     {#snippet icon()}<ToolKindIcon kind="robot" ariaLabel="agent" />{/snippet}
     {#snippet label()}<span data-testid="agent-row-label">agent</span>{/snippet}
     {#snippet body()}
-      <span class="min-w-0 flex-1 truncate text-[0.75rem] text-fg-muted/75" data-testid="agent-row-preview" title={[agentLabel, modelLabel, inputPreview].filter(Boolean).join(' · ')}>
+      <span class="min-w-0 flex-1 truncate text-[0.75rem] text-fg-muted/75" data-testid="agent-row-preview" title={previewTitle}>
         <span class="text-fg-muted">{agentLabel}</span>{#if modelLabel}<span class="ml-1 text-fg-hint">({modelLabel})</span>{/if}{#if inputPreview}<span class="ml-2">{inputPreview}</span>{/if}
       </span>
     {/snippet}
@@ -280,11 +288,8 @@
       <ToolDecisionChip decision={item.decision} />
       <ToolHeaderMeta
         statusSlotTestId="agent-row-status-slot"
-        duration={{
-          testId: 'agent-row-duration',
-          label: durationLabel || (durationMs !== null ? formatDurationMs(durationMs) : ticker.label),
-        }}
-        timestamp={showTimestamp ? { testId: 'agent-row-time', value: effectiveStatusItem.createdAt, label: time } : undefined}
+        duration={durationMeta}
+        timestamp={timestampMeta}
         actions={hostActions || opensAgentPane ? rowActions : undefined}
       >
         {#snippet status()}

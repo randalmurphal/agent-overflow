@@ -114,6 +114,11 @@
     const d = summaryMeta?.durationMs;
     return typeof d === 'number' && d >= 0 ? d : null;
   });
+  let durationMeta = $derived({
+    testId: 'advisor-row-duration',
+    label: durationMs !== null ? formatDurationMs(durationMs) : ticker.label,
+  });
+  let timestampMeta = $derived({ testId: 'advisor-row-time', value: item.createdAt, label: time });
 
     // One derived id for both halves of the disclosure: the header's
   // `controls` and the body's `id` must be the same string, and pane-scoped
@@ -164,11 +169,8 @@ let hasExpandableBody = $derived(Boolean(item.payloadId));
       <ToolDecisionChip decision={item.decision} />
       <ToolHeaderMeta
         statusSlotTestId="advisor-row-status-slot"
-        duration={{
-          testId: 'advisor-row-duration',
-          label: durationMs !== null ? formatDurationMs(durationMs) : ticker.label,
-        }}
-        timestamp={{ testId: 'advisor-row-time', value: item.createdAt, label: time }}
+        duration={durationMeta}
+        timestamp={timestampMeta}
       >
         {#snippet status()}
           <ToolRowStatusIndicator {item} state={indicatorState} testId="advisor-row-status" />

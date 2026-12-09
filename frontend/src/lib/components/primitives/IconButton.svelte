@@ -91,7 +91,7 @@
     'disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-text-secondary',
     SIZE_CLASSES[size],
     VARIANT_CLASSES[variant],
-  ].filter(Boolean).join(' ')}
+  ]}
   data-icon-button
   data-testid={testId}
 >

@@ -83,6 +83,7 @@
   const write = $derived(timeWrite(ctx, target));
   const pending = $derived(write?.pending ?? false);
   const pendingText = $derived(write?.kind === 'post' ? 'Logging…' : write?.kind === 'remove' ? 'Removing…' : 'Saving…');
+  const sources = $derived([{ backend: ctx.backend, connection: entry.connection, name: '' }]);
 
   /** The change the person made, or null for none; undefined when the
    * time does not read. */
@@ -159,7 +160,7 @@
   <TicketFinder
     anchor={findAnchor}
     open={finding}
-    sources={[{ backend: ctx.backend, connection: entry.connection, name: '' }]}
+    {sources}
     onPick={(t) => { ticket = { issue: t.issue, key: t.key, title: t.title }; }}
     onClose={() => { finding = false; }}
   />

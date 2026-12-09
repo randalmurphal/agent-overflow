@@ -147,6 +147,7 @@
   let loneNotificationLine = $derived(
     loneMember?.kind === 'notification' ? notificationLine(loneMember) : null,
   );
+  let headerClass = $derived(className ? `py-0.5 ${className}` : 'py-0.5');
   let ariaLabel = $derived(
     loneMessage
       ? `Expand ${loneMessage.kindTitle} from ${loneMessage.sender}`
@@ -164,7 +165,7 @@
   {ariaLabel}
   controls={clipId}
   {onToggle}
-  class={['py-0.5', className].filter(Boolean).join(' ')}
+  class={headerClass}
 >
   {#snippet children()}
     {#if loneMessage}

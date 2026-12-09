@@ -351,6 +351,7 @@
     if (t && types?.value && !types.value.some((it) => it.id === t.id)) out.push(`Type: ${projectName || 'the project'} no longer offers ${t.name}, so pick another.`);
     return out;
   });
+  const withdrawn = $derived([...picksWithdrawn, ...screenValues.withdrawn]);
 
   // A create sends a field only with a value: one picked or typed back to
   // none leaves the form, so the tracker fills it or the form asks again.
@@ -545,7 +546,7 @@
         </div>
       {/each}
     {/if}
-    {#each [...picksWithdrawn, ...screenValues.withdrawn] as sentence (sentence)}
+    {#each withdrawn as sentence (sentence)}
       <p class="text-xs text-fg" role="status" data-testid="issues-backlog-create-withdrawn">{sentence}</p>
     {/each}
     <div class="flex items-center gap-1.5">

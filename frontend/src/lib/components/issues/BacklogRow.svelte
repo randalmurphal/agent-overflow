@@ -59,6 +59,8 @@
   const moving = $derived(movePending(writes));
   const notes = $derived(writes.size === 0 ? [] : BOARD_CARD_TARGETS.filter((t) => writes.has(t)));
   const parentText = $derived(card.parent ? card.parent.title || card.parent.key || '' : '');
+  // The labels past the two the row shows, named in the count's title.
+  const moreLabels = $derived(card.labels && card.labels.length > 2 ? card.labels.slice(2).map((l) => l.name || l.id).join(', ') : '');
 
   let rowEl: HTMLElement | undefined = $state();
   let markEls: Partial<Record<CardEditField, HTMLElement>> = $state({});
@@ -139,7 +141,7 @@
           {#each card.labels.slice(0, 2) as label (label.id)}
             <span class="rounded-sm bg-surface-2 px-1.5 text-[0.6875rem] text-fg-muted"><MatchText text={label.name || label.id} {words} /></span>
           {/each}
-          {#if card.labels.length > 2}<span class="text-[0.6875rem]" title={card.labels.slice(2).map((l) => l.name || l.id).join(', ')}>+{card.labels.length - 2}</span>{/if}
+          {#if card.labels.length > 2}<span class="text-[0.6875rem]" title={moreLabels}>+{card.labels.length - 2}</span>{/if}
         </span>
       {/if}
       {@render parent()}

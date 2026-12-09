@@ -46,7 +46,7 @@
     'flex w-full flex-wrap items-baseline gap-x-2 gap-y-0.5 rounded-md px-2 py-1 text-left',
     toggleable ? 'hover:bg-surface-2/50' : 'cursor-default',
     style.glow,
-  ].filter(Boolean).join(' ')}
+  ]}
   disabled={!toggleable}
   aria-expanded={toggleable ? expanded : undefined}
   onclick={onToggle}

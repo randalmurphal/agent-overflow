@@ -522,6 +522,15 @@ describe('the Credit group', () => {
     expect(screen.queryByTestId('tracker-credit-types-failed')).toBeNull();
   });
 
+  it('lists a picked type the read does not hold after those it does, by its ID', async () => {
+    stored = setupWith(undefined, { on: true, rules: [rules()], support: [{ tracker: 'jira', site: 'https://example.atlassian.net', types: ['10099', '10004'], labels: [], boards: [] }] });
+    setBindingMock('TrackerBoardProjects', async () => [{ id: '10000', key: 'WEB', name: 'Web' }]);
+    setBindingMock('TrackerProjectIssueTypes', async () => [{ id: '10004', name: 'Support', level: 0 }, { id: '10001', name: 'Story', level: 0 }]);
+    render(TrackerPointsSettings);
+    await waitFor(() => expect(screen.getAllByTestId('tracker-credit-type').map((b) => [b.textContent, b.getAttribute('aria-pressed')]))
+      .toEqual([['Support', 'true'], ['Story', 'false'], ['Type 10099', 'true']]));
+  });
+
   it('says a credit section a newer version saved, and still changes the estimates', async () => {
     stored = { ...setupWith(undefined), newer: ['credit'] } as SetupView;
     delete stored.setup.credit;
@@ -715,6 +724,18 @@ describe('the Forge accounts item', () => {
       .toEqual([['jira-1', false, 'ghost'], ['jira-2', true, 'other']]);
     await fireEvent.click(within(screen.getAllByTestId('tracker-forge-accounts-connection')[1]).getByTestId('tracker-forge-account-no-person'));
     await waitFor(() => expect(words).toEqual([['jira-2', { host: 'github.com', login: 'other', who: 'not_a_person' }]]));
+  });
+
+  it('names a connection whose boards give no site by its boards', async () => {
+    paces = () => [paceOf(), paceOf({ connection: 'jira-2', site: '', board: '7', name: 'OPS board' }), paceOf({ connection: 'jira-2', site: '', board: '9', name: '' })];
+    setBindingMock('TrackerForgeAccounts', async () => ({ accounts: [] }));
+    render(TrackerPointsSettings);
+    const connections = await waitFor(() => {
+      const found = screen.getAllByTestId('tracker-forge-accounts-connection');
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    expect(connections.map((el) => el.querySelector('span')?.textContent)).toEqual(['https://example.atlassian.net', 'OPS board, Board 9']);
   });
 
   it('offers no word to a device that may not operate the trackers of an attached computer, and reads its accounts there', async () => {

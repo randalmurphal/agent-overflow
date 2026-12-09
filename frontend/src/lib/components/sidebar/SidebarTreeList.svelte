@@ -197,10 +197,6 @@
         if (x.children.length !== y.children.length) return false;
         if (x.displayLiveStatus !== y.displayLiveStatus) return false;
         if (!sameThreadStatusPill(x.displayStatus, y.displayStatus)) return false;
-        // Expanded/collapsed group rows also render memberThreadIds from children.
-        for (let j = 0; j < x.children.length; j++) {
-          if (x.children[j].thread.id !== y.children[j].thread.id) return false;
-        }
       }
     }
     return true;
@@ -344,7 +340,7 @@
           group={node.group}
           {pane}
           expanded={isGroupExpanded(node.group.id)}
-          memberThreadIds={node.children.map((member) => member.thread.id)}
+          memberCount={node.children.length}
           status={node.displayStatus === null ? null : { liveStatus: node.displayLiveStatus, pill: node.displayStatus }}
           dropActive={drops?.groupLit(node.group.id) ?? false}
           onDropTargetChange={(active, accepts) => drops?.groupTargetChange(node.group.id, active, accepts)}

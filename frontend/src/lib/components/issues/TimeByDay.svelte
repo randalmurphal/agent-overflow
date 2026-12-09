@@ -40,7 +40,11 @@
 
   let { ctx, shape, worth, today, onlyDay, reading, openIssue, onOpenTicket, onChange, onEntryMenu, onLogDay, onDayMenu, onOpenDraftTicket, onEditDraft, onLogByHand }: Props = $props();
 
-  const days = $derived(onlyDay === null ? shape.days : shape.days.filter((d) => d.day === onlyDay));
+  // The days shown, each with the drafted entries and questions its approval takes.
+  const days = $derived(
+    (onlyDay === null ? shape.days : shape.days.filter((d) => d.day === onlyDay))
+      .map((d) => ({ ...d, approvable: approvable([...d.drafted, ...d.questions]) })),
+  );
 </script>
 
 <div
@@ -75,7 +79,7 @@
           <Icon icon={Plus} size={13} strokeWidth={2} />
         </button>
       </header>
-      <TimeDraftApprove {ctx} target={draftTarget(`day:${d.day}`)} entries={approvable([...d.drafted, ...d.questions])} minutes={d.draftedMinutes} label="Approve" testId="time-draft-approve-day" />
+      <TimeDraftApprove {ctx} target={draftTarget(`day:${d.day}`)} entries={d.approvable} minutes={d.draftedMinutes} label="Approve" testId="time-draft-approve-day" />
       {#each d.entries as w (w.id)}
         <TimeEntry {ctx} worklog={w} worth={worth(w.issue, w.spent_seconds)} open={openIssue === w.issue} {onOpenTicket} {onChange} onMenu={onEntryMenu} />
       {:else}

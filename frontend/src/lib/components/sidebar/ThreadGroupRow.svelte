@@ -32,8 +32,8 @@
     group: ThreadGroup;
     pane: ThreadPane | null;
     expanded: boolean;
-    /** Top-level member thread ids, in render order. The count is this length. */
-    memberThreadIds: readonly string[];
+    /** How many top-level members the group has. */
+    memberCount: number;
     /**
      * True while a droppable thread hovers this group — including over one of
      * its member rows, which is why the state is owned by ProjectThreadList
@@ -58,7 +58,7 @@
     group,
     pane,
     expanded,
-    memberThreadIds,
+    memberCount,
     dropActive = false,
     onDropTargetChange,
     status = null,
@@ -68,7 +68,6 @@
   let ctxOpen = $state(false);
   let ctxMounted = $state(false);
 
-  let memberCount = $derived(memberThreadIds.length);
   // A group row is always top-level; its chevron centres on the pin column.
   const rowPaddingLeftPx = GROUP_ROW_PADDING_LEFT_PX;
   // Rename, new-thread and the menu's rows all write on the project's

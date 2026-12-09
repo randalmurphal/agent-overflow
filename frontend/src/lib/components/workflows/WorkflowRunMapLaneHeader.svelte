@@ -46,7 +46,7 @@
       'flex items-baseline gap-1.5',
       stacked ? 'justify-start' : 'justify-center',
       folded ? 'whitespace-nowrap' : 'flex-wrap',
-    ].filter(Boolean).join(' ')}
+    ]}
   >
     {#if isNow}
       <span class="shrink-0 text-[0.625rem] font-semibold tracking-wider text-accent">now ▸</span>
@@ -68,7 +68,7 @@
         // the hard summary budget instead (§6, text).
         folded ? 'whitespace-nowrap' : 'min-w-0 break-words',
         chip.struck ? 'line-through' : '',
-      ].filter(Boolean).join(' ')}
+      ]}
       disabled={!chip.threadId || chip.placement !== null}
       title={chip.placement ? `${lane.title} · ${placedThreadReason(chip.placement)}` : lane.title}
       onclick={() => onOpenThread(chip.threadId)}

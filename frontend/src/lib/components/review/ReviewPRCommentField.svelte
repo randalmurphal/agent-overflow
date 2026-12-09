@@ -17,6 +17,13 @@
 
   const writes = $derived(review.sentComments);
   const body = $derived(writes.prCommentBody);
+  const primary = $derived({
+    label: 'Comment now',
+    run: () => writes.postPRComment(),
+    disabled: body.trim() === '' || review.nowWithheldReason !== null,
+    title: review.nowWithheldReason ?? undefined,
+    testid: 'review-pr-comment-now',
+  });
 </script>
 
 <div class="mt-4 pl-10" data-testid="review-pr-comment">
@@ -26,13 +33,7 @@
       {body}
       onBodyChange={(next) => writes.setPRCommentBody(next)}
       placeholder="Comment…"
-      primary={{
-        label: 'Comment now',
-        run: () => writes.postPRComment(),
-        disabled: body.trim() === '' || review.nowWithheldReason !== null,
-        title: review.nowWithheldReason ?? undefined,
-        testid: 'review-pr-comment-now',
-      }}
+      {primary}
       onCancel={() => writes.setPRCommentOpen(false)}
       pending={review.commentWritePending(commentWriteKey.prComment)}
       error={review.commentWriteError(commentWriteKey.prComment)}

@@ -24,6 +24,7 @@
   let shouldRenderCommandShell = $derived(item.payloadKind === 'command_output');
   let isRunning = $derived(item.status === 'running' || item.status === 'streaming');
   let time = $derived(formatTimeOfDay(item.createdAt));
+  let timestampMeta = $derived({ testId: 'terminal-interaction-time', value: item.createdAt, label: time });
   let rowLabel = $derived.by(() => {
     if (isRunning) return 'Waiting for background terminal';
     return terminalInteractionLabelFromSummary(item.summary) || 'Waited for background terminal';
@@ -51,7 +52,7 @@
     {#snippet actions()}
       <ToolHeaderMeta
         statusSlotTestId="terminal-interaction-status-slot"
-        timestamp={{ testId: 'terminal-interaction-time', value: item.createdAt, label: time }}
+        timestamp={timestampMeta}
       >
         {#snippet status()}<ToolRowStatusIndicator {item} state={isRunning ? 'running' : null} testId="terminal-interaction-status" />{/snippet}
       </ToolHeaderMeta>

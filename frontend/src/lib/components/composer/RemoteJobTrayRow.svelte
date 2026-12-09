@@ -81,6 +81,7 @@
         : rowErrorForStatus(statusItem.status, 'Remote job failed'),
   );
   let durationLabel = $derived(task.elapsedMs === null ? '' : formatElapsed(task.elapsedMs));
+  let durationMeta = $derived({ testId: 'remote-job-tray-row-duration', label: durationLabel });
   let describes = $derived(computerName ? `${command} (${computerName})` : command);
 
   // A tray expansion owns one bounded log window. Closing it releases the
@@ -169,7 +170,7 @@
     {#snippet actions()}
       <ToolHeaderMeta
         statusSlotTestId="remote-job-tray-row-status-slot"
-        duration={{ testId: 'remote-job-tray-row-duration', label: durationLabel }}
+        duration={durationMeta}
         actions={stopAction}
       >
         {#snippet status()}
