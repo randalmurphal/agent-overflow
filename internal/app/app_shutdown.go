@@ -98,7 +98,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// and race teardown. transport.Server.Shutdown is idempotent (stopOnce),
 	// so a later main.go call lands as a no-op.
 	if srv := a.transportServer.Load(); srv != nil {
-		drainCtx, cancel := contextWithTimeout(ctx, transportShutdownDrainTimeout)
+		drainCtx, cancel := context.WithTimeout(ctx, transportShutdownDrainTimeout)
 		// Note: we call this BEFORE flipping shuttingDown so any RPCs
 		// already mid-flight finish through the existing handlers; new
 		// RPCs that arrive after Shutdown is wired bounce off the
@@ -183,6 +183,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.updater.Shutdown()
 	}
 	a.codexThreadService().Close()
+	// MCP OAuth polls, Codex reloads and workspace sign-ins, and thread
+	// title generations, end on the app context cancelled above; each
+	// writes rows or emits, so they are joined here.
+	a.mcpService().Close()
+	a.threadTitleApplication().Close()
 	// The auto-switch worker switches accounts, reads usage and queues
 	// continues into threads; appCtx is cancelled, so it is returning or
 	// finishing one bounded step.
@@ -275,12 +280,12 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// attached to in-flight turns should land before the sessions
 	// holding those turns go away.
 	if a.replay != nil {
-		replayCtx, cancel := contextWithTimeout(ctx, replayShutdownTimeout)
+		replayCtx, cancel := context.WithTimeout(ctx, replayShutdownTimeout)
 		record("close replay manager", a.replay.Shutdown(replayCtx))
 		cancel()
 	}
 	if a.telemetry != nil {
-		otelCtx, cancel := contextWithTimeout(ctx, telemetryShutdownTimeout)
+		otelCtx, cancel := context.WithTimeout(ctx, telemetryShutdownTimeout)
 		record("shutdown telemetry", a.telemetry.Shutdown(otelCtx))
 		cancel()
 	}
@@ -292,7 +297,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// is racing in — close a session the Shutdown closer doesn't know
 	// about. stopIdleSessionReaper is idempotent and blocks until the
 	// goroutine returns.
-	a.remoteWatchWG.Wait()
+	a.remoteWatchWG.Close()
 	// Before the request work is joined: an idle close hands the requests
 	// it took back to a settlement goroutine.
 	a.stopIdleSessionReaper()
@@ -310,7 +315,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.stopMemoryReports()
 	// The project identity refresh writes project rows. appCtx is already
 	// cancelled, which kills its git read and stops the pass unrecorded.
-	a.projectIdentityWG.Wait()
+	a.projectIdentityWG.Close()
 	// The startup probe's retry loop adopts accounts and writes the catalog
 	// record; appCtx is cancelled, so it is waking to exit or finishing one
 	// bounded probe. Close also refuses a probe a late boot step starts.
@@ -422,7 +427,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// provider connections.
 	var sessionErrs []error
 	a.configReconnectLoops.Stop()
-	reconnectCtx, cancelReconnect := context.WithTimeout(context.Background(), sessionShutdownTimeout)
+	// Detached from ctx: these watchers get their whole budget whatever
+	// is left of the caller's.
+	reconnectCtx, cancelReconnect := context.WithTimeout(context.WithoutCancel(ctx), sessionShutdownTimeout)
 	if a.configReconnectLoops.WaitContext(reconnectCtx) != nil {
 		sessionErrs = append(sessionErrs, fmt.Errorf("config reconnect watchers did not finish within %s", sessionShutdownTimeout))
 	}
@@ -509,7 +516,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		a.remoteJobs.Close()
 		record("close remote commands", nil)
 	}
-	a.remoteMCP.wg.Wait()
+	a.remoteMCP.wg.Close()
 	record("close remote MCP server", a.remoteMCPServer().Close())
 	// The boot-time thread search index writes FTS rows straight into
 	// SQLite, so it joins before Step 9's store close. The build is
@@ -576,8 +583,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// genuinely stuck behind a SQL lock, no amount of extra waiting will
 	// help and shutdown should proceed.
 	if a.triageRouter() != nil {
-		settleCtx, settleCancel := contextWithTimeout(ctx, 5*time.Second)
+		settleCtx, settleCancel := context.WithTimeout(ctx, 5*time.Second)
 		drained := make(chan struct{})
+		// A root, not joined: a settle stuck past the cap is abandoned so
+		// shutdown proceeds, and this waiter with it.
 		go func() {
 			a.triageRouter().WaitForPendingSettles()
 			a.triageRouter().DrainWireItemRefresh()
@@ -634,24 +643,12 @@ func (a *App) drainTriage(ctx context.Context, timeout time.Duration) error {
 	if a.triageRouter() == nil {
 		return nil
 	}
-	drainCtx, cancel := contextWithTimeout(ctx, timeout)
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := a.triageRouter().Wait(drainCtx); err != nil {
 		return fmt.Errorf("drain triage (timeout %s): %w", timeout, err)
 	}
 	return nil
-}
-
-// contextWithTimeout derives a child context bounded by whichever is
-// tighter: the parent's remaining deadline or the subsystem's own timeout.
-// A nil parent behaves like context.Background — this keeps the test path
-// (which passes context.Background directly) and the Wails path (which has
-// the parent cancelled mid-shutdown) both working.
-func contextWithTimeout(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
-	if parent == nil {
-		parent = context.Background()
-	}
-	return context.WithTimeout(parent, timeout)
 }
 
 // ErrShutdownNotOwned refuses ShutdownBackend on a boot that owns its own
@@ -689,6 +686,7 @@ func (a *App) ShutdownBackend() error {
 	if request == nil {
 		return ErrShutdownNotOwned
 	}
+	// A root, not joined: it runs the shutdown that would join it.
 	go func() {
 		if err := request(); err != nil {
 			log.Printf("app: authenticated backend shutdown: %v", err)
@@ -703,6 +701,8 @@ func (a *App) ShutdownBackend() error {
 // joined first, so Shutdown never tears down beside it.
 func (a *App) ServiceShutdown() error {
 	a.stopAsyncStart()
+	// A root: the Wails hook has no caller context, and each step bounds
+	// itself.
 	return a.Shutdown(context.Background())
 }
 

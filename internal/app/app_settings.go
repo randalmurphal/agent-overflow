@@ -314,7 +314,7 @@ func (a *App) GetModelsForProvider(providerName string) (provider.ModelCatalog, 
 // Agent profiles, spawns and text generation resolve a model family from
 // it; it reads no usage ledger.
 func (a *App) modelCatalog(providerName string) (provider.ModelCatalog, error) {
-	return a.modelCatalogContext(context.Background(), providerName)
+	return a.modelCatalogContext(a.lifeCtx(), providerName)
 }
 
 func (a *App) modelCatalogContext(ctx context.Context, providerName string) (provider.ModelCatalog, error) {

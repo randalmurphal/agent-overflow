@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"sync"
 	"time"
 )
@@ -122,7 +123,25 @@ func (c *Core) defaultBranchName(cwd string) (string, error) {
 // same window forgeDetectionTTL already accepts for the classification
 // derived from it.
 func (c *Core) originRemote(cwd string) originIdentity {
-	key := c.repoMetaKey(cwd)
+	return c.cachedOriginRemote(cwd, c.repoMetaKey, c.readOriginRemote)
+}
+
+// originRemoteContext is originRemote with ctx as the owner of its git
+// reads: cancelling ctx kills them.
+func (c *Core) originRemoteContext(ctx context.Context, cwd string) originIdentity {
+	return c.cachedOriginRemote(cwd,
+		func(cwd string) string {
+			key, err := c.CommonDirContext(ctx, cwd)
+			if err != nil {
+				return ""
+			}
+			return key
+		},
+		func(cwd string) originIdentity { return c.readOriginRemoteContext(ctx, cwd) })
+}
+
+func (c *Core) cachedOriginRemote(cwd string, metaKey func(string) string, read func(string) originIdentity) originIdentity {
+	key := metaKey(cwd)
 	now := c.nowFn()
 	var metaEpoch uint64
 	if key != "" {
@@ -133,7 +152,7 @@ func (c *Core) originRemote(cwd string) originIdentity {
 		metaEpoch, endRead = c.beginRepoMetaRead(key)
 		defer endRead()
 	}
-	origin := c.readOriginRemote(cwd)
+	origin := read(cwd)
 	if origin.known && key != "" && c.repoMetaEpochCurrent(key, metaEpoch) && c.commonDirMatches(cwd, key) {
 		repoMetaPut(&c.repoMetaMu, &c.repoMetaEpochs, metaEpoch, c.originCache, key, origin, now)
 	}

@@ -195,7 +195,7 @@ func (a *App) spawnShape(threadID string, place subThreadPlace, defaults threadt
 			shape.Providers = append(shape.Providers, name)
 		}
 	}
-	roster, err := a.threadTools().Roster(context.Background())
+	roster, err := a.threadTools().Roster(a.lifeCtx())
 	if err != nil {
 		log.Printf("thread tools: agent profiles for the guide of %s: %v", threadID, err)
 		return shape

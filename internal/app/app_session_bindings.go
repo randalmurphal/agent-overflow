@@ -214,7 +214,7 @@ func (a *App) sendClientMessage(ctx context.Context, threadID string, content st
 //ao:scope threads:operate
 //ao:budget 90s
 func (a *App) InterruptTurn(threadID string, confirmedAgents []string) error {
-	_, err := a.interruptTurnAtIndex(context.Background(), threadID, anyOpenTurn, stopByUser(confirmedAgents))
+	_, err := a.interruptTurnAtIndex(a.lifeCtx(), threadID, anyOpenTurn, stopByUser(confirmedAgents))
 	return err
 }
 
@@ -264,7 +264,9 @@ func (a *App) AutoResumeThread(threadID string) error {
 // stopMarkThreadReads has begun it starts nothing.
 func (a *App) markThreadFocused(threadID string) {
 	a.markThreadRead.wg.Go(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), markThreadReadTimeout)
+		// Detached: shutdown joins the stamp (Step 3g) after it cancels the
+		// app context, and the write is bounded by its own timeout.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifeCtx()), markThreadReadTimeout)
 		defer cancel()
 		row, changed, err := a.store.MarkThreadReadNow(ctx, threadID)
 		if errors.Is(err, store.ErrThreadReadRefused) {
@@ -350,7 +352,7 @@ func (a *App) ReconnectSession(threadID string) error {
 	if err := a.stopSessionForRestart(threadID); err != nil {
 		return err
 	}
-	return a.startSession(context.Background(), threadID)
+	return a.startSession(a.lifeCtx(), threadID)
 }
 
 // reconnectSessionLocked is the reconnect body for callers that already
@@ -368,8 +370,8 @@ func (a *App) reconnectSessionLocked(ctx context.Context, threadID string) error
 	defer a.releaseReconnect(threadID)
 	// Bound the stop half by ctx when a shutdown-aware caller (such as
 	// reconnectDeadSession) passes a cancellable ctx, so a contended mutation
-	// lock unblocks before SQLite closes. Manual ReconnectSession passes
-	// context.Background(), keeping its stop uncancellable as before.
+	// lock unblocks before SQLite closes. Manual ReconnectSession's stop
+	// (stopSessionForRestart) runs detached, uncancellable as before.
 	if err := a.stopSessionForRestartCtx(ctx, threadID); err != nil {
 		return err
 	}
@@ -412,7 +414,7 @@ func (a *App) releaseReconnect(threadID string) {
 // in-flight start with any concurrent caller. ctx bounds only the JOIN — the
 // wait for somebody else's start — never the spawn itself; see
 // runRegisteredSessionStart. Callers with no cancellation of their own pass
-// context.Background().
+// the app context.
 func (a *App) startSession(ctx context.Context, threadID string) error {
 	_, err := a.startRegisteredSession(ctx, threadID)
 	return err
@@ -479,7 +481,7 @@ func (a *App) stopSessionLocked(threadID string) error {
 // a session dies (teardownAndCloseSessionRestoringQueue). Caller holds the
 // thread action lock.
 func (a *App) stopSessionForRestart(threadID string) error {
-	return a.stopSessionForRestartCtx(context.Background(), threadID)
+	return a.stopSessionForRestartCtx(context.WithoutCancel(a.lifeCtx()), threadID)
 }
 
 func (a *App) stopSessionForRestartCtx(ctx context.Context, threadID string) error {

@@ -125,7 +125,7 @@ func (c *Core) lookupOpenPR(ctx context.Context, cwd, branch string) (string, in
 	// Slow path: ask the forge. Capture the origin and forge actually
 	// dispatched so a host-config switch while the request is in flight cannot
 	// cache or observe the old forge's PR under the new forge.
-	dispatchedForge := c.DetectForge(cwd)
+	dispatchedForge := c.detectForgeContext(ctx, cwd)
 	dispatchedOrigin := c.cachedOrigin(cwd)
 	url, number, lookupError := "", 0, ""
 	var open *GitPR

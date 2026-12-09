@@ -430,9 +430,7 @@ func (a *App) deliverOwnerOps(ops []store.OwnerOp, targets map[string]store.Thre
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, ownerOpInlineFanOut)
 	for i, op := range ops {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			select {
 			case limit <- struct{}{}:
 				defer func() { <-limit }()
@@ -440,7 +438,7 @@ func (a *App) deliverOwnerOps(ops []store.OwnerOp, targets map[string]store.Thre
 			case <-ctx.Done():
 				attempts[i] = ownerOpAttempt{}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	names := a.remoteComputerNames()

@@ -248,6 +248,8 @@ func (a *App) restartWhenIdle(ctx context.Context, cancel context.CancelFunc, ha
 		return a.handOffRestartToUpdate(ctx, cancel, handoff)
 	}
 	a.publishRestartWaiting(wait)
+	// A root: stopRestartUpdate joins its wait through done, and the
+	// handoff after it quits this process, so nothing joins the rest.
 	go a.waitThenRestartToUpdate(ctx, cancel, handoff, wait, done)
 	return nil
 }

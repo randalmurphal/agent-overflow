@@ -766,7 +766,7 @@ func (a *App) initObservability(ctx context.Context, dbDir string) error {
 		RootDir: filepath.Join(dbDir, "replay"),
 		Enabled: settingsSnapshot.ObservabilityEventLogEnabled,
 		DropHook: func() {
-			telemetryMetrics.ReplayEventsDropped.Add(context.Background(), 1)
+			telemetryMetrics.ReplayEventsDropped.Add(a.lifeCtx(), 1)
 		},
 	})
 	return nil

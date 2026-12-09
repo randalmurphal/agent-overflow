@@ -215,7 +215,7 @@ func (h *harnessHost) BrowserPressKey(threadID, pageID string, chord keybindings
 	if err != nil {
 		return err
 	}
-	return h.app.browser.manager.HarnessPressKey(context.Background(), access, appbrowser.PageID(pageID), chord)
+	return h.app.browser.manager.HarnessPressKey(h.app.lifeCtx(), access, appbrowser.PageID(pageID), chord)
 }
 
 func (h *harnessHost) BrowserScroll(threadID, pageID string, x, y float64) error {
@@ -226,7 +226,7 @@ func (h *harnessHost) BrowserScroll(threadID, pageID string, x, y float64) error
 	if err != nil {
 		return err
 	}
-	_, err = h.app.browser.manager.Scroll(context.Background(), access, appbrowser.PageID(pageID), "", x, y)
+	_, err = h.app.browser.manager.Scroll(h.app.lifeCtx(), access, appbrowser.PageID(pageID), "", x, y)
 	return err
 }
 
@@ -238,6 +238,10 @@ func (h *harnessHost) BrowserScreenshot(threadID, pageID string) (_ []byte, err 
 	if err != nil {
 		return nil, err
 	}
+	ctx := h.app.lifeCtx()
+	// The restore puts the thread's pane back even when the capture was
+	// cut short.
+	restoreCtx := context.WithoutCancel(ctx)
 	manager := h.app.browser.manager
 	previous := manager.CompanionState(access.Caller())
 	// Untied: the deferred restore below detaches it before this returns.
@@ -251,13 +255,13 @@ func (h *harnessHost) BrowserScreenshot(threadID, pageID string) (_ []byte, err 
 		var restoreErr error
 		if previous.Visible != nil && *previous.Visible {
 			visible := true
-			_, restoreErr = manager.Visibility(context.Background(), access, &visible, appbrowser.PageID(previous.ActivePageID))
+			_, restoreErr = manager.Visibility(restoreCtx, access, &visible, appbrowser.PageID(previous.ActivePageID))
 		} else {
 			if previous.ActivePageID != "" {
-				restoreErr = manager.ActivateCompanionPage(context.Background(), access, appbrowser.PageID(previous.ActivePageID))
+				restoreErr = manager.ActivateCompanionPage(restoreCtx, access, appbrowser.PageID(previous.ActivePageID))
 			}
 			visible := false
-			_, hideErr := manager.Visibility(context.Background(), access, &visible, "")
+			_, hideErr := manager.Visibility(restoreCtx, access, &visible, "")
 			restoreErr = errors.Join(restoreErr, hideErr)
 		}
 		manager.DetachPane(appbrowser.MountID(mount.ID))
@@ -277,10 +281,10 @@ func (h *harnessHost) BrowserScreenshot(threadID, pageID string) (_ []byte, err 
 		return nil, err
 	}
 	visible := true
-	if _, err := manager.Visibility(context.Background(), access, &visible, appbrowser.PageID(pageID)); err != nil {
+	if _, err := manager.Visibility(ctx, access, &visible, appbrowser.PageID(pageID)); err != nil {
 		return nil, err
 	}
-	return manager.Screenshot(context.Background(), access, appbrowser.ScreenshotOptions{PageID: appbrowser.PageID(pageID)})
+	return manager.Screenshot(ctx, access, appbrowser.ScreenshotOptions{PageID: appbrowser.PageID(pageID)})
 }
 
 func (h *harnessHost) CreateProject(path string) (store.Project, error) {
@@ -291,7 +295,7 @@ func (h *harnessHost) CreateThread(options harnessrpc.ThreadOptions) (store.Thre
 	// The harness RPC is its own screenless caller, so the created thread
 	// carries no device attribution — the same answer a script driving the
 	// app locally should get.
-	return h.app.createThread(context.Background(), CreateThreadOptions{
+	return h.app.createThread(h.app.lifeCtx(), CreateThreadOptions{
 		ProjectID:   options.ProjectID,
 		Title:       options.Title,
 		Provider:    options.Provider,
@@ -350,7 +354,7 @@ func (h *harnessHost) BroadcastThreadRow(threadID string) {
 }
 
 func (h *harnessHost) StartSession(threadID string) error {
-	return h.app.startSessionTakingLock(context.Background(), threadID)
+	return h.app.startSessionTakingLock(h.app.lifeCtx(), threadID)
 }
 
 func (h *harnessHost) StopSession(threadID string) error {
@@ -498,7 +502,7 @@ func (h *harnessHost) RequireWorkflowEngine() error {
 
 func (h *harnessHost) ResolveProjectWorkflow(projectID, workflowID string) error {
 	_, definitions := workflowSources(h.app.store, h.dataDir)
-	_, err := definitions.Resolve(context.Background(), store.WorkItem{
+	_, err := definitions.Resolve(h.app.lifeCtx(), store.WorkItem{
 		ProjectID:     projectID,
 		WorkflowID:    workflowID,
 		WorkflowScope: string(def.ScopeProject),

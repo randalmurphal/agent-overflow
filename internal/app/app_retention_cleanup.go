@@ -72,6 +72,8 @@ func (a *App) startRetentionCleanup() {
 		return
 	}
 
+	// Stays a raw goroutine: the session runtime's StartRetentionCleanup,
+	// RetentionCleanupDone and StopRetentionCleanup own its join.
 	go func() {
 		defer a.sessionManager().runtime.RetentionCleanupDone()
 		if !a.awaitRetentionSettled(stop) {

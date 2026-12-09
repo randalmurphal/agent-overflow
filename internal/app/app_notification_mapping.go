@@ -416,7 +416,7 @@ func (a *App) drainNotifications(ctx context.Context, timeout time.Duration) err
 
 // drainSerialQueue waits for a queue to empty, up to timeout.
 func drainSerialQueue(ctx context.Context, queue *serialqueue.Queue, timeout time.Duration) error {
-	drainCtx, cancel := contextWithTimeout(ctx, timeout)
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return queue.WaitContext(drainCtx)
 }

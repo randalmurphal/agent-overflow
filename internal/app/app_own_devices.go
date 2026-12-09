@@ -471,8 +471,10 @@ func (a *App) AcceptOwnDeviceIntroduction(ctx context.Context, link string) erro
 	return e
 }
 
+// MintLocalOwnDeviceIntroduction mints as this machine: the app context
+// carries no caller principal.
 func MintLocalOwnDeviceIntroduction(a *App, key string) (PairingInvite, error) {
-	return a.MintOwnDeviceIntroduction(context.Background(), key)
+	return a.MintOwnDeviceIntroduction(a.lifeCtx(), key)
 }
 func ownMemberClass(m OwnDeviceMember) identity.DeviceClass {
 	if m.DeviceClass != "" {
@@ -497,7 +499,7 @@ func (a *App) ownPairingAdmin(ctx context.Context) error {
 // The read and the apply sit under one hold of networkApply, so a save from
 // the settings screen cannot land between them and be overwritten.
 func (a *App) ensureOwnDeviceHosting() error {
-	_, err := a.patchNetworkSettings(context.Background(), func(s *network.Settings) { s.BindAll = true })
+	_, err := a.patchNetworkSettings(a.lifeCtx(), func(s *network.Settings) { s.BindAll = true })
 	return err
 }
 

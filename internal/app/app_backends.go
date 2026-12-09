@@ -145,10 +145,10 @@ func (a *App) CheckBackendRoutes(ctx context.Context, id string) ([]BackendRoute
 // leaving a goroutine holding a pinned TLS transport open for ten
 // minutes. Its outcome is announced on backend:attach.
 func (a *App) awaitAttachment(attachment BackendAttachment) {
-	go func() {
+	a.bgLoops.Go(func() {
 		// The outcome is announced and logged by settleAttachment.
 		_ = a.settleAttachment(a.lifeCtx(), attachment)
-	}()
+	})
 }
 
 // settleAttachment waits for one confirmation and announces how it ended,

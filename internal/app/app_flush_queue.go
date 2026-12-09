@@ -221,7 +221,7 @@ func (a *App) flushDispatchCancelContext() context.Context {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
 	if a.flushDispatch.dispatchCtx == nil {
-		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(a.lifeCtx())
+		a.flushDispatchCtxLocked()
 		if a.flushDispatch.stopped || a.shuttingDown.Load() {
 			a.flushDispatch.dispatchCancel()
 		}
@@ -233,12 +233,33 @@ func (a *App) flushRestoreContext() context.Context {
 	a.flushDispatch.mu.Lock()
 	defer a.flushDispatch.mu.Unlock()
 	if a.flushDispatch.restoreCtx == nil {
-		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.Background())
+		a.flushRestoreCtxLocked()
 		if a.flushDispatch.restoreAborted.Load() {
 			a.flushDispatch.restoreCancel()
 		}
 	}
 	return a.flushDispatch.restoreCtx
+}
+
+// flushDispatchCtxLocked makes the dispatch context, a child of the app
+// context, when none exists, and returns its cancel. Caller holds
+// flushDispatch.mu.
+func (a *App) flushDispatchCtxLocked() context.CancelFunc {
+	if a.flushDispatch.dispatchCtx == nil {
+		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(a.lifeCtx())
+	}
+	return a.flushDispatch.dispatchCancel
+}
+
+// flushRestoreCtxLocked makes the restore context when none exists, and
+// returns its cancel. It is detached from the app context, which Step 1b
+// cancels while restores still save cancelled direct sends; only
+// drainFlushDispatch ends it. Caller holds flushDispatch.mu.
+func (a *App) flushRestoreCtxLocked() context.CancelFunc {
+	if a.flushDispatch.restoreCtx == nil {
+		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.WithoutCancel(a.lifeCtx()))
+	}
+	return a.flushDispatch.restoreCancel
 }
 
 // cancelFlushDispatch cancels lock waits for flush dispatch and stale-handoff
@@ -250,10 +271,7 @@ func (a *App) cancelFlushDispatch() {
 		return
 	}
 	a.flushDispatch.mu.Lock()
-	if a.flushDispatch.dispatchCtx == nil {
-		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(context.Background())
-	}
-	cancel := a.flushDispatch.dispatchCancel
+	cancel := a.flushDispatchCtxLocked()
 	a.flushDispatch.mu.Unlock()
 	cancel()
 }
@@ -768,14 +786,8 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 	a.flushDispatch.mu.Lock()
 	a.flushDispatch.stopped = true
 	a.flushDispatch.wg.Stop()
-	if a.flushDispatch.dispatchCtx == nil {
-		a.flushDispatch.dispatchCtx, a.flushDispatch.dispatchCancel = context.WithCancel(context.Background())
-	}
-	dispatchCancel := a.flushDispatch.dispatchCancel
-	if a.flushDispatch.restoreCtx == nil {
-		a.flushDispatch.restoreCtx, a.flushDispatch.restoreCancel = context.WithCancel(context.Background())
-	}
-	restoreCancel := a.flushDispatch.restoreCancel
+	dispatchCancel := a.flushDispatchCtxLocked()
+	restoreCancel := a.flushRestoreCtxLocked()
 	a.flushDispatch.mu.Unlock()
 
 	dispatchCancel()
@@ -819,9 +831,6 @@ func (a *App) drainFlushDispatch(ctx context.Context, timeout time.Duration) err
 // drainFlushDispatch waits for every admitted SQLite restore before
 // store.Close().
 func (a *App) beginActiveStoreRestore(ctx context.Context, rejectOnShuttingDown bool) (func(), bool) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	a.flushDispatch.mu.Lock()
 	if a.flushDispatch.restoreAborted.Load() ||
 		(rejectOnShuttingDown && ctx.Done() != nil && a.shuttingDown.Load()) ||
@@ -856,9 +865,6 @@ func (a *App) closeStoreRestoreGate(ctx context.Context) {
 // proceeding, logging if work runs past ctx's deadline (mirroring
 // transport.Server.joinHandlers).
 func (a *App) joinWorkGroup(ctx context.Context, wg *workgroup.Group, label string) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	err := wg.WaitContext(ctx)
 	if err == nil {
 		return
@@ -921,7 +927,7 @@ func (a *App) waitFlushDispatch(ctx context.Context, timeout time.Duration) erro
 	if a == nil {
 		return nil
 	}
-	drainCtx, cancel := contextWithTimeout(ctx, timeout)
+	drainCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	return a.flushDispatch.wg.WaitContext(drainCtx)
 }
@@ -2280,11 +2286,13 @@ func (a *App) registerQueueItem(
 		if injected.appWritten {
 			lock = a.threadApplication().LockDeliverable
 		}
-		lockCtx := context.Background()
+		// Detached from the app context, which shutdown cancels before
+		// the session closes whose queue writes this serves.
+		lockCtx := context.WithoutCancel(a.lifeCtx())
 		var cancelLock context.CancelFunc
 		if injected.allowDuringShutdown {
 			if a.shuttingDown.Load() {
-				lockCtx, cancelLock = context.WithTimeout(context.Background(), sessionShutdownTimeout)
+				lockCtx, cancelLock = context.WithTimeout(lockCtx, sessionShutdownTimeout)
 			} else {
 				lockCtx = a.flushDispatchCancelContext()
 			}

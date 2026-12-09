@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"errors"
 	"log"
 	"path/filepath"
@@ -136,7 +135,8 @@ func (a *App) syncPeerSessionName(threadID string) {
 		// row and a project row to find that out.
 		return
 	}
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	ctx := a.lifeCtx()
+	unlock, err := a.threadApplication().LockMutable(ctx, threadID)
 	if err != nil {
 		return
 	}
@@ -154,7 +154,7 @@ func (a *App) syncPeerSessionName(threadID string) {
 	if a.triageRouter() != nil && a.triageRouter().OpenTurnIndex(threadID) >= 0 {
 		return
 	}
-	if err := sess.Claude.RenamePeerSession(context.Background(), wanted); err != nil {
+	if err := sess.Claude.RenamePeerSession(ctx, wanted); err != nil {
 		if errors.Is(err, claude.ErrPeerRenameUnavailable) {
 			// Cross-session messaging is off for this session. Expected,
 			// and the overwhelmingly common case.
@@ -168,9 +168,11 @@ func (a *App) syncPeerSessionName(threadID string) {
 // goroutine. Used from the provider event fan-out, which runs on the
 // thread's event worker: the rename writes to that session's stdin, and a
 // write that blocks would stall the worker and, once its queue fills, the
-// loop that drains the session's output.
+// loop that drains the session's output. Joined with the app's background
+// work; one asked for after shutdown began is skipped, since the session is
+// about to close.
 func (a *App) syncPeerSessionNameAsync(threadID string) {
-	go a.syncPeerSessionName(threadID)
+	a.bgLoops.Go(func() { a.syncPeerSessionName(threadID) })
 }
 
 // threadPeerInboxLive reports whether the thread's live session actually

@@ -247,7 +247,7 @@ func (a *App) OpenPRDiff(ctx context.Context, ws WorkspaceRef, pr gitops.PRRefer
 		return ReviewDiffOpened{}, err
 	}
 	const action = "open PR diff"
-	workspace, err := a.prRevisionWorkspace(action, ws, pr, rev, userInitiated)
+	workspace, err := a.prRevisionWorkspace(ctx, action, ws, pr, rev, userInitiated)
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
@@ -263,11 +263,12 @@ func (a *App) OpenPRDiff(ctx context.Context, ws WorkspaceRef, pr gitops.PRRefer
 //
 //ao:scope git:operate
 func (a *App) ListPRCommits(ws WorkspaceRef, pr gitops.PRReference, rev gitops.PRRevision, userInitiated bool) (BranchCommitList, error) {
-	workspace, err := a.prRevisionWorkspace("list PR commits", ws, pr, rev, userInitiated)
+	ctx := a.lifeCtx()
+	workspace, err := a.prRevisionWorkspace(ctx, "list PR commits", ws, pr, rev, userInitiated)
 	if err != nil {
 		return BranchCommitList{}, err
 	}
-	return gitdiff.ListCommitsRange(context.Background(), workspace, rev.BaseSHA, rev.HeadSHA)
+	return gitdiff.ListCommitsRange(ctx, workspace, rev.BaseSHA, rev.HeadSHA)
 }
 
 // OpenPRCommitDiff opens the patch of a contiguous run of the PR's commits
@@ -286,7 +287,7 @@ func (a *App) OpenPRCommitDiff(ctx context.Context, ws WorkspaceRef, pr gitops.P
 		return ReviewDiffOpened{}, err
 	}
 	const action = "open PR commit diff"
-	workspace, err := a.prRevisionWorkspace(action, ws, pr, rev, userInitiated)
+	workspace, err := a.prRevisionWorkspace(ctx, action, ws, pr, rev, userInitiated)
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
@@ -299,12 +300,12 @@ func (a *App) OpenPRCommitDiff(ctx context.Context, ws WorkspaceRef, pr gitops.P
 // workspace, which must be a git repository. Every PR a review pane shows
 // comes from its workspace's git status, so the clone always exists; a
 // resolution failure is the caller's to see.
-func (a *App) prCloneWorkspace(action string, ws WorkspaceRef) (string, error) {
+func (a *App) prCloneWorkspace(ctx context.Context, action string, ws WorkspaceRef) (string, error) {
 	workspace, err := a.reviewWorkspace(action, ws)
 	if err != nil {
 		return "", err
 	}
-	isRepo, err := gitdiff.IsGitRepository(context.Background(), workspace)
+	isRepo, err := gitdiff.IsGitRepository(ctx, workspace)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", action, err)
 	}
@@ -320,7 +321,7 @@ func (a *App) prCloneWorkspace(action string, ws WorkspaceRef) (string, error) {
 // fetch ask for credentials, and only then does a failure arm the PR pump's
 // retry (notePRReadFailed), so an automatic read that fails cannot chain
 // into another one on every poll.
-func (a *App) prRevisionWorkspace(action string, ws WorkspaceRef, pr gitops.PRReference, rev gitops.PRRevision, userInitiated bool) (string, error) {
+func (a *App) prRevisionWorkspace(ctx context.Context, action string, ws WorkspaceRef, pr gitops.PRReference, rev gitops.PRRevision, userInitiated bool) (string, error) {
 	if a.shuttingDown.Load() {
 		return "", ErrShuttingDown
 	}
@@ -330,7 +331,7 @@ func (a *App) prRevisionWorkspace(action string, ws WorkspaceRef, pr gitops.PRRe
 	if err := rev.Validate(); err != nil {
 		return "", err
 	}
-	workspace, err := a.prCloneWorkspace(action, ws)
+	workspace, err := a.prCloneWorkspace(ctx, action, ws)
 	if err != nil {
 		return "", err
 	}

@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -33,7 +32,7 @@ func (a *App) forkSource(op, sourceThreadID string) (store.Thread, error) {
 // a delete claimed or committed as store.ErrThreadDeleting: a claimed one
 // is refused as being deleted, since its delete may yet be refused.
 func (a *App) checkForkSource(op, sourceThreadID string) error {
-	if _, err := a.admitPersonOperation(context.Background(), sourceThreadID); err != nil {
+	if _, err := a.admitPersonOperation(a.lifeCtx(), sourceThreadID); err != nil {
 		return err
 	}
 	err := a.threadApplication().CheckMutable(sourceThreadID)

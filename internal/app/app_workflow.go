@@ -1,7 +1,6 @@
 package app
 
 import (
-	"agent-overflow/internal/workflow/catalog"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -12,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/workflow/catalog"
 
 	"github.com/google/uuid"
 
@@ -493,7 +494,7 @@ func (a *App) WorkflowResumeItem(ctx context.Context, itemID, targetPhase string
 			unlock()
 			return fmt.Errorf("resume workflow takeover %s: the steering turn must yield first", itemID)
 		}
-		if err := a.workflowApplication().BeginTakeoverTransition(context.Background(), itemID, phase.ThreadID); err != nil {
+		if err := a.workflowApplication().BeginTakeoverTransition(ctx, itemID, phase.ThreadID); err != nil {
 			unlock()
 			return err
 		}
@@ -545,7 +546,7 @@ func (a *App) WorkflowCompleteTakeover(itemID string) error {
 		unlock()
 		return fmt.Errorf("complete workflow takeover %s: runner unavailable", itemID)
 	}
-	if err := a.workflowApplication().BeginTakeoverTransition(context.Background(), itemID, threadID); err != nil {
+	if err := a.workflowApplication().BeginTakeoverTransition(a.lifeCtx(), itemID, threadID); err != nil {
 		unlock()
 		return err
 	}

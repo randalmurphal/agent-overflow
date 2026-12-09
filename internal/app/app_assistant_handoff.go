@@ -404,13 +404,13 @@ func (a *App) moveComposerAfterHandOff(oldThreadID, successorID string) {
 		log.Printf("assistants: move the composer of %s into %s: %v", oldThreadID, successorID, err)
 		a.emitErrorToThread(successorID, "Unsent text in the previous thread's composer could not be moved here, and is still there: "+err.Error())
 	}
-	unlockMutable, err := a.threadApplication().LockMutable(context.Background(), oldThreadID)
+	unlockMutable, err := a.threadApplication().LockMutable(a.lifeCtx(), oldThreadID)
 	if err != nil {
 		refused(err)
 		return
 	}
 	defer unlockMutable()
-	unlockSuccessor, err := a.threadApplication().LockMutable(context.Background(), successorID)
+	unlockSuccessor, err := a.threadApplication().LockMutable(a.lifeCtx(), successorID)
 	if err != nil {
 		refused(err)
 		return
@@ -427,7 +427,7 @@ func (a *App) moveComposerAfterHandOff(oldThreadID, successorID string) {
 func (a *App) handOffAssistantLocked(oldThreadID, newThreadID string, moveComposer bool) (store.AssistantHandOff, []string, int, error) {
 	unlock := a.threadLocks().Lock(oldThreadID)
 	defer unlock()
-	unlockMutable, err := a.threadApplication().LockMutable(context.Background(), oldThreadID)
+	unlockMutable, err := a.threadApplication().LockMutable(a.lifeCtx(), oldThreadID)
 	if err != nil {
 		return store.AssistantHandOff{}, nil, 0, err
 	}

@@ -21,6 +21,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/prthread"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/workgroup"
 	"agent-overflow/internal/worktreeapp"
 )
 
@@ -114,8 +115,9 @@ type mergedPRCleanupState struct {
 	observed map[string]gitops.OpenPRObservation
 	act      bool
 	wake     chan struct{}
-	stop     chan struct{}
-	done     chan struct{}
+	// cancel ends the worker, which worker joins; nil while none runs.
+	cancel context.CancelFunc
+	worker workgroup.Group
 	// polled is when the last poll pass that ran to its end began; zero
 	// before one has. A pass that began at or after a repository's read
 	// came due has read it, so the harness fences on it.
@@ -129,12 +131,13 @@ type mergedPRCleanupState struct {
 	life   sync.Mutex
 	closed bool
 
-	// pollMu guards running and the poll's channels. running is set from
-	// the worker's start to its stop; the poll runs only inside it.
-	pollMu   sync.Mutex
-	running  bool
-	pollStop chan struct{}
-	pollDone chan struct{}
+	// pollMu guards running and pollCancel. running is set from the
+	// worker's start to its stop; the poll runs only inside it. pollCancel
+	// ends the poll, which poll joins; nil while none runs.
+	pollMu     sync.Mutex
+	running    bool
+	pollCancel context.CancelFunc
+	poll       workgroup.Group
 
 	// waitingIdle is set while a merged pull request waits for its
 	// worktree's threads to go idle, so a turn's end wakes the worker.
@@ -239,18 +242,16 @@ func (a *App) startMergedPRCleanup() {
 		return
 	}
 	c.mu.Lock()
-	if c.stop != nil {
+	if c.cancel != nil {
 		c.mu.Unlock()
 		return
 	}
-	stop, done := make(chan struct{}), make(chan struct{})
-	c.stop, c.done = stop, done
+	ctx, cancel := context.WithCancel(a.lifeCtx())
+	c.cancel = cancel
 	wake := c.wakeLocked()
 	c.mu.Unlock()
 
-	go func() {
-		defer close(done)
-		ctx, cancel := stoppableContext(a.lifeCtx(), stop)
+	c.worker.Go(func() {
 		defer cancel()
 		if err := a.awaitFirstReadsSettled(ctx); err != nil {
 			return
@@ -269,7 +270,7 @@ func (a *App) startMergedPRCleanup() {
 				a.mergedPRDrain(ctx)
 			}
 		}
-	}()
+	})
 
 	c.pollMu.Lock()
 	c.running = true
@@ -321,14 +322,14 @@ func (a *App) haltMergedPRCleanupLocked() {
 	c.pollMu.Unlock()
 
 	c.mu.Lock()
-	stop, done := c.stop, c.done
-	c.stop = nil
+	cancel := c.cancel
+	c.cancel = nil
 	c.mu.Unlock()
-	if stop == nil {
+	if cancel == nil {
 		return
 	}
-	close(stop)
-	<-done
+	cancel()
+	c.worker.Wait()
 }
 
 // armMergedPRWaiting makes the next turn end start an act pass when a
@@ -360,14 +361,12 @@ func (a *App) reconcileMergedPRPoll(delay time.Duration) {
 		c.stopMergedPRPollLocked()
 		return
 	}
-	if c.pollStop != nil {
+	if c.pollCancel != nil {
 		return
 	}
-	stop, done := make(chan struct{}), make(chan struct{})
-	c.pollStop, c.pollDone = stop, done
-	go func() {
-		defer close(done)
-		ctx, cancel := stoppableContext(a.lifeCtx(), stop)
+	ctx, cancel := context.WithCancel(a.lifeCtx())
+	c.pollCancel = cancel
+	c.poll.Go(func() {
 		defer cancel()
 		if err := a.awaitFirstReadsSettled(ctx); err != nil {
 			return
@@ -391,35 +390,22 @@ func (a *App) reconcileMergedPRPoll(delay time.Duration) {
 				c.pass.Unlock()
 			}
 		}
-	}()
+	})
 }
 
 // stopMergedPRPollLocked stops the poll and joins it. Callers hold pollMu.
 func (c *mergedPRCleanupState) stopMergedPRPollLocked() {
-	if c.pollStop == nil {
+	if c.pollCancel == nil {
 		return
 	}
-	close(c.pollStop)
-	<-c.pollDone
-	c.pollStop, c.pollDone = nil, nil
+	c.pollCancel()
+	c.poll.Wait()
+	c.pollCancel = nil
 }
 
 // backgroundFetchSettingOn reads Settings.BackgroundGitFetch live.
 func (a *App) backgroundFetchSettingOn() bool {
 	return a.settings != nil && a.settings.Get().BackgroundGitFetch
-}
-
-// stoppableContext is parent, also cancelled when stop closes.
-func stoppableContext(parent context.Context, stop <-chan struct{}) (context.Context, context.CancelFunc) {
-	ctx, cancel := context.WithCancel(parent)
-	go func() {
-		select {
-		case <-stop:
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
-	return ctx, cancel
 }
 
 // mergedPRDrain handles the observations handed over since the last drain,

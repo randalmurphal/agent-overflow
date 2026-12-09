@@ -190,7 +190,7 @@ func TestDeferredMigrationsStartNothingWhenNoneArePending(t *testing.T) {
 	}
 	app.startDeferredMigrations()
 	app.deferredMigrations.mu.Lock()
-	started := app.deferredMigrations.stop != nil
+	started := app.deferredMigrations.cancel != nil
 	app.deferredMigrations.mu.Unlock()
 	if started {
 		t.Fatal("a database with nothing pending started a run")

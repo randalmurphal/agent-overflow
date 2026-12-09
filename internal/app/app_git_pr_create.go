@@ -17,12 +17,13 @@ const prLookupAfterCreateTimeout = time.Minute
 // it already cached "no PR", and creating the PR touches nothing on disk,
 // so without this the badge waits for that cache to expire and some later
 // local change. Runs on the provider read loop: the match is a string
-// check, and the rest leaves the loop.
+// check, and the rest leaves the loop. Joined with the app's background
+// work, before the store it reads closes.
 func (a *App) observeCommandSettled(threadID, command string) {
 	if !gitops.CreatesPullRequest(command) {
 		return
 	}
-	go a.refreshThreadPR(threadID)
+	a.bgLoops.Go(func() { a.refreshThreadPR(threadID) })
 }
 
 // refreshThreadPR schedules a fresh open-PR lookup for the thread's

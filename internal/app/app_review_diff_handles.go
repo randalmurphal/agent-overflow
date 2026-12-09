@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/jstext"
 	"agent-overflow/internal/transport"
+	"agent-overflow/internal/workgroup"
 )
 
 // maxReviewDiffHandles bounds the review diffs held open across the app.
@@ -103,10 +104,11 @@ type appReviewDiffState struct {
 	diffs map[string]*openReviewDiff
 	// closed refuses new handles once shutdown has closed the held ones.
 	closed bool
-	// closing counts the closes in progress. A close is added under mu
-	// while its diff is still in diffs, so none starts after shutdown has
-	// emptied the map.
-	closing sync.WaitGroup
+	// closing counts the closes in progress and the connection cleanups
+	// that start them. A close enters under mu while its diff is still in
+	// diffs, so none starts after shutdown has emptied the map. Never
+	// stopped, so Go and Enter always admit.
+	closing workgroup.Group
 }
 
 type openReviewDiff struct {
@@ -193,7 +195,9 @@ func (a *App) holdReviewDiff(conn *transport.ConnState, diff reviewDiffReader, s
 	}
 	// Closing removes the snapshot directory, which connection teardown
 	// should not wait on.
-	tie, err := conn.Bind(reviewDiffCleanupKey(id), func() { go func() { logReviewDiffCloseError(a.dropReviewDiff(id)) }() })
+	tie, err := conn.Bind(reviewDiffCleanupKey(id), func() {
+		state.closing.Go(func() { logReviewDiffCloseError(a.dropReviewDiff(id)) })
+	})
 	if err != nil {
 		state.mu.Unlock()
 		return "", errors.Join(err, diff.Close())
@@ -294,9 +298,9 @@ func (a *App) dropReviewDiff(id string) error {
 	}
 	delete(state.diffs, id)
 	open.tie.Untie()
-	state.closing.Add(1)
+	leave, _ := state.closing.Enter()
 	state.mu.Unlock()
-	defer state.closing.Done()
+	defer leave()
 	return open.diff.Close()
 }
 

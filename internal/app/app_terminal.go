@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/base64"
 	"fmt"
 	"strings"
@@ -68,7 +67,7 @@ func (a *App) OpenTerminal(threadID string, opts TerminalOpenOptions) (TerminalH
 	if a.terminals == nil {
 		return TerminalHandle{}, fmt.Errorf("terminal manager not initialized")
 	}
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return TerminalHandle{}, err
 	}
@@ -188,7 +187,7 @@ func (a *App) MoveThreadTerminals(fromThreadID, toThreadID string) ([]terminal.S
 	if a.terminals == nil {
 		return nil, fmt.Errorf("terminal manager not initialized")
 	}
-	unlock, err := a.threadApplication().LockMutable(context.Background(), toThreadID)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), toThreadID)
 	if err != nil {
 		return nil, err
 	}

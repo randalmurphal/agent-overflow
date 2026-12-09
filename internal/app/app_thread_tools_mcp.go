@@ -86,7 +86,7 @@ func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtool
 	shape := threadtools.Shape{AssistantsOff: !a.currentSettings().AssistantsEnabled}
 	adapter := a.threadToolsAdapter()
 	shape.Computers = a.threadToolsShapeComputers(adapter)
-	thread, err := adapter.Thread(context.Background(), threadID)
+	thread, err := adapter.Thread(a.lifeCtx(), threadID)
 	if err != nil {
 		shape.Spawn = threadtools.SpawnShape{Level: place.level, Limit: place.limit}
 		return shape
@@ -111,7 +111,7 @@ func (a *App) threadToolsShape(threadID string, place subThreadPlace) threadtool
 // shape it publishes must not disagree with that refusal by quietly
 // dropping the computers a working session was already told about.
 func (a *App) threadToolsShapeComputers(adapter threadtools.App) []threadtools.Computer {
-	computers, err := adapter.PairedComputers(context.Background())
+	computers, err := adapter.PairedComputers(a.lifeCtx())
 	a.threadMCP.computersMu.Lock()
 	defer a.threadMCP.computersMu.Unlock()
 	if err != nil {

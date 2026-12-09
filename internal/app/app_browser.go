@@ -174,7 +174,9 @@ func (a *App) closeThreadBrowserPages(threadID string) error {
 	if a.browser.mcp != nil {
 		a.browser.mcp.Retire(threadID)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	// Cleanup a delete, archive or handoff owes: it finishes under
+	// shutdown, bounded by its own timeout.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifeCtx()), 10*time.Second)
 	defer cancel()
 	return a.browser.manager.CloseThread(ctx, appbrowser.ThreadID(threadID))
 }
@@ -273,10 +275,13 @@ func (a *App) applyBrowserSettings(next settings.Settings) {
 func (a *App) refreshLiveBrowserMCP(enabled bool) {
 	for _, live := range a.sessionManager().browserMCPSessions() {
 		threadEnabled := enabled && (a.browser.mcp == nil || a.browser.mcp.ThreadEnabled(live.ThreadID))
-		go func(threadID string, threadEnabled bool) {
+		threadID := live.ThreadID
+		// Members of applyWG like the apply that starts them, so shutdown
+		// joins them before the sessions they reach close.
+		a.browser.applyWG.Go(func() {
 			if err := a.mcpService().ApplyManagedServerEnabled(threadID, appbrowser.ServerName, threadEnabled); err != nil {
 				a.emitWireErrorToThread(threadID, "browser tools: live provider refresh failed: "+mcpapp.SanitizeError(err.Error()))
 			}
-		}(live.ThreadID, threadEnabled)
+		})
 	}
 }

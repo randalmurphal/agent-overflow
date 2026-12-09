@@ -95,7 +95,7 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 // commit at worst. Serialization also fixes the commit order: whoever
 // sends last also commits last.
 func (a *App) liveApplySessionConfig(threadID string, reassertModel bool) bool {
-	return a.liveApplySessionConfigCtx(context.Background(), threadID, reassertModel)
+	return a.liveApplySessionConfigCtx(a.lifeCtx(), threadID, reassertModel)
 }
 
 func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, reassertModel bool) bool {
@@ -215,7 +215,8 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 			// get_settings is the only channel that does. Read it back off
 			// the reconciler's goroutine — the round-trip is out of band and
 			// nothing here waits on it.
-			go a.readBackClaudeAppliedModel(threadID, sess.Token, update.Model)
+			token := sess.Token
+			a.configReconnectLoops.Go(func() { a.readBackClaudeAppliedModel(threadID, token, update.Model) })
 		}
 		return true
 	case sess.Codex != nil:
@@ -283,7 +284,10 @@ func (a *App) scheduleLiveClaudeReconcile() {
 	if !a.sessionManager().runtime.BeginLiveClaudeReconcile() {
 		return
 	}
-	go a.runLiveClaudeReconcileSweeps()
+	if !a.configReconnectLoops.Go(a.runLiveClaudeReconcileSweeps) {
+		// Shutdown refused the sweep; clear the in-flight mark it took.
+		a.sessionManager().runtime.FinishLiveClaudeReconcileSweep(true)
+	}
 }
 
 func (a *App) runLiveClaudeReconcileSweeps() {
@@ -332,12 +336,10 @@ func (a *App) reconcileLiveClaudeSessions() {
 			break
 		}
 		slots <- struct{}{}
-		wg.Add(1)
-		go func(threadID string) {
-			defer wg.Done()
+		wg.Go(func() {
 			defer func() { <-slots }()
 			a.reconcileSessionConfigStep(threadID)
-		}(threadID)
+		})
 	}
 	wg.Wait()
 }
@@ -452,7 +454,7 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 // between the watcher's check and lock acquisition — the watcher keeps
 // waiting.
 func (a *App) fireDeferredConfigReconnectLocked(threadID string) bool {
-	return a.fireDeferredConfigReconnectLockedCtx(context.Background(), threadID)
+	return a.fireDeferredConfigReconnectLockedCtx(a.lifeCtx(), threadID)
 }
 
 func (a *App) fireDeferredConfigReconnectLockedCtx(ctx context.Context, threadID string) bool {

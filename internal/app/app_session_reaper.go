@@ -94,6 +94,8 @@ func (a *App) startIdleSessionReaper() {
 		return
 	}
 
+	// Stays a raw goroutine: the session runtime's StartIdleReaper,
+	// IdleReaperDone and StopIdleReaper own its join.
 	go func() {
 		defer a.sessionManager().runtime.IdleReaperDone()
 		ticker := time.NewTicker(a.idleReapInterval())

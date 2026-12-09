@@ -72,7 +72,7 @@ func (a *App) restoreUnconfirmedQueueOnSessionDeathIf(
 // and any doubly-failed untransferred items so callers running CleanupThread
 // afterwards can preserve both.
 func (a *App) restoreUnconfirmedQueueLocked(threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
-	return a.restoreUnconfirmedQueueLockedCtx(context.Background(), threadID)
+	return a.restoreUnconfirmedQueueLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID)
 }
 
 func (a *App) restoreUnconfirmedQueueLockedCtx(ctx context.Context, threadID string) (requeued, untransferred []triage.UnconfirmedFlushItem) {
@@ -242,7 +242,7 @@ func sortByEnqueuedAt(items []triage.UnconfirmedFlushItem) {
 // under the thread's mutation lock, which a withdrawal takes, so a message is
 // withdrawn before the read or finds its row retired with the restore.
 func (a *App) restoreFlushItemsToDraftLocked(threadID string, drained []triage.UnconfirmedFlushItem, reason string) []triage.UnconfirmedFlushItem {
-	requeued, _ := a.restoreFlushItemsToDraftLockedCtx(context.Background(), threadID, drained, reason)
+	requeued, _ := a.restoreFlushItemsToDraftLockedCtx(context.WithoutCancel(a.lifeCtx()), threadID, drained, reason)
 	return requeued
 }
 

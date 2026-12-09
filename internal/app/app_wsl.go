@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -39,7 +38,7 @@ func (a *App) ListWSLDistros() ([]wsllauncher.Distro, error) {
 	if !wslIsWSL() {
 		return nil, nil
 	}
-	distros, err := wslListDistros(context.Background())
+	distros, err := wslListDistros(a.lifeCtx())
 	if err != nil {
 		return nil, fmt.Errorf("list WSL distros: %w", err)
 	}
@@ -91,7 +90,7 @@ func (a *App) SetWSLDistroPreference(name string) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("distro name is required")
 	}
-	distros, err := wslListDistros(context.Background())
+	distros, err := wslListDistros(a.lifeCtx())
 	if err != nil {
 		return "", fmt.Errorf("list WSL distros: %w", err)
 	}

@@ -57,12 +57,12 @@ func (a *App) followProviderWorkspaceChange(threadID, sessionToken string, evt p
 		a.providerWorktreeExits.Store(threadID, removed)
 	}
 	a.settlePendingWorktreeExit(threadID, sessionToken, followed)
-	go func() {
+	a.configReconnectLoops.Go(func() {
 		if followed {
 			defer a.providerWorktreeExits.CompareAndDelete(threadID, removed)
 		}
 		a.applyProviderWorkspaceChange(threadID, sessionToken, change)
-	}()
+	})
 }
 
 // providerExitingWorktree reports whether threadID's own CLI reported
@@ -291,7 +291,7 @@ func (a *App) settlePendingWorktreeExit(threadID, sessionToken string, followed 
 	if a.shuttingDown.Load() || a.lifeCtx().Err() != nil {
 		return
 	}
-	go a.resweepThreadProject(threadID)
+	a.configReconnectLoops.Go(func() { a.resweepThreadProject(threadID) })
 }
 
 // resweepThreadProject reconciles the worktrees of threadID's project

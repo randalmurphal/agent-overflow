@@ -280,7 +280,7 @@ type App struct {
 	assistantsSwitch assistantsSwitchState
 	// projectIdentityWG joins the boot pass that re-derives project
 	// repository identity (startProjectIdentityRefresh).
-	projectIdentityWG sync.WaitGroup
+	projectIdentityWG workgroup.Group
 	// startupProbeWG joins the startup provider status probe
 	// (probeStartupProviderStatuses), the startup account probes and the
 	// Claude probe's retry loop (probeStartupAccountInfo).
@@ -290,14 +290,19 @@ type App struct {
 	// the provider binary watcher, the domain certificate loop and the
 	// tailnet loop. Each ends with the app context.
 	unattendedLoops workgroup.Group
-	// bgLoops joins long-lived App background goroutines (system stats sampler,
-	// dev-server preview scanner) so Shutdown joins them before closing gateways,
+	// bgLoops joins App background goroutines that end with the app context
+	// (system stats sampler, dev-server preview scanner, attachment waits,
+	// one-shot refreshes) so Shutdown joins them before closing gateways,
 	// provider sessions, or SQLite.
 	bgLoops workgroup.Group
 	// workflowRemote is the workflow elements paired computers run here
 	// (app_workflow_remote.go); its starts are joined at shutdown.
 	workflowRemote workflowRemoteHosting
-	// configReconnectLoops joins deferred config-reconnect watchers before Step 4
+	// configReconnectLoops joins the session work config changes and provider
+	// events start: deferred config-reconnect watchers, settings-driven
+	// reconcile sweeps, the get_settings read-backs of a live apply, the
+	// teardown of a session that died before it initialized and the follow
+	// of a provider's workspace change. Shutdown joins them before Step 4
 	// snapshots provider sessions (bounded by sessionShutdownTimeout).
 	configReconnectLoops workgroup.Group
 	// permissionModeFollowWG joins the goroutines that move a thread onto
@@ -323,8 +328,10 @@ type App struct {
 	terminalThreads terminalThreads
 	// firstReads holds heavy post-boot work until a client has read its
 	// catalogs. See app_first_reads.go.
-	firstReads    firstReadsGate
-	remoteWatchWG sync.WaitGroup
+	firstReads firstReadsGate
+	// remoteWatchWG joins the remote command watcher's two loops
+	// (startRemoteWatches).
+	remoteWatchWG workgroup.Group
 	// remoteWatchNudges wakes the remote command watcher's loops
 	// (app_remote_watch_loop.go).
 	remoteWatchNudges remoteWatchNudges

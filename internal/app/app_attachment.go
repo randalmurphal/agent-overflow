@@ -181,7 +181,7 @@ func (a *App) DeleteAttachment(threadID, attachmentID string) error {
 	if a.attachments == nil {
 		return fmt.Errorf("attachment store not initialized")
 	}
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return err
 	}
@@ -295,9 +295,6 @@ func (t attachmentTransfer) StoreAttachment(req transport.AttachmentUpload) (jso
 func (a *App) storeAttachment(ctx context.Context, threadID, filename, mimeType string, size int64, body io.Reader) (store.Attachment, error) {
 	if a.attachments == nil {
 		return store.Attachment{}, fmt.Errorf("attachment store not initialized")
-	}
-	if ctx == nil {
-		ctx = context.Background()
 	}
 	unlock, err := a.lockAttachmentUpload(ctx, threadID)
 	if err != nil {

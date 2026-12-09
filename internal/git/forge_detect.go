@@ -104,6 +104,16 @@ func (c *Core) OriginRemoteURL(cwd string) string {
 // forgeDetectionTTL; host classification runs against the current
 // forgeHostCatalog snapshot outside forgeCacheMu.
 func (c *Core) DetectForge(cwd string) string {
+	return c.detectForge(cwd, c.originRemote)
+}
+
+// detectForgeContext is DetectForge with ctx as the owner of an origin read
+// the cache does not answer.
+func (c *Core) detectForgeContext(ctx context.Context, cwd string) string {
+	return c.detectForge(cwd, func(cwd string) originIdentity { return c.originRemoteContext(ctx, cwd) })
+}
+
+func (c *Core) detectForge(cwd string, originRemote func(string) originIdentity) string {
 	if cwd == "" {
 		return ""
 	}
@@ -118,7 +128,7 @@ func (c *Core) DetectForge(cwd string) string {
 
 	canonical, epoch, endRead := c.beginForgeRead(cwd)
 	defer endRead()
-	return c.recordOriginIfEpoch(cwd, canonical, c.originRemote(cwd), now, epoch)
+	return c.recordOriginIfEpoch(cwd, canonical, originRemote(cwd), now, epoch)
 }
 
 func (c *Core) beginForgeRead(cwd string) (string, uint64, func()) {

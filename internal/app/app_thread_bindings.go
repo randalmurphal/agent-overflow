@@ -298,7 +298,7 @@ const threadDefaultsTimeout = 5 * time.Second
 //ao:scope threads:operate
 //ao:route selected
 func (a *App) GetThreadDefaults(opts CreateThreadOptions) (ThreadDefaults, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), threadDefaultsTimeout)
+	ctx, cancel := context.WithTimeout(a.lifeCtx(), threadDefaultsTimeout)
 	defer cancel()
 
 	// Capture the process's defaults revision BEFORE reading the profile so
@@ -370,7 +370,7 @@ func (a *App) GetThread(id string) (store.Thread, error) { return a.threadApplic
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) RenameThread(id string, title string) error {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return err
 	}
@@ -418,7 +418,7 @@ func (a *App) MarkThreadRead(id string) error {
 //ao:scope threads:operate
 //ao:route home
 func (a *App) MarkThreadsRead(ids []string) ([]store.Thread, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), markThreadReadTimeout)
+	ctx, cancel := context.WithTimeout(a.lifeCtx(), markThreadReadTimeout)
 	defer cancel()
 	rows, refused, err := a.threadApplication().MarkReadMany(ctx, ids)
 	if err != nil {
@@ -440,7 +440,7 @@ func (a *App) MarkThreadsRead(ids []string) ([]store.Thread, error) {
 // this computer may not change (store.MarkThreadsReadNow), one rule for
 // both. A refusal is store.ErrThreadReadRefused.
 func (a *App) stampThreadRead(id string) (store.Thread, bool, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), markThreadReadTimeout)
+	ctx, cancel := context.WithTimeout(a.lifeCtx(), markThreadReadTimeout)
 	defer cancel()
 	row, changed, err := a.threadApplication().MarkRead(ctx, id)
 	if err != nil {
@@ -457,7 +457,7 @@ func (a *App) stampThreadRead(id string) (store.Thread, bool, error) {
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) MarkThreadUnread(id string) error {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return err
 	}
@@ -476,7 +476,7 @@ func (a *App) MarkThreadUnread(id string) error {
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) PinThread(id string) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -495,7 +495,7 @@ func (a *App) PinThread(id string) (store.Thread, error) {
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) SetThreadPinGroup(id string, group int) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -513,7 +513,7 @@ func (a *App) SetThreadPinGroup(id string, group int) (store.Thread, error) {
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) UnpinThread(id string) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -534,7 +534,7 @@ func (a *App) UnpinThread(id string) (store.Thread, error) {
 //
 //ao:scope threads:operate
 func (a *App) UpdateThreadModelSelection(threadID string, providerName string, model string) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -553,7 +553,7 @@ func (a *App) UpdateThreadModelSelection(threadID string, providerName string, m
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) UpdateThreadReasoningEffort(id, effort string) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -583,7 +583,7 @@ func (a *App) UpdateThreadReasoningEffort(id, effort string) (store.Thread, erro
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) UpdateThreadFastMode(id string, on bool) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), id)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), id)
 	if err != nil {
 		return store.Thread{}, err
 	}
@@ -719,7 +719,7 @@ func (a *App) UpdateThreadWorkspace(id, path string) (store.Thread, error) {
 //
 //ao:scope threads:autonomy
 func (a *App) UpdateThreadMode(threadID string, mode string) (store.Thread, error) {
-	unlock, err := a.threadApplication().LockMutable(context.Background(), threadID)
+	unlock, err := a.threadApplication().LockMutable(a.lifeCtx(), threadID)
 	if err != nil {
 		return store.Thread{}, err
 	}

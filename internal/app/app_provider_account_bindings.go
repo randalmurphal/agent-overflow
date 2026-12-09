@@ -113,7 +113,7 @@ func (a *App) SetProviderAccountAutoSwitch(providerName, accountID string, enabl
 // saved metadata without probing, and Claude's model catalog is learned per
 // probe identity, so until this lands the new account is served the previous
 // identity's catalog. Codex's catalog is keyed by binary, so its switch needs
-// no probe. Fire-and-forget like the startup probe: nothing waits on it, and
+// no probe. Joined with the startup probe: nothing else waits on it, and
 // the runner reports failures on `provider:status`.
 func (a *App) probeSwitchedProviderAccount(providerName string) {
 	if a.shuttingDown.Load() {
@@ -129,11 +129,11 @@ func (a *App) probeSwitchedProviderAccount(providerName string) {
 			return err
 		}
 	}
-	go func() {
+	a.startupProbeWG.Go(func() {
 		if err := probe(); err != nil {
 			log.Printf("provider accounts: probe switched %s account: %v", providerName, err)
 		}
-	}()
+	})
 }
 
 // The four sign-in calls. A provider login is a SESSION rather than one long

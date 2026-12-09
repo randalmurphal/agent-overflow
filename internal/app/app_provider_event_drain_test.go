@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/provider"
@@ -26,39 +27,46 @@ func slowHandler(rec *seqRecorder) func(provider.ProviderEvent) {
 	}
 }
 
+// The drain tests run on synctest's clock: the handlers' sleeps and the
+// stall bound are both virtual, so a starved host cannot stretch a 20ms
+// handler past the 80ms bound.
 func TestProviderEventDrainWaitsForABacklogThatKeepsMoving(t *testing.T) {
 	t.Parallel()
-	const threadID = "thread-drain-backlog"
-	qs := providerEventQueues{drainStall: drainTestStall}
-	rec := &seqRecorder{}
-	for seq := range drainTestEvents {
-		enqueueWithin(t, &qs, threadID, seqEvent(seq, 0), slowHandler(rec))
-	}
-	start := time.Now()
-	if err := qs.drain(threadID); err != nil {
-		t.Fatalf("drain after %s: %v", time.Since(start), err)
-	}
-	if elapsed := time.Since(start); elapsed < 2*drainTestStall {
-		t.Fatalf("the backlog drained in %s; the case needs one longer than the stall bound", elapsed)
-	}
-	rec.assertInOrder(t, threadID, drainTestEvents)
+	synctest.Test(t, func(t *testing.T) {
+		const threadID = "thread-drain-backlog"
+		qs := providerEventQueues{drainStall: drainTestStall}
+		rec := &seqRecorder{}
+		for seq := range drainTestEvents {
+			enqueueWithin(t, &qs, threadID, seqEvent(seq, 0), slowHandler(rec))
+		}
+		start := time.Now()
+		if err := qs.drain(threadID); err != nil {
+			t.Fatalf("drain after %s: %v", time.Since(start), err)
+		}
+		if elapsed := time.Since(start); elapsed < 2*drainTestStall {
+			t.Fatalf("the backlog drained in %s; the case needs one longer than the stall bound", elapsed)
+		}
+		rec.assertInOrder(t, threadID, drainTestEvents)
+	})
 }
 
 func TestProviderEventDrainAllWaitsForEveryBacklogThatKeepsMoving(t *testing.T) {
 	t.Parallel()
-	qs := providerEventQueues{drainStall: drainTestStall}
-	recs := map[string]*seqRecorder{}
-	for n := range 3 {
-		threadID := fmt.Sprintf("thread-drain-all-%d", n)
-		recs[threadID] = &seqRecorder{}
-		for seq := range drainTestEvents {
-			enqueueWithin(t, &qs, threadID, seqEvent(seq, 0), slowHandler(recs[threadID]))
+	synctest.Test(t, func(t *testing.T) {
+		qs := providerEventQueues{drainStall: drainTestStall}
+		recs := map[string]*seqRecorder{}
+		for n := range 3 {
+			threadID := fmt.Sprintf("thread-drain-all-%d", n)
+			recs[threadID] = &seqRecorder{}
+			for seq := range drainTestEvents {
+				enqueueWithin(t, &qs, threadID, seqEvent(seq, 0), slowHandler(recs[threadID]))
+			}
 		}
-	}
-	if err := qs.drainAll(); err != nil {
-		t.Fatalf("drainAll: %v", err)
-	}
-	for threadID, rec := range recs {
-		rec.assertInOrder(t, threadID, drainTestEvents)
-	}
+		if err := qs.drainAll(); err != nil {
+			t.Fatalf("drainAll: %v", err)
+		}
+		for threadID, rec := range recs {
+			rec.assertInOrder(t, threadID, drainTestEvents)
+		}
+	})
 }

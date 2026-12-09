@@ -282,9 +282,7 @@ func (a *App) probeAgentComputers(ctx context.Context, rows []AgentComputer) []A
 	var wg sync.WaitGroup
 	limit := make(chan struct{}, 4)
 	for i := range out {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			select {
 			case limit <- struct{}{}:
 			case <-ctx.Done():
@@ -307,7 +305,7 @@ func (a *App) probeAgentComputers(ctx context.Context, rows []AgentComputer) []A
 					out[i].EnvironmentError = remoteErrorText(a.remoteOperationError("inspect environment", out[i].ID, "", err))
 				}
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	return out

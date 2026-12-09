@@ -255,8 +255,9 @@ type appBrowserState struct {
 	// nil — that nil is what every test and every `--connect` backend has.
 	headlessChromium bool
 	applyMu          sync.Mutex
-	// applyWG is the settings applies, which start from any settings save
-	// while shutdown or a test waits on them. It is never closed, so Go
+	// applyWG is the settings applies and the live provider refreshes they
+	// start, which start from any settings save while shutdown or a test
+	// waits on them. It is never closed, so Go
 	// always starts its member.
 	applyWG            workgroup.Group
 	settingsGeneration atomic.Uint64

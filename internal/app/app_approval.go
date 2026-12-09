@@ -136,10 +136,10 @@ func (a *App) RespondToApproval(ctx context.Context, threadID string, response p
 	// EventApprovalResolved bumps again via sessionEventHandler — this
 	// guards the window before that lands.
 	sess.Liveness.BumpActivity(time.Now())
-	// Background, not ctx: the RPC's context ends when the answer is
-	// written back, and abandoning a stdin write half-done would leave the
-	// provider holding a torn response to a prompt it is still waiting on.
-	if err := providerSess.RespondToApproval(context.Background(), response); err != nil {
+	// Detached from ctx: the RPC's context ends when the answer is written
+	// back, and abandoning a stdin write half-done would leave the provider
+	// holding a torn response to a prompt it is still waiting on.
+	if err := providerSess.RespondToApproval(context.WithoutCancel(ctx), response); err != nil {
 		// The write never reached the provider, so the prompt is still
 		// open. Give the claim back or no client could ever answer it.
 		a.releasePrompt(claim)
@@ -195,8 +195,8 @@ func (a *App) RespondToUserInput(ctx context.Context, threadID string, response 
 	// Same rationale as RespondToApproval: bump before stdin write so
 	// the reaper doesn't kill a session mid-structured-input round-trip.
 	sess.Liveness.BumpActivity(time.Now())
-	// Background for the same reason as RespondToApproval.
-	if err := providerSess.RespondToUserInput(context.Background(), response); err != nil {
+	// Detached for the same reason as RespondToApproval.
+	if err := providerSess.RespondToUserInput(context.WithoutCancel(ctx), response); err != nil {
 		// The form is still open; hand the claim back (see RespondToApproval).
 		a.releasePrompt(claim)
 		a.emitUserInputFailure(who, threadID, response.RequestID, err)

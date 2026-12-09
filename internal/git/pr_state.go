@@ -47,8 +47,8 @@ func (c *Core) observeOpenPR(obs OpenPRObservation) {
 // like any other; there is nothing for the caller to do with it.
 func (c *Core) RefreshOpenPR(ctx context.Context, cwd string) {
 	c.InvalidatePRCache(cwd)
-	branch := c.CurrentBranch(cwd)
-	if branch == "" || c.DetectForge(cwd) == "" {
+	branch, err := c.currentBranchContext(ctx, cwd)
+	if err != nil || branch == "" || c.detectForgeContext(ctx, cwd) == "" {
 		return
 	}
 	c.lookupOpenPR(ctx, cwd, branch)

@@ -38,7 +38,7 @@ type EditorInfo struct {
 //ao:scope settings:read
 //ao:route selected
 func (a *App) ListAvailableEditors() ([]EditorInfo, error) {
-	detected := editor.DetectEditors(context.Background())
+	detected := editor.DetectEditors(a.lifeCtx())
 	out := make([]EditorInfo, 0, len(detected))
 	for _, e := range detected {
 		out = append(out, EditorInfo{
@@ -103,7 +103,9 @@ func (a *App) OpenInEditor(path string, line, col int, workspacePath, editorID s
 		return err
 	}
 
-	ctx := context.Background()
+	// Detached: the spawn runs the editor under this context, and the
+	// editor outlives the app by design.
+	ctx := context.WithoutCancel(a.lifeCtx())
 	detected := editor.DetectEditors(ctx)
 
 	var chosen *editor.Editor
