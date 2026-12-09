@@ -14,6 +14,10 @@ connection.
   directory.
 - The state directory contains node identity key material. Disabling keeps it;
   only explicit `Forget` removes it, and never while a node is live.
+- tsnet sends the node name on every start, so a different name over existing
+  state renames the node and breaks its ts.net URL and certificate. The name is
+  chosen once per state directory and recorded there; state from before that
+  record keeps `DefaultHostname`.
 - `Start` must publish intermediate states and login URLs rather than blocking
   on `tsnet.Server.Up`. Refresh identity and certificate fields on state and
   self changes. Clear spent login URLs.

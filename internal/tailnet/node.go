@@ -75,9 +75,6 @@ func New(opts Options) (*Node, error) {
 	if strings.TrimSpace(opts.Dir) == "" {
 		return nil, fmt.Errorf("tailnet: a state directory is required, or every start would enroll a new device")
 	}
-	if opts.Hostname == "" {
-		opts.Hostname = DefaultHostname
-	}
 	return &Node{
 		opts:      opts,
 		events:    make(chan struct{}, 1),
@@ -113,6 +110,14 @@ func (n *Node) Start() error {
 	if err := os.MkdirAll(n.opts.Dir, 0o700); err != nil {
 		return fmt.Errorf("tailnet: create state directory: %w", err)
 	}
+	hostname := n.opts.Hostname
+	if hostname == "" {
+		name, err := nodeHostname(n.opts.Dir, os.Hostname)
+		if err != nil {
+			return err
+		}
+		hostname = name
+	}
 
 	// Opt out of the log upload, always and unconditionally. tsnet
 	// otherwise streams backend logs to log.tailscale.com for support
@@ -128,7 +133,7 @@ func (n *Node) Start() error {
 	}
 	srv := &tsnet.Server{
 		Dir:        n.opts.Dir,
-		Hostname:   n.opts.Hostname,
+		Hostname:   hostname,
 		ControlURL: n.opts.ControlURL,
 		Logf:       logf,
 		// The user-facing half of tsnet's own logging is the "go to this
