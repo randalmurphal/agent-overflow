@@ -972,11 +972,18 @@ func (t threadToolsApp) replyLocked(caller threadtools.Caller, call threadtools.
 	}
 	text := []byte(call.Text)
 	switch receipt.State {
-	case store.ThreadReceiptRunning:
+	case store.ThreadReceiptAccepted, store.ThreadReceiptRunning:
+		// The target thread holds the token only once it has read the
+		// message, so a reply from it settles an `accepted` receipt too: the
+		// provider can start the turn and the agent answer before the
+		// dispatch marks the receipt `running` (bindRequestDelivery,
+		// markRequestDispatched), and both of those leave a settled
+		// receipt alone.
+		//
 		// The scratch thread stays: this reply is being written in it, and
 		// the caller drops it once the response has been handed back.
 		settled := false
-		work, settled, err = t.app.settleThreadReceiptLocked(call.Token, []string{store.ThreadReceiptRunning}, store.ThreadRequestSettlement{
+		work, settled, err = t.app.settleThreadReceiptLocked(call.Token, []string{store.ThreadReceiptAccepted, store.ThreadReceiptRunning}, store.ThreadRequestSettlement{
 			State:      store.ThreadReceiptReplied,
 			Answer:     text,
 			AnswerKind: store.ThreadAnswerReply,
