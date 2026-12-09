@@ -22,6 +22,7 @@
 import { DeleteSoundFile, GetSoundFiles, PutSoundFile } from './bindings';
 import { wailsEventOn } from './wailsEvents';
 import { createEntityStore, type EntityAttachment } from './entityStore.svelte';
+import { createStore } from '../utils/store.svelte';
 
 const KEY = 'app';
 
@@ -53,9 +54,12 @@ interface WireFiles {
 
 const EMPTY: CustomSounds = { dir: '', sounds: [], warnings: [] };
 
+const store = createStore();
 /** The listing currently held by the store, for the revoke bookkeeping. */
-let current: CustomSounds | null = null;
+const current = store.value<CustomSounds | null>(() => null);
 
+// Outlives a reset: each subscriber removes itself through the function
+// onCustomSoundsChanged returns.
 const listeners = new Set<() => void>();
 
 function revokeSounds(listing: CustomSounds): void {
@@ -103,54 +107,58 @@ function toCustomSounds(wire: WireFiles): CustomSounds {
   return result;
 }
 
-const store = createEntityStore<CustomSounds, void>({
+const library = createEntityStore<CustomSounds, void>({
   name: 'sounds',
   backendForKey: () => '',
   source: async ({ apply }) => {
-    const listing = toCustomSounds(((await GetSoundFiles()) ?? {}) as WireFiles);
-    apply(listing);
+    const next = toCustomSounds(((await GetSoundFiles()) ?? {}) as WireFiles);
+    apply(next);
     // A SUPERSEDED run's apply is dropped by the store, which would strand
     // the URLs this run just minted: nothing references them, and nothing
     // will ever replace them. `apply` is synchronous, so one identity check
     // right here is the whole answer.
-    if (current !== listing) revokeSounds(listing);
+    if (current.current !== next) revokeSounds(next);
     // Nothing to release at the backend; the watcher lives there and pushes
     // `sound:changed`, which the subscription below turns into a re-list.
     return () => {};
   },
-  onApply: (_key, listing, previous) => {
-    current = listing;
+  onApply: (_key, next, previous) => {
+    current.current = next;
     if (previous) revokeSounds(previous);
     announce();
   },
   // Last release, suspend, or a resetAll nobody held through: the listing is
   // gone, so nothing references its URLs any more.
   onDrop: () => {
-    if (current) revokeSounds(current);
-    current = null;
+    if (current.current) revokeSounds(current.current);
+    current.current = null;
     announce();
   },
 });
 
-let hold: EntityAttachment<CustomSounds> | null = null;
-let cancelWatch: (() => void) | null = null;
+const hold = store.value<EntityAttachment<CustomSounds> | null>(() => null);
+// Drop the entry first, as a fresh module load would, then the hold.
+store.onReset(() => {
+  library.resetForTest();
+  hold.current?.release();
+});
 
 /** Load the list once, lazily. Safe to call from every consumer. */
 export function ensureCustomSounds(): void {
-  if (hold !== null) return;
+  if (hold.current !== null) return;
   // The watcher nudge is subscribed WITH the hold rather than at module
   // load: nothing can act on a directory change before something is holding
   // the listing, and a screen that never plays or configures a cue never
   // subscribes at all.
-  cancelWatch = wailsEventOn('sound:changed', () => {
-    store.invalidate(KEY);
-  });
-  hold = store.attach(KEY, undefined);
+  store.lifetime.add(wailsEventOn('sound:changed', () => {
+    library.invalidate(KEY);
+  }));
+  hold.current = library.attach(KEY, undefined);
 }
 
 /** Reactive read; empty until the first load resolves. */
 export function peekCustomSounds(): CustomSounds {
-  return store.peek(KEY) ?? EMPTY;
+  return library.peek(KEY) ?? EMPTY;
 }
 
 /**
@@ -161,11 +169,11 @@ export function peekCustomSounds(): CustomSounds {
  * is worth warning a user about.
  */
 export function customSoundsLoaded(): boolean {
-  return store.peek(KEY) !== null;
+  return library.peek(KEY) !== null;
 }
 
 export function customSoundsError(): string | null {
-  return store.peekError(KEY);
+  return library.peekError(KEY);
 }
 
 /**
@@ -178,7 +186,7 @@ export function customSoundsError(): string | null {
  * elements from `onCustomSoundsChanged` instead.
  */
 export function customSoundUrl(id: string): string | null {
-  return current?.sounds.find((sound) => sound.id === id)?.url ?? null;
+  return current.current?.sounds.find((sound) => sound.id === id)?.url ?? null;
 }
 
 /**
@@ -220,25 +228,11 @@ function encodeWav(wav: Uint8Array): string {
  */
 export async function addCustomSound(id: string, wav: Uint8Array): Promise<void> {
   await PutSoundFile(id, encodeWav(wav));
-  store.invalidate(KEY);
+  library.invalidate(KEY);
 }
 
 /** Remove one cue from the backend host's library. Rejects on refusal. */
 export async function deleteCustomSound(id: string): Promise<void> {
   await DeleteSoundFile(id);
-  store.invalidate(KEY);
-}
-
-/**
- * Test seam: drop the entry and the hold, as a fresh module load would.
- * `listeners` is deliberately NOT cleared — the player registers its one
- * listener at module scope, and a reset that dropped it would leave the
- * player holding revoked URLs for the rest of the run.
- */
-export function __resetCustomSoundsForTest(): void {
-  cancelWatch?.();
-  cancelWatch = null;
-  store.resetForTest();
-  hold?.release();
-  hold = null;
+  library.invalidate(KEY);
 }

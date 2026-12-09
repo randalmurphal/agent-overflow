@@ -6,8 +6,8 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
 import { focusBrowserAddressBar } from '../../stores/browserAddressFocus.svelte';
 import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
-import { getPromotedPaneId, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
-import { createPane, resetPanesForTest } from '../../stores/panes.svelte';
+import { getPromotedPaneId, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { createPane } from '../../stores/panes.svelte';
 import { resetToastsForTest } from '../../stores/toast.svelte';
 import { BROWSER_FILE_SEARCH_DEBOUNCE_MS } from './browserFileSearch.svelte';
 
@@ -37,8 +37,7 @@ function listing(path: string) {
 
 function resetAll(): void {
   resetToastsForTest();
-  resetPaneLayoutForTest();
-  resetPanesForTest();
+  setMainPaneLayoutForTest();
 }
 
 describe('<BrowserPane> chrome', () => {

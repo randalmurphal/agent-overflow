@@ -7,6 +7,7 @@ import type {
   PaneLayoutPersistedTicket,
 } from '../types/settings';
 import { debounce } from '../utils/debounce';
+import { createStore } from '../utils/store.svelte';
 import {
   appStorageAdoptLegacyKey,
   appStorageGet,
@@ -69,7 +70,8 @@ const SAFE_PANE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 type PersistedPaneLayout = PaneLayoutPersistedSettings;
 type PersistedPane = PaneLayoutPersistedPane;
 
-let lastPersistedPaneLayoutKey: string | null = null;
+const store = createStore();
+const lastPersistedPaneLayoutKey = store.value<string | null>(() => null);
 
 function normalizePersistedWidthPx(widthPx: unknown): number {
   if (typeof widthPx !== 'number') return FALLBACK_PANE_WIDTH_PX;
@@ -383,7 +385,7 @@ function readPersistedLayout(): PersistedPaneLayout | null {
   if (raw === null) return null;
   const layout = parsePersistedLayoutJSON(raw);
   if (layout) {
-    lastPersistedPaneLayoutKey = paneLayoutKey(layout);
+    lastPersistedPaneLayoutKey.current = paneLayoutKey(layout);
   }
   return layout;
 }
@@ -510,12 +512,13 @@ export async function loadPersistedPaneLayout(
 export function persistPaneLayout(): void {
   const snapshot = buildSnapshot();
   const key = paneLayoutKey(snapshot);
-  if (key === lastPersistedPaneLayoutKey) return;
-  lastPersistedPaneLayoutKey = key;
+  if (key === lastPersistedPaneLayoutKey.current) return;
+  lastPersistedPaneLayoutKey.current = key;
   appStorageSet(PANE_LAYOUT_KEY, key);
 }
 
 export const persistPaneLayoutDebounced = debounce(persistPaneLayout, PANE_RESIZE_PERSIST_DELAY_MS);
+store.onReset(() => persistPaneLayoutDebounced.cancel());
 
 async function flushPendingPaneLayoutPersistence(): Promise<void> {
   persistPaneLayoutDebounced.flush();
@@ -533,11 +536,4 @@ export function installPaneLayoutPersistence(): void {
 
 export async function waitForPaneLayoutPersistenceForTest(): Promise<void> {
   await flushAppStorage();
-}
-
-export function resetPaneLayoutPersistenceForTest(): void {
-  persistPaneLayoutDebounced.cancel();
-  lastPersistedPaneLayoutKey = null;
-  setPaneLayoutPersistenceHandlers(null);
-  setPanePersistenceHandler(null);
 }

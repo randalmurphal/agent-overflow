@@ -15,7 +15,7 @@ import { makeSettings } from '../../../test/helpers/settings';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import {
   agentStateForPane,
   openAgentCompanion,
@@ -76,7 +76,7 @@ describe('<AgentPane>', () => {
   beforeEach(async () => {
     installTimelineScopeCapability();
     for (const toast of getToasts()) removeToast(toast.id);
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setBindingMock('GetSettings', async () => null);
     setBindingMock('GetThreadUserMessageTicks', async () => []);
     setBindingMock('GetWorkspaceActivity', async () => idleWorkspaceActivity());

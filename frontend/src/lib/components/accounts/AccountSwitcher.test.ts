@@ -5,7 +5,6 @@ import { getToasts, removeToast } from '../../stores/toast.svelte';
 import {
   getSettingsSection,
   isSettingsOpen,
-  resetSettingsOverlayForTest,
 } from '../../stores/settingsOverlay.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { account } from '../../../test/helpers/providerAccounts';
@@ -53,7 +52,6 @@ describe('<AccountSwitcher> — visibility', () => {
 
   it('opens the first provider page when nothing is saved', async () => {
     setBindingMock('ListProviderAccounts', async () => []);
-    resetSettingsOverlayForTest();
     const onClose = vi.fn();
     const { findByTestId } = render(AccountSwitcher, { open: true, onClose });
 

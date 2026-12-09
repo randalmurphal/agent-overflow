@@ -27,12 +27,18 @@
 import type { Item } from '../types/models';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import type { SubagentProgress, SubagentProgressEvent } from '../types/events';
+import { createStore } from '../utils/store.svelte';
 
+const store = createStore();
 const EMPTY: SubagentProgress | undefined = undefined;
 
 const progressByKey = createKeyedSignalRegistry<SubagentProgress | undefined>(EMPTY);
 const codexAgents = createKeyedSignalRegistry<Item | undefined>(undefined);
-const keysByThread = new Map<string, Set<string>>();
+store.onReset(() => {
+  progressByKey.reset();
+  codexAgents.reset();
+});
+const keysByThread = store.collection(new Map<string, Set<string>>());
 
 interface ActiveSnapshotRead {
   readonly threadId: string;
@@ -45,7 +51,7 @@ interface ActiveSnapshotRead {
 // stamps only active reads and releases on settlement or cancellation, so the
 // store keeps zero tombstones or revision histories at rest and cannot lose
 // clear evidence under sibling traffic.
-const activeReadsByThread = new Map<string, Set<ActiveSnapshotRead>>();
+const activeReadsByThread = store.collection(new Map<string, Set<ActiveSnapshotRead>>());
 
 export interface SubagentSnapshotRead {
   hydrateCodexAgents(items: Item[]): void;
@@ -206,12 +212,4 @@ export function activeSubagentReadCountForTest(): number {
   let count = 0;
   for (const reads of activeReadsByThread.values()) count += reads.size;
   return count;
-}
-
-/** Test-only fixture isolation, matching the sibling stores. */
-export function resetForTest(): void {
-  progressByKey.reset();
-  codexAgents.reset();
-  keysByThread.clear();
-  activeReadsByThread.clear();
 }

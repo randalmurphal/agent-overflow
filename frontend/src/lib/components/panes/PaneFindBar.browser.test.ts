@@ -6,7 +6,7 @@ import { flushSync, mount, tick, unmount } from 'svelte';
 import '../../../app.css';
 import PaneFindBar from './PaneFindBar.svelte';
 import { closePaneFind, openPaneFind, registerPaneFindProvider } from '../../stores/paneFind.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { fakeFindProvider } from '../../../test/helpers/paneFind.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { frontendErrorCaptureStateForTest } from '../../utils/frontendErrorCapture';
@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => {
   if (component) unmount(component);
   component = null;
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   document.body.replaceChildren();
 });
 

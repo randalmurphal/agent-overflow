@@ -362,6 +362,38 @@ describe('reorderProjects', () => {
     expect(stored()).toEqual([1, 0, 2]);
   });
 
+  // An ordered pair: the first test ends with a write out and an order
+  // waiting behind it; the second settles that write after the reset.
+  let settleAbandoned: (() => void) | null = null;
+  it('ends with a write out and an order waiting behind it', () => {
+    const sent: string[][] = [];
+    setBindingMock('UpdateProjectSortPositions', (ids: string[]) => {
+      sent.push([...ids]);
+      return new Promise<Project[]>((resolve) => { settleAbandoned = () => resolve([]); });
+    });
+    void reorderProjects(['b', 'a', 'c']);
+    void reorderProjects(['c', 'b', 'a']);
+    expect(sent).toEqual([['b', 'a', 'c']]);
+  });
+
+  it('sends nothing more for a write the reset abandoned, and leaves a later write alone', async () => {
+    const writes = writeQueue();
+    const current = reorderProjects(['b', 'a', 'c']);
+    settleAbandoned?.();
+    settleAbandoned = null;
+    for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    const waiting = reorderProjects(['b', 'c', 'a']);
+    // The abandoned order is not sent, and the new one waits behind the
+    // write that is out rather than going beside it.
+    expect(writes.sent).toEqual([['b', 'a', 'c']]);
+
+    writes.accept(0);
+    await current;
+    writes.accept(1);
+    await waiting;
+    expect(writes.sent).toEqual([['b', 'a', 'c'], ['b', 'c', 'a']]);
+  });
+
   it('sends only the newest order waiting behind a write', async () => {
     const writes = writeQueue();
     const first = reorderProjects(['b', 'a', 'c']);

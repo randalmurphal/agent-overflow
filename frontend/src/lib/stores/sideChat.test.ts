@@ -9,7 +9,7 @@ import {
 } from './companionPanes.svelte';
 import {
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from './paneLayout.svelte';
 import { createPane, getPane } from './panes.svelte';
@@ -36,7 +36,7 @@ function paneIds(): string[] {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
   replaceAllThreads([SOURCE]);
   installPaneMocks();
@@ -46,7 +46,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   replaceAllThreads([]);
 });
 

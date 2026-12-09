@@ -13,7 +13,7 @@ import { createThreadItemStreamApply, type ThreadItemStreamApplyOptions } from '
 import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ItemPatchEvent } from '../types/events';
 import type { Item } from '../types/models';
-import { getSettings, resetSettingsForTest } from './settings.svelte';
+import { getSettings } from './settings.svelte';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
 import {
   FakeSmoothingClock,
@@ -152,7 +152,6 @@ describe('threadItemStreamApply', () => {
       );
     } finally {
       __setSmoothingClockForTest(undefined);
-      resetSettingsForTest();
     }
   });
 

@@ -24,6 +24,7 @@ import type { Thread } from '../types/models';
 import { errString } from '../utils/errors';
 import { relativeTime } from '../utils/format';
 import { prReferenceWire } from '../utils/prReference';
+import { createStore } from '../utils/store.svelte';
 
 /** A thread the menu offers. */
 export interface AgentThreadChoice {
@@ -35,7 +36,7 @@ export interface AgentThreadChoice {
 
 interface ThreadsOnPR {
   /** The read that wrote the entry; a later read supersedes its answer. */
-  request: number;
+  request: object;
   /** The row key of the PR the threads were read for (the selected one,
    * or the row whose menu opened). */
   key: string;
@@ -47,8 +48,9 @@ interface ThreadsOnPR {
 // By page pane, written wholesale, gone with the page: another client can
 // start or remove a thread on the PR without touching anything this client
 // holds, so each menu open reads again and an entry only bridges that read.
-const threadsByPane = new SvelteMap<string, ThreadsOnPR>();
-let nextRequest = 0;
+const store = createStore();
+const threadsByPane = store.collection(new SvelteMap<string, ThreadsOnPR>());
+// Installed once at module load for the page's life, so it stays off the store.
 onPullsPageDetached((paneId) => threadsByPane.delete(paneId));
 const EMPTY: readonly AgentThreadChoice[] = Object.freeze([]);
 
@@ -69,7 +71,7 @@ function targetPR(paneId: string, key?: string): PullsSelection | null {
 export async function loadThreadsOnPR(paneId: string, key?: string): Promise<void> {
   const selection = untrack(() => targetPR(paneId, key));
   if (!selection || pullsPageAttachment(paneId) === null) return;
-  const request = ++nextRequest;
+  const request = {};
   const held = untrack(() => threadsByPane.get(paneId));
   const threads = held?.key === selection.key ? held.threads : [];
   const write = (next: Omit<ThreadsOnPR, 'request' | 'key'>): void => {
@@ -210,8 +212,4 @@ export async function sendDrafts(paneId: string, threadId: string): Promise<bool
     addErrorToast(`Could not send the review comments: ${errString(err)}`, err);
     return false;
   }
-}
-
-export function __resetPullsPageAgentForTest(): void {
-  threadsByPane.clear();
 }

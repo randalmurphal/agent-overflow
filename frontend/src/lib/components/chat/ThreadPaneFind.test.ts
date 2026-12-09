@@ -14,7 +14,7 @@ import {
   openPaneFind,
   setPaneFindQuery,
 } from '../../stores/paneFind.svelte';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 
@@ -48,7 +48,7 @@ function mount(pane: ThreadPane) {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 afterEach(() => {

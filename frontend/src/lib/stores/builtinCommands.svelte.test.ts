@@ -35,7 +35,7 @@ import { registerAirspaceSurface, resetAirspaceForTest } from '../utils/paneAirs
 import { closePalette, openPalette } from './palette.svelte';
 import { focusPane, getFocusedPaneId, registerPaneForTest } from './panes.svelte';
 import { PANE_NAV_COMMAND_IDS, TERMINAL_ESCAPE_COMMAND_IDS } from './paneNavCommands';
-import { getPaneLayoutItems, getPromotedPaneId, promotePane, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { getPaneLayoutItems, getPromotedPaneId, promotePane, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { applyBrowserCompanionState } from './browserCompanion.svelte';
 import { closeMessageSearch, isMessageSearchOpen } from './messageSearch.svelte';
 import { getToasts, resetToastsForTest } from './toast.svelte';
@@ -83,7 +83,6 @@ import {
   getSettingsSection,
   isSettingsOpen,
   openSettingsOverlay,
-  resetSettingsOverlayForTest,
 } from './settingsOverlay.svelte';
 import { openTerminalThread } from './threadCreation.svelte';
 import {
@@ -1027,7 +1026,7 @@ describe('find.in-pane command', () => {
   });
 
   afterEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetKeybindingsStore();
     document.body.replaceChildren();
   });
@@ -1418,7 +1417,7 @@ describe('find.in-pane over pane regions', () => {
     releases = [];
     setCompactLayoutForTest(false);
     showCompactList();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetKeybindingsStore();
     document.body.replaceChildren();
   });
@@ -1542,7 +1541,7 @@ describe('pane find under compact', () => {
     release = null;
     setCompactLayoutForTest(false);
     showCompactList();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetKeybindingsStore();
     document.body.replaceChildren();
   });
@@ -2220,7 +2219,7 @@ describe('pane navigation into a terminal pane', () => {
 
   beforeEach(() => {
     clearCommandRegistry();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   it('latches terminal focus when focusRight lands on a terminal pane', () => {
@@ -2555,7 +2554,7 @@ describe('settings commands', () => {
   });
 
   afterEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   it('opens the settings overlay on its General tab', () => {
@@ -2617,7 +2616,7 @@ describe('tool pane command flags', () => {
   });
 
   afterEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   it('derives tool focus and the detail step from the focused pane', () => {
@@ -2665,7 +2664,6 @@ describe('tool pane command flags', () => {
     expect(getWorkflowsOverlayTop().level).toBe('run');
     release();
     resetKeybindingsStore();
-    resetSettingsOverlayForTest();
     resetAirspaceForTest();
   });
 });

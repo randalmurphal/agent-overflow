@@ -7,7 +7,7 @@ import { setBindingMock } from '../../test/mocks/bindings-app';
 import { modelCatalog } from '../../test/helpers/modelCatalog';
 import { takePinnedBackend } from '../transport/backends';
 import { setSelectedBackend } from './selectedBackend.svelte';
-import { getSettings, loadSettings, resetSettingsForTest, resyncSettings, updateSetting } from './settings.svelte';
+import { applySettingsSnapshot, getSettings, loadSettings, resyncSettings, updateSetting } from './settings.svelte';
 import { getProviderAccount } from './accountInfo.svelte';
 import { getProviderRateLimitsForWindow } from './rateLimitsInfo.svelte';
 import { getProviderModels, refreshProviderModels } from './providerModels.svelte';
@@ -24,7 +24,7 @@ beforeEach(async () => {
 afterEach(() => { setSelectedBackend(MAC); });
 
 describe('computer ownership', () => {
-  it('keeps frontend preferences through remote echoes and a frontend restart', async () => {
+  it('keeps frontend preferences through remote echoes and its own computer\'s answer', async () => {
     setBindingMock('GetSettings', async () => makeSettings({ fontSize: takePinnedBackend() === GPU ? 22 : 15 }));
     await loadSettings(MAC);
     await loadSettings(GPU);
@@ -35,7 +35,7 @@ describe('computer ownership', () => {
     await resyncSettings(GPU);
     expect(getSettings(MAC).fontSize).toBe(18);
     expect(getSettings(GPU).fontSize).toBe(18);
-    resetSettingsForTest();
+    applySettingsSnapshot(makeSettings({ fontSize: 15 }), MAC);
     expect(getSettings().fontSize).toBe(18);
     quiet.mockRestore();
   });

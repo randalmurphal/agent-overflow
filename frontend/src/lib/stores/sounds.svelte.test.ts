@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import {
-  __resetCustomSoundsForTest,
   addCustomSound,
   customSoundUrl,
   customSoundsError,
@@ -15,11 +14,14 @@ import {
 
 // The store's own subject is the OBJECT-URL LEDGER, so every test watches the
 // two calls that make and unmake one. happy-dom mints real blob URLs, so the
-// spies wrap the genuine implementations rather than replacing them.
+// spies wrap the genuine implementations rather than replacing them. They
+// stay installed through the between-test reset, so a test can read what
+// that reset revoked into the arrays it left behind.
 let created: string[] = [];
 let revoked: string[] = [];
 
 beforeEach(() => {
+  vi.restoreAllMocks();
   created = [];
   revoked = [];
   const mint = URL.createObjectURL.bind(URL);
@@ -35,7 +37,7 @@ beforeEach(() => {
   });
 });
 
-afterEach(() => {
+afterAll(() => {
   vi.restoreAllMocks();
 });
 
@@ -219,36 +221,42 @@ describe('custom sounds store', () => {
     expect(getBindingMock('GetSoundFiles')).toHaveBeenCalled();
   });
 
-  // Releasing the last hold is the one moment nothing on screen references the
-  // URLs, so it is the one moment they can be revoked.
-  it('revokes every URL when the library is dropped', async () => {
+});
+
+// The two tests below run in order: the first leaves the library held and a
+// listener registered, the second sees what the between-test reset left.
+describe('custom sounds across the reset after a test', () => {
+  // A plain counter: the next test's beforeEach restores every vi mock.
+  const parked: { minted: string[]; revoked: string[]; changes: number; cancel?: () => void } = {
+    minted: [],
+    revoked: [],
+    changes: 0,
+  };
+
+  it('leaves the library held and a listener registered', async () => {
+    parked.cancel = onCustomSoundsChanged(() => { parked.changes += 1; });
     seedListing([
       { id: 'a', wav: wireWav([1]) },
       { id: 'b', wav: wireWav([2]) },
     ]);
     await load();
-    const minted = peekCustomSounds().sounds.map((sound) => sound.url);
-
-    __resetCustomSoundsForTest();
-
-    expect(revoked.sort()).toEqual([...minted].sort());
-    expect(customSoundUrl('a')).toBeNull();
+    parked.minted = peekCustomSounds().sounds.map((sound) => sound.url);
+    parked.revoked = revoked;
+    parked.changes = 0;
   });
 
-  // The player registers ONE module-scope listener and never registers again,
-  // so a reset that dropped it would leave it holding revoked URLs forever.
-  it('keeps listeners registered across a reset', async () => {
-    const changed = vi.fn();
-    const cancel = onCustomSoundsChanged(changed);
-    seedListing([{ id: 'desk-bell', wav: wireWav([1]) }]);
-    await load();
-    const before = changed.mock.calls.length;
+  // Dropping the library is the one moment nothing on screen references the
+  // URLs, so it is the one moment they can be revoked. The listener stays:
+  // its subscriber owns it, and would otherwise hold revoked URLs forever.
+  it('starts with every URL revoked and the listener still registered', async () => {
+    expect([...parked.revoked].sort()).toEqual([...parked.minted].sort());
+    expect(customSoundUrl('a')).toBeNull();
+    expect(customSoundsLoaded()).toBe(false);
+    expect(parked.changes).toBe(1);
 
-    __resetCustomSoundsForTest();
     seedListing([{ id: 'chime', wav: wireWav([2]) }]);
     await load();
-
-    expect(changed.mock.calls.length).toBeGreaterThan(before);
-    cancel();
+    expect(parked.changes).toBe(2);
+    parked.cancel?.();
   });
 });

@@ -7,7 +7,7 @@ import {
 import { addressFocusIntent, registerBrowserAddressBar } from './browserAddressFocus.svelte';
 import { installCompanionPanes, openCompanion } from './companionPanes.svelte';
 import { createPane, focusPane, getFocusedPaneId } from './panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { dispatchKey, resetKeybindingsStore, setKeybindingsForTest } from './keybindings.svelte';
 import { makeCommandContext } from './builtinCommands.svelte';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
@@ -46,7 +46,7 @@ describe('browser commands', () => {
     seq = 0;
     clearCommandRegistry();
     resetKeybindingsStore();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
@@ -58,7 +58,7 @@ describe('browser commands', () => {
   });
 
   afterEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetKeybindingsStore();
   });
 

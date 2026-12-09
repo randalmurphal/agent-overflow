@@ -57,7 +57,7 @@ import {
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { closeSettingsOverlay, getSettingsComputer, getSettingsSection, isSettingsOpen, requestedComputerConnectionDetails } from '../../stores/settingsOverlay.svelte';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
-import { __resetSelectedBackendForTest, setSelectedBackend } from '../../stores/selectedBackend.svelte';
+import { setSelectedBackend } from '../../stores/selectedBackend.svelte';
 
 // The banner is gated behind a 1s boot grace (so a momentary pre-handshake
 // disconnect doesn't flash on mount). Trip it with fake timers.
@@ -104,7 +104,6 @@ describe('<TransportStatusBanner>', () => {
     expect(down.getByTestId('transport-status-banner')).toHaveTextContent('Disconnected from the agent backend.');
     await fireEvent.click(down.getByTestId('transport-status-retry'));
     expect(h.retry).toHaveBeenCalledTimes(1);
-    __resetSelectedBackendForTest();
   });
 
   it('reserves no layout height on the happy path (connected)', async () => {

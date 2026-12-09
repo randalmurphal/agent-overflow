@@ -6,7 +6,7 @@ import { installTimelineScopeCapability, installPaneMocks, makeItem, makeThread 
 import { flushMicrotasks } from '../../../test/helpers/threadPane';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeSettings } from '../../../test/helpers/settings';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
@@ -83,7 +83,7 @@ async function setup(items: Item[]): Promise<ThreadPane> {
 describe('<BackgroundTaskTrayDigest>', () => {
   beforeEach(async () => {
     installTimelineScopeCapability();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
     await loadSettings();
   });

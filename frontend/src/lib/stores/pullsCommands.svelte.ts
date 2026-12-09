@@ -8,8 +8,10 @@
 
 import { registerCommand } from './commandRegistry.svelte';
 import { focusedToolKind, toggleTool } from './toolPanes.svelte';
+import { createStore } from '../utils/store.svelte';
 
-let backHandler: (() => boolean) | null = null;
+const store = createStore();
+const backHandler = store.value<(() => boolean) | null>(() => null);
 
 /**
  * The pane's "step back to the list". Returns whether it stepped. The
@@ -17,10 +19,10 @@ let backHandler: (() => boolean) | null = null;
  * while another is mounted leaves that one's handler in place.
  */
 export function registerPullsBackHandler(handler: () => boolean): () => void {
-  const previous = backHandler;
-  backHandler = handler;
+  const previous = backHandler.current;
+  backHandler.current = handler;
   return () => {
-    if (backHandler === handler) backHandler = previous;
+    if (backHandler.current === handler) backHandler.current = previous;
   };
 }
 
@@ -30,7 +32,7 @@ export function isPullsPaneFocused(): boolean {
 
 /** Runs the pane's back step; false when no pane is mounted or nothing was open. */
 export function stepPullsBack(): boolean {
-  return backHandler?.() ?? false;
+  return backHandler.current?.() ?? false;
 }
 
 export function registerPullsCommands(): void {
@@ -56,8 +58,4 @@ export function registerPullsCommands(): void {
       stepPullsBack();
     },
   });
-}
-
-export function resetPullsCommandsForTest(): void {
-  backHandler = null;
 }

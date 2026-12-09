@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import MemorySettings from './MemorySettings.svelte';
-import { applySettingsSnapshot, loadSettings, resetSettingsForTest } from '../../stores/settings.svelte';
+import { applySettingsSnapshot, loadSettings } from '../../stores/settings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { settingsAsV0019 } from '../../../test/helpers/olderComputer';
@@ -188,7 +188,6 @@ describe('<MemorySettings>', () => {
       expect(view.queryAllByTestId('memory-native-error')).toHaveLength(0);
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 });

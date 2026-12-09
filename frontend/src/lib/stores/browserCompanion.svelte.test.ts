@@ -15,7 +15,7 @@ import {
 } from './browserCompanion.svelte';
 import { BROWSER_FIND_DEBOUNCE_MS, createBrowserFind } from './browserFind.svelte';
 import { closeCompanion, companionForSource, installCompanionPanes } from './companionPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { createPane, getFocusedPaneId, getPane } from './panes.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { attachBrowserPaneForTest, openBrowserPaneForTest } from '../../test/helpers/browserPane';
@@ -38,7 +38,7 @@ const page = (url: string, title: string) => ({ id: 'page-1', url, title, canGoB
 describe('browser companion state routing', () => {
   afterEach(() => { forgetBackendEntities('remote'); vi.restoreAllMocks(); });
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: 'thread-browser' }));
@@ -510,7 +510,7 @@ describe('tab lifecycle in the browser companion store', () => {
   });
 
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));

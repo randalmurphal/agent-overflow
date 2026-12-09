@@ -5,7 +5,6 @@ import { detachBackend } from '../transport/backends';
 
 import {
   getSystemStats,
-  resetForTest,
   setSystemStats,
 } from './systemStats.svelte';
 
@@ -53,9 +52,14 @@ describe('systemStats store', () => {
     });
   });
 
-  it('resetForTest clears the snapshot back to null', () => {
+  // The two tests below run in order: the first leaves a snapshot, the
+  // second sees the between-test reset clear it.
+  it('leaves a snapshot set', () => {
     setSystemStats({ isWsl: false, cpuPercent: 1, memUsedBytes: 2, memTotalBytes: 3 });
-    resetForTest();
+    expect(getSystemStats()).not.toBeNull();
+  });
+
+  it('starts the next test with no snapshot', () => {
     expect(getSystemStats()).toBeNull();
   });
 

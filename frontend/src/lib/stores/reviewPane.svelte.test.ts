@@ -41,7 +41,7 @@ import { persistScope } from './reviewPaneScope';
 import { removeThread } from './threads.svelte';
 import { createThreadPane } from './thread.svelte';
 import { registerComposerDraft } from './composerDraftRegistry.svelte';
-import { demotePane, promotePane, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { demotePane, promotePane, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import type { DiffReviewComment, PRDetail, PRReviewSubmitOutcome, ReviewThread, Thread } from '../types/models';
 import type { GitStatus, WorkspaceRef } from '../types/git';
 import { diffSourceKey } from '../utils/diffSourceKey';
@@ -206,7 +206,7 @@ function draft(overrides: Partial<DiffReviewComment> = {}): DiffReviewComment {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installDefaultMocks();
 });
 

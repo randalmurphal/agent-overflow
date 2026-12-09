@@ -21,7 +21,7 @@ import {
   isSettingsOpen,
   isSettingsRailOpen,
   openSettingsOverlay,
-  resetSettingsOverlayForTest,
+  closeSettingsOverlay,
 } from '../../stores/settingsOverlay.svelte';
 import { getUpdateState } from '../../stores/updates.svelte';
 import { initServiceUpdates } from '../../stores/serviceUpdate.svelte';
@@ -109,7 +109,7 @@ for (const variant of variants) {
 
     it(variant.remote ? 'opens a remote page by deep link' : 'opens the default page for a remote deep link', () => {
       for (const page of REMOTE_PAGES) {
-        resetSettingsOverlayForTest();
+        closeSettingsOverlay();
         openSettingsOverlay(page);
         expect(isSettingsOpen()).toBe(true);
         expect(getSettingsSection()).toBe(variant.remote ? page : 'theme');

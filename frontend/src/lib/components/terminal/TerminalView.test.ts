@@ -8,7 +8,7 @@ import { getFocusedPaneId } from '../../stores/panes.svelte';
 import { closePaneById } from '../../stores/companionPanes.svelte';
 import { getProject } from '../../stores/projects.svelte';
 import { setupEventListeners } from '../../stores/events';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 
 // Same mock layer as ThreadTerminalDrawer.test.ts: control the Wails bindings
 // here; the event bus is the global @wailsio/runtime mock (vitest alias →
@@ -129,7 +129,7 @@ beforeEach(() => {
   vi.mocked(closePaneById).mockClear();
   vi.mocked(getFocusedPaneId).mockReturnValue(null);
   vi.mocked(getProject).mockReturnValue(undefined as never);
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   cleanupEvents = setupEventListeners();
 });
 

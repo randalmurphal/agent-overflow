@@ -17,6 +17,7 @@ import type { TimelineCursorLike } from './threadItems';
 import { requireEntityBackend } from '../transport/backends';
 import { threadOwner } from '../transport/threadOwner';
 import { getTransportHelloFor } from './transportStatus.svelte';
+import { createStore } from '../utils/store.svelte';
 
 /**
  * Pending send queue.
@@ -165,9 +166,10 @@ const EMPTY_FLUSHED: readonly FlushedItem[] = Object.freeze([]);
 // invalidated every row. See keyedSignalRegistry.svelte.ts for the
 // pattern. The empty sentinels double as the registries' empty values,
 // so `{#each}` callers keep a stable identity when a zone drains.
+const store = createStore();
 const queueByThread = createKeyedSignalRegistry<readonly QueueItem[]>(EMPTY_QUEUE);
 const flushedByThread = createKeyedSignalRegistry<readonly FlushedItem[]>(EMPTY_FLUSHED);
-const queueRevisionByThread = new Map<string, number>();
+const queueRevisionByThread = store.collection(new Map<string, number>());
 
 // ---- Zone 1 (queued) reads ------------------------------------------
 
@@ -198,6 +200,11 @@ export function hasQueueItems(threadId: string | null | undefined): boolean {
 // Counted apart from the provisional Zone 1 entry, which a queue frame can
 // replace before the reply arrives.
 const registeringByThread = createKeyedSignalRegistry<number>(0);
+store.onReset(() => {
+  queueByThread.reset();
+  flushedByThread.reset();
+  registeringByThread.reset();
+});
 
 /** True while one of this client's RegisterQueueItem calls for the thread
  * has not answered. */
@@ -210,7 +217,8 @@ export function isRegisteringQueueItem(threadId: string | null | undefined): boo
 // the message is queued, with the computer the call went to. It reaches
 // the listeners before the call stops counting as registering, so the
 // thread's status never falls between the two. threadStatuses listens;
-// this module stays a leaf.
+// this module stays a leaf. Outlives a reset: threadStatuses subscribes at
+// its module load.
 type SendsPendingAnswerListener = (threadId: string, answer: SendsPendingAnswer, backend: BackendKey) => void;
 const sendsPendingAnswerListeners = new Set<SendsPendingAnswerListener>();
 export function onRegistrationSendsPending(listener: SendsPendingAnswerListener): () => void {
@@ -605,7 +613,7 @@ export function releaseFlushedLeftByPane(threadId: string): void {
 // Per thread with a mounted pane and per backend: the newest answer that
 // arrived while the pane held the thread. Only for entries installed after
 // it; an entry present when an answer arrives carries its own tag.
-const answersWhileHeld = new Map<string, Map<BackendKey, FlushMark>>();
+const answersWhileHeld = store.collection(new Map<string, Map<BackendKey, FlushMark>>());
 
 // An entry installed while a pane holds the thread can be one an earlier
 // answer covers. That answer is no longer current, so it covers its own
@@ -775,18 +783,6 @@ export function personPendingMessages(threadId: string | null | undefined): stri
 
 // ---- Test-only helpers -----------------------------------------------
 
-/** Wipe every thread's queue + Zone 2. Production code uses
- * `clearForThread`; tests use this for fresh-fixture isolation.
- * Named to match the `resetForTest` convention in every other store
- * in this directory (threadStatuses.svelte.ts, threads.svelte.ts). */
 export function __heldAnswerThreadsForTest(): number {
   return answersWhileHeld.size;
-}
-
-export function resetForTest(): void {
-  queueByThread.reset();
-  flushedByThread.reset();
-  registeringByThread.reset();
-  queueRevisionByThread.clear();
-  answersWhileHeld.clear();
 }

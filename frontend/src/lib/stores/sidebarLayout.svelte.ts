@@ -20,6 +20,7 @@ import {
   appStorageSet,
 } from './appStorage';
 import { getAppShellWidth } from './layoutMetrics.svelte';
+import { createStore } from '../utils/store.svelte';
 
 const WIDTH_KEY = 'sidebar:width';
 const COLLAPSED_KEY = 'sidebar:collapsed';
@@ -69,15 +70,16 @@ export function readPersistedCollapsed(): boolean {
   return appStorageGet(COLLAPSED_KEY) === '1';
 }
 
-let width: number = $state(readPersistedWidth());
-let collapsed: boolean = $state(readPersistedCollapsed());
+const store = createStore();
+const width = store.state(readPersistedWidth);
+const collapsed = store.state(readPersistedCollapsed);
 
 export function getSidebarWidth(): number {
-  return width;
+  return width.current;
 }
 
 export function isSidebarCollapsed(): boolean {
-  return collapsed;
+  return collapsed.current;
 }
 
 /**
@@ -101,15 +103,15 @@ export function setSidebarCollapsed(next: boolean): void {
   if (next) {
     persistSidebarWidth();
   } else {
-    width = clamp(width);
+    width.current = clamp(width.current);
     persistSidebarWidth();
   }
-  collapsed = next;
+  collapsed.current = next;
   appStorageSet(COLLAPSED_KEY, next ? '1' : '0');
 }
 
 export function toggleSidebarCollapsed(): void {
-  setSidebarCollapsed(!collapsed);
+  setSidebarCollapsed(!collapsed.current);
 }
 
 /**
@@ -120,13 +122,13 @@ export function toggleSidebarCollapsed(): void {
  */
 export function setSidebarWidthLive(next: number): void {
   const clamped = clamp(next);
-  if (clamped === width) return;
-  width = clamped;
+  if (clamped === width.current) return;
+  width.current = clamped;
 }
 
 /** Flush the current in-memory width to appStorage. Idempotent. */
 export function persistSidebarWidth(): void {
-  appStorageSet(WIDTH_KEY, String(width));
+  appStorageSet(WIDTH_KEY, String(width.current));
 }
 
 /**
@@ -151,24 +153,17 @@ export function syncSidebarLayoutFromAppStorage(): void {
     const parsed = Number.parseFloat(raw);
     if (Number.isFinite(parsed)) {
       const clamped = clamp(parsed);
-      if (clamped !== width) width = clamped;
+      if (clamped !== width.current) width.current = clamped;
     }
   }
   const rawCollapsed = appStorageGet(COLLAPSED_KEY);
   if (rawCollapsed === null) return;
   const nextCollapsed = rawCollapsed === '1';
-  if (nextCollapsed !== collapsed) collapsed = nextCollapsed;
+  if (nextCollapsed !== collapsed.current) collapsed.current = nextCollapsed;
 }
 
 /** Viewport-derived maximum — callers use this to render a resize-cap
  *  visual cue or to refuse a drag that would eat the main pane. */
 export function getSidebarMaxWidth(): number {
   return Math.max(SIDEBAR_MIN_WIDTH, getAppShellWidth() - MAIN_RESERVE);
-}
-
-/** Test helper — restore the default between unit tests. Callers reset
- *  appStorage separately (resetAppStorageForTest). */
-export function resetSidebarLayoutForTest(): void {
-  width = DEFAULT_WIDTH;
-  collapsed = false;
 }

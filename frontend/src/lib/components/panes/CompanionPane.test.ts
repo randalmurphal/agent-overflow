@@ -13,7 +13,7 @@ import '../review/ReviewPane.svelte';
 import { installTimelineScopeCapability, installPaneMocks, installThreadSwitchMocks, makeItem, makeThread } from '../../../test/helpers/chat';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { isCompanionOpen, openCompanion } from '../../stores/companionPanes.svelte';
 import { openAgentCompanion } from '../../stores/agentPane.svelte';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
@@ -21,7 +21,7 @@ import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-
 describe('CompanionPane across a source-pane thread switch', () => {
   beforeEach(() => {
     installTimelineScopeCapability();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     // Review-state creation kicks off a workspace-scope diff load; give
     // it the minimal backend surface so mount side effects resolve.
     setReviewDiffMock('OpenWorkspaceDiff', async () => '');

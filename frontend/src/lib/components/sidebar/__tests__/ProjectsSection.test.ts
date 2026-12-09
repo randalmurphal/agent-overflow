@@ -5,10 +5,7 @@ import { tick } from 'svelte';
 
 import ProjectsSection from '../ProjectsSection.svelte';
 import { createThreadPane } from '../../../stores/thread.svelte';
-import {
-  resetSidebarForTest,
-  setProjectSortMode,
-} from '../../../stores/sidebar.svelte';
+import { setProjectSortMode } from '../../../stores/sidebar.svelte';
 import {
   resetProjectsForTest,
   touchProjectActivity,
@@ -20,10 +17,9 @@ import {
   ensureMainPane,
   getAllPanes,
   getFocusedPaneId,
-  resetPanesForTest,
   syncThread,
 } from '../../../stores/panes.svelte';
-import { resetPaneLayoutForTest } from '../../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../../stores/paneLayout.svelte';
 import { setBindingMock } from '../../../../test/mocks/bindings-app';
 import { normalizedTextContent } from '../../../../test/helpers/textContent';
 import { makeThread } from '../../../../test/helpers/chat';
@@ -86,10 +82,7 @@ async function seedProjects(items: ProjectWithCounts[]): Promise<void> {
 
 describe('<ProjectsSection>', () => {
   beforeEach(async () => {
-    resetSidebarForTest();
-    resetProjectsForTest();
-    resetPanesForTest();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetThreadGroupsForTest();
     setBindingMock('ListProjects', async () => []);
     setBindingMock('ListThreads', async () => []);
@@ -370,7 +363,6 @@ describe('<ProjectsSection>', () => {
   it('reads the project rows a number of times linear in the list length', async () => {
     const small = await rowReadsFor(50);
     resetProjectsForTest();
-    resetSidebarForTest();
     const large = await rowReadsFor(100);
     expect(large / small).toBeLessThan(2.6);
   });
@@ -549,9 +541,6 @@ describe('<ProjectsSection> threads and their groups', () => {
   }
 
   beforeEach(async () => {
-    resetSidebarForTest();
-    resetProjectsForTest();
-    resetPanesForTest();
     resetThreadGroupsForTest();
     resetCatalogLoadForTest();
     setBindingMock('ListThreads', async () => []);
@@ -1563,9 +1552,7 @@ describe('<ProjectsSection> while a paired computer is not loaded', () => {
   // Answers a paired computer in `gpu` state; this computer answers `home`,
   // or never when it is null.
   async function renderWith(gpu: GpuState, home: ProjectWithCounts[] | null = homeRows()) {
-    resetSidebarForTest();
     resetProjectsForTest();
-    resetPanesForTest();
     resetThreadGroupsForTest();
     resetCatalogLoadForTest();
     resetSidebarCatalogsForTest();

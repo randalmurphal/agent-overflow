@@ -17,7 +17,7 @@ import {
   isCompanionKind,
   paneBlockRangeAt,
   removePaneLayoutItem,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
@@ -35,7 +35,7 @@ function review(sourcePaneId: string): PaneLayoutItem {
 
 describe('paneLayout store', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   it('classifies every companion kind, and only those', () => {
@@ -408,7 +408,7 @@ describe('paneLayout store', () => {
 
 describe('promoted pane', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setPaneLayoutItemsForTest([thread('a'), review('a'), thread('b')]);
   });
 

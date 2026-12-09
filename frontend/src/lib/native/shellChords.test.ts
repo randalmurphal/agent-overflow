@@ -6,7 +6,7 @@ import { applyBrowserCompanionState } from '../stores/browserCompanion.svelte';
 import { attachBrowserPaneForTest } from '../../test/helpers/browserPane';
 import { installCompanionPanes, openCompanion } from '../stores/companionPanes.svelte';
 import { createPane, focusPane } from '../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../stores/paneLayout.svelte';
 import { makeCommandContext } from '../stores/builtinCommands.svelte';
 import { dispatchKey, resetKeybindingsStore, setKeybindingsForTest, type KeybindingRule } from '../stores/keybindings.svelte';
 import { KEYBINDING_DEFAULTS } from '../generated/keybindingDefaults';
@@ -40,7 +40,7 @@ describe('shell chords', () => {
     vi.stubGlobal('chrome', { webview: { postMessage: (message: string) => posted.push(message) } });
     clearCommandRegistry();
     resetKeybindingsStore();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 600 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));
@@ -66,7 +66,7 @@ describe('shell chords', () => {
     delete (window as Window & ShellGlobals).__aoShellChords;
     vi.unstubAllGlobals();
     resetKeybindingsStore();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   function install(): void {

@@ -19,7 +19,7 @@ import { applyProviderCommands } from '../../stores/providerCommands.svelte';
 import {
   projectTurnStarted,
 } from '../../stores/threadStatuses.svelte';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { registerComposerPicker } from '../../stores/composerPickerRegistry.svelte';
 import {
   registerPaneTitleRename,
@@ -98,7 +98,7 @@ function optionNames(getAll: (id: string) => HTMLElement[]): string[] {
 
 describe('composer command menu', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installBaseMocks();
   });
 

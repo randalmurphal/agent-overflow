@@ -108,7 +108,7 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   step('src/test/openThreadPanes.ts', 'clearOpenThreadPanes'),
   // Panes hold timers that call the binding mocks; clear them while the
   // mocks are still installed.
-  step('src/lib/stores/panes.svelte.ts', 'resetPanesForTest'),
+  step('src/lib/stores/panes.svelte.ts', 'store'),
   // Proposed-plan refresh schedulers debounce ListThreadProposedPlans; stop
   // them and clear cached plans while the mocks are still installed.
   step('src/lib/stores/proposedPlans.svelte.ts', 'store'),
@@ -118,8 +118,8 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   // them go while the mocks are still installed.
   step('src/lib/stores/reviewPane.svelte.ts', 'store'),
   step('src/lib/stores/reviewPanePinned.svelte.ts', 'store'),
-  step('src/lib/stores/pullsPage.svelte.ts', '__resetPullsPageForTest'),
-  step('src/lib/stores/pipelinesPage.svelte.ts', '__resetPipelinesPageForTest'),
+  step('src/lib/stores/pullsPage.svelte.ts', 'store'),
+  step('src/lib/stores/pipelinesPage.svelte.ts', 'store'),
   // Git status entries hold subscriptions and the `git:status` listener:
   // drop them while the mocks are still installed, before the next test's
   // transport pin could re-source one.
@@ -139,7 +139,6 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
 
 /** Reset-named exports that do not run by name, each with its reason. */
 export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
-  'src/lib/stores/paneLayout.svelte.ts#resetPaneLayoutForTest': 'sets the default main pane, which the module does not hold when it loads',
   'src/lib/stores/transportStatus.svelte.ts#resetTransportStatusForTest': 'tears down the backend status subscriptions the module makes when it loads, for a test that seeds a fresh client',
   'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
   'src/lib/stores/terminalStore.svelte.ts#wiring': 'holds the warm-terminal evictor terminalWarmPool.ts installs when it loads, which it does not install again',

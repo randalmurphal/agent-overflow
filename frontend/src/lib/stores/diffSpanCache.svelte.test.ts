@@ -26,7 +26,6 @@ import { parsePatchFiles, type PatchFile, type PatchLine } from '../utils/patchF
 import { parseReviewFiles } from '../utils/patchParser';
 import { patchMemory, setPatchTextBudgetForTest } from '../utils/patchMemory.svelte';
 import { streamPatch } from '../../test/helpers/streamedPatch';
-import { resetSyntaxClassNamesForTest } from './syntaxSpans';
 
 function makeFile(path: string, bodies: string[]): PatchFile {
   const lines: PatchLine[] = [
@@ -1050,7 +1049,6 @@ describe('seedPayloadPatchSpans', () => {
     evictDiffSpansForThread('thread-cold');
     expect(__diffSpanCacheStatsForTest().evictEpochs).toBe(0);
 
-    resetSyntaxClassNamesForTest();
     const file = makeFile('src/epoch.ts', ['const p = 1;']);
     let releaseTable!: () => void;
     const tableGate = new Promise<void>((resolve) => { releaseTable = resolve; });
@@ -1089,7 +1087,6 @@ describe('seedPayloadPatchSpans', () => {
   const fileB = makeFile('src/reset-fresh.ts', ['const b = 1;']);
 
   it('parks an ingest on the class table across the test reset', () => {
-    resetSyntaxClassNamesForTest();
     const tableGate = new Promise<void>((resolve) => { parked.release = resolve; });
     setBindingMock('HighlightClassNames', async () => {
       await tableGate;
@@ -1117,7 +1114,6 @@ describe('seedPayloadPatchSpans', () => {
   });
 
   it('never rejects when the class-table fetch fails', async () => {
-    resetSyntaxClassNamesForTest();
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const file = makeFile('src/failed.ts', ['const f = 1;']);
     setBindingMock('HighlightSchemaVersion', async () => 'hv-test');

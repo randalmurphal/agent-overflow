@@ -2,21 +2,19 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import MessageSearch, { MESSAGE_SEARCH_DEBOUNCE_MS } from './MessageSearch.svelte';
 import { createThreadPane, type ThreadPane } from '../../stores/thread.svelte';
-import { resetPanesForTest } from '../../stores/panes.svelte';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { installAnimateShim } from '../../../test/integration/_helpers';
 import { makeItem } from '../../../test/helpers/chat';
 import type { Thread } from '../../types/models';
 import { requestPickerToggleInput } from '../../stores/uiChannels';
-import { applySettingsSnapshot, resetSettingsForTest } from '../../stores/settings.svelte';
+import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 
 beforeAll(installAnimateShim);
 
 beforeEach(async () => {
-  resetPanesForTest();
   setBindingMock('ListThreads', async () => []);
   await loadSidebarCatalogs();
   setBindingMock('SwitchThread', async () => {});
@@ -476,7 +474,6 @@ describe('<MessageSearch> — assistants turned on or off', () => {
       expect(search.mock.calls.at(-1)?.[0]).toBe('deploy');
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 });

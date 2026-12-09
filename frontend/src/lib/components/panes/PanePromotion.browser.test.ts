@@ -25,7 +25,7 @@ import { installLayoutMode, setCompactLayoutForTest } from '../../stores/layoutM
 import {
   getPromotedPaneId,
   removePaneLayoutItem,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 import { promotedLayerClip, promotedLayerFrame } from '../../utils/panePromotion.svelte';
@@ -51,7 +51,7 @@ afterEach(async () => {
   uninstallLayout = null;
   vi.unstubAllGlobals();
   setCompactLayoutForTest(false);
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 async function mountStrip(ids: string[], focused: string): Promise<HTMLElement> {

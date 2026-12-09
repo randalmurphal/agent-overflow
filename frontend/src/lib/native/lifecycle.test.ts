@@ -21,7 +21,7 @@ import {
 import { createPane, focusPane } from '../stores/panes.svelte';
 import { onPaneReveal } from '../stores/uiChannels';
 import {
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from '../stores/paneLayout.svelte';
@@ -58,7 +58,7 @@ function rect(left: number, right: number): DOMRect {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
   // The app installs the terminal drawer's toggle at startup.
   setStepBackTerminalToggle(runTerminalToggle);
@@ -71,7 +71,7 @@ afterEach(() => {
   document.body.innerHTML = '';
   setCompactLayoutForTest(false);
   showCompactList();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 describe('answerBackPress', () => {

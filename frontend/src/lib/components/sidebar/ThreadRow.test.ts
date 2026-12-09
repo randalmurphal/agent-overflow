@@ -7,7 +7,7 @@ import { tick } from 'svelte';
 import ThreadRow from './ThreadRow.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { listPanes, registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -46,7 +46,7 @@ import { noteProject, noteThread } from '../../transport/entityIndex';
 import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { setBackendIdentityFromBootstrap } from '../../transport/backendIdentity';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
-import { resetSidebarForTest, setShowProviderIcons } from '../../stores/sidebar.svelte';
+import { setShowProviderIcons } from '../../stores/sidebar.svelte';
 import { refreshThreadWorkerSummaries } from '../../stores/threadWorkerSummaries.svelte';
 import { OBSERVE_SCOPES, pairViewOnly, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 
@@ -61,8 +61,6 @@ function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
 }
 
 describe('<ThreadRow> provider icons', () => {
-  beforeEach(resetSidebarForTest);
-  afterEach(resetSidebarForTest);
 
   it('adds and fully removes the icon on the mounted row when toggled', async () => {
     const view = render(ThreadRow, { thread: makeFixtureThread(), pane: null });
@@ -155,7 +153,7 @@ function makeDataTransfer(): DataTransfer {
 
 describe('<ThreadRow> archive action', () => {
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
@@ -174,7 +172,7 @@ describe('<ThreadRow> archive action', () => {
 
 describe('<ThreadRow> open / focused marker', () => {
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
@@ -220,7 +218,7 @@ describe('<ThreadRow> inline actions without threads:operate', () => {
   const INERT = 'Not granted to this device';
 
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
@@ -284,7 +282,7 @@ describe('<ThreadRow> terminal delete action', () => {
   // itself (StopSession → DeleteThread → store/pane cleanup) is shared with
   // the right-click Delete path and already covered there.
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
     resetKeybindingsStore();
@@ -361,7 +359,7 @@ describe('<ThreadRow> terminal delete action', () => {
 
 describe('<ThreadRow> leading mode icon', () => {
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
   });
 
@@ -392,7 +390,7 @@ describe('<ThreadRow> leading mode icon', () => {
 
 describe('<ThreadRow> drag source', () => {
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreadWakes', async () => ({ rows: [], moreReminders: false }));
   });
@@ -526,7 +524,6 @@ describe('<ThreadRow> fork lineage affordance', () => {
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
   });
-  afterEach(resetSidebarForTest);
 
   it('is absent on a top-level (non-forked) thread', async () => {
     const thread = makeFixtureThread();
@@ -624,7 +621,7 @@ describe('<ThreadRow> fork lineage affordance', () => {
 // does: Enter on keydown and not on repeat, Space on keyup.
 describe('<ThreadRow> keyboard activation', () => {
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('SwitchThread', async () => {});
   });
@@ -886,8 +883,6 @@ describe('<ThreadRow> worktree metadata', () => {
 });
 
 describe('<ThreadRow> attention flag', () => {
-  beforeEach(resetSidebarForTest);
-  afterEach(resetSidebarForTest);
 
   it('names the kind and the reason under the row, bolds the title, and goes once read', async () => {
     const attention = { kind: 'problem' as const, reason: 'CI is red on main', at: 2_000 };
@@ -1487,7 +1482,7 @@ describe('<ThreadRow> on an unreachable machine', () => {
   // does: the page's own outage is the transport banner's job. A shorter
   // drop changes nothing on the row.
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
@@ -1571,7 +1566,7 @@ describe('<ThreadRow> machine chip', () => {
   const HOME_UUID = '11111111-2222-4333-8444-555555555555';
 
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
@@ -1684,7 +1679,7 @@ describe('<ThreadRow> compact layout', () => {
   // not drag (Android starts a drag on a held draggable, which would fight
   // the long press).
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();

@@ -147,7 +147,10 @@ export interface PRUpdatedEvent {
 // installed, which would leave the key holding a subscription whose pushes
 // route nowhere.
 type AliasOwner = symbol;
-const localKeysByWireKey = new Map<string, Map<string, AliasOwner>>();
+// Owns the routing, join, watermark, override and waiter state beside the
+// entity store, and the visibility listener.
+const store = createStore();
+const localKeysByWireKey = store.collection(new Map<string, Map<string, AliasOwner>>());
 
 function addAlias(wireKey: string, key: string, owner: AliasOwner): void {
   let keys = localKeysByWireKey.get(wireKey);
@@ -171,7 +174,7 @@ function removeAlias(wireKey: string, key: string, owner: AliasOwner): void {
 
 // The ref every key was attached with, so conflict recomputes can issue
 // their own calls without an attacher handing one in.
-const refByKey = new Map<string, PRRef>();
+const refByKey = store.collection(new Map<string, PRRef>());
 
 // ---------------------------------------------------------------------------
 // The join → push handoff
@@ -211,8 +214,10 @@ interface BufferedFrames {
   ciPipeline: PRCIUpdatedEvent | null;
   ciError: PRCIUpdatedEvent | null;
 }
-const bufferedFrameByWireKey = new Map<string, BufferedFrames>();
-let joinsInFlight = 0;
+const bufferedFrameByWireKey = store.collection(new Map<string, BufferedFrames>());
+// One token per subscribe in flight, so a join that outlives a reset
+// cannot close a window opened after it.
+const joinsInFlight = store.collection(new Set<object>());
 
 // The highest seq applied per LOCAL key, seeded from the subscribe result.
 // Ordering is per PR key on both sides: the backend stamps under one mutex
@@ -220,19 +225,18 @@ let joinsInFlight = 0;
 // (SvelteMap) so a pane can wait on it: a merge action answers with the
 // pump's seq after its poll, and the pane reads as pending until the
 // watermark reaches it (`peekPRSeq`).
-const appliedSeqByKey = new SvelteMap<string, number>();
+const appliedSeqByKey = store.collection(new SvelteMap<string, number>());
 
-function beginPRUpdateJoin(): void {
-  joinsInFlight += 1;
+function beginPRUpdateJoin(): object {
+  const join = {};
+  joinsInFlight.add(join);
+  return join;
 }
 
-function endPRUpdateJoin(): void {
-  joinsInFlight -= 1;
-  if (joinsInFlight > 0) return;
-  // Paired by the source's try/finally, so this is zero rather than
-  // negative — and a closed window must hold no payloads.
-  joinsInFlight = 0;
-  bufferedFrameByWireKey.clear();
+// A closed window must hold no payloads.
+function endPRUpdateJoin(join: object): void {
+  joinsInFlight.delete(join);
+  if (joinsInFlight.size === 0) bufferedFrameByWireKey.clear();
 }
 
 function bufferSlot(wireKey: string): BufferedFrames {
@@ -286,7 +290,7 @@ function replayBufferedFrames(key: string, missed: BufferedFrames | undefined): 
   for (const frame of frames) frame.apply();
 }
 
-const store = createEntityStore<PRSnapshot, PRCtx>({
+const entities = createEntityStore<PRSnapshot, PRCtx>({
   name: 'prReview',
   backendForKey: workspaceKeyBackend,
   source: async ({ key, getCtx, apply, signal }) => {
@@ -296,7 +300,7 @@ const store = createEntityStore<PRSnapshot, PRCtx>({
     // The join window opens before the RPC leaves and closes only once this
     // run has installed its alias and folded the result in — every frame in
     // between is a candidate for replay.
-    beginPRUpdateJoin();
+    const join = beginPRUpdateJoin();
     try {
       let result;
       try {
@@ -385,7 +389,7 @@ const store = createEntityStore<PRSnapshot, PRCtx>({
       resolveReady(key, snapshot);
       return cleanup;
     } finally {
-      endPRUpdateJoin();
+      endPRUpdateJoin(join);
     }
   },
   onApply: (key, value) => {
@@ -417,6 +421,7 @@ const store = createEntityStore<PRSnapshot, PRCtx>({
     rejectReady(key, new Error('PR updates released'));
   },
 });
+store.onReset(() => entities.resetForTest());
 
 // ---------------------------------------------------------------------------
 // Resolve overrides (optimistic, anti-flap)
@@ -432,7 +437,7 @@ const store = createEntityStore<PRSnapshot, PRCtx>({
 //
 // Both maps are Svelte-reactive because the projection below runs inside
 // panes' $deriveds: creating a key's first override must wake them.
-const resolveOverridesByKey = new SvelteMap<string, SvelteMap<string, boolean>>();
+const resolveOverridesByKey = store.collection(new SvelteMap<string, SvelteMap<string, boolean>>());
 
 /** Record the optimistic resolved state for one thread. */
 export function setPRThreadResolveOverride(key: string, threadId: string, resolved: boolean): void {
@@ -495,7 +500,7 @@ interface ReadyDeferred {
   resolve(value: PRSnapshot): void;
   reject(err: unknown): void;
 }
-const readyByKey = new Map<string, ReadyDeferred>();
+const readyByKey = store.collection(new Map<string, ReadyDeferred>());
 
 function readyFor(key: string): Promise<PRSnapshot> {
   const existing = readyByKey.get(key);
@@ -522,7 +527,7 @@ function resolveReady(key: string, applied: PRSnapshot): void {
   const deferred = readyByKey.get(key);
   if (!deferred) return;
   readyByKey.delete(key);
-  deferred.resolve(store.peek(key) ?? applied);
+  deferred.resolve(entities.peek(key) ?? applied);
 }
 
 function rejectReady(key: string, err: unknown): void {
@@ -532,12 +537,18 @@ function rejectReady(key: string, err: unknown): void {
   deferred.reject(err);
 }
 
+// A load parked on a reset store fails rather than hangs.
+store.onReset(() => {
+  for (const key of readyByKey.keys()) rejectReady(key, new Error('store reset'));
+});
+
 // A disconnect suspends the store, which means no source will run and no
 // waiter will be settled by one. A PR load parked on `ready()` would sit
 // there for the whole outage — a spinner with no explanation and no end,
 // where the connection banner is already saying what happened. Fail them
 // with that reason; a reconnect re-sources every held key, and the reload
 // that follows parks on a fresh deferred the new source settles.
+// Installed once at module load for the page's life, so it stays off the store.
 onBackendStatusChange((backend, status) => {
   if (status.status === 'connected') return;
   // Sequences are the dead connection's, and the resubscribe that follows a
@@ -558,6 +569,7 @@ onBackendStatusChange((backend, status) => {
 
 // One vote in flight per subscription, the newest trailing (pumpVotes.ts).
 const pumpVotes = createPumpVotes('prReview', (id, active) => SetPRUpdatesActive(id, active));
+store.onReset(() => pumpVotes.resetForTest());
 
 function setPumpActive(backend: BackendKey, id: string, active: boolean): void {
   pumpVotes.setActive(backend, id, active);
@@ -573,8 +585,7 @@ export function handlePRVisibilityChange(): void {
   for (const [key, id] of prSubscriptions()) setPumpActive(workspaceKeyBackend(key), id, active);
 }
 
-const visibility = createStore();
-const watchVisibility = lazyVisibilityWatch(visibility, handlePRVisibilityChange);
+const watchVisibility = lazyVisibilityWatch(store, handlePRVisibilityChange);
 
 // ---------------------------------------------------------------------------
 // Write chokepoints
@@ -589,7 +600,7 @@ const watchVisibility = lazyVisibilityWatch(visibility, handlePRVisibilityChange
 export function applyPRUpdatedEvent(event: PRUpdatedEvent, backend: BackendKey = HOME_BACKEND): void {
   if (!event.prKey) return;
   const wireKey = composeWorkspaceKey(backend, event.prKey);
-  if (joinsInFlight > 0) bufferPRUpdateFrame(wireKey, event);
+  if (joinsInFlight.size > 0) bufferPRUpdateFrame(wireKey, event);
   for (const key of localKeysFor(wireKey)) applyPRUpdateToKey(key, event);
 }
 
@@ -597,7 +608,7 @@ export function applyPRUpdatedEvent(event: PRUpdatedEvent, backend: BackendKey =
 export function applyPRCIUpdatedEvent(event: PRCIUpdatedEvent, backend: BackendKey = HOME_BACKEND): void {
   if (!event.prKey) return;
   const wireKey = composeWorkspaceKey(backend, event.prKey);
-  if (joinsInFlight > 0) bufferPRCIFrame(wireKey, event);
+  if (joinsInFlight.size > 0) bufferPRCIFrame(wireKey, event);
   for (const key of localKeysFor(wireKey)) applyPRCIToKey(key, event);
 }
 
@@ -648,7 +659,7 @@ function applyPRUpdateToKey(key: string, event: PRUpdatedEvent): void {
     return;
   }
   const detail = wireDetail(event.detail);
-  store.apply(key, {
+  entities.apply(key, {
     detail,
     threads: (event.threads ?? []) as ReviewThread[],
     events: (event.events ?? []) as ReviewEvent[],
@@ -679,7 +690,7 @@ export interface PRReadStart {
 }
 
 export function prReadStart(key: string): PRReadStart {
-  return { threads: store.snapshot(key)?.threads ?? null };
+  return { threads: entities.snapshot(key)?.threads ?? null };
 }
 
 function byCreatedAt(a: ReviewComment, b: ReviewComment): number {
@@ -687,7 +698,7 @@ function byCreatedAt(a: ReviewComment, b: ReviewComment): number {
 }
 
 function keepArrivals(key: string, answer: readonly ReviewThread[], from: PRReadStart | undefined): readonly ReviewThread[] {
-  const held = from ? store.snapshot(key)?.threads : undefined;
+  const held = from ? entities.snapshot(key)?.threads : undefined;
   if (!held || held === from?.threads) return answer;
   const before = new Map((from?.threads ?? []).map((thread) => [thread.id, new Set(thread.comments.map((comment) => comment.id))]));
   const answered = new Map(answer.map((thread, index) => [thread.id, index]));
@@ -714,8 +725,8 @@ function keepArrivals(key: string, answer: readonly ReviewThread[], from: PRRead
  * does), so the held ones stay. `from` reconciles the answer with frames
  * that landed during the read (above). */
 export function applyPRSnapshot(key: string, snapshot: Omit<PRSnapshot, 'events'> & { events?: readonly ReviewEvent[] }, from?: PRReadStart): void {
-  const held = store.snapshot(key);
-  store.apply(key, {
+  const held = entities.snapshot(key);
+  entities.apply(key, {
     ...snapshot,
     threads: keepArrivals(key, snapshot.threads, from),
     events: snapshot.events ?? held?.events ?? EMPTY_PR_EVENTS,
@@ -737,8 +748,8 @@ const EMPTY_PR_EVENTS: readonly ReviewEvent[] = Object.freeze([]);
  * successful pump observation (or a full-detail refresh) clears it.
  */
 export function applyPRThreads(key: string, threads: readonly ReviewThread[], from?: PRReadStart): void {
-  const current = store.snapshot(key);
-  store.apply(
+  const current = entities.snapshot(key);
+  entities.apply(
     key,
     {
       detail: current?.detail ?? null,
@@ -756,13 +767,13 @@ export function applyPRThreads(key: string, threads: readonly ReviewThread[], fr
 // text. An entry describes the error only while that text is the one it
 // was recorded with: any other error (a local one, or a later failure)
 // reads as having no kind.
-const failureByKey = new SvelteMap<string, { message: string; failure: ForgeFailure }>();
+const failureByKey = store.collection(new SvelteMap<string, { message: string; failure: ForgeFailure }>());
 
 function applyPRFailure(key: string, message: string, wire: ForgeFailureWire): void {
   const failure = forgeFailureFrom(wire);
   if (failure) failureByKey.set(key, { message, failure });
   else failureByKey.delete(key);
-  store.applyError(key, new Error(message));
+  entities.applyError(key, new Error(message));
 }
 
 /**
@@ -771,7 +782,7 @@ function applyPRFailure(key: string, message: string, wire: ForgeFailureWire): v
  */
 export function peekPRFailure(key: string | null): ForgeFailure | null {
   if (key === null) return null;
-  const error = store.peekError(key);
+  const error = entities.peekError(key);
   const recorded = failureByKey.get(key);
   return recorded && error === recorded.message ? recorded.failure : null;
 }
@@ -801,7 +812,7 @@ export function attachPR(key: string, ctx: PRCtx): PRAttachment {
   noteForgeFactsWorkspace(key, ctx.workspace);
   // Before the attach can source the key: the subscribe result seeds it.
   ensurePRCI(key);
-  const handle = store.attach(key, ctx);
+  const handle = entities.attach(key, ctx);
   let released = false;
   return {
     key,
@@ -835,17 +846,17 @@ export function peekPRSeq(key: string | null): number {
 }
 
 export function peekPRSnapshot(key: string | null): PRSnapshot | null {
-  return key === null ? null : store.peek(key);
+  return key === null ? null : entities.peek(key);
 }
 
 /** Read a PR's error without attaching. Reactive; null when healthy. */
 export function peekPRError(key: string | null): string | null {
-  return key === null ? null : store.peekError(key);
+  return key === null ? null : entities.peekError(key);
 }
 
 /** Tests: the PRs currently held. */
 export function prReviewKeys(): string[] {
-  return store.keys();
+  return entities.keys();
 }
 
 /**
@@ -859,25 +870,5 @@ export function prReviewKeys(): string[] {
  * last snapshot, so nothing flickers while the fresh one loads.
  */
 export function resyncPRReviewAfterGap(backend: BackendKey = HOME_BACKEND): void {
-  for (const key of store.keys()) if (workspaceKeyBackend(key) === backend) store.invalidate(key);
-}
-
-// ---------------------------------------------------------------------------
-// Test seam
-// ---------------------------------------------------------------------------
-
-/**
- * Drop every entry, subscription, and derived cache, as a fresh module load
- * would, calling no backend.
- */
-export function __resetPRReviewStoreForTest(): void {
-  store.resetForTest();
-  for (const key of readyByKey.keys()) rejectReady(key, new Error('store reset'));
-  refByKey.clear();
-  failureByKey.clear();
-  localKeysByWireKey.clear();
-  resolveOverridesByKey.clear();
-  bufferedFrameByWireKey.clear();
-  appliedSeqByKey.clear();
-  pumpVotes.resetForTest();
+  for (const key of entities.keys()) if (workspaceKeyBackend(key) === backend) entities.invalidate(key);
 }

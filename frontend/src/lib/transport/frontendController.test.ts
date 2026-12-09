@@ -4,7 +4,7 @@ import { attachedBackends, attachedBackendCount, backendById, callEveryBackend, 
 import { Call } from './runtime';
 import { HOME_BACKEND } from './backendKey';
 import { descriptorForAttachedId, publishAttachedBackend, publishDetachedBackend, publishManifestBackends } from './manifestBackends';
-import { __resetSelectedBackendForTest, initializeSelectedBackend, selectedBackend, setSelectedBackend } from '../stores/selectedBackend.svelte';
+import { initializeSelectedBackend, selectedBackend, setSelectedBackend } from '../stores/selectedBackend.svelte';
 import { setCarriedSessionScopes } from './scopes';
 import { workflowItemScopeGrant } from './entityScopes';
 
@@ -80,7 +80,6 @@ it('moves a chosen computer the catalog lacks to the first one', () => {
   // The launch computer ('first') is chosen and is not in the catalog.
   publishManifestBackends([descriptorForAttachedId('second', 'Second', '', '', 'second')]);
   expect(selectedBackend()).toBe('second');
-  __resetSelectedBackendForTest();
 });
 
 it('keeps a remembered computer while no computer is saved to move it to', () => {
@@ -88,7 +87,6 @@ it('keeps a remembered computer while no computer is saved to move it to', () =>
   publishManifestBackends([]);
   expect(attachedBackends()).toEqual([]);
   expect(selectedBackend()).toBe('gone');
-  __resetSelectedBackendForTest();
 });
 
 it('follows the catalog to a computer paired after the last one was removed', () => {
@@ -102,7 +100,6 @@ it('follows the catalog to a computer paired after the last one was removed', ()
   stageBackend({ id: 'second', backendId: 'second' });
   publishAttachedBackend(descriptorForAttachedId('second', 'Second', '', '', 'second'));
   expect(selectedBackend()).toBe('second');
-  __resetSelectedBackendForTest();
 });
 
 it('moves the app-wide choice off a removed computer to the first remaining one', () => {
@@ -115,5 +112,4 @@ it('moves the app-wide choice off a removed computer to the first remaining one'
   expect(selectedBackend()).toBe('first');
   detachBackend('first');
   expect(selectedBackend()).toBe(HOME_BACKEND);
-  __resetSelectedBackendForTest();
 });

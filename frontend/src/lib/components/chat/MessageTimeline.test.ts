@@ -15,9 +15,8 @@ import { getToasts } from '../../stores/toast.svelte';
 import { clearThreadScrollSnapshotsForTest } from '../../utils/threadScrollSnapshots';
 import MessageTimeline from './MessageTimeline.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
-import { addProjectLocal, resetProjectsForTest, updateProjectLocal } from '../../stores/projects.svelte';
+import { addProjectLocal, updateProjectLocal } from '../../stores/projects.svelte';
 import { reloadReadAloudPreferencesForTest, setReadAloudPreference } from '../../stores/readAloudPreferences.svelte';
-import { resetReadAloudSourcesForTest } from '../../stores/readAloudSource.svelte';
 import { noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backends';
@@ -48,7 +47,6 @@ function agentMeta(description: string): string {
 describe('<MessageTimeline>', () => {
   beforeEach(async () => {
     resetBindingMocks();
-    resetProjectsForTest();
     clearThreadScrollSnapshotsForTest();
     setBindingMock('GetSettings', async () => null);
     await loadSettings();
@@ -1660,7 +1658,6 @@ describe('<MessageTimeline> read-aloud source', () => {
   beforeEach(async () => {
     resetBindingMocks();
     clearThreadScrollSnapshotsForTest();
-    resetReadAloudSourcesForTest();
     setBindingMock('GetSettings', async () => null);
     await loadSettings();
     localStorage.clear();

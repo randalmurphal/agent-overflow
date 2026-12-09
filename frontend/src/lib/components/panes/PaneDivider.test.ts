@@ -5,11 +5,11 @@ import PaneDivider from './PaneDivider.svelte';
 import { setPaneHostWidth, setPaneWidth } from '../../stores/layoutMetrics.svelte';
 import {
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 
-// Compact density minimum (the default after resetSettingsForTest).
+// Compact density minimum (the default each test starts with).
 const MIN = 560;
 
 // jsdom has no pointer capture; the component optional-chains
@@ -119,7 +119,7 @@ describe('PaneDivider', () => {
   }
 
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setPaneLayoutItemsForTest([
       { id: 'a', paneId: 'a', kind: 'thread', widthPx: 800 },
       { id: 'b', paneId: 'b', kind: 'thread', widthPx: 800 },
@@ -143,7 +143,7 @@ describe('PaneDivider', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     document.body.style.cursor = '';
     document.body.style.userSelect = '';
   });

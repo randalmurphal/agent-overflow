@@ -16,7 +16,7 @@ import type { Settings } from "../../types/settings";
 import { makeSettings } from "../../../test/helpers/settings";
 import { settingsAsV0019 } from "../../../test/helpers/olderComputer";
 import { modelCatalog } from "../../../test/helpers/modelCatalog";
-import { resetForTest as resetProviderAccounts } from "../../stores/providerAccounts.svelte";
+import { loadProviderAccounts } from "../../stores/providerAccounts.svelte";
 import { OBSERVE_SCOPES, pairWithScopes, resetToLocalPage } from "../../../test/helpers/scopes";
 import { setPageGrantsFromBootstrap } from "../../transport/scopes";
 import { HOST_TIER_REASON } from "./settingsComputer";
@@ -478,7 +478,6 @@ describe("provider page — provider accounts", () => {
     expect(signInEmpty.textContent?.trim()).toBe("Sign in");
     empty.unmount();
 
-    resetProviderAccounts();
     setBindingMock("ListProviderAccounts", async () => [{
       id: "agy-single",
       provider: "agy",
@@ -488,6 +487,7 @@ describe("provider page — provider accounts", () => {
       active: true,
       needsLogin: true,
     }]);
+    await loadProviderAccounts();
     const expired = render(AgySettings);
     expect(await expired.findByTestId("provider-accounts-login-agy")).toBeTruthy();
     expect(await expired.findByText(/Antigravity requires sign-in\./)).toBeTruthy();
@@ -573,8 +573,8 @@ describe("provider page: account auto-switch pool", () => {
       { listing: [two([true, true])[0]], shown: false },
     ];
     for (const { listing, shown } of cases) {
-      resetProviderAccounts();
       setBindingMock("ListProviderAccounts", async () => listing);
+      await loadProviderAccounts();
       const view = render(ClaudeSettings);
       await view.findByTestId("provider-account-claude-a");
       expect(view.queryByTestId("provider-accounts-pool-hint-claude") !== null, JSON.stringify(listing)).toBe(shown);

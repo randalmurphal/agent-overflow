@@ -2,10 +2,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ProviderStatusBanner from './ProviderStatusBanner.svelte';
-import {
-  resetForTest as resetProviderStatuses,
-  type ProviderStatusEvent,
-} from '../../stores/providerStatus.svelte';
+import type { ProviderStatusEvent } from '../../stores/providerStatus.svelte';
 import { setupEventListeners } from '../../stores/events';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 import { emitWailsEvent, resetWailsMocks } from '../../../test/mocks/wailsio-runtime';
@@ -34,7 +31,6 @@ describe('<ProviderStatusBanner>', () => {
   beforeEach(() => {
     resetWailsMocks();
     resetBindingMocks();
-    resetProviderStatuses();
     cleanupStatus = setupEventListeners();
   });
 

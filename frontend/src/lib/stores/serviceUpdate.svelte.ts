@@ -73,6 +73,8 @@ import { hasScope } from '../transport/scopes';
 import { isScopeRefusal } from '../transport/scopeRefusal';
 import { isTerminalConnectionStatus } from '../transport/connectionRefusal';
 import { userFacingError } from '../utils/userFacingError';
+import { createStore } from '../utils/store.svelte';
+import type { Lifetime } from '../utils/lifetime';
 
 export type { ReleaseSummary, ServiceUpdateStatus };
 
@@ -142,12 +144,14 @@ const EMPTY: MachineUpdate = Object.freeze({
   selectedTag: '',
 });
 
+const store = createStore();
 const machines = createKeyedSignalRegistry<MachineUpdate>(EMPTY);
-const statusReads = new Map<BackendKey, symbol>();
+store.onReset(() => machines.reset());
+const statusReads = store.collection(new Map<BackendKey, symbol>());
 // Tracks the last service:update-outcome updateId already surfaced or cleared
 // per backend so GetServiceUpdateStatus recovers a missed boot outcome once
 // without resurrecting an older verdict after a new update starts.
-const seenOutcomeIdByBackend = new Map<BackendKey, string>();
+const seenOutcomeIdByBackend = store.collection(new Map<BackendKey, string>());
 
 function patch(key: BackendKey, changes: Partial<MachineUpdate>): void {
   machines.set(key, { ...machines.get(key), ...changes });
@@ -396,16 +400,24 @@ export async function requestServiceUpdate(key: BackendKey, tag: string): Promis
   }
 }
 
-let cancel: (() => void) | null = null;
+// The subscriptions initServiceUpdates holds until stopServiceUpdates.
+const subscriptions = store.value<Lifetime | null>(() => null);
 
 /**
  * Subscribe to both channels and read every attached machine's status on
  * its hello, now and on every reconnect. Idempotent; answers a teardown.
  */
 export function initServiceUpdates(): () => void {
-  if (cancel !== null) return stopServiceUpdates;
+  if (subscriptions.current !== null) return stopServiceUpdates;
+  const life = store.lifetime.child();
+  subscriptions.current = life;
   const scheduled = new Set<BackendKey>();
   let stopped = false;
+  life.add(() => {
+    stopped = true;
+    scheduled.clear();
+    statusReads.clear();
+  });
   const schedule = (key: BackendKey) => {
     if (scheduled.has(key)) return;
     scheduled.add(key);
@@ -414,61 +426,45 @@ export function initServiceUpdates(): () => void {
       void loadMachineUpdate(key);
     });
   };
-  const cancels = [
-    wailsEventOn('service:update-status', (status, origin) => {
-      const key = backendKeyForOrigin(origin.backendId);
-      statusReads.delete(key);
-      applyServiceUpdateStatus(key, status);
-    }),
-    wailsEventOn('service:update-outcome', (outcome, origin) => {
-      const key = backendKeyForOrigin(origin.backendId);
-      if (outcome.updateId) seenOutcomeIdByBackend.set(key, outcome.updateId);
-      patch(key, { outcome });
-    }),
-    onBackendHelloChange((key, hello) => {
-      if (hello !== null) {
-        schedule(key);
-        return;
-      }
-      // A null hello is a dropped socket OR a detached backend. Only the
-      // second forgets: a machine mid-restart keeps its `requested` status
-      // so the card can say what it is waiting for.
-      statusReads.delete(key);
-      scheduled.delete(key);
-      if (!registryBackends().some((b) => b.id === key)) {
-        machines.drop(key);
-        seenOutcomeIdByBackend.delete(key);
-      }
-    }),
-    onBackendStatusChange((key, status) => {
-      if (status.status === 'connected' && getTransportHelloFor(key)) schedule(key);
-      else { statusReads.delete(key); scheduled.delete(key); }
-    }),
-    onBackendDetached(({ backendId }) => {
-      statusReads.delete(backendId);
-      scheduled.delete(backendId);
-      seenOutcomeIdByBackend.delete(backendId);
-      machines.drop(backendId);
-    }),
-  ];
-  cancel = () => {
-    stopped = true;
-    scheduled.clear();
-    statusReads.clear();
-    for (const c of cancels) c();
-  };
+  life.add(wailsEventOn('service:update-status', (status, origin) => {
+    const key = backendKeyForOrigin(origin.backendId);
+    statusReads.delete(key);
+    applyServiceUpdateStatus(key, status);
+  }));
+  life.add(wailsEventOn('service:update-outcome', (outcome, origin) => {
+    const key = backendKeyForOrigin(origin.backendId);
+    if (outcome.updateId) seenOutcomeIdByBackend.set(key, outcome.updateId);
+    patch(key, { outcome });
+  }));
+  life.add(onBackendHelloChange((key, hello) => {
+    if (hello !== null) {
+      schedule(key);
+      return;
+    }
+    // A null hello is a dropped socket OR a detached backend. Only the
+    // second forgets: a machine mid-restart keeps its `requested` status
+    // so the card can say what it is waiting for.
+    statusReads.delete(key);
+    scheduled.delete(key);
+    if (!registryBackends().some((b) => b.id === key)) {
+      machines.drop(key);
+      seenOutcomeIdByBackend.delete(key);
+    }
+  }));
+  life.add(onBackendStatusChange((key, status) => {
+    if (status.status === 'connected' && getTransportHelloFor(key)) schedule(key);
+    else { statusReads.delete(key); scheduled.delete(key); }
+  }));
+  life.add(onBackendDetached(({ backendId }) => {
+    statusReads.delete(backendId);
+    scheduled.delete(backendId);
+    seenOutcomeIdByBackend.delete(backendId);
+    machines.drop(backendId);
+  }));
   return stopServiceUpdates;
 }
 
 export function stopServiceUpdates(): void {
-  cancel?.();
-  cancel = null;
-}
-
-/** Test-only: drop every machine and the subscriptions. */
-export function resetServiceUpdatesForTest(): void {
-  stopServiceUpdates();
-  machines.reset();
-  statusReads.clear();
-  seenOutcomeIdByBackend.clear();
+  subscriptions.current?.dispose();
+  subscriptions.current = null;
 }

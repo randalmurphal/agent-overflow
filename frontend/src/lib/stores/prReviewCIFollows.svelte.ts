@@ -22,6 +22,7 @@ import type { BackendKey } from '../transport/backendKey';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { workspaceKeyBackend } from '../utils/workspaceKey';
+import { createStore } from '../utils/store.svelte';
 
 class KeyFollows {
   /** Pane token to the job that pane shows. */
@@ -36,7 +37,12 @@ class KeyFollows {
   }
 }
 
-const followsByKey = new SvelteMap<string, KeyFollows>();
+const store = createStore();
+const followsByKey = store.collection(new SvelteMap<string, KeyFollows>());
+// A drain that outlives a reset sends nothing more.
+store.onReset(() => {
+  for (const record of untrack(() => [...followsByKey.values()])) record.owed = false;
+});
 
 function recordFor(key: string): KeyFollows | undefined {
   return untrack(() => followsByKey.get(key));
@@ -168,10 +174,4 @@ function reportFollowFailure(key: string, record: KeyFollows, jobs: readonly str
   // connection's subscriptions when it drops.
   if (isTransportClassError(err)) return;
   reportFrontendDiagnostic('pr ci: clearing log follows failed', errString(err));
-}
-
-/** Test seam: forget every follow, as a fresh module load would. */
-export function __resetPRCIFollowsForTest(): void {
-  for (const record of untrack(() => [...followsByKey.values()])) record.owed = false;
-  followsByKey.clear();
 }

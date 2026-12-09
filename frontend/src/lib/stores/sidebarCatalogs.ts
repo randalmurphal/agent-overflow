@@ -93,6 +93,7 @@ import { projectCatalogPart } from './projects.svelte';
 import { groupCatalogPart } from './threadGroups.svelte';
 import { getThreads, threadCatalogPart, threadRowsWith } from './threads.svelte';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 // reading: the RPC is out, on time so far. out: past the deadline, still
 // out. answered / failed: in, not yet committed or settled. done:
@@ -168,17 +169,25 @@ interface Withheld {
   holders: Set<Round>;
 }
 
+const store = createStore();
 // The newest round's read of each computer, while it is in flight.
-const reads = new Map<BackendKey, ComputerRead>();
+const reads = store.collection(new Map<BackendKey, ComputerRead>());
 // Each computer's withheld thread answer while a round holds it.
-const withheld = new Map<BackendKey, Withheld>();
+const withheld = store.collection(new Map<BackendKey, Withheld>());
 // Whether each computer's tree is listed. Boxless keys read false: a
 // computer is held until its first round says otherwise.
 const listed = createKeyedSignalRegistry<boolean>(false);
 // Computers whose thread catalog is known: answered, cached rows committed,
 // or failed with an error of its own. What a round past its budget resolves
 // with; the listing reads the read's own parts instead.
-const threadsKnown = new Set<BackendKey>();
+const threadsKnown = store.collection(new Set<BackendKey>());
+// A round in flight at a reset ends without committing: its reads are dropped
+// and its withheld answers released.
+store.onReset(() => {
+  for (const read of reads.values()) drop(read);
+  for (const entry of withheld.values()) release(entry);
+  listed.reset();
+});
 
 /**
  * Whether the sidebar lists `backend`'s tree: its project headers, its
@@ -635,10 +644,12 @@ export function loadSidebarCatalogs(only?: BackendKey): Promise<readonly Thread[
   return result.then(({ rows }) => rows);
 }
 
+// Permanent wiring: the catalog retries read through this reader.
 registerCatalogReader(['projects', 'threads', 'groups'], async (backend) => {
   await ignoreRejection(() => loadSidebarCatalogs(backend), 'observed-elsewhere');
 });
 
+// Permanent wiring: a detached computer's reads and listing go with it.
 onBackendDetached(({ backendId }) => {
   const read = reads.get(backendId);
   if (read !== undefined) drop(read);
@@ -657,11 +668,10 @@ export function listCatalogTreesForTest(backends?: readonly BackendKey[]): void 
   for (const entry of attachedBackends()) if (backends === undefined || backends.includes(entry.id)) listed.set(entry.id, true);
 }
 
-/** Test seam: forget every read and listing. */
+/**
+ * Test seam: back to a client that has listed no computer, mid-test, as the
+ * sidebar tests' restart does.
+ */
 export function resetSidebarCatalogsForTest(): void {
-  for (const read of reads.values()) drop(read);
-  reads.clear();
-  for (const entry of withheld.values()) release(entry);
-  threadsKnown.clear();
-  listed.reset();
+  store.reset();
 }

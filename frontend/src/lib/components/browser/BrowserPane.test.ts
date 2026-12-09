@@ -9,10 +9,10 @@ import { applyBrowserCompanionState, noteBrowserPaneError } from '../../stores/b
 import { paneForTest } from '../../../test/helpers/browserPane';
 import { openBrowserTab } from '../../stores/browserActions';
 import { BROWSER_FIND_DEBOUNCE_MS, BROWSER_FIND_STOP_ATTEMPTS, BROWSER_FIND_STOP_RETRY_MS } from '../../stores/browserFind.svelte';
-import { closePaneFind, hasPaneFindProvider, isPaneFindOpen, openPaneFind, resetPaneFindForTest } from '../../stores/paneFind.svelte';
+import { closePaneFind, hasPaneFindProvider, isPaneFindOpen, openPaneFind } from '../../stores/paneFind.svelte';
 import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
-import { createPane, resetPanesForTest } from '../../stores/panes.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { createPane } from '../../stores/panes.svelte';
 import { getToasts, resetToastsForTest } from '../../stores/toast.svelte';
 import { forgetBackendEntities, forgetThread, noteThread } from '../../transport/entityIndex';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -182,9 +182,7 @@ describe('<BrowserPane> suspended pages', () => {
 
 describe('<BrowserPane> find', () => {
   function resetAll(): void {
-    resetPaneFindForTest();
-    resetPaneLayoutForTest();
-    resetPanesForTest();
+    setMainPaneLayoutForTest();
   }
 
   beforeEach(() => {
@@ -379,8 +377,7 @@ describe('<BrowserPane> find', () => {
 describe('<BrowserPane> tab lifecycle', () => {
   function resetAll(): void {
     resetToastsForTest();
-    resetPaneLayoutForTest();
-    resetPanesForTest();
+    setMainPaneLayoutForTest();
   }
 
   beforeEach(() => {

@@ -15,13 +15,12 @@ import {
   closePaneFind,
   getPaneFind,
   registerPaneFindProvider,
-  resetPaneFindForTest,
   takePaneFindReturnFocus,
   type PaneFindProvider,
 } from '../../stores/paneFind.svelte';
-import { focusPane, getFocusedPaneId, resetPanesForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
-import { addProjectLocal, resetProjectsForTest } from '../../stores/projects.svelte';
+import { focusPane, getFocusedPaneId } from '../../stores/panes.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { addProjectLocal } from '../../stores/projects.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { openTerminalThread } from '../../stores/threadCreation.svelte';
 import {
@@ -120,10 +119,7 @@ const row = (name: string | RegExp): HTMLElement => {
 describe('<ChatHeaderMenu> on desktop', () => {
   beforeEach(() => {
     resetBindingMocks();
-    resetPanesForTest();
-    resetProjectsForTest();
     resetThreadTitleGenerationForTest();
-    resetPaneFindForTest();
     setBindingMock('ListAvailableEditors', async () => []);
     setBindingMock('GetEditorSettings', async () => ({ preference: '' }));
     vi.mocked(openTerminalThread).mockClear();
@@ -132,8 +128,7 @@ describe('<ChatHeaderMenu> on desktop', () => {
   afterEach(() => {
     setCompactLayoutForTest(false);
     resetKeybindingsStore();
-    resetPaneFindForTest();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     resetToLocalPage();
   });
 

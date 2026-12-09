@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 
 import TakeControlTerminal from './TakeControlTerminal.svelte';
 import { encodeTerminalInput } from '../../types/terminal';
-import { isPaneFindOpen, resetPaneFindForTest } from '../../stores/paneFind.svelte';
+import { isPaneFindOpen } from '../../stores/paneFind.svelte';
 import { getTerminalFocused } from '../../stores/terminalStore.svelte';
 import { setResolvedThemeForTest } from '../../../test/mocks/resolvedThemeMock.svelte';
 
@@ -591,7 +591,6 @@ describe('<TakeControlTerminal>', () => {
   });
 
   it('finds in the mirror from its button, under this pane, and a close returns focus to the mirror', async () => {
-    resetPaneFindForTest();
     mocks.searches.length = 0;
     mocks.ProviderTerminalReplay.mockResolvedValue({ data: b64('FRAME'), fromSequence: 0, throughSequence: 0 });
 
@@ -647,7 +646,6 @@ describe('<TakeControlTerminal>', () => {
     unmount();
     // The unmount clears its matches.
     expect(mocks.searches).toEqual(['unpaint']);
-    resetPaneFindForTest();
   });
 
   it('replays and resets the terminal on a provider:terminal_output transport gap', async () => {

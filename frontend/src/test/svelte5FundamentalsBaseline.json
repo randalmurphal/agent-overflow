@@ -79,7 +79,7 @@
   "lib/stores/paneLayout.svelte.ts|sourcePaneIdByPaneId|coarseReactivity|void paneMembershipKey",
   "lib/stores/payloadExpansion.svelte.ts|keepExpandedPayloadFresh|coarseReactivity|void handle.payloadVersion",
   "lib/stores/rateLimitsInfo.svelte.ts|<top>|coarseReactivity|counter expiryGeneration",
-  "lib/stores/rateLimitsInfo.svelte.ts|entriesForAccount|coarseReactivity|void expiryGeneration",
+  "lib/stores/rateLimitsInfo.svelte.ts|entriesForAccount|coarseReactivity|void expiryGeneration.current",
   "lib/stores/reviewPRIdentity.svelte.ts|createReviewPRIdentity|coarseReactivity|counter epoch",
   "lib/stores/scopedTimeline.svelte.ts|createScopedTimeline|coarseReactivity|counter generation",
   "lib/stores/thread.svelte.ts|createThreadPane|coarseReactivity|counter switchGeneration",

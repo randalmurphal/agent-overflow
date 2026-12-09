@@ -30,10 +30,10 @@ import {
 } from './threadGroups.svelte';
 import {
   createPane,
+  destroyPane,
   focusPane,
   getAllPanes,
   getFocusedThreadPaneId,
-  resetPanesForTest,
   revealPane,
 } from './panes.svelte';
 import { getCompactScreen, setCompactLayoutForTest } from './layoutMode.svelte';
@@ -384,7 +384,11 @@ describe('the selected route reads the focused pane live', () => {
     focusPane('left');
     expect(selectedBackend()).toBe(LAPTOP);
 
-    resetPanesForTest();
+    destroyPane('left');
+    expect(selectedBackend()).toBe('');
+    // A pane opened again under the same id starts with no override.
+    createPane('left');
+    focusPane('left');
     expect(selectedBackend()).toBe('');
   });
 

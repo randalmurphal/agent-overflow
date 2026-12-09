@@ -18,6 +18,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import type { BackendKey } from '../transport/backendKey';
 import type { FetchClip } from '../native/clipSpeech';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 
 /** The mint's refusal code when the computer's switch is off or was
  * written since: `internal/readaloud` `OffCode`. */
@@ -34,10 +35,12 @@ export function isReadAloudSwitchedOff(err: unknown): boolean {
     || (err instanceof TransferRefusedError && err.status === READ_ALOUD_OFF_STATUS);
 }
 
+const store = createStore();
 // What each computer answered once asked, absent until then.
-const sources = new SvelteMap<BackendKey, ReadAloudSourceStatus>();
-// Each read's generation per computer; only the newest read applies.
-const generations = new Map<BackendKey, number>();
+const sources = store.collection(new SvelteMap<BackendKey, ReadAloudSourceStatus>());
+// Each computer's newest read, an identity so a read begun before a reset
+// never matches one begun after it; only the newest read applies.
+const generations = store.collection(new Map<BackendKey, object>());
 
 const NO_VOICES: readonly ReadAloudVoice[] = [];
 
@@ -61,7 +64,7 @@ export function readAloudSourceVoiceNames(backend: BackendKey): readonly ReadAlo
 /** Ask `backend` again; the newest answer wins. A caller without
  * permission to operate threads there asks nothing. */
 export async function refreshReadAloudSource(backend: BackendKey): Promise<void> {
-  const generation = (generations.get(backend) ?? 0) + 1;
+  const generation = {};
   generations.set(backend, generation);
   if (!hasScope('threads:operate', backend)) {
     sources.delete(backend);
@@ -97,6 +100,7 @@ export function installReadAloudSourceRefresh(): () => void {
   return life.dispose;
 }
 
+// Permanent wiring: a detached computer's answers go with it.
 onBackendDetached(({ backendId }) => {
   sources.delete(backendId);
   generations.delete(backendId);
@@ -106,7 +110,7 @@ onBackendDetached(({ backendId }) => {
 // Sections given back to each computer whose release has not been answered
 // yet. A fetch there waits for them, so the computer has freed what a skip
 // abandoned before the fetch asks for a synthesis slot.
-const releasing = new Map<BackendKey, Set<Promise<void>>>();
+const releasing = store.collection(new Map<BackendKey, Set<Promise<void>>>());
 
 function giveBack(backend: BackendKey, url: string): void {
   const sent = (async () => {
@@ -148,11 +152,4 @@ export function readAloudClipFetcher(backend: BackendKey): FetchClip {
       signal.removeEventListener('abort', abandon);
     }
   };
-}
-
-/** Forget every computer. Tests only. */
-export function resetReadAloudSourcesForTest(): void {
-  sources.clear();
-  generations.clear();
-  releasing.clear();
 }

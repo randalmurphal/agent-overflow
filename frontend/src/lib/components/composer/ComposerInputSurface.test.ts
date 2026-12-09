@@ -16,7 +16,7 @@ import {
 import { buildPane } from '../../../test/helpers/chat';
 import { setAttachmentThumbnailMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { mockAttachmentUpload, mockAttachmentDownload } from '../../../test/mocks/attachmentTransfer';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import type { Attachment } from '../../types/attachment';
 import type { ThreadPane } from '../../stores/thread.svelte';
@@ -188,7 +188,7 @@ describe('<ComposerInputSurface>', () => {
   beforeEach(() => {
     // The composer loads the thumbnail of each image a test uploads.
     setAttachmentThumbnailMock();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installMocks();
   });
 

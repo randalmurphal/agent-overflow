@@ -22,7 +22,7 @@ import {
   setCompactLayoutForTest,
   showCompactThread,
 } from '../../stores/layoutMode.svelte';
-import { isPaneOnScreen, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { isPaneOnScreen, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import { userEvent } from 'vitest/browser';
 import { carryCaretIntoPane } from './paneComposerFocus';
@@ -45,7 +45,7 @@ afterEach(async () => {
   uninstallLayout = null;
   vi.unstubAllGlobals();
   setCompactLayoutForTest(false);
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 it('a reveal glide yields to a scroll it did not make', async () => {

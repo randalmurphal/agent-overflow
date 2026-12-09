@@ -5,7 +5,7 @@ import type { SmoothingClock } from '../../markdown/smoothing/PerItemSmoother';
 import {
   __setSmoothingClockForTest,
 } from '../../stores/thread.svelte';
-import { getSettings, resetSettingsForTest } from '../../stores/settings.svelte';
+import { getSettings } from '../../stores/settings.svelte';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
 import {
   setHarnessSessionFromBootstrap,
@@ -366,20 +366,16 @@ describe('assistant streaming reveal integration', () => {
       if (clock.hasPendingFrame()) throw new Error('reveal did not drain');
     };
 
-    try {
-      await appendAndDrain('first words ', 2);
-      await appendAndDrain('paint directly ', 3);
-      expect(view.container.textContent).toContain('first words paint directly');
+    await appendAndDrain('first words ', 2);
+    await appendAndDrain('paint directly ', 3);
+    expect(view.container.textContent).toContain('first words paint directly');
 
-      getSettings().streamingEnabled = false;
-      await tick();
-      getSettings().streamingEnabled = true;
-      await tick();
+    getSettings().streamingEnabled = false;
+    await tick();
+    getSettings().streamingEnabled = true;
+    await tick();
 
-      expect(view.container.textContent).toContain('first words paint directly');
-    } finally {
-      resetSettingsForTest();
-    }
+    expect(view.container.textContent).toContain('first words paint directly');
   });
 
   it('renders the full canonical tail before view-only linkification changes', async () => {

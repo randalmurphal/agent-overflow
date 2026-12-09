@@ -1,7 +1,7 @@
 import { errString } from '../utils/errors';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
-import { registerPaneForTest, resetPanesForTest } from './panes.svelte';
+import { registerPaneForTest } from './panes.svelte';
 import {
   applyInitialDraftDefaults,
   applyNewThreadDefaults,
@@ -134,7 +134,6 @@ function mockCreateThread(prefix = 'created') {
 }
 
 beforeEach(() => {
-  resetPanesForTest();
   __setTransportHelloForTest(null);
   setBindingMock('UpdateNewThreadDefaults', async (input: { model?: string; runtimeMode?: string }) =>
     makeDefaults({
@@ -148,7 +147,6 @@ beforeEach(() => {
 
 afterEach(() => {
   for (const id of registeredProjectIds.splice(0)) removeProjectLocal(id);
-  resetPanesForTest();
   __setTransportHelloForTest(null);
 });
 

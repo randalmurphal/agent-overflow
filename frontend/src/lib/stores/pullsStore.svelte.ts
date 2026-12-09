@@ -3,6 +3,7 @@ import type { PRListSnapshot } from './bindings';
 import type { CIPipeline } from '../types/models';
 import type { ForgeFailureWire } from '../utils/forgeFailure';
 import type { PRCILogEvent } from './prReviewCI.svelte';
+import { createStore } from '../utils/store.svelte';
 
 // The Pull requests page's backend frames, as eventsPulls.ts hands them
 // over (docs/architecture/forge-transport.md, "PR list pump" and
@@ -32,38 +33,39 @@ type PullsReceiver = {
   pipelinesGap?: (backend: BackendKey) => Promise<void> | undefined;
 };
 
-let receiver: PullsReceiver = {};
+const store = createStore();
+const receiver = store.value<PullsReceiver>(() => ({}));
 
 /** Installs the page store's handlers, replacing any before; the returned
  * function removes them. */
 export function setPullsReceiver(next: PullsReceiver): () => void {
-  receiver = next;
+  receiver.current = next;
   return () => {
-    if (receiver === next) receiver = {};
+    if (receiver.current === next) receiver.current = {};
   };
 }
 
 export function applyPullsUpdatedEvent(snapshot: PRListSnapshot, backend: BackendKey): void {
-  receiver.pulls?.(snapshot, backend);
+  receiver.current.pulls?.(snapshot, backend);
 }
 
 export function applyPipelineUpdatedEvent(event: PipelineUpdatedEvent, backend: BackendKey): void {
-  receiver.pipeline?.(event, backend);
+  receiver.current.pipeline?.(event, backend);
 }
 
 export function applyPipelineCILogEvent(event: PipelineCILogEvent, backend: BackendKey): void {
-  receiver.pipelineLog?.(event, backend);
+  receiver.current.pipelineLog?.(event, backend);
 }
 
 /** A pulls:updated gap: the next frame may be a change away from the
  * snapshot held, so the list is read again. Answers the read's settling,
  * or undefined when none started. */
 export function resyncPullsAfterGap(backend: BackendKey): Promise<void> | undefined {
-  return receiver.pullsGap?.(backend);
+  return receiver.current.pullsGap?.(backend);
 }
 
 /** A ci:pipeline_updated or pipeline pr:ci_log gap: every subscribed
  * pipeline and followed log is read again. */
 export function resyncPipelinesAfterGap(backend: BackendKey): Promise<void> | undefined {
-  return receiver.pipelinesGap?.(backend);
+  return receiver.current.pipelinesGap?.(backend);
 }

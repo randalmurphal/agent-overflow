@@ -29,7 +29,7 @@ import {
   getPaneLayoutItems,
   movePaneLayoutItem,
   removePaneLayoutItem,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 import { setPaneDensityMode } from '../../stores/paneDensity.svelte';
@@ -82,7 +82,7 @@ describe('PaneHost', () => {
     (globalThis as unknown as { ResizeObserver: typeof FireableResizeObserver }).ResizeObserver =
       FireableResizeObserver;
     FireableResizeObserver.instances = [];
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setBindingMock('UpdateSettings', async (patch: unknown) => ({
       ...makeSettings(),
       ...(patch as Partial<ReturnType<typeof makeSettings>>),
@@ -97,7 +97,7 @@ describe('PaneHost', () => {
         originalResizeObserver;
     }
     FireableResizeObserver.instances = [];
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   // Deterministic rAF pump for the reveal path: PaneHost defers reveals one
@@ -943,7 +943,7 @@ describe('PaneHost under compact', () => {
   beforeEach(() => {
     (globalThis as unknown as { ResizeObserver: typeof FireableResizeObserver }).ResizeObserver =
       FireableResizeObserver;
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setCompactLayoutForTest(true);
   });
 

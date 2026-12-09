@@ -21,7 +21,7 @@ import PaneHost from './PaneHost.svelte';
 // Loaded up front, so the companion's lazy import of it resolves at once.
 import '../browser/BrowserPane.svelte';
 import { createPane } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { installCompanionPanes, openCompanion } from '../../stores/companionPanes.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeThread } from '../../../test/helpers/chat';
@@ -82,7 +82,7 @@ afterEach(async () => {
   sidebar.remove();
   endThreadRowDrag();
   endToolPaneDrag();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   __setTransportStatusForTest(transportBefore);
 });
 

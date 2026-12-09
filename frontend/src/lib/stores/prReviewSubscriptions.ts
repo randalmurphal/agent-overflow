@@ -4,7 +4,10 @@
 // subscription read it: visibility votes, the CI refresh, and the log
 // follow set, which the backend keeps on the handle.
 
-const subscriptionIdByKey = new Map<string, string>();
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
+const subscriptionIdByKey = store.collection(new Map<string, string>());
 
 export function setPRSubscriptionId(key: string, id: string): void {
   subscriptionIdByKey.set(key, id);
@@ -22,8 +25,4 @@ export function prSubscriptionId(key: string): string | null {
 
 export function prSubscriptions(): IterableIterator<[string, string]> {
   return subscriptionIdByKey.entries();
-}
-
-export function __resetPRSubscriptionsForTest(): void {
-  subscriptionIdByKey.clear();
 }

@@ -11,7 +11,6 @@ import {
 } from '../transport/manifestBackends';
 import { Call } from '../transport/runtime';
 import {
-  __resetSelectedBackendForTest,
   SELECTED_BACKEND_KEY,
   selectedBackend,
   setSelectedBackend,
@@ -22,7 +21,6 @@ beforeEach(() => {
   localStorage.clear();
   __resetManifestBackendsForTest();
   __resetBackendsForTest();
-  __resetSelectedBackendForTest();
 });
 
 it('moves a remembered computer the first manifest does not list to this computer', () => {

@@ -10,7 +10,6 @@ import { seedSettingsPages } from '../../../test/helpers/settingsPages';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { hideSettingsRail } from '../../stores/settingsOverlay.svelte';
-import { resetForTest as resetProviderAccountsForTest } from '../../stores/providerAccounts.svelte';
 import { setProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
 import { applyFonts } from '../../utils/fonts';
 import { applyFontScale } from '../../stores/zoom';
@@ -51,7 +50,6 @@ beforeAll(async () => {
 
 let host: HTMLDivElement;
 beforeEach(async () => {
-  resetProviderAccountsForTest();
   await seedSettingsPages();
   host = document.createElement('div');
   document.body.append(host);

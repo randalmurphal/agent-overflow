@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { ciKeyFor, createCISubjectState, type CISubject } from './ciSubject.svelte';
 import {
-  __resetPipelineCIForTest,
   applyPipelineFrame,
   applyPipelineLogFrame,
   attachPipelineCI,
@@ -89,17 +88,22 @@ describe('ciKeyFor', () => {
   });
 });
 
+// An ordered pair: the first test ends holding a pipeline, the second
+// checks what the reset after it leaves.
 describe('the pipeline test reset', () => {
-  it("drops a held pipeline's CI handle, and calls no backend", async () => {
-    const mocks = installMocks();
+  it('ends holding a pipeline', async () => {
+    installMocks();
     attachPipelineCI(HOME_BACKEND, REPO, '77');
     await flush();
     expect(ciHandle(ciKeyFor(pipelineSubject()))).not.toBeNull();
+  });
 
-    __resetPipelineCIForTest();
+  it("drops the held pipeline's CI handle, and calls no backend", async () => {
+    const { unsubscribe } = installMocks();
     await flush();
     expect(ciHandle(ciKeyFor(pipelineSubject()))).toBeNull();
-    expect(mocks.unsubscribe).not.toHaveBeenCalled();
+    expect(pipelineCIKeys()).toEqual([]);
+    expect(unsubscribe).not.toHaveBeenCalled();
   });
 });
 

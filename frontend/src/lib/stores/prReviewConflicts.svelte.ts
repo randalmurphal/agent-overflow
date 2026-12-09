@@ -20,6 +20,7 @@ import { prReferenceWire, type PRRef } from '../utils/prReference';
 import type { WorkspaceRef } from '../types/git';
 import type { PRDetail } from '../types/models';
 import { prRevision } from '../utils/prRevision';
+import { createStore } from '../utils/store.svelte';
 
 export type { PRConflicts };
 
@@ -27,10 +28,10 @@ export interface PRConflictsView {
   readonly state: PRConflicts | null;
   readonly loading: boolean;
   readonly error: string | null;
-  readonly contentByPath: SvelteMap<string, string>;
+  readonly contentByPath: ReadonlyMap<string, string>;
 }
 
-const EMPTY_CONFLICT_CONTENT = new SvelteMap<string, string>();
+const EMPTY_CONFLICT_CONTENT: ReadonlyMap<string, string> = Object.freeze(new Map<string, string>());
 const EMPTY_CONFLICTS: PRConflictsView = Object.freeze({
   state: null,
   loading: false,
@@ -38,7 +39,12 @@ const EMPTY_CONFLICTS: PRConflictsView = Object.freeze({
   contentByPath: EMPTY_CONFLICT_CONTENT,
 });
 // Entries by `entryKey(prKey, workspace)`.
-const conflictsByKey = new SvelteMap<string, PRConflictEntry>();
+const store = createStore();
+const conflictsByKey = store.collection(new SvelteMap<string, PRConflictEntry>());
+// A retired entry's runner stops and its waiting opens settle.
+store.onReset(() => {
+  for (const entry of conflictsByKey.values()) entry.retire();
+});
 
 // Entry keys whose conflict view is on screen somewhere. Only those
 // reconcile a head move eagerly: recomputing a merged tree runs
@@ -47,7 +53,7 @@ const conflictsByKey = new SvelteMap<string, PRConflictEntry>();
 // asked for. Refcounted, since two panes can have the view open on one
 // entry, and a closed view is not a correctness hole: openPRConflicts
 // reads again on every open.
-const viewHolds = new Map<string, number>();
+const viewHolds = store.collection(new Map<string, number>());
 
 // The PR key already names the computer, so the checkout is identified by
 // the ref's own fields.
@@ -234,10 +240,4 @@ export function dropPRConflicts(key: string): void {
     entry.retire();
     conflictsByKey.delete(id);
   }
-}
-
-/** Test seam: drop every entry and permit, as a fresh module load would. */
-export function __resetPRConflictsForTest(): void {
-  for (const entry of conflictsByKey.values()) dropPRConflicts(entry.prKey);
-  viewHolds.clear();
 }

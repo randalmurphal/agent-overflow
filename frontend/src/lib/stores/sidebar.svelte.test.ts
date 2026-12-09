@@ -9,7 +9,6 @@ import {
   setShowProviderIcons,
   getThreadListVisibleLimit,
   isGroupExpanded,
-  resetSidebarForTest,
   setThreadListVisibleLimit,
   setProjectSortMode,
   toggleGroup,
@@ -47,13 +46,11 @@ describe('sidebar store', () => {
       expect(JSON.parse(appStorageGet('sidebar:collapsedSections')!)).toEqual([]);
     });
 
-    it('adopts the folds from storage and forgets them on reset', async () => {
+    it('adopts the folds from storage', async () => {
       setBindingMock('GetUIState', async () => ({ 'sidebar:collapsedSections': JSON.stringify(['assistants']) }));
       await hydrateAppStorage();
       syncSidebarFromAppStorage();
       expect(isSidebarSectionExpanded('assistants')).toBe(false);
-      resetSidebarForTest();
-      expect(isSidebarSectionExpanded('assistants')).toBe(true);
     });
   });
 
@@ -78,13 +75,6 @@ describe('sidebar store', () => {
       toggleGroup('g2');
       expect([...getCollapsedGroups()]).toEqual(['g1']);
       expect(JSON.parse(appStorageGet(COLLAPSED_GROUPS_KEY) as string)).toEqual(['g1']);
-    });
-
-    it('resetSidebarForTest clears the collapsed groups', () => {
-      toggleGroup('g1');
-      resetSidebarForTest();
-      expect(isGroupExpanded('g1')).toBe(true);
-      expect([...getCollapsedGroups()]).toEqual([]);
     });
   });
 
@@ -250,8 +240,6 @@ describe('sidebar store', () => {
 });
 
 describe('sidebar provider icon preference', () => {
-  beforeEach(resetSidebarForTest);
-
   it('defaults off, accepts repeated saves, and persists both on and off', () => {
     expect(getShowProviderIcons()).toBe(false);
     for (const value of [true, true, false, false]) {

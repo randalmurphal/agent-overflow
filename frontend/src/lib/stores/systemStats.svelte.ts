@@ -11,8 +11,11 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { onBackendDetached } from '../transport/backends';
 import { onBackendStatusChange } from './transportStatus.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
+const store = createStore();
 const stats = createKeyedSignalRegistry<SystemStatsEvent | null>(null);
+store.onReset(() => stats.reset());
 
 function sameDisplayStats(a: SystemStatsEvent | null, b: SystemStatsEvent): boolean {
   if (!a) return false;
@@ -32,12 +35,6 @@ export function setSystemStats(s: SystemStatsEvent, backend: BackendKey = HOME_B
 
 export function getSystemStats(backend: BackendKey = HOME_BACKEND): SystemStatsEvent | null {
   return stats.get(backend);
-}
-
-// Test-only reset. Production code never clears the store — the
-// sampler emits on a fixed cadence for the app's lifetime.
-export function resetForTest(): void {
-  stats.reset();
 }
 
 onBackendDetached(({ backendId }) => stats.drop(backendId));

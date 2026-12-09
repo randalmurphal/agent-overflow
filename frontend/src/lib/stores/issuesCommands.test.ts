@@ -7,7 +7,7 @@ import { isIssuesPaneFocused, registerIssuesBackHandler, registerIssuesCommands 
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
 import { focusPane } from './panes.svelte';
 import { openTool } from './toolPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { grantBackendScopes, pairWithScopes, resetToLocalPage } from '../../test/helpers/scopes';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { KEYBINDING_DEFAULTS } from '../generated/keybindingDefaults';
@@ -20,7 +20,7 @@ describe('issues commands', () => {
   beforeEach(() => {
     applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
     clearCommandRegistry();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setPaneLayoutItemsForTest([]);
     registerIssuesCommands();
   });

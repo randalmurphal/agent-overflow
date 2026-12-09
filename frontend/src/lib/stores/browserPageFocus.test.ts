@@ -10,7 +10,7 @@ import {
 } from './browserCompanion.svelte';
 import { focusBrowserPage } from './browserPageFocus';
 import { installCompanionPanes } from './companionPanes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { createPane } from './panes.svelte';
 import { makeThread } from '../../test/helpers/chat';
 import { setBindingMock } from '../../test/mocks/bindings-app';
@@ -48,7 +48,7 @@ describe('handing the keyboard to the browser page', () => {
   const withdrawals = () => actions.filter((action) => action.kind === 'focus-page-withdraw');
 
   beforeEach(async () => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installCompanionPanes();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     createPane('main').replaceThread(makeThread({ id: THREAD }));

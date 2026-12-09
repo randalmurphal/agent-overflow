@@ -28,7 +28,7 @@ vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => {
 
 import ChatView from './ChatView.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { focusPane, registerPaneForTest, resetPanesForTest } from '../../stores/panes.svelte';
+import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { getComposerDraftForPane } from '../../stores/composerDraftRegistry.svelte';
 import {
   applyUserMessageReverted,
@@ -46,7 +46,7 @@ import {
   makeItem,
   stubScrollController,
 } from '../../../test/helpers/chat';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import { idleWorkspaceActivity } from '../../../test/helpers/workspaceLock';
 
 beforeAll(() => {
@@ -87,8 +87,7 @@ beforeEach(() => {
     writable: true,
     value: 1400,
   });
-  resetPaneLayoutForTest();
-  resetPanesForTest();
+  setMainPaneLayoutForTest();
   resetEditResendExecutionForTest();
   transport.connected = null;
   setBindingMock('GetConversationMutationState', async () => ({ userItemExists: true, sendAccepted: false, historyRev: 0, itemEventSequence: 0 }));

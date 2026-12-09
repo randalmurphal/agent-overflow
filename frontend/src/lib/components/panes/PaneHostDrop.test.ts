@@ -19,16 +19,15 @@ vi.mock('../review/ReviewPane.svelte', async () => ({
 
 import PaneHost from './PaneHost.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { focusPane, getAllPanes, getFocusedPaneId, registerPaneForTest, resetPanesForTest } from '../../stores/panes.svelte';
+import { focusPane, getAllPanes, getFocusedPaneId, registerPaneForTest } from '../../stores/panes.svelte';
 import {
   getPaneLayoutItems,
   getPromotedPaneId,
   promotePane,
   removePaneLayoutItem,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
-import { resetSettingsForTest } from '../../stores/settings.svelte';
 import { installThreadSwitchMocks, makeThread } from '../../../test/helpers/chat';
 import { prependThread } from '../../stores/threads.svelte';
 import { airspaceSurfaces } from '../../utils/paneAirspace.svelte';
@@ -50,9 +49,7 @@ class QuietResizeObserver {
 }
 
 function resetAll(): void {
-  resetPanesForTest();
-  resetPaneLayoutForTest();
-  resetSettingsForTest();
+  setMainPaneLayoutForTest();
 }
 
 describe('PaneHost drag and drop', () => {

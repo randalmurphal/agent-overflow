@@ -35,7 +35,6 @@ let restoreResolvers: Array<() => void> = [];
 beforeEach(() => {
   client.callByID.mockClear();
   __attachBackendForTest(HOME_DESCRIPTOR, client as unknown as Parameters<typeof __attachBackendForTest>[1]);
-  selection.__resetSelectedBackendForTest();
   restoreResolvers = [selection.setActiveBackendPaneResolver(() => null), selection.setFocusedThreadResolver(() => null)];
   index.__resetEntityIndexForTest();
 });

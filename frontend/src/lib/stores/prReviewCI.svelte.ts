@@ -18,6 +18,7 @@ import { untrack } from 'svelte';
 import { dropCIActions } from './ciActions.svelte';
 import { ciHandle } from './ciHandles';
 import { errString } from '../utils/errors';
+import { createStore } from '../utils/store.svelte';
 import type { CILogSection, CIPipeline, PRCILogWireState } from '../types/models';
 import { forgeFailureFrom, type ForgeFailure, type ForgeFailureWire } from '../utils/forgeFailure';
 
@@ -110,7 +111,8 @@ const EMPTY_CI: PRCIView = Object.freeze({
   failure: null,
   logs: new Map<string, PRCILogState>(),
 });
-const ciByKey = new SvelteMap<string, PRCIEntry>();
+const store = createStore();
+const ciByKey = store.collection(new SvelteMap<string, PRCIEntry>());
 
 function entryFor(key: string): PRCIEntry | undefined {
   return untrack(() => ciByKey.get(key));
@@ -166,7 +168,8 @@ export function applyPRCIUpdated(key: string, event: CIFrame): void {
 
 export type CIPipelineObserver = (key: string, pipeline: CIPipeline) => void;
 
-const pipelineObservers = new Set<CIPipelineObserver>();
+// Held by the CI subjects showing a log, which a reset outlives.
+const pipelineObservers = store.collection(new Set<CIPipelineObserver>());
 
 /**
  * Observes every pipeline applied under a key: the subscribe result's
@@ -281,9 +284,4 @@ export async function refreshPRCI(key: string): Promise<void> {
 export function dropPRCI(key: string): void {
   ciByKey.delete(key);
   dropCIActions(key);
-}
-
-/** Test seam: drop every entry, as a fresh module load would. */
-export function __resetPRCIForTest(): void {
-  for (const key of untrack(() => [...ciByKey.keys()])) dropPRCI(key);
 }

@@ -18,7 +18,7 @@ vi.mock('../chat/ChatView.svelte', async () => ({
 import PaneHost from './PaneHost.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { registerPaneForTest } from '../../stores/panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import {
   beginThreadRowDrag,
   beginToolPaneDrag,
@@ -54,7 +54,7 @@ afterEach(async () => {
   outside.remove();
   endThreadRowDrag();
   endToolPaneDrag();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 function strip(): HTMLElement {

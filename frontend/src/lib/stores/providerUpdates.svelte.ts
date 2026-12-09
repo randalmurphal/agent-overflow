@@ -42,6 +42,7 @@ import { isScopeRefusal } from '../transport/scopeRefusal';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { providerLabel } from '../providers/catalog';
 import { userFacingError } from '../utils/userFacingError';
+import { createStore } from '../utils/store.svelte';
 
 export type { ProviderUpdateNotes, ProviderUpdateStatus };
 
@@ -75,9 +76,11 @@ const EMPTY: ComputerProviderUpdates = Object.freeze({
   loadError: '',
 });
 
+const store = createStore();
 const computers = createKeyedSignalRegistry<ComputerProviderUpdates>(EMPTY);
+store.onReset(() => computers.reset());
 /** The newest snapshot read per backend. A frame or a detach clears it. */
-const snapshotReads = new Map<BackendKey, symbol>();
+const snapshotReads = store.collection(new Map<BackendKey, symbol>());
 
 function patch(key: BackendKey, changes: Partial<ComputerProviderUpdates>): void {
   computers.set(key, { ...computers.get(key), ...changes });
@@ -278,25 +281,25 @@ export interface ProviderUpdateNotesView {
   error: string;
 }
 
-let notesView = $state.raw<ProviderUpdateNotesView | null>(null);
-let notesRequest: symbol | null = null;
+const notesView = store.raw<ProviderUpdateNotesView | null>(() => null);
+const notesRequest = store.value<symbol | null>(() => null);
 
 /** The open notes modal's target and content; null when closed. */
 export function providerUpdateNotes(): ProviderUpdateNotesView | null {
-  return notesView;
+  return notesView.current;
 }
 
 async function loadNotes(provider: string, backend: BackendKey): Promise<void> {
   const request = Symbol();
-  notesRequest = request;
-  notesView = { provider, backend, loading: true, notes: null, error: '' };
+  notesRequest.current = request;
+  notesView.current = { provider, backend, loading: true, notes: null, error: '' };
   try {
     const notes = await withBackendTarget(backend, () => GetProviderUpdateNotes(provider));
-    if (notesRequest !== request) return;
-    notesView = { provider, backend, loading: false, notes, error: '' };
+    if (notesRequest.current !== request) return;
+    notesView.current = { provider, backend, loading: false, notes, error: '' };
   } catch (err) {
-    if (notesRequest !== request) return;
-    notesView = {
+    if (notesRequest.current !== request) return;
+    notesView.current = {
       provider,
       backend,
       loading: false,
@@ -316,14 +319,14 @@ export function openProviderUpdateNotes(provider: string, backend: BackendKey): 
 
 /** Load the open modal's notes again, after an error. */
 export function retryProviderUpdateNotes(): void {
-  const open = notesView;
+  const open = notesView.current;
   if (open !== null) void loadNotes(open.provider, open.backend);
 }
 
 /** Close the modal; a reply still in flight is dropped. */
 export function closeProviderUpdateNotes(): void {
-  notesRequest = null;
-  notesView = null;
+  notesRequest.current = null;
+  notesView.current = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -331,9 +334,10 @@ export function closeProviderUpdateNotes(): void {
 function forget(key: BackendKey): void {
   snapshotReads.delete(key);
   computers.drop(key);
-  if (notesView?.backend === key) closeProviderUpdateNotes();
+  if (notesView.current?.backend === key) closeProviderUpdateNotes();
 }
 
+// Permanent wiring: a detached computer's updates go with it.
 onBackendDetached(({ backendId }) => forget(backendId));
 
 /**
@@ -346,11 +350,4 @@ export function applyProviderUpdatesEvent(statuses: ProviderUpdateStatus[] | nul
   const key = backendKeyForOrigin(origin.backendId);
   snapshotReads.delete(key);
   applySnapshot(key, statuses);
-}
-
-/** Test-only: drop every computer and the open modal. */
-export function resetProviderUpdatesForTest(): void {
-  computers.reset();
-  snapshotReads.clear();
-  closeProviderUpdateNotes();
 }

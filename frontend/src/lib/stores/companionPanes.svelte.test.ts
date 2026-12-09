@@ -11,7 +11,7 @@ import { onPaneReveal } from './uiChannels';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
 import {
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
@@ -43,12 +43,12 @@ function paneIds(): string[] {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 describe('companionPanes store', () => {

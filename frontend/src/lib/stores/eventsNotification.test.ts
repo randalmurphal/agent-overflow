@@ -8,7 +8,7 @@ import { getToasts } from './toast.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { Thread } from '../types/models';
 import { getFocusedPaneOrNull } from './panes.svelte';
-import { resetPaneLayoutForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest } from './paneLayout.svelte';
 import { prependThread, removeThread } from './threads.svelte';
 import {
   applyNotificationActivated,
@@ -27,7 +27,7 @@ function thread(id: string): Thread {
 
 describe('notification activation wiring', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setBindingMock('ListRecentTurns', async () => []);
     setBindingMock('GetThread', async () => null);
     // Opening a target switches a pane to its thread.

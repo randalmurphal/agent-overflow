@@ -41,6 +41,7 @@ import {
 } from './appStorage';
 import { getSettings, updateSettingsPatch } from './settings.svelte';
 import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from './frontendStorage';
+import { createStore } from '../utils/store.svelte';
 
 export type { ProjectSortMode };
 
@@ -85,20 +86,22 @@ export const PROJECT_SORT_OPTIONS = [
 const PROJECT_SORT_MODES: ReadonlySet<string> = new Set(PROJECT_SORT_OPTIONS.map((option) => option.value));
 
 const PROVIDER_ICONS_KEY = 'sidebar:showProviderIcons';
-let showProviderIcons = $state(readFrontendValue(PROVIDER_ICONS_KEY) === true);
+const store = createStore();
+const showProviderIcons = store.state(() => readFrontendValue(PROVIDER_ICONS_KEY) === true);
 
 export function getShowProviderIcons(): boolean {
-  return showProviderIcons;
+  return showProviderIcons.current;
 }
 
 export function setShowProviderIcons(value: boolean): boolean {
   if (typeof value !== 'boolean') throw new Error('Show provider icons must be a boolean');
-  showProviderIcons = value;
+  showProviderIcons.current = value;
   return writeFrontendValue(PROVIDER_ICONS_KEY, value);
 }
 
+// Permanent wiring: another window's write reaches this one.
 onFrontendValueChanged(PROVIDER_ICONS_KEY, () => {
-  showProviderIcons = readFrontendValue(PROVIDER_ICONS_KEY) === true;
+  showProviderIcons.current = readFrontendValue(PROVIDER_ICONS_KEY) === true;
 });
 
 /** Parses a persisted JSON string[] value; null on any malformed shape. */
@@ -314,15 +317,21 @@ const threadListLimits = listLimitRecord(
   THREAD_LIST_VISIBLE_LIMITS_KEY,
   LEGACY_THREAD_LIST_LIMITS_KEY,
 );
-let projectSortMode: ProjectSortMode = $state(readProjectSortMode());
+// The records keep their state in their own cells.
+store.onReset(() => {
+  collapsedGroups.resetForTest();
+  collapsedSections.resetForTest();
+  threadListLimits.resetForTest();
+});
+const projectSortMode = store.state<ProjectSortMode>(readProjectSortMode);
 
 export function getProjectSortMode(): ProjectSortMode {
-  return projectSortMode;
+  return projectSortMode.current;
 }
 
 export function setProjectSortMode(mode: ProjectSortMode): void {
-  if (projectSortMode === mode) return;
-  projectSortMode = mode;
+  if (projectSortMode.current === mode) return;
+  projectSortMode.current = mode;
   writeProjectSortMode(mode);
   void updateSettingsPatch({ projectSortMode: mode });
 }
@@ -343,10 +352,10 @@ export function syncSidebarFromSettings(): void {
   const goMode = PROJECT_SORT_MODES.has(s.projectSortMode)
     ? s.projectSortMode
     : DEFAULT_PROJECT_SORT_MODE;
-  if (goMode === DEFAULT_PROJECT_SORT_MODE && projectSortMode !== DEFAULT_PROJECT_SORT_MODE) {
-    void updateSettingsPatch({ projectSortMode });
-  } else if (projectSortMode !== goMode) {
-    projectSortMode = goMode;
+  if (goMode === DEFAULT_PROJECT_SORT_MODE && projectSortMode.current !== DEFAULT_PROJECT_SORT_MODE) {
+    void updateSettingsPatch({ projectSortMode: projectSortMode.current });
+  } else if (projectSortMode.current !== goMode) {
+    projectSortMode.current = goMode;
     writeProjectSortMode(goMode);
   }
 }
@@ -452,19 +461,4 @@ export function setThreadListVisibleLimit(key: string, limit: number): void {
 
 export function collapseThreadList(key: string): void {
   threadListLimits.clear(key);
-}
-
-/** Test helper: clears in-memory state and the sort-mode cache. View
- *  state lives in appStorage — reset that via resetAppStorageForTest. */
-export function resetSidebarForTest(): void {
-  showProviderIcons = false;
-  collapsedGroups.resetForTest();
-  collapsedSections.resetForTest();
-  threadListLimits.resetForTest();
-  projectSortMode = DEFAULT_PROJECT_SORT_MODE;
-  removeStorageValue(SORT_MODE_KEY);
-  removeStorageValue(LEGACY_COLLAPSED_STORAGE_KEY);
-  removeStorageValue(LEGACY_EXPANDED_STORAGE_KEY);
-  removeStorageValue(LEGACY_EXPANDED_THREAD_LISTS_KEY);
-  removeStorageValue(LEGACY_THREAD_LIST_LIMITS_KEY);
 }

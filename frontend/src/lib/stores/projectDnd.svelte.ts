@@ -18,31 +18,34 @@
 // dragend without a preceding drop — so dropTargetId is cleared on
 // dragend regardless of outcome.
 
+import { createStore } from '../utils/store.svelte';
+
 export const PROJECT_DRAG_MIME = 'application/x-agent-overflow-project';
 
-let draggingId: string | null = $state(null);
-let dropTargetId: string | null = $state(null);
-let dropPosition: 'before' | 'after' | null = $state(null);
+const store = createStore();
+const dragging = store.state<string | null>(() => null);
+const dropTarget = store.state<string | null>(() => null);
+const position = store.state<'before' | 'after' | null>(() => null);
 
 export function getDraggingProjectId(): string | null {
-  return draggingId;
+  return dragging.current;
 }
 
 export function getDropTargetProjectId(): string | null {
-  return dropTargetId;
+  return dropTarget.current;
 }
 
 export function getDropPosition(): 'before' | 'after' | null {
-  return dropPosition;
+  return position.current;
 }
 
 export function beginProjectDrag(id: string, event: DragEvent): void {
   if (!event.dataTransfer) return;
-  draggingId = id;
+  dragging.current = id;
   event.dataTransfer.effectAllowed = 'move';
   // Some browsers start no drag without data. Its own type, never plain
   // text, which every text field would take as a drop; the payload is not
-  // read (draggingId is module state).
+  // read (the dragged id is module state).
   event.dataTransfer.setData(PROJECT_DRAG_MIME, id);
 }
 
@@ -52,17 +55,17 @@ export function beginProjectDrag(id: string, event: DragEvent): void {
  * the top or bottom half of the row's bounding rect.
  */
 export function updateDropTarget(targetId: string, event: DragEvent, rowEl: HTMLElement): void {
-  if (draggingId === null || draggingId === targetId) {
-    dropTargetId = null;
-    dropPosition = null;
+  if (dragging.current === null || dragging.current === targetId) {
+    dropTarget.current = null;
+    position.current = null;
     return;
   }
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   const rect = rowEl.getBoundingClientRect();
   const mid = rect.top + rect.height / 2;
-  dropTargetId = targetId;
-  dropPosition = event.clientY < mid ? 'before' : 'after';
+  dropTarget.current = targetId;
+  position.current = event.clientY < mid ? 'before' : 'after';
 }
 
 /**
@@ -70,6 +73,9 @@ export function updateDropTarget(targetId: string, event: DragEvent, rowEl: HTML
  * when there's nothing to commit (no target, dropping on self, etc.).
  */
 export function computeReorderedIds(currentOrder: readonly string[]): string[] | null {
+  const draggingId = dragging.current;
+  const dropTargetId = dropTarget.current;
+  const dropPosition = position.current;
   if (draggingId === null || dropTargetId === null || dropPosition === null) return null;
   if (draggingId === dropTargetId) return null;
   const without = currentOrder.filter((id) => id !== draggingId);
@@ -86,7 +92,7 @@ export function computeReorderedIds(currentOrder: readonly string[]): string[] |
 }
 
 export function endProjectDrag(): void {
-  draggingId = null;
-  dropTargetId = null;
-  dropPosition = null;
+  dragging.current = null;
+  dropTarget.current = null;
+  position.current = null;
 }

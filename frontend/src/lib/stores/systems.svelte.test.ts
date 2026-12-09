@@ -6,7 +6,6 @@ import { attachedBackends, backendById } from '../transport/backends';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
 import { onPurgeClientState } from '../transport/clientPurge';
 import {
-  __resetSystemsForTest,
   addSystem,
   applyBackendAttach,
   applyBackendSetChange,
@@ -72,17 +71,19 @@ describe('systems store', () => {
     expect(manifestBackendDescriptors()).toEqual([]);
   });
 
-  it('loads the list once, and not at all for a session without host', async () => {
+  it('loads the list once', async () => {
     const list = setBindingMock('ListBackends', async () => [LAPTOP]);
     await Promise.all([loadSystems(), loadSystems()]);
     expect(list).toHaveBeenCalledTimes(1);
     expect(publishedRows()).toEqual([['laptop', 'Laptop', '']]);
     expect(systemsLoaded()).toBe(true);
+  });
 
-    __resetSystemsForTest();
+  it('does not load for a session without host', async () => {
+    const list = setBindingMock('ListBackends', async () => [LAPTOP]);
     await pairViewOnly();
     await loadSystems();
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).not.toHaveBeenCalled();
     expect(systemsLoaded()).toBe(false);
   });
 
@@ -401,20 +402,38 @@ describe('systems store', () => {
   });
 });
 
+// The two tests below run in order: the first leaves a list read in flight,
+// the second answers it after the between-test reset, which a read begun
+// before it must not publish over.
+describe('systems store across the reset after a test', () => {
+  const parked: { reply?: (rows: typeof LAPTOP[]) => void; loading?: Promise<void> } = {};
+
+  it('leaves a list read in flight', async () => {
+    setBindingMock('ListBackends', () => new Promise<typeof LAPTOP[]>((resolve) => { parked.reply = resolve; }));
+    parked.loading = loadSystems();
+    await vi.waitFor(() => expect(parked.reply).toBeDefined());
+  });
+
+  it('re-reads instead of publishing the answer to a read begun before the reset', async () => {
+    const list = setBindingMock('ListBackends', async () => []);
+    parked.reply!([LAPTOP]);
+    await parked.loading;
+    expect(list).toHaveBeenCalledOnce();
+    expect(backendById('laptop')).toBeUndefined();
+    expect(publishedRows()).toEqual([]);
+  });
+});
+
 describe('systems store without remote access', () => {
 
   it('lists no computers, including on a membership event or gap', async () => {
     let calls = 0;
     setBindingMock('ListBackends', async () => { calls += 1; return []; });
-    await loadSystems();
-    expect(calls).toBe(1);
-
-    __resetSystemsForTest();
     stageNoRemoteBuild();
     await loadSystems();
     applyBackendSetChange({ action: 'membership', id: '' });
     await Promise.resolve();
-    expect(calls).toBe(1);
+    expect(calls).toBe(0);
     expect(systemsLoaded()).toBe(false);
     expect(getToasts()).toEqual([]);
   });

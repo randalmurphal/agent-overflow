@@ -18,6 +18,7 @@ import { SvelteMap } from 'svelte/reactivity';
 import { onPaneLayoutItemsRemoved } from './paneLayout.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
+import { createStore } from '../utils/store.svelte';
 
 /** What a provider reports about the current query. */
 export interface PaneFindResult {
@@ -78,8 +79,9 @@ interface PaneFindState {
 
 export type PaneFindView = Readonly<PaneFindState>;
 
-const providers = new SvelteMap<string, PaneFindProvider>();
-const states = new SvelteMap<string, PaneFindState>();
+const store = createStore();
+const providers = store.collection(new SvelteMap<string, PaneFindProvider>());
+const states = store.collection(new SvelteMap<string, PaneFindState>());
 
 // ---- Regions ----------------------------------------------------------------
 
@@ -122,8 +124,8 @@ interface RegionDeclaration extends PaneFindRegions {
   active: string | null;
 }
 
-const regions = new SvelteMap<string, RegionDeclaration>();
-const regionElements = new Map<string, HTMLElement>();
+const regions = store.collection(new SvelteMap<string, RegionDeclaration>());
+const regionElements = store.collection(new Map<string, HTMLElement>());
 
 /** Declares that the pane's find acts per region; returns its release.
  * A later declaration for the same pane replaces this one. */
@@ -166,7 +168,7 @@ interface NestedSurface {
   active: boolean;
 }
 
-const nestedSurfaces = new SvelteMap<string, NestedSurface>();
+const nestedSurfaces = store.collection(new SvelteMap<string, NestedSurface>());
 
 export interface PaneFindSurface {
   /** Focus or a press landed in the pane: inside the surface or not. */
@@ -225,7 +227,7 @@ interface ReadSlot {
   waiting: (() => Promise<void>) | null;
 }
 
-const readSlots = new Map<string, ReadSlot>();
+const readSlots = store.collection(new Map<string, ReadSlot>());
 
 function runRead(paneId: string, slot: ReadSlot, read: () => Promise<void>): void {
   slot.busy = true;
@@ -378,22 +380,22 @@ export function closePaneFind(paneId: string): void {
 }
 
 // The find key whose bar holds keyboard focus, else null.
-let focusedBar = $state<string | null>(null);
+const focusedBar = store.state<string | null>(() => null);
 
 /** The bar of `key` gained or lost keyboard focus (PaneFindBar). */
 export function setPaneFindBarFocused(key: string, focused: boolean): void {
-  if (focused) focusedBar = key;
-  else if (focusedBar === key) focusedBar = null;
+  if (focused) focusedBar.current = key;
+  else if (focusedBar.current === key) focusedBar.current = null;
 }
 
 /** Whether the bar of `key` holds keyboard focus. Reactive. */
 export function isPaneFindBarFocused(key: string): boolean {
-  return focusedBar === key;
+  return focusedBar.current === key;
 }
 
 /** Whether any find bar holds keyboard focus. Reactive. */
 export function hasPaneFindBarFocus(): boolean {
-  return focusedBar !== null;
+  return focusedBar.current !== null;
 }
 
 /** Takes the focus the bar should return to after a close. */
@@ -403,14 +405,4 @@ export function takePaneFindReturnFocus(paneId: string): HTMLElement | null {
   const element = state.returnFocus;
   state.returnFocus = null;
   return element;
-}
-
-export function resetPaneFindForTest(): void {
-  providers.clear();
-  states.clear();
-  readSlots.clear();
-  regions.clear();
-  regionElements.clear();
-  nestedSurfaces.clear();
-  focusedBar = null;
 }

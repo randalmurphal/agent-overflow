@@ -5,7 +5,7 @@ import {
   __pinnedReviewStatesForTest,
   disposePRReviewStates,
 } from '../../stores/reviewPanePinned.svelte';
-import { getPaneFindProvider, hasPaneFindProvider, openPaneFind, resetPaneFindForTest, setPaneFindQuery } from '../../stores/paneFind.svelte';
+import { getPaneFindProvider, hasPaneFindProvider, openPaneFind, setPaneFindQuery } from '../../stores/paneFind.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { stepPaneBack } from '../../stores/paneBackSteps';
 import { prReviewKeys } from '../../stores/prReviewStore.svelte';
@@ -16,7 +16,6 @@ import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-
 import { commitList } from '../../../test/helpers/commitList';
 import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
 import { __diffSpanCacheStatsForTest } from '../../stores/diffSpanCache.svelte';
-import { resetSyntaxClassNamesForTest } from '../../stores/syntaxSpans';
 
 // The review pane on the Pull requests page: a PR with no thread pane.
 
@@ -141,7 +140,6 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
   });
 
   it('files its diff spans under the PR and drops them with the last state on that PR', async () => {
-    resetSyntaxClassNamesForTest();
     setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
     setBindingMock('HighlightClassNames', async () => ['none', 'c1']);
     const highlight = async (req: unknown) => ({
@@ -166,7 +164,6 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
   });
 
   it('has no find until its host passes a find key, then finds in its diff under that key', async () => {
-    resetPaneFindForTest();
     const { view } = renderPinned();
     await waitFor(() => {
       expect(view.getAllByTestId('review-line-block').length).toBeGreaterThan(0);
@@ -191,7 +188,6 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
     expect(getPaneFindProvider('tool-pulls#detail')?.result.count).toBe(1);
     keyed.unmount();
     expect(hasPaneFindProvider('tool-pulls#detail')).toBe(false);
-    resetPaneFindForTest();
   });
 
   it('steps Back out of the open rail on compact only, before its host closes it', async () => {

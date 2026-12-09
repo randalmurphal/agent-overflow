@@ -17,7 +17,7 @@ import {
   createComposerDraftStore,
 } from '../../stores/composerDraft.svelte';
 import type { ComposerDraftSnapshot } from '../../types/draft';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import {
   projectTurnCompleted,
   projectTurnStarted,
@@ -128,7 +128,7 @@ async function mountEditor(
 describe('<UserMessageEditor>', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installMocks();
   });
 

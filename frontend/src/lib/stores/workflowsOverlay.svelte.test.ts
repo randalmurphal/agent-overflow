@@ -30,16 +30,15 @@ import {
   toggleWorkflowsPane,
 } from './workflowsOverlay.svelte';
 import { appStorageGet, appStorageSet } from './appStorage';
-import { createPane, focusPane, focusedOpenTargetPane, resetPanesForTest } from './panes.svelte';
-import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest, toolPaneIdFor } from './paneLayout.svelte';
+import { createPane, focusPane, focusedOpenTargetPane } from './panes.svelte';
+import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest, toolPaneIdFor } from './paneLayout.svelte';
 import { closeToolPane, installToolPanes, isToolOpen, resetToolPanesForTest } from './toolPanes.svelte';
 
 const STACK_KEY = 'workflows:overlay';
 
 function resetPaneState(): void {
   resetToolPanesForTest();
-  resetPanesForTest();
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([]);
   installToolPanes();
 }

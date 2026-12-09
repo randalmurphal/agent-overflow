@@ -22,7 +22,7 @@ import { HOME_BACKEND } from '../transport/backendKey';
 import { REMOTE_BACKEND_UUID, resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import type { Project } from '../types/models';
 import { takePaneOpenRequest } from './issuesPane.svelte';
-import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { getThreadById, prependThread, removeThread } from './threads.svelte';
 import { getToasts, removeToast } from './toast.svelte';
 import { makeThread } from '../../test/helpers/chat';
@@ -50,7 +50,7 @@ const toastTexts = (): string[] => getToasts().map((t) => t.message);
 beforeEach(() => {
   applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   for (const toast of getToasts()) removeToast(toast.id);
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 560 }]);
 });
 

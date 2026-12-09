@@ -26,6 +26,7 @@ import { hasScope } from '../transport/scopes';
 import { GetClaudeSlashCommands } from './bindings';
 import type { ClaudeSlashCommands, SlashCommand } from './bindings';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
+import { createStore } from '../utils/store.svelte';
 
 /** Payload of the backend `provider:commands` channel. */
 export interface ProviderCommandsPayload {
@@ -47,7 +48,9 @@ export interface ProviderCommandsFrame {
 
 const NO_FRAME: ProviderCommandsFrame | undefined = undefined;
 
+const store = createStore();
 const frameByThread = createKeyedSignalRegistry<ProviderCommandsFrame | undefined>(NO_FRAME);
+store.onReset(() => frameByThread.reset());
 
 /**
  * Tracked read of a thread's latest frame. `undefined` means no session frame
@@ -90,7 +93,8 @@ interface ProbeState {
 const UNPROBED: ProbeState = { probed: false, commands: [] };
 
 const probeStates = createKeyedSignalRegistry<ProbeState>(UNPROBED);
-const probeInFlight = new Map<BackendKey, Promise<void>>();
+store.onReset(() => probeStates.reset());
+const probeInFlight = store.collection(new Map<BackendKey, Promise<void>>());
 
 export function invalidateClaudeProbeCommands(backend: BackendKey): void {
   probeInFlight.delete(backend);
@@ -138,11 +142,4 @@ export function ensureClaudeProbeCommands(backend: BackendKey): Promise<void> {
     });
   probeInFlight.set(backend, request);
   return request;
-}
-
-/** Test-only fixture isolation, matching the sibling live-state stores. */
-export function resetForTest(): void {
-  frameByThread.reset();
-  probeStates.reset();
-  probeInFlight.clear();
 }

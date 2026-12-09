@@ -6,11 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyTransportGap } from './eventsTransportGap';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import type { TransportHello } from '../transport/wsClient';
-import { applyShellCommandEvent, getShellRun, resetShellRunsForTest } from './shellCommands.svelte';
+import { applyShellCommandEvent, getShellRun } from './shellCommands.svelte';
 import { prependThread, removeThread } from './threads.svelte';
 import { setPullsReceiver } from './pullsStore.svelte';
 import { attachTrackerBoard } from './trackerBoard.svelte';
-import { resetPanesForTest } from './panes.svelte';
 import {
   registerComposerDraft,
 } from './composerDraftRegistry.svelte';
@@ -83,7 +82,6 @@ import {
   loadMachineUpdate,
   machineUpdate,
   requestServiceUpdate,
-  resetServiceUpdatesForTest,
 } from './serviceUpdate.svelte';
 import {
   getUpdateState,
@@ -93,7 +91,6 @@ import {
 import {
   getProviderRateLimits,
   getRateLimitsTrackedMutationCountForTest,
-  resetForTest as resetRateLimitsForTest,
   setProviderRateLimits,
 } from './rateLimitsInfo.svelte';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
@@ -106,12 +103,10 @@ import {
 } from './mcpServers.svelte';
 import {
   attachRemoteJobs,
-  __resetRemoteJobsForTest,
 } from './remoteJobs.svelte';
 import {
   applySubagentProgress,
   liveSubagentProgress,
-  resetForTest as resetSubagentProgressForTest,
 } from './subagentProgress.svelte';
 import {
   ensureEditorsLoaded,
@@ -121,13 +116,11 @@ import {
 } from './dictation.svelte';
 import {
   refreshReadAloudSource,
-  resetReadAloudSourcesForTest,
 } from './readAloudSource.svelte';
 import { createThreadPane } from './thread.svelte';
 import { registerPaneForTest } from './panes.svelte';
 import {
   getProviderStatus,
-  resetForTest as resetProviderStatusForTest,
 } from './providerStatus.svelte';
 import { onTrackerSetupUpdated } from './trackerBoardEvents';
 import { composeWorkspaceKey } from '../utils/workspaceKey';
@@ -156,7 +149,6 @@ function stageLaptop(launchId: string, capabilities: string[] = []) {
 }
 
 it('starts a gap snapshot after older queued replay mutations settle', async () => {
-  resetPanesForTest();
   const pane = await buildPane(makeThread({ id: 'gap-queued-replay' }), [], 'main');
   const refresh = vi.spyOn(pane, 'refreshFromBackend').mockResolvedValue();
   itemEventQueued();
@@ -229,7 +221,6 @@ describe('transport gap', () => {
   it('re-reads a running composer shell command on a shell:command gap', async () => {
     // A lost `finished` frame is the only push that would have ended the run
     // here, so the gap asks the backend whether it is still running.
-    resetShellRunsForTest();
     prependThread(makeThread({ id: 'gap-shell' }));
     applyShellCommandEvent({ phase: 'started', threadId: 'gap-shell', runId: 'run-1', command: 'make test', startedAt: 1 });
     setBindingMock('GetThreadShellCommands', async () => []);
@@ -240,7 +231,6 @@ describe('transport gap', () => {
       expect(getBindingMock('ListThreads')).not.toHaveBeenCalled();
     } finally {
       removeThread('gap-shell');
-      resetShellRunsForTest();
     }
   });
 
@@ -777,22 +767,14 @@ describe('transport gap — the tracker board channel', () => {
 
 describe('transport gap — targeted surface recovery', () => {
   beforeEach(() => {
-    resetPanesForTest();
     setBindingMock('ListThreads', async () => []);
     setBindingMock('ListProjects', async () => []);
     setBindingMock('ListThreadGroups', async () => []);
   });
 
   afterEach(() => {
-    resetPanesForTest();
-    __resetRemoteJobsForTest();
-    resetSubagentProgressForTest();
-    resetReadAloudSourcesForTest();
-    resetProviderStatusForTest();
     resetLiveUsageSnapshotsForTest();
-    resetServiceUpdatesForTest();
     resetUpdatesForTest();
-    resetRateLimitsForTest();
     __setTransportHelloForTest(null);
     resetStagedBackends();
   });

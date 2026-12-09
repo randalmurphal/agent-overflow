@@ -16,6 +16,7 @@ import {
   frontendPreferences, seedFrontendPreferences, updateFrontendPreferences,
   isFrontendPreference, validatedFrontendPreferences,
 } from './frontendPreferences.svelte';
+import { createStore } from '../utils/store.svelte';
 
 type PendingPatch = { patch: Partial<Settings> };
 interface ComputerSettings {
@@ -29,16 +30,19 @@ const EMPTY: ComputerSettings = { saved: defaultSettings(), pending: [], named: 
 // default for: the ones an answer without them says a release lacks.
 const omittedWhenEmpty = new Set<string>(SETTINGS_KEYS_OMITTED_WHEN_EMPTY);
 const alwaysNamed = new Set(Object.keys(SETTINGS_DEFAULTS).filter((key) => !omittedWhenEmpty.has(key)));
+// A read or write begun before a reset ends as a no-op: its lifetime's
+// signal has aborted.
+const store = createStore();
 const computers = createKeyedSignalRegistry<ComputerSettings>(EMPTY);
-const queues = new Map<BackendKey, Promise<void>>();
-const projections = new Map<BackendKey, {
+store.onReset(() => computers.reset());
+const queues = store.collection(new Map<BackendKey, Promise<void>>());
+const projections = store.collection(new Map<BackendKey, {
   source: ComputerSettings; preferences: Partial<Settings>; value: Settings;
-}>();
-let generation = 0;
+}>());
 
 const mirroredKeys = new Set<string>(FRONTEND_DEVICE_SETTINGS_KEYS);
 interface PreferenceMirror { pending: Partial<Settings>; running: boolean }
-const mirrors = new Map<BackendKey, PreferenceMirror>();
+const mirrors = store.collection(new Map<BackendKey, PreferenceMirror>());
 
 /**
  * Only device-tier keys may cross this seam; user-tier defaults never do. A
@@ -204,11 +208,11 @@ function enqueue(backend: BackendKey, work: () => Promise<void>): Promise<void> 
 }
 
 async function readSettings(backend: BackendKey, migrate: boolean): Promise<boolean> {
-  const expected = generation;
+  const signal = store.lifetime.signal;
   const target = backendById(backend);
   try {
     const result = await withBackendTarget(backend, () => GetSettings());
-    if (expected !== generation || backendById(backend) !== target) return false;
+    if (signal.aborted || backendById(backend) !== target) return false;
     if (result) {
       const saved = mergeSettingsWithDefaults(result as Partial<Settings>);
       computers.set(backend, {
@@ -219,7 +223,7 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
     }
     return true;
   } catch (err) {
-    if (expected !== generation || backendById(backend) !== target) return false;
+    if (signal.aborted || backendById(backend) !== target) return false;
     if (isPassiveConnectionFailure(err)) return false;
     console.error('Failed to load computer settings:', err);
     if (migrate) addErrorToast('Failed to load settings', err);
@@ -277,15 +281,15 @@ export function updateSettingsPatch(
   const pending = { patch: host };
   const current = computers.get(backend);
   computers.set(backend, { ...current, pending: [...current.pending, pending] });
-  const expected = generation;
+  const signal = store.lifetime.signal;
   const target = backendById(backend);
   let outcome: SettingsWrite = { status: 'dropped' };
   return enqueue(backend, async () => {
-    if (expected !== generation || backendById(backend) !== target) return;
+    if (signal.aborted || backendById(backend) !== target) return;
     try {
       // Host settings remain authoritative on the captured computer.
       const result = await withBackendTarget(backend, () => UpdateSettings(pending.patch));
-      if (expected !== generation || backendById(backend) !== target) return;
+      if (signal.aborted || backendById(backend) !== target) return;
       const state = computers.get(backend);
       const saved = result
         ? mergeSettingsWithDefaults(result as Partial<Settings>)
@@ -293,14 +297,14 @@ export function updateSettingsPatch(
       computers.set(backend, { ...state, saved, named: result ? namedKeys(result) : state.named });
       outcome = { status: 'saved', saved };
     } catch (err) {
-      if (expected !== generation || backendById(backend) !== target) return;
+      if (signal.aborted || backendById(backend) !== target) return;
       console.error('Failed to update computer settings:', err);
       if (Object.keys(patch).some((key) => !isFrontendPreference(key))) {
         addErrorToast('Failed to save setting', err);
       }
       outcome = { status: 'refused', saved: computers.get(backend).saved, error: err };
     } finally {
-      if (expected === generation && backendById(backend) === target) {
+      if (!signal.aborted && backendById(backend) === target) {
         const state = computers.get(backend);
         computers.set(backend, { ...state, pending: state.pending.filter((p) => p !== pending) });
       }
@@ -321,14 +325,6 @@ export function applySettingsSnapshot(
     saved: mergeSettingsWithDefaults(result), pending: computers.get(backend).pending,
     named: namedKeys(result),
   });
-}
-
-export function resetSettingsForTest(): void {
-  generation++;
-  computers.reset();
-  projections.clear();
-  queues.clear();
-  mirrors.clear();
 }
 
 onBackendDetached(({ backendId }) => {

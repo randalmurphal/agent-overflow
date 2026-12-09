@@ -10,7 +10,7 @@ import {
   hydrateWorkflowAttention,
 } from '../../stores/workflowRuns.svelte';
 import { getWorkflowsOverlayRunId, isWorkflowSweepActive } from '../../stores/workflowsOverlay.svelte';
-import { getPaneLayoutItems, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { getPaneLayoutItems, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { installToolPanes, isToolOpen, resetToolPanesForTest } from '../../stores/toolPanes.svelte';
 import type { WorkItem } from '../../types/workflow';
 import { __runningElapsedTickerActiveForTest } from '../chat/useRunningElapsed.svelte';
@@ -36,14 +36,14 @@ async function mountRail(rows: WorkItem[]) {
 describe('bound workflow runs in the background tray', () => {
   beforeEach(() => {
     resetToolPanesForTest();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 640 }]);
     installToolPanes();
     setBindingMock('ListLiveBackgroundTasks', async () => []);
   });
   afterEach(() => {
     resetToolPanesForTest();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
   });
 
   it('hides the rail for a thread with no live bound runs', async () => {

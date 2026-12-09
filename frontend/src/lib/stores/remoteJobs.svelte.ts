@@ -20,6 +20,7 @@ import { threadBackend } from '../transport/entityIndex';
 import { threadMachine } from './attachedBackends.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import { createRefreshScheduler } from '../utils/refreshScheduler';
+import { createStore } from '../utils/store.svelte';
 
 export type { RemoteJobRecord } from './bindings';
 
@@ -46,7 +47,7 @@ function toView(records: readonly RemoteJobRecord[]): RemoteJobsView {
   return { byRequest, computerNames };
 }
 
-const store = createEntityStore<RemoteJobsView, void>({
+const entities = createEntityStore<RemoteJobsView, void>({
   name: 'remoteJobs',
   backendForKey: (threadId) => threadBackend(threadId),
   source: async ({ key, apply, fail, signal }) => {
@@ -82,31 +83,29 @@ const store = createEntityStore<RemoteJobsView, void>({
   },
 });
 
+const store = createStore();
+store.onReset(() => entities.resetForTest());
+
 /** Hold the thread's job listing for as long as a row needs names from it. */
 export function attachRemoteJobs(threadId: string): EntityAttachment<RemoteJobsView> {
-  return store.attach(threadId, undefined);
+  return entities.attach(threadId, undefined);
 }
 
 /** The tracked job a tool call refers to, or null when unknown here. Reactive. */
 export function remoteJobRecord(threadId: string, requestId: string): RemoteJobRecord | null {
   if (!threadId || !requestId) return null;
-  return store.peek(threadId)?.byRequest.get(requestId) ?? null;
+  return entities.peek(threadId)?.byRequest.get(requestId) ?? null;
 }
 
 /** The computer's name as the desktop that ran the thread's jobs knew it. Reactive. */
 export function remoteJobComputerName(threadId: string, computerId: string): string {
   if (!threadId || !computerId) return '';
-  return store.peek(threadId)?.computerNames.get(computerId) ?? '';
+  return entities.peek(threadId)?.computerNames.get(computerId) ?? '';
 }
 
 /** Re-list every held thread on `backend` after a `provider:background_tasks_changed` gap. */
 export function resyncRemoteJobsAfterGap(backend: BackendKey): void {
-  for (const threadId of store.keys()) {
-    if (threadMachine(threadId, null) === backend) store.invalidate(threadId);
+  for (const threadId of entities.keys()) {
+    if (threadMachine(threadId, null) === backend) entities.invalidate(threadId);
   }
-}
-
-/** Test seam: drop every entry, as a fresh module load would. */
-export function __resetRemoteJobsForTest(): void {
-  store.resetForTest();
 }

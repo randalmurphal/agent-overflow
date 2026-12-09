@@ -27,7 +27,7 @@ import {
   takePaneFindReturnFocus,
   type PaneFindProvider,
 } from './paneFind.svelte';
-import { addPaneLayoutItem, removePaneLayoutItem, resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { addPaneLayoutItem, removePaneLayoutItem, setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 
 function provider(overrides: Partial<PaneFindProvider> = {}): PaneFindProvider & {
   search: ReturnType<typeof vi.fn>;
@@ -53,7 +53,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 describe('pane find registry', () => {

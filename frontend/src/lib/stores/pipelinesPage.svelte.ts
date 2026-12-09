@@ -513,10 +513,15 @@ class PaneEntry {
   constructor(readonly backend: BackendKey) {}
 }
 
-// The page timers and the visibility listener.
+// The pages, their panes, timers and the visibility listener.
 const store = createStore();
-const pages = new SvelteMap<BackendKey, PipelinesPageBackend>();
-const paneEntries = new SvelteMap<string, PaneEntry>();
+const pages = store.collection(new SvelteMap<BackendKey, PipelinesPageBackend>());
+const paneEntries = store.collection(new SvelteMap<string, PaneEntry>());
+// Each pane lets its page go as its tab closing does, releasing the reads
+// and the selected pipeline's subscription.
+store.onReset(() => {
+  for (const paneId of paneEntries.keys()) detachPipelinesPage(paneId);
+});
 
 function syncSelectionHolds(page: PipelinesPageBackend): void {
   for (const entry of paneEntries.values()) {
@@ -725,8 +730,4 @@ const watchVisibility = lazyVisibilityWatch(store, () => {
 /** Tests: the row keys whose stage reads the pane's page holds. */
 export function __pipelineStageKeysForTest(paneId: string): string[] {
   return [...(pageOf(paneId)?.stages.keys() ?? [])];
-}
-
-export function __resetPipelinesPageForTest(): void {
-  for (const paneId of paneEntries.keys()) detachPipelinesPage(paneId);
 }

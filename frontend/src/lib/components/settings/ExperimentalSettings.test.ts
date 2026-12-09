@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import ExperimentalSettings from './ExperimentalSettings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
-import { applySettingsSnapshot, getSettings, loadSettings, resetSettingsForTest } from '../../stores/settings.svelte';
+import { applySettingsSnapshot, getSettings, loadSettings } from '../../stores/settings.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { __resetRunModeForTest } from '../../transport/runMode';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -69,7 +69,6 @@ describe('<ExperimentalSettings>', () => {
       expect(getSettings(HOME_BACKEND).issueTrackersEnabled).toBe(false);
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 
@@ -88,7 +87,6 @@ describe('<ExperimentalSettings>', () => {
       expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 
@@ -107,7 +105,6 @@ describe('<ExperimentalSettings>', () => {
       expect((await view.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no issue trackers.');
     } finally {
       resetStagedBackends();
-      resetSettingsForTest();
     }
   });
 

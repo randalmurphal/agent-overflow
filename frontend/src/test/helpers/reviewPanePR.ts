@@ -12,7 +12,7 @@ import { resetToastsForTest } from '../../lib/stores/toast.svelte';
 import { setBindingMock, setReviewDiffMock } from '../mocks/bindings-app';
 import { commitList } from './commitList';
 import { __seedGitStatusForTest } from '../../lib/stores/gitStatusStore.svelte';
-import { registerPaneForTest, resetPanesForTest } from '../../lib/stores/panes.svelte';
+import { registerPaneForTest } from '../../lib/stores/panes.svelte';
 import { createThreadPane } from '../../lib/stores/thread.svelte';
 import type { PRDetail, ReviewEvent, ReviewThread } from '../../lib/types/models';
 
@@ -73,7 +73,6 @@ function patch(): string {
 export function resetReviewPanePR(): void {
   localStorage.clear();
   reinitAppStorageForTest();
-  resetPanesForTest();
   resetToastsForTest();
   setBindingMock('GetGitStatus', async () => ({}));
   setBindingMock('UpdateThreadBranch', async () => []);

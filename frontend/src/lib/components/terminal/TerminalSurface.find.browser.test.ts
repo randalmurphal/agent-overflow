@@ -20,7 +20,7 @@ import {
   getPaneFindProvider,
   setPaneFindQuery,
 } from '../../stores/paneFind.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../stores/paneLayout.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 
 const PANE = 'pane-overlay';
@@ -82,7 +82,7 @@ afterEach(() => {
   if (component) unmount(component);
   component = null;
   term = null;
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   document.body.replaceChildren();
 });
 

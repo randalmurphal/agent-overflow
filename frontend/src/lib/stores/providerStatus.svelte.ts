@@ -8,6 +8,7 @@ import { compositeKey } from '../utils/compositeKey';
 import { asProviderID, getProviderDefinition, type ProviderID } from '../providers/catalog';
 import type { ProviderStatusEvent } from '../types/events';
 import { GetProviderStatuses } from './bindings';
+import { createStore } from '../utils/store.svelte';
 import { isMethodUnavailableError } from './transportStatus.svelte';
 
 export type { ProviderStatusEvent } from '../types/events';
@@ -25,14 +26,16 @@ export interface ProviderStatusSnapshotItem {
  * entry even when the status is "ready" so consumers can observe the
  * clear-banner signal; the component treats ready as "render nothing".
  */
-const statuses = new SvelteMap<string, ProviderStatusEvent>();
-// Monotonic per-backend version bumped on every status write or detach so an
-// in-flight `loadProviderStatuses` cannot overwrite a newer live event or
-// resurrect entries for a detached backend.
-const statusVersions = new Map<BackendKey, number>();
+const store = createStore();
+const statuses = store.collection(new SvelteMap<string, ProviderStatusEvent>());
+// Per-backend version, replaced on every status write and dropped on detach,
+// so an in-flight `loadProviderStatuses` cannot overwrite a newer live event or
+// resurrect entries for a detached backend. An identity, so a load begun
+// before a reset never matches one begun after it.
+const statusVersions = store.collection(new Map<BackendKey, object>());
 
 function bumpStatusVersion(backend: BackendKey): void {
-  statusVersions.set(backend, (statusVersions.get(backend) ?? 0) + 1);
+  statusVersions.set(backend, {});
 }
 
 /**
@@ -109,10 +112,11 @@ export async function loadProviderStatuses(backend: BackendKey = HOME_BACKEND): 
   if (!hasScope('access:admin', backend)) return;
   const target = backendById(backend);
   if (!target) return;
-  const version = statusVersions.get(backend) ?? 0;
+  let version = statusVersions.get(backend);
+  if (!version) statusVersions.set(backend, (version = {}));
   try {
     const list = (await withBackendTarget(backend, () => GetProviderStatuses())) as ProviderStatusSnapshotItem[] | null;
-    if (backendById(backend) !== target || (statusVersions.get(backend) ?? 0) !== version) return;
+    if (backendById(backend) !== target || statusVersions.get(backend) !== version) return;
     applyProviderStatusesSnapshot(list, backend);
   } catch (err) {
     if (isScopeRefusal(err) || isMethodUnavailableError(err) || isPassiveConnectionFailure(err)) return;
@@ -133,16 +137,7 @@ export function providerBinaryInstalled(
   return getProviderStatus(binaryProvider, backend)?.status !== 'not_found';
 }
 
-/**
- * Wipes the in-memory map. Called from tests between cases so one test's
- * state doesn't leak into the next. Not exported for production code —
- * the map is app-lifetime in real use.
- */
-export function resetForTest(): void {
-  statusVersions.clear();
-  statuses.clear();
-}
-
+// Permanent wiring: a detached computer's statuses go with it.
 onBackendDetached(({ backendId }) => {
   statusVersions.delete(backendId);
   const prefix = compositeKey(backendId, '');

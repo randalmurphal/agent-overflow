@@ -7,7 +7,7 @@ import {
   stepPullsBack,
 } from './pullsCommands.svelte';
 import { focusPane } from './panes.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { isToolOpen } from './toolPanes.svelte';
 import { evaluateWhen, tryParseWhen } from './keybindingParser';
 import { KEYBINDING_DEFAULTS } from '../generated/keybindingDefaults';
@@ -19,7 +19,7 @@ function ctx(flags: Record<string, boolean> = {}): CommandContext {
 describe('pulls commands', () => {
   beforeEach(() => {
     clearCommandRegistry();
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     setPaneLayoutItemsForTest([]);
     registerPullsCommands();
   });

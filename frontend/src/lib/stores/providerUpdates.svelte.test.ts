@@ -34,7 +34,6 @@ import {
   providerUpdateFailure,
   providerUpdateRunning,
   providerUpdatesLoadError,
-  resetProviderUpdatesForTest,
   retryProviderUpdateNotes,
   runProviderUpdate,
   type ProviderUpdateNotes,
@@ -283,9 +282,9 @@ describe('providerUpdates store', () => {
       emitWailsEvent('provider:updates', [available('claude', '1.1.0')], REMOTE_BACKEND_UUID);
       expect(messages()).toHaveLength(1);
 
-      // A relaunch: the store starts empty, the storage does not.
-      resetProviderUpdatesForTest();
-      listenProviderUpdates();
+      // The stored list decides, not what this client last held: the update
+      // leaves the snapshot and comes back.
+      emitWailsEvent('provider:updates', [status('claude')]);
       emitWailsEvent('provider:updates', [available('claude', '1.1.0')]);
       expect(messages()).toHaveLength(1);
 

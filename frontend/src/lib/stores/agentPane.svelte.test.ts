@@ -12,7 +12,7 @@ import {
 } from './companionPanes.svelte';
 import {
   getPaneLayoutItems,
-  resetPaneLayoutForTest,
+  setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
   type PaneLayoutItem,
 } from './paneLayout.svelte';
@@ -27,13 +27,13 @@ function labels(sourcePaneId: string, threadId = 'thread-1'): string[] {
 }
 
 beforeEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   installCompanionPanes();
   setPaneLayoutItemsForTest([threadItem('main'), threadItem('right')]);
 });
 
 afterEach(() => {
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
 });
 
 describe('agent pane scope', () => {

@@ -59,11 +59,18 @@ import { addProjectDeletedObserver, entryIdFor, getProjects, projectEntryKey } f
 import { catalogTreeListed } from './sidebarCatalogs';
 import { keySetRecord, listLimitRecord, type RecordKeyChanges } from './sidebar.svelte';
 import { THREAD_PREVIEW_LIMIT } from '../utils/sidebarThreadLimits';
+import { createStore } from '../utils/store.svelte';
+
+const store = createStore();
 
 // An entry's fold, inverted: the keys of the entries the user collapsed.
 const collapsed = keySetRecord('sidebar:collapsedProjectEntries');
 // How many rows an entry's own list shows, by entry key.
 const listLimits = listLimitRecord('sidebar:projectEntryListLimits');
+store.onReset(() => {
+  collapsed.resetForTest();
+  listLimits.resetForTest();
+});
 
 /** One entry of the sidebar's listed rows, the device filter ignored. */
 export interface SidebarEntryGroup {
@@ -104,7 +111,7 @@ interface ListedGroup {
 }
 
 // Written only by `commit`.
-let remembered: readonly RememberedRow[] = $state.raw([]);
+const remembered = store.raw<readonly RememberedRow[]>(() => []);
 
 function listedGroups(): ListedGroup[] {
   const listed = new Map<BackendKey, boolean>();
@@ -216,7 +223,7 @@ function rememberedRows(
 
 // Reads the project rows and the listing, never disclosure and never live
 // activity, so a streaming beat or a fold does not regroup.
-const continuity = $derived(decide(remembered, listedGroups()));
+const continuity = $derived(decide(remembered.current, listedGroups()));
 
 /** The sidebar's listed entries, in store order. */
 export function sidebarEntryGroups(): readonly SidebarEntryGroup[] {
@@ -248,7 +255,7 @@ function commit(next: Continuity = untrack(() => continuity)): void {
       collapsed.apply(changes);
       listLimits.apply(changes);
     }
-    if (next.rows !== remembered) remembered = next.rows;
+    if (next.rows !== remembered.current) remembered.current = next.rows;
   });
 }
 
@@ -257,7 +264,8 @@ function commit(next: Continuity = untrack(() => continuity)): void {
 // wears it. The clear rides the decision's own change, which reads every
 // copy before it clears, so a move still waiting when the project went takes
 // the record to the moved row's new key first.
-const deletedKeys = new Set<string>();
+const deletedKeys = store.collection(new Set<string>());
+// Permanent wiring: projects tells every deletion here.
 addProjectDeletedObserver((key) => { deletedKeys.add(key); });
 
 function withDeletedKeys(changes: RecordKeyChanges | null): RecordKeyChanges | null {
@@ -296,25 +304,25 @@ export function revealProject(projectId: string): void {
   collapsed.set(untrack(() => projectEntryKey(projectId)), false);
 }
 
-
-let stopEffect: (() => void) | null = null;
+// Stops the committing effect; a reset stops it too.
+const stopEffect = store.value<(() => void) | null>(() => null);
 
 /**
  * Start committing continuity as it changes, for as long as the app runs.
  * Idempotent; returns the stop.
  */
 export function startSidebarEntryContinuity(): () => void {
-  stopEffect ??= $effect.root(() => {
+  stopEffect.current ??= store.lifetime.add($effect.root(() => {
     $effect.pre(() => {
       commit(continuity);
     });
-  });
+  }));
   return stopSidebarEntryContinuity;
 }
 
 export function stopSidebarEntryContinuity(): void {
-  stopEffect?.();
-  stopEffect = null;
+  stopEffect.current?.();
+  stopEffect.current = null;
 }
 
 /**
@@ -333,14 +341,13 @@ export function entryRecordForTest(key: string): { expanded: boolean; listLimit:
 
 /** Test seam: how many rows the next decision continues from. */
 export function rememberedRowCountForTest(): number {
-  return remembered.length;
+  return remembered.current.length;
 }
 
-/** Test seam: stop the effect, forget every remembered row and the records' in-memory copies. */
+/**
+ * Test seam: a restart mid-test, as the sidebar tests' does. Stops the
+ * effect and forgets every remembered row and the records' in-memory copies.
+ */
 export function resetSidebarEntryContinuityForTest(): void {
-  stopSidebarEntryContinuity();
-  remembered = [];
-  deletedKeys.clear();
-  collapsed.resetForTest();
-  listLimits.resetForTest();
+  store.reset();
 }

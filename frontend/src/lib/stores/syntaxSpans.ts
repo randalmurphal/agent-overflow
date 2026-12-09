@@ -10,6 +10,7 @@
 // re-requests.
 
 import { highlightMetadata } from './highlightService';
+import { createStore } from '../utils/store.svelte';
 import type { SpanSegment } from '../types/syntaxSpan';
 import type { EncodedLine } from '../../../bindings/agent-overflow/internal/highlight/models.js';
 
@@ -29,18 +30,23 @@ const INHERITED_SYNTAX_FAMILIES = new Set([
   'embedded',
 ]);
 
+// Holds the two fetched tables and their memoized fetches.
+const store = createStore();
 // Index = class id; entry '' = unstyled ("none" and anything unknown).
-let classNameTable: string[] = [];
-let classNamesLoaded = false;
+const classNameTable = store.value<readonly string[]>(() => []);
+const classNamesLoaded = store.value(() => false);
+const classNamesPromise = store.value<Promise<void> | null>(() => null);
+const schemaVersionPromise = store.value<Promise<string> | null>(() => null);
+const schemaVersion = store.value<string | null>(() => null);
 
 /** Test seam + ensureSyntaxClassNames target. Id 0 maps to ''. */
 export function initSyntaxClassNames(names: string[]): void {
-  classNameTable = names.map((name, id) => (
+  classNameTable.current = names.map((name, id) => (
     id === 0 || !name || INHERITED_SYNTAX_FAMILIES.has(name)
       ? ''
       : `syntax-${name}`
   ));
-  classNamesLoaded = true;
+  classNamesLoaded.current = true;
 }
 
 /** Synchronous probe: true once the class-name table has loaded. The
@@ -48,19 +54,7 @@ export function initSyntaxClassNames(names: string[]): void {
  * seed caches synchronously at row init, winning the race against the
  * children's first-render cache reads. */
 export function syntaxClassNamesReady(): boolean {
-  return classNamesLoaded;
-}
-
-let classNamesPromise: Promise<void> | null = null;
-
-/** Test-only: drop the memoized table fetch so a test can exercise the
- * first-load path (including its rejection branch). */
-export function resetSyntaxClassNamesForTest(): void {
-  classNamesPromise = null;
-  classNameTable = [];
-  classNamesLoaded = false;
-  schemaVersionPromise = null;
-  schemaVersion = null;
+  return classNamesLoaded.current;
 }
 
 /**
@@ -71,20 +65,17 @@ export function resetSyntaxClassNamesForTest(): void {
  * the rest of the session.
  */
 export function ensureSyntaxClassNames(): Promise<void> {
-  classNamesPromise ??= highlightMetadata().then(
+  classNamesPromise.current ??= highlightMetadata().then(
     ({ names }) => {
       initSyntaxClassNames(names);
     },
     (err: unknown) => {
-      classNamesPromise = null;
+      classNamesPromise.current = null;
       throw err;
     },
   );
-  return classNamesPromise;
+  return classNamesPromise.current;
 }
-
-let schemaVersionPromise: Promise<string> | null = null;
-let schemaVersion: string | null = null;
 
 /**
  * Fetches the backend's span schema version once. Persisted span blobs
@@ -96,24 +87,24 @@ let schemaVersion: string | null = null;
  * clears the memo so the next ingest retries.
  */
 export function ensureHighlightSchemaVersion(): Promise<string> {
-  schemaVersionPromise ??= highlightMetadata().then(
+  schemaVersionPromise.current ??= highlightMetadata().then(
     ({ version }) => {
-      schemaVersion = version;
+      schemaVersion.current = version;
       return version;
     },
     (err: unknown) => {
-      schemaVersionPromise = null;
+      schemaVersionPromise.current = null;
       throw err;
     },
   );
-  return schemaVersionPromise;
+  return schemaVersionPromise.current;
 }
 
 /** Synchronous read of the fetched schema version, or null before the
  * first ensureHighlightSchemaVersion resolves. Pairs with
  * syntaxClassNamesReady for the persisted-blob ingest's sync path. */
 export function highlightSchemaVersionSync(): string | null {
-  return schemaVersion;
+  return schemaVersion.current;
 }
 
 /**
@@ -136,7 +127,7 @@ export function warmHighlightTables(): Promise<void> {
 }
 
 function syntaxClassName(id: number): string {
-  return classNameTable[id] ?? '';
+  return classNameTable.current[id] ?? '';
 }
 
 /**

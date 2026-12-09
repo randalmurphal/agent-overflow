@@ -17,8 +17,8 @@
 // design-fence fixtures.
 
 import { vi } from 'vitest';
-import { getQueueForThread, resetForTest as resetSendQueueForTest } from '../../lib/stores/sendQueue.svelte';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
+import { getQueueForThread } from '../../lib/stores/sendQueue.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import type { SmoothingClock } from '../../lib/markdown/smoothing/PerItemSmoother';
 import type { Item } from '../../lib/types/models';
 import { resetBindingMocks, setBindingMock } from '../mocks/bindings-app';
@@ -96,8 +96,7 @@ export function seedThreadPaneLayout(paneId: string): void {
 export function installThreadPaneTestEnv(): void {
   vi.stubGlobal('innerWidth', 1400);
   resetBindingMocks();
-  resetPaneLayoutForTest();
-  resetSendQueueForTest();
+  setMainPaneLayoutForTest();
   setBindingMock('SwitchThread', async (threadId: unknown) =>
     makeThread({ id: typeof threadId === 'string' ? threadId : 'thread-1' }),
   );

@@ -6,7 +6,7 @@ import { applySettingsSnapshot } from './settings.svelte';
 import { makeSettings } from '../../test/helpers/settings';
 import { getToasts, removeToast } from './toast.svelte';
 import { makeThread } from '../../test/helpers/chat';
-import { resetPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
+import { setMainPaneLayoutForTest, setPaneLayoutItemsForTest } from './paneLayout.svelte';
 
 let failLoad = true;
 vi.mock('./issuesPane.svelte', async (importOriginal) => {
@@ -17,7 +17,7 @@ vi.mock('./issuesPane.svelte', async (importOriginal) => {
 beforeEach(() => {
   applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   for (const toast of getToasts()) removeToast(toast.id);
-  resetPaneLayoutForTest();
+  setMainPaneLayoutForTest();
   setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 560 }]);
 });
 afterEach(() => {

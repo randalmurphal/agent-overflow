@@ -11,7 +11,6 @@ import {
   hydrateShellRun,
   isShellRunActive,
   reconcileShellRun,
-  resetShellRunsForTest,
   resyncShellRuns,
   runShellCommand,
   shellRunRevision,
@@ -231,13 +230,20 @@ describe('snapshot reconciliation', () => {
     expect(getShellRun(THREAD)).toMatchObject({ state: 'running', output: 'a\n' });
   });
 
+  // The two tests below run in order: the first leaves a read in flight,
+  // the second answers it after the between-test reset.
+  const parked: { pending?: ReturnType<typeof deferred<ReturnType<typeof snapshot>>>; hydration?: Promise<void> } = {};
+
+  it('leaves a read in flight', () => {
+    parked.pending = deferred<ReturnType<typeof snapshot>>();
+    GetThreadShellCommands.mockReturnValue(parked.pending.promise);
+    parked.hydration = hydrateShellRun(THREAD);
+    expect(GetThreadShellCommands).toHaveBeenCalledWith(THREAD);
+  });
+
   it('forgets a read in flight on reset', async () => {
-    const pending = deferred<ReturnType<typeof snapshot>>();
-    GetThreadShellCommands.mockReturnValue(pending.promise);
-    const hydration = hydrateShellRun(THREAD);
-    resetShellRunsForTest();
-    pending.resolve(snapshot('run-1', 'stale\n', 1));
-    await hydration;
+    parked.pending!.resolve(snapshot('run-1', 'stale\n', 1));
+    await parked.hydration;
     expect(getShellRun(THREAD)).toBeNull();
   });
 
@@ -366,7 +372,7 @@ describe('running and stopping', () => {
     expect(RunThreadShellCommand.mock.calls[2][1].runId).not.toBe(lost);
   });
 
-  it('starts a new run after a lost reply when the command differs or was refused', async () => {
+  it('starts a new run after a lost reply when the command differs', async () => {
     RunThreadShellCommand.mockRejectedValueOnce(new DisconnectedError());
     await expect(runShellCommand(THREAD, 'make test')).rejects.toThrow();
     const lost = RunThreadShellCommand.mock.calls[0][1].runId;
@@ -377,9 +383,9 @@ describe('running and stopping', () => {
     applyShellCommandEvent(finished('sent', RunThreadShellCommand.mock.calls[1][1].runId));
     await runShellCommand(THREAD, 'make test');
     expect(RunThreadShellCommand.mock.calls[2][1].runId).not.toBe(lost);
+  });
 
-    resetShellRunsForTest();
-    RunThreadShellCommand.mockReset();
+  it('starts a new run after a refused start', async () => {
     RunThreadShellCommand.mockRejectedValueOnce(new Error('a command is already running'));
     await expect(runShellCommand(THREAD, 'make test')).rejects.toThrow();
     RunThreadShellCommand.mockResolvedValue({ state: 'running' });
@@ -459,10 +465,12 @@ describe('running and stopping', () => {
 });
 
 describe('terminal prompts', () => {
-  it('starts a run with an empty terminal, from its start frame or this client\'s own start', async () => {
+  it('starts a run with an empty terminal from its start frame', () => {
     applyShellCommandEvent(started());
     expect(getShellRun(THREAD)).toMatchObject({ terminal: '', terminalSeq: 0 });
-    resetShellRunsForTest();
+  });
+
+  it('starts a run with an empty terminal from this client\'s own start', async () => {
     RunThreadShellCommand.mockResolvedValue({ state: 'running' });
     await runShellCommand(THREAD, 'sudo true');
     expect(getShellRun(THREAD)).toMatchObject({ terminal: '', terminalSeq: 0 });

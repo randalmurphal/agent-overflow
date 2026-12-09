@@ -19,7 +19,7 @@ import { createComposerDraftStore } from '../../stores/composerDraft.svelte';
 import { buildPane } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { mockAttachmentUpload } from '../../../test/mocks/attachmentTransfer';
-import { resetPaneLayoutForTest } from '../../stores/paneLayout.svelte';
+import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
 import type { Attachment } from '../../types/attachment';
 
 const MAX_HEIGHT_PX = 200;
@@ -99,7 +99,7 @@ async function mountSurface() {
 
 describe('composer textarea autosize (native)', () => {
   beforeEach(() => {
-    resetPaneLayoutForTest();
+    setMainPaneLayoutForTest();
     installMocks();
   });
 
