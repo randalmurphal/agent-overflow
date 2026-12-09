@@ -185,6 +185,7 @@ func (a *App) RevertConversationAndResendMessage(
 
 	// Recovery is already durable; the ordinary composer draft stays editable.
 	cut, err := a.rollbackConversationLocked(rollbackConversationLockedArgs{
+		ctx:                         ctx,
 		thread:                      thread,
 		userItem:                    item,
 		anchor:                      anchor,

@@ -231,6 +231,48 @@ func (s *Store) ListItems(threadID string) ([]Item, error) {
 	})
 }
 
+// UserTextMeta is the turn and stored meta of one user_text row.
+type UserTextMeta struct {
+	TurnIndex int
+	Meta      string
+}
+
+// ListUserTextMetaBefore returns the turn and meta of every logical
+// user_text row with role user in turns below beforeTurnIndex, nested rows
+// included, in no particular order. It reads two columns of those rows
+// instead of hydrating the whole thread.
+func (s *Store) ListUserTextMetaBefore(ctx context.Context, threadID string, beforeTurnIndex int) ([]UserTextMeta, error) {
+	if beforeTurnIndex <= 0 {
+		return nil, nil
+	}
+	return historyReadSnapshot(ctx, s, "list user text meta", func(q sqlQueryer) ([]UserTextMeta, error) {
+		query, args, err := timelineArms(q, threadID, timelineSelection{
+			Columns:   func(string, string) string { return `items.turn_index AS turn_index, items.meta AS meta` },
+			Where:     `items.kind = 'user_text' AND items.role = 'user' AND items.turn_index < ` + boundInt,
+			WhereArgs: []any{beforeTurnIndex},
+		})
+		if err != nil {
+			return nil, err
+		}
+		rows, err := q.Query(query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("store: list user text meta for %s: %w", threadID, err)
+		}
+		var out []UserTextMeta
+		for rows.Next() {
+			var row UserTextMeta
+			if err := rows.Scan(&row.TurnIndex, &row.Meta); err != nil {
+				return nil, errors.Join(fmt.Errorf("store: scan user text meta for %s: %w", threadID, err), rows.Close())
+			}
+			out = append(out, row)
+		}
+		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+			return nil, fmt.Errorf("store: list user text meta for %s: %w", threadID, err)
+		}
+		return out, nil
+	})
+}
+
 // TurnHasItems reports whether turnIndex holds any row.
 func (s *Store) TurnHasItems(threadID string, turnIndex int) (bool, error) {
 	var found bool

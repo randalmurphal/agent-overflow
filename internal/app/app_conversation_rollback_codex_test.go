@@ -50,7 +50,7 @@ func TestResolveCodexForkAnchorPicksLatestProviderBackedTurn(t *testing.T) {
 		{lastKept: 0, wantAnchor: "turn-a"},
 	}
 	for _, c := range cases {
-		anchor, found, err := app.resolveCodexForkAnchor(thread.ID, c.lastKept)
+		anchor, found, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, c.lastKept)
 		if err != nil {
 			t.Fatalf("resolveCodexForkAnchor(%d): %v", c.lastKept, err)
 		}
@@ -76,7 +76,7 @@ func TestResolveCodexForkAnchorSkipsTurnsWithoutProviderID(t *testing.T) {
 	// Turn 1 failed before the wire — no turns row at all.
 	insertCodexTurn(t, app.store, thread.ID, 2, "turn-c")
 
-	anchor, found, err := app.resolveCodexForkAnchor(thread.ID, 1)
+	anchor, found, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, 1)
 	if err != nil {
 		t.Fatalf("resolveCodexForkAnchor(1): %v", err)
 	}
@@ -93,10 +93,12 @@ func TestResolveCodexForkAnchorFreshWhenNoProviderTurns(t *testing.T) {
 	app := newTestApp(t)
 	thread := createAppTestThread(t, app, "codex-anchor-fresh", "codex", t.TempDir())
 
-	// A local-only failed send is the only occupant of the prefix.
+	// A local-only failed send and a wire-only echo, which carries a
+	// provider id but is no user message, are the prefix's only occupants.
 	insertUserItem(t, app.store, thread.ID, "u:0-failed", 0, "failed before provider")
+	insertUserItemWithMeta(t, app.store, thread.ID, "u:0-wire", 0, "injected", `{"wire_only":true,"provider_item_id":"provider-wire-0"}`)
 
-	anchor, found, err := app.resolveCodexForkAnchor(thread.ID, 0)
+	anchor, found, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, 0)
 	if err != nil {
 		t.Fatalf("resolveCodexForkAnchor(0): %v", err)
 	}
@@ -117,7 +119,7 @@ func TestResolveCodexForkAnchorRejectsLegacyDataHole(t *testing.T) {
 
 	insertUserItemWithMeta(t, app.store, thread.ID, "user:0", 0, "first", `{"provider_item_id":"provider-user-0"}`)
 
-	_, _, err := app.resolveCodexForkAnchor(thread.ID, 0)
+	_, _, err := app.resolveCodexForkAnchor(t.Context(), thread.ID, 0)
 	if err == nil || !strings.Contains(err.Error(), "no recorded provider turn id") {
 		t.Fatalf("resolveCodexForkAnchor error = %v, want legacy-data-hole error", err)
 	}
