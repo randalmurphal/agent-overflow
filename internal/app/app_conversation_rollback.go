@@ -16,8 +16,10 @@ import (
 // the destructive sequence (provider rollback → SQLite truncate). Event
 // emission and the composer draft stay with the caller.
 type rollbackConversationLockedArgs struct {
-	// ctx is the request's context; it bounds the history reads before
-	// the provider cut.
+	// ctx carries the request's values. rollbackConversationLocked detaches
+	// it from cancellation: its history reads run after irreversible
+	// effects such as the confirmed background-task kill, so a canceled
+	// caller must not strand the rollback half done.
 	ctx      context.Context
 	thread   store.Thread
 	userItem store.Item
@@ -132,6 +134,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	// tray rows flip inactive immediately after provider-owned work is
 	// terminated so killed work never stays advertised as running if a
 	// later step fails.
+	ctx := context.WithoutCancel(args.ctx)
 	if args.clearRunningBackgroundTasks {
 		if err := a.cleanRunningBackgroundTasksBeforeProviderRevert(args.thread, args.errorPrefix); err != nil {
 			return revertedConversationCut{}, err
@@ -145,7 +148,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.rollbackCodexThreadToMessage(args.ctx, args.thread, args.anchor); err != nil {
+		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, args.anchor); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Claude):

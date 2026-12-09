@@ -2,6 +2,8 @@ package store
 
 import (
 	"database/sql"
+	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -94,7 +96,9 @@ func plainIndexes(t *testing.T, db *sql.DB, table string) []schemaIndex {
 				t.Fatalf("scan column of %s: %v", idx.name, err)
 			}
 			expression = expression || cid < 0
-			idx.keys = append(idx.keys, name+" COLLATE "+coll)
+			// SQLite resolves collation names case-insensitively, but the
+			// pragma keeps the declared spelling.
+			idx.keys = append(idx.keys, name+" COLLATE "+strings.ToUpper(coll))
 		}
 		if err := cols.Err(); err != nil {
 			t.Fatalf("read columns of %s: %v", idx.name, err)
@@ -142,6 +146,26 @@ func TestNoIndexIsAPrefixOfAnother(t *testing.T) {
 		if _, ok := redundant[name]; !ok {
 			t.Errorf("intentionalIndexTwins names %s, which is no longer a prefix of another index: remove the entry", name)
 		}
+	}
+}
+
+// The rule compares collations by what SQLite resolves them to: a
+// differently spelled equivalent collation is still a prefix, a different
+// collation is not.
+func TestPrefixRuleComparesCollationsCaseInsensitively(t *testing.T) {
+	db, err := sql.Open("sqlite", poolDSN(filepath.Join(t.TempDir(), "collate.db"), writerConnPragmas))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	mustExec(t, db, `CREATE TABLE g (project TEXT, name TEXT)`)
+	mustExec(t, db, `CREATE UNIQUE INDEX g_project_name ON g(project, name COLLATE NOCASE)`)
+	mustExec(t, db, `CREATE INDEX g_project_name_lower ON g(project, name COLLATE nocase)`)
+	mustExec(t, db, `CREATE INDEX g_project_name_binary ON g(project, name)`)
+	got := prefixRedundantIndexes(t, db)
+	want := map[string]string{"g_project_name_lower": "g_project_name"}
+	if !maps.Equal(got, want) {
+		t.Fatalf("redundant indexes = %v, want %v", got, want)
 	}
 }
 

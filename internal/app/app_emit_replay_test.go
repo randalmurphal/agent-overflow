@@ -133,15 +133,15 @@ func readReplayRecords(t *testing.T, path string) []replay.Record {
 }
 
 // BenchmarkEmitWithReplay measures one emit through the funnel with the
-// replay log off (the default) and on, for a text delta and a 2 KB
-// upsert. A one-slot replay queue keeps the background writer idle.
+// replay log off (the default) and on, for a short text delta and a 2 KB
+// one. A one-slot replay queue keeps the background writer idle.
 func BenchmarkEmitWithReplay(b *testing.B) {
 	for _, payload := range []struct {
 		name string
 		evt  eventchan.Event
 	}{
 		{"delta", eventchan.Raw("test:bench", provider.ProviderEvent{ThreadID: "t1", Kind: provider.EventTextDelta, Content: "chunk"})},
-		{"upsert2KB", eventchan.Raw("test:bench", provider.ProviderEvent{ThreadID: "t1", Kind: provider.EventTextDelta, Content: strings.Repeat("x", 2048)})},
+		{"delta2KB", eventchan.Raw("test:bench", provider.ProviderEvent{ThreadID: "t1", Kind: provider.EventTextDelta, Content: strings.Repeat("x", 2048)})},
 	} {
 		for _, replayOn := range []bool{false, true} {
 			name := payload.name + "/replay=off"

@@ -3,7 +3,6 @@ package store
 import (
 	"regexp"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -20,7 +19,7 @@ func TestMigrationV184DropsRedundantSchema(t *testing.T) {
 	mustExec(t, db, `INSERT INTO thread_groups (id, project_id, name, created_at, updated_at) VALUES ('g', 'p', 'G', 1, 1)`)
 	mustExec(t, db, `INSERT INTO turns (turn_id, thread_id, turn_index, started_at) VALUES ('u0', 't', 0, 1), ('u1', 't', 1, 2)`)
 
-	migrateFrom(t, db, redundantSchemaDropMigrationVersion-1)
+	migrateFromThrough(t, db, redundantSchemaDropMigrationVersion-1, redundantSchemaDropMigrationVersion)
 
 	dropped := []string{
 		"idx_import_history_items_timeline", "turns_thread_index", "idx_proposed_plans_thread_version", "idx_thread_groups_project",
@@ -40,21 +39,28 @@ func TestMigrationV184DropsRedundantSchema(t *testing.T) {
 		}
 	}
 
-	columns := queryStrings(t, db, `SELECT name FROM pragma_table_info('projects') ORDER BY cid`)
-	want := strings.Split(strings.ReplaceAll(projectColumns, " ", ""), ",")
-	want = append(want, "worktree_setup")
-	slices.Sort(columns)
-	slices.Sort(want)
+	columns := queryStrings(t, db, `SELECT name FROM pragma_table_info('projects') ORDER BY name`)
+	want := []string{
+		"archived", "color", "created_at", "id", "identity_error", "identity_source", "name", "path",
+		"repository_id", "slug", "sort_position", "updated_at", "worktree_setup",
+	}
 	if !slices.Equal(columns, want) {
 		t.Fatalf("projects columns = %v, want %v", columns, want)
 	}
-	p, err := scanProject(db.QueryRow(`SELECT ` + projectColumns + ` FROM projects WHERE id = 'p'`))
-	if err != nil {
+	var (
+		path, name, slug, color, identityError, repositoryID, identitySource string
+		sortPosition, createdAt, updatedAt, archived                         int
+	)
+	if err := db.QueryRow(`SELECT path, name, slug, color, sort_position, created_at, updated_at, archived,
+		identity_error, repository_id, identity_source FROM projects WHERE id = 'p'`).Scan(
+		&path, &name, &slug, &color, &sortPosition, &createdAt, &updatedAt, &archived,
+		&identityError, &repositoryID, &identitySource); err != nil {
 		t.Fatal(err)
 	}
-	if p.Path != "/p" || p.Name != "P" || p.Slug != "p-slug" || p.Color != "blue" || p.SortPosition != 3 ||
-		p.CreatedAt != 1 || p.UpdatedAt != 2 || p.IdentityError != "err" || p.RepositoryID != "repo-1" || p.IdentitySource != "src" {
-		t.Fatalf("project values changed: %+v", p)
+	if path != "/p" || name != "P" || slug != "p-slug" || color != "blue" || sortPosition != 3 || createdAt != 1 ||
+		updatedAt != 2 || archived != 0 || identityError != "err" || repositoryID != "repo-1" || identitySource != "src" {
+		t.Fatalf("project values changed: %s %s %s %s %d %d %d %d %s %s %s", path, name, slug, color,
+			sortPosition, createdAt, updatedAt, archived, identityError, repositoryID, identitySource)
 	}
 	if _, err := db.Exec(`INSERT INTO projects(id, path, name, slug, created_at, updated_at) VALUES ('p2', '/p', 'P2', 'p2', 1, 1)`); err == nil {
 		t.Error("projects.path is no longer unique")

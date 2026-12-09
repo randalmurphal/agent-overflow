@@ -495,6 +495,47 @@ func TestConversationRollbackCodexLocalOnlyThreadNeedsNoSessionRef(t *testing.T)
 	}
 }
 
+// A canceled caller does not strand a rollback: its history reads run
+// after irreversible effects such as the confirmed background-task kill, so
+// rollbackConversationLocked finishes on a context detached from the
+// caller's cancellation.
+func TestConversationRollbackCodexIgnoresCallerCancellation(t *testing.T) {
+	t.Parallel()
+	app := newTestApp(t)
+	thread := createAppTestThread(t, app, "codex-canceled-caller", "codex", t.TempDir())
+	// Local-only turns leave no provider turn id, so the anchor walk falls
+	// through to the provider-backed history count.
+	insertUserItem(t, app.store, thread.ID, "user:0-failed", 0, "first (send failed)")
+	insertUserItem(t, app.store, thread.ID, "user:1-failed", 1, "second (send failed)")
+	seedMessageAnchor(t, app.store, thread.ID, "user:1-failed", 1, "", "")
+	item, found, err := app.store.GetThreadItem(thread.ID, "user:1-failed")
+	if err != nil || !found {
+		t.Fatalf("load user item: found=%v err=%v", found, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	unlock := app.threadLocks().Lock(thread.ID)
+	_, err = app.rollbackConversationLocked(rollbackConversationLockedArgs{
+		ctx:         ctx,
+		thread:      thread,
+		userItem:    item,
+		anchor:      app.resolveMessageAnchor("test rollback", thread.ID, item),
+		errorPrefix: "test rollback",
+	})
+	unlock()
+	if err != nil {
+		t.Fatalf("rollback with a canceled caller: %v", err)
+	}
+	items, err := app.store.ListItems(thread.ID)
+	if err != nil {
+		t.Fatalf("list items: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "user:0-failed" {
+		t.Fatalf("items after revert = %+v, want only the first failed send", items)
+	}
+}
+
 // insertCodexTurn seeds a settled provider-backed turns row the way
 // the live triage path does for codex: wire turn id as both row id and
 // provider_turn_id, completed so it doesn't trip the active-turn
