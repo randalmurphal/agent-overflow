@@ -2,7 +2,8 @@
 
 The Mac runs the backend and providers. The Android APK is a client of that
 backend; an Android system image, Docker image, or public server is unnecessary.
-Agent Overflow joins Tailscale as its **own node**, normally `agent-overflow`.
+Agent Overflow joins Tailscale as its **own node**, named `ao-<hostname>` after
+the computer (`agent-overflow` for a node enrolled by an earlier release).
 The Mac's separate Tailscale app does not have to be connected for that node to
 serve the phone. For tailnet access, the phone's Tailscale app must be connected
 to the same tailnet. A private LAN connection can work without Tailscale.
@@ -18,7 +19,7 @@ to the same tailnet. A private LAN connection can work without Tailscale.
 3. In Agent Overflow → Settings → Remote access → Allow device access → Tailscale, enable the node
    and save. Leave the coordination-server field empty for ordinary Tailscale.
    Open the sign-in link shown there and approve the node on your tailnet.
-4. Wait for `Running` and the `https://agent-overflow.…ts.net/` address.
+4. Wait for `Running` and the `https://ao-<hostname>.…ts.net/` address.
    If Tailscale assigned a suffix to avoid a duplicate name, use the name shown
    by the app. No LAN binding, canonical domain, certificate file, Tailscale
    Serve, Funnel, router forwarding, or public firewall opening is needed.

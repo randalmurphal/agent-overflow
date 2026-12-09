@@ -3,6 +3,7 @@
 package tailnet
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -193,6 +194,110 @@ func TestTurningTheNodeOffAndOnAgainKeepsItsIdentity(t *testing.T) {
 	}
 	if rejoined.AuthURL != "" {
 		t.Errorf("the node asked for approval again after a restart: %q", rejoined.AuthURL)
+	}
+}
+
+// presentedName is the hostname the node sends the coordination server
+// on this start. The fake control server keeps the DNS name a node
+// registered with, so a rename shows here rather than in Status; the
+// real control server renames the node from this value.
+func presentedName(t *testing.T, ctx context.Context, node *Node) string {
+	t.Helper()
+	prefs, err := node.lc.GetPrefs(ctx)
+	if err != nil {
+		t.Fatalf("read the node's prefs: %v", err)
+	}
+	return prefs.Hostname
+}
+
+// machineNodeName is the name a fresh node on this host chooses. It
+// skips when that is DefaultHostname, because the fresh and legacy rig
+// cases would then present the same name and prove nothing.
+func machineNodeName(t *testing.T) string {
+	t.Helper()
+	machine, err := os.Hostname()
+	if err != nil {
+		t.Skipf("cannot read this host's name (%v), so a fresh node would present %q like a legacy one", err, DefaultHostname)
+	}
+	name := hostnameFor(machine)
+	if name == DefaultHostname {
+		t.Skipf("this host's name %q gives no node name of its own, so a fresh node would present %q like a legacy one", machine, DefaultHostname)
+	}
+	return name
+}
+
+// A node built the way production builds it, with no Hostname, enrolls
+// under the machine's name and keeps that DNS name across a restart.
+func TestAFreshNodeEnrollsUnderTheMachineNameAndKeepsIt(t *testing.T) {
+	requireBringUpCapableHost(t)
+	ctx := testContext(t)
+
+	want := machineNodeName(t)
+	controlURL, _ := startControl(t)
+	dir := filepath.Join(t.TempDir(), DirName)
+
+	first := newTestNode(t, controlURL, "", dir)
+	if err := first.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	joined := awaitRunning(t, first)
+	if label, _, _ := strings.Cut(joined.DNSName, "."); label != want {
+		t.Errorf("DNSName = %q, want it under the name %q", joined.DNSName, want)
+	}
+	if got := presentedName(t, ctx, first); got != want {
+		t.Errorf("the fresh node presented %q, want %q", got, want)
+	}
+	if err := first.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+
+	second := newTestNode(t, controlURL, "", dir)
+	t.Cleanup(func() { _ = second.Close() })
+	if err := second.Start(); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if rejoined := awaitRunning(t, second); rejoined.DNSName != joined.DNSName {
+		t.Errorf("DNSName changed across a restart: %q then %q", joined.DNSName, rejoined.DNSName)
+	}
+	if got := presentedName(t, ctx, second); got != want {
+		t.Errorf("the restarted node presented %q after enrolling as %q", got, want)
+	}
+}
+
+// A node enrolled before names were recorded registered as
+// DefaultHostname. Restarting it must present that name again: tsnet
+// sends the name on every start, and a new one renames the node out
+// from under its ts.net URL and certificate.
+func TestANodeEnrolledBeforeRecordedNamesIsNotRenamed(t *testing.T) {
+	requireBringUpCapableHost(t)
+	machineNodeName(t)
+	ctx := testContext(t)
+
+	controlURL, _ := startControl(t)
+	dir := filepath.Join(t.TempDir(), DirName)
+
+	legacy := newTestNode(t, controlURL, DefaultHostname, dir)
+	if err := legacy.Start(); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	joined := awaitRunning(t, legacy)
+	if err := legacy.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, hostnameFile)); !os.IsNotExist(err) {
+		t.Fatalf("the legacy node recorded a name (stat error %v); the case needs state without one", err)
+	}
+
+	upgraded := newTestNode(t, controlURL, "", dir)
+	t.Cleanup(func() { _ = upgraded.Close() })
+	if err := upgraded.Start(); err != nil {
+		t.Fatalf("restart: %v", err)
+	}
+	if rejoined := awaitRunning(t, upgraded); rejoined.DNSName != joined.DNSName {
+		t.Errorf("an existing node was renamed from %q to %q", joined.DNSName, rejoined.DNSName)
+	}
+	if got := presentedName(t, ctx, upgraded); got != DefaultHostname {
+		t.Errorf("an existing node presented %q, which renames it from %q", got, DefaultHostname)
 	}
 }
 

@@ -14,9 +14,13 @@ const (
 	// deletion pointed somewhere else.
 	DirName = "tsnet"
 
-	// DefaultHostname is the name this node presents to the coordination
-	// server. Not configurable: a tailnet node's name is how the owner
-	// finds it in their device list, and one install is one node.
+	// DefaultHostname is the node name when the machine's hostname gives
+	// nothing usable, and the name every node enrolled before names were
+	// persisted registered under. A fresh state directory otherwise
+	// enrolls as "ao-<machine hostname>" (see nodeHostname), so the
+	// owner's device list tells installs apart instead of numbering
+	// them. Not a setting: the name is chosen once per state directory
+	// and changes only when Forget removes it.
 	DefaultHostname = "agent-overflow"
 
 	// HTTPSPort is the port the tailnet HTTPS listener answers on. Fixed
@@ -36,7 +40,8 @@ const (
 // identity from them on every later start. Possession of these bytes is
 // possession of this backend's place on the owner's tailnet, so anything
 // that copies, backs up or serves the config root has to treat them the
-// way it treats the session signing key.
+// way it treats the session signing key. Beside them this package keeps
+// `hostname`, the node name chosen on the first start.
 func StateDir(configRoot string) string {
 	return filepath.Join(configRoot, DirName)
 }
@@ -51,7 +56,8 @@ type Options struct {
 	Dir string
 
 	// Hostname is the name presented to the coordination server. Empty
-	// means DefaultHostname.
+	// means the name recorded in Dir, chosen on the first start (see
+	// nodeHostname); production leaves it empty.
 	Hostname string
 
 	// ControlURL is the coordination server. Empty means tsnet's own
