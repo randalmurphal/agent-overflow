@@ -619,25 +619,24 @@ pre, code, kbd, samp, .ansi-body {
  * events with no vertical delta.
  *
  * The edge fade is the affordance on touch, where the bar is invisible
- * until it moves: a mask whose fade widths follow the box's own horizontal
- * scroll timeline. The timeline is inactive while the box does not
- * overflow, so the registered initial values (no fade) apply; an engine
- * without scroll-driven animations keeps the thin bar and no fade.
+ * until it moves: a mask whose fade widths follow the box's horizontal
+ * scroll position. utils/panXFade.ts writes the two factors (0 to 1 of
+ * 1.5rem); a box that does not overflow keeps the registered initial
+ * values (no fade). They are not a scroll-driven animation because WebKit
+ * never frees a scroll timeline's source element, so every block that
+ * carried one leaked with its subtree. The fade stays on the engines that
+ * shipped it, those with scroll-driven animations; elsewhere the box keeps
+ * the thin bar and no fade.
  */
 @property --pan-x-fade-start {
-  syntax: "<length>";
+  syntax: "<number>";
   inherits: false;
-  initial-value: 0px;
+  initial-value: 0;
 }
 @property --pan-x-fade-end {
-  syntax: "<length>";
+  syntax: "<number>";
   inherits: false;
-  initial-value: 0px;
-}
-@keyframes pan-x-fade {
-  0% { --pan-x-fade-start: 0px; --pan-x-fade-end: 1.5rem; }
-  1%, 99% { --pan-x-fade-start: 1.5rem; --pan-x-fade-end: 1.5rem; }
-  100% { --pan-x-fade-start: 1.5rem; --pan-x-fade-end: 0px; }
+  initial-value: 0;
 }
 .pan-x,
 .markdown-body [data-streamdown-table],
@@ -653,12 +652,10 @@ pre, code, kbd, samp, .ansi-body {
     mask-image: linear-gradient(
       to right,
       transparent 0,
-      black var(--pan-x-fade-start),
-      black calc(100% - var(--pan-x-fade-end)),
+      black calc(var(--pan-x-fade-start) * 1.5rem),
+      black calc(100% - var(--pan-x-fade-end) * 1.5rem),
       transparent 100%
     );
-    animation: pan-x-fade linear both;
-    animation-timeline: scroll(self x);
   }
 }
 

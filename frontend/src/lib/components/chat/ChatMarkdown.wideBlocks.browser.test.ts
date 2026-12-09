@@ -1,14 +1,16 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import ChatMarkdown from './ChatMarkdown.svelte';
+import { installPanXFade } from '../../utils/panXFade';
 
 // Real-Chromium geometry for blocks that can be wider than their column.
 // The contract is "pan inside the block's own box, never clip, and change
 // nothing for a block that fits", which happy-dom's zero geometry cannot
-// prove. The fade is a scroll-driven mask: its fade widths are 0 while the
-// timeline is inactive (nothing overflows) and non-zero once it runs.
+// prove. The fade is a mask whose two factors utils/panXFade.ts writes from
+// the box's scroll position: 0 while nothing overflows, 1 (the full 1.5rem)
+// on each side that has content left to reveal.
 
 const COLUMN_PX = 320;
 
@@ -44,6 +46,12 @@ function fadeWidths(el: Element): { start: string; end: string } {
   };
 }
 
+let releaseFade: () => void = () => {};
+beforeAll(() => {
+  releaseFade = installPanXFade();
+});
+afterAll(() => releaseFade());
+
 beforeEach(() => {
   setBindingMock('HighlightSchemaVersion', async () => 'hv-test');
   setBindingMock('HighlightClassNames', async () => ['none', 'keyword']);
@@ -66,12 +74,14 @@ describe('wide markdown tables', () => {
     expect(wrapper.scrollWidth).toBeGreaterThan(wrapper.clientWidth);
 
     // Fade at the far edge only while resting at the start ...
-    await waitFor(() => expect(fadeWidths(wrapper).end).not.toBe('0px'));
-    expect(fadeWidths(wrapper).start).toBe('0px');
+    await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '0', end: '1' }));
+    expect(getComputedStyle(wrapper).maskImage).toContain('calc(100% - 24px)');
+    // ... at both edges mid-pan ...
+    wrapper.scrollLeft = (wrapper.scrollWidth - wrapper.clientWidth) / 2;
+    await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '1', end: '1' }));
     // ... and at the near edge only once scrolled to the end.
     wrapper.scrollLeft = wrapper.scrollWidth;
-    await waitFor(() => expect(fadeWidths(wrapper).start).not.toBe('0px'));
-    expect(fadeWidths(wrapper).end).toBe('0px');
+    await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '1', end: '0' }));
   });
 
   it('leaves a table that fits without a scroller or a fade', async () => {
@@ -82,7 +92,7 @@ describe('wide markdown tables', () => {
       return found!;
     });
     expect(wrapper.scrollWidth).toBe(wrapper.clientWidth);
-    expect(fadeWidths(wrapper)).toEqual({ start: '0px', end: '0px' });
+    expect(fadeWidths(wrapper)).toEqual({ start: '0', end: '0' });
   });
 });
 
@@ -108,10 +118,11 @@ describe('fenced code line wrapping', () => {
     expect(getComputedStyle(pre).overflowX).toBe('auto');
     expect(pre.scrollWidth).toBeGreaterThan(pre.clientWidth);
     expect(pre.getBoundingClientRect().width).toBeLessThanOrEqual(COLUMN_PX);
-    await waitFor(() => expect(fadeWidths(pre).end).not.toBe('0px'));
+    await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '1' }));
 
     button.click();
     await waitFor(() => expect(getComputedStyle(pre).whiteSpace).toBe('pre-wrap'));
     expect(pre.scrollWidth).toBe(pre.clientWidth);
+    await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '0' }));
   });
 });

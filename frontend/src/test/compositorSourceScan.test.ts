@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { findCompositorSourceFindings } from './compositorSourceScan';
+import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from './compositorSourceScan';
 
 function kinds(source: string): string[] {
   return findCompositorSourceFindings(source).map((finding) => finding.kind);
@@ -18,6 +18,27 @@ describe('compositor source scan', () => {
     ['CSS transform', '.row { transform: translateY(1px); }', 'transform declaration or keyframe'],
     ['Tailwind transform', '<div class="translate-y-px">', 'Tailwind transform utility'],
     ['Web Animations keyframe', "el.animate([{ transform: 'translateY(1px)' }]);", 'transform declaration or keyframe'],
+    ['Tailwind backdrop blur', '<div class="bg-overlay backdrop-blur-md">', 'backdrop filter'],
+    ['Tailwind arbitrary backdrop blur', '<div class="backdrop-blur-[2px]">', 'backdrop filter'],
+    ['CSS backdrop-filter', '.scrim { -webkit-backdrop-filter: blur(4px); }', 'backdrop filter'],
+    ['DOM backdropFilter', "el.style.backdropFilter = 'blur(4px)';", 'backdrop filter'],
+    ['arbitrary translateZ', '<div class="[transform:translateZ(0)]">', '3D transform function'],
+    ['translate3d value', 'copy.style.transform = `translate3d(${x}px, 0, 0)`;', '3D transform function'],
+    ['CSS mask-image', '.fade { mask-image: linear-gradient(black, transparent); }', 'mask image'],
+    ['prefixed mask-image', '.fade { -webkit-mask-image: url(#m); }', 'mask image'],
+    ['inline mask-image', '<span style="mask-image:{ref}"></span>', 'mask image'],
+    ['mask shorthand with an image', '.fade { mask: linear-gradient(black, transparent); }', 'mask image'],
+    ['mask setProperty', "icon.style.setProperty('mask-image', ref);", 'mask image'],
+    ['DOM maskImage', 'icon.style.maskImage = ref;', 'mask image'],
+    ['animation-timeline', '.pan { animation-timeline: scroll(self x); }', 'scroll-driven animation'],
+    ['view-timeline-name', '.row { view-timeline-name: --row; }', 'scroll-driven animation'],
+    ['DOM animationTimeline', 'el.style.animationTimeline = timeline;', 'scroll-driven animation'],
+    ['CSS filter function', '.glyph { filter: drop-shadow(0 0 1px black); }', 'filter'],
+    ['Tailwind blur', '<img class="blur-sm">', 'filter'],
+    ['Tailwind drop-shadow', '<svg class="drop-shadow">', 'filter'],
+    ['CSS sticky', '.bar { position: sticky; top: 0; }', 'sticky position'],
+    ['Tailwind sticky', '<footer class="sticky bottom-0">', 'sticky position'],
+    ['Svelte class directive sticky', '<div class:sticky={pinned}>', 'sticky position'],
   ])('finds %s', (_label, source, expectedKind) => {
     expect(kinds(source)).toContain(expectedKind);
   });
@@ -33,6 +54,47 @@ describe('compositor source scan', () => {
       row.style.setProperty('translate', '');
     `;
     expect(findCompositorSourceFindings(source)).toEqual([]);
+  });
+
+  it('ignores GPU surface lookalikes that are not CSS', () => {
+    const source = `
+      function pick(filter: CardFilter, mask: number) { return { filter: matches(filter), mask: mask | 1 }; }
+      const sticky = (source: string): RegExp => new RegExp(source, 'y');
+      const ISSUE_AT = sticky(ISSUE_SOURCE);
+      input.addEventListener('blur', onBlur);
+      <input onblur={close} on:blur={close}>
+      .scrim { filter: none; backdrop: none; }
+    `;
+    expect(findCompositorSourceFindings(source)).toEqual([]);
+  });
+
+  it('ignores GPU surface triggers inside comments', () => {
+    const source = `
+      // <div class="backdrop-blur-md sticky [transform:translateZ(0)]">
+      /* .fade { mask-image: url(#m); animation-timeline: scroll(); filter: blur(2px); } */
+      <!-- <div class="blur-sm drop-shadow"> -->
+    `;
+    expect(findCompositorSourceFindings(source)).toEqual([]);
+  });
+
+  it('blanks a comment after a regex literal holding a quote or backtick', () => {
+    const source = [
+      'const SIGIL = /[A-Za-z0-9_/@.&`-]/;',
+      "const QUOTE = /['\"]/g, ratio = a / b;",
+      '// the sticky scan stays sticky with backdrop-blur-md',
+      '<div class="sticky">',
+    ].join('\n');
+    expect(findCompositorSourceFindings(source)).toEqual([
+      { kind: 'sticky position', line: 4, source: '<div class="sticky">' },
+    ]);
+  });
+
+  it('names every GPU surface kind it can report', () => {
+    const reported = new Set(findCompositorSourceFindings([
+      '<div class="backdrop-blur-sm [transform:translateZ(0)] blur-sm sticky">',
+      '.a { mask-image: url(#m); animation-timeline: scroll(); }',
+    ].join('\n')).map((finding) => finding.kind));
+    expect([...GPU_SURFACE_KINDS].sort()).toEqual([...reported].filter((kind) => GPU_SURFACE_KINDS.has(kind)).sort());
   });
 
   it('ignores a comment after a template literal with substitutions', () => {

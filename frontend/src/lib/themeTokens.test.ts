@@ -317,6 +317,8 @@ function findDeadTokens(text: string, pattern: RegExp, tokens: Set<string>): str
 }
 
 const CSS_VAR_DECL = /(--[a-zA-Z0-9_-]+)\s*:/g;
+/** A registered property with an initial value always has a value. */
+const CSS_VAR_REGISTERED = /@property\s+(--[a-zA-Z0-9_-]+)\s*\{[^}]*\binitial-value\s*:/g;
 const CSS_VAR_SET_PROP = /setProperty\(\s*['"](--[a-zA-Z0-9_-]+)['"]/g;
 const CSS_VAR_STYLE_DIRECTIVE = /style:(--[a-zA-Z0-9_-]+)/g;
 const CSS_VAR_USE = /var\(\s*(--[a-zA-Z0-9_-]+)\s*(?:,|\))/g;
@@ -360,6 +362,7 @@ function scan(): Scan {
       for (const match of text.matchAll(CSS_VAR_SET_PROP)) definedCssVars.add(match[1]!);
       for (const match of text.matchAll(CSS_VAR_STYLE_DIRECTIVE)) definedCssVars.add(match[1]!);
     } else {
+      for (const match of text.matchAll(CSS_VAR_REGISTERED)) definedCssVars.add(match[1]!);
       const uses = new Set<string>();
       for (const match of text.matchAll(CSS_VAR_USE)) uses.add(match[1]!);
       if (uses.size > 0) cssVarUses.set(path, uses);

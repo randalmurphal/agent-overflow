@@ -1386,10 +1386,15 @@
       {@render renderHeader()}
     </div>
   {/if}
+  <!-- `isolation: isolate` makes the plane the stacking context its rows
+       paint in. Each row is already one (`contain: layout`), so paint order
+       is unchanged. Without it WebKit composites the rows after a row whose
+       block scrolls horizontally (a wide table) into one pane-sized backing
+       store: 24 MB at a 1280x800 window, measured in WKWebView. -->
   <div
     bind:this={renderPlane}
     data-virtual-row-plane
-    style="contain: style; position: absolute; left: 0px; width: 100%;"
+    style="contain: style; isolation: isolate; position: absolute; left: 0px; width: 100%;"
     style:top="{plane.origin + renderHeaderSize}px"
     style:height="{plane.size}px"
   >

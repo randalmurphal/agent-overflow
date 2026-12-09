@@ -11,6 +11,7 @@ import { installIOSInputZoomGuard } from './lib/utils/iosInputZoom';
 import { installFrontendErrorCapture } from './lib/utils/frontendErrorCapture';
 import { frontendErrorLog } from './lib/stores/frontendErrorLog';
 import { installStaleBundleReload } from './lib/utils/staleBundleReload';
+import { installPanXFade } from './lib/utils/panXFade';
 import { installStepUpProof } from './lib/transport/stepUp';
 import { installVersionMismatchWording } from './lib/stores/versionMismatch';
 import { installConnectionErrorNaming } from './lib/stores/attachedBackends.svelte';
@@ -44,6 +45,9 @@ installFrontendErrorCapture(frontendErrorLog);
 installBrowserHistoryGuard();
 installIOSInputZoomGuard();
 installStaleBundleReload();
+// The pan-x edge fade (utils/panXFade.ts), before mount so the first
+// blocks rendered are faded in their first frame.
+installPanXFade();
 // How a remote screen satisfies a step-up gate. Installed into the
 // transport rather than imported by it (the ceremony is itself two RPCs),
 // and installed HERE so it covers every `//ao:stepup` method in the app

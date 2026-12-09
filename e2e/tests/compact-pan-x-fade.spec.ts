@@ -1,0 +1,69 @@
+// The pan-x edge fade (frontend/src/lib/utils/panXFade.ts) on a streamed
+// table wider than the phone: the far edge fades at rest, panning to the
+// end moves the fade to the near edge, and the mask shows it on the
+// engines that have the fade. Runs under the compact (Chromium) and
+// mobile-webkit projects, the touch layouts the fade is the affordance for.
+import { test, expect } from './fixtures.js';
+import {
+  RESULT_LINE,
+  claudeScenario,
+  emit,
+  seedAgentThread,
+  startMock,
+} from './agent-visibility-helpers.js';
+
+const j = (value: unknown): string => JSON.stringify(value);
+
+const COLUMNS = 12;
+const header = `| ${Array.from({ length: COLUMNS }, (_, i) => `column heading ${i + 1}`).join(' | ')} |`;
+const divider = `| ${Array.from({ length: COLUMNS }, () => '---').join(' | ')} |`;
+const row = `| ${Array.from({ length: COLUMNS }, (_, i) => `cell value ${i + 1}`).join(' | ')} |`;
+const CHUNKS = ['A wide table:\n\n', `${header}\n${divider}\n`, `${row}\n`, `${row}\n\nAfter the table.\n`];
+
+function textLines(messageId: string, chunks: string[]): string[] {
+  return [
+    j({ type: 'stream_event', event: 'message_start', data: { type: 'message_start', message: { id: messageId, role: 'assistant' } } }),
+    j({ type: 'stream_event', event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } }),
+    ...chunks.map((text) =>
+      j({ type: 'stream_event', event: 'content_block_delta', data: { type: 'content_block_delta', delta: { type: 'text_delta', text } } }),
+    ),
+    j({ type: 'stream_event', event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } }),
+    j({ type: 'stream_event', event: 'message_stop', data: { type: 'message_stop' } }),
+    j({ type: 'assistant', message: { id: messageId, role: 'assistant', model: 'claude-mock-1', content: [{ type: 'text', text: chunks.join('') }] } }),
+  ];
+}
+
+test('a wide streamed table fades the edge that has more to reveal', async ({ harness, page }) => {
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeScenario('pan-x-fade', [emit([...textLines('msg-wide', CHUNKS), RESULT_LINE])]),
+  });
+  const threadId = await seedAgentThread(harness, 'pan-x-fade-app', 'Wide table');
+  await harness.open(page);
+  await page.getByText('Wide table').click();
+  await startMock(harness, threadId);
+  await harness.send(threadId, 'show a wide table');
+  await harness.waitForEvent('provider:turn_completed');
+
+  const timeline = page.getByTestId('message-timeline-scroll');
+  await expect(timeline.getByText('After the table.')).toBeVisible({ timeout: 30_000 });
+  const table = timeline.locator('[data-streamdown-table]').first();
+  await expect(table.getByRole('cell', { name: `cell value ${COLUMNS}` }).first()).toBeAttached();
+
+  const fade = () =>
+    table.evaluate((el) => ({
+      start: el.style.getPropertyValue('--pan-x-fade-start'),
+      end: el.style.getPropertyValue('--pan-x-fade-end'),
+    }));
+  await expect.poll(fade).toEqual({ start: '', end: '1' });
+
+  const masked = await table.evaluate((el) => ({
+    supported: CSS.supports('animation-timeline: scroll(self x)'),
+    mask: getComputedStyle(el).maskImage || getComputedStyle(el).getPropertyValue('-webkit-mask-image'),
+  }));
+  if (masked.supported) expect(masked.mask).toContain('linear-gradient');
+
+  await table.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await expect.poll(fade).toEqual({ start: '1', end: '' });
+});

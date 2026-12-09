@@ -31,6 +31,7 @@
 		type Extension
 	} from '../parser/index';
 	import { reconcileParagraphGapsInNodes } from './paragraphSpacing';
+	import { observePanXIn } from '../../utils/panXFade';
 	import { renderStaticTokenHtml, type StaticTokenHtmlOutcome } from './staticHtml';
 
 	type Mounted = ReturnType<typeof mount>;
@@ -252,6 +253,7 @@
 		try {
 			target.insertBefore(fragment, anchor);
 			reconcileParagraphGapsInNodes(nodes);
+			observePanXIn(nodes);
 		} catch (error) {
 			for (const node of nodes) node.remove();
 			throw error;
@@ -318,6 +320,7 @@
 					target.insertBefore(combined, null);
 					for (let i = 0; i < buckets.length; i++) {
 						reconcileParagraphGapsInNodes(buckets[i]);
+						observePanXIn(buckets[i]);
 					}
 				} catch (error) {
 					for (let i = 0; i < buckets.length; i++) {
@@ -413,6 +416,7 @@
 			target.insertBefore(fragment, null);
 			for (let i = 0; i < buckets.length; i++) {
 				reconcileParagraphGapsInNodes(buckets[i]);
+				observePanXIn(buckets[i]);
 			}
 		} catch (error) {
 			for (let i = 0; i < buckets.length; i++) {
@@ -610,6 +614,7 @@
 			try {
 				record.start.before(fragment);
 				reconcileParagraphGapsInNodes(nodes);
+				observePanXIn(nodes);
 			} catch (error) {
 				for (const node of nodes) node.remove();
 				record.retryStatic = true;
