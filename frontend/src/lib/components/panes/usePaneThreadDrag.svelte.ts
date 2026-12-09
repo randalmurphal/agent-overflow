@@ -59,6 +59,7 @@ import {
   TOOL_PANE_DRAG_MIME,
   type PaneDropTarget,
 } from '../../utils/threadDragPayload';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 import { edgeAutoScrollVelocity } from './edgeAutoScroll';
 
 /** Width of the seam bar. */
@@ -105,8 +106,10 @@ export function createPaneThreadDrag(options: PaneThreadDragOptions) {
   let started = $state(false);
   // A placing drag another window started is over the strip.
   let overStrip = $state(false);
-  // Whether the events that end an unheard drag are listened for.
-  let watching = false;
+  // The document listeners, released by `destroy`.
+  const life = createLifetime();
+  // Holds the listeners for the events that end an unheard drag while they are on.
+  let watch: Lifetime | null = null;
   // Whether the drag session delivered an event since the drag started.
   let sessionSeen = true;
 
@@ -165,9 +168,9 @@ export function createPaneThreadDrag(options: PaneThreadDragOptions) {
     endThreadRowDrag();
     endToolPaneDrag();
   }
-  document.addEventListener('dragstart', onDocumentDragStart);
-  document.addEventListener('dragend', endDrag, true);
-  document.addEventListener('drop', endDrag);
+  life.listen(document, 'dragstart', onDocumentDragStart);
+  life.listen(document, 'dragend', endDrag, true);
+  life.listen(document, 'drop', endDrag);
 
   // Bubbling, so the source's own handler has set the drag's type. A drag
   // that places nothing starting means any placing drag before it is over.
@@ -196,16 +199,15 @@ export function createPaneThreadDrag(options: PaneThreadDragOptions) {
   // first event says nothing; once the session runs, no drag in flight
   // delivers one.
   function watchForUnheardEnd(on: boolean): void {
-    if (on === watching) return;
-    watching = on;
-    for (const type of SESSION_EVENTS) {
-      if (on) document.addEventListener(type, onSessionEvent, true);
-      else document.removeEventListener(type, onSessionEvent, true);
+    if (on === (watch !== null)) return;
+    if (!on) {
+      watch?.dispose();
+      watch = null;
+      return;
     }
-    for (const type of POINTER_EVENTS) {
-      if (on) document.addEventListener(type, onStrayPointer, true);
-      else document.removeEventListener(type, onStrayPointer, true);
-    }
+    watch = life.child();
+    for (const type of SESSION_EVENTS) watch.listen(document, type, onSessionEvent, true);
+    for (const type of POINTER_EVENTS) watch.listen(document, type, onStrayPointer, true);
   }
 
   function onSessionEvent(event: DragEvent): void {
@@ -455,10 +457,7 @@ export function createPaneThreadDrag(options: PaneThreadDragOptions) {
 
   function destroy(): void {
     stopDragAutoScroll();
-    watchForUnheardEnd(false);
-    document.removeEventListener('dragstart', onDocumentDragStart);
-    document.removeEventListener('dragend', endDrag, true);
-    document.removeEventListener('drop', endDrag);
+    life.dispose();
   }
 
   return {

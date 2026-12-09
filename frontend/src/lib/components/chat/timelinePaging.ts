@@ -98,8 +98,10 @@ export interface TimelinePaging {
   jumpToLatest(): Promise<void>;
   /** Re-arm both gates on a real user gesture (wheel/touchmove/keydown). */
   armGatesOnUserGesture(): void;
-  /** Reset both gates — thread switch and component teardown. */
+  /** Reset both gates on a thread switch. */
   resetGates(): void;
+  /** Unmount: releases both gates' cooldown timers. */
+  dispose(): void;
 }
 
 export function createTimelinePaging(options: TimelinePagingOptions): TimelinePaging {
@@ -397,5 +399,9 @@ export function createTimelinePaging(options: TimelinePagingOptions): TimelinePa
     jumpToLatest,
     armGatesOnUserGesture,
     resetGates,
+    dispose(): void {
+      autoLoadOlderGate.dispose();
+      autoLoadNewerGate.dispose();
+    },
   };
 }

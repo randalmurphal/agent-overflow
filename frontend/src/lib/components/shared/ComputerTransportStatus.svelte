@@ -81,6 +81,7 @@
   import { isBackendResyncing, onBackendRecovery } from '../../stores/transportRecovery';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { installTapHold } from '../../utils/tapHold';
+  import { createLifetime } from '../../utils/lifetime';
   import { transportBannerReason } from './transportBannerReason';
   import { createSharedNowClock } from '../chat/useRunningElapsed.svelte';
 
@@ -115,10 +116,11 @@
 
   $effect(() => {
     if (hasEverConnected) return;
-    const t = setTimeout(() => {
+    const life = createLifetime();
+    life.timeout(() => {
       bootGraceExpired = true;
     }, 1000);
-    return () => clearTimeout(t);
+    return life.dispose;
   });
 
   let bundleNotice = $derived(getBundleNotice());

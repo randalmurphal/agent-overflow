@@ -45,6 +45,7 @@
   import { HOME_BACKEND } from '../../transport/backendKey';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import SettingsCallout from './SettingsCallout.svelte';
   import ComputerPairingWindow from './ComputerPairingWindow.svelte';
   import { INPUT_CLASS } from './styles';
@@ -172,8 +173,11 @@
   const clock = createSharedNowClock(() => open && link !== null && screen === 'share');
 
   const POLL_INTERVAL_MS = 2_000;
-  let pollTimer: ReturnType<typeof setInterval> | null = null;
-  let copyTimer: ReturnType<typeof setTimeout> | null = null;
+  // The link poll's and the copy note's timers, until the modal goes.
+  const life = createLifetime();
+  onDestroy(life.dispose);
+  let stopPoll: (() => void) | undefined;
+  let endCopy: (() => void) | undefined;
 
   // The QR carries the same URL the copy row shows. uqr paints its own
   // full-bleed white rect plus this quiet-zone border, which is what keeps
@@ -187,8 +191,8 @@
   });
 
   function stopTimers(): void {
-    if (pollTimer !== null) clearInterval(pollTimer);
-    pollTimer = null;
+    stopPoll?.();
+    stopPoll = undefined;
   }
 
   function reset(): void {
@@ -313,7 +317,7 @@
 
   function startWatching(at: PairingTurn, linkId: string): void {
     stopTimers();
-    pollTimer = setInterval(() => {
+    stopPoll = life.interval(() => {
       void poll(at, linkId);
     }, POLL_INTERVAL_MS);
   }
@@ -403,16 +407,11 @@
     } catch {
       copyState = 'failed';
     }
-    if (copyTimer) clearTimeout(copyTimer);
-    copyTimer = setTimeout(() => {
+    endCopy?.();
+    endCopy = life.timeout(() => {
       copyState = 'idle';
     }, 1500);
   }
-
-  onDestroy(() => {
-    stopTimers();
-    if (copyTimer) clearTimeout(copyTimer);
-  });
 </script>
 
 {#snippet turnOn()}

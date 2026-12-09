@@ -10,6 +10,7 @@
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { onDeviceNameChanged } from '../../stores/deviceNames';
   import SettingsField from './SettingsField.svelte';
   import Button from '../primitives/Button.svelte';
@@ -35,17 +36,18 @@
   // keystroke, whichever comes first, so a later edit is not sitting
   // under a claim about an earlier one.
   const SAVED_MESSAGE_MS = 3_000;
-  let messageTimer: ReturnType<typeof setTimeout> | undefined;
+  const messageLife = createLifetime();
+  let endMessage: (() => void) | undefined;
   function clearMessage(): void {
-    clearTimeout(messageTimer);
+    endMessage?.();
     message = '';
   }
   function showSaved(): void {
-    clearTimeout(messageTimer);
+    endMessage?.();
     message = 'Device name saved.';
-    messageTimer = setTimeout(clearMessage, SAVED_MESSAGE_MS);
+    endMessage = messageLife.timeout(clearMessage, SAVED_MESSAGE_MS);
   }
-  onDestroy(() => clearTimeout(messageTimer));
+  onDestroy(messageLife.dispose);
   let supported = $derived(clientOwned || (target === HOME_BACKEND ? backendHasCapability('device-name.v1') : getTransportHelloFor(target)?.capabilities.includes('device-name.v1')));
   let grant = $derived(clientOwned ? 'granted' : scopeGrant('access:admin', target));
   let canEdit = $derived(grant === 'granted');

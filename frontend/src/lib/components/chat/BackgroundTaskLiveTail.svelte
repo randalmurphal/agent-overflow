@@ -25,6 +25,7 @@
   import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
+  import { nowMs } from '../../utils/clock';
   import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
 
   let { threadId, launchId }: { threadId: string; launchId: string } = $props();
@@ -51,7 +52,7 @@
   const scrollbarGeometry = createContentGeometryNotifier();
   const stick = createUseStickToBottomController({
     liveContentActive: () =>
-      isLiveContentActive(performance.now(), tail?.lastAppendAt ?? 0, LIVE_CONTENT_ACTIVE_HOLD_MS),
+      isLiveContentActive(nowMs(), tail?.lastAppendAt ?? 0, LIVE_CONTENT_ACTIVE_HOLD_MS),
     onContentGeometryProcessed: scrollbarGeometry.notify,
   });
 

@@ -198,6 +198,7 @@
   import { cardBusy, issueWriteContext, moveCardToSprint } from '../../stores/trackerBoardCarry.svelte';
   import { errString } from '../../utils/errors';
   import { isLocalEnter } from '../../utils/localEnter';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     b: BoardWriteContext;
@@ -312,11 +313,11 @@
   // person is in it, it stays whole in view; one that comes back into
   // view with the list's scroll is left where the scroll put it.
   function keepInView(node: HTMLElement): { destroy: () => void } {
-    const watch = new ResizeObserver(() => {
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
       if (node.contains(document.activeElement)) node.scrollIntoView({ block: 'nearest' });
-    });
-    watch.observe(node);
-    return { destroy: () => watch.disconnect() };
+    }), node);
+    return { destroy: life.dispose };
   }
 
   // An open form the person sees again (its foot back in the virtual

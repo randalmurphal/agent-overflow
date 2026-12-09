@@ -360,6 +360,25 @@ describe('timelineScroll', () => {
     }
   });
 
+  it('dispose() clears the cooldown timer and arms none afterwards', () => {
+    vi.useFakeTimers();
+    try {
+      const gate = createAutoLoadGate();
+      gate.disarm();
+      expect(vi.getTimerCount()).toBe(1);
+
+      gate.dispose();
+      expect(vi.getTimerCount()).toBe(0);
+      vi.advanceTimersByTime(1000);
+      expect(gate.armed).toBe(false);
+
+      gate.disarm();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('armOnGesture() clears the cooldown so a future disarm gets a fresh window', () => {
     vi.useFakeTimers();
     try {

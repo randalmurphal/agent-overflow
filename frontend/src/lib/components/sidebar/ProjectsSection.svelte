@@ -28,6 +28,7 @@
   import { addErrorToast } from '../../stores/toast.svelte';
   import { userFacingError } from '../../utils/userFacingError';
   import { reuseUnchangedBuckets } from '../../utils/stableBuckets';
+  import { createLifetime } from '../../utils/lifetime';
   import {
     openDraftThreadForProject,
     openTerminalThread,
@@ -327,27 +328,24 @@
     addProjectOpen = false;
   }
 
-  // Flash-clear timer — tracked so a quick unmount (or a back-to-back
+  // Owns the flash-clear timer, so a quick unmount (or a back-to-back
   // flash) doesn't leave a stale timer firing against a disposed
   // component and writing to $state in an orphaned reactivity scope.
-  let flashTimer: ReturnType<typeof setTimeout> | null = null;
+  const flashLife = createLifetime();
+  onDestroy(flashLife.dispose);
+  let endFlash: (() => void) | null = null;
   function flashProject(id: string): void {
     // The added or duplicate project is brought into view: a folded
     // Projects section unfolds, and so does its row.
     setSidebarSectionExpanded('projects', true);
     revealProject(id);
     flashProjectId = id;
-    if (flashTimer) clearTimeout(flashTimer);
+    endFlash?.();
     // 1.2s feels substantial but not distracting.
-    flashTimer = setTimeout(() => {
+    endFlash = flashLife.timeout(() => {
       if (flashProjectId === id) flashProjectId = null;
-      flashTimer = null;
     }, 1200);
   }
-
-  onDestroy(() => {
-    if (flashTimer) clearTimeout(flashTimer);
-  });
 </script>
 
 <!--

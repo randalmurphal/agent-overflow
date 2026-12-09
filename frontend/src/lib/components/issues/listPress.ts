@@ -13,6 +13,7 @@
 import type { Carry } from './listCarry';
 import { addErrorToast } from '../../stores/toast.svelte';
 import { ignoreRejection } from '../../utils/ignoreFailure';
+import { createLifetime, type Lifetime } from '../../utils/lifetime';
 
 type CarryModule = typeof import('./listCarry');
 
@@ -58,18 +59,21 @@ interface Pressing<T> extends ListPress<T> {
   y: number;
   carry: Carry | null;
   starting: boolean;
+  /** Its window listeners, released when it ends. */
+  readonly life: Lifetime;
 }
 
 /** The screen's press controller: `down` is its list's pointerdown, and
  * `destroy` runs as the screen goes. */
 export function createListPress<T>(screen: ListPressScreen<T>): { down(event: PointerEvent): void; destroy(): void } {
+  // Owns each press's listeners and the click a carry's release swallows,
+  // until the screen goes.
+  const life = createLifetime();
   let press: Pressing<T> | null = null;
   let lastCarry: Carry | null = null;
 
   function end(): void {
-    window.removeEventListener('pointermove', move);
-    window.removeEventListener('pointerup', up);
-    window.removeEventListener('pointercancel', cancel);
+    press?.life.dispose();
     press = null;
   }
 
@@ -84,10 +88,11 @@ export function createListPress<T>(screen: ListPressScreen<T>): { down(event: Po
     press = {
       id: event.pointerId, el: at.el, item: at.item, level: target.closest('[data-grab]') !== null,
       sx: event.clientX, sy: event.clientY, x: event.clientX, y: event.clientY, carry: null, starting: false,
+      life: life.child(),
     };
-    window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', cancel);
+    press.life.listen(window, 'pointermove', move);
+    press.life.listen(window, 'pointerup', up);
+    press.life.listen(window, 'pointercancel', cancel);
   }
 
   function move(event: PointerEvent): void {
@@ -120,12 +125,13 @@ export function createListPress<T>(screen: ListPressScreen<T>): { down(event: Po
     if (!p || event.pointerId !== p.id) return;
     end();
     if (!p.carry) return;
-    const swallow = (e: MouseEvent) => {
+    // Only the click this release raises, which comes before the next task.
+    const off = life.listen(window, 'click', (e) => {
+      off();
       e.preventDefault();
       e.stopPropagation();
-    };
-    window.addEventListener('click', swallow, { capture: true, once: true });
-    setTimeout(() => window.removeEventListener('click', swallow, { capture: true }), 0);
+    }, { capture: true });
+    life.timeout(off, 0);
     p.carry.up(event.clientX, event.clientY);
   }
 
@@ -143,6 +149,7 @@ export function createListPress<T>(screen: ListPressScreen<T>): { down(event: Po
       lastCarry = null;
       end();
       carry?.abort();
+      life.dispose();
     },
   };
 }

@@ -10,6 +10,7 @@
   import type { EditorPreviewControl } from '../../stores/reviewEditorPreview.svelte';
   import { addToast } from '../../stores/toast.svelte';
   import { copyToClipboard } from '../../utils/clipboard';
+  import { createLifetime } from '../../utils/lifetime';
   import { threadClipboardText } from '../../utils/reviewComments';
   import type { ReviewThread } from '../../types/models';
 
@@ -70,7 +71,7 @@
   }: Props = $props();
 
   let copied = $state(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+  let clearCopied: (() => void) | null = null;
 
 
   const empty = $derived(body.trim() === '');
@@ -85,9 +86,8 @@
   const primaryAction = $derived(hold?.primary === 'draft' && draftAction ? draftAction : nowAction);
   const secondaryAction = $derived(hold ? (primaryAction === nowAction ? draftAction : nowAction) : null);
 
-  onDestroy(() => {
-    if (copiedTimer) clearTimeout(copiedTimer);
-  });
+  const copyLife = createLifetime();
+  onDestroy(copyLife.dispose);
 
   async function copyThread(): Promise<void> {
     if (!(await copyToClipboard(threadClipboardText(thread)))) {
@@ -95,10 +95,9 @@
       return;
     }
     copied = true;
-    if (copiedTimer) clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => {
+    clearCopied?.();
+    clearCopied = copyLife.timeout(() => {
       copied = false;
-      copiedTimer = undefined;
     }, 2000);
   }
 

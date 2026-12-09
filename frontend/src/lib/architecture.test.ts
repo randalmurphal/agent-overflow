@@ -939,7 +939,8 @@ const REPLICA_CATALOG_WRITE_ALLOWLIST: Record<string, string> = {};
 // A call, not the words: the comments in lib/transport/ discuss `Events.On`
 // by name and must not read as subscriptions.
 const EVENTS_ON_CALL = /\bEvents\s*\.\s*On\s*\(/;
-const SET_INTERVAL_CALL = /\bsetInterval\s*\(/;
+// A raw `setInterval(` or a Lifetime's `life.interval(`.
+const SET_INTERVAL_CALL = /\bsetInterval\s*\(|\.interval\s*\(/;
 const WEIGHTED_LRU_MODULE = join(SRC_ROOT, 'lib', 'utils', 'weightedLruCache');
 const DRAFT_SOURCE_CACHE_MODULE = join(SRC_ROOT, 'lib', 'stores', 'draftSourceCache');
 const IDLE_CACHE_TRIM_MODULE = join(SRC_ROOT, 'lib', 'stores', 'idleCacheTrim');
@@ -2454,7 +2455,7 @@ describe('architecture', () => {
     for (const source of sources) {
       if (!source.path.startsWith('lib/components/')) continue;
       if (source.callsSetInterval) {
-        offenders.set(source.path, ['calls setInterval() directly inside a component']);
+        offenders.set(source.path, ['runs its own interval (setInterval() or life.interval()) inside a component']);
       }
     }
     expectAllowlistExact(

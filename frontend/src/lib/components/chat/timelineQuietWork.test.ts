@@ -580,4 +580,28 @@ describe('createTimelineQuietWork', () => {
     await drainTick();
     expect(a.runs).toBe(2);
   });
+
+  it('dispose cancels an armed run and arms no timer afterwards', async () => {
+    const a = pass('a', 'always');
+    const work = scheduler([a]);
+
+    work.schedule();
+    await drainTick();
+    expect(a.runs).toBe(1);
+
+    // A trailing run armed by the rate bound dies with dispose.
+    work.schedule();
+    expect(vi.getTimerCount()).toBe(1);
+    work.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+    await vi.advanceTimersByTimeAsync(QUIET_WORK_MIN_INTERVAL_MS * 5);
+    await drainTick();
+    expect(a.runs).toBe(1);
+
+    // An unmounted scheduler holds no timer, even inside the rate bound.
+    work.schedule();
+    await drainTick();
+    work.schedule();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

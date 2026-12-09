@@ -9,7 +9,7 @@
   // The same delay applies to close so diagonal pointer paths between
   // the trigger and the open submenu don't flicker.
 
-  import type { Snippet } from 'svelte';
+  import { onDestroy, type Snippet } from 'svelte';
   import { createLifetime } from '../../utils/lifetime';
   import Popover from './Popover.svelte';
   import Menu from './Menu.svelte';
@@ -29,32 +29,39 @@
 
   let buttonEl: HTMLButtonElement | undefined = $state(undefined);
   let open = $state(false);
-  let openTimer: ReturnType<typeof setTimeout> | null = null;
-  let closeTimer: ReturnType<typeof setTimeout> | null = null;
+  // Owns the hover timers, so neither fires after unmount.
+  const life = createLifetime();
+  onDestroy(life.dispose);
+  let openTimer: (() => void) | null = null;
+  let closeTimer: (() => void) | null = null;
 
   const HOVER_DELAY_MS = 150;
 
   function cancelTimers(): void {
-    if (openTimer) { clearTimeout(openTimer); openTimer = null; }
-    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    openTimer?.();
+    openTimer = null;
+    closeTimer?.();
+    closeTimer = null;
   }
 
   function scheduleOpen(): void {
     if (disabled) return;
     if (open) return;
-    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    closeTimer?.();
+    closeTimer = null;
     if (openTimer) return;
-    openTimer = setTimeout(() => {
+    openTimer = life.timeout(() => {
       openTimer = null;
       open = true;
     }, HOVER_DELAY_MS);
   }
 
   function scheduleClose(): void {
-    if (openTimer) { clearTimeout(openTimer); openTimer = null; }
+    openTimer?.();
+    openTimer = null;
     if (!open) return;
     if (closeTimer) return;
-    closeTimer = setTimeout(() => {
+    closeTimer = life.timeout(() => {
       closeTimer = null;
       open = false;
     }, HOVER_DELAY_MS);
@@ -111,7 +118,8 @@
   function handleSubmenuPointerEnter(): void {
     // Cursor entered the open submenu — cancel any pending close so the
     // submenu stays up while the user hovers over it.
-    if (closeTimer) { clearTimeout(closeTimer); closeTimer = null; }
+    closeTimer?.();
+    closeTimer = null;
   }
 
   function handleSubmenuPointerLeave(): void {
@@ -141,11 +149,6 @@
     life.listen(node, 'menuitem-select', () => closeImmediate());
     return life.dispose;
   }
-
-  // Ensure pending timers don't fire after unmount.
-  $effect(() => {
-    return () => cancelTimers();
-  });
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events — onkeydown is handled -->

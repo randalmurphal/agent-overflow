@@ -6,6 +6,7 @@
 // strip expand again the moment the roomier content fits.
 
 import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
+import { createLifetime } from '../../utils/lifetime';
 
 const OVERFLOW_EPSILON_PX = 1;
 const densityFrameBatcher = createAnimationFrameBatcher('density-ladder', 'before-dom-update');
@@ -130,35 +131,34 @@ export function watchDensity<T extends string>(
       run();
     });
   };
+  const life = createLifetime();
+  life.add(() => {
+    if (frame) densityFrameBatcher.cancel(frame);
+  });
   schedule();
   const sizes = typeof ResizeObserver === 'undefined'
     ? undefined
-    : new ResizeObserver(() => {
+    : life.observe(new ResizeObserver(() => {
         delivered = read();
         schedule();
-      });
+      }), el);
   const observeChildren = (): void => {
     if (!sizes) return;
-    sizes.observe(el);
     for (const child of el.children) sizes.observe(child);
   };
   observeChildren();
-  const mutations = typeof MutationObserver === 'undefined'
-    ? undefined
-    : new MutationObserver(() => {
-        // The delivered rung was read with the old children. Observing an
-        // element a second time delivers nothing in Chromium, so drop the
-        // observation first: the frame that reads the new children then
-        // ends with a delivery even when a removal resized nothing.
-        delivered = undefined;
-        sizes?.unobserve(el);
-        observeChildren();
-        schedule();
-      });
-  mutations?.observe(el, { childList: true });
-  return () => {
-    sizes?.disconnect();
-    mutations?.disconnect();
-    if (frame) densityFrameBatcher.cancel(frame);
-  };
+  if (typeof MutationObserver !== 'undefined') {
+    life.observe(new MutationObserver(() => {
+      // The delivered rung was read with the old children. Observing an
+      // element a second time delivers nothing in Chromium, so drop the
+      // observation first: the frame that reads the new children then
+      // ends with a delivery even when a removal resized nothing.
+      delivered = undefined;
+      sizes?.unobserve(el);
+      sizes?.observe(el);
+      observeChildren();
+      schedule();
+    }), el, { childList: true });
+  }
+  return life.dispose;
 }

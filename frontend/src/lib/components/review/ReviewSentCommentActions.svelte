@@ -11,6 +11,7 @@
   import { commentWriteKey } from '../../stores/reviewCommentWrites.svelte';
   import type { ReviewPaneState } from '../../stores/reviewPane.svelte';
   import { copyToClipboard } from '../../utils/clipboard';
+  import { createLifetime } from '../../utils/lifetime';
   import { randomId } from '../../utils/randomId';
   import type { ReviewComment, ReviewThread } from '../../types/models';
 
@@ -47,8 +48,9 @@
   });
 
   let copied = $state(false);
-  let copiedTimer: ReturnType<typeof setTimeout> | undefined;
-  onDestroy(() => clearTimeout(copiedTimer));
+  const copyLife = createLifetime();
+  onDestroy(copyLife.dispose);
+  let clearCopied: (() => void) | null = null;
 
   async function copyLink(url: string): Promise<void> {
     if (!(await copyToClipboard(url))) {
@@ -56,8 +58,8 @@
       return;
     }
     copied = true;
-    clearTimeout(copiedTimer);
-    copiedTimer = setTimeout(() => { copied = false; }, 2000);
+    clearCopied?.();
+    clearCopied = copyLife.timeout(() => { copied = false; }, 2000);
   }
 
   const actions = $derived.by<CommentAction[]>(() => {

@@ -5,6 +5,7 @@ import type {
   FrameSummary,
   Series,
 } from './perfStats';
+import type { Lifetime } from '../utils/lifetime';
 import type { GlideTotals } from '../utils/scroll/glideMeter';
 
 export interface PerfStartOptions {
@@ -156,8 +157,10 @@ export interface PerfRun {
   busy: BusyHistogram;
   rafId: number | null;
   lastFrameAt: number | null;
-  observers: PerformanceObserver[];
-  watchdog: ReturnType<typeof setTimeout> | null;
+  /** Owns the run's observers and watchdog; disposed when the meters disarm. */
+  life: Lifetime;
+  /** Releases the pending silence watchdog. */
+  watchdog: (() => void) | null;
   /**
    * The busy probe's channel, created ONCE at arm and reused for every
    * tick. Null when the busy meter is off or this engine has no

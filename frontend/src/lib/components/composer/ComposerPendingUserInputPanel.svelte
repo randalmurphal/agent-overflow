@@ -7,6 +7,7 @@
   import type { UserInputQuestion, UserInputRequest } from '../../types/events';
   import { UserInputResponse } from '../../stores/bindings';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import Button from '../primitives/Button.svelte';
   import ChatMarkdown from '../chat/ChatMarkdown.svelte';
   import UserInputOptionButton from './UserInputOptionButton.svelte';
@@ -78,7 +79,9 @@
   let answers: UserInputAnswers = $state(createUserInputAnswers());
   let customAnswers: Record<string, string> = $state.raw(Object.create(null));
   let responding = $state(false);
-  let autoAdvanceTimer: ReturnType<typeof setTimeout> | undefined;
+  // Owns the window keydown listener and the auto-advance timer.
+  const life = createLifetime();
+  let autoAdvanceTimer: (() => void) | undefined;
 
   const question = $derived(request.questions[index]);
   const isMulti = $derived(request.questions.length > 1);
@@ -118,8 +121,7 @@
   });
 
   function clearAutoAdvanceTimer(): void {
-    if (!autoAdvanceTimer) return;
-    clearTimeout(autoAdvanceTimer);
+    autoAdvanceTimer?.();
     autoAdvanceTimer = undefined;
   }
 
@@ -260,7 +262,7 @@
     if (activeQuestion.multiSelect || originHint !== 'keyboard') {
       return;
     }
-    autoAdvanceTimer = setTimeout(() => {
+    autoAdvanceTimer = life.timeout(() => {
       if (index < request.questions.length - 1) {
         showQuestion(index + 1);
         void focusOption(0);
@@ -353,12 +355,12 @@
     if (composerTextareaHasFocus(composerRootFor(panelRoot))) {
       void focusOption(0);
     }
-    window.addEventListener('keydown', handleWindowKeydown);
+    life.listen(window, 'keydown', handleWindowKeydown);
   });
 
   onDestroy(() => {
-    clearAutoAdvanceTimer();
-    window.removeEventListener('keydown', handleWindowKeydown);
+    autoAdvanceTimer = undefined;
+    life.dispose();
   });
 </script>
 
@@ -377,7 +379,7 @@
     <div class="min-w-0">
       {#if question}
         <div class="flex items-center gap-2">
-          <p class="text-sm font-semibold text-fg">{question.header || request.title}</p>
+          <p class="text-sm font-semibold text-fg">{question?.header || request.title}</p>
           {#if isMulti}
             <span class="rounded-full border border-accent/40 bg-accent/10 px-1.5 py-0.5 text-[0.625rem] font-semibold text-accent">
               {progressLabel}

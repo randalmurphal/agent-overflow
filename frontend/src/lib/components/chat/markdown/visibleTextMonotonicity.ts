@@ -18,6 +18,8 @@
  * Test-only; not imported by product code.
  */
 
+import { createLifetime } from '../../../utils/lifetime';
+
 export interface VisibleTextStep {
   /** Visible string after this record was applied. */
   readonly visible: string;
@@ -236,8 +238,9 @@ export function recordVisibleText(root: Element): {
     lastCheckpoint = live;
   }
 
-  const observer = new MutationObserver((records) => apply(records));
-  observer.observe(root, {
+  // Released by stop().
+  const life = createLifetime();
+  const observer = life.observe(new MutationObserver((records) => apply(records)), root, {
     subtree: true,
     childList: true,
     characterData: true,
@@ -293,7 +296,7 @@ export function recordVisibleText(root: Element): {
     },
     stop() {
       apply(observer.takeRecords());
-      observer.disconnect();
+      life.dispose();
     },
   };
 }

@@ -128,6 +128,51 @@ describe('browser monitor hosts', () => {
     expect((scrollHost.stop!(4) as { counts: { scrollToRenderMs: number } }).counts.scrollToRenderMs).toBe(1);
   });
 
+  it('releases its document listeners, observers and frame callbacks at stop', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const live = new Set<string>();
+    const add = vi.spyOn(document, 'addEventListener').mockImplementation((type) => { live.add(type); });
+    const remove = vi.spyOn(document, 'removeEventListener').mockImplementation((type) => { live.delete(type); });
+    const observing = new Set<object>();
+    class FakeMutationObserver {
+      observe(): void { observing.add(this); }
+      disconnect(): void { observing.delete(this); }
+    }
+    vi.stubGlobal('MutationObserver', FakeMutationObserver);
+    try {
+      const hosts = [
+        createBuiltinMonitor(spec('input-to-render', ['input', 'animation-frame']), context('input-to-render', ['input', 'animation-frame']).context)!,
+        createBuiltinMonitor(spec('scroll-response', ['scroll', 'animation-frame']), context('scroll-response', ['scroll', 'animation-frame']).context)!,
+        createBuiltinMonitor(spec('focus-clipping-settledness', ['focus']), context('focus-clipping-settledness', ['focus']).context)!,
+      ];
+      expect([...live].sort()).toEqual(['click', 'focusin', 'input', 'keydown', 'pointerdown', 'scroll']);
+      expect(observing.size).toBe(1);
+      for (const host of hosts) host.stop?.(1);
+      expect(live.size).toBe(0);
+      expect(observing.size).toBe(0);
+    } finally {
+      add.mockRestore();
+      remove.mockRestore();
+    }
+  });
+
+  it('reports each cleanup failure and still releases the rest', () => {
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => { throw new Error('cancel refused'); });
+    const capture = context('scroll-response', ['scroll', 'animation-frame']);
+    const remove = vi.spyOn(document, 'removeEventListener');
+    try {
+      const host = createBuiltinMonitor(spec('scroll-response', ['scroll', 'animation-frame']), capture.context)!;
+      document.dispatchEvent(new Event('scroll'));
+      host.stop?.(1);
+      expect(capture.errors).toEqual(['monitor cleanup failed: cancel refused']);
+      expect(remove).toHaveBeenCalledWith('scroll', expect.any(Function), expect.objectContaining({ capture: true }));
+    } finally {
+      remove.mockRestore();
+    }
+  });
+
   it('records long-task entries and observer setup faults', () => {
     class FakeObserver {
       static supportedEntryTypes = ['longtask'];

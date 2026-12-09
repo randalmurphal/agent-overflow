@@ -21,6 +21,7 @@
   import { copyAsPNG, copyAsSVG, copySource } from '../../utils/diagramClipboard';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
 
   type MenuState = {
     x: number;
@@ -127,12 +128,10 @@
   }
 
   onMount(() => {
-    document.addEventListener('contextmenu', handleInlineContextMenu);
-    document.addEventListener('diagram-expand', handleExpandEvent);
-    return () => {
-      document.removeEventListener('contextmenu', handleInlineContextMenu);
-      document.removeEventListener('diagram-expand', handleExpandEvent);
-    };
+    const life = createLifetime();
+    life.listen(document, 'contextmenu', handleInlineContextMenu);
+    life.listen(document, 'diagram-expand', handleExpandEvent);
+    return life.dispose;
   });
 </script>
 

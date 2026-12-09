@@ -14,6 +14,7 @@
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
   import { hasOpenPopoverOwnedBy } from '../../utils/popoverOwnership';
   import { randomId } from '../../utils/randomId';
+  import { createLifetime } from '../../utils/lifetime';
 
   type Width = 'sm' | 'md' | 'lg' | 'xl';
   type Padding = 'none' | 'tight' | 'comfortable' | 'loose';
@@ -154,8 +155,9 @@
 
   $effect(() => {
     if (!open) return;
-    document.addEventListener('keydown', handleKeydown);
-    return () => document.removeEventListener('keydown', handleKeydown);
+    const life = createLifetime();
+    life.listen(document, 'keydown', handleKeydown);
+    return life.dispose;
   });
 </script>
 

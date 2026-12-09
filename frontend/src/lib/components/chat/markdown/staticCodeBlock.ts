@@ -301,7 +301,8 @@ export function renderCachedStaticCodeBlockHtml(
 
 const store = createStore();
 const delegateInstalled = store.value(() => false);
-const copyResetTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+// Each button's pending "Copied" reset, owned by the store's lifetime.
+const copyResetTimers = new WeakMap<HTMLButtonElement, () => void>();
 
 function reportStaticCodeCopyFailure(error: unknown): void {
   reportCopyFailure('[static-code-copy] handler failed', error);
@@ -354,9 +355,8 @@ async function handleStaticCodeCopy(event: MouseEvent): Promise<void> {
     return;
   }
   setCopiedState(button, true);
-  const previousTimer = copyResetTimers.get(button);
-  if (previousTimer) clearTimeout(previousTimer);
-  const timer = setTimeout(() => {
+  copyResetTimers.get(button)?.();
+  const timer = store.lifetime.timeout(() => {
     copyResetTimers.delete(button);
     if (!button.isConnected) return;
     try {

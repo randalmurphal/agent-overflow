@@ -11,6 +11,7 @@
 // only the surface's own events count.
 
 import type { Attachment } from 'svelte/attachments';
+import { createLifetime } from '../../utils/lifetime';
 import {
   activatePaneFindRegion,
   declarePaneFindSurface,
@@ -19,15 +20,12 @@ import {
 
 export function paneFindRegion(key: string): Attachment<HTMLElement> {
   return (node) => {
+    const life = createLifetime();
     const activate = (): void => activatePaneFindRegion(key);
-    node.addEventListener('focusin', activate);
-    node.addEventListener('pointerdown', activate, true);
-    const release = setPaneFindRegionElement(key, node);
-    return () => {
-      node.removeEventListener('focusin', activate);
-      node.removeEventListener('pointerdown', activate, true);
-      release();
-    };
+    life.add(setPaneFindRegionElement(key, node));
+    life.listen(node, 'focusin', activate);
+    life.listen(node, 'pointerdown', activate, true);
+    return life.dispose;
   };
 }
 
@@ -36,15 +34,13 @@ export function paneFindSurface(paneId: string, key: () => string | null): Attac
     const root = node.closest<HTMLElement>('[data-pane-id]') ?? node;
     const active = node.ownerDocument.activeElement;
     const surface = declarePaneFindSurface(paneId, key, active !== null && node.contains(active));
+    const life = createLifetime();
+    life.add(surface.release);
     const track = (event: Event): void => {
       surface.setActive(event.target instanceof Node && node.contains(event.target));
     };
-    root.addEventListener('focusin', track);
-    root.addEventListener('pointerdown', track, true);
-    return () => {
-      root.removeEventListener('focusin', track);
-      root.removeEventListener('pointerdown', track, true);
-      surface.release();
-    };
+    life.listen(root, 'focusin', track);
+    life.listen(root, 'pointerdown', track, true);
+    return life.dispose;
   };
 }

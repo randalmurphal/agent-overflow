@@ -49,6 +49,7 @@
   import { TOAST_MS } from '../../pageTiming';
   import { DEFAULT_MAX_ATTACHMENT_COUNT } from '../../types/attachment';
   import { focusTrap } from '../../utils/focusTrap';
+  import { createLifetime } from '../../utils/lifetime';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import TicketPicker, { type PickItem } from './TicketPicker.svelte';
   import TicketWriteNote from './TicketWriteNote.svelte';
@@ -138,13 +139,15 @@
   // ---- The note after an action ----
 
   let note = $state<{ readonly text: string; readonly done: boolean } | null>(null);
-  let noteTimer: ReturnType<typeof setTimeout> | undefined;
+  const noteLife = createLifetime();
+  let clearNote: (() => void) | null = null;
   function say(text: string, done: boolean): void {
-    clearTimeout(noteTimer);
+    clearNote?.();
+    clearNote = null;
     note = { text, done };
-    if (done) noteTimer = setTimeout(() => { note = null; }, TOAST_MS);
+    if (done) clearNote = noteLife.timeout(() => { note = null; }, TOAST_MS);
   }
-  onDestroy(() => clearTimeout(noteTimer));
+  onDestroy(noteLife.dispose);
 
   function madeWords(out: BatchOutcome, verb: string): string {
     return out.made === out.sent ? `${many(out.sent)} ${verb}` : `${out.made} of ${many(out.sent)} ${verb}`;

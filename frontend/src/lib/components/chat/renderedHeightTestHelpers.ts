@@ -1,3 +1,6 @@
+import { nowMs } from '../../utils/clock';
+import { createLifetime } from '../../utils/lifetime';
+
 export const FAKE_OUTER_HEIGHT = 1500;
 export const FAKE_INNER_HEIGHT = 1418;
 export const FAKE_SOURCE_SWAP_HEIGHT = 1234;
@@ -83,16 +86,18 @@ export function overrideAnimationFrameWithTimeout(): void {
     'cancelAnimationFrame',
   );
   let nextFrameId = 1;
-  const timersByFrameId = new Map<number, ReturnType<typeof setTimeout>>();
+  // Owns the frame timers until the restore below.
+  const life = createLifetime();
+  const timersByFrameId = new Map<number, () => void>();
 
   Object.defineProperty(globalThis, 'requestAnimationFrame', {
     configurable: true,
     value(callback: FrameRequestCallback): number {
       const frameId = nextFrameId;
       nextFrameId += 1;
-      const timer = setTimeout(() => {
+      const timer = life.timeout(() => {
         timersByFrameId.delete(frameId);
-        callback(performance.now());
+        callback(nowMs());
       }, 0);
       timersByFrameId.set(frameId, timer);
       return frameId;
@@ -103,15 +108,13 @@ export function overrideAnimationFrameWithTimeout(): void {
     value(frameId: number): void {
       const timer = timersByFrameId.get(frameId);
       if (!timer) return;
-      clearTimeout(timer);
+      timer();
       timersByFrameId.delete(frameId);
     },
   });
 
   restorePerTestAnimationFrame = () => {
-    for (const timer of timersByFrameId.values()) {
-      clearTimeout(timer);
-    }
+    life.dispose();
     timersByFrameId.clear();
     restorePropertyDescriptor(globalThis, 'requestAnimationFrame', previousRequest);
     restorePropertyDescriptor(globalThis, 'cancelAnimationFrame', previousCancel);
@@ -158,7 +161,7 @@ export function overrideAnimationFrameWithManualFlush(): { flushAll: () => void 
       const callbacks = [...callbacksByFrameId.values()];
       callbacksByFrameId.clear();
       for (const callback of callbacks) {
-        callback(performance.now());
+        callback(nowMs());
       }
     },
   };

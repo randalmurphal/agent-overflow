@@ -28,6 +28,7 @@
   } from '../../stores/bindings';
   import { hasHomeEndpoint } from '../../transport/homeEndpoint';
   import { userFacingError } from '../../utils/userFacingError';
+  import { createLifetime, type Lifetime } from '../../utils/lifetime';
   import { clientDeviceName, saveClientDeviceName } from '../../stores/clientDeviceName.svelte';
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { networkFetch } from '../../transport/networkFetch';
@@ -102,9 +103,8 @@
   // svelte-ignore state_referenced_locally
   const pairedBefore = hasPairedSession(backend);
   let label = $state(clientDeviceName());
-  let probeTimer: ReturnType<typeof setTimeout> | null = null;
-  let doneTimer: ReturnType<typeof setTimeout> | null = null;
-  let destroyed = false;
+  // The screen's timers; disposed when it goes.
+  const life = createLifetime();
 
   function endpointHost(endpoint: string): string {
     try {
@@ -137,11 +137,11 @@
     try {
       saveClientDeviceName(label);
       const outcome = await redeemPairing(payload, clientDeviceName(), networkFetch, backend);
-      if (destroyed) return;
+      if (life.disposed) return;
       stage = { at: 'waiting', verificationNumber: outcome.verificationNumber };
       scheduleProbe(Date.now() + PROBE_DEADLINE_MS);
     } catch (err) {
-      if (destroyed) return;
+      if (life.disposed) return;
       if (err instanceof PairingRefusedError) {
         const { shown } = err;
         stage = { at: 'failed', title: shown.title, hint: shown.hint, retryable: shown.retryable };
@@ -181,7 +181,7 @@
     stage = { at: 'ready' };
     // A short beat so the confirmation lands visually before the
     // screen is replaced by the app booting.
-    doneTimer = setTimeout(onDone, 700);
+    life.timeout(onDone, 700);
   }
 
   async function signIn(): Promise<void> {
@@ -190,11 +190,11 @@
     try {
       saveClientDeviceName(label);
       await signInWithPasskey(clientDeviceName());
-      if (destroyed) return;
+      if (life.disposed) return;
       signedInWithPasskey = true;
       finishReady();
     } catch (err) {
-      if (destroyed) return;
+      if (life.disposed) return;
       if (err instanceof PasskeyAbandonedError) {
         // Nothing went wrong. Back to where they were, with no message.
         stage = { at: 'intro' };
@@ -224,11 +224,11 @@
         'create',
       );
       await FinishPasskeyRegistration(challenge.ceremonyId, JSON.parse(response) as unknown);
-      if (destroyed) return;
+      if (life.disposed) return;
       passkeySaved = true;
       finishReady();
     } catch (err) {
-      if (destroyed) return;
+      if (life.disposed) return;
       if (err instanceof PasskeyAbandonedError) {
         stage = { at: 'passkey-offer', saving: false, error: '' };
         return;
@@ -256,11 +256,11 @@
     stage = { at: 'biometric-offer', saving: true, error: '' };
     try {
       await enrollBiometricStepUp(backend);
-      if (destroyed) return;
+      if (life.disposed) return;
       biometricSaved = true;
       finishReady();
     } catch (err) {
-      if (destroyed) return;
+      if (life.disposed) return;
       if (err instanceof PasskeyAbandonedError) {
         stage = { at: 'biometric-offer', saving: false, error: '' };
         return;
@@ -282,30 +282,37 @@
   // before entering the app anyway.
   const OFFER_LOOKUP_TIMEOUT_MS = 3_000;
 
+  // Resolves false once `wait` is disposed: after the lookup's timeout,
+  // or at once when the screen goes.
+  function offerLookupDeadline(wait: Lifetime): Promise<boolean> {
+    return new Promise<boolean>((resolve) => {
+      wait.add(() => resolve(false));
+      wait.timeout(wait.dispose, OFFER_LOOKUP_TIMEOUT_MS);
+    });
+  }
+
   async function lookupPasskeyOffer(): Promise<boolean> {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const wait = life.child();
     try {
       const connected = connect ? await connect() : true;
-      if (destroyed || connected === false || !passkeysUsable()) return false;
+      if (life.disposed || connected === false || !passkeysUsable()) return false;
       const result = await Promise.race<boolean>([
         PasskeyEnrollmentOffered().catch(() => false),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(false), OFFER_LOOKUP_TIMEOUT_MS);
-        }),
+        offerLookupDeadline(wait),
       ]);
-      return !destroyed && result === true;
+      return !life.disposed && result === true;
     } catch {
       return false;
     } finally {
-      if (timer !== null) clearTimeout(timer);
+      wait.dispose();
     }
   }
 
   async function lookupBiometricOffer(): Promise<boolean> {
-    let timer: ReturnType<typeof setTimeout> | null = null;
+    const wait = life.child();
     try {
       const connected = connect ? await connect() : true;
-      if (destroyed || connected === false) return false;
+      if (life.disposed || connected === false) return false;
       const result = await Promise.race<boolean>([
         syncBiometricStepUpStatus(backend)
           .then(
@@ -315,34 +322,31 @@
               (!snap.enrolledOnBackend || snap.invalidated),
           )
           .catch(() => false),
-        new Promise<boolean>((resolve) => {
-          timer = setTimeout(() => resolve(false), OFFER_LOOKUP_TIMEOUT_MS);
-        }),
+        offerLookupDeadline(wait),
       ]);
-      return !destroyed && result === true;
+      return !life.disposed && result === true;
     } catch {
       return false;
     } finally {
-      if (timer !== null) clearTimeout(timer);
+      wait.dispose();
     }
   }
 
   function scheduleProbe(deadline: number): void {
-    probeTimer = setTimeout(async () => {
-      probeTimer = null;
+    life.timeout(async () => {
       const admitted = await probeActivation(networkFetch, backend);
-      if (destroyed) return;
+      if (life.disposed) return;
       if (admitted) {
         if (isNativeShell()) {
           const offered = await lookupBiometricOffer();
-          if (destroyed) return;
+          if (life.disposed) return;
           if (offered) {
             stage = { at: 'biometric-offer', saving: false, error: '' };
             return;
           }
         } else if (!hasHomeEndpoint() && passkeysSupported()) {
           const offered = await lookupPasskeyOffer();
-          if (destroyed) return;
+          if (life.disposed) return;
           if (offered) {
             stage = { at: 'passkey-offer', saving: false, error: '' };
             return;
@@ -377,11 +381,7 @@
     location.reload();
   }
 
-  onDestroy(() => {
-    destroyed = true;
-    if (probeTimer !== null) clearTimeout(probeTimer);
-    if (doneTimer !== null) clearTimeout(doneTimer);
-  });
+  onDestroy(life.dispose);
 </script>
 
 <div class="flex min-h-screen items-center justify-center bg-surface-0 p-6">

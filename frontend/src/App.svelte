@@ -448,6 +448,8 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
 
   onMount(() => {
     let disposed = false;
+    // Owns the window and document listeners and the layout-restore wait.
+    const life = createLifetime();
     const cleanupEvents = setupEventListeners();
     // Theme first, and not awaited: the pre-effects above already painted the
     // built-in palette, so this only ever UPGRADES what is on screen — and it
@@ -533,7 +535,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
         installCompanionStash();
         await Promise.race([
           highlightTablesWarm,
-          new Promise((resolve) => setTimeout(resolve, 1500)),
+          new Promise((resolve) => life.timeout(() => resolve(undefined), 1500)),
         ]);
         layoutSettled = true;
       } catch (err) {
@@ -650,10 +652,10 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       }
       snapAllTimelinesToReceived();
     };
-    window.addEventListener('keydown', handleGlobalKeydown);
-    window.addEventListener('pagehide', flushPaneLayout);
-    window.addEventListener('beforeunload', flushPaneLayout);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+    life.listen(window, 'keydown', handleGlobalKeydown);
+    life.listen(window, 'pagehide', flushPaneLayout);
+    life.listen(window, 'beforeunload', flushPaneLayout);
+    life.listen(document, 'visibilitychange', handleVisibilityChange);
 
     // Shared wall-clock driver for all ambient indicator visuals
     // (pulse dots, working-LED chase, status glows, stepped spinners).
@@ -695,16 +697,11 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       cleanupComputerRoutes();
       cleanupLoafTrace();
       cleanupHarnessBridge();
-      window.removeEventListener('pagehide', flushPaneLayout);
-      window.removeEventListener('beforeunload', flushPaneLayout);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      life.dispose();
     };
   });
 
   onDestroy(() => {
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('keydown', handleGlobalKeydown);
-    }
     clearCommandRegistry();
     stopSidebarEntryContinuity();
   });

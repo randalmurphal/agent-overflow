@@ -9,6 +9,7 @@
   import { settingsBreadcrumb } from '../../stores/settingsSections';
   import { DISCLOSURE_SUMMARY_CLASS } from './styles';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
   import { asSentence } from '../../utils/userFacingError';
   import { TransportError } from '../../transport/wsClient';
   import { backendNow } from '../../transport/backendClock';
@@ -46,7 +47,9 @@
   // the turn of the window on screen.
   const turns = pairingTurns();
   let shown: PairingTurn | null = null;
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  // The poll's timer; disposed when the dialog goes.
+  const life = createLifetime();
+  let stopPoll: (() => void) | undefined;
 
   // Why the window on screen is no longer open, from the host's `ended`
   // (ComputerPairingView.Ended). A window this dialog saw pass its deadline
@@ -101,12 +104,12 @@
     if (held === before) return;
     if (held.phase === 'confirmed') {
       error = '';
-      clearTimeout(timer);
+      stopPoll?.();
       onChanged();
     } else if (!pairingSettled(held)) {
       error = '';
     } else {
-      clearTimeout(timer);
+      stopPoll?.();
     }
   }
 
@@ -133,7 +136,7 @@
       error = `Could not check pairing: ${errString(err)}. Retrying…`;
     }
     if (!at.current || pairingSettled(held)) return;
-    timer = setTimeout(() => void poll(at, opened), 2_000);
+    stopPoll = life.timeout(() => void poll(at, opened), 2_000);
   }
 
   // Open a window and follow it. Try again runs this once more with the
@@ -144,7 +147,7 @@
   async function start(): Promise<void> {
     const at = turns.begin();
     shown = null;
-    clearTimeout(timer);
+    stopPoll?.();
     window = null;
     held = null;
     unreachable = false;
@@ -167,7 +170,7 @@
     void start();
     return () => {
       turns.end();
-      clearTimeout(timer);
+      life.dispose();
       // Dismissal always closes the window, after any approval already sent
       // has settled: the two calls may reach the host in either order, and
       // closing an approved pairing keeps the device's access.

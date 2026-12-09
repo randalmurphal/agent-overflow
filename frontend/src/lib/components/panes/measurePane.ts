@@ -8,6 +8,7 @@
 // the slot again.
 
 import { clearPaneWidth, setPaneWidth } from '../../stores/layoutMetrics.svelte';
+import { createLifetime } from '../../utils/lifetime';
 
 export interface MeasurePaneOptions {
   paneId: string;
@@ -29,13 +30,13 @@ export function measurePane(node: HTMLElement, options: MeasurePaneOptions) {
     onPresenceChange(currentPaneId, true);
   }
 
-  const obs = new ResizeObserver((entries) => {
+  const life = createLifetime();
+  life.observe(new ResizeObserver((entries) => {
     const entry = entries[0];
     if (!entry || promoted) return;
     setPaneWidth(currentPaneId, entry.contentRect.width);
     onPresenceChange(currentPaneId, true);
-  });
-  obs.observe(node);
+  }), node);
   publish();
   return {
     update(next: MeasurePaneOptions) {
@@ -52,7 +53,7 @@ export function measurePane(node: HTMLElement, options: MeasurePaneOptions) {
       publish();
     },
     destroy() {
-      obs.disconnect();
+      life.dispose();
       clearPaneWidth(currentPaneId);
       onPresenceChange(currentPaneId, false);
     },

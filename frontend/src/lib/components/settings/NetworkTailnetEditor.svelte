@@ -10,7 +10,9 @@
   // the backend reconciles on its own goroutine; this renders whatever the
   // polled status says, including the link to open.
 
+  import { onDestroy } from 'svelte';
   import type { NetworkSettings } from '../../stores/bindings';
+  import { createLifetime } from '../../utils/lifetime';
   import SettingsCallout from './SettingsCallout.svelte';
   import SettingsField from './SettingsField.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
@@ -61,8 +63,12 @@
     }
   });
 
+  // The copy note's and the armed forget's timers, until the row goes.
+  const life = createLifetime();
+  onDestroy(life.dispose);
+
   let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
-  let copyTimeout: ReturnType<typeof setTimeout> | null = null;
+  let endCopy: (() => void) | undefined;
 
   async function copy(value: string): Promise<void> {
     if (!value) return;
@@ -72,8 +78,8 @@
     } catch {
       copyState = 'failed';
     }
-    if (copyTimeout) clearTimeout(copyTimeout);
-    copyTimeout = setTimeout(() => {
+    endCopy?.();
+    endCopy = life.timeout(() => {
       copyState = 'idle';
     }, 1500);
   }
@@ -82,29 +88,22 @@
   // click arms and the second commits, so an identity is never deleted by
   // one stray press.
   let armed = $state(false);
-  let armTimer: ReturnType<typeof setTimeout> | null = null;
+  let disarm: (() => void) | undefined;
 
   function forget(): void {
     if (busy) return;
     if (!armed) {
       armed = true;
-      if (armTimer) clearTimeout(armTimer);
-      armTimer = setTimeout(() => {
+      disarm?.();
+      disarm = life.timeout(() => {
         armed = false;
       }, 4000);
       return;
     }
-    if (armTimer) clearTimeout(armTimer);
+    disarm?.();
     armed = false;
     void onforget();
   }
-
-  $effect(() => {
-    return () => {
-      if (copyTimeout) clearTimeout(copyTimeout);
-      if (armTimer) clearTimeout(armTimer);
-    };
-  });
 </script>
 
 <section data-testid="network-tailnet-editor">

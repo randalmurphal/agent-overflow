@@ -138,7 +138,8 @@
   // height a flush after mount, and a resize observer's first notice comes
   // after the layout of every flush before the frame and before it
   // paints. A job outlives the effect that asked for it (the effect
-  // re-runs when it consumes its request) and ends with the component.
+  // re-runs when it consumes its request) and ends with the component, as
+  // the jump pulse's timer does.
   const layoutJobs = createLifetime();
   onDestroy(layoutJobs.dispose);
   function afterLayout(job: () => void): void {
@@ -271,7 +272,7 @@
   // again on a repeat jump, for the pulse's lifetime and then forgotten,
   // so a later remount of the card does not replay the pulse either.
   let pulse: { threadId: string; generation: number } | null = $state(null);
-  let pulseTimer: ReturnType<typeof setTimeout> | undefined;
+  let endPulse: (() => void) | null = null;
   $effect(() => {
     const target = review.pendingConversationThreadId;
     if (!target || !rootEl) return;
@@ -294,11 +295,10 @@
     });
     untrack(() => {
       pulse = { threadId: target, generation: (pulse?.generation ?? 0) + 1 };
-      clearTimeout(pulseTimer);
-      pulseTimer = setTimeout(() => { pulse = null; }, REVIEW_JUMP_PULSE_MS);
+      endPulse?.();
+      endPulse = layoutJobs.timeout(() => { pulse = null; }, REVIEW_JUMP_PULSE_MS);
     });
   });
-  $effect(() => () => clearTimeout(pulseTimer));
 </script>
 
 <div {@attach holdRoot} {@attach holdPlaceOnResize} class="relative px-3 py-3.5 text-xs" data-testid="review-conversation">

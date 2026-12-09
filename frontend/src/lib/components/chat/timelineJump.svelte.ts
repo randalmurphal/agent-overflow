@@ -15,6 +15,7 @@ import type {
 } from '../../stores/threadPaneRoles';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 import { addErrorToast } from '../../stores/toast.svelte';
+import { createLifetime } from '../../utils/lifetime';
 
 /** Landing-flash geometry, viewport-relative to the timeline wrapper. */
 export interface TimelineJumpFlash {
@@ -53,15 +54,18 @@ export interface TimelineJump {
   jumpToItem(id: string): Promise<void>;
   /** Scroll-frame tap: cancels a flash the reader scrolled away from. */
   noteScroll(offset: number): void;
-  /** Teardown: drop the pending flash timer. */
+  /** Drops the flash and its pending timer and settle watch; the session stays usable. */
   invalidate(): void;
+  /** Unmount: invalidates and releases the flash timer for good. */
+  dispose(): void;
 }
 
 export function createTimelineJump(options: TimelineJumpOptions): TimelineJump {
   let flash: TimelineJumpFlash | null = $state(null);
   let flashNonce = 0;
   let flashAnchorOffset = 0;
-  let flashTimer: ReturnType<typeof setTimeout> | undefined;
+  const life = createLifetime();
+  let flashTimer: (() => void) | undefined;
   let flashWaitFrame: number | undefined;
   let flashWaitGeneration = 0;
 
@@ -75,10 +79,8 @@ export function createTimelineJump(options: TimelineJumpOptions): TimelineJump {
 
   function clearFlash(): void {
     cancelFlashWait();
-    if (flashTimer !== undefined) {
-      clearTimeout(flashTimer);
-      flashTimer = undefined;
-    }
+    flashTimer?.();
+    flashTimer = undefined;
     flash = null;
   }
 
@@ -144,9 +146,9 @@ export function createTimelineJump(options: TimelineJumpOptions): TimelineJump {
       }
       flashAnchorOffset = offset;
       flashNonce += 1;
-      if (flashTimer !== undefined) clearTimeout(flashTimer);
+      flashTimer?.();
       flash = { top, height, nonce: flashNonce };
-      flashTimer = setTimeout(() => {
+      flashTimer = life.timeout(() => {
         flashTimer = undefined;
         flash = null;
       }, JUMP_FLASH_DURATION_MS);
@@ -183,5 +185,9 @@ export function createTimelineJump(options: TimelineJumpOptions): TimelineJump {
     jumpToItem,
     noteScroll,
     invalidate: clearFlash,
+    dispose(): void {
+      clearFlash();
+      life.dispose();
+    },
   };
 }

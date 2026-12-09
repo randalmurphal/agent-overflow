@@ -195,7 +195,9 @@
   // store claims the marker at that value while the RPC is in flight, so
   // a queued persist that lost its value would claim the wrong one.
   let queuedReadAt = 0;
-  let queuedReadTimer: ReturnType<typeof setTimeout> | null = null;
+  // Owns the queued read-persist timer; disposed in onDestroy.
+  const readPersistLife = createLifetime();
+  let queuedReadTimer: (() => void) | null = null;
 
   const READ_PERSIST_DEBOUNCE_MS = 100;
 
@@ -254,11 +256,9 @@
 
     queuedReadThreadId = threadId;
     queuedReadAt = readAt;
-    if (queuedReadTimer !== null) {
-      clearTimeout(queuedReadTimer);
-    }
+    queuedReadTimer?.();
     const delay = Math.max(READ_PERSIST_DEBOUNCE_MS - elapsed, 0);
-    queuedReadTimer = setTimeout(flushQueuedThreadRead, delay);
+    queuedReadTimer = readPersistLife.timeout(flushQueuedThreadRead, delay);
   }
 
   // Keep the active thread stamped as read — both on switch and as turns
@@ -454,10 +454,8 @@
     releaseComposerDraft = null;
     void draft.flushPending();
     editResend.destroy();
-    if (queuedReadTimer !== null) {
-      clearTimeout(queuedReadTimer);
-      queuedReadTimer = null;
-    }
+    queuedReadTimer = null;
+    readPersistLife.dispose();
     if (queuedReadThreadId && !readPersistInFlight) {
       const threadId = queuedReadThreadId;
       const readAt = queuedReadAt;

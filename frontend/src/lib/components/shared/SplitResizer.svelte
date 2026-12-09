@@ -1,5 +1,6 @@
 <script lang="ts">
   import { SPLIT_KEY_STEP_PX, type SplitWidth } from './splitWidth.svelte';
+  import { createLifetime } from '../../utils/lifetime';
 
   // The handle on the list column's trailing edge: drag it, or focus it
   // and use the arrow keys (Home and End for the narrowest and widest the
@@ -23,15 +24,15 @@
     const onMove = (move: PointerEvent) => {
       column.set(startWidth + (move.clientX - startX), false);
     };
+    // The gesture owns its listeners and releases them when it ends.
+    const gesture = createLifetime();
     const onEnd = () => {
-      handle.removeEventListener('pointermove', onMove);
-      handle.removeEventListener('pointerup', onEnd);
-      handle.removeEventListener('pointercancel', onEnd);
+      gesture.dispose();
       column.remember();
     };
-    handle.addEventListener('pointermove', onMove);
-    handle.addEventListener('pointerup', onEnd);
-    handle.addEventListener('pointercancel', onEnd);
+    gesture.listen(handle, 'pointermove', onMove);
+    gesture.listen(handle, 'pointerup', onEnd);
+    gesture.listen(handle, 'pointercancel', onEnd);
   }
 
   function onKeydown(event: KeyboardEvent): void {

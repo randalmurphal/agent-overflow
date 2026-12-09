@@ -1,5 +1,6 @@
 <script lang="ts" generics="T">
   import { createMeasurementBarrier } from '../../utils/virtual/measurementBarrier';
+  import { createLifetime } from '../../utils/lifetime';
   import { onDestroy, untrack, type Snippet } from 'svelte';
   import { createEngine, mergeCompensations } from '../../utils/virtual/engine';
   import {
@@ -762,6 +763,8 @@
   // ------------------------------------------------------------------
   // Measurement: one lazy ResizeObserver for rows + the viewport owner
   // ------------------------------------------------------------------
+  // Owns the ResizeObserver; disposed in onDestroy.
+  const measureLife = createLifetime();
   let resizeObserver: ResizeObserver | undefined;
   // Not reactive: the scroller effect re-runs on `intrinsicViewportLimitCss`,
   // which mounts and unmounts this probe, and the attachment sets it before
@@ -897,9 +900,8 @@
     deferredRowObservationFrame ??= requestAnimationFrame(() => {
       deferredRowObservationFrame = undefined;
       deferNewRowObservations = false;
-      const observer = ensureResizeObserver();
       for (const element of deferredRowObservations) {
-        if (element.isConnected && rowIndexes.has(element)) observer.observe(element);
+        if (element.isConnected && rowIndexes.has(element)) observeResize(element);
       }
       deferredRowObservations.clear();
     });
@@ -1026,8 +1028,9 @@
     applyUpdate(engine.applyViewportResize(viewport));
   }
 
-  function ensureResizeObserver(): ResizeObserver {
-    return (resizeObserver ??= new ResizeObserver(handleResizeEntries));
+  function observeResize(target: Element): void {
+    if (resizeObserver) resizeObserver.observe(target);
+    else resizeObserver = measureLife.observe(new ResizeObserver(handleResizeEntries), target);
   }
 
   const measurementBarrier = createMeasurementBarrier<HTMLElement>();
@@ -1037,9 +1040,8 @@
     if (signal.aborted || engine.getItemCount() === 0) return Promise.resolve();
     const rows = [...rowElementByIndex.values()];
     const measured = measurementBarrier.request(rows, signal);
-    const observer = ensureResizeObserver();
     for (const row of rows) {
-      observer.unobserve(row);
+      resizeObserver?.unobserve(row);
       deferredRowObservations.add(row);
     }
     // A request may follow a geometry commit inside an RO delivery. Observe
@@ -1060,7 +1062,7 @@
     if (deferNewRowObservations) {
       deferredRowObservations.add(element);
     } else {
-      ensureResizeObserver().observe(element);
+      observeResize(element);
     }
     return () => {
       const index = rowIndexes.get(element);
@@ -1133,26 +1135,16 @@
     if (!scroller) return;
     const priorInlineMaxHeight = scroller.style.maxHeight;
     if (attachedIntrinsicLimitCss === undefined) {
-      ensureResizeObserver().observe(scroller);
+      observeResize(scroller);
     } else {
       if (!intrinsicLimit) return;
       scroller.style.maxHeight = attachedIntrinsicLimitCss;
-      ensureResizeObserver().observe(intrinsicLimit);
+      observeResize(intrinsicLimit);
     }
     observedScroller = scroller;
-    scroller.addEventListener('scroll', handleScrollCapture, { capture: true, passive: true });
-    scroller.addEventListener('scroll', handleScroll, { passive: true });
-    scroller.addEventListener('wheel', scrollEnd.noteWheel, { passive: true });
-    scroller.addEventListener('touchstart', scrollEnd.noteTouchStart, { passive: true });
-    scroller.addEventListener('touchend', scrollEnd.noteTouchEnd, { passive: true });
-    scroller.addEventListener('touchcancel', scrollEnd.noteTouchEnd, { passive: true });
-    return () => {
-      scroller.removeEventListener('scroll', handleScrollCapture, { capture: true });
-      scroller.removeEventListener('scroll', handleScroll);
-      scroller.removeEventListener('wheel', scrollEnd.noteWheel);
-      scroller.removeEventListener('touchstart', scrollEnd.noteTouchStart);
-      scroller.removeEventListener('touchend', scrollEnd.noteTouchEnd);
-      scroller.removeEventListener('touchcancel', scrollEnd.noteTouchEnd);
+    const life = createLifetime();
+    // Registered first so it runs after the listeners detach.
+    life.add(() => {
       if (attachedIntrinsicLimitCss === undefined) {
         resizeObserver?.unobserve(scroller);
       } else {
@@ -1161,7 +1153,15 @@
       }
       observedScroller = undefined;
       scrollEnd.cancel();
-    };
+    });
+    const passive = { passive: true } as const;
+    life.listen(scroller, 'scroll', handleScrollCapture, { capture: true, passive: true });
+    life.listen(scroller, 'scroll', handleScroll, passive);
+    life.listen(scroller, 'wheel', scrollEnd.noteWheel, passive);
+    life.listen(scroller, 'touchstart', scrollEnd.noteTouchStart, passive);
+    life.listen(scroller, 'touchend', scrollEnd.noteTouchEnd, passive);
+    life.listen(scroller, 'touchcancel', scrollEnd.noteTouchEnd, passive);
+    return life.dispose;
   });
 
   onDestroy(() => {
@@ -1174,8 +1174,8 @@
     }
     deferredRowObservations.clear();
     rowElementByIndex.clear();
-    resizeObserver?.disconnect();
     resizeObserver = undefined;
+    measureLife.dispose();
   });
 
   // ------------------------------------------------------------------

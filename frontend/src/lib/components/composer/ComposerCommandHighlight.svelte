@@ -30,6 +30,7 @@
   //     holes in their selection.
 
   import { commandSegments, type CommandWordRange } from '../../utils/commandWords';
+  import { createLifetime } from '../../utils/lifetime';
   import { COMPOSER_TEXT_CLASSES } from './composerInputSurface';
 
   interface Props {
@@ -58,11 +59,11 @@
     // Seed synchronously: a ResizeObserver's first delivery is a frame away,
     // and in a jsdom test it never comes at all.
     clientWidth = node.clientWidth;
-    const observer = new ResizeObserver(() => {
+    const life = createLifetime();
+    life.observe(new ResizeObserver(() => {
       clientWidth = node.clientWidth;
-    });
-    observer.observe(node);
-    return () => observer.disconnect();
+    }), node);
+    return life.dispose;
   });
 
   const width = $derived(clientWidth > 0 ? `${clientWidth}px` : '100%');
