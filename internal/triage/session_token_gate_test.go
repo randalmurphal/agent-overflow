@@ -31,7 +31,7 @@ func compactingOpen(r *Router, threadID string) bool {
 // start, because tokens are never reused.
 func TestHandleAdmitsOnlyTheCommittedSessionsFrames(t *testing.T) {
 	t.Parallel()
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	const threadID = "thread-session-gate"
 	fireAt := time.Now().Add(30 * time.Minute).UnixMilli()
 	job := provider.ScheduledJob{ID: "a", Cron: "0 9 * * 1", FireByUnixMs: time.Now().Add(6 * 24 * time.Hour).UnixMilli()}
@@ -422,7 +422,7 @@ func TestInFlightRetiredChildRowDoesNotCountTowardTheReplacement(t *testing.T) {
 func TestHandleSessionFrameReportsWhetherTheFramesSessionStillOwnsTheThread(t *testing.T) {
 	t.Parallel()
 	const threadID = "thread-session-frame"
-	r := NewRouter(nil, func(eventchan.Event) {})
+	r := NewRouter(RouterConfig{Emit: func(eventchan.Event) {}})
 	r.MarkThreadActive(threadID, "session-a")
 	frame := func(token string) bool {
 		t.Helper()
@@ -654,11 +654,11 @@ func TestInFlightRetiredBoundaryDoesNotSendTheReplacementsQueue(t *testing.T) {
 				var r *Router
 				var armed atomic.Bool
 				var once sync.Once
-				r = NewRouter(st, func(eventchan.Event) {
+				r = NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {
 					if commit && armed.Load() {
 						once.Do(func() { r.MarkThreadActive(threadID, "session-b") })
 					}
-				})
+				}})
 				holdWireRefresh(r)
 				if c.codex {
 					createCodexBackgroundTestThread(t, st, threadID)
@@ -712,7 +712,7 @@ func TestARetiredSessionsResultLeavesTheReplacementsTurnAlone(t *testing.T) {
 	// The result's fast-mode report is emitted after its retirement check:
 	// the replacement commits and opens its turn there, as a host whose
 	// drain gave up on the stalled frame would.
-	r = NewRouter(st, func(evt eventchan.Event) {
+	r = NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) {
 		channel := evt.Name()
 		if channel != eventchan.ProviderFastMode || replaced {
 			return
@@ -725,7 +725,7 @@ func TestARetiredSessionsResultLeavesTheReplacementsTurnAlone(t *testing.T) {
 		if err := r.handleTextDelta(fromSession(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: threadID, Content: "still writing", Timestamp: time.Now()}, "session-b")); err != nil {
 			t.Error(err)
 		}
-	})
+	}})
 	holdWireRefresh(r)
 	t.Cleanup(r.flushAllUsage)
 	t.Cleanup(r.DrainWireItemRefresh)
@@ -766,7 +766,7 @@ func TestARetiredSessionsErrorResultBeforeTheReplacementStartsWritesNothing(t *t
 	var r *Router
 	replaced := false
 	itemEvents := 0
-	r = NewRouter(st, func(evt eventchan.Event) {
+	r = NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) {
 		channel := evt.Name()
 		if channel == eventchan.ProviderItemEvent {
 			itemEvents++
@@ -777,7 +777,7 @@ func TestARetiredSessionsErrorResultBeforeTheReplacementStartsWritesNothing(t *t
 		replaced = true
 		r.MarkThreadActive(threadID, "session-b")
 		r.RegisterPendingSendWithExpectation(threadID, "user:0", 0, PendingSendExpectation{})
-	})
+	}})
 	holdWireRefresh(r)
 	t.Cleanup(r.flushAllUsage)
 	t.Cleanup(r.DrainWireItemRefresh)

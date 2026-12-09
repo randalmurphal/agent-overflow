@@ -10,6 +10,7 @@ import (
 	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -311,16 +312,14 @@ func decodeTriageMetaMap(t *testing.T, meta string) map[string]any {
 // a checkpoint that doesn't exist yet. (The promote path's twin is
 // pinned in TestHandleUserText_FlushConfirmedHook_EagerQuietRows.)
 func TestEagerPersistDeferredFlushSends_DeathRecoveryKeepsQuietItem(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
 	var hookItems []store.Item
-	router.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushUserTextConfirmed: func(threadID string, item store.Item) {
 		if threadID != "t1" {
 			t.Fatalf("hook threadID = %q, want t1", threadID)
 		}
 		hookItems = append(hookItems, item)
-	})
+	}})
+	createTestThread(t, st, "t1")
 
 	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
 		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
@@ -1630,12 +1629,11 @@ func TestPromotedEchoBoundary_CoversRowsDeferredBehindMidSettleStream(t *testing
 // Deferred shapes whose row never persisted stay honestly anchor-less
 // (the anchor row needs the item FK).
 func TestEchoBoundaryAnchor_RecordedOnFailureNotReplacedOnRetry(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
 	var hookRows []store.Item
-	router.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushUserTextConfirmed: func(threadID string, item store.Item) {
 		hookRows = append(hookRows, item)
-	})
+	}})
+	createTestThread(t, st, "t1")
 	now := time.Now().UnixMilli()
 
 	quietRow := store.Item{

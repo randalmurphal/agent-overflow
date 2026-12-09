@@ -122,8 +122,7 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 	}
 	app.triageRouter().CleanupThread(thread.ID)
 	waitSendsPendingIdle(t, app)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	state, err := app.GetThreadLiveState(thread.ID)
 	if err != nil {
@@ -147,8 +146,7 @@ func TestGetThreadLiveStateReadsTodoWrittenByAPreviousSession(t *testing.T) {
 func TestGetThreadLiveStateSurvivesAnUnreadableTodo(t *testing.T) {
 	t.Parallel()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 	thread := seedLiveStateTodoThread(t, app, "live-todo-corrupt")
 
 	// A blob whose shape drifted from this build's: json_valid passes the

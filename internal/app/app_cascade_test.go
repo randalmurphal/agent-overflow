@@ -39,7 +39,7 @@ func setupCascadeApp(t *testing.T) (*App, *capturedEventBus, string) {
 		settings:  settings.NewService(dbDir),
 		configDir: dbDir,
 	}
-	app.setTriageRouter(triage.NewRouter(st, bus.emitChannel))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: st, Emit: bus.emitChannel}))
 	app.triageRouter().SetEventHook(bus.observeRouterEvent)
 	app.terminals = terminal.NewManager(nil, nil)
 	ensureDefaultTestProject(t, app)

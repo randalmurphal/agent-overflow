@@ -39,7 +39,7 @@ func armProcessSchedule(t *testing.T, router *triage.Router, threadID string) {
 func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	thread := testThread("thread-unregister")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
@@ -84,7 +84,7 @@ func TestUnregisterSessionRemovesSessionForMatchingToken(t *testing.T) {
 func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	thread := testThread("thread-unregister-stale")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
@@ -127,7 +127,7 @@ func TestUnregisterSessionKeepsSessionWhenTokenIsStale(t *testing.T) {
 func TestUnregisterSessionEndsTheScheduleOfATakenSession(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	thread := testThread("thread-unregister-taken")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)

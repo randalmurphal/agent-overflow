@@ -20,7 +20,7 @@ import (
 // and another thread. Mock sessions supply the provider checkpoint separately.
 func startForkStreamLoad(t *testing.T, app *App, ids ...string) (func(), *atomic.Int64) {
 	t.Helper()
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	ticks := &atomic.Int64{}
 	emit := func(id string) error {
 		err := app.triageRouter().Handle(provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: id, ItemID: "load-text", Content: strings.Repeat("stream ", 400), Timestamp: time.Now()})

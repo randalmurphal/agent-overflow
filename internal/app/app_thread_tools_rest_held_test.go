@@ -105,7 +105,7 @@ func TestAWorkerIsNotAtRestWhileItsHelpersAnswerIsOnItsWay(t *testing.T) {
 	f := newRequestFixture(t)
 	f.watchAgentRows()
 	// The provider's echo confirms a queued answer.
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.holdCallerSession()
 	workerGate := filepath.Join(t.TempDir(), "worker")
 	installMockClaudeTurns(t, f.app, [][]string{
@@ -159,7 +159,7 @@ func TestNoHeldSpawnSettlesBeforeTheBootRecoveredItsWorkers(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.watchAgentRows()
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.holdCallerSession()
 	workerGate := filepath.Join(t.TempDir(), "worker")
 	installMockClaudeTurns(t, f.app, [][]string{
@@ -236,7 +236,7 @@ func TestNoHeldSpawnSettlesBeforeTheBootRestoredItsWorkersQuestion(t *testing.T)
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.watchAgentRows()
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.holdCallerSession()
 	workerGate := filepath.Join(t.TempDir(), "worker")
 	// The question is recorded while the turn waits, before the message it

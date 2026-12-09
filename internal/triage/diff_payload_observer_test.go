@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 type diffPayloadObservation struct {
@@ -17,19 +19,21 @@ type diffPayloadObservation struct {
 	patch     string
 }
 
-func collectDiffPayloadObservations(t *testing.T, router *Router, wantThread string) (*[]diffPayloadObservation, *sync.Mutex) {
+// newDiffPayloadObservedRouter is newTestRouter collecting every diff
+// payload observation, each of which must be of wantThread.
+func newDiffPayloadObservedRouter(t *testing.T, wantThread string) (*Router, *store.Store, *[]diffPayloadObservation, *sync.Mutex) {
 	t.Helper()
 	var mu sync.Mutex
 	calls := &[]diffPayloadObservation{}
-	router.SetDiffPayloadObserver(func(threadID, payloadID string, previews []string, patch string) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{DiffPayloadPersisted: func(threadID, payloadID string, previews []string, patch string) {
 		if threadID != wantThread {
 			t.Errorf("observer thread id = %q, want %q", threadID, wantThread)
 		}
 		mu.Lock()
 		*calls = append(*calls, diffPayloadObservation{threadID, payloadID, previews, patch})
 		mu.Unlock()
-	})
-	return calls, &mu
+	}})
+	return router, st, calls, &mu
 }
 
 // TestDiffPayloadObserverToolResults pins the observer contract the
@@ -40,10 +44,9 @@ func collectDiffPayloadObservations(t *testing.T, router *Router, wantThread str
 // diff cards will parse, and the full unified patch that landed in the
 // payload's data blob.
 func TestDiffPayloadObserverToolResults(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, calls, mu := newDiffPayloadObservedRouter(t, "t1")
 	workspace := t.TempDir()
 	createToolResultThread(t, st, "t1", workspace)
-	calls, mu := collectDiffPayloadObservations(t, router, "t1")
 
 	// Direct exact-patch persist: the tool result carries its own diff
 	// content, so persistToolResult runs with preview patches built.
@@ -184,9 +187,8 @@ func TestDiffPayloadObserverToolResults(t *testing.T) {
 // while a follow-up APPEND to the same payload must not observe, since
 // its content is a delta whose spans would key to text no reader holds.
 func TestDiffPayloadObserverDiffKind(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, calls, mu := newDiffPayloadObservedRouter(t, "t1")
 	createTestThread(t, st, "t1")
-	calls, mu := collectDiffPayloadObservations(t, router, "t1")
 
 	patch := strings.Join([]string{
 		"diff --git a/main.go b/main.go",

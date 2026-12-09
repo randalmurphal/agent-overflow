@@ -916,7 +916,7 @@ func TestConversationRollbackCodexRevertsInPlaceWhenSupported(t *testing.T) {
 func TestConversationRollbackCodexLiveRevertForgetsToolCallLinks(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
-	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit}))
 	workspace := t.TempDir()
 	thread := createAppTestThread(t, app, "codex-live-cut-links", "codex", workspace)
 	thread.SessionRef = "provider-codex-live-cut"
@@ -991,7 +991,7 @@ func TestConversationRollbackCodexLiveRevertRestoresDeveloperInstructions(t *tes
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			app := newTestApp(t)
-			app.setTriageRouter(triage.NewRouter(app.store, app.emit))
+			app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit}))
 			workspace := t.TempDir()
 			thread := createAppTestThread(t, app, c.thread, "codex", workspace)
 			thread.SessionRef = "provider-" + c.thread

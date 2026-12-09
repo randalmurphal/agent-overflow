@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 type observedText struct {
@@ -24,18 +26,23 @@ type textObserver struct {
 	seen []observedText
 }
 
-func observeText(router *Router) *textObserver {
+// newTextObservedRouter is newTestRouter with both observers recorded.
+func newTextObservedRouter(t *testing.T) (*Router, *store.Store, *textObserver) {
+	t.Helper()
 	o := &textObserver{}
-	router.SetAssistantTextObservers(func(threadID, itemID, parentID, delta string) {
-		o.mu.Lock()
-		o.seen = append(o.seen, observedText{threadID, itemID, parentID, delta, false})
-		o.mu.Unlock()
-	}, func(threadID, itemID, text string) {
-		o.mu.Lock()
-		o.seen = append(o.seen, observedText{threadID, itemID, "", text, true})
-		o.mu.Unlock()
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{
+		AssistantTextDelta: func(threadID, itemID, parentID, delta string) {
+			o.mu.Lock()
+			o.seen = append(o.seen, observedText{threadID, itemID, parentID, delta, false})
+			o.mu.Unlock()
+		},
+		AssistantTextEnd: func(threadID, itemID, text string) {
+			o.mu.Lock()
+			o.seen = append(o.seen, observedText{threadID, itemID, "", text, true})
+			o.mu.Unlock()
+		},
 	})
-	return o
+	return router, st, o
 }
 
 func (o *textObserver) snapshot() []observedText {
@@ -49,8 +56,7 @@ func (o *textObserver) snapshot() []observedText {
 // or not a persistence flush follows, and the settle ends the row exactly
 // once, last, with its final model text.
 func TestAssistantTextObservers(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	observer := observeText(router)
+	router, st, observer := newTextObservedRouter(t)
 	createTestThread(t, st, "t1")
 
 	deltas := []string{"```python\ndef f():\n", "    pass  # " + strings.Repeat("x", streamPersistByteThreshold), "\n```"}
@@ -93,16 +99,20 @@ func TestAssistantTextObservers(t *testing.T) {
 // before the row's delta event is emitted, so live highlighting's first push
 // for a fence reaches clients ahead of the fence's text.
 func TestAssistantTextIsObservedBeforeItIsEmitted(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	createTestThread(t, st, "t1")
+	var emissions *emissionLog
 	var early []string
-	router.SetAssistantTextObservers(func(threadID, itemID, parentID, delta string) {
-		for _, e := range emissions.snapshot() {
-			if evt, ok := e.data.(ItemStreamEvent); ok && evt.Action == itemStreamActionDelta && evt.Delta == delta {
-				early = append(early, delta)
+	router, st, emitted := newTestRouterWith(t, storetest.Clone(t), RouterConfig{
+		AssistantTextDelta: func(threadID, itemID, parentID, delta string) {
+			for _, e := range emissions.snapshot() {
+				if evt, ok := e.data.(ItemStreamEvent); ok && evt.Action == itemStreamActionDelta && evt.Delta == delta {
+					early = append(early, delta)
+				}
 			}
-		}
-	}, func(threadID, itemID, text string) {})
+		},
+		AssistantTextEnd: func(threadID, itemID, text string) {},
+	})
+	emissions = emitted
+	createTestThread(t, st, "t1")
 	for _, delta := range []string{"```go\n", "x := 1\n"} {
 		if err := router.Handle(provider.ProviderEvent{
 			Kind: provider.EventTextDelta, ThreadID: "t1", Content: delta, Timestamp: time.Now(),
@@ -128,8 +138,7 @@ func TestAssistantTextIsObservedBeforeItIsEmitted(t *testing.T) {
 // observed with its parentId, so live highlighting addresses its pushes to
 // that transcript scope.
 func TestAssistantTextObserverCarriesTheRowsScope(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	observer := observeText(router)
+	router, st, observer := newTextObservedRouter(t)
 	createTestThread(t, st, "t1")
 	for _, delta := range []string{"```go\n", "x := 1\n"} {
 		if err := router.Handle(provider.ProviderEvent{
@@ -168,8 +177,7 @@ func TestAssistantTextStreamEndsOnErrorFlip(t *testing.T) {
 		}},
 	} {
 		t.Run(end.name, func(t *testing.T) {
-			router, st, _ := newTestRouter(t)
-			observer := observeText(router)
+			router, st, observer := newTextObservedRouter(t)
 			createTestThread(t, st, "t1")
 			seedOpenTurn(t, router, st, "t1", 0)
 			first := "```go\nx := 1\n"
@@ -221,8 +229,7 @@ func TestAssistantTextStreamEndsOnErrorFlip(t *testing.T) {
 // longer holds: the settle still ends the row's observed stream, with no
 // text.
 func TestSettleWithoutStreamingRowEndsTheStream(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	observer := observeText(router)
+	router, st, observer := newTextObservedRouter(t)
 	createTestThread(t, st, "t1")
 	if err := router.settleStreamingTextRow("t1", "gone", statusCompleted, interruptedSummary, "", false, nil); err != nil {
 		t.Fatalf("settle: %v", err)
@@ -237,8 +244,7 @@ func TestSettleWithoutStreamingRowEndsTheStream(t *testing.T) {
 // observers see that delta and the row's end, so the block's code is
 // highlighted like any streamed text.
 func TestRecoveredTextBlockIsObservedAsAStream(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	observer := observeText(router)
+	router, st, observer := newTextObservedRouter(t)
 	createTestThread(t, st, "t1")
 	content := "```go\nx := 1\n```"
 	if err := router.persistCompletedTextItem("t1", 0, "", "recovered", content, nil, time.Now()); err != nil {

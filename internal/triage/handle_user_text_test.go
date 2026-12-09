@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -1517,17 +1518,15 @@ func TestHandleUserText_MismatchedEchoDoesNotPersistDeferredFlush(t *testing.T) 
 // message queued into an active Claude turn was permanently
 // non-revertable.
 func TestHandleUserText_FlushConfirmedHook_EagerQuietRows(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	seedOpenTurn(t, router, st, "t1", 3)
-
 	var hookCalls []store.Item
-	router.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushUserTextConfirmed: func(threadID string, item store.Item) {
 		if threadID != "t1" {
 			t.Fatalf("hook threadID = %q, want t1", threadID)
 		}
 		hookCalls = append(hookCalls, item)
-	})
+	}})
+	createTestThread(t, st, "t1")
+	seedOpenTurn(t, router, st, "t1", 3)
 
 	now := time.Now().UnixMilli()
 
@@ -1648,13 +1647,9 @@ func TestHandleUserTextPrestampedDirectConfirmationDoesNotWriteOrEmit(t *testing
 // message. An interrupt that anchors the row is not a consumption, and a
 // direct send is not a flush send.
 func TestHandleUserText_FlushSendConsumedHook(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	seedOpenTurn(t, router, st, "t1", 3)
-
 	var consumed [][]string
 	var rows []string
-	router.SetFlushSendConsumedHook(func(threadID string, sends []ConsumedSend) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushSendConsumed: func(threadID string, sends []ConsumedSend) {
 		if threadID != "t1" {
 			t.Fatalf("hook threadID = %q, want t1", threadID)
 		}
@@ -1662,7 +1657,9 @@ func TestHandleUserText_FlushSendConsumedHook(t *testing.T) {
 			consumed = append(consumed, send.SendIDs)
 			rows = append(rows, send.ItemID)
 		}
-	})
+	}})
+	createTestThread(t, st, "t1")
+	seedOpenTurn(t, router, st, "t1", 3)
 	echo := func(id, text string) {
 		t.Helper()
 		if err := router.Handle(provider.ProviderEvent{
@@ -1724,13 +1721,12 @@ func TestHandleUserText_FlushSendConsumedHook(t *testing.T) {
 // A consumed send whose ids cannot be read is reported in the log by the send
 // it concerns, and the other sends consumed with it still reach the hook.
 func TestAConsumedSendWithUnreadableIDsIsLoggedAndTheRestReported(t *testing.T) {
-	router, _, _ := newTestRouter(t)
 	var consumed []string
-	router.SetFlushSendConsumedHook(func(_ string, sends []ConsumedSend) {
+	router, _, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{FlushSendConsumed: func(_ string, sends []ConsumedSend) {
 		for _, send := range sends {
 			consumed = append(consumed, send.SendIDs...)
 		}
-	})
+	}})
 	readable, err := usermessage.MarshalMeta(usermessage.Meta{SendID: "thread-wake:tok"})
 	if err != nil {
 		t.Fatal(err)

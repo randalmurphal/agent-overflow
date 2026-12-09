@@ -227,7 +227,7 @@ func codexParityCase() parityCase {
 // a per-provider input, not a constant.
 func driveLiveSession(t *testing.T, st *store.Store, events []provider.ProviderEvent, expectedWireItemID string) {
 	t.Helper()
-	router := triage.NewRouter(st, func(eventchan.Event) {})
+	router := triage.NewRouter(triage.RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.WaitForPendingSettles)
 
 	userEvent := findEvent(t, events, provider.EventUserText)

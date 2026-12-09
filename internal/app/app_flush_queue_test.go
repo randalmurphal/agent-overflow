@@ -34,8 +34,7 @@ import (
 func TestDispatchFlush_Codex_DefersUserItemUntilWireEcho(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := testThread("flush-codex-ok")
 	thread.Provider = string(provider.Codex)
@@ -354,8 +353,7 @@ func TestDispatchFlush_EmitsQueueFlushedBeforeQueueDrainedSnapshot(t *testing.T)
 func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := testThread("flush-codex-fallback")
 	thread.Provider = string(provider.Codex)
@@ -480,8 +478,7 @@ func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 func TestDispatchFlush_NoSession_DoesNotPersistUserRow(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := testThread("flush-no-session")
 	thread.Provider = string(provider.Codex)
@@ -820,7 +817,7 @@ func TestEnqueueFlushDispatch_SerializesBatchesForOneThread(t *testing.T) {
 func TestDispatchFlush_StaleGenerationAfterRollbackDropsBatch(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 	thread := testThread("flush-stale-generation")
 	thread.Provider = string(provider.Codex)
@@ -1021,7 +1018,7 @@ func TestDispatchFlush_ResolveTurnIndex_ClaudeSkipsActiveTurn(t *testing.T) {
 func TestDispatchFlush_ResolveTurnIndex_AccountsForInFlightPendingSends(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, app.emitWithReplay()))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emitWithReplay()}))
 
 	thread := testThread("flush-pending-dedup")
 	thread.Provider = string(provider.Claude)
@@ -1708,8 +1705,7 @@ func newAppForFlushQueueRPC(t *testing.T) (*App, *emitRecorder) {
 	app := newTestAppWithStore(t)
 	rec := &emitRecorder{}
 	app.setTestEmitHook(rec.capture)
-	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: rec.captureChannel})))
 	return app, rec
 }
 

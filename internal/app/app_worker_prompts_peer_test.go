@@ -81,9 +81,7 @@ func newLinkedWorkersAt(t *testing.T, n int, createdAt int64) *linkedWorkers {
 func wireLinkedWorkersApp(a *App) *emitRecorder {
 	events := &emitRecorder{}
 	a.setTestEmitHook(events.capture)
-	a.setTriageRouter(triage.NewRouter(a.store, a.emit))
-	a.configureTriageQueueCallbacks()
-	a.triageRouter().SetPromptRouter(a.routeWorkerPrompt)
+	a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: a.emit, PromptRoute: a.routeWorkerPrompt})))
 	a.setStartSessionFn(func(string) error { return errors.New("no provider in this test") })
 	return events
 }
@@ -365,12 +363,12 @@ func TestAPromptRoutedThroughAStaleLinkGoesToThePersonAtOnce(t *testing.T) {
 	t.Parallel()
 	f := newLinkedWorkers(t, 1)
 	worker := f.workers[0].ID
-	f.app.triageRouter().SetPromptRouter(func(threadID string) *provider.PromptRoute {
+	f.app.setTriageRouter(triage.NewRouter(f.app.withTriageQueue(triage.RouterConfig{Store: f.app.store, Emit: f.app.emit, PromptRoute: func(threadID string) *provider.PromptRoute {
 		if threadID == worker {
 			return &provider.PromptRoute{ThreadID: "6f1c2a4e-9d3b-4c1a-8e2f-0000000000aa", Title: "a lead before", ComputerID: linkedLeadComputer, ComputerName: linkedLeadComputerName}
 		}
 		return f.app.routeWorkerPrompt(threadID)
-	})
+	}})))
 	askOn(t, f.app, worker, "approval-1", false)
 	waitUntil(t, 10*time.Second, func() bool {
 		f.drain(t)

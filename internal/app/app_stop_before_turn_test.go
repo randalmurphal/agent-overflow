@@ -116,7 +116,7 @@ func TestStopBeforeAClaudeTurnOpensEndsInOneOutcome(t *testing.T) {
 			app, _ := setupE2EApp(t)
 			// The production wiring: a message the CLI retires unrun goes
 			// back to the composer.
-			app.configureTriageQueueCallbacks()
+			resumeFlushDispatch(app)
 			thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")
 			if err != nil {
 				t.Fatalf("CreateThread: %v", err)

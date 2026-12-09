@@ -138,7 +138,7 @@ func claudeRecordingSession(t *testing.T, f *requestFixture) string {
 		Claude:   sess,
 		Liveness: newSessionLiveness(time.Now()),
 	})
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	return stdinLog
 }
 

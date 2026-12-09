@@ -19,10 +19,10 @@ import (
 // The bus assigns a per-channel monotonic seq when it accepts the event; the
 // frontend's WS client peels seq + data back out of the wire frame.
 //
-// When a.eventBus is unset AND no test hook is installed, the helper
-// is a silent no-op — this matches the pre-Startup boot path (the bus
-// may not be wired) and lets tests construct an App with just the
-// fields they need. Tests that want to observe emissions install
+// The App's emit taps (runEmitTaps) see every event first. When a.eventBus
+// is unset AND no test hook is installed, nothing is published: the
+// pre-Startup boot path may have no bus, and tests construct an App with
+// just the fields they need. Tests that want to observe emissions install
 // testEmitHook; it sees the same (name, data) pair the bus would have
 // published, with the channel in its wire spelling.
 func (a *App) emit(evt eventchan.Event) {
@@ -71,36 +71,12 @@ var transcriptScopeFilteredChannels = func() map[string]bool {
 // the transport bus needs it on EntityFiltered channels so a watching
 // connection can be narrowed, and the NDJSON replay log needs it on EVERY
 // thread-scoped channel. The condition is therefore their union, not the
-// bus's half — narrowing it to EntityFiltered channels alone would silently
+// bus's half: narrowing it to EntityFiltered channels alone would silently
 // stop attributing replay records for everything else, which is the whole
 // content of that log.
 func (a *App) emitKeyed(evt eventchan.Event) (entityKey string, wire json.RawMessage) {
 	name, data := evt.Name(), evt.Data()
-	a.rememberRateLimitsEvent(evt)
-	// The marks of which turns are ticks come first: the notification tap
-	// reads them (app_agent_wakes.go).
-	a.tapAgentWakeTurns(evt)
-	// A turn start names its thread's day for the time draft, and a
-	// change of the tracker connections turns the recorder on or off
-	// (app_activity.go).
-	a.tapActivity(evt)
-	// The OS-notification mapping taps the same funnel: four moments are
-	// worth interrupting a person for and all four are announced here
-	// (app_notification_mapping.go). It projects and queues; it never
-	// blocks this goroutine.
-	a.tapNotification(evt)
-	a.tapWorkerPrompt(evt)
-	a.tapThreadAgentRows(evt)
-	// A turn's end may be what a merged pull request's worktree cleanup is
-	// waiting for (app_worktree_merge_cleanup.go). A flag read unless one is.
-	if name == eventchan.ProviderTurnCompleted {
-		a.wakeMergedPRCleanup()
-	}
-	// A tray delta that ends a launch ends the live tail of its output
-	// (app_background_task_output.go).
-	if name == eventchan.ProviderBackgroundTray {
-		a.noteBackgroundTrayForTail(data)
-	}
+	a.runEmitTaps(evt)
 	if entityFilteredChannels[string(name)] || (a.replay != nil && a.replay.Enabled()) {
 		entityKey = eventscope.ThreadIDFromEvent(data)
 	}
@@ -124,7 +100,7 @@ func (a *App) emitKeyed(evt eventchan.Event) (entityKey string, wire json.RawMes
 	if bus != nil {
 		sent, err := bus.EmitScopedEvent(evt, entityKey, entityScope)
 		if err != nil {
-			// json.Marshal failure on a payload we own — log and drop.
+			// json.Marshal failure on a payload we own: log and drop.
 			// The bus is best-effort by design (drops on full subscriber
 			// channels) so we don't propagate an error to callers.
 			log.Printf("emit: bus marshal %s: %v", name, err)
@@ -135,6 +111,39 @@ func (a *App) emitKeyed(evt eventchan.Event) (entityKey string, wire json.RawMes
 		hook(string(name), data)
 	}
 	return entityKey, wire
+}
+
+// runEmitTaps runs the App's observers of its own emit funnel, in this
+// order, on the emitting goroutine: before the event is published, and
+// whether or not a bus or test hook takes it, so an event a tap emits
+// reaches clients ahead of the one it observed. Each tap switches on the
+// channel or payload first, so the hot channels cost a comparison, and none
+// blocks or does I/O; work that must wait is queued off this goroutine.
+// The one order between them: tapAgentWakeTurns writes the tick mark a turn
+// start's notification reads (agentWakeTickStarted), so it runs before
+// tapNotification.
+func (a *App) runEmitTaps(evt eventchan.Event) {
+	// The last quota each account reported (app_ratelimits.go).
+	a.rememberRateLimitsEvent(evt)
+	// The marks of which turns are ticks (app_agent_wakes.go).
+	a.tapAgentWakeTurns(evt)
+	// A turn start names its thread's day for the time draft, and a change
+	// of the tracker connections turns the recorder on or off
+	// (app_activity.go).
+	a.tapActivity(evt)
+	// The four moments worth interrupting a person for
+	// (app_notification_mapping.go).
+	a.tapNotification(evt)
+	// Prompt delivery to a worker's spawner (app_worker_prompts.go).
+	a.tapWorkerPrompt(evt)
+	// Agent rows and worker liveness (app_thread_agent_rows_emit.go).
+	a.tapThreadAgentRows(evt)
+	// A turn's end may be what a merged pull request's worktree cleanup is
+	// waiting for (app_worktree_merge_cleanup.go).
+	a.tapMergedPRCleanup(evt)
+	// A tray delta that ends a launch ends the live tail of its output
+	// (app_background_task_output.go).
+	a.tapBackgroundTaskTail(evt)
 }
 
 func (a *App) setTestEmitHook(fn func(name string, data any)) {
@@ -158,11 +167,11 @@ func (a *App) loadTestEmitHook() func(name string, data any) {
 // updates. Both the Claude periodic probe loop and the Codex startup
 // probe route through this helper so the two providers stay in lock-
 // step on the action string ("rate_limits") and ThreadID convention
-// (empty — rate limits are account-scoped and the frontend store keys by
+// (empty: rate limits are account-scoped and the frontend store keys by
 // provider, account, limit ID, and duration).
 //
-// The shutting-down guard mirrors the Claude periodic-probe pattern
-// — `a.emit` itself is a silent no-op once the bus is torn down, but
+// The shutting-down guard mirrors the Claude periodic-probe pattern:
+// `a.emit` itself publishes nothing once the bus is torn down, but
 // returning early here also skips JSON marshalling and the test-hook
 // fan-out for an emission that has nowhere to land.
 func (a *App) emitRateLimitsSnapshot(snap provider.RateLimitsSnapshot) {
@@ -183,7 +192,7 @@ func (a *App) emitRateLimitsSnapshot(snap provider.RateLimitsSnapshot) {
 //
 // The thread id comes BACK from that call rather than being extracted
 // again. There is one derivation per emit and this is the only place that
-// could have made it two — the bus wants the same value for entity
+// could have made it two: the bus wants the same value for entity
 // addressing, and eventscope's lookup ends in a JSON round trip for the
 // anonymous-struct payloads that dominate this funnel.
 func (a *App) emitWithReplay() func(eventchan.Event) {
@@ -214,7 +223,7 @@ func (a *App) emitWithReplay() func(eventchan.Event) {
 
 // closeSessionsParallel closes every session concurrently, bounded by the
 // given timeout. Any session whose Close does not return in time is
-// abandoned — the teardown emits a timeout error for it and moves on.
+// abandoned: the teardown emits a timeout error for it and moves on.
 func closeSessionsParallel(a *App, sessions map[string]session, timeout time.Duration) []error {
 	if len(sessions) == 0 {
 		return nil

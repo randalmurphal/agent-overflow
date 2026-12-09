@@ -9,6 +9,8 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 type commandSettledLog struct {
@@ -22,24 +24,26 @@ func (l *commandSettledLog) snapshot() []string {
 	return append([]string(nil), l.calls...)
 }
 
-func observeSettledCommands(router *Router, thread string) *commandSettledLog {
+// newCommandSettledRouter is newTestRouter recording the commands
+// settled on thread.
+func newCommandSettledRouter(t *testing.T, thread string) (*Router, *store.Store, *commandSettledLog) {
+	t.Helper()
 	log := &commandSettledLog{}
-	router.SetCommandSettledObserver(func(threadID, command string) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{CommandSettled: func(threadID, command string) {
 		log.mu.Lock()
 		defer log.mu.Unlock()
 		if threadID == thread {
 			log.calls = append(log.calls, command)
 		}
-	})
-	return log
+	}})
+	return router, st, log
 }
 
 // A Claude Bash call reports its command once its result settles the row,
 // a failed one included, and not while it runs.
 func TestCommandSettledObserverClaudeBash(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, settled := newCommandSettledRouter(t, "t-cmd")
 	createTestThread(t, st, "t-cmd")
-	settled := observeSettledCommands(router, "t-cmd")
 	parser := claude.NewParser()
 	route := func(line string) {
 		t.Helper()
@@ -97,9 +101,8 @@ func TestCommandSettledObserverClaudeBash(t *testing.T) {
 // A Codex command execution, classified from the app-server's own
 // notifications, reports its command when it completes.
 func TestCommandSettledObserverCodexCommandExecution(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, settled := newCommandSettledRouter(t, "t-codex")
 	createCodexTestThread(t, st, "t-codex")
-	settled := observeSettledCommands(router, "t-codex")
 	const command = "/usr/bin/zsh -lc 'glab mr create --fill --yes'"
 	notifications := []struct{ method, params string }{
 		{"turn/started", `{"turn":{"id":"turn-1","status":"inProgress","items":[]}}`},

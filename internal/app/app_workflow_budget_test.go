@@ -473,8 +473,7 @@ func createWorkflowThreadForTest(t *testing.T, app *App, projectRow store.Projec
 func TestUsageLimitCleanupDoesNotRecordAUserInterrupt(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 	thread := testThread("usage-cleanup-interrupt")
 	thread.Provider = string(provider.Codex)
 	thread.WorkspacePath = t.TempDir()

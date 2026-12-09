@@ -2,11 +2,13 @@ package triage
 
 import (
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // openingSeen is what the turn-opening observer saw at one call: the
@@ -18,23 +20,49 @@ type openingSeen struct {
 	rowExists bool
 }
 
-// observeOpenings records every turn-opening mark, reading turn turnID's
-// row as each is made.
-func observeOpenings(t *testing.T, r *Router, st *store.Store, turnID string) *[]openingSeen {
+// openingObserver records every turn-opening mark from watch on, reading
+// turn turnID's row as each is made. Its mark is the router's
+// RouterConfig.TurnOpening.
+type openingObserver struct {
+	t        *testing.T
+	r        *Router
+	st       *store.Store
+	turnID   string
+	watching atomic.Bool
+	seen     []openingSeen
+}
+
+// newOpeningObservedRouter is newTestRouter with thread t1 and an
+// observer of its turn openings, not yet watching.
+func newOpeningObservedRouter(t *testing.T) (*Router, *store.Store, *openingObserver) {
 	t.Helper()
-	var seen []openingSeen
-	r.SetTurnOpeningObserver(func(threadID string) {
-		locked := !r.mu.TryLock()
-		if !locked {
-			r.mu.Unlock()
-		}
-		row, found, err := st.GetTurn(turnID)
-		if err != nil {
-			t.Errorf("read turn %s: %v", turnID, err)
-		}
-		seen = append(seen, openingSeen{thread: threadID, locked: locked, row: row, rowExists: found})
-	})
-	return &seen
+	o := &openingObserver{t: t}
+	r, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{TurnOpening: o.mark})
+	o.r, o.st = r, st
+	createTestThread(t, st, "t1")
+	return r, st, o
+}
+
+// watch starts recording marks, reading turnID's row at each.
+func (o *openingObserver) watch(turnID string) *[]openingSeen {
+	o.turnID = turnID
+	o.watching.Store(true)
+	return &o.seen
+}
+
+func (o *openingObserver) mark(threadID string) {
+	if !o.watching.Load() {
+		return
+	}
+	locked := !o.r.mu.TryLock()
+	if !locked {
+		o.r.mu.Unlock()
+	}
+	row, found, err := o.st.GetTurn(o.turnID)
+	if err != nil {
+		o.t.Errorf("read turn %s: %v", o.turnID, err)
+	}
+	o.seen = append(o.seen, openingSeen{thread: threadID, locked: locked, row: row, rowExists: found})
 }
 
 // Every turn open tells the observer at its mark, under the router's lock,
@@ -56,18 +84,16 @@ func TestEveryTurnOpeningIsObservedAtItsMark(t *testing.T) {
 		}
 	}
 	t.Run("start", func(t *testing.T) {
-		r, st, _ := newTestRouter(t)
-		createTestThread(t, st, "t1")
-		seen := observeOpenings(t, r, st, "t1:0")
+		r, _, openings := newOpeningObservedRouter(t)
+		seen := openings.watch("t1:0")
 		handle(t, r, provider.ProviderEvent{Kind: provider.EventTurnStart})
 		expectOne(t, *seen, func(s openingSeen) bool { return s.rowExists })
 	})
 	t.Run("soft-close continuation", func(t *testing.T) {
-		r, st, _ := newTestRouter(t)
-		createTestThread(t, st, "t1")
+		r, st, openings := newOpeningObservedRouter(t)
 		handle(t, r, provider.ProviderEvent{Kind: provider.EventTurnStart})
 		handle(t, r, provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.SoftRoundCloseMeta{StopReason: "end_turn"}})
-		seen := observeOpenings(t, r, st, "t1:0")
+		seen := openings.watch("t1:0")
 		handle(t, r, parentContentBlockStart("t1", "text"))
 		expectOne(t, *seen, func(s openingSeen) bool { return !s.rowExists || s.row.CompletedAt == nil })
 		if turn, _, err := st.GetTurn("t1:0"); err != nil || turn.CompletedAt != nil {
@@ -75,15 +101,14 @@ func TestEveryTurnOpeningIsObservedAtItsMark(t *testing.T) {
 		}
 	})
 	t.Run("queued echo", func(t *testing.T) {
-		r, st, _ := newTestRouter(t)
-		createTestThread(t, st, "t1")
+		r, st, openings := newOpeningObservedRouter(t)
 		now := time.Now().UnixMilli()
 		if _, err := st.AppendItem(store.Item{ID: "user:1", ThreadID: "t1", TurnIndex: 1, Kind: "user_text", Role: "user",
 			Status: "completed", Summary: "queued", CreatedAt: now, UpdatedAt: now}); err != nil {
 			t.Fatal(err)
 		}
 		r.RegisterPendingSendWithExpectation("t1", "user:1", 1, PendingSendExpectation{ProviderItemID: "echo-1"})
-		seen := observeOpenings(t, r, st, "t1:1")
+		seen := openings.watch("t1:1")
 		handle(t, r, provider.ProviderEvent{Kind: provider.EventUserText, Content: "queued", Meta: json.RawMessage(`{"provider_item_id":"echo-1"}`)})
 		expectOne(t, *seen, func(s openingSeen) bool { return s.rowExists })
 		if got := r.OpenTurnIndex("t1"); got != 1 {

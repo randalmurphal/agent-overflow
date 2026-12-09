@@ -186,7 +186,6 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.holdCallerTurn(t)
-	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.watchAgentRows()
 	f.mockClaudeStoppable(t, mockTurn{"rerunning the deploy", true})
 	ack := f.runningRequest(t, "rerun the deploy, tell me when it starts, then watch it")
@@ -265,7 +264,6 @@ func TestAWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 func TestAWorkerContinuedFromItsPaneStaysInItsSpawnersPast(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.watchAgentRows()
 	// The person's follow-up turn holds open.
 	f.mockClaudeStoppable(t, mockTurn{"The first pass is done.", false}, mockTurn{"Working on the follow-up.", true})
@@ -339,7 +337,6 @@ func TestRequestsToOneWorkerCountOnce(t *testing.T) {
 func TestAWorkerBlockedWithNoRequestRunning(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
 	f.watchAgentRows()
 	child := f.settledSpawn(t, "lead-child", f.caller.ID)
 	grand := f.settledSpawn(t, "child-grand", child.ID)
@@ -399,7 +396,7 @@ func TestAWorkerBlockedWithNoRequestRunning(t *testing.T) {
 func TestAWorkerHoldingAQueuedMessageIsOpenUntilARestart(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.watchAgentRows()
 	worker := f.settledSpawn(t, "queued-spawn", f.caller.ID)
 	// The worker's session never starts, so the message stays queued.

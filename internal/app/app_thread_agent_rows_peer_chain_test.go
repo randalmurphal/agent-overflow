@@ -306,6 +306,11 @@ func TestAForwardedListingKeepsTheLastAnswerOfAComputerFurtherOn(t *testing.T) {
 		t.Run(outcome, func(t *testing.T) {
 			t.Parallel()
 			c := newAgentChain(t, 3)
+			// These computers route no prompt to a spawner, so the
+			// worker's approval is the person's.
+			for i, app := range c.apps {
+				app.setTriageRouter(c.buses[i].triageRouter(app, nil))
+			}
 			installMockClaudeReplies(t, c.apps[0], "noted", "noted", "noted")
 			release := installChainLink(t, c.apps[1])
 			installMockClaudeTurns(t, c.apps[2], [][]string{{
@@ -316,8 +321,7 @@ func TestAForwardedListingKeepsTheLastAnswerOfAComputerFurtherOn(t *testing.T) {
 			c.spawnAlong(t, 1, "stage the release")
 			release()
 			// The worker on C, still in its spawn's run, asks the person
-			// for an approval: these computers route no prompt to a
-			// spawner.
+			// for an approval.
 			waitUntil(t, 10*time.Second, func() bool {
 				return threadToolsLiveState(c.apps[2].triageRouter().LiveStateSnapshotForThread(c.threads[1])).ActiveTurn
 			})

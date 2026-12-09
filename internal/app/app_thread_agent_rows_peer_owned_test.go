@@ -42,14 +42,13 @@ func askOn(t *testing.T, app *App, threadID, requestID string, question bool) {
 	}
 }
 
-// routeUnheld routes app's prompts as it does, a linked worker's to its
-// spawner's computer, and closes the prompt queue that would hold them for
-// that computer, so they stay routed and the rows read the route alone.
+// routeUnheld closes the prompt queue that would hold app's routed prompts,
+// a linked worker's for its spawner's computer, so they stay routed and the
+// rows read the route alone.
 func routeUnheld(app *App) {
 	app.workerPrompts.gate.Lock()
 	app.workerPrompts.closed = true
 	app.workerPrompts.gate.Unlock()
-	app.triageRouter().SetPromptRouter(app.routeWorkerPrompt)
 }
 
 func needYouOf(t *testing.T, app *App, threadID string) int {
@@ -144,8 +143,7 @@ func TestARemoteRowReportsWhereItsThreadIsAndWhatItWaitsOn(t *testing.T) {
 func TestAPolledPromptRoutedBackToTheAskerIsRoutedHere(t *testing.T) {
 	t.Parallel()
 	there, _ := newAppForFlushQueueRPC(t)
-	there.setTriageRouter(triage.NewRouter(there.store, there.emit))
-	there.configureTriageQueueCallbacks()
+	there.setTriageRouter(triage.NewRouter(there.withTriageQueue(triage.RouterConfig{Store: there.store, Emit: there.emit, PromptRoute: there.routeWorkerPrompt})))
 	worker := noticeTestThread(t, there, "linked-worker")
 	here := newRequestFixture(t)
 	token, device := "linked-spawn", reachableDevice(t, there.store)

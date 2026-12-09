@@ -840,8 +840,7 @@ func TestAStartFailureRaisedBeforeARestartIsWithdrawnAfterIt(t *testing.T) {
 		a := newTestAppAtStorePath(t, dbPath)
 		rec := &emitRecorder{}
 		a.setTestEmitHook(rec.capture)
-		a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
-		a.configureTriageQueueCallbacks()
+		a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: rec.captureChannel})))
 		recorder := &recordingNotificationSender{}
 		a.osNotifications = recorder
 		a.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})

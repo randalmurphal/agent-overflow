@@ -38,7 +38,7 @@ import (
 //     (frontend/src/lib/stores/threadRowFrames.ts).
 
 // threadAnnouncer is the process's one thread row announcer, shared with the
-// triage router (newTriageRouter).
+// triage router (triageRouterConfig).
 func (a *App) threadAnnouncer() *triage.ThreadAnnouncer {
 	a.threadAnnouncerOnce.Do(func() {
 		a.threadRowAnnouncer = triage.NewThreadAnnouncer(func(threadID string) (store.Thread, error) {

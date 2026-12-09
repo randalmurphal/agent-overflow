@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // deliveryLog records what the send-delivered hook reported.
@@ -66,14 +67,14 @@ func newDeliveryFixture(t *testing.T, meta string) *deliveryFixture {
 // session and its frames stamped with it, empty for host-originated frames.
 func newDeliveryFixtureIn(t *testing.T, meta, session string) *deliveryFixture {
 	t.Helper()
-	r, st, _ := newTestRouter(t)
+	log := &deliveryLog{}
+	r, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
 	const threadID = "t-delivery"
 	createTestThread(t, st, threadID)
 	if session != "" {
 		r.MarkThreadActive(threadID, session)
 	}
-	f := &deliveryFixture{r: r, st: st, log: &deliveryLog{}, thread: threadID, uuid: "uuid-request-1", session: session}
-	r.SetSendDeliveredHook(f.log.record)
+	f := &deliveryFixture{r: r, st: st, log: log, thread: threadID, uuid: "uuid-request-1", session: session}
 	f.turnStart(t)
 	now := time.Now().UnixMilli()
 	f.row = store.Item{
@@ -272,11 +273,10 @@ func TestSendDeliveryNamesTheSessionThatReportedIt(t *testing.T) {
 // when `started` arrived.
 func TestSendDeliveryStartedBeforeAMidLoopEchoIsTheTurnTheEchoOpens(t *testing.T) {
 	t.Parallel()
-	r, st, _ := newTestRouter(t)
+	log := &deliveryLog{}
+	r, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
 	const threadID = "t-midloop"
 	createTestThread(t, st, threadID)
-	log := &deliveryLog{}
-	r.SetSendDeliveredHook(log.record)
 	handle := func(evt provider.ProviderEvent) {
 		t.Helper()
 		evt.ThreadID = threadID
@@ -345,11 +345,11 @@ type deferredSendsFixture struct {
 
 func newDeferredSendsFixture(t *testing.T, metas ...string) *deferredSendsFixture {
 	t.Helper()
-	r, st, _ := newTestRouter(t)
+	log := &deliveryLog{}
+	r, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
 	const threadID = "t-deferred"
 	createTestThread(t, st, threadID)
-	f := &deferredSendsFixture{r: r, log: &deliveryLog{}, thread: threadID}
-	r.SetSendDeliveredHook(f.log.record)
+	f := &deferredSendsFixture{r: r, log: log, thread: threadID}
 	f.handle(t, provider.ProviderEvent{Kind: provider.EventTurnStart})
 	f.handle(t, provider.ProviderEvent{Kind: provider.EventTextDelta, Content: "turn 0 response"})
 	f.handle(t, provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: normalTurnCompleteMeta()})
@@ -462,11 +462,10 @@ func TestSendDeliveryOfThreeDeferredSendsWaitsForEachOwnTurn(t *testing.T) {
 // into its own turn, which its echo opens.
 func TestSendDeliveryOfADeferredSendBehindAPersonsMessageIsItsOwnTurn(t *testing.T) {
 	t.Parallel()
-	r, st, _ := newTestRouter(t)
+	log := &deliveryLog{}
+	r, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
 	const threadID = "t-behind"
 	createTestThread(t, st, threadID)
-	log := &deliveryLog{}
-	r.SetSendDeliveredHook(log.record)
 	handle := func(evt provider.ProviderEvent) {
 		t.Helper()
 		evt.ThreadID = threadID

@@ -177,7 +177,7 @@ func TestAWorkerWaitingOnItsBackgroundWorkIsOpen(t *testing.T) {
 func TestAWorkerWithAnArmedLoopOrReminderIsOpen(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.watchAgentRows()
 	installReplayingClaude(t, f.app, "checked the deploy")
 	worker := f.settledSpawn(t, "loop-spawn", f.caller.ID)

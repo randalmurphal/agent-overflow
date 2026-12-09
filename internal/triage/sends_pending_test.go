@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/waitfor"
 )
 
@@ -27,21 +28,29 @@ type sendsPendingProbe struct {
 	idle     int
 }
 
-func newSendsPendingProbe(t *testing.T, router *Router, threadID string) *sendsPendingProbe {
-	p := &sendsPendingProbe{t: t, router: router, threadID: threadID}
-	router.SetSendsPendingObserver(func(id string) {
-		if id != threadID {
-			return
-		}
-		answer := router.sendsPendingLocked(id)
-		p.mu.Lock()
-		p.marked = answer
-		if !answer {
-			p.idle++
-		}
-		p.mu.Unlock()
-	})
-	return p
+// newSendsPendingRouter is newTestRouter with thread t1 and a probe of
+// its SendsPending marks.
+func newSendsPendingRouter(t *testing.T) (*Router, *store.Store, *sendsPendingProbe) {
+	t.Helper()
+	p := &sendsPendingProbe{t: t, threadID: "t1"}
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendsPendingChanged: p.mark})
+	p.router = router
+	createTestThread(t, st, "t1")
+	return router, st, p
+}
+
+// mark is the router's SendsPendingChanged observer.
+func (p *sendsPendingProbe) mark(id string) {
+	if id != p.threadID {
+		return
+	}
+	answer := p.router.sendsPendingLocked(id)
+	p.mu.Lock()
+	p.marked = answer
+	if !answer {
+		p.idle++
+	}
+	p.mu.Unlock()
 }
 
 // idleMarks is how many marks saw nothing pending.
@@ -65,9 +74,7 @@ func (p *sendsPendingProbe) step(label string, want bool) {
 }
 
 func TestSendsPendingFollowsTheFlushHandoff(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	probe := newSendsPendingProbe(t, router, "t1")
+	router, _, probe := newSendsPendingRouter(t)
 
 	entered := make(chan struct{})
 	releaseDispatch := make(chan struct{})
@@ -196,10 +203,8 @@ func TestSendsPendingClearsOnEveryExit(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router, st, _ := newTestRouter(t)
-			createTestThread(t, st, "t1")
+			router, st, probe := newSendsPendingRouter(t)
 			router.SetFlushDispatcher(func(string, []QueuedFlushItem) {})
-			probe := newSendsPendingProbe(t, router, "t1")
 			tc.setup(router, st)
 			probe.step("pending", true)
 			tc.exit(t, router, st)
@@ -256,9 +261,7 @@ func TestSendsPendingFollowsFailedTransitionRollbacks(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router, st, _ := newTestRouter(t)
-			createTestThread(t, st, "t1")
-			probe := newSendsPendingProbe(t, router, "t1")
+			router, st, probe := newSendsPendingRouter(t)
 			tc.run(t, router, st)
 			probe.step("rolled back", true)
 			if tc.staysBusy && probe.idleMarks() != 0 {

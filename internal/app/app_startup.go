@@ -778,19 +778,15 @@ func (a *App) initObservability(ctx context.Context, dbDir string) error {
 func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 	telemetryMetrics := a.telemetry.Metrics()
 
-	r := a.newTriageRouter(st)
-	r.SetTelemetry(a.lifeCtx(), a.telemetry.Tracer(), triage.TurnMetrics{
+	cfg := a.triageRouterConfig(st)
+	cfg.Telemetry = &triage.RouterTelemetry{Ctx: a.lifeCtx(), Tracer: a.telemetry.Tracer(), Metrics: triage.TurnMetrics{
 		TurnsStarted:      telemetryMetrics.TurnsStarted,
 		TurnsCompleted:    telemetryMetrics.TurnsCompleted,
 		TurnsErrored:      telemetryMetrics.TurnsErrored,
 		ItemsPersisted:    telemetryMetrics.ItemsPersisted,
 		PayloadsPersisted: telemetryMetrics.PayloadsPersisted,
-	})
-	// Flush-queue callbacks: drain queued user messages at provider
-	// boundaries and record message anchors once the provider echo
-	// confirms the deferred user row. See app_flush_queue.go.
-	a.configureTriageQueueCallbacksOn(r)
-	a.setTriageRouter(r)
+	}}
+	a.setTriageRouter(triage.NewRouter(cfg))
 	a.settlePriorInstance()
 	// Put back into the composer every message the previous process had
 	// queued and never delivered. Here, beside the other crash sweeps and

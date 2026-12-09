@@ -117,8 +117,7 @@ type claimFixture struct {
 func newClaimFixture(t *testing.T) *claimFixture {
 	t.Helper()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
-	f.app.triageRouter().SetPromptRouter(f.app.routeWorkerPrompt)
+	resumeFlushDispatch(f.app)
 	f.bus.mu.Lock()
 	f.bus.tap = f.app.tapWorkerPrompt
 	f.bus.mu.Unlock()
@@ -653,7 +652,7 @@ func TestAMessageForAClaimedThreadIsQueuedAndWaitsForTheDecision(t *testing.T) {
 					f.settle(t)
 					after := f.restart(t)
 					after.holdCallerSession()
-					after.app.configureTriageQueueCallbacks()
+					resumeFlushDispatch(after.app)
 					after.app.releaseUndecidedDeletes()
 					after.app.restoreDurableFlushQueueAtBoot()
 					untouched(t, after.app, f.caller.ID)

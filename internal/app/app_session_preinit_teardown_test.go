@@ -29,7 +29,7 @@ func preinitNotFound() string {
 
 func (f *workflowResumeFixture) queueForTheStart() {
 	f.t.Helper()
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.app.triageRouter().RegisterQueueItem(f.thread.ID, triage.QueuedFlushItem{
 		ID: "queue:preinit", Message: preinitQueued, Payload: json.RawMessage(`{}`), EnqueuedAt: 10, NoRow: true,
 	})

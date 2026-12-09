@@ -753,8 +753,7 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 	app, dbPath := newTestAppWithStorePath(t)
 	rec := &emitRecorder{}
 	app.setTestEmitHook(rec.capture)
-	app.setTriageRouter(triage.NewRouter(app.store, rec.captureChannel))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: rec.captureChannel})))
 	d := reviewDispatch{app: app, rec: rec, dbPath: dbPath, logPath: filepath.Join(t.TempDir(), "stdin.log")}
 	d.thread = testThread(name)
 	d.thread.Provider = string(provider.Claude)
@@ -1199,7 +1198,7 @@ func TestSessionDeathRestoresTheTextWithoutItsReviewComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	rebooted := newTestAppAtStorePath(t, d.dbPath)
-	rebooted.setTriageRouter(triage.NewRouter(rebooted.store, func(eventchan.Event) {}))
+	rebooted.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: rebooted.store, Emit: func(eventchan.Event) {}}))
 	rebooted.settlePriorInstance()
 	wantRestored(rebooted, "after a boot")
 }

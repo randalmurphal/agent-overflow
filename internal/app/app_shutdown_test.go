@@ -103,7 +103,7 @@ func newFullyWiredTestApp(t *testing.T) (*App, *shutdownRecorder) {
 	app.telemetry = tel
 	// The triage router does not expose in-flight work today; Shutdown
 	// still dispatches drainTriage under a timeout and records the step.
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	// gitwatch.Manager has no real watchers in this test (no Subscribe
 	// calls), but Close() still records the "close gitwatch" step, so
 	// we wire it for parity with production.
@@ -767,7 +767,7 @@ func TestShutdownCancelsBlockedUpdaterRPCOverTransport(t *testing.T) {
 //     worker and releases triage's flush claim (dropping count from 1 to 0).
 func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	app, _ := newFullyWiredTestApp(t)
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "flush-shutdown-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -875,7 +875,7 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 // to a closed SQLite store.
 func TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock(t *testing.T) {
 	app, _ := newFullyWiredTestApp(t)
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "restore-lock-shutdown-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -949,8 +949,7 @@ func TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock(t *testing.T)
 func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-direct-cancel-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1040,8 +1039,7 @@ func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
 // leaving the durable queue row intact and causing zero post-close store writes.
 func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "stale-handoff-mutlock-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1136,8 +1134,7 @@ func TestShutdownCancelsRestoreStaleFlushHandoffBlockedOnMutationLock(t *testing
 func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-contended-direct-cancel-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1229,8 +1226,7 @@ func TestShutdownMarksContendedCancelledDirectSendForBootRestore(t *testing.T) {
 func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-discarded-direct-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1309,8 +1305,7 @@ func TestShutdownMarksDiscardedDirectSendForBootRestore(t *testing.T) {
 // Shutdown so they exit before store.Close() instead of touching SQLite late.
 func TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock(t *testing.T) {
 	app, _ := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-death-restore-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1367,8 +1362,7 @@ func TestShutdownJoinsAndCancelsSessionDeathRestoreBlockedOnLock(t *testing.T) {
 func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-turn1-before-turn2-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1468,8 +1462,7 @@ func TestShutdownRecoversTurn1CancelledDirectSendEvenWhenTurn2Exists(t *testing.
 // when the thread's mutation lock is held across Shutdown.
 func TestShutdownCancelsReconnectDeadSessionBlockedOnMutationLock(t *testing.T) {
 	app, _ := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-reconnect-mutlock-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1544,14 +1537,13 @@ func TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose
 		triageErrMu   sync.Mutex
 		triageErrMsgs []string
 	)
-	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 		if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
 			triageErrMu.Lock()
 			triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
 			triageErrMu.Unlock()
 		}
-	}))
-	app.configureTriageQueueCallbacks()
+	}})))
 
 	thread := store.Thread{
 		ID: "shutdown-active-restore-join-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1766,14 +1758,13 @@ func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(
 				triageErrMu   sync.Mutex
 				triageErrMsgs []string
 			)
-			app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+			app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 				if strings.Contains(fmt.Sprint(evt.Data()), "Could not restore") || strings.Contains(fmt.Sprint(evt.Data()), "database is closed") {
 					triageErrMu.Lock()
 					triageErrMsgs = append(triageErrMsgs, fmt.Sprintf("%s: %+v", evt.Name(), evt.Data()))
 					triageErrMu.Unlock()
 				}
-			}))
-			app.configureTriageQueueCallbacks()
+			}})))
 
 			thread := store.Thread{
 				ID: "shutdown-active-" + tc.name + "-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -1892,8 +1883,7 @@ func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(
 func TestCancelledDirectSendSurvivesRefusedDraftWriteBeforeLaterTurnOnReopen(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "refused-draft-turn1-direct-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2019,7 +2009,7 @@ func (s *shutdownStubProviderSession) Close() error {
 func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 	// Do NOT auto-spawn restore goroutine on Handle so both items enter
 	// undeliveredSends together in one batch for restoreUndeliveredSends.
 
@@ -2131,8 +2121,7 @@ func TestDoubleFailureRetainsSingleOwnerAndRestoresOnce(t *testing.T) {
 func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "refused-draft-redispatch-shutdown-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2247,8 +2236,7 @@ func TestRefusedDraftWriteRequeuedDirectSendSurvivesBlockedRedispatchShutdown(t 
 func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "shutdown-join-accepted-settle-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2403,7 +2391,7 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 		t.Run(tc.name, func(t *testing.T) {
 			app, dbPath := newTestAppWithStorePath(t)
 			app.appCtx, app.appCancel = context.WithCancel(context.Background())
-			app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+			app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 			thread := store.Thread{
 				ID: "double-fail-" + tc.name + "-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2493,8 +2481,7 @@ func TestDoubleFailureSurvivesRestartAndPreInitTeardownAndRestoresOnce(t *testin
 func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "eager-persist-fail-direct-retry-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2632,8 +2619,7 @@ func TestEagerPersistFailureDuringActiveClaudeTurnPreservesPromotedDirectSendOnc
 func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "promoted-empty-sendid-death-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -2743,8 +2729,7 @@ func TestPromotedEmptySendIDDirectSendSessionDeathBeforeEchoRestoresOnce(t *test
 func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleRestoresOnce(t *testing.T) {
 	app, dbPath := newTestAppWithStorePath(t)
 	app.appCtx, app.appCancel = context.WithCancel(context.Background())
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 
 	thread := store.Thread{
 		ID: "promoted-retry-crash-dedupe-thread", ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
@@ -3847,7 +3832,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
 
 		app, dbPath := newTestAppWithStorePath(t)
-		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+		app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 
 		const threadID = "thread-restore-oblig-shutdown"
@@ -4045,7 +4030,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
 
 		app, dbPath := newTestAppWithStorePath(t)
-		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+		app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.setStartSessionFn(func(string) error { return nil })
 		holdFlushQueue(app)
@@ -4194,7 +4179,7 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 	t.Run("restore_teardown_handoff_flushes_retargeted_request_to_idle_successor", func(t *testing.T) {
 		app, _ := newTestAppWithStorePath(t)
-		app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+		app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		t.Cleanup(app.appCancel)
 		app.setStartSessionFn(func(string) error { return nil })

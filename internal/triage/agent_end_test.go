@@ -307,7 +307,7 @@ func TestSessionDiedReportsAFailedBackgroundSettle(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	router := NewRouter(st, func(eventchan.Event) {})
+	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
 	parkHandle(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 1})
@@ -415,10 +415,11 @@ func TestAgentEndSettlesARowItsStopIsSettling(t *testing.T) {
 			// whole text leaves them to the settle.
 			deltas []string
 			// stopAndEnd runs the stop of the agent's text with the end
-			// landing inside its settle.
-			stopAndEnd func(t *testing.T, router *Router, turnIndex int, end func())
+			// landing inside its settle. hold observes the router's
+			// settles and holds nothing until attached.
+			stopAndEnd func(t *testing.T, router *Router, hold *blockSettleHold, turnIndex int, end func())
 		}{
-			{"before the stop's flush", []string{head, tail}, func(t *testing.T, router *Router, turnIndex int, end func()) {
+			{"before the stop's flush", []string{head, tail}, func(t *testing.T, router *Router, _ *blockSettleHold, turnIndex int, end func()) {
 				// The stop's two halves (settleStreamingTextAsync).
 				block, taken := router.takeActiveTextBlock("t1", turnIndex, "tu-a", "")
 				if !taken {
@@ -429,8 +430,8 @@ func TestAgentEndSettlesARowItsStopIsSettling(t *testing.T) {
 					t.Fatal(err)
 				}
 			}},
-			{"between the stop's read and write", []string{text}, func(t *testing.T, router *Router, _ int, end func()) {
-				hold := newBlockSettleHold(t, router)
+			{"between the stop's read and write", []string{text}, func(t *testing.T, router *Router, hold *blockSettleHold, _ int, end func()) {
+				hold.attach(t, router)
 				if err := router.Handle(provider.ProviderEvent{
 					Kind: provider.EventContentBlockStop, ThreadID: "t1", ParentToolUseID: "tu-a",
 					Meta: json.RawMessage(`{"blockType":"text"}`), Timestamp: time.Now(),
@@ -448,8 +449,11 @@ func TestAgentEndSettlesARowItsStopIsSettling(t *testing.T) {
 			}},
 		} {
 			t.Run(end.name+"/"+order.name, func(t *testing.T) {
-				router, st, emissions := newTestRouter(t)
-				router.SetCodeSpanEnricher(func(string) json.RawMessage { return json.RawMessage(`{"spans":1}`) })
+				hold := newBlockSettleHold()
+				router, st, emissions := newTestRouterWith(t, storetest.Clone(t), RouterConfig{
+					CodeSpans:        func(string) json.RawMessage { return json.RawMessage(`{"spans":1}`) },
+					AssistantTextEnd: hold.end,
+				})
 				createWorkspaceThread(t, st, "t1", "src/foo.ts")
 				parkHandle(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 1})
 				parkLaunchAgent(t, router, "t1", "tu-a", "task-a", "")
@@ -463,7 +467,7 @@ func TestAgentEndSettlesARowItsStopIsSettling(t *testing.T) {
 				id := texts[0].ID
 
 				emissions.reset()
-				order.stopAndEnd(t, router, texts[0].TurnIndex, func() {
+				order.stopAndEnd(t, router, hold, texts[0].TurnIndex, func() {
 					end.run(t, router)
 					if !router.hasActiveStreamingItem("t1") || scopeStreams(router, "t1", "tu-a") != 1 {
 						t.Fatal("the end released the count the stop's settle holds until it finishes")

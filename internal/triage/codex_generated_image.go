@@ -45,21 +45,6 @@ type GeneratedImage struct {
 // the row anyway, in `errored` status, carrying the reason.
 type GeneratedImageImporter func(threadID, savedPath string) (GeneratedImage, error)
 
-// SetGeneratedImageImporter installs the app-owned importer. Nil (a test
-// router, an app that has not finished booting) means generated-image rows
-// are not written at all; the tool row still renders its own lifecycle.
-func (r *Router) SetGeneratedImageImporter(importer GeneratedImageImporter) {
-	r.generatedImageMu.Lock()
-	r.generatedImageImporter = importer
-	r.generatedImageMu.Unlock()
-}
-
-func (r *Router) generatedImageImport() GeneratedImageImporter {
-	r.generatedImageMu.Lock()
-	defer r.generatedImageMu.Unlock()
-	return r.generatedImageImporter
-}
-
 // GeneratedImageItemID is the row's deterministic id, derived from the tool
 // row it follows. Deterministic because that is what makes the import
 // idempotent: a replayed `item/completed` upserts the same row and the
@@ -142,7 +127,7 @@ func (r *Router) persistCodexGeneratedImage(evt provider.ProviderEvent) error {
 	if providerName != string(provider.Codex) && providerName != string(provider.Agy) {
 		return nil
 	}
-	importer := r.generatedImageImport()
+	importer := r.generatedImageImporter
 	if importer == nil {
 		return nil
 	}

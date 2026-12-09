@@ -23,7 +23,7 @@ import (
 func TestTheDispatcherStartsNoFencedThread(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	var mu sync.Mutex
 	starts := map[string]int{}
 	f.app.setStartSessionFn(func(threadID string) error {

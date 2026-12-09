@@ -63,7 +63,7 @@ func newClaudeStopFixture(t *testing.T, refused string) (*agentKillFixture, stri
 func newClaudeStopFixtureEmitting(t *testing.T, refused string, emit func(eventchan.Event)) (*agentKillFixture, string) {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, emit))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: emit}))
 	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-sonnet-4-6", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)

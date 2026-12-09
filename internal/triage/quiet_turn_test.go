@@ -10,15 +10,17 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
-// quietTurnRouter is a router whose classifier names every top-level turn
-// of t1 quiet when quiet is set, and a thread t1 read up to now.
-func quietTurnRouter(t *testing.T, quiet bool) (*Router, *store.Store, *emissionLog, int64) {
+// quietTurnRouter is a router with cfg's dependencies whose classifier
+// names every top-level turn of t1 quiet when quiet is set, and a thread
+// t1 read up to now.
+func quietTurnRouter(t *testing.T, quiet bool, cfg RouterConfig) (*Router, *store.Store, *emissionLog, int64) {
 	t.Helper()
-	router, st, emissions := newTestRouter(t)
+	cfg.QuietTurn = func(threadID string, _ int) bool { return quiet && threadID == "t1" }
+	router, st, emissions := newTestRouterWith(t, storetest.Clone(t), cfg)
 	createTestThread(t, st, "t1")
-	router.SetQuietTurnClassifier(func(threadID string, _ int) bool { return quiet && threadID == "t1" })
 	if _, _, err := st.MarkThreadReadNow(context.Background(), "t1"); err != nil {
 		t.Fatalf("mark t1 read: %v", err)
 	}
@@ -53,7 +55,7 @@ func completedEvents(emissions *emissionLog) []TurnCompletedEvent {
 // and read past its completion, announces the row before the event, and
 // the event says it was quiet.
 func TestQuietTurnKeepsAReadThreadReadAndInPlace(t *testing.T) {
-	router, st, emissions, updatedAt := quietTurnRouter(t, true)
+	router, st, emissions, updatedAt := quietTurnRouter(t, true, RouterConfig{})
 	completeAt := time.Now().UnixMilli() + 10_000
 	runTurn(t, router, completeAt-1_000, completeAt, normalTurnCompleteMeta())
 
@@ -99,7 +101,7 @@ func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 		{name: "a tick whose result carried an error", quiet: true, meta: &provider.WireTurnCompleteMeta{StopReason: "end_turn", ErrorMessage: "boom"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router, st, emissions, _ := quietTurnRouter(t, tc.quiet)
+			router, st, emissions, _ := quietTurnRouter(t, tc.quiet, RouterConfig{})
 			before, err := st.GetThread("t1")
 			if err != nil {
 				t.Fatal(err)
@@ -130,7 +132,7 @@ func TestTurnsThatAreNotQuietStayActivity(t *testing.T) {
 // ExitPlanMode resume) is one turn with a later round: the round advances
 // the turn's completion and keeps the thread read past it.
 func TestQuietTurnLaterRoundStaysRead(t *testing.T) {
-	router, st, emissions, updatedAt := quietTurnRouter(t, true)
+	router, st, emissions, updatedAt := quietTurnRouter(t, true, RouterConfig{})
 	first := time.Now().UnixMilli() + 10_000
 	runTurn(t, router, first-1_000, first, &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
 	second := first + 5_000
@@ -200,7 +202,7 @@ func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
 // A tick that failed is the user's to read even when a later round of it
 // ends cleanly: the later round does not read the failure for them.
 func TestQuietLaterRoundLeavesAnEarlierFailureUnread(t *testing.T) {
-	router, st, emissions, _ := quietTurnRouter(t, true)
+	router, st, emissions, _ := quietTurnRouter(t, true, RouterConfig{})
 	before, err := st.GetThread("t1")
 	if err != nil {
 		t.Fatal(err)
@@ -265,13 +267,12 @@ func TestDeliveriesNameWhatEachTurnTookIn(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			router, _, _, _ := quietTurnRouter(t, false)
 			var got []SendDelivery
-			router.SetSendDeliveredHook(func(_ string, d SendDelivery) {
+			router, _, _, _ := quietTurnRouter(t, false, RouterConfig{SendDelivered: func(_ string, d SendDelivery) {
 				if !d.AwaitingTurn {
 					got = append(got, d)
 				}
-			})
+			}})
 			handleAll(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", Timestamp: time.Now()})
 			now := time.Now().UnixMilli()
 			if err := router.PersistItem(store.Item{

@@ -515,9 +515,9 @@ const (
 
 // PendingSendTurn reports where the send whose row is aoItemID stands, and
 // for a claimed one the turn that took it. It is how a reader learns the
-// turn of a send whose delivery was never reported (SetSendDeliveredHook): a
-// provider that opens the message's turn and never echoes the message. It
-// waits out a confirmation in progress.
+// turn of a send whose delivery was never reported
+// (RouterConfig.SendDelivered): a provider that opens the message's turn
+// and never echoes the message. It waits out a confirmation in progress.
 func (r *Router) PendingSendTurn(threadID, aoItemID string) (int, PendingSendState) {
 	anchor := r.flushAnchor(threadID)
 	anchor.Lock()
@@ -1235,9 +1235,7 @@ func (r *Router) PromoteQuietFlushSends(threadID string, tok FlushStampToken) []
 		return nil
 	}
 
-	r.mu.Lock()
 	confirmedHook := r.flushUserTextConfirmed
-	r.mu.Unlock()
 
 	promoted := make([]store.Item, 0, len(ids))
 	for _, id := range ids {

@@ -211,7 +211,7 @@ func TestFollowExitWorktreeRemoveReattachesSiblingThreads(t *testing.T) {
 		f.rows.hook(name, data)
 		events.capture(name, data)
 	})
-	f.app.setTriageRouter(triage.NewRouter(f.app.store, f.app.emit))
+	f.app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: f.app.store, Emit: f.app.emit}))
 	worktree := f.cliWorktree(t, "feature-z")
 	moved := f.thread
 	moved.WorkspacePath, moved.WorktreePath, moved.Branch = worktree, worktree, "worktree-feature-z"

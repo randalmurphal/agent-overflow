@@ -27,7 +27,7 @@ type promptRouteFixture struct {
 func newPromptRouteFixture(t *testing.T) *promptRouteFixture {
 	t.Helper()
 	f := &promptRouteFixture{routes: map[string]string{}, announced: map[string][]string{}}
-	f.router = NewRouter(nil, func(evt eventchan.Event) {
+	f.router = NewRouter(RouterConfig{Emit: func(evt eventchan.Event) {
 		data := evt.Data()
 		var requestID string
 		var route *provider.PromptRoute
@@ -52,15 +52,14 @@ func newPromptRouteFixture(t *testing.T) *promptRouteFixture {
 		f.mu.Lock()
 		f.announced[requestID] = append(f.announced[requestID], to)
 		f.mu.Unlock()
-	})
-	f.router.SetPromptRouter(func(threadID string) *provider.PromptRoute {
+	}, PromptRoute: func(threadID string) *provider.PromptRoute {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		if to := f.routes[threadID]; to != "" {
 			return &provider.PromptRoute{ThreadID: to, Title: to}
 		}
 		return nil
-	})
+	}})
 	return f
 }
 
@@ -237,7 +236,7 @@ func TestAClientIsToldEachPromptsOccurrence(t *testing.T) {
 	t.Parallel()
 	var mu sync.Mutex
 	var announced []string
-	router := NewRouter(nil, func(evt eventchan.Event) {
+	router := NewRouter(RouterConfig{Emit: func(evt eventchan.Event) {
 		_, data := evt.Name(), evt.Data()
 		raw, err := json.Marshal(data)
 		if err != nil {
@@ -247,7 +246,7 @@ func TestAClientIsToldEachPromptsOccurrence(t *testing.T) {
 		mu.Lock()
 		announced = append(announced, string(raw))
 		mu.Unlock()
-	})
+	}})
 	f := &promptRouteFixture{router: router, routes: map[string]string{}, announced: map[string][]string{}}
 	f.approval(t, "worker", "approve", "")
 	f.question(t, "worker", "ask", "")

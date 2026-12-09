@@ -70,7 +70,7 @@ func TestAWakeReturnedBecauseTheCallerCannotStartReadsDraft(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	caller := f.caller.ID
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	f.app.setStartSessionFn(func(threadID string) error {
 		if threadID == caller {
 			return errors.New("the session cannot start")
@@ -121,7 +121,7 @@ func TestAWakeClaudeCancelledUnrunReadsDraft(t *testing.T) {
 	f := newRequestFixture(t)
 	f.mockClaude(t, "noted")
 	token := f.queuedWake(t, "the lint is clean")
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	caller := f.caller.ID
 	rows := durableQueueRows(t, f.app, caller)
 	if len(rows) != 1 {

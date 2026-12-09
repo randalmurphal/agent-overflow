@@ -44,7 +44,7 @@ func TestEmitWireErrorToThreadRespectsStoppedGate(t *testing.T) {
 	if err := app.store.CreateThread(testThread("thread-stopped")); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 
 	app.triageRouter().CleanupThread("thread-stopped")
 
@@ -102,7 +102,7 @@ func TestRouteErrorToThreadEmitsTheErrorNotice(t *testing.T) {
 	}
 
 	notices := make(chan triage.ThreadErrorNoticeEvent, 4)
-	app.setTriageRouter(triage.NewRouter(app.store, func(ev eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(ev eventchan.Event) {
 		name, data := ev.Name(), ev.Data()
 		if name != eventchan.ThreadErrorNotice {
 			return
@@ -113,7 +113,7 @@ func TestRouteErrorToThreadEmitsTheErrorNotice(t *testing.T) {
 			return
 		}
 		notices <- evt
-	}))
+	}}))
 
 	app.emitErrorToThread("thread-notice", "reconnect failed: binary not found")
 

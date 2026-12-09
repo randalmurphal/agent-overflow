@@ -54,11 +54,11 @@ func TestHistoryReadsCoverEmittedDeltas(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			app := newTestAppWithStore(t)
 			var deltas []triage.ItemStreamEvent
-			app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+			app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 				if stream, ok := evt.Data().(triage.ItemStreamEvent); ok && stream.Action == "delta" {
 					deltas = append(deltas, stream)
 				}
-			}))
+			}}))
 			thread := testThread("thread-stream-read")
 			if err := app.store.CreateThread(thread); err != nil {
 				t.Fatalf("CreateThread: %v", err)
@@ -104,11 +104,11 @@ func TestSyncThreadWindowRowEndsWhereTheNextDeltaStarts(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	var deltas []triage.ItemStreamEvent
-	app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 		if stream, ok := evt.Data().(triage.ItemStreamEvent); ok && stream.Action == "delta" {
 			deltas = append(deltas, stream)
 		}
-	}))
+	}}))
 	thread := testThread("thread-stream-window")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)

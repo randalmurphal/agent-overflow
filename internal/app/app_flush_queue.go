@@ -96,48 +96,49 @@ type QueueRestoredEvent struct {
 	UserItemIDs  []string `json:"userItemIds"`
 }
 
-func (a *App) configureTriageQueueCallbacks() {
-	a.configureTriageQueueCallbacksOn(a.triageRouter())
+// triageRouterConfig is everything the App's triage router over st is
+// built with: its emit funnel, the shared thread announcer, every
+// observer and the flush-queue callbacks. Every router the App runs is
+// built from it, so none can miss a dependency.
+func (a *App) triageRouterConfig(st *store.Store) triage.RouterConfig {
+	highlight := a.highlightService()
+	return a.withTriageQueue(triage.RouterConfig{
+		Store:                st,
+		Emit:                 a.emitWithReplay(),
+		Announcer:            a.threadAnnouncer(),
+		AssistantTextDelta:   highlight.ObserveAssistantTextDelta,
+		AssistantTextEnd:     highlight.EndAssistantText,
+		DiffPayloadPersisted: a.observeDiffPayloadPersisted,
+		CommandSettled:       a.observeCommandSettled,
+		UnsavedRows:          unsavedRowSink{app: a},
+		CodeSpans:            a.buildPersistedCodeSpans,
+		GeneratedImages:      a.importCodexGeneratedImage,
+		PromptRoute:          a.routeWorkerPrompt,
+		QuietTurn:            a.agentTurnIsTick,
+	})
 }
 
-func (a *App) configureTriageQueueCallbacksOn(r *triage.Router) {
-	if r == nil {
-		return
-	}
-	r.SetFlushDispatcher(a.enqueueFlushDispatch)
-	r.SetFlushUserTextConfirmedHook(func(threadID string, item store.Item) {
-		a.recordMessageAnchor(item)
-	})
-	r.SetFlushSendConsumedHook(a.confirmOwnedDeliveries)
-	r.SetSendDeliveredHook(a.onSendDelivered)
-	r.SetSendsPendingObserver(a.markSendsPendingDirty)
+// withTriageQueue returns cfg with the App's flush-queue callbacks: drain
+// queued user messages at provider boundaries, record message anchors once
+// the provider echo confirms a deferred user row, and follow what the
+// provider delivered, consumed or cancelled.
+func (a *App) withTriageQueue(cfg triage.RouterConfig) triage.RouterConfig {
+	cfg.FlushDispatcher = a.enqueueFlushDispatch
+	cfg.FlushUserTextConfirmed = func(_ string, item store.Item) { a.recordMessageAnchor(item) }
+	cfg.FlushSendConsumed = a.confirmOwnedDeliveries
+	cfg.SendDelivered = a.onSendDelivered
+	cfg.SendsPendingChanged = a.markSendsPendingDirty
 	// A turn opening is memory until its row commits: a decision on rest
 	// under way learns of it at the mark.
-	r.SetTurnOpeningObserver(a.noteThreadRestChange)
-	r.SetSendUndeliveredHook(func(threadID string) {
+	cfg.TurnOpening = a.noteThreadRestChange
+	cfg.SendUndelivered = func(threadID string) {
 		// Off the provider event worker: the restore takes the thread
 		// action lock, which an interrupt holds while it waits on this
 		// worker for its ack. Tracked on flushDispatch.wg so shutdown
 		// refuses new restores and joins in-flight ones before SQLite closes.
 		a.flushDispatch.wg.Go(func() { a.restoreUndeliveredSends(threadID) })
-	})
-}
-
-// newTriageRouter constructs the triage router with every App-owned
-// observer wired. ALL construction sites must route through this —
-// a router built bare would silently drop the streaming observers.
-func (a *App) newTriageRouter(st *store.Store) *triage.Router {
-	r := triage.NewRouter(st, a.emitWithReplay())
-	r.SetThreadAnnouncer(a.threadAnnouncer())
-	r.SetAssistantTextObservers(a.highlightService().ObserveAssistantTextDelta, a.highlightService().EndAssistantText)
-	r.SetDiffPayloadObserver(a.observeDiffPayloadPersisted)
-	r.SetCommandSettledObserver(a.observeCommandSettled)
-	r.SetCodeSpanEnricher(a.buildPersistedCodeSpans)
-	r.SetGeneratedImageImporter(a.importCodexGeneratedImage)
-	r.SetPromptRouter(a.routeWorkerPrompt)
-	r.SetQuietTurnClassifier(a.agentTurnIsTick)
-	r.SetUnsavedRowObserver(unsavedRowSink{app: a})
-	return r
+	}
+	return cfg
 }
 
 // triageRouter returns the installed triage router, or nil before wiring.
@@ -161,9 +162,7 @@ func (a *App) ensureTriageRouter() {
 	if a.triagePtr.Load() != nil {
 		return
 	}
-	r := a.newTriageRouter(a.store)
-	a.configureTriageQueueCallbacksOn(r)
-	a.triagePtr.Store(r)
+	a.triagePtr.Store(triage.NewRouter(a.triageRouterConfig(a.store)))
 }
 
 func (a *App) enqueueFlushDispatch(threadID string, items []triage.QueuedFlushItem) {

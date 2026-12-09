@@ -90,7 +90,7 @@ product contract lives in
   `withdrawQueuedMessage`, dispatched by send-id root; any new root in
   `appSendIDRoots` needs an owner there.
 - Provider echoes confirm owner delivery marks via `confirmOwnedDeliveries` on
-  triage's `SetFlushSendConsumedHook`. Completions returned by session end are
+  triage's `RouterConfig.FlushSendConsumed`. Completions returned by session end are
   paced on `completionRedelivery`.
 - Messages Claude joined from user text and app parts are split by the
   recorded lengths (`agentmeta.JoinedPart`) so only user text goes back to the
@@ -101,14 +101,15 @@ product contract lives in
   requeues them whole.
 - Whether a turn was a tick comes from triage's delivery resolver
   (`SendDelivery.Members`, `noteAgentTurnIntake`). Triage queries
-  `SetQuietTurnClassifier` (`agentTurnIsTick`) on clean turn completion and
+  `RouterConfig.QuietTurn` (`agentTurnIsTick`) on clean turn completion and
   keeps tick turns out of thread activity and read state; `tapAgentWakeTurns`
-  maintains those marks on the emit funnel ahead of the notification tap.
+  maintains those marks on the emit funnel ahead of the notification tap
+  (`runEmitTaps`).
 
 ## Spawned-thread prompt routing and async questions
 
 A spawned thread's prompts are stamped with their route to its spawner by
-triage (`SetPromptRouter`), delivered and settled in `app_worker_prompts.go`,
+triage (`RouterConfig.PromptRoute`), delivered and settled in `app_worker_prompts.go`,
 and answered in `app_worker_prompts_answering.go` on one serial queue off the
 emit path so a resolution cannot overtake its delivery.
 

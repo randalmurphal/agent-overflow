@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 func TestRegisterAndConsumePendingSend_FIFO(t *testing.T) {
@@ -545,15 +546,13 @@ func TestHandleErrorClearsPendingSendByFailedProviderItemID(t *testing.T) {
 }
 
 func TestRetireFailedPendingSendByProviderItemIDRestoresFlushSend(t *testing.T) {
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-
 	var notified bool
-	router.SetSendUndeliveredHook(func(threadID string) {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendUndelivered: func(threadID string) {
 		if threadID == "t1" {
 			notified = true
 		}
-	})
+	}})
+	createTestThread(t, st, "t1")
 	router.RegisterPendingFlushSendWithExpectation("t1", "q-1", store.Item{
 		ID:        "user:1:flush:1",
 		ThreadID:  "t1",

@@ -116,7 +116,7 @@ func TestAutoSwitchRefusedClaudeTurnSwitchesAndContinues(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			app, bus := setupE2EApp(t)
-			app.configureTriageQueueCallbacks()
+			resumeFlushDispatch(app)
 			t.Cleanup(func() { app.flushDispatch.wg.Wait() })
 			rig := newAutoSwitchRig(t, app, string(provider.Claude), "first", "second")
 			rig.settings(t, map[string]any{"accountAutoContinue": autoContinue})
@@ -394,7 +394,7 @@ func TestAutoSwitchShutdownJoinsWithAWaitingThread(t *testing.T) {
 func TestAutoSwitchQueuedContinueCarriesRefusedSubagentDemandThroughFlush(t *testing.T) {
 	t.Parallel()
 	app, bus := setupE2EApp(t)
-	app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(app)
 	app.accountSwitchCheckInterval = 10 * time.Millisecond
 	t.Cleanup(func() { app.flushDispatch.wg.Wait() })
 

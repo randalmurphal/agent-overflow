@@ -384,7 +384,7 @@ func desktopApplicationOptions(title string) application.Options {
 // native viewport zoom items (Actual Size, Zoom In, Zoom Out). On darwin,
 // Wails installs DefaultApplicationMenu when no menu is set, and those items
 // claim Cmd+0, Cmd++, and Cmd+- in AppKit before WKWebView delivers them to
-// the frontend fontSize zoom handler (frontend/src/lib/utils/zoom.ts). Other
+// the frontend fontSize zoom handler (frontend/src/lib/stores/zoom.ts). Other
 // platforms keep no application menu because Linux renders one as an
 // in-window menu bar. Must run after application.New, which names AppMenu.
 func installDesktopMenu(menus applicationMenus, goos string) {

@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/usermessage"
 )
 
@@ -23,10 +25,12 @@ type turnDelivery struct {
 	turn    int
 }
 
-func recordDeliveries(router *Router) *deliveryLog {
+// newDeliveryRouter is newTestRouter with every send delivery recorded.
+func newDeliveryRouter(t *testing.T) (*Router, *store.Store, *deliveryLog) {
+	t.Helper()
 	log := &deliveryLog{}
-	router.SetSendDeliveredHook(log.record)
-	return log
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: log.record})
+	return router, st, log
 }
 
 // wantDelivered checks the deliveries with a named turn, in order. Rebinds
@@ -124,9 +128,8 @@ func pendingSendFor(t *testing.T, router *Router, itemID string) pendingSend {
 // through that turn's end, is claimed by the pickup's turn start, and is
 // delivered into that turn.
 func TestSendPickedUpAfterItsTurnIsDeliveredIntoTheTurnItOpens(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 	wantPendingSend(t, router, row.ID, "while turn 0 runs", 0, PendingSendWaiting)
@@ -149,9 +152,8 @@ func TestSendPickedUpAfterItsTurnIsDeliveredIntoTheTurnItOpens(t *testing.T) {
 
 // A message the provider drains into the running turn is delivered there.
 func TestSendDrainedIntoTheRunningTurnIsDeliveredThere(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 
@@ -167,9 +169,8 @@ func TestSendDrainedIntoTheRunningTurnIsDeliveredThere(t *testing.T) {
 // reported only as taken in, and no reserved turn is named for it.
 func TestSendConfirmedAtABoundaryIsDeliveredIntoTheTurnThatOpensNext(t *testing.T) {
 	t.Run("another send opens the turn", func(t *testing.T) {
-		router, st, _ := newTestRouter(t)
+		router, st, log := newDeliveryRouter(t)
 		createTestThread(t, st, "t1")
-		log := recordDeliveries(router)
 		startTurnZero(t, router)
 		first := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 		second := queueDuringTurnZero(t, router, 2, "send-2", "echo-2", 2)
@@ -195,9 +196,8 @@ func TestSendConfirmedAtABoundaryIsDeliveredIntoTheTurnThatOpensNext(t *testing.
 			turnDelivery{sendIDs: []string{"send-2"}, turn: 2})
 	})
 	t.Run("the provider opens the turn", func(t *testing.T) {
-		router, st, _ := newTestRouter(t)
+		router, st, log := newDeliveryRouter(t)
 		createTestThread(t, st, "t1")
-		log := recordDeliveries(router)
 		startTurnZero(t, router)
 		row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 		endOpenTurn(t, router)
@@ -219,9 +219,8 @@ func TestSendConfirmedAtABoundaryIsDeliveredIntoTheTurnThatOpensNext(t *testing.
 	// More sends than the merge ledger remembers: the fold declines, and
 	// every member is still delivered into the one turn that ran.
 	t.Run("more sends than a fold can prove", func(t *testing.T) {
-		router, st, _ := newTestRouter(t)
+		router, st, log := newDeliveryRouter(t)
 		createTestThread(t, st, "t1")
-		log := recordDeliveries(router)
 		startTurnZero(t, router)
 		const sends = MaxOutstandingFlushSends + 1
 		rows := make([]store.Item, 0, sends)
@@ -252,9 +251,14 @@ func TestSendConfirmedAtABoundaryIsDeliveredIntoTheTurnThatOpensNext(t *testing.
 // A confirmation that arrives after its turn closed names the turn that
 // took the send, not the turn a later waiting send reserved.
 func TestLateConfirmationDeliversIntoTheTurnThatTookTheSend(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	// The "nothing open" step records into a probe of its own.
+	log := &deliveryLog{}
+	var recording atomic.Pointer[deliveryLog]
+	recording.Store(log)
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: func(threadID string, delivery SendDelivery) {
+		recording.Load().record(threadID, delivery)
+	}})
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	first := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 	endOpenTurn(t, router)
@@ -273,8 +277,9 @@ func TestLateConfirmationDeliversIntoTheTurnThatTookTheSend(t *testing.T) {
 		// a provider whose `started` did not reach the router.
 		consumed := pendingSendFor(t, router, first.ID)
 		consumed.DeliveryReported = false
-		probe := recordDeliveries(router)
-		defer router.SetSendDeliveredHook(log.record)
+		probe := &deliveryLog{}
+		recording.Store(probe)
+		defer recording.Store(log)
 		router.reportSendsDelivered("t1", "", []*pendingSend{&consumed})
 		wantDelivered(t, probe, turnDelivery{sendIDs: []string{"send-1"}, turn: 1})
 		wantAwaiting(t, probe)
@@ -298,9 +303,8 @@ func TestLateConfirmationDeliversIntoTheTurnThatTookTheSend(t *testing.T) {
 // opened on its own) is not where the send is delivered when its echo then
 // arrives in a later turn.
 func TestSendTakenByAProviderStartedTurnIsDeliveredWhereItIsConfirmed(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 	endOpenTurn(t, router)
@@ -326,9 +330,8 @@ func TestSendTakenByAProviderStartedTurnIsDeliveredWhereItIsConfirmed(t *testing
 // A send the model started reading inside a turn is delivered into that
 // turn, whenever its confirmation arrives.
 func TestLateConfirmationDeliversIntoTheTurnTheSendStartedIn(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	first := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 	queueDuringTurnZero(t, router, 2, "send-2", "echo-2", 2)
@@ -346,9 +349,8 @@ func TestLateConfirmationDeliversIntoTheTurnTheSendStartedIn(t *testing.T) {
 // never the one running when `started` arrived. Its sender wrote the row at
 // that turn and binds to it there, so the delivery names no send id to bind.
 func TestDirectSendDrainedMidTurnOpensItsOwnTurn(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	now := time.Now().UnixMilli()
 	if err := router.PersistItem(store.Item{
@@ -374,9 +376,8 @@ func TestDirectSendDrainedMidTurnOpensItsOwnTurn(t *testing.T) {
 // A confirmation that is retried keeps the turn its first attempt named: the
 // first delivery is the only one, whatever the row carries by the retry.
 func TestRetriedConfirmationKeepsItsDelivery(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 	consumed := pendingSend{AOItemID: row.ID, TurnIndex: 1, QuietItem: &row, WrittenDuringTurn: 0, Shape: sendShapeFlush}
@@ -399,9 +400,8 @@ func TestRetriedConfirmationKeepsItsDelivery(t *testing.T) {
 // delivered once, at the turn start; a retry after the turn start reports
 // nothing more.
 func TestRetriedBoundaryConfirmationIsDeliveredAtTheTurnStart(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 	endOpenTurn(t, router)
@@ -446,9 +446,8 @@ func TestRetriedBoundaryConfirmationIsDeliveredAtTheTurnStart(t *testing.T) {
 // A queue-boundary merge delivers every member into the survivor's turn,
 // including a member whose own echo never arrived.
 func TestMergedSendsAreDeliveredIntoTheSurvivorsTurn(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	startTurnZero(t, router)
 	mergeFoldSend(t, router, "t1", "user:0:flush:1", "uuid-a", "first queued", nil, usermessage.Meta{SendID: "send-a"}, 0, 1)
 	mergeFoldSend(t, router, "t1", "user:0:flush:2", "uuid-b", "second queued", nil, usermessage.Meta{SendID: "send-b"}, 0, 2)
@@ -485,9 +484,8 @@ func TestMergedSendsAreDeliveredIntoTheSurvivorsTurn(t *testing.T) {
 // A row with no send id names no one to tell, and its delivery still says
 // the turn took in a message no send id names: a person's.
 func TestConfirmedSendWithoutASendIDIsAPersonsMessage(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	router, st, log := newDeliveryRouter(t)
 	createTestThread(t, st, "t1")
-	log := recordDeliveries(router)
 	settleTurnZero(t, router)
 	persistSendRow(t, router, "user:1", 1)
 	if err := router.Handle(openerInit(t, provider.TurnOpenerCommand)); err != nil {
@@ -505,16 +503,19 @@ func TestConfirmedSendWithoutASendIDIsAPersonsMessage(t *testing.T) {
 // A reader that finds no pending entry reads state the delivered hook has
 // already written: PendingSendTurn waits for a confirmation in progress.
 func TestPendingSendTurnWaitsForTheDeliveredHook(t *testing.T) {
-	router, st, _ := newTestRouter(t)
+	inHook, release := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{SendDelivered: func(string, SendDelivery) {
+		if armed.Load() {
+			close(inHook)
+			<-release
+		}
+	}})
 	createTestThread(t, st, "t1")
 	startTurnZero(t, router)
 	row := queueDuringTurnZero(t, router, 1, "send-1", "echo-1", 1)
 
-	inHook, release := make(chan struct{}), make(chan struct{})
-	router.SetSendDeliveredHook(func(string, SendDelivery) {
-		close(inHook)
-		<-release
-	})
+	armed.Store(true)
 	echoed := make(chan error, 1)
 	go func() { echoed <- router.Handle(echoOf(row, "echo-1")) }()
 	<-inHook

@@ -42,7 +42,7 @@ func newQueuedRequests(t *testing.T) *queuedRequests {
 	t.Helper()
 	f := newRequestFixture(t)
 	// The send-delivered hook is what tells the receipts which turn answers.
-	f.app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(f.app)
 	target, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
 	if err != nil {
 		t.Fatalf("create target thread: %v", err)

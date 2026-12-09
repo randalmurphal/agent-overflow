@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/tasktail"
@@ -27,7 +28,7 @@ import (
 // streams what the file gains as provider:background_task_output frames
 // until the watch is released, the connection drops, or the task ends.
 // The task's end is read off the tray delta the completion sibling
-// announces (noteBackgroundTrayForTail), the same frame that takes the
+// announces (tapBackgroundTaskTail), the same frame that takes the
 // row's running state away on the client.
 //
 // A watch reads only a running background COMMAND's file. An agent's
@@ -427,17 +428,21 @@ func backgroundTaskOutputOwner(state *transport.ConnState) string {
 	return fmt.Sprintf("conn:%p", state)
 }
 
-// noteBackgroundTrayForTail reads a tray delta for the launches it says
-// ended: a named launch with a completion row, or with no running launch
-// row at all, has left the running set, and its follow reads the file
-// once more and ends. A refresh frame names nothing. Only a tailer that
-// was built is consulted; a thread with no watch costs nothing here.
-func (a *App) noteBackgroundTrayForTail(data any) {
+// tapBackgroundTaskTail is the emit tap that reads a tray delta for the
+// launches it says ended: a named launch with a completion row, or with no
+// running launch row at all, has left the running set, and its follow
+// reads the file once more and ends. A refresh frame names nothing. Only a
+// tailer that was built is consulted; a thread with no watch costs nothing
+// here.
+func (a *App) tapBackgroundTaskTail(frame eventchan.Event) {
+	if frame.Name() != eventchan.ProviderBackgroundTray {
+		return
+	}
 	tailer := a.taskOutput.tailer.Load()
 	if tailer == nil {
 		return
 	}
-	evt, ok := data.(triage.BackgroundTrayEvent)
+	evt, ok := frame.Data().(triage.BackgroundTrayEvent)
 	if !ok || evt.Refresh || len(evt.LaunchIDs) == 0 {
 		return
 	}

@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/store/storetest"
 )
 
 // unechoedSendHarness drives one Claude thread through the wire order the
@@ -20,8 +21,8 @@ type unechoedSendHarness struct {
 	st     *store.Store
 }
 
-func newUnechoedSendHarness(t *testing.T) *unechoedSendHarness {
-	router, st, _ := newTestRouter(t)
+func newUnechoedSendHarness(t *testing.T, cfg RouterConfig) *unechoedSendHarness {
+	router, st, _ := newTestRouterWith(t, storetest.Clone(t), cfg)
 	createTestThread(t, st, "t1")
 	return &unechoedSendHarness{t: t, router: router, st: st}
 }
@@ -126,7 +127,7 @@ func (h *unechoedSendHarness) wantIdle() {
 // transcript record confirms it, the row lands at the head of its turn, and
 // the session is idle afterwards.
 func TestTurnOpenerWithoutEchoIsConfirmedByTranscriptRecord(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.directSend(0, "u-0", "hello")
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.echo("u-0")
@@ -144,7 +145,7 @@ func TestTurnOpenerWithoutEchoIsConfirmedByTranscriptRecord(t *testing.T) {
 // The echo of a send its transcript record already confirmed is a duplicate:
 // no second row, no injected-context row.
 func TestEchoAfterTranscriptRecordIsDeduplicated(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.queueWake(0, "user:flush:a", "u-a", "first")
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.transcriptRecord("u-a")
@@ -158,7 +159,7 @@ func TestEchoAfterTranscriptRecordIsDeduplicated(t *testing.T) {
 // A record naming no pending send (another session's prompt, a send this
 // router already confirmed) is never content.
 func TestUnmatchedTranscriptRecordWritesNothing(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.directSend(0, "u-0", "hello")
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.transcriptRecord("u-foreign")
@@ -173,7 +174,7 @@ func TestUnmatchedTranscriptRecordWritesNothing(t *testing.T) {
 // turns of their own instead of reopening its index, which reset that turn's
 // counters and overwrote its rows.
 func TestUnconfirmedSendOpensOnlyItsOwnTurn(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.queueWake(0, "user:flush:wake", "u-wake", "lost")
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.answer("answer to the wake")
@@ -199,7 +200,7 @@ func TestUnconfirmedSendOpensOnlyItsOwnTurn(t *testing.T) {
 func TestLifecycleBracketConfirmsSendWithNoOtherConfirmation(t *testing.T) {
 	for _, terminal := range []provider.CommandLifecycleState{provider.CommandCompleted, provider.CommandCancelled} {
 		t.Run(string(terminal), func(t *testing.T) {
-			h := newUnechoedSendHarness(t)
+			h := newUnechoedSendHarness(t, RouterConfig{})
 			h.queueWake(0, "user:flush:wake", "u-wake", "wake")
 			h.lifecycle("u-wake", provider.CommandQueued)
 			h.lifecycle("u-wake", provider.CommandStarted)
@@ -217,9 +218,8 @@ func TestLifecycleBracketConfirmsSendWithNoOtherConfirmation(t *testing.T) {
 // session lives on. It is never confirmed: it leaves the registry for the
 // undelivered list, the app is told once, and nothing lands in the timeline.
 func TestCancelledUnrunSendIsHandedToTheApp(t *testing.T) {
-	h := newUnechoedSendHarness(t)
 	signals := 0
-	h.router.SetSendUndeliveredHook(func(threadID string) { signals++ })
+	h := newUnechoedSendHarness(t, RouterConfig{SendUndelivered: func(threadID string) { signals++ }})
 	h.queueWake(0, "user:flush:wake", "u-wake", "wake")
 	h.lifecycle("u-wake", provider.CommandQueued)
 	h.lifecycle("u-wake", provider.CommandCancelled)
@@ -243,7 +243,7 @@ func TestCancelledUnrunSendIsHandedToTheApp(t *testing.T) {
 // A direct send retains no copy of its message, so its row is read when it
 // is retired: the restore needs it to delete the row and return the text.
 func TestCancelledUnrunDirectSendCarriesItsRow(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.directSend(0, "u-0", "typed")
 	h.lifecycle("u-0", provider.CommandQueued)
 	h.lifecycle("u-0", provider.CommandCancelled)
@@ -263,9 +263,8 @@ func TestCancelledUnrunDirectSendCarriesItsRow(t *testing.T) {
 // so one restore keeps queue order. A send whose turn a system/init already
 // claimed leaves no turn open once the session's death settles it.
 func TestDiscardedUnrunSendsJoinTheSessionEndDrain(t *testing.T) {
-	h := newUnechoedSendHarness(t)
 	signals := 0
-	h.router.SetSendUndeliveredHook(func(threadID string) { signals++ })
+	h := newUnechoedSendHarness(t, RouterConfig{SendUndelivered: func(threadID string) { signals++ }})
 	h.directSend(0, "u-0", "first")
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.queueWake(1, "user:flush:wake", "u-wake", "wake")
@@ -294,7 +293,7 @@ func TestDiscardedUnrunSendsJoinTheSessionEndDrain(t *testing.T) {
 // Stop drops queued messages; an unrun send waiting to be returned goes with
 // them.
 func TestCleanupDropsUnrunSends(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.queueWake(0, "user:flush:wake", "u-wake", "wake")
 	h.lifecycle("u-wake", provider.CommandQueued)
 	h.lifecycle("u-wake", provider.CommandCancelled)
@@ -308,7 +307,7 @@ func TestCleanupDropsUnrunSends(t *testing.T) {
 // still consumed by its transcript record, and the echo that follows is a
 // duplicate rather than new provider content.
 func TestRecordedSendWithNoRowDedupesItsEcho(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.router.RegisterPendingSendWithExpectation("t1", "user:0", 0, PendingSendExpectation{ProviderItemID: "u-0"})
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.transcriptRecord("u-0")
@@ -330,8 +329,7 @@ func TestRecordedSendWithNoRowDedupesItsEcho(t *testing.T) {
 // `started` is recorded on the send itself, so a full correlation map
 // cannot turn a delivered message into an unrun one.
 func TestStartedIsKeptWhenTheLifecycleMapIsFull(t *testing.T) {
-	h := newUnechoedSendHarness(t)
-	h.router.SetSendUndeliveredHook(func(threadID string) {})
+	h := newUnechoedSendHarness(t, RouterConfig{SendUndelivered: func(threadID string) {}})
 	for i := 0; i < maxCommandLifecycleEntriesPerThread; i++ {
 		h.lifecycle(fmt.Sprintf("other-%d", i), provider.CommandQueued)
 	}
@@ -351,7 +349,7 @@ func TestStartedIsKeptWhenTheLifecycleMapIsFull(t *testing.T) {
 // The ordinary order is untouched: when the record or echo confirmed the
 // send, the bracket's terminal frame finds nothing to do.
 func TestLifecycleBracketAfterConfirmationIsInert(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.queueWake(0, "user:flush:a", "u-a", "first")
 	h.lifecycle("u-a", provider.CommandQueued)
 	h.lifecycle("u-a", provider.CommandStarted)
@@ -370,7 +368,7 @@ func TestLifecycleBracketAfterConfirmationIsInert(t *testing.T) {
 // its own, the send takes the turn after it, and its confirmation opens
 // that turn and settles the wake's, so each turn's output stays in it.
 func TestDirectSendDrainedIntoProviderTurnOpensItsTurn(t *testing.T) {
-	h := newUnechoedSendHarness(t)
+	h := newUnechoedSendHarness(t, RouterConfig{})
 	h.directSend(0, "u-0", "start the background work")
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit})
 	h.echo("u-0")

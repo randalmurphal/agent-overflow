@@ -50,7 +50,7 @@ func newWatchFixture(t *testing.T) watchFixture {
 		rows.hook(name, data)
 		events.capture(name, data)
 	})
-	app.setTriageRouter(triage.NewRouter(app.store, app.emit))
+	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit}))
 	return watchFixture{app: app, repo: repo, project: project, rows: rows, events: events}
 }
 

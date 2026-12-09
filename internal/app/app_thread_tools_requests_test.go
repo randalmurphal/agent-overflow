@@ -2149,8 +2149,7 @@ func (f *requestFixture) restart(t *testing.T) *requestFixture {
 		}
 	})
 	app := &App{store: st, settings: f.app.settings}
-	app.setTriageRouter(triage.NewRouter(app.store, bus.emitChannel))
-	app.triageRouter().SetEventHook(bus.observeRouterEvent)
+	app.setTriageRouter(bus.triageRouter(app, app.routeWorkerPrompt))
 	app.providerDiscoveryCaches = f.app.providerDiscoveryCaches
 	app.textGenerationExecutor = f.app.textGenerationExecutor
 	app.keepAwakeApply = f.app.keepAwakeApply
@@ -2439,7 +2438,7 @@ func TestAWakeQueuedJustBeforeAnArchiveGoesBackToItsRequest(t *testing.T) {
 
 				unlock := f.app.threadLocks().Lock(f.caller.ID)
 				if live {
-					f.app.configureTriageQueueCallbacks()
+					resumeFlushDispatch(f.app)
 					// What the held start brings up once it lets go of the lock.
 					f.app.sessionManager().put(f.caller.ID, session{
 						Provider: string(provider.Codex),
@@ -2535,7 +2534,7 @@ func TestAWakeAStopDropsGoesBackToItsRequest(t *testing.T) {
 				sendID := threadWakeSendIDFor(token, tc.late)
 
 				unlock := f.app.threadLocks().Lock(f.caller.ID)
-				f.app.configureTriageQueueCallbacks()
+				resumeFlushDispatch(f.app)
 				f.app.sessionManager().put(f.caller.ID, session{
 					Provider: string(provider.Codex),
 					Token:    "tok",
@@ -2704,7 +2703,7 @@ func TestARevertReturnsOnlyTheAnswersAndCompletionsItsDropTook(t *testing.T) {
 			unlock := f.app.threadLocks().Lock(f.caller.ID)
 			if dispatched {
 				// With no dispatcher, triage keeps the queue.
-				f.app.configureTriageQueueCallbacks()
+				resumeFlushDispatch(f.app)
 			}
 			f.app.sessionManager().put(f.caller.ID, session{
 				Provider: string(provider.Codex),
@@ -3426,7 +3425,7 @@ func TestThreadStatusSaysTheQueuedMessageIsStillComing(t *testing.T) {
 		f.mockClaudeHoldingTheTurn(t, "starting on it")
 		// The production queue, which hands a message to a live session
 		// instead of holding it until the thread is started again.
-		f.app.configureTriageQueueCallbacks()
+		resumeFlushDispatch(f.app)
 		t.Cleanup(func() { f.app.flushDispatch.wg.Wait() })
 		// The caller is live and mid-turn, which is where every agent that
 		// calls thread_status is. Its queue hands the wake straight to the

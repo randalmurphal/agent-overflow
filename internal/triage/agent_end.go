@@ -98,10 +98,10 @@ func (r *Router) persistAgentEndLocked(item store.Item, payload *store.Payload, 
 		}
 	}
 	for _, row := range rows {
-		r.telemetry.Load().itemPersisted(row.Kind)
+		r.telemetry.itemPersisted(row.Kind)
 	}
 	if payload != nil {
-		r.telemetry.Load().payloadPersisted(payload.Kind)
+		r.telemetry.payloadPersisted(payload.Kind)
 	}
 	return true, errors.Join(streamErr, queueErr, requestErr, errors.Join(flushErrs...))
 }

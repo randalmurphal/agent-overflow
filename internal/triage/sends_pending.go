@@ -42,16 +42,6 @@ func (r *Router) sendsPendingLocked(threadID string) bool {
 	return false
 }
 
-// SetSendsPendingObserver wires the callback told that threadID's
-// SendsPending answer may have changed. It runs under r.mu, after the
-// change, so it must not block or call back into the router; reading
-// SendsPending once the lock is free observes the change.
-func (r *Router) SetSendsPendingObserver(fn func(threadID string)) {
-	r.mu.Lock()
-	r.sendsPendingChanged = fn
-	r.mu.Unlock()
-}
-
 // noteSendsPendingLocked reports a mutation of an input SendsPending
 // reads: the flush queue, the claimed batch, or the pending-send list.
 // Every writer of those fields calls it while still holding r.mu.

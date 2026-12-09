@@ -16,6 +16,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/prthread"
@@ -210,9 +211,13 @@ func (a *App) observeOpenPR(obs gitops.OpenPRObservation) {
 	c.signalLocked()
 }
 
-// wakeMergedPRCleanup asks the worker for an act pass when a merged pull
-// request is waiting for its threads to go idle. Called when a turn ends.
-func (a *App) wakeMergedPRCleanup() {
+// tapMergedPRCleanup is the emit tap: a turn's end asks the worker for an
+// act pass when a merged pull request is waiting for its threads to go
+// idle. A flag read unless one is.
+func (a *App) tapMergedPRCleanup(evt eventchan.Event) {
+	if evt.Name() != eventchan.ProviderTurnCompleted {
+		return
+	}
 	c := &a.mergedPRs
 	if !c.waitingIdle.Load() {
 		return

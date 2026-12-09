@@ -44,35 +44,30 @@ type TurnMetrics struct {
 type Router struct {
 	store *store.Store
 	emit  func(eventchan.Event) // wraps app.emit
-	// announcer builds the router's thread:updated row frames; the App
-	// replaces it with the process's shared one (SetThreadAnnouncer).
+	// announcer builds the router's thread:updated row frames
+	// (RouterConfig.Announcer).
 	announcer *ThreadAnnouncer
 	// usageWorkItemResolver attributes phase-thread usage rows to a
-	// workflow run at append time; the app installs it once the
-	// workflow engine is wired (SetUsageWorkItemResolver).
+	// workflow run at append time. It is the one dependency set on a
+	// running router: the workflow engine that owns it starts after the
+	// router serves events (SetUsageWorkItemResolver).
 	usageEmitMu           sync.Mutex
 	usageResolverMu       sync.RWMutex
 	usageWorkItemResolver func(threadID string) string
 	// generatedImageImporter copies a provider-written image into the
-	// thread's attachments. Installed by the app (the provider home is an
-	// app-layer resolution); nil until then. Leaf lock.
-	generatedImageMu       sync.Mutex
+	// thread's attachments (RouterConfig.GeneratedImages).
 	generatedImageImporter GeneratedImageImporter
-	// promptRouter names the spawner a thread's approval and
-	// user-input prompts go to instead of the user, or nil. Installed by
-	// the app (SetPromptRouter); nil until then. Leaf lock.
-	promptRouterMu sync.Mutex
-	promptRouter   func(threadID string) *provider.PromptRoute
+	// promptRouter names the spawner a thread's approval and user-input
+	// prompts go to instead of the user (RouterConfig.PromptRoute).
+	promptRouter func(threadID string) *provider.PromptRoute
 	// promptOccurrences numbers every prompt this router registers
 	// (provider.ApprovalRequest.Occurrence), increasing, never reused.
 	promptOccurrences atomic.Uint64
 	// quietTurn names the top-level turns nobody needs to read
-	// (SetQuietTurnClassifier), or is nil. Leaf lock.
-	quietTurnMu sync.Mutex
-	quietTurn   func(threadID string, turnIndex int) bool
-	// telemetry is the configuration SetTelemetry published, or nil while
-	// telemetry is off.
-	telemetry atomic.Pointer[turnTelemetry]
+	// (RouterConfig.QuietTurn).
+	quietTurn func(threadID string, turnIndex int) bool
+	// telemetry is RouterConfig.Telemetry, nil while telemetry is off.
+	telemetry *turnTelemetry
 	// deferredPersistGate is a test-only hook (same-package tests set it
 	// directly) called inside the anchored echo section AFTER the pending
 	// entry is popped and BEFORE its row persists: the window
@@ -159,96 +154,29 @@ type Router struct {
 	// keyed by thread rather than hung off threadState because a thread
 	// with no live state still pushes rows (wire_items.go).
 	wireRefresh map[string]*wireItemRefresh
-	// dispatchFlush is the app-layer callback invoked when the queue
-	// drains. Wired via SetFlushDispatcher; nil disables dispatch. Triage
-	// releases r.mu before invoking, and the callback must return quickly;
-	// provider writes belong behind the app-layer async/FIFO dispatcher.
-	// See flush_queue.go.
+	// dispatchFlush is RouterConfig.FlushDispatcher, or what
+	// SetFlushDispatcher swapped in. Guarded by r.mu; triage releases r.mu
+	// before invoking it (flush_queue.go).
 	dispatchFlush FlushDispatcher
-	// flushUserTextConfirmed is an app-layer callback invoked after a
-	// flush-queued user_text row is confirmed by its provider echo:
-	// the deferred persist (persistDeferredUserText) and the eager
-	// quiet row's stamp (attachProviderItemIDToUserRow, non-interrupt-
-	// anchored only). Used for side effects that require the row to
-	// exist at its final position with provider ids stamped, such as
-	// message anchor recording. Direct sends never fire it: their
-	// anchor is recorded at send time in app_send.go.
+	// The app-layer observers and hooks below are set from RouterConfig by
+	// NewRouter; their contracts are on its fields. They never change, so
+	// they are read without synchronization.
 	flushUserTextConfirmed func(threadID string, item store.Item)
-	// flushSendConsumed is the app-layer signal that the provider consumed
-	// flush sends, by the row and the send ids each carries: every
-	// confirmation source (confirmConsumedSend), whether or not the row's
-	// write then succeeds, and a queue-boundary merge, for every member it
-	// folds into the survivor (foldMergedFlushRows), never an interrupt's
-	// anchoring.
-	flushSendConsumed func(threadID string, sends []ConsumedSend)
-	// sendDelivered is the app-layer signal naming the turn a queued send
-	// was delivered into (send_delivery.go).
-	sendDelivered func(threadID string, delivery SendDelivery)
-	// sendUndelivered is the app-layer signal that a thread has sends the
-	// provider cancelled without running (retireUnrunSend). The app drains
-	// them and returns them to the composer. Called under the thread's flush
-	// anchor lock, so it must hand the work off rather than block.
-	sendUndelivered func(threadID string)
-	// sendsPendingChanged is the app-layer observer told that a thread's
-	// SendsPending answer may have changed. Wired via
-	// SetSendsPendingObserver before the router serves events; called
-	// under r.mu (see sends_pending.go).
-	sendsPendingChanged func(threadID string)
-	// turnOpening is the app-layer observer told that a thread marked a
-	// turn opening (SetTurnOpeningObserver); called under r.mu.
-	turnOpening func(threadID string)
-	// assistantTextDelta and assistantTextEnd are app-layer observers of
-	// a streaming assistant_text row. Delta receives every piece of text
-	// the row emits, in order, just before it is emitted (possibly on the
-	// provider read loop; implementations must not block), with the row's
-	// parentId (its transcript scope, "" for a root row), so an event it
-	// emits reaches clients ahead of the text. End is called when the
-	// row leaves streaming: from the settle path with the row's final
-	// model text, from an error flip with its text before the stopped or
-	// interrupted suffix, and with empty text from a settle that finds no
-	// streaming row, which only ends the stream. Wired via
-	// SetAssistantTextObservers at router construction; nil disables
-	// them. Backs live code highlighting.
-	assistantTextDelta func(threadID, itemID, parentID, delta string)
-	assistantTextEnd   func(threadID, itemID, text string)
-	// diffPayloadPersisted is an app-layer observer of a just-persisted
-	// diff-bearing payload with COMPLETE content: tool results
-	// (persistToolResult and the summary_only→exact upgrade) carry
-	// their per-file preview patches plus the full unified patch;
-	// diff-kind payload full writes carry the patch alone. payloadID is
-	// the persisted payloads row, so the observer can write derived
-	// span blobs back against it. May run on the provider read loop:
-	// implementations must not block. Wired via SetDiffPayloadObserver
-	// at router construction; nil disables it. Backs highlight span
-	// persistence and the remote diff seed push.
-	diffPayloadPersisted func(threadID, payloadID string, previews []string, patch string)
-	// commandSettled is an app-layer observer of a shell command's
-	// tool_call row persisted in a terminal status, with the command it
-	// ran. Every write of such a row reports it, so a row re-persisted
-	// after settling reports again. May run on the provider read loop:
-	// implementations must not block. Wired via SetCommandSettledObserver
-	// at router construction; nil disables it.
-	commandSettled func(threadID, command string)
-	// unsavedRows is the app-layer observer of error and notification
-	// rows the store refused or later saved (unsaved_rows.go). May run on
-	// the provider read loop; implementations must not block. Wired via
-	// SetUnsavedRowObserver at router construction.
-	unsavedRows UnsavedRowObserver
+	flushSendConsumed      func(threadID string, sends []ConsumedSend)
+	sendDelivered          func(threadID string, delivery SendDelivery)
+	sendUndelivered        func(threadID string)
+	sendsPendingChanged    func(threadID string)
+	turnOpening            func(threadID string)
+	assistantTextDelta     func(threadID, itemID, parentID, delta string)
+	assistantTextEnd       func(threadID, itemID, text string)
+	diffPayloadPersisted   func(threadID, payloadID string, previews []string, patch string)
+	commandSettled         func(threadID, command string)
+	unsavedRows            UnsavedRowObserver
+	codeSpanEnricher       func(text string) json.RawMessage
 	// turnEndMu orders each write of a turn's end with the report of its
 	// outcome to unsavedRows (writeTurnEnd), so the last report is the last
 	// write's. Taken only there.
 	turnEndMu sync.Mutex
-	// codeSpanEnricher builds the persisted `codeSpans` meta value for
-	// a settled assistant text (see code_spans.go). Wired via
-	// SetCodeSpanEnricher at router construction; nil disables it.
-	codeSpanEnricher func(text string) json.RawMessage
-}
-
-// SetAssistantTextObservers wires the streaming-text observers (see the
-// assistantTextDelta field). Call before the router handles events: they
-// are read without synchronization on the streaming paths.
-func (r *Router) SetAssistantTextObservers(delta func(threadID, itemID, parentID, delta string), end func(threadID, itemID, text string)) {
-	r.assistantTextDelta, r.assistantTextEnd = delta, end
 }
 
 // endAssistantText ends a row's observed stream.
@@ -256,27 +184,6 @@ func (r *Router) endAssistantText(threadID, itemID, text string) {
 	if r.assistantTextEnd != nil {
 		r.assistantTextEnd(threadID, itemID, text)
 	}
-}
-
-// SetDiffPayloadObserver wires the diff payload observer (see the
-// diffPayloadPersisted field). Call before the router handles events:
-// it is read without synchronization on the persist paths.
-func (r *Router) SetDiffPayloadObserver(fn func(threadID, payloadID string, previews []string, patch string)) {
-	r.diffPayloadPersisted = fn
-}
-
-// SetCommandSettledObserver wires the settled-command observer (see the
-// commandSettled field). Call before the router handles events: it is
-// read without synchronization on the persist paths.
-func (r *Router) SetCommandSettledObserver(fn func(threadID, command string)) {
-	r.commandSettled = fn
-}
-
-// SetUnsavedRowObserver wires the unsaved row observer (see the
-// unsavedRows field). Call before the router handles events: it is read
-// without synchronization on the persist paths.
-func (r *Router) SetUnsavedRowObserver(observer UnsavedRowObserver) {
-	r.unsavedRows = observer
 }
 
 // notifyCommandSettled reports a persisted shell command row that has
@@ -317,54 +224,168 @@ func (r *Router) notifyDiffPayloadPersisted(threadID, payloadID string, meta Too
 	r.diffPayloadPersisted(threadID, payloadID, previews, patch)
 }
 
-// SetUsageWorkItemResolver wires live workflow thread attribution. The app
-// runner owns the bounded registration lifecycle; triage only consults it at
-// the usage-ledger persistence boundary.
+// SetUsageWorkItemResolver wires live workflow thread attribution, or
+// clears it with nil. Unlike RouterConfig's dependencies it is set on a
+// running router: the workflow engine whose runner owns the bounded
+// registration lifecycle starts after triage, and a failed engine start
+// clears it. Triage only consults it at the usage-ledger persistence
+// boundary.
 func (r *Router) SetUsageWorkItemResolver(resolve func(threadID string) string) {
 	r.usageResolverMu.Lock()
 	r.usageWorkItemResolver = resolve
 	r.usageResolverMu.Unlock()
 }
 
-// SetPromptRouter installs the lookup that stamps a prompt's RoutedTo. It
-// runs on the provider event worker once per prompt and must not block on
-// anything but a store read.
-func (r *Router) SetPromptRouter(route func(threadID string) *provider.PromptRoute) {
-	r.promptRouterMu.Lock()
-	r.promptRouter = route
-	r.promptRouterMu.Unlock()
-}
-
 // routePrompt answers where a new prompt of threadID goes. Whatever the
 // provider's meta carried is replaced, so only the app can route a prompt.
 func (r *Router) routePrompt(threadID string) *provider.PromptRoute {
-	r.promptRouterMu.Lock()
-	route := r.promptRouter
-	r.promptRouterMu.Unlock()
-	if route == nil {
+	if r.promptRouter == nil {
 		return nil
 	}
-	return route(threadID)
+	return r.promptRouter(threadID)
 }
 
-// SetQuietTurnClassifier installs the test of whether a top-level turn is
-// one nobody asked for and nobody needs to read: the app's ticks. A quiet
-// turn that ends cleanly does not move its thread in the sidebar and keeps
-// a read thread read (turnIsQuiet). It runs on the provider event worker
-// once per round that ends a top-level turn and must not block on anything
-// but a store read.
-func (r *Router) SetQuietTurnClassifier(fn func(threadID string, turnIndex int) bool) {
-	r.quietTurnMu.Lock()
-	r.quietTurn = fn
-	r.quietTurnMu.Unlock()
+// RouterConfig is everything a Router is built with. A router never
+// changes these after NewRouter, so it is wired completely before it
+// handles its first event. Every field but Store and Emit is optional; a
+// nil one disables what it names.
+type RouterConfig struct {
+	Store *store.Store
+	// Emit publishes the router's events (app.emit's funnel).
+	Emit func(eventchan.Event)
+	// Announcer builds the router's thread:updated row frames. The App
+	// passes the process's shared one, so the router's frames are ordered
+	// with everyone else's (see ThreadAnnouncer). Nil gives the router an
+	// announcer of its own over Store.
+	Announcer *ThreadAnnouncer
+	// Telemetry turns on turn spans and counters. Nil leaves them off.
+	Telemetry *RouterTelemetry
+
+	// FlushDispatcher is invoked when a thread's flush queue drains
+	// (flush_queue.go). Nil keeps queued messages in triage.
+	FlushDispatcher FlushDispatcher
+	// FlushUserTextConfirmed runs after a flush-queued user_text row is
+	// confirmed: by its provider echo (the deferred persist,
+	// persistDeferredUserText, and the eager quiet row's stamp,
+	// attachProviderItemIDToUserRow, non-interrupt-anchored only) or by
+	// the interrupt paths that anchor a row at its final position
+	// (PromoteQuietFlushSends, EagerPersistDeferredFlushSends). It is for side effects that need
+	// the row at its final position with provider ids stamped, such as
+	// message anchor recording. Direct sends never fire it: their anchor
+	// is recorded at send time in app_send.go.
+	//
+	// CONTRACT: it runs outside r.mu but UNDER the thread's flush anchor
+	// lock, often on the provider read loop. The in-lock invocation is
+	// load-bearing: the anchor it records must exist before the lock
+	// releases, or an echo in the gap stamps ids onto an anchor that is
+	// not there yet. It must not call back into any Router method (the
+	// anchor lock is not reentrant; DrainUnconfirmedFlushItems,
+	// PromoteQuietFlushSends and the like would deadlock) and must not
+	// block indefinitely. Store and emit work is fine.
+	FlushUserTextConfirmed func(threadID string, item store.Item)
+	// FlushSendConsumed is told that the provider consumed flush sends,
+	// by the row and the send ids each carries: on every confirmation
+	// source (confirmConsumedSend), whether or not the row's write then
+	// succeeds, and on a queue-boundary merge, for every member it folds
+	// into the survivor (foldMergedFlushRows), whether or not they were
+	// reported before; never on an interrupt's anchoring. Same calling
+	// contract as FlushUserTextConfirmed.
+	FlushSendConsumed func(threadID string, sends []ConsumedSend)
+	// SendDelivered is told once per queued send which turn it was
+	// delivered into (send_delivery.go). It runs on the provider read
+	// loop, at times under the thread's flush anchor lock, so it must not
+	// take that lock or wait on the thread's event worker.
+	SendDelivered func(threadID string, delivery SendDelivery)
+	// SendUndelivered is told that a thread has sends the provider
+	// cancelled without running (retireUnrunSend); the app drains them
+	// (DrainUndeliveredSends) and returns them to the composer. Called
+	// under the thread's flush anchor lock, so it must hand the work off.
+	// With none they wait for the session-end drain.
+	SendUndelivered func(threadID string)
+	// SendsPendingChanged is told that threadID's SendsPending answer may
+	// have changed. It runs under r.mu, after the change, so it must not
+	// block or call back into the router; reading SendsPending once the
+	// lock is free observes the change (sends_pending.go).
+	SendsPendingChanged func(threadID string)
+	// TurnOpening is told that threadID marked a turn opening
+	// (markTurnOpeningLocked), before the turn's row is written. It runs
+	// under r.mu, so it must not block or call back into the router.
+	TurnOpening func(threadID string)
+
+	// AssistantTextDelta and AssistantTextEnd observe a streaming
+	// assistant_text row. Delta receives every piece of text the row
+	// emits, in order, just before it is emitted (possibly on the provider
+	// read loop; it must not block), with the row's parentId (its
+	// transcript scope, "" for a root row), so an event it emits reaches
+	// clients ahead of the text. End is called when the row leaves
+	// streaming: from the settle path with the row's final model text,
+	// from an error flip with its text before the stopped or interrupted
+	// suffix, and with empty text from a settle that finds no streaming
+	// row, which only ends the stream. They back live code highlighting.
+	AssistantTextDelta func(threadID, itemID, parentID, delta string)
+	AssistantTextEnd   func(threadID, itemID, text string)
+	// DiffPayloadPersisted observes a just-persisted diff-bearing payload
+	// with COMPLETE content: tool results (persistToolResult and the
+	// summary_only to exact upgrade) carry their per-file preview patches
+	// plus the full unified patch; diff-kind payload full writes carry the
+	// patch alone. payloadID is the persisted payloads row, so the
+	// observer can write derived span blobs back against it. It may run
+	// on the provider read loop and must not block. It backs highlight
+	// span persistence and the remote diff seed push.
+	DiffPayloadPersisted func(threadID, payloadID string, previews []string, patch string)
+	// CommandSettled observes a shell command's tool_call row persisted
+	// in a terminal status, with the command it ran. Every write of such
+	// a row reports it, so a row re-persisted after settling reports
+	// again. It may run on the provider read loop and must not block.
+	CommandSettled func(threadID, command string)
+	// UnsavedRows observes error and notification rows the store refused
+	// or later saved (unsaved_rows.go). It may run on the provider read
+	// loop and must not block.
+	UnsavedRows UnsavedRowObserver
+	// CodeSpans builds the persisted `codeSpans` meta value for a settled
+	// assistant text (code_spans.go).
+	CodeSpans func(text string) json.RawMessage
+	// GeneratedImages copies a provider-written image into the thread's
+	// attachments (codex_generated_image.go); the provider home it reads
+	// is an app-layer resolution.
+	GeneratedImages GeneratedImageImporter
+	// PromptRoute names the spawner a thread's approval and user-input
+	// prompts go to instead of the user, stamping a prompt's RoutedTo. It
+	// runs on the provider event worker once per prompt and must not block
+	// on anything but a store read.
+	PromptRoute func(threadID string) *provider.PromptRoute
+	// QuietTurn tests whether a top-level turn is one nobody asked for and
+	// nobody needs to read: the app's ticks. A quiet turn that ends
+	// cleanly does not move its thread in the sidebar and keeps a read
+	// thread read (turnIsQuiet). It runs on the provider event worker once
+	// per round that ends a top-level turn and must not block on anything
+	// but a store read.
+	QuietTurn func(threadID string, turnIndex int) bool
 }
 
-// NewRouter creates a triage router. Telemetry is off by default; wire a
-// tracer and metrics via SetTelemetry to enable spans and counters.
-func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
+// NewRouter creates a triage router wired with cfg.
+func NewRouter(cfg RouterConfig) *Router {
 	r := &Router{
-		store:                      st,
-		emit:                       emit,
+		store:                      cfg.Store,
+		emit:                       cfg.Emit,
+		announcer:                  cfg.Announcer,
+		telemetry:                  newTurnTelemetry(cfg.Telemetry),
+		dispatchFlush:              cfg.FlushDispatcher,
+		flushUserTextConfirmed:     cfg.FlushUserTextConfirmed,
+		flushSendConsumed:          cfg.FlushSendConsumed,
+		sendDelivered:              cfg.SendDelivered,
+		sendUndelivered:            cfg.SendUndelivered,
+		sendsPendingChanged:        cfg.SendsPendingChanged,
+		turnOpening:                cfg.TurnOpening,
+		assistantTextDelta:         cfg.AssistantTextDelta,
+		assistantTextEnd:           cfg.AssistantTextEnd,
+		diffPayloadPersisted:       cfg.DiffPayloadPersisted,
+		commandSettled:             cfg.CommandSettled,
+		unsavedRows:                cfg.UnsavedRows,
+		codeSpanEnricher:           cfg.CodeSpans,
+		generatedImageImporter:     cfg.GeneratedImages,
+		promptRouter:               cfg.PromptRoute,
+		quietTurn:                  cfg.QuietTurn,
 		threads:                    make(map[string]*threadState),
 		identities:                 make(map[string]*threadIdentity),
 		wireRefresh:                make(map[string]*wireItemRefresh),
@@ -377,17 +398,12 @@ func NewRouter(st *store.Store, emit func(eventchan.Event)) *Router {
 			usageEmit:            usageEmitMinInterval,
 		},
 	}
-	r.announcer = NewThreadAnnouncer(
-		func(threadID string) (store.Thread, error) { return r.store.GetThread(threadID) },
-		func(threadID string) (bool, error) { return r.store.ThreadListed(threadID) })
+	if r.announcer == nil {
+		r.announcer = NewThreadAnnouncer(
+			func(threadID string) (store.Thread, error) { return r.store.GetThread(threadID) },
+			func(threadID string) (bool, error) { return r.store.ThreadListed(threadID) })
+	}
 	return r
-}
-
-// SetThreadAnnouncer replaces the router's own announcer with the one the
-// rest of the process announces through, so its frames are ordered with
-// theirs (see ThreadAnnouncer).
-func (r *Router) SetThreadAnnouncer(announcer *ThreadAnnouncer) {
-	r.announcer = announcer
 }
 
 // routerDelays are the intervals of the router's timers: the deferred
@@ -1687,12 +1703,12 @@ func (r *Router) afterItemPersisted(persisted store.Item, payload, inputPayload 
 		r.emitItemUpsert(persisted)
 		r.emitErrorNotice(persisted)
 	}
-	r.telemetry.Load().itemPersisted(persisted.Kind)
+	r.telemetry.itemPersisted(persisted.Kind)
 	if payload != nil {
-		r.telemetry.Load().payloadPersisted(payload.Kind)
+		r.telemetry.payloadPersisted(payload.Kind)
 	}
 	if inputPayload != nil {
-		r.telemetry.Load().payloadPersisted(inputPayload.Kind)
+		r.telemetry.payloadPersisted(inputPayload.Kind)
 	}
 }
 
@@ -1732,7 +1748,7 @@ func (r *Router) persistItemWithPayloadAppend(item store.Item, payloadID string,
 	if emit {
 		r.emitItemUpsert(persisted)
 	}
-	r.telemetry.Load().itemPersisted(persisted.Kind)
+	r.telemetry.itemPersisted(persisted.Kind)
 	return nil
 }
 

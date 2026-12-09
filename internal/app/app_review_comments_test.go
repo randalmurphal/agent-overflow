@@ -690,7 +690,7 @@ func TestBootReturnsTheReviewDraftsOfAMessageThatNeverLanded(t *testing.T) {
 	}
 
 	rebooted := newTestAppAtStorePath(t, dbPath)
-	rebooted.setTriageRouter(triage.NewRouter(rebooted.store, func(eventchan.Event) {}))
+	rebooted.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: rebooted.store, Emit: func(eventchan.Event) {}}))
 	rebooted.settlePriorInstance()
 	owner := store.PRReviewOwner(diffReviewSendPR.Key())
 	if got, err := rebooted.store.GetDiffReviewComment(owner, landed.ID); err != nil || got.Status != "sent" || got.SentTurnID != thread.ID+":1" {
@@ -769,7 +769,7 @@ func TestBootKeepsACommentPublishedAfterTheMessageThatClaimedIt(t *testing.T) {
 	}
 
 	rebooted := newTestAppAtStorePath(t, dbPath)
-	rebooted.setTriageRouter(triage.NewRouter(rebooted.store, func(eventchan.Event) {}))
+	rebooted.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: rebooted.store, Emit: func(eventchan.Event) {}}))
 	rebooted.settlePriorInstance()
 	for _, owner := range []store.DiffReviewOwner{store.ThreadReviewOwner(thread.ID), store.PRReviewOwner(diffReviewSendPR.Key())} {
 		comments, err := rebooted.store.ListDiffReviewComments(owner, string(store.DiffReviewScopePR), diffReviewPRInput("").SourceKey)

@@ -83,6 +83,20 @@ func (b *capturedEventBus) emitChannel(evt eventchan.Event) {
 	b.emit(evt.Name().String(), evt.Data())
 }
 
+// triageRouter builds the router setupE2EAppWithStore gives app, with
+// promptRoute app.routeWorkerPrompt: over its store with the App's
+// flush-queue callbacks and promptRoute, as production's carries, but with
+// dispatch held (holdFlushQueue), so queued messages stay in triage until a
+// test resumes it (resumeFlushDispatch). It emits into b and reports every
+// event it handles to b (observeRouterEvent).
+func (b *capturedEventBus) triageRouter(app *App, promptRoute func(threadID string) *provider.PromptRoute) *triage.Router {
+	cfg := app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: b.emitChannel, PromptRoute: promptRoute})
+	cfg.FlushDispatcher = nil
+	r := triage.NewRouter(cfg)
+	r.SetEventHook(b.observeRouterEvent)
+	return r
+}
+
 // observeRouterEvent is the router.SetEventHook callback. Each Handle
 // call pipes its incoming ProviderEvent through here AFTER the routing
 // switch returns, giving tests a deterministic sync point without a
@@ -301,8 +315,7 @@ func setupE2EAppWithStore(t *testing.T, st *store.Store, settingsDir string) (*A
 		settings:  settings.NewService(settingsDir),
 		configDir: settingsDir,
 	}
-	app.setTriageRouter(triage.NewRouter(st, bus.emitChannel))
-	app.triageRouter().SetEventHook(bus.observeRouterEvent)
+	app.setTriageRouter(bus.triageRouter(app, app.routeWorkerPrompt))
 	ensureDefaultTestProject(t, app)
 	// No test may reach a real provider binary or the developer's provider
 	// homes; a session-starting test installs a mock over the poisoned
@@ -421,7 +434,7 @@ func TestAppFixtureTeardownDrainsTriageWireItemRefresh(t *testing.T) {
 	)
 	t.Run("test", func(t *testing.T) {
 		app := newTestAppWithStore(t)
-		app.setTriageRouter(triage.NewRouter(app.store, func(evt eventchan.Event) {
+		app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(evt eventchan.Event) {
 			upsert, ok := evt.Data().(triage.ItemStreamEvent)
 			if !ok || upsert.Item == nil {
 				return
@@ -429,7 +442,7 @@ func TestAppFixtureTeardownDrainsTriageWireItemRefresh(t *testing.T) {
 			mu.Lock()
 			summaries = append(summaries, upsert.Item.Summary)
 			mu.Unlock()
-		}))
+		}}))
 		if err := app.store.CreateThread(store.Thread{
 			ID: threadID, ProjectID: defaultTestProjectID, ProjectPath: "/tmp/project",
 			Title: "wire refresh drain", Provider: string(provider.Claude), Model: "sonnet",
@@ -865,7 +878,7 @@ func TestE2E_InterruptMidTurn(t *testing.T) {
 	app, bus := setupE2EApp(t)
 	// The mock acknowledges interrupt without a terminal result. A subsequent
 	// public send therefore uses the production queue until provider consumption.
-	app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(app)
 	t.Cleanup(func() { app.flushDispatch.wg.Wait() })
 	workspace := t.TempDir()
 	thread, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")

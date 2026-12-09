@@ -81,6 +81,10 @@ func TestTheFixtureJoinsTheDispatchWorkerAtCleanup(t *testing.T) {
 // worker, which would start the thread's session.
 func holdFlushQueue(app *App) { app.triageRouter().SetFlushDispatcher(nil) }
 
+// resumeFlushDispatch hands queued messages to the App's dispatch worker
+// again, as production's router does from its start.
+func resumeFlushDispatch(app *App) { app.triageRouter().SetFlushDispatcher(app.enqueueFlushDispatch) }
+
 // waitForStdinTexts waits until the fake CLI has been sent every text and
 // returns the order the first line naming each one arrived in.
 func waitForStdinTexts(t *testing.T, capture string, texts ...string) []string {

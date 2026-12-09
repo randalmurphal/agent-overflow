@@ -219,8 +219,7 @@ type codexQueue struct {
 func newCodexQueue(t *testing.T) *codexQueue {
 	t.Helper()
 	app, dbPath := newTestAppWithStorePath(t)
-	app.setTriageRouter(triage.NewRouter(app.store, func(eventchan.Event) {}))
-	app.configureTriageQueueCallbacks()
+	app.setTriageRouter(triage.NewRouter(app.withTriageQueue(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}})))
 	thread := testThread("withdrawal-codex-" + entityid.New())
 	thread.Provider = string(provider.Codex)
 	thread.WorkspacePath = initGitRepo(t)

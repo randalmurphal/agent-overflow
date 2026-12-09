@@ -40,7 +40,7 @@ func TestProviderSmokeClaudeCrossDrainMergeFold(t *testing.T) {
 	// setupE2EApp builds a bare router; the queue cannot reach the provider
 	// until the flush dispatcher is wired, exactly as production's
 	// initSubsystems does.
-	app.configureTriageQueueCallbacks()
+	resumeFlushDispatch(app)
 	collector := &providerSmokeCollector{}
 	app.triageRouter().SetEventHook(collector.observeProviderEvent)
 	binary := preflightProviderBinary(t, app, smoke)

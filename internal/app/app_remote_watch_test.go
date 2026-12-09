@@ -104,8 +104,7 @@ func TestRemoteCompletionQueueHandoffAndRestartRecovery(t *testing.T) {
 	// Replace process-memory state and run the actual boot recovery: a
 	// queued completion is not the person's to send, so it goes back to its
 	// watch rather than into the composer, and the watcher delivers it again.
-	a.setTriageRouter(triage.NewRouter(a.store, rec.captureChannel))
-	a.configureTriageQueueCallbacks()
+	a.setTriageRouter(triage.NewRouter(a.withTriageQueue(triage.RouterConfig{Store: a.store, Emit: rec.captureChannel})))
 	a.restoreDurableFlushQueueAtBoot()
 	draft, _, err = a.store.GetThreadDraft(thread.ID)
 	if err != nil || draft.Content != "my unsent draft" {
