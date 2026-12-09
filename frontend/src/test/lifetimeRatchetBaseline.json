@@ -169,7 +169,6 @@
   "lib/components/settings/PairDeviceModal.svelte|copyLink|timer|setTimeout(…, 1500)",
   "lib/components/settings/PairDeviceModal.svelte|startWatching|timer|setInterval(…, POLL_INTERVAL_MS)",
   "lib/components/settings/PasskeysBlock.svelte|<top>|listener|window.addEventListener('focus')",
-  "lib/components/settings/PasskeysBlock.svelte|removeBiometric|timer|setTimeout(…, 4_000)",
   "lib/components/settings/PasskeysBlock.svelte|removePasskey|timer|setTimeout(…, 4_000)",
   "lib/components/settings/VoiceSettings.svelte|<top>|listener|document.addEventListener('visibilitychange')",
   "lib/components/settings/VoiceSettings.svelte|<top>|listener|window.addEventListener('focus')",

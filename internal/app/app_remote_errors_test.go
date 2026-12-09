@@ -195,7 +195,7 @@ func TestRemoteErrorsNameTheComputerAndTheJobForPeopleAndKeepIDsForTheModel(t *t
 	t.Parallel()
 	const computer = "2018ba7a-359c-4a0b-92a2-0b7cae76a515"
 	const request = "98312d67-2222-4222-8222-222222222222"
-	notPaired := errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Remote access before retrying.", nil)
+	notPaired := errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Settings → Devices → Computers before retrying.", nil)
 	ref := remoteRef{ComputerID: computer, ComputerName: "Nexus", RequestID: request, Label: "Go tests"}
 	text := remoteErrorText(remoteOperationErrorFor("status", ref, notPaired))
 	for _, want := range []string{`Remote status on Nexus (computer ` + computer + `) for "Go tests" (request ` + request + `): This computer is no longer paired.`, "Keep these IDs"} {
@@ -212,7 +212,7 @@ func TestRemoteErrorsNameTheComputerAndTheJobForPeopleAndKeepIDsForTheModel(t *t
 		t.Fatalf("unnamed tool error: %s", unnamed)
 	}
 	issue := remoteIssueText("status", notPaired)
-	if issue != "This computer is no longer paired. Reconnect it in Remote access before retrying." {
+	if issue != "This computer is no longer paired. Reconnect it in Settings → Devices → Computers before retrying." {
 		t.Fatalf("row issue text: %s", issue)
 	}
 	if strings.Contains(issue, computer) || strings.Contains(issue, request) || strings.Contains(issue, "[remote_not_paired]") {

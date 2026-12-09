@@ -216,6 +216,21 @@ describe('computer pairing window', () => {
     expect(details().open).toBe(true);
   });
 
+  it('copies the fallback address for the other computer', async () => {
+    setBindingMock('ComputerPairingStatus', async () => WAITING);
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    try {
+      const view = show();
+      await vi.waitFor(() => expect(view.getByLabelText('Computer address')).toHaveTextContent(WINDOW.address));
+      expect(view.getByText(/Enter this address under Settings → Devices → Computers on the other computer/)).toBeTruthy();
+      await fireEvent.click(view.getByRole('button', { name: 'Copy address' }));
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(WINDOW.address));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('stops retrying when the pairing expires during a host outage', async () => {
     setBindingMock('OpenComputerPairing', async () => ({ ...WINDOW, expiresAtMs: Date.now() + 3_000 }));
     const poll = setBindingMock('ComputerPairingStatus', async () => { throw new Error('offline'); });

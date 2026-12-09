@@ -19,6 +19,8 @@
  * change that adds it there.
  */
 
+import { ACCESS_SETTINGS_PATH } from './accessSettingsPath';
+
 /** The refusal codes this build can explain. */
 export const AUTH_REASON_CODES = [
   'missing_proof',
@@ -155,7 +157,7 @@ const PRESENTATIONS: Record<AuthReasonCode, AuthReasonPresentation> = {
   // hint that names only one reads as though the other will not work.
   revoked_device: {
     title: "This device's access was removed.",
-    hint: 'Under Settings → Remote access → Devices on the computer, either restore this device or forget it, then pair again with a new link.',
+    hint: `Under ${ACCESS_SETTINGS_PATH} on the computer, either restore this device or forget it, then pair again with a new link.`,
     retryable: false,
   },
   // A proof this device already spent. Every proof is single-use, so the
@@ -192,7 +194,7 @@ const PRESENTATIONS: Record<AuthReasonCode, AuthReasonPresentation> = {
   // and `retryable` is false — retrying cannot configure a domain.
   passkey_unavailable: {
     title: 'Passkeys are not set up on this backend.',
-    hint: 'Set a domain name under Settings → Remote access on the computer, then try again.',
+    hint: `Set a domain name under ${ACCESS_SETTINGS_PATH} → Advanced network on the computer, then try again.`,
     retryable: false,
   },
   // The challenge was already answered, or it ran out. Every challenge is
@@ -257,7 +259,7 @@ export function presentRefusal(operation: RefusedOperation, status: number, reas
   if (!pairing && reason === 'revoked_device') {
     return {
       title: "This device's access was removed.",
-      hint: 'Under Settings → Remote access → Devices on the computer, either restore this device or forget it, then sign in with your passkey again.',
+      hint: `Under ${ACCESS_SETTINGS_PATH} on the computer, either restore this device or forget it, then sign in with your passkey again.`,
       retryable: false,
     };
   }

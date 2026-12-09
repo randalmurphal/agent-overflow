@@ -245,7 +245,7 @@ func TestHTTPSExchangeAndNoRedirect(t *testing.T) {
 		t.Fatal("redirect accepted")
 	}
 	// The refusal names the menu path as the setup guide writes it.
-	if want := "Pairing request failed (HTTP 302). On the other computer, open Remote access → Allow device access → Allow a device to connect → Another computer, then try again"; err.Error() != want {
+	if want := "Pairing request failed (HTTP 302). On the other computer, open Settings → Devices → Access & network → Allow a device to connect → Another computer, then try again"; err.Error() != want {
 		t.Fatalf("a refused request reads %q, want %q", err, want)
 	}
 }

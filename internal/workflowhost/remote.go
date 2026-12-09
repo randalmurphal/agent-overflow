@@ -545,7 +545,7 @@ func (r *Runner) dispatchFailed(attempt *remoteAttempt, kind RemoteFailure, call
 	case RemoteRefused:
 		return remoteUnavailable("%s refused %s: %s", name, label, refusalText(call, err))
 	case RemoteNotPaired:
-		return remoteUnavailable("%s is not paired with this computer, so %s was not sent; pair it in Settings, Remote access, or change computer:, then resume", name, label)
+		return remoteUnavailable("%s is not paired with this computer, so %s was not sent; pair it in Settings → Devices → Computers, or change computer:, then resume", name, label)
 	case RemoteNotSent, RemoteUnanswered:
 	}
 	return remoteUnavailable("%s is offline, so %s was not sent; resume once it is online", name, label)

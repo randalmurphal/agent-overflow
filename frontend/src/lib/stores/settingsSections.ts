@@ -19,9 +19,11 @@
 import { getProviderDefinition } from '../providers/catalog';
 import { anyTrackersOn } from './trackers.svelte';
 import { remoteAccessAvailable } from '../transport/buildVariant';
+import { isNativeShell } from '../native/platform';
 import type { ProviderID } from '../types/providers';
+import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 
-export const SETTINGS_GROUPS = ['Appearance', 'App', 'Agents', 'Workspace', 'Issues', 'Remote access', 'Data'] as const;
+export const SETTINGS_GROUPS = ['Appearance', 'App', 'Devices', 'Agents', 'Workspace', 'Issues', 'Data'] as const;
 
 export type SettingsGroup = (typeof SETTINGS_GROUPS)[number];
 
@@ -73,6 +75,7 @@ export const SETTINGS_SECTIONS = [
     id: 'keybindings',
     label: 'Keybindings',
     group: 'App',
+    desktop: true,
     description:
       'Click a chord to re-bind; press the desired key combination or Escape to cancel. Shortcuts use mod as ⌘ on macOS and Ctrl elsewhere.',
   },
@@ -103,6 +106,22 @@ export const SETTINGS_SECTIONS = [
     group: 'App',
     description:
       'Early and unvetted features that are off by default. Turning one off hides and pauses it without deleting its data.',
+  },
+  {
+    id: 'systems',
+    remote: true,
+    label: 'Computers',
+    group: 'Devices',
+    description:
+      "Connect to another computer to open its projects and threads in this app, and choose where agents may run commands.",
+  },
+  {
+    id: 'remote',
+    remote: true,
+    label: 'Access & network',
+    group: 'Devices',
+    description:
+      'Which networks reach this computer, which devices may use it, and how changes are confirmed.',
   },
   {
     id: 'claude',
@@ -182,6 +201,7 @@ export const SETTINGS_SECTIONS = [
     id: 'editor',
     label: 'Editor',
     group: 'Workspace',
+    desktop: true,
     description: 'Which editor opens when you click a file path in the chat.',
   },
   {
@@ -241,29 +261,6 @@ export const SETTINGS_SECTIONS = [
     description: 'What a thread in this project may do to its tickets.',
   },
   {
-    id: 'systems',
-    remote: true,
-    label: 'Connect to a computer',
-    group: 'Remote access',
-    description:
-      "Open another computer’s projects and threads in this app.",
-  },
-  {
-    id: 'remote',
-    remote: true,
-    label: 'Allow device access',
-    group: 'Remote access',
-    description:
-      "Let your phone or another computer access this computer’s projects and threads.",
-  },
-  {
-    id: 'agent-access',
-    remote: true,
-    label: 'Agent remote tools',
-    group: 'Remote access',
-    description: 'Allow agents to run commands on your other computers.',
-  },
-  {
     id: 'observability',
     label: 'Observability',
     group: 'Data',
@@ -285,6 +282,8 @@ export const SETTINGS_SECTIONS = [
   navigation?: boolean;
   /** Exists only in a build with remote access. */
   remote?: boolean;
+  /** Configures a desktop: absent from the phone app (`isNativeShell`). */
+  desktop?: boolean;
   /** Shown only while this experimental feature is turned on on some attached computer. */
   requires?: 'issueTrackersEnabled';
 }>;
@@ -298,12 +297,14 @@ export const DEFAULT_SETTINGS_SECTION: SettingsSection = 'theme';
 
 /**
  * Whether this window offers a page right now: gated by build variant
- * (`remote`) and experimental feature flags (`requires`). Unavailable pages
- * are absent from the rail, search and deep links.
+ * (`remote`), the phone app (`desktop`) and experimental feature flags
+ * (`requires`). Unavailable pages are absent from the rail, search and deep
+ * links.
  */
 export function settingsSectionAvailable(id: SettingsSection): boolean {
   const def = settingsSectionDef(id);
   if ('remote' in def && def.remote && !remoteAccessAvailable()) return false;
+  if ('desktop' in def && def.desktop && isNativeShell()) return false;
   if ('requires' in def && def.requires === 'issueTrackersEnabled' && !anyTrackersOn()) return false;
   return true;
 }
@@ -334,6 +335,18 @@ export function settingsSectionIds(): SettingsSection[] {
   return settingsSectionGroups().flatMap((g) => g.sections.map((s) => s.id));
 }
 
+/**
+ * Where a page lives, as prose names it: `Settings → Devices → Access &
+ * network`. Copy that sends someone to a page reads it here, so a renamed
+ * page or group cannot leave a stale path behind. Transport messages, which
+ * cannot import stores, carry the string and `settingsSections.test.ts`
+ * pins it to this.
+ */
+export function settingsBreadcrumb(id: SettingsSection): string {
+  const def = settingsSectionDef(id);
+  return `Settings → ${def.group} → ${def.label}`;
+}
+
 export function settingsSectionDef(id: SettingsSection): SettingsSectionDef {
   // The ids are a closed union derived from the array, so the lookup cannot
   // miss; the fallback only satisfies the type.
@@ -355,7 +368,25 @@ export function providerSettingsSection(provider: ProviderID): 'claude' | 'codex
 /** Pages that configure execution on a computer, rather than this frontend. */
 export function settingsUsesComputer(section: SettingsSection): boolean {
   return ['performance', 'notifications', 'experimental', 'claude', 'codex', 'agy', 'commit-messages',
-    'browser', 'thread-tools', 'agent-guide', 'memory', 'projects', 'git', 'editor', 'remote', 'agent-access',
+    'browser', 'thread-tools', 'agent-guide', 'memory', 'projects', 'git', 'editor', 'remote',
     'observability', 'storage', 'voice', 'tracker-connections', 'tracker-boards', 'tracker-statuses', 'tracker-fields',
     'tracker-start-work', 'tracker-points', 'tracker-time', 'tracker-agents'].includes(section);
+}
+
+/**
+ * The computer a page edits. Access & network changes how a computer is
+ * reached, so opened from the rail on a desktop it edits this computer even
+ * while a thread on another one is selected; a deep link or the picker
+ * (`chosen`) names another explicitly. The phone app has no computer of its
+ * own, and a window without HOME attached has none to fall back to: both
+ * keep `current`.
+ */
+export function settingsPageComputer(
+  section: SettingsSection,
+  current: BackendKey,
+  chosen: BackendKey | null,
+  where: { readonly nativeShell: boolean; readonly homeAttached: boolean },
+): BackendKey {
+  if (section !== 'remote' || chosen !== null || where.nativeShell || !where.homeAttached) return current;
+  return HOME_BACKEND;
 }

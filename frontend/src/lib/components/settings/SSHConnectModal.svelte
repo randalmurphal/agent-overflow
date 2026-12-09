@@ -2,7 +2,7 @@
   import { onDestroy } from 'svelte';
   import Modal from '../primitives/Modal.svelte';
   import Button from '../primitives/Button.svelte';
-  import { INPUT_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
+  import { DISCLOSURE_SUMMARY_CLASS, INPUT_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { chipClasses } from '../primitives/chipClasses';
   import { ProbeSSHHost, StartSSHConnection, ConfirmSSHConnection, CancelSSHConnection, ListSSHConfigHosts } from '../../stores/bindings';
   import { errString } from '../../utils/errors';
@@ -170,7 +170,12 @@
       const next = await ProbeSSHHost({ target: host, binary: binary.trim() });
       if (life.disposed) return;
       probe = next;
-      tailnet = false;
+      // A running host that answers only itself but has a tailnet ready
+      // starts with that route chosen: the encrypted one, and the one
+      // setup would join anyway, instead of a blocker the person must
+      // clear. The local network stays an explicit choice, since it is
+      // unencrypted.
+      tailnet = next.backend && next.route === 'local' && next.tailnet;
       lan = false;
       // Opt-out where lingering is known off; hidden where it is unknown.
       enableLinger = next.os === 'linux' && !next.wsl && next.linger === 'disabled';
@@ -274,7 +279,7 @@
           {/if}
           <p class="text-xs leading-snug text-fg-muted">Uses this computer’s SSH configuration and keys. Setup checks the computer first and changes nothing until you agree.</p>
           <details class="text-xs text-fg-muted">
-            <summary class="cursor-pointer">Advanced</summary>
+            <summary class={DISCLOSURE_SUMMARY_CLASS}>Advanced</summary>
             <label class="mt-3 flex flex-col gap-1.5">
               Remote executable
               <input class={INPUT_CLASS} bind:value={binary} spellcheck={false} disabled={probing} />
@@ -315,7 +320,7 @@
             {/if}
             {#if probe.route !== 'tailnet'}
               <label class="flex items-start gap-2"><input type="checkbox" bind:checked={tailnet} />
-                <span>Join my tailnet: encrypted, and reachable away from this network</span></label>
+                <span>Join Tailscale: encrypted, and reachable away from this network</span></label>
             {/if}
             {#if probe.route !== 'lan'}
               <label class="flex items-start gap-2"><input type="checkbox" bind:checked={lan} />

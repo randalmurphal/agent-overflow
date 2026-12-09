@@ -141,8 +141,11 @@ function namedInMemory(entry: BackendEntry, computerId: string): string {
     || getBackendIdentity(entry.id).name || '';
 }
 
+/** What the page's own computer is called until it has a name. */
+export const UNNAMED_HOME = 'This computer';
+
 function fallbackName(entry: BackendEntry): string {
-  return entry.home ? 'This computer' : entry.id;
+  return entry.home ? UNNAMED_HOME : entry.id;
 }
 
 /**

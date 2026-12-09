@@ -1278,7 +1278,7 @@ never silent.
 
 ### Placement on another computer
 
-`computer:` names a paired computer by its ID (Settings, Remote access shows
+`computer:` names a paired computer by its ID (Settings → Devices → Computers shows
 it; `thread_options` lists it) on a single-shape phase, a fan-out phase (the
 default for its units and join), a unit, a join, a call phase or a call unit
 (the default for every phase and unit of the run it calls, frozen on that run

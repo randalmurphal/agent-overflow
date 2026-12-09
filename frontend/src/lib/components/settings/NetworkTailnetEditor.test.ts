@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, fireEvent, waitFor } from '@testing-library/svelte';
+import { cleanup, render, fireEvent, waitFor } from '@testing-library/svelte';
 import NetworkTailnetEditor from './NetworkTailnetEditor.svelte';
+import NetworkCoordinationServerEditor from './NetworkCoordinationServerEditor.svelte';
 import type { NetworkSettings } from '../../stores/bindings';
 
 // The tailnet block renders one thing: whatever the polled status says.
@@ -48,25 +49,17 @@ function settings(overrides: Partial<NetworkSettings> = {}): NetworkSettings {
   } as NetworkSettings;
 }
 
-// The save handler's ARGUMENT is what most of these cases assert on, so the
-// mock is typed rather than inferred: `vi.fn(async () => {})` infers a
-// zero-length parameter tuple and `calls[0][0]` stops type-checking.
-type SaveDraft = { enabled: boolean; controlURL: string };
-type SaveHandler = (draft: SaveDraft) => Promise<void>;
-
-const noopSave: SaveHandler = async () => {};
-
-function mount(overrides: Partial<NetworkSettings> = {}, busy = false) {
-  const onsave = vi.fn(noopSave);
+function mount(overrides: Partial<NetworkSettings> = {}, busy = false, saving = false) {
+  const ontoggle = vi.fn((_enabled: boolean) => {});
   const onforget = vi.fn(async () => {});
   const view = render(NetworkTailnetEditor, {
-    props: { settings: settings(overrides), busy, onsave, onforget },
+    props: { settings: settings(overrides), busy, saving, ontoggle, onforget },
   });
-  return { ...view, onsave, onforget };
+  return { ...view, ontoggle, onforget };
 }
 
 describe('<NetworkTailnetEditor>', () => {
-  it('starts off, with nothing to save and nothing to forget', () => {
+  it('starts off, with nothing to forget', () => {
     const { getByTestId, queryByTestId } = mount();
     expect(getByTestId('network-tailnet-status').textContent).toContain('Off');
     expect(queryByTestId('network-tailnet-save')).toBeNull();
@@ -74,32 +67,19 @@ describe('<NetworkTailnetEditor>', () => {
     expect(queryByTestId('network-tailnet-auth')).toBeNull();
   });
 
-  it('sends the toggle and the coordination server through one save', async () => {
-    const { getByTestId, getByRole, onsave } = mount();
-
+  // The switch saves at once: there is no draft and no Save beside it.
+  it('hands each flip of the switch to the section at once', async () => {
+    const { getByRole, ontoggle, queryByTestId } = mount();
     await fireEvent.click(getByRole('switch', { name: 'Toggle tailnet access' }));
-    await fireEvent.input(getByTestId('network-tailnet-control-url'), {
-      target: { value: 'https://headscale.example ' },
-    });
-    await fireEvent.click(getByTestId('network-tailnet-save'));
-
-    await waitFor(() => expect(onsave).toHaveBeenCalledTimes(1));
-    expect(onsave.mock.calls[0][0]).toEqual({
-      enabled: true,
-      controlURL: 'https://headscale.example ',
-    });
+    expect(ontoggle).toHaveBeenCalledExactlyOnceWith(true);
+    expect(queryByTestId('network-tailnet-save')).toBeNull();
+    expect(queryByTestId('network-tailnet-control-url')).toBeNull();
   });
 
-  it('reverts an edit back to what the backend stored', async () => {
-    const { getByTestId, queryByTestId } = mount();
-    const field = getByTestId('network-tailnet-control-url') as HTMLInputElement;
-
-    await fireEvent.input(field, { target: { value: 'https://typo.example' } });
-    expect((getByTestId('network-tailnet-revert') as HTMLButtonElement).disabled).toBe(false);
-
-    await fireEvent.click(getByTestId('network-tailnet-revert'));
-    expect(field.value).toBe('');
-    expect(queryByTestId('network-tailnet-save')).toBeNull();
+  it('shows a spinner on the row only while its own write is in flight', () => {
+    expect(mount({}, true).queryByTestId('network-tailnet-saving')).toBeNull();
+    cleanup();
+    expect(mount({}, true, true).getByTestId('network-tailnet-saving')).toBeTruthy();
   });
 
   it('offers the sign-in link while the node waits for approval', () => {
@@ -194,45 +174,57 @@ describe('<NetworkTailnetEditor>', () => {
 
   it('disables every control while a save is in flight', () => {
     const { getByTestId, getByRole } = mount({ tailnet: tailnet({ hasState: true }) }, true);
-    expect((getByTestId('network-tailnet-save') as HTMLButtonElement).disabled).toBe(true);
-    expect((getByTestId('network-tailnet-revert') as HTMLButtonElement).disabled).toBe(true);
     expect((getByTestId('network-tailnet-forget') as HTMLButtonElement).disabled).toBe(true);
-    expect((getByTestId('network-tailnet-control-url') as HTMLInputElement).disabled).toBe(true);
     expect((getByRole('switch', { name: 'Toggle tailnet access' }) as HTMLButtonElement).disabled).toBe(
       true,
     );
   });
+});
 
-  it('re-seeds the draft when the stored values move, and not on an unchanged poll', async () => {
-    const onsave = vi.fn(noopSave);
-    const onforget = vi.fn(async () => {});
-    const view = render(NetworkTailnetEditor, {
-      props: { settings: settings(), busy: false, onsave, onforget },
+describe('<NetworkCoordinationServerEditor>', () => {
+  function mountServer(value: Partial<NetworkSettings> = {}, busy = false) {
+    const onsave = vi.fn(async (_url: string) => {});
+    const view = render(NetworkCoordinationServerEditor, { props: { settings: settings(value), busy, onsave } });
+    return { ...view, onsave };
+  }
+
+  it('saves the trimmed server on its own Save', async () => {
+    const { getByTestId, queryByTestId, onsave } = mountServer();
+    expect(queryByTestId('network-tailnet-save')).toBeNull();
+    await fireEvent.input(getByTestId('network-tailnet-control-url'), { target: { value: 'https://headscale.example ' } });
+    await fireEvent.click(getByTestId('network-tailnet-save'));
+    await waitFor(() => expect(onsave).toHaveBeenCalledExactlyOnceWith('https://headscale.example'));
+  });
+
+  it('reverts an edit back to what the backend stored', async () => {
+    const { getByTestId, queryByTestId } = mountServer();
+    const field = getByTestId('network-tailnet-control-url') as HTMLInputElement;
+    await fireEvent.input(field, { target: { value: 'https://typo.example' } });
+    await fireEvent.click(getByTestId('network-tailnet-revert'));
+    expect(field.value).toBe('');
+    expect(queryByTestId('network-tailnet-save')).toBeNull();
+  });
+
+  it('disables the field and its buttons while a save is in flight', async () => {
+    const view = mountServer({}, true);
+    expect((view.getByTestId('network-tailnet-control-url') as HTMLInputElement).disabled).toBe(true);
+  });
+
+  it('re-seeds the draft when the stored value moves, and not on an unchanged poll', async () => {
+    const onsave = vi.fn(async (_url: string) => {});
+    const view = render(NetworkCoordinationServerEditor, {
+      props: { settings: settings(), busy: false, onsave },
     });
     const field = view.getByTestId('network-tailnet-control-url') as HTMLInputElement;
 
     await fireEvent.input(field, { target: { value: 'https://half-typed.exa' } });
     // A poll answering the same stored values must not wipe what is being
     // typed: the status changed, the preference did not.
-    await view.rerender({
-      settings: settings({ tailnet: tailnet({ state: 'Starting' }) }),
-      busy: false,
-      onsave,
-      onforget,
-    });
-    expect((view.getByTestId('network-tailnet-control-url') as HTMLInputElement).value).toBe(
-      'https://half-typed.exa',
-    );
+    await view.rerender({ settings: settings({ tailnet: tailnet({ state: 'Starting' }) }), busy: false, onsave });
+    expect((view.getByTestId('network-tailnet-control-url') as HTMLInputElement).value).toBe('https://half-typed.exa');
 
     // A write that landed does re-seed it.
-    await view.rerender({
-      settings: settings({ tailnetControlUrl: 'https://headscale.example' }),
-      busy: false,
-      onsave,
-      onforget,
-    });
-    expect((view.getByTestId('network-tailnet-control-url') as HTMLInputElement).value).toBe(
-      'https://headscale.example',
-    );
+    await view.rerender({ settings: settings({ tailnetControlUrl: 'https://headscale.example' }), busy: false, onsave });
+    expect((view.getByTestId('network-tailnet-control-url') as HTMLInputElement).value).toBe('https://headscale.example');
   });
 });

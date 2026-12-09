@@ -1,8 +1,9 @@
 <script lang="ts">
-  // The tailnet half of Settings → Remote access: whether this backend joins the
-  // owner's tailnet as its own node, and what that node currently is. Its
-  // own component for the same reason NetworkDomainEditor is — the section
-  // owns the load / save round trip, this owns a draft and a status.
+  // The Tailscale row of Settings → Devices → Access & network → Networks:
+  // whether this backend joins the owner's tailnet as its own node, and
+  // what that node currently is. The switch saves at once (NetworkSection
+  // owns the write); the coordination server is Advanced network's
+  // (NetworkCoordinationServerEditor).
   //
   // Nothing here waits on the node. Joining ends in a sign-in the owner
   // has to complete in a browser, so the save persists a preference and
@@ -12,61 +13,25 @@
   import type { NetworkSettings } from '../../stores/bindings';
   import SettingsCallout from './SettingsCallout.svelte';
   import SettingsField from './SettingsField.svelte';
-  import SettingsHeader from './SettingsHeader.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
-  import {
-    DANGER_BUTTON_CLASS,
-    INPUT_CLASS,
-    PRIMARY_BUTTON_CLASS,
-    SECONDARY_BUTTON_CLASS,
-  } from './styles';
-
-  type TailnetDraft = {
-    enabled: boolean;
-    controlURL: string;
-  };
+  import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
+  import { DANGER_BUTTON_CLASS, INPUT_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
 
   let {
     settings,
     busy,
-    onsave,
+    saving = false,
+    ontoggle,
     onforget,
   }: {
     settings: NetworkSettings;
+    /** A network write is in flight; every control waits for it. */
     busy: boolean;
-    onsave: (draft: TailnetDraft) => Promise<void>;
+    /** This switch's own write is in flight, confirmations included. */
+    saving?: boolean;
+    ontoggle: (enabled: boolean) => void;
     onforget: () => Promise<void>;
   } = $props();
-
-  function draftOf(value: NetworkSettings): TailnetDraft {
-    return {
-      enabled: value.tailnetEnabled ?? false,
-      controlURL: value.tailnetControlUrl ?? '',
-    };
-  }
-
-  function sameDraft(a: TailnetDraft, b: TailnetDraft): boolean {
-    return a.enabled === b.enabled && a.controlURL === b.controlURL;
-  }
-
-  // Draft plus what the backend last said it stored, the pair
-  // NetworkDomainEditor uses: re-seeding on the STORED values keeps the
-  // status poll from wiping a half-typed control URL, since a poll answers
-  // the same stored values and nothing moves.
-  // svelte-ignore state_referenced_locally
-  let draft = $state<TailnetDraft>(draftOf(settings));
-  // svelte-ignore state_referenced_locally
-  let seeded = $state<TailnetDraft>(draftOf(settings));
-
-  $effect(() => {
-    const next = draftOf(settings);
-    if (sameDraft(next, seeded)) return;
-    seeded = next;
-    draft = next;
-  });
-
-  let dirty = $derived(!sameDraft(draft, seeded));
-  let canSave = $derived(!busy && dirty);
 
   let tailnet = $derived(settings.tailnet);
   let enabled = $derived(settings.tailnetEnabled ?? false);
@@ -134,10 +99,6 @@
     void onforget();
   }
 
-  function revert(): void {
-    draft = draftOf(settings);
-  }
-
   $effect(() => {
     return () => {
       if (copyTimeout) clearTimeout(copyTimeout);
@@ -147,69 +108,29 @@
 </script>
 
 <section data-testid="network-tailnet-editor">
-  <SettingsHeader title="Tailscale" description="Reach this computer away from home. Join the app to your tailnet, and use Tailscale on your phone or other device." />
-
-  <div class="flex flex-col gap-1">
-    <SettingsField
-      id="remote.tailnet"
-      label="Join my tailnet"
-      hint="The first time you turn this on, you approve this machine in your browser."
-      align="start"
-    >
+  <SettingsField
+    id="remote.tailnet"
+    label="Tailscale"
+    hint="Reach this computer away from home. Use Tailscale on your phone or other device too. The first time you turn this on, you approve this machine in your browser."
+    align="start"
+  >
+    <div class="flex items-center gap-2">
+      {#if saving}<span class="text-fg-muted" role="status" aria-label="Saving Tailscale" data-testid="network-tailnet-saving"><SteppedSpinner /></span>{/if}
       <ToggleSwitch
-        checked={draft.enabled}
+        checked={enabled}
         disabled={busy}
         ariaLabel="Toggle tailnet access"
-        onToggle={(next) => (draft.enabled = next)}
+        onToggle={ontoggle}
       />
-    </SettingsField>
+    </div>
+  </SettingsField>
 
-    <details>
-      <summary class="cursor-pointer text-xs text-fg-muted">Custom coordination server</summary>
-    <SettingsField
-      id="remote.tailnet-control-url"
-      label="Coordination server"
-      hint="Leave blank for Tailscale. Set it only if you run your own coordination server."
-      htmlFor="network-tailnet-control-url"
-      stacked
-    >
-      <input
-        id="network-tailnet-control-url"
-        data-testid="network-tailnet-control-url"
-        type="text"
-        value={draft.controlURL}
-        placeholder="https://headscale.example.com"
-        autocomplete="off"
-        spellcheck="false"
-        disabled={busy}
-        oninput={(e) => (draft.controlURL = (e.target as HTMLInputElement).value)}
-        class="{INPUT_CLASS} max-w-[26rem] font-mono"
-      />
-    </SettingsField>
-    </details>
-  </div>
+  <p class="mt-1 text-[0.71875rem] leading-snug text-fg-muted" data-testid="network-tailnet-status">
+    {statusLine}
+  </p>
 
-  {#if dirty || (!enabled && tailnet.hasState)}
-  <div class="mt-3 flex flex-wrap items-center gap-2">
-    <button
-      type="button"
-      data-testid="network-tailnet-save"
-      class={PRIMARY_BUTTON_CLASS}
-      disabled={!canSave}
-      onclick={() => void onsave(draft)}
-    >
-      {busy ? 'Saving…' : 'Save'}
-    </button>
-    <button
-      type="button"
-      data-testid="network-tailnet-revert"
-      class={SECONDARY_BUTTON_CLASS}
-      disabled={busy || !dirty}
-      onclick={revert}
-    >
-      Revert
-    </button>
-    {#if !enabled && tailnet.hasState}
+  {#if !enabled && tailnet.hasState}
+    <div class="mt-2">
       <button
         type="button"
         data-testid="network-tailnet-forget"
@@ -219,14 +140,8 @@
       >
         {armed ? 'Confirm forget' : 'Forget this node'}
       </button>
-    {/if}
-  </div>
-
+    </div>
   {/if}
-
-  <p class="mt-3 text-[0.71875rem] leading-snug text-fg-muted" data-testid="network-tailnet-status">
-    {statusLine}
-  </p>
 
   {#if tailnet.authUrl}
     <div class="mt-3 flex flex-col gap-2" data-testid="network-tailnet-auth">

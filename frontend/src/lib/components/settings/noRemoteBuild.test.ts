@@ -26,8 +26,8 @@ import {
 import { getUpdateState } from '../../stores/updates.svelte';
 import { initServiceUpdates } from '../../stores/serviceUpdate.svelte';
 
-const REMOTE_PAGES = ['systems', 'remote', 'agent-access'] as const;
-const REMOTE_TABS = ['Connect to a computer', 'Allow device access', 'Agent remote tools'];
+const REMOTE_PAGES = ['systems', 'remote'] as const;
+const REMOTE_TABS = ['Computers', 'Access & network'];
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0));
@@ -58,7 +58,7 @@ for (const variant of variants) {
       for (const name of REMOTE_TABS) {
         expect(view.queryByRole('tab', { name }) !== null, name).toBe(variant.remote);
       }
-      expect(view.queryByText('Remote access') !== null).toBe(variant.remote);
+      expect(view.queryByText('Devices') !== null).toBe(variant.remote);
       expect(view.getAllByRole('tab')).toHaveLength(settingsSectionIds().length);
       expect(settingsSectionIds().length).toBe(
         SETTINGS_SECTIONS.filter((s) => s.group !== 'Issues').length - (variant.remote ? 0 : REMOTE_PAGES.length),
@@ -67,11 +67,11 @@ for (const variant of variants) {
 
     it('moves keyboard focus through the pages the rail shows', async () => {
       const view = render(SettingsView, { onClose: vi.fn() });
-      // Editor, the last Workspace page, is the last page before Remote access while Issues is off.
-      const last = view.getByRole('tab', { name: 'Editor' });
+      // Experimental, the last App page, is the last page before Devices.
+      const last = view.getByRole('tab', { name: 'Experimental' });
       await fireEvent.click(last);
-      await fireEvent.keyDown(view.getByRole('tab', { name: 'Editor' }), { key: 'ArrowDown' });
-      const next = variant.remote ? 'Connect to a computer' : 'Observability';
+      await fireEvent.keyDown(view.getByRole('tab', { name: 'Experimental' }), { key: 'ArrowDown' });
+      const next = variant.remote ? 'Computers' : 'Claude Code';
       expect(view.getByRole('tab', { name: next })).toHaveAttribute('aria-selected', 'true');
     });
 
@@ -103,7 +103,7 @@ for (const variant of variants) {
       const view = render(SettingsView, { onClose: vi.fn() });
       await fireEvent.input(view.getByTestId('settings-search'), { target: { value: 'tailnet' } });
       await tick();
-      expect(view.queryByText('Join my tailnet') !== null).toBe(variant.remote);
+      expect(view.queryAllByText('Tailscale').length > 0).toBe(variant.remote);
       if (!variant.remote) expect(view.getByText('No settings match.')).toBeInTheDocument();
     });
 

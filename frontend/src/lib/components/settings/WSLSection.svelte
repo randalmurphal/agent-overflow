@@ -7,7 +7,7 @@
   } from '../../stores/bindings';
 
   // SettingsView destroys/recreates this component each time the user
-  // tabs back to the Network panel. The module-scoped Promise caches
+  // tabs back to the Performance page. The module-scoped Promise caches
   // the cold-load result so the wsl.exe spawn + JSON read happen once
   // per app session — subsequent mounts re-await the cached value.
   type LoadResult = {
@@ -133,7 +133,7 @@
 {:else}
   <section
     data-testid="wsl-section"
-    data-settings-field="remote.wsl-distro"
+    data-settings-field="performance.wsl-distro"
     data-settings-label="WSL distro"
   >
     <SettingsHeader

@@ -1,6 +1,11 @@
+<script lang="ts" module>
+  /** How long an armed Remove waits for its confirming click. */
+  export const REMOVE_ARM_MS = 4_000;
+</script>
+
 <script lang="ts">
   import { ignoreRejection } from '../../utils/ignoreFailure';
-  // Settings → Remote access → Connect to a computer: the other machines this installation is attached
+  // Settings → Devices → Computers: the other machines this installation is attached
   // to. Desktop discovery and address entry enroll the same profile as an
   // invitation. The other machine opens pairing and confirms the number.
   //
@@ -41,14 +46,18 @@
     openComputerSetup,
     setupComputerName,
   } from '../../stores/computerSetup.svelte';
-  import { HOME_BACKEND } from '../../transport/backendKey';
+  import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { backendDisplayName } from '../../stores/attachedBackends.svelte';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
+  import { createLifetime } from '../../utils/lifetime';
+  import AgentComputersSection from './AgentComputersSection.svelte';
+  import ComputerSelect from '../primitives/ComputerSelect.svelte';
+  import { settingsBreadcrumb } from '../../stores/settingsSections';
   import MonitorIcon from '@lucide/svelte/icons/monitor';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
-  import { INPUT_CLASS } from './styles';
+  import { DISCLOSURE_SUMMARY_CLASS, INPUT_CLASS } from './styles';
   import { addErrorToast, addToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
   import { isClientMode, isFrontendOnly } from '../../transport/runMode';
@@ -80,6 +89,11 @@
     systemStatus,
   } from '../../stores/systems.svelte';
 
+  let { scanQr = scanPairingQr }: {
+    /** The camera read; a test answers it with the text a code carries. */
+    scanQr?: () => Promise<string | null>;
+  } = $props();
+
   const clientMode = isClientMode();
   // A phone and a frontend-only desktop each manage their own connections.
   // The legacy token relay still has no local management service.
@@ -89,7 +103,7 @@
   let hostList = $derived((!clientMode || isFrontendOnly()) && !offHost);
   let unavailable = $derived(!hostList && !nativeShell);
   let canAdd = $derived(hostList || nativeShell);
-  // Connect to a computer belongs to the local controller, which is not an execution
+  // Computers belongs to the local controller, which is not an execution
   // backend entry in frontend-only mode.
   let nearbyPairing = $derived(hostList && backendHasCapability('pairing.nearby.v1'));
   let ownDevices = $derived(hostList && backendHasCapability('own-devices.v1'));
@@ -125,6 +139,27 @@
   // conversations would be discarded. The refusal toast says what confirming
   // costs, so the next click carries the abandon the host asked for.
   let armedAbandon: string | null = $state(null);
+  // An armed Remove disarms after REMOVE_ARM_MS, the way Revoke does, so a
+  // destructive button never stays one click away. Forget anyway does not:
+  // it follows a refusal that says what forgetting discards, and the
+  // person reads that without racing a timer.
+  const life = createLifetime();
+  onDestroy(life.dispose);
+  let disarm: (() => void) | null = null;
+  function arm(id: string): void {
+    armedRemove = id;
+    disarm?.();
+    disarm = life.timeout(() => {
+      armedRemove = null;
+      armedAbandon = null;
+    }, REMOVE_ARM_MS);
+  }
+  function disarmRemove(): void {
+    disarm?.();
+    disarm = null;
+    armedRemove = null;
+    armedAbandon = null;
+  }
   let biometricOffer: { backendId: string; name: string } | null = $state(null);
   let biometricEnrolling = $state(false);
   let setupOffer = $derived(computerSetupOffer());
@@ -196,30 +231,41 @@
   }
 
   // The camera is the phone's paste. What it reads is the same string the
-  // field takes, so it fills the field and the submit path below is
-  // untouched — there is one way to attach a machine here, and scanning
-  // is a second way to reach it rather than a second copy of it.
+  // field takes, so it fills the field and goes through the same submit:
+  // there is one way to attach a machine here, and scanning is a second
+  // way to reach it rather than a second copy of it. A scan is the person
+  // choosing that computer, so it connects without a second tap; a code
+  // that is not a pairing link stays in the field with the submit's error.
   async function scan(): Promise<void> {
-    const text = await scanPairingQr();
+    const text = await scanQr();
     // Null is a cancelled scan, which is not a failure and gets no
     // message: the person is exactly where they were.
-    if (text !== null) link = text;
+    if (text === null) return;
+    link = text;
+    await submitLink(text);
   }
 
   async function remove(id: string): Promise<void> {
     if (armedRemove !== id) {
-      armedRemove = id;
       armedAbandon = null;
+      arm(id);
       return;
     }
+    disarm?.();
     acting = true;
     try {
       await removeSystem(id, armedAbandon === id);
-      armedRemove = null;
-      armedAbandon = null;
+      disarmRemove();
     } catch (err) {
       addErrorToast(errString(err), err);
-      armedAbandon = forgetNeedsConfirmation(err) ? id : null;
+      if (forgetNeedsConfirmation(err)) {
+        disarm?.();
+        disarm = null;
+        armedRemove = id;
+        armedAbandon = id;
+      } else {
+        disarmRemove();
+      }
     } finally {
       acting = false;
     }
@@ -242,11 +288,11 @@
    */
   function detachMachine(id: string): void {
     if (armedRemove !== id) {
-      armedRemove = id;
+      arm(id);
       return;
     }
+    disarmRemove();
     detachAttachedBackend(id);
-    armedRemove = null;
     // The legacy singleton is closed permanently; a new document drops its
     // old endpoint and boots from the remaining independent pairings.
     if (id === HOME_BACKEND || getAttachedBackends().length === 0) location.reload();
@@ -299,6 +345,16 @@
   // comes off the host list and the shell's off the transport, but what a
   // person has to see is the same number either way, so the markup is
   // written once and the source is the branch.
+  // The computer whose agents get remote tools. Every attached computer can
+  // be one; the picker shows only when there is a choice to make.
+  let agentSources = $derived(getAttachedBackends());
+  let pickedAgentSource = $state<BackendKey | null>(null);
+  let agentSource = $derived.by(() => {
+    if (pickedAgentSource !== null && agentSources.some((entry) => entry.id === pickedAgentSource)) return pickedAgentSource;
+    return (agentSources.find((entry) => entry.id === HOME_BACKEND) ?? agentSources[0])?.id ?? null;
+  });
+  const accessPage = settingsBreadcrumb('remote');
+
   let pendingRows = $derived(nativeShell ? shellPending : pending);
   let nothingAttached = $derived(
     nativeShell ? computers.length === 0 : loaded && computers.length === 0,
@@ -455,10 +511,10 @@
   {/if}
   <div class="mt-5 rounded-xl border border-border-subtle bg-surface-0 p-4">
     <SettingsHeader title="Connect another computer" description={nativeShell
-      ? 'On that computer, open Remote access → Allow device access and choose Allow a device to connect → Phone or tablet. Scan its QR code here.'
+      ? `On that computer, open ${accessPage} and choose Allow a device to connect → Phone or tablet. Scan its QR code here.`
       : nearbyPairing
-        ? 'On that computer, open Remote access → Allow device access and choose Allow a device to connect → Another computer.'
-        : 'On that computer, open Remote access → Allow device access and choose Allow a device to connect. Paste its pairing link here.'} />
+        ? `On that computer, open ${accessPage} and choose Allow a device to connect → Another computer.`
+        : `On that computer, open ${accessPage} and choose Allow a device to connect. Paste its pairing link here.`} />
 
     {#if canAdd}
       {#if nearbyPairing}<NearbyComputers connecting={adding} onConnect={submitLink} />{/if}
@@ -506,7 +562,7 @@
       <p class="text-xs text-fg-muted">Open the desktop app to add another computer to this window.</p>
     {/if}
     <details class="mt-3 text-xs text-fg-muted">
-      <summary class="cursor-pointer py-2 font-medium text-fg">Set up a headless computer</summary>
+      <summary class="{DISCLOSURE_SUMMARY_CLASS} font-medium">Set up a headless computer</summary>
       <p class="mt-2">Install Agent Overflow on that computer (on Linux, <code>install.sh --headless</code>), then run:</p>
       <pre class="mt-2 overflow-x-auto rounded-lg bg-surface-1 p-3 text-xs"><code>agent-overflow service install
 agent-overflow pair --lan</code></pre>
@@ -514,6 +570,16 @@ agent-overflow pair --lan</code></pre>
       <p class="mt-2" data-testid="headless-lifetime">On Linux the service stops when you log out unless lingering is on: run <code>loginctl enable-linger $USER</code> there once (it may need an administrator). On macOS it runs while you are logged in.</p>
     </details>
   </div>
+  {#if agentSource !== null}
+    <div class="mt-5 rounded-xl border border-border-subtle bg-surface-0 p-4">
+      {#if agentSources.length > 1}
+        <div class="mb-3 max-w-sm">
+          <ComputerSelect label="Agents on" value={agentSource} onchange={(next) => { pickedAgentSource = next; }} />
+        </div>
+      {/if}
+      {#key agentSource}<AgentComputersSection backend={agentSource} />{/key}
+    </div>
+  {/if}
 </section>
 
 {#if sshOpen}<SSHConnectModal onClose={() => { sshOpen = false; }} />{/if}

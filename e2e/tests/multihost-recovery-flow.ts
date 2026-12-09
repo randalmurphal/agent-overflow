@@ -77,7 +77,7 @@ export function multihostRecoveryFlow(): void {
       const secondThread = await seedAgentThread(second, 'second-project', 'Second host conversation');
       await frontend.open(page);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+      await page.getByRole('tab', { name: 'Computers', exact: true }).click();
       for (const [index, host] of [first, second].entries()) {
         const pairing = baseline && host === first ? await baselinePairing(host) : await headlessPairing(host);
         try {

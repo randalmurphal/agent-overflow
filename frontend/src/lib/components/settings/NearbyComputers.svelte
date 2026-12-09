@@ -5,6 +5,7 @@
   import { getAttachedBackends } from '../../stores/attachedBackends.svelte';
   import { getPendingAttachments } from '../../stores/systems.svelte';
   import { errString } from '../../utils/errors';
+  import { settingsBreadcrumb } from '../../stores/settingsSections';
 
   let { connecting, onConnect }: { connecting: boolean; onConnect: (address: string) => Promise<void> } = $props();
   let results = $state<Awaited<ReturnType<typeof DiscoverComputers>>>([]);
@@ -54,6 +55,6 @@
   {#if error}
     <p class="text-xs text-error" role="alert">{error}</p>
   {:else if !searching && available.length === 0}
-    <p class="text-xs text-fg-muted">No new computers found. On the computer you want to connect, open Remote access → Allow device access → Allow a device to connect → Another computer.</p>
+    <p class="text-xs text-fg-muted">No new computers found. On the computer you want to connect, open {settingsBreadcrumb('remote')} → Allow a device to connect → Another computer.</p>
   {/if}
 </div>

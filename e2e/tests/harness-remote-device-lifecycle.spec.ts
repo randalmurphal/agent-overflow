@@ -226,26 +226,28 @@ test.describe.serial('remote device lifecycle', () => {
   });
 
   // -------------------------------------------------------------------
-  // 1b. Settings → Allow device access from the phone. Second in EXECUTION order
+  // 1b. Settings → Access & network from the phone. Second in EXECUTION order
   //     because it needs the device the case above paired, still full
   //     access and still attached — the case below revokes it.
   // -------------------------------------------------------------------
   test('a full-access device manages the backend’s exposure, without being handed its credentials', async () => {
     await phone.getByTestId('sidebar-settings-button').click();
     await expect(phone.getByRole('tablist', { name: 'Settings Sections' })).toBeVisible();
-    await phone.getByRole('tab', { name: 'Allow device access', exact: true }).click();
+    await phone.getByRole('tab', { name: 'Access & network', exact: true }).click();
 
     // It LOADS, which is the whole widening: read as `host`, this section
     // drew its unavailable arm for every paired device — the owner's own
     // phone included — and this page was reachable from nowhere but the
     // machine. `access:admin` is what it answers now.
     await expect(phone.getByRole('switch', { name: 'Toggle remote access' })).toBeVisible();
-    await expect(phone.getByTestId('network-section-local-only')).toHaveCount(0);
+    await expect(phone.getByTestId('access-admin-gate')).toHaveCount(0);
 
     // Share URLs carry no page tickets or launch tokens, so an access:admin
-    // phone sees the bare ticketless address under "Advanced network settings"
+    // phone sees the bare ticketless address under "Advanced network"
     // while the host's launch token stays off the wire (harness-offhost-authz).
-    await phone.getByText('Advanced network settings', { exact: true }).click();
+    // The address is plaintext LAN, so the fold opens itself to show its
+    // warning rather than waiting for a click.
+    await expect(phone.getByTestId('network-advanced')).toHaveJSProperty('open', true);
     const shareURL = phone.getByLabel('Application URL');
     await expect(shareURL).toBeVisible();
     const shownURL = await shareURL.inputValue();
@@ -383,22 +385,22 @@ test.describe.serial('remote device lifecycle', () => {
     await expect(phone.getByLabel('Message Input')).toBeDisabled();
     await phone.getByTestId('sidebar-settings-button').click();
     await expect(phone.getByRole('tablist', { name: 'Settings Sections' })).toBeVisible();
-    const tab = phone.getByRole('tab', { name: 'Allow device access', exact: true });
+    const tab = phone.getByRole('tab', { name: 'Access & network', exact: true });
     await tab.click();
     await expect(tab).toHaveAttribute('aria-selected', 'true');
 
-    // Both of that tab's sections settled, and settled is a RENDERED state
-    // rather than a moment in time — without waiting on it, the assertion
-    // below races the very loads it is about and passes whenever it wins
-    // (which it did, two runs in three).
+    // The page settled, and settled is a RENDERED state rather than a
+    // moment in time: without waiting on it, the assertion below races the
+    // very loads it is about and passes whenever it wins.
     //
-    // Neither section is a control this device could use: both are
-    // `access:admin`, which view-only is not — the same grant that let the
-    // full-access phone read the network settings two cases up is the one
-    // this device does not hold. Both must say so from what they were
-    // granted, not discover it from a refusal.
-    await expect(phone.getByTestId('network-section-local-only')).toBeVisible();
-    await expect(phone.getByTestId('devices-section-unavailable')).toBeVisible();
+    // No section on it is a control this device could use: they are
+    // `access:admin`, which view-only is not, the same grant that let the
+    // full-access phone read the network settings two cases up. The page
+    // says so once, from what was granted, not from a refusal, and draws
+    // none of them.
+    await expect(phone.getByTestId('access-admin-gate')).toBeVisible();
+    await expect(phone.getByTestId('network-networks')).toHaveCount(0);
+    await expect(phone.getByTestId('devices-with-access')).toHaveCount(0);
 
     // The strongest form of the claim, read off the wire rather than off a
     // surface: a load that ran because a pane mounted has nobody to report
@@ -499,19 +501,16 @@ test.describe.serial('remote device lifecycle', () => {
     try {
       await harness.open(host);
       await host.getByTestId('sidebar-settings-button').click();
-      await host.getByRole('tab', { name: 'Allow device access', exact: true }).click();
+      await host.getByRole('tab', { name: 'Access & network', exact: true }).click();
 
       const deviceRows = host.getByTestId('access-device');
-      const localRow = deviceRows.filter({ hasText: 'This computer' });
       const phoneRow = deviceRows.filter({ hasText: PHONE_LABEL });
       const tabletRow = deviceRows.filter({ hasText: 'Sofa tablet' });
       const laptopRow = deviceRows.filter({ hasText: 'Old laptop' });
-      await expect(deviceRows).toHaveCount(4);
-
       // The backend's own page channel is not a device somebody paired,
-      // and revoking it would sign this window out — so no affordance is
-      // drawn that can only fail.
-      await expect(localRow.getByRole('button', { name: /Revoke/ })).toHaveCount(0);
+      // and revoking it would sign this window out: it is not listed.
+      await expect(deviceRows).toHaveCount(3);
+      await expect(deviceRows.filter({ hasText: 'This computer' })).toHaveCount(0);
 
       // What each device CAN DO, read off the grant set rather than off a
       // device class: both of these are class `browser`.
@@ -533,7 +532,8 @@ test.describe.serial('remote device lifecycle', () => {
       await expect(
         host.getByTestId('toast').filter({ hasText: 'Sofa tablet' }),
       ).toContainText('Revoked Sofa tablet. 1 session ended.');
-      await expect(host.getByTestId('revoked-device').filter({ hasText: 'Sofa tablet' })).toHaveCount(
+      // Nothing outlived the revoke, so the row folds under Revoked devices.
+      await expect(host.getByTestId('revoked-devices').getByTestId('revoked-device').filter({ hasText: 'Sofa tablet' })).toHaveCount(
         1,
       );
     } finally {

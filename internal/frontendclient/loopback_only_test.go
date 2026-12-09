@@ -15,7 +15,7 @@ import (
 )
 
 // TestLoopbackOnlyFrontendSendsNoMulticast: the end-to-end fixture's
-// Connect to a computer screen asks for nearby computers on mount. Off the
+// Computers settings page asks for nearby computers on mount. Off the
 // test network namespace that scan answers why nothing can be found and
 // never reaches the multicast browser.
 func TestLoopbackOnlyFrontendSendsNoMulticast(t *testing.T) {

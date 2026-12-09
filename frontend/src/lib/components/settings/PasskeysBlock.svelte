@@ -2,33 +2,25 @@
   import { settingsComputer } from './settingsComputer';
   const { backend, call, onHost } = settingsComputer();
 
-  // Settings → Remote access → Devices → Passkeys: the credentials that let a
+  // Settings → Devices → Access & network → Security → Passkeys: the credentials that let a
   // browser sign in with no link, and that let a REMOTE owner satisfy
   // step-up (docs/specs/remote-access.md §4 "Passkeys").
   //
-  // A block inside DevicesSection rather than a section of its own,
-  // because a passkey is not a device and the neighbouring list is the
-  // reason that matters: revoking a device signs it out, removing a
-  // passkey does not. The two live together so the difference is read
-  // rather than assumed.
+  // A block inside DevicesSection rather than a page of its own, because
+  // a passkey is not a device and the neighbouring list is the reason
+  // that matters: revoking a device signs it out, removing a passkey does
+  // not. The two live together so the difference is read rather than
+  // assumed.
   //
   // Mounted only where DevicesSection already resolved `access:admin`, so
   // the passive-load rule is satisfied structurally (stores/AGENTS.md § A
   // PASSIVE load asks before it fires) rather than by a second copy of the
   // same check.
   import { untrack } from 'svelte';
-  import Fingerprint from '@lucide/svelte/icons/fingerprint';
   import KeyRound from '@lucide/svelte/icons/key-round';
   import Button from '../primitives/Button.svelte';
   import PairDeviceModal from './PairDeviceModal.svelte';
-  import { isNativeShell } from '../../native/platform';
-  import {
-    enrollBiometricStepUp,
-    removeBiometricStepUp,
-    syncBiometricStepUpStatus,
-  } from '../../native/biometricStepUp';
   import { HOME_BACKEND } from '../../transport/backendKey';
-  import { biometricStepUpSnapshot } from '../../transport/biometricStepUpState';
   import {
     BeginPasskeyRegistration,
     FinishPasskeyRegistration,
@@ -55,9 +47,11 @@
     refreshKey?: number;
     /** Fired when a passkey setup pairing changes the device list behind this block. */
     onChanged?: () => void;
+    /** Told after each load whether a passkey carries a clone warning, so a collapsed parent can open. */
+    onCloneWarning?: (present: boolean) => void;
   }
 
-  let { refreshKey = 0, onChanged }: Props = $props();
+  let { refreshKey = 0, onChanged, onCloneWarning }: Props = $props();
 
   let passkeys = $state<PasskeySummary[]>([]);
   let hosts = $state<PasskeyHost[]>([]);
@@ -72,23 +66,6 @@
   let armed = $state<string | null>(null);
   let armTimer: ReturnType<typeof setTimeout> | null = null;
 
-  const BIOMETRIC_ARM_ID = '__biometric_step_up__';
-  const nativeShell = isNativeShell();
-  const biometricSnap = $derived(biometricStepUpSnapshot(backend));
-  const showBiometricBlock = $derived(
-    nativeShell &&
-      (biometricSnap.enrolledOnBackend || (biometricSnap.synced && biometricSnap.hardwareAvailable)),
-  );
-  const biometricActive = $derived(
-    biometricSnap.hardwareAvailable &&
-      biometricSnap.enrolledOnBackend &&
-      biometricSnap.localKeyPresent &&
-      !biometricSnap.invalidated,
-  );
-  const biometricStale = $derived(
-    biometricSnap.enrolledOnBackend && (!biometricSnap.localKeyPresent || biometricSnap.invalidated),
-  );
-
   // Attached computers are proxied through the home backend without the
   // browser's Origin header, so a remote HTTPS backend evaluates `current` and
   // `usableHere` against its own TLS Host rather than this page's origin. A
@@ -99,11 +76,6 @@
   const hasUsableHere = $derived(onHomeBackend && passkeys.some((p) => p.usableHere));
   const webAuthnAvailable = $derived(passkeysSupported());
   const legacyUsable = $derived(passkeysUsable(backend));
-  const canEnableBiometric = $derived(
-    biometricSnap.hardwareAvailable &&
-      (!biometricSnap.enrolledOnBackend || biometricStale) &&
-      (biometricSnap.canEnroll || legacyUsable),
-  );
 
   type AddMode = 'direct' | 'setup-modal' | 'need-host' | 'wrong-origin' | 'unsupported' | 'none';
   const addMode = $derived.by((): AddMode => {
@@ -124,11 +96,11 @@
     const [listResult, hostsResult] = await Promise.allSettled([
       call(() => ListPasskeys()),
       call(() => ListPasskeyHosts()),
-      ...(nativeShell ? [syncBiometricStepUpStatus(backend)] : []),
     ]);
     if (request !== loadGeneration) return;
     if (listResult.status === 'fulfilled') {
       passkeys = listResult.value;
+      onCloneWarning?.(passkeys.some((p) => p.cloneWarning));
     } else {
       addErrorToast(`Failed to load passkeys: ${errString(listResult.reason)}`, listResult.reason);
     }
@@ -153,7 +125,7 @@
     void register();
   }
 
-  // Dismissing a passkey or biometric prompt is not a failure and gets no
+  // Dismissing a passkey prompt is not a failure and gets no
   // error: nothing went wrong, somebody changed their mind.
   const isPasskeyAbandoned = (err: unknown): boolean => err instanceof PasskeyAbandonedError;
 
@@ -208,46 +180,6 @@
     await load();
   }
 
-  async function enableBiometric(): Promise<void> {
-    if (acting || !canEnableBiometric) return;
-    acting = true;
-    await reportedAction('Failed to enable biometric confirmation', async () => {
-      await enrollBiometricStepUp(backend);
-      addToast('success', 'Enabled biometric confirmation on this device.');
-      await load();
-    }, { expected: isPasskeyAbandoned });
-    acting = false;
-  }
-
-  async function removeBiometric(): Promise<void> {
-    if (acting || !biometricSnap.enrolledOnBackend) return;
-    if (armed !== BIOMETRIC_ARM_ID) {
-      armed = BIOMETRIC_ARM_ID;
-      if (armTimer) clearTimeout(armTimer);
-      armTimer = setTimeout(() => {
-        armed = null;
-      }, 4_000);
-      return;
-    }
-    if (armTimer) clearTimeout(armTimer);
-    armed = null;
-    acting = true;
-    await reportedAction('Failed to remove biometric confirmation', async () => {
-      await removeBiometricStepUp(backend);
-      addToast('success', 'Removed biometric confirmation from this device.');
-    });
-    acting = false;
-    await load();
-  }
-
-  function biometricMeta(): string {
-    const parts: string[] = [];
-    if (biometricSnap.keyLevel === 'strongbox') parts.push('StrongBox hardware key');
-    else if (biometricSnap.keyLevel === 'tee') parts.push('TEE hardware key');
-    if (biometricSnap.enrolledAtMs) parts.push(`enabled ${relativeTime(biometricSnap.enrolledAtMs)}`);
-    return parts.join(' · ');
-  }
-
   // What a row says about itself under its name. The clone warning is not
   // in here: it is an anomaly and gets its own error-styled line, the way
   // a standing credential does on a revoked device.
@@ -287,56 +219,7 @@
   });
 </script>
 
-<div class="mt-4 flex flex-col gap-1.5" data-testid="passkeys-block">
-  {#if showBiometricBlock}
-    <div
-      class="mb-2 rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-2.5"
-      data-testid="biometric-step-up-block"
-    >
-      <div class="flex items-center gap-3">
-        <span class="text-fg-hint"><Fingerprint size={18} strokeWidth={1.75} /></span>
-        <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-          <p class="text-[0.75rem] font-medium text-fg">Biometric confirmation (this device)</p>
-          <p class="text-[0.6875rem] leading-snug text-fg-muted">
-            {#if biometricActive}
-              Active on this device{biometricMeta() ? ` · ${biometricMeta()}` : ''}.
-            {:else if biometricStale}
-              Hardware key unavailable on this device. {canEnableBiometric
-                ? 'Re-enable or remove it.'
-                : 'Remove it or pair this device again to enroll a new one.'}
-            {:else if canEnableBiometric}
-              Confirm protected changes on this device with a hardware-backed biometric key.
-            {:else}
-              Pair this device again to enable hardware biometric confirmation.
-            {/if}
-          </p>
-        </div>
-        <div class="flex shrink-0 items-center gap-1.5">
-          {#if canEnableBiometric}
-            <Button
-              variant="ghost"
-              size="xs"
-              disabled={acting}
-              onclick={() => void enableBiometric()}
-            >
-              {biometricStale ? 'Re-enable' : 'Enable'}
-            </Button>
-          {/if}
-          {#if biometricSnap.enrolledOnBackend}
-            <Button
-              variant={armed === BIOMETRIC_ARM_ID ? 'danger' : 'danger-ghost'}
-              size="xs"
-              disabled={acting}
-              onclick={() => void removeBiometric()}
-            >
-              {armed === BIOMETRIC_ARM_ID ? 'Confirm remove' : 'Remove'}
-            </Button>
-          {/if}
-        </div>
-      </div>
-    </div>
-  {/if}
-
+<div class="flex flex-col gap-1.5" data-testid="passkeys-block">
   <div class="flex items-start justify-between gap-4 px-0.5">
     <div class="flex min-w-0 flex-col gap-0.5">
       <p class="text-[0.75rem] font-medium text-fg">Passkeys</p>
@@ -352,7 +235,7 @@
         {:else if addMode === 'unsupported'}
           This browser cannot use passkeys here. Open this address over HTTPS in a supported browser.
         {:else}
-          Passkeys need Tailscale with HTTPS or a custom domain in Remote access settings.
+          Passkeys need Tailscale with HTTPS, or a custom domain under Advanced network.
         {/if}
       </p>
     </div>

@@ -39,7 +39,6 @@ import TrackerTimeSettings from './TrackerTimeSettings.svelte';
 import TrackerAgentsSettings from './TrackerAgentsSettings.svelte';
 import RemoteAccessSettings from './RemoteAccessSettings.svelte';
 import SystemsSection from './SystemsSection.svelte';
-import AgentAccessSettings from './AgentAccessSettings.svelte';
 import ObservabilitySettings from './ObservabilitySettings.svelte';
 import StorageSettings from './StorageSettings.svelte';
 
@@ -78,7 +77,6 @@ export const SETTINGS_PAGES: Record<SettingsSection, Component> = {
   'tracker-agents': TrackerAgentsSettings,
   remote: RemoteAccessSettings,
   systems: SystemsSection,
-  'agent-access': AgentAccessSettings,
   observability: ObservabilitySettings,
   storage: StorageSettings,
 };

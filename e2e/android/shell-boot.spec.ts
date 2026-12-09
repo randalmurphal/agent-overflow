@@ -853,7 +853,7 @@ test('the shell boots at its own origin, pairs, unlocks, and navigates', async (
   await passCredentialPrompt(device, lock);
   await expect(row).toBeVisible({ timeout: PAIRED_MOUNT_MS });
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
-  await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+  await page.getByRole('tab', { name: 'Computers', exact: true }).click();
   const computer = page.getByTestId('attached-machine');
   await computer.getByRole('button', { name: 'Change address' }).click();
   await computer.getByLabel('New computer address').fill(repairedOrigin);
@@ -957,12 +957,12 @@ test('new pairings preserve a legacy first computer and removing it preserves th
     } catch (error) {
       // Addresses and UI state only: never attach paired credentials.
       console.info('Paired computer addresses:', await page.evaluate(() => localStorage.getItem('agent-overflow:backendEndpoints')));
-      await settings('Connect to a computer');
+      await settings('Computers');
       await test.info().attach('computers-state', { body: await page.locator('body').ariaSnapshot(), contentType: 'text/plain' });
       throw error;
     }
     await harness.stop();
-    await settings('Connect to a computer');
+    await settings('Computers');
     const first = page.getByTestId('home-computer');
     await first.getByRole('button', { name: 'Remove', exact: true }).click();
     await first.getByRole('button', { name: 'Confirm remove', exact: true }).click();

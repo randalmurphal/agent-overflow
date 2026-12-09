@@ -240,7 +240,7 @@ export {
   // the feature is off.
   ForgetTailnetNode,
 
-  // Device access (Settings → Remote access → Devices): the paired-device
+  // Device access (Settings → Devices → Access & network): the paired-device
   // list, the pairing lifecycle, and revocation. Every one needs
   // `access:admin`; MintDevicePairing also needs a host-presence proof,
   // so a link can only be created from the backend's own screen.

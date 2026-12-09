@@ -389,6 +389,15 @@ const STATIC_FIELDS = [
     hint: 'When keep-awake is on (the sun toggle in the sidebar), also keep the display from sleeping. Off: the machine stays awake but the screen may turn off.',
     keywords: ['sleep', 'display', 'caffeine', 'monitor', 'idle'],
   },
+  {
+    id: 'performance.wsl-distro',
+    section: 'performance',
+    heading: 'WSL distro',
+    label: 'WSL distro',
+    keywords: ['windows', 'ubuntu', 'distribution', 'launcher'],
+    // Rendered only on this computer when it runs under WSL.
+    conditional: true,
+  },
 
   // --- Claude Code (Claude-only controls) ---------------------------------
   {
@@ -879,12 +888,12 @@ const STATIC_FIELDS = [
     conditional: true,
   },
 
-  // --- Remote access ------------------------------------------------------
+  // --- Devices: Access & network ------------------------------------------
   {
     id: 'remote.browser-lock',
     section: 'remote',
     label: 'Require a passkey to open',
-    heading: 'Browser lock',
+    heading: 'Security',
     keywords: ['security', 'lock', 'passkey', 'background', 'browser'],
     conditional: true,
   },
@@ -905,16 +914,16 @@ const STATIC_FIELDS = [
   {
     id: 'remote.allow-remote-access',
     section: 'remote',
-    heading: 'Local network',
-    label: 'Allow LAN connections',
-    hint: 'Allow paired devices on your Wi-Fi or wired network.',
+    heading: 'Networks',
+    label: 'Local network (LAN)',
+    hint: 'Paired devices on the same Wi-Fi or wired network. Tailscale is optional at home.',
     keywords: ['lan', 'bind', 'listen', 'phone', 'tablet', 'network'],
     conditional: true,
   },
   {
     id: 'remote.port',
     section: 'remote',
-    heading: 'Network binding',
+    heading: 'Advanced network',
     label: 'Port',
     hint: 'The port this backend listens on. Leave it blank to let Agent Overflow pick one and keep reusing it.',
     keywords: ['listen', 'tcp', 'firewall', 'fixed port'],
@@ -923,23 +932,15 @@ const STATIC_FIELDS = [
   {
     id: 'remote.share-url',
     section: 'remote',
-    heading: 'Share URL',
+    heading: 'Advanced network',
     label: 'Share URL',
     keywords: ['link', 'token', 'qr', 'connect from another device'],
     conditional: true,
   },
   {
-    id: 'remote.wsl-distro',
-    section: 'remote',
-    heading: 'WSL distro',
-    label: 'WSL distro',
-    keywords: ['windows', 'ubuntu', 'distribution', 'launcher'],
-    conditional: true,
-  },
-  {
     id: 'remote.domain',
     section: 'remote',
-    heading: 'Domain and HTTPS',
+    heading: 'Advanced network',
     label: 'Domain',
     hint: 'A bare hostname such as ao.example.com. No scheme, no port, no path. Leave it blank to reach this backend by address only.',
     keywords: ['hostname', 'https', 'tls', 'certificate', 'lets encrypt', 'dns'],
@@ -948,7 +949,7 @@ const STATIC_FIELDS = [
   {
     id: 'remote.dns-hook',
     section: 'remote',
-    heading: 'Domain and HTTPS',
+    heading: 'Advanced network',
     label: 'DNS update command',
     hint: "Publishes the record Let's Encrypt checks. Agent Overflow runs it with set or clear, the record name, and the value appended. There is no shell, so write sh -c '…' if you need one. Leave it blank if you are not using Let's Encrypt.",
     keywords: ['acme', 'dns-01', 'txt record', 'lets encrypt', 'hook', 'script'],
@@ -957,7 +958,7 @@ const STATIC_FIELDS = [
   {
     id: 'remote.certificate-file',
     section: 'remote',
-    heading: 'Domain and HTTPS',
+    heading: 'Advanced network',
     label: 'Certificate file',
     hint: 'Absolute path to a PEM certificate you already have. Fill this and the key to serve them instead of obtaining a certificate.',
     keywords: ['pem', 'tls', 'https', 'cert', 'fullchain'],
@@ -966,7 +967,7 @@ const STATIC_FIELDS = [
   {
     id: 'remote.private-key-file',
     section: 'remote',
-    heading: 'Domain and HTTPS',
+    heading: 'Advanced network',
     label: 'Private key file',
     hint: 'Absolute path to the matching PEM private key.',
     keywords: ['pem', 'tls', 'https', 'privkey'],
@@ -975,16 +976,16 @@ const STATIC_FIELDS = [
   {
     id: 'remote.tailnet',
     section: 'remote',
-    heading: 'Tailscale',
-    label: 'Join my tailnet',
-    hint: 'The first time you turn this on, you approve this machine in your browser.',
-    keywords: ['tailscale', 'headscale', 'vpn', 'wireguard', 'magicdns'],
+    heading: 'Networks',
+    label: 'Tailscale',
+    hint: 'Reach this computer away from home. Use Tailscale on your phone or other device too. The first time you turn this on, you approve this machine in your browser.',
+    keywords: ['tailnet', 'tailscale', 'headscale', 'vpn', 'wireguard', 'magicdns'],
     conditional: true,
   },
   {
     id: 'remote.tailnet-control-url',
     section: 'remote',
-    heading: 'Tailscale',
+    heading: 'Advanced network',
     label: 'Coordination server',
     hint: 'Leave blank for Tailscale. Set it only if you run your own coordination server.',
     keywords: ['headscale', 'tailscale', 'control url', 'self-hosted'],
@@ -993,7 +994,7 @@ const STATIC_FIELDS = [
   {
     id: 'remote.preview-port-add',
     section: 'remote',
-    heading: 'Preview ports',
+    heading: 'Advanced network',
     label: 'Share a port',
     keywords: ['dev server', 'preview', 'localhost', 'vite', 'forward', 'phone'],
     conditional: true,

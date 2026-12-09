@@ -13,6 +13,7 @@
   import type { PairingPayload } from '../../transport/deviceSession';
   import { INPUT_CLASS } from '../settings/styles';
   import { errString } from '../../utils/errors';
+  import { settingsBreadcrumb } from '../../stores/settingsSections';
 
   interface Props {
     /** Called with the scanned payload once the endpoint is set. */
@@ -61,7 +62,7 @@
       <MicroLabel as="p" class="text-fg-hint">Agent Overflow</MicroLabel>
       <h1 class="text-lg font-semibold text-text-primary">Connect to your computer</h1>
       <p class="text-sm text-text-secondary">
-        On your computer, open Settings → Remote access → Allow device access and choose Allow a device to connect. Scan its code or paste the link.
+        On your computer, open {settingsBreadcrumb('remote')} and choose Allow a device to connect. Scan its code or paste the link.
       </p>
     </div>
 

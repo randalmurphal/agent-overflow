@@ -1,4 +1,5 @@
-// Settings → Remote access → Devices → Passkeys.
+// Settings → Devices → Access & network → Security: passkeys, and the
+// phone's biometric confirmation beside them.
 //
 // The cases worth pinning are the ones where the block has to say
 // something true that a simpler list would get wrong: a credential that
@@ -31,6 +32,7 @@ import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../../transpor
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import PasskeysBlock from './PasskeysBlock.svelte';
+import BiometricConfirmationRow from './BiometricConfirmationRow.svelte';
 import PasskeysBlockOnComputer from './__tests__/PasskeysBlockOnComputer.svelte';
 
 function passkey(overrides: Record<string, unknown> = {}) {
@@ -238,7 +240,7 @@ describe('<PasskeysBlock>', () => {
     const { findByRole, findByText } = render(PasskeysBlock);
 
     const add = await findByRole('button', { name: 'Add a passkey' });
-    await findByText(/Passkeys need Tailscale with HTTPS or a custom domain/);
+    await findByText(/Passkeys need Tailscale with HTTPS, or a custom domain/);
     expect((add as HTMLButtonElement).disabled).toBe(true);
     await fireEvent.click(add);
     expect(begin).not.toHaveBeenCalled();
@@ -326,7 +328,7 @@ describe('<PasskeysBlock>', () => {
     setBindingMock('ListPasskeyHosts', async () => activeHosts);
 
     const view = render(PasskeysBlock, { props: { refreshKey: 0 } });
-    await view.findByText(/Passkeys need Tailscale with HTTPS or a custom domain/);
+    await view.findByText(/Passkeys need Tailscale with HTTPS, or a custom domain/);
     expect((view.getByRole('button', { name: 'Add a passkey' }) as HTMLButtonElement).disabled).toBe(true);
 
     // Tailscale HTTPS comes online and the parent disclosure re-opens.
@@ -483,7 +485,7 @@ describe('<PasskeysBlock>', () => {
     });
 
     try {
-      const { findByTestId, findByRole, findByText } = render(PasskeysBlock);
+      const { findByTestId, findByRole, findByText } = render(BiometricConfirmationRow);
       await findByTestId('biometric-step-up-block');
       const enable = await findByRole('button', { name: 'Enable' });
       await fireEvent.click(enable);
@@ -534,7 +536,8 @@ describe('<PasskeysBlock>', () => {
     });
 
     try {
-      const { findByRole, queryByTestId } = render(PasskeysBlock);
+      const { findByRole } = render(PasskeysBlock);
+      const { queryByTestId } = render(BiometricConfirmationRow);
       const add = (await findByRole('button', { name: 'Add a passkey' })) as HTMLButtonElement;
       await vi.waitFor(() => {
         expect(listPasskeyHosts).toHaveBeenCalledTimes(1);
@@ -613,7 +616,7 @@ describe('<PasskeysBlock>', () => {
       });
       nativeBiometric(false, { enrollKey });
       const before = getToasts().length;
-      const { findByRole } = render(PasskeysBlock);
+      const { findByRole } = render(BiometricConfirmationRow);
       const enable = (await findByRole('button', { name: 'Enable' })) as HTMLButtonElement;
       await fireEvent.click(enable);
 
@@ -628,7 +631,7 @@ describe('<PasskeysBlock>', () => {
           throw new Error('sensor unavailable');
         }),
       });
-      const { findByRole } = render(PasskeysBlock);
+      const { findByRole } = render(BiometricConfirmationRow);
       const enable = (await findByRole('button', { name: 'Enable' })) as HTMLButtonElement;
       await fireEvent.click(enable);
 
@@ -650,7 +653,7 @@ describe('<PasskeysBlock>', () => {
         publicKeyThumbprint: 'thumb-s1',
         canEnroll: false,
       }));
-      const { findByRole, findByTestId } = render(PasskeysBlock);
+      const { findByRole, findByTestId } = render(BiometricConfirmationRow);
       await findByTestId('biometric-step-up-block');
       const remove = (await findByRole('button', { name: 'Remove' })) as HTMLButtonElement;
       await vi.waitFor(() => expect(remove.disabled).toBe(false));

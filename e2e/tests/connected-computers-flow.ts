@@ -86,7 +86,7 @@ export function connectedComputersFlow(): void {
       await expect(remotePage.getByTestId('thread-row').filter({ hasText: 'GPU conversation' })).toBeVisible();
       await expect(remotePage.getByTestId('thread-row').filter({ hasText: 'Mac conversation' })).toHaveCount(0);
 
-      await settingsPage(page, 'Connect to a computer');
+      await settingsPage(page, 'Computers');
       pairing = await headlessPairing(remote);
       const invite = pairing.invite;
       await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(invite.url);
@@ -136,11 +136,12 @@ export function connectedComputersFlow(): void {
       // Backend pairing alone does not allow model commands. Toggle the real
       // originating host's opt-in, then exercise ao-remote-tools MCP from a
       // mocked provider session (never the page's token).
-      await settingsPage(page, 'Agent remote tools');
-      const agentAccess = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Agent remote tools', exact: true }) });
-      await expect(agentAccess.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
-      await agentAccess.getByRole('button', { name: 'Enable', exact: true }).click();
-      await expect(agentAccess.getByRole('button', { name: 'Enabled', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await settingsPage(page, 'Computers');
+      const agentAccess = page.getByTestId('agent-computers');
+      const toRemote = agentAccess.getByRole('switch', { name: 'Agent remote access on GPU workstation', exact: true });
+      await expect(toRemote).toHaveAttribute('aria-checked', 'false');
+      await toRemote.click();
+      await expect(toRemote).toHaveAttribute('aria-checked', 'true');
       const sourceThread = homeSeed.projects[0].threadIds[0];
       const commandID = randomUUID();
       await setScenario(home, homeSeed.projects[0].path, threadToolsScenario({
@@ -190,8 +191,8 @@ export function connectedComputersFlow(): void {
       expect(JSON.parse(started.report.result ?? '{}')).toMatchObject({ state: 'succeeded', output: 'peer-command-result', sourceThreadId: sourceThread });
       await firstTurn;
       // Opt-out hides discovery and blocks new work while preserving receipts.
-      await agentAccess.getByRole('button', { name: 'Enabled', exact: true }).click();
-      await expect(agentAccess.getByRole('button', { name: 'Enable', exact: true })).toHaveAttribute('aria-pressed', 'false');
+      await toRemote.click();
+      await expect(toRemote).toHaveAttribute('aria-checked', 'false');
       const secondTurn = awaitTurnCompleted(home, sourceThread);
       const disabledPromise = home.awaitMcpResult({ server: 'ao-remote-tools', tool: 'remote_computers', cwd: homeSeed.projects[0].path, timeoutMs: 30_000 });
       const receiptPromise = home.awaitMcpResult({ server: 'ao-remote-tools', tool: 'remote_status', cwd: homeSeed.projects[0].path, timeoutMs: 30_000 });
@@ -255,7 +256,7 @@ export function connectedComputersFlow(): void {
       const network = await remote.rpc<Record<string, unknown>>('GetNetworkSettings');
       await remote.rpc('SetNetworkSettings', { ...network, listenPort: port });
       await reloadAtRoot(page);
-      await settingsPage(page, 'Connect to a computer');
+      await settingsPage(page, 'Computers');
       await expect(computerRow).toContainText('Offline');
       // Connection details: Check now asks this computer's carrier to check
       // every saved address, and none answers at the old port. The check

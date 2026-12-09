@@ -41,7 +41,7 @@ export async function seedSettingsPages(): Promise<void> {
     lastError: '',
     registeredDevices: 0,
   }));
-  // Remote access: the whole persisted record plus the two derived
+  // Access & network: the whole persisted record plus the two derived
   // status blocks, because the page reads `tls.renewing` and
   // `tailnet.running` to decide whether to poll (network.Settings).
   setBindingMock('GetNetworkSettings', async () => ({

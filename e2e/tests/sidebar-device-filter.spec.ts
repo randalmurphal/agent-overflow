@@ -19,7 +19,7 @@ for (const compact of [false, true]) {
         for (const computer of [harness, remote]) await computer.rpc('HarnessSeed', { projects: [{ name: 'app', repo: {} }] });
         await harness.open(page);
         await page.getByRole('button', { name: 'Settings', exact: true }).click();
-        await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+        await page.getByRole('tab', { name: 'Computers', exact: true }).click();
         pairing = await headlessPairing(remote);
         await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(pairing.invite.url);
         await page.getByRole('button', { name: 'Connect', exact: true }).click();

@@ -131,7 +131,7 @@ origin. Do not weaken CSP, put credentials in navigation URLs, or confuse a page
 navigation with native/desktop route selection. Browser access keeps its existing
 same-origin behavior; the installed clients provide independent route selection.
 
-Each row in Remote access → Connect to a computer represents one computer. Its connection details
+Each row in Settings → Devices → Computers represents one computer. Its connection details
 (`ComputerConnection.svelte`) list every known route with its kind (tailnet,
 LAN or other address), the route in use and the last check of each, and allow
 a verified address repair. An offline computer's status strip links there.

@@ -17,7 +17,7 @@ const lanIP = nonLoopbackIPv4();
 
 async function openLockSettings(page: Page): Promise<void> {
   await page.getByTestId('sidebar-settings-button').click();
-  await page.getByRole('tab', { name: 'Allow device access', exact: true }).click();
+  await page.getByRole('tab', { name: 'Access & network', exact: true }).click();
 }
 
 async function pairLockedViewer(harness: HarnessApp, page: Page): Promise<void> {
@@ -68,8 +68,8 @@ const test = base.extend<{
       url.hostname = DOMAIN;
       await host.goto(url.toString());
       await host.getByTestId('sidebar-settings-button').click();
-      await host.getByRole('tab', { name: 'Allow device access', exact: true }).click();
-      await host.getByText('Security & passkeys', { exact: true }).click();
+      await host.getByRole('tab', { name: 'Access & network', exact: true }).click();
+      await host.getByTestId('passkeys-disclosure').locator('summary').click();
       await host.getByRole('button', { name: 'Add a passkey', exact: true }).click();
       await expect.poll(async () => (await harness.rpc<unknown[]>('ListPasskeys')).length, {
         message: 'the software authenticator registration must verify on the real backend',

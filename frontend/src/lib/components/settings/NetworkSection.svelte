@@ -1,8 +1,17 @@
+<script lang="ts" module>
+  /** What the content between Networks and Advanced network may ask of the network owner. */
+  export interface NetworkActions {
+    /** Whether this page can turn the local network on (loaded, and a write it can confirm). */
+    readonly canTurnOnLocalNetwork: boolean;
+    /** Turns the local network on; resolves whether it is on afterwards. Failures toast here. */
+    turnOnLocalNetwork(): Promise<boolean>;
+  }
+</script>
+
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { settingsComputer } from './settingsComputer';
   const { call, scopeGrant, hostTierWritable } = settingsComputer();
-  import { grantBlockedTitle } from '../../transport/scopeRefusal';
 
   import {
     GetNetworkSettings,
@@ -21,10 +30,19 @@
   import NetworkPortEditor from './NetworkPortEditor.svelte';
   import NetworkPreviewPorts from './NetworkPreviewPorts.svelte';
   import NetworkTailnetEditor from './NetworkTailnetEditor.svelte';
+  import NetworkCoordinationServerEditor from './NetworkCoordinationServerEditor.svelte';
+  import SteppedSpinner from '../primitives/SteppedSpinner.svelte';
   import SettingsCallout from './SettingsCallout.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
-  import { INPUT_CLASS, SECONDARY_BUTTON_CLASS, SECTION_PROSE_CLASS } from './styles';
+  import { DISCLOSURE_SUMMARY_CLASS, INPUT_CLASS, SECONDARY_BUTTON_CLASS, SECTION_PROSE_CLASS } from './styles';
+
+  let { computerName = 'this computer', between }: {
+    /** How the page names the computer whose networks these are. */
+    computerName?: string;
+    /** Rendered between Networks and Advanced network, with what it may ask of this section. */
+    between?: Snippet<[NetworkActions]>;
+  } = $props();
 
   // Two independent axes, resolved the way EditorSection resolves the same
   // pair — a surface that needs both asks both (transport/AGENTS.md).
@@ -33,17 +51,17 @@
   // whether this section loads. Managing how a backend is exposed is what
   // a paired admin device is for: `GetNetworkSettings` answers that grant,
   // and its step-up-gated write answers a passkey assertion, so a phone the
-  // owner paired with full access reads and edits this. A device without
-  // the grant gets the arm below instead of a refusal — the load is
-  // PASSIVE, fired because a pane mounted, so it has nobody to report a
-  // refusal to (stores/AGENTS.md § A PASSIVE load asks before it fires;
+  // owner paired with full access reads and edits this. Without the grant
+  // this renders and loads nothing (the page says why once) instead of
+  // drawing a refusal: the load is PASSIVE, fired because a pane mounted,
+  // so it has nobody to report a refusal to (stores/AGENTS.md § A PASSIVE load asks before it fires;
   // the burst was found by the harness, 2026-08-31).
   //
   // `clientMode` is a process-boot fact and is NOT a load gate. In
   // `--connect` mode the SPA is attached to another backend, and managing
   // that backend's exposure from here is the point of the mode rather than
-  // a mistake; all it changes is that the header says whose settings these
-  // are.
+  // a mistake; all it changes is that the copy names whose settings these
+  // are (`computerName`).
   //
   // `host` is neither. Launch credentials stay strictly on the host; share
   // URLs carry no page tickets and are readable by any access:admin caller.
@@ -57,6 +75,9 @@
   let settings = $state<NetworkSettings | null>(null);
   let loadError = $state('');
   let saving = $state(false);
+  // Which switch's write is in flight, for its spinner. A Tailscale write
+  // can wait on a step-up confirmation; the row says it is working.
+  let pending = $state<'lan' | 'tailnet' | null>(null);
   let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
   let copyTimeout: ReturnType<typeof setTimeout> | null = null;
 
@@ -106,22 +127,41 @@
     });
   }
 
-  async function toggleBindAll(next: boolean): Promise<void> {
+  // The two network switches save at once. Optimistic, so the switch
+  // moves while the rebind or the node's start round-trips; a failure
+  // restores what the backend still holds and says why.
+  async function toggleNetwork(row: 'lan' | 'tailnet', patch: Partial<NetworkSettings>, label: string): Promise<void> {
     if (!settings || saving) return;
     saving = true;
+    pending = row;
     const previous = settings;
-    // Optimistic update so the toggle visually moves immediately while
-    // the rebind round-trips. Any error path restores `previous`.
-    settings = { ...settings, bindAll: next } as NetworkSettings;
+    settings = { ...settings, ...patch } as NetworkSettings;
     try {
-      settings = await call(() => SetNetworkSettings(writeRequest(previous, { bindAll: next })));
+      settings = await call(() => SetNetworkSettings(writeRequest(previous, patch)));
     } catch (err) {
       settings = previous;
-      addErrorToast(`Failed to update network settings: ${errString(err)}`, err);
+      addErrorToast(`${label}: ${errString(err)}`, err);
     } finally {
       saving = false;
+      pending = null;
     }
   }
+
+  function toggleBindAll(next: boolean): Promise<void> {
+    return toggleNetwork('lan', { bindAll: next }, 'Failed to update network settings');
+  }
+
+  function toggleTailnet(next: boolean): Promise<void> {
+    return toggleNetwork('tailnet', { tailnetEnabled: next }, 'Failed to update tailnet settings');
+  }
+
+  const actions: NetworkActions = {
+    get canTurnOnLocalNetwork() { return !!settings && !consoleOnly; },
+    async turnOnLocalNetwork() {
+      if (settings && !settings.bindAll) await toggleBindAll(true);
+      return settings?.bindAll === true;
+    },
+  };
 
   // No optimistic update, unlike the bind toggle: a port change moves the
   // listener this window is talking to, and painting the new number before
@@ -165,17 +205,12 @@
     }
   }
 
-  async function saveTailnet(draft: { enabled: boolean; controlURL: string }): Promise<void> {
+  async function saveControlURL(controlURL: string): Promise<void> {
     if (!settings || saving) return;
     saving = true;
     const previous = settings;
     try {
-      settings = await call(() => SetNetworkSettings(
-        writeRequest(previous, {
-          tailnetEnabled: draft.enabled,
-          tailnetControlUrl: draft.controlURL.trim(),
-        }),
-      ));
+      settings = await call(() => SetNetworkSettings(writeRequest(previous, { tailnetControlUrl: controlURL })));
     } catch (err) {
       addErrorToast(`Failed to update tailnet settings: ${errString(err)}`, err);
     } finally {
@@ -238,6 +273,14 @@
   let watchingLAN = $derived((settings?.bindAll ?? false) && !!settings?.lan);
   let polling = $derived(renewing || awaitingTailnet || watchingLAN);
 
+  // Advanced network opens by itself while it holds something set, failing
+  // or warning (the plaintext share URL), so none of it is folded away. It
+  // only opens: clearing a setting leaves the fold as the person has it.
+  let advancedActive = $derived(
+    !!settings && (!!settings.tailnetControlUrl || !!settings.canonicalDomain || !!settings.externalCertFile
+      || settings.listenPort > 0 || !!settings.tls?.lastError || !!settings.insecure),
+  );
+
   // Which of the two remote URLs is published is the backend's decision
   // (network.AppURLWithLAN).
   const shareURLDescription = 'Open this address in a browser. New devices still need pairing approval.';
@@ -264,11 +307,11 @@
   });
 </script>
 
-<div
-  class="flex flex-col gap-4"
-  data-testid={noAdmin ? 'network-section-local-only' : undefined}
->
-  {#if !noAdmin && loadError}
+<!-- Without `access:admin` the page says so once (RemoteAccessSettings)
+     and none of this renders, or loads. -->
+{#if !noAdmin}
+<div class="flex flex-col gap-5">
+  {#if loadError}
     <SettingsCallout tone="error">
       <div class="flex flex-wrap items-center justify-between gap-2">
         <span>{loadError}</span>
@@ -279,8 +322,8 @@
   {#if consoleOnly}
     <SettingsCallout tone="info">
       <div data-testid="network-console-command">
-        This connection cannot confirm network changes. In a terminal on that
-        computer, including over SSH, run
+        This connection cannot confirm network changes. In a terminal on {computerName},
+        including over SSH, run
         <code class="font-mono">agent-overflow network tailnet enable</code>
         to join your tailnet, or
         <code class="font-mono">agent-overflow network status</code>
@@ -288,43 +331,51 @@
       </div>
     </SettingsCallout>
   {/if}
-  <section class="rounded-xl border border-border-subtle bg-surface-0 p-4">
-    <SettingsHeader title="Local network" description={adminGrant === 'refused' ? 'This connection cannot change network access.' : grantBlockedTitle(adminGrant) ?? 'Use the same Wi-Fi or wired network. Tailscale is optional at home.'} />
-    {#if !noAdmin}
+  <section class="rounded-xl border border-border-subtle bg-surface-0 p-4" data-testid="network-networks">
+    <SettingsHeader title="Networks" description={`How your devices reach ${computerName}. Each still needs pairing approval.`} />
+    <div class="flex flex-col gap-3">
       <div class="flex flex-col gap-1">
         <SettingsField
           id="remote.allow-remote-access"
-          label="Allow LAN connections"
-          hint="Allow paired devices on your Wi-Fi or wired network."
+          label="Local network (LAN)"
+          hint="Paired devices on the same Wi-Fi or wired network. Tailscale is optional at home."
           align="start"
         >
-          <ToggleSwitch
-            checked={settings?.bindAll ?? false}
-            disabled={!settings || saving}
-            ariaLabel="Toggle remote access"
-            onToggle={toggleBindAll}
-          />
+          <div class="flex items-center gap-2">
+            {#if pending === 'lan'}<span class="text-fg-muted" role="status" aria-label="Saving local network" data-testid="network-lan-saving"><SteppedSpinner /></span>{/if}
+            <ToggleSwitch
+              checked={settings?.bindAll ?? false}
+              disabled={!settings || saving}
+              ariaLabel="Toggle remote access"
+              onToggle={toggleBindAll}
+            />
+          </div>
         </SettingsField>
         {#if settings?.bindAll && settings.lan?.error}
           <SettingsCallout tone="error">{settings.lan.error}</SettingsCallout>
         {/if}
       </div>
-    {/if}
+      {#if settings}
+        <div class="border-t border-border-subtle/60 pt-3">
+          <NetworkTailnetEditor
+            {settings}
+            busy={saving}
+            saving={pending === 'tailnet'}
+            ontoggle={(next) => void toggleTailnet(next)}
+            onforget={forgetTailnetNode}
+          />
+        </div>
+      {/if}
+    </div>
   </section>
 
-  {#if !noAdmin && settings}
-    <div class="rounded-xl border border-border-subtle bg-surface-0 p-4">
-    <NetworkTailnetEditor
-      {settings}
-      busy={saving}
-      onsave={saveTailnet}
-      onforget={forgetTailnetNode}
-    />
-    </div>
+  {@render between?.(actions)}
 
-    <details class="rounded-[var(--radius-field)] border border-border-subtle p-3">
-      <summary class="cursor-pointer text-sm font-medium text-fg">Advanced network settings</summary>
+  {#if settings}
+    <details class="rounded-xl border border-border-subtle bg-surface-0 p-4" {@attach (node) => { if (advancedActive) node.open = true; }} data-testid="network-advanced">
+      <summary class="{DISCLOSURE_SUMMARY_CLASS} text-sm font-medium">Advanced network</summary>
       <div class="settings-sections mt-4">
+        <NetworkCoordinationServerEditor {settings} busy={saving} onsave={saveControlURL} />
         <NetworkPortEditor {settings} busy={saving} onsave={savePort} />
     <NetworkDomainEditor
       {settings}
@@ -334,9 +385,9 @@
     />
 
     <!--
-      Under the tailnet block because that is where a machine gets the
-      address these ports are served on, and inside the `access:admin` arm
-      with everything else that changes how this backend is exposed.
+      Beside the address these ports are served on, and inside the
+      `access:admin` arm with everything else that changes how this
+      backend is exposed.
     -->
     <NetworkPreviewPorts />
 
@@ -344,7 +395,7 @@
       {#if !settings.url}
         <SettingsHeader title="Share URL" />
         <p class={SECTION_PROSE_CLASS} data-testid="share-url-empty">
-          Not shared yet. Turn on Allow LAN connections or set up a domain above.
+          Not shared yet. Turn on Local network (LAN) or set up a domain above.
         </p>
       {:else}
         <SettingsHeader title="Share URL" description={shareURLDescription} />
@@ -389,3 +440,4 @@
     </details>
   {/if}
 </div>
+{/if}

@@ -57,6 +57,7 @@
     DEFAULT_SETTINGS_SECTION,
     settingsSectionDef,
     settingsSectionDescription,
+    settingsPageComputer,
     settingsUsesComputer,
     type SettingsSection,
   } from '../../stores/settingsSections';
@@ -67,7 +68,8 @@
   import ComputerSettingsPage from './ComputerSettingsPage.svelte';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
   import { hasMultipleBackends, attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
-  import type { BackendKey } from '../../transport/backendKey';
+  import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
+  import { isNativeShell } from '../../native/platform';
   let computer = $state(untrack(() => getSettingsComputer() ?? selectedBackend()));
   // Track computers whose settings succeeded a fresh read during this Settings
   // open so tab switches skip redundant GetSettings() RPCs while opening
@@ -122,6 +124,11 @@
     activeSection = section;
     hideSettingsRail();
   }
+
+  let pageComputer = $derived(settingsPageComputer(activeSection, computer, getSettingsComputer(), {
+    nativeShell: isNativeShell(),
+    homeAttached: attachedBackendEntry(HOME_BACKEND) !== undefined,
+  }));
 
   let page = $derived(settingsSectionDef(activeSection));
   let loadedPageSection = $state<SettingsSection | null>(null);
@@ -210,7 +217,7 @@
     <div class={compact && !railOpen ? 'hidden' : 'contents'}>
       <SettingsRail
         {activeSection}
-        {computer}
+        computer={pageComputer}
         onSelectSection={openSection}
         onSelectHit={(hit) => void selectHit(hit)}
       />
@@ -250,10 +257,10 @@
                  construction, so naming it says nothing. -->
             {#if namesComputer && hasMultipleBackends()}
               <div class="mt-3 max-w-sm">
-                <ComputerSelect value={computer} onchange={setSettingsComputer} />
+                <ComputerSelect value={pageComputer} onchange={setSettingsComputer} />
               </div>
             {:else if namesComputer}
-              {@const owner = attachedBackendEntry(computer)}
+              {@const owner = attachedBackendEntry(pageComputer)}
               <p class="mt-2 text-xs text-fg-subtle">Computer: {owner ? backendDisplayName(owner) : 'Unavailable'}</p>
             {/if}
           {:else if activeSection !== 'systems' && activeSection !== 'updates'}
@@ -261,13 +268,13 @@
           {/if}
         </header>
         {#if Page}
-          {#key `${computer}:${activeSection}`}
+          {#key `${pageComputer}:${activeSection}`}
             <ComputerSettingsPage
-              backend={computer}
+              backend={pageComputer}
               {Page}
               {needsComputer}
               hasDeviceControls={activeSection === 'performance' || activeSection === 'notifications' || activeSection === 'voice'}
-              alreadyRefreshed={refreshedComputers.has(computer)}
+              alreadyRefreshed={refreshedComputers.has(pageComputer)}
               onRefreshed={(refreshed) => refreshedComputers.add(refreshed)}
             />
           {/key}

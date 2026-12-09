@@ -1,5 +1,5 @@
-// The other machines this installation is attached to, as Settings →
-// Remote access → Connect to a computer manages them.
+// The other machines this installation is attached to, as
+// Settings → Devices → Computers manages them.
 //
 // One store owns the three profile RPCs (`ListBackends`, `AddBackend`,
 // `RemoveBackend`) and the `backend:attach` reaction,
@@ -46,6 +46,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { addErrorToast, addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
 import { offerComputerSetup } from './computerSetup.svelte';
+import { settingsBreadcrumb } from './settingsSections';
 import { createSnapshotStream } from './snapshotStream';
 import {
   descriptorForAttachedId,
@@ -264,7 +265,7 @@ export function applyBackendSetChange(
     // The label is read BEFORE the row goes: after forgetSystem there is
     // nothing left on this side that knows what the machine was called.
     if (evt.reason === 'ended-by-computer') {
-      addToast('warning', `${removedSystemLabel(evt.id)} ended this computer's access. Pair again from Connect to a computer.`);
+      addToast('warning', `${removedSystemLabel(evt.id)} ended this computer's access. Pair again from ${settingsBreadcrumb('systems')}.`);
     }
     forgetSystem(evt.id);
     return;

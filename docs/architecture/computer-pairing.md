@@ -1,8 +1,8 @@
 # Computer pairing
 
-Desktop setup starts on the computer granting access: **Remote access →
-Allow device access → Allow a device to connect → Another computer**. On the other desktop,
-**Remote access → Connect to a computer** discovers that open window. A hostname or
+Desktop setup starts on the computer granting access: **Settings → Devices →
+Access & network → Allow a device to connect → Another computer**. On the other desktop,
+**Settings → Devices → Computers** discovers that open window. A hostname or
 HTTPS address is the fallback; no invitation needs to cross clipboards.
 The owner compares the six digits on both screens before approving.
 Phone QR codes and explicit invitation links use the same approval steps.

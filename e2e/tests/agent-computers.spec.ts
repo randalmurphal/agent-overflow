@@ -35,16 +35,20 @@ test(`enables agent access in both directions (${ownDevice ? 'own devices' : 'ma
     await home.rpc('RenameBackend', remoteID, 'GPU computer');
     await home.open(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+    await page.getByRole('tab', { name: 'Computers', exact: true }).click();
     await expect(page.getByTestId('attached-system')).toContainText('GPU computer');
-    await page.getByRole('tab', { name: 'Agent remote tools', exact: true }).click();
-    const peers = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Agent remote tools', exact: true }) });
+    // Agent remote access is part of Computers: one switch per computer.
+    const peers = page.getByTestId('agent-computers');
     await expect(peers).toHaveCount(1);
-    await peers.getByRole('button', { name: 'Enable', exact: true }).click();
-    await expect(peers.getByRole('button', { name: 'Enabled', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const toRemote = peers.getByRole('switch', { name: 'Agent remote access on GPU computer', exact: true });
+    await toRemote.click();
+    await expect(toRemote).toHaveAttribute('aria-checked', 'true');
     expect(await home.rpc<Peer[]>('ListAgentComputers')).toEqual([expect.objectContaining({ id: remoteID, enabled: true })]);
 
-    await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(remoteID);
+    // Two computers: the section asks whose agents it configures.
+    const source = page.getByRole('combobox', { name: 'Agents on', exact: true });
+    await source.selectOption(remoteID);
+    const toHome = peers.getByRole('switch', { name: /^Agent remote access on / });
     let homeID: string;
     if (ownDevice) {
       // Personal enrollment introduces the reverse connection automatically.
@@ -53,7 +57,8 @@ test(`enables agent access in both directions (${ownDevice ? 'own devices' : 'ma
         expect.objectContaining({ enabled: false }),
       ]);
       [ { id: homeID } ] = await remote.rpc<Peer[]>('ListAgentComputers');
-      await peers.getByRole('button', { name: 'Enable', exact: true }).click();
+      await expect(toHome).toHaveCount(1);
+      await toHome.click();
     } else {
       // An ordinary invitation adds only one direction. Enrolling the reverse
       // peer on the remote computer via PairAgentComputer requires step-up
@@ -61,10 +66,9 @@ test(`enables agent access in both directions (${ownDevice ? 'own devices' : 'ma
       // presence even over loopback). Verify the UI refuses without step-up,
       // then complete the symmetric manual pairing on the remote computer and
       // toggle agent tool access from home.
-      const candidate = peers.getByRole('combobox', { name: 'Computer for agent commands', exact: true });
-      await expect(candidate.locator('option')).toHaveCount(2);
-      [homeID] = await candidate.selectOption({ index: 1 });
-      await peers.getByRole('button', { name: 'Enable tools', exact: true }).click();
+      await expect(toHome).toHaveCount(1);
+      await expect(toHome).toHaveAttribute('aria-checked', 'false');
+      await toHome.click();
       await expect(peers.getByRole('alert')).toBeVisible();
       expect(await remote.rpc<Peer[]>('ListAgentComputers')).toEqual([]);
 
@@ -76,16 +80,17 @@ test(`enables agent access in both directions (${ownDevice ? 'own devices' : 'ma
       homeID = reverseAttachment.id;
 
       // Refresh the remote computer's peer list and enable it from home's UI.
-      await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption('');
-      await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(remoteID);
-      await peers.getByRole('button', { name: 'Enable', exact: true }).click();
+      await source.selectOption('');
+      await source.selectOption(remoteID);
+      await expect(toHome).toHaveCount(1);
+      await toHome.click();
     }
     expect(homeID).not.toBe(remoteID);
-    await expect(peers.getByRole('button', { name: 'Enabled', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(toHome).toHaveAttribute('aria-checked', 'true');
     expect(await remote.rpc<Peer[]>('ListAgentComputers')).toEqual([expect.objectContaining({ id: homeID, enabled: true })]);
 
-    await peers.getByRole('button', { name: 'Enabled', exact: true }).click();
-    await expect(peers.getByRole('button', { name: 'Enable', exact: true })).toBeVisible();
+    await toHome.click();
+    await expect(toHome).toHaveAttribute('aria-checked', 'false');
     expect(await remote.rpc<Peer[]>('ListAgentComputers')).toEqual([expect.objectContaining({ id: homeID, enabled: false })]);
     expect(await home.rpc<Peer[]>('ListAgentComputers')).toEqual([expect.objectContaining({ id: remoteID, enabled: true })]);
   } finally {
