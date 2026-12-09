@@ -274,6 +274,36 @@ func TestAppMemoryActivitySinceEachArm(t *testing.T) {
 			t.Fatal("a method call is not activity")
 		}
 	})
+	t.Run("passive visibility and idle probes do not block release", func(t *testing.T) {
+		t.Parallel()
+		a := &App{}
+		d := transport.NewDispatcher()
+		if _, err := d.Register(&activityProbe{}, transport.RegisterOptions{
+			Package:     "main",
+			TypeName:    "App",
+			NonActivity: map[string]bool{"HarnessInfo": true},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		srv, err := transport.New(transport.Config{Dispatcher: d, EventBus: transport.NewEventBus(8), Token: "t"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.SetTransportServer(srv)
+		before := time.Now().UnixNano() - int64(time.Second)
+		for _, name := range []string{"DictationSources", "ReadAloudSource", "GetNativeMemoryStatus", "HarnessInfo"} {
+			m, ok := d.LookupName(name)
+			if !ok {
+				t.Fatalf("%s is not registered", name)
+			}
+			if _, fe := d.Invoke(t.Context(), m, []json.RawMessage{}); fe != nil {
+				t.Fatalf("Invoke(%s): %v", name, fe)
+			}
+		}
+		if a.memoryActivitySince(before) {
+			t.Fatal("passive visibility or harness info probe counted as activity")
+		}
+	})
 	t.Run("provider wire", func(t *testing.T) {
 		t.Parallel()
 		a := &App{}
@@ -306,7 +336,11 @@ func TestAppMemoryActivitySinceEachArm(t *testing.T) {
 
 type activityProbe struct{}
 
-func (activityProbe) Ping() {}
+func (activityProbe) Ping()                  {}
+func (activityProbe) DictationSources()      {}
+func (activityProbe) ReadAloudSource()       {}
+func (activityProbe) GetNativeMemoryStatus() {}
+func (activityProbe) HarnessInfo()           {}
 
 // Start runs the idle release on bgLoops, and Shutdown joins it.
 //
@@ -324,22 +358,35 @@ func TestStartRunsTheMemoryIdleRelease(t *testing.T) {
 	}
 }
 
-// The release trims the store: a second release with no store work since
-// the first finalizes every statement the writer had cached.
+// A single idle release cycle through memoryIdleRelease.tick trims the store
+// and finalizes every cached statement in one pass (matching tick's once-per-
+// idle-period gate).
 func TestAppMemoryIdleReleaseTrimsTheStore(t *testing.T) {
 	t.Parallel()
 	a := newTestAppWithStore(t)
-	now := time.Now().UnixMilli()
-	if _, err := a.store.CreateProject(store.Project{ID: "p1", Path: t.TempDir(), Name: "Repo", CreatedAt: now, UpdatedAt: now}); err != nil {
+	now := time.Now()
+	if _, err := a.store.CreateProject(store.Project{ID: "p1", Path: t.TempDir(), Name: "Repo", CreatedAt: now.UnixMilli(), UpdatedAt: now.UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.store.ListProjects(); err != nil {
 		t.Fatal(err)
 	}
 	if got := a.store.PoolStats().Writer.CachedStatements; got == 0 {
 		t.Fatal("the store work cached no writer statement")
 	}
-	a.releaseOwnersIdleMemory()
-	a.releaseOwnersIdleMemory()
-	if got := a.store.PoolStats().Writer.CachedStatements; got != 0 {
-		t.Fatalf("the writer kept %d statements across two idle releases, want 0", got)
+	r := a.newMemoryIdleRelease()
+	r.started = now.Add(-memoryIdleQuiet - time.Second).UnixNano()
+	r.now = func() time.Time { return now }
+	if outcome := r.tick(); outcome != memoryIdleReleased {
+		t.Fatalf("tick = %q, want %q", outcome, memoryIdleReleased)
+	}
+	if got := a.store.PoolStats(); got.Writer.CachedStatements != 0 || got.Reader.CachedStatements != 0 {
+		t.Fatalf("a single idle release kept statements: %+v, want 0 on both pools", got)
+	}
+	// A subsequent tick without new activity does not re-run.
+	r.now = func() time.Time { return now.Add(time.Minute) }
+	if outcome := r.tick(); outcome != memoryIdleSkippedNoActivity {
+		t.Fatalf("second tick = %q, want %q", outcome, memoryIdleSkippedNoActivity)
 	}
 }
 

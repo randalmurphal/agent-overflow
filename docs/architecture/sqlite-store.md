@@ -49,13 +49,12 @@ busy, and the same text run meanwhile on that connection compiles for the call.
 `Conn.Raw` callbacks receive the cache, not the modernc connection.
 
 `ReleaseIdleMemory` (`idle_memory.go`) is for an idle moment. It trims the
-writer and the idle read connections in place: each connection finalizes the
-cached statements that have not run since the previous call, so a call keeps
-the statements of the activity since the previous one and a second call with
-no activity between finalizes them too. `PRAGMA shrink_memory` on the writer
-then frees the unpinned pages of the shared page cache, and
-`trimSQLiteAllocator` trims `modernc.org/memory`'s retained empty regions back
-to the OS. No connection closes.
+writer and the idle read connections in place: each connection finalizes every
+non-busy cached statement in one pass (matching `app_memory_idle`'s single
+release per idle period). `PRAGMA shrink_memory` on the writer then frees the
+unpinned pages of the shared page cache, and `trimSQLiteAllocator` trims
+`modernc.org/memory`'s retained empty regions back to the OS. No connection
+closes.
 The writer's state must persist, and a new read connection costs about 5 ms
 (its DSN pragmas and the schema parse) while the pool opens waiting connections
 one at a time, so a client's first reads after the read pool closed idle

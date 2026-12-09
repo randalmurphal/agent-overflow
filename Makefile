@@ -874,7 +874,8 @@ harness-window: harness-build
 	@set -e; \
 	trap 'bin/ao-harness down --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1 || true' EXIT INT TERM; \
 	bin/ao-harness up $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)"; \
-	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)" >/dev/null 2>&1; do sleep 1; done
+	pid=$$(sed -n 's/.*"pid":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$(HARNESS_DATA_DIR)/agent-overflow/harness-instance.json" | head -n 1); \
+	while [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && [ -f "$(HARNESS_DATA_DIR)/agent-overflow/harness-instance.json" ]; do sleep 1; done
 endif
 
 # harness-window-smoke launches a background macOS windowed harness end to
@@ -903,7 +904,8 @@ soak-window: harness-build
 	@set -e; \
 	trap 'bin/ao-harness down --instance "$(HARNESS_DATA_DIR)-soak" >/dev/null 2>&1 || true' EXIT INT TERM; \
 	bin/ao-harness up --soak --autopilot $(HARNESS_WINDOW_ARGS) --data-dir "$(HARNESS_DATA_DIR)-soak"; \
-	while bin/ao-harness info --instance "$(HARNESS_DATA_DIR)-soak" >/dev/null 2>&1; do sleep 1; done
+	pid=$$(sed -n 's/.*"pid":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$(HARNESS_DATA_DIR)-soak/agent-overflow/harness-instance.json" | head -n 1); \
+	while [ -n "$$pid" ] && kill -0 "$$pid" 2>/dev/null && [ -f "$(HARNESS_DATA_DIR)-soak/agent-overflow/harness-instance.json" ]; do sleep 1; done
 endif
 
 # e2e runs the Playwright harness suite (e2e/) against a fresh

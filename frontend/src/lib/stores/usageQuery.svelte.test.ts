@@ -17,6 +17,7 @@ import { takePinnedBackend } from '../transport/backends';
 import { UsageBucket, UsageQuery } from './bindings';
 import { createUsageStats } from './usageQuery.svelte';
 import { setTelemetrySelection, resetTelemetryForTest } from './telemetryComputers.svelte';
+import { __setBackendStatusForTest } from './transportStatus.svelte';
 
 let release = () => {};
 beforeEach(resetTelemetryForTest);
@@ -201,4 +202,32 @@ it('refreshes an aggregate query on any usage change without re-running its quer
   bumpUsageRefresh('another-thread');
   await vi.advanceTimersByTimeAsync(1000);
   expect(calls).toHaveBeenCalledTimes(scopedCalls);
+});
+
+it('does not re-query GetUsageStats on checkingConnection toggles or starting-to-offline transitions with unchanged online targets', async () => {
+  vi.useFakeTimers();
+  const gpu = stageBackend({ id: 'gpu', name: 'GPU', status: 'starting' });
+  const calls = setBindingMock('GetUsageStats', async () => [new UsageBucket({ bucket: 'claude', outputTokens: 12 })]);
+  let stats!: ReturnType<typeof createUsageStats>;
+  release = $effect.root(() => { stats = createUsageStats(() => new UsageQuery({ groupBy: 'provider' })); });
+  await flush();
+  expect(calls).toHaveBeenCalledTimes(1);
+  expect(stats.pending).toEqual(['GPU']);
+  expect(stats.unavailable).toEqual([]);
+
+  // Watchdog resume probe flips checkingConnection while home stays connected.
+  __setBackendStatusForTest('' as BackendKey, { status: 'connected', nextAttemptAt: null, checkingConnection: true });
+  await vi.advanceTimersByTimeAsync(600);
+  __setBackendStatusForTest('' as BackendKey, { status: 'connected', nextAttemptAt: null, checkingConnection: false });
+  await vi.advanceTimersByTimeAsync(600);
+  expect(calls).toHaveBeenCalledTimes(1);
+
+  // A starting computer leaving pending for offline updates unavailable
+  // immediately without re-querying the unchanged online host.
+  gpu.setStatus('reconnecting');
+  await flush();
+  await vi.advanceTimersByTimeAsync(600);
+  expect(stats.pending).toEqual([]);
+  expect(stats.unavailable).toEqual(['GPU']);
+  expect(calls).toHaveBeenCalledTimes(1);
 });

@@ -220,10 +220,8 @@ INSERT INTO `+table+` (data) SELECT randomblob(3000) FROM n`)
 	}
 	release := func() {
 		t.Helper()
-		for range 2 {
-			if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-				t.Fatal(err)
-			}
+		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+			t.Fatal(err)
 		}
 	}
 	burst("warm_burst")
@@ -281,10 +279,8 @@ func TestReleaseIdleMemoryTrimsSQLiteAllocatorPoolOnDarwin(t *testing.T) {
 
 	// Trim any pools left by earlier tests in the process so base reflects a
 	// clean idle baseline before the burst.
-	for range 2 {
-		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	stabilize()
 	base := procstate.ReadDarwinVMInfo(t)
@@ -295,10 +291,11 @@ INSERT INTO first_burst (data) SELECT randomblob(3000) FROM n`)
 	stabilize()
 	held := procstate.ReadDarwinVMInfo(t)
 
-	for range 2 {
-		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if cached := s.PoolStats().Writer.CachedStatements; cached != 0 {
+		t.Fatalf("the writer kept %d statements after a single ReleaseIdleMemory", cached)
 	}
 	stabilize()
 	after := procstate.ReadDarwinVMInfo(t)

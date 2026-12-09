@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-// releaseUnused finalizes the statements that have not run since the
-// previous call and keeps the rest, a busy one included, with the pool's
-// statement count following each change exactly.
-func TestReleaseUnusedFinalizesStatementsUnusedSinceThePreviousCall(t *testing.T) {
+// releaseUnused finalizes every non-busy cached statement in one pass and
+// keeps any busy statement, with the pool's statement count following each
+// change exactly.
+func TestReleaseUnusedFinalizesNonBusyStatementsInOnePass(t *testing.T) {
 	stmts := new(stmtCacheStats)
 	db, err := openPool(poolDSN(newTestStorePath(t), readerConnPragmas), &connGate{}, nil, nil, nil, stmts)
 	if err != nil {
@@ -75,11 +75,6 @@ func TestReleaseUnusedFinalizesStatementsUnusedSinceThePreviousCall(t *testing.T
 	for i := range 10 {
 		run(9 - i)
 	}
-	// Every statement ran since it was compiled.
-	release(0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9)
-	for i := range 5 {
-		run(4 - i)
-	}
 	busy, err := conn.QueryContext(ctx, "SELECT 9")
 	if err != nil {
 		t.Fatal(err)
@@ -90,12 +85,12 @@ func TestReleaseUnusedFinalizesStatementsUnusedSinceThePreviousCall(t *testing.T
 			t.Error(err)
 		}
 	})
-	release(4, 9, 0, 1, 2, 3, 4)
+	// One call finalizes all 9 idle statements and keeps the busy one.
+	release(9, 9)
 	if err := busy.Close(); err != nil {
 		t.Fatal(err)
 	}
-	// 0-4 last ran before the previous call; 9 was running during it.
-	release(5, 9)
+	// Once closed, one call finalizes it too.
 	release(1)
 	misses := stmts.misses.Load()
 	run(3)
@@ -106,9 +101,8 @@ func TestReleaseUnusedFinalizesStatementsUnusedSinceThePreviousCall(t *testing.T
 }
 
 // ReleaseIdleMemory trims the writer and the idle read connections in place:
-// the first call keeps what ran since the store opened, a statement that
-// runs between two calls survives the second, and the rest is finalized.
-// The connections stay open and serve the next reads and writes.
+// a single call finalizes every cached statement on both pools while keeping
+// the connections open to serve subsequent reads and writes.
 func TestReleaseIdleMemoryTrimsEveryConnectionInPlace(t *testing.T) {
 	s := newTestStore(t)
 	ids := localHistoryFixture(t, s, "idle", 30)
@@ -129,8 +123,15 @@ func TestReleaseIdleMemoryTrimsEveryConnectionInPlace(t *testing.T) {
 		}
 		return s.PoolStats()
 	}
-	if got := release(); got.Writer.CachedStatements != before.Writer.CachedStatements || got.Reader.CachedStatements != before.Reader.CachedStatements {
-		t.Fatalf("the first call finalized statements that ran since the store opened: %+v, before %+v", got, before)
+	after := release()
+	if after.Writer.CachedStatements != 0 {
+		t.Fatalf("a single ReleaseIdleMemory kept %d of %d writer statements, want 0", after.Writer.CachedStatements, before.Writer.CachedStatements)
+	}
+	if after.Reader.CachedStatements != 0 {
+		t.Fatalf("a single ReleaseIdleMemory kept %d of %d reader statements, want 0", after.Reader.CachedStatements, before.Reader.CachedStatements)
+	}
+	if after.Writer.OpenConns != 1 || after.Reader.OpenConns != before.Reader.OpenConns {
+		t.Fatalf("a connection closed: %+v, before %+v", after, before)
 	}
 	write := func() {
 		t.Helper()
@@ -138,32 +139,19 @@ func TestReleaseIdleMemoryTrimsEveryConnectionInPlace(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write()
-	kept := release()
-	if kept.Writer.CachedStatements == 0 || kept.Writer.CachedStatements >= before.Writer.CachedStatements {
-		t.Fatalf("the second call kept %d of %d writer statements; want the update's alone", kept.Writer.CachedStatements, before.Writer.CachedStatements)
-	}
-	if kept.Reader.CachedStatements != 0 {
-		t.Fatalf("read connections kept %d statements no read ran since the previous call", kept.Reader.CachedStatements)
-	}
-	if kept.Writer.OpenConns != 1 || kept.Reader.OpenConns != before.Reader.OpenConns {
-		t.Fatalf("a connection closed: %+v, before %+v", kept, before)
-	}
-	write()
-	if after := s.PoolStats(); after.Writer.StatementMisses != kept.Writer.StatementMisses {
-		t.Fatalf("the update compiled %d statements again after the trim kept them", after.Writer.StatementMisses-kept.Writer.StatementMisses)
-	}
-	if got := release(); got.Writer.CachedStatements != kept.Writer.CachedStatements {
-		t.Fatalf("writer statements %d, want the update's %d", got.Writer.CachedStatements, kept.Writer.CachedStatements)
-	}
-	if got := release(); got.Writer.CachedStatements != 0 {
-		t.Fatalf("the writer kept %d statements unused since the previous call", got.Writer.CachedStatements)
-	}
+	// Subsequent work recompiles and runs cleanly on the same open connections.
 	runReadFanOut(t, s, "idle", ids[3])
 	write()
+	reheated := s.PoolStats()
+	if reheated.Writer.CachedStatements == 0 || reheated.Reader.CachedStatements == 0 {
+		t.Fatalf("post-trim work did not re-cache statements: %+v", reheated)
+	}
+	if got := release(); got.Writer.CachedStatements != 0 || got.Reader.CachedStatements != 0 {
+		t.Fatalf("a second single-pass trim kept statements: %+v", got)
+	}
 }
 
-// A store without a read pool trims its one connection.
+// A store without a read pool trims its one connection in one pass.
 func TestReleaseIdleMemoryOnAMemoryStore(t *testing.T) {
 	s, err := New(":memory:")
 	if err != nil {
@@ -177,13 +165,11 @@ func TestReleaseIdleMemoryOnAMemoryStore(t *testing.T) {
 	if err := s.SetUIState("client:test", map[string]string{"k": "v"}); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	if got := s.PoolStats(); got.Writer.CachedStatements != 0 || got.Writer.OpenConns != 1 || got.Reader != (ConnPoolStats{}) {
-		t.Fatalf("pool stats after two calls: %+v", got)
+		t.Fatalf("pool stats after one call: %+v", got)
 	}
 	if got, err := s.GetUIState("client:test"); err != nil || got["k"] != "v" {
 		t.Fatalf("read after the trim: %v, %v", got, err)
@@ -264,11 +250,12 @@ func TestReleaseIdleMemoryKeepsStatementCountsExactUnderLoad(t *testing.T) {
 	}
 }
 
-// An active workload with an idle trim between its rounds runs its
-// statements from the cache: the writer serves at least 99% of runs
-// without compiling.
+// An active workload runs its statements from the cache with at least a 99%
+// writer hit rate across varying batch sizes, and a single ReleaseIdleMemory
+// call once idle finalizes every cached statement.
 func TestActiveWorkloadKeepsTheStatementCacheHot(t *testing.T) {
 	s := newTestStore(t)
+	s.stopCheckpointer()
 	round := func(i int) {
 		t.Helper()
 		thread := fmt.Sprintf("active-%d", i)
@@ -289,9 +276,6 @@ func TestActiveWorkloadKeepsTheStatementCacheHot(t *testing.T) {
 		if _, err := s.SearchThreads("active", ThreadSearchFilter{ThreadIDs: []string{thread}}); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-			t.Fatal(err)
-		}
 	}
 	round(0)
 	before := s.PoolStats().Writer
@@ -303,6 +287,12 @@ func TestActiveWorkloadKeepsTheStatementCacheHot(t *testing.T) {
 	if rate := float64(hits) / float64(hits+misses); rate < 0.99 {
 		t.Fatalf("writer hit rate %.4f (%d hits, %d misses), want at least 0.99", rate, hits, misses)
 	}
+	if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if trimmed := s.PoolStats(); trimmed.Writer.CachedStatements != 0 || trimmed.Reader.CachedStatements != 0 {
+		t.Fatalf("single idle release left cached statements: %+v", trimmed)
+	}
 }
 
 // A store whose file a restore or the conversion owns is not idle:
@@ -310,13 +300,14 @@ func TestActiveWorkloadKeepsTheStatementCacheHot(t *testing.T) {
 func TestReleaseIdleMemorySkipsAStoreWhoseFileIsOwned(t *testing.T) {
 	s := newTestStore(t)
 	mustCreateThread(t, s, "owned")
-	for range 2 {
-		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+	if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+		t.Fatal(err)
 	}
 	mustCreateThread(t, s, "owned-2")
 	before := s.PoolStats().Writer.CachedStatements
+	if before == 0 {
+		t.Fatal("expected cached writer statements before skipped trim")
+	}
 	s.fileMu.Lock()
 	done := make(chan error, 1)
 	go func() { done <- s.ReleaseIdleMemory(t.Context()) }()
@@ -330,15 +321,15 @@ func TestReleaseIdleMemorySkipsAStoreWhoseFileIsOwned(t *testing.T) {
 		s.fileMu.Unlock()
 		t.Fatal("ReleaseIdleMemory waited for the file a restore or conversion owns")
 	}
-	// The skipped call cleared no mark: the next call keeps every
-	// statement and the one after finalizes them.
-	for _, want := range []int64{before, 0} {
-		if err := s.ReleaseIdleMemory(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		if got := s.PoolStats().Writer.CachedStatements; before == 0 || got != want {
-			t.Fatalf("writer statements %d, want %d of %d", got, want, before)
-		}
+	// The skipped call trimmed nothing; once unlocked, one call finalizes all.
+	if got := s.PoolStats().Writer.CachedStatements; got != before {
+		t.Fatalf("skipped call trimmed writer statements from %d to %d", before, got)
+	}
+	if err := s.ReleaseIdleMemory(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.PoolStats().Writer.CachedStatements; got != 0 {
+		t.Fatalf("writer statements after trim = %d, want 0", got)
 	}
 }
 

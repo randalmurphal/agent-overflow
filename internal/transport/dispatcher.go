@@ -40,11 +40,16 @@ type Dispatcher struct {
 	lastCall atomic.Int64
 }
 
-// idleReportMethods are calls a client makes because it is idle. They are
-// not activity: a client that reports its idleness on a timer would
-// otherwise never look idle.
+// idleReportMethods are bound App calls a client makes while idle or on
+// ambient window focus/visibility transitions (idle trim reports and passive
+// external-file capability checks). They are not user or backend activity:
+// counting them would keep app_memory_idle from firing while the window sits
+// behind other apps or reports idleness on a timer.
 var idleReportMethods = map[string]bool{
 	"RequestWebviewMemoryTrim": true,
+	"DictationSources":         true,
+	"ReadAloudSource":          true,
+	"GetNativeMemoryStatus":    true,
 }
 
 // LastCallUnixNano is when a method call last started or returned, in Unix
@@ -121,6 +126,10 @@ type RegisterOptions struct {
 	// receiver off-host is the honest classification, and it is the ONLY
 	// locality gate left on the dispatcher.
 	LocalOnly bool
+
+	// NonActivity names methods on this receiver that do not advance
+	// LastCallUnixNano (for example, read-only harness introspection).
+	NonActivity map[string]bool
 }
 
 var ctxType = reflect.TypeOf((*context.Context)(nil)).Elem()
@@ -209,7 +218,7 @@ func (d *Dispatcher) Register(receiver any, opts RegisterOptions) ([]*Method, er
 			outputTypes:  outputTypes,
 			hasError:     len(outputTypes) > 0 && outputTypes[len(outputTypes)-1].Implements(errType),
 			reshape:      opts.Reshape[name],
-			idleReport:   idleReportMethods[name],
+			idleReport:   idleReportMethods[name] || opts.NonActivity[name],
 		}
 
 		if existing, ok := d.byID[m.ID]; ok {

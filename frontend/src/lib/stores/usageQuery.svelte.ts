@@ -31,6 +31,10 @@ export interface UsageStats {
   readonly error: string | null;
 }
 
+function sameStrings(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((v, i) => v === b[i]);
+}
+
 export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats {
   let buckets = $state.raw<UsageBucket[] | null>(null);
   let unavailable = $state.raw<string[]>([]);
@@ -97,7 +101,7 @@ export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats 
       const nextThreadId = requested ? requested.threadId || '' : null;
       if (subscribedThreadId !== nextThreadId) subscribedThreadId = nextThreadId;
       offline = missing;
-      pending = starting;
+      if (!sameStrings(pending, starting)) pending = starting;
       targets = [];
       if (requested) {
         try {
@@ -116,9 +120,9 @@ export function createUsageStats(getQuery: () => UsageQuery | null): UsageStats 
         if (requested) scheduler.request({ immediate: true });
       } else if (requested) {
         // A computer leaving `pending` for offline keeps the key; publish
-        // it with the same change so no reader sees neither.
-        unavailable = [...missing, ...lastFailed];
-        scheduler.request();
+        // it with the same change without re-querying unchanged online hosts.
+        const nextUnavailable = [...missing, ...lastFailed];
+        if (!sameStrings(unavailable, nextUnavailable)) unavailable = nextUnavailable;
       }
     });
   });

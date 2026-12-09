@@ -48,6 +48,7 @@ vi.mock('../harness/bridge', countingBridge);
 interface Session {
   install: () => () => void;
   emitQuery: (id: string, spec: unknown) => void;
+  setTransportStatus: (status: { status: 'connected' | 'reconnecting' | 'disconnected'; nextAttemptAt: number | null; checkingConnection?: boolean }) => void;
   listeners: () => number;
   replies: () => unknown[][];
   teardownReceipts: () => unknown[];
@@ -66,7 +67,9 @@ async function session(opts: { harness: boolean; remote?: boolean; queryOnRegist
   const bindings = await import('../../test/mocks/bindings-app');
   const scopes = await import('../transport/scopes');
   const harnessMode = await import('../transport/harnessMode');
+  const transportStatus = await import('./transportStatus.svelte');
   const store = await import('./harnessBridge');
+  transportStatus.__setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
 
   // Manifest order: bootstrap.ts settles the remote bit before the harness
   // bit, so the arm always sees a final locality answer.
@@ -88,6 +91,7 @@ async function session(opts: { harness: boolean; remote?: boolean; queryOnRegist
   return {
     install: store.installHarnessBridge,
     emitQuery: (id, spec) => runtime.emitWailsEvent('harness:ui-query', { id, spec, pageId }),
+    setTransportStatus: (status) => transportStatus.__setTransportStatusForTest(status),
     listeners: () => runtime.wailsListenerCount('harness:ui-query'),
     replies: () => reply.mock.calls,
     teardownReceipts: () => chunk.receipts,
@@ -344,6 +348,26 @@ describe('installHarnessBridge', () => {
       monitors: [{ runId: 'reload-monitor' }],
       errors: [],
     });
+  });
+
+  it('does not re-register on checkingConnection toggles while connected, and re-registers after a real reconnect', async () => {
+    const s = await session({ harness: true });
+    const teardown = s.install();
+    await settle(() => s.registrations().length > 0);
+    expect(s.registrations()).toHaveLength(1);
+
+    // Watchdog resume probes toggle checkingConnection while status stays connected.
+    s.setTransportStatus({ status: 'connected', nextAttemptAt: null, checkingConnection: true });
+    s.setTransportStatus({ status: 'connected', nextAttemptAt: null, checkingConnection: false });
+    await settle();
+    expect(s.registrations()).toHaveLength(1);
+
+    // A genuine disconnect -> reconnect edge still re-registers the page.
+    s.setTransportStatus({ status: 'reconnecting', nextAttemptAt: Date.now() + 1000 });
+    s.setTransportStatus({ status: 'connected', nextAttemptAt: null });
+    await settle(() => s.registrations().length > 1);
+    expect(s.registrations()).toHaveLength(2);
+    teardown();
   });
 
   it('is safe to tear down a session that never armed', async () => {

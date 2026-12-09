@@ -24,11 +24,14 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness/darwinbundle"
+	"agent-overflow/internal/harness/instanceinfo"
+	"agent-overflow/internal/harnessclient"
 )
 
 const runNonceEnv = "AO_HARNESS_BUNDLE_NONCE"
 const expectedBundleIDEnv = "AO_EXPECTED_BUNDLE_ID"
 const disclaimResponsibilityEnv = "AO_HARNESS_DISCLAIM_RESPONSIBILITY"
+const supervisedPollInterval = 250 * time.Millisecond
 
 func main() {
 	flags := flag.NewFlagSet("ao-darwin-harness", flag.ExitOnError)
@@ -144,25 +147,71 @@ func runSupervised(driver string, upArgs []string, env []string, dataRoot string
 		}
 		return fmt.Errorf("start supervised harness: %w", err)
 	}
-	for {
-		if ctx.Err() != nil {
-			if err := stopSupervised(driver, dataRoot); err != nil {
-				return err
-			}
+	root, err := instanceinfo.CanonicalPath(dataRoot)
+	if err != nil {
+		return fmt.Errorf("canonicalize supervised data root: %w", err)
+	}
+	dataDir := filepath.Join(root, "agent-overflow")
+	bs, err := harnessclient.ReadInstanceFile(dataDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			// The backend already exited cleanly before supervision began.
 			return nil
 		}
-		probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		probe := exec.CommandContext(probeCtx, driver, "info", "--instance", dataRoot)
-		probe.Stdout = nil
-		probe.Stderr = nil
-		err := probe.Run()
-		cancel()
+		if ctx.Err() != nil {
+			return stopSupervised(driver, dataRoot)
+		}
+		return fmt.Errorf("read supervised harness instance: %w", err)
+	}
+	if err := bs.ValidateFor(root, dataDir); err != nil {
+		if ctx.Err() != nil {
+			return stopSupervised(driver, dataRoot)
+		}
+		return fmt.Errorf("validate supervised harness instance: %w", err)
+	}
+	if bs.PID <= 0 || bs.ProcessStartTime == "" {
+		return fmt.Errorf("supervised harness instance is missing process identity (pid=%d)", bs.PID)
+	}
+	waitErr := waitSupervisedProcess(ctx, bs.PID, bs.ProcessStartTime, supervisedPollInterval, instanceinfo.ProcessStart)
+	if ctx.Err() != nil {
+		if stopErr := stopSupervised(driver, dataRoot); stopErr != nil {
+			return stopErr
+		}
+		return nil
+	}
+	return waitErr
+}
+
+// waitSupervisedProcess waits until the backend identified by (pid, birth)
+// exits or ctx is cancelled, using kernel process-start queries instead of
+// polling the backend over WebSocket.
+func waitSupervisedProcess(
+	ctx context.Context,
+	pid int,
+	birth string,
+	pollInterval time.Duration,
+	processStart func(int) (string, bool, error),
+) error {
+	if pollInterval <= 0 {
+		pollInterval = supervisedPollInterval
+	}
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		start, alive, err := processStart(pid)
 		if err != nil {
+			return fmt.Errorf("check supervised harness process %d: %w", pid, err)
+		}
+		if !alive || start != birth {
 			return nil
 		}
 		select {
 		case <-ctx.Done():
-		case <-time.After(500 * time.Millisecond):
+			return ctx.Err()
+		case <-ticker.C:
 		}
 	}
 }

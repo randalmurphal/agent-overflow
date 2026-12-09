@@ -176,22 +176,30 @@ export function installHarnessBridge(): () => void {
     // moment it is registered, and the transport writes that event ahead of
     // the registration reply. An answer waits for the registration itself.
     subscribe();
+    let wasConnected = false;
     stopTransportStatus = onTransportStatusChange((status) => {
       if (!active) return;
-      if (status.status === 'connected') {
+      if (status.status !== 'connected') {
+        wasConnected = false;
         pageRegistration.current = null;
-        void registerPage().catch((err) => {
-          console.error('harness bridge: page registration failed:', err);
-        });
-      } else {
-        pageRegistration.current = null;
+        return;
       }
+      // Checking-connection watchdog probes emit a fresh snapshot while
+      // status stays 'connected'; re-register only on an actual connect edge.
+      if (wasConnected) return;
+      wasConnected = true;
+      pageRegistration.current = null;
+      void registerPage().catch((err) => {
+        console.error('harness bridge: page registration failed:', err);
+      });
     });
     // The initial transport may already be usable even when the status
     // mirror has not observed its first connected edge yet.
-    void registerPage().catch((err) => {
-      console.error('harness bridge: page registration failed:', err);
-    });
+    if (!wasConnected) {
+      void registerPage().catch((err) => {
+        console.error('harness bridge: page registration failed:', err);
+      });
+    }
   });
   return () => {
     active = false;

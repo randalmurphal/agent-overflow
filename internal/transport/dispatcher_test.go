@@ -765,21 +765,44 @@ func TestDispatcher_LastCallUnixNanoAdvancesOnEveryCall(t *testing.T) {
 type idleReporter struct{}
 
 func (idleReporter) RequestWebviewMemoryTrim(bool) (string, error) { return "skipped-recent", nil }
+func (idleReporter) DictationSources() (string, error)             { return "ok", nil }
+func (idleReporter) ReadAloudSource() (string, error)              { return "ok", nil }
+func (idleReporter) GetNativeMemoryStatus() (string, error)        { return "ok", nil }
+func (idleReporter) PassiveProbe() string                          { return "ok" }
 func (idleReporter) Greet() string                                 { return "hi" }
 
-// A client's idle report is not activity: a client that reports on a timer
-// must still let the backend look idle.
+// Passive idle/visibility calls and receiver-declared non-activity methods
+// must not stamp LastCallUnixNano, while ordinary calls still do.
 func TestDispatcher_IdleReportsAreNotActivity(t *testing.T) {
 	d := NewDispatcher()
-	if _, err := d.Register(&idleReporter{}, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+	if _, err := d.Register(&idleReporter{}, RegisterOptions{
+		Package:     "main",
+		TypeName:    "App",
+		NonActivity: map[string]bool{"PassiveProbe": true},
+	}); err != nil {
 		t.Fatal(err)
 	}
-	report, _ := d.LookupName("RequestWebviewMemoryTrim")
-	if _, fe := d.Invoke(context.Background(), report, []json.RawMessage{json.RawMessage(`false`)}); fe != nil {
-		t.Fatalf("Invoke: %v", fe)
+	cases := []struct {
+		name   string
+		params []json.RawMessage
+	}{
+		{"RequestWebviewMemoryTrim", []json.RawMessage{json.RawMessage(`false`)}},
+		{"DictationSources", nil},
+		{"ReadAloudSource", nil},
+		{"GetNativeMemoryStatus", nil},
+		{"PassiveProbe", nil},
 	}
-	if got := d.LastCallUnixNano(); got != 0 {
-		t.Fatalf("an idle report stamped activity at %d", got)
+	for _, tc := range cases {
+		m, ok := d.LookupName(tc.name)
+		if !ok {
+			t.Fatalf("%s is not registered", tc.name)
+		}
+		if _, fe := d.Invoke(context.Background(), m, tc.params); fe != nil {
+			t.Fatalf("Invoke(%s): %v", tc.name, fe)
+		}
+		if got := d.LastCallUnixNano(); got != 0 {
+			t.Fatalf("%s stamped activity at %d", tc.name, got)
+		}
 	}
 	greet, _ := d.LookupName("Greet")
 	if _, fe := d.Invoke(context.Background(), greet, nil); fe != nil {
