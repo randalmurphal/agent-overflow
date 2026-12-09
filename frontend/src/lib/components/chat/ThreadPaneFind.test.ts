@@ -21,7 +21,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 function hello(capabilities: string[]) {
   __setTransportHelloForTest({
     protocolVersion: 1, capabilities, backendId: '', backendName: '',
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }
 

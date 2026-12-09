@@ -821,7 +821,7 @@ describe('createThreadPane', () => {
   it('marks hydrated pending sends with the flush position of the read', async () => {
     __setTransportHelloForTest({
       protocolVersion: 1, capabilities: [], backendId: 'home', backendName: 'home', serverTimeMs: 0,
-      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
+      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     });
     try {
       const pane = createThreadPane();

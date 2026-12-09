@@ -206,7 +206,7 @@ it('attributes a thread only the snapshot named, so a later snapshot settles it'
 describe('sends pending', () => {
   const hello: TransportHello = {
     protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu',
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   };
   beforeEach(() => __setTransportHelloForTest(hello, 'gpu'));
   afterEach(() => __setTransportHelloForTest(null, 'gpu'));

@@ -72,6 +72,24 @@
             </intent-filter>
         </service>
 
+        <!--
+            In-app APK updates (update/ApkUpdatePlugin). The status receiver
+            gets every PackageInstaller result for a session this app
+            committed, through an explicit PendingIntent; nothing else may
+            send to it. MY_PACKAGE_REPLACED reaches the new build after a
+            committed update ended the old process, to post "tap to open".
+        -->
+        <receiver
+            android:name=".update.ApkInstallReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".update.PackageReplacedReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -106,4 +124,18 @@
     -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <!--
+        In-app updates of this SIDELOADED APK from its GitHub release
+        (update/ApkUpdatePlugin). REQUEST_INSTALL_PACKAGES lets the app open
+        a PackageInstaller session at all; the person still grants
+        "Install unknown apps" in Settings. UPDATE_PACKAGES_WITHOUT_USER_ACTION
+        (API 31+, install-time) lets Android install an update of THIS package
+        silently when its conditions hold (this app is the installer of
+        record); otherwise Android asks the person to confirm
+        (STATUS_PENDING_USER_ACTION). Both must be removed from any future
+        Play Store flavor: Play distributes updates itself and restricts
+        REQUEST_INSTALL_PACKAGES.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 </manifest>

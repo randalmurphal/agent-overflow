@@ -1,9 +1,18 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import UpdatesSettings from './UpdatesSettings.svelte';
 import { getUpdateState } from '../../stores/updates.svelte';
 import { initServiceUpdates } from '../../stores/serviceUpdate.svelte';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
+import {
+  setApkOffer,
+  setApkUpdateDriver,
+  setApkUpdatePhase,
+  setApkUpdateProgress,
+  type ApkUpdateActions,
+} from '../../stores/apkUpdate.svelte';
+import { PAGE_VERSION } from '../../pageVersion';
 
 // The panel is a pure projection of the updates store — every RPC it can fire
 // is behind a button press or the Advanced disclosure — so these tests drive
@@ -206,6 +215,128 @@ describe('<UpdatesSettings>', () => {
       expect(queryByRole('button', { name: 'Restart to update' })).toBeNull();
       const check = getByRole('button', { name: 'Check for updates' }) as HTMLButtonElement;
       expect(check.disabled).toBe(true);
+    });
+  });
+
+  // The phone app's own card: what it runs, and the APK a paired computer's
+  // release published (stores/apkUpdate.svelte.ts).
+  describe('on the phone app', () => {
+    let actions: { [K in keyof ApkUpdateActions]: ReturnType<typeof vi.fn> };
+    beforeEach(() => {
+      vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+      getUpdateState().supported = false;
+      actions = {
+        install: vi.fn(async () => {}),
+        cancel: vi.fn(async () => {}),
+        allowInstalls: vi.fn(async () => {}),
+        confirm: vi.fn(async () => {}),
+      };
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    it('is absent off the phone', () => {
+      vi.unstubAllGlobals();
+      const { queryByTestId } = render(UpdatesSettings);
+      expect(queryByTestId('phone-update-card')).toBeNull();
+    });
+
+    it('replaces the unsupported sentence with the installed build and web bundle', () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer(null, true);
+      const { getByTestId, container, queryByTestId } = render(UpdatesSettings);
+      const card = getByTestId('phone-update-card');
+      expect(card.textContent).toContain('App 1.4.0 (build 18)');
+      expect(card.textContent).toContain(`Web bundle ${PAGE_VERSION}`);
+      expect(card.textContent).toContain('up to date with your paired computers');
+      expect(queryByTestId('phone-update-install')).toBeNull();
+      expect(container.textContent).not.toContain('aren’t available');
+    });
+
+    it('does not claim up to date when no computer advertised an APK build', () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      const { getByTestId } = render(UpdatesSettings);
+      const card = getByTestId('phone-update-card');
+      expect(card.textContent).not.toContain('up to date');
+      expect(card.textContent).toContain('A newer phone app shows here when a paired computer runs a newer Agent Overflow release.');
+    });
+
+    it('says an APK without in-app updates cannot update itself, and links its releases', async () => {
+      const open = setBindingMock('OpenExternalURL', async () => undefined);
+      const { getByTestId } = render(UpdatesSettings);
+      expect(getByTestId('phone-update-card').textContent).toContain('This app cannot update itself.');
+      await fireEvent.click(getByTestId('phone-update-releases'));
+      expect(open).toHaveBeenCalledExactlyOnceWith('https://github.com/randalmurphal/agent-overflow/releases/latest');
+    });
+
+    it('offers the advertised release and starts it on a tap', async () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' }, true);
+      const { getByTestId } = render(UpdatesSettings);
+      expect(getByTestId('phone-update-card').textContent).toContain('Studio runs Agent Overflow 1.5.0');
+      const button = getByTestId('phone-update-install');
+      expect(button.textContent?.trim()).toBe('Update to v1.5.0');
+      await fireEvent.click(button);
+      expect(actions.install).toHaveBeenCalledExactlyOnceWith('1.5.0');
+    });
+
+    it('shows progress and Cancel while downloading', async () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' }, true);
+      setApkUpdatePhase('downloading');
+      setApkUpdateProgress(5 * 1024 * 1024, 10 * 1024 * 1024);
+      const { getByTestId, queryByTestId, container } = render(UpdatesSettings);
+      expect(queryByTestId('phone-update-install')).toBeNull();
+      expect(getByTestId('phone-update-progress').getAttribute('style')).toContain('width: 50%');
+      expect(container.textContent).toContain('5.0 / 10.0 MB');
+      // Silent installs pass through `installing` too fast to read; warn now.
+      expect(container.textContent).toContain('The app closes during installation. Tap its notification to reopen.');
+      await fireEvent.click(getByTestId('phone-update-cancel'));
+      expect(actions.cancel).toHaveBeenCalledOnce();
+    });
+
+    it('guides to the install permission and retries through it', async () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' }, true);
+      setApkUpdatePhase('permission-needed');
+      const { getByTestId, queryByTestId } = render(UpdatesSettings);
+      expect(queryByTestId('phone-update-install')).toBeNull();
+      expect(getByTestId('phone-update-card').textContent).toContain('Android needs permission');
+      await fireEvent.click(getByTestId('phone-update-allow'));
+      expect(actions.allowInstalls).toHaveBeenCalledOnce();
+    });
+
+    it('never strands an update Android is waiting to have confirmed', async () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' }, true);
+      setApkUpdatePhase('confirm');
+      const { getByTestId, queryByTestId } = render(UpdatesSettings);
+      expect(getByTestId('phone-update-confirming').textContent).toContain('Android needs you to confirm the update.');
+      expect(queryByTestId('phone-update-install')).toBeNull();
+      await fireEvent.click(getByTestId('phone-update-confirm'));
+      expect(actions.confirm).toHaveBeenCalledOnce();
+      await fireEvent.click(getByTestId('phone-update-cancel'));
+      expect(actions.cancel).toHaveBeenCalledOnce();
+    });
+
+    it('says what Android is doing while it installs', () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' }, true);
+      setApkUpdatePhase('installing');
+      const { getByTestId, queryByTestId } = render(UpdatesSettings);
+      expect(getByTestId('phone-update-installing').textContent).toContain('The app closes during installation.');
+      expect(queryByTestId('phone-update-install')).toBeNull();
+      expect(queryByTestId('phone-update-cancel')).toBeNull();
+    });
+
+    it('shows an installer failure verbatim and lets the person try again', () => {
+      setApkUpdateDriver(actions as unknown as ApkUpdateActions, { versionCode: 18, versionName: '1.4.0' });
+      setApkOffer({ version: '1.5.0', shellBuild: 19, backendName: 'Studio' }, true);
+      setApkUpdatePhase('error', 'INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match');
+      const { getByRole, getByTestId } = render(UpdatesSettings);
+      expect(getByRole('alert').textContent).toContain('INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match');
+      expect(getByTestId('phone-update-install')).not.toBeNull();
     });
   });
 });

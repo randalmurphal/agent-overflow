@@ -122,6 +122,10 @@ export interface ServerHelloFrame {
   /** The lowest Android `versionCode` that bundle's native seams can
    *  run on. A shell below it declines the download and says why. */
   minShellBuild?: number;
+  /** The Android `versionCode` of the APK published with this backend's
+   *  release (`mobile/shell-build.txt`). Sent only beside a bundle. A shell
+   *  below it offers that release's APK (lib/native/apkUpdate.ts). */
+  shellBuild?: number;
   /** Each boot phase of this backend process that failed without
    *  stopping the boot (transport/bootFailures.ts). Absent when none did. */
   bootFailures?: BootFailure[];

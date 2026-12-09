@@ -5,6 +5,7 @@
   // this card mirrors its status frames (`stores/serviceUpdate.svelte.ts`).
   // The header holds one action at a time: Update when a newer release is
   // offered, Check for updates otherwise. Release notes load when opened.
+  import { formatMB } from '../../utils/format';
   import SettingsCallout from './SettingsCallout.svelte';
   import VersionPicker from './VersionPicker.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
@@ -106,10 +107,6 @@
   const offeredNotes = $derived(
     m.releases.find((release) => release.tag === latestTag)?.notes?.trim() ?? '',
   );
-
-  function formatMB(bytes: number): string {
-    return (bytes / (1024 * 1024)).toFixed(1);
-  }
 </script>
 
 <section

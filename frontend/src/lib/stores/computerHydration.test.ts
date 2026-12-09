@@ -106,7 +106,7 @@ it('reads which flushed messages are settled on every connection edge', async ()
     status: 'reconnecting',
     hello: {
       protocolVersion: 1, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
-      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
+      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     },
   });
   setCarriedSessionScopes('gpu', ['threads:read', 'threads:operate']);
@@ -131,7 +131,7 @@ it('reads provider update state on a connection edge only for a computer this se
     status: 'reconnecting',
     hello: {
       protocolVersion: 1, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
-      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
+      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     },
   });
   setCarriedSessionScopes('gpu', ['threads:read', 'threads:operate']);

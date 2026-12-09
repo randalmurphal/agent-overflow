@@ -497,7 +497,7 @@ describe('mod+click on an ordinary external link', () => {
     // The home backend has a browser engine; the browser is on by default.
     __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['browser'],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-      bundleId: '', bundleVersion: '', minShellBuild: 0 });
+      bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     cleanup = installExternalLinkDelegate();
   });
 
@@ -555,7 +555,7 @@ describe('mod+click on an ordinary external link', () => {
     // layout, which shows no browser pane.
     ['with no browser engine', () => __setTransportHelloForTest({ protocolVersion: 1, capabilities: [],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-      bundleId: '', bundleVersion: '', minShellBuild: 0 })],
+      bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 })],
     ['with the browser turned off', () => applySettingsSnapshot({ browserEnabled: false })],
     ['under compact layout', () => setCompactLayoutForTest(true)],
     // `host` in hand says nothing about WHERE the pane would open:

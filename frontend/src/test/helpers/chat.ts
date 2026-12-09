@@ -105,7 +105,7 @@ export function emitItemEventDelta(delta: ItemDeltaEvent): void {
 export function installTimelineScopeCapability(): void {
   __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['timeline.scopes.v1', 'timeline.digests.v1'],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-    bundleId: '', bundleVersion: '', minShellBuild: 0 });
+    bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
 }
 
 /**
@@ -117,7 +117,7 @@ export function installRunMembersOnSightCapability(): void {
   __setTransportHelloForTest({ protocolVersion: 1,
     capabilities: ['timeline.scopes.v1', 'timeline.digests.v1', RUN_MEMBERS_ON_SIGHT_CAPABILITY],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-    bundleId: '', bundleVersion: '', minShellBuild: 0 });
+    bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
 }
 
 export function installPaneMocks(items: Item[] = [], runs: ActivityRunStub[] = []): void {

@@ -28,7 +28,7 @@ const SUGGESTION: CommentSuggestion = { index: 0, to: ['x'], appliable: true, bo
 function hello(capable: boolean): void {
   __setTransportHelloForTest({
     launchId: 'L1', protocolVersion: 1, capabilities: capable ? ['pr-suggestions-reactions.v1'] : [],
-    backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }
 

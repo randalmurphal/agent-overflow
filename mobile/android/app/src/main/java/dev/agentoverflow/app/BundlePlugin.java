@@ -165,7 +165,7 @@ public class BundlePlugin extends Plugin {
      * what it is does not get a bundle it might not be able to run.
      */
     @SuppressWarnings("deprecation")
-    static long versionCode(Context context) {
+    public static long versionCode(Context context) {
         try {
             PackageManager packages = context.getPackageManager();
             PackageInfo info = packages.getPackageInfo(context.getPackageName(), 0);

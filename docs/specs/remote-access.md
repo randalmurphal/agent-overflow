@@ -2779,8 +2779,10 @@ the review fixes that follow them):
   holds no cookie for its backend), 404 otherwise, shell CORS with its
   own preflights, `http.ServeContent` so Range resumes a lost transfer,
   no rate limit. The hello frame carries `bundleId`, `bundleVersion`,
-  `minShellBuild`; all three are omitted on a dev-server boot, which a
-  shell reads as "keep running what I have". The owner-tier gate has
+  `minShellBuild` and `shellBuild` (the embedded `mobile/shell-build.txt`,
+  which the phone compares with its `versionCode` to offer that release's
+  APK, mobile/AGENTS.md § APK updates); all four are omitted on a
+  dev-server boot, which a shell reads as "keep running what I have". The owner-tier gate has
   its place reserved in `bundleSessionAdmits` for when tiers exist.
 - *The shell* (`BundleStore`, `BundlePlugin`, `MainActivity`): one
   state file `{apkBuild, current, next, pendingHealth, lastKnownGood,

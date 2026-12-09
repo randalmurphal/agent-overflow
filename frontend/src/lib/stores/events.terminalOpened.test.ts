@@ -136,7 +136,7 @@ describe('terminal routing', () => {
     __resetEntityIndexForTest();
     const hello: TransportHello = {
       launchId: 'launch-1', backendId: REMOTE_BACKEND_UUID, backendName: 'Laptop', capabilities: [],
-      protocolVersion: 1, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+      protocolVersion: 1, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     };
     const laptop = stageBackend({ hello });
     try {

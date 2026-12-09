@@ -797,7 +797,7 @@ describe('threadStatuses store', () => {
 describe('the store between tests', () => {
   const sendsPendingHello: TransportHello = {
     protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
-    clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
+    clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
   };
   let hydrationToken = 0;
   // Runs after the reset that follows the test, and nothing resets after

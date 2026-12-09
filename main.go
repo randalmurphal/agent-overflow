@@ -56,6 +56,12 @@ import (
 //go:embed all:frontend/dist
 var assets embed.FS
 
+// shellBuildText is the Android versionCode released with this build. The
+// hello frame advertises it so a paired phone can offer that release's APK.
+//
+//go:embed mobile/shell-build.txt
+var shellBuildText string
+
 // transportShutdownTimeout caps how long the post-Run cleanup waits for
 // the embedded HTTP+WS server to drain before returning. The Wails
 // process is going away regardless, so connections that haven't closed
@@ -569,7 +575,8 @@ func bootTransport(appService *App, listenAddr string, opts bootTransportOptions
 		// dev-server boot, which leaves the two routes answering 404 and
 		// the hello frame silent about bundles — the answer that keeps a
 		// shell running what it has.
-		Bundle: spaBundle,
+		Bundle:     spaBundle,
+		ShellBuild: advertisedShellBuild(appupdate.ReleaseProjectLinked()),
 		// Diagnostic cross-origin isolation so the renderer exposes
 		// measureUserAgentSpecificMemory. Opt-in: COEP breaks remote
 		// subresources such as chat-markdown images.
@@ -1462,6 +1469,27 @@ func attachedBackendsSeam(manager *attachedbackends.Manager) transport.AttachedB
 // environment. A dev-server boot answers nil — a bundle that changes on
 // every save is not something a phone should stage, and there is no
 // file tree to hash.
+// advertisedShellBuild answers the shell build the hello advertises: none
+// for a build fed by a GitLab release project, because the phone's APK
+// updater downloads only from the GitHub releases (ApkRelease.java).
+func advertisedShellBuild(gitlabFed bool) int {
+	if gitlabFed {
+		return 0
+	}
+	return embeddedShellBuild()
+}
+
+// embeddedShellBuild answers the parsed shell build, or 0 (advertise no
+// APK) for a build whose file is unreadable, which the root tests refuse.
+func embeddedShellBuild() int {
+	build, err := bundle.ParseShellBuild(shellBuildText)
+	if err != nil {
+		log.Printf("transport: not advertising an Android shell build: %v", err)
+		return 0
+	}
+	return build
+}
+
 func buildAssetHandler(embeddedAssets embed.FS, allowDevAssets bool) (handler http.Handler, devProxy bool, spa *bundle.Bundle, err error) {
 	if devURL := os.Getenv("FRONTEND_DEVSERVER_URL"); devURL != "" && allowDevAssets {
 		parsed, err := url.Parse(devURL)

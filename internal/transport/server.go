@@ -302,12 +302,18 @@ type Config struct {
 	// the hello frame publish it (bundleroutes.go, internal/bundle).
 	//
 	// Optional — when nil the routes answer the same 404 an unpaired
-	// caller gets and the hello frame omits its three bundle fields,
+	// caller gets and the hello frame omits its bundle fields,
 	// which a shell reads as "this backend does not supply bundles" and
 	// keeps running what it has. That is every test fixture and every
 	// boot whose assets are a live dev server rather than an embedded
 	// tree: a dev bundle is not something a phone should stage.
 	Bundle *bundle.Bundle
+
+	// ShellBuild is the Android versionCode released with this build
+	// (bundle.ParseShellBuild). The hello frame carries it only beside a
+	// bundle it publishes, so a backend without one says nothing about
+	// APKs either. Zero omits it.
+	ShellBuild int
 
 	// CDPTunnel consumes the Windows launcher's CDP relay connection on
 	// CDPTunnelPath. Optional — when nil the route is not
@@ -2634,14 +2640,15 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// because the manifest is cached behind a sync.Once — the first
 	// connection of a process pays the walk on this goroutine, and every
 	// later one is a struct copy. A backend whose manifest cannot be
-	// built omits all three fields rather than advertising a partial
+	// built omits all four fields rather than advertising a partial
 	// answer; the failure is logged where the routes serve it.
-	bundleID, bundleVersion, minShellBuild := "", "", 0
+	bundleID, bundleVersion, minShellBuild, shellBuild := "", "", 0, 0
 	if s.cfg.Bundle != nil {
 		if manifest, err := s.cfg.Bundle.Manifest(); err == nil {
 			bundleID = manifest.ID
 			bundleVersion = manifest.Version
 			minShellBuild = manifest.MinShellBuild
+			shellBuild = s.cfg.ShellBuild
 		}
 	}
 
@@ -2693,6 +2700,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			BundleID:      bundleID,
 			BundleVersion: bundleVersion,
 			MinShellBuild: minShellBuild,
+			ShellBuild:    shellBuild,
 			BootFailures:  s.bootFailureList(),
 		},
 	}, profile)

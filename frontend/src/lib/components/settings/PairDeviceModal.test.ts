@@ -13,7 +13,7 @@ const INVITE = {
 };
 const LEGACY_HELLO = {
   backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
-  serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+  serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 
 function renderModal(props: Partial<{ remoteReachable: boolean; canEnrollOwnDevice: boolean | null; onClose: () => void; onChanged: () => void }> = {}) {
@@ -255,7 +255,7 @@ afterEach(() => { __setTransportHelloForTest(null); });
 function enableNetworkChoice(): void {
   __setTransportHelloForTest({
     backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: 1,
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }
 
@@ -291,7 +291,7 @@ it('blocks minting until networks load and lets a failed read be retried', async
 it('opens discovery pairing for another computer while preserving QR pairing for phones', async () => {
   __setTransportHelloForTest({
     backendId: 'mac', backendName: 'Studio Mac', capabilities: ['pairing.networks.v1', 'pairing.nearby.v1'], protocolVersion: 1,
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
   const open = setBindingMock('OpenComputerPairing', async () => ({ id: 'window', address: 'https://192.168.1.20:443', expiresAtMs: Date.now() + 300_000 }));

@@ -533,7 +533,7 @@ describe('pinned comments and actions', () => {
   });
 
   describe('on a backend with the draft submit', () => {
-    beforeEach(() => __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities: ['pr-review-drafts.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0 }));
+    beforeEach(() => __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities: ['pr-review-drafts.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }));
     afterEach(() => __setTransportHelloForTest(null));
 
     // The backend's draft submit over the PR's drafts, recording each

@@ -367,7 +367,7 @@ type helloFrame struct {
 	// of auth failure to debug once signed credentials arrive (spec §9),
 	// so the honest measurement is published from the first frame.
 	ServerTimeMs int64 `json:"serverTimeMs"`
-	// BundleID, BundleVersion and MinShellBuild describe the SPA bundle
+	// BundleID, BundleVersion, MinShellBuild and ShellBuild describe the SPA bundle
 	// this backend serves (internal/bundle, bundleroutes.go). They are
 	// here rather than on a route because they are read on EVERY
 	// connection by the one client that has to compare them against
@@ -376,7 +376,7 @@ type helloFrame struct {
 	// connect forever.
 	//
 	// Additive, and every consumer but the phone shell ignores them. A
-	// backend that cannot build its manifest omits all three, which reads
+	// backend that cannot build its manifest omits all four, which reads
 	// as "this backend does not supply bundles" — the same answer a
 	// backend too old to send them gives, and the answer that leaves a
 	// shell running what it has.
@@ -385,10 +385,14 @@ type helloFrame struct {
 	// bundle's hashed release metadata (link-time fallback for legacy
 	// bundles); the shell only installs strictly newer releases.
 	// MinShellBuild is the lowest Android versionCode this bundle's native
-	// seams support, independently of release ordering.
+	// seams support, independently of release ordering. ShellBuild is the
+	// versionCode of the APK published with this backend's release
+	// (`mobile/shell-build.txt`); a phone below it offers that APK, read
+	// from the release named by BundleVersion, and polls nothing itself.
 	BundleID      string `json:"bundleId,omitempty"`
 	BundleVersion string `json:"bundleVersion,omitempty"`
 	MinShellBuild int    `json:"minShellBuild,omitempty"`
+	ShellBuild    int    `json:"shellBuild,omitempty"`
 	// BootFailures names each boot phase of this process that failed
 	// without stopping the boot, in order. Absent when none failed. A
 	// client shows them until it dismisses them or the backend restarts.

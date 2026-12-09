@@ -14,7 +14,7 @@ function helloWith(bundleId: string): TransportHello {
     launchId: 'launch-1',
     bundleId,
     bundleVersion: '0.0.20',
-    minShellBuild: 0,
+    minShellBuild: 0, shellBuild: 0,
     bootFailures: [],
     serverTimeMs: Date.now(),
     clockSkewMs: 0,

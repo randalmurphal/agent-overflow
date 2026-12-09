@@ -167,9 +167,15 @@ export function decideBundleSync(input: BundleSyncInput): BundleDecision {
   return { kind: 'download', id, version: target.bundleVersion, backend: target.backend };
 }
 
-/** Highest known release wins; home breaks equal-version ties. */
-export function pickBundleSource(candidates: readonly BundleCandidate[]): BundleCandidate | null {
-  let best: BundleCandidate | null = null;
+/**
+ * Highest known release wins; home breaks equal-version ties. Shared with
+ * the APK updater (native/apkUpdate.ts), which picks among its own
+ * candidates by the same order.
+ */
+export function pickBundleSource<T extends Pick<BundleCandidate, 'backend' | 'bundleId' | 'bundleVersion'>>(
+  candidates: readonly T[],
+): T | null {
+  let best: T | null = null;
   for (const candidate of candidates) {
     if (candidate.bundleId === '' || compareBundleVersions(candidate.bundleVersion, candidate.bundleVersion) === null) continue;
     const order = best === null ? 1 : compareBundleVersions(candidate.bundleVersion, best.bundleVersion)!;

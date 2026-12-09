@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/bundle"
 	"agent-overflow/internal/testutil/mockexec"
 
@@ -105,14 +105,60 @@ func TestDarwinReleasePackagingPreservesFrameworkLinks(t *testing.T) {
 	}
 }
 
+// The hello frame advertises the embedded shell build, so a file the parser
+// refuses would silently stop every phone from being offered its APK.
 func TestAndroidShellBuildMeetsBundleFloor(t *testing.T) {
-	body, err := os.ReadFile("mobile/shell-build.txt")
+	build, err := bundle.ParseShellBuild(shellBuildText)
 	if err != nil {
 		t.Fatal(err)
 	}
-	build, err := strconv.Atoi(strings.TrimSpace(string(body)))
-	if err != nil || build < 1 || build < bundle.MinShellBuild {
-		t.Fatalf("Android shell build %q must be positive and >= bundle floor %d", strings.TrimSpace(string(body)), bundle.MinShellBuild)
+	if embeddedShellBuild() != build {
+		t.Fatalf("embeddedShellBuild() = %d, want %d", embeddedShellBuild(), build)
+	}
+}
+
+// The phone's APK updater downloads only from the GitHub releases, so a
+// build fed by a GitLab release project advertises no APK build.
+func TestAdvertisedShellBuildOnlyForTheGitHubFeed(t *testing.T) {
+	if got := advertisedShellBuild(false); got != embeddedShellBuild() || got == 0 {
+		t.Fatalf("advertisedShellBuild(GitHub feed) = %d, want %d", got, embeddedShellBuild())
+	}
+	if got := advertisedShellBuild(true); got != 0 {
+		t.Fatalf("advertisedShellBuild(GitLab feed) = %d, want 0", got)
+	}
+}
+
+// The phone downloads its APK from the repository and asset name the release
+// publishes; the Java constants are a second spelling of both, so pin them.
+func TestAndroidApkUpdaterDownloadsThePublishedReleaseAsset(t *testing.T) {
+	java, err := os.ReadFile("mobile/android/app/src/main/java/dev/agentoverflow/app/update/ApkRelease.java")
+	if err != nil {
+		t.Fatal(err)
+	}
+	constant := func(name string) string {
+		match := regexp.MustCompile(`static final String ` + name + ` = "([^"]+)";`).FindSubmatch(java)
+		if match == nil {
+			t.Fatalf("ApkRelease.java has no %s constant", name)
+		}
+		return string(match[1])
+	}
+	if repository := constant("REPOSITORY"); repository != appupdate.ReleaseRepository {
+		t.Errorf("ApkRelease.REPOSITORY = %q, want appupdate.ReleaseRepository %q", repository, appupdate.ReleaseRepository)
+	}
+	asset := constant("ASSET")
+	workflow, err := os.ReadFile(".github/workflows/release-build.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(workflow), "dist/release/${{ env.VERSION }}/"+asset) {
+		t.Errorf("the release workflow does not upload the APK as %q", asset)
+	}
+	candidate, err := os.ReadFile("scripts/release-candidate.mjs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(candidate), "'"+asset+"'") {
+		t.Errorf("scripts/release-candidate.mjs does not publish %q", asset)
 	}
 }
 

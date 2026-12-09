@@ -151,7 +151,7 @@ function stageLaptop(launchId: string, capabilities: string[] = []) {
       clockSkewMs: 0,
       bundleId: '',
       bundleVersion: '',
-      minShellBuild: 0,
+      minShellBuild: 0, shellBuild: 0,
       launchId,
     },
   });
@@ -216,7 +216,7 @@ describe('transport gap', () => {
     const settlement = setBindingMock('ListUnsettledFlushes', async () => ({ flushedThrough: 0, unsettledThreadIds: [] }));
     const hello: TransportHello = {
       protocolVersion: 1, capabilities: ['flush-settlement.v1'], backendId: 'home', backendName: 'home', serverTimeMs: 0,
-      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId: 'launch-1',
+      clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     };
     __setTransportHelloForTest(hello);
     try {

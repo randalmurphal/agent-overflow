@@ -18,7 +18,7 @@ vi.mock('../transport/backendAttach', async (original) => ({
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const C = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
-const HELLO: TransportHello = { backendId: A, backendName: 'Mac', capabilities: ['own-devices.v1'], protocolVersion: 1, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0 };
+const HELLO: TransportHello = { backendId: A, backendName: 'Mac', capabilities: ['own-devices.v1'], protocolVersion: 1, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
 const member = (id: string, removed = false, generation = 1) => ({ backendId: id, keyThumbprint: id, name: id === C ? 'GPU' : 'Computer', generation, removed, routes: [] });
 const group = (ids: string[]) => ({ enabled: true, selfKeyThumbprint: A, members: ids.map((id) => member(id)), connectedBackendIds: ids, excludedBackendIds: [] });
 const invite = (id: string) => ({ linkId: id, expiresAtMs: Date.now() + 60_000, url: `https://computer.example/#pair=${btoa(JSON.stringify({ v: 1, backendId: id, backendName: 'Computer', endpoint: 'https://computer.example', token: 'test', purpose: 'own-introduction' }))}` });

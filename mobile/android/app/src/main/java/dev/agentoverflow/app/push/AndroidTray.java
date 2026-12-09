@@ -21,7 +21,7 @@ import dev.agentoverflow.app.R;
  * this file is the builder call and the intent, which only a device can
  * prove. Keeping it this thin is what keeps the untested surface small.
  */
-final class AndroidTray implements TrayNotifier.Tray {
+public final class AndroidTray implements TrayNotifier.Tray {
 
     /**
      * The extra the launch intent carries the tap route in.
@@ -93,6 +93,15 @@ final class AndroidTray implements TrayNotifier.Tray {
 
     private NotificationManager manager() {
         return (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+    }
+
+    /**
+     * The shell's one channel, created if needed, for a notification posted
+     * outside the push path ({@code update.PackageReplacedReceiver}).
+     */
+    public static String channel(NotificationManager manager) {
+        ensureChannel(manager);
+        return TrayNotifier.CHANNEL_ID;
     }
 
     /**

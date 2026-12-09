@@ -4,10 +4,14 @@
   // button press — nothing downloads or installs on its own. The "Advanced"
   // version picker (rollback included) lives in VersionPicker, and the
   // other computers this client can update render below it in
-  // MachineUpdates, from their own store.
+  // MachineUpdates, from their own store. On the phone app, its own APK
+  // update leads the page (PhoneUpdateCard).
+  import { formatMB } from '../../utils/format';
   import SettingsCallout from './SettingsCallout.svelte';
   import VersionPicker from './VersionPicker.svelte';
   import MachineUpdates from './MachineUpdates.svelte';
+  import PhoneUpdateCard from './PhoneUpdateCard.svelte';
+  import { isNativeShell } from '../../native/platform';
   import ReleaseNotes from './ReleaseNotes.svelte';
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { remoteAccessAvailable } from '../../transport/buildVariant';
@@ -26,8 +30,9 @@
   } from '../../stores/updates.svelte';
 
   const s = getUpdateState();
-  // A phone or a browser has no in-app updater, and the computers it can
-  // update are listed below; the unsupported sentence is for a page that
+  // A browser or the phone app has no updater for the computer it runs on
+  // (the phone updates its own APK in PhoneUpdateCard), and the computers it
+  // can update are listed below; the unsupported sentence is for a page that
   // can update nothing.
   const remoteMachines = $derived(remoteAccessAvailable() && !s.supported ? updatableMachines(false) : []);
 
@@ -65,15 +70,16 @@
       ? `In-app updates aren’t available for this build. You’re running version ${s.currentVersion}.`
       : 'In-app updates aren’t available for this build.',
   );
-
-  function formatMB(bytes: number): string {
-    return (bytes / (1024 * 1024)).toFixed(1);
-  }
 </script>
 
 <div class="flex flex-col gap-6">
+  <!-- The phone app updates itself from a paired computer's release; the
+       card replaces the "not available" sentence a phone would otherwise read. -->
+  {#if isNativeShell()}
+    <PhoneUpdateCard />
+  {/if}
   {#if !s.supported}
-    {#if remoteMachines.length === 0}
+    {#if remoteMachines.length === 0 && !isNativeShell()}
       <p class="text-[0.75rem] text-fg-muted">{unsupportedMessage}</p>
     {/if}
   {:else}

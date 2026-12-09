@@ -89,7 +89,7 @@ function makeHello(launchId: string): TransportHello {
     clockSkewMs: 0,
     bundleId: '',
     bundleVersion: '',
-    minShellBuild: 0,
+    minShellBuild: 0, shellBuild: 0,
     launchId,
   };
 }

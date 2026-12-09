@@ -28,7 +28,7 @@ const SHA = 'abc1234def5678900000000000000000000000000';
 function hello(capabilities: string[]): void {
   __setTransportHelloForTest({
     protocolVersion: 1, capabilities, backendId: '', backendName: '',
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }
 

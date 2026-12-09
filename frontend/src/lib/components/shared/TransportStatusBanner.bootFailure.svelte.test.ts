@@ -37,7 +37,7 @@ const bothText = 'Settling interrupted turns failed at startup: triage: recover 
 function hello(launchId: string, bootFailures: BootFailure[]): TransportHello {
   return {
     launchId, protocolVersion: 1, capabilities: [], backendId: 'backend-1', backendName: 'desk',
-    serverTimeMs: 1, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, bootFailures,
+    serverTimeMs: 1, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, bootFailures,
   };
 }
 

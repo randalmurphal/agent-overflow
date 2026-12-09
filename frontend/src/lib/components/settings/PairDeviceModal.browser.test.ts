@@ -14,7 +14,7 @@ it.each([360, 1280])('keeps the network choice and QR inside a %ipx viewport', a
   await page.viewport(width, 800);
   __setTransportHelloForTest({
     backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: 1,
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true, tailnet: { running: true, dnsName: 'mac.ts.net' } }));
   const mint = setBindingMock('MintDevicePairingOnNetwork', async () => ({

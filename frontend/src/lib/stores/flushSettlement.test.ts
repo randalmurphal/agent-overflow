@@ -29,7 +29,7 @@ import type { TransportHello } from '../transport/wsClient';
 
 const hello = (launchId: string, backendId = 'gpu', capabilities = ['sends-pending.v1', 'flush-settlement.v1']): TransportHello => ({
   protocolVersion: 1, capabilities, backendId, backendName: backendId, serverTimeMs: 0,
-  clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId,
+  clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
 });
 
 const entry = (n: number) => ({ queueItemId: `queue:${n}`, userItemId: `user:${n}:flush:1`, message: `message ${n}` });

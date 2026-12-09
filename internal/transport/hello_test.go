@@ -132,7 +132,7 @@ func TestServer_HelloIsTheFirstFrameOnEveryConnection(t *testing.T) {
 	// than sending empty ones. Absent is what a shell reads as "this backend
 	// does not supply bundles", the same answer a backend too old to send
 	// them gives, and the one that leaves the phone running what it has.
-	for _, field := range []string{"backendName", "bundleId", "bundleVersion", "minShellBuild"} {
+	for _, field := range []string{"backendName", "bundleId", "bundleVersion", "minShellBuild", "shellBuild"} {
 		if strings.Contains(string(raw), field) {
 			t.Errorf("hello names %s with nothing configured: %s", field, raw)
 		}
@@ -403,5 +403,42 @@ func TestServer_HelloCarriesTheBundleItServes(t *testing.T) {
 	}
 	if hello.MinShellBuild != bundle.MinShellBuild {
 		t.Errorf("minShellBuild = %d, want %d", hello.MinShellBuild, bundle.MinShellBuild)
+	}
+	if hello.ShellBuild != 0 {
+		t.Errorf("shellBuild = %d, want omitted with no Config.ShellBuild", hello.ShellBuild)
+	}
+}
+
+// The released APK build rides beside the bundle it was released with and
+// only there: a backend publishing no bundle has no release a phone could
+// download an APK from, so it says nothing about APKs either.
+func TestServer_HelloAdvertisesShellBuildOnlyBesideABundle(t *testing.T) {
+	tree := fstest.MapFS{"index.html": &fstest.MapFile{Data: []byte("<!doctype html>")}}
+	for _, tc := range []struct {
+		name   string
+		bundle *bundle.Bundle
+		want   int
+	}{
+		{"with bundle", bundle.New(tree, "4.5.6"), 23},
+		{"without bundle", nil, 0},
+		{"unbuildable bundle", bundle.New(fstest.MapFS{}, "4.5.6"), 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newServerFixtureWith(t, func(cfg *Config) {
+				cfg.Bundle = tc.bundle
+				cfg.ShellBuild = 23
+			})
+			raw := readFirstFrame(t, f.dial(t))
+			var hello helloFrame
+			if err := json.Unmarshal(raw, &hello); err != nil {
+				t.Fatalf("decode hello: %v", err)
+			}
+			if hello.ShellBuild != tc.want {
+				t.Fatalf("shellBuild = %d, want %d", hello.ShellBuild, tc.want)
+			}
+			if tc.want == 0 && strings.Contains(string(raw), "shellBuild") {
+				t.Fatal("hello names shellBuild without a bundle")
+			}
+		})
 	}
 }

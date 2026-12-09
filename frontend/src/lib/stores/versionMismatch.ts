@@ -38,6 +38,7 @@ import { hasHomeEndpoint } from '../transport/homeEndpoint';
 import { isWebviewHosted } from '../transport/pageHost';
 import { isClientMode } from '../transport/runMode';
 import { attachedBackendNameNow } from './attachedBackends.svelte';
+import { apkOffer } from './apkUpdate.svelte';
 import { bundleUpdate, type BundleUpdate } from './bundleNotice.svelte';
 import { getTransportHelloFor } from './transportStatus.svelte';
 
@@ -62,6 +63,9 @@ export interface VersionMismatchFacts {
   /** For `device`: what the bundle updater has confirmed about the next
    * release (stores/bundleNotice.svelte.ts). */
   update: BundleUpdate;
+  /** For `device`: the release whose APK a paired computer offers
+   *  (stores/apkUpdate.svelte.ts), or ''. */
+  apkUpdate?: string;
 }
 
 const PAGE_NOUN = { window: 'this window', page: 'this page', app: 'this app' } as const;
@@ -107,6 +111,7 @@ export function versionMismatchSentence(facts: VersionMismatchFacts): string {
       const enough = update.kind !== 'none' && (compareBundleVersions(update.version, computerVersion) ?? -1) >= 0;
       if (enough && update.kind === 'ready') return `${what} Close and reopen the app to load ${update.version}.`;
       if (enough) return `${what} Agent Overflow ${update.version} is downloading. When the app says it is ready, close and reopen it.`;
+      if (facts.apkUpdate) return `${what} Update the app to ${facts.apkUpdate} in Settings → Updates.`;
       return `${what} Install a newer version of the Agent Overflow app on this device.`;
     }
   }
@@ -154,6 +159,7 @@ export function versionMismatchMessage(kind: DispatchRefusalKind, computer: Refu
       version: getTransportHelloFor(HOME_BACKEND)?.bundleVersion ?? '',
     }),
     update: source === 'device' ? bundleUpdate() : { kind: 'none' },
+    apkUpdate: source === 'device' ? (apkOffer()?.version ?? '') : '',
   });
 }
 

@@ -33,7 +33,7 @@ function state(seq: number, gen: number): BrowserCompanionEvent {
 
 const hello = (launchId: string): TransportHello => ({
   protocolVersion: 1, capabilities: [], backendId: 'home', backendName: 'home', serverTimeMs: 0,
-  clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, launchId,
+  clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
 });
 
 const showInFolder = () => getToasts()[0]?.action?.label;

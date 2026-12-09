@@ -138,7 +138,7 @@ describe('remote jobs in the background tray', () => {
     setBackendIdentityFromBootstrap('11111111-2222-4333-8444-555555555555', 'g1', 'Desk');
     __setTransportHelloForTest({
       protocolVersion: 1, capabilities: [], backendId: '', backendName: 'Desk', serverTimeMs: 0, clockSkewMs: 0,
-      bundleId: 'id', bundleVersion: '999.0.0', minShellBuild: 0,
+      bundleId: 'id', bundleVersion: '999.0.0', minShellBuild: 0, shellBuild: 0,
     });
     try {
       setBindingMock('ReadThreadRemoteLog', async () => { throw transportErrorFromFrame(frame, HOME_BACKEND); });

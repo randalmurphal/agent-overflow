@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -243,6 +244,29 @@ func TestCleanPathRefusesEverythingThatEscapes(t *testing.T) {
 	} {
 		if CleanPath(bad) {
 			t.Errorf("CleanPath(%q) = true, want false", bad)
+		}
+	}
+}
+
+func TestParseShellBuild(t *testing.T) {
+	floor := strconv.Itoa(MinShellBuild)
+	for _, tc := range []struct {
+		text string
+		want int
+		ok   bool
+	}{
+		{floor + "\n", MinShellBuild, true},
+		{" " + strconv.Itoa(MinShellBuild+7) + " ", MinShellBuild + 7, true},
+		{strconv.Itoa(MinShellBuild - 1), 0, false},
+		{"0", 0, false},
+		{"-3", 0, false},
+		{"", 0, false},
+		{"18a", 0, false},
+		{"1.5", 0, false},
+	} {
+		got, err := ParseShellBuild(tc.text)
+		if (err == nil) != tc.ok || got != tc.want {
+			t.Errorf("ParseShellBuild(%q) = %d, %v; want %d, ok=%v", tc.text, got, err, tc.want, tc.ok)
 		}
 	}
 }

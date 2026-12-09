@@ -15,7 +15,7 @@ const mac = '11111111-1111-4111-8111-111111111111';
 const gpu = '22222222-2222-4222-8222-222222222222';
 const hello = (id: string): TransportHello => ({
   backendId: id, backendName: id, capabilities: ['commands.remote.v1'], protocolVersion: 1,
-  serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0,
+  serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 });
 
 beforeEach(() => { resetBindingMocks(); resetStagedBackends(); resetToLocalPage(); __setTransportHelloForTest(hello(mac)); __setBackendStatusForTest('', { status: 'connected', nextAttemptAt: null }); });
