@@ -194,8 +194,8 @@ func awaitExec(pid int, done func(proc string) (bool, error)) error {
 // progress while the process still has an executable, and an exit once it
 // has none.
 func (g *linuxFallbackGroup) launcherDone(proc string) (bool, error) {
-	forked, err := forkedWithoutExec(proc)
-	if err != nil || forked {
+	waiting, err := awaitingExec(proc)
+	if err != nil || waiting {
 		return false, err
 	}
 	cmdline, err := os.ReadFile(filepath.Join(proc, "cmdline"))
@@ -218,10 +218,13 @@ func (g *linuxFallbackGroup) launcherDone(proc string) (bool, error) {
 // exec'd.
 const pfForkNoExec = 0x40
 
-// forkedWithoutExec reports whether the process at proc has not exec'd since
-// its fork. The command name in stat is parenthesized and may hold spaces, so
-// fields are counted from the last ")": the flags are the seventh.
-func forkedWithoutExec(proc string) (bool, error) {
+// awaitingExec reports whether the process at proc is alive and has not
+// exec'd since its fork. A child that exited before its exec keeps
+// PF_FORKNOEXEC as a zombie; it is not awaiting anything, and the caller's
+// wait reports its exit. The command name in stat is parenthesized and may
+// hold spaces, so fields are counted from the last ")": the state is the
+// first and the flags the seventh.
+func awaitingExec(proc string) (bool, error) {
 	stat, err := os.ReadFile(filepath.Join(proc, "stat"))
 	if err != nil {
 		return false, err
@@ -233,6 +236,10 @@ func forkedWithoutExec(proc string) (bool, error) {
 	fields := strings.Fields(string(stat[end+1:]))
 	if len(fields) < 7 {
 		return false, fmt.Errorf("malformed %s", filepath.Join(proc, "stat"))
+	}
+	switch fields[0] {
+	case "Z", "X", "x":
+		return false, nil
 	}
 	flags, err := strconv.ParseUint(fields[6], 10, 64)
 	if err != nil {
@@ -312,10 +319,11 @@ func (g *linuxGroup) Adopt(cmd *exec.Cmd) error {
 	return awaitExec(cmd.Process.Pid, execed)
 }
 
-// execed reports whether the process at proc has exec'd since its fork.
+// execed reports whether the process at proc has exec'd since its fork or
+// exited.
 func execed(proc string) (bool, error) {
-	forked, err := forkedWithoutExec(proc)
-	return err == nil && !forked, err
+	waiting, err := awaitingExec(proc)
+	return err == nil && !waiting, err
 }
 
 func (g *linuxGroup) Close() error {

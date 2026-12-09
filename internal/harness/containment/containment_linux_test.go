@@ -86,22 +86,31 @@ func TestFallbackLauncherDoneWaitsForTheForkedChildToExec(t *testing.T) {
 	}
 	// The forked child shares the parent's address space, so its cmdline is
 	// the parent's, which differs from the launcher's.
+	// A zombie has no cmdline and no executable link.
 	for _, tc := range []struct {
-		name  string
-		flags uint64
-		want  bool
+		name    string
+		state   string
+		flags   uint64
+		cmdline string
+		want    bool
 	}{
-		{name: "forked, not exec'd", flags: 0x400000 | pfForkNoExec, want: false},
-		{name: "exec'd into the command", flags: 0x400000, want: true},
+		{name: "forked, not exec'd", state: "R", flags: 0x400000 | pfForkNoExec, cmdline: "/parent\x00-flag\x00", want: false},
+		{name: "exec'd into the command", state: "R", flags: 0x400000, cmdline: "/parent\x00-flag\x00", want: true},
+		{name: "exited before its exec", state: "Z", flags: 0x400000 | pfForkNoExec, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := t.TempDir()
-			stat := fmt.Sprintf("42 (parent (x)) R 1 42 42 0 -1 %d 1 0 0 0\n", tc.flags)
+			stat := fmt.Sprintf("42 (parent (x)) %s 1 42 42 0 -1 %d 1 0 0 0\n", tc.state, tc.flags)
 			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte(stat), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte("/parent\x00-flag\x00"), 0o600); err != nil {
+			if err := os.WriteFile(filepath.Join(proc, "cmdline"), []byte(tc.cmdline), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			if tc.cmdline != "" {
+				if err := os.Symlink("/parent", filepath.Join(proc, "exe")); err != nil {
+					t.Fatal(err)
+				}
 			}
 			done, err := group.launcherDone(proc)
 			if err != nil {
@@ -119,15 +128,17 @@ func TestFallbackLauncherDoneWaitsForTheForkedChildToExec(t *testing.T) {
 func TestCgroupExecedWaitsForTheForkedChildToExec(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
+		state string
 		flags uint64
 		want  bool
 	}{
-		{name: "forked, not exec'd", flags: 0x400000 | pfForkNoExec, want: false},
-		{name: "exec'd", flags: 0x400000, want: true},
+		{name: "forked, not exec'd", state: "R", flags: 0x400000 | pfForkNoExec, want: false},
+		{name: "exec'd", state: "S", flags: 0x400000, want: true},
+		{name: "exited before its exec", state: "Z", flags: 0x400000 | pfForkNoExec, want: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			proc := t.TempDir()
-			stat := fmt.Sprintf("42 (parent) R 1 42 42 0 -1 %d 1 0 0 0\n", tc.flags)
+			stat := fmt.Sprintf("42 (parent) %s 1 42 42 0 -1 %d 1 0 0 0\n", tc.state, tc.flags)
 			if err := os.WriteFile(filepath.Join(proc, "stat"), []byte(stat), 0o600); err != nil {
 				t.Fatal(err)
 			}
