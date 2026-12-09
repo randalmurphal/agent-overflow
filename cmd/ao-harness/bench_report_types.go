@@ -143,6 +143,11 @@ type perfBackendReport struct {
 	Goroutines      perfSeries `json:"goroutines"`
 	RSSBytes        perfSeries `json:"rssBytes"`
 	WebviewRSSBytes perfSeries `json:"webviewRssBytes"`
+	// FootprintBytes and WebviewFootprintBytes are macOS phys_footprint,
+	// unmeasured elsewhere. A release of reusable memory moves them and
+	// leaves RSS where it was.
+	FootprintBytes        perfSeries `json:"footprintBytes"`
+	WebviewFootprintBytes perfSeries `json:"webviewFootprintBytes"`
 }
 
 type perfReport struct {

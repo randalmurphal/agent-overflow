@@ -56,6 +56,7 @@ type testHost struct {
 	droppedRetained     int
 	droppedImages       int
 	broadcastRows       []string
+	highlightCache      HighlightCacheStats
 	// stopped is every StopSession call, in order. liveAfterStop is what
 	// each AwaitSessionEndWork returns in turn: the sessions the stops'
 	// work started. Exhausted, it reports none.
@@ -142,9 +143,11 @@ func (h *testHost) ForgetPushSent()         { h.pushSent = nil }
 func (h *testHost) UpdateWorkReason() (string, error) {
 	return h.updateWorkReason, nil
 }
-func (h *testHost) StallProviderEvents(string) error   { return nil }
-func (h *testHost) ReleaseProviderEvents(string) error { return nil }
-func (h *testHost) PendingProviderEvents(string) int   { return 0 }
+func (h *testHost) StallProviderEvents(string) error         { return nil }
+func (h *testHost) ReleaseProviderEvents(string) error       { return nil }
+func (h *testHost) PendingProviderEvents(string) int         { return 0 }
+func (h *testHost) HighlightCacheStats() HighlightCacheStats { return h.highlightCache }
+
 func (h *testHost) RequestWaits(tokens []string) map[string]bool {
 	out := make(map[string]bool, len(tokens))
 	for _, token := range tokens {

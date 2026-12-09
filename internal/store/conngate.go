@@ -109,6 +109,9 @@ type gatedConnector struct {
 	// committed, when set with commits, counts those commits, for
 	// Store.CommitCount.
 	committed *atomic.Uint64
+	// stmts, when set, totals the statement caches of the connections this
+	// connector opens, for Store.PoolStats.
+	stmts *stmtCacheStats
 }
 
 // commitHooker is the modernc.org/sqlite connection's commit hook surface.
@@ -131,6 +134,7 @@ func (c gatedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 		return nil, err
 	}
 	cached.writes = c.writes
+	cached.stats = c.stmts
 	if c.commits != nil {
 		hooked, ok := conn.(commitHooker)
 		if !ok {
@@ -151,17 +155,17 @@ func (c gatedConnector) Connect(ctx context.Context) (driver.Conn, error) {
 
 // openPool opens one pool on dsn (poolDSN or writerDSN), routed through
 // gate. A non-nil commits is signalled by every commit on the pool's
-// connections, a non-nil writes counts their row writes, and a non-nil
-// committed counts their commits.
+// connections, a non-nil writes counts their row writes, a non-nil
+// committed counts their commits, and stmts totals their statement caches.
 //
 // sql.OpenDB rather than sql.Open: the gate has to sit in front of the
 // physical open, and interposing on Connect is the supported way to do
 // that (modernc.org/sqlite documents NewConnector for exactly this).
 // The DSN is unchanged, so its settings still ride every connection.
-func openPool(dsn string, gate *connGate, commits commitSignal, writes, committed *atomic.Uint64) (*sql.DB, error) {
+func openPool(dsn string, gate *connGate, commits commitSignal, writes, committed *atomic.Uint64, stmts *stmtCacheStats) (*sql.DB, error) {
 	base, err := sqlite.NewConnector(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("store: connector: %w", err)
 	}
-	return sql.OpenDB(gatedConnector{Connector: base, gate: gate, commits: commits, writes: writes, committed: committed}), nil
+	return sql.OpenDB(gatedConnector{Connector: base, gate: gate, commits: commits, writes: writes, committed: committed, stmts: stmts}), nil
 }

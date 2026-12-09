@@ -8,6 +8,7 @@ package procrss
 #include <stdint.h>
 #include <string.h>
 #include <sys/proc_info.h>
+#include <sys/resource.h>
 #include <sys/sysctl.h>
 
 // macOS does not expose application responsibility through a public header.
@@ -27,6 +28,16 @@ static int ao_proc_rss(int pid, uint64_t *rss) {
 	int n = proc_pidinfo(pid, PROC_PIDTASKINFO, 0, &info, sizeof(info));
 	if (n != sizeof(info)) return n == 0 && errno != 0 ? errno : EIO;
 	*rss = info.pti_resident_size;
+	return 0;
+}
+
+// RUSAGE_INFO_V0 is the smallest flavor; every flavor carries the same
+// ri_phys_footprint.
+static int ao_proc_footprint(int pid, uint64_t *footprint) {
+	struct rusage_info_v0 info;
+	memset(&info, 0, sizeof(info));
+	if (proc_pid_rusage(pid, RUSAGE_INFO_V0, (rusage_info_t *)&info) != 0) return errno != 0 ? errno : EIO;
+	*footprint = info.ri_phys_footprint;
 	return 0;
 }
 
@@ -168,12 +179,17 @@ func (darwinProcessReader) process(pid int, fallbackName string) (Process, error
 	if errno := C.ao_proc_rss(C.int(pid), &rss); errno != 0 {
 		return Process{}, fmt.Errorf("rss for pid %d: %w", pid, unix.Errno(errno))
 	}
+	// A refused footprint read reports zero, "not measured", rather than
+	// dropping a process whose RSS was readable. The C helper writes the
+	// value only on success.
+	var footprint C.uint64_t
+	_ = C.ao_proc_footprint(C.int(pid), &footprint)
 	var name [1024]byte
 	n := int(C.ao_proc_name(C.int(pid), (*C.char)(unsafe.Pointer(&name[0])), C.uint32_t(len(name))))
 	if n > 0 {
 		fallbackName = string(name[:n])
 	}
-	return Process{PID: pid, Name: fallbackName, RSSBytes: uint64(rss)}, nil
+	return Process{PID: pid, Name: fallbackName, RSSBytes: uint64(rss), FootprintBytes: uint64(footprint)}, nil
 }
 
 // Sample reads native Darwin process metadata. In addition to normal
@@ -312,6 +328,7 @@ func sampleDarwinNative(pid int, match func(string) bool, prefixes []string) (Tr
 		}
 		tree.Children = append(tree.Children, proc)
 		tree.ChildrenRSSBytes += proc.RSSBytes
+		tree.ChildrenFootprintBytes += proc.FootprintBytes
 	}
 	return tree, nil
 }
@@ -405,6 +422,7 @@ func sampleDarwin(reader darwinReader, pid int, match func(string) bool, prefixe
 		}
 		tree.Children = append(tree.Children, proc)
 		tree.ChildrenRSSBytes += proc.RSSBytes
+		tree.ChildrenFootprintBytes += proc.FootprintBytes
 	}
 	return tree, nil
 }

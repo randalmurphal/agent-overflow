@@ -730,3 +730,79 @@ func TestCacheableSQL(t *testing.T) {
 		}
 	}
 }
+
+// TestStatementCacheStatsTotalThePool counts hits, misses and held
+// statements across a pool's connections, through compiles, reuse, a busy
+// statement, eviction and the connection's close.
+func TestStatementCacheStatsTotalThePool(t *testing.T) {
+	stmts := new(stmtCacheStats)
+	db, err := openPool(poolDSN(newTestStorePath(t), readerConnPragmas), &connGate{}, nil, nil, nil, stmts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := func(entries int64, hits, misses uint64) {
+		t.Helper()
+		if got := [3]uint64{uint64(stmts.entries.Load()), stmts.hits.Load(), stmts.misses.Load()}; got != [3]uint64{uint64(entries), hits, misses} {
+			t.Fatalf("entries, hits, misses = %v, want %v", got, [3]uint64{uint64(entries), hits, misses})
+		}
+	}
+	run := func(i int) {
+		t.Helper()
+		var v int
+		if err := conn.QueryRowContext(ctx, fmt.Sprintf("SELECT %d", i)).Scan(&v); err != nil || v != i {
+			t.Fatalf("SELECT %d = %d, %v", i, v, err)
+		}
+	}
+	run(0)
+	want(1, 0, 1)
+	run(0)
+	want(1, 1, 1)
+
+	busy, err := conn.QueryContext(ctx, "SELECT 0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(0) // the cached copy is busy, so this run compiles uncached
+	if err := busy.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want(1, 2, 2)
+
+	for i := 1; i <= stmtCacheSize; i++ {
+		run(i)
+	}
+	want(stmtCacheSize, 2, 2+stmtCacheSize)
+
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	want(0, 2, 2+stmtCacheSize)
+}
+
+// TestPoolStatsReadBothPools requires Store.PoolStats to report each pool's
+// own connections and statement caches.
+func TestPoolStatsReadBothPools(t *testing.T) {
+	s := newTestStore(t)
+	before := s.PoolStats()
+	for range 2 {
+		if _, err := s.ListProjects(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustCreateThread(t, s, "t")
+	after := s.PoolStats()
+	if after.Reader.OpenConns == 0 || after.Reader.CachedStatements == 0 || after.Reader.StatementHits <= before.Reader.StatementHits {
+		t.Fatalf("reader = %+v, before %+v", after.Reader, before.Reader)
+	}
+	if after.Writer.OpenConns != 1 || after.Writer.CachedStatements == 0 || after.Writer.StatementMisses <= before.Writer.StatementMisses {
+		t.Fatalf("writer = %+v, before %+v", after.Writer, before.Writer)
+	}
+}

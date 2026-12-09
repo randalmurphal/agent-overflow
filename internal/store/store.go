@@ -74,6 +74,9 @@ type Store struct {
 	// writes counts the row writes the writer connection has run; see
 	// WriteCount.
 	writes *atomic.Uint64
+	// writerStmts and readerStmts total each pool's statement caches; see
+	// PoolStats. Nil on a store a test assembled by hand.
+	writerStmts, readerStmts *stmtCacheStats
 	// committed counts the transactions the writer connection has
 	// committed; see CommitCount.
 	committed *atomic.Uint64
@@ -181,7 +184,8 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if opts.scratch {
 		pragmas, readerPragmas = scratchWriterConnPragmas, scratchReaderConnPragmas
 	}
-	db, err := openPool(writerDSN(dbPath, pragmas), gate, commits, writes, committed)
+	writerStmts, readerStmts := new(stmtCacheStats), new(stmtCacheStats)
+	db, err := openPool(writerDSN(dbPath, pragmas), gate, commits, writes, committed, writerStmts)
 	if err != nil {
 		return nil, fmt.Errorf("store: open database: %w", err)
 	}
@@ -219,7 +223,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	if readConns <= 0 {
 		readConns = readPoolConns
 	}
-	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run}
+	s := &Store{db: db, path: dbPath, gate: gate, writes: writes, committed: committed, run: run, writerStmts: writerStmts, readerStmts: readerStmts}
 
 	// Reclaim the WAL file before anything can read from it. Every other
 	// checkpoint the app runs is PASSIVE, which recycles WAL pages for
@@ -235,7 +239,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 	bootCheckpoint, bootErr := s.TruncateCheckpoint()
 	s.logCheckpoint("boot", checkpointed, bootCheckpoint, bootErr)
 
-	if read, err := openReadPool(db, dbPath, gate, readerPragmas, readConns); err != nil {
+	if read, err := openReadPool(db, dbPath, gate, readerPragmas, readConns, readerStmts); err != nil {
 		return failed(err)
 	} else {
 		s.read = read
@@ -261,7 +265,7 @@ func NewWithOptions(dbPath string, opts Options) (*Store, error) {
 // pool that hasn't served a probe query: a read pool that cannot read
 // is a config error worth failing startup over. conns bounds the pool's
 // open and idle connections.
-func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragma, conns int) (*sql.DB, error) {
+func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragma, conns int, stmts *stmtCacheStats) (*sql.DB, error) {
 	if dbPath == ":memory:" || strings.Contains(dbPath, "mode=memory") {
 		return nil, nil
 	}
@@ -278,7 +282,7 @@ func openReadPool(db *sql.DB, dbPath string, gate *connGate, pragmas []connPragm
 	// _pragma values apply per connection (verified against
 	// modernc.org/sqlite v1.56.0). journal_mode is a property of the
 	// database file, so read connections inherit WAL.
-	read, err := openPool(poolDSN(dbPath, pragmas), gate, nil, nil, nil)
+	read, err := openPool(poolDSN(dbPath, pragmas), gate, nil, nil, nil, stmts)
 	if err != nil {
 		return nil, fmt.Errorf("store: open read pool: %w", err)
 	}
@@ -358,6 +362,48 @@ func (s *Store) WriteCount() uint64 { return s.writes.Load() }
 // for the tests that pin how many writer transactions a path takes.
 // Nothing in production reads it.
 func (s *Store) CommitCount() uint64 { return s.committed.Load() }
+
+// PoolStats is a reading of the store's two connection pools.
+type PoolStats struct {
+	Writer ConnPoolStats
+	// Reader is zero when the store has no read pool.
+	Reader ConnPoolStats
+}
+
+// ConnPoolStats is one pool's connections and statement caches. Each open
+// connection holds its own page cache, schema and compiled statements, so
+// these are the SQLite memory owners the Go heap figures cannot see.
+type ConnPoolStats struct {
+	OpenConns int
+	InUse     int
+	// CachedStatements is how many compiled statements the pool's
+	// connections hold.
+	CachedStatements int64
+	// StatementHits and StatementMisses count, since the store opened,
+	// runs that reused a compiled statement and runs that compiled one.
+	StatementHits   uint64
+	StatementMisses uint64
+}
+
+// PoolStats reads both pools without taking a connection, for the harness
+// perf sampler.
+func (s *Store) PoolStats() PoolStats {
+	return PoolStats{Writer: connPoolStats(s.db, s.writerStmts), Reader: connPoolStats(s.read, s.readerStmts)}
+}
+
+func connPoolStats(db *sql.DB, stmts *stmtCacheStats) ConnPoolStats {
+	if db == nil {
+		return ConnPoolStats{}
+	}
+	pool := db.Stats()
+	out := ConnPoolStats{OpenConns: pool.OpenConnections, InUse: pool.InUse}
+	if stmts != nil {
+		out.CachedStatements = stmts.entries.Load()
+		out.StatementHits = stmts.hits.Load()
+		out.StatementMisses = stmts.misses.Load()
+	}
+	return out
+}
 
 // quiesceReads routes new reads to the writer pool, waits for in-flight
 // read-pool queries to drain, runs fn, then restores read-pool routing.

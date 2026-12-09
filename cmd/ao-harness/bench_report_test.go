@@ -808,3 +808,27 @@ func TestManagedBenchOutputPathIsAnExactFileAndCheckpointStaysBesideIt(t *testin
 		t.Fatalf("checkpoint path = %q, want %q", got, wantCheckpoint)
 	}
 }
+
+// The footprint metrics read the backend report's macOS phys_footprint
+// series by their wire names, and stay absent where nothing measured them.
+func TestAggregateBenchMetricsReadsFootprint(t *testing.T) {
+	report, err := decodePerfReport(json.RawMessage(`{"runId":"run","samples":2,"backend":{
+		"footprintBytes":{"count":2,"min":100,"max":300,"mean":200,"last":300},
+		"webviewFootprintBytes":{"count":2,"min":50,"max":70,"mean":60,"last":70}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	agg := aggregateBenchMetrics([]perfReport{report})
+	if got := agg["footprint.maxBytes"]; got.Runs != 1 || got.P50 != 300 || got.Unit != "bytes" || !got.LowerIsBetter {
+		t.Errorf("footprint.maxBytes = %+v", got)
+	}
+	if got := agg["webviewFootprint.maxBytes"]; got.Runs != 1 || got.P50 != 70 {
+		t.Errorf("webviewFootprint.maxBytes = %+v", got)
+	}
+	agg = aggregateBenchMetrics([]perfReport{benchTestReport(1000, 60, 12, 8<<20)})
+	for _, name := range []string{"footprint.maxBytes", "webviewFootprint.maxBytes"} {
+		if _, ok := agg[name]; ok {
+			t.Errorf("%s should be absent: no sample carried it", name)
+		}
+	}
+}

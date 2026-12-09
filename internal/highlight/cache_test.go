@@ -330,3 +330,15 @@ func TestCacheReturnsTheSlotOfAPanickingComputation(t *testing.T) {
 		t.Fatalf("%d computations still counted in flight", active)
 	}
 }
+
+func TestCacheStatsCountRetainedEntries(t *testing.T) {
+	c := NewCache()
+	if got := c.Stats(); got != (CacheStats{}) {
+		t.Fatalf("empty cache stats = %+v", got)
+	}
+	res := c.Code(LangPython, "def f():\n    return 1\n")
+	c.Code(LangPython, "def f():\n    return 1\n") // a hit adds nothing
+	if got, want := c.Stats(), (CacheStats{Entries: 1, Bytes: int64(resultBytes(res))}); got != want {
+		t.Fatalf("stats = %+v, want %+v", got, want)
+	}
+}

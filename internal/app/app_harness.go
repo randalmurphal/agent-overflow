@@ -102,6 +102,11 @@ func (h *harnessHost) PendingProviderEvents(threadID string) int {
 	return h.app.providerEvents.pending(threadID)
 }
 
+func (h *harnessHost) HighlightCacheStats() harnessrpc.HighlightCacheStats {
+	stats := h.app.highlightService().CacheStats()
+	return harnessrpc.HighlightCacheStats{Entries: stats.Entries, Bytes: stats.Bytes}
+}
+
 func (h *harnessHost) RequestWaits(tokens []string) map[string]bool {
 	return h.app.requestsHeld(tokens)
 }
