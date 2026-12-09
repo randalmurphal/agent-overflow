@@ -14,7 +14,6 @@
 import {
   CheckForUpdate,
   GetUpdaterStatus,
-  ListReleases,
   DownloadUpdate,
   RestartToUpdate,
   CancelRestartToUpdate,
@@ -74,8 +73,12 @@ const state = $state({
   error: '',
   // waitingFor is what a 'waiting' restart waits for, in the backend's words.
   waitingFor: '',
+  // waitingKind is 'terminals' when open terminals are all it waits for.
+  waitingKind: '',
   canceling: false,
   cancelError: '',
+  closingTerminals: false,
+  closeTerminalsError: '',
   // lastApplyFailure mirrors the backend's boot-detected notice that the
   // PREVIOUS session's staged update never got applied. It is backend-owned
   // process-lifetime state, so this store copies whatever each check returns
@@ -159,54 +162,6 @@ export function isUpdateFlowBusy(phase: UpdaterPhase): boolean {
 }
 
 /**
- * loadVersions fetches the installable releases for the Advanced version picker.
- * Lazy: call it the first time the user expands the disclosure. Read-only — it
- * never downloads or installs. On success it defaults the selection to the
- * latest stable so the picker opens on the safe choice.
- */
-export async function loadVersions(): Promise<void> {
-  if (!state.supported || state.versionsLoading) return;
-  state.versionsLoading = true;
-  state.versionsError = '';
-  try {
-    const releases = await ListReleases();
-    state.availableVersions = releases;
-    state.versionsLoaded = true;
-    // Default (or re-anchor) the selection to the latest stable. Re-anchor only
-    // when the current pick is gone, so a reload doesn't clobber a deliberate
-    // selection that's still valid.
-    if (!releases.some((r) => r.tag === state.selectedTag)) {
-      state.selectedTag = releases.find((r) => r.isLatest)?.tag ?? releases[0]?.tag ?? '';
-    }
-  } catch (err) {
-    state.versionsError = userFacingError(err, 'Could not load available versions.');
-  } finally {
-    state.versionsLoading = false;
-  }
-}
-
-/** selectVersion sets which release the Advanced picker will install. */
-export function selectVersion(tag: string): void {
-  state.selectedTag = tag;
-}
-
-/** selectedVersion returns the currently-selected release summary, if any. */
-export function selectedVersion(): ReleaseSummary | undefined {
-  return state.availableVersions.find((r) => r.tag === state.selectedTag);
-}
-
-/**
- * canInstallSelected reports whether the Advanced "Install" action is valid for
- * the current selection: a real, non-current release while nothing else is in
- * flight. Reinstalling the running version is a no-op, so it's disallowed.
- */
-export function canInstallSelected(): boolean {
-  const v = selectedVersion();
-  if (!v || v.isCurrent) return false;
-  return !isUpdateFlowBusy(state.phase);
-}
-
-/**
  * runUpdateCheck asks the backend whether a newer release exists. Read-only:
  * it never downloads or installs. Safe to call repeatedly; mid-flow calls are
  * ignored and the newest of overlapping checks wins.
@@ -285,8 +240,7 @@ async function check(background: boolean): Promise<void> {
     }
     if (result.restartWaitingFor) {
       // A restart this page asked for before a reload is still waiting.
-      state.phase = 'waiting';
-      state.waitingFor = result.restartWaitingFor;
+      setWaiting(result.restartWaitingFor, result.restartWaitingKind);
       return;
     }
     if (result.checkError) {
@@ -428,13 +382,27 @@ export async function cancelRestartForUpdate(): Promise<void> {
     await CancelRestartToUpdate();
     if (state.phase === 'waiting') {
       state.phase = 'ready';
-      state.waitingFor = '';
+      clearWaiting();
     }
   } catch (err) {
     state.cancelError = userFacingError(err, 'Could not cancel the update.');
   } finally {
     state.canceling = false;
   }
+}
+
+function setWaiting(waitingFor: string | undefined, waitingKind: string | undefined): void {
+  // A refused close belongs to the wait it was shown for.
+  state.closeTerminalsError = '';
+  state.phase = 'waiting';
+  state.waitingFor = waitingFor ?? '';
+  state.waitingKind = waitingKind ?? '';
+}
+
+function clearWaiting(): void {
+  state.waitingFor = '';
+  state.waitingKind = '';
+  state.closeTerminalsError = '';
 }
 
 /**
@@ -447,7 +415,7 @@ function returnToRestAfterCancel(): void {
   state.phase = 'idle';
   state.written = 0;
   state.total = 0;
-  state.waitingFor = '';
+  clearWaiting();
   void runUpdateCheck();
 }
 
@@ -470,21 +438,20 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
     if (liveEventSeq !== seqAtStart || resyncRequestSeq !== reqSeq || !status) return;
     switch (status.restartPhase) {
       case 'waiting':
-        state.phase = 'waiting';
-        state.waitingFor = status.waitingFor ?? '';
+        setWaiting(status.waitingFor, status.waitingKind);
         return;
       case 'restarting':
         state.phase = 'restarting';
-        state.waitingFor = '';
+        clearWaiting();
         return;
       case 'failed':
-        state.waitingFor = '';
+        clearWaiting();
         fail(userFacingError(status.restartError, restartFailedMessage));
         return;
       case 'canceled':
         if (status.phase === 'ready' || state.phase === 'waiting' || state.phase === 'restarting') {
           state.phase = 'ready';
-          state.waitingFor = '';
+          clearWaiting();
           return;
         }
         if (isDownloadInFlight(state.phase) && !isDownloadInFlight(status.phase as UpdaterPhase)) {
@@ -493,7 +460,7 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
         }
         break;
     }
-    state.waitingFor = '';
+    clearWaiting();
     switch (status.phase) {
       case 'downloading':
         state.phase = 'downloading';
@@ -558,8 +525,7 @@ export function initUpdates(): () => void {
       liveEventSeq += 1;
       switch (e?.phase) {
         case 'waiting':
-          state.phase = 'waiting';
-          state.waitingFor = e.waitingFor ?? '';
+          setWaiting(e.waitingFor, e.waitingKind);
           return;
         case 'restarting':
           state.phase = 'restarting';
@@ -576,7 +542,7 @@ export function initUpdates(): () => void {
           break;
         // 'idle': the launcher abandoned the handoff; updater:error says why.
       }
-      state.waitingFor = '';
+      clearWaiting();
     }),
     wailsEventOn('updater:error', (e) => {
       liveEventSeq += 1;
@@ -612,8 +578,11 @@ export function resetForTest(): void {
   state.total = 0;
   state.error = '';
   state.waitingFor = '';
+  state.waitingKind = '';
   state.canceling = false;
   state.cancelError = '';
+  state.closingTerminals = false;
+  state.closeTerminalsError = '';
   state.lastApplyFailure = '';
   state.availableVersions = [];
   state.versionsLoaded = false;

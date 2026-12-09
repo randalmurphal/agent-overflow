@@ -9,6 +9,9 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backends';
 import { methodNotFound } from '../../../test/helpers/olderComputer';
+import { grantBackendScopes } from '../../../test/helpers/scopes';
+import { SCOPES } from '../../transport/scopes';
+import { takePinnedBackend } from '../../transport/backends';
 import {
   initServiceUpdates,
   type ReleaseSummary,
@@ -102,6 +105,60 @@ describe('<MachineUpdates>', () => {
     expect(card.textContent).toContain('Waiting for workflows to finish…');
     expect(getByRole('button', { name: 'Cancel update' })).toBeTruthy();
     expect(card.textContent).not.toContain('Up to date');
+  });
+
+  describe('Close terminals', () => {
+    const terminalsWait = {
+      phase: 'waiting', targetVersion: '1.3.0', cancelable: true,
+      waitingFor: 'Close this computer’s terminals to finish the update.', waitingKind: 'terminals',
+    };
+
+    it('is offered beside Cancel update only for a wait on terminals alone', async () => {
+      const view = render(MachineUpdates);
+      emitWailsEvent('service:update-status', status({ ...terminalsWait, waitingKind: undefined, waitingFor: 'Waiting for workflows to finish…' }));
+      await view.findByRole('button', { name: 'Cancel update' });
+      expect(view.queryByRole('button', { name: 'Close terminals' })).toBeNull();
+      // A computer that predates the kind words the wait without it.
+      emitWailsEvent('service:update-status', status({ ...terminalsWait, waitingKind: undefined }));
+      await waitFor(() => expect(view.getByText(terminalsWait.waitingFor)).toBeTruthy());
+      expect(view.queryByRole('button', { name: 'Close terminals' })).toBeNull();
+      expect(view.queryByTestId('close-terminals-impact')).toBeNull();
+      emitWailsEvent('service:update-status', status(terminalsWait));
+      await view.findByRole('button', { name: 'Close terminals' });
+      expect(view.getByRole('button', { name: 'Cancel update' })).toBeTruthy();
+      expect(view.getByTestId('close-terminals-impact').textContent?.trim())
+        .toBe('Closes every open terminal on this computer and ends anything running in them.');
+      emitWailsEvent('service:update-status', status({ phase: 'requested', targetVersion: '1.3.0' }));
+      await waitFor(() => expect(view.queryByRole('button', { name: 'Close terminals' })).toBeNull());
+    });
+
+    it('closes that computer’s terminals, busy until answered, and shows a refusal', async () => {
+      stageBackend({ name: 'Studio Mac' });
+      await grantBackendScopes('laptop', SCOPES);
+      let fail!: (err: Error) => void;
+      const close = setBindingMock('CloseTerminalsForUpdate', () => {
+        expect(takePinnedBackend()).toBe('laptop');
+        return new Promise<number>((_, reject) => { fail = reject; });
+      });
+      const view = render(MachineUpdates);
+      emitWailsEvent('service:update-status', status(terminalsWait), REMOTE_BACKEND_UUID);
+      await fireEvent.click(await view.findByRole('button', { name: 'Close terminals' }));
+      const busy = await view.findByRole('button', { name: 'Closing terminals…' }) as HTMLButtonElement;
+      expect(busy.disabled).toBe(true);
+      expect(close).toHaveBeenCalledOnce();
+      fail(new Error('no update is waiting for this computer’s terminals to close'));
+      await waitFor(() => expect(view.getByRole('alert').textContent).toContain('No update is waiting for this computer’s terminals to close.'));
+      expect(view.getByRole('button', { name: 'Close terminals' })).toBeTruthy();
+    });
+
+    it('is hidden from a session that may not operate that computer’s terminals', async () => {
+      stageBackend({ name: 'Studio Mac' });
+      await grantBackendScopes('laptop', SCOPES.filter((scope) => scope !== 'terminal:operate'));
+      const view = render(MachineUpdates);
+      emitWailsEvent('service:update-status', status(terminalsWait), REMOTE_BACKEND_UUID);
+      await view.findByRole('button', { name: 'Cancel update' });
+      expect(view.queryByRole('button', { name: 'Close terminals' })).toBeNull();
+    });
   });
 
   it('renders nothing until a machine reports a supervisor', async () => {

@@ -137,6 +137,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "CloneProjects", ID: 3698926104, Scope: "git:operate", Route: "selected", Budget: 30 * time.Minute},                               // main.App.CloneProjects
 	{Name: "CloseComputerPairing", ID: 2321581502, Scope: "access:admin", Route: "home"},                                                     // main.App.CloseComputerPairing
 	{Name: "CloseTerminal", ID: 2702963191, Scope: "terminal:operate", Route: "home"},                                                        // main.App.CloseTerminal
+	{Name: "CloseTerminalsForUpdate", ID: 2458746978, Scope: "access:admin", Route: "selected"},                                              // main.App.CloseTerminalsForUpdate
 	{Name: "CloseThreadTerminals", ID: 1705768020, Scope: "terminal:operate", Route: "thread"},                                               // main.App.CloseThreadTerminals
 	{Name: "CompactCodexThread", ID: 4090329093, Scope: "threads:operate", Route: "thread"},                                                  // main.App.CompactCodexThread
 	{Name: "CompleteTrackerSprint", ID: 3259977090, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                        // main.App.CompleteTrackerSprint

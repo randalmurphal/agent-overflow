@@ -38,7 +38,8 @@ const (
 // restartSnapshot is the restart claim's state at one read.
 type restartSnapshot struct {
 	active, downloading, canceled, cancelable bool
-	waitingFor, target                        string
+	waiting                                   updateWait
+	target                                    string
 	last                                      RestartUpdateStatus
 }
 
@@ -51,7 +52,7 @@ func (a *App) restartSnapshot() restartSnapshot {
 		downloading: r.downloading,
 		canceled:    r.canceled,
 		cancelable:  r.active && r.cancel != nil,
-		waitingFor:  r.waitingFor,
+		waiting:     r.waiting,
 		target:      r.target,
 		last:        r.lastStatus,
 	}
@@ -95,9 +96,9 @@ func (d desktopServiceUpdates) status() ServiceUpdateStatus {
 	case r.active && r.canceled:
 		status.Phase = serviceUpdatePhaseCanceled
 		status.Cancelable = false
-	case r.active && r.waitingFor != "":
+	case r.active && r.waiting.reason != "":
 		status.Phase = serviceUpdatePhaseWaiting
-		status.WaitingFor = r.waitingFor
+		status.WaitingFor, status.WaitingKind = r.waiting.reason, r.waiting.kind
 	case updater.Phase == updaterPhaseDownloading:
 		status.Phase = serviceUpdatePhaseDownloading
 		status.Written, status.Total = updater.Written, updater.Total

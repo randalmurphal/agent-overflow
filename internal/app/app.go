@@ -1220,6 +1220,8 @@ type App struct {
 	// running work and hands off. See app_update_restart.go.
 	restartUpdate restartUpdateState
 	workAdmission workAdmission
+	// updateIdleWake wakes either update flow's wait for running work.
+	updateIdleWake updateIdleWake
 	// credentialHomeOverride, when non-empty, replaces os.UserHomeDir()
 	// as the home that provideraccounts.Credentials operates under —
 	// slot storage, canonical credential, ephemeral probe homes, and the

@@ -43,6 +43,7 @@ func (a *App) GetUpdaterStatus() (UpdaterStatus, error) {
 	restart := a.lastRestartStatus()
 	status.RestartPhase = restart.Phase
 	status.WaitingFor = restart.WaitingFor
+	status.WaitingKind = restart.WaitingKind
 	status.RestartError = restart.Error
 	return status, nil
 }
@@ -64,9 +65,10 @@ func (a *App) CheckForUpdate() (UpdateAvailability, error) {
 	// A restart waiting for running work holds a staged update the release
 	// check must not retarget; the page that reloads during the wait needs
 	// the wait, not a fresh check.
-	if waitingFor := a.restartWaitingFor(); waitingFor != "" {
+	if waiting := a.restartWaiting(); waiting.reason != "" {
 		availability := a.updater.Availability()
-		availability.RestartWaitingFor = waitingFor
+		availability.RestartWaitingFor = waiting.reason
+		availability.RestartWaitingKind = waiting.kind
 		return availability, nil
 	}
 	availability, err := a.updater.CheckForUpdate()

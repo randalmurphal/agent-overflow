@@ -825,6 +825,7 @@ export interface ReportDescriptor {
 export interface RestartUpdateStatus {
   phase: string;
   waitingFor?: string;
+  waitingKind?: string;
   error?: string;
 }
 
@@ -859,6 +860,7 @@ export interface ServiceUpdateStatus {
   phase: string;
   cancelable?: boolean;
   waitingFor?: string;
+  waitingKind?: string;
   targetTag?: string;
   targetVersion?: string;
   updateId?: string;

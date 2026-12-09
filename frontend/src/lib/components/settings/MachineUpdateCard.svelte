@@ -13,16 +13,20 @@
   import { PRIMARY_BUTTON_CLASS, SECONDARY_BUTTON_CLASS } from './styles';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
   import {
-    canInstallSelectedRelease,
     checkServiceUpdate,
     isServiceUpdateInFlight,
     loadServiceReleaseNotes,
     loadServiceReleases,
     machineUpdate,
     requestServiceUpdate,
-    cancelServiceUpdate,
-    selectServiceRelease,
   } from '../../stores/serviceUpdate.svelte';
+  import {
+    canCloseTerminalsForUpdate,
+    canInstallSelectedRelease,
+    cancelServiceUpdate,
+    closeTerminalsForUpdate,
+    selectServiceRelease,
+  } from '../../stores/serviceUpdateActions';
   import type { BackendKey } from '../../transport/backendKey';
 
   interface Props {
@@ -102,6 +106,7 @@
   });
 
   const canInstall = $derived(canInstallSelectedRelease(key));
+  const canCloseTerminals = $derived(canCloseTerminalsForUpdate(key));
 
   const offerShown = $derived(latestVersion !== '' && !inFlight && !unavailable);
   const offeredNotes = $derived(
@@ -204,8 +209,27 @@
           ></div>
         </div>
       </div>
-      {#if m.status?.cancelable}
-        <Button size="sm" variant="ghost" disabled={m.canceling} onclick={() => void cancelServiceUpdate(key)}>{m.canceling ? 'Canceling…' : 'Cancel update'}</Button>
+      {#if canCloseTerminals}
+        <p class="text-[0.75rem] text-fg-muted" data-testid="close-terminals-impact">
+          Closes every open terminal on this computer and ends anything running in them.
+        </p>
+      {/if}
+      {#if canCloseTerminals || m.status?.cancelable}
+        <div class="flex flex-wrap items-center gap-2">
+          {#if canCloseTerminals}
+            <!-- Offered only while open terminals are all the update waits for. -->
+            <button
+              class={SECONDARY_BUTTON_CLASS}
+              disabled={m.closingTerminals}
+              onclick={() => void closeTerminalsForUpdate(key)}
+            >
+              {m.closingTerminals ? 'Closing terminals…' : 'Close terminals'}
+            </button>
+          {/if}
+          {#if m.status?.cancelable}
+            <Button size="sm" variant="ghost" disabled={m.canceling} onclick={() => void cancelServiceUpdate(key)}>{m.canceling ? 'Canceling…' : 'Cancel update'}</Button>
+          {/if}
+        </div>
       {/if}
     {:else}
       {#if !latestVersion && phase !== 'error' && phase !== 'canceled'}

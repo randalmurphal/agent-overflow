@@ -213,13 +213,14 @@ func TestAnUpdateWaitsForAProviderCLIUpdate(t *testing.T) {
 	if err := app.RunProviderUpdate(callSteppedUp("owner"), string(provider.Claude)); err != nil {
 		t.Fatalf("RunProviderUpdate: %v", err)
 	}
-	if reason, err := app.updateWorkReason(); err != nil || !strings.Contains(reason, "provider CLI update") {
-		t.Fatalf("reason while the update runs: %q %v", reason, err)
+	if wait, err := app.updateWork(); err != nil || !strings.Contains(wait.reason, "provider CLI update") {
+		t.Fatalf("reason while the update runs: %q %v", wait.reason, err)
 	}
 	release()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		reason, err := app.updateWorkReason()
+		wait, err := app.updateWork()
+		reason := wait.reason
 		if err != nil {
 			t.Fatal(err)
 		}

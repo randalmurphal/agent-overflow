@@ -945,6 +945,22 @@ export function CloseTerminal(terminalID: string): $CancellablePromise<void> {
 }
 
 /**
+ * CloseTerminalsForUpdate closes every open terminal on this computer while
+ * an update waits for them alone (WaitingKind "terminals"), then wakes that
+ * wait so the restart proceeds without waiting for its next check. It
+ * answers how many terminals it closed, once all have. Turns, shell
+ * commands, background tasks, workflows and remote commands are not
+ * terminals and are never touched; while any of them runs, or work is being
+ * admitted, the call is refused, as it is when no update waits, so it is
+ * not a way to close every terminal at another time. It takes
+ * `access:admin` like every update action, and `terminal:operate`, checked
+ * here, because it ends the terminals' processes.
+ */
+export function CloseTerminalsForUpdate(): $CancellablePromise<number> {
+    return $Call.ByID(2458746978);
+}
+
+/**
  * CloseThreadTerminals kills every live terminal session bound to a thread-like
  * key. Placeholder draft ids use this to tear down ephemeral drawer terminals
  * when their workspace context changes or the placeholder is replaced.

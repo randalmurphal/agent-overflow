@@ -104,6 +104,9 @@ type UpdaterStatus struct {
 	ErrorMessage string `json:"errorMessage,omitempty"`
 	RestartPhase string `json:"restartPhase,omitempty"`
 	WaitingFor   string `json:"waitingFor,omitempty"`
+	// WaitingKind is "terminals" when a waiting restart waits only for open
+	// terminals.
+	WaitingKind  string `json:"waitingKind,omitempty"`
 	RestartError string `json:"restartError,omitempty"`
 }
 
@@ -455,6 +458,9 @@ type UpdateAvailability struct {
 	// RestartWaitingFor names the running work a requested restart to update
 	// is waiting for. The host sets it; it is empty unless a restart waits.
 	RestartWaitingFor string `json:"restartWaitingFor,omitempty"`
+	// RestartWaitingKind is "terminals" when that restart waits only for
+	// open terminals, which the person can close from the update surface.
+	RestartWaitingKind string `json:"restartWaitingKind,omitempty"`
 	// RestartingTo is the version a restart to update handed this host to,
 	// read from the update's durable record, from the handoff until the
 	// process is replaced or the handoff is abandoned. A page loaded in

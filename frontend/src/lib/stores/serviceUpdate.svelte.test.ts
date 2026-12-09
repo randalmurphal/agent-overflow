@@ -25,7 +25,6 @@ import { SCOPES } from '../transport/scopes';
 import { takePinnedBackend } from '../transport/backends';
 import { HOME_BACKEND } from '../transport/backendKey';
 import {
-  canInstallSelectedRelease,
   checkServiceUpdate,
   hasPendingServiceUpdate,
   initServiceUpdates,
@@ -35,12 +34,17 @@ import {
   loadServiceReleases,
   machineUpdate,
   requestServiceUpdate,
-  cancelServiceUpdate,
-  selectServiceRelease,
   updatableMachines,
   type ReleaseSummary,
   type ServiceUpdateStatus,
 } from './serviceUpdate.svelte';
+import {
+  canCloseTerminalsForUpdate,
+  canInstallSelectedRelease,
+  cancelServiceUpdate,
+  closeTerminalsForUpdate,
+  selectServiceRelease,
+} from './serviceUpdateActions';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 
 function status(overrides: Partial<ServiceUpdateStatus> = {}): ServiceUpdateStatus {
@@ -552,6 +556,70 @@ describe('serviceUpdate store', () => {
     expect(cancel).toHaveBeenCalledOnce();
     expect(machineUpdate('laptop').status?.phase).toBe('canceled');
     expect(machineUpdate('laptop').canceling).toBe(false);
+  });
+
+  describe('Close terminals', () => {
+    const terminalsWait = { phase: 'waiting', waitingFor: 'Close this computer’s terminals to finish the update.', waitingKind: 'terminals' };
+
+    it('is offered only for a wait on terminals alone, with both grants on that computer', async () => {
+      stageBackend();
+      await grantBackendScopes('laptop', SCOPES);
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status({ phase: 'waiting', waitingFor: 'Waiting for workflows to finish…' }), REMOTE_BACKEND_UUID);
+      expect(canCloseTerminalsForUpdate('laptop')).toBe(false);
+      emitWailsEvent('service:update-status', status(terminalsWait), REMOTE_BACKEND_UUID);
+      expect(canCloseTerminalsForUpdate('laptop')).toBe(true);
+      // A computer that predates the kind words the same wait without it.
+      emitWailsEvent('service:update-status', status({ ...terminalsWait, waitingKind: undefined }), REMOTE_BACKEND_UUID);
+      expect(canCloseTerminalsForUpdate('laptop')).toBe(false);
+      emitWailsEvent('service:update-status', status({ ...terminalsWait, phase: 'requested' }), REMOTE_BACKEND_UUID);
+      expect(canCloseTerminalsForUpdate('laptop')).toBe(false);
+
+      emitWailsEvent('service:update-status', status(terminalsWait), REMOTE_BACKEND_UUID);
+      await grantBackendScopes('laptop', SCOPES.filter((scope) => scope !== 'terminal:operate'));
+      expect(canCloseTerminalsForUpdate('laptop')).toBe(false);
+      await grantBackendScopes('laptop', SCOPES.filter((scope) => scope !== 'access:admin'));
+      expect(canCloseTerminalsForUpdate('laptop')).toBe(false);
+    });
+
+    it('closes them on the captured computer and shows it busy until answered', async () => {
+      stageBackend();
+      await grantBackendScopes('laptop', SCOPES);
+      initServiceUpdates();
+      emitWailsEvent('service:update-status', status(terminalsWait), REMOTE_BACKEND_UUID);
+      let answer!: (closed: number) => void;
+      const close = setBindingMock('CloseTerminalsForUpdate', () => {
+        expect(takePinnedBackend()).toBe('laptop');
+        return new Promise<number>((done) => { answer = done; });
+      });
+      const closing = closeTerminalsForUpdate('laptop');
+      expect(machineUpdate('laptop').closingTerminals).toBe(true);
+      // A second press while the first is out sends nothing.
+      await closeTerminalsForUpdate('laptop');
+      expect(close).toHaveBeenCalledOnce();
+      answer(2);
+      await closing;
+      expect(machineUpdate('laptop').closingTerminals).toBe(false);
+      expect(machineUpdate('laptop').requestError).toBe('');
+    });
+
+    it('shows a refusal and sends nothing when not offered', async () => {
+      stageBackend();
+      await grantBackendScopes('laptop', SCOPES);
+      initServiceUpdates();
+      const close = setBindingMock('CloseTerminalsForUpdate', async () => {
+        throw new Error('no update is waiting for this computer’s terminals to close');
+      });
+      emitWailsEvent('service:update-status', status({ phase: 'waiting', waitingFor: 'Waiting for turns and queued work to finish…' }), REMOTE_BACKEND_UUID);
+      await closeTerminalsForUpdate('laptop');
+      expect(close).not.toHaveBeenCalled();
+
+      emitWailsEvent('service:update-status', status(terminalsWait), REMOTE_BACKEND_UUID);
+      await closeTerminalsForUpdate('laptop');
+      expect(close).toHaveBeenCalledOnce();
+      expect(machineUpdate('laptop').requestError).toBe('No update is waiting for this computer’s terminals to close.');
+      expect(machineUpdate('laptop').closingTerminals).toBe(false);
+    });
   });
 
   it('does not let an older status read undo a live update transition', async () => {

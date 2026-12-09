@@ -85,6 +85,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3698926104: 'selected', // CloneProjects
 	2321581502: 'home', // CloseComputerPairing
 	2702963191: 'home', // CloseTerminal
+	2458746978: 'selected', // CloseTerminalsForUpdate
 	1705768020: 'thread', // CloseThreadTerminals
 	4090329093: 'thread', // CompactCodexThread
 	3259977090: 'home', // CompleteTrackerSprint

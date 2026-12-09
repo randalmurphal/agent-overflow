@@ -24,6 +24,9 @@ func testAssistant(t *testing.T, a *App, threadID string) store.StandingAgent {
 		if _, err := a.settings.Update(map[string]any{"assistantsEnabled": true}); err != nil {
 			t.Fatalf("enable assistantsEnabled: %v", err)
 		}
+		// The change started a convergence on threadRequestsWG. Join it, so
+		// it cannot read a pause the test sets next as one to resume.
+		a.threadRequestsWG.Wait()
 	}
 	if a.configDir == "" {
 		a.configDir = t.TempDir()

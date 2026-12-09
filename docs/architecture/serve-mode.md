@@ -709,8 +709,11 @@ sidecar cannot keep it alive after the owning backend or supervisor exits.
 
 A remotely requested update downloads and verifies while the computer remains
 usable. After staging, it waits for turns, queued messages, workflows, remote
-commands, active transfer operations, and background work to finish. Close open
-terminals when the update asks: their shells may still own running programs.
+commands, active transfer operations, and background work to finish. Open
+terminals are not closed for you: their shells may still own running programs.
+When they are all the update still waits for, the card offers **Close
+terminals**, which needs `terminal:operate` on that computer, closes them and
+lets the restart proceed at once.
 Sign-in sessions, credential refreshes, worktree setup and session imports also
 finish before restart. Finish or cancel a pending sign-in to release its wait.
 The update card names what it is waiting for and offers **Cancel update** until

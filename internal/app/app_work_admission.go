@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"sync"
 )
 
@@ -64,6 +65,28 @@ func (g *workAdmission) quiesce(check func() (string, error)) (string, error) {
 		g.resume = make(chan struct{})
 	}
 	return "", nil
+}
+
+// errAdmissionBusy refuses leaseWhenQuiet while other leases are held.
+var errAdmissionBusy = errors.New("work is being admitted")
+
+// leaseWhenQuiet runs claim under the admission mutex, the one quiesce
+// holds, and takes a lease when it succeeds. It refuses with
+// errAdmissionBusy, without running claim, while other leases are held. So
+// claim sees what quiesce would, and its lease keeps quiesce from reporting
+// the host idle until the returned end runs. claim follows quiesce's rule:
+// it only reads work owners and takes leaf locks.
+func (g *workAdmission) leaseWhenQuiet(claim func() error) (func(), error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.active != 0 {
+		return nil, errAdmissionBusy
+	}
+	if err := claim(); err != nil {
+		return nil, err
+	}
+	g.active++
+	return g.end, nil
 }
 
 func (g *workAdmission) reopen() {

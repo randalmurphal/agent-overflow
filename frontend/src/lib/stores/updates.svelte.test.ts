@@ -12,6 +12,7 @@ vi.mock('./bindings', async (importOriginal) => ({
   DownloadUpdate: vi.fn(),
   RestartToUpdate: vi.fn(),
   CancelRestartToUpdate: vi.fn(),
+  CloseTerminalsForUpdate: vi.fn(),
 }));
 
 import {
@@ -20,9 +21,10 @@ import {
   DownloadUpdate,
   RestartToUpdate,
   CancelRestartToUpdate,
+  CloseTerminalsForUpdate,
 } from './bindings';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
-import { __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
+import { SCOPES, __resetScopesForTest, setPageGrantsFromBootstrap } from '../transport/scopes';
 import {
   getUpdateState,
   hasPendingUpdate,
@@ -32,16 +34,25 @@ import {
   startUpdateDownload,
   restartForUpdate,
   cancelRestartForUpdate,
-  loadVersions,
-  selectVersion,
-  selectedVersion,
-  canInstallSelected,
+  resyncUpdaterAfterGap,
   initUpdates,
   resetForTest,
   UPDATE_CHECK_INTERVAL_MS,
   type ReleaseSummary,
 } from './updates.svelte';
+import {
+  canCloseTerminalsForUpdate,
+  canInstallSelected,
+  closeTerminalsForUpdate,
+  loadVersions,
+  selectedVersion,
+  selectVersion,
+} from './updateActions';
 import { initServiceUpdates } from './serviceUpdate.svelte';
+import { takePinnedBackend } from '../transport/backends';
+import { HOME_BACKEND } from '../transport/backendKey';
+import { pairWithScopes, resetToLocalPage } from '../../test/helpers/scopes';
+import { setBindingMock } from '../../test/mocks/bindings-app';
 import { deferred } from '../../test/helpers/providerAccounts';
 import {
   emitWailsEvent,
@@ -53,6 +64,7 @@ const mockList = vi.mocked(ListReleases);
 const mockDownload = vi.mocked(DownloadUpdate);
 const mockRestart = vi.mocked(RestartToUpdate);
 const mockCancelRestart = vi.mocked(CancelRestartToUpdate);
+const mockCloseTerminals = vi.mocked(CloseTerminalsForUpdate);
 
 function release(tag: string, overrides: Partial<ReleaseSummary> = {}): ReleaseSummary {
   return {
@@ -82,6 +94,7 @@ interface Availability {
   lastApplyFailure?: string;
   checkError?: string;
   restartWaitingFor?: string;
+  restartWaitingKind?: string;
   restartingTo?: string;
 }
 
@@ -120,6 +133,7 @@ describe('updates store', () => {
     mockDownload.mockReset().mockResolvedValue(undefined);
     mockRestart.mockReset().mockResolvedValue(undefined);
     mockCancelRestart.mockReset().mockResolvedValue(undefined);
+    mockCloseTerminals.mockReset().mockResolvedValue(1);
   });
 
   describe('isDownloadInFlight', () => {
@@ -702,6 +716,112 @@ describe('updates store', () => {
       const s = getUpdateState();
       expect(s.phase).toBe('waiting');
       expect(s.waitingFor).toBe(waitingFor);
+    });
+
+    describe('Close terminals', () => {
+      const terminalsReason = 'Close this computer’s terminals to finish the update.';
+      const terminalsWait = { phase: 'waiting', waitingFor: terminalsReason, waitingKind: 'terminals' };
+
+      it('is offered only while the restart waits for terminals alone', () => {
+        emitWailsEvent('updater:restart', { phase: 'waiting', waitingFor });
+        expect(canCloseTerminalsForUpdate()).toBe(false);
+        emitWailsEvent('updater:restart', terminalsWait);
+        expect(getUpdateState().waitingKind).toBe('terminals');
+        expect(canCloseTerminalsForUpdate()).toBe(true);
+        // Another wait replaces the kind with its own (none).
+        emitWailsEvent('updater:restart', { phase: 'waiting', waitingFor });
+        expect(getUpdateState().waitingKind).toBe('');
+        expect(canCloseTerminalsForUpdate()).toBe(false);
+        emitWailsEvent('updater:restart', terminalsWait);
+        emitWailsEvent('updater:restart', { phase: 'restarting' });
+        expect(getUpdateState().waitingKind).toBe('');
+        expect(canCloseTerminalsForUpdate()).toBe(false);
+      });
+
+      it('is not offered to a session without the grants', async () => {
+        emitWailsEvent('updater:restart', terminalsWait);
+        await pairWithScopes(SCOPES.filter((scope) => scope !== 'terminal:operate'));
+        expect(canCloseTerminalsForUpdate()).toBe(false);
+        resetToLocalPage();
+        expect(canCloseTerminalsForUpdate()).toBe(true);
+      });
+
+      it('closes them on this computer, busy until answered', async () => {
+        emitWailsEvent('updater:restart', terminalsWait);
+        let answer!: (closed: number) => void;
+        mockCloseTerminals.mockImplementation(() => {
+          expect(takePinnedBackend()).toBe(HOME_BACKEND);
+          return new Promise<number>((done) => { answer = done; }) as ReturnType<typeof CloseTerminalsForUpdate>;
+        });
+        const closing = closeTerminalsForUpdate();
+        expect(getUpdateState().closingTerminals).toBe(true);
+        await closeTerminalsForUpdate();
+        expect(mockCloseTerminals).toHaveBeenCalledOnce();
+        answer(1);
+        await closing;
+        expect(getUpdateState().closingTerminals).toBe(false);
+        expect(getUpdateState().closeTerminalsError).toBe('');
+        emitWailsEvent('updater:restart', { phase: 'restarting' });
+        expect(getUpdateState().phase).toBe('restarting');
+      });
+
+      it('keeps waiting and says why when the close is refused', async () => {
+        emitWailsEvent('updater:restart', terminalsWait);
+        mockCloseTerminals.mockRejectedValue(new Error('no update is waiting for this computer’s terminals to close'));
+        await closeTerminalsForUpdate();
+        const s = getUpdateState();
+        expect(s.phase).toBe('waiting');
+        expect(s.closeTerminalsError).toBe('No update is waiting for this computer’s terminals to close.');
+        expect(s.closingTerminals).toBe(false);
+        // The error belongs to that wait.
+        emitWailsEvent('updater:restart', { phase: 'canceled' });
+        expect(getUpdateState().closeTerminalsError).toBe('');
+      });
+
+      it('keeps no refusal for a later wait', async () => {
+        emitWailsEvent('updater:restart', terminalsWait);
+        mockCloseTerminals.mockRejectedValue(new Error('the update is not waiting for this computer’s terminals alone'));
+        await closeTerminalsForUpdate();
+        expect(getUpdateState().closeTerminalsError).not.toBe('');
+        // The wait moves on to other work: the refusal was about the last one.
+        emitWailsEvent('updater:restart', { phase: 'waiting', waitingFor });
+        expect(getUpdateState().closeTerminalsError).toBe('');
+
+        // A refusal that answers after its wait ended is shown on no wait.
+        emitWailsEvent('updater:restart', terminalsWait);
+        let refuse!: (err: Error) => void;
+        mockCloseTerminals.mockImplementation(() => new Promise<number>((_, reject) => { refuse = reject; }) as ReturnType<typeof CloseTerminalsForUpdate>);
+        const closing = closeTerminalsForUpdate();
+        emitWailsEvent('updater:restart', { phase: 'canceled' });
+        refuse(new Error('the update is not waiting for this computer’s terminals alone'));
+        await closing;
+        expect(getUpdateState().closeTerminalsError).toBe('');
+        getUpdateState().phase = 'ready';
+        emitWailsEvent('updater:restart', terminalsWait);
+        expect(getUpdateState().closeTerminalsError).toBe('');
+      });
+
+      it('sends nothing for another wait', async () => {
+        emitWailsEvent('updater:restart', { phase: 'waiting', waitingFor });
+        await closeTerminalsForUpdate();
+        expect(mockCloseTerminals).not.toHaveBeenCalled();
+      });
+
+      it('a reloaded page and a gap recovery keep the kind', async () => {
+        cleanup();
+        resetForTest();
+        mockCheck.mockResolvedValue(availability({ restartWaitingFor: terminalsReason, restartWaitingKind: 'terminals' }));
+        cleanup = initUpdates();
+        await tick();
+        expect(getUpdateState().phase).toBe('waiting');
+        expect(canCloseTerminalsForUpdate()).toBe(true);
+
+        emitWailsEvent('updater:restart', { phase: 'waiting', waitingFor });
+        setBindingMock('GetUpdaterStatus', async () => ({ phase: 'ready', restartPhase: 'waiting', waitingFor: terminalsReason, waitingKind: 'terminals' }));
+        await resyncUpdaterAfterGap();
+        expect(getUpdateState().waitingKind).toBe('terminals');
+        expect(canCloseTerminalsForUpdate()).toBe(true);
+      });
     });
 
     it('a reloaded page shows a restart that already handed off', async () => {

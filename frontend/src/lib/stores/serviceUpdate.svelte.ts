@@ -46,7 +46,6 @@ import {
   GetServiceUpdateStatus,
   ListServiceReleases,
   RequestServiceUpdate,
-  CancelServiceUpdate,
   type ReleaseSummary,
   type ServiceUpdateStatus,
 } from './bindings';
@@ -87,6 +86,8 @@ export interface MachineUpdate {
   /** Request sent, first status frame not yet back. */
   requesting: boolean;
   canceling: boolean;
+  /** Close terminals sent, not answered yet. */
+  closingTerminals: boolean;
   requestError: string;
   /** A Check for updates is in flight. */
   checking: boolean;
@@ -114,6 +115,7 @@ const EMPTY: MachineUpdate = Object.freeze({
   loadError: '',
   requesting: false,
   canceling: false,
+  closingTerminals: false,
   requestError: '',
   checking: false,
   checkError: '',
@@ -136,6 +138,14 @@ const seenOutcomeIdByBackend = new Map<BackendKey, string>();
 
 function patch(key: BackendKey, changes: Partial<MachineUpdate>): void {
   machines.set(key, { ...machines.get(key), ...changes });
+}
+
+/**
+ * Change one machine's box: for the Settings-only actions in
+ * serviceUpdateActions.ts, which load with the page that runs them.
+ */
+export function patchMachineUpdate(key: BackendKey, changes: Partial<MachineUpdate>): void {
+  patch(key, changes);
 }
 
 /** One machine's update state. Reactive on that machine's box alone. */
@@ -329,21 +339,6 @@ export async function checkServiceUpdate(key: BackendKey): Promise<void> {
   }
 }
 
-export function selectServiceRelease(key: BackendKey, tag: string): void {
-  patch(key, { selectedTag: tag });
-}
-
-/**
- * Whether the picker's Install is valid: a listed, non-current release
- * while nothing is in flight on that machine.
- */
-export function canInstallSelectedRelease(key: BackendKey): boolean {
-  const m = machines.get(key);
-  const pick = m.releases.find((r) => r.tag === m.selectedTag);
-  if (!pick || pick.isCurrent) return false;
-  return !m.requesting && !isServiceUpdateInFlight(m.status?.phase ?? '');
-}
-
 /**
  * Ask one machine's supervisor to install a release. The backend does the
  * whole flow and reports each phase on `service:update-status`; this only
@@ -363,21 +358,6 @@ export async function requestServiceUpdate(key: BackendKey, tag: string): Promis
       requesting: false,
       requestError: userFacingError(err, 'Could not start the update.'),
     });
-  }
-}
-
-/** The status advertises this operation, so old hosts never receive it. */
-export async function cancelServiceUpdate(key: BackendKey): Promise<void> {
-  const m = machines.get(key);
-  if (!m.status?.cancelable || m.canceling) return;
-  patch(key, { canceling: true, requestError: '' });
-  try {
-    await withBackendTarget(key, () => CancelServiceUpdate());
-    await loadMachineUpdate(key);
-  } catch (err) {
-    patch(key, { requestError: userFacingError(err, 'Could not cancel the update.') });
-  } finally {
-    patch(key, { canceling: false });
   }
 }
 

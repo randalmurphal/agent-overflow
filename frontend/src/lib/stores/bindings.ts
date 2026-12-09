@@ -803,13 +803,17 @@ export {
   CancelRestartToUpdate,
 
   // Updating a SUPERVISED serve host from wherever you are
-  // (docs/architecture/serve-mode.md § Updating over the wire). All three
-  // are `access:admin` and `route selected`; the request is step-up gated
-  // on top, and the interception in the dispatch path collects that proof.
+  // (docs/architecture/serve-mode.md § Updating over the wire). All are
+  // `access:admin` and `route selected`; the request is step-up gated on
+  // top, and the interception in the dispatch path collects that proof.
+  // CloseTerminalsForUpdate also needs `terminal:operate`, and is offered
+  // only by a status whose `waitingKind` is `terminals`, which no computer
+  // that lacks it sends.
   GetServiceUpdateStatus,
   ListServiceReleases,
   RequestServiceUpdate,
   CancelServiceUpdate,
+  CloseTerminalsForUpdate,
 
   // Provider CLI updates on the selected computer. All four are
   // `access:admin`; RunProviderUpdate is step-up gated on top.
