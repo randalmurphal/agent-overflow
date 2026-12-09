@@ -32,7 +32,7 @@
   import Popover from '../primitives/Popover.svelte';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
   import type { TicketSetTile } from '../../stores/boardTicketSet.svelte';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import { readFrontendValue, writeFrontendValue } from '../../stores/frontendStorage';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { askAgentAboutDashboards, createTrackerDashboard, pickDashboardNext, rowRequest, type DashboardSource, type TrackerDashboard } from '../../stores/trackerDashboard.svelte';
@@ -223,7 +223,12 @@
 
   // Captured once per failure, so Details and copy describe the one shown.
   const evalError = $derived(store.error ?? store.dashboardsError);
-  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureError(evalError, { context: "Could not count the board's summary row" })) : null);
+  const captureEvalFailure = createErrorCapture({ context: "Could not count the board's summary row" });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
+  $effect(() => {
+    if (evalError) captureEvalFailure(evalError);
+  });
+  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureEvalFailure(evalError)) : null);
 </script>
 
 <!-- A row edited with no tile yet is as tall as the pane's Add a tile

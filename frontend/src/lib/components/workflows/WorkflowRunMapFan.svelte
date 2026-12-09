@@ -69,8 +69,9 @@
   // A group that outgrows the inline bound mid-watch folds, but the chips the
   // reader was just looking at must not vanish behind a closed count, so the
   // flip seeds the fold open. Closing it again is theirs. A fan that MOUNTS
-  // oversized folds closed, which is the resting default.
-  const mountedFolded = untrack(() => !fan.done.inline);
+  // oversized folds closed, which is the resting default; one that mounts
+  // with nothing done is not folded (`inline` is false for an empty group).
+  const mountedFolded = untrack(() => hasBigDone);
   const doneInline = $derived(fan.done.inline);
   let doneOpen = $derived(!doneInline && !mountedFolded);
 

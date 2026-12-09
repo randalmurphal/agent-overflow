@@ -31,7 +31,7 @@
   import Segmented from '../primitives/Segmented.svelte';
   import { restorePickerFocus } from '../panes/paneComposerFocus';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import { mountThreadForToolPane } from '../../stores/panes.svelte';
   import { getThreadById } from '../../stores/threads.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
@@ -116,9 +116,18 @@
 
   // Captured once per failure, so Details and copy describe the one shown.
   const evalError = $derived(store.error);
-  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureError(evalError, { context: 'Could not count the dashboard' })) : null);
+  const captureEvalFailure = createErrorCapture({ context: 'Could not count the dashboard' });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
+  $effect(() => {
+    if (evalError) captureEvalFailure(evalError);
+  });
+  const evalFailure: CapturedError | null = $derived(evalError ? untrack(() => captureEvalFailure(evalError)) : null);
   const listError = $derived(store.dashboardsError);
-  const listFailure: CapturedError | null = $derived(listError ? untrack(() => captureError(listError, { context: "Could not list this board's dashboards" })) : null);
+  const captureListFailure = createErrorCapture({ context: "Could not list this board's dashboards" });
+  $effect(() => {
+    if (listError) captureListFailure(listError);
+  });
+  const listFailure: CapturedError | null = $derived(listError ? untrack(() => captureListFailure(listError)) : null);
 
   function periodsText(): string {
     const ps = answer?.range.periods ?? [];

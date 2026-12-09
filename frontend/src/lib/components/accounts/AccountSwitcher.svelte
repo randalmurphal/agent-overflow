@@ -96,10 +96,16 @@
 
   let rows: PickerRow[] = $derived(groups.flatMap((group) => group.rows));
 
-  // The arrow-key cursor, clamped at read so a list that shrinks under it (a
-  // removal in Settings) never leaves the highlight past the last row.
-  let cursor = $state(0);
-  let activeIndex = $derived(rows.length === 0 ? 0 : Math.min(Math.max(cursor, 0), rows.length - 1));
+  let activeIndex = $state(0);
+  // Clamp when the list shrinks under the cursor (a removal in Settings), and
+  // keep the clamped row when it grows back. Only the row COUNT re-runs this:
+  // reading activeIndex tracked would re-run it on every arrow press and hover.
+  $effect(() => {
+    const count = rows.length;
+    untrack(() => {
+      activeIndex = count === 0 ? 0 : Math.min(Math.max(activeIndex, 0), count - 1);
+    });
+  });
 
   // A sign-in started from a card in Settings shows here too, and vice versa:
   // one flow, two windows onto it. Failed flows are included, because the
@@ -122,7 +128,7 @@
   // answer, and a refused RPC would surface as a raw failure toast.
   $effect(() => {
     if (!open || scopeGrant('access:admin', backend) !== 'granted') return;
-    cursor = 0;
+    activeIndex = 0;
     void loadProviderAccounts(backend);
     requestAnimationFrame(() => listEl?.focus());
   });
@@ -170,10 +176,10 @@
       !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     if (key === 'ArrowDown' || (plain && key === 'j')) {
       event.preventDefault();
-      cursor = (activeIndex + 1) % rows.length;
+      activeIndex = (activeIndex + 1) % rows.length;
     } else if (key === 'ArrowUp' || (plain && key === 'k')) {
       event.preventDefault();
-      cursor = (activeIndex - 1 + rows.length) % rows.length;
+      activeIndex = (activeIndex - 1 + rows.length) % rows.length;
     } else if (isLocalEnter(event)) {
       if (isImeComposingEvent(event)) return;
       event.preventDefault();
@@ -253,7 +259,7 @@
                       aria-current={activeIndex === row.index}
                       aria-label={providerAccountActionLabel(account, providerHasFeature(group.provider, 'multiAccount'))}
                       onclick={() => void select(row)}
-                      onmouseenter={() => (cursor = row.index)}
+                      onmouseenter={() => (activeIndex = row.index)}
                     >
                       <span class="flex min-w-0 items-center gap-2">
                         <span

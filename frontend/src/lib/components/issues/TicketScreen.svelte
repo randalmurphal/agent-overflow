@@ -92,7 +92,7 @@
     FieldView,
     SprintChoiceView,
   } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import {
     setTicketCommentOrder,
     setTicketSectionOpen,
@@ -715,10 +715,19 @@
   // Captured once per failure, so Details and copy describe the one shown.
   const refreshNotice = $derived(ticketState?.refreshNotice ?? null);
   const refreshError = $derived(refreshNotice?.kind === 'failed' ? refreshNotice.error : null);
-  const refreshFailure: CapturedError | null = $derived(refreshError ? untrack(() => captureError(refreshError, { context: 'Could not refresh the ticket' })) : null);
+  const captureRefreshFailure = createErrorCapture({ context: 'Could not refresh the ticket' });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
+  $effect(() => {
+    if (refreshError) captureRefreshFailure(refreshError);
+  });
+  const refreshFailure: CapturedError | null = $derived(refreshError ? untrack(() => captureRefreshFailure(refreshError)) : null);
   // Dismissing hides it until the next failure.
   const readError = $derived(ticketState?.readError ?? null);
-  let readFailure: CapturedError | null = $derived(readError ? untrack(() => captureError(readError, { context: "Could not read the ticket from this computer's copy" })) : null);
+  const captureReadFailure = createErrorCapture({ context: "Could not read the ticket from this computer's copy" });
+  $effect(() => {
+    if (readError) captureReadFailure(readError);
+  });
+  let readFailure: CapturedError | null = $derived(readError ? untrack(() => captureReadFailure(readError)) : null);
 
   const notFound = $derived(ticketState?.failure?.kind === 'not_found');
 

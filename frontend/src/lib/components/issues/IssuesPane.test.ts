@@ -500,6 +500,24 @@ describe('the Issues pane', () => {
     expect(button.querySelector('.animate-spin')).toBeNull();
   });
 
+  it('reads the backend log of a refresh that fails while a ticket covers the board', async () => {
+    install();
+    installTicket();
+    const read = setBindingMock('GetErrorLogLines', async () => ({ lines: [], found: true }));
+    let fail: (err: unknown) => void = () => {};
+    setBindingMock('RefreshTrackerSubscription', () => new Promise((_resolve, reject) => { fail = reject; }));
+    const view = mount();
+    await view.findAllByTestId('issues-card');
+    await fireEvent.click(view.getByTestId('issues-refresh'));
+    await openCard(view, '1');
+    fail(new TransportError('method_error', 'database is locked', {
+      detail: { ref: 'rCovered', method: 'RefreshTrackerSubscription', at: 1, chain: [] },
+      backend: HOME_BACKEND,
+    }));
+    await waitFor(() => expect(read).toHaveBeenCalledWith('rCovered'));
+    expect(view.queryByTestId('issues-refresh-error')).toBeNull();
+  });
+
   it('says a board ended, and that a board not read yet has not been', async () => {
     install({ view: null });
     setBindingMock('TrackerBoard', async () => {

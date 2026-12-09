@@ -391,6 +391,32 @@ describe('<AccountSwitcher> — keyboard', () => {
     await waitFor(() => expect(switchMock).toHaveBeenCalledWith('claude', 'claude-b'));
   });
 
+  it('keeps the clamped highlight when the list grows back', async () => {
+    const switchMock = setBindingMock('SwitchProviderAccount', async () => undefined);
+    const { findByTestId, getByTestId, queryByTestId } = render(AccountSwitcher, {
+      open: true,
+      onClose: () => {},
+    });
+
+    await findByTestId('account-switcher-row-codex-a');
+    const list = getByTestId('account-switcher');
+    await fireEvent.keyDown(list, { key: 'ArrowUp' });
+    setBindingMock('ListProviderAccounts', async () => LISTING.slice(0, 2));
+    await loadProviderAccounts();
+    await waitFor(() => expect(queryByTestId('account-switcher-row-codex-a')).toBeNull());
+    setBindingMock('ListProviderAccounts', async () => LISTING);
+    await loadProviderAccounts();
+    await findByTestId('account-switcher-row-codex-a');
+
+    expect(
+      getByTestId('account-switcher-row-claude-b')
+        .querySelector('button')
+        ?.getAttribute('aria-current'),
+    ).toBe('true');
+    await fireEvent.keyDown(list, { key: 'Enter' });
+    await waitFor(() => expect(switchMock).toHaveBeenCalledWith('claude', 'claude-b'));
+  });
+
   it('puts the highlight back on the first row when it opens again', async () => {
     const view = render(AccountSwitcher, { open: true, onClose: () => {} });
 

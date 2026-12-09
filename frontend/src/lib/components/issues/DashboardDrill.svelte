@@ -18,7 +18,7 @@
   import Modal from '../primitives/Modal.svelte';
   import ErrorNotice from '../shared/ErrorNotice.svelte';
   import TicketListActions, { type TicketListSource } from './TicketListActions.svelte';
-  import { captureError, type CapturedError } from '../../stores/errorReports.svelte';
+  import { createErrorCapture, type CapturedError } from '../../stores/errorReports.svelte';
   import type { DrillState } from '../../stores/trackerDashboard.svelte';
   import { drillCountWords, FIRST_READ_TEXT, numWords, type Num } from '../../stores/trackerDashboardModel';
   import { formatAmount, unitWord, type DashboardUnit } from '../../utils/dashboardAmount';
@@ -43,7 +43,12 @@
   const atLast = $derived(drill.loading || !answer || answer.page >= answer.pages - 1);
   // Captured once per failure, so Details and copy describe the one shown.
   const error = $derived(drill.error);
-  const failure: CapturedError | null = $derived(error ? untrack(() => captureError(error, { context: "Could not list this number's tickets" })) : null);
+  const captureFailure = createErrorCapture({ context: "Could not list this number's tickets" });
+  // Captured when the failure arrives, so the backend log is read then even while it is hidden.
+  $effect(() => {
+    if (error) captureFailure(error);
+  });
+  const failure: CapturedError | null = $derived(error ? untrack(() => captureFailure(error)) : null);
 
   // The groups by the series and heading their rows carry; headings show
   // once the rows are in more than one group.
