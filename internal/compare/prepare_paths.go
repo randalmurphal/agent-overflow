@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/appdirs"
 	"agent-overflow/internal/harness/instanceinfo"
+	"agent-overflow/internal/workspacepath"
 )
 
 func hashFile(path string) (string, error) {
@@ -59,10 +60,7 @@ func samePath(a, b string) bool {
 }
 
 func pathWithin(path, root string) bool {
-	path = canonicalForCompare(path)
-	root = canonicalForCompare(root)
-	rel, err := filepath.Rel(root, path)
-	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	return workspacepath.Within(canonicalForCompare(path), canonicalForCompare(root))
 }
 
 func canonicalForCompare(path string) string {

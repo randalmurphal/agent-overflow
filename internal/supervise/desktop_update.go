@@ -7,11 +7,10 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"path/filepath"
-	"strings"
 	"time"
 
 	"agent-overflow/internal/startupprogress"
+	"agent-overflow/internal/workspacepath"
 )
 
 // The macOS and Linux desktop's in-app update after the old app hands off
@@ -386,7 +385,7 @@ func (s *desktopSteps) Discard(ctx context.Context, progress func(startupprogres
 // path.
 func (s *desktopSteps) RemoveStaged(ctx context.Context) error {
 	staged := s.record.StagedPath
-	if pathWithin(s.d.Executable, staged) {
+	if workspacepath.Within(s.d.Executable, staged) {
 		s.d.logf("updater: update %s: %s runs this helper; the next launch removes it", s.record.Update.ID, staged)
 		return nil
 	}
@@ -458,12 +457,6 @@ func holdsDigest(path, want string) (bool, error) {
 		return false, err
 	}
 	return hex.EncodeToString(got) == want, nil
-}
-
-// pathWithin reports whether path is root or inside it.
-func pathWithin(path, root string) bool {
-	path, root = filepath.Clean(path), filepath.Clean(root)
-	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }
 
 func regularFile(path string) bool {

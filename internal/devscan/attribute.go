@@ -1,10 +1,11 @@
 package devscan
 
 import (
-	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"agent-overflow/internal/workspacepath"
 )
 
 // Attribution: which thread, if any, a listening process belongs to.
@@ -111,7 +112,7 @@ func pickOwner(listenerCWD string, candidates []Owner) (string, bool) {
 	tied := false
 	for _, c := range candidates {
 		dir := normalizePathForMatch(c.WorkDir)
-		if dir == "" || !pathWithinDir(cwd, dir) {
+		if dir == "" || !workspacepath.Within(cwd, dir) {
 			continue
 		}
 		switch {
@@ -146,14 +147,4 @@ func normalizePathForOS(p, goos string) string {
 		cleaned = strings.TrimPrefix(cleaned, "/private")
 	}
 	return cleaned
-}
-
-func pathWithinDir(path, dir string) bool {
-	if path == dir {
-		return true
-	}
-	if dir == string(os.PathSeparator) {
-		return strings.HasPrefix(path, dir)
-	}
-	return strings.HasPrefix(path, dir+string(os.PathSeparator))
 }
