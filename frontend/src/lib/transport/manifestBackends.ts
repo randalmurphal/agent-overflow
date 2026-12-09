@@ -17,14 +17,119 @@
 // source is `defaultBackendDescriptors` below — one function, and the ONE
 // place the client class is decided.
 
-import type { Bootstrap } from './bootstrap';
-import type { BackendDescriptor } from './backends';
+import type { ComputerRoute } from './computerRoute';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { getBackendIdentity } from './backendIdentity';
 import { endpointHost, storedBackendEndpoint, storedBackendEndpoints } from './homeEndpoint';
 import { hasPairedSession, pairedComputerId, redemptionInFlight } from './deviceSession';
 import { rememberedIdentity } from './rememberedIdentity';
 import { isNativeShell } from '../native/platform';
+
+/** One entry of the manifest's (or the phone's) attached-backend list. */
+export interface BackendDescriptor {
+  /** Registry id. Stable across launches; the proxy path segment. */
+  id: string;
+  /** The backend's own UUID, as pairing recorded it. */
+  backendId: string;
+  /** Display name — the backend's `backendName`, or the pairing nickname. */
+  name: string;
+  /** Explicit desktop profile override; absent on legacy combined-name manifests. */
+  nickname?: string;
+  /** Where this client's socket goes. Same-origin under the desktop
+   *  proxy, an absolute `wss://` on a phone. */
+  wsUrl: string;
+  /** Where its manifest is fetched from. Same rule as `wsUrl`. */
+  bootstrapUrl: string;
+}
+
+// Bootstrap is the JSON the SPA fetches at /bootstrap.json on first
+// load. Mirror the Go-side shape (internal/transport/server.go
+// Bootstrap, and internal/clientmode's manifestJSON, which answers the
+// same shape from the `--connect` stub's own origin).
+//
+// It carries no credential. Everything here is a fact about the backend
+// the page just authenticated to.
+export interface AttachedBackend {
+  /** This backend's own address for the profile, and the id in every URL below. */
+  id: string;
+  /** What that machine calls itself. The identity a replica is keyed by. */
+  backendId?: string;
+  /** What to show a person: the owner's nickname, else the machine's name. */
+  name?: string;
+  /** Explicit profile override; empty means use the live host name. */
+  nickname?: string;
+  /** Absolute, same-origin. A WebSocket needs a scheme. */
+  wsUrl: string;
+  /** A same-origin path, which is what a fetch takes. */
+  bootstrapUrl: string;
+}
+
+export interface Bootstrap {
+  routes?: ComputerRoute[];
+  sessionScopes?: string[];
+  wsUrl: string;
+  /**
+   * Identifies this backend launch. Not a credential and not a secret:
+   * it exists so per-tab state that must not survive a backend restart
+   * (the notification replay checkpoint in wsClient.ts) can tell one
+   * launch from the next.
+   */
+  launchId?: string;
+  remote?: boolean;
+  /**
+   * Stable per-store UUID keying the client-side thread replica, plus
+   * the generation that is re-minted whenever the backend's history
+   * counters lose continuity (docs/architecture/thread-replica-sync.md §3.3).
+   * Absent from the `--connect` stub's manifest — absence disables the
+   * replica rather than sharing another backend's database.
+   */
+  backendId?: string;
+  replicaGeneration?: string;
+  /**
+   * The backend's display name — its hostname, the same string the hello
+   * frame carries and the pairing payload showed. Display only: nothing
+   * is keyed on it and `backendId` stays the identity. Absent means the
+   * backend published none.
+   */
+  backendName?: string;
+  /**
+   * Every OTHER machine this installation has attached, each with the
+   * same-origin URLs this backend carries it on
+   * (internal/transport/attachedroutes.go). Absent when there are none,
+   * which reads as "this page talks to one backend" — the shape every
+   * client had before attaching existed.
+   *
+   * Reachability is deliberately absent: nothing is probed to answer a
+   * page load, and each socket is the only current answer.
+   */
+  backends?: AttachedBackend[];
+  /**
+   * The backend was booted as the agent test harness or the soak rig
+   * (`--harness` / `--soak`), which is the only thing that arms the
+   * frontend harness bridge. Absent on every ordinary boot; see
+   * ./harnessMode.ts.
+   */
+  harness?: boolean;
+  /**
+   * A harness boot's frontend timer overrides in milliseconds, by
+   * AO_HARNESS_TIMING name (./harnessMode.ts `harnessInterval`). Read only
+   * with `harness`.
+   */
+  harnessTiming?: unknown;
+  /** This page is the host's own window (./pageHost.ts isHostWindow). */
+  hostWindow?: boolean;
+  pageMarker?: string;
+  /**
+   * The backend has an active relying party matching this page's host (a
+   * configured canonical domain or the live Tailscale HTTPS MagicDNS host),
+   * so this page can run passkey ceremonies (internal/app/app_passkey.go).
+   *
+   * Manifest (and /healthz for unauthenticated bare pages) rather than hello,
+   * because a browser that has never paired sees no hello at all, and a
+   * passkey is how it signs in.
+   */
+  passkeysAvailable?: boolean;
+}
 
 let descriptors: readonly BackendDescriptor[] = [];
 // False until a manifest has named the list. An empty list is then an answer.

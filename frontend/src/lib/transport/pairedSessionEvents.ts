@@ -1,6 +1,6 @@
 // Leaf event hook notified whenever a backend's stored paired session is saved
-// or cleared. Kept separate from deviceSession.ts and scopes.ts to avoid a
-// module initialization cycle through bootstrap.ts / wsClient.ts / authReason.ts.
+// or cleared. deviceSession.ts notifies; scopes.ts and native/biometricStepUp.ts
+// listen.
 
 import type { BackendKey } from './backendKey';
 

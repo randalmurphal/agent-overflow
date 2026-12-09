@@ -1,5 +1,4 @@
-import { isAuthFailure } from './authReason';
-import { DisconnectedError } from './wsClient';
+import { DisconnectedError, TransportError } from './wsClient';
 import { ReadDeadlineError } from '../utils/readBeforeDeadline';
 
 /** Connection/auth banners own these failures during automatic reads. Keep
@@ -9,5 +8,6 @@ import { ReadDeadlineError } from '../utils/readBeforeDeadline';
 export function isPassiveConnectionFailure(error: unknown): boolean {
   return error instanceof DisconnectedError
     || error instanceof ReadDeadlineError
-    || isAuthFailure(error);
+    // A credential refusal, whatever its reason: retrying cannot succeed.
+    || (error instanceof TransportError && error.code === 'auth_failed');
 }

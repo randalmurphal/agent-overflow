@@ -1,9 +1,21 @@
 // Last observed computer identity for offline display/cache lookup. This is
 // never a live history attestation, grant, clock or connection status.
-import type { BackendIdentity } from './backendIdentity';
 import type { BackendKey } from './backendKey';
 import { backendUrl } from './homeEndpoint';
 import { ignoreThrow } from '../utils/ignoreFailure';
+
+export interface BackendIdentity {
+  backendId: string;
+  generation: string;
+  /**
+   * The installation's editable display name, defaulting to its hostname.
+   * Nothing is keyed on it: duplicate names are allowed, and backendId
+   * remains the identity. Empty means the backend published none.
+   * Bootstrap/hello carry the initial name; name-only events update it
+   * without changing the replica's identity or generation.
+   */
+  name: string;
+}
 
 const KEY = 'agent-overflow:computerIdentities';
 interface Remembered { origin: string; identity: BackendIdentity }

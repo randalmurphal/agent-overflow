@@ -1,4 +1,4 @@
-import { rememberIdentity, forgetRememberedIdentity } from './rememberedIdentity';
+import { rememberIdentity, forgetRememberedIdentity, type BackendIdentity } from './rememberedIdentity';
 // Backend history identity carried by the bootstrap manifest
 // (`backendId` / `replicaGeneration`, internal/transport/server.go).
 //
@@ -24,18 +24,8 @@ import { rememberIdentity, forgetRememberedIdentity } from './rememberedIdentity
 
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 
-export interface BackendIdentity {
-  backendId: string;
-  generation: string;
-  /**
-   * The installation's editable display name, defaulting to its hostname.
-   * Nothing is keyed on it: duplicate names are allowed, and backendId
-   * remains the identity. Empty means the backend published none.
-   * Bootstrap/hello carry the initial name; name-only events update it
-   * without changing the replica's identity or generation.
-   */
-  name: string;
-}
+// Declared in ./rememberedIdentity.ts, the offline cache this module writes through.
+export type { BackendIdentity };
 
 export const UNKNOWN_BACKEND_IDENTITY: BackendIdentity = {
   backendId: '',

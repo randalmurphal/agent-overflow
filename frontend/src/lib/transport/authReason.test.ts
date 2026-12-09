@@ -1,15 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { TransportError } from './wsClient';
 import {
   AUTH_REASON_CODES,
   UNKNOWN_AUTH_REASON,
-  isAuthFailure,
   isAuthReasonCode,
   presentAuthReason,
   presentRefusal,
 } from './authReason';
-
-const refusal = (reason?: string) => new TransportError('auth_failed', 'not authorized', { reason });
 
 describe('presentAuthReason', () => {
   it('explains every code this build declares', () => {
@@ -82,22 +78,6 @@ describe('isAuthReasonCode', () => {
     expect(isAuthReasonCode('toString')).toBe(false);
     expect(isAuthReasonCode('constructor')).toBe(false);
     expect(isAuthReasonCode('__proto__')).toBe(false);
-  });
-});
-
-describe('isAuthFailure', () => {
-  it('branches on the code, not the reason', () => {
-    expect(isAuthFailure(refusal('expired_session'))).toBe(true);
-    // A refusal whose reason this build cannot read is still a refusal.
-    expect(isAuthFailure(refusal('reason_from_a_later_phase'))).toBe(true);
-    expect(isAuthFailure(refusal(undefined))).toBe(true);
-  });
-
-  it('rejects every other failure', () => {
-    expect(isAuthFailure(new TransportError('method_error', 'not authorized'))).toBe(false);
-    expect(isAuthFailure(new Error('auth_failed'))).toBe(false);
-    expect(isAuthFailure('auth_failed')).toBe(false);
-    expect(isAuthFailure(undefined)).toBe(false);
   });
 });
 

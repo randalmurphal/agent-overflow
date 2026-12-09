@@ -14,7 +14,7 @@ import {
 } from './entityIndex';
 import { ROUTE_BY_ID_FAMILY, type IdFamily } from './methodRoutes';
 
-export { ROUTE_BY_ID_FAMILY, type IdFamily };
+export { ROUTE_BY_ID_FAMILY };
 
 const RESOLVERS: Readonly<Record<IdFamily, (id: string) => BackendKey | undefined>> = {
   workflowItem: workflowItemBackend,

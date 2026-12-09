@@ -14,7 +14,7 @@
 
 import { SvelteMap } from 'svelte/reactivity';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
-import type { IdFamily } from './methodFamilies';
+import type { IdFamily } from './methodRoutes';
 import type { WorkflowItemDetail, WorkflowRunMapView } from '../types/workflow';
 
 // `rivals` are the other computers claiming the same epoch. Routing refuses a

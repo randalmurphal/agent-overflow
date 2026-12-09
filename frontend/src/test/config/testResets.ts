@@ -69,9 +69,8 @@ function step(module: string, name: string, run?: (fn: never) => unknown): Step 
 /** Run before every test, for the modules loaded by then: the state the app
  * is in at boot that the unit suite has no boot to reach. A module also
  * gets its steps as it loads, in a test, a hook or the file's imports. A
- * step that reads a module of its import cycle still loading (scopes.ts
- * reads deviceSession.ts) runs when the next module loads, and fails the
- * test if none does before it ends. */
+ * step that reads a module of its import cycle still loading runs when the
+ * next module loads, and fails the test if none does before it ends. */
 export const POSTURE: readonly Step[] = [
   // App starts the sidebar rows' continuity at boot; so does every test.
   step('src/lib/stores/sidebarEntryContinuity.svelte.ts', 'startSidebarEntryContinuity'),
