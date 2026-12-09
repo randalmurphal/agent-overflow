@@ -44,7 +44,7 @@
   // post-settle summary overwrite; see threadStreamingReveal.svelte.ts).
   // When expanded the clamp, anchor, and window are all dropped (plain
   // `block`; full text flows to full height).
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import { motionReduced } from '../../utils/reducedMotion';
   import {
     createAnimationFrameBatcher,
@@ -151,7 +151,7 @@
   // Heights rather than character rectangles: an append that completes a
   // word at the right margin carries the previous last character onto
   // the new row with it, so no character marks the previous end's row.
-  let slideCut: { preCutH: number; overtakenPx: number } | null = null;
+  let slideCut: { preCutH: number; overtakenPx: number; cut: number } | null = null;
   let overtakenPx = 0;
 
   const slideFrames = createAnimationFrameBatcher('tail-clamped-slide', 'dom-update');
@@ -396,8 +396,7 @@
     // the next flush), so its height now less its height after the cut is
     // what the cut removed: settle the slide once the DOM shows the cut.
     if (appended && cut > renderedCut && !expanded && innerEl) {
-      slideCut = { preCutH: innerEl.getBoundingClientRect().height, overtakenPx: overtaken };
-      void tick().then(settleCut);
+      slideCut = { preCutH: innerEl.getBoundingClientRect().height, overtakenPx: overtaken, cut };
     }
 
     // A replacement can leave the cut where it was, over different text.
@@ -406,6 +405,13 @@
       cutOffset = cut;
     }
     prevNodeStart = expanded ? start : Math.max(cut, start);
+  });
+
+  // The cut write above renders on the next flush; this runs after that
+  // render, before the observer's delivery and paint.
+  $effect(() => {
+    const shown = cutOffset;
+    if (slideCut?.cut === shown) untrack(settleCut);
   });
 </script>
 

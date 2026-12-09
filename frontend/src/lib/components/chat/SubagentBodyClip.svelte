@@ -1,5 +1,5 @@
 <script lang="ts" generics="T">
-  import { tick, untrack, type Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { createRowEstimate } from '../../utils/virtual/priors';
   import type {
     ControlledVirtualizerScrollHost,
@@ -78,14 +78,13 @@
     // detached delivery in dev).
     const unsubscribe = untrack(() => {
       stick.attach(scroll);
-      // A newly expanded digest starts at its newest activity. Claiming the
-      // bottom before rows finish measuring also makes later live growth use
-      // the same spring as the main timeline.
+      // A newly expanded digest starts at its newest activity. The scroller
+      // carries its height cap from its first render (the virtualizer also
+      // applies it, a flush later), so this claim lands on the capped
+      // bottom. Claiming it before rows finish measuring also makes later
+      // live growth use the same spring as the main timeline.
       stick.forceStick();
       return list.subscribeContentGeometry(stick.deliverContentGeometry);
-    });
-    void tick().then(() => {
-      if (scrollEl === scroll) stick.observe('content');
     });
     return () => {
       unsubscribe();
@@ -105,6 +104,7 @@
     use:nestedScroll
     data-testid="subagent-group-scroll"
     data-scroll-owner="controller"
+    style:max-height={maxHeight}
   >
     <TimelineVirtualizer
       bind:this={listRef}

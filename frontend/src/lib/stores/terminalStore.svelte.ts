@@ -136,7 +136,7 @@ function appendPendingOutput(
  * terminal pane (TerminalView) both mount TerminalSurface over it.
  */
 export function createThreadTerminalState(): ThreadTerminalStateHandle {
-  let tabs: TerminalTabState[] = $state([]);
+  let tabs: TerminalTabState[] = $state.raw([]);
   let activeTerminalID: string | null = $state(null);
   let drawerHeight: number = $state(DEFAULT_DRAWER_HEIGHT);
   let released = false;

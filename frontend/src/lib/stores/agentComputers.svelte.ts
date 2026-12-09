@@ -17,7 +17,7 @@ import { accessLostText } from './pairingProgress';
 export function createAgentComputers(backend: BackendKey) {
   const call = <T>(issue: () => PromiseLike<T>) => withBackendTarget(backend, issue);
   const hasScope = (scope: Parameters<typeof computerHasScope>[0]) => computerHasScope(scope, backend);
-  let rows = $state<AgentComputer[]>([]);
+  let rows = $state.raw<AgentComputer[]>([]);
   let error = $state('');
   let loadError = $state('');
   let busy = $state(false);

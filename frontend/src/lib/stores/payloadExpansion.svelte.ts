@@ -126,7 +126,7 @@ export function createPayloadExpansion(
   // segments are appended by `showFull`. Joining is deferred to
   // `displayData` (a $derived) so multi-chunk fetches don't pay the
   // O(N²) cost of re-concatenating the cumulative string per fetch.
-  let chunks: string[] = $state([]);
+  let chunks: string[] = $state.raw([]);
   let hasFullChunks = $state(false);
   let totalSize = $state(0);
   let isComplete = $state(true);

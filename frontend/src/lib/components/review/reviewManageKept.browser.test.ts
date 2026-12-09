@@ -196,6 +196,7 @@ describe('the management controls across an overview unmount', () => {
     await userEvent.keyboard('{Escape}');
     await vi.waitFor(() => expect(set).toHaveBeenCalledTimes(1));
     expect(set.mock.calls[0][1]).toEqual({ add: [{ login: 'jdoe', name: 'Jane Doe' }], remove: [] });
+    await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector('[data-testid="review-details-edit-reviewers"]')));
   });
 });
 

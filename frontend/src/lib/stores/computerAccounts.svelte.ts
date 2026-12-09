@@ -96,11 +96,15 @@ export class ComputerAccounts {
     return seeded;
   }
 
-  private accounts = $state<ManagedProviderAccount[]>([]);
+  private accounts = $state.raw<ManagedProviderAccount[]>([]);
 
   private loading = $state(true);
 
-  private actions = $state<Record<ProviderID, ProviderAccountActions>>(this.seedActions());
+  private actions = $state.raw<Readonly<Record<ProviderID, Readonly<ProviderAccountActions>>>>(this.seedActions());
+
+  private setAction(provider: ProviderID, patch: Partial<ProviderAccountActions>): void {
+    this.actions = { ...this.actions, [provider]: { ...this.actions[provider], ...patch } };
+  }
 
   // Monotonic per-load token. Responses that are no longer the newest request
   // are dropped rather than projected, so a slow first load can't overwrite the
@@ -284,9 +288,8 @@ export class ComputerAccounts {
   ): Promise<boolean> {
     if (!providerHasFeature(provider, 'multiAccount')) return false;
     if (account.active || this.isProviderCredentialOpInFlight(provider)) return false;
-    const action = this.actions[provider];
     const label = providerLabel(provider);
-    action.switchingID = account.id;
+    this.setAction(provider, { switchingID: account.id });
     let switched = false;
     try {
       const result = (await this.call(() =>
@@ -318,7 +321,7 @@ export class ComputerAccounts {
         await this.reloadProviderAccounts();
       }
     } finally {
-      action.switchingID = '';
+      this.setAction(provider, { switchingID: '' });
     }
     return switched;
   }
@@ -409,10 +412,9 @@ export class ComputerAccounts {
     provider: ProviderID,
     account: ManagedProviderAccount,
   ): Promise<void> {
-    const action = this.actions[provider];
-    if (action.refreshingID) return;
+    if (this.actions[provider].refreshingID) return;
     const label = providerLabel(provider);
-    action.refreshingID = account.id;
+    this.setAction(provider, { refreshingID: account.id });
     try {
       await this.call(() => RefreshProviderAccountUsage(provider, account.id));
       // Quotas are only half of what the refresh button promises: the row also
@@ -434,7 +436,7 @@ export class ComputerAccounts {
       if (this.disposed) return;
       addErrorToast(userFacingError(error, `Failed to refresh ${label} usage.`), error);
     } finally {
-      action.refreshingID = '';
+      this.setAction(provider, { refreshingID: '' });
     }
   }
 
@@ -470,7 +472,7 @@ export class ComputerAccounts {
     const action = this.actions[provider];
     if (action.spendingResetID || action.refreshingID) return;
     const label = providerLabel(provider);
-    action.spendingResetID = accountId;
+    this.setAction(provider, { spendingResetID: accountId });
     try {
       const result = await this.call(issue);
       addToast(result.spent ? 'success' : 'info', result.message);
@@ -478,7 +480,7 @@ export class ComputerAccounts {
       if (this.disposed) return;
       addErrorToast(userFacingError(error, `Failed to use the ${label} reset.`), error);
     } finally {
-      action.spendingResetID = '';
+      this.setAction(provider, { spendingResetID: '' });
     }
     if (this.disposed) return;
     await this.reloadProviderAccounts();
@@ -494,9 +496,8 @@ export class ComputerAccounts {
   ): Promise<boolean> {
     if (!providerHasFeature(provider, 'multiAccount')) return false;
     if (this.isProviderCredentialOpInFlight(provider)) return false;
-    const action = this.actions[provider];
     const label = providerLabel(provider);
-    action.removingID = account.id;
+    this.setAction(provider, { removingID: account.id });
     try {
       await this.call(() => RemoveProviderAccount(provider, account.id));
       clearProviderRateLimits(provider, account.id, this.backend);
@@ -512,7 +513,7 @@ export class ComputerAccounts {
       );
       return false;
     } finally {
-      action.removingID = '';
+      this.setAction(provider, { removingID: '' });
     }
   }
 
@@ -569,7 +570,11 @@ export class ComputerAccounts {
     return new ProviderLoginState({ provider, phase: ProviderLoginPhase.LoginPhaseIdle });
   }
 
-  private logins = $state<Record<ProviderID, ProviderLoginState>>(this.seedLogins());
+  private logins = $state.raw<Readonly<Record<ProviderID, ProviderLoginState>>>(this.seedLogins());
+
+  private setLogin(provider: ProviderID, state: ProviderLoginState): void {
+    this.logins = { ...this.logins, [provider]: state };
+  }
   // States reach this client as frames and as call answers, and the
   // transport can write a frame published after a call returned ahead of
   // its reply, so the backend's Seq orders them, not arrival.
@@ -621,13 +626,13 @@ export class ComputerAccounts {
   private adoptProviderLogin(provider: ProviderID, state: ProviderLoginState): void {
     if (this.disposed) return;
     if (!this.loginOrder.admit(provider, state.seq, getTransportHelloFor(this.backend)?.launchId ?? '')) return;
-    this.logins[provider] = state;
-    this.actions[provider].loggingIn = this.isProviderLoginActive(provider);
+    this.setLogin(provider, state);
+    this.setAction(provider, { loggingIn: this.isProviderLoginActive(provider) });
     if (state.phase === ProviderLoginPhase.LoginPhaseSucceeded) {
       // The panel has nothing left to show, and the listing behind it is stale
       // by exactly the account that just landed.
       // Where the login landed is told by `provider:account_signin`.
-      this.logins[provider] = this.idleLogin(provider);
+      this.setLogin(provider, this.idleLogin(provider));
       void this.reloadProviderAccounts();
     }
   }
@@ -705,11 +710,11 @@ export class ComputerAccounts {
    */
   async startProviderLogin(provider: ProviderID): Promise<void> {
     if (this.isProviderCredentialOpInFlight(provider)) return;
-    this.actions[provider].loggingIn = true;
-    this.logins[provider] = new ProviderLoginState({
+    this.setAction(provider, { loggingIn: true });
+    this.setLogin(provider, new ProviderLoginState({
       provider,
       phase: ProviderLoginPhase.LoginPhaseStarting,
-    });
+    }));
     try {
       this.adoptProviderLogin(provider, await this.call(() => StartProviderLogin(provider, this.loginMethodForThisClient())));
     } catch (error) {
@@ -739,17 +744,17 @@ export class ComputerAccounts {
       this.adoptProviderLogin(provider, await this.call(() => SubmitProviderLoginCode(provider, code)));
     } catch (error) {
       if (this.disposed) return;
-      this.logins[provider] = new ProviderLoginState({
+      this.setLogin(provider, new ProviderLoginState({
         ...this.logins[provider],
         error: userFacingError(error, 'That code could not be submitted.'),
-      });
+      }));
     }
   }
 
   /** End a sign-in, or dismiss one that is already over. */
   async cancelProviderLogin(provider: ProviderID): Promise<void> {
-    this.logins[provider] = this.idleLogin(provider);
-    this.actions[provider].loggingIn = false;
+    this.setLogin(provider, this.idleLogin(provider));
+    this.setAction(provider, { loggingIn: false });
     try {
       await this.call(() => CancelProviderLogin(provider));
     } catch (error) {

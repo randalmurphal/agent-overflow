@@ -3,7 +3,7 @@ import { revealProject } from './sidebarEntryContinuity.svelte';
 
 // Presentation placeholders never enter the thread catalog. Requests for the
 // same source share progress until the backend publishes their actual rows.
-let pending: readonly { source: Thread; count: number }[] = $state([]);
+let pending: readonly { source: Thread; count: number }[] = $state.raw([]);
 
 export function pendingForks(projectId: string): readonly Thread[] {
   return pending.filter(entry => entry.source.projectId === projectId).map(entry => entry.source);

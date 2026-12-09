@@ -55,7 +55,7 @@ function mentionSearchKey(workspace: WorkspaceRef | null, trigger: MentionTrigge
 
 export function createComposerMentions(opts: ComposerMentionsOptions): ComposerMentionsHandle {
   let mentionTrigger: MentionTrigger | null = $state(null);
-  let mentionResults: WorkspaceFile[] = $state([]);
+  let mentionResults: WorkspaceFile[] = $state.raw([]);
   let mentionActiveIndex = $state(0);
   let mentionLoading = $state(false);
   let mentionError = $state('');

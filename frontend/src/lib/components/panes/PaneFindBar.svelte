@@ -28,7 +28,7 @@
   // While a count is pending the status says so in words for a screen
   // reader (the spinner is decorative); the words depend only on whether a
   // count shows, so a restart of the same count announces nothing new.
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import Search from '@lucide/svelte/icons/search';
   import ChevronUp from '@lucide/svelte/icons/chevron-up';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -121,8 +121,10 @@
       return;
     }
     wasOpen = false;
-    const target = untrack(() => takePaneFindReturnFocus(paneId));
-    void tick().then(() => {
+    // The bar's DOM went in the render effects of this flush, so a focus
+    // it held has already left it.
+    untrack(() => {
+      const target = takePaneFindReturnFocus(paneId);
       const active = document.activeElement;
       if (active && active !== document.body && active.isConnected) return;
       if (target?.isConnected && takesFocus(target)) return;

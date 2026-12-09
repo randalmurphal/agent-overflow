@@ -105,7 +105,7 @@ function defaultMainPaneLayoutItem(): PaneLayoutItem {
 }
 
 const store = createStore();
-const layoutItems = store.state<PaneLayoutItem[]>(() => []);
+const layoutItems = store.raw<PaneLayoutItem[]>(() => []);
 let mutationRevision = 0;
 export function paneLayoutMutationRevision(): number { return mutationRevision; }
 // Records layout intent independently of writing a snapshot, so a startup

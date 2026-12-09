@@ -48,6 +48,22 @@ describe('subagent body clip', () => {
     expect(resizeObserverErrors.messages).toEqual([]);
   });
 
+  it('paints its first frame at its newest activity, under its height cap', async () => {
+    const { getByTestId } = render(SubagentBodyClipHarness);
+    const clip = getByTestId('subagent-group-scroll');
+    // The observer's first delivery runs after layout, just before the
+    // first paint of the mounted clip.
+    const firstPaint = await new Promise<{ capped: boolean; distance: number }>((resolve) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        resolve({ capped: clip.scrollHeight > clip.clientHeight, distance: distanceFromBottom(clip) });
+      });
+      observer.observe(clip);
+    });
+    expect(firstPaint.capped).toBe(true);
+    expect(Math.abs(firstPaint.distance)).toBeLessThanOrEqual(2);
+  });
+
   it('hands wheel control to the reader and resumes follow only after returning to bottom', async () => {
     const resizeObserverErrors = captureResizeObserverLoopErrors();
     onTestFinished(resizeObserverErrors.stop);

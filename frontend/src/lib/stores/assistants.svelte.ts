@@ -245,7 +245,7 @@ export function withDeleteNote(description: string, note: string): string {
  * (bindings.ts, GetDeleteDependents).
  */
 export class ThreadDeleteNote {
-  #threads = $state<readonly Thread[]>([]);
+  #threads = $state.raw<readonly Thread[]>([]);
   #homes = $state.raw<ReadonlyMap<string, string>>(new Map());
   // Keyed by an assistant's thread id, or by `workers:` and a computer.
   #dependents = $state.raw<ReadonlyMap<string, DeleteDependents | null>>(new Map());

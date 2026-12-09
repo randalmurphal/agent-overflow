@@ -5,6 +5,7 @@
 // to chat streaming.
 
 import { describe, expect, it, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import {
   clearProposedPlansForThread,
   getCachedPlanMarkdown,
@@ -184,6 +185,40 @@ describe('proposed-plan refresh / sync upsert race', () => {
 
     release();
     expect(hasLoadedThreadProposedPlans('thread-ok')).toBe(false);
+  });
+
+  it('re-runs readers when a thread entry is created, its plans or loaded flag change, its comments land, or it is dropped', async () => {
+    const release = retainProposedPlanEventListener(() => 'thread-r');
+    setBindingMock('ListThreadProposedPlans', async () => [planItem({ id: 'plan-a', threadId: 'thread-r' })]);
+    setBindingMock('ListProposedPlanComments', async () => [{ id: 'c1' }]);
+    let seen = { ids: '', loaded: false, comments: 0 };
+    const stop = $effect.root(() => {
+      $effect(() => {
+        seen = {
+          ids: getThreadProposedPlans('thread-r').map((item) => item.id).join(','),
+          loaded: hasLoadedThreadProposedPlans('thread-r'),
+          comments: getPlanComments('thread-r', 'plan-a').length,
+        };
+      });
+    });
+    flushSync();
+    await refreshThreadProposedPlans('thread-r');
+    flushSync();
+    expect(seen).toEqual({ ids: 'plan-a', loaded: true, comments: 0 });
+    upsertProposedPlanForTests(planItem({ id: 'plan-b', threadId: 'thread-r', turnIndex: 1 }));
+    flushSync();
+    expect(seen).toEqual({ ids: 'plan-a,plan-b', loaded: true, comments: 0 });
+    await refreshPlanComments('thread-r', 'plan-a');
+    flushSync();
+    expect(seen).toEqual({ ids: 'plan-a,plan-b', loaded: true, comments: 1 });
+    invalidateProposedPlansLoaded('thread-r');
+    flushSync();
+    expect(seen).toEqual({ ids: 'plan-a,plan-b', loaded: false, comments: 1 });
+    clearProposedPlansForThread('thread-r');
+    flushSync();
+    expect(seen).toEqual({ ids: '', loaded: false, comments: 0 });
+    stop();
+    release();
   });
 
   it('invalidates cached plan markdown when the plan version changes', () => {

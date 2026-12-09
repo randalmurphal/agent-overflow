@@ -10,7 +10,7 @@
   // comment's edit are the ticket's drafts (`ticketDraft`), so they come
   // back with this section after a switch to History or a reconnect; a
   // comment's editor is open while its draft is held.
-  import { tick } from 'svelte';
+  import { untrack } from 'svelte';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import Button from '../primitives/Button.svelte';
   import Icon from '../primitives/Icon.svelte';
@@ -91,23 +91,27 @@
 
   // A sent comment is brought beside the box it was typed in. The box
   // stays at the list's end over the scrolled comments, so the comment
-  // would otherwise land behind it or out of view. The write has ended
-  // by then, so the box is the size it stays.
+  // would otherwise land behind it or out of view.
+  function bringSentBesideBox(from: CommentOrder): void {
+    const row = from === 'oldest' ? list?.lastElementChild : list?.firstElementChild;
+    const scroller = list?.closest<HTMLElement>('[data-pane-scroller]');
+    if (!row || !boxFrame || !scroller) return;
+    // Against the edge the box sticks to, not where the box is now: it
+    // is off that edge while its section's start is in view.
+    const r = row.getBoundingClientRect();
+    const top = scroller.getBoundingClientRect().top + scroller.clientTop;
+    const boxHeight = boxFrame.offsetHeight;
+    const by = from === 'oldest' ? r.bottom + SENT_GAP - (top + scroller.clientHeight - boxHeight) : r.top - SENT_GAP - (top + boxHeight);
+    if (from === 'oldest' ? by > 0 : by < 0) scroller.scrollTop += by;
+  }
+  // The write has ended by then, so the box is the size it stays, and this
+  // flush has drawn the comment.
   $effect(() => {
     if (!sentAfter || newest === sentAfter.id || boxPending) return;
     sentAfter = null;
     const from = order;
-    void tick().then(() => {
-      const row = from === 'oldest' ? list?.lastElementChild : list?.firstElementChild;
-      const scroller = list?.closest<HTMLElement>('[data-pane-scroller]');
-      if (!row || !boxFrame || !scroller) return;
-      // Against the edge the box sticks to, not where the box is now: it
-      // is off that edge while its section's start is in view.
-      const r = row.getBoundingClientRect();
-      const top = scroller.getBoundingClientRect().top + scroller.clientTop;
-      const box = boxFrame.offsetHeight;
-      const by = from === 'oldest' ? r.bottom + SENT_GAP - (top + scroller.clientHeight - box) : r.top - SENT_GAP - (top + box);
-      if (from === 'oldest' ? by > 0 : by < 0) scroller.scrollTop += by;
+    untrack(() => {
+      bringSentBesideBox(from);
     });
   });
 

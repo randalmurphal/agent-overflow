@@ -2,6 +2,7 @@
   import Pencil from '@lucide/svelte/icons/pencil';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import Users from '@lucide/svelte/icons/users';
+  import { SvelteMap } from 'svelte/reactivity';
   import Icon from '../primitives/Icon.svelte';
   import ReviewAvatar from './ReviewAvatar.svelte';
   import ReviewCollapsibleSection from './ReviewCollapsibleSection.svelte';
@@ -59,7 +60,7 @@
     return unavailable ? 'unavailable' : parts.join(' · ');
   });
 
-  const anchors: Record<PRManageRow, HTMLButtonElement | undefined> = $state({ reviewers: undefined, assignees: undefined, labels: undefined });
+  const anchors = new SvelteMap<PRManageRow, HTMLButtonElement>();
   const ROW_LABEL: Record<PRManageRow, string> = { reviewers: 'Reviewers', assignees: 'Assignees', labels: 'Labels' };
   const NOUN: Record<PRManageRow, string> = { reviewers: 'reviewers', assignees: 'assignees', labels: 'labels' };
 
@@ -101,7 +102,7 @@
   {#if canEditRow(detail, row)}
     <span class="{revealClass} {rowPending(row) || picker.row === row ? 'opacity-100' : hiddenClass}">
       <ReviewIconButton
-        bind:element={anchors[row]}
+        bind:element={() => anchors.get(row), (element) => { if (element) anchors.set(row, element); else anchors.delete(row); }}
         icon={Pencil}
         label="Edit {NOUN[row]}"
         testid="review-details-edit-{row}"
@@ -229,5 +230,5 @@
 </ReviewCollapsibleSection>
 
 {#if picker.row !== null}
-  <ReviewPeoplePicker {picker} anchor={anchors[picker.row]} noun={NOUN[picker.row]} />
+  <ReviewPeoplePicker {picker} anchor={anchors.get(picker.row)} noun={NOUN[picker.row]} />
 {/if}

@@ -51,7 +51,7 @@ import { trackerBoardListsChanged } from './trackerBoardEvents';
 import { createTrackerHolds } from './trackerHolds.svelte';
 
 class HeldConnections {
-  list = $state<TrackerConnection[]>([]);
+  list = $state.raw<TrackerConnection[]>([]);
   /** The computer answered: a list, that it has no trackers, or a refusal; a failed read never sets it. */
   loaded = $state(false);
   /** The last read's failure, cleared by the next read that lands. */

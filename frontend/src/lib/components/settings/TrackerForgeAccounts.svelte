@@ -98,7 +98,7 @@
 
   /** What the last word on an account failed with, by connection and
    * account, until its next word. */
-  let failures = $state<Record<string, unknown>>({});
+  let failures = $state.raw<Record<string, unknown>>({});
   /** The account whose people were last picked from, and the button its
    * list opened at; the list is open while `pickerOpen`. Kept after the
    * list closes, which returns focus to the button. */
@@ -111,11 +111,15 @@
 
   async function say(connection: string, word: ForgeAccountInput): Promise<void> {
     const key = rowKey(connection, word);
-    delete failures[key];
+    if (key in failures) {
+      const next = { ...failures };
+      delete next[key];
+      failures = next;
+    }
     try {
       await sayForgeAccount(backend, connection, word);
     } catch (err) {
-      failures[key] = err;
+      failures = { ...failures, [key]: err };
     }
   }
 

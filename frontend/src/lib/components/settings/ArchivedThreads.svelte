@@ -19,7 +19,7 @@
   import { ThreadDeleteNote, hiddenAssistantThread, withDeleteNote } from '../../stores/assistants.svelte';
   import { deleteThread, reportDeleteLeftovers } from '../../stores/threadRowActions';
 
-  let archivedThreads: Thread[] = $state([]);
+  let archivedThreads: Thread[] = $state.raw([]);
   // An archived assistant's threads are not listed while assistants are off.
   let listedThreads = $derived(archivedThreads.filter((thread) => !hiddenAssistantThread(thread)));
   let loading = $state(true);

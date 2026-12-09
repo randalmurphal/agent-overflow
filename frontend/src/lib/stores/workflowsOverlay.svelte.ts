@@ -88,7 +88,7 @@ export function parsePersistedOverlayState(raw: string | null): PersistedOverlay
 
 const initial = parsePersistedOverlayState(appStorageGet(STACK_KEY));
 
-let stack = $state<WorkflowsOverlayEntry[]>(initial.stack);
+let stack = $state.raw<WorkflowsOverlayEntry[]>(initial.stack);
 let projectFilter = $state(initial.projectFilter);
 let sweepActive = $state(initial.sweepActive);
 let sweepIndex = $state(initial.sweepIndex);

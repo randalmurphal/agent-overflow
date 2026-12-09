@@ -40,7 +40,7 @@
   let query = $state('');
   let searchEl: HTMLInputElement | undefined = $state(undefined);
   let listEl: HTMLDivElement | undefined = $state(undefined);
-  let hits: ThreadMessageHit[] = $state([]);
+  let hits: ThreadMessageHit[] = $state.raw([]);
   // The query the backend matched `hits` with; their highlight follows it,
   // not the input, which may have moved on while the next search waits.
   let hitsQuery = $state('');

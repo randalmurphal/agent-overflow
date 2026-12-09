@@ -438,6 +438,7 @@ describe('the Credit group', () => {
     await fireEvent.keyDown(input, { key: 'Enter' });
     await waitFor(() => expect(saves).toHaveLength(2));
     expect(saves[1].credit!.support[0].labels).toEqual(['support']);
+    expect(input.value, 'the added label leaves the field').toBe('');
     await fireEvent.click(screen.getAllByTestId('tracker-credit-board').find((b) => b.dataset.board === '2')!);
     await waitFor(() => expect(saves).toHaveLength(3));
     expect(saves[2].credit!.support).toEqual([{ tracker: 'jira', site, types: ['10004'], labels: ['support'], boards: ['2'] }]);

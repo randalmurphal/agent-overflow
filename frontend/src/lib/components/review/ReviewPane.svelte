@@ -143,7 +143,7 @@
   // A pinned review has no source pane: no thread, no git status to watch.
   const threadId = $derived(subject?.pinned ? null : (ctx?.threadId ?? null));
   const gitStatus = $derived(subject?.pinned || !ctx ? null : (getPane(ctx.paneId)?.gitStatus.status ?? null));
-  let branches: GitBranch[] = $state([]);
+  let branches: GitBranch[] = $state.raw([]);
   let branchesError: string | null = $state(null);
   const storedTreeVisible = readTreeVisiblePref();
   let rootEl: HTMLElement | undefined = $state();

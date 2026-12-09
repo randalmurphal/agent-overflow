@@ -146,7 +146,7 @@
   let mintingPasskeyHost = $state<string | null>(null);
   type NetworkChoice = 'lan' | 'tailnet';
   let networkChoice = $state<NetworkChoice>('lan');
-  let networkOptions = $state<Array<{ value: NetworkChoice; label: string }>>([]);
+  let networkOptions = $state.raw<Array<{ value: NetworkChoice; label: string }>>([]);
   let loadingNetworks = $state(false);
   let networkError = $state('');
   // Each open of the modal and each minted link is a turn (stores/pairingTurns.ts):

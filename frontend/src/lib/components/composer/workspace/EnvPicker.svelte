@@ -83,7 +83,7 @@
 
   let triggerEl: HTMLButtonElement | undefined = $state(undefined);
   let open = $state(false);
-  let worktrees: WorktreeListItem[] = $state([]);
+  let worktrees: WorktreeListItem[] = $state.raw([]);
   let loading = $state(false);
   // Why the last list read failed, until a read succeeds.
   let listError: string | null = $state(null);

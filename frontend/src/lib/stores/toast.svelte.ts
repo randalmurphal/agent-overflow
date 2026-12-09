@@ -25,7 +25,7 @@ interface Toast {
 
 let nextId = 0;
 
-let toasts = $state<Toast[]>([]);
+let toasts = $state.raw<Toast[]>([]);
 const timers = new Map<string, ReturnType<typeof setTimeout>>();
 
 export function getToasts(): Toast[] {

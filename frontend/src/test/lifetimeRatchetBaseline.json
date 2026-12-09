@@ -138,7 +138,6 @@
   "lib/components/primitives/Modal.svelte|<top>|listener|document.addEventListener('keydown')",
   "lib/components/review/ReviewCILogView.svelte|copySection|timer|setTimeout(…, 2000)",
   "lib/components/review/ReviewCommentActions.svelte|<top>|listener|scope.addEventListener('contextmenu')",
-  "lib/components/review/ReviewConversation.svelte|<top>|listener|scroller.addEventListener('scroll')",
   "lib/components/review/ReviewConversation.svelte|<top>|timer|setTimeout(…, REVIEW_JUMP_PULSE_MS)",
   "lib/components/review/ReviewConversation.svelte|observer|observer|new ResizeObserver",
   "lib/components/review/ReviewDiffBody.svelte|<top>|timer|setTimeout(…, REVIEW_JUMP_PULSE_MS)",

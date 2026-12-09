@@ -88,7 +88,7 @@ function createDraft(threadId: string, backend: BackendKey, storageKey: string, 
     }
     saved = { ...parsed, pending: parsed.pending ?? null };
   }
-  let answers = $state<Record<string, string>>(saved.answers);
+  let answers = $state.raw<Readonly<Record<string, string>>>(saved.answers);
   let active = $state(saved.active);
   let pending = $state<Submission | null>(saved.pending);
   let sending = $state(false);

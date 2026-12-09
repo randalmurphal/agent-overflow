@@ -30,7 +30,7 @@ function read(): ChatBarFavorite[] | null {
   const saved = readFrontendValue(KEY);
   return saved === null ? null : validated(saved);
 }
-let favorites = $state<ChatBarFavorite[] | null>(read());
+let favorites = $state.raw<ChatBarFavorite[] | null>(read());
 let error = $state<string | null>(null);
 let loading = false;
 let revision = 0;

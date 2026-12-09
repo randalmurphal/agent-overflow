@@ -113,7 +113,7 @@ function noteScopeChanged(): void {
 function createAgentPaneState(threadId: string): AgentPaneState {
   let scopeItemId = $state('');
   let itemRequest = $state.raw<AgentItemRequest | null>(null);
-  let breadcrumb: AgentPaneBreadcrumbEntry[] = $state([rootEntry()]);
+  let breadcrumb: readonly AgentPaneBreadcrumbEntry[] = $state.raw([rootEntry()]);
 
   // Declared as functions rather than object-literal methods so the
   // cross-calls below (pushScope → popTo, setScope → reset) never depend on

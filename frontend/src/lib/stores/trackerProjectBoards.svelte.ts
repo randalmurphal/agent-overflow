@@ -34,7 +34,7 @@ import { trackerBoardListsChanged } from './trackerBoardEvents';
 import { createTrackerHolds } from './trackerHolds.svelte';
 
 class HeldBoards {
-  list = $state<TrackerBoardChoice[]>([]);
+  list = $state.raw<TrackerBoardChoice[]>([]);
   /** A read or a save answered; a failed one never sets it. */
   loaded = $state(false);
   /** The list is the stored one: a read or a save answered, and nothing failed since. */

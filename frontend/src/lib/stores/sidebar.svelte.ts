@@ -245,7 +245,7 @@ export function listLimitRecord(storageKey: string, legacyKey?: string): ListLim
       : appStorageAdoptLegacyKey(storageKey, legacyKey, (legacy) =>
           parseListLimits(legacy) === null ? null : legacy,
         ));
-  let limits: Record<string, number> = $state(
+  let limits: Record<string, number> = $state.raw(
     adopted === null ? {} : (parseListLimits(adopted) ?? {}),
   );
 

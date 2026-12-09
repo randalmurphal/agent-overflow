@@ -45,8 +45,8 @@
     return Object.create(null) as Record<string, T>;
   }
 
-  let values: Record<string, unknown> = $state(createFieldMap<unknown>());
-  let errors: Record<string, string> = $state(createFieldMap<string>());
+  let values: Record<string, unknown> = $state.raw(createFieldMap<unknown>());
+  let errors: Record<string, string> = $state.raw(createFieldMap<string>());
 
   function getValue(field: ElicitationField): unknown {
     if (Object.prototype.hasOwnProperty.call(values, field.name)) {

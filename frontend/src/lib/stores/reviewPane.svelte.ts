@@ -1124,7 +1124,7 @@ export function createReviewPaneState(
   let unresolvedCursor: string | null = $state(null);
   let pendingConversationThreadId: string | null = $state(null);
   const expandedPRThreadIds = new SvelteSet<string>();
-  let commits: BranchCommit[] = $state([]);
+  let commits: BranchCommit[] = $state.raw([]);
   let commitsTotal: number | null = $state(0);
   let selectedCommitSHA: string | null = $state(null);
   // A run's older end, with `selectedCommitSHA` its newer; null for one
@@ -1154,7 +1154,7 @@ export function createReviewPaneState(
       void reload({ userInitiated: true });
     },
   };
-  let edits: EditDiffEntryView[] = $state([]);
+  let edits: EditDiffEntryView[] = $state.raw([]);
   let editTurnLabels = $state.raw<ReadonlyMap<number, string>>(new Map());
   let selectedEdit: EditSelection | null = $state(null);
   let pendingEditItemID: string | null = null;

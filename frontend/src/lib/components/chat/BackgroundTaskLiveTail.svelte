@@ -11,7 +11,7 @@
   // resumes it. The box is a nested scroller inside the pane, so its
   // gestures are attributed to it and not read as the pane's reader
   // leaving the bottom. It never registers with the pane's controller slot.
-  import { tick, untrack } from 'svelte';
+  import { untrack } from 'svelte';
   import AnsiText from './AnsiText.svelte';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import {
@@ -65,12 +65,11 @@
     if (!scroll || !content) return;
     untrack(() => {
       stick.attach(scroll, content);
-      // A newly opened tail starts at its newest line; later growth then
-      // follows through the same spring the timeline uses.
+      // A newly opened tail starts at its newest line: the content
+      // observer's first delivery, after the output renders and before it
+      // paints, places the claimed bottom. Later growth then follows
+      // through the same spring the timeline uses.
       stick.forceStick();
-    });
-    void tick().then(() => {
-      if (scrollEl === scroll) stick.observe('content');
     });
     return () => stick.detach();
   });

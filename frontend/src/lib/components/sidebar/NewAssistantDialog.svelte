@@ -40,7 +40,7 @@
   let request = $derived(getNewAssistantRequest());
   let name = $state('');
   let all = $state(false);
-  let selected: string[] = $state([]);
+  let selected: string[] = $state.raw([]);
   let submitting = $state(false);
   let error: string | null = $state(null);
   let choice: AssistantModelChoice = $state({ provider: '', model: '', reasoningEffort: '' });
@@ -148,7 +148,7 @@
     submitting = true;
     error = null;
     const options = {
-      name: name.trim(), projectIds: all ? [] : selected.slice(), allProjects: all,
+      name: name.trim(), projectIds: all ? [] : selected, allProjects: all,
       provider: choice.provider, model: choice.model, reasoningEffort: effortPicked ? choice.reasoningEffort : '',
     };
     let thread: Thread;

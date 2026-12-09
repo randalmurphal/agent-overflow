@@ -69,9 +69,9 @@ export function isUnboundChord(key: string | null | undefined): boolean {
   return (key ?? '').trim().length === 0;
 }
 
-let rules: KeybindingRule[] = $state([]);
-let resolved: ResolvedKeybinding[] = $state([]);
-let issues: KeybindingIssue[] = $state([]);
+let rules: KeybindingRule[] = $state.raw([]);
+let resolved: ResolvedKeybinding[] = $state.raw([]);
+let issues: KeybindingIssue[] = $state.raw([]);
 let loaded = $state(false);
 let loadError: string | null = $state(null);
 // Cached subsets of `resolved` filtered by a caller's ReadonlySet of command

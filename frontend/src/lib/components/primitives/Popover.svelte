@@ -61,7 +61,7 @@
   //    `restorePickerFocus` decides where focus should GO on a close,
   //    gated by the close reason.
 
-  import { tick, type Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
   import { createLifetime } from '../../utils/lifetime';
   import { viewportSize } from '../../utils/viewportSize';
@@ -584,14 +584,20 @@
       field.focus({ preventScroll: true });
       return floating.contains(document.activeElement);
     };
+    // The placement may land in this flush before the style that shows the
+    // element does, so a field that cannot take focus yet is tried again
+    // when that style or the content changes. Untracked: a focus handler's
+    // reads are not this effect's.
+    if (untrack(take)) return;
     const life = createLifetime();
-    // After the tick, so the style that shows the element has landed.
-    void tick().then(() => {
-      if (life.disposed || take()) return;
-      life.observe(new MutationObserver((_records, observer) => {
-        if (take()) observer.disconnect();
-      }), floating, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-autofocus', 'disabled'] });
-    });
+    const retake = (): void => {
+      if (take()) life.dispose();
+    };
+    life.observe(new MutationObserver((_records, observer) => {
+      retake();
+      if (floating.style.visibility !== 'hidden') observer.disconnect();
+    }), floating, { attributes: true, attributeFilter: ['style'] });
+    life.observe(new MutationObserver(retake), floating, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-autofocus', 'disabled'] });
     return life.dispose;
   });
 

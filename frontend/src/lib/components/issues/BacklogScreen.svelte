@@ -201,15 +201,6 @@
       if (end >= 0 && end - NEAR_END_ROWS <= last) loadMoreOfSection(boardKey, sec.section);
     });
   }
-  // A page that arrived may leave rows still to read under the viewport:
-  // the next one is asked for once the list holds this one. A section
-  // whose read failed is not read again from here (the board's store
-  // reads it on its next event or Refresh).
-  $effect(() => {
-    void items;
-    void paging.size;
-    void tick().then(check);
-  });
   $effect(() => {
     const ref = listRef;
     const on = shown;
@@ -235,6 +226,11 @@
     const head = items.findIndex((it) => it.section === pinned && it.kind === 'head');
     if (head >= 0) listRef?.scrollToIndex(head, { align: 'start' });
   }
+  // A page that arrived may leave rows still to read under the viewport:
+  // the next one is asked for once the list holds this one, which its
+  // handle answers for as soon as the items change. A section whose read
+  // failed is not read again from here (the board's store reads it on its
+  // next event or Refresh).
   $effect(() => {
     void items;
     void paging;
