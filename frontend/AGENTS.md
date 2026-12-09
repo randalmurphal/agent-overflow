@@ -32,6 +32,13 @@ through `stores/layoutMode.svelte.ts`.
 
 ## Component and state boundaries
 
+- Imports point down the layers: `components/` → `stores/` → `transport/`.
+  `transport/` imports neither `stores/` nor `components/` and has no import
+  cycle; `stores/` does not import `components/`. A store that needs DOM work
+  takes it as a hook from the component that owns it (`BuiltinCommandHooks`,
+  `setWarmTerminalEvictor`). `utils/` imports of `stores/` and `components/`
+  are frozen per target and only shrink. `src/lib/architecture.test.ts`
+  enforces all of it, type-only imports included.
 - Reuse the primitives in `components/primitives/` for menus, popovers,
   dropdowns, drawers, and modals. `utils/popoverOwnership.ts` defines shared
   ownership and clipping behavior.

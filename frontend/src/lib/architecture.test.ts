@@ -98,6 +98,7 @@ const PROVIDER_UPDATES_STORE = 'lib/stores/providerUpdates.svelte.ts';
 const THREADS_STORE = 'lib/stores/threads.svelte.ts';
 const TRACKER_CONNECTIONS_STORE = 'lib/stores/trackerConnections.svelte.ts';
 const TRACKER_PROJECT_BOARDS_STORE = 'lib/stores/trackerProjectBoards.svelte.ts';
+const ATTACHMENT_TRANSFER = 'lib/transport/attachmentTransfer.ts';
 
 const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
   BrowserCompanionPaneAttach: owned(BROWSER_COMPANION_STORE, 'attachBrowserCompanion()'),
@@ -245,6 +246,13 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
   // answer, one save at a time.
   ProjectTrackerBoards: owned(TRACKER_PROJECT_BOARDS_STORE, 'HeldBoards.read()'),
   SetProjectTrackerBoards: owned(TRACKER_PROJECT_BOARDS_STORE, 'HeldBoards.save()'),
+  // A transfer ticket is single-use: the call that mints it spends it on
+  // the HTTP transfer, so only the transfer module mints one.
+  MintAttachmentUploadTicket: owned(ATTACHMENT_TRANSFER, 'uploadAttachmentBytes()'),
+  MintAttachmentDownloadTicket: owned(ATTACHMENT_TRANSFER, 'fetchAttachmentBytes()'),
+  MintDictationChunkTicket: owned(ATTACHMENT_TRANSFER, 'uploadDictationPiece()'),
+  MintTrackerAttachmentUploadTicket: owned(ATTACHMENT_TRANSFER, 'uploadTrackerAttachmentBytes()'),
+  MintTrackerAttachmentDownloadTicket: owned(ATTACHMENT_TRANSFER, 'fetchTrackerAttachmentBytes()'),
 };
 
 // Every home-routed browser binding the window can call, and how a call of
@@ -760,6 +768,10 @@ function resolveLocalModule(fromFile: string, specifier: string): string | null 
   } else {
     return null;
   }
+  return withoutModuleExtension(path);
+}
+
+function withoutModuleExtension(path: string): string {
   return path.replace(/\.svelte\.(ts|js)$/, '').replace(/\.(ts|js|svelte)$/, '');
 }
 
@@ -970,12 +982,15 @@ interface SourceAstScan {
   readonly reactiveCollectionFindings: string[];
   readonly discardedEffectRoots: string[];
   readonly wireSubscriptionCalls: string[];
+  /** Specifiers named in type position: `import('x').T`, `typeof import('x')`. */
+  readonly importTypeSpecifiers: string[];
 }
 
 function scanSourceAst(file: string, text: string): SourceAstScan {
   const reactiveCollectionFindings: string[] = [];
   const discardedEffectRoots: string[] = [];
   const wireSubscriptionCalls: string[] = [];
+  const importTypeSpecifiers: string[] = [];
 
   for (const code of scriptBlocksOf(file, text)) {
     const sf = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -994,6 +1009,9 @@ function scanSourceAst(file: string, text: string): SourceAstScan {
       }
     }
     const visit = (node: ts.Node): void => {
+      if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
+        importTypeSpecifiers.push(node.argument.literal.text);
+      }
       if (ts.isCallExpression(node)) {
         const callee = node.expression;
         if ((ts.isIdentifier(callee) && eventNames.has(callee.text))
@@ -1070,8 +1088,207 @@ function scanSourceAst(file: string, text: string): SourceAstScan {
     reactiveCollectionFindings,
     discardedEffectRoots,
     wireSubscriptionCalls,
+    importTypeSpecifiers,
   };
 }
+
+// ---------------------------------------------------------------------------
+// Rule: frontend layers point down, and lib/transport/ is acyclic.
+//
+// components/ -> stores/ -> transport/. A transport module that imports a
+// store drags store code into the eager `transport-vendor` chunk and lets
+// transport evaluation depend on store initialization; a store that imports
+// a component puts DOM and UI code behind state every surface reads. Both
+// are refused outright, with no allowlist to grandfather an exception.
+// Inside lib/transport/, every import form (runtime, type-only, re-export,
+// dynamic and `import('x').T`) is an edge and the graph must stay a DAG: a
+// type edge is a value edge one refactor away.
+//
+// lib/utils/ still reaches up into stores/ and components/. Those edges are
+// frozen per (file, target module) pair so none can be added or swapped for
+// another target; draining them is a separate change.
+const LIB_DIR = join(SRC_ROOT, 'lib');
+
+/** Where an import edge points: the scanned file when the module is one,
+ * else the extensionless `src/`-relative module path. */
+interface ModuleEdge {
+  readonly target: string;
+  /** The top-level directory under lib/ the target lives in, or null. */
+  readonly layer: string | null;
+}
+
+/** The lib/ layer of an absolute, extensionless module path. */
+function libLayerOf(module: string): string | null {
+  if (!module.startsWith(LIB_DIR + sep)) return null;
+  return module.slice(LIB_DIR.length + 1).split(sep)[0] ?? null;
+}
+
+/** Every local module `file` imports, one edge per import site, through every
+ * import form: static, type-only, side-effect, `export … from`, dynamic
+ * `import()` and the type-position `import('x').T`. */
+function moduleEdges(
+  file: string,
+  imports: readonly ParsedImport[],
+  importTypeSpecifiers: readonly string[],
+  fileOf: ReadonlyMap<string, string>,
+): ModuleEdge[] {
+  const edges: ModuleEdge[] = [];
+  for (const specifier of [...imports.map((entry) => entry.specifier), ...importTypeSpecifiers]) {
+    const module = resolveLocalModule(file, specifier);
+    if (module === null) continue;
+    edges.push({ target: fileOf.get(module) ?? repoPath(module), layer: libLayerOf(module) });
+  }
+  return edges;
+}
+
+/** Extensionless absolute module path → `src/`-relative file, for the files scanned. */
+function moduleFileIndex(files: readonly string[]): Map<string, string> {
+  const index = new Map<string, string>();
+  for (const file of files) index.set(withoutModuleExtension(file), repoPath(file));
+  return index;
+}
+
+/** The import cycles of `graph`: each strongly connected component with more
+ * than one module, or one module importing itself (Tarjan). */
+function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[][] {
+  const index = new Map<string, number>();
+  const low = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  const connect = (node: string): void => {
+    index.set(node, index.size);
+    low.set(node, index.get(node)!);
+    stack.push(node);
+    onStack.add(node);
+    for (const next of graph.get(node) ?? []) {
+      if (!index.has(next)) {
+        connect(next);
+        low.set(node, Math.min(low.get(node)!, low.get(next)!));
+      } else if (onStack.has(next)) {
+        low.set(node, Math.min(low.get(node)!, index.get(next)!));
+      }
+    }
+    if (low.get(node) !== index.get(node)) return;
+    const component: string[] = [];
+    let member: string;
+    do {
+      member = stack.pop()!;
+      onStack.delete(member);
+      component.push(member);
+    } while (member !== node);
+    if (component.length > 1 || graph.get(node)?.has(node)) cycles.push(component.sort());
+  };
+  for (const node of graph.keys()) if (!index.has(node)) connect(node);
+  return cycles;
+}
+
+// Frozen upward edges out of lib/utils/, keyed `${file}#${target}` with the
+// number of import statements. Shrink-only: lower or delete an entry when its
+// import goes.
+const UTIL_READS_STORE = 'util imports a store; move the code into that store or take the value as an argument';
+const UTIL_READS_COMPONENT = 'util imports a component module; move the shared code down into lib/utils/';
+const UTILS_TO_STORES_ALLOWLIST: Record<string, { count: number; reason: string }> = {
+  'lib/utils/activityRunSpans.ts#lib/stores/threadWindowDigest.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/agentStateLine.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/agentTray.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/agentTrayStops.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/agentTrayStops.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/attachmentPreview.svelte.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/browserTools.ts#lib/stores/transportStatus.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/ciLogFind.ts#lib/stores/ciLogBlocks.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/codexSubagentRuntime.ts#lib/stores/subagentProgress.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/compactHistoryBack.svelte.ts#lib/stores/layoutMode.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/diffSpanCache.svelte.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/diffSpanCache.svelte.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/externalLinks.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/externalLinks.ts#lib/stores/browserActions.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/externalLinks.ts#lib/stores/browserCompanion.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/externalLinks.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/fileSaveAction.ts#lib/stores/attachedBackends.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/forgeAttachmentActions.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/forgeAttachmentActions.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/forgeAttachmentCache.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/frontendErrorCapture.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/frontendErrorCapture.ts#lib/stores/transportStatus.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/highlightService.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/highlightService.ts#lib/stores/selectedBackend.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/idleCacheTrim.ts#lib/stores/codeSpanCache.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/idleMemoryTrim.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/idleMemoryTrim.ts#lib/stores/transportStatus.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/imageMenuActions.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/imageMenuActions.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/imageTiers.ts#lib/stores/layoutMode.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/itemProjectionSource.svelte.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/itemProjectionSource.svelte.ts#lib/stores/keyedSignalRegistry.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/localImageCache.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/longPressContextMenu.ts#lib/stores/layoutMode.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/markdownEnhance.ts#lib/stores/filePreviews.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/markdownEnhance.ts#lib/stores/openInEditor.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/markdownEnhance.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/mcpRowAction.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/memoryReport.ts#lib/stores/codeSpanCache.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/memoryReport.ts#lib/stores/liveCodeSpans.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/memoryReport.ts#lib/stores/panes.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/memoryReport.ts#lib/stores/proposedPlans.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/memoryReport.ts#lib/stores/threadItemCache.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/mergeDraftSnapshots.ts#lib/stores/composerDraftSnapshots.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/openFocusRequest.svelte.ts#lib/stores/panes.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/paneFindSeed.ts#lib/stores/paneFind.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/patchMemory.svelte.ts#lib/stores/layoutMode.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/payloadExpansion.svelte.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/persistedSpans.ts#lib/stores/codeSpanCache.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/planSaveDialog.svelte.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/planSaveDialog.svelte.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/previewLinkExtension.ts#lib/stores/devServers.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/attachedBackends.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/panes.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/sidebarEntryContinuity.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/thread.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/threadRowFrames.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/threadStatuses.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/threads.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/worktreeIntent.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/worktreeIntentMaterialize.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/proposedPlanImplementation.ts#lib/stores/worktreeRemoval.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/reducedMotion.ts#lib/stores/settings.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/reportedAction.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/repositoryImages.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/repositoryImages.ts#lib/stores/forgeFacts.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/revealDrainProbe.ts#lib/stores/panes.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/sendOptions.ts#lib/stores/composerDraftSnapshots.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/shellOutput.svelte.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/sidebarRowMetrics.ts#lib/stores/settings.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/sidebarTree.ts#lib/stores/threadStatuses.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/sidebarTreeView.ts#lib/stores/threadStatuses.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/stepBack.ts#lib/stores/companionPanes.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/stepBack.ts#lib/stores/layoutMode.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/stepBack.ts#lib/stores/paneBackSteps.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/stepBack.ts#lib/stores/panes.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/subagentEffort.ts#lib/stores/attachedBackends.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/subagentEffort.ts#lib/stores/providerModels.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/threadDragPayload.ts#lib/stores/paneLayout.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/threadStatusPill.ts#lib/stores/threadStatuses.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/trackerAttachments.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/trackerAttachments.ts#lib/stores/toast.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/trackerAttachments.ts#lib/stores/trackerTicket.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/trackerAttachments.ts#lib/stores/trackerTicketModel.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/uiRenderTrace.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/uiRenderTrace.ts#lib/stores/thread.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/uiRenderTrace.ts#lib/stores/threadStatuses.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/usageBuckets.ts#lib/stores/bindings.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/userMessageDraftSnapshot.ts#lib/stores/composerDraftSnapshots.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/workflowPlacement.ts#lib/stores/attachedBackends.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+  'lib/utils/zoom.ts#lib/stores/settings.svelte.ts': { count: 1, reason: UTIL_READS_STORE },
+};
+const UTILS_TO_COMPONENTS_ALLOWLIST: Record<string, { count: number; reason: string }> = {
+  'lib/utils/dashboardAmount.ts#lib/components/issues/boardFormat.ts': { count: 1, reason: UTIL_READS_COMPONENT },
+  'lib/utils/liveText.ts#lib/components/chat/tailWindow.ts': { count: 1, reason: UTIL_READS_COMPONENT },
+  'lib/utils/stepBack.ts#lib/components/terminal/terminalToggle.ts': { count: 1, reason: UTIL_READS_COMPONENT },
+  'lib/utils/trackerAttachments.ts#lib/components/chat/markdown/trackerMediaContext.ts': { count: 1, reason: UTIL_READS_COMPONENT },
+};
 
 describe('architecture', () => {
   // Each file's text is read, reduced to the facts the rules need, and
@@ -1092,9 +1309,110 @@ describe('architecture', () => {
       reactiveCollectionFindings: sourceAst.reactiveCollectionFindings,
       discardedEffectRoots: sourceAst.discardedEffectRoots,
       wireSubscriptionCalls: sourceAst.wireSubscriptionCalls,
+      importTypeSpecifiers: sourceAst.importTypeSpecifiers,
       namesDispatchRefusalText: DISPATCH_REFUSAL_TEXT.test(text),
       inStores: file.startsWith(STORES_DIR + sep),
     };
+  });
+
+  const moduleFiles = moduleFileIndex(sources.map((source) => source.file));
+  const edges = sources.map((source) => ({
+    source,
+    layer: libLayerOf(source.file),
+    edges: moduleEdges(source.file, source.imports, source.importTypeSpecifiers, moduleFiles),
+  }));
+  const layerImports = (from: string, to: string): string[] => edges
+    .filter((entry) => entry.layer === from)
+    .flatMap((entry) => entry.edges.filter((edge) => edge.layer === to).map((edge) => `${entry.source.path} -> ${edge.target}`));
+
+  it('keeps every frontend layer import pointing down', () => {
+    expect(edges.filter((entry) => entry.layer === 'transport').length).toBeGreaterThan(20);
+    expect(edges.filter((entry) => entry.layer === 'stores').length).toBeGreaterThan(50);
+    expect(layerImports('stores', 'transport').length).toBeGreaterThan(0);
+
+    expect(layerImports('transport', 'stores'), 'lib/transport/ imports lib/stores/. Pass the value in, or install a resolver from the store at load (transport/selectedRoute.ts).').toEqual([]);
+    expect(layerImports('transport', 'components'), 'lib/transport/ imports lib/components/.').toEqual([]);
+    expect(layerImports('stores', 'components'), 'lib/stores/ imports lib/components/. Move state or pure logic down out of components/, or take the UI capability as a hook.').toEqual([]);
+  });
+
+  it('keeps lib/transport/ acyclic over every import form', () => {
+    const graph = new Map<string, Set<string>>();
+    let edgeCount = 0;
+    for (const entry of edges) {
+      if (entry.layer !== 'transport') continue;
+      const targets = new Set(entry.edges.filter((edge) => edge.layer === 'transport').map((edge) => edge.target));
+      graph.set(entry.source.path, targets);
+      edgeCount += targets.size;
+    }
+    expect(graph.size).toBeGreaterThan(20);
+    expect(edgeCount).toBeGreaterThan(40);
+    expect(graph.get('lib/transport/wsClient.ts')?.has('lib/transport/authReason.ts')).toBe(true);
+
+    expect(
+      importCycles(graph).map((cycle) => cycle.join(' <-> ')),
+      'Import cycles inside lib/transport/. Move the shared declaration into the lower module.',
+    ).toEqual([]);
+  });
+
+  it('freezes the remaining lib/utils/ imports of stores/ and components/ per target module', () => {
+    const upward = (layer: string): Map<string, string[]> => {
+      const offenders = new Map<string, string[]>();
+      for (const entry of edges) {
+        if (entry.layer !== 'utils') continue;
+        for (const edge of entry.edges) {
+          if (edge.layer !== layer) continue;
+          const key = `${entry.source.path}#${edge.target}`;
+          offenders.set(key, [...(offenders.get(key) ?? []), `imports ${edge.target}`]);
+        }
+      }
+      return offenders;
+    };
+    expectSiteAllowlistExact(
+      upward('stores'),
+      UTILS_TO_STORES_ALLOWLIST,
+      'New lib/utils/ imports of lib/stores/.',
+      'A util is below the stores: take the value as an argument or move the code into the store that owns it.',
+    );
+    expectSiteAllowlistExact(
+      upward('components'),
+      UTILS_TO_COMPONENTS_ALLOWLIST,
+      'New lib/utils/ imports of lib/components/.',
+      'Move the shared logic down into lib/utils/ instead.',
+    );
+  });
+
+  it('reads every import form as a module edge and finds every cycle shape', () => {
+    const file = join(LIB_DIR, 'transport', 'probe.ts');
+    const text = [
+      "import { a } from './a';",
+      "import type { B } from './b';",
+      "import './c';",
+      "export { d } from './d';",
+      "export type { E } from './e';",
+      "export * from './f';",
+      "const g = () => import('./g');",
+      "let h: import('./h').H;",
+      "let i: typeof import('./i');",
+      "import { j } from '~/lib/stores/j';",
+      "import { k } from 'svelte';",
+    ].join('\n');
+    const found = moduleEdges(file, parseImports(text, file), scanSourceAst(file, text).importTypeSpecifiers, new Map());
+    expect(found.map((edge) => `${edge.layer}:${edge.target}`).sort()).toEqual([
+      'stores:lib/stores/j',
+      ...'abcdefghi'.split('').map((name) => `transport:lib/transport/${name}`),
+    ]);
+
+    const graph = (pairs: string): Map<string, Set<string>> => {
+      const out = new Map<string, Set<string>>();
+      for (const pair of pairs.split(' ')) {
+        const [from, to] = pair.split('>') as [string, string];
+        out.set(from, (out.get(from) ?? new Set()).add(to));
+        if (!out.has(to)) out.set(to, new Set());
+      }
+      return out;
+    };
+    expect(importCycles(graph('a>b b>c c>d'))).toEqual([]);
+    expect(importCycles(graph('a>b b>a c>d d>e e>c f>f g>h')).sort()).toEqual([['a', 'b'], ['c', 'd', 'e'], ['f']]);
   });
 
   it('keeps every entity-owned RPC with the store that owns it', () => {
