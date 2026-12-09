@@ -209,8 +209,9 @@ type fakeRunner struct {
 	dropSend map[string]bool
 	// steers records every Steer call; steerAnswer decides its delivery, and
 	// delivers live when unset.
-	steers      []steerCall
-	steerAnswer func(RunKey, GuidanceEntry) SteerDelivery
+	steers          []steerCall
+	steerAnswer     func(RunKey, GuidanceEntry) SteerDelivery
+	steerTurnAnswer func(RunKey) SteerTurn
 }
 
 type steerCall struct {
@@ -307,7 +308,18 @@ func (f *fakeRunner) StopForTakeover(_ context.Context, key RunKey) (json.RawMes
 	return append(json.RawMessage(nil), f.partials[runMapKey(key)]...), lookupByRun(f.stopErrs, key)
 }
 
-func (f *fakeRunner) Steer(_ context.Context, key RunKey, entry GuidanceEntry) SteerDelivery {
+func (f *fakeRunner) SteerTurn(key RunKey) SteerTurn {
+	f.mu.Lock()
+	answer := f.steerTurnAnswer
+	f.mu.Unlock()
+	if answer != nil {
+		return answer(key)
+	}
+	return SteerTurn{Key: key, Turn: 1}
+}
+
+func (f *fakeRunner) Steer(_ context.Context, turn SteerTurn, entry GuidanceEntry) SteerDelivery {
+	key := turn.Key
 	f.mu.Lock()
 	f.steers = append(f.steers, steerCall{key: key, entry: entry})
 	answer := f.steerAnswer

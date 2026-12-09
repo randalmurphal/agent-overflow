@@ -202,6 +202,7 @@ for (const provider of PROVIDERS) {
       'run_control',
       'run_amend',
       'run_guide',
+      'run_steer',
       'memory_list',
     ]);
     // The guide names only what the phase holds, and points its memory at

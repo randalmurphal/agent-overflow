@@ -375,3 +375,74 @@ func TestSteerReportsMixedOutcomesPerTarget(t *testing.T) {
 		t.Fatalf("report = %+v", report)
 	}
 }
+
+// A run that parked between the miss and the fallback is answered as parked:
+// the fallback never queues guidance onto a question or a gate, which wait
+// for run_resolve, not for an instruction.
+func TestSteerFallbackNeverQueuesOntoAParkThatHappenedMeanwhile(t *testing.T) {
+	cases := []struct {
+		name     string
+		workflow def.Workflow
+		park     func(*testing.T, *testHarness, string)
+		reason   Reason
+		question string
+	}{
+		{"question", guidanceWorkflow(), func(t *testing.T, h *testHarness, itemID string) {
+			h.runner.complete(t, itemID, Outcome{Kind: OutcomeQuestion, Envelope: questionEnvelope()})
+			if err := h.engine.Sync(); err != nil {
+				t.Fatal(err)
+			}
+		}, ReasonQuestion, "Need input"},
+		{"human gate", humanWorkflow(), func(t *testing.T, h *testHarness, itemID string) {
+			for step := 0; step < 2; step++ {
+				h.runner.complete(t, itemID, Outcome{Kind: OutcomeDone, Envelope: doneEnvelope(true)})
+				if err := h.engine.Sync(); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, ReasonGate, ""},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			h, itemID := startGuidedRun(t, test.workflow)
+			h.runner.steerAnswer = func(RunKey, GuidanceEntry) SteerDelivery {
+				test.park(t, h, itemID)
+				return SteerDelivery{Outcome: SteerMissedTurnEnded}
+			}
+			request := humanSteer("use the cache")
+			request.FallbackToGuide = true
+			report, err := h.engine.Steer(context.Background(), itemID, request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.Outcome != SteerParkedNeedsHuman || report.Guidance != nil || report.GuideError != "" ||
+				report.State != StateNeedsHuman || report.Reason != test.reason || report.Question != test.question ||
+				!strings.Contains(report.Targets[0].Detail, "run_resolve") {
+				t.Fatalf("report = %+v, want the park reported and nothing queued", report)
+			}
+			if rows := pendingGuidanceRows(t, h, itemID); len(rows) != 0 {
+				t.Fatalf("the fallback queued guidance onto a park: %+v", rows)
+			}
+			requireItemState(t, h.store, itemID, StateNeedsHuman, test.reason)
+		})
+	}
+}
+
+// The runner's plan-time answer decides a target the runner already knows it
+// cannot steer, and delivery is never attempted for it.
+func TestSteerTakesTheRunnersPlanTimeRefusal(t *testing.T) {
+	h, itemID := startGuidedRun(t, guidanceWorkflow())
+	h.runner.steerTurnAnswer = func(key RunKey) SteerTurn {
+		return SteerTurn{Key: key, Refused: SteerDelivery{Outcome: SteerNotSteerable, Detail: "between turns"}}
+	}
+	report, err := h.engine.Steer(context.Background(), itemID, humanSteer("now"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Outcome != SteerNotSteerable || report.Targets[0].Detail != "between turns" {
+		t.Fatalf("report = %+v", report)
+	}
+	if calls := h.runner.steerCalls(); len(calls) != 0 {
+		t.Fatalf("a refused target was delivered: %+v", calls)
+	}
+}

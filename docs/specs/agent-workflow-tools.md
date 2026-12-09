@@ -164,10 +164,10 @@ work before sending it again.
   | Outcome | Meaning |
   |---|---|
   | `delivered_live` | the running turn accepted the instruction |
-  | `missed_turn_ended` | the turn had ended; nothing was delivered |
+  | `missed_turn_ended` | the turn had ended, or was replaced by a retry or envelope-correction turn, before the steer reached it; nothing was delivered |
   | `queued_as_guide` | the turn had ended and `fallback_to_guide` queued the text as one `run_guide` entry |
-  | `parked_needs_human` | the run is parked; a gate or question takes `run_resolve`, and `question` carries a parked question's text |
-  | `not_steerable` | nothing here takes mid-turn input: a tool or call element, a remote element, a unit not started, a non-Codex provider, a turn between rungs of the retry ladder, a dead session, a takeover, a Codex review or compaction turn, or a finished run |
+  | `parked_needs_human` | the run is parked, including a park that came between a miss and its `fallback_to_guide`, which then queues nothing; a gate or question takes `run_resolve`, and `question` carries a parked question's text |
+  | `not_steerable` | nothing here takes mid-turn input: a tool or call element, a remote element, a unit not started, a Claude provider, a turn between rungs of the retry ladder, a dead session, a takeover, a Codex review or compaction turn, or a finished run |
   | `error` | the delivery failed, or was written and never acknowledged; `detail` says which |
 
   The report's `outcome` is the targets' shared outcome or `mixed`.

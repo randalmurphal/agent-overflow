@@ -38,6 +38,7 @@ export const ALL_WORKFLOW_TOOLS = [
   'run_control',
   'run_amend',
   'run_guide',
+  'run_steer',
   'run_resolve',
   'memory_add',
   'memory_list',

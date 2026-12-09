@@ -82,6 +82,15 @@ type steerPlanCommand struct {
 	result  *steerPlan
 	reply   chan response
 }
+
+// steerFallbackCommand queues a missed steer as guidance, or reports the park
+// that refuses it, in one turn of the loop.
+type steerFallbackCommand struct {
+	itemID  string
+	request SteerRequest
+	result  *steerFallbackResult
+	reply   chan response
+}
 type takeoverCommand struct {
 	itemID     string
 	parkedOnly bool
@@ -221,6 +230,9 @@ func (e *Engine) request(command any) error {
 		command.reply = reply
 		e.commands <- command
 	case steerPlanCommand:
+		command.reply = reply
+		e.commands <- command
+	case steerFallbackCommand:
 		command.reply = reply
 		e.commands <- command
 	case takeoverCommand:
@@ -388,10 +400,19 @@ func (e *Engine) loop() {
 			// the caller's, after this reply.
 			plan, planErr := e.planSteer(command.itemID, command.request)
 			if planErr == nil {
+				e.snapshotSteerTurns(&plan)
 				*command.result = plan
 			}
 			e.commandStarts = nil
 			command.reply <- response{err: planErr}
+		case steerFallbackCommand:
+			// Like guideCommand, it starts nothing.
+			result, fallbackErr := e.fallBackToGuide(command.itemID, command.request)
+			if fallbackErr == nil {
+				*command.result = result
+			}
+			e.commandStarts = nil
+			command.reply <- response{err: fallbackErr}
 		case takeoverCommand:
 			// A parked-only takeover runs no scheduler pass: it acts only on an
 			// attempt whose park already released its capacity.

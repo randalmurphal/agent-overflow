@@ -4,11 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
-	"agent-overflow/internal/itemmeta"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
@@ -93,14 +92,16 @@ func (a *App) workflowAgentSteerRun(ctx context.Context, input WorkflowAgentStee
 // steerWorkflowTurn writes content into the phase thread's running turn
 // through the provider's native mid-turn input, and never opens a turn.
 //
-// Only Codex is steered (workflowhost/steer.go says why the others are not),
-// and the check is repeated here so the door is correct for any caller. The
-// row follows the Codex steer shape the timeline already knows
-// (`RegisterPendingSteerSendWithExpectation`): persisted quietly at the active
-// turn under its client id, published when the provider echoes it, and
-// retired when the provider definitely refused it, so a steer that never
-// reached the turn leaves nothing in the thread.
-func (a *App) steerWorkflowTurn(ctx context.Context, threadID, content string) (err error) {
+// Codex `turn/steer` and the Antigravity (ACP) steer are the providers
+// steered (workflowhost/steer.go says why Claude is not); the check is
+// repeated here so the door is correct for any caller. The row is deferred
+// (`RegisterPendingDeferredSteerSendWithExpectation`): nothing is stored until
+// the provider's echo confirms the message, at the position the echo names,
+// so a steer that never reached the turn leaves no row to show on a reload or
+// to take back at boot. A definite refusal clears the correlation; an
+// unacknowledged write keeps it for the echo that may still come, and a
+// teardown without that echo drops it.
+func (a *App) steerWorkflowTurn(ctx context.Context, threadID, content string) error {
 	unlock, err := a.threadLocks().LockCtx(ctx, threadID)
 	if err != nil {
 		return fmt.Errorf("workflow steer: thread %s: %w", threadID, err)
@@ -113,11 +114,11 @@ func (a *App) steerWorkflowTurn(ctx context.Context, threadID, content string) (
 	if thread.Mode != threadmode.ModeWorkflow {
 		return fmt.Errorf("workflow steer: thread %s is not a workflow thread", threadID)
 	}
-	if thread.Provider != string(provider.Codex) {
+	if thread.Provider != string(provider.Codex) && thread.Provider != string(provider.Agy) {
 		return fmt.Errorf("%w: thread %s runs %s", workflowhost.ErrSteerUnsupported, threadID, thread.Provider)
 	}
 	sess, ok := a.sessionManager().get(threadID)
-	if !ok || sess.Codex == nil {
+	if !ok || (sess.Codex == nil && sess.ACP == nil) {
 		return workflowhost.ErrSteerNoSession
 	}
 	a.ensureTriageRouter()
@@ -133,58 +134,64 @@ func (a *App) steerWorkflowTurn(ctx context.Context, threadID, content string) (
 		unlockAllocation()
 		return workflowhost.ErrSteerNoActiveTurn
 	}
-	meta, err := itemmeta.SetPendingFlush("", true)
-	if err != nil {
-		unlockAllocation()
-		return fmt.Errorf("workflow steer: mark row unconfirmed: %w", err)
+	// Codex names the row by its client id; the Claude family and ACP echo
+	// a uuid the app mints (providerSendIdentity).
+	var sendUUID string
+	if sess.Codex == nil {
+		sendUUID = uuid.NewString()
 	}
 	now := time.Now().UnixMilli()
 	row := store.Item{
 		ID: "user:steer:" + uuid.NewString(), ThreadID: threadID, TurnIndex: active.TurnIndex,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: content, Meta: meta,
+		Kind: "user_text", Role: "user", Status: "completed", Summary: content,
 		CreatedAt: now, UpdatedAt: now,
 	}
-	if err := router.PersistItemQuiet(row, nil); err != nil {
-		unlockAllocation()
-		return fmt.Errorf("workflow steer: persist row: %w", err)
-	}
-	clientID, expect := providerSendIdentity(sess, row.ID, row.Meta, "")
-	router.RegisterPendingSteerSendWithExpectation(threadID, row.ID, active.TurnIndex, expect)
+	clientID, expect := providerSendIdentity(sess, row.ID, row.Meta, sendUUID)
+	router.RegisterPendingDeferredSteerSendWithExpectation(threadID, row, expect)
 	unlockAllocation()
 
 	sess.Liveness.BumpActivity(time.Now())
 	sendCtx, endSend := a.beginThreadSend(threadID)
 	steerCtx, cancel := context.WithCancel(sendCtx)
 	stopOnCaller := context.AfterFunc(ctx, cancel)
-	steerErr := sess.Codex.Steer(steerCtx, content, provider.SendOptions{
+	opts := provider.SendOptions{
 		InteractionMode:     provider.NormalizeInteractionMode(thread.Mode),
 		ClientUserMessageID: clientID,
-	})
+		UserMessageUUID:     sendUUID,
+	}
+	var steerErr error
+	if sess.Codex != nil {
+		steerErr = sess.Codex.Steer(steerCtx, content, opts)
+	} else {
+		steerErr = sess.ACP.Steer(steerCtx, content, opts)
+	}
 	stopOnCaller()
 	cancel()
 	endSend()
 	if steerErr == nil {
 		return nil
 	}
-	if codex.IsAmbiguousSteer(steerErr) {
-		// The frame reached Codex. Its echo may still name the row, so the
-		// row and its pending entry stay for it.
+	if steerWriteUnconfirmed(steerErr) {
+		// The frame reached the provider. Its echo may still confirm the
+		// message, so the correlation stays for it.
 		return fmt.Errorf("%w: %w", workflowhost.ErrSteerUnconfirmed, steerErr)
 	}
 	router.ClearPendingSendForFailure(threadID, row.ID)
-	if _, retireErr := a.store.RetireUndeliveredUserRow(threadID, row.ID); retireErr != nil {
-		// The steer's outcome stands; the unpublished row it leaves behind is
-		// reported here and on the result.
-		log.Printf("workflow steer: thread %s: retire the undelivered steer row %s: %v", threadID, row.ID, retireErr)
-		steerErr = errors.Join(steerErr, fmt.Errorf("retire the undelivered steer row %s: %w", row.ID, retireErr))
-	}
 	switch {
 	case codex.IsTurnNotSteerable(steerErr):
 		return fmt.Errorf("%w: %w", workflowhost.ErrSteerTurnNotSteerable, steerErr)
-	case codex.IsNoActiveTurnRace(steerErr):
+	case codex.IsNoActiveTurnRace(steerErr), errors.Is(steerErr, acp.ErrNoActiveTurn):
 		return fmt.Errorf("%w: %w", workflowhost.ErrSteerNoActiveTurn, steerErr)
-	case errors.Is(steerErr, codex.ErrSessionClosed):
+	case errors.Is(steerErr, codex.ErrSessionClosed), errors.Is(steerErr, acp.ErrSessionClosed):
 		return fmt.Errorf("%w: %w", workflowhost.ErrSteerNoSession, steerErr)
 	}
 	return fmt.Errorf("workflow steer: %w", steerErr)
+}
+
+// steerWriteUnconfirmed reports a steer written to the provider whose
+// acceptance is unknown: a Codex ACK that timed out, was cancelled, or was
+// cut off by the connection closing, and an ACP prompt written as its
+// session began closing.
+func steerWriteUnconfirmed(err error) bool {
+	return codex.IsAmbiguousSteer(err) || errors.Is(err, acp.ErrPromptUnconfirmed)
 }

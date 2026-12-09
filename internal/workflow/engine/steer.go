@@ -75,6 +75,19 @@ type SteerDelivery struct {
 	Detail string
 }
 
+// SteerTurn is the runner's snapshot of the turn an element is running,
+// taken in the command loop when the steer is planned. Turn is the runner's
+// own identity for that turn; delivery reaches it and no other, so an element
+// that rolled over to a new turn (a retry, an envelope correction) while
+// another target was being delivered is a miss, not a steer into a turn the
+// caller never saw. Refused carries the runner's answer when it already knows
+// no delivery is possible.
+type SteerTurn struct {
+	Key     RunKey
+	Turn    uint64
+	Refused SteerDelivery
+}
+
 // SteerTarget is one element the steer was aimed at and what happened to it.
 type SteerTarget struct {
 	PhaseID string       `json:"phaseId"`
@@ -124,6 +137,7 @@ type steerPlan struct {
 type steerPlanTarget struct {
 	key     RunKey
 	decided SteerDelivery
+	turn    SteerTurn
 }
 
 // Steer delivers one instruction to the turn or turns a running run has in
@@ -156,7 +170,7 @@ func (e *Engine) Steer(ctx context.Context, itemID string, request SteerRequest)
 	for _, target := range plan.targets {
 		delivery := target.decided
 		if delivery.Outcome == "" {
-			delivery = e.runner.Steer(ctx, target.key, report.Entry)
+			delivery = e.runner.Steer(ctx, target.turn, report.Entry)
 		}
 		if delivery.Outcome == SteerMissedTurnEnded {
 			missed = true
@@ -176,20 +190,65 @@ func (e *Engine) Steer(ctx context.Context, itemID string, request SteerRequest)
 // steerFallback queues the entry once for the run's next fresh phase entry
 // when any target missed its turn. One entry, however many units missed: the
 // slot is read once per phase entry and every unit of that entry renders it.
-// `Guide` re-reads the run under the command loop, so a run that parked or
-// ended since the plan is refused there and the misses stay misses.
+//
+// It is decided in one turn of the command loop against the run as it is
+// NOW: a run that parked since the plan (a question, a gate, any park) is
+// answered as parked and nothing is queued, because a steer never stands in
+// for the decision a park waits on; a run that ended is refused by `guide`
+// and the misses stay misses.
 func (e *Engine) steerFallback(itemID string, request SteerRequest, report *SteerReport) {
-	state, err := e.Guide(itemID, GuidanceDraft{Text: request.Text, By: request.By, ByRun: request.ByRun})
-	if err != nil {
+	result := &steerFallbackResult{}
+	if err := e.request(steerFallbackCommand{itemID: itemID, request: request, result: result}); err != nil {
 		report.GuideError = err.Error()
 		return
 	}
-	report.Guidance = &state
+	if result.parked != nil {
+		report.State, report.Reason = result.parked.report.State, result.parked.report.Reason
+		report.Question = result.parked.report.Question
+		parkedAs := result.parked.targets[0].decided
+		for index := range report.Targets {
+			if report.Targets[index].Outcome == SteerMissedTurnEnded {
+				report.Targets[index].Outcome = parkedAs.Outcome
+				report.Targets[index].Detail = parkedAs.Detail
+			}
+		}
+		return
+	}
+	report.Guidance = &result.guidance
 	for index := range report.Targets {
 		if report.Targets[index].Outcome == SteerMissedTurnEnded {
 			report.Targets[index].Outcome = SteerQueuedAsGuide
 		}
 	}
+}
+
+// steerFallbackResult is the loop's answer to a fallback: the slot after the
+// entry was queued, or the park that refused it.
+type steerFallbackResult struct {
+	guidance GuidanceState
+	parked   *steerPlan
+}
+
+// fallBackToGuide is the command-loop half of steerFallback.
+func (e *Engine) fallBackToGuide(itemID string, request SteerRequest) (steerFallbackResult, error) {
+	row, err := e.store.GetWorkItem(itemID)
+	if err != nil {
+		return steerFallbackResult{}, fmt.Errorf("steer run %q: %w", itemID, err)
+	}
+	if State(row.State) == StateNeedsHuman && Reason(row.Reason) != ReasonDisposition {
+		parked, err := e.planParkedSteer(steerPlan{report: SteerReport{
+			ItemID: itemID, State: State(row.State), Reason: Reason(row.Reason),
+		}})
+		if err != nil {
+			return steerFallbackResult{}, err
+		}
+		return steerFallbackResult{parked: &parked}, nil
+	}
+	state, err := e.guide(itemID, GuidanceDraft{Text: request.Text, By: request.By, ByRun: request.ByRun})
+	if err != nil {
+		return steerFallbackResult{}, err
+	}
+	return steerFallbackResult{guidance: state}, nil
 }
 
 func steerReportOutcome(targets []SteerTarget) SteerOutcome {
@@ -436,6 +495,22 @@ func (e *Engine) steerCurrentAttempt(itemID string) (string, int, error) {
 		return "", 0, nil
 	}
 	return current.PhaseID, current.Attempt, nil
+}
+
+// snapshotSteerTurns asks the runner, in the same turn of the loop that
+// chose the targets, which turn each one is running. A target the runner
+// already knows it cannot steer is decided here.
+func (e *Engine) snapshotSteerTurns(plan *steerPlan) {
+	for index := range plan.targets {
+		target := &plan.targets[index]
+		if target.decided.Outcome != "" {
+			continue
+		}
+		target.turn = e.runner.SteerTurn(target.key)
+		if target.turn.Refused.Outcome != "" {
+			target.decided = target.turn.Refused
+		}
+	}
 }
 
 func (p *steerPlan) decide(key RunKey, outcome SteerOutcome, detail string) {

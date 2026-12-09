@@ -348,6 +348,18 @@ func (r *Router) RegisterPendingSteerSendWithExpectation(threadID, aoItemID stri
 	r.registerPendingSend(threadID, aoItemID, turnIndex, "", 0, nil, nil, expect, sendShapeSteer, false)
 }
 
+// RegisterPendingDeferredSteerSendWithExpectation registers a mid-turn
+// steer whose row does not exist yet: item is persisted when the provider's
+// echo confirms it, at the position the echo names, exactly as a deferred
+// flush row is. Until then there is no row to show on a reload or to take
+// back at boot. It never opens a turn, and a teardown that finds it
+// unconfirmed drops it (takeUnconfirmedFlushSendsLocked): the message was
+// written by the app, not typed by the person, so it is never handed to the
+// composer.
+func (r *Router) RegisterPendingDeferredSteerSendWithExpectation(threadID string, item store.Item, expect PendingSendExpectation) {
+	r.registerPendingSend(threadID, item.ID, item.TurnIndex, "", 0, &item, nil, expect, sendShapeSteer, false)
+}
+
 // RegisterPendingFlushResendWithExpectation registers a fresh entry for
 // a flush row that is ALREADY persisted at its interrupt position: the
 // Codex post-interrupt re-send (app_session.go). It is the flush shape

@@ -793,7 +793,7 @@ func (s *Session) Steer(ctx context.Context, content string, opts provider.SendO
 
 func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.SendOptions, requireActiveTurn bool) error {
 	if s.closing.Load() {
-		return errors.New("acp: session is closed")
+		return ErrSessionClosed
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -802,7 +802,7 @@ func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.
 	s.questionActionMu.Lock()
 	defer s.questionActionMu.Unlock()
 	if s.closing.Load() {
-		return errors.New("acp: session is closed")
+		return ErrSessionClosed
 	}
 	if err := ctx.Err(); err != nil {
 		return err
@@ -841,7 +841,7 @@ func (s *Session) sendPrompt(ctx context.Context, content string, opts provider.
 		return errors.New("acp: cannot send empty prompt")
 	}
 
-	return s.dispatchPrompt(ctx, blocks, hasOutputSchema, strings.TrimSpace(opts.UserMessageUUID), content, true)
+	return s.dispatchPrompt(ctx, blocks, hasOutputSchema, strings.TrimSpace(opts.UserMessageUUID), content, true, requireActiveTurn)
 }
 
 func (s *Session) startPromptRequest(ctx context.Context, sessionID string, blocks []ContentBlock, onResponse func(rawLine []byte)) (func(context.Context) (json.RawMessage, error), error) {
@@ -1344,11 +1344,15 @@ func buildDetachedQuestionAnswers(questions []provider.UserInputQuestion, reply 
 	return answers
 }
 
-func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, hasOutputSchema bool, userMsgUUID, userContent string, detachQuestions bool) error {
+// requireActiveTurn is Steer's precondition, checked again under s.mu after
+// BeforePrompt: the turn sendPrompt saw open can end during that I/O, and a
+// steer admitted then would open a fresh turn of its own instead of joining
+// the one it was written for.
+func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, hasOutputSchema bool, userMsgUUID, userContent string, detachQuestions, requireActiveTurn bool) error {
 	s.mu.Lock()
 	if s.closing.Load() {
 		s.mu.Unlock()
-		return errors.New("acp: session is closed")
+		return ErrSessionClosed
 	}
 	sessionID := s.sessionID
 	s.mu.Unlock()
@@ -1389,11 +1393,15 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 	// prompt is admitted or written to the wire.
 	if s.closing.Load() {
 		s.mu.Unlock()
-		return errors.New("acp: session is closed")
+		return ErrSessionClosed
 	}
 	if err := ctx.Err(); err != nil {
 		s.mu.Unlock()
 		return err
+	}
+	if requireActiveTurn && (!s.turnOpen || s.cancelling) {
+		s.mu.Unlock()
+		return ErrNoActiveTurn
 	}
 	if detachQuestions && len(s.pendingToolQuestions) > 0 {
 		detachedQuestions = make(map[string]pendingToolQuestion, len(s.pendingToolQuestions))
@@ -1533,7 +1541,7 @@ func (s *Session) dispatchPrompt(ctx context.Context, blocks []ContentBlock, has
 		s.dropAdmittedPromptLocked()
 		s.mu.Unlock()
 		settleWire(nil)
-		return errors.New("acp: session is closed")
+		return fmt.Errorf("%w: %w", ErrPromptUnconfirmed, ErrSessionClosed)
 	}
 	return nil
 }

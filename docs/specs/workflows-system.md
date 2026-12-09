@@ -930,7 +930,8 @@ be guided directly (its row, its prompts, the same ownership truth as
 guidance names the run that wrote it.
 
 **Live steering reaches the turn in flight (D79).** `run_steer` hands one
-instruction to the provider turn a running run has open now, without
+instruction to the provider turn a running run has open now (Codex or
+Antigravity), without
 interrupting it and without a takeover: the turn takes it in through the
 provider's native mid-turn input and still ends with the phase's envelope, so
 the gate routes on that envelope as usual. The instruction is framed as an
@@ -948,15 +949,23 @@ a gate or question takes `run_resolve`), `not_steerable` (with the reason),
 or `error` (a failed or unacknowledged write, never reported as delivered).
 A fan-out has no single turn: the caller names units or asks for all running
 units, and a steer with neither is refused with the running units listed.
-Only Codex is steered, because `turn/steer` joins the turn it names and is
-refused once that turn ends. Claude Code runs stdin input it cannot drain
-mid-turn as a new turn after the result that carries the envelope, and the
-Antigravity steer can open a fresh turn when the running one closes during
-the call; either would leave a turn working on the phase thread after the
-attempt settled, so both report `not_steerable`. Tool, call and remote
-elements, a unit that has not started, a turn between retry-ladder rungs, a
-dead session, a takeover, and a Codex review or compaction turn report
-`not_steerable` too.
+Codex and Antigravity are steered: Codex `turn/steer` joins the turn it
+names and is refused once that turn ends, and the Antigravity steer is
+admitted only into a turn still open after its pre-prompt work and then holds
+that turn open until its own prompt ends, so the turn completes once, after
+the steer. Claude is not: Claude Code runs stdin input it cannot drain
+mid-turn as a new turn after the result that carries the envelope, which
+would leave a turn working on the phase thread after the attempt settled.
+Each target's turn is read when the steer is planned, and a target whose turn
+ended or was replaced (a retry, an envelope correction) before its delivery
+is a miss. A miss queued by `fallback_to_guide` is decided against the run as
+it is then: a run that parked meanwhile is reported parked and nothing is
+queued. The steer's row is written only when the provider's echo confirms
+it, so an unconfirmed steer is never in the thread's history, never
+returned to a composer, and is dropped by a session teardown. Tool, call and
+remote elements, a unit that has not started, a turn between retry-ladder
+rungs, a dead session, a takeover, and a Codex review or compaction turn
+report `not_steerable` too.
 
 **Sending a message takes over.** If the turn is **in-flight**, sending
 **interrupts it first** (forces it to yield); your messages then run as

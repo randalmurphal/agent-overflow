@@ -2990,23 +2990,41 @@ each pinned by an incident-replay test:
   with their status. A named unit that already ended is a miss; one not yet
   started is `not_steerable` (its prompt is composed).
 
-  **Codex only.** `turn/steer` carries `expectedTurnId` and is refused once
-  that turn ends, so delivery is bounded to the turn that was checked;
-  `ErrTurnNotSteerable` (review, compaction) is `not_steerable`, a
-  no-active-turn refusal is a miss, and an unacknowledged write is an
-  `error` that keeps the row for its echo. Claude Code drains stdin input
-  into a running turn only between model calls and otherwise runs it as a
-  new turn after the envelope's result; the Antigravity (ACP) steer checks
-  for an open turn and can then open a fresh one if the turn closed in
-  between. Either can leave a turn working on the phase thread after the
-  attempt settled, so both are refused rather than delivered with that
-  risk. Remote elements are refused: the hosted wire carries no steer.
+  **Codex and Antigravity.** `turn/steer` carries `expectedTurnId` and is
+  refused once that turn ends, so delivery is bounded to the turn that was
+  checked; `ErrTurnNotSteerable` (review, compaction) is `not_steerable`, a
+  no-active-turn refusal is a miss, and an unacknowledged write (an ACK
+  timeout or cancellation, or the connection closing after the frame was
+  written, `RequestConnClosedError`) is an `error` that keeps the
+  correlation for its echo. The ACP steer re-checks its open turn under the
+  session lock after `BeforePrompt`, in the critical section that admits the
+  prompt, so it can never open a fresh turn; once admitted it holds the turn
+  open until its own prompt ends, and the turn completes once, after the
+  steer, which is the completion the attempt settles on. A prompt written as
+  the session began closing is `ErrPromptUnconfirmed` (an `error`); a
+  refused one is `ErrSessionClosed` (`not_steerable`). Claude Code drains
+  stdin input into a running turn only between model calls and otherwise
+  runs it as a new turn after the envelope's result, which can leave a turn
+  working on the phase thread after the attempt settled, so it is refused.
+  Remote elements are refused: the hosted wire carries no steer.
 
-  **The row is the timeline's Codex steer shape.** Persisted quietly at the
-  running turn as `user:steer:<id>`, registered with
-  `RegisterPendingSteerSendWithExpectation` under its client id, published
-  by the provider's echo, and retired when the provider definitely refused
-  it. The message is `workflowrunner.SteerMessage`: the
-  `<operator-steer>` block with the same attribution and untrusted quoting
-  as the guidance block, plus the reminder that the turn still ends with
-  the phase's envelope.
+  **The planned turn, and nothing else.** `Runner.SteerTurn` reads each
+  target's `turnToken` on the command loop when the steer is planned; every
+  turn start draws a new token. A fan-out steer delivers unit by unit, so a
+  unit whose turn was replaced by a retry or an envelope correction while
+  an earlier unit's ACK was awaited is a miss, never a steer into the
+  replacement. `fallback_to_guide` runs in one turn of the loop against the
+  run as it is then: a run that parked meanwhile is answered
+  `parked_needs_human` with its question, and nothing is queued.
+
+  **The row exists only once confirmed.** The steer registers a deferred
+  pending send of shape steer
+  (`RegisterPendingDeferredSteerSendWithExpectation`), `user:steer:<id>`
+  at the running turn; the provider's echo writes the row where it names.
+  No unconfirmed row is ever in history, so a reload shows none and the
+  boot restore has none to hand to a composer; a definite refusal clears
+  the correlation, and a session teardown without the echo drops it rather
+  than giving it back (the app wrote it; it is not the person's text). The
+  message is `workflowrunner.SteerMessage`: the `<operator-steer>` block
+  with the same attribution and untrusted quoting as the guidance block,
+  plus the reminder that the turn still ends with the phase's envelope.

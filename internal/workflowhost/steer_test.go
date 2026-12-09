@@ -36,9 +36,11 @@ func recordSteers(h *observeHarness, answer error) chan steerSent {
 	return sent
 }
 
+// steer plans and delivers one steer the way the engine does: the turn is
+// read first, then delivered to.
 func (h *observeHarness) steer(text string) engine.SteerDelivery {
 	h.t.Helper()
-	return h.runner.Steer(context.Background(), h.attempt.key, steerEntry(text))
+	return h.runner.Steer(context.Background(), h.runner.SteerTurn(h.attempt.key), steerEntry(text))
 }
 
 func refuteSteerWritten(t *testing.T, sent chan steerSent, reason string) {
@@ -122,10 +124,11 @@ func TestWorkflowSteerRefusesStatesWithNoTurnToSteer(t *testing.T) {
 	}
 }
 
-// Claude's and Antigravity's mid-turn input can become a new turn after the
-// phase's envelope, so neither is written to.
+// Claude's mid-turn input can become a new turn after the phase's envelope,
+// so it is never written to; Codex and Antigravity take a steer bounded to
+// the running turn.
 func TestWorkflowSteerRefusesProvidersWithoutBoundedMidTurnInput(t *testing.T) {
-	for _, name := range []string{string(provider.Claude), string(provider.Agy), string(provider.ClaudeTUI)} {
+	for _, name := range []string{string(provider.Claude), string(provider.ClaudeTUI)} {
 		t.Run(name, func(t *testing.T) {
 			h := newObserveHarness(t, name)
 			sent := recordSteers(h, nil)
@@ -135,6 +138,17 @@ func TestWorkflowSteerRefusesProvidersWithoutBoundedMidTurnInput(t *testing.T) {
 				t.Fatalf("delivery = %+v, want not steerable naming the provider", delivery)
 			}
 			refuteSteerWritten(t, sent, name)
+		})
+	}
+	for _, name := range []string{string(provider.Codex), string(provider.Agy)} {
+		t.Run(name, func(t *testing.T) {
+			h := newObserveHarness(t, name)
+			sent := recordSteers(h, nil)
+			h.observe(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "turn-1"})
+			if delivery := h.steer("now"); delivery.Outcome != engine.SteerDeliveredLive {
+				t.Fatalf("delivery = %+v, want delivered", delivery)
+			}
+			<-sent
 		})
 	}
 }
@@ -268,9 +282,10 @@ func TestWorkflowSteerRechecksTheAttemptAfterTakingTheSendLock(t *testing.T) {
 	sent := recordSteers(h, nil)
 	h.observe(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "turn-1"})
 
+	turn := h.runner.SteerTurn(h.attempt.key)
 	h.attempt.sendMu.Lock()
 	delivered := make(chan engine.SteerDelivery, 1)
-	go func() { delivered <- h.steer("now") }()
+	go func() { delivered <- h.runner.Steer(context.Background(), turn, steerEntry("now")) }()
 	awaitSteerBlockedOnSendLock(t)
 	detachedAttempt(t, h)
 	h.attempt.sendMu.Unlock()
@@ -279,4 +294,136 @@ func TestWorkflowSteerRechecksTheAttemptAfterTakingTheSendLock(t *testing.T) {
 		t.Fatalf("delivery = %+v, want a miss for the attempt claimed meanwhile", delivery)
 	}
 	refuteSteerWritten(t, sent, "a steer into a claimed attempt")
+}
+
+// A fan-out steer delivers unit by unit. A unit whose planned turn ended and
+// was replaced (here by the retry ladder's resend) while an earlier unit's
+// steer waited on its ACK is a miss: the replacement turn is not the one the
+// steer was planned against.
+func TestWorkflowSteerIsAMissForATurnReplacedBeforeItsDelivery(t *testing.T) {
+	h := newObserveHarness(t, string(provider.Codex))
+	firstKey := engine.RunKey{ItemID: "item", PhaseID: "phase", Attempt: 1, UnitID: "u1"}
+	first := &workflowAttempt{
+		workflowCompletion: workflowCompletion{key: firstKey},
+		threadID:           "thread-u1", schema: h.attempt.schema, provider: string(provider.Codex),
+		phase: h.attempt.phase, complete: func(engine.Outcome) {}, unsubscribe: func() {},
+		currentPrompt: "run the unit", watchdog: 10 * time.Minute, backoff: h.attempt.backoff,
+	}
+	h.runner.mu.Lock()
+	h.runner.runs[workflowRunKey(firstKey)] = first
+	h.runner.mu.Unlock()
+	h.runner.observe(workflowRunKey(firstKey), provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "u1-turn"})
+	h.observe(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "turn-1"})
+
+	firstTurn := h.runner.SteerTurn(firstKey)
+	secondTurn := h.runner.SteerTurn(h.attempt.key)
+	if firstTurn.Refused.Outcome != "" || secondTurn.Refused.Outcome != "" || firstTurn.Turn == secondTurn.Turn {
+		t.Fatalf("planned turns = %+v / %+v", firstTurn, secondTurn)
+	}
+	entered, release := make(chan struct{}), make(chan struct{})
+	written := make(chan string, 4)
+	h.host.steer = func(_ context.Context, threadID, _ string) error {
+		if threadID == "thread-u1" {
+			close(entered)
+			<-release
+		}
+		written <- threadID
+		return nil
+	}
+	delivered := make(chan engine.SteerDelivery, 1)
+	go func() { delivered <- h.runner.Steer(context.Background(), firstTurn, steerEntry("now")) }()
+	<-entered
+
+	// The second unit's turn fails transiently and the ladder starts a new one.
+	h.driveToFirstBackoffRung()
+	h.fire(0)
+	h.awaitSend()
+	h.observe(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "turn-2"})
+
+	close(release)
+	if delivery := <-delivered; delivery.Outcome != engine.SteerDeliveredLive {
+		t.Fatalf("first unit = %+v, want delivered", delivery)
+	}
+	if threadID := <-written; threadID != "thread-u1" {
+		t.Fatalf("first write went to %q", threadID)
+	}
+	if delivery := h.runner.Steer(context.Background(), secondTurn, steerEntry("now")); delivery.Outcome != engine.SteerMissedTurnEnded {
+		t.Fatalf("second unit = %+v, want a miss for the replaced turn", delivery)
+	}
+	select {
+	case threadID := <-written:
+		t.Fatalf("the steer was written into the replacement turn on %q", threadID)
+	default:
+	}
+}
+
+// A stop that detaches the attempt while a steer is being written does not
+// interrupt ahead of the write: the steer holds the send lock, so the stop's
+// interrupt lands after it and ends whatever the steered input started. No
+// steered work outlives the attempt.
+func TestWorkflowStopInterruptsAfterASteerInFlight(t *testing.T) {
+	h, interrupted := newStopHarness(t)
+	h.observe(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "turn-1"})
+	entered, release := make(chan struct{}), make(chan struct{})
+	h.host.steer = func(context.Context, string, string) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	delivered := make(chan engine.SteerDelivery, 1)
+	go func() { delivered <- h.steer("now") }()
+	<-entered
+
+	if _, err := h.runner.Stop(context.Background(), h.attempt.key); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	select {
+	case threadID := <-interrupted:
+		t.Fatalf("the stop interrupted %q while the steer was still being written", threadID)
+	default:
+	}
+	close(release)
+	if delivery := <-delivered; delivery.Outcome != engine.SteerDeliveredLive {
+		t.Fatalf("delivery = %+v", delivery)
+	}
+	select {
+	case threadID := <-interrupted:
+		if threadID != "thread" {
+			t.Fatalf("interrupted %q, want the attempt's thread", threadID)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stop never interrupted the thread the steer was written into")
+	}
+}
+
+// The turn token says which turn was planned; it does not say the turn is
+// still steerable. A session that died, or a takeover that began, between the
+// plan and the delivery refuses the steer at delivery.
+func TestWorkflowSteerRechecksTheTurnsStateAtDelivery(t *testing.T) {
+	cases := map[string]func(*observeHarness){
+		"session died": func(h *observeHarness) {
+			h.observe(provider.ProviderEvent{Kind: provider.EventSessionStatus, Content: "error"})
+		},
+		"takeover began": func(h *observeHarness) {
+			h.runner.mu.Lock()
+			h.runner.takeovers["thread"] = workflowTakeover{itemID: "item", transitioning: true}
+			h.runner.mu.Unlock()
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			h := newObserveHarness(t, string(provider.Codex))
+			sent := recordSteers(h, nil)
+			h.observe(provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: "turn-1"})
+			turn := h.runner.SteerTurn(h.attempt.key)
+			if turn.Refused.Outcome != "" {
+				t.Fatalf("planned turn refused: %+v", turn)
+			}
+			change(h)
+			if delivery := h.runner.Steer(context.Background(), turn, steerEntry("now")); delivery.Outcome != engine.SteerNotSteerable {
+				t.Fatalf("delivery = %+v, want not steerable", delivery)
+			}
+			refuteSteerWritten(t, sent, name)
+		})
+	}
 }

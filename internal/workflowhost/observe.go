@@ -85,6 +85,7 @@ func (r *Runner) observe(runKey string, event provider.ProviderEvent) {
 			return
 		}
 		attempt.turnStarted = true
+		r.beginTurnLocked(attempt)
 		// Codex names every turn; Claude names none, which leaves this empty and
 		// the completion filter below inert for it. Assigned rather than merged so
 		// a turn start can never inherit the previous turn's identity.
