@@ -132,7 +132,11 @@ func TestTransferHistoryConflictCheckEndsAWaitForTheCandidateConnectionOnCancel(
 	if conn == nil {
 		t.FailNow()
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close held read connection: %v", err)
+		}
+	}()
 	waitfor.Until(t, "the last read to wait for the held connection", func() bool { return candidate.read.Stats().WaitCount > waits })
 	cancel()
 	select {
