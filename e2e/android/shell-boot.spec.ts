@@ -329,6 +329,18 @@ function fragmentOf(invite: PairingInvite): string {
 }
 
 /**
+ * Navigate the shell to a `#pair=` fragment and wait for the reload `main.ts`
+ * starts on `hashchange`. Issuing a second `page.reload()` right after `goto`
+ * races that in-flight navigation and aborts with `net::ERR_ABORTED`.
+ */
+async function openPairingFragment(page: Page, fragment: string): Promise<void> {
+  await Promise.all([
+    page.waitForEvent('load'),
+    page.goto(`${SHELL_ORIGIN}/${fragment}`),
+  ]);
+}
+
+/**
  * The window Android currently gives focus to, as `dumpsys` names it.
  *
  * Used to know when the platform's credential prompt is actually up. The
@@ -528,14 +540,13 @@ test('the shell boots at its own origin, pairs, unlocks, and navigates', async (
   // its first request. That contract is what makes this navigation the
   // whole setup: no QR camera, no typed link, and no test-only door.
   //
-  // The goto is a same-document hash change (the activity is already at
-  // this origin), so the reload is what actually runs `main.ts` again
-  // with the hash present. Both lines are load-bearing.
+  // The goto changes the hash on the shell's own origin, and `main.ts`'s
+  // `hashchange` listener reloads the document so `mountApp` runs fresh with
+  // the `#pair=` fragment present.
   const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
   const privatePairing = JSON.parse(Buffer.from(fragmentOf(invite).slice(6), 'base64url').toString('utf8')) as { certFingerprint?: string; backendId: string };
   expect(privatePairing.certFingerprint, 'the native path must verify the real private certificate').toMatch(/^sha256:[0-9a-f]{64}$/);
-  await page.goto(SHELL_ORIGIN + '/' + fragmentOf(invite));
-  await page.reload();
+  await openPairingFragment(page, fragmentOf(invite));
 
   // --- 1. The bundle booted under the fixed origin ---------------------
   // The agreement `mobile/capacitor.config.ts` and
@@ -885,8 +896,7 @@ test('new pairings preserve a legacy first computer and removing it preserves th
   async function pair(computer: HarnessApp): Promise<string> {
     const invite = await computer.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
     const payload = JSON.parse(Buffer.from(fragmentOf(invite).slice(6), 'base64url').toString('utf8')) as { backendId: string };
-    await page.goto(SHELL_ORIGIN + '/' + fragmentOf(invite));
-    await page.reload();
+    await openPairingFragment(page, fragmentOf(invite));
     await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
     await page.getByRole('button', { name: 'Pair', exact: true }).click();
     const verification = page.getByLabel('Verification number');
@@ -978,24 +988,125 @@ test('new pairings preserve a legacy first computer and removing it preserves th
     expect(await page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('agent-overflow:backendEndpoints')!)))).toEqual([secondId]);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(size);
     await expect(page.getByTestId('transport-status-banner')).toBeHidden();
-    // With the old HOME slot gone, shortcut loading and editing must still
-    // work locally. A new boot cannot depend on the removed computer.
-    await settings('Keybindings');
-    const shortcut = page.getByTestId('keybinding-row-palette.open');
-    await expect(shortcut).toBeVisible();
-    await shortcut.getByRole('button', { name: /^Clear the/ }).click();
-    await expect(shortcut.getByRole('button', { name: 'Unbound', exact: true })).toBeVisible();
+    // Desktop-only sections stay hidden on the phone shell, and editing a
+    // phone-local setting after the old HOME slot is gone must persist
+    // locally without touching the remaining paired computer.
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
+    await expect(page.getByRole('tab', { name: 'Keybindings', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('tab', { name: 'Editor', exact: true })).toHaveCount(0);
+    await page.getByRole('tab', { name: 'Typography', exact: true }).click();
+    const fontAfterRemove = page.getByTestId('settings-font-size');
+    await expect(fontAfterRemove).toBeVisible();
+    await fontAfterRemove.selectOption('19');
+    const updatedSize = await page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
+    expect(updatedSize).not.toBe(size);
     await page.reload();
     await expect(lock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
     await passCredentialPrompt(device, lock);
-    await settings('Keybindings');
-    await expect(shortcut.getByRole('button', { name: 'Unbound', exact: true })).toBeVisible();
-    const hostShortcuts = await second.rpc<{ bindings: Array<{ defaultId: string; key: string }> }>('GetKeybindings');
-    expect(hostShortcuts.bindings.find((row) => row.defaultId === 'palette.open')?.key).toBe('mod+shift+k');
-    await expect(page.getByText('Failed to load keybindings', { exact: true })).toHaveCount(0);
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(updatedSize);
+    const hostSettings = await second.rpc<{ fontSize: number }>('GetSettings');
+    expect(hostSettings.fontSize).toBe(13);
   } finally {
     await run(adbPath(), ['-s', device.serial(), 'reverse', '--remove', `tcp:${port}`]).catch(() => undefined);
     await second.close();
+  }
+});
+
+test('ApkUpdate plugin registers, opens install settings, and renders unified phone Updates and Computers', async ({
+  device,
+  harness,
+  page,
+}) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{
+      name: 'apk-update-smoke',
+      repo: { commits: [{ files: { 'README.md': 'ok' } }] },
+      threads: [{ title: 'ApkUpdate thread', turns: [{ userText: 'hi', items: [{ kind: 'assistant_text', summary: 'ok' }] }] }],
+    }],
+  });
+  const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
+  await openPairingFragment(page, fragmentOf(invite));
+  await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
+  await page.getByRole('button', { name: 'Pair', exact: true }).click();
+  const shown = page.getByLabel('Verification number');
+  await expect(shown).toBeVisible();
+  await confirmOnHost(harness, ((await shown.textContent()) ?? '').trim());
+  const lock = page.getByTestId('app-lock');
+  await expect(lock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
+  await passCredentialPrompt(device, lock);
+  await expect(page.getByTestId('thread-row').filter({ hasText: 'ApkUpdate thread' })).toBeVisible({ timeout: PAIRED_MOUNT_MS });
+
+  // 1. ApkUpdate plugin is registered and reports real package metadata.
+  const before = await page.evaluate(async () => {
+    const plugin = (window as Window & {
+      Capacitor?: {
+        Plugins?: {
+          ApkUpdate?: {
+            state: () => Promise<{ phase: string; versionCode: number; versionName: string; canRequestInstalls: boolean }>;
+          };
+        };
+      };
+    }).Capacitor?.Plugins?.ApkUpdate;
+    return plugin ? await plugin.state() : null;
+  });
+  expect(before, 'ApkUpdate plugin must register in Capacitor').not.toBeNull();
+  expect(before!.phase).toBe('idle');
+  expect(before!.versionCode).toBeGreaterThan(0);
+  expect(before!.versionName).not.toBe('');
+  expect(before!.canRequestInstalls).toBe(false);
+
+  // 2. openInstallSettings launches Android's "Install unknown apps" screen
+  //    and resolves cleanly when the user returns.
+  const settingsReturn = page.evaluate(async () => {
+    const plugin = (window as Window & {
+      Capacitor?: {
+        Plugins?: {
+          ApkUpdate?: { openInstallSettings: () => Promise<{ canRequestInstalls: boolean }> };
+        };
+      };
+    }).Capacitor!.Plugins!.ApkUpdate!;
+    return await plugin.openInstallSettings();
+  });
+  await expect.poll(async () => focusedWindow(device), {
+    message: 'openInstallSettings must open Android Settings over the app',
+    timeout: 15_000,
+  }).not.toContain(SHELL_PACKAGE);
+  await pressBack(device);
+  const returned = await settingsReturn;
+  expect(returned.canRequestInstalls).toBe(false);
+
+  // 3. Unified Settings -> Updates shows PhoneUpdateCard ("This phone")
+  //    without the pre-plugin fallback, and Devices -> Computers renders
+  //    the expandable ComputerRow with Connection details & Change address.
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await page.getByRole('tab', { name: 'Updates', exact: true }).click();
+  await expect(page.getByText('This phone', { exact: true })).toBeVisible();
+  await expect(page.getByText('This app cannot update itself.')).toHaveCount(0);
+  await page.getByTestId('settings-page-back').click();
+  await page.getByRole('tab', { name: 'Computers', exact: true }).click();
+  const row = page.getByTestId('attached-machine');
+  await row.getByTestId('computer-row-toggle').click();
+  await expect(row.getByRole('button', { name: 'Access & network →' })).toBeVisible();
+  await row.getByText('Connection details', { exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Check now' })).toBeVisible();
+  await row.getByRole('button', { name: 'Check now' }).click();
+  await expect(row).toContainText('In use');
+  await row.getByText('More options', { exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Remove', exact: true })).toBeVisible();
+
+  // 4. Granting REQUEST_INSTALL_PACKAGES flips canRequestInstalls to true.
+  //    Done last because revoking it in `finally` makes Android kill the app.
+  await device.shell(`appops set ${SHELL_PACKAGE} REQUEST_INSTALL_PACKAGES allow`);
+  try {
+    const granted = await page.evaluate(async () => {
+      const plugin = (window as Window & {
+        Capacitor?: { Plugins?: { ApkUpdate?: { state: () => Promise<{ canRequestInstalls: boolean }> } } };
+      }).Capacitor!.Plugins!.ApkUpdate!;
+      return await plugin.state();
+    });
+    expect(granted.canRequestInstalls).toBe(true);
+  } finally {
+    await device.shell(`appops set ${SHELL_PACKAGE} REQUEST_INSTALL_PACKAGES default`);
   }
 });
 
@@ -1003,8 +1114,7 @@ test('a private certificate mismatch refuses pairing before credentials cross', 
   const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
   const payload = JSON.parse(Buffer.from(fragmentOf(invite).slice(6), 'base64url').toString('utf8'));
   payload.certFingerprint = `sha256:${'0'.repeat(64)}`;
-  await page.goto(`${SHELL_ORIGIN}/#pair=${Buffer.from(JSON.stringify(payload)).toString('base64url')}`);
-  await page.reload();
+  await openPairingFragment(page, `#pair=${Buffer.from(JSON.stringify(payload)).toString('base64url')}`);
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByRole('button', { name: 'Pair', exact: true }).click();
   await expect(page.getByText(/certificate could not be verified/)).toBeVisible();
@@ -1059,8 +1169,7 @@ test('the shell stages a bundle, boots on it, and refuses a damaged one', async 
   // sit on the first-run screen until the watchdog rolled the bundle
   // back.
   const appInvite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
-  await page.goto(SHELL_ORIGIN + '/' + fragmentOf(appInvite));
-  await page.reload();
+  await openPairingFragment(page, fragmentOf(appInvite));
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByLabel('Device name').fill('Emulator shell');
   await page.getByRole('button', { name: 'Pair' }).click();
@@ -1310,8 +1419,7 @@ test('a notification tap opens its thread after the lock is answered', async ({
   expect(tappedThreadId, 'the fixture must seed a second, distinct thread').toBeTruthy();
 
   const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
-  await page.goto(SHELL_ORIGIN + '/' + fragmentOf(invite));
-  await page.reload();
+  await openPairingFragment(page, fragmentOf(invite));
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByLabel('Device name').fill('Emulator shell');
   await page.getByRole('button', { name: 'Pair' }).click();
@@ -1457,12 +1565,11 @@ test('read-aloud reads a reply through the phone’s text-to-speech', async ({ d
   });
 
   const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
-  await page.goto(SHELL_ORIGIN + '/' + fragmentOf(invite));
   expect(await page.evaluate(() => 'speechSynthesis' in window), 'the WebView must still lack speechSynthesis').toBe(false);
   // Read-aloud is off until turned on; this device's preference lives in
   // frontend storage.
   await page.evaluate(() => localStorage.setItem('agent-overflow:frontend:readAloud', JSON.stringify({ enabled: true })));
-  await page.reload();
+  await openPairingFragment(page, fragmentOf(invite));
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByLabel('Device name').fill('Emulator shell');
   await page.getByRole('button', { name: 'Pair' }).click();
@@ -1583,8 +1690,7 @@ test('a real push crosses Google and lands in the tray', async ({ device, harnes
   // is what registers: `PushPlugin.getToken()` only answers on a build
   // whose FirebaseApp initialised.
   const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
-  await page.goto(SHELL_ORIGIN + '/' + fragmentOf(invite));
-  await page.reload();
+  await openPairingFragment(page, fragmentOf(invite));
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByLabel('Device name').fill('Real push phone');
   await page.getByRole('button', { name: 'Pair' }).click();
@@ -1748,8 +1854,7 @@ test('dictation records through the phone’s microphone once Android allows it'
   await harness.rpc('UpdateSettings', { dictationSubscriptionEnabled: true, dictationAPIEnabled: false });
 
   const invite = await harness.rpc<PairingInvite>('MintDevicePairing', 'phone', 'full');
-  await page.goto(SHELL_ORIGIN + '/' + fragmentOf(invite));
-  await page.reload();
+  await openPairingFragment(page, fragmentOf(invite));
   await expect(page.getByRole('heading', { name: 'Pair this device' })).toBeVisible();
   await page.getByLabel('Device name').fill('Emulator shell');
   await page.getByRole('button', { name: 'Pair' }).click();
