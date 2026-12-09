@@ -7,7 +7,7 @@ import (
 )
 
 func BenchmarkSearchGlobalItemHitsHeavySummaries(b *testing.B) {
-	s, err := New(newTestStorePath(b))
+	s, err := seededTestTemplate.open(b.Context(), newTestStorePath(b))
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -383,9 +383,9 @@ func mergeTitleFirst(titleHits, itemHits []ThreadMessageHit, limit int) []Thread
 }
 
 // globalItemCandidatesSQL selects the ranked (thread, source, rowid) candidates
-// for searchGlobalItemHits without carrying i.summary into any temporary index
-// or ORDER BY sorter. Querying the four logical timeline arms directly from
-// eligible_threads also avoids SQLite building an automatic covering index over
+// for searchGlobalItemHits without carrying items.summary into any temporary
+// index or ORDER BY sorter. Querying the four logical timeline arms directly
+// from eligible_threads avoids SQLite building an automatic covering index over
 // timeline_items and skips scanning items / import_history_items for fork or
 // import arms when no forks or import chunks exist.
 func globalItemCandidatesSQL(paused string, limit int) string {
@@ -399,60 +399,36 @@ func globalItemCandidatesSQL(paused string, limit int) string {
 		SELECT thread_id, title, provider, ownership_epoch, src, src_rowid
 		FROM (
 			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
-				0 AS src, i.rowid AS src_rowid, i.created_at AS created_at
+				0 AS src, items.rowid AS src_rowid, items.created_at AS created_at
 			FROM eligible_threads t
-			CROSS JOIN items i ON i.thread_id = t.id
-			WHERE LOWER(i.summary) LIKE ` + pat + ` ESCAPE '\'
+			CROSS JOIN items ON items.thread_id = t.id
+			WHERE LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
 			UNION ALL
 			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
-				1 AS src, i.rowid AS src_rowid, i.created_at AS created_at
+				1 AS src, items.rowid AS src_rowid, items.created_at AS created_at
 			FROM eligible_threads t
 			CROSS JOIN thread_import_chunks refs ON refs.thread_id = t.id
-			CROSS JOIN import_history_items i ON i.chunk_id = refs.chunk_id
-			WHERE LOWER(i.summary) LIKE ` + pat + ` ESCAPE '\'
-				AND NOT EXISTS (
-					SELECT 1 FROM thread_import_item_overrides o
-					WHERE o.thread_id = refs.thread_id AND o.item_id = i.id
-				)
+			CROSS JOIN import_history_items items ON items.chunk_id = refs.chunk_id
+			WHERE LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
+				AND ` + importedNotOverridden + `
 			UNION ALL
 			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
-				0 AS src, i.rowid AS src_rowid, i.created_at AS created_at
+				0 AS src, items.rowid AS src_rowid, items.created_at AS created_at
 			FROM eligible_threads t
 			CROSS JOIN thread_fork_lineage l ON l.thread_id = t.id
-			CROSS JOIN items i ON i.thread_id = l.ancestor_id
-			WHERE (i.turn_index, i.item_index) < (l.cut_turn_index, l.cut_item_index)
-				AND LOWER(i.summary) LIKE ` + pat + ` ESCAPE '\'
-				AND NOT EXISTS (
-					SELECT 1 FROM thread_fork_hidden hidden
-					WHERE hidden.thread_id = l.thread_id AND hidden.item_id = i.id
-				)
-				AND NOT EXISTS (
-					SELECT 1 FROM thread_fork_lineage nearer
-					JOIN thread_fork_hidden hidden ON hidden.thread_id = nearer.ancestor_id AND hidden.item_id = i.id
-					WHERE nearer.thread_id = l.thread_id AND nearer.depth < l.depth
-				)
+			CROSS JOIN items ON items.thread_id = l.ancestor_id
+			WHERE ` + inheritedItemVisibleSQL + `
+				AND LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
 			UNION ALL
 			SELECT t.id AS thread_id, t.title AS title, t.provider AS provider, t.ownership_epoch AS ownership_epoch,
-				1 AS src, i.rowid AS src_rowid, i.created_at AS created_at
+				1 AS src, items.rowid AS src_rowid, items.created_at AS created_at
 			FROM eligible_threads t
 			CROSS JOIN thread_fork_lineage l ON l.thread_id = t.id
 			CROSS JOIN thread_import_chunks refs ON refs.thread_id = l.ancestor_id
-			CROSS JOIN import_history_items i ON i.chunk_id = refs.chunk_id
-			WHERE (i.turn_index, i.item_index) < (l.cut_turn_index, l.cut_item_index)
-				AND LOWER(i.summary) LIKE ` + pat + ` ESCAPE '\'
-				AND NOT EXISTS (
-					SELECT 1 FROM thread_import_item_overrides o
-					WHERE o.thread_id = refs.thread_id AND o.item_id = i.id
-				)
-				AND NOT EXISTS (
-					SELECT 1 FROM thread_fork_hidden hidden
-					WHERE hidden.thread_id = l.thread_id AND hidden.item_id = i.id
-				)
-				AND NOT EXISTS (
-					SELECT 1 FROM thread_fork_lineage nearer
-					JOIN thread_fork_hidden hidden ON hidden.thread_id = nearer.ancestor_id AND hidden.item_id = i.id
-					WHERE nearer.thread_id = l.thread_id AND nearer.depth < l.depth
-				)
+			CROSS JOIN import_history_items items ON items.chunk_id = refs.chunk_id
+			WHERE ` + importedNotOverridden + `
+				AND ` + inheritedItemVisibleSQL + `
+				AND LOWER(items.summary) LIKE ` + pat + ` ESCAPE '\'
 		)
 		ORDER BY created_at DESC
 		` + limitSuffix(limit)

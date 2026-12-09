@@ -742,8 +742,29 @@ func TestSearchGlobalItemHitsQueryPlan(t *testing.T) {
 	if strings.Contains(joined1, "AUTOMATIC") {
 		t.Fatalf("phase 1 built an automatic index:\n%s", joined1)
 	}
-	if strings.Contains(joined1, "SCAN items") || strings.Contains(joined1, "SCAN import_history_items") {
-		t.Fatalf("phase 1 performed an unindexed table scan:\n%s", joined1)
+	// Only the outer thread driver (threads, materialized CTE t) and the
+	// compound subquery wrapper may use SCAN; every item, chunk-ref, and
+	// lineage access must be an indexed SEARCH regardless of table alias.
+	var threadItemSearches, chunkItemSearches int
+	for _, detail := range phase1Plan {
+		if strings.HasPrefix(detail, "SCAN ") {
+			allowed := detail == "SCAN threads" || detail == "SCAN t" || strings.HasPrefix(detail, "SCAN (subquery-")
+			if !allowed {
+				t.Fatalf("phase 1 performed an unexpected table scan %q:\n%s", detail, joined1)
+			}
+		}
+		if strings.HasPrefix(detail, "SEARCH items USING INDEX ") {
+			switch {
+			case strings.Contains(detail, "(thread_id=?"):
+				threadItemSearches++
+			case strings.Contains(detail, "(chunk_id=?"):
+				chunkItemSearches++
+			}
+		}
+	}
+	if threadItemSearches != 2 || chunkItemSearches != 2 {
+		t.Fatalf("phase 1 indexed item searches = (%d thread_id, %d chunk_id), want (2, 2):\n%s",
+			threadItemSearches, chunkItemSearches, joined1)
 	}
 
 	// Phase 2 must fetch winning rows directly by INTEGER PRIMARY KEY rowid.

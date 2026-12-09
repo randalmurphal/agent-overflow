@@ -2,6 +2,13 @@
 // Use of this source code is governed by a BSD-style
 // license that can be found in the LICENSE file.
 
+// Local patch on top of upstream modernc.org/memory v1.12.1.
+// Upstream issue: https://gitlab.com/cznic/memory/-/work_items/6
+// Local changes: global hotBytes budget across size classes (with immediate
+// decommit of regions > hotBytes), RequestIdleTrim epoch hook in release, and
+// hiLive reset in Trim. Remove this vendored copy once upstream adopts these
+// changes and Darwin MADV_FREE_REUSABLE / MADV_FREE_REUSE.
+
 // Package memory implements a memory allocator.
 //
 // # Build status
@@ -327,11 +334,11 @@ func (a *Allocator) release(p uintptr /* *page */) error {
 	return a.unmap(p)
 }
 
-// hotBytes is how much of the retained pool stays committed globally across
-// all size classes combined. Keeping a global cap rather than per-class 4 MiB
-// prevents multi-class SQLite workloads from hoarding 24-52+ MiB hot while
-// keeping active working sets (especially 64 KiB slabs) completely hot.
-// Regions larger than hotBytes are decommitted immediately on retain.
+// hotBytes caps committed pooled bytes globally across all size classes
+// combined (LRU by class). Regions larger than hotBytes are decommitted
+// immediately on retain, and retaining a 4 MiB region evicts older classes'
+// hot sets; this trades occasional recommits on rare multi-MiB buffers to
+// avoid 28-52+ MiB of permanent per-class hoarding across SQLite workloads.
 const hotBytes = 4 << 20
 
 func (a *Allocator) touchHotClass(size int) {
@@ -371,10 +378,10 @@ func (a *Allocator) retain(p uintptr, size int) {
 	a.hotSize += size
 	a.touchHotClass(size)
 
-	// Keep the newest hotBytes worth of pooled regions committed across all
-	// size classes combined. When the global hot budget is exceeded, decommit
-	// the oldest hot region from the least-recently-used class (breaking ties
-	// toward larger regions so 64 KiB slabs stay hot longest).
+	// Keep at most hotBytes worth of pooled regions committed across all size
+	// classes combined. When over budget, decommit the oldest hot region from
+	// the least-recently-used class (hotSeq is strictly monotonic, so every
+	// active class has a unique seq).
 	for a.hotSize > hotBytes {
 		victimSize := 0
 		var victimSeq uint64
@@ -383,7 +390,7 @@ func (a *Allocator) retain(p uintptr, size int) {
 				continue
 			}
 			seq := a.hotUse[sz]
-			if victimSize == 0 || seq < victimSeq || (seq == victimSeq && sz > victimSize) {
+			if victimSize == 0 || seq < victimSeq {
 				victimSize = sz
 				victimSeq = seq
 			}

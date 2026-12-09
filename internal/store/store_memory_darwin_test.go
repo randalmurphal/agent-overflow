@@ -182,10 +182,9 @@ func TestStoreSQLiteBurstReleasesDarwinPhysFootprint(t *testing.T) {
 // held without it. The writer's cache_size is raised so the page cache
 // holds the whole burst: at the production size it holds fewer pages, not
 // different ones. The rows fit in their pages because SQLite reads
-// overflow pages from the file around the page cache. The first burst in a
-// process grows modernc.org/memory's per-size-class pools, which it keeps
-// by design, so the test measures from the state one burst and release
-// leave.
+// overflow pages from the file around the page cache. One warm-up burst and
+// release establishes steady-state process baseline (SQLite schema/template
+// structures) before measuring the repeated-burst cycle.
 //
 // Do not mark t.Parallel: phys_footprint measures the whole test process.
 func TestReleaseIdleMemoryReturnsDarwinPhysFootprint(t *testing.T) {

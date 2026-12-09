@@ -29,9 +29,10 @@ import (
 // activity since the previous one, and a second call with no activity
 // between finalizes them too. Then PRAGMA shrink_memory on the writer frees
 // the unpinned pages of the page cache, and trimSQLiteAllocator trims
-// modernc.org/memory's retained empty regions back to the OS. modernc.org/sqlite
-// builds SQLite with SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages
-// share one cache and the pragma frees the read connections' unpinned pages too.
+// modernc.org/memory's retained empty regions back to the OS process-wide
+// under modernc.org/libc's allocator lock. modernc.org/sqlite builds SQLite
+// with SQLITE_ENABLE_MEMORY_MANAGEMENT, so all connections' pages share one
+// cache and the pragma frees the read connections' unpinned pages too.
 //
 // A store whose file a restore or the incremental-vacuum conversion owns is
 // not idle; the call then trims nothing and returns nil.

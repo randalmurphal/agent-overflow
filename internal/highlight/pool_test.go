@@ -127,6 +127,19 @@ func TestOversizedParsesAreNotPooled(t *testing.T) {
 	if parserPool.len() == 0 || queryCursorPool.len() == 0 {
 		t.Fatalf("a small injection in an oversized patch hunk pooled %d parsers and %d query cursors, want both pooled", parserPool.len(), queryCursorPool.len())
 	}
+
+	// Same for collectInjectionsBounded on a small injected tree that itself
+	// has an injection query (HTML inside an oversized Markdown document):
+	// querying injections on the small HTML tree must clamp to root's span
+	// instead of retiring its cursor on len(src).
+	drainPools()
+	htmlDoc := strings.Repeat("\n", maxPooledSourceBytes+1) + "```html\n<p>hi</p>\n```\n"
+	if res := Highlight(LangMarkdown, []byte(htmlDoc)); res.Incomplete {
+		t.Fatal("the nested markdown/html parse did not complete")
+	}
+	if parserPool.len() == 0 || queryCursorPool.len() == 0 {
+		t.Fatalf("a small nested injection in a large document pooled %d parsers and %d query cursors, want both pooled", parserPool.len(), queryCursorPool.len())
+	}
 }
 
 // An idlePool closes what it cannot hold and, on drain, everything idle.
