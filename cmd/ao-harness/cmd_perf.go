@@ -229,12 +229,15 @@ type perfSample struct {
 	AtMs    int64 `json:"atMs"`
 	Seq     int   `json:"seq"`
 	Backend struct {
-		HeapBytes            uint64 `json:"heapBytes"`
-		Goroutines           int    `json:"goroutines"`
-		RSSBytes             uint64 `json:"rssBytes"`
-		ChildrenRSSBytes     uint64 `json:"childrenRssBytes"`
-		RSSAvailable         bool   `json:"rssAvailable"`
-		WebviewRSSMeasurable bool   `json:"webviewRssMeasurable"`
+		HeapBytes        uint64 `json:"heapBytes"`
+		Goroutines       int    `json:"goroutines"`
+		RSSBytes         uint64 `json:"rssBytes"`
+		ChildrenRSSBytes uint64 `json:"childrenRssBytes"`
+		// ChildrenFootprintBytes is zero, printed "-", where no footprint
+		// is measured (everywhere but macOS).
+		ChildrenFootprintBytes uint64 `json:"childrenFootprintBytes"`
+		RSSAvailable           bool   `json:"rssAvailable"`
+		WebviewRSSMeasurable   bool   `json:"webviewRssMeasurable"`
 	} `json:"backend"`
 	Frontend *struct {
 		FPS               float64  `json:"fps"`
@@ -315,8 +318,8 @@ func perfWatch(e *env, args []string) error {
 // two busy columns are this window's mean and worst, which is everything a
 // per-sample line can honestly claim.
 func perfWatchHeader() string {
-	return fmt.Sprintf("%-6s %-6s %6s %8s %6s %8s %8s %9s %8s %9s %9s",
-		"SEQ", "AT", "FPS", "MAXMS", "LONG", "BUSYAVG", "BUSYMAX", "JSHEAP", "DOM", "GOHEAP", "WEBVIEW")
+	return fmt.Sprintf("%-6s %-6s %6s %8s %6s %8s %8s %9s %8s %9s %9s %9s",
+		"SEQ", "AT", "FPS", "MAXMS", "LONG", "BUSYAVG", "BUSYMAX", "JSHEAP", "DOM", "GOHEAP", "WEBVIEW", "WEBVIEWFP")
 }
 
 func (e *env) printPerfSample(ev harnessclient.Event) error {
@@ -379,11 +382,12 @@ func (e *env) printPerfSample(ev harnessclient.Event) error {
 		busyAvg = busyCell(front.BusyTicks, front.MeanBusyMs)
 		busyMax = busyCell(front.BusyTicks, front.MaxBusyMs)
 	}
-	e.printf("%-6d %-6s %6s %8s %6s %8s %8s %9s %8s %9s %9s\n",
+	e.printf("%-6d %-6s %6s %8s %6s %8s %8s %9s %8s %9s %9s %9s\n",
 		sample.Seq, at, fps, maxFrame, long,
 		busyAvg, busyMax,
 		jsHeap, dom,
-		humanBytes(sample.Backend.HeapBytes), webviewRSSCell(sample.Backend.WebviewRSSMeasurable, sample.Backend.ChildrenRSSBytes))
+		humanBytes(sample.Backend.HeapBytes), webviewRSSCell(sample.Backend.WebviewRSSMeasurable, sample.Backend.ChildrenRSSBytes),
+		webviewRSSCell(sample.Backend.WebviewRSSMeasurable, sample.Backend.ChildrenFootprintBytes))
 	if sample.FrontendError != "" {
 		return fmt.Errorf("perf frontend collection failed: %s", sample.FrontendError)
 	}

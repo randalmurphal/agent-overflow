@@ -107,8 +107,9 @@ type stmtCacheStats struct {
 	// entries is how many compiled statements the pool's caches hold.
 	entries atomic.Int64
 	// hits counts runs of a cached statement; misses counts runs of a
-	// cacheable statement that compiled, on first use, after an eviction,
-	// or because the cached copy was busy.
+	// cacheable statement the cache could not serve: first use, after an
+	// eviction, or because the cached copy was busy. A miss is counted
+	// before the compile, so one whose compile failed counts too.
 	hits   atomic.Uint64
 	misses atomic.Uint64
 }

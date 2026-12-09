@@ -148,6 +148,23 @@ type perfBackendReport struct {
 	// leaves RSS where it was.
 	FootprintBytes        perfSeries `json:"footprintBytes"`
 	WebviewFootprintBytes perfSeries `json:"webviewFootprintBytes"`
+	HeapGoalBytes         perfSeries `json:"heapGoalBytes"`
+	HighlightCacheBytes   perfSeries `json:"highlightCacheBytes"`
+	// Store is the run's last reading of the store's pools.
+	Store *perfStoreReport `json:"store,omitempty"`
+}
+
+type perfStoreReport struct {
+	Writer perfPoolReport `json:"writer"`
+	Reader perfPoolReport `json:"reader"`
+}
+
+type perfPoolReport struct {
+	OpenConns        int    `json:"openConns"`
+	InUse            int    `json:"inUse"`
+	CachedStatements int64  `json:"cachedStatements"`
+	StatementHits    uint64 `json:"statementHits"`
+	StatementMisses  uint64 `json:"statementMisses"`
 }
 
 type perfReport struct {

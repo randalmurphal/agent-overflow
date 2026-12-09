@@ -216,8 +216,10 @@ func TestDarwinFootprintDropsAfterReusableWhileRSSStays(t *testing.T) {
 	if reusable.FootprintBytes+moved > touched.FootprintBytes {
 		t.Fatalf("footprint did not drop after MADV_FREE_REUSABLE: touched=%d reusable=%d", touched.FootprintBytes, reusable.FootprintBytes)
 	}
+	// Under memory pressure the OS may reclaim the reusable pages at once,
+	// and then RSS drops too and cannot tell the two readings apart.
 	if reusable.RSSBytes+(size-moved) < touched.RSSBytes {
-		t.Fatalf("RSS dropped with the footprint, so the pages were reclaimed and the test proves nothing: touched=%d reusable=%d", touched.RSSBytes, reusable.RSSBytes)
+		t.Skipf("the OS reclaimed the reusable pages (RSS %d -> %d), so RSS and footprint cannot be told apart on this run", touched.RSSBytes, reusable.RSSBytes)
 	}
 }
 

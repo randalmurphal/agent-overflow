@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -830,5 +831,53 @@ func TestAggregateBenchMetricsReadsFootprint(t *testing.T) {
 		if _, ok := agg[name]; ok {
 			t.Errorf("%s should be absent: no sample carried it", name)
 		}
+	}
+}
+
+func TestRenderPerfReportShowsFootprintAndCachesOnlyWhenMeasured(t *testing.T) {
+	output := renderPerfReport(perfReport{Backend: perfBackendReport{
+		RSSBytes:       perfSeries{Count: 1, Max: 100 << 20},
+		FootprintBytes: perfSeries{Count: 1, Max: 60 << 20},
+		HeapGoalBytes:  perfSeries{Count: 1, Max: 8 << 20},
+		Store: &perfStoreReport{
+			Writer: perfPoolReport{OpenConns: 1, CachedStatements: 40, StatementHits: 3, StatementMisses: 1},
+			Reader: perfPoolReport{OpenConns: 2, CachedStatements: 12},
+		},
+	}})
+	for _, want := range []string{
+		"footprint max " + humanBytes(60<<20) + "; webview footprint max -",
+		"go heap goal max " + humanBytes(8<<20) + "; highlight max -",
+		"writer 1 conns, 40 stmts, 75% hits; reader 2 conns, 12 stmts, - hits",
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("missing %q in:\n%s", want, output)
+		}
+	}
+	bare := renderPerfReport(perfReport{Backend: perfBackendReport{RSSBytes: perfSeries{Count: 1, Max: 100 << 20}}})
+	if strings.Contains(bare, "footprint") || strings.Contains(bare, "caches") {
+		t.Errorf("unmeasured footprint or caches rendered:\n%s", bare)
+	}
+}
+
+func TestPerfWatchPrintsWebviewFootprintOnlyWhenMeasured(t *testing.T) {
+	line := func(backend string) string {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		e := &env{stdout: &stdout, stderr: &stderr, format: "text"}
+		data := `{"seq":1,"atMs":1000,"backend":` + backend + `,"frontend":{"meters":[]}}`
+		if err := e.printPerfSample(harnessclient.Event{Channel: "harness:perf", Seq: 1, Data: json.RawMessage(data)}); err != nil {
+			t.Fatal(err)
+		}
+		fields := strings.Fields(stdout.String())
+		if want := len(strings.Fields(perfWatchHeader())); len(fields) != want {
+			t.Fatalf("line %q has %d cells, header has %d", stdout.String(), len(fields), want)
+		}
+		return fields[len(fields)-1]
+	}
+	if got := line(`{"heapBytes":1,"webviewRssMeasurable":true,"childrenRssBytes":2097152,"childrenFootprintBytes":1048576}`); got != humanBytes(1<<20) {
+		t.Errorf("webview footprint cell = %q, want %q", got, humanBytes(1<<20))
+	}
+	if got := line(`{"heapBytes":1,"webviewRssMeasurable":true,"childrenRssBytes":2097152}`); got != "-" {
+		t.Errorf("unmeasured webview footprint cell = %q, want -", got)
 	}
 }

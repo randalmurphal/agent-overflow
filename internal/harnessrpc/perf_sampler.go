@@ -137,8 +137,10 @@ var harnessPerfMetricNames = []string{
 }
 
 // sampleHarnessPerfBackend reads the Go runtime, the process tree and the
-// App's own caches. Every read is a snapshot of counters their owners keep
-// anyway, so a perf run adds nothing to the paths it measures.
+// App's own caches. The caches' figures are counters their owners keep
+// anyway, so a perf run adds no work to the paths it measures. Reading the
+// highlight cache creates the App's lazy highlight service on a run that
+// has not highlighted anything yet, an empty cache.
 func (h *Harness) sampleHarnessPerfBackend(prefixes []string) harnessPerfBackendSample {
 	samples := make([]metrics.Sample, len(harnessPerfMetricNames))
 	for i, name := range harnessPerfMetricNames {
