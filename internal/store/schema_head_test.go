@@ -180,7 +180,11 @@ func renderHeadSchema(t *testing.T, db *sql.DB) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			t.Errorf("close rows: %v", closeErr)
+		}
+	}()
 	separator := "\n"
 	for rows.Next() {
 		var v int
@@ -229,7 +233,11 @@ func masterObjects(t *testing.T, db *sql.DB) []masterObject {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			t.Errorf("close rows: %v", closeErr)
+		}
+	}()
 	var out []masterObject
 	for rows.Next() {
 		var o masterObject
@@ -274,7 +282,11 @@ func queryRows(t *testing.T, db *sql.DB, query string) [][]string {
 	if err != nil {
 		t.Fatalf("%s: %v", query, err)
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			t.Errorf("close rows: %v", closeErr)
+		}
+	}()
 	columns, err := rows.Columns()
 	if err != nil {
 		t.Fatal(err)
