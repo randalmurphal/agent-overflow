@@ -291,12 +291,54 @@ func TestBackgroundWakeHandoffLifecycle(t *testing.T) {
 		}
 	})
 
+	t.Run("codex in-turn subagent completion does not stage post-turn handoff lease", func(t *testing.T) {
+		router, st, _ := newTestRouter(t)
+		createCodexBackgroundTestThread(t, st, "t-codex-mid")
+		router.SetBackgroundWakeHandoffDelayForTest(30 * time.Second)
+		router.MarkThreadActive("t-codex-mid", "tok-cxm")
+
+		seedOpenTurn(t, router, st, "t-codex-mid", 0)
+		spawnMeta := buildSpawnAgentMeta(t, "child-mid", "running")
+		for _, kind := range []provider.EventKind{provider.EventToolStart, provider.EventToolComplete} {
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: kind, ThreadID: "t-codex-mid", ItemID: "spawn-mid",
+				ItemType: "collab_agent", TurnID: "turn-0", Meta: spawnMeta,
+				SessionToken: "tok-cxm", Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("spawn %s: %v", kind, err)
+			}
+		}
+		// Subagent notification lands WHILE turn 0 is still open (delivered into the open turn).
+		notifMeta, _ := json.Marshal(map[string]any{
+			"agent_path": "child-mid",
+			"status":     "completed",
+		})
+		if err := router.Handle(provider.ProviderEvent{
+			Kind:         provider.EventSubagentNotification,
+			ThreadID:     "t-codex-mid",
+			Meta:         notifMeta,
+			SessionToken: "tok-cxm",
+			Timestamp:    time.Now(),
+		}); err != nil {
+			t.Fatalf("handle codex mid-turn subagent notification: %v", err)
+		}
+		if err := router.Handle(provider.ProviderEvent{
+			Kind: provider.EventTurnComplete, ThreadID: "t-codex-mid", SessionToken: "tok-cxm",
+			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}, Timestamp: time.Now(),
+		}); err != nil {
+			t.Fatalf("turn 0 complete: %v", err)
+		}
+		if router.HasPendingBackgroundWake("t-codex-mid") {
+			t.Fatal("Codex mid-turn subagent completion must not arm a post-turn handoff lease")
+		}
+	})
+
 	t.Run("clear process schedule cancels handoff lease", func(t *testing.T) {
 		router, st, _ := newTestRouter(t)
 		createTestThread(t, st, "t-clear")
 		router.SetBackgroundWakeHandoffDelayForTest(2 * time.Second)
 		router.MarkThreadActive("t-clear", "tok-clear")
-		router.noteBackgroundCompletion("t-clear", "tok-clear", "task-1", "Bash: sleep 1")
+		router.noteBackgroundCompletion("t-clear", "tok-clear", "task-1", "Bash: sleep 1", true)
 		if !router.HasPendingBackgroundWake("t-clear") {
 			t.Fatal("expected handoff armed")
 		}
@@ -310,6 +352,14 @@ func TestBackgroundWakeHandoffLifecycle(t *testing.T) {
 func TestSessionTimerTransitionsEmitScheduleChanges(t *testing.T) {
 	t.Parallel()
 	changed := make(chan string, 16)
+	awaitChange := func(label string) {
+		t.Helper()
+		select {
+		case <-changed:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("timed out waiting for SessionScheduleChanged (%s)", label)
+		}
+	}
 	router, st, _ := newTestRouterWith(t, storetest.Clone(t), RouterConfig{
 		SessionScheduleChanged: func(id string) {
 			select {
@@ -329,17 +379,8 @@ func TestSessionTimerTransitionsEmitScheduleChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle wakeup: %v", err)
 	}
-	select {
-	case <-changed:
-	case <-time.After(time.Second):
-		t.Fatal("expected SessionScheduleChanged on wakeup set")
-	}
-	// Wait for lapse timer.
-	select {
-	case <-changed:
-	case <-time.After(2 * time.Second):
-		t.Fatal("expected SessionScheduleChanged when wakeup lapses")
-	}
+	awaitChange("wakeup set")
+	awaitChange("wakeup lapse")
 	if timers := router.LiveSessionTimers("t-sched", time.Now()); len(timers) != 0 {
 		t.Fatalf("LiveSessionTimers after lapse = %+v, want empty (no reaper grace)", timers)
 	}
@@ -352,17 +393,13 @@ func TestSessionTimerTransitionsEmitScheduleChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle past wakeup: %v", err)
 	}
-	<-changed
+	awaitChange("past wakeup set")
 	if err := router.Handle(provider.ProviderEvent{
 		Kind: provider.EventTurnStart, ThreadID: "t-sched", TurnIndex: 0, SessionToken: "tok-1", Timestamp: time.Now(),
 	}); err != nil {
 		t.Fatalf("handle wake turn start: %v", err)
 	}
-	select {
-	case <-changed:
-	case <-time.After(time.Second):
-		t.Fatal("expected SessionScheduleChanged when due wakeup clears on turn open")
-	}
+	awaitChange("due wakeup cleared on turn open")
 	if _, ok := router.PendingWakeupAt("t-sched"); ok {
 		t.Fatal("expected PendingWakeupAt cleared once due wake turn opened")
 	}
@@ -382,17 +419,13 @@ func TestSessionTimerTransitionsEmitScheduleChanges(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("handle cron: %v", err)
 	}
-	<-changed
+	awaitChange("cron set")
 	timers := router.LiveSessionTimers("t-sched", time.Now())
 	if len(timers) != 1 || timers[0].NextAt != matchAt {
 		t.Fatalf("LiveSessionTimers = %+v, want NextAt=%d (MatchUnixMs, not FireByUnixMs=%d)", timers, matchAt, fireBy)
 	}
 	router.MarkThreadActive("t-sched", "tok-2")
-	select {
-	case <-changed:
-	case <-time.After(time.Second):
-		t.Fatal("expected SessionScheduleChanged when MarkThreadActive drops timers on session replacement")
-	}
+	awaitChange("session replacement drop")
 	if timers := router.LiveSessionTimers("t-sched", time.Now()); len(timers) != 0 {
 		t.Fatalf("LiveSessionTimers after replacement = %+v, want empty", timers)
 	}

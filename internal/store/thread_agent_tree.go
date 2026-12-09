@@ -441,11 +441,11 @@ func (s *Store) CountThreadBackgroundTrayExtras(threadID string) (int, error) {
 
 const hasTurnNonUserItemsSQL = `SELECT EXISTS(
 	SELECT 1 FROM items INDEXED BY idx_items_thread_turn_item_unique
-	 WHERE thread_id = ?1 AND turn_index = ?2 AND role <> 'user'
+	 WHERE thread_id = ?1 AND turn_index = ?2 AND (role = 'assistant' OR kind = 'error')
 )`
 
 // HasTurnNonUserItems reports whether turnIndex of threadID holds any persisted
-// item whose role is not "user" (assistant text, thinking, tool calls, errors).
+// assistant or error item (ignoring user messages and system notifications).
 func (s *Store) HasTurnNonUserItems(threadID string, turnIndex int) (bool, error) {
 	var exists bool
 	if err := s.reader().QueryRow(hasTurnNonUserItemsSQL, threadID, turnIndex).Scan(&exists); err != nil {

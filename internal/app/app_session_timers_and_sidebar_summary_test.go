@@ -269,9 +269,13 @@ func TestSidebarSummaryCombinesOpenWorkersAndBackgroundTrayItems(t *testing.T) {
 		t.Fatalf("summary(other) = %+v, want Open=2 Background=2", summary)
 	}
 
-	// 3. Live summary-only emission: repeated running progress frames for an
-	//    already-known launch emit nothing; a count decrease (N -> 0) emits
-	//    one SummaryOnly=true frame, and repeated 0 observations emit nothing.
+	// 3. Live summary-only emission:
+	//    - EventScheduledJobs above already broadcast the initial SummaryOnly frame at count=4.
+	//    - Repeated running progress frames for an already-known launch emit nothing.
+	//    - Clearing the session timer (4 -> 3) broadcasts one SummaryOnly frame even if a
+	//      client reads GetThreadWorkerSummary first (reads never suppress broadcasts).
+	//    - Repeated zero observations on an idle thread emit nothing after the initial record.
+	f.app.threadRequestsWG.Wait()
 	summaryFrames := func() []ThreadAgentRowChange {
 		f.bus.mu.Lock()
 		defer f.bus.mu.Unlock()
@@ -286,45 +290,65 @@ func TestSidebarSummaryCombinesOpenWorkersAndBackgroundTrayItems(t *testing.T) {
 		}
 		return out
 	}
+	if initial := summaryFrames(); len(initial) == 0 || !initial[len(initial)-1].SummaryOnly {
+		t.Fatalf("expected EventScheduledJobs to emit initial SummaryOnly frame, got %+v", initial)
+	}
 
-	// Warmed at 4 by ListThreadWorkerSummaries above; same running launch
-	// updating progress must NOT emit any frame.
-	beforeFrames := len(summaryFrames())
+	// Running progress ticks at the same count (4) must NOT emit another frame.
+	beforeProgress := len(summaryFrames())
 	runningRow := store.Item{ID: "toolu-bg-1", ThreadID: thread.ID, Status: "running"}
 	f.app.noteBackgroundTrayLiveness(triage.BackgroundTrayEvent{
 		ThreadID: thread.ID, LaunchIDs: []string{"toolu-bg-1"}, Rows: []store.Item{runningRow},
 	})
+	f.app.noteBackgroundTrayLiveness(triage.BackgroundTrayEvent{
+		ThreadID: thread.ID, LaunchIDs: []string{"toolu-bg-1"}, Rows: []store.Item{runningRow},
+	})
 	f.app.threadRequestsWG.Wait()
-	if got := len(summaryFrames()) - beforeFrames; got != 0 {
-		t.Fatalf("unchanged background count emitted %d frames, want 0", got)
+	if got := len(summaryFrames()) - beforeProgress; got != 0 {
+		t.Fatalf("repeated running progress tick at unchanged count emitted %d frames, want 0", got)
 	}
 
-	// Decrease count from 4 -> 3 by settling the session timer; must emit one SummaryOnly frame.
+	// Decrease count from 4 -> 3 by clearing the session timer; even if one
+	// client reads GetThreadWorkerSummary before the drain publishes, the
+	// broadcast still fires once for all other clients.
 	beforeDecrease := len(summaryFrames())
 	f.app.triageRouter().ClearProcessSchedule(thread.ID)
+	if _, err := f.app.GetThreadWorkerSummary(t.Context(), thread.ID); err != nil {
+		t.Fatalf("GetThreadWorkerSummary during decrease: %v", err)
+	}
 	f.app.threadRequestsWG.Wait()
 	decFrames := summaryFrames()[beforeDecrease:]
 	if len(decFrames) != 1 || !decFrames[0].SummaryOnly {
 		t.Fatalf("count decrease 4 -> 3 emitted %+v, want 1 SummaryOnly frame", decFrames)
 	}
 
-	// Repeated zero observation on an idle thread emits nothing.
+	// Idle thread with 0 background items: first observation records 0 once,
+	// subsequent zero observations emit nothing.
 	idleThread, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
 	if err != nil {
 		t.Fatalf("create idle thread: %v", err)
 	}
-	f.app.noteBackgroundSummaryChanged(idleThread.ID)
-	f.app.threadRequestsWG.Wait()
-	f.app.noteBackgroundSummaryChanged(idleThread.ID)
-	f.app.threadRequestsWG.Wait()
-	f.bus.mu.Lock()
-	for _, ev := range f.bus.all {
-		if ev.Name == eventchan.ThreadAgentRowsChanged.String() {
-			if change, ok := ev.Data.(ThreadAgentRowChange); ok && change.ThreadID == idleThread.ID {
-				f.bus.mu.Unlock()
-				t.Fatalf("idle thread with 0 background items emitted unexpected frame: %+v", change)
+	countIdleFrames := func() int {
+		f.bus.mu.Lock()
+		defer f.bus.mu.Unlock()
+		n := 0
+		for _, ev := range f.bus.all {
+			if ev.Name == eventchan.ThreadAgentRowsChanged.String() {
+				if change, ok := ev.Data.(ThreadAgentRowChange); ok && change.ThreadID == idleThread.ID {
+					n++
+				}
 			}
 		}
+		return n
 	}
-	f.bus.mu.Unlock()
+	f.app.noteBackgroundSummaryChanged(idleThread.ID)
+	f.app.threadRequestsWG.Wait()
+	firstIdle := countIdleFrames()
+	f.app.noteBackgroundSummaryChanged(idleThread.ID)
+	f.app.threadRequestsWG.Wait()
+	f.app.noteBackgroundSummaryChanged(idleThread.ID)
+	f.app.threadRequestsWG.Wait()
+	if afterIdle := countIdleFrames(); afterIdle != firstIdle {
+		t.Fatalf("repeated zero observations emitted extra frames (%d -> %d)", firstIdle, afterIdle)
+	}
 }

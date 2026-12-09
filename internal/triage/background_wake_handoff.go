@@ -29,11 +29,14 @@ func (r *Router) SetBackgroundWakeHandoffDelayForTest(d time.Duration) {
 //
 //   - If no turn is open, arms the bounded handoff lease immediately so rest
 //     assessment never observes an unprotected gap before the wake turn opens.
-//   - If a turn is open, records the unconsumed completion keyed by task/launch
-//     id; if the model does not consume it mid-turn (Claude isReplay echo),
-//     clearOpenTurn promotes it into the timed handoff lease atomically as the
-//     turn closes.
-func (r *Router) noteBackgroundCompletion(threadID, sessionToken, key, detail string) {
+//   - If a turn is open and stageMidTurn is true (Claude system/task_notification),
+//     records the unconsumed completion keyed by task/launch id; if the model
+//     does not consume it mid-turn (Claude isReplay echo), clearOpenTurn
+//     promotes it into the timed handoff lease atomically as the turn closes.
+//   - If a turn is open and stageMidTurn is false (Codex mailbox delivery or
+//     AGY in-turn completion, which are already delivered into the open turn
+//     without a separate cascade wake), does not stage a post-turn lease.
+func (r *Router) noteBackgroundCompletion(threadID, sessionToken, key, detail string, stageMidTurn bool) {
 	threadID = strings.TrimSpace(threadID)
 	if r == nil || threadID == "" {
 		return
@@ -45,7 +48,7 @@ func (r *Router) noteBackgroundCompletion(threadID, sessionToken, key, detail st
 		st := r.state(threadID)
 		if !st.openTurnSet {
 			onChanged = r.armBackgroundWakeHandoffLocked(threadID, st, detail, delay)
-		} else {
+		} else if stageMidTurn {
 			if st.midTurnBgCompletions == nil {
 				st.midTurnBgCompletions = make(map[string]string)
 			}

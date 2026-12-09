@@ -140,30 +140,12 @@ func (a *App) forgetBackgroundSummaryThread(threadID string) {
 	e.mu.Unlock()
 }
 
-// recordBackgroundSummaryCount seeds the cached background count from a summary
-// read so a post-boot 1 -> 0 transition is recognized as a real change while
-// repeated 0 observations emit nothing.
-func (a *App) recordBackgroundSummaryCount(threadID string, count int) {
-	if threadID == "" {
-		return
-	}
-	e := &a.threadAgentEmits
-	e.mu.Lock()
-	if count <= 0 {
-		delete(e.bgCounts, threadID)
-	} else {
-		if e.bgCounts == nil {
-			e.bgCounts = make(map[string]int)
-		}
-		e.bgCounts[threadID] = count
-	}
-	e.mu.Unlock()
-}
-
-// updateBackgroundSummaryCount records count for threadID and reports whether
-// the count changed. An entry is retained only while count > 0, so repeated
-// zero observations and repeated ticks at the same non-zero count emit nothing,
-// while any transition (0 -> N, N -> M, N -> 0) emits once.
+// updateBackgroundSummaryCount records the last broadcast count for threadID
+// and reports whether clients should be notified. Zero entries are retained
+// until forgetBackgroundSummaryThread so the first observation after boot
+// emits once (catching any pre-boot 1 -> 0 drop), repeated zero or same-count
+// observations emit nothing, and client reads never suppress broadcasts for
+// other surfaces.
 func (a *App) updateBackgroundSummaryCount(threadID string, count int) bool {
 	if count < 0 {
 		count = 0
@@ -171,21 +153,14 @@ func (a *App) updateBackgroundSummaryCount(threadID string, count int) bool {
 	e := &a.threadAgentEmits
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	prev := e.bgCounts[threadID]
-	if prev == count {
-		if count == 0 {
-			delete(e.bgCounts, threadID)
-		}
+	prev, known := e.bgCounts[threadID]
+	if known && prev == count {
 		return false
 	}
-	if count == 0 {
-		delete(e.bgCounts, threadID)
-	} else {
-		if e.bgCounts == nil {
-			e.bgCounts = make(map[string]int)
-		}
-		e.bgCounts[threadID] = count
+	if e.bgCounts == nil {
+		e.bgCounts = make(map[string]int)
 	}
+	e.bgCounts[threadID] = count
 	return true
 }
 

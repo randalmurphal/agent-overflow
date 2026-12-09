@@ -117,7 +117,6 @@ func (a *App) threadWorkerSummary(ctx context.Context, view threadAgentView, thr
 		return ThreadWorkerSummary{}, err
 	}
 	summary.Background = bgCount
-	a.recordBackgroundSummaryCount(threadID, bgCount)
 	return summary, nil
 }
 

@@ -1646,7 +1646,7 @@ func (r *Router) writeBackgroundCompletionSibling(evt provider.ProviderEvent, me
 		queued.end = &end
 	}
 	if existing == nil && parentID == "" && !meta.Consumed && (meta.Source == "task_notification" || meta.Source == "agy_command_complete") {
-		r.noteBackgroundCompletion(evt.ThreadID, evt.SessionToken, stringsx.FirstNonEmpty(meta.TaskID, launch.ID), launchSummary)
+		r.noteBackgroundCompletion(evt.ThreadID, evt.SessionToken, stringsx.FirstNonEmpty(meta.TaskID, launch.ID), launchSummary, meta.Source == "task_notification")
 	}
 	if err := r.deferOrPersist(evt.ThreadID, queued); err != nil {
 		return err
