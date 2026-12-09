@@ -484,8 +484,20 @@ func TestEmptyPhantomTurnUnclaimsAndReopensDirectSend(t *testing.T) {
 	if _, state := router.PendingSendTurn("t-phantom", "user:1"); state != PendingSendWaiting {
 		t.Fatalf("PendingSendTurn after empty phantom turn = state %d, want PendingSendWaiting (%d)", state, PendingSendWaiting)
 	}
+	if !router.IsTurnOpenOrAwaitingReopen("t-phantom", 1) {
+		t.Fatal("expected IsTurnOpenOrAwaitingReopen(1) to be true after empty phantom turn unclaimed send")
+	}
 
 	// Real turn arrives: system/init reclaims TurnIndex 1 and reopens the turns row.
+	// Prove there is NO unprotected gap between claimTurnOpeningPendingSend +
+	// store.ReopenTurn and setOpenTurn publishing openTurnSet.
+	var gateHit, guardedAtGate bool
+	router.SetTurnRowWrittenGate(func(threadID string) {
+		if threadID == "t-phantom" {
+			gateHit = true
+			guardedAtGate = router.IsTurnOpenOrAwaitingReopen(threadID, 1)
+		}
+	})
 	if err := router.Handle(provider.ProviderEvent{
 		Kind:         provider.EventInit,
 		ThreadID:     "t-phantom",
@@ -493,6 +505,13 @@ func TestEmptyPhantomTurnUnclaimsAndReopensDirectSend(t *testing.T) {
 		Timestamp:    time.Now(),
 	}); err != nil {
 		t.Fatalf("real init: %v", err)
+	}
+	router.SetTurnRowWrittenGate(nil)
+	if !gateHit {
+		t.Fatal("expected turnRowWrittenGate to fire on real init")
+	}
+	if !guardedAtGate {
+		t.Fatal("IsTurnOpenOrAwaitingReopen(1) dropped to false between claim and setOpenTurn")
 	}
 	openTurn, ok := router.openTurnIndex("t-phantom")
 	if !ok || openTurn != 1 {
@@ -542,6 +561,9 @@ func TestEmptyPhantomTurnUnclaimsAndReopensDirectSend(t *testing.T) {
 	turnRow, found, err = st.GetTurnByThreadIndex("t-phantom", 1)
 	if err != nil || !found || turnRow.CompletedAt == nil || turnRow.StopReason != "end_turn" {
 		t.Fatalf("settled turn 1 = %+v found=%v err=%v, want completed end_turn", turnRow, found, err)
+	}
+	if router.IsTurnOpenOrAwaitingReopen("t-phantom", 1) {
+		t.Fatal("IsTurnOpenOrAwaitingReopen(1) must be false once the real turn settled")
 	}
 }
 

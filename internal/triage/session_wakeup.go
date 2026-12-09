@@ -137,6 +137,8 @@ func (st *threadState) clearProcessSchedule() {
 		st.scheduleExpiryTimer = nil
 	}
 	st.scheduleExpiryGen++
+	st.reopenPendingTurn = 0
+	st.reopenPendingTurnSet = false
 	st.clearBackgroundWakeHandoffLocked()
 }
 

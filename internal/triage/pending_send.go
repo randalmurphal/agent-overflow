@@ -568,15 +568,21 @@ func (r *Router) unclaimEmptyTurnPendingSend(threadID string, turnIndex int, ses
 		entry.ReopenTurn = true
 		unclaimed = true
 	}
+	if unclaimed {
+		st.reopenPendingTurn = turnIndex
+		st.reopenPendingTurnSet = true
+	}
 	return unclaimed
 }
 
-// IsPendingSendWaitingForReopen reports whether aoItemID was unclaimed from an
-// empty provider-initiated turn and is waiting for the real turn to reopen its
-// TurnIndex. Acquires only r.mu (never flushAnchor), so callers may check it
-// under a receipt settle lock alongside OpenTurnIndex.
-func (r *Router) IsPendingSendWaitingForReopen(threadID, aoItemID string) bool {
-	if r == nil || threadID == "" || aoItemID == "" {
+// IsTurnOpenOrAwaitingReopen reports whether turnIndex of threadID is either
+// currently open or unclaimed from an empty provider-initiated turn awaiting
+// reopen by the real turn. Both flags are read under one r.mu lock, and
+// setOpenTurn / openQueuedEchoTurnWithReopen transfer reopenPendingTurnSet to
+// openTurnSet inside one r.mu critical section, so concurrent settlement
+// passes cannot observe a gap between claim and open-turn publication.
+func (r *Router) IsTurnOpenOrAwaitingReopen(threadID string, turnIndex int) bool {
+	if r == nil || threadID == "" {
 		return false
 	}
 	r.mu.Lock()
@@ -585,13 +591,10 @@ func (r *Router) IsPendingSendWaitingForReopen(threadID, aoItemID string) bool {
 	if st == nil {
 		return false
 	}
-	for i := range st.pendingSends {
-		entry := &st.pendingSends[i]
-		if entry.AOItemID == aoItemID && !entry.EchoConsumed && !entry.OpenedTurn && entry.ReopenTurn {
-			return true
-		}
+	if st.openTurnSet && st.openTurn == turnIndex {
+		return true
 	}
-	return false
+	return st.reopenPendingTurnSet && st.reopenPendingTurn == turnIndex
 }
 
 // PendingSendState is what the registry holds about a send the provider

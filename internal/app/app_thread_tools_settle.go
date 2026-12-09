@@ -501,16 +501,11 @@ func (a *App) settleBoundReceiptOnTurnEnd(threadID, token string) (threadSettlem
 	if !ok {
 		return threadSettlementWork{}, "", noHold, fmt.Errorf("receipt names turn %q, which is not a turn of this thread", receipt.TurnID)
 	}
-	if a.triageRouter() != nil && a.triageRouter().OpenTurnIndex(threadID) == index {
-		// The turn is running. A row that still carries an earlier
-		// completion (a soft-closed turn the model continued, a re-sent
-		// turn start) is not this turn's end.
-		return threadSettlementWork{}, "", receiptHold{turn: index}, nil
-	}
-	if receipt.MessageItemID != "" && a.triageRouter() != nil &&
-		a.triageRouter().IsPendingSendWaitingForReopen(threadID, receipt.MessageItemID) {
-		// An empty provider-initiated turn closed before reading this send and
-		// unclaimed it; wait for the real turn to reopen and complete.
+	if a.triageRouter() != nil && a.triageRouter().IsTurnOpenOrAwaitingReopen(threadID, index) {
+		// The turn is running, or was unclaimed from an empty provider-initiated
+		// turn and is waiting for the real turn to reopen it. A row that still
+		// carries an earlier completion (a soft-closed turn, a re-sent turn
+		// start, or an empty phantom turn) is not this turn's end.
 		return threadSettlementWork{}, "", receiptHold{turn: index}, nil
 	}
 	turn, found, err := a.store.GetTurnByThreadIndex(threadID, index)

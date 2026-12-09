@@ -343,8 +343,9 @@ func (a *App) bindRequestDelivery(token, targetThreadID, session, messageItemID 
 //
 // The caller holds the token's settle lock.
 func (t threadToolsApp) settleIfTurnAlreadyEnded(token, targetThreadID string, turnIndex int) threadSettlementWork {
-	if t.app.triageRouter() != nil && t.app.triageRouter().OpenTurnIndex(targetThreadID) == turnIndex {
-		// The turn is running, whatever completion its row still carries.
+	if t.app.triageRouter() != nil && t.app.triageRouter().IsTurnOpenOrAwaitingReopen(targetThreadID, turnIndex) {
+		// The turn is running or awaiting reopen after an empty phantom turn,
+		// whatever completion its row still carries.
 		return threadSettlementWork{}
 	}
 	receipt, found, err := t.app.deliveredReceiptLocked(token)
@@ -353,12 +354,6 @@ func (t threadToolsApp) settleIfTurnAlreadyEnded(token, targetThreadID string, t
 		return threadSettlementWork{}
 	}
 	if !found || receipt.TargetThreadID != targetThreadID || receipt.State != store.ThreadReceiptRunning {
-		return threadSettlementWork{}
-	}
-	if receipt.MessageItemID != "" && t.app.triageRouter() != nil &&
-		t.app.triageRouter().IsPendingSendWaitingForReopen(targetThreadID, receipt.MessageItemID) {
-		// An empty provider-initiated turn closed before reading this send and
-		// unclaimed it; wait for the real turn to reopen and complete.
 		return threadSettlementWork{}
 	}
 	turn, found, err := t.app.store.GetTurnByThreadIndex(targetThreadID, turnIndex)

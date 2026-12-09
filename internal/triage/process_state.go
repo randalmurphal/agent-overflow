@@ -106,6 +106,14 @@ type processBound struct {
 	bgWakeHandoffGen     uint64
 	midTurnBgCompletions map[string]string
 
+	// reopenPendingTurn records a TurnIndex unclaimed from an empty
+	// provider-initiated turn (unclaimEmptyTurnPendingSend) until the real
+	// turn publishes openTurnSet under the same r.mu critical section, making
+	// the handoff from awaiting-reopen to open-turn atomic for turn-end
+	// settlement readers (IsTurnOpenOrAwaitingReopen).
+	reopenPendingTurn    int
+	reopenPendingTurnSet bool
+
 	// subagentProgress is the latest live progress tick per launch
 	// tool_use, keyed by itemID. Live UI state only; the terminal path
 	// consumes it into the launch row's meta, and a dead process never

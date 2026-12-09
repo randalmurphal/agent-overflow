@@ -1409,6 +1409,8 @@ func (r *Router) setOpenTurn(threadID string, turnIndex int, sessionToken string
 	st := r.state(threadID)
 	st.openTurn = turnIndex
 	st.openTurnSet = true
+	st.reopenPendingTurn = 0
+	st.reopenPendingTurnSet = false
 	st.softClosedTurnSet = false
 	st.clearBackgroundWakeHandoffLocked()
 	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
@@ -1506,6 +1508,8 @@ func (r *Router) openQueuedEchoTurnWithReopen(threadID string, turnIndex int, st
 	}
 	st.openTurn = turnIndex
 	st.openTurnSet = true
+	st.reopenPendingTurn = 0
+	st.reopenPendingTurnSet = false
 	st.softClosedTurnSet = false
 	st.clearBackgroundWakeHandoffLocked()
 	scheduleNotify := r.clearElapsedWakeupLocked(threadID, st, time.Now())
