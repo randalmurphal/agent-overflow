@@ -116,7 +116,7 @@ func readReplayRecords(t *testing.T, path string) []replay.Record {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var records []replay.Record
 	scanner := bufio.NewScanner(f)
 	for scanner.Scan() {

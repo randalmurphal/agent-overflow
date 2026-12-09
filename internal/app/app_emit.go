@@ -195,7 +195,7 @@ func (a *App) emitWithReplay() func(eventchan.Event) {
 		if threadID == "" {
 			return
 		}
-		var data any = evt.Data()
+		data := evt.Data()
 		if len(wire) > 0 {
 			data = wire
 		}
