@@ -119,7 +119,7 @@ const (
 // person, and the origins a response may declare.
 //
 // Resolved by the boot (internal/app, from the canonical domain in
-// Settings → Remote access and the listener's own authority) because only it
+// Settings → Devices → Access & network and the listener's own authority) because only it
 // knows what this backend answers to. This package pins whatever it is
 // given into the ceremony record and compares against that pinned copy at
 // finish, so a domain change mid-ceremony refuses the ceremony rather than

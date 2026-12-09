@@ -105,7 +105,7 @@ func (a *App) registerRemoteWatch(input AgentRemoteRequest) (bool, error) {
 		return false, err
 	}
 	if !enabled[input.ComputerID] {
-		return false, errorsx.Public("remote_access_disabled", "Agent commands are not enabled for this computer. Enable it in Remote access → Agent remote tools.", nil)
+		return false, errorsx.Public("remote_access_disabled", "Agent commands are not enabled for this computer. Enable it in Settings → Devices → Computers → Agent remote access.", nil)
 	}
 	// Admission and final deletion/transfer share the short mutation fence,
 	// which also rederives execution ownership (a moved or fenced conversation
@@ -135,7 +135,7 @@ func (a *App) registerRemoteWatch(input AgentRemoteRequest) (bool, error) {
 		return false, err
 	}
 	if !paired {
-		return false, errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Remote access before retrying.", nil)
+		return false, errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Settings → Devices → Computers before retrying.", nil)
 	}
 	registered, err := a.store.RegisterRemoteWatch(store.RemoteWatch{ComputerID: input.ComputerID, RequestID: input.Request.ID, ThreadID: input.Request.SourceThreadID,
 		Fingerprint: hex.EncodeToString(digest[:]), Label: label, Command: command, ComputerName: truncateRunes(attachedComputerName(profile), remoteJobCommandMaxRunes)})

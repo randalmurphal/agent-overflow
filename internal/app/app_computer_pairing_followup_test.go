@@ -359,7 +359,7 @@ func TestComputerPairingLANTurnedOffChangesThePairingSet(t *testing.T) {
 	}
 	off := on
 	off.lan, off.lanPage, off.advertise = "", network.PairingPage{}, false
-	off.lanErr, off.lanPageErr = "enable Allow LAN connections before pairing", "enable Allow LAN connections before pairing over the local network"
+	off.lanErr, off.lanPageErr = "turn on Local network (LAN) under Settings → Devices → Access & network before pairing", "turn on Local network (LAN) under Settings → Devices → Access & network before pairing over the local network"
 	if off.set() == on.set() {
 		t.Fatal("turning LAN off under a Tailscale window left the pairing set as it was")
 	}
@@ -626,7 +626,7 @@ func TestComputerPairingAnOpenOnAnUnavailableNetworkSaysWhatToDo(t *testing.T) {
 	remotetest.Require(t)
 	a, _ := computerPairingHost(t)
 	_, err := a.OpenComputerPairing(connCtx(t), "tailnet", "full")
-	const want = "Tailscale is not available for pairing on this computer: turn on Join my tailnet in Tailscale settings, and turn HTTPS on in your tailnet's admin panel, before pairing. To pair now, close this and choose Local network"
+	const want = "Tailscale is not available for pairing on this computer: turn on Tailscale under Settings → Devices → Access & network, and turn HTTPS on in your tailnet's admin panel, before pairing. To pair now, close this and choose Local network"
 	if err == nil || err.Error() != want {
 		t.Fatalf("an open on Tailscale without it = %v, want %q", err, want)
 	}
@@ -636,8 +636,8 @@ func TestComputerPairingAnOpenOnAnUnavailableNetworkSaysWhatToDo(t *testing.T) {
 // computer's pairing set has it, and otherwise says why the other is
 // unavailable too, which names what to turn on.
 func TestTheUnavailableNetworkMessageOffersOnlyAnAvailableNetwork(t *testing.T) {
-	const lanOff = "enable Allow LAN connections before pairing"
-	const tailnetOff = "turn on Join my tailnet in Tailscale settings, and turn HTTPS on in your tailnet's admin panel, before pairing"
+	const lanOff = "turn on Local network (LAN) under Settings → Devices → Access & network before pairing"
+	const tailnetOff = "turn on Tailscale under Settings → Devices → Access & network, and turn HTTPS on in your tailnet's admin panel, before pairing"
 	for _, test := range []struct {
 		name   string
 		set    pairingAddresses

@@ -1,7 +1,7 @@
 // One mounted settings controller, pinned to its originating computer.
 // It owns reads, mutations, and the subscription; the component owns its form.
 import { onDestroy, untrack } from 'svelte';
-import { getAttachedBackends, backendReachable } from './attachedBackends.svelte';
+import { attachedBackendEntry, getAttachedBackends, backendReachable } from './attachedBackends.svelte';
 import { withBackendTarget, backendKeyForOrigin } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { getTransportHelloFor, getTransportStatusFor } from './transportStatus.svelte';
@@ -25,10 +25,21 @@ export function createAgentComputers(backend: BackendKey) {
   let repair = $state('');
   let revision = 0;
   const capable = () => getTransportHelloFor(backend)?.capabilities?.includes('commands.remote.v1') ?? false;
-  const identity = (key: string) => getTransportHelloFor(key)?.backendId || key;
+  // A computer that has not said hello this session (offline since start)
+  // still carries the identity it was paired under on its entry.
+  const identity = (key: string) => getTransportHelloFor(key)?.backendId || attachedBackendEntry(key)?.backendId || key;
   const destinationAvailable = (entry: ReturnType<typeof getAttachedBackends>[number]) => entry.id !== backend && backendReachable(entry.id) && computerHasScope('access:admin', entry.id);
+  // Until the list answers, every attached computer would read as one to
+  // pair: none is offered before it has.
+  let others = $derived(loaded ? getAttachedBackends().filter((entry) => entry.id !== backend && !rows.some((row) => row.id === identity(entry.id))) : []);
   let destinations = $derived(getAttachedBackends().filter(destinationAvailable));
-  let candidates = $derived(destinations.filter((entry) => !rows.some((row) => row.id === identity(entry.id))));
+  let candidates = $derived(others.filter(destinationAvailable));
+  // Attached computers this window cannot pair right now, and why: a row
+  // says so instead of the computer being absent from the list.
+  let unpairable = $derived(others.filter((entry) => !destinationAvailable(entry)).map((entry) => ({
+    entry,
+    reason: !backendReachable(entry.id) ? 'offline' as const : 'no-admin' as const,
+  })));
 
   async function load(): Promise<void> {
     const request = ++revision;
@@ -107,6 +118,7 @@ export function createAgentComputers(backend: BackendKey) {
     get busy() { return busy; },
     get loaded() { return loaded; },
     get candidates() { return candidates; },
+    get unpairable() { return unpairable; },
     get repairTarget() { return destinations.some((entry) => identity(entry.id) === repair) ? repair : ''; },
     capable, identity, load: async () => { error = ''; await load(); }, toggle, connect,
   };

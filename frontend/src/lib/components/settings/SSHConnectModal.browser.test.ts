@@ -22,7 +22,7 @@ it.each([360, 1280])('keeps the SSH review and its consent reachable at %ipx', a
   await fireEvent.input(view.getByLabelText('SSH host'), { target: { value: 'gpu-workstation.example.internal' } });
   await fireEvent.click(view.getByText('Continue'));
   const review = await view.findByTestId('ssh-review');
-  await fireEvent.click(view.getByLabelText(/Join my tailnet/));
+  await fireEvent.click(view.getByLabelText(/Join Tailscale/));
   const consent = view.getByRole('button', { name: 'Set up and connect' });
   await waitFor(() => {
     expect(review.scrollWidth).toBeLessThanOrEqual(review.clientWidth);

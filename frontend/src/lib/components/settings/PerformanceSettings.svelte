@@ -9,6 +9,8 @@
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import SettingsField from './SettingsField.svelte';
   import WebviewGPUVsyncField from './WebviewGPUVsyncField.svelte';
+  import WSLSection from './WSLSection.svelte';
+  import { HOME_BACKEND } from '../../transport/backendKey';
 
   let settings = $derived(getSettings());
   // keepAwakeScreen is host tier: it inhibits THIS machine's display sleep.
@@ -59,4 +61,7 @@
       </SettingsField>
     </div>
   </section>
+  <!-- The distro the Windows launcher boots is this computer's: its RPCs
+       are host-scoped and unrouted, so another computer's page has none. -->
+  {#if backend === HOME_BACKEND}<WSLSection />{/if}
 </div>

@@ -138,7 +138,7 @@ func (a *App) remoteMCPTools(access remoteMCPAccess) []map[string]any {
 
 var (
 	errRemoteToolsUnsupported = errorsx.Public("remote_tools_unavailable", "This conversation's provider cannot use remote tools.", nil)
-	errRemoteToolsOff         = errorsx.Public("remote_tools_off", "Agent remote tools are off: no computer is enabled for them. The user can enable one in Settings → Remote access → Agent remote tools.", nil)
+	errRemoteToolsOff         = errorsx.Public("remote_tools_off", "Agent remote access is off: no computer is enabled for it. The user can enable one in Settings → Devices → Computers → Agent remote access.", nil)
 	errRemotePermission       = errorsx.Public("remote_permission_required", "This conversation does not have permission to use remote commands. Check its workflow grants and enable ao-remote-tools in the MCP menu.", nil)
 	errRemoteToolsDisabled    = errorsx.Public("remote_tools_disabled", "Remote tools are disabled for this conversation. The user can enable ao-remote-tools in the composer’s MCP menu.", nil)
 	errRemoteToolsReadOnly    = errorsx.Public("remote_tools_read_only", "Remote tools are not available while this conversation runs read-only.", nil)
@@ -566,7 +566,7 @@ func (a *App) setRemoteThreadMCPEnabled(thread store.Thread, enabled bool) error
 			return err
 		}
 		if !available {
-			return fmt.Errorf("agent remote tools are off: enable a computer in Settings → Remote access → Agent remote tools")
+			return fmt.Errorf("agent remote access is off: enable a computer in Settings → Devices → Computers → Agent remote access")
 		}
 	}
 	server := a.remoteMCPServer()

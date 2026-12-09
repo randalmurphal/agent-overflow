@@ -7,9 +7,10 @@ workspace through the separate conversation-transfer protocol.
 
 ## Setup
 
-Connect both computers in Settings → Remote access → Connect to a computer. Open
-Remote access → Agent remote tools and select the originating computer.
-Choose the destination and enable tools. The frontend mints a destination
+Connect both computers in Settings → Devices → Computers. Under
+**Agent remote access** on that page, pick the originating computer in
+**Agents on** (shown when there is more than one) and turn on the
+destination's switch. The frontend mints a destination
 invitation, enrolls the originating computer, compares both verification
 numbers and the destination identity, then confirms and enables commands.
 Each computer retains its own device key and rotating credentials. Pairing a
@@ -18,7 +19,8 @@ phone to both computers does not silently give either computer the phone's key.
 This is an ordinary full device pairing between computers you control. The
 agent toggle separately controls whether new peer commands can start. Disabling
 it leaves the pairing intact and allows status/cancel for previously accepted
-jobs. Revoke the originating device in the destination's Paired devices list to end
+jobs. Revoke the originating device under Devices with access on the destination's
+Settings → Devices → Access & network page to end
 its device access. Confirmation and enrollment retain the usual step-up checks.
 
 Enabling verifies the destination's connection and command permission first.

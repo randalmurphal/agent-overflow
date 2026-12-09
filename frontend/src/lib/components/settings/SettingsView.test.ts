@@ -22,7 +22,9 @@ import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backend
 import { grantBackendScopes } from '../../../test/helpers/scopes';
 import { SCOPES } from '../../transport/scopes';
 import { listenProviderUpdates } from '../../../test/helpers/providerUpdates';
-import { setSettingsComputer } from '../../stores/settingsOverlay.svelte';
+import { openSettingsOverlay, setSettingsComputer } from '../../stores/settingsOverlay.svelte';
+import { setSelectedBackend } from '../../stores/selectedBackend.svelte';
+import { HOME_BACKEND } from '../../transport/backendKey';
 import { applySettingsSnapshot, loadSettings as loadComputerSettings } from '../../stores/settings.svelte';
 
 const BASE_SETTINGS: Settings = makeSettings();
@@ -69,17 +71,17 @@ describe('settings section map', () => {
     expect(settingsSectionGroups().map((g) => g.label)).toEqual([
       'Appearance',
       'App',
+      'Devices',
       'Agents',
       'Workspace',
-      'Remote access',
       'Data',
     ]);
     expect(settingsSectionGroups().map((g) => g.sections.map((s) => s.id))).toEqual([
       ['theme', 'typography', 'chat', 'sidebar', 'working-indicator'],
       ['threads', 'performance', 'keybindings', 'notifications', 'voice', 'updates', 'experimental'],
+      ['systems', 'remote'],
       ['claude', 'codex', 'agy', 'commit-messages', 'browser', 'thread-tools', 'agent-profiles', 'agent-guide', 'memory'],
       ['projects', 'git', 'editor'],
-      ['systems', 'remote', 'agent-access'],
       ['observability', 'storage'],
     ]);
   });
@@ -89,10 +91,10 @@ describe('settings section map', () => {
     expect(settingsSectionGroups().map((g) => g.label)).toEqual([
       'Appearance',
       'App',
+      'Devices',
       'Agents',
       'Workspace',
       'Issues',
-      'Remote access',
       'Data',
     ]);
     expect(settingsSectionGroups().find((g) => g.label === 'Issues')?.sections.map((s) => s.id)).toEqual([
@@ -237,7 +239,7 @@ describe('<SettingsView> tabs', () => {
   it('rovers arrow/Home/End across group boundaries', async () => {
     const { getByRole } = render(SettingsView, { onClose: vi.fn() });
 
-    // Experimental → Claude Code crosses from the App cluster into Agents without
+    // Experimental → Computers crosses from the App cluster into Devices without
     // stopping on a group label.
     await fireEvent.keyDown(getByRole('tab', { name: 'Theme' }), { key: 'End' });
     expect(getByRole('tab', { name: 'Storage' }).getAttribute('aria-selected')).toBe('true');
@@ -247,7 +249,7 @@ describe('<SettingsView> tabs', () => {
 
     await fireEvent.click(getByRole('tab', { name: 'Experimental' }));
     await fireEvent.keyDown(getByRole('tab', { name: 'Experimental' }), { key: 'ArrowDown' });
-    expect(getByRole('tab', { name: 'Claude Code' }).getAttribute('aria-selected')).toBe('true');
+    expect(getByRole('tab', { name: 'Computers' }).getAttribute('aria-selected')).toBe('true');
 
     // ArrowDown wraps forward off the last tab back to the first, ArrowUp back.
     await fireEvent.click(getByRole('tab', { name: 'Storage' }));
@@ -390,5 +392,64 @@ describe('settings rail: provider update dots', () => {
     await fireEvent.click(getByRole('tab', { name: 'Browser' }));
     await waitFor(() => expect(callCount).toBe(3));
     expect(await findByText('Computer unavailable. Showing its last saved settings.')).toBeInTheDocument();
+  });
+});
+
+describe('<SettingsView> Access & network computer', () => {
+  beforeEach(seed);
+
+  // A thread on another computer is selected. The rail opens Access &
+  // network on this computer, so a network change never lands on the
+  // other machine by accident; the picker still reaches it explicitly.
+  it('opens on this computer from the rail, and on another one when picked', async () => {
+    stageBackend();
+    await grantBackendScopes('laptop', SCOPES);
+    setSelectedBackend('laptop');
+    // The page's own reads; what they answer is not this test's subject.
+    setBindingMock('GetAccessOverview', async () => ({ devices: [], pendingPairings: [], audit: [] }));
+    setBindingMock('GetNetworkSettings', async () => { throw new Error('offline'); });
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => []);
+    const { getByRole, getByTestId } = render(SettingsView, { onClose: vi.fn() });
+    await fireEvent.click(getByRole('tab', { name: 'Git' }));
+    const picker = () => getByTestId('settings-page-header').querySelector('select') as HTMLSelectElement;
+    expect(picker().value).toBe('laptop');
+
+    await fireEvent.click(getByRole('tab', { name: 'Access & network' }));
+    expect(picker().value).toBe(HOME_BACKEND);
+
+    setSettingsComputer('laptop');
+    await waitFor(() => expect(picker().value).toBe('laptop'));
+  });
+
+  async function stageLaptop(): Promise<void> {
+    stageBackend();
+    await grantBackendScopes('laptop', SCOPES);
+    setBindingMock('GetAccessOverview', async () => ({ devices: [], pendingPairings: [], audit: [] }));
+    setBindingMock('GetNetworkSettings', async () => { throw new Error('offline'); });
+    setBindingMock('ListPasskeys', async () => []);
+    setBindingMock('ListPasskeyHosts', async () => []);
+  }
+
+  it('opens on the computer a deep link names', async () => {
+    await stageLaptop();
+    openSettingsOverlay('remote', 'laptop');
+    const { getByTestId } = render(SettingsView, { onClose: vi.fn(), initialSection: 'remote' });
+    const picker = getByTestId('settings-page-header').querySelector('select') as HTMLSelectElement;
+    await waitFor(() => expect(picker.value).toBe('laptop'));
+  });
+
+  // The phone app has no computer of its own: it keeps the selected one.
+  it('keeps the selected computer in the phone app', async () => {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' });
+    try {
+      await stageLaptop();
+      setSelectedBackend('laptop');
+      const { getByTestId } = render(SettingsView, { onClose: vi.fn(), initialSection: 'remote' });
+      const picker = getByTestId('settings-page-header').querySelector('select') as HTMLSelectElement;
+      expect(picker.value).toBe('laptop');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

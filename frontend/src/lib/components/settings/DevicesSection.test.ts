@@ -106,11 +106,91 @@ describe('<DevicesSection>', () => {
     expect(view.queryByRole('radio', { name: 'My device' })).toBeNull();
   });
 
-  it('renders the local channel as this computer, with no revoke control', async () => {
+  // The computer's own window is not a device someone else holds, and the
+  // backend refuses to revoke it: it is not listed at all.
+  it('leaves the local channel out of the list', async () => {
+    setBindingMock('GetAccessOverview', async () => overview({ devices: [LOCAL_DEVICE, PHONE] }));
+    const { findAllByTestId, queryByText, getAllByRole } = render(DevicesSection);
+    const rows = await findAllByTestId('access-device');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.textContent).toContain("Randal's phone");
+    expect(queryByText('This computer')).toBeNull();
+    expect(queryByText('Desktop app')).toBeNull();
+    expect(getAllByRole('button', { name: 'Revoke' })).toHaveLength(1);
+  });
+
+  it('says no device is paired when only the local window holds access', async () => {
     setBindingMock('GetAccessOverview', async () => overview({ devices: [LOCAL_DEVICE] }));
-    const { findByText, queryByRole } = render(DevicesSection);
-    await findByText('This computer');
-    expect(queryByRole('button', { name: 'Revoke' })).toBeNull();
+    const { findByTestId } = render(DevicesSection);
+    expect((await findByTestId('devices-empty')).textContent).toContain('No other devices paired yet.');
+  });
+
+  // Cleanly revoked devices fold away; one whose credential outlived the
+  // revocation stays in the main list, in red, so the warning is never folded.
+  it('folds cleanly revoked devices and keeps one with a standing credential in the list', async () => {
+    const survivor = {
+      id: 'ses-standing', binding: 'device-bound', createdAtMs: 2000,
+      expiresAtMs: Date.now() + 3_600_000, connections: 1, survivedRevocation: true,
+    };
+    setBindingMock('GetAccessOverview', async () =>
+      overview({
+        devices: [
+          { ...PHONE, id: 'dev-clean', label: 'Old tablet', revokedAtMs: Date.now() - 3_600_000, sessions: [] },
+          { ...PHONE, id: 'dev-gone', label: 'Old laptop', revokedAtMs: Date.now() - 7_200_000, sessions: [] },
+          { ...PHONE, id: 'dev-standing', label: 'Lost phone', revokedAtMs: Date.now() - 60_000, sessions: [survivor] },
+        ],
+      }),
+    );
+    const { findByTestId, getAllByTestId } = render(DevicesSection);
+    const folded = (await findByTestId('revoked-devices')) as HTMLDetailsElement;
+    expect(folded.open).toBe(false);
+    expect(folded.querySelector('summary')?.textContent).toBe('Revoked devices (2)');
+    const rows = getAllByTestId('revoked-device');
+    const standing = rows.find((row) => row.textContent?.includes('Lost phone'))!;
+    expect(folded.contains(standing)).toBe(false);
+    expect(standing.className).toContain('border-error');
+    expect(rows.filter((row) => folded.contains(row)).map((row) => row.textContent?.includes('Old'))).toEqual([true, true]);
+  });
+
+  it('leaves no fold when nothing was revoked cleanly', async () => {
+    setBindingMock('GetAccessOverview', async () => overview({ devices: [PHONE] }));
+    const { findAllByTestId, queryByTestId } = render(DevicesSection);
+    await findAllByTestId('access-device');
+    expect(queryByTestId('revoked-devices')).toBeNull();
+  });
+
+  // A passkey whose counter stopped moving is a security warning: the
+  // folded Passkeys disclosure opens itself to show it.
+  it('opens the Passkeys disclosure while a passkey carries a clone warning', async () => {
+    setBindingMock('GetAccessOverview', async () => overview());
+    const closed = render(DevicesSection);
+    expect(((await closed.findByTestId('passkeys-disclosure')) as HTMLDetailsElement).open).toBe(false);
+    closed.unmount();
+
+    setBindingMock('ListPasskeys', async () => [{
+      id: 'pk-1', label: 'iPhone', createdAtMs: Date.now() - 86_400_000, lastUsedAtMs: Date.now() - 3_600_000,
+      relyingPartyId: 'ao.example.com', usable: true, usableHere: true, cloneWarning: true, backedUp: true, transports: [],
+    }]);
+    const warned = render(DevicesSection);
+    await waitFor(() => expect((warned.getByTestId('passkeys-disclosure') as HTMLDetailsElement).open).toBe(true));
+    expect(warned.getByTestId('passkey-clone-warning')).toBeTruthy();
+
+    // The warning clears (the passkey was replaced): the fold stays as the
+    // person has it rather than snapping shut under them.
+    const list = setBindingMock('ListPasskeys', async () => []);
+    const disclosure = warned.getByTestId('passkeys-disclosure') as HTMLDetailsElement;
+    await fireEvent(disclosure, new Event('toggle'));
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await waitFor(() => expect(warned.queryByTestId('passkey-clone-warning')).toBeNull());
+    expect(disclosure.open).toBe(true);
+  });
+
+  it('folds recent activity behind its count', async () => {
+    setBindingMock('GetAccessOverview', async () => overview({ audit: [{ atMs: Date.now() - 1000, event: 'device_paired', outcome: 'ok' }] }));
+    const { findByTestId } = render(DevicesSection);
+    const activity = (await findByTestId('recent-activity')) as HTMLDetailsElement;
+    expect(activity.open).toBe(false);
+    expect(activity.querySelector('summary')?.textContent).toBe('Recent activity (1)');
   });
 
   it('revokes a paired device only on the second, arming click', async () => {

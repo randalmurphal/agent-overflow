@@ -347,8 +347,6 @@
   "lib/components/settings/NetworkDomainEditor.svelte|<top>|noEffectStateSync|seeded =",
   "lib/components/settings/NetworkPortEditor.svelte|<top>|noEffectStateSync|draft =",
   "lib/components/settings/NetworkPortEditor.svelte|<top>|noEffectStateSync|seeded =",
-  "lib/components/settings/NetworkTailnetEditor.svelte|<top>|noEffectStateSync|draft =",
-  "lib/components/settings/NetworkTailnetEditor.svelte|<top>|noEffectStateSync|seeded =",
   "lib/components/settings/PairDeviceModal.svelte|networkOptions|deepStatePayload|$state<Array<{ value: NetworkChoice; label: string }>>([])",
   "lib/components/settings/PasskeysBlock.svelte|<top>|coarseReactivity|void refreshKey",
   "lib/components/settings/PasskeysBlock.svelte|hosts|deepStatePayload|$state<PasskeyHost[]>([])",

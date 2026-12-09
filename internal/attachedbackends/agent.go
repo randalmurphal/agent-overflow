@@ -96,7 +96,7 @@ func (m *Manager) admitAgentCall(id, method string) error {
 		return err
 	}
 	if !access[id] && !started {
-		return errorsx.Public("remote_access_disabled", "Agent commands are not enabled for this computer. Ask the user to enable the destination in Remote access → Agent remote tools on the originating computer.", nil)
+		return errorsx.Public("remote_access_disabled", "Agent commands are not enabled for this computer. Ask the user to enable the destination in Settings → Devices → Computers → Agent remote access on the originating computer.", nil)
 	}
 	return nil
 }
@@ -285,13 +285,13 @@ func (m *Manager) holdPeer(ctx context.Context, id, capability, generation strin
 func pairingRefusal(err error) error {
 	switch {
 	case errors.Is(err, errPairingEnded):
-		return errorsx.Public("remote_pairing_expired", "The destination no longer accepts this pairing. Reconnect it in Remote access.", err)
+		return errorsx.Public("remote_pairing_expired", "The destination no longer accepts this pairing. Reconnect it in Settings → Devices → Computers.", err)
 	case errors.Is(err, ErrPairingReplaced):
 		return errorsx.Public("remote_pairing_replaced", "This computer was paired again while the call was on its way. Retry it.", err)
 	case errors.Is(err, deviceclient.ErrNoSession):
-		return errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Remote access before retrying.", err)
+		return errorsx.Public("remote_not_paired", "This computer is no longer paired. Reconnect it in Settings → Devices → Computers before retrying.", err)
 	}
-	return errorsx.Public("remote_pairing_unavailable", "The originating computer could not load this pairing. Check its Remote access settings and local configuration file permissions before retrying.", err)
+	return errorsx.Public("remote_pairing_unavailable", "The originating computer could not load this pairing. Check Settings → Devices → Computers and its local configuration file permissions before retrying.", err)
 }
 
 // openPeerRPC dials a new connection for callPeer and maps the refusals
@@ -305,7 +305,7 @@ func openPeerRPC(ctx context.Context, held *carrier, capability string) (*rpccli
 		case errors.Is(err, deviceclient.ErrAwaitingConfirmation):
 			return nil, errorsx.Public("remote_pairing_pending", "Pairing is waiting for approval. Confirm the matching verification number on the destination computer.", err)
 		case errors.Is(err, deviceclient.ErrSessionEnded), errors.Is(err, deviceclient.ErrNoSession):
-			return nil, errorsx.Public("remote_pairing_expired", "The destination no longer accepts this pairing. Reconnect it in Remote access.", err)
+			return nil, errorsx.Public("remote_pairing_expired", "The destination no longer accepts this pairing. Reconnect it in Settings → Devices → Computers.", err)
 		}
 		return nil, err
 	}

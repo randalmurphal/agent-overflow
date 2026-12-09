@@ -278,7 +278,7 @@ describe('systems store', () => {
     applyBackendSetChange({ action: 'removed', id: 'laptop', reason: 'ended-by-computer' });
 
     expect(getToasts().map((t) => [t.type, t.message])).toEqual([[
-      'warning', "Work laptop ended this computer's access. Pair again from Connect to a computer.",
+      'warning', "Work laptop ended this computer's access. Pair again from Settings → Devices → Computers.",
     ]]);
     expect(manifestBackendDescriptors()).toEqual([]);
     expect(attachedBackends().some((b) => b.id === 'laptop')).toBe(false);
@@ -292,7 +292,7 @@ describe('systems store', () => {
     applyBackendSetChange({ action: 'removed', id: 'laptop', reason: 'ended-by-computer' });
 
     expect(getToasts().map((t) => t.message)).toEqual([
-      "Laptop ended this computer's access. Pair again from Connect to a computer.",
+      "Laptop ended this computer's access. Pair again from Settings → Devices → Computers.",
     ]);
     expect(attachedBackends().some((b) => b.id === 'laptop')).toBe(false);
   });

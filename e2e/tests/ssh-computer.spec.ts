@@ -58,7 +58,7 @@ child.on('exit', (code) => process.exit(code ?? 1));
     await writeFile(join(sshDir, 'config'), 'Host gpu-test other-box *.wild\n  HostName 192.0.2.9\n  User nobody\n', { mode: 0o600 });
     await home.open(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+    await page.getByRole('tab', { name: 'Computers', exact: true }).click();
     await page.getByRole('button', { name: 'Connect over SSH…', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Connect over SSH', exact: true });
     const aliases = dialog.getByRole('group', { name: 'From your SSH config', exact: true });

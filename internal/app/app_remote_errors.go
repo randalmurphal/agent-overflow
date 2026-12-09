@@ -151,7 +151,7 @@ func remoteErrorDetails(action string, err error) (code, message string, uncerta
 		case code == transport.ErrCodeScopeRequired:
 			message = "The pairing does not grant permission to run remote commands. Ask the user to reconnect with full device access."
 		case code == transport.ErrCodeAuthFailed:
-			message = "The destination refused this pairing's credentials. Reconnect the computer in Remote access."
+			message = "The destination refused this pairing's credentials. Reconnect the computer in Settings → Devices → Computers."
 		case code == transport.ErrCodeBadParams:
 			// A method there refused its arguments, or one of them did not
 			// decode; either way nothing ran.

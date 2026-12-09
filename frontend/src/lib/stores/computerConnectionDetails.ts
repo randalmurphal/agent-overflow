@@ -10,7 +10,7 @@ import { remoteAccessAvailable } from '../transport/buildVariant';
 /** Whether this page holds the connection to `backend` and so can show its
  * routes: a phone holds every pairing itself; a desktop or frontend-only
  * window holds its other computers' pairings in its local process, which
- * only `host` may ask (Settings → Connect to a computer lists the same). */
+ * only `host` may ask (Settings → Devices → Computers lists the same). */
 export function computerConnectionDetailsAvailable(backend: BackendKey): boolean {
   if (!remoteAccessAvailable()) return false;
   if (isNativeShell() && !isClientMode()) return true;

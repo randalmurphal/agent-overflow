@@ -3,19 +3,18 @@
   import { onPairedDeviceNamesChanged } from '../../stores/deviceNames';
   import { settingsComputer } from './settingsComputer';
   const { backend, call, scopeGrant } = settingsComputer();
-  import { grantBlockedTitle } from '../../transport/scopeRefusal';
 
-  // Settings → Remote access → Devices: which devices hold a credential on this
-  // backend, the pairing flow that adds one (PairDeviceModal), and the
-  // revocations that take one away — plus restore and forget, the two
-  // ways out of a revoked row, and the passkeys block below them. Wire:
-  // the `access:admin` surface (internal/app/app_access.go, and
-  // app_passkey.go for the block).
+  // Settings → Devices → Access & network: "Devices with access", which
+  // devices hold a credential on this backend, the pairing flow that adds
+  // one (PairDeviceModal), and the revocations that take one away, plus
+  // restore and forget, the two ways out of a revoked row. Then
+  // "Security": biometric confirmation, the browser lock, passkeys and
+  // recent activity. Wire: the `access:admin` surface
+  // (internal/app/app_access.go, and app_passkey.go for passkeys).
   //
-  // The local page channel — the backend's own window, whatever relays it
-  // — renders as "This computer" with no revoke control: the backend
-  // refuses to revoke it (signing the host's own screen out), so no
-  // affordance is drawn that can only fail.
+  // The local page channel (the backend's own window, whatever relays it)
+  // is not listed: the backend refuses to revoke it, and it is not a
+  // device someone else holds.
   import Smartphone from '@lucide/svelte/icons/smartphone';
   import Laptop from '@lucide/svelte/icons/laptop';
   import Monitor from '@lucide/svelte/icons/monitor';
@@ -47,8 +46,18 @@
   import { HOME_BACKEND } from '../../transport/backendKey';
   import PairDeviceModal from './PairDeviceModal.svelte';
   import PasskeysBlock from './PasskeysBlock.svelte';
+  import BiometricConfirmationRow from './BiometricConfirmationRow.svelte';
+  import BrowserLockSection from './BrowserLockSection.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
-  import { GHOST_BUTTON_CLASS } from './styles';
+  import { DISCLOSURE_SUMMARY_CLASS } from './styles';
+  import type { NetworkActions } from './NetworkSection.svelte';
+
+  let { computerName = 'this computer', network }: {
+    /** How the page names the computer these devices use. */
+    computerName?: string;
+    /** The page's network owner, for turning a network on from pairing. */
+    network?: NetworkActions;
+  } = $props();
   import { pairingAlreadyAllowed } from '../../stores/pairingTurns';
 
   // The other axis, and the one a paired device lands on. Every RPC on
@@ -75,8 +84,11 @@
   let overview = $state<AccessOverview | null>(null);
   let remoteReachable = $state(true);
   let pairOpen = $state(false);
-  let auditOpen = $state(false);
   let passkeysRefresh = $state(0);
+  // A passkey whose counter stopped moving opens the passkeys disclosure:
+  // a security warning is never folded away. It only opens it: a warning
+  // that clears leaves the fold as the person left it.
+  let passkeyWarning = $state(false);
   // Two-step revoke: first click arms, second click within the window
   // commits. One armed control at a time; the id names device:<id> or
   // session:<id> so the two kinds cannot arm each other.
@@ -84,11 +96,14 @@
   let acting = $state(false);
   let armTimer: ReturnType<typeof setTimeout> | null = null;
 
-  let devices = $derived((overview?.devices ?? []).filter((d) => !d.revokedAtMs));
+  let devices = $derived((overview?.devices ?? []).filter((d) => !d.revokedAtMs && d.channel !== 'local'));
   let revokedDevices = $derived((overview?.devices ?? []).filter((d) => !!d.revokedAtMs));
+  // A revoked device whose credential outlived the revocation stays in the
+  // main list, in red; only the cleanly revoked fold away.
+  let standingRevoked = $derived(revokedDevices.filter((d) => survivors(d).length > 0));
+  let cleanRevoked = $derived(revokedDevices.filter((d) => survivors(d).length === 0));
   let pending = $derived(overview?.pendingPairings ?? []);
   let audit = $derived(overview?.audit ?? []);
-  let pairedCount = $derived(devices.filter((d) => d.channel !== 'local').length);
 
   // A failure is reported to the person who asked for the load; the
   // background poll below asks quietly. One request at a time, and a
@@ -324,22 +339,99 @@
   });
 </script>
 
-<section data-testid={unavailable ? 'devices-section-unavailable' : undefined}>
-  <div class="flex flex-wrap items-start justify-between gap-3">
-    <SettingsHeader
-      title="Paired devices"
-      description={grant === 'refused'
-          ? 'This connection cannot manage device access. Connect with full access to pair or revoke devices.'
-          : grantBlockedTitle(grant) ?? 'Devices allowed to use this computer. Confirm matching numbers on both screens before granting access.'}
-    />
-    {#if !unavailable}
-      <Button variant="primary" size="sm" class="shrink-0" onclick={openPairing}>
-        Allow a device to connect
+{#snippet revokedRow(device: AccessDevice)}
+  {@const Icon = CLASS_ICONS[device.class as keyof typeof CLASS_ICONS] ?? Monitor}
+  {@const standing = survivors(device)}
+  <div
+    class={standing.length > 0
+      ? 'rounded-[var(--radius-field)] border border-error bg-error/10 px-3 py-2'
+      : 'rounded-[var(--radius-field)] border border-border-subtle/60 bg-surface-0/50 px-3 py-2'}
+    data-testid="revoked-device"
+  >
+    <div class="flex items-center gap-3">
+      <span class={standing.length > 0 ? 'text-error' : 'text-fg-hint opacity-60'}>
+        <Icon size={18} strokeWidth={1.75} />
+      </span>
+      <div class="flex min-w-0 flex-1 flex-col gap-0.5">
+        <p
+          class={standing.length > 0
+            ? 'truncate text-[0.75rem] font-medium text-error'
+            : 'truncate text-[0.75rem] font-medium text-fg-muted'}
+        >
+          {device.label || device.class}
+        </p>
+        {#if standing.length > 0}
+          <p class="text-[0.6875rem] leading-snug text-error" data-testid="revoked-device-standing">
+            Access was removed {device.revokedAtMs ? relativeTime(device.revokedAtMs) : ''},
+            but {standing.length === 1
+              ? 'a credential is still standing'
+              : `${standing.length} credentials are still standing`}. End
+            {standing.length === 1 ? 'it' : 'them'} below, then revoke this device again.
+          </p>
+        {:else}
+          <p class="text-[0.6875rem] text-fg-hint">
+            Access removed {device.revokedAtMs ? relativeTime(device.revokedAtMs) : ''}. Restoring
+            lets it pair again with a fresh link. Nothing signs in until you confirm the number.
+            Forgetting it removes the device entirely.
+          </p>
+        {/if}
+      </div>
+      <Button variant="ghost" size="xs" disabled={acting} onclick={() => restoreDevice(device)}>
+        Restore
       </Button>
+      <Button
+        variant={armedRevoke === `forget:${device.id}` ? 'danger' : 'danger-ghost'}
+        size="xs"
+        disabled={acting}
+        onclick={() => forgetDevice(device)}
+      >
+        {armedRevoke === `forget:${device.id}` ? 'Confirm forget' : 'Forget'}
+      </Button>
+    </div>
+    {#if standing.length > 0}
+      <ul class="mt-2 flex flex-col gap-1 border-t border-error/40 pt-2">
+        {#each standing as session (session.id)}
+          <li class="flex items-center justify-between gap-3 pl-[1.875rem]">
+            <span class="text-[0.6875rem] text-error">
+              {session.binding} session
+              {#if (session.connections ?? 0) > 0}
+                · {session.connections === 1
+                  ? 'connected now'
+                  : `${session.connections} connections`}
+              {:else if session.lastUsedAtMs}
+                · last used {relativeTime(session.lastUsedAtMs)}
+              {/if}
+            </span>
+            <Button
+              variant={armedRevoke === `session:${session.id}` ? 'danger' : 'danger-ghost'}
+              size="xs"
+              disabled={acting}
+              onclick={() => endSession(session.id)}
+            >
+              {armedRevoke === `session:${session.id}` ? 'Confirm end' : 'End'}
+            </Button>
+          </li>
+        {/each}
+      </ul>
     {/if}
   </div>
+{/snippet}
 
-  {#if !unavailable && overview}
+<!-- Without `access:admin` the page says so once (RemoteAccessSettings);
+     nothing here renders or loads. -->
+{#if !unavailable}
+<section class="rounded-xl border border-accent/25 bg-accent/5 p-4" data-testid="devices-with-access">
+  <div class="flex flex-wrap items-start justify-between gap-3">
+    <SettingsHeader
+      title="Devices with access"
+      description={`Devices allowed to use ${computerName}. Confirm matching numbers on both screens before granting access.`}
+    />
+    <Button variant="primary" size="sm" class="shrink-0" onclick={openPairing}>
+      Allow a device to connect
+    </Button>
+  </div>
+
+  {#if overview}
     <div class="flex flex-col gap-1.5">
       {#each pending as link (link.linkId)}
         <div
@@ -396,9 +488,12 @@
         </div>
       {/each}
 
+      {#each standingRevoked as device (device.id)}
+        {@render revokedRow(device)}
+      {/each}
+
       {#each devices as device (device.id)}
         {@const Icon = CLASS_ICONS[device.class as keyof typeof CLASS_ICONS] ?? Monitor}
-        {@const local = device.channel === 'local'}
         <div
           class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-2.5"
           data-testid="access-device"
@@ -407,29 +502,21 @@
             <span class="text-fg-hint"><Icon size={18} strokeWidth={1.75} /></span>
             <div class="flex min-w-0 flex-1 flex-col gap-0.5">
               <p class="truncate text-[0.75rem] font-medium text-fg">
-                {local ? 'This computer' : device.label || device.class}
+                {device.label || device.class}
               </p>
-              <p class="text-[0.6875rem] text-fg-hint">
-                {#if local}
-                  Local app
-                {:else}
-                  {deviceMeta(device)}
-                {/if}
-              </p>
+              <p class="text-[0.6875rem] text-fg-hint">{deviceMeta(device)}</p>
             </div>
-            {#if !local}
-              <Button
-                variant={armedRevoke === `device:${device.id}` ? 'danger' : 'danger-ghost'}
-                size="xs"
-                disabled={acting}
-                onclick={() => revokeDevice(device)}
-              >
-                {armedRevoke === `device:${device.id}` ? 'Confirm revoke' : 'Revoke'}
-              </Button>
-            {/if}
+            <Button
+              variant={armedRevoke === `device:${device.id}` ? 'danger' : 'danger-ghost'}
+              size="xs"
+              disabled={acting}
+              onclick={() => revokeDevice(device)}
+            >
+              {armedRevoke === `device:${device.id}` ? 'Confirm revoke' : 'Revoke'}
+            </Button>
           </div>
-          {#if !local && (device.sessions?.length ?? 0) > 0}
-            <details class="mt-2 border-t border-border-subtle/60 pt-2"><summary class="cursor-pointer text-xs text-fg-muted">Connection sessions ({device.sessions?.length})</summary>
+          {#if (device.sessions?.length ?? 0) > 0}
+            <details class="mt-2 border-t border-border-subtle/60 pt-2"><summary class="{DISCLOSURE_SUMMARY_CLASS} text-xs">Connection sessions ({device.sessions?.length})</summary>
             <ul class="mt-2 flex flex-col gap-1">
               {#each device.sessions ?? [] as session (session.id)}
                 <li class="flex items-center justify-between gap-3 pl-[1.875rem]">
@@ -459,135 +546,72 @@
         </div>
       {/each}
 
-      {#if pairedCount === 0 && pending.length === 0}
-        <p class="px-0.5 text-[0.71875rem] text-fg-muted">
+      {#if devices.length === 0 && pending.length === 0 && standingRevoked.length === 0}
+        <p class="px-0.5 text-[0.71875rem] text-fg-muted" data-testid="devices-empty">
           No other devices paired yet.
         </p>
       {/if}
 
-      {#each revokedDevices as device (device.id)}
-        {@const Icon = CLASS_ICONS[device.class as keyof typeof CLASS_ICONS] ?? Monitor}
-        {@const standing = survivors(device)}
-        <div
-          class={standing.length > 0
-            ? 'rounded-[var(--radius-field)] border border-error bg-error/10 px-3 py-2'
-            : 'rounded-[var(--radius-field)] border border-border-subtle/60 bg-surface-0/50 px-3 py-2'}
-          data-testid="revoked-device"
-        >
-          <div class="flex items-center gap-3">
-            <span class={standing.length > 0 ? 'text-error' : 'text-fg-hint opacity-60'}>
-              <Icon size={18} strokeWidth={1.75} />
-            </span>
-            <div class="flex min-w-0 flex-1 flex-col gap-0.5">
-              <p
-                class={standing.length > 0
-                  ? 'truncate text-[0.75rem] font-medium text-error'
-                  : 'truncate text-[0.75rem] font-medium text-fg-muted'}
-              >
-                {device.label || device.class}
-              </p>
-              {#if standing.length > 0}
-                <p class="text-[0.6875rem] leading-snug text-error" data-testid="revoked-device-standing">
-                  Access was removed {device.revokedAtMs ? relativeTime(device.revokedAtMs) : ''},
-                  but {standing.length === 1
-                    ? 'a credential is still standing'
-                    : `${standing.length} credentials are still standing`}. End
-                  {standing.length === 1 ? 'it' : 'them'} below, then revoke this device again.
-                </p>
-              {:else}
-                <p class="text-[0.6875rem] text-fg-hint">
-                  Access removed {device.revokedAtMs ? relativeTime(device.revokedAtMs) : ''}. Restoring
-                  lets it pair again with a fresh link — nothing signs in until you confirm the number.
-                  Forgetting it removes the device entirely.
-                </p>
-              {/if}
-            </div>
-            <Button variant="ghost" size="xs" disabled={acting} onclick={() => restoreDevice(device)}>
-              Restore
-            </Button>
-            <Button
-              variant={armedRevoke === `forget:${device.id}` ? 'danger' : 'danger-ghost'}
-              size="xs"
-              disabled={acting}
-              onclick={() => forgetDevice(device)}
-            >
-              {armedRevoke === `forget:${device.id}` ? 'Confirm forget' : 'Forget'}
-            </Button>
+      {#if cleanRevoked.length > 0}
+        <details class="mt-1" data-testid="revoked-devices">
+          <summary class="{DISCLOSURE_SUMMARY_CLASS} text-xs">Revoked devices ({cleanRevoked.length})</summary>
+          <div class="mt-1.5 flex flex-col gap-1.5">
+            {#each cleanRevoked as device (device.id)}
+              {@render revokedRow(device)}
+            {/each}
           </div>
-          {#if standing.length > 0}
-            <ul class="mt-2 flex flex-col gap-1 border-t border-error/40 pt-2">
-              {#each standing as session (session.id)}
-                <li class="flex items-center justify-between gap-3 pl-[1.875rem]">
-                  <span class="text-[0.6875rem] text-error">
-                    {session.binding} session
-                    {#if (session.connections ?? 0) > 0}
-                      · {session.connections === 1
-                        ? 'connected now'
-                        : `${session.connections} connections`}
-                    {:else if session.lastUsedAtMs}
-                      · last used {relativeTime(session.lastUsedAtMs)}
-                    {/if}
-                  </span>
-                  <Button
-                    variant={armedRevoke === `session:${session.id}` ? 'danger' : 'danger-ghost'}
-                    size="xs"
-                    disabled={acting}
-                    onclick={() => endSession(session.id)}
-                  >
-                    {armedRevoke === `session:${session.id}` ? 'Confirm end' : 'End'}
-                  </Button>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </div>
-      {/each}
+        </details>
+      {/if}
     </div>
+  {/if}
+</section>
 
-    <!-- Inside the granted branch on purpose: the block's own load is
-         `access:admin` like every RPC on this screen, and mounting it
-         only here is what keeps that a structural fact rather than a
-         second copy of the check. -->
+<!-- Inside the granted branch on purpose: the passkeys block's own load is
+     `access:admin` like every RPC on this screen, and mounting it only here
+     keeps that a structural fact rather than a second copy of the check. -->
+<section class="rounded-xl border border-border-subtle bg-surface-0 p-4" data-testid="security-section">
+  <SettingsHeader title="Security" description={`How changes to ${computerName} are confirmed from devices away from it.`} />
+  <div class="flex flex-col gap-2">
+    <BiometricConfirmationRow />
+    <BrowserLockSection />
     <details
-      class="mt-4 rounded-lg border border-border-subtle p-3"
+      class="rounded-[var(--radius-field)] border border-border-subtle px-3 py-2"
+      {@attach (node) => { if (passkeyWarning) node.open = true; }}
+      data-testid="passkeys-disclosure"
       ontoggle={(e) => {
         if (e.currentTarget.open) passkeysRefresh += 1;
       }}
     >
-      <summary class="cursor-pointer text-sm font-medium text-fg">Security &amp; passkeys</summary>
-      <div class="mt-3"><PasskeysBlock refreshKey={passkeysRefresh} onChanged={() => void load()} /></div>
+      <summary class="{DISCLOSURE_SUMMARY_CLASS} text-sm font-medium">Passkeys</summary>
+      <div class="mt-3"><PasskeysBlock refreshKey={passkeysRefresh} onChanged={() => void load()} onCloneWarning={(present) => { passkeyWarning = present; }} /></div>
     </details>
-
-    {#if audit.length > 0}
-      <div class="mt-3">
-        <button
-          type="button"
-          class={GHOST_BUTTON_CLASS}
-          aria-expanded={auditOpen}
-          onclick={() => (auditOpen = !auditOpen)}
-        >
-          {auditOpen ? 'Hide recent activity' : `Recent activity (${audit.length})`}
-        </button>
-        {#if auditOpen}
-          <ul class="mt-1.5 flex max-h-56 flex-col gap-1 overflow-y-auto px-0.5">
-            {#each audit as entry, i (i)}
-              <li class="flex items-baseline gap-2 text-[0.6875rem] leading-snug">
-                <span class="shrink-0 tabular-nums text-fg-hint">{relativeTime(entry.atMs)}</span>
-                <span class={entry.outcome === 'ok' ? 'text-fg-muted' : 'text-error'}>
-                  {entry.event.replaceAll('_', ' ')}{entry.outcome !== 'ok' ? ` — ${entry.outcome}` : ''}
-                  {#if entry.detail}
-                    <span class="text-fg-hint">· {entry.detail}</span>
-                  {/if}
-                </span>
-              </li>
-            {/each}
-          </ul>
-        {/if}
-      </div>
+    {#if overview && audit.length > 0}
+      <details class="rounded-[var(--radius-field)] border border-border-subtle px-3 py-2" data-testid="recent-activity">
+        <summary class="{DISCLOSURE_SUMMARY_CLASS} text-sm font-medium">Recent activity ({audit.length})</summary>
+        <ul class="mt-1.5 flex max-h-56 flex-col gap-1 overflow-y-auto px-0.5">
+          {#each audit as entry, i (i)}
+            <li class="flex items-baseline gap-2 text-[0.6875rem] leading-snug">
+              <span class="shrink-0 tabular-nums text-fg-hint">{relativeTime(entry.atMs)}</span>
+              <span class={entry.outcome === 'ok' ? 'text-fg-muted' : 'text-error'}>
+                {entry.event.replaceAll('_', ' ')}{entry.outcome !== 'ok' ? ` — ${entry.outcome}` : ''}
+                {#if entry.detail}
+                  <span class="text-fg-hint">· {entry.detail}</span>
+                {/if}
+              </span>
+            </li>
+          {/each}
+        </ul>
+      </details>
     {/if}
-  {/if}
+  </div>
 </section>
 
-{#if !unavailable}
-  <PairDeviceModal open={pairOpen} {remoteReachable} {canEnrollOwnDevice} onClose={() => (pairOpen = false)} onChanged={() => void load()} />
+<PairDeviceModal
+  open={pairOpen}
+  {remoteReachable}
+  {canEnrollOwnDevice}
+  onTurnOnLocalNetwork={network?.canTurnOnLocalNetwork ? network.turnOnLocalNetwork : undefined}
+  onClose={() => (pairOpen = false)}
+  onChanged={() => void load()}
+/>
 {/if}

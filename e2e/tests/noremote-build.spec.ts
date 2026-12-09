@@ -12,7 +12,7 @@ import { test, expect, type SeedResult } from './fixtures.js';
 const repoRoot = path.resolve(import.meta.dirname, '..', '..');
 const binDir = path.dirname(process.env.AO_HARNESS_BIN ?? path.join(repoRoot, 'bin', 'agent-overflow'));
 const noremoteBinary = path.join(binDir, 'agent-overflow-noremote');
-const remotePages = ['Connect to a computer', 'Allow device access', 'Agent remote tools'];
+const remotePages = ['Computers', 'Access & network'];
 
 async function settingsRail(page: Page) {
   await page.getByRole('button', { name: 'Settings', exact: true }).click();

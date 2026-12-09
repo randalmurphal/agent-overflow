@@ -411,7 +411,7 @@ export function descriptorForAttachedId(
  * Every other machine's name is the ENDPOINT HOST, which is what
  * `attachBackendFromLink` already writes for a payload that published no
  * `backendName`. An empty one here would leave every surface that labels a
- * machine — the machine picker, Settings → Connect to a computer, the
+ * machine — the machine picker, Settings → Devices → Computers, the
  * sidebar's row — showing a blank until that backend's manifest resolves,
  * which on an unreachable machine is never. An address is the one thing
  * this client is sure of.

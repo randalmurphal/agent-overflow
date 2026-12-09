@@ -47,7 +47,7 @@ func placementFindings(value, element string) []Finding {
 	}
 	if !ValidComputerID(value) {
 		return []Finding{finding("placement.computer", element, fmt.Sprintf(
-			"computer %q is not a computer ID; name the paired computer by its ID, which Settings, Remote access shows and the thread_options tool lists, never by its name or operating system", value))}
+			"computer %q is not a computer ID; name the paired computer by its ID, which Settings → Devices → Computers shows and the thread_options tool lists, never by its name or operating system", value))}
 	}
 	return nil
 }

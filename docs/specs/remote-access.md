@@ -584,7 +584,7 @@ per-backend hardware-backed EC P-256 signing key managed by `BiometricKeyPlugin`
 
 ### Browser content lock
 
-Remote browsers can enable **Browser lock** under **Allow device access** after
+Remote browsers can enable **Browser lock** under **Settings → Devices → Access & network → Security** after
 verifying a registered passkey. The preference belongs to the browser profile
 at that origin. Each tab owns its unlock state: cold loads and history-cache
 restoration start locked, backgrounding covers content immediately, and returning
@@ -1139,7 +1139,7 @@ flags. Durable sessions remove re-pairing after restarts; origin
 stability keeps browser storage attached.
 
 LANDED 2026-09-01 (wave 8g, c06a77e3): `network.listenPort` in
-Settings → Remote access (0 = automatic, the pin-cache behavior). Precedence
+Settings → Devices → Access & network (0 = automatic, the pin-cache behavior). Precedence
 `--listen` > saved port > cache; the saved port deliberately takes NO
 ephemeral fallback — every share URL and stored endpoint names it, so
 an unbindable saved port is a loud boot failure naming the setting and
@@ -1247,7 +1247,7 @@ only when the LISTENER completes a handshake for that exact name
 signal moved from origin-list emptiness to the BIND ADDRESS (the old
 signal 404'd LAN clients on a persisted-preference boot), and
 `Config.CanonicalHost` adds exactly one accepted DNS name inside the
-guard. Settings → Remote access grew the "Domain and HTTPS" block.
+guard. Settings → Devices → Access & network grew the "Domain and HTTPS" block.
 
 Two supported paths; others are documented escape hatches, not built:
 
@@ -1550,7 +1550,7 @@ the list is published, so `MintPreviewURL` and the list agree by
 construction; a port whose scheme changed is rebuilt, an unchanged one
 keeps its listener (live HMR sockets survive the 3s reconcile).
 `network.previewPorts` is deliberately NOT in the `network.Settings`
-wire record: Settings → Remote access reads the `GetDevServers` rows, which
+wire record: Settings → Devices → Access & network reads the `GetDevServers` rows, which
 are the only truth about what is served. `AllowPreviewPort` /
 `DisallowPreviewPort` answer with the set and take no step-up. The
 exact-port `OriginPatterns` fix, `internal/treecheck/page_cookie_test.go`
@@ -1574,7 +1574,7 @@ the gesture is gated on `canUseNativeBrowser` (thread on the page's own
 machine, `host` held, and the page is the host window); with `host`
 alone it would mint a page in an engine this window cannot paint.
 `previewRouted` is the negation of `threadActsHere`, its first two
-halves, stated once in `attachedBackends.svelte.ts`. Settings → Remote access lists attributed ports
+halves, stated once in `attachedBackends.svelte.ts`. Settings → Devices → Access & network lists attributed ports
 as a sentence ("Shared while vite runs it") with no control, because
 `DisallowPreviewPort` edits only the persisted set. **Headless engine**
 (`internal/browser`): as specified; the launch argv never contains
@@ -1644,7 +1644,7 @@ ride the step-up SetNetworkSettings; read-only `TailnetStatus`
 carries state/auth URL/name/IPs/credential-free share URL (no Insecure flag
 beside an http tailnet URL: every byte crosses the WireGuard link);
 `ForgetTailnetNode` is `//ao:scope host`, no step-up, refused while
-enabled. Settings → Remote access grew the "Tailnet" block; tailnet peers
+enabled. Settings → Devices → Access & network grew the "Tailnet" block; tailnet peers
 are real non-loopback peers, so the session-naming admission rule
 applies unchanged. Tests run an in-process control server + loopback
 DERP/STUN (never the real control plane; the rig refuses ambient
@@ -1671,7 +1671,7 @@ flags refused as contradictions. `runServe` = the headless shape plus:
 persisted network settings honored (`--listen` still wins),
 `RequireReadyForBootstrap` so a remote browser never loads against a
 half-open store, endpoints printed through the same
-`network.FromServer` formatter Settings → Remote access reads, and a
+`network.FromServer` formatter Settings → Devices → Access & network reads, and a
 startup failure keeps serving the terminal bootstrap failure rather
 than restart-looping under a service manager. **Credential posture:**
 serve sets the same file-keychain pin the mocked boots use, for the

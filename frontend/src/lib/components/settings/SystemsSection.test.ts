@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { within } from '@testing-library/svelte';
-import SystemsSection from './SystemsSection.svelte';
+import SystemsSection, { REMOVE_ARM_MS } from './SystemsSection.svelte';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { backendNickname } from '../../stores/attachedBackends.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -152,6 +152,82 @@ describe('<SystemsSection>', () => {
     await waitFor(() => expect(queryByTestId('attached-system')).toBeNull());
   });
 
+  it('disarms an armed Remove after a few seconds', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stageBackend();
+      setBindingMock('ListBackends', async () => [LAPTOP]);
+      const remove = setBindingMock('RemoveBackend', async () => {});
+      const { getByTestId, findByTestId } = render(SystemsSection);
+      const row = await findByTestId('attached-system');
+      await fireEvent.click(within(row).getByText('Remove'));
+      expect(within(getByTestId('attached-system')).getByText('Confirm remove')).toBeTruthy();
+      await vi.advanceTimersByTimeAsync(REMOVE_ARM_MS - 1);
+      expect(within(getByTestId('attached-system')).queryByText('Confirm remove')).not.toBeNull();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(within(getByTestId('attached-system')).queryByText('Confirm remove')).toBeNull();
+      // The click after the window arms again rather than removing.
+      await fireEvent.click(within(getByTestId('attached-system')).getByText('Remove'));
+      expect(remove).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Forget anyway follows a refusal that says what forgetting discards: it
+  // waits for the person to read it rather than disarming on a timer.
+  it('keeps Forget anyway armed past the Remove window', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stageBackend();
+      setBindingMock('ListBackends', async () => [LAPTOP]);
+      const remove = setBindingMock('RemoveBackend', async (_id: string, abandon: boolean) => {
+        if (!abandon) throw Object.assign(new Error('spawn tok-1 is still open there. Confirm to forget it anyway'), { code: 'thread_requests_open' });
+      });
+      const view = render(SystemsSection);
+      const row = () => within(view.getByTestId('attached-system'));
+      await fireEvent.click(row().getByText('Remove'));
+      await fireEvent.click(row().getByText('Confirm remove'));
+      await vi.waitFor(() => expect(row().queryByText('Forget anyway')).not.toBeNull());
+      await vi.advanceTimersByTimeAsync(REMOVE_ARM_MS * 3);
+      await fireEvent.click(row().getByText('Forget anyway'));
+      await vi.waitFor(() => expect(remove).toHaveBeenCalledWith('laptop', true));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves no disarm timer behind when the page closes while armed', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      stageBackend();
+      setBindingMock('ListBackends', async () => [LAPTOP]);
+      const view = render(SystemsSection);
+      await fireEvent.click(within(await view.findByTestId('attached-system')).getByText('Remove'));
+      expect(vi.getTimerCount()).toBe(1);
+      view.unmount();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Agent remote access is configured per source computer; the picker for
+  // it appears only when there is more than one computer to pick.
+  it('asks whose agents get remote tools only when there is a choice', async () => {
+    setBindingMock('ListBackends', async () => []);
+    const single = render(SystemsSection);
+    expect(await single.findByTestId('agent-computers')).toBeTruthy();
+    expect(single.queryByRole('combobox', { name: 'Agents on' })).toBeNull();
+    single.unmount();
+
+    stageBackend();
+    setBindingMock('ListBackends', async () => [LAPTOP]);
+    const several = render(SystemsSection);
+    const picker = await several.findByRole('combobox', { name: 'Agents on' }) as HTMLSelectElement;
+    expect(picker.value).toBe(HOME_BACKEND);
+  });
+
   it('saves a frontend nickname without renaming the host profile', async () => {
     stageBackend();
     setBindingMock('ListBackends', async () => [LAPTOP]);
@@ -296,6 +372,41 @@ describe('<SystemsSection>', () => {
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    // A scan is the person choosing that computer: it connects without a
+    // second tap, through the same submit the field uses.
+    it('connects as soon as a pairing code is scanned', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+      try {
+        const payload = { v: 1, backendId: 'laptop', backendName: 'Laptop', endpoint: LAPTOP.endpoint, token: 'invitation' };
+        const pairLink = `${LAPTOP.endpoint}/#pair=${btoa(JSON.stringify(payload)).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')}`;
+        const fetch = vi.fn(async (url: string) => String(url).endsWith('/auth/pair')
+          ? new Response(JSON.stringify({ sessionId: 's-1', credential: 'c', verificationNumber: '123456' }))
+          : new Response('not found', { status: 404 }));
+        vi.stubGlobal('fetch', fetch);
+        const { getByText, queryByTestId, getByTestId } = render(SystemsSection, { scanQr: async () => pairLink });
+        await fireEvent.click(getByText('Scan'));
+        await vi.waitFor(() => expect(queryByTestId('pending-attachment')).not.toBeNull());
+        expect(getByTestId('pending-attachment').textContent).toMatch(/123456/);
+        expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/auth/pair'))).toBe(true);
+        await fireEvent.click(within(getByTestId('pending-attachment')).getByText('Cancel'));
+        await vi.waitFor(() => expect(queryByTestId('pending-attachment')).toBeNull());
+        await vi.advanceTimersByTimeAsync(3_500);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('keeps an unreadable scan in the field with the reason, and a cancelled scan changes nothing', async () => {
+      let answer: string | null = null;
+      const { getByText, getByLabelText, findByRole } = render(SystemsSection, { scanQr: async () => answer });
+      await fireEvent.click(getByText('Scan'));
+      expect((getByLabelText('Pairing link') as HTMLInputElement).value).toBe('');
+      answer = 'not a pairing link';
+      await fireEvent.click(getByText('Scan'));
+      expect((await findByRole('alert')).textContent).not.toBe('');
+      expect((getByLabelText('Pairing link') as HTMLInputElement).value).toBe('not a pairing link');
     });
 
     it('detaches on the second press, taking the socket, the credential and the address', async () => {

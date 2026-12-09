@@ -45,7 +45,7 @@ never what somebody meant.
 ## What it does differently from a windowed boot
 
 **It honors your saved network settings.** The bind toggle, the canonical
-domain, the DNS hook and the tailnet switch from Settings → Remote access all
+domain, the DNS hook and the tailnet switch from Settings → Devices → Access & network all
 apply at boot, so a host reboots back onto the address it was reachable at.
 An explicit `--listen` still wins for this launch, because naming an
 address on the command line is an override on purpose.
@@ -60,13 +60,13 @@ Agent Overflow is serving on 0.0.0.0:7777
 ```
 
 The bound address is always printed. The rest appears only when it is a
-fact — the URL comes from the same formatter Settings → Remote access reads, so
+fact — the URL comes from the same formatter Settings → Devices → Access & network reads, so
 the two cannot disagree. Addresses in service logs carry no credentials or page tickets. Cleartext
 browser access names the HTTPS/tailnet remedy.
 
 The tailnet line is usually absent at this moment even when the node is
 enabled: bring-up is asynchronous and a first sign-in is interactive.
-Settings → Remote access is where you watch that finish.
+Settings → Devices → Access & network is where you watch that finish.
 
 The launch credential stays in the private local rendezvous file. Running the
 desktop app on the same computer opens a window on the existing service; closing
@@ -238,7 +238,7 @@ default resolves THROUGH it and would pin the service to today's target.
 
 `--listen <host:port>` is rarely what you want, and the reason is worth stating
 plainly: a flag in the unit overrides the saved network settings on every
-start. Settings → Remote access can then no longer move the backend — the setting
+start. Settings → Devices → Access & network can then no longer move the backend — the setting
 changes, the flag wins, and nothing says why. Set the bind toggle and the port
 below instead, and keep `--listen` for a host whose address must be fixed
 outside the app.
@@ -484,7 +484,7 @@ Two things it needs, and both are stated rather than assumed:
 
 ## Bind and port
 
-Settings → Remote access holds both halves of the address, and a serve host
+Settings → Devices → Access & network holds both halves of the address, and a serve host
 reads them at boot.
 
 **Allow remote access** decides the host: off binds `127.0.0.1`, on binds
@@ -506,7 +506,7 @@ A saved port that cannot be bound is a boot FAILURE naming the setting,
 not a quiet move to somewhere else. That is deliberate: a backend nobody
 can find at the address they have is worse than one that did not start.
 Under systemd, `Restart=on-failure` plus `systemctl --user status
-agent-overflow` is how you see it. Fix it in Settings → Remote access from a
+agent-overflow` is how you see it. Fix it in Settings → Devices → Access & network from a
 device that is already paired, or start once with `--listen` to get in.
 
 ### What changing the port costs
@@ -643,7 +643,7 @@ name rather than by looking for "linux" somewhere in one
 
 ## Connecting and starting over SSH
 
-On a desktop, Remote access → Connect to a computer → Connect over SSH uses an existing SSH host alias or
+On a desktop, Settings → Devices → Computers → Connect over SSH uses an existing SSH host alias or
 `user@hostname`, and offers the `Host` aliases in this computer's `~/.ssh/config`
 to pick from. SSH keys/agent and known-host verification work as they do in
 OpenSSH; there is no password storage in AO. If this is the first SSH connection
@@ -760,6 +760,6 @@ The console's owner enrollment joins personal devices, including an existing
 personal group on the joining device. Each computer obtains its own direct
 key-bound sessions; the console never copies a peer's credentials. Ordinary
 limited sharing remains a separate settings flow. When a desktop first joins,
-its LAN listener is enabled through the same lifecycle as Remote access settings,
+its LAN listener is enabled through the same lifecycle as Settings → Devices → Access & network,
 so reciprocal connections can work. Tailnet-only return paths still require that
 computer's Tailscale node to be configured and reachable.

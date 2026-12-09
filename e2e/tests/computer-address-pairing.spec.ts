@@ -1,5 +1,5 @@
 // Real desktop pairing across isolated host/frontend processes, using only an
-// address typed into the shipped Connect to a computer UI. Both screens independently
+// address typed into the shipped Computers page. Both screens independently
 // display the bootstrap comparison and the host explicitly approves or denies.
 // LAN binding persists, so this spec owns its host. Address entry deliberately
 // avoids depending on multicast availability in CI; discovery has its own tests.
@@ -28,7 +28,10 @@ async function settings(page: Page, name: string): Promise<void> {
 async function openPairing(hostPage: Page): Promise<string> {
   await hostPage.getByRole('button', { name: 'Allow a device to connect', exact: true }).click();
   const dialog = hostPage.getByRole('dialog', { name: 'Allow a device to connect' });
-  await expect(dialog.getByRole('radio', { name: 'Local network' })).toBeVisible();
+  // The local network is the one network here, so the modal names it
+  // instead of offering a one-option picker.
+  await expect(dialog.getByText(/Connect the other device to the same local network/)).toBeVisible();
+  await expect(dialog.getByRole('radio', { name: 'Local network' })).toHaveCount(0);
   await dialog.getByRole('button', { name: /^Another computer/ }).click();
   const lanIP = nonLoopbackIPv4();
   if (lanIP === null) {
@@ -87,9 +90,9 @@ test('desktop address pairing requires matching-number approval and preserves ex
     await host.rpc('SetNetworkSettings', { bindAll: true });
     await seedAgentThread(host, 'address-pairing-project', THREAD);
     await host.open(owner);
-    await settings(owner, 'Allow device access');
+    await settings(owner, 'Access & network');
     await frontend.open(page);
-    await settings(page, 'Connect to a computer');
+    await settings(page, 'Computers');
 
     await test.step('rejecting the comparison leaves no attached computer or usable session', async () => {
       const address = await openPairing(owner);
@@ -117,7 +120,7 @@ test('desktop address pairing requires matching-number approval and preserves ex
       await page.getByTestId('thread-row').filter({ hasText: THREAD }).click();
       await expect(page.getByTestId('chat-header-title')).toHaveText(THREAD);
       await expect(page.getByText('Ready.', { exact: true })).toBeVisible();
-      await settings(page, 'Connect to a computer');
+      await settings(page, 'Computers');
     });
 
     await test.step('typing an already-connected address keeps its saved connection intact', async () => {
@@ -136,7 +139,7 @@ test('desktop address pairing requires matching-number approval and preserves ex
       local.setDefaultTimeout(10_000);
       local.on('pageerror', error => pageErrors.push(error.message));
       await host!.open(local);
-      await settings(local, 'Connect to a computer');
+      await settings(local, 'Computers');
       await connect(local, address);
       await expect(local.getByRole('alert').filter({ hasText: 'already using' })).toBeVisible();
       await expect(local.getByTestId('attached-system')).toHaveCount(0);

@@ -1,3 +1,4 @@
+import { ACCESS_SETTINGS_PATH } from './accessSettingsPath';
 import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { biometricStepUpUsable } from './biometricStepUpState';
 import { TransportError } from './wsClient';
@@ -76,7 +77,7 @@ const CAPABILITY_NOUNS: Record<GrantableScope, string> = {
 };
 
 /** Where a grant comes from. One sentence, reused so it stays one sentence. */
-const GRANT_HINT = "Widen this device's access under Settings → Remote access → Devices on that computer.";
+const GRANT_HINT = `Widen this device's access under ${ACCESS_SETTINGS_PATH} on that computer.`;
 
 /**
  * The refusal shown when the backend named a capability this build has no
@@ -99,7 +100,7 @@ export const UNKNOWN_SCOPE_REFUSAL: ScopeRefusalPresentation = {
  */
 export const SESSION_REFUSAL: ScopeRefusalPresentation = {
   title: 'This device is no longer paired with this backend.',
-  hint: 'Pair it again under Settings → Remote access → Devices on that computer.',
+  hint: `Pair it again under ${ACCESS_SETTINGS_PATH} on that computer.`,
 };
 
 /**

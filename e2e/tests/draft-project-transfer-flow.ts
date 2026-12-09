@@ -34,7 +34,7 @@ export function draftProjectTransferFlow(): void {
       await source.rpc('SaveDraft', original.id, prompt, ids, [{ id: 'capture', label: 'shell', preview: 'captured', content: 'captured output', createdAt: 1 }], null);
       await source.open(page);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
-      await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+      await page.getByRole('tab', { name: 'Computers', exact: true }).click();
       pairing = await headlessPairing(target);
       await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(pairing.invite.url);
       await page.getByRole('button', { name: 'Connect', exact: true }).click();

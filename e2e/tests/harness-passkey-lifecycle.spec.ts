@@ -245,23 +245,31 @@ function appConsoleErrors(surfaced: Surfaced): string[] {
 }
 
 /**
- * Settings → Allow device access, from a mounted app, with the two folds
+ * Settings → Access & network, from a mounted app, with the two folds
  * this file reaches into opened: the domain editor sits under "Advanced
- * network settings" (NetworkSection.svelte) and the passkeys block under
- * "Security & passkeys" (DevicesSection.svelte). A closed `<details>`
+ * network" (NetworkSection.svelte) and the passkeys block under
+ * "Passkeys" in Security (DevicesSection.svelte). A closed `<details>`
  * lays out none of its content, so a locator inside one is not visible
- * and cannot be clicked. Each fold is asserted OPEN rather than merely
- * clicked, so a summary that toggled the wrong way fails here and not
- * three assertions later.
+ * and cannot be clicked. Advanced network opens by itself once a domain
+ * is set, so each fold is opened only while closed, and asserted OPEN, so
+ * a summary that toggled the wrong way fails here and not three
+ * assertions later.
  */
+async function openFold(page: Page, testId: string): Promise<void> {
+  const fold = page.getByTestId(testId);
+  await expect(fold).toBeAttached();
+  if (!await fold.evaluate((el) => (el as HTMLDetailsElement).open)) await fold.locator('summary').click();
+  await expect(fold).toHaveJSProperty('open', true);
+}
+
 async function openDeviceAccessSettings(page: Page): Promise<void> {
   await page.getByTestId('sidebar-settings-button').click();
-  const tab = page.getByRole('tab', { name: 'Allow device access', exact: true });
+  const tab = page.getByRole('tab', { name: 'Access & network', exact: true });
   await tab.click();
   await expect(tab).toHaveAttribute('aria-selected', 'true');
-  await page.getByText('Advanced network settings', { exact: true }).click();
+  await openFold(page, 'network-advanced');
   await expect(page.getByTestId('network-domain-editor')).toBeVisible();
-  await page.getByText('Security & passkeys', { exact: true }).click();
+  await openFold(page, 'passkeys-disclosure');
   await expect(page.getByTestId('passkeys-block')).toBeVisible();
 }
 
@@ -774,7 +782,7 @@ test.describe.serial('passkey lifecycle', () => {
       const authenticator = await attachAuthenticator(proxied, page);
       for (const credential of await remoteAuthenticator.credentials()) await authenticator.adopt(credential);
       await page.getByTestId('sidebar-settings-button').click();
-      await page.getByRole('tab', { name: 'Allow device access', exact: true }).click();
+      await page.getByRole('tab', { name: 'Access & network', exact: true }).click();
       const toggle = page.getByRole('switch', { name: 'Require a passkey to open' });
       await toggle.click();
       await expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -811,7 +819,7 @@ test.describe.serial('passkey lifecycle', () => {
       const authenticator = await attachAuthenticator(context, page);
       for (const credential of await remoteAuthenticator.credentials()) await authenticator.adopt(credential);
       await page.getByTestId('sidebar-settings-button').click();
-      await page.getByRole('tab', { name: 'Allow device access', exact: true }).click();
+      await page.getByRole('tab', { name: 'Access & network', exact: true }).click();
       const control = page.getByRole('switch', { name: 'Require a passkey to open' });
       await control.click();
       await expect(control).toHaveAttribute('aria-checked', 'true');

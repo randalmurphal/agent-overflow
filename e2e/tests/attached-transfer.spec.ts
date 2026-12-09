@@ -28,7 +28,7 @@ test('a paired computer\'s attachment crosses this computer\'s relay both ways',
     const thread = await target.rpc<{ id: string }>('CreateThread', { projectId: seeded.projects[0].projectId, title: 'Relay transfer', provider: 'claude', model: 'claude-sonnet-4-6', mode: 'plan', runtimeMode: 'read-only' });
     await source.open(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+    await page.getByRole('tab', { name: 'Computers', exact: true }).click();
     pairing = await headlessPairing(target);
     await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(pairing.invite.url);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();

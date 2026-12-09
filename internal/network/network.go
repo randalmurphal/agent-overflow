@@ -310,7 +310,7 @@ func PairingPageOnNetwork(srv *transport.Server, s Settings, reach Reach, choice
 	switch choice {
 	case "lan":
 		if !s.BindAll {
-			return PairingPage{}, fmt.Errorf("enable Allow LAN connections before pairing over the local network")
+			return PairingPage{}, fmt.Errorf("turn on Local network (LAN) under Settings → Devices → Access & network before pairing over the local network")
 		}
 		ip := LANIP(s, reach.LANIP())
 		if !reach.pairable(net.ParseIP(ip)) {
@@ -640,12 +640,12 @@ func PairingAddressOnNetwork(srv *transport.Server, s Settings, reach Reach, cho
 	}
 	if choice == "tailnet" {
 		if !s.Tailnet.Running || !s.Tailnet.HTTPS || s.Tailnet.DNSName == "" {
-			return "", fmt.Errorf("turn on Join my tailnet in Tailscale settings, and turn HTTPS on in your tailnet's admin panel, before pairing")
+			return "", fmt.Errorf("turn on Tailscale under Settings → Devices → Access & network, and turn HTTPS on in your tailnet's admin panel, before pairing")
 		}
 		return "https://" + strings.TrimSuffix(s.Tailnet.DNSName, "."), nil
 	}
 	if choice != "lan" || !s.BindAll {
-		return "", fmt.Errorf("enable Allow LAN connections before pairing")
+		return "", fmt.Errorf("turn on Local network (LAN) under Settings → Devices → Access & network before pairing")
 	}
 	ip := LANIP(s, reach.LANIP())
 	if !reach.pairable(net.ParseIP(ip)) {

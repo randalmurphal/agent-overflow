@@ -69,9 +69,11 @@
     canEnrollOwnDevice: boolean | null;
     /** When non-empty, opens directly in passkey-setup mode targeting one of these HTTPS hosts. */
     passkeyHosts?: PasskeyHost[];
+    /** Turns the computer's local network on, resolving whether it is on; absent when this page cannot. */
+    onTurnOnLocalNetwork?: () => Promise<boolean>;
   }
 
-  let { open, remoteReachable, onClose, onChanged, canEnrollOwnDevice, passkeyHosts }: Props = $props();
+  let { open, remoteReachable, onClose, onChanged, canEnrollOwnDevice, passkeyHosts, onTurnOnLocalNetwork }: Props = $props();
 
   type Stage =
     | { at: 'choose' }
@@ -210,7 +212,9 @@
       if (settings.bindAll) options.push({ value: 'lan', label: 'Local network' });
       if (settings.tailnet?.running && settings.tailnet.dnsName) options.push({ value: 'tailnet', label: 'Tailscale' });
       networkOptions = options;
-      networkChoice = options[0]?.value ?? 'lan';
+      // Tailscale when it is up: it is encrypted and reaches the device
+      // away from home too.
+      networkChoice = options.some((o) => o.value === 'tailnet') ? 'tailnet' : options[0]?.value ?? 'lan';
     } catch (err) {
       if (at.current) networkError = `Could not load networks: ${errString(err)}`;
     } finally {
@@ -239,6 +243,22 @@
   $effect(() => {
     if (open && explicitNetworks && !passkeyMode) untrack(() => void loadNetworks());
   });
+
+  // No network reaches this computer yet: turning the local network on
+  // here saves a trip back to the page behind the modal.
+  let turningOn = $state(false);
+  async function turnOnLocalNetwork(): Promise<void> {
+    if (!onTurnOnLocalNetwork || turningOn) return;
+    turningOn = true;
+    try {
+      if (await onTurnOnLocalNetwork()) {
+        onChanged();
+        if (explicitNetworks) await loadNetworks();
+      }
+    } finally {
+      turningOn = false;
+    }
+  }
 
   async function mintPasskeySetup(rpId: string): Promise<void> {
     if (mintingPasskeyHost !== null) return;
@@ -393,6 +413,14 @@
   });
 </script>
 
+{#snippet turnOn()}
+  {#if onTurnOnLocalNetwork}
+    <Button size="sm" variant="secondary" class="self-start" loading={turningOn} disabled={turningOn} onclick={() => void turnOnLocalNetwork()}>
+      Turn on local network
+    </Button>
+  {/if}
+{/snippet}
+
 <Modal {open} title={passkeyMode ? 'Add a passkey' : 'Allow a device to connect'} {onClose} width="sm">
   {#if stage.at === 'passkey-choose'}
     <div class="flex flex-col gap-3">
@@ -449,9 +477,10 @@
       {/if}
       {#if !remoteReachable}
         <SettingsCallout tone="warn">
-          This link currently reaches this computer only. Enable local network access or Tailscale
-          in Remote access → Allow device access before pairing a phone.
+          This link currently reaches this computer only. Turn on Local network (LAN) or Tailscale
+          under Networks before pairing a phone.
         </SettingsCallout>
+        {@render turnOn()}
       {/if}
       {#if explicitNetworks}
         {#if loadingNetworks}
@@ -460,19 +489,23 @@
           <SettingsCallout tone="warn">{networkError}</SettingsCallout>
           <Button size="sm" onclick={() => void loadNetworks()}>Try again</Button>
         {:else if networkOptions.length > 0}
-          <div class="flex items-center justify-between gap-3">
-            <MicroLabel>Network</MicroLabel>
-            <Segmented options={networkOptions} value={networkChoice}
-              onChange={(next) => (networkChoice = next)} ariaLabel="Network" disabled={minting !== null} />
-          </div>
+          <!-- One network is no choice: the text below names it. -->
+          {#if networkOptions.length > 1}
+            <div class="flex items-center justify-between gap-3">
+              <MicroLabel>Network</MicroLabel>
+              <Segmented options={networkOptions} value={networkChoice}
+                onChange={(next) => (networkChoice = next)} ariaLabel="Network" disabled={minting !== null} />
+            </div>
+          {/if}
           <p class="text-[0.75rem] leading-snug text-fg-muted">
             {networkChoice === 'lan'
               ? 'Connect the other device to the same local network. Tailscale can stay off on that device.'
               : 'Connect the other device to Tailscale before pairing.'}
-            After pairing, it can use either available network.
+            {networkOptions.length > 1 ? 'After pairing, it can use either available network.' : ''}
           </p>
         {:else if remoteReachable}
-          <SettingsCallout tone="warn">Enable local network access or Tailscale in Remote access → Allow device access before pairing.</SettingsCallout>
+          <SettingsCallout tone="warn">Turn on Local network (LAN) or Tailscale under Networks before pairing.</SettingsCallout>
+          {@render turnOn()}
         {/if}
       {/if}
       <div class="flex items-center justify-between gap-3">

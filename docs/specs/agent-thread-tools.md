@@ -2039,7 +2039,7 @@ does not change that.
 
 A call to another computer succeeds when the caller's switch is on and
 the pairing is live. The destination's own switch is not consulted, and
-neither is the Agent remote tools opt-in that `ao-remote-tools` needs:
+neither is the Agent remote access opt-in (Settings → Devices → Computers) that `ao-remote-tools` needs:
 that opt-in exists because a remote command runs a shell, and nothing
 here does.
 Work belongs to the computer, not to one pairing with it: a request or

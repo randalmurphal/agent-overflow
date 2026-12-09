@@ -10,7 +10,7 @@
   // whichever store the host wired; the disclosure and the copy are shared.
   import SettingsCallout from './SettingsCallout.svelte';
   import ReleaseNotes from './ReleaseNotes.svelte';
-  import { PRIMARY_BUTTON_CLASS, SELECT_CLASS } from './styles';
+  import { DISCLOSURE_SUMMARY_CLASS, PRIMARY_BUTTON_CLASS, SELECT_CLASS } from './styles';
   import type { ReleaseSummary } from '../../stores/bindings';
 
   interface Props {
@@ -60,7 +60,7 @@
   class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-0/40 px-4 py-3"
   ontoggle={onToggle}
 >
-  <summary class="cursor-pointer text-[0.75rem] font-medium text-fg-subtle hover:text-fg">
+  <summary class="{DISCLOSURE_SUMMARY_CLASS} text-[0.75rem] font-medium">
     Install a specific version
   </summary>
 

@@ -631,7 +631,7 @@ export const SetHostNetworkAccess = dispatch('SetHostNetworkAccess');
 export const ForgetTailnetNode = dispatch('ForgetTailnetNode');
 export const RenewCanonicalDomainCert = dispatch('RenewCanonicalDomainCert');
 
-// Device access (Settings → Remote access → Devices).
+// Device access (Settings → Devices → Access & network).
 export const GetAccessOverview = dispatch('GetAccessOverview');
 export const MintDevicePairing = dispatch('MintDevicePairing');
 export const MintDevicePairingOnNetwork = dispatch('MintDevicePairingOnNetwork');
@@ -668,7 +668,7 @@ export const BeginDeviceStepUp = dispatch('BeginDeviceStepUp');
 export const FinishDeviceStepUp = dispatch('FinishDeviceStepUp');
 export const RemoveDeviceStepUpKey = dispatch('RemoveDeviceStepUpKey');
 
-// WSL distro switcher (Settings → Remote access → WSL distro).
+// WSL distro switcher (Settings → App → Performance → WSL distro).
 // IsWSL gates whether the section renders at all; the other three
 // drive the dropdown + persist on change.
 export const IsWSL = dispatch('IsWSL');

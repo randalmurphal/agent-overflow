@@ -3,7 +3,7 @@
 // `stores/viewOnlyPassiveLoads.test.ts` sweeps the loaders that live in
 // stores. These don't: each section calls its RPCs from its own mount
 // effect, which is why the store sweep was green while every one of them
-// spent a refusal the moment a paired device opened Settings → Remote access
+// spent a refusal the moment a paired device opened Settings → Devices → Access & network
 // (found by the harness, 2026-08-31 — `harness-remote-device-lifecycle`
 // reads the same absence off the wire, end to end).
 //
@@ -34,6 +34,7 @@ import { resetRunMode } from '../../../test/runMode';
 import { SCOPES } from '../../transport/scopes';
 import DevicesSection from './DevicesSection.svelte';
 import NetworkSection from './NetworkSection.svelte';
+import RemoteAccessSettings from './RemoteAccessSettings.svelte';
 import WSLSection, { resetWSLSectionCache } from './WSLSection.svelte';
 import WebviewGPUVsyncField from './WebviewGPUVsyncField.svelte';
 import NotificationsSection from './NotificationsSection.svelte';
@@ -155,13 +156,17 @@ describe('settings sections issue no passive RPC they were not granted', () => {
       expect(bindings.forgetTailnet).not.toHaveBeenCalled();
     });
 
-    it('says why, rather than rendering a control that cannot work', async () => {
+    it('renders no control that cannot work, and the page says why once', async () => {
       await pairViewOnly();
-      const { getByTestId, queryByLabelText, queryByTestId } = render(NetworkSection);
+      const { queryByLabelText, queryByTestId } = render(NetworkSection);
       await settle();
       expect(bindings.network).not.toHaveBeenCalled();
       expect(bindings.forgetTailnet).not.toHaveBeenCalled();
-      expect(getByTestId('network-section-local-only')).toBeTruthy();
+      const page = render(RemoteAccessSettings);
+      expect(page.getByTestId('access-admin-gate').textContent).toContain('This connection cannot manage');
+      await settle();
+      expect(bindings.network).not.toHaveBeenCalled();
+      expect(bindings.overview).not.toHaveBeenCalled();
       expect(queryByLabelText('Application URL')).toBeNull();
       expect(queryByTestId('network-tailnet-editor')).toBeNull();
     });
@@ -188,7 +193,7 @@ describe('settings sections issue no passive RPC they were not granted', () => {
 
     it('does not ask a view-only device’s session for it', async () => {
       await pairViewOnly();
-      const { getByTestId } = render(DevicesSection);
+      const { queryByTestId } = render(DevicesSection);
       await settle();
       expect(bindings.overview).not.toHaveBeenCalled();
       expect(bindings.network).not.toHaveBeenCalled();
@@ -197,7 +202,7 @@ describe('settings sections issue no passive RPC they were not granted', () => {
       // carrying a copy of the check.
       expect(bindings.passkeys).not.toHaveBeenCalled();
       expect(bindings.passkeyHosts).not.toHaveBeenCalled();
-      expect(getByTestId('devices-section-unavailable')).toBeTruthy();
+      expect(queryByTestId('devices-with-access')).toBeNull();
     });
   });
 

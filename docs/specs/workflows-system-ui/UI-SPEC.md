@@ -188,7 +188,7 @@ where the definition places it. Its thread is on that computer, so `Open phase
 thread` and `Take over unit` are disabled on it with the reason shown beside
 them, not only in a tooltip. A `computer-unavailable` park shows its cause on
 the attempt and offers resume, which asks that computer about the parked work
-first. Settings, Remote access shows this computer's ID and each paired
+first. Settings → Devices → Computers shows this computer's ID and each paired
 computer's ID with a copy button: the value `computer:` takes.
 
 Colour is R1's and only R1's: amber for human-blocked, red for failed, running

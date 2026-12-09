@@ -5,6 +5,9 @@
   import { OpenComputerPairing, OpenOwnComputerPairing, ComputerPairingStatus, CloseComputerPairing, ConfirmDevicePairing } from '../../stores/bindings';
   import { getTransportHelloFor } from '../../stores/transportStatus.svelte';
   import { addToast } from '../../stores/toast.svelte';
+  import CopyButton from '../primitives/CopyButton.svelte';
+  import { settingsBreadcrumb } from '../../stores/settingsSections';
+  import { DISCLOSURE_SUMMARY_CLASS } from './styles';
   import { errString } from '../../utils/errors';
   import { asSentence } from '../../utils/userFacingError';
   import { TransportError } from '../../transport/wsClient';
@@ -240,14 +243,17 @@
         <Button variant="primary" disabled={deciding || live?.phase !== 'ready'} onclick={confirm}>It matches — allow</Button>
       </div>
     {:else}
-      <p class="text-sm leading-relaxed text-fg-muted">On the other computer, open <span class="text-fg">Remote access → Connect to a computer</span> and choose <span class="font-medium text-fg">{name}</span>.</p>
+      <p class="text-sm leading-relaxed text-fg-muted">On the other computer, open <span class="text-fg">{settingsBreadcrumb('systems')}</span> and choose <span class="font-medium text-fg">{name}</span>.</p>
       {#if window}
         <p class="text-xs text-fg-muted" role="status">Waiting for a computer{networkChoice === 'tailnet' ? ' on Tailscale' : ' on your local network'}…</p>
         {#if live?.discoveryError}<p class="text-xs text-fg-muted">Not discoverable on this network: {live.discoveryError}. Enter the address on the other computer.</p>{/if}
         <details class="text-xs text-fg-muted" open={Boolean(live?.discoveryError)}>
-          <summary class="cursor-pointer py-1">Can’t find this computer?</summary>
-          <p class="mt-2">Enter this address under Connect to a computer on the other computer:</p>
-          <p class="mt-2 select-text break-all rounded-lg bg-surface-1 p-3 font-mono text-fg" aria-label="Computer address">{window.address}</p>
+          <summary class={DISCLOSURE_SUMMARY_CLASS}>Can’t find this computer?</summary>
+          <p class="mt-2">Enter this address under {settingsBreadcrumb('systems')} on the other computer:</p>
+          <div class="mt-2 flex items-start gap-2 rounded-lg bg-surface-1 p-3">
+            <p class="min-w-0 flex-1 select-text break-all font-mono text-fg" aria-label="Computer address">{window.address}</p>
+            <CopyButton text={window.address} label="Copy address" size="xs" iconSize={12} onError={() => addToast('error', 'Failed to copy')} />
+          </div>
         </details>
         <Button onclick={onClose}>Cancel</Button>
       {:else if error}

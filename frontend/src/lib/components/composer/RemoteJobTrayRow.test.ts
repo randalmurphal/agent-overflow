@@ -57,14 +57,14 @@ describe('remote jobs in the background tray', () => {
 
   it('names the computer after the command and reads a failed check as a plain message', () => {
     stageBackend({ id: 'nexus', name: 'Nexus' });
-    const failed = { ...job, error: 'This computer is no longer paired. Reconnect it in Remote access before retrying.' };
+    const failed = { ...job, error: 'This computer is no longer paired. Reconnect it in Settings → Devices → Computers before retrying.' };
     const view = render(RemoteJobTrayRow, { task: remoteTask({}, failed), job: failed, threadId: 'thread', isStopping: false, onStop: vi.fn() });
     const command = view.getByTestId('remote-job-tray-row-command');
     const where = view.getByTestId('remote-job-tray-row-where');
     expect(command.compareDocumentPosition(where) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(where).toHaveTextContent('(Nexus)');
     expect(command).toHaveAttribute('title', 'python train.py (Nexus)');
-    expect(view.getByText('This computer is no longer paired. Reconnect it in Remote access before retrying.')).toBeInTheDocument();
+    expect(view.getByText('This computer is no longer paired. Reconnect it in Settings → Devices → Computers before retrying.')).toBeInTheDocument();
   });
 
   it('shows a receipt warning beside the row', () => {

@@ -69,7 +69,7 @@ test('a paired computer restarting or going quiet does not report its account li
   try {
     [home, remote] = await startTogether(launchHarness(), launchHarness({ dataDir: remoteData }));
     await home.open(page);
-    await settingsTab(page, 'Connect to a computer');
+    await settingsTab(page, 'Computers');
     const pairing = await headlessPairing(remote);
     try {
       await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(pairing.invite.url);

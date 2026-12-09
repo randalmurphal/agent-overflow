@@ -2,7 +2,6 @@ import { tick } from 'svelte';
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { cleanup, render, fireEvent, waitFor } from '@testing-library/svelte';
 import AgentComputersSection from './AgentComputersSection.svelte';
-import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { resetBindingMocks, setBindingMock } from '../../../test/mocks/bindings-app';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { resetToLocalPage, grantBackendScopes } from '../../../test/helpers/scopes';
@@ -21,13 +20,12 @@ const hello = (id: string): TransportHello => ({
 beforeEach(() => { resetBindingMocks(); resetStagedBackends(); resetToLocalPage(); __setTransportHelloForTest(hello(mac)); __setBackendStatusForTest('', { status: 'connected', nextAttemptAt: null }); });
 afterEach(() => { cleanup(); __setTransportHelloForTest(null); resetToLocalPage(); });
 
-it('keeps unsupported hosts visible and disabled without issuing their new RPCs', () => {
+it('says agent remote access is unavailable on an unsupported host without issuing its RPCs', () => {
   __setTransportHelloForTest({ ...hello(mac), capabilities: [] });
   const read = setBindingMock('ListAgentComputers', async () => []);
-  const view = render(AgentComputersSection);
-  const toggle = view.getByRole('switch', { name: 'Agent remote tools' }) as HTMLButtonElement;
-  expect(toggle.disabled).toBe(true);
-  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  const view = render(AgentComputersSection, { backend: '' });
+  expect(view.getByTestId('agent-computers-unavailable').textContent).toContain('Unavailable on this connection');
+  expect(view.queryByRole('switch')).toBeNull();
   expect(read).not.toHaveBeenCalled();
 });
 
@@ -40,13 +38,11 @@ it.each([{ source: '', destination: gpu, targetID: gpu }, { source: gpu, destina
   setBindingMock('DevicePairingStatus', async () => { expect(takePinnedBackend()).toBe(destination); return { linkId: 'invite', state: 'redeemed', verificationNumber: '123456' }; });
   const confirm = setBindingMock('ConfirmDevicePairing', async () => { expect(takePinnedBackend()).toBe(destination); });
   const enable = setBindingMock('SetAgentComputerEnabled', async (id, enabled) => { expect(takePinnedBackend()).toBe(source); expect([id, enabled]).toEqual([targetID, true]); });
-  const view = render(ComputerSettingsPage, { backend: source, Page: AgentComputersSection, needsComputer: false });
+  const view = render(AgentComputersSection, { backend: source });
   await tick();
-  const select = view.getByRole('combobox') as HTMLSelectElement;
-  for (const option of select.options) option.selected = option.value === targetID;
-  await fireEvent.change(select);
-  expect((view.getByRole('button', { name: 'Enable tools' }) as HTMLButtonElement).disabled).toBe(false);
-  await fireEvent.click(view.getByRole('button', { name: 'Enable tools' }));
+  const toggle = await view.findByRole('switch', { name: /^Agent remote access on / }) as HTMLButtonElement;
+  expect(toggle.disabled).toBe(false);
+  await fireEvent.click(toggle);
   await waitFor(() => expect(enable).toHaveBeenCalledOnce());
   expect(confirm).toHaveBeenCalledOnce();
 });
@@ -61,13 +57,11 @@ it('refuses a mismatched pairing and cancels its invitation', async () => {
   const confirm = setBindingMock('ConfirmDevicePairing', async () => {});
   const enable = setBindingMock('SetAgentComputerEnabled', async () => {});
   const cancel = setBindingMock('CancelDevicePairing', async () => { expect(takePinnedBackend()).toBe(gpu); });
-  const view = render(AgentComputersSection);
+  const view = render(AgentComputersSection, { backend: '' });
   await tick();
-  const select = view.getByRole('combobox') as HTMLSelectElement;
-  for (const option of select.options) option.selected = option.value === gpu;
-  await fireEvent.change(select);
-  expect((view.getByRole('button', { name: 'Enable tools' }) as HTMLButtonElement).disabled).toBe(false);
-  await fireEvent.click(view.getByRole('button', { name: 'Enable tools' }));
+  const toggle = await view.findByRole('switch', { name: 'Agent remote access on GPU' }) as HTMLButtonElement;
+  expect(toggle.disabled).toBe(false);
+  await fireEvent.click(toggle);
   await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
   expect(confirm).not.toHaveBeenCalled(); expect(enable).not.toHaveBeenCalled();
   expect(view.getByRole('alert').textContent).toContain('could not be verified');
@@ -88,12 +82,9 @@ it.each([
   const confirm = setBindingMock('ConfirmDevicePairing', async () => {});
   const enable = setBindingMock('SetAgentComputerEnabled', async () => {});
   const cancel = setBindingMock('CancelDevicePairing', async () => {});
-  const view = render(AgentComputersSection);
+  const view = render(AgentComputersSection, { backend: '' });
   await tick();
-  const select = view.getByRole('combobox') as HTMLSelectElement;
-  for (const option of select.options) option.selected = option.value === gpu;
-  await fireEvent.change(select);
-  await fireEvent.click(view.getByRole('button', { name: 'Enable tools' }));
+  await fireEvent.click(await view.findByRole('switch', { name: 'Agent remote access on GPU' }));
   await waitFor(() => expect(cancel).toHaveBeenCalledOnce());
   expect(confirm).not.toHaveBeenCalled(); expect(enable).not.toHaveBeenCalled();
   expect(view.getByRole('alert').textContent).toContain(text);
@@ -106,11 +97,12 @@ it('keeps configuration writes on the settings computer', async () => {
   let enabled = false;
   setBindingMock('ListAgentComputers', async () => { expect(takePinnedBackend()).toBe(gpu); return [{ id: mac, name: 'Mac', enabled, projects: [] }]; });
   const write = setBindingMock('SetAgentComputerEnabled', async (id, next) => { expect(takePinnedBackend()).toBe(gpu); expect(id).toBe(mac); enabled = next; });
-  const view = render(ComputerSettingsPage, { backend: gpu, Page: AgentComputersSection, needsComputer: false });
-  await waitFor(() => expect(view.getByRole('button', { name: 'Enable' })).toBeTruthy());
-  await fireEvent.click(view.getByRole('button', { name: 'Enable' }));
+  const view = render(AgentComputersSection, { backend: gpu });
+  const toggle = () => view.getByRole('switch', { name: 'Agent remote access on Mac' });
+  await waitFor(() => expect(toggle()).toBeTruthy());
+  await fireEvent.click(toggle());
   await waitFor(() => expect(write).toHaveBeenCalledOnce());
-  await waitFor(() => expect(view.getByRole('button', { name: 'Enabled' }).getAttribute('aria-pressed')).toBe('true'));
+  await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('true'));
 });
 
 it('offers explicit repair for an incomplete pairing without duplicating the computer in the add selector', async () => {
@@ -119,10 +111,11 @@ it('offers explicit repair for an incomplete pairing without duplicating the com
   setBindingMock('ListAgentComputers', async () => [{ id: gpu, name: 'GPU', enabled: false, projects: [] }]);
   setBindingMock('SetAgentComputerEnabled', async () => { throw new Error('Pairing needs confirmation'); });
   const mint = setBindingMock('MintDevicePairing', async () => { throw new Error('destination is offline'); });
-  const view = render(AgentComputersSection);
-  await waitFor(() => expect(view.getByRole('button', { name: 'Enable' })).toBeTruthy());
-  expect(view.queryByRole('combobox')).toBeNull();
-  await fireEvent.click(view.getByRole('button', { name: 'Enable' }));
+  const view = render(AgentComputersSection, { backend: '' });
+  await waitFor(() => expect(view.getByRole('switch', { name: 'Agent remote access on GPU' })).toBeTruthy());
+  // The paired computer is one row: its switch, never a second offer to pair it.
+  expect(view.getAllByRole('switch', { name: 'Agent remote access on GPU' })).toHaveLength(1);
+  await fireEvent.click(view.getByRole('switch', { name: 'Agent remote access on GPU' }));
   await waitFor(() => expect(view.getByRole('button', { name: 'Connect again' })).toBeTruthy());
   await fireEvent.click(view.getByRole('button', { name: 'Connect again' }));
   await waitFor(() => expect(mint).toHaveBeenCalledOnce());
@@ -143,12 +136,9 @@ it('enables the connection when the destination already allowed the invitation i
   setBindingMock('ConfirmDevicePairing', async () => { throw new TransportError('pairing_already_allowed', 'this device is already allowed'); });
   const enable = setBindingMock('SetAgentComputerEnabled', async () => {});
   const cancel = setBindingMock('CancelDevicePairing', async () => {});
-  const view = render(AgentComputersSection);
+  const view = render(AgentComputersSection, { backend: '' });
   await tick();
-  const select = view.getByRole('combobox') as HTMLSelectElement;
-  for (const option of select.options) option.selected = option.value === gpu;
-  await fireEvent.change(select);
-  await fireEvent.click(view.getByRole('button', { name: 'Enable tools' }));
+  await fireEvent.click(await view.findByRole('switch', { name: 'Agent remote access on GPU' }));
   await waitFor(() => expect(enable).toHaveBeenCalledExactlyOnceWith(gpu, true));
   expect(cancel).not.toHaveBeenCalled();
   expect(view.queryByRole('alert')).toBeNull();
@@ -166,16 +156,14 @@ it('reloads rather than offering a second pairing when enabling fails after the 
   setBindingMock('ConfirmDevicePairing', async () => { paired = true; });
   setBindingMock('SetAgentComputerEnabled', async () => { throw new Error('the computer is busy'); });
   const cancel = setBindingMock('CancelDevicePairing', async () => {});
-  const view = render(AgentComputersSection);
+  const view = render(AgentComputersSection, { backend: '' });
   await tick();
-  const select = view.getByRole('combobox') as HTMLSelectElement;
-  for (const option of select.options) option.selected = option.value === gpu;
-  await fireEvent.change(select);
-  await fireEvent.click(view.getByRole('button', { name: 'Enable tools' }));
+  await fireEvent.click(await view.findByRole('switch', { name: 'Agent remote access on GPU' }));
   await waitFor(() => expect(view.getByRole('alert').textContent).toContain('the computer is busy'));
   // The pairing stands on the backend: its row appears with the toggle as
   // the retry, and nothing offers to pair it again.
-  await waitFor(() => expect(view.getByRole('button', { name: 'Enable' })).toBeTruthy());
+  await waitFor(() => expect(view.getByRole('switch', { name: 'Agent remote access on GPU' }).getAttribute('aria-checked')).toBe('false'));
+  expect(view.getAllByRole('switch', { name: 'Agent remote access on GPU' })).toHaveLength(1);
   expect(view.queryByRole('button', { name: 'Connect again' })).toBeNull();
   expect(list).toHaveBeenCalledTimes(2);
   expect(mint).toHaveBeenCalledOnce();
@@ -186,28 +174,72 @@ it('reloads rather than offering a second pairing when enabling fails after the 
   expect(view.getByRole('alert').textContent).toContain('the computer is busy');
 });
 
-it('keeps agent remote tools visible, off and disabled with no connected computers', async () => {
+it('says where to connect a computer when there is none to turn on', async () => {
   setBindingMock('ListAgentComputers', async () => []);
-  const enable = setBindingMock('SetAgentComputerEnabled', async () => {});
-  const view = render(AgentComputersSection);
-  const toggle = await view.findByRole('switch', { name: 'Agent remote tools' }) as HTMLButtonElement;
+  const view = render(AgentComputersSection, { backend: '' });
+  expect((await view.findByTestId('agent-computers-empty')).textContent).toContain('Connect another computer');
+  expect(view.queryByRole('switch')).toBeNull();
+});
+
+// An attached computer this window cannot pair right now is listed with
+// the reason, its switch off and inert, rather than missing from the list.
+it.each([
+  ['offline', 'reconnecting' as const, ['terminal:operate', 'access:admin'], 'Offline'],
+  ['without full access', 'connected' as const, ['terminal:operate'], 'does not have full access to GPU'],
+])('lists a computer it cannot pair %s, switched off and saying why', async (_case, status, scopes, note) => {
+  stageBackend({ id: gpu, backendId: gpu, name: 'GPU', hello: hello(gpu), status });
+  await grantBackendScopes(gpu, scopes as Parameters<typeof grantBackendScopes>[1]);
+  setBindingMock('ListAgentComputers', async () => []);
+  const mint = setBindingMock('MintDevicePairing', async () => { throw new Error('must not pair'); });
+  const view = render(AgentComputersSection, { backend: '' });
+  const toggle = await view.findByRole('switch', { name: 'Agent remote access on GPU' }) as HTMLButtonElement;
   expect(toggle.disabled).toBe(true);
-  expect(toggle.getAttribute('aria-checked')).toBe('false');
+  expect(toggle.closest('li')?.textContent).toContain(note);
   await fireEvent.click(toggle);
-  expect(enable).not.toHaveBeenCalled();
+  expect(mint).not.toHaveBeenCalled();
 });
 
 it('only enables a paired computer explicitly and allows disabling it again', async () => {
   let enabled = false;
   setBindingMock('ListAgentComputers', async () => [{ id: gpu, name: 'GPU', enabled, projects: [] }]);
   const save = setBindingMock('SetAgentComputerEnabled', async (_id, next) => { enabled = next; });
-  const view = render(AgentComputersSection);
-  await view.findByRole('button', { name: 'Enable' });
+  const view = render(AgentComputersSection, { backend: '' });
+  const toggle = () => view.getByRole('switch', { name: 'Agent remote access on GPU' });
+  await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('false'));
   expect(save).not.toHaveBeenCalled();
-  await fireEvent.click(view.getByRole('button', { name: 'Enable' }));
-  await view.findByRole('button', { name: 'Enabled' });
+  await fireEvent.click(toggle());
+  await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('true'));
   expect(save).toHaveBeenLastCalledWith(gpu, true);
-  await fireEvent.click(view.getByRole('button', { name: 'Enabled' }));
-  await view.findByRole('button', { name: 'Enable' });
+  await fireEvent.click(toggle());
+  await waitFor(() => expect(toggle().getAttribute('aria-checked')).toBe('false'));
   expect(save).toHaveBeenLastCalledWith(gpu, false);
+});
+
+// Before the list answers, a computer already paired would read as one to
+// pair, and turning it on would mint a second pairing.
+it('offers no computer to pair until the list has answered', async () => {
+  stageBackend({ id: gpu, backendId: gpu, name: 'GPU', hello: hello(gpu) });
+  await grantBackendScopes(gpu, ['terminal:operate', 'access:admin']);
+  let answer!: (rows: unknown[]) => void;
+  setBindingMock('ListAgentComputers', () => new Promise((resolve) => { answer = resolve; }));
+  const view = render(AgentComputersSection, { backend: '' });
+  await waitFor(() => expect(answer).toBeTypeOf('function'));
+  expect(view.queryByRole('switch')).toBeNull();
+  answer([{ id: gpu, name: 'GPU', enabled: true, projects: [] }]);
+  await waitFor(() => expect(view.getByRole('switch', { name: 'Agent remote access on GPU' }).getAttribute('aria-checked')).toBe('true'));
+  expect(view.getAllByRole('switch')).toHaveLength(1);
+});
+
+// A paired computer offline since this window started has sent no hello, and
+// its registry key is not its identity. It is still the row it was paired
+// as, said offline, never listed a second time as one to pair.
+it('lists an offline paired computer once, as its paired row, saying it is offline', async () => {
+  stageBackend({ id: 'gpu-key', backendId: gpu, name: 'GPU', hello: null, status: 'reconnecting' });
+  await grantBackendScopes('gpu-key', ['terminal:operate', 'access:admin']);
+  setBindingMock('ListAgentComputers', async () => [{ id: gpu, name: 'GPU', enabled: true, projects: [] }]);
+  const view = render(AgentComputersSection, { backend: '' });
+  await waitFor(() => expect(view.getAllByRole('switch')).toHaveLength(1));
+  const toggle = view.getByRole('switch', { name: 'Agent remote access on GPU' });
+  expect(toggle.getAttribute('aria-checked')).toBe('true');
+  expect(toggle.closest('li')?.textContent).toContain('Offline. The setting applies when it reconnects.');
 });

@@ -81,7 +81,7 @@ test('a paired computer ends its terminal threads on a last exit and on a crash'
     frontend = await launchFrontendClient(join(root, 'profiles'), join(root, 'frontend'), '');
     await frontend.open(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+    await page.getByRole('tab', { name: 'Computers', exact: true }).click();
     const pairing = await headlessPairing(host);
     try {
       await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(pairing.invite.url);

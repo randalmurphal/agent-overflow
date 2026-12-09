@@ -36,7 +36,7 @@ it('checks the host before changing anything and starts only on consent', async 
   expect(view.getByText('Its local network (unencrypted HTTP)')).toBeTruthy();
   expect(start).not.toHaveBeenCalled();
   // The network choices are on the review itself, not behind a disclosure.
-  const tailnet = view.getByLabelText(/Join my tailnet/) as HTMLInputElement;
+  const tailnet = view.getByLabelText(/Join Tailscale/) as HTMLInputElement;
   expect(tailnet.checked).toBe(false);
   expect(tailnet.closest('details')).toBeNull();
   await fireEvent.click(tailnet);
@@ -177,12 +177,30 @@ it('requires a route only when a running host answers itself alone', async () =>
   // A host already on a tailnet still offers its local network, for a
   // computer that is not on that tailnet.
   const onTailnet = await review({ ...ready, route: 'tailnet', tailnet: true });
-  expect(onTailnet.queryByLabelText(/Join my tailnet/)).toBeNull();
+  expect(onTailnet.queryByLabelText(/Join Tailscale/)).toBeNull();
   expect(onTailnet.getByLabelText(/Pair over its local network/)).toBeTruthy();
   cleanup();
   // Already reachable on its local network: that choice would change nothing.
   const onLAN = await review();
   expect(onLAN.queryByLabelText(/Pair over its local network/)).toBeNull();
+});
+
+// A host answering only itself, with its tailnet ready, opens on that route
+// rather than on the blocker; the person can still change it.
+it('chooses a ready tailnet for a host that answers itself alone, and sends it', async () => {
+  const start = setBindingMock('StartSSHConnection', async () => running);
+  setBindingMock('GetSSHConnection', async () => running);
+  const view = await review({ ...ready, route: 'local', tailnet: true });
+  expect(view.queryByRole('alert')).toBeNull();
+  expect((view.getByLabelText(/Join Tailscale/) as HTMLInputElement).checked).toBe(true);
+  expect((view.getByLabelText(/Pair over its local network/) as HTMLInputElement).checked).toBe(false);
+  await fireEvent.click(view.getByText('Set up and connect'));
+  await waitFor(() => expect(start).toHaveBeenCalledWith(expect.objectContaining({ tailnet: true, lan: false })));
+  cleanup();
+  // Without a tailnet there is no ready route to choose: the person picks.
+  const bare = await review({ ...ready, route: 'local', tailnet: false });
+  expect(bare.getByRole('alert').textContent).toContain('only from itself');
+  expect((bare.getByLabelText(/Join Tailscale/) as HTMLInputElement).checked).toBe(false);
 });
 
 it('hides lingering it cannot read and names a service that does not answer', async () => {

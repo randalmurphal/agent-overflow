@@ -44,8 +44,8 @@ func (a *App) pairingSaved(computerID string) (bool, error) {
 // Why the end of a pairing ended a request, and the error a command there is
 // recorded with.
 const (
-	pairingEndedByComputer = "The other computer no longer accepts this pairing. Reconnect it in Remote access."
-	pairingEndedHere       = "This computer is no longer paired with the other computer. Reconnect it in Remote access."
+	pairingEndedByComputer = "The other computer no longer accepts this pairing. Reconnect it in Settings → Devices → Computers."
+	pairingEndedHere       = "This computer is no longer paired with the other computer. Reconnect it in Settings → Devices → Computers."
 	pairingEndedCommand    = "The pairing with this computer ended, so this command's outcome is unknown. "
 )
 

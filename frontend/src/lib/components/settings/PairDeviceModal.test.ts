@@ -16,7 +16,7 @@ const LEGACY_HELLO = {
   serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 
-function renderModal(props: Partial<{ remoteReachable: boolean; canEnrollOwnDevice: boolean | null; onClose: () => void; onChanged: () => void }> = {}) {
+function renderModal(props: Partial<{ remoteReachable: boolean; canEnrollOwnDevice: boolean | null; onClose: () => void; onChanged: () => void; onTurnOnLocalNetwork: () => Promise<boolean> }> = {}) {
   return render(PairDeviceModal, {
     props: {
       open: true,
@@ -265,9 +265,10 @@ it.each(['lan', 'tailnet'] as const)('mints the explicitly selected %s route whi
   const mint = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
   const legacy = setBindingMock('MintDevicePairing', async () => INVITE);
   const view = renderModal();
-  const lan = await view.findByRole('radio', { name: 'Local network' });
-  expect(lan.getAttribute('aria-checked')).toBe('true');
-  if (network === 'tailnet') await fireEvent.click(await view.findByRole('radio', { name: 'Tailscale' }));
+  // Tailscale is chosen when it is up: encrypted, and it reaches away from home.
+  const tailscale = await view.findByRole('radio', { name: 'Tailscale' });
+  expect(tailscale.getAttribute('aria-checked')).toBe('true');
+  if (network === 'lan') await fireEvent.click(await view.findByRole('radio', { name: 'Local network' }));
   await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
   await view.findByLabelText('Pairing link');
   expect(mint).toHaveBeenCalledWith('phone', 'full', network);
@@ -283,9 +284,50 @@ it('blocks minting until networks load and lets a failed read be retried', async
   await view.findByText(/Could not load networks: offline/);
   read.mockResolvedValue({ bindAll: false, tailnet: { running: true, dnsName: 'mac.ts.net' } });
   await fireEvent.click(await view.findByRole('button', { name: 'Try again' }));
-  await view.findByRole('radio', { name: 'Tailscale' });
+  // One network is no choice: no picker, and the text names it.
+  await view.findByText(/Connect the other device to Tailscale before pairing/);
+  expect(view.queryByRole('radiogroup', { name: 'Network' })).toBeNull();
   expect(view.queryByRole('radio', { name: 'Local network' })).toBeNull();
   expect((phone as HTMLButtonElement).disabled).toBe(false);
+});
+
+it('offers to turn the local network on when no network reaches the computer, then pairs over it', async () => {
+  enableNetworkChoice();
+  let bindAll = false;
+  setBindingMock('GetNetworkSettings', async () => ({ bindAll }));
+  const mint = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
+  const turnOn = vi.fn(async () => { bindAll = true; return true; });
+  const changed = vi.fn();
+  const view = renderModal({ onTurnOnLocalNetwork: turnOn, onChanged: changed });
+  await view.findByText(/Turn on Local network \(LAN\) or Tailscale under Networks before pairing/);
+  expect((view.getByRole('button', { name: /Phone or tablet/ }) as HTMLButtonElement).disabled).toBe(true);
+  await fireEvent.click(view.getByRole('button', { name: 'Turn on local network' }));
+  await waitFor(() => expect(turnOn).toHaveBeenCalledOnce());
+  await view.findByText(/Connect the other device to the same local network/);
+  expect(changed).toHaveBeenCalled();
+  expect(view.queryByRole('button', { name: 'Turn on local network' })).toBeNull();
+  await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
+  await view.findByLabelText('Pairing link');
+  expect(mint).toHaveBeenCalledWith('phone', 'full', 'lan');
+});
+
+it('names the remedy without a button where this page cannot turn the network on', async () => {
+  enableNetworkChoice();
+  setBindingMock('GetNetworkSettings', async () => ({ bindAll: false }));
+  const view = renderModal({ remoteReachable: false });
+  await view.findByText(/This link currently reaches this computer only/);
+  expect(view.queryByRole('button', { name: 'Turn on local network' })).toBeNull();
+});
+
+it('keeps the modal where it was when turning the network on fails', async () => {
+  enableNetworkChoice();
+  setBindingMock('GetNetworkSettings', async () => ({ bindAll: false }));
+  const turnOn = vi.fn(async () => false);
+  const view = renderModal({ remoteReachable: false, onTurnOnLocalNetwork: turnOn });
+  await fireEvent.click(await view.findByRole('button', { name: 'Turn on local network' }));
+  await waitFor(() => expect(turnOn).toHaveBeenCalledOnce());
+  await waitFor(() => expect((view.getByRole('button', { name: 'Turn on local network' }) as HTMLButtonElement).disabled).toBe(false));
+  expect(view.getByText(/This link currently reaches this computer only/)).toBeTruthy();
 });
 
 it('opens discovery pairing for another computer while preserving QR pairing for phones', async () => {
@@ -299,7 +341,7 @@ it('opens discovery pairing for another computer while preserving QR pairing for
   setBindingMock('ComputerPairingStatus', async () => ({ state: 'waiting', verificationNumber: '', deviceLabel: '', linkId: '', expiresAtMs: Date.now() + 300_000 }));
   const mint = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
   const view = renderModal();
-  await view.findByRole('radio', { name: 'Local network' });
+  await view.findByText(/Connect the other device to the same local network/);
   await fireEvent.click(view.getByRole('button', { name: /Another computer/ }));
   await view.findByText(/Studio Mac/);
   expect(open).toHaveBeenCalledExactlyOnceWith('lan', 'full');
@@ -307,7 +349,7 @@ it('opens discovery pairing for another computer while preserving QR pairing for
   await view.rerender({ open: false, remoteReachable: true, onClose: () => {}, onChanged: () => {} });
   await waitFor(() => expect(close).toHaveBeenCalledExactlyOnceWith('window'));
   await view.rerender({ open: true, remoteReachable: true, onClose: () => {}, onChanged: () => {} });
-  await view.findByRole('radio', { name: 'Local network' });
+  await view.findByText(/Connect the other device to the same local network/);
   await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
   await view.findByLabelText('Pairing QR code');
   expect(mint).toHaveBeenCalledExactlyOnceWith('phone', 'full', 'lan');

@@ -97,7 +97,7 @@ export function takeRequestedTrackerBoardsProject(): void {
 }
 
 /**
- * Opens Settings > Connect to a computer on `backend`'s card with its
+ * Opens Settings > Devices > Computers on `backend`'s card with its
  * connection details open. Only this deep link opens them: Pair again and
  * the computer picker select a computer without asking for its details.
  */

@@ -71,7 +71,7 @@ func (t threadToolsApp) Peer(ctx context.Context, computerID string) (threadtool
 	row, paired, err := t.pairing(computerID)
 	if err != nil {
 		return nil, errorsx.Public(threadtools.CodeUnreachable,
-			"This computer could not read its pairings. Check Remote access on it and try again.", err)
+			"This computer could not read its pairings. Check Settings → Devices → Computers on it and try again.", err)
 	}
 	if !paired {
 		return nil, threadComputerNotPaired(computerID)

@@ -37,7 +37,7 @@ require explicit personal pairing to join and are never silently promoted.
 
 ## Minimal UI
 
-- Remote access → Connect to a computer is the connection destination. Desktop discovery/address pairing compares numbers on both screens;
+- Settings → Devices → Computers is the connection destination. Desktop discovery/address pairing compares numbers on both screens;
   invitation/QR and SSH setup remain available. See
   [computer pairing](../architecture/computer-pairing.md). Each named computer exposes status, configuration, access, and updates.
   Ports, certificate files, and troubleshooting belong in expanded details.
@@ -67,7 +67,7 @@ require explicit personal pairing to join and are never silently promoted.
   changes the execution target, or closes an already open conversation.
 - Dev-server and generated HTML links open a preview on the owning host with
   its related assets. No separate artifact dashboard or model-written work log.
-- Agent remote tools are optional. Advertise them only when enabled and usable
+- Agent remote access is optional (Settings → Devices → Computers). Advertise them only when enabled and usable
   peers exist; changes in availability reconcile with supported provider tool
   refresh boundaries. Existing jobs stay inspectable during a disconnection.
 

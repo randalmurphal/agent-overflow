@@ -1,4 +1,4 @@
-// Remote access shows each computer's ID, the one a workflow's `computer:`
+// Settings → Devices → Computers shows each computer's ID, the one a workflow's `computer:`
 // takes. The ID and its copy button stay inside the row, at the compact
 // width and on a desktop.
 

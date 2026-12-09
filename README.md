@@ -89,12 +89,12 @@ It must stay running and awake while you work from another device. Remote
 access is optional and disabled by default. The connecting phone or browser
 does not need provider CLIs installed.
 
-Start on the host at **Settings → Remote access → Allow device access**.
+Start on the host at **Settings → Devices → Access & network**.
 Choose a network below, then follow the steps for your client.
 
 ### Choose a network
 
-**On the same local network:** enable **Local network → Allow LAN connections**.
+**On the same local network:** turn on **Networks → Local network (LAN)**.
 The Android app and another Agent Overflow desktop can pair over the host's
 private HTTPS connection without installing a certificate on the device.
 A browser needs its own certificate trust; use the Tailscale HTTPS route below
@@ -109,7 +109,7 @@ runs inside WSL. The app does not change firewall rules for you.
 1. In your [Tailscale DNS settings](https://login.tailscale.com/admin/dns),
    enable MagicDNS and HTTPS certificates. See
    [Tailscale's HTTPS setup](https://tailscale.com/docs/how-to/set-up-https-certificates).
-2. On the host, enable **Tailscale** under **Allow device access** and save.
+2. On the host, turn on **Tailscale** under **Access & network → Networks**.
    Leave the coordination-server field empty for ordinary Tailscale.
 3. Open the sign-in link shown by the app and authorize its node on your
    tailnet. Wait for **Running** and an `https://…ts.net/` address.
@@ -172,19 +172,19 @@ Clearing site data or using a different browser profile requires signing in
 or pairing again. A registered passkey can be used for later sign-ins.
 Optional **Browser lock** requires an existing passkey registered for the
 host's configured HTTPS domain; its setup instructions appear under
-**Allow device access → Security & passkeys** and **Browser lock**.
+**Access & network → Security**, under **Passkeys** and **Browser lock**.
 
 Browsers cannot use the native apps' certificate pinning. For browser access
 over LAN without Tailscale, configure a hostname and a certificate that the
-browser trusts in **Advanced network settings**. Plain HTTP lacks browser
+browser trusts in **Access & network → Advanced network**. Plain HTTP lacks browser
 features such as passkeys and does not encrypt traffic.
 
 ### Another desktop
 
 1. On the host, select **Allow a device to connect**, choose the network and
    access level, then **Another computer**. Leave the pairing window open.
-2. On the other desktop, open **Settings → Remote access → Connect to a
-   computer** and select the discovered computer. If it is not listed, enter
+2. On the other desktop, open **Settings → Devices → Computers** and
+   select the discovered computer. If it is not listed, enter
    the address shown in the host's pairing window.
 3. Compare the verification numbers and approve on the host.
 
@@ -194,7 +194,7 @@ but does not populate the app's discovery list.
 
 **My device** joins your personal devices so they can establish connections
 to each other. **View only** grants limited access without joining that group.
-Review or revoke devices under **Allow device access**. See
+Review or revoke devices under **Access & network → Devices with access**. See
 [personal devices](docs/architecture/remote-access-setup.md#personal-devices)
 for how enrollment and removal work across computers.
 
@@ -241,7 +241,7 @@ a complete backup of your work or provider history.
 | Works on Wi-Fi but not cellular | Use the Tailscale route and keep Tailscale connected on the phone. A private LAN address is not reachable over cellular. |
 | Browser reports a certificate error | Use the HTTPS hostname shown by the app after Tailscale setup, or configure a browser-trusted LAN certificate. |
 | Invitation expired or was already used | Generate a fresh invitation on the host. |
-| Every saved host address stopped working | Use **Connect to a computer → the offline computer → Change address → Verify & reconnect**. |
+| Every saved host address stopped working | Use **Settings → Devices → Computers → the offline computer → Change address → Verify & reconnect**. |
 | Android refuses an APK update | Check that it is a release-to-release update. Debug and release signing keys differ. |
 | Android connects but receives no background push | Check Android notification permission and the separate Firebase setup linked above. |
 

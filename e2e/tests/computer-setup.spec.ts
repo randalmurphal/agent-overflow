@@ -65,7 +65,7 @@ test('sets up a paired computer from this one, on the computer it chose', async 
 
     await home.open(page);
     await page.getByRole('button', { name: 'Settings', exact: true }).click();
-    await page.getByRole('tab', { name: 'Connect to a computer', exact: true }).click();
+    await page.getByRole('tab', { name: 'Computers', exact: true }).click();
     pairing = await headlessPairing(remote);
     await page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ }).fill(pairing.invite.url);
     await page.getByRole('button', { name: 'Connect', exact: true }).click();

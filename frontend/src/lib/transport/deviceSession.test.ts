@@ -550,7 +550,7 @@ describe('signInWithPasskey', () => {
     });
     const removed = vi.fn().mockResolvedValueOnce(begun).mockResolvedValueOnce(refusal('revoked_device'));
     await expect(signInWithPasskey('Phone', removed as unknown as typeof fetch)).rejects.toThrow(
-      /^This device's access was removed\. Under Settings → Remote access → Devices on the computer, either restore this device or forget it, then sign in with your passkey again\.$/);
+      /^This device's access was removed\. Under Settings → Devices → Access & network on the computer, either restore this device or forget it, then sign in with your passkey again\.$/);
   });
 
   it('carries a refused begin through as the typed refusal it is', async () => {

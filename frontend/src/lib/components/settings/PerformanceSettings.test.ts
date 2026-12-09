@@ -1,5 +1,5 @@
-import { describe, expect, it, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { describe, expect, it, beforeEach, afterEach } from 'vitest';
+import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import PerformanceSettings from './PerformanceSettings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
@@ -10,6 +10,7 @@ import { HOST_TIER_REASON } from './settingsComputer';
 import PerformanceSettingsOnComputer from './__tests__/PerformanceSettingsOnComputer.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { resetWSLSectionCache } from './WSLSection.svelte';
 
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
@@ -78,5 +79,41 @@ describe('<PerformanceSettings>', () => {
       setPageGrantsFromBootstrap(false);
       resetStagedBackends();
     }
+  });
+
+  describe('WSL distro', () => {
+    beforeEach(() => {
+      resetWSLSectionCache();
+      setBindingMock('IsWSL', async () => true);
+      setBindingMock('ListWSLDistros', async () => [{ name: 'Ubuntu', default: true, version: 2, state: 'Running' }]);
+      setBindingMock('GetWSLDistroPreference', async () => 'Ubuntu');
+      // The vsync field beside it reads its own preference on WSL.
+      setBindingMock('GetWebviewGPUVsyncDisabled', async () => false);
+    });
+    afterEach(() => resetWSLSectionCache());
+
+    // The launcher's distro lives with the runtime settings, so a build
+    // without remote access (which has no Access & network page) keeps it.
+    it('offers the launcher distro on this computer', async () => {
+      const view = render(PerformanceSettings);
+      expect(await view.findByTestId('wsl-section-radiogroup')).toBeTruthy();
+    });
+
+    // Its RPCs are this computer's: another computer's page must not show
+    // this machine's distros as if they were that computer's.
+    it('leaves it off another computer\'s page', async () => {
+      const gpu = 'gpu-backend';
+      stageBackend({ id: gpu, backendId: gpu, name: 'GPU' });
+      applySettingsSnapshot(makeSettings(), gpu);
+      try {
+        const view = render(PerformanceSettingsOnComputer, { props: { backend: gpu } });
+        await waitFor(() => expect(view.getByRole('switch', { name: 'Toggle Streaming' })).toBeTruthy());
+        expect(view.queryByTestId('wsl-section-loading')).toBeNull();
+        expect(view.queryByTestId('wsl-section')).toBeNull();
+        expect(getBindingMock('ListWSLDistros')).not.toHaveBeenCalled();
+      } finally {
+        resetStagedBackends();
+      }
+    });
   });
 });

@@ -20,7 +20,7 @@ it.each([360, 1280])('keeps computer verification readable and approval reachabl
   setBindingMock('ComputerPairingStatus', async () => ({ state: 'ready', verificationNumber: '135 791', deviceLabel: 'My other development workstation', linkId: 'link', expiresAtMs: Date.now() + 300_000 }));
   const confirm = setBindingMock('ConfirmDevicePairing', async () => {});
   const view = render(PairDeviceModal, { open: true, remoteReachable: true, canEnrollOwnDevice: true, onClose: () => {}, onChanged: () => {} });
-  await view.findByRole('radio', { name: 'Tailscale' });
+  await view.findByText(/Connect the other device to Tailscale before pairing/);
   await fireEvent.click(view.getByRole('button', { name: /Another computer/ }));
   const number = await view.findByLabelText('Verification number');
   const allow = view.getByRole('button', { name: 'It matches — allow' });

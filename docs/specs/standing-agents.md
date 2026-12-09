@@ -1003,7 +1003,7 @@ Ruling 36, as built:
   return: a worker whose computer has not taken it is named pending with
   its computer (`WorkerFailure.pending`, `computer`), one on a computer
   that predates this as running an older version, and one on a computer
-  whose pairing ended (forgotten in Remote access, or expired) as no longer
+  whose pairing ended (forgotten in Settings → Devices → Computers, or expired) as no longer
   connected; neither of those is asked again, and forgetting a computer
   drops what is owed to it. The sidebar's archive and delete say so in one toast per
   computer, told apart by its id (`WorkerFailure.computerId`), since two

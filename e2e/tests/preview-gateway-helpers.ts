@@ -283,7 +283,7 @@ export interface PreviewSurface {
   readonly name: string;
   /** Show the thread whose transcript the cases read. */
   openThread(page: Page, title: string): Promise<void>;
-  /** Open Settings on the Allow device access page, advanced fold opened. */
+  /** Open Settings on the Access & network page, advanced fold opened. */
   openSettingsRemote(page: Page): Promise<void>;
   /** Close Settings and come back to the thread. */
   returnToThread(page: Page, title: string): Promise<void>;
@@ -309,11 +309,15 @@ async function openCommandRow(page: Page): Promise<void> {
 async function openRemoteAccessPage(page: Page): Promise<void> {
   await page.getByTestId('sidebar-settings-button').click();
   await expect(page.getByRole('tablist', { name: 'Settings Sections' })).toBeVisible();
-  await page.getByRole('tab', { name: 'Allow device access', exact: true }).click();
+  await page.getByRole('tab', { name: 'Access & network', exact: true }).click();
   // Selecting drills into the page; on compact the rail (and its tab)
   // leaves the screen, so the arrival assertion is the page header.
-  await expect(page.getByTestId('settings-page-header')).toContainText('Allow device access');
-  await page.getByText('Advanced network settings', { exact: true }).click();
+  await expect(page.getByTestId('settings-page-header')).toContainText('Access & network');
+  // Advanced network opens by itself while it holds a custom setting.
+  const advanced = page.getByTestId('network-advanced');
+  await expect(advanced).toBeAttached();
+  if (!await advanced.evaluate((el) => (el as HTMLDetailsElement).open)) await advanced.locator('summary').click();
+  await expect(advanced).toHaveJSProperty('open', true);
 }
 
 async function closeSettings(page: Page): Promise<void> {

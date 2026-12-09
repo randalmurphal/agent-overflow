@@ -49,7 +49,6 @@ export const SETTINGS_PAGE_LOADERS: Record<SettingsSection, CachedComponentLoade
   'tracker-agents': createCachedComponentLoader(() => import('./TrackerAgentsSettings.svelte')),
   remote: createCachedComponentLoader(() => import('./RemoteAccessSettings.svelte')),
   systems: createCachedComponentLoader(() => import('./SystemsSection.svelte')),
-  'agent-access': createCachedComponentLoader(() => import('./AgentAccessSettings.svelte')),
   observability: createCachedComponentLoader(() => import('./ObservabilitySettings.svelte')),
   storage: createCachedComponentLoader(() => import('./StorageSettings.svelte')),
 };
