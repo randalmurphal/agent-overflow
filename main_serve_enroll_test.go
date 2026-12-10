@@ -3,7 +3,9 @@ package main
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +34,8 @@ type fakeEnrollment struct {
 	mintErr     error
 	statuses    []appservice.PairingStatusView
 	statusErr   error
+
+	cancelErr error
 
 	mints     int
 	confirmed []string
@@ -66,7 +70,7 @@ func (f *fakeEnrollment) Confirm(linkID string) error {
 
 func (f *fakeEnrollment) Cancel(linkID string) error {
 	f.canceled = append(f.canceled, linkID)
-	return nil
+	return f.cancelErr
 }
 
 // testConsole is a serveConsole over strings, with the terminal answer
@@ -78,6 +82,7 @@ func testConsole(input string, interactive bool) (serveConsole, *strings.Builder
 		in:          bufio.NewReader(strings.NewReader(input)),
 		out:         out,
 		interactive: func() bool { return interactive },
+		logf:        log.Printf,
 	}, out
 }
 
@@ -164,6 +169,73 @@ func TestServeEnrollmentConfirmsOnYes(t *testing.T) {
 		t.Fatalf("canceled = %q on a confirmed pairing", surface.canceled)
 	}
 }
+
+// numberlessConsole refuses any write that would show the verification
+// number and passes every other write through.
+type numberlessConsole struct{ strings.Builder }
+
+func (c *numberlessConsole) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), redeemedStatus().VerificationNumber) {
+		return 0, errors.New("console is gone")
+	}
+	return c.Builder.Write(p)
+}
+
+// The operator confirms by comparing the number, so a console that could
+// not show it never asks, even with a yes waiting on stdin, and the
+// redeemed link is canceled rather than left for the device.
+func TestServeEnrollmentCancelsWhenTheNumberCannotBeShown(t *testing.T) {
+	surface := &fakeEnrollment{invite: testInvite(), statuses: []appservice.PairingStatusView{redeemedStatus()}}
+	out := &numberlessConsole{}
+	console := serveConsole{
+		in:          bufio.NewReader(strings.NewReader("y\n")),
+		out:         out,
+		interactive: func() bool { return true },
+		logf:        log.Printf,
+	}
+
+	runServeEnrollment(t.Context(), console, surface, time.Millisecond)
+
+	if len(surface.confirmed) != 0 {
+		t.Fatalf("confirmed %q without showing the number", surface.confirmed)
+	}
+	if len(surface.canceled) != 1 || surface.canceled[0] != "link-1" {
+		t.Fatalf("canceled = %q, want one cancel of link-1", surface.canceled)
+	}
+	if text := out.String(); strings.Contains(text, "Do the numbers match?") || !strings.Contains(text, "show the verification number") {
+		t.Fatalf("the console asked or did not report the failure:\n%s", text)
+	}
+}
+
+// A console that takes no writes at all still leaves the operator the
+// pairing failure, and whether canceling the link failed too, in the log.
+func TestServeEnrollmentLogsTheFailureAnUnwritableConsoleDropped(t *testing.T) {
+	surface := &fakeEnrollment{invite: testInvite(), cancelErr: errors.New("the store is read-only")}
+	var logged []string
+	console := serveConsole{
+		in:          bufio.NewReader(strings.NewReader("y\n")),
+		out:         unwritableConsole{},
+		interactive: func() bool { return true },
+		logf:        func(format string, args ...any) { logged = append(logged, fmt.Sprintf(format, args...)) },
+	}
+
+	runServeEnrollment(t.Context(), console, surface, time.Millisecond)
+
+	if len(surface.canceled) != 1 || len(surface.confirmed) != 0 {
+		t.Fatalf("canceled = %q, confirmed = %q; want one cancel and no confirmation", surface.canceled, surface.confirmed)
+	}
+	text := strings.Join(logged, "\n")
+	for _, want := range []string{"Pairing did not finish", "show the link", "console is gone", "canceling the link also failed: the store is read-only"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the log does not carry %q:\n%s", want, text)
+		}
+	}
+}
+
+// unwritableConsole refuses every write, as a closed stdout does.
+type unwritableConsole struct{}
+
+func (unwritableConsole) Write([]byte) (int, error) { return 0, errors.New("console is gone") }
 
 // Anything that is not an explicit yes cancels. The question's yes enrolls a
 // device, so the default has to be the other one. Case and surrounding space

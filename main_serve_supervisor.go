@@ -97,12 +97,10 @@ func attachServeSupervisor() (*serveSupervisor, error) {
 	}
 	opening, err := conn.Receive()
 	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("read the supervisor's opening frame: %w", err)
+		return nil, errors.Join(fmt.Errorf("read the supervisor's opening frame: %w", err), conn.Close())
 	}
 	if opening.Type != supervise.MsgActivate {
-		conn.Close()
-		return nil, fmt.Errorf("the supervisor opened with %q, not %q", opening.Type, supervise.MsgActivate)
+		return nil, errors.Join(fmt.Errorf("the supervisor opened with %q, not %q", opening.Type, supervise.MsgActivate), conn.Close())
 	}
 	sup := &serveSupervisor{
 		conn: conn, trial: opening.Trial, updateID: opening.UpdateID,
@@ -121,8 +119,7 @@ func attachServeSupervisor() (*serveSupervisor, error) {
 		Version:         version,
 		ReportsProgress: sup.trial,
 	}); err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("greet the supervisor: %w", err)
+		return nil, errors.Join(fmt.Errorf("greet the supervisor: %w", err), conn.Close())
 	}
 	if sup.trial {
 		sup.progress = supervise.NewProgressRelay(func(p startupprogress.Progress) error {
@@ -185,7 +182,7 @@ func (s *serveSupervisor) read() {
 			waiting := s.pending != nil
 			s.mu.Unlock()
 			if waiting {
-				s.failPending(errors.New("the supervisor closed the channel"))
+				log.Printf("serve: an update request is unanswered: %v", s.failPending(errors.New("the supervisor closed the channel")))
 			}
 			return
 		}

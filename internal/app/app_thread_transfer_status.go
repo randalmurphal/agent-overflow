@@ -18,7 +18,7 @@ func (a *App) GetThreadTransferStatus(threadID, operationID string) (store.Threa
 		return store.ThreadTransfer{}, err
 	}
 	if row.ThreadID != threadID {
-		return store.ThreadTransfer{}, errors.New("The transfer belongs to another thread.")
+		return store.ThreadTransfer{}, errors.New("The transfer belongs to another thread.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return row, nil
 }
@@ -76,7 +76,7 @@ func (a *App) GetThreadTransferDestinationProject(operationID string) (string, e
 	var data threadtransfer.DestinationData
 	var details transferDestinationDetails
 	if row.Direction != "incoming" || json.Unmarshal(row.PrivateState, &data) != nil || json.Unmarshal(data.Details, &details) != nil {
-		return "", errors.New("This computer is not the destination of that transfer.")
+		return "", errors.New("This computer is not the destination of that transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return details.ProjectID, nil
 }
@@ -93,7 +93,7 @@ func (a *App) GetThreadTransferIntent(threadID, operationID string) (ThreadTrans
 	var data threadtransfer.SourceData
 	var details transferSourceDetails
 	if row.Direction != "outgoing" || row.ThreadID != threadID || json.Unmarshal(row.PrivateState, &data) != nil || json.Unmarshal(data.Details, &details) != nil {
-		return ThreadTransferIntent{}, errors.New("This computer is not the source of that transfer.")
+		return ThreadTransferIntent{}, errors.New("This computer is not the source of that transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return a.transferIntent(row, details), nil
 }

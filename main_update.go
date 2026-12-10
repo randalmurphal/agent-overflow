@@ -324,7 +324,11 @@ func runTrialProtocol(newBackend func(observe func(startupprogress.Progress)) tr
 		log.Printf("update trial: started without a supervisor channel; run %s instead", supervise.UpdateTrialRunCommand)
 		return 2
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			log.Printf("update trial: close the supervisor channel: %v", err)
+		}
+	}()
 	opening, err := conn.Receive()
 	if err != nil || opening.Type != supervise.MsgActivate || !opening.Trial {
 		log.Printf("update trial: the opening frame is not a trial's activate (%+v, %v)", opening, err)

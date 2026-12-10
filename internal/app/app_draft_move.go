@@ -24,7 +24,7 @@ func (a *App) MoveDraftToThread(ctx context.Context, threadID, destinationThread
 	}
 	defer release()
 	if threadID == destinationThreadID || threadID == "" || destinationThreadID == "" {
-		return result, errors.New("Choose a different draft destination.")
+		return result, errors.New("Choose a different draft destination.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	ids := []string{threadID, destinationThreadID}
 	slices.Sort(ids)
@@ -42,7 +42,7 @@ func (a *App) MoveDraftToThread(ctx context.Context, threadID, destinationThread
 		}
 		defer unlock()
 		if a.hasActiveSession(id) {
-			return result, errors.New("Wait for the draft's current operation to finish.")
+			return result, errors.New("Wait for the draft's current operation to finish.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		if err := a.store.CheckUnsentDraft(id); err != nil {
 			return result, err
@@ -62,7 +62,7 @@ func (a *App) MoveDraftToThread(ctx context.Context, threadID, destinationThread
 		sourceThread.RuntimeMode != targetThread.RuntimeMode ||
 		sourceThread.AutoCompactStandardPercent != targetThread.AutoCompactStandardPercent ||
 		sourceThread.AutoCompactExtendedPercent != targetThread.AutoCompactExtendedPercent {
-		return result, errors.New("The draft's settings changed while switching projects. Try again.")
+		return result, errors.New("The draft's settings changed while switching projects. Try again.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	expected, err := encodeThreadDraft(threadID, snapshot)
 	if err != nil {
@@ -74,7 +74,7 @@ func (a *App) MoveDraftToThread(ctx context.Context, threadID, destinationThread
 	}
 	current.UpdatedAt, expected.UpdatedAt = 0, 0
 	if current != expected {
-		return result, errors.New("The draft changed while switching projects. Try again.")
+		return result, errors.New("The draft changed while switching projects. Try again.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	cloned := make([]string, 0, len(snapshot.AttachmentIDs))
 	committed := false
@@ -90,7 +90,7 @@ func (a *App) MoveDraftToThread(ctx context.Context, threadID, destinationThread
 	}()
 	for _, id := range snapshot.AttachmentIDs {
 		if a.attachments == nil {
-			return result, errors.New("Attachment storage is unavailable.")
+			return result, errors.New("Attachment storage is unavailable.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		attachment, copyErr := a.attachments.CopyToThread(threadID, destinationThreadID, id, time.Now().UnixMilli())
 		if copyErr != nil {
@@ -164,7 +164,7 @@ func (a *App) cleanupMovedDraftAttachments(ctx context.Context, moved store.Thre
 		return nil
 	}
 	if a.attachments == nil {
-		return errors.New("Attachment storage is unavailable.")
+		return errors.New("Attachment storage is unavailable.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	owned, err := a.attachments.List(moved.ThreadID)
 	if err != nil {

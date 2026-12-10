@@ -193,7 +193,14 @@ func (a *App) withCodexThreadSessionPreparedBy(
 	if err != nil {
 		return fmt.Errorf("resume source thread: %w", err)
 	}
-	defer tempSession.Close()
+	// The fork request has already settled when the throwaway session
+	// closes, so a close failure is logged rather than reported as the
+	// fork's outcome.
+	defer func() {
+		if err := tempSession.Close(); err != nil {
+			log.Printf("app: close codex fork session for thread %s: %v", source.ID, err)
+		}
+	}()
 
 	return fn(tempSession)
 }

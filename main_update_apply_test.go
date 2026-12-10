@@ -159,7 +159,7 @@ func (r *desktopApplyRig) release() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.lock != nil {
-		r.lock.file.Close()
+		closeForTest(r.t, "the rig's backend lock", r.lock.file)
 		r.lock = nil
 	}
 }
@@ -408,7 +408,7 @@ func TestDesktopHelperShowsWhyItCannotRun(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer held.file.Close()
+		defer closeForTest(t, "the held backend lock", held.file)
 		a := r.applier(desktopApplyFlags{id: id}, "prepare", nil)
 		a.acquireLock = func(context.Context) (*os.File, error) {
 			lock, err := acquireBackendInstanceLock(r.dir)

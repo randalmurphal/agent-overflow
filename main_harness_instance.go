@@ -150,13 +150,10 @@ func publishInstance(srv *transport.Server, paths harnessPaths, mode instanceinf
 		DataDir:  paths.DataDir,
 		Version:  version,
 	}
-	switch {
-	case published.registryDir == "":
+	if published.registryDir == "" {
 		log.Printf("harness: no user cache dir; instance %s will not be listed by discovery tools", identity.ID)
-	default:
-		if err := instanceinfo.WriteIn(published.registryDir, row); err != nil {
-			log.Printf("harness: register instance %s: %v (this instance will not be listed)", identity.ID, err)
-		}
+	} else if err := instanceinfo.WriteIn(published.registryDir, row); err != nil {
+		log.Printf("harness: register instance %s: %v (this instance will not be listed)", identity.ID, err)
 	}
 	log.Printf("harness: instance %s (%s, window=%v) published at %s, registry %s", identity.ID, mode, windowed, published.filePath, published.registryDir)
 	return published

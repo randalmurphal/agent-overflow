@@ -17,6 +17,7 @@ package main
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"io"
 	"io/fs"
 	"log"
@@ -145,16 +146,15 @@ func hashFSTree(root fs.FS) (string, error) {
 	copyBuf := make([]byte, 32*1024)
 	var nul = [1]byte{0}
 	for _, p := range paths {
-		io.WriteString(h, p)
+		h.Write([]byte(p))
 		h.Write(nul[:])
 		f, err := root.Open(p)
 		if err != nil {
 			return "", err
 		}
 		_, copyErr := io.CopyBuffer(h, f, copyBuf)
-		f.Close()
-		if copyErr != nil {
-			return "", copyErr
+		if err := errors.Join(copyErr, f.Close()); err != nil {
+			return "", err
 		}
 		h.Write(nul[:])
 	}

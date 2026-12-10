@@ -87,10 +87,9 @@ int main(void) {
 				t.Fatal(err)
 			}
 			defer func() {
-				stdin.Close()
+				closeForTest(t, "the bundle's stdin", stdin)
 				if process.ProcessState == nil {
-					process.Process.Kill()
-					process.Wait()
+					stopChildForTest(t, process)
 				}
 			}()
 			reader := bufio.NewReader(stdout)
@@ -173,7 +172,9 @@ int main(void) {
 				}
 				valid()
 			}
-			stdin.Close()
+			if err := stdin.Close(); err != nil {
+				t.Fatal(err)
+			}
 			if err := process.Wait(); err != nil {
 				t.Fatal(err)
 			}

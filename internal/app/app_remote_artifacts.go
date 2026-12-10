@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -90,12 +91,12 @@ func readRemoteArtifactChunk(ctx context.Context, workspace string, request Remo
 	if err != nil {
 		return fail("remote_artifact_workspace", "The command's original workspace is unavailable. Restore or mount it on the destination before retrieving this artifact.", err)
 	}
-	defer root.Close()
+	defer closeRemoteArtifactSource(root, "workspace root")
 	file, err := openRemoteArtifact(root, name)
 	if err != nil {
 		return fail("remote_artifact_unavailable", "The artifact could not be opened. Check that the file exists, is readable, and that symlinks stay inside the command's original workspace.", err)
 	}
-	defer file.Close()
+	defer closeRemoteArtifactSource(file, name)
 	info, err := file.Stat()
 	if err != nil {
 		return fail("remote_artifact_unavailable", "The artifact could not be inspected on the destination. Retry when the file is stable and readable.", err)
@@ -137,6 +138,15 @@ func readRemoteArtifactChunk(ctx context.Context, workspace string, request Remo
 		return changed()
 	}
 	return result, nil
+}
+
+// closeRemoteArtifactSource closes a handle an artifact chunk was read
+// through. The chunk is already read when it closes, so a close failure is
+// logged rather than failing the chunk.
+func closeRemoteArtifactSource(source io.Closer, what string) {
+	if err := source.Close(); err != nil {
+		log.Printf("app: close remote artifact %s: %v", what, err)
+	}
 }
 
 func remoteArtifactStamp(info os.FileInfo) string {
@@ -244,7 +254,13 @@ func receiveRemoteArtifact(ctx context.Context, directory, path, threadID string
 	if err != nil {
 		return result, err
 	}
-	defer output.Close()
+	// The success path closes output before publishing it; this closes it
+	// on every failure path, whose own error is the one returned.
+	defer func() {
+		if err := output.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			log.Printf("app: close partial artifact %s: %v", output.Name(), err)
+		}
+	}()
 	hash := sha256.New()
 	request := RemoteArtifactRequest{Path: path}
 	var expected RemoteArtifactChunk
@@ -327,7 +343,7 @@ func (a *App) RemoteCommandLogArtifact(ctx context.Context, id string, request R
 	if err != nil {
 		return RemoteArtifactChunk{}, err
 	}
-	defer saved.Close()
+	defer closeRemoteArtifactSource(saved, "settled log "+id)
 	fail := func(code, message string, err error) (RemoteArtifactChunk, error) {
 		return RemoteArtifactChunk{}, errorsx.Public(code, message, err)
 	}

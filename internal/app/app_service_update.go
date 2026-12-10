@@ -745,8 +745,7 @@ func (a *App) serviceUpdateFlow(ctx context.Context, deps ServiceUpdateDeps, tag
 		}
 	}()
 	if err := file.Chmod(0o700); err != nil {
-		file.Close()
-		return fmt.Errorf("preparing the download: %w", err)
+		return fmt.Errorf("preparing the download: %w", errors.Join(err, file.Close()))
 	}
 
 	a.publishServiceUpdate(func(status *ServiceUpdateStatus) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"strings"
 	"time"
@@ -69,6 +70,8 @@ type serveConsole struct {
 	// is a func rather than a bool so production can ask the OS and a test
 	// can answer either way without one.
 	interactive func() bool
+	// logf receives an outcome line the console could not take.
+	logf func(format string, args ...any)
 }
 
 func defaultServeConsole() serveConsole {
@@ -76,6 +79,24 @@ func defaultServeConsole() serveConsole {
 		in:          bufio.NewReader(os.Stdin),
 		out:         os.Stdout,
 		interactive: stdinIsTerminal,
+		logf:        log.Printf,
+	}
+}
+
+// say writes to the console. The pairing steps whose safety depends on the
+// operator reading a link, a number or a prompt stop on its error.
+func (c serveConsole) say(format string, args ...any) error {
+	_, err := fmt.Fprintf(c.out, format, args...)
+	return err
+}
+
+// report writes an outcome to the console. Nothing waits on an outcome
+// line, so a console that cannot take it logs the line itself, with the
+// pairing failure it may carry, beside the write error.
+func (c serveConsole) report(format string, args ...any) {
+	line := fmt.Sprintf(format, args...)
+	if err := c.say("%s", line); err != nil {
+		c.logf("serve: the console could not take %q: %v", strings.TrimSpace(line), err)
 	}
 }
 
@@ -110,7 +131,7 @@ func stdinIsTerminal() bool {
 func runServeEnrollment(ctx context.Context, console serveConsole, surface serveEnrollment, poll time.Duration) {
 	enrolled, err := surface.Enrolled()
 	if err != nil {
-		fmt.Fprintf(console.out, "Could not check which devices are paired with this backend: %v\n", err)
+		console.report("Could not check which devices are paired with this backend: %v\n", err)
 		return
 	}
 	if enrolled {
@@ -120,13 +141,13 @@ func runServeEnrollment(ctx context.Context, console serveConsole, surface serve
 		// One line, naming the remedy. A service manager's operator reads
 		// this in the journal after wondering why they cannot sign in, so
 		// it has to say what to do rather than what happened.
-		fmt.Fprintln(console.out,
+		console.report("%s\n",
 			"No device is paired with this backend, and nothing here can confirm a new one: "+
 				"run `agent-overflow pair --lan` from a terminal to pair a device while the service keeps running.")
 		return
 	}
 	if err := enrollFirstDevice(ctx, console, surface, poll); err != nil {
-		fmt.Fprintf(console.out, "Pairing did not finish: %v\n", err)
+		console.report("Pairing did not finish: %v\n", err)
 	}
 }
 
@@ -136,13 +157,12 @@ func enrollFirstDevice(ctx context.Context, console serveConsole, surface serveE
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(console.out)
-	fmt.Fprintln(console.out, "No device is paired with this backend yet.")
-	fmt.Fprintln(console.out, "Open this link on the device you want to use:")
-	fmt.Fprintln(console.out)
-	fmt.Fprintf(console.out, "  %s\n", invite.URL)
-	fmt.Fprintln(console.out)
-	fmt.Fprintln(console.out, "It works once, and it stops working in a few minutes.")
+	if err := console.say("\nNo device is paired with this backend yet.\n"+
+		"Open this link on the device you want to use:\n\n"+
+		"  %s\n\n"+
+		"It works once, and it stops working in a few minutes.\n", invite.URL); err != nil {
+		return cancelUnshown(surface, invite.LinkID, fmt.Errorf("show the link: %w", err))
+	}
 
 	status, err := awaitRedemption(ctx, surface, invite.LinkID, poll)
 	if err != nil {
@@ -151,22 +171,24 @@ func enrollFirstDevice(ctx context.Context, console serveConsole, surface serveE
 	if status.Confirmed() {
 		// Somebody confirmed from another surface while this waited. That
 		// is a complete outcome, not a race to report as a failure.
-		fmt.Fprintln(console.out, "This link was confirmed somewhere else. That device is paired.")
+		console.report("This link was confirmed somewhere else. That device is paired.\n")
 		return nil
 	}
 	if !status.Redeemed() {
 		return fmt.Errorf("the link is %s", status.State)
 	}
 
-	fmt.Fprintln(console.out)
+	opener := "A device"
 	if status.DeviceLabel != "" {
-		fmt.Fprintf(console.out, "%s opened the link and is showing a number.\n", status.DeviceLabel)
-	} else {
-		fmt.Fprintln(console.out, "A device opened the link and is showing a number.")
+		opener = status.DeviceLabel
 	}
-	fmt.Fprintf(console.out, "This backend's number is: %s\n", status.VerificationNumber)
-	fmt.Fprintln(console.out)
-	fmt.Fprintln(console.out, "Confirm only if the device shows the same number.")
+	// The operator confirms by comparing this number, so a console that
+	// cannot show it must not go on to ask.
+	if err := console.say("\n%s opened the link and is showing a number.\n"+
+		"This backend's number is: %s\n\n"+
+		"Confirm only if the device shows the same number.\n", opener, status.VerificationNumber); err != nil {
+		return cancelUnshown(surface, invite.LinkID, fmt.Errorf("show the verification number: %w", err))
+	}
 
 	confirm, err := askYesNo(console, "Do the numbers match? [y/N] ")
 	if err != nil {
@@ -181,15 +203,24 @@ func enrollFirstDevice(ctx context.Context, console serveConsole, surface serveE
 		if err := surface.Cancel(invite.LinkID); err != nil {
 			return fmt.Errorf("cancel the link: %w", err)
 		}
-		fmt.Fprintln(console.out, "Canceled. That device holds nothing, and the link is spent.")
+		console.report("Canceled. That device holds nothing, and the link is spent.\n")
 		return nil
 	}
 	if err := surface.Confirm(invite.LinkID); err != nil {
 		return fmt.Errorf("confirm the link: %w", err)
 	}
-	fmt.Fprintln(console.out, "Paired. That device can now reach this backend.")
-	fmt.Fprintln(console.out, "Manage it, or add another, from Settings > Access.")
+	console.report("Paired. That device can now reach this backend.\n" +
+		"Manage it, or add another, from Settings > Access.\n")
 	return nil
+}
+
+// cancelUnshown cancels a link the operator could not be shown, so it is
+// spent rather than left for whoever reads it elsewhere.
+func cancelUnshown(surface serveEnrollment, linkID string, err error) error {
+	if cancelErr := surface.Cancel(linkID); cancelErr != nil {
+		return fmt.Errorf("%w (canceling the link also failed: %v)", err, cancelErr)
+	}
+	return err
 }
 
 // awaitRedemption polls one link until a device claims it or it settles.
@@ -225,7 +256,9 @@ func awaitRedemption(ctx context.Context, surface serveEnrollment, linkID string
 // Anything that is not an explicit yes is a no, which is the safe default
 // for a question whose yes enrolls a device.
 func askYesNo(console serveConsole, prompt string) (bool, error) {
-	fmt.Fprint(console.out, prompt)
+	if err := console.say("%s", prompt); err != nil {
+		return false, fmt.Errorf("show the prompt: %w", err)
+	}
 	line, err := console.in.ReadString('\n')
 	if err != nil && strings.TrimSpace(line) == "" {
 		// EOF with nothing typed is a closed stdin, not an answer. EOF

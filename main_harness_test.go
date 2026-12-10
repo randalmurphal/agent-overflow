@@ -255,7 +255,7 @@ func TestMockControlEnvironmentIsInstalledBeforeAppStart(t *testing.T) {
 		startControl := strings.Index(text, "harnessrpc.StartControl(h)")
 		installEnv := strings.Index(text, "appservice.SetProviderExtraEnv(appService.App, providerEnv)")
 		startApp := strings.Index(text, "appService.Start(bootCtx)")
-		if startControl < 0 || installEnv < 0 || startApp < 0 || !(startControl < installEnv && installEnv < startApp) {
+		if startControl < 0 || installEnv < 0 || startApp < 0 || startControl >= installEnv || installEnv >= startApp {
 			t.Fatalf(
 				"%s boot order changed: StartControl=%d provider env=%d App.Start=%d; mock credentials must be installed before startup",
 				path, startControl, installEnv, startApp,

@@ -24,10 +24,9 @@ func supervisorPair(t *testing.T, timeout time.Duration) (*serveSupervisor, *os.
 		t.Fatalf("pipe: %v", err)
 	}
 	t.Cleanup(func() {
-		downR.Close()
-		downW.Close()
-		upR.Close()
-		upW.Close()
+		for _, end := range []*os.File{downR, downW, upR, upW} {
+			closeForTest(t, "a supervisor pipe", end)
+		}
 	})
 	sup := &serveSupervisor{
 		conn:          supervise.NewConn(downR, upW, nil),
@@ -157,7 +156,7 @@ func TestServeForwardsItsBootToTheSupervisor(t *testing.T) {
 	failed := strings.Index(body, "srv.MarkStartupFailed()")
 	ready := strings.Index(body, "srv.MarkReady()")
 	if observer < 0 || start < 0 || finished < 0 || failed < 0 || ready < 0 ||
-		!(observer < start && start < finished && finished < failed && failed < ready) {
+		observer >= start || start >= finished || finished >= failed || failed >= ready {
 		t.Fatalf("runServe: observer=%d Start=%d startFinished=%d MarkStartupFailed=%d MarkReady=%d; want the observer before Start and Start's result reported before either outcome",
 			observer, start, finished, failed, ready)
 	}

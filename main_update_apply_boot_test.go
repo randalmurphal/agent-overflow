@@ -27,7 +27,7 @@ func TestDesktopBootWithoutItsHelperStillRefusesToMigrate(t *testing.T) {
 	previousLock := heldBackendLock
 	t.Cleanup(func() {
 		if heldBackendLock != nil && heldBackendLock != previousLock {
-			heldBackendLock.file.Close()
+			closeForTest(t, "the backend lock", heldBackendLock.file)
 		}
 		heldBackendLock = previousLock
 	})

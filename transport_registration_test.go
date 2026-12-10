@@ -18,7 +18,7 @@ func TestGeneratedWailsBindingsKeepTransportMethodIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer closeForTest(t, "the generated bindings", file)
 
 	functionPattern := regexp.MustCompile(`^export function ([A-Za-z0-9_]+)\(`)
 	idPattern := regexp.MustCompile(`\$Call\.ByID\(([0-9]+)`)

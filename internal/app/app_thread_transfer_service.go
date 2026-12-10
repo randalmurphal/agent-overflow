@@ -34,7 +34,7 @@ type appTransferService struct {
 func (s *appThreadTransfers) available() error {
 	live := s.live.Load()
 	if live == nil || live.ctx.Err() != nil {
-		return errors.New("Conversation transfers are unavailable while this computer is starting or stopping.")
+		return errors.New("Conversation transfers are unavailable while this computer is starting or stopping.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return nil
 }
@@ -103,7 +103,7 @@ func (a *App) checkTransferIdleMode(thread store.Thread, allowMoveStoppedWork bo
 			return err
 		}
 		if hasItems {
-			return errors.New("This conversation has history but no saved provider session. Restore its provider session before transferring it.")
+			return errors.New("This conversation has history but no saved provider session. Restore its provider session before transferring it.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	if transferManagedMode(thread.Mode) {
@@ -177,7 +177,7 @@ func (a *App) validateTransferCheckout(ctx context.Context, repository, workspac
 			return err
 		}
 		if !info.IsDir() {
-			return errors.New("The destination project is no longer a directory.")
+			return errors.New("The destination project is no longer a directory.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		return nil
 	}
@@ -190,7 +190,7 @@ func (a *App) validateTransferCheckout(ctx context.Context, repository, workspac
 		return err
 	}
 	if !gitops.SameFilesystemPath(repoDir, workDir) {
-		return errors.New("The destination workspace belongs to another project.")
+		return errors.New("The destination workspace belongs to another project.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return nil
 }

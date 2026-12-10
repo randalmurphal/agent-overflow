@@ -16,15 +16,12 @@ func TestInstanceLockDoesNotSurviveInAnUnrelatedChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { owner.file.Close() })
+	t.Cleanup(func() { closeForTest(t, "the backend lock", owner.file) })
 	child := exec.Command("/bin/sleep", "30")
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		child.Process.Kill()
-		child.Wait()
-	})
+	t.Cleanup(func() { stopChildForTest(t, child) })
 	// Start returns after exec. The child is still alive, but only the
 	// parent should own this lock; ending its ownership must free the root.
 	owner.releaseForTest(t)
