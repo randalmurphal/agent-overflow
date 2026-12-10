@@ -421,7 +421,6 @@ const TRANSIENT_SPIN_SITES: Record<string, { count: number; reason: string }> = 
 // cost a pane-sized surface. Keyed `path|kind`. Shrink-only.
 const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'app.css|filter': { count: 1, reason: 'the light-theme outline of the working sprite, shown while a turn runs' },
-  'app.css|mask image': { count: 1, reason: 'the pan-x edge fade (gated on [data-pan-x-fade], applied only while a block overflows)' },
   'app.css|scroll-driven animation': { count: 2, reason: 'the @supports and @supports not feature queries gating the pan-x fade and overscroll containment on engines with scroll-driven animations' },
   'lib/components/chat/DiagramModal.svelte|backdrop filter': { count: 1, reason: 'the diagram viewer scrim, mounted only while open' },
   'lib/components/chat/ToolKindIcon.svelte|mask image': { count: 2, reason: 'the 13px sprite glyph mask, prefixed and unprefixed' },

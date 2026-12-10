@@ -619,28 +619,39 @@ pre, code, kbd, samp, .ansi-body {
  * events with no vertical delta.
  *
  * The edge fade is the affordance on touch, where the bar is invisible
- * until it moves: a mask whose fade widths follow the box's horizontal
- * scroll position. utils/panXFade.ts writes the two factors (0 to 1 of
- * 1.5rem) and toggles `data-pan-x-fade` only while at least one factor is
- * non-zero. Gating both `mask-image` and `overscroll-behavior-x: contain` on
- * `[data-pan-x-fade]` keeps non-overflowing blocks from promoting composited
- * mask/scrolling backing stores in WebKit and Blink. They are not a
- * scroll-driven animation because WebKit never frees a scroll timeline's
- * source element, so every block that carried one leaked with its subtree.
- * The fade stays on the engines that shipped it, those with scroll-driven
- * animations; engines without it keep the thin bar, no fade, and
- * unconditional `overscroll-behavior-x: contain` (since panXFade.ts does not
- * stamp `data-pan-x-fade` there).
+ * until it moves: edge gradient overlay strips on `.pan-x-frame` whose widths
+ * follow the box's horizontal scroll position. utils/panXFade.ts writes the
+ * two factors (0 to 1 of 1.5rem), toggles `data-pan-x-fade` on the scroller
+ * (gating `overscroll-behavior-x: contain`), and toggles
+ * `data-pan-x-fade-start`/`data-pan-x-fade-end` on `.pan-x-frame` only while
+ * that edge has content to reveal. Using overlay strips instead of
+ * `mask-image` on the scroller avoids WebKit's full-table masked IOSurface
+ * (~8-10 MiB per overflowing table) and Blink's duplicate masked compositing
+ * layer while producing pixel-equivalent alpha compositing over flat surfaces.
+ * They are not a scroll-driven animation because WebKit never frees a scroll
+ * timeline's source element, so every block that carried one leaked with its
+ * subtree. The fade stays on the engines that shipped it, those with
+ * scroll-driven animations; engines without it keep the thin bar, no fade,
+ * and unconditional `overscroll-behavior-x: contain` (since panXFade.ts does
+ * not stamp `data-pan-x-fade` there).
  */
 @property --pan-x-fade-start {
   syntax: "<number>";
-  inherits: false;
+  inherits: true;
   initial-value: 0;
 }
 @property --pan-x-fade-end {
   syntax: "<number>";
-  inherits: false;
+  inherits: true;
   initial-value: 0;
+}
+.pan-x-frame {
+  position: relative;
+  --pan-x-fade-start: 0;
+  --pan-x-fade-end: 0;
+}
+.pan-x-frame-code {
+  --pan-x-fade-bg: var(--code-block);
 }
 .pan-x,
 .markdown-body [data-streamdown-table],
@@ -651,13 +662,36 @@ pre, code, kbd, samp, .ansi-body {
 @supports (animation-timeline: scroll(self x)) {
   :is(.pan-x, .markdown-body [data-streamdown-table], .markdown-body .streamdown-code-host[data-code-unwrapped] pre)[data-pan-x-fade] {
     overscroll-behavior-x: contain;
-    mask-image: linear-gradient(
-      to right,
-      transparent 0,
-      black calc(var(--pan-x-fade-start) * 1.5rem),
-      black calc(100% - var(--pan-x-fade-end) * 1.5rem),
-      transparent 100%
-    );
+  }
+  .pan-x-frame[data-pan-x-fade-start]::before,
+  .pan-x-frame[data-pan-x-fade-end]::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .pan-x-frame[data-pan-x-fade-start]::before {
+    left: 0;
+    width: calc(var(--pan-x-fade-start) * 1.5rem);
+    background: linear-gradient(to right, var(--pan-x-fade-bg, var(--surface-0)), transparent);
+  }
+  .pan-x-frame[data-pan-x-fade-end]::after {
+    right: 0;
+    width: calc(var(--pan-x-fade-end) * 1.5rem);
+    background: linear-gradient(to left, var(--pan-x-fade-bg, var(--surface-0)), transparent);
+  }
+  .pan-x-frame-code[data-pan-x-fade-start]::before,
+  .pan-x-frame-code[data-pan-x-fade-end]::after {
+    top: 1px;
+    bottom: 1px;
+  }
+  .pan-x-frame-code[data-pan-x-fade-start]::before {
+    left: 1px;
+  }
+  .pan-x-frame-code[data-pan-x-fade-end]::after {
+    right: 1px;
   }
 }
 @supports not (animation-timeline: scroll(self x)) {
@@ -992,7 +1026,12 @@ input[type="search"]::-webkit-search-cancel-button {
   display: flex;
   align-items: flex-start;
 }
-.markdown-body .md-code-numbered > pre {
+.markdown-body .md-code-numbered > .pan-x-frame-code {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.markdown-body .md-code-numbered > pre,
+.markdown-body .md-code-numbered > .pan-x-frame-code > pre {
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;

@@ -77,6 +77,16 @@
   const TIMELINE_TOP_SPACER_PX = 24;
   const TIMELINE_LOAD_OLDER_HEADER_PX = 60;
   const TIMELINE_LOAD_NEWER_FOOTER_PX = 72;
+  // WebKit's GraphicsLayerCA::requiresTiledLayer tiles a composited scroller
+  // only when width or height exceeds cMaxPixelDimension (2048 CSS px). While
+  // a short thread streams line-by-line below that threshold, an untiled full-
+  // scrollHeight IOSurface reallocates at a unique size on every chunk (430+ MB
+  // peak). Widening only the scroller box to 2049px behind an overflow-x-clip
+  // inline-size container (inner content pinned to 100cqw) forces the tiled
+  // path during short-thread growth without bloating long or settled panes.
+  const WEBKIT_TILING_WIDTH_PX = 2049;
+  const WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX = 2200;
+  const SHORT_STREAM_TILE_HOLD_MS = 2000;
   // Soft fade at the top of the scroll viewport: content dissolves under
   // the chat header instead of meeting a hard gap. Implemented as a
   // gradient OVERLAY (surface color -> transparent, painted over the
@@ -165,6 +175,14 @@
   // flex h-full flex-col` shell that anchors the floating
   // <ScrollToBottomButton> outside the scroll content (see template
   // comment for why).
+  let viewportEl: HTMLDivElement | undefined = $state(undefined);
+  let viewportSurface: HTMLDivElement | undefined;
+  function holdViewportSurface(node: HTMLDivElement): () => void {
+    viewportSurface = node;
+    return () => {
+      viewportSurface = undefined;
+    };
+  }
   let scrollEl: HTMLDivElement | undefined = $state(undefined);
   // The same element for the controller and width effects below. Not
   // reactive: the element is static for this component's life and is set
@@ -215,6 +233,40 @@
   let listRef: TimelineVirtualizerHandle | undefined = $state(undefined);
   const visibilityGeometry = createTimelineVisibilityGeometry();
   let scrollSurfaceContentWidth = $state(0);
+  // True while the virtualized timeline content is below WebKit's 2048px
+  // vertical tiling threshold (plus hysteresis). Flips only on threshold
+  // crossings, never on every streaming chunk.
+  let contentUnderTilingCeiling = $state(true);
+  // Stays true across the wire turn and the post-turn word-by-word reveal
+  // drain so short threads stay tiled until height settles or crosses 2200px.
+  const activeTurnNow = $derived(getActiveTurn(pane.threadId) !== null);
+  let recentStreamDrain = $derived.by(() => (void pane.threadId, false));
+  const shortStreamTileLife = createLifetime();
+  onDestroy(shortStreamTileLife.dispose);
+  let shortStreamTilePending = false;
+  let shortStreamTileDeadline = 0;
+  let forceShortStreamTiling = $derived(
+    contentUnderTilingCeiling && (activeTurnNow || recentStreamDrain),
+  );
+  function scheduleShortStreamTileRelease(): void {
+    if (shortStreamTilePending) return;
+    const remaining = Math.max(0, shortStreamTileDeadline - nowMs());
+    shortStreamTilePending = true;
+    shortStreamTileLife.timeout(() => {
+      shortStreamTilePending = false;
+      const left = shortStreamTileDeadline - nowMs();
+      if (left > 1) {
+        scheduleShortStreamTileRelease();
+        return;
+      }
+      recentStreamDrain = false;
+    }, remaining);
+  }
+  function extendShortStreamTileHold(): void {
+    recentStreamDrain = true;
+    shortStreamTileDeadline = nowMs() + SHORT_STREAM_TILE_HOLD_MS;
+    scheduleShortStreamTileRelease();
+  }
   // Message-nav rail instance — its viewport sync (in-view ticks +
   // position marker) is driven imperatively from the scroll callbacks
   // below, never by a listener of its own.
@@ -688,6 +740,13 @@
     return list.subscribeContentGeometry((sample) => {
       stick.deliverContentGeometry(sample);
       windowMeasured = sample.windowMeasured;
+      const underCeiling = sample.height <= WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX;
+      if (underCeiling !== contentUnderTilingCeiling) {
+        contentUnderTilingCeiling = underCeiling;
+      }
+      if (underCeiling && liveContentActiveNow()) {
+        extendShortStreamTileHold();
+      }
       // A hidden document invalidates the collapse gate's cached viewport.
       // This existing post-flush geometry delivery is the first trustworthy
       // point after resume; schedule exactly once when it clears the barrier.
@@ -727,7 +786,7 @@
   // entry's captured width (see buildRowEstimate in
   // timelineSizePriors.svelte.ts).
   $effect(() => {
-    const surface = scrollSurface;
+    const surface = viewportSurface;
     if (!surface) {
       scrollSurfaceContentWidth = 0;
       return;
@@ -983,11 +1042,16 @@
      intent machine's geometric gutter hit test reads offsetWidth −
      clientWidth, which is now always 0 — dead on this surface by
      design). See the contract notes in OverlayScrollbar.svelte. -->
-<div class="relative flex h-full flex-col">
+<div
+  bind:this={viewportEl}
+  {@attach holdViewportSurface}
+  class="timeline-viewport relative flex h-full flex-col overflow-x-clip [container-type:inline-size]"
+>
   <div
     bind:this={scrollEl}
     {@attach holdScrollSurface}
-    class="pane-scroll-surface flex-1 min-h-0 overflow-y-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-accent/25"
+    class="pane-scroll-surface flex-1 min-h-0 w-full overflow-y-auto focus-visible:outline-none"
+    style:width={forceShortStreamTiling ? `max(100%, ${WEBKIT_TILING_WIDTH_PX}px)` : undefined}
     style:overscroll-behavior-y="contain"
     style:overflow-anchor="none"
     style:padding-bottom={`calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`}
@@ -998,14 +1062,14 @@
     aria-label="Message History"
   >
     {#if pane.showLoadingSpinner}
-      <div class="flex items-center justify-center h-full text-fg-subtle text-sm" role="status" aria-live="polite">
+      <div class="flex items-center justify-center w-[100cqw] h-full text-fg-subtle text-sm" role="status" aria-live="polite">
         <span class="animate-pulse">Loading thread...</span>
       </div>
     {:else if pane.historyWindowPending}
       <!-- Keep a cached or replica window available for verification without
            painting a state the backend has not confirmed. -->
     {:else if pane.items.length === 0 && !getActiveTurn(pane.threadId) && !pane.loading}
-      <div class="flex min-h-full items-center justify-center px-6 py-8" data-testid="empty-thread-greeting">
+      <div class="flex min-h-full w-[100cqw] items-center justify-center px-6 py-8" data-testid="empty-thread-greeting">
         <h2 class="min-w-0 max-w-2xl text-center text-2xl font-normal leading-snug tracking-tight text-text-secondary text-balance [overflow-wrap:anywhere] compact:text-xl">
           {#if projectName}
             What should we build in <span class="font-medium text-fg">{projectName}</span>?
@@ -1017,7 +1081,7 @@
     {:else if pane.items.length === 0 && getActiveTurn(pane.threadId)}
       <!-- Active turn but no items yet. The working/todo UI lives in the
            ChatView bottom overlay, outside the virtualized history. -->
-      <div class={`${ROW_SHELL_CLASSES} pt-8`} style={rowShellStyle}></div>
+      <div class={`w-[100cqw] ${ROW_SHELL_CLASSES} pt-8`} style={rowShellStyle}></div>
     {:else}
       <!-- The outer wrapper is the warm-up gate's hide target. contentEl is
            the virtualizer's stable mounted-row plane and the controller's
@@ -1046,6 +1110,7 @@
            scroller, the nav rail and the scroll-to-bottom button read it,
            and all three sit outside this wrapper. -->
       <div
+        class="w-[100cqw]"
         style:visibility={hideContentForWarmup ? 'hidden' : undefined}
         style:--composer-height="0px"
       >
@@ -1054,6 +1119,7 @@
           bind:this={listRef}
           bind:renderPlane={contentEl}
           scrollRef={scrollEl}
+          widthRef={viewportEl}
           data={revealedNodes}
           estimate={sizePriors.rowEstimate}
           getKey={(node) => timelineNodeKey(node)}
@@ -1292,6 +1358,17 @@
 </div>
 
 <style>
+  /* Draw the keyboard focus ring on the clipped viewport wrapper rather than
+     the scroller itself so its right edge never clips when the scroller widens
+     to 2049px during short-thread streaming. */
+  .timeline-viewport:has(> .pane-scroll-surface:focus-visible)::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent);
+  }
+
   /* Honest pending state for a revert that is actually running: the rows
      the backend is about to destroy recede, but stay readable and stay
      interactive — nothing has been truncated yet, and pretending

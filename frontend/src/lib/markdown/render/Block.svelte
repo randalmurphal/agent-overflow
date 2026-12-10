@@ -237,14 +237,16 @@
 					{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
 				</li>
 			{:else if token.type === 'table' && !streamdown.snippets.table}
-				<div
-					data-streamdown-table={id}
-					class={`${streamdown.theme.table.base} group`}
-					{@attach panXFade}
-				>
-					<table class={streamdown.theme.table.table}>
-						{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
-					</table>
+				<div class={`${streamdown.theme.table.base} pan-x-frame`}>
+					<div
+						data-streamdown-table={id}
+						class="overflow-x-auto max-w-full group"
+						{@attach panXFade}
+					>
+						<table class={streamdown.theme.table.table}>
+							{@render renderChildren(children, isTrailingToken, isSafeTokenPath)}
+						</table>
+					</div>
 				</div>
 			{:else if token.type === 'thead' && !streamdown.snippets.thead}
 				<thead data-streamdown-thead={id} class={streamdown.theme.thead.base}>

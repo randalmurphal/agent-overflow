@@ -165,14 +165,16 @@
 	</Slot>
 {:else if token.type === 'table'}
 	<Slot props={{ token, children }} render={streamdown.snippets.table}>
-		<div
-			data-streamdown-table={id}
-			class={`${streamdown.theme.table.base} group`}
-			{@attach panXFade}
-		>
-			<table class={streamdown.theme.table.table}>
-				{@render children()}
-			</table>
+		<div class={`${streamdown.theme.table.base} pan-x-frame`}>
+			<div
+				data-streamdown-table={id}
+				class="overflow-x-auto max-w-full group"
+				{@attach panXFade}
+			>
+				<table class={streamdown.theme.table.table}>
+					{@render children()}
+				</table>
+			</div>
 		</div>
 	</Slot>
 {:else if token.type === 'caption'}

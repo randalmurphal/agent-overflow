@@ -133,6 +133,7 @@
   const FADE = '2em';
   let scrollerEl: HTMLElement | undefined = $state(undefined);
   const titleText = $derived(pane.thread ? assistantDisplayName(pane.thread) : '');
+  let titleFadeActive = $state(false);
   let lastFadeLeft = '';
   let lastFadeRight = '';
   let fadeFrame = 0;
@@ -143,6 +144,10 @@
     const beyondRight = el.scrollWidth - el.clientWidth - el.scrollLeft;
     const nextLeft = el.scrollLeft > 1 ? FADE : '0px';
     const nextRight = beyondRight > 1 ? FADE : '0px';
+    const active = nextLeft !== '0px' || nextRight !== '0px';
+    if (active !== titleFadeActive) {
+      titleFadeActive = active;
+    }
     if (nextLeft !== lastFadeLeft) {
       lastFadeLeft = nextLeft;
       el.style.setProperty('--fade-left', nextLeft);
@@ -254,7 +259,8 @@
           bind:this={scrollerEl}
           {@attach observeFade}
           onscroll={updateFade}
-          class="pane-title-fade block overflow-x-auto overflow-y-hidden whitespace-nowrap"
+          class="pane-title-fade block overflow-clip whitespace-nowrap"
+          data-title-fade={titleFadeActive ? '' : undefined}
           data-testid="{titleTestId}-scroller"
         >{titleText}</span>
       {:else}
@@ -267,8 +273,12 @@
 <style>
   /* A swipeable line, not a scrollbar: hide the bar, keep the swipe from
      pulling the screen sideways, and mask the edge that has more text
-     behind it. The fade widths are set from the scroll position. */
-  .pane-title-fade {
+     behind it. Gated on [data-title-fade] (stamped by updateFade only while
+     the title overflows) so a fitting title stays `overflow: clip` with no
+     scroller, overscroll containment, or mask backing store. */
+  .pane-title-fade[data-title-fade] {
+    overflow-x: auto;
+    overflow-y: hidden;
     scrollbar-width: none;
     overscroll-behavior-x: contain;
     -webkit-mask-image: linear-gradient(

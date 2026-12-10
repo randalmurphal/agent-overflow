@@ -107,6 +107,7 @@
   let metrics = $state.raw<ScrollMetrics>(EMPTY_METRICS);
   let trackPx = $state(0);
   let recentlyActive = $state(false);
+  let hovered = $state(false);
 
   // The drag in progress, or null. Its owner and its origin are ONE value
   // because a touch surface can put a second finger on the thumb while the
@@ -118,6 +119,46 @@
 
   let dragging = $derived(drag !== null);
   let thumb = $derived(thumbMetrics(metrics, trackPx));
+  let thumbShown = $derived(thumb.visible && (recentlyActive || dragging || hovered));
+
+  // When the track is faded out (`visibility: hidden`), pointer events pass
+  // through it so it never promotes an Overlap composited layer. To preserve
+  // hover discoverability on the right edge without keeping a permanently
+  // hit-testable layer over the scroller, watch passive pointer moves on the
+  // host only while scrollable and hidden, caching the track's right edge once
+  // per pointer enter (zero layout reads per pointermove).
+  const HOVER_REVEAL_ZONE_PX = 12;
+  function watchHoverReveal(el: HTMLElement): (() => void) | undefined {
+    const host = el.parentElement;
+    if (!host || !thumb.visible || thumbShown) return;
+    let cachedRight: number | null = null;
+    const life = createLifetime();
+    life.listen(host, 'pointerenter', () => {
+      cachedRight = el.getBoundingClientRect().right;
+    }, { passive: true });
+    life.listen(host, 'pointermove', (event: PointerEvent) => {
+      if (event.pointerType === 'touch') return;
+      if (cachedRight === null) cachedRight = el.getBoundingClientRect().right;
+      if (event.clientX >= cachedRight - HOVER_REVEAL_ZONE_PX && event.clientX <= cachedRight + 2) {
+        markActive();
+      }
+    }, { passive: true });
+    life.listen(host, 'pointerleave', () => {
+      cachedRight = null;
+    }, { passive: true });
+    return life.dispose;
+  }
+
+  // Attach the non-passive wheel interceptor ONLY while the bar is active or
+  // hovered. A permanent non-passive wheel listener on an absolute overlay
+  // emits a Blink non-fast-scrollable HitTestData paint chunk on every frame
+  // even when faded out, forcing an Overlap compositing cascade across panes.
+  function interceptWheel(el: HTMLElement): (() => void) | undefined {
+    if (!thumbShown) return;
+    const life = createLifetime();
+    life.listen(el, 'wheel', onWheel, { passive: false });
+    return life.dispose;
+  }
 
   // Owns the idle-hide timer, so it never fires after unmount.
   const idleLife = createLifetime();
@@ -543,12 +584,22 @@
 <!-- `touch-none`: a touch drag on the strip must be this control's gesture, not
      a native pan of whatever scroller is behind it. `preventDefault` on
      pointerdown cannot suppress that — only `touch-action` can. -->
+<!-- Hidden via `visibility: hidden` after its 150ms fade-out transition (and
+     immediately when `!thumb.visible`) so neither Blink nor WebKit allocates an
+     Overlap composited layer over the scroller while idle or streaming. Neither
+     track nor thumb ever writes `visibility: visible`, preserving inherited
+     `visibility: hidden` during compact screen swaps. Hover discoverability on
+     the right edge is maintained by the passive host edge listener above while
+     faded out. -->
 <div
   bind:this={trackEl}
-  class={`absolute ${placement} touch-none transition-opacity duration-150 [contain:layout_paint_style]`}
+  {@attach watchHoverReveal}
+  {@attach interceptWheel}
+  class={`overlay-scrollbar-track absolute ${placement}`}
+  class:touch-none={thumbShown}
   class:pointer-events-none={!thumb.visible}
-  class:opacity-0={!thumb.visible || (!recentlyActive && !dragging)}
-  class:opacity-100={thumb.visible && (recentlyActive || dragging)}
+  class:opacity-0={!thumbShown}
+  class:opacity-100={thumbShown}
   role="scrollbar"
   aria-label={ariaLabel}
   aria-orientation="vertical"
@@ -559,14 +610,20 @@
   tabindex="-1"
   data-testid="overlay-scrollbar"
   data-visible={thumb.visible ? 'true' : 'false'}
+  data-shown={thumbShown ? 'true' : 'false'}
   data-dragging={dragging ? 'true' : 'false'}
   onpointerdown={onPointerDown}
   onpointermove={onPointerMove}
   onpointerup={endDrag}
   onpointercancel={endDrag}
   onlostpointercapture={endDrag}
-  onpointerenter={markActive}
-  onwheel={onWheel}
+  onpointerenter={() => {
+    hovered = true;
+    markActive();
+  }}
+  onpointerleave={() => {
+    hovered = false;
+  }}
 >
   {#if thumb.visible}
     <!-- Presentational: the widget is the track, and a second focusable
@@ -580,3 +637,17 @@
     ></div>
   {/if}
 </div>
+
+<style>
+  /* Delay visibility:hidden until the 150ms opacity fade-out completes, and
+     clear it immediately (to inherited visibility, never `visibility: visible`)
+     on reveal so compact screen swaps stay hidden. */
+  .overlay-scrollbar-track {
+    visibility: hidden;
+    transition: opacity 150ms cubic-bezier(0.4, 0, 0.2, 1), visibility 0s linear 150ms;
+  }
+  .overlay-scrollbar-track[data-shown='true'] {
+    visibility: inherit;
+    transition: opacity 150ms cubic-bezier(0.4, 0, 0.2, 1), visibility 0s;
+  }
+</style>

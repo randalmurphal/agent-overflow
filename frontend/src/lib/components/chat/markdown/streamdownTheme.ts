@@ -146,7 +146,7 @@ export const chatMarkdownTheme: Theme = {
     // width-vs-color reason as `code.base`. `overflow-x-auto` agrees with the
     // app.css pan-x rule that owns the wrapper: a table whose columns cannot
     // fit pans inside it instead of being clipped by the pane.
-    base: 'md-blk overflow-x-auto max-w-full my-(--markdown-block-gap) border-0 border-border-subtle rounded-none',
+    base: 'md-blk max-w-full my-(--markdown-block-gap) border-0 border-border-subtle rounded-none',
     // table-auto (not fixed): app.css `.markdown-body … table` already forces
     // table-layout:auto via higher specificity, so `table-fixed` here was a
     // silently-overridden no-op. Keep them in agreement — columns size to

@@ -394,7 +394,7 @@
         </div>
       {/if}
       {#if hasBody}
-        <div class="ml-5 border-l border-border-subtle bg-surface-0/35 relative">
+        <div class="ml-5 border-l border-border-subtle bg-surface-0/35 relative pan-x-frame">
           <!-- Lines keep their layout (`whitespace-pre` rows). A line wider
                than the column pans inside this scroller (app.css pan-x)
                instead of being clipped by the card. The body sizes to its

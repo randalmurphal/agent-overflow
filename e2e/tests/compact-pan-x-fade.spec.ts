@@ -71,21 +71,48 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
   test.info().annotations.push({ type: 'pan-x fade', description: engineFades ? 'engine fades' : 'engine has no fade' });
   await expect.poll(fade).toEqual(atRest);
 
-  const maskOf = (loc: typeof table) =>
-    loc.evaluate((el) => ({
-      mask: getComputedStyle(el).maskImage || getComputedStyle(el).getPropertyValue('-webkit-mask-image'),
-      attr: el.hasAttribute('data-pan-x-fade'),
-    }));
-  const wideState = await maskOf(table);
-  if (engineFades) expect(wideState.mask).toContain('linear-gradient');
-  else expect(wideState.mask === '' || wideState.mask === 'none').toBe(true);
+  const overlayOf = (loc: typeof table) =>
+    loc.evaluate((el) => {
+      const frame = el.parentElement;
+      const before = frame ? getComputedStyle(frame, '::before') : null;
+      const after = frame ? getComputedStyle(frame, '::after') : null;
+      return {
+        mask: getComputedStyle(el).maskImage || getComputedStyle(el).getPropertyValue('-webkit-mask-image'),
+        attr: el.hasAttribute('data-pan-x-fade'),
+        frameStart: frame?.hasAttribute('data-pan-x-fade-start') ?? false,
+        frameEnd: frame?.hasAttribute('data-pan-x-fade-end') ?? false,
+        beforeBg: before?.backgroundImage ?? 'none',
+        afterBg: after?.backgroundImage ?? 'none',
+      };
+    });
+  const wideState = await overlayOf(table);
+  expect(wideState.mask === '' || wideState.mask === 'none').toBe(true);
+  if (engineFades) {
+    expect(wideState.frameStart).toBe(false);
+    expect(wideState.frameEnd).toBe(true);
+    expect(wideState.afterBg).toContain('linear-gradient');
+  } else {
+    expect(wideState.frameStart).toBe(false);
+    expect(wideState.frameEnd).toBe(false);
+    expect(wideState.afterBg).toBe('none');
+  }
 
-  const narrowState = await maskOf(narrow);
+  const narrowState = await overlayOf(narrow);
   expect(narrowState.attr).toBe(false);
+  expect(narrowState.frameStart).toBe(false);
+  expect(narrowState.frameEnd).toBe(false);
   expect(narrowState.mask === '' || narrowState.mask === 'none').toBe(true);
+  expect(narrowState.beforeBg).toBe('none');
+  expect(narrowState.afterBg).toBe('none');
 
   await table.evaluate((el) => {
     el.scrollLeft = el.scrollWidth;
   });
   await expect.poll(fade).toEqual(atEnd);
+  if (engineFades) {
+    const endState = await overlayOf(table);
+    expect(endState.frameStart).toBe(true);
+    expect(endState.frameEnd).toBe(false);
+    expect(endState.beforeBg).toContain('linear-gradient');
+  }
 });

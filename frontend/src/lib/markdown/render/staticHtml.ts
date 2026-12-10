@@ -196,14 +196,14 @@ export function renderStaticTokenHtml(
 				case 'table':
 					if (streamdown.snippets.table) return false;
 					output.push(
-						`<div data-streamdown-table="${dataId}"` +
-						attribute('class', `${streamdown.theme.table.base} group`) +
-						'><table' +
+						'<div' +
+						attribute('class', `${streamdown.theme.table.base} pan-x-frame`) +
+						`><div data-streamdown-table="${dataId}" class="overflow-x-auto max-w-full group"><table` +
 						attribute('class', streamdown.theme.table.table) +
 						'>',
 					);
 					if (!render(children)) return false;
-					output.push('</table></div>');
+					output.push('</table></div></div>');
 					break;
 
 				case 'caption':

@@ -76,15 +76,29 @@ describe('wide markdown tables', () => {
     // Fade at the far edge only while resting at the start ...
     await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '0', end: '1' }));
     expect(wrapper.hasAttribute('data-pan-x-fade')).toBe(true);
-    expect(getComputedStyle(wrapper).maskImage).toContain('calc(100% - 24px)');
+    expect(getComputedStyle(wrapper).maskImage).toBe('none');
     expect(getComputedStyle(wrapper).overscrollBehaviorX).toBe('contain');
+    const frame = wrapper.parentElement!;
+    expect(frame.classList.contains('pan-x-frame')).toBe(true);
+    expect(frame.hasAttribute('data-pan-x-fade-start')).toBe(false);
+    expect(frame.hasAttribute('data-pan-x-fade-end')).toBe(true);
+    expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
+    expect(getComputedStyle(frame, '::after').width).toBe('24px');
+    expect(getComputedStyle(frame, '::before').content).toBe('none');
     // ... at both edges mid-pan ...
     wrapper.scrollLeft = (wrapper.scrollWidth - wrapper.clientWidth) / 2;
     await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '1', end: '1' }));
+    expect(frame.hasAttribute('data-pan-x-fade-start')).toBe(true);
+    expect(frame.hasAttribute('data-pan-x-fade-end')).toBe(true);
+    expect(getComputedStyle(frame, '::before').backgroundImage).toContain('linear-gradient');
+    expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
     // ... and at the near edge only once scrolled to the end.
     wrapper.scrollLeft = wrapper.scrollWidth;
     await waitFor(() => expect(fadeWidths(wrapper)).toEqual({ start: '1', end: '0' }));
     expect(wrapper.hasAttribute('data-pan-x-fade')).toBe(true);
+    expect(frame.hasAttribute('data-pan-x-fade-start')).toBe(true);
+    expect(frame.hasAttribute('data-pan-x-fade-end')).toBe(false);
+    expect(getComputedStyle(frame, '::after').content).toBe('none');
   });
 
   it('leaves a table that fits without a scroller, mask, or overscroll containment', async () => {
@@ -126,13 +140,19 @@ describe('fenced code line wrapping', () => {
     expect(pre.getBoundingClientRect().width).toBeLessThanOrEqual(COLUMN_PX);
     await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '1' }));
     expect(pre.hasAttribute('data-pan-x-fade')).toBe(true);
-    expect(getComputedStyle(pre).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(pre).maskImage).toBe('none');
+    const codeFrame = pre.parentElement!;
+    expect(codeFrame.classList.contains('pan-x-frame')).toBe(true);
+    expect(codeFrame.hasAttribute('data-pan-x-fade-end')).toBe(true);
+    expect(getComputedStyle(codeFrame, '::after').backgroundImage).toContain('linear-gradient');
 
     button.click();
     await waitFor(() => expect(getComputedStyle(pre).whiteSpace).toBe('pre-wrap'));
     expect(pre.scrollWidth).toBe(pre.clientWidth);
     await waitFor(() => expect(fadeWidths(pre)).toEqual({ start: '0', end: '0' }));
     expect(pre.hasAttribute('data-pan-x-fade')).toBe(false);
+    expect(codeFrame.hasAttribute('data-pan-x-fade-start')).toBe(false);
+    expect(codeFrame.hasAttribute('data-pan-x-fade-end')).toBe(false);
     expect(getComputedStyle(pre).maskImage).toBe('none');
   });
 });

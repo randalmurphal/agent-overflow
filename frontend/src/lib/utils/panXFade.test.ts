@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import appCss from '../../app.css?raw';
 import {
   PAN_X_FADE_ATTR,
+  PAN_X_FADE_END_ATTR,
+  PAN_X_FADE_START_ATTR,
   PAN_X_FADE_SUPPORTS,
   installPanXFade,
   observePanX,
@@ -65,15 +67,29 @@ describe('pan-x fade styles', () => {
     expect(appCss).toContain(`@supports (${PAN_X_FADE_SUPPORTS})`);
   });
 
-  it('gates mask-image and overscroll-behavior-x behind the overflow attribute', () => {
+  it('gates overscroll-behavior-x and .pan-x-frame edge overlays without mask-image', () => {
     const css = appCss.replace(/\/\*[\s\S]*?\*\//g, '');
-    const match = css.match(
-      /@supports\s*\(animation-timeline:\s*scroll\(self x\)\)\s*\{([^{]+)\{([^}]*)\}\s*\}/,
+    const supportsStart = css.indexOf(`@supports (${PAN_X_FADE_SUPPORTS})`);
+    expect(supportsStart).toBeGreaterThanOrEqual(0);
+    const openBrace = css.indexOf('{', supportsStart);
+    let depth = 1;
+    let pos = openBrace + 1;
+    while (pos < css.length && depth > 0) {
+      if (css[pos] === '{') depth += 1;
+      else if (css[pos] === '}') depth -= 1;
+      pos += 1;
+    }
+    const block = css.slice(openBrace + 1, pos - 1);
+    expect(block).toMatch(
+      new RegExp(String.raw`:is\([^)]+\)\[${PAN_X_FADE_ATTR}\]\s*\{[^}]*overscroll-behavior-x:\s*contain;`, 's'),
     );
-    expect(match).not.toBeNull();
-    expect(match![1].trim()).toMatch(new RegExp(String.raw`:is\([^)]+\)\[${PAN_X_FADE_ATTR}\]$`));
-    expect(match![2]).toMatch(/mask-image:\s*linear-gradient\(/);
-    expect(match![2]).toMatch(/overscroll-behavior-x:\s*contain;/);
+    expect(block).not.toMatch(/mask-image:/);
+    expect(block).toMatch(
+      new RegExp(String.raw`\.pan-x-frame\[${PAN_X_FADE_START_ATTR}\]::before\s*\{[^}]*linear-gradient\(to right,`, 's'),
+    );
+    expect(block).toMatch(
+      new RegExp(String.raw`\.pan-x-frame\[${PAN_X_FADE_END_ATTR}\]::after\s*\{[^}]*linear-gradient\(to left,`, 's'),
+    );
   });
 });
 

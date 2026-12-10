@@ -34,8 +34,12 @@ const CANDIDATE_SELECTOR = '.pan-x, [data-streamdown-table], .streamdown-code-ho
 
 export const PAN_X_FADE_START = '--pan-x-fade-start';
 export const PAN_X_FADE_END = '--pan-x-fade-end';
-/** Attribute app.css gates `mask-image` and `overscroll-behavior-x: contain` on while a block overflows. */
+/** Attribute app.css gates `overscroll-behavior-x: contain` on while a block overflows. */
 export const PAN_X_FADE_ATTR = 'data-pan-x-fade';
+/** Per-edge attributes app.css gates `.pan-x-frame` overlay fade strips on. */
+export const PAN_X_FADE_START_ATTR = 'data-pan-x-fade-start';
+export const PAN_X_FADE_END_ATTR = 'data-pan-x-fade-end';
+const PAN_X_FRAME_CLASS = 'pan-x-frame';
 
 /** The app.css `@supports` condition of the fade's mask. Where it fails the
  * mask is not applied, so the factors are not written either. */
@@ -84,6 +88,26 @@ function write(el: HTMLElement, name: string, value: number): void {
   else el.style.removeProperty(name);
 }
 
+function frameOf(el: HTMLElement): HTMLElement | null {
+  const parent = el.parentElement;
+  return parent && parent.classList.contains(PAN_X_FRAME_CLASS) ? parent : null;
+}
+
+function applyFrame(el: HTMLElement, start: number, end: number): void {
+  const frame = frameOf(el);
+  if (!frame) return;
+  write(frame, PAN_X_FADE_START, start);
+  write(frame, PAN_X_FADE_END, end);
+  const hasStart = start > 0;
+  const hasEnd = end > 0;
+  if (hasStart !== frame.hasAttribute(PAN_X_FADE_START_ATTR)) {
+    frame.toggleAttribute(PAN_X_FADE_START_ATTR, hasStart);
+  }
+  if (hasEnd !== frame.hasAttribute(PAN_X_FADE_END_ATTR)) {
+    frame.toggleAttribute(PAN_X_FADE_END_ATTR, hasEnd);
+  }
+}
+
 function apply(el: HTMLElement): void {
   const [start, end] = el.matches(PAN_X_SELECTOR)
     ? panXFadeAt(Math.abs(el.scrollLeft), el.scrollWidth - el.clientWidth)
@@ -92,6 +116,7 @@ function apply(el: HTMLElement): void {
   write(el, PAN_X_FADE_END, end);
   const active = start > 0 || end > 0;
   if (active !== el.hasAttribute(PAN_X_FADE_ATTR)) el.toggleAttribute(PAN_X_FADE_ATTR, active);
+  applyFrame(el, start, end);
 }
 
 function watch(state: Fader, target: Element): void {
@@ -174,6 +199,13 @@ export function unobservePanX(el: HTMLElement): void {
   el.style.removeProperty(PAN_X_FADE_START);
   el.style.removeProperty(PAN_X_FADE_END);
   el.removeAttribute(PAN_X_FADE_ATTR);
+  const frame = frameOf(el);
+  if (frame) {
+    frame.style.removeProperty(PAN_X_FADE_START);
+    frame.style.removeProperty(PAN_X_FADE_END);
+    frame.removeAttribute(PAN_X_FADE_START_ATTR);
+    frame.removeAttribute(PAN_X_FADE_END_ATTR);
+  }
 }
 
 /** Observe every candidate block in freshly inserted nodes. */

@@ -576,3 +576,52 @@ it('unmounting the compact strip ends the record of the pane it showed', async (
   app = null;
   expect(compactShownPaneId()).toBeNull();
 });
+
+it('gates horizontal scrollability behind actual strip overflow so fitting panes stay overflow-clip', async () => {
+  installViewportQuery(false);
+  const strip = await mountStrip(['a'], 800);
+  await waitFor(
+    () => getComputedStyle(strip).overflowX === 'clip',
+    'single fitting pane must use overflow-clip',
+  );
+  expect(getComputedStyle(strip).overflowY).toBe('clip');
+
+  // Adding a second pane pushes total pane minimum width (2 x 480 = 960) past
+  // the 800px host, enabling horizontal scrolling on the same flush.
+  registerPaneForTest('b', createThreadPane({ paneId: 'b' }));
+  setPaneLayoutItemsForTest([
+    { id: 'a', paneId: 'a', kind: 'thread', widthPx: 480 },
+    { id: 'b', paneId: 'b', kind: 'thread', widthPx: 480 },
+  ]);
+  await waitFor(
+    () => getComputedStyle(strip).overflowX === 'auto',
+    'overflowing panes must enable overflow-x: auto immediately',
+  );
+  expect(strip.scrollWidth).toBeGreaterThan(strip.clientWidth);
+
+  // Widening the host so both panes fit drops back to overflow-clip.
+  host.style.width = '1200px';
+  await waitFor(
+    () => getComputedStyle(strip).overflowX === 'clip',
+    'widening host so panes fit must restore overflow-clip',
+  );
+});
+
+it('uses overflow-clip for a single compact pane and overflow-hidden when multiple compact panes glide', async () => {
+  installViewportQuery(true);
+  const strip = await mountStrip(['a'], 360);
+  await waitFor(
+    () => getComputedStyle(strip).overflowX === 'clip',
+    'single compact pane needs no scroll container',
+  );
+
+  registerPaneForTest('b', createThreadPane({ paneId: 'b' }));
+  setPaneLayoutItemsForTest([
+    { id: 'a', paneId: 'a', kind: 'thread', widthPx: 480 },
+    { id: 'b', paneId: 'b', kind: 'thread', widthPx: 480 },
+  ]);
+  await waitFor(
+    () => getComputedStyle(strip).overflowX === 'hidden',
+    'multiple compact panes need overflow-x: hidden for programmatic reveal glides',
+  );
+});

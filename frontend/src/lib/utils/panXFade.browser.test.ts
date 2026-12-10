@@ -36,14 +36,17 @@ function column(): HTMLElement {
   return host;
 }
 
-function wideTable(width: number): HTMLElement {
+function wideTable(width: number): { frame: HTMLElement; wrapper: HTMLElement } {
+  const frame = document.createElement('div');
+  frame.className = 'pan-x-frame';
   const wrapper = document.createElement('div');
   wrapper.setAttribute('data-streamdown-table', 't');
   const table = document.createElement('table');
   table.style.width = `${width}px`;
   table.innerHTML = '<tbody><tr><td>cell</td></tr></tbody>';
   wrapper.appendChild(table);
-  return wrapper;
+  frame.appendChild(wrapper);
+  return { frame, wrapper };
 }
 
 let release: () => void = () => {};
@@ -103,61 +106,72 @@ describe('pan-x fade under page zoom', () => {
 describe('pan-x fade', () => {
   it('fades an inserted block that overflows and follows its scroll', async () => {
     const host = column();
-    const wrapper = wideTable(COLUMN_PX * 3);
-    host.appendChild(wrapper);
-    observePanXIn([wrapper]);
+    const { frame, wrapper } = wideTable(COLUMN_PX * 3);
+    host.appendChild(frame);
+    observePanXIn([frame]);
 
     await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
-    expect(getComputedStyle(wrapper).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(wrapper).maskImage).toBe('none');
+    expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
+    expect(getComputedStyle(frame, '::after').width).toBe('24px');
     expect(getComputedStyle(wrapper).overscrollBehaviorX).toBe('contain');
     wrapper.scrollLeft = (wrapper.scrollWidth - wrapper.clientWidth) / 2;
     await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '1', attr: true });
+    expect(getComputedStyle(frame, '::before').width).toBe('24px');
+    expect(getComputedStyle(frame, '::after').width).toBe('24px');
     wrapper.scrollLeft = wrapper.scrollWidth;
     await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '', attr: true });
+    expect(getComputedStyle(frame, '::before').width).toBe('24px');
+    expect(getComputedStyle(frame, '::after').content).toBe('none');
   });
 
   it('gives a block that fits no fade, and clears it when the block stops overflowing', async () => {
     const host = column();
-    const narrow = wideTable(COLUMN_PX / 2);
-    const wide = wideTable(COLUMN_PX * 2);
-    host.append(narrow, wide);
+    const { frame: narrowFrame, wrapper: narrow } = wideTable(COLUMN_PX / 2);
+    const { frame: wideFrame, wrapper: wide } = wideTable(COLUMN_PX * 2);
+    host.append(narrowFrame, wideFrame);
     observePanXIn([host]);
 
     await expect.poll(() => fade(wide)).toEqual({ start: '', end: '1', attr: true });
-    expect(getComputedStyle(wide).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(wide).maskImage).toBe('none');
+    expect(getComputedStyle(wideFrame, '::after').backgroundImage).toContain('linear-gradient');
     expect(getComputedStyle(wide).overscrollBehaviorX).toBe('contain');
     expect(fade(narrow)).toEqual({ start: '', end: '', attr: false });
     expect(getComputedStyle(narrow).maskImage).toBe('none');
+    expect(getComputedStyle(narrowFrame, '::after').content).toBe('none');
     expect(getComputedStyle(narrow).overscrollBehaviorX).toBe('auto');
 
     host.style.width = `${COLUMN_PX * 3}px`;
     await expect.poll(() => fade(wide)).toEqual({ start: '', end: '', attr: false });
     expect(getComputedStyle(wide).maskImage).toBe('none');
+    expect(getComputedStyle(wideFrame, '::after').content).toBe('none');
     expect(getComputedStyle(wide).overscrollBehaviorX).toBe('auto');
   });
 
   it('follows content that grows inside an unchanged box', async () => {
     const host = column();
-    const wrapper = wideTable(COLUMN_PX / 2);
-    host.appendChild(wrapper);
+    const { frame, wrapper } = wideTable(COLUMN_PX / 2);
+    host.appendChild(frame);
     observePanX(wrapper);
     await frames();
     expect(fade(wrapper)).toEqual({ start: '', end: '', attr: false });
-    expect(getComputedStyle(wrapper).maskImage).toBe('none');
+    expect(getComputedStyle(frame, '::after').content).toBe('none');
 
     wrapper.querySelector('table')!.style.width = `${COLUMN_PX * 2}px`;
     await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
-    expect(getComputedStyle(wrapper).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(wrapper).maskImage).toBe('none');
+    expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
   });
 
   it('re-reads a block whose overflow changed without resizing any observed box', async () => {
     const host = column();
-    host.innerHTML = '<div class="streamdown-code-host" data-code-unwrapped><pre><code>short</code></pre></div>';
+    host.innerHTML = '<div class="streamdown-code-host" data-code-unwrapped><div class="pan-x-frame pan-x-frame-code"><pre><code>short</code></pre></div></div>';
+    const frame = host.querySelector<HTMLElement>('.pan-x-frame')!;
     const pre = host.querySelector('pre')!;
     observePanXIn([host]);
     await frames();
     expect(fade(pre)).toEqual({ start: '', end: '', attr: false });
-    expect(getComputedStyle(pre).maskImage).toBe('none');
+    expect(getComputedStyle(frame, '::after').content).toBe('none');
 
     // A streamed line grows past the edge: one line before and after, so
     // neither the pre nor its inline code reports a resize.
@@ -167,7 +181,8 @@ describe('pan-x fade', () => {
 
     refreshPanX(pre);
     await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1', attr: true });
-    expect(getComputedStyle(pre).maskImage).toContain('linear-gradient');
+    expect(getComputedStyle(pre).maskImage).toBe('none');
+    expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
   });
 
   it('leaves wrapped code alone when its streamed lines are refreshed', async () => {
@@ -186,12 +201,12 @@ describe('pan-x fade', () => {
   it('stops observing a block once it leaves the document', async () => {
     const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve');
     const host = column();
-    const wrapper = wideTable(COLUMN_PX * 3);
-    host.appendChild(wrapper);
+    const { frame, wrapper } = wideTable(COLUMN_PX * 3);
+    host.appendChild(frame);
     observePanX(wrapper);
     await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
 
-    wrapper.remove();
+    frame.remove();
     await expect.poll(() => unobserve.mock.calls.some(([target]) => target === wrapper)).toBe(true);
     expect(unobserve.mock.calls.some(([target]) => target === wrapper.firstElementChild)).toBe(true);
   });
@@ -199,18 +214,18 @@ describe('pan-x fade', () => {
   it('stops observing a block removed before it was ever laid out', async () => {
     const unobserve = vi.spyOn(ResizeObserver.prototype, 'unobserve');
     const host = column();
-    const wrapper = wideTable(COLUMN_PX * 3);
-    host.appendChild(wrapper);
+    const { frame, wrapper } = wideTable(COLUMN_PX * 3);
+    host.appendChild(frame);
     observePanX(wrapper);
-    wrapper.remove();
+    frame.remove();
 
     await expect.poll(() => unobserve.mock.calls.some(([target]) => target === wrapper)).toBe(true);
   });
 
   it('writes nothing while panning across the middle of a block', async () => {
     const host = column();
-    const wrapper = wideTable(COLUMN_PX * 6);
-    host.appendChild(wrapper);
+    const { frame, wrapper } = wideTable(COLUMN_PX * 6);
+    host.appendChild(frame);
     observePanX(wrapper);
     const max = () => wrapper.scrollWidth - wrapper.clientWidth;
     wrapper.scrollLeft = max() * 0.3;
@@ -232,14 +247,15 @@ describe('pan-x fade', () => {
 
   it('clears what an attachment wrote when it is detached', async () => {
     const host = column();
-    const wrapper = wideTable(COLUMN_PX * 3);
-    host.appendChild(wrapper);
+    const { frame, wrapper } = wideTable(COLUMN_PX * 3);
+    host.appendChild(frame);
     const detach = panXFade(wrapper);
     await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
 
     detach();
     expect(fade(wrapper)).toEqual({ start: '', end: '', attr: false });
     expect(getComputedStyle(wrapper).maskImage).toBe('none');
+    expect(getComputedStyle(frame, '::after').content).toBe('none');
     wrapper.scrollLeft = wrapper.scrollWidth;
     await frames();
     expect(fade(wrapper)).toEqual({ start: '', end: '', attr: false });
@@ -250,14 +266,14 @@ describe('pan-x fade', () => {
     extra();
     extra();
     const host = column();
-    const first = wideTable(COLUMN_PX * 3);
-    host.appendChild(first);
+    const { frame: firstFrame, wrapper: first } = wideTable(COLUMN_PX * 3);
+    host.appendChild(firstFrame);
     observePanX(first);
     await expect.poll(() => fade(first)).toEqual({ start: '', end: '1', attr: true });
 
     release();
-    const second = wideTable(COLUMN_PX * 3);
-    host.appendChild(second);
+    const { frame: secondFrame, wrapper: second } = wideTable(COLUMN_PX * 3);
+    host.appendChild(secondFrame);
     observePanX(second);
     await frames();
     expect(fade(second)).toEqual({ start: '', end: '', attr: false });

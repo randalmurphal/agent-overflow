@@ -87,8 +87,9 @@ describe('<PaneTitleHandle>', () => {
     const scroller = getByTestId('pane-title-scroller');
     expect(scroller.textContent).toBe('A title long enough to run past a phone header');
     expect(scroller.classList.contains('whitespace-nowrap')).toBe(true);
-    expect(scroller.classList.contains('overflow-x-auto')).toBe(true);
-    // No text beyond either edge in jsdom: no fade on either side.
+    expect(scroller.classList.contains('overflow-clip')).toBe(true);
+    // No text beyond either edge in jsdom: no fade on either side and no scroller/mask gate.
+    expect(scroller.hasAttribute('data-title-fade')).toBe(false);
     expect(scroller.style.getPropertyValue('--fade-left')).toBe('0px');
     expect(scroller.style.getPropertyValue('--fade-right')).toBe('0px');
 
@@ -96,6 +97,7 @@ describe('<PaneTitleHandle>', () => {
     Object.defineProperty(scroller, 'scrollWidth', { configurable: true, get: () => 400 });
     Object.defineProperty(scroller, 'clientWidth', { configurable: true, get: () => 200 });
     await fireEvent.scroll(scroller);
+    expect(scroller.hasAttribute('data-title-fade')).toBe(true);
     expect(scroller.style.getPropertyValue('--fade-left')).toBe('0px');
     expect(scroller.style.getPropertyValue('--fade-right')).toBe('2em');
 
@@ -203,5 +205,31 @@ describe('<PaneTitleHandle>', () => {
     expect(pane.paneErrorList.find((e) => e.kind === 'general')?.captured?.report.chain)
       .toEqual(['database is locked']);
     consoleError.mockRestore();
+  });
+
+  it('gates data-title-fade behind horizontal title overflow in fade mode', async () => {
+    const pane = await buildPane(makeFixtureThread({ id: 'thread-1', title: 'Short title' }));
+    const { getByTestId } = render(PaneTitleHandle, { props: { pane, fade: true } });
+    await tick();
+
+    const scroller = getByTestId('pane-title-scroller');
+    let scrollW = 100;
+    const clientW = 100;
+    Object.defineProperty(scroller, 'scrollWidth', { get: () => scrollW, configurable: true });
+    Object.defineProperty(scroller, 'clientWidth', { get: () => clientW, configurable: true });
+
+    await fireEvent.scroll(scroller);
+    await tick();
+    expect(scroller.hasAttribute('data-title-fade')).toBe(false);
+
+    scrollW = 240;
+    await fireEvent.scroll(scroller);
+    await tick();
+    expect(scroller.hasAttribute('data-title-fade')).toBe(true);
+
+    scrollW = 100;
+    await fireEvent.scroll(scroller);
+    await tick();
+    expect(scroller.hasAttribute('data-title-fade')).toBe(false);
   });
 });
