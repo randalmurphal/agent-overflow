@@ -133,6 +133,8 @@ func TestAnswerToAThreadThatDidNotSpawnItLeavesTheDot(t *testing.T) {
 	f.awaitThread(t, ack.ThreadID, "the second turn complete", func(next store.Thread) bool {
 		return next.LatestTurnCompletedAt != nil && *next.LatestTurnCompletedAt > *first.LatestTurnCompletedAt
 	})
+	// No mark is the outcome, so nothing signals it: give a mark the time
+	// it takes after the settlement.
 	time.Sleep(200 * time.Millisecond)
 	row, err := f.app.store.GetThread(ack.ThreadID)
 	if err != nil {
@@ -234,6 +236,8 @@ func TestAssistantPinsItsSpawnedThreadAndThePinKeepsTheDot(t *testing.T) {
 	f.awaitThread(t, ack.ThreadID, "the second turn complete", func(row store.Thread) bool {
 		return row.LatestTurnCompletedAt != nil && *row.LatestTurnCompletedAt > *first.LatestTurnCompletedAt
 	})
+	// No mark is the outcome, so nothing signals it: give a mark the time
+	// it takes after the settlement.
 	time.Sleep(200 * time.Millisecond)
 	if !threadUnread(f.reload(t, ack.ThreadID)) {
 		t.Fatal("the pinned worker was marked read by its answer; a pin keeps the dot")

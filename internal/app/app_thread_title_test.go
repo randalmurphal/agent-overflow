@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/textgen"
 	"agent-overflow/internal/threadtitle"
 	"agent-overflow/internal/triage"
@@ -31,20 +33,13 @@ const titleWait = 30 * time.Second
 // way to observe it without wiring an event channel into every test.
 func waitForThreadTitle(t *testing.T, app *App, threadID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(titleWait)
-	for {
+	waitfor.Until(t, "the stored title "+strconv.Quote(want), func() bool {
 		stored, err := app.store.GetThread(threadID)
 		if err != nil {
 			t.Fatalf("GetThread() error = %v", err)
 		}
-		if stored.Title == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("stored title = %q, want %q", stored.Title, want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return stored.Title == want
+	})
 }
 
 // threadTitleEvents records the two frames a title generation emits, in
@@ -127,16 +122,13 @@ func (e *threadTitleEvents) completionFor(threadID string) (ThreadTitleGeneratio
 // exactly one, so this is the end of the run for assertion purposes.
 func waitForTitleGenerationEvent(t *testing.T, events *threadTitleEvents, threadID string) ThreadTitleGenerationEvent {
 	t.Helper()
-	deadline := time.Now().Add(titleWait)
-	for {
-		if completion, ok := events.completionFor(threadID); ok {
-			return completion
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for thread:title_generation for %s", threadID)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	var completion ThreadTitleGenerationEvent
+	waitfor.Until(t, "thread:title_generation for "+threadID, func() bool {
+		var ok bool
+		completion, ok = events.completionFor(threadID)
+		return ok
+	})
+	return completion
 }
 
 // TestMaybeGenerateThreadTitleAppliesGeneratedTitleAndEmits covers the happy
@@ -225,13 +217,7 @@ func TestMaybeGenerateThreadTitleGuardsAgainstConcurrentRuns(t *testing.T) {
 	app.maybeGenerateThreadTitleWithAttachments(thread, "first send", nil, false)
 	// Wait for the first run to be inside the seam so the second send
 	// races the claim rather than the goroutine's scheduling.
-	deadline := time.Now().Add(titleWait)
-	for calls.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("first generation never started")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the first generation to start", func() bool { return calls.Load() != 0 })
 	app.maybeGenerateThreadTitleWithAttachments(thread, "second send", nil, false)
 	close(release)
 
@@ -280,13 +266,7 @@ func TestMaybeGenerateThreadTitleRetriesAfterAFailedRun(t *testing.T) {
 	if got := calls.Load(); got != 2 {
 		t.Fatalf("generateThreadTitleFn called %d times, want 2 (failed run must release the claim)", got)
 	}
-	deadline := time.Now().Add(titleWait)
-	for events.completionCountFor(thread.ID) < 2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("completion events = %d, want 2 (one per run)", events.completionCountFor(thread.ID))
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "a completion event per run", func() bool { return events.completionCountFor(thread.ID) >= 2 })
 }
 
 // TestRegenerateThreadTitleJoinsAnAutoGenerationRun pins the CROSS-BODY
@@ -318,13 +298,7 @@ func TestRegenerateThreadTitleJoinsAnAutoGenerationRun(t *testing.T) {
 
 	events := captureThreadTitleEvents(t, app)
 	app.maybeGenerateThreadTitleWithAttachments(thread, "first send", nil, false)
-	deadline := time.Now().Add(titleWait)
-	for autoCalls.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("auto generation never started")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the auto generation to start", func() bool { return autoCalls.Load() != 0 })
 
 	if err := app.RegenerateThreadTitle(thread.ID); err != nil {
 		t.Fatalf("RegenerateThreadTitle() error = %v, want nil (joined the live run)", err)
@@ -341,9 +315,9 @@ func TestRegenerateThreadTitleJoinsAnAutoGenerationRun(t *testing.T) {
 	if got := autoCalls.Load(); got != 1 {
 		t.Fatalf("generateThreadTitleFn called %d times, want 1", got)
 	}
-	// Settle briefly: a second completion frame would arrive from a leaked
-	// second goroutine, and the joined click must not produce one.
-	time.Sleep(50 * time.Millisecond)
+	// Close joins every run, so a second run the joined click started has
+	// emitted its completion frame by the time it returns.
+	app.threadTitleApplication().Close()
 	if got := events.completionCountFor(thread.ID); got != 1 {
 		t.Fatalf("completion events = %d, want exactly 1", got)
 	}

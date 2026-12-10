@@ -2,10 +2,12 @@ package app
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -22,10 +24,12 @@ func TestThreadCancelCutAfterSettlingStillTakesTheMessageBack(t *testing.T) {
 	}
 	// Hold the lock the removal waits for, so the cut lands between the
 	// settlement and the removal.
-	unlock, err := f.app.threadApplication().LockMutable(t.Context(), target.ID)
+	held, err := f.app.threadApplication().LockMutable(t.Context(), target.ID)
 	if err != nil {
 		t.Fatalf("LockMutable: %v", err)
 	}
+	unlock := sync.OnceFunc(held)
+	t.Cleanup(unlock)
 	ctx, cancel := context.WithCancel(t.Context())
 	type result struct {
 		effect string
@@ -36,16 +40,14 @@ func TestThreadCancelCutAfterSettlingStillTakesTheMessageBack(t *testing.T) {
 		effect, err := f.app.stopThreadRequestWork(ctx, ack.Token)
 		done <- result{effect, err}
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for f.receipt(t, ack.Token).State != store.ThreadReceiptCancelled {
-		if time.Now().After(deadline) {
-			unlock()
-			t.Fatal("the receipt never settled cancelled")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the receipt to settle cancelled", func() bool {
+		return f.receipt(t, ack.Token).State == store.ThreadReceiptCancelled
+	})
+	// The cut lands while the removal waits on the held lock.
+	waitfor.Until(t, "the removal to wait on the thread's lock", func() bool {
+		return f.app.threadApplication().MutationRefs(target.ID) == 2
+	})
 	cancel()
-	time.Sleep(50 * time.Millisecond)
 	unlock()
 	select {
 	case got := <-done:

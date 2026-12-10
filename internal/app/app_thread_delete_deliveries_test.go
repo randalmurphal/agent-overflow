@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadapp"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workflow/wake"
@@ -966,20 +967,15 @@ func TestALiveSessionsQueueWaitsForTheDecision(t *testing.T) {
 			handedToDispatch := func(what, sendID string) {
 				t.Helper()
 				row := awaitQueuedWake(t, f.app, f.caller.ID, sendID)
-				for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+				waitfor.Until(t, "the "+what+" to be handed to the live session's dispatch", func() bool {
 					f.app.flushDispatch.mu.Lock()
+					defer f.app.flushDispatch.mu.Unlock()
 					held := slices.Clone(f.app.flushDispatch.dispatching[f.caller.ID])
 					for _, batch := range f.app.flushDispatch.queues[f.caller.ID] {
 						held = append(held, batch.items...)
 					}
-					f.app.flushDispatch.mu.Unlock()
-					if slices.ContainsFunc(held, func(item triage.QueuedFlushItem) bool { return item.ID == row.ID }) {
-						return
-					}
-					if time.Now().After(deadline) {
-						t.Fatalf("the %s was not handed to the live session's dispatch: %+v", what, held)
-					}
-				}
+					return slices.ContainsFunc(held, func(item triage.QueuedFlushItem) bool { return item.ID == row.ID })
+				})
 			}
 			during := func() {
 				for _, token := range tokens {

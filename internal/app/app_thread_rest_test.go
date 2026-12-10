@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 )
@@ -113,7 +114,7 @@ func TestAStopBringsASpawnedThreadToRest(t *testing.T) {
 			}
 
 			// Nothing brings it back on its own.
-			time.Sleep(300 * time.Millisecond)
+			settleSelfStarts(t, f.app)
 			if _, live := f.app.sessionManager().get(target); live {
 				t.Fatal("the stopped thread started again with nobody sending to it")
 			}
@@ -129,6 +130,19 @@ func TestAStopBringsASpawnedThreadToRest(t *testing.T) {
 			}
 		})
 	}
+}
+
+// settleSelfStarts waits out the work that starts or sends to a thread
+// without a person: request settlements, routed worker prompts, notice
+// starts and queue dispatches, in the order each hands work to the next.
+func settleSelfStarts(t *testing.T, a *App) {
+	t.Helper()
+	a.threadRequestsWG.Wait()
+	if err := a.drainWorkerPrompts(t.Context(), waitfor.Budget(t)); err != nil {
+		t.Fatal(err)
+	}
+	a.waitAgentNoticeWork()
+	a.flushDispatch.wg.Wait()
 }
 
 // awaitReceiptRunning waits for a request's turn to be running.
@@ -176,7 +190,7 @@ func TestAStopSettlesEveryRequestOnTheThread(t *testing.T) {
 			t.Fatalf("receipt %s is still %s", receipt.Token, receipt.State)
 		}
 	}
-	time.Sleep(300 * time.Millisecond)
+	settleSelfStarts(t, f.app)
 	if durable, memory := queuedSendIDs(t, f.app, child.ThreadID); len(durable)+len(memory) != 0 {
 		t.Fatalf("the stopped thread's queue = %q / %q, want it empty", durable, memory)
 	}

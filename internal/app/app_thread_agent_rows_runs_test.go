@@ -75,6 +75,8 @@ func (f *requestFixture) spawnedAndRested(t *testing.T, gate string) (threadtool
 		_, active, err := f.app.store.GetActiveTurn(ack.ThreadID)
 		return err == nil && active
 	})
+	// The run's time is read from the real clock, so the turn must last
+	// 300ms of it for the figure to be one a later row could wrongly include.
 	time.Sleep(300 * time.Millisecond)
 	if err := os.WriteFile(gate, nil, 0o600); err != nil {
 		t.Fatal(err)

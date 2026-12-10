@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/engine"
 )
@@ -83,17 +84,17 @@ func (r *reportingRuns) finish(t *testing.T, item store.WorkItem) {
 func (f *requestFixture) awaitWorkerRow(t *testing.T, token, worker, activity string) {
 	t.Helper()
 	var row ThreadAgentRow
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	shown := false
+	defer func() {
+		if !shown {
+			t.Logf("row %s shows worker %q with %q; want %q with %q", token, row.Worker, row.Activity, worker, activity)
+		}
+	}()
+	waitfor.Until(t, "row "+token+" to show its worker", func() bool {
 		row, _ = agentRowByToken(f.agentRows(t, f.caller.ID).Rows, token)
-		if row.Worker == worker && (worker == "" || row.Activity == activity) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("row %s shows worker %q with %q; want %q with %q", token, row.Worker, row.Activity, worker, activity)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return row.Worker == worker && (worker == "" || row.Activity == activity)
+	})
+	shown = true
 }
 
 // A run bound to worker W keeps W, and its spawn, from rest. Rebound to

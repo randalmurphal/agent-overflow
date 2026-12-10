@@ -998,18 +998,11 @@ func forkableThreadOn(t *testing.T, app *App, sessionID string) store.Thread {
 // a wait has to wait for it the way any other observer would.
 func (f *requestFixture) awaitRequestState(t *testing.T, token string, want ...string) store.ThreadRequest {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
 	var last store.ThreadRequest
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, fmt.Sprintf("request %s to reach one of %v", token, want), func() bool {
 		last = f.request(t, token)
-		for _, state := range want {
-			if last.State == state {
-				return last
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("request %s stayed in %q, want one of %v", token, last.State, want)
+		return slices.Contains(want, last.State)
+	})
 	return last
 }
 
@@ -1047,22 +1040,7 @@ func TestThreadRequestWithNoWaitArrivesAsAMessage(t *testing.T) {
 		t.Fatalf("answer = %q", row.Answer)
 	}
 
-	var wake store.FlushQueueItem
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		for _, queued := range durableQueueRows(t, f.app, f.caller.ID) {
-			if queued.SendID == threadWakeSendID(ack.Token) {
-				wake = queued
-			}
-		}
-		if wake.SendID != "" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	if wake.SendID == "" {
-		t.Fatalf("no wake was queued for %s: %+v", ack.Token, durableQueueRows(t, f.app, f.caller.ID))
-	}
+	wake := awaitQueuedWake(t, f.app, f.caller.ID, threadWakeSendID(ack.Token))
 	if !strings.Contains(wake.Message, "reversible") || !strings.Contains(wake.Message, ack.Token) {
 		t.Errorf("wake body = %q, want the answer and the token", wake.Message)
 	}
@@ -2252,19 +2230,17 @@ func TestThreadReminderFiresAfterARestart(t *testing.T) {
 // the message having arrived.
 func awaitQueuedWake(t *testing.T, app *App, threadID, sendID string) store.FlushQueueItem {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		rows := durableQueueRows(t, app, threadID)
-		for _, queued := range rows {
+	var wake store.FlushQueueItem
+	waitfor.Until(t, "wake "+sendID+" to arrive", func() bool {
+		for _, queued := range durableQueueRows(t, app, threadID) {
 			if queued.SendID == sendID {
-				return queued
+				wake = queued
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no wake %s arrived: %+v", sendID, rows)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
+	return wake
 }
 
 // Reading a request is a delivery only when there is an answer to deliver.

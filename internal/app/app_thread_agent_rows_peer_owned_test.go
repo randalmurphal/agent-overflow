@@ -8,7 +8,7 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 )
@@ -248,23 +248,16 @@ func TestNestedRowsAcrossThreeComputersKeepTheirPlacement(t *testing.T) {
 				t.Fatal(err)
 			}
 			var first, nested ThreadAgentRow
-			var listed bool
-			var listErr error
-			deadline := time.Now().Add(testutil.WaitBudget(t))
-			for {
-				var listing ThreadAgentRows
-				if listing, listErr = c.apps[0].ListThreadAgentRows(t.Context(), c.caller.ID); listErr == nil {
-					first, _ = agentRowByToken(listing.Rows, c.spawns[0])
-					nested, listed = agentRowByToken(listing.Rows, c.spawns[1])
-					if listed && (tc.older || nested.Archived) {
-						break
-					}
+			waitfor.Until(t, "the nested row to read as wanted", func() bool {
+				listing, err := c.apps[0].ListThreadAgentRows(t.Context(), c.caller.ID)
+				if err != nil {
+					return false
 				}
-				if time.Now().After(deadline) {
-					t.Fatalf("the nested row never read as wanted (listed %v, err %v): first %+v, nested %+v", listed, listErr, first, nested)
-				}
-				time.Sleep(20 * time.Millisecond)
-			}
+				var listed bool
+				first, _ = agentRowByToken(listing.Rows, c.spawns[0])
+				nested, listed = agentRowByToken(listing.Rows, c.spawns[1])
+				return listed && (tc.older || nested.Archived)
+			})
 			want := store.PlacementOwned
 			if tc.older {
 				want = ""

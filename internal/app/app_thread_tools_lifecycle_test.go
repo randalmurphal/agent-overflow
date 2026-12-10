@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 )
@@ -619,40 +621,46 @@ func TestSettlementReturnsAResponderToItsSwitch(t *testing.T) {
 	if app.threadToolsEnabledFor(thread.ID) {
 		t.Fatal("the settled request still holds the tools open")
 	}
-	awaitClaudeMcpToggle(t, captureDir, threadMCPName, false, 10*time.Second)
+	awaitClaudeMcpToggle(t, captureDir, threadMCPName, false)
 }
 
 // awaitClaudeMcpToggle waits for one server's toggle to reach the live
 // session with the wanted value. The capture holds every toggle the session
 // was sent, and switching off with an open foreign request writes one of its
 // own first.
-func awaitClaudeMcpToggle(t *testing.T, captureDir, server string, want bool, deadline time.Duration) {
+func awaitClaudeMcpToggle(t *testing.T, captureDir, server string, want bool) {
 	t.Helper()
 	path := filepath.Join(captureDir, "capture.jsonl")
-	end := time.Now().Add(deadline)
 	var seen []string
-	for time.Now().Before(end) {
+	reached := false
+	defer func() {
+		if !reached {
+			t.Logf("toggles the session was sent: %v", seen)
+		}
+	}()
+	waitfor.Until(t, fmt.Sprintf("a %s toggle with enabled=%v to reach the session", server, want), func() bool {
 		raw, err := os.ReadFile(path)
-		if err == nil {
-			seen = seen[:0]
-			for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
-				if strings.TrimSpace(line) == "" {
-					continue
-				}
-				var envelope claudeControlRequestEnvelope
-				if err := json.Unmarshal([]byte(line), &envelope); err != nil {
-					continue
-				}
-				seen = append(seen, line)
-				if name, _ := envelope.Request["serverName"].(string); name != server {
-					continue
-				}
-				if enabled, ok := envelope.Request["enabled"].(bool); ok && enabled == want {
-					return
-				}
+		if err != nil {
+			return false
+		}
+		seen = seen[:0]
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			var envelope claudeControlRequestEnvelope
+			if err := json.Unmarshal([]byte(line), &envelope); err != nil {
+				continue
+			}
+			seen = append(seen, line)
+			if name, _ := envelope.Request["serverName"].(string); name != server {
+				continue
+			}
+			if enabled, ok := envelope.Request["enabled"].(bool); ok && enabled == want {
+				return true
 			}
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	t.Fatalf("no %s toggle with enabled=%v reached the session within %s: %v", server, want, deadline, seen)
+		return false
+	})
+	reached = true
 }

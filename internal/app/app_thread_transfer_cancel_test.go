@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -39,7 +41,8 @@ func TestThreadMoveCancelledAfterStoppingItsCommandsStillRecordsTheFence(t *test
 		t.Fatal(err)
 	}
 
-	unlock := source.threadLocks().Lock(thread.ID)
+	unlock := sync.OnceFunc(source.threadLocks().Lock(thread.ID))
+	t.Cleanup(unlock)
 	ctx, cancel := context.WithCancel(context.Background())
 	operation := uuid.NewString()
 	done := make(chan error, 1)
@@ -48,23 +51,16 @@ func TestThreadMoveCancelledAfterStoppingItsCommandsStillRecordsTheFence(t *test
 		done <- err
 	}()
 	// The commands are stopped (their watch dismissed) before the lock wait.
-	deadline := time.Now().Add(testutil.WaitBudget(t))
-	for {
+	waitfor.Until(t, "the move to stop the thread's commands", func() bool {
 		watch, err := source.store.GetRemoteWatch(computerID, requestID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if watch.Notification == "dismissed" {
-			break
-		}
-		if time.Now().After(deadline) {
-			unlock()
-			t.Fatal("the move never stopped the thread's commands")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return watch.Notification == "dismissed"
+	})
+	// The cut lands while the move waits on the held lock.
+	waitfor.Until(t, "the move to wait on the thread's lock", func() bool { return source.threadLocks().Refs(thread.ID) == 2 })
 	cancel()
-	time.Sleep(50 * time.Millisecond)
 	unlock()
 	select {
 	case err = <-done:

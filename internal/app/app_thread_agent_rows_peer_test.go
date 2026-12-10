@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
@@ -92,21 +93,18 @@ func (p *agentPeerPair) listRows(t *testing.T) ThreadAgentRows {
 
 // listRowsUntil reads the listing until done holds of it: a spawn's rows on
 // the paired computer arrive with a read after the background call returns.
-// It waits the shared test budget (testutil.WaitBudget): every app in a test
+// It waits the shared test budget (waitfor.Until): every app in a test
 // opens a fresh store, whose statements compile on first use, and in a
 // parallel run those compiles queue on the SQLite driver's process-wide
 // allocator lock, so a pass that takes milliseconds alone can take seconds.
 func (p *agentPeerPair) listRowsUntil(t *testing.T, done func(ThreadAgentRows) bool) ThreadAgentRows {
 	t.Helper()
-	for deadline := time.Now().Add(testutil.WaitBudget(t)); ; time.Sleep(10 * time.Millisecond) {
-		listing := p.listRows(t)
-		if done(listing) {
-			return listing
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the rows never read as wanted: hidden %v, rows %+v", listing.Hidden, listing.Rows)
-		}
-	}
+	var listing ThreadAgentRows
+	waitfor.Until(t, "the rows to read as wanted", func() bool {
+		listing = p.listRows(t)
+		return done(listing)
+	})
+	return listing
 }
 
 func agentRowByToken(rows []ThreadAgentRow, token string) (ThreadAgentRow, bool) {
@@ -652,18 +650,12 @@ func TestThreadAgentPeerReachReturnsAFailedRead(t *testing.T) {
 }
 
 // waitForPeerAnswer waits until the spawn's answer is cached.
-func waitForPeerAnswer(t *testing.T, app *App, spawn store.ThreadRequest, within time.Duration) time.Duration {
+func waitForPeerAnswer(t *testing.T, app *App, spawn store.ThreadRequest) {
 	t.Helper()
-	start := time.Now()
-	for {
-		if _, ok := app.cachedPeerAgentRows(spawn); ok {
-			return time.Since(start)
-		}
-		if time.Since(start) > within {
-			t.Fatalf("no answer for %s after %v", spawn.Token, within)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the answer for "+spawn.Token, func() bool {
+		_, ok := app.cachedPeerAgentRows(spawn)
+		return ok
+	})
 }
 
 // A computer that does not answer holds two of the calls, not all of them:
@@ -671,8 +663,8 @@ func waitForPeerAnswer(t *testing.T, app *App, spawn store.ThreadRequest, within
 // the stalled computer's calls time out, it is not asked again until its
 // backoff passes.
 func TestThreadAgentPeerRefreshesDoNotQueueBehindAStalledComputer(t *testing.T) {
-	// Serial: it counts the calls sent within a fixed 200 ms window, which
-	// the listing's bound, under test, outlasts.
+	// Serial: the listing's 2 s bound, under test, must outlast the checks
+	// of the calls in flight before the stalled calls time out.
 	var peer *stalledAgentsPeer
 	pair := newAgentPeerPairListingWithin(t, serveStalledAgentsPeer(&peer), 2*time.Second)
 	a := pair.source
@@ -682,8 +674,15 @@ func TestThreadAgentPeerRefreshesDoNotQueueBehindAStalledComputer(t *testing.T) 
 		stalled[i].Token = fmt.Sprintf("stalled-%d", i)
 		a.refreshPairedPeerAgentRows(stalled[i], 0)
 	}
+	// The queue starts every call it has room for as it refreshes, so what
+	// it started is final until a stalled call ends.
+	a.threadAgentPeers.mu.Lock()
+	inFlight, waiting := a.threadAgentPeers.inFlight, len(a.threadAgentPeers.waiting)
+	a.threadAgentPeers.mu.Unlock()
+	if want := len(stalled) - threadAgentPeerListsPerComputer; inFlight != threadAgentPeerListsPerComputer || waiting != want {
+		t.Fatalf("one computer has %d calls in flight and %d waiting; want %d and %d", inFlight, waiting, threadAgentPeerListsPerComputer, want)
+	}
 	waitUntil(t, 5*time.Second, func() bool { return peer.calls.Load() >= threadAgentPeerListsPerComputer })
-	time.Sleep(200 * time.Millisecond)
 	if calls := peer.calls.Load(); calls != threadAgentPeerListsPerComputer {
 		t.Fatalf("one computer was sent %d calls at once; want %d", calls, threadAgentPeerListsPerComputer)
 	}
@@ -703,7 +702,7 @@ func TestThreadAgentPeerRefreshesDoNotQueueBehindAStalledComputer(t *testing.T) 
 
 	// The two calls time out; the computer backs off, so the seven still
 	// waiting are dropped and no refresh asks it again.
-	waitForPeerAnswer(t, a, stalled[0], testutil.WaitBudget(t))
+	waitForPeerAnswer(t, a, stalled[0])
 	a.threadRequestsWG.Wait()
 	asked := peer.calls.Load()
 	for _, spawn := range stalled {
@@ -795,7 +794,7 @@ func TestThreadAgentPeerRefreshesStayBounded(t *testing.T) {
 	close(queued)
 	// The first spawns run at once; the oldest still waiting is dropped.
 	dropped := spawns[threadAgentPeerListsPerComputer+1]
-	waitForPeerAnswer(t, a, spawns[0], 10*time.Second)
+	waitForPeerAnswer(t, a, spawns[0])
 	waitUntil(t, 60*time.Second, func() bool {
 		check("draining")
 		a.threadAgentPeers.mu.Lock()
@@ -806,7 +805,7 @@ func TestThreadAgentPeerRefreshesStayBounded(t *testing.T) {
 	check("drained")
 	waitUntil(t, 5*time.Second, func() bool { return frames.count(dropped.CallerThreadID) > 0 })
 	a.refreshPairedPeerAgentRows(dropped, threadAgentPeerRefreshEvery)
-	waitForPeerAnswer(t, a, dropped, 10*time.Second)
+	waitForPeerAnswer(t, a, dropped)
 }
 
 // agentRowFrames counts the thread:agent_rows_changed frames each thread
@@ -1097,8 +1096,7 @@ func TestThreadAgentPeerShutdownDuringACallLeavesNothing(t *testing.T) {
 // A call with a read again marked that answers once shutdown has begun is
 // recorded but not asked again.
 func TestThreadAgentPeerAnswerDuringShutdownIsNotAskedAgain(t *testing.T) {
-	// Serial: the answer must reach this computer within a fixed window
-	// before shutdown begins.
+	t.Parallel()
 	var peer *stalledAgentsPeer
 	pair := newAgentPeerPair(t, serveSlowAgentsPeer(&peer, 300*time.Millisecond))
 	a := pair.source
@@ -1106,14 +1104,16 @@ func TestThreadAgentPeerAnswerDuringShutdownIsNotAskedAgain(t *testing.T) {
 	a.threadAgentPeers.mu.Lock()
 	delete(a.threadAgentPeers.entries, pair.spawn.Token)
 	a.threadAgentPeers.mu.Unlock()
-	before, answered := peer.calls.Load(), peer.answered.Load()
+	before := peer.calls.Load()
 	// Held, the call's answer waits to be recorded until shutdown began.
-	unlock := a.lockComputerPairing(pair.computer)
+	pairingKey := "computer:" + pair.computer
+	unlock := sync.OnceFunc(a.lockComputerPairing(pair.computer))
+	t.Cleanup(unlock)
 	a.refreshPairedPeerAgentRows(pair.spawn, 0)
 	waitUntil(t, 5*time.Second, func() bool { return peer.calls.Load() == before+1 })
 	a.refreshPairedPeerAgentRows(pair.spawn, 0)
-	waitUntil(t, 5*time.Second, func() bool { return peer.answered.Load() == answered+1 })
-	time.Sleep(200 * time.Millisecond)
+	// The answer arrived once the call waits on the pairing lock to record it.
+	waitfor.Until(t, "the answer to wait on the pairing lock", func() bool { return a.remoteStartLocks().Refs(pairingKey) == 2 })
 	a.appCancel()
 	unlock()
 	a.threadRequestsWG.Wait()
@@ -1208,6 +1208,9 @@ func TestThreadAgentRowsForgetRacingAnswersKeepsNothing(t *testing.T) {
 		a.threadRequestsWG.Wait()
 		a.refreshPairedPeerAgentRows(pair.spawn, 0)
 		a.refreshPairedPeerAgentRows(pair.spawn, 0)
+		// The offsets sweep the forget across the call's phases in real
+		// time, against the peer's real-time delay; no one barrier names
+		// every point the forget must hold at.
 		time.Sleep(time.Duration(round*3) * time.Millisecond)
 		if err := a.RemoveBackend(pair.computer, true); err != nil {
 			t.Fatal(err)

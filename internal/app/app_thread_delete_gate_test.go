@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A start the app makes on its own, a live session's dispatch or a notice's
@@ -225,14 +227,14 @@ func TestACommitEndsEveryStartWaitingForIt(t *testing.T) {
 	}
 	batch := "batch-" + entityid.New()
 	reminders := []string{"remind-" + entityid.New(), "remind-" + entityid.New()}
-	// The commit itself lets the starts go, not the end of the delete.
-	waitedOut := make(chan bool, 1)
+	// The commit itself lets the starts go, not the end of the delete: the
+	// delete holds just after its commit until the gates are empty.
+	committed, resume := make(chan struct{}), make(chan struct{})
+	resumeDelete := sync.OnceFunc(func() { close(resume) })
+	t.Cleanup(resumeDelete)
 	f.app.deleteCommittedForTest = func([]string) {
-		deadline := time.Now().Add(5 * time.Second)
-		for waitingAtGates(f.app) != 0 && time.Now().Before(deadline) {
-			time.Sleep(time.Millisecond)
-		}
-		waitedOut <- waitingAtGates(f.app) != 0
+		close(committed)
+		<-resume
 	}
 	done := deleteOf(t, f.app, f.caller.ID, false, func() {
 		queueTestWake(t, f.app, f.caller.ID, batch)
@@ -243,10 +245,10 @@ func TestACommitEndsEveryStartWaitingForIt(t *testing.T) {
 		}
 		waitAtGates(t, f.app, 3)
 	})
+	within(t, "the commit", committed)
+	waitfor.Until(t, "the starts to leave the gates while the delete holds after its commit", func() bool { return waitingAtGates(f.app) == 0 })
+	resumeDelete()
 	decided(t, done, false)
-	if <-waitedOut {
-		t.Fatal("starts still waited for the decision after the delete committed")
-	}
 	nothingWaits(t, f.app)
 	if n := len(settledUserEnvelopes(t, f.stdin)); n != 0 {
 		t.Fatalf("the committed family's provider was written %d messages", n)
@@ -320,22 +322,7 @@ func TestAThreadTheFamilyGainsDuringVerifyWaitsForTheDecision(t *testing.T) {
 	}, store.ThreadRequestReceipt{Token: "tok-late", OwnerDeviceID: "device", Kind: store.ThreadRequestSpawn, SourceThreadID: owner}); err != nil {
 		t.Fatal(err)
 	}
-	named := make(chan error, 1)
-	go func() {
-		defer done()
-		// Name the spawn's thread once the delete waits on it.
-		for {
-			f.app.resting.mu.Lock()
-			closed := f.app.resting.closed[owner] > 0
-			f.app.resting.mu.Unlock()
-			if closed {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		_, err := f.app.store.NameLocalThreadRequestTarget("tok-late", late.ID, true)
-		named <- err
-	}()
+	t.Cleanup(done)
 	token := "remind-" + entityid.New()
 	f.app.deleteVerifiedForTest = func(id string) {
 		if id != late.ID {
@@ -346,20 +333,40 @@ func TestAThreadTheFamilyGainsDuringVerifyWaitsForTheDecision(t *testing.T) {
 		awaitQueuedWake(t, f.app, late.ID, threadWakeSendID(token))
 		waitAtGates(t, f.app, 1)
 	}
-	if _, err := f.app.deleteThreads(deleteRequest{seeds: []string{owner}, verified: func(members []store.DeleteMember) error {
-		if !memberOf(members, late.ID) {
-			t.Error("the late worker did not join the family")
-		}
-		return errRefusedForTest
-	}}); !errors.Is(err, errRefusedForTest) {
+	deleted := make(chan error, 1)
+	go func() {
+		_, err := f.app.deleteThreads(deleteRequest{seeds: []string{owner}, verified: func(members []store.DeleteMember) error {
+			if !memberOf(members, late.ID) {
+				t.Error("the late worker did not join the family")
+			}
+			return errRefusedForTest
+		}})
+		deleted <- err
+	}()
+	nameOnceAdmissionCloses(t, f.app, owner, "tok-late", late.ID, done)
+	if err := within(t, "the delete", deleted); !errors.Is(err, errRefusedForTest) {
 		t.Fatalf("the delete = %v, want it refused", err)
 	}
 	f.app.deleteVerifiedForTest = nil
-	if err := within(t, "the late spawn", named); err != nil {
-		t.Fatalf("name the late spawn's thread: %v", err)
-	}
 	f.deliveredOnce(t, "remind "+token)
 	nothingWaits(t, f.app)
+}
+
+// nameOnceAdmissionCloses waits until a delete running elsewhere closes
+// owner's admission and so waits on the work admitted before it, names the
+// thread of owner's spawn token there, and ends that work (done).
+func nameOnceAdmissionCloses(t *testing.T, a *App, owner, token, threadID string, done func()) {
+	t.Helper()
+	waitfor.Until(t, "the delete to close the owner's admission", func() bool {
+		a.resting.mu.Lock()
+		defer a.resting.mu.Unlock()
+		return a.resting.closed[owner] > 0
+	})
+	_, err := a.store.NameLocalThreadRequestTarget(token, threadID, true)
+	done()
+	if err != nil {
+		t.Fatalf("name the late spawn's thread: %v", err)
+	}
 }
 
 func memberOf(members []store.DeleteMember, id string) bool {

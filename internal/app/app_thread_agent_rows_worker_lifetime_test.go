@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 
 	"github.com/google/uuid"
@@ -92,7 +93,14 @@ func (f *requestFixture) pastTokens(t *testing.T, threadID string) []string {
 func (f *requestFixture) awaitWorker(t *testing.T, threadID, token, want string) ThreadAgentRow {
 	t.Helper()
 	var row ThreadAgentRow
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+	settled := false
+	defer func() {
+		if !settled {
+			t.Logf("row %s last read worker %q, want %q: %+v; target live state %+v", token, row.Worker, want, row,
+				threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(row.ThreadID)))
+		}
+	}()
+	waitfor.Until(t, "row "+token+" to read worker "+strconv.Quote(want), func() bool {
 		f.app.threadRequestsWG.Wait()
 		row = ThreadAgentRow{}
 		for _, r := range f.agentRows(t, threadID).Rows {
@@ -100,14 +108,10 @@ func (f *requestFixture) awaitWorker(t *testing.T, threadID, token, want string)
 				row = r
 			}
 		}
-		if row.Worker == want {
-			return row
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("row %s reads worker %q, want %q: %+v; target live state %+v", token, row.Worker, want, row,
-				threadToolsLiveState(f.app.triageRouter().LiveStateSnapshotForThread(row.ThreadID)))
-		}
-	}
+		return row.Worker == want
+	})
+	settled = true
+	return row
 }
 
 // resolveApprovalOn resolves the approval requestID on threadID, as the

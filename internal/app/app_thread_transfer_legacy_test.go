@@ -166,6 +166,8 @@ func awaitTransferredArchive(t *testing.T, source *App, directory, operation str
 			t.Fatalf("the source never finished its upload: %v", err)
 		}
 		source.transfers.wake(operation)
+		// Paces the wakes under the destination's transfer rate limit, as
+		// awaitTransferComplete does.
 		time.Sleep(100 * time.Millisecond)
 	}
 }
@@ -184,6 +186,8 @@ func awaitTransferActivation(t *testing.T, source *App, directory, operation str
 			t.Fatalf("the source never activated the destination: %v", err)
 		}
 		source.transfers.wake(operation)
+		// Paces the wakes under the destination's transfer rate limit, as
+		// awaitTransferComplete does.
 		time.Sleep(100 * time.Millisecond)
 	}
 }
