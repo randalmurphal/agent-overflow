@@ -123,17 +123,17 @@ func TestPeerSessionNameForThreadIsAlreadySanitized(t *testing.T) {
 	thread := store.Thread{
 		ID:            "0123456789abcdef",
 		WorkspacePath: "/repos/demo",
-		Title:         "  A\ttitle​with invisibles  ",
+		Title:         "  A\ttitle\u200bwith invisibles  ",
 	}
 	got := app.peerSessionNameForThread(thread)
 	if got != claude.SanitizePeerSessionName(got) {
 		t.Fatalf("peerSessionNameForThread returned an unsanitized name: %q", got)
 	}
-	if strings.Contains(got, "\t") || strings.Contains(got, "​") {
+	if strings.Contains(got, "\t") || strings.Contains(got, "\u200b") {
 		t.Fatalf("name kept invisibles: %q", got)
 	}
 
-	thread.Title = "​\t"
+	thread.Title = "\u200b\t"
 	if got := app.peerSessionNameForThread(thread); got != "demo/01234567" {
 		t.Fatalf("invisible-only title = %q, want the fallback", got)
 	}

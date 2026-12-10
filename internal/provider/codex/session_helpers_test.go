@@ -733,7 +733,9 @@ func TestBuildApprovalMetaCommand(t *testing.T) {
 	meta := buildApprovalMeta("t1", "", "item/commandExecution/requestApproval", 42, params)
 
 	var approval provider.ApprovalRequest
-	json.Unmarshal(meta, &approval)
+	if err := json.Unmarshal(meta, &approval); err != nil {
+		t.Fatalf("unmarshal approval meta: %v", err)
+	}
 
 	if approval.RequestID != "42" {
 		t.Errorf("requestID: got %q, want %q", approval.RequestID, "42")

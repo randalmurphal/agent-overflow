@@ -29,7 +29,7 @@ func transcriptRows(t *testing.T, path string) []map[string]any {
 	if err != nil {
 		t.Fatalf("open %s: %v", path, err)
 	}
-	defer file.Close()
+	defer closeChecked(t, "fixture file", file)
 	var rows []map[string]any
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 1<<20), 8<<20)
@@ -75,7 +75,7 @@ func importClaudeSessionWithLegacyAbandonedBranch(
 	if err != nil {
 		t.Fatalf("LoadSession for legacy fixture: %v", err)
 	}
-	defer loaded.Close()
+	defer closeChecked(t, "loaded session", loaded)
 	if len(loaded.Branches) < 2 {
 		t.Fatalf("legacy fixture branches = %d, want an inactive sibling", len(loaded.Branches))
 	}

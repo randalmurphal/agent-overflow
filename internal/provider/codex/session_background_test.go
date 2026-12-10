@@ -62,7 +62,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeTestSession(t, s)
 
 	if err := s.CleanBackgroundTerminals(context.Background(), ""); err != nil {
 		t.Fatalf("CleanBackgroundTerminals: %v", err)

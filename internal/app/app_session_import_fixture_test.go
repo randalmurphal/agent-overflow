@@ -107,7 +107,7 @@ func (h importHome) appendClaudeRows(t *testing.T, sessionID string, rows ...map
 	if err != nil {
 		t.Fatalf("open transcript for append: %v", err)
 	}
-	defer file.Close()
+	defer closeChecked(t, "transcript", file)
 	if _, err := file.Write(encodeJSONL(t, rows)); err != nil {
 		t.Fatalf("append transcript rows: %v", err)
 	}
@@ -207,7 +207,7 @@ func (h importHome) writeCodexIndex(t *testing.T, threadIDs ...string) {
 	if err != nil {
 		t.Fatalf("open fixture codex index: %v", err)
 	}
-	defer db.Close()
+	defer closeChecked(t, "fixture codex index", db)
 	if _, err := db.Exec(codexFixtureSchema); err != nil {
 		t.Fatalf("create fixture codex schema: %v", err)
 	}
@@ -245,7 +245,7 @@ func (h importHome) appendCodexRollout(t *testing.T, threadID string, lines ...s
 	if err != nil {
 		t.Fatalf("open rollout for append: %v", err)
 	}
-	defer file.Close()
+	defer closeChecked(t, "rollout", file)
 	if _, err := file.WriteString(joinLines(lines)); err != nil {
 		t.Fatalf("append rollout lines: %v", err)
 	}

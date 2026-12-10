@@ -84,7 +84,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { closeTestSession(t, s) })
 	return s, capture
 }
 

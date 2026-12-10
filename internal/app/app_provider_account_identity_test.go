@@ -589,7 +589,7 @@ func TestSwitchSucceedsAfterProviderBlanksCanonicalCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SwitchProviderAccount() error = %v", err)
 	}
-	if got.Account.ID != "second" {
+	if got.ID != "second" {
 		t.Fatalf("switched account = %+v, want second", got.Account)
 	}
 	canonical, err := providerCredentialsForTest(t, app).ReadCredential(string(provider.Claude), "", true)

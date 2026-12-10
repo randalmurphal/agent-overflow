@@ -378,7 +378,11 @@ func TestDecoratedRowPushedUnstampedThenRefreshed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 	emissions := &emissionLog{}
 	router := NewRouter(RouterConfig{Store: st, Emit: func(evt eventchan.Event) { emissions.add(emitted{evt.Name().String(), evt.Data()}) }})
 	holdWireRefresh(router)
@@ -529,7 +533,11 @@ func stripSubagentStampsAndListBackfill(t *testing.T, dbPath, threadID string) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer rawDB.Close()
+	defer func() {
+		if err := rawDB.Close(); err != nil {
+			t.Errorf("close raw db: %v", err)
+		}
+	}()
 	for _, stmt := range []string{
 		`DELETE FROM subagent_aggregates WHERE thread_id = ?`,
 		`INSERT INTO subagent_aggregate_backfill (thread_id) VALUES (?)`,
@@ -603,7 +611,11 @@ func subagentStampForTest(t *testing.T, dbPath, threadID, id string) (gen, state
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer rawDB.Close()
+	defer func() {
+		if err := rawDB.Close(); err != nil {
+			t.Errorf("close raw db: %v", err)
+		}
+	}()
 	err = rawDB.QueryRow(`SELECT gen, state FROM subagent_aggregates WHERE thread_id = ? AND item_id = ?`,
 		threadID, id).Scan(&gen, &state)
 	if err == store.ErrNotFound {
@@ -630,7 +642,11 @@ func TestLiveSubagentWritesFeedTheirCard(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")

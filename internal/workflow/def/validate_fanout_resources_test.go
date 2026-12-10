@@ -45,7 +45,7 @@ func TestUnitResourcesMustBeBindable(t *testing.T) {
 			workflow := dynamicFanOutWorkflow()
 			testCase.mutate(&workflow)
 			result := Validate(fanOutFixture(t, workflow, fanOutPrompts()), validBindings(), nil)
-			finding := requireFinding(t, result, "binding.capacity", `resource capacity "container-slot" is not bindable`)
+			finding := findingOf(t, result, "binding.capacity", `resource capacity "container-slot" is not bindable`)
 			if !strings.Contains(finding.Element, testCase.element) {
 				t.Fatalf("finding must name the element that declared it: %s", finding.Element)
 			}

@@ -2,6 +2,7 @@ package triage
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -762,7 +763,7 @@ func resolveClaudeTaskOutputPath(path string) (string, os.FileInfo, error) {
 	return resolvedPath, info, nil
 }
 
-func readClaudeTaskOutputFile(path string, maxBytes int64) ([]byte, map[string]any, error) {
+func readClaudeTaskOutputFile(path string, maxBytes int64) (_ []byte, _ map[string]any, err error) {
 	resolvedPath, info, err := resolveClaudeTaskOutputPath(path)
 	if err != nil {
 		return nil, nil, err
@@ -771,7 +772,7 @@ func readClaudeTaskOutputFile(path string, maxBytes int64) ([]byte, map[string]a
 	if err != nil {
 		return nil, nil, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 
 	if maxBytes < 0 {
 		maxBytes = 0

@@ -47,7 +47,7 @@ func TestRenderGroupsByKindWithHandoffFirstAndNewestFirstInside(t *testing.T) {
 	if handoff < 0 || warning < 0 || learning < 0 {
 		t.Fatalf("a group heading is missing:\n%s", block)
 	}
-	if !(handoff < warning && warning < learning) {
+	if handoff >= warning || warning >= learning {
 		t.Fatalf("group order is not handoff, warning, learning:\n%s", block)
 	}
 	newer := strings.Index(block, "newer learning")

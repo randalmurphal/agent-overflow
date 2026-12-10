@@ -217,7 +217,7 @@ func (r *Router) observeCodexToolStart(evt provider.ProviderEvent) bool {
 		return false
 	}
 	meta := decodeCodexItemMeta(evt.Meta)
-	if meta.Source != "unifiedExecStartup" && !(isSpawnAgentCandidate && meta.Tool == "spawn_agent") {
+	if meta.Source != "unifiedExecStartup" && (!isSpawnAgentCandidate || meta.Tool != "spawn_agent") {
 		return false
 	}
 

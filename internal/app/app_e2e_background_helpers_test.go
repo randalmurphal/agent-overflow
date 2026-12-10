@@ -106,18 +106,18 @@ func writeClaudeBackgroundStopScript(t *testing.T, dir, capturePath string, pair
 	var stopCaseBuilder strings.Builder
 	stopCaseBuilder.WriteString("        case \"$line\" in\n")
 	for _, p := range pairs {
-		stopCaseBuilder.WriteString(fmt.Sprintf("          *'\"task_id\":%q'*)\n", p.TaskID))
+		fmt.Fprintf(&stopCaseBuilder, "          *'\"task_id\":%q'*)\n", p.TaskID)
 		// Echo a success control_response carrying the request_id.
 		stopCaseBuilder.WriteString(
 			`            reqid=$(printf '%s' "$line" | sed -n 's/.*"request_id":"\([^"]*\)".*/\1/p')` + "\n",
 		)
-		stopCaseBuilder.WriteString(
-			fmt.Sprintf(`            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%%s","response":{}}}\n' "$reqid"` + "\n"),
+		fmt.Fprintf(&stopCaseBuilder,
+			`            printf '{"type":"control_response","response":{"subtype":"success","request_id":"%%s","response":{}}}\n' "$reqid"`+"\n",
 		)
 		// And the follow-up system/task_updated killed so triage flips
 		// the sibling row to status=killed.
-		stopCaseBuilder.WriteString(
-			fmt.Sprintf(`            printf '{"type":"system","subtype":"task_updated","task_id":%q,"tool_use_id":%q,"patch":{"status":"killed"}}\n'`+"\n", p.TaskID, p.ToolUseID),
+		fmt.Fprintf(&stopCaseBuilder,
+			`            printf '{"type":"system","subtype":"task_updated","task_id":%q,"tool_use_id":%q,"patch":{"status":"killed"}}\n'`+"\n", p.TaskID, p.ToolUseID,
 		)
 		stopCaseBuilder.WriteString("            ;;\n")
 	}

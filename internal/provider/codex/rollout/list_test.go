@@ -64,7 +64,11 @@ func writeStateDB(t *testing.T, home string, schema string, rows []fixtureThread
 	if err != nil {
 		t.Fatalf("open fixture db: %v", err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close fixture db: %v", err)
+		}
+	}()
 	if _, err := db.Exec(schema); err != nil {
 		t.Fatalf("create fixture schema: %v", err)
 	}

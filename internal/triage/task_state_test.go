@@ -581,7 +581,11 @@ func TestTaskCreateHealsAnUnreadableStoredList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	createTestThread(t, st, "t1")
 	seedOpenTurn(t, router, st, "t1", 0)
@@ -593,7 +597,11 @@ func TestTaskCreateHealsAnUnreadableStoredList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer rawDB.Close()
+	defer func() {
+		if err := rawDB.Close(); err != nil {
+			t.Errorf("close raw db: %v", err)
+		}
+	}()
 	if _, err := rawDB.Exec(
 		`UPDATE threads SET live_todo = ? WHERE id = 't1'`,
 		`{"steps":[{"step":"drifted","status":"pending","id":"9"}],"drifted":true}`,

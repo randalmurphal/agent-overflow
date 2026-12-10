@@ -156,7 +156,7 @@ func TestGetThreadLiveStateSurvivesAnUnreadableTodo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer rawDB.Close()
+	defer closeChecked(t, "sqlite db", rawDB)
 	if _, err := rawDB.Exec(
 		`UPDATE threads SET live_todo = ? WHERE id = ?`,
 		`{"steps":[{"step":"one","status":"pending"}],"drifted":true}`, thread.ID,

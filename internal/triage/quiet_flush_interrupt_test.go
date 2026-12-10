@@ -1944,7 +1944,7 @@ func TestRebumpOverDrained_PreservesAnchoredSiblingFIFO(t *testing.T) {
 	completion := mustGetItem(t, st, "t1", "tool:0:1")
 	row1 := mustGetItem(t, st, "t1", "user:0:flush:1")
 	row2 := mustGetItem(t, st, "t1", "user:0:flush:2")
-	if !(completion.ItemIndex < row1.ItemIndex && row1.ItemIndex < row2.ItemIndex) {
+	if completion.ItemIndex >= row1.ItemIndex || row1.ItemIndex >= row2.ItemIndex {
 		t.Fatalf("order after q1 echo = completion %d, q1 %d, q2 %d — want completion < q1 < q2 (provider order)",
 			completion.ItemIndex, row1.ItemIndex, row2.ItemIndex)
 	}
@@ -2047,7 +2047,7 @@ func TestFailedSiblingPlacement_RetriesAtomicGroup(t *testing.T) {
 	completion := mustGetItem(t, st, "t1", "tool:0:1")
 	row1 := mustGetItem(t, st, "t1", "user:0:flush:1")
 	row2 := mustGetItem(t, st, "t1", "user:0:flush:2")
-	if !(completion.ItemIndex < row1.ItemIndex && row1.ItemIndex < row2.ItemIndex) {
+	if completion.ItemIndex >= row1.ItemIndex || row1.ItemIndex >= row2.ItemIndex {
 		t.Fatalf("order after repair echo = completion %d, q1 %d, q2 %d — want completion < q1 < q2 (provider order)",
 			completion.ItemIndex, row1.ItemIndex, row2.ItemIndex)
 	}

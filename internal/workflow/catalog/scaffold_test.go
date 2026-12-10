@@ -307,7 +307,11 @@ func TestDirectoryHandlePreventsSwapEscape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
+	defer func() {
+		if err := root.Close(); err != nil {
+			t.Errorf("close root: %v", err)
+		}
+	}()
 	movedDir := filepath.Join(configRoot, "original-workflows")
 	if err := os.Rename(scopeDir, movedDir); err != nil {
 		t.Fatal(err)

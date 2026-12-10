@@ -97,7 +97,7 @@ const (
 // sessionID is the uuid from the file name — the meta authority. A file
 // carrying a meta line for some OTHER session (the source's meta, embedded by
 // a fork) is not a match and is skipped.
-func ReadSessionMeta(path, sessionID string) (SessionMeta, error) {
+func ReadSessionMeta(path, sessionID string) (_ SessionMeta, err error) {
 	sessionID = strings.TrimSpace(sessionID)
 	if sessionID == "" {
 		sessionID = SessionIDFromPath(path)
@@ -109,7 +109,7 @@ func ReadSessionMeta(path, sessionID string) (SessionMeta, error) {
 	if err != nil {
 		return SessionMeta{}, fmt.Errorf("rollout: open %s: %w", path, err)
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 
 	sc := newScanner(io.LimitReader(file, headScanBytes), 0, DefaultMaxLineBytes, headScanBufferSize)
 	for i := 0; i < headScanLines; i++ {

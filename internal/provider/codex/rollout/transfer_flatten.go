@@ -24,7 +24,7 @@ var errTransferHistoryBoundary = errors.New("codex transfer: reached history bou
 // rollout lets the provider rebuild its own turn index, including old reverts.
 // Only operation scratch is written; native IDs, turn IDs and payloads remain.
 // paths maps executable native IDs to their already-validated archive names.
-func FlattenTransferFiles(ctx context.Context, destination string, sources []transferfiles.Source, paths map[string]string) ([]transferfiles.Source, error) {
+func FlattenTransferFiles(ctx context.Context, destination string, sources []transferfiles.Source, paths map[string]string) (_ []transferfiles.Source, err error) {
 	if !filepath.IsAbs(destination) || len(sources) == 0 || len(sources) > transferfiles.MaxFiles || len(paths) == 0 || len(paths) > transferfiles.MaxFiles {
 		return nil, errors.New("codex transfer: invalid materialization inputs")
 	}
@@ -60,9 +60,8 @@ func FlattenTransferFiles(ctx context.Context, destination string, sources []tra
 	if err := os.Mkdir(destination, 0o700); err != nil {
 		return nil, err
 	}
-	finished := false
 	defer func() {
-		if !finished {
+		if err != nil {
 			_ = os.RemoveAll(destination)
 		}
 	}()
@@ -70,7 +69,7 @@ func FlattenTransferFiles(ctx context.Context, destination string, sources []tra
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	result := make([]transferfiles.Source, 0, len(ids))
 	var readBytes, writtenBytes int64
 	for _, id := range ids {
@@ -98,7 +97,6 @@ func FlattenTransferFiles(ctx context.Context, destination string, sources []tra
 	if err := atomicfile.SyncDir(destination); err != nil {
 		return nil, err
 	}
-	finished = true
 	return result, nil
 }
 
@@ -107,7 +105,15 @@ func flattenTransferSession(ctx context.Context, root *os.Root, name, id string,
 	if err != nil {
 		return err
 	}
-	defer out.Close()
+	if err := errors.Join(writeFlattenedTransferSession(ctx, out, id, source, index, readBytes, writtenBytes), out.Close()); err != nil {
+		return err
+	}
+	return atomicfile.SyncRootDir(root, filepath.Dir(filepath.FromSlash(name)))
+}
+
+// writeFlattenedTransferSession writes and syncs one self-contained rollout;
+// the caller closes out.
+func writeFlattenedTransferSession(ctx context.Context, out *os.File, id string, source transferfiles.Source, index map[string]transferfiles.Source, readBytes, writtenBytes *int64) error {
 	writer := bufio.NewWriterSize(out, scanBufferSize)
 	var ordinal uint64
 	var size int64
@@ -131,7 +137,7 @@ func flattenTransferSession(ctx context.Context, root *os.Root, name, id string,
 	// Put the current authoritative header first. Historical metadata headers
 	// are control records, not conversation content, and must not reinstall a
 	// prefix dependency after this session becomes self-contained.
-	err = walkTransferRecords(ctx, source, func(line scanLine) error {
+	err := walkTransferRecords(ctx, source, func(line scanLine) error {
 		env, ok := decodeEnvelope(line.Data)
 		if !ok || env.Type != typeSessionMeta {
 			return nil
@@ -190,13 +196,7 @@ func flattenTransferSession(ctx context.Context, root *os.Root, name, id string,
 	if err := writer.Flush(); err != nil {
 		return err
 	}
-	if err := out.Sync(); err != nil {
-		return err
-	}
-	if err := out.Close(); err != nil {
-		return err
-	}
-	return atomicfile.SyncRootDir(root, filepath.Dir(filepath.FromSlash(name)))
+	return out.Sync()
 }
 
 // Child context before this boundary must remain outside its projected turns.

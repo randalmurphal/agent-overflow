@@ -362,7 +362,7 @@ func TestSetNetworkSettings_RebindFailureRollsBack(t *testing.T) {
 		// also covered directly by the transport-package test.
 		t.Skipf("could not stage blocker on 0.0.0.0:%d: %v", livePort, err)
 	}
-	defer blocker.Close()
+	defer closeChecked(t, "blocker listener", blocker)
 
 	if _, err := app.SetNetworkSettings(atTheMachine(), network.Settings{BindAll: true}); err == nil {
 		t.Fatalf("SetNetworkSettings expected to fail when target addr is held")

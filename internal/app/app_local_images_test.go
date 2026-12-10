@@ -36,7 +36,7 @@ func getBytes(t *testing.T, base, relative string) (*http.Response, []byte) {
 	if err != nil {
 		t.Fatalf("GET %s: %v", relative, err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "response body", resp.Body)
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read body: %v", err)

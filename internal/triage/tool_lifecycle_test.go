@@ -3176,7 +3176,7 @@ func TestSameScopeBackgroundCompletionStillDefersBehindOwnSubagentStream(t *test
 	if !found {
 		t.Fatal("agentB subagent text row not found")
 	}
-	if !(completion.TurnIndex == agentText.TurnIndex && completion.ItemIndex > agentText.ItemIndex) {
+	if completion.TurnIndex != agentText.TurnIndex || completion.ItemIndex <= agentText.ItemIndex {
 		t.Fatalf("same-scope completion (turn %d idx %d) must sort AFTER agentB's text (turn %d idx %d): "+
 			"it arrived mid-stream and must not split the subagent's message",
 			completion.TurnIndex, completion.ItemIndex, agentText.TurnIndex, agentText.ItemIndex)

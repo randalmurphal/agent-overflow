@@ -40,7 +40,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeTestSession(t, s)
 
 	if s.threadID != testThread {
 		t.Errorf("threadID: got %q, want %q", s.threadID, testThread)

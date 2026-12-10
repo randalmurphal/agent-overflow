@@ -17,8 +17,12 @@ func TestGetErrorLogLinesReturnsTheLinesUpToTheRef(t *testing.T) {
 	// logger; a ref unique to this test isolates its lines.
 	const ref = "TestGetErrorLogLines-ref"
 	out := logging.Output(io.Discard)
-	fmt.Fprintln(out, "before the failure")
-	fmt.Fprintf(out, "transport: main.App.Thing returned error (id: %s): boom\n", ref)
+	if _, err := fmt.Fprintln(out, "before the failure"); err != nil {
+		t.Fatalf("write log line: %v", err)
+	}
+	if _, err := fmt.Fprintf(out, "transport: main.App.Thing returned error (id: %s): boom\n", ref); err != nil {
+		t.Fatalf("write log line: %v", err)
+	}
 
 	got, err := app.GetErrorLogLines(ref)
 	if err != nil {

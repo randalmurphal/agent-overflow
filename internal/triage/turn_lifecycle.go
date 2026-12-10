@@ -2013,7 +2013,7 @@ func (r *Router) flipTurnItemsErrored(
 			// An agent's row: the agent's end settles it.
 			continue
 		}
-		for (item.Status == statusRunning || item.Status == statusStreaming) && !(item.IsBackground && item.Kind == itemKindToolCall) {
+		for (item.Status == statusRunning || item.Status == statusStreaming) && (!item.IsBackground || item.Kind != itemKindToolCall) {
 			var persisted store.Item
 			var changed bool
 			err := r.withSubagentCard(threadID, item.ParentID, func(card *store.SubagentCard) error {

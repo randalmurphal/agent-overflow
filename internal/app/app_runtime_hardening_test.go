@@ -68,9 +68,9 @@ func TestInitStoresRepairsAppOwnedPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initStores: %v", err)
 	}
-	defer st.Close()
+	defer closeChecked(t, "store", st)
 	if app.logger != nil {
-		defer app.logger.Close()
+		defer closeChecked(t, "logger", app.logger)
 	}
 	if gotDir != dbDir {
 		t.Fatalf("dbDir = %q, want %q", gotDir, dbDir)
@@ -136,9 +136,9 @@ func TestInitStoresKeepsCredentialSlotsWhenMetadataIsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initStores: %v", err)
 	}
-	defer st.Close()
+	defer closeChecked(t, "store", st)
 	if app.logger != nil {
-		defer app.logger.Close()
+		defer closeChecked(t, "logger", app.logger)
 	}
 
 	for _, providerName := range []string{"claude", "codex"} {
@@ -234,9 +234,9 @@ func TestBootStepsRemoveOnlyThisRootsUnfinishedSignIns(t *testing.T) {
 	if err != nil {
 		t.Fatalf("initStores: %v", err)
 	}
-	defer st.Close()
+	defer closeChecked(t, "store", st)
 	if app.logger != nil {
-		defer app.logger.Close()
+		defer closeChecked(t, "logger", app.logger)
 	}
 	for i, step := range app.providerAccountBootSteps() {
 		if err := step(); err != nil {

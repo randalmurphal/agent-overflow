@@ -159,8 +159,8 @@ func TestMCPStatusFetcher_Fetch_UsesMockBinary(t *testing.T) {
 		if r.Status != expected {
 			t.Errorf("%q: status = %q, want %q", r.Name, r.Status, expected)
 		}
-		if r.Key.Provider != mcpstatus.ProviderCodex {
-			t.Errorf("%q: provider = %q, want codex", r.Name, r.Key.Provider)
+		if r.Provider != mcpstatus.ProviderCodex {
+			t.Errorf("%q: provider = %q, want codex", r.Name, r.Provider)
 		}
 		if r.Source != mcpstatus.SourceEphemeralFetch {
 			t.Errorf("%q: source = %q, want ephemeral-fetch", r.Name, r.Source)

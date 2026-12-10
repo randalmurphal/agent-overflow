@@ -251,7 +251,7 @@ func TestWorkflowStopDuringBackoffDisarmsRetry(t *testing.T) {
 	if attempt.timerMode != workflowTimerBackoff || timer == nil || !timer.active {
 		t.Fatalf("post-unregister death armed mode %v, want the backoff", attempt.timerMode)
 	}
-	if _, err := runner.Stop(nil, key); err != nil {
+	if _, err := runner.Stop(t.Context(), key); err != nil {
 		t.Fatal(err)
 	}
 	if timer.active {

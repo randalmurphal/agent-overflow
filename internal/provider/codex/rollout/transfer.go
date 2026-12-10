@@ -191,12 +191,12 @@ func collectTransferFiles(ctx context.Context, codexHome string, references []Tr
 	return references, sources, nil
 }
 
-func existingTransferSource(source transferfiles.Source) (transferfiles.Source, error) {
+func existingTransferSource(source transferfiles.Source) (_ transferfiles.Source, err error) {
 	root, err := os.OpenRoot(source.Root)
 	if err != nil {
 		return source, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	plain := strings.TrimSuffix(source.Path, ".zst")
 	info, err := root.Lstat(filepath.FromSlash(plain))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -246,17 +246,17 @@ func transferSource(home, file string) (transferfiles.Source, error) {
 	return transferfiles.Source{Root: filepath.Join(absoluteHome, parts[0]), Path: parts[1], Name: "native/codex/" + strings.Join(parts, "/")}, nil
 }
 
-func readTransferMeta(ctx context.Context, source transferfiles.Source, sessionID string) (SessionMeta, error) {
+func readTransferMeta(ctx context.Context, source transferfiles.Source, sessionID string) (_ SessionMeta, err error) {
 	root, err := os.OpenRoot(source.Root)
 	if err != nil {
 		return SessionMeta{}, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	file, err := root.Open(filepath.FromSlash(source.Path))
 	if err != nil {
 		return SessionMeta{}, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	var reader io.Reader = file
 	if strings.HasSuffix(source.Path, ".zst") {
 		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))

@@ -87,7 +87,7 @@ func CopyTransferFiles(ctx context.Context, operationID, destination string, sou
 	if err != nil {
 		return result, err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	var writtenTotal int64
 	// Distinct streams may reuse call IDs; each file keeps only outstanding
 	// collaboration calls. Prefix continuations share that small call ledger.

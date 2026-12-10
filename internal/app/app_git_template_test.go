@@ -1,6 +1,7 @@
 package app
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -172,7 +173,7 @@ func copyTemplateTree(src, dst string) error {
 // copyTemplateFile installs an executable through procutil.CopyExecutable:
 // a hook the copy's git runs would otherwise fail with "text file busy" when
 // a parallel test forked during the write.
-func copyTemplateFile(src, dst string, mode fs.FileMode) error {
+func copyTemplateFile(src, dst string, mode fs.FileMode) (err error) {
 	if mode&0o111 != 0 {
 		return procutil.CopyExecutable(dst, src, mode, nil)
 	}
@@ -180,14 +181,13 @@ func copyTemplateFile(src, dst string, mode fs.FileMode) error {
 	if err != nil {
 		return err
 	}
-	defer in.Close()
+	defer func() { err = errors.Join(err, in.Close()) }()
 	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode&^0o111)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
+		return errors.Join(err, out.Close())
 	}
 	return out.Close()
 }

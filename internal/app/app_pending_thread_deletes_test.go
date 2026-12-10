@@ -213,7 +213,7 @@ func TestFailedThreadDeleteIsGoneAndBootCompletesIt(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeChecked(t, "sqlite db", raw)
 	// The first chunk leaves 100 of the 600 rows.
 	if _, err := raw.Exec(`CREATE TRIGGER fail_second_chunk BEFORE DELETE ON items
 		WHEN OLD.thread_id = '` + id + `' AND (SELECT COUNT(*) FROM items WHERE thread_id = '` + id + `') <= 100

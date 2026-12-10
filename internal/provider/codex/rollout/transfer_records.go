@@ -231,17 +231,17 @@ func (r *transferRecords) collabResult(text string) (string, error) {
 
 // walkTransferRecords refuses partial/oversized records instead of silently
 // dropping native history. Limits apply to decoded bytes, including zstd input.
-func walkTransferRecords(ctx context.Context, source transferfiles.Source, visit func(scanLine) error) error {
+func walkTransferRecords(ctx context.Context, source transferfiles.Source, visit func(scanLine) error) (err error) {
 	root, err := os.OpenRoot(source.Root)
 	if err != nil {
 		return err
 	}
-	defer root.Close()
+	defer func() { err = errors.Join(err, root.Close()) }()
 	file, err := root.Open(filepath.FromSlash(source.Path))
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	var reader io.Reader = file
 	if strings.HasSuffix(source.Path, ".zst") {
 		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))

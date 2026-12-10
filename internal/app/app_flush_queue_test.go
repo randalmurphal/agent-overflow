@@ -1912,7 +1912,9 @@ func TestPreInitTeardownRestoresQueuedSendsToDraft(t *testing.T) {
 	})
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "doa-token"})
 
-	app.teardownDeadPreInitSession(thread.ID, "doa-token")
+	if err := app.teardownDeadPreInitSession(thread.ID, "doa-token"); err != nil {
+		t.Fatalf("teardownDeadPreInitSession: %v", err)
+	}
 
 	if _, ok := app.sessionManager().get(thread.ID); ok {
 		t.Fatal("dead pre-init session still registered after teardown")
@@ -2731,7 +2733,9 @@ func TestTeardownDeadPreInitSession_KeepsRequeuedItems(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	app.teardownDeadPreInitSession(thread.ID, "preinit-tok")
+	if err := app.teardownDeadPreInitSession(thread.ID, "preinit-tok"); err != nil {
+		t.Fatalf("teardownDeadPreInitSession: %v", err)
+	}
 
 	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {

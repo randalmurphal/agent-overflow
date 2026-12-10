@@ -82,7 +82,7 @@ func openRows(t *testing.T, st *store.Store, threadID string) []string {
 	}
 	var open []string
 	for _, it := range items {
-		if (it.Status == statusRunning || it.Status == statusStreaming) && !(it.Kind == itemKindToolCall && it.IsBackground) {
+		if (it.Status == statusRunning || it.Status == statusStreaming) && (it.Kind != itemKindToolCall || !it.IsBackground) {
 			open = append(open, it.ID+":"+it.Status)
 		}
 	}
@@ -306,7 +306,11 @@ func TestSessionDiedReportsAFailedBackgroundSettle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	t.Cleanup(router.DrainWireItemRefresh)
 	createTestThread(t, st, "t1")
@@ -318,7 +322,11 @@ func TestSessionDiedReportsAFailedBackgroundSettle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer func() {
+		if err := raw.Close(); err != nil {
+			t.Errorf("close raw db: %v", err)
+		}
+	}()
 	if _, err := raw.Exec(`CREATE TRIGGER fail_sibling BEFORE INSERT ON items WHEN NEW.completion_of = 'tu-a' BEGIN SELECT RAISE(ABORT, 'injected sibling write failure'); END`); err != nil {
 		t.Fatal(err)
 	}

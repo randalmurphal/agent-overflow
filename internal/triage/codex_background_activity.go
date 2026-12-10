@@ -163,7 +163,7 @@ func (r *Router) persistCodexReceivedMessage(evt provider.ProviderEvent, parsed 
 		return err
 	}
 	if !found || launch.ToolName != "collab_agent" {
-		return fmt.Errorf("Codex message recipient launch %q is unavailable", parent)
+		return fmt.Errorf("codex message recipient launch %q is unavailable", parent)
 	}
 	digest := sha256.Sum256([]byte(parent + "\x00" + parsed.AgentPath + "\x00" + parsed.DeliveryID))
 	id := fmt.Sprintf("agent-message:%x", digest[:16])

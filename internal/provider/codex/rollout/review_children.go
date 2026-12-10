@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -126,7 +127,7 @@ func reviewLaunches(events []importir.Event) []reviewLaunch {
 	return out
 }
 
-func listReviewChildCandidates(ctx context.Context, codexHome string) ([]reviewChildCandidate, error) {
+func listReviewChildCandidates(ctx context.Context, codexHome string) (_ []reviewChildCandidate, err error) {
 	home := strings.TrimSpace(codexHome)
 	if home == "" {
 		return nil, fmt.Errorf("rollout: CodexHome is required")
@@ -136,7 +137,7 @@ func listReviewChildCandidates(ctx context.Context, codexHome string) ([]reviewC
 	if err != nil {
 		return nil, err
 	}
-	defer db.Close()
+	defer func() { err = errors.Join(err, db.Close()) }()
 	db.SetMaxOpenConns(1)
 	rows, err := db.QueryContext(ctx, `
 SELECT id, rollout_path, model
@@ -147,7 +148,7 @@ SELECT id, rollout_path, model
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	var out []reviewChildCandidate
 	for rows.Next() {
 		var candidate reviewChildCandidate
@@ -167,7 +168,7 @@ func readReviewChild(
 	codexHome string,
 	parentThreadID string,
 	candidate reviewChildCandidate,
-) (projectedReviewChild, bool, error) {
+) (_ projectedReviewChild, _ bool, err error) {
 	path, err := PathInHome(codexHome, candidate.path)
 	if err != nil {
 		return projectedReviewChild{}, false, nil
@@ -180,7 +181,7 @@ func readReviewChild(
 	if err != nil {
 		return projectedReviewChild{}, false, fmt.Errorf("open review child %s: %w", candidate.id, err)
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	parsed, err := Parse(ctx, ParseOptions{File: file, Path: path, SessionID: candidate.id})
 	if err != nil {
 		return projectedReviewChild{}, false, fmt.Errorf("parse review child %s: %w", candidate.id, err)

@@ -21,7 +21,9 @@ func TestPreInitTeardownTokenGuard(t *testing.T) {
 	app := &App{}
 	app.sessionManager().put("t-guard", session{Provider: "claude", Token: "fresh-token"})
 
-	app.teardownDeadPreInitSession("t-guard", "stale-token")
+	if err := app.teardownDeadPreInitSession("t-guard", "stale-token"); err != nil {
+		t.Fatalf("stale-token teardown: %v", err)
+	}
 
 	sess, still := app.sessionManager().get("t-guard")
 	if !still || sess.Token != "fresh-token" {
@@ -44,8 +46,7 @@ func TestDirectSessionRemovalEmitsAccountDisconnect(t *testing.T) {
 		{
 			name: "pre-init failure",
 			remove: func(app *App) error {
-				app.teardownDeadPreInitSession("thread", "token")
-				return nil
+				return app.teardownDeadPreInitSession("thread", "token")
 			},
 		},
 	} {

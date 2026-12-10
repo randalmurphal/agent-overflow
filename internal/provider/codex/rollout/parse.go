@@ -79,7 +79,7 @@ type ParseResult struct {
 //     an importer that failed on them would break on the next Codex update.
 //   - EndOffset is exact and resumable. A trailing half-written line is not
 //     consumed, so the cursor always lands on a record boundary.
-func Parse(ctx context.Context, opts ParseOptions) (ParseResult, error) {
+func Parse(ctx context.Context, opts ParseOptions) (_ ParseResult, err error) {
 	if strings.TrimSpace(opts.Path) == "" {
 		return ParseResult{}, errors.New("rollout: Path is required")
 	}
@@ -104,7 +104,7 @@ func Parse(ctx context.Context, opts ParseOptions) (ParseResult, error) {
 		if err != nil {
 			return ParseResult{}, fmt.Errorf("rollout: open %s: %w", opts.Path, err)
 		}
-		defer opened.Close()
+		defer func() { err = errors.Join(err, opened.Close()) }()
 		file = opened
 	}
 

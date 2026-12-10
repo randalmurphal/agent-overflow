@@ -290,7 +290,7 @@ func TestComputerPairingRealTLSRequiresOwnerSASAndKeepsConfirmedSession(t *testi
 		t.Fatalf("a confirmed pairing after its window closed is %+v (%v), want confirmed and not canceled", link, err)
 	}
 	conn := dialPaired(t, ctx, client)
-	defer conn.CloseNow()
+	defer closeWebSocketNow(t, conn)
 	projects := callOverWS(t, ctx, conn, "ListProjects")
 	var rows []json.RawMessage
 	if json.Unmarshal(projects, &rows) != nil || len(rows) == 0 {
@@ -515,7 +515,11 @@ func TestComputerPairingReplacementRequiresDurableCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal("replacement did not recover after storage recovered", err)
 	}
-	defer a.CloseComputerPairing(next.ID)
+	defer func() {
+		if err := a.CloseComputerPairing(next.ID); err != nil {
+			t.Errorf("close pairing window: %v", err)
+		}
+	}()
 	requireCanceled(t, a, invite.LinkID)
 	if next.ID == w.ID {
 		t.Fatal("the replacement reused the closed window")
@@ -596,7 +600,11 @@ func TestComputerPairingReportsDiscoveryFailureOnTheWindow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a discovery failure closed the typed-address path: %v", err)
 	}
-	defer a.CloseComputerPairing(w.ID)
+	defer func() {
+		if err := a.CloseComputerPairing(w.ID); err != nil {
+			t.Errorf("close pairing window: %v", err)
+		}
+	}()
 	if w.Address == "" {
 		t.Fatal("window carries no address to type")
 	}

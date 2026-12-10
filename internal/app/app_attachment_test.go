@@ -143,7 +143,7 @@ func TestAttachmentUploadRoundTripsOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "upload response body", resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("upload status = %d (%s)", resp.StatusCode, body)
@@ -177,7 +177,7 @@ func TestAttachmentUploadRoundTripsOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	defer got.Body.Close()
+	defer closeChecked(t, "download response body", got.Body)
 	if got.StatusCode != http.StatusOK {
 		t.Fatalf("download status = %d", got.StatusCode)
 	}
@@ -222,7 +222,7 @@ func TestMintAttachmentDownloadTicketRejectsCrossThreadID(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "download response body", resp.Body)
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d for an attachment deleted after minting, want 404", resp.StatusCode)
 	}
@@ -272,7 +272,7 @@ func TestMintAttachmentUploadTicketNormalizesTheType(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "upload response body", resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
 		t.Fatalf("upload status = %d (%s)", resp.StatusCode, body)
@@ -306,7 +306,7 @@ func TestAttachmentUploadRefusesABodyThatIsNotTheDeclaredImage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "upload response body", resp.Body)
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
@@ -530,7 +530,7 @@ func TestAttachmentFileKindUploadsOverHTTPButIsNeverServed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("upload: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "upload response body", resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}

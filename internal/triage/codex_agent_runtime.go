@@ -38,7 +38,7 @@ func (r *Router) setCodexAgentRuntime(current store.Item, sessionToken string) e
 	state := r.codexBackgroundForThread(current.ThreadID)
 	if _, exists := state.agents[current.ID]; !exists && len(state.agents) >= subagentProgressCap {
 		r.mu.Unlock()
-		return fmt.Errorf("Codex agent runtime limit reached for thread %s", current.ThreadID)
+		return fmt.Errorf("codex agent runtime limit reached for thread %s", current.ThreadID)
 	}
 	state.agents[current.ID] = current
 	if !codexRuntimeActive(current) {

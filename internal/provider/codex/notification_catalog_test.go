@@ -369,7 +369,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeTestSession(t, s)
 
 	raw, err := os.ReadFile(capturePath)
 	if err != nil {

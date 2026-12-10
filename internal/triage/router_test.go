@@ -2124,7 +2124,9 @@ func TestTextDeltaAccumulation(t *testing.T) {
 			Content:   text,
 			Timestamp: time.Now(),
 		}
-		router.Handle(evt)
+		if err := router.Handle(evt); err != nil {
+			t.Fatalf("handle: %v", err)
+		}
 	}
 	if err := router.Wait(context.Background()); err != nil {
 		t.Fatalf("wait flush: %v", err)
@@ -3351,21 +3353,25 @@ func TestTurnCompleteWithAccumulatedText(t *testing.T) {
 
 	// Accumulate text.
 	for _, text := range []string{"Hello ", "world!"} {
-		router.Handle(provider.ProviderEvent{
+		if err := router.Handle(provider.ProviderEvent{
 			Kind:      provider.EventTextDelta,
 			ThreadID:  "t1",
 			Content:   text,
 			Timestamp: time.Now(),
-		})
+		}); err != nil {
+			t.Fatalf("handle: %v", err)
+		}
 	}
 
 	// Turn complete.
-	router.Handle(provider.ProviderEvent{
+	if err := router.Handle(provider.ProviderEvent{
 		Kind:         provider.EventTurnComplete,
 		ThreadID:     "t1",
 		TurnComplete: normalTurnCompleteMeta(),
 		Timestamp:    time.Now(),
-	})
+	}); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
 
 	// Should have persisted a text item.
 	items, err := st.ListItems("t1")
@@ -3408,12 +3414,14 @@ func TestTurnCompleteWithoutAccumulatedText(t *testing.T) {
 	router, st, emissions := newTestRouter(t)
 	createTestThread(t, st, "t1")
 
-	router.Handle(provider.ProviderEvent{
+	if err := router.Handle(provider.ProviderEvent{
 		Kind:         provider.EventTurnComplete,
 		ThreadID:     "t1",
 		TurnComplete: normalTurnCompleteMeta(),
 		Timestamp:    time.Now(),
-	})
+	}); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
 
 	// No text accumulated, so no item should be persisted.
 	items, err := st.ListItems("t1")
@@ -3894,7 +3902,7 @@ func TestFatalErrorOrderingMatchesSpec(t *testing.T) {
 	flipIdx := indexOf(sequence, "flip_text")
 	errorIdx := indexOf(sequence, "create_error")
 	drainIdx := indexOf(sequence, "drain_bg_done")
-	if !(flipIdx < errorIdx && errorIdx < drainIdx) {
+	if flipIdx >= errorIdx || errorIdx >= drainIdx {
 		t.Fatalf("fatal-error emission ordering violated: flip=%d error=%d drain=%d sequence=%+v",
 			flipIdx, errorIdx, drainIdx, sequence)
 	}
@@ -4082,7 +4090,9 @@ func TestPersistHeavyReturnsErrorOnClosedStore(t *testing.T) {
 	insertToolCallItem(t, st, "t1", "cmd-1", "Bash: go build", "command_execution", "running")
 
 	// Close the store to force insertion failures.
-	st.Close()
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
 
 	evt := provider.ProviderEvent{
 		Kind:      provider.EventCommandOutput,
@@ -4115,15 +4125,19 @@ func TestTurnCompleteReturnsErrorOnClosedStore(t *testing.T) {
 	})
 
 	// Accumulate text before closing the store.
-	router.Handle(provider.ProviderEvent{
+	if err := router.Handle(provider.ProviderEvent{
 		Kind:      provider.EventTextDelta,
 		ThreadID:  "t1",
 		Content:   "hello",
 		Timestamp: time.Now(),
-	})
+	}); err != nil {
+		t.Fatalf("handle: %v", err)
+	}
 
 	// Close the store to force insertion failure.
-	st.Close()
+	if err := st.Close(); err != nil {
+		t.Fatalf("close store: %v", err)
+	}
 
 	err := router.Handle(provider.ProviderEvent{
 		Kind:         provider.EventTurnComplete,
@@ -4718,7 +4732,11 @@ func TestCompactBoundaryPersistedTwiceKeepsOnePayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close store: %v", err)
+		}
+	})
 	router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 	createTestThread(t, st, "t1")
 
@@ -4752,7 +4770,11 @@ func TestCompactBoundaryPersistedTwiceKeepsOnePayload(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sql.Open: %v", err)
 	}
-	defer rawDB.Close()
+	defer func() {
+		if err := rawDB.Close(); err != nil {
+			t.Errorf("close raw db: %v", err)
+		}
+	}()
 	var payloads int
 	if err := rawDB.QueryRow(`SELECT count(*) FROM payloads WHERE thread_id = 't1' AND kind = 'compaction'`).Scan(&payloads); err != nil {
 		t.Fatalf("count payloads: %v", err)

@@ -167,7 +167,7 @@ const MaxLineBytes = 64 * 1024
 // final line, and the whole point of the log is that a campaign's accumulated
 // memory survives the crash that truncated one note. The caller logs what was
 // skipped; nothing about a skipped line is silent.
-func ReadNotes(notesPath string) ([]Note, []Skipped, error) {
+func ReadNotes(notesPath string) (_ []Note, _ []Skipped, err error) {
 	file, err := os.Open(notesPath)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, nil
@@ -175,7 +175,11 @@ func ReadNotes(notesPath string) ([]Note, []Skipped, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("open workflow memory log %q: %w", notesPath, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close workflow memory log %q: %w", notesPath, closeErr))
+		}
+	}()
 	notes, skipped, err := DecodeNotes(file)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read workflow memory log %q: %w", notesPath, err)
