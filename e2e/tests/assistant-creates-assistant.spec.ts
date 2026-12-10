@@ -10,13 +10,13 @@
 import { join } from 'node:path';
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { captureAgentMessage } from './wake-rows-helpers.js';
 import { assistantRow, assistantShell } from './sidebar-sections-helpers.js';
 import { assistantHome, awaitMockInput, awaitToolAnswer, awaitTurnCompleted, releaseAfterBackgrounded, setScenario, threadRows, threadToolsScenario, type ProviderName } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded', assistantsEnabled: true });
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
 });
 
 const ROLE = 'Watch the nightly build and tell me when it breaks.';
@@ -97,6 +97,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await captureAgentMessage(page, `${provider}-assistant-created-by-assistant.png`, assistantRow(page, lead), scoutRow);
     await scoutRow.click();
     const openingRow = page.locator('[data-testid="agent-message-row"]').filter({ hasText: 'created by the standing agent "Lead"' });
+    await expandActivityRunsFor(page, openingRow);
     await expect(openingRow.getByTestId('agent-message-sender')).toHaveText('Lead');
     await captureAgentMessage(page, `${provider}-assistant-created-opening.png`, openingRow);
 

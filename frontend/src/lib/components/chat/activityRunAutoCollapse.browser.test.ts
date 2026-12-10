@@ -129,10 +129,10 @@ describe('activity run — auto-collapse off-screen', () => {
     // collapseDiffPreviews on makes `true` the reader deviation the gate
     // must respect and `false` the write that retires it. No diff card
     // renders in this fixture, so that setting costs no geometry.
-    await updateSettingsPatch({ activityRunDefault: 'collapsed', collapseDiffPreviews: true });
+    await updateSettingsPatch({ collapseDiffPreviews: true });
     const mountedTimeline = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
     const { pane, scrollEl } = mountedTimeline;
-    // Collapsed default, live run: open clip, exactly one (the reference run
+    // Expanded default, live run: open clip, exactly one (the reference run
     // is header-only). If this renders header-only, everything below is
     // vacuous.
     expect(scrollEl.querySelectorAll('[data-testid="activity-run-clip"]')).toHaveLength(1);
@@ -488,6 +488,51 @@ describe('activity run — auto-collapse off-screen', () => {
       () => pane.activityRuns.openedLiveRunIds().length === 0,
       'release after the reader moves on',
     );
+    expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(QUIET_BOTTOM.epsilonPx);
+  });
+
+  it('keeps viewport pinned at bottom across live-default setting toggles', async () => {
+    setBindingMock('UpdateSettings', async (patch: unknown) =>
+      makeSettings(patch as Parameters<typeof makeSettings>[0]));
+    await updateSettingsPatch({ activityRunLiveDefault: 'collapsed' });
+    const { pane, scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+
+    // Always-collapsed: even the live tail run renders header-only with no hold.
+    expect(scrollEl.querySelectorAll('[data-testid="activity-run-clip"]')).toHaveLength(0);
+    expect(pane.activityRuns.openedLiveRunIds()).toEqual([]);
+    expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(QUIET_BOTTOM.epsilonPx);
+
+    // Switching to expanded opens the active tail run and keeps bottom pinned.
+    await updateSettingsPatch({ activityRunLiveDefault: 'expanded' });
+    await waitFor(
+      () => scrollEl.querySelectorAll('[data-testid="activity-run-clip"]').length === 1,
+      'tail run opens when switching to expanded',
+    );
+    await waitForQuietBottom(scrollEl, 'bottom stays pinned after live run opens', QUIET_BOTTOM);
+    expect(pane.activityRuns.openedLiveRunIds()).toHaveLength(1);
+    expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(QUIET_BOTTOM.epsilonPx);
+
+    // Prose settles it (still held open), then switching back to collapsed closes it, drops the hold,
+    // and keeps the bottom pinned without stranding the viewport.
+    pane.applyProviderItemUpserts([prose('mid-prose', AFTER_RUN_INDEX, THREAD_ID, true)]);
+    await waitForQuietBottom(scrollEl, 'settled under hold', QUIET_BOTTOM);
+    expect(scrollEl.querySelectorAll('[data-testid="activity-run-clip"]')).toHaveLength(1);
+
+    await updateSettingsPatch({ activityRunLiveDefault: 'collapsed' });
+    await waitFor(
+      () => scrollEl.querySelectorAll('[data-testid="activity-run-clip"]').length === 0,
+      'held-open run closes when switching to collapsed',
+    );
+    await waitForQuietBottom(scrollEl, 'bottom stays pinned after live run closes', QUIET_BOTTOM);
+    expect(pane.activityRuns.openedLiveRunIds()).toEqual([]);
+    expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(QUIET_BOTTOM.epsilonPx);
+
+    // Switching back to expanded does not reopen the displaced run or move the viewport.
+    await updateSettingsPatch({ activityRunLiveDefault: 'expanded' });
+    await raf();
+    await raf();
+    expect(scrollEl.querySelectorAll('[data-testid="activity-run-clip"]')).toHaveLength(0);
+    expect(pane.activityRuns.openedLiveRunIds()).toEqual([]);
     expect(distanceToBottom(scrollEl)).toBeLessThanOrEqual(QUIET_BOTTOM.epsilonPx);
   });
 });

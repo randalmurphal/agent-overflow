@@ -23,12 +23,12 @@
     {
       mode: 'expanded',
       label: 'Expanded',
-      description: 'Show the run, scrolling in place once it passes the height cap.',
+      description: 'Open the live run while working and auto-collapse it once scrolled past; older runs start collapsed to a single line.',
     },
     {
       mode: 'collapsed',
       label: 'Collapsed',
-      description: 'Show a single line with per-tool counts. Click it to open the run; click a run\'s left rail to close it again.',
+      description: 'Keep every run collapsed to a single line, including live work. Click a header to open a run; click the header or left rail to close it.',
     },
   ];
 

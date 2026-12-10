@@ -108,7 +108,7 @@ async function reenter(cachedItems: Item[]): Promise<{
 
 describe('tail facts through the pane', () => {
   beforeEach(async () => {
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'collapsed' }));
+    setBindingMock('GetSettings', async () => makeSettings());
     await loadSettings();
   });
 
@@ -208,6 +208,38 @@ describe('tail facts through the pane', () => {
       const [confirmed] = runs(projection.nodes);
       expect(confirmed.runId).toBe(runs(before)[0].runId);
       expect(pane.activityRuns.openedLiveRunIds()).toEqual([confirmed.runId]);
+    } finally {
+      projection.dispose();
+    }
+  });
+
+  it('keeps even a verified tail run closed with no hold under collapsed mode, and toggles reactively', async () => {
+    setBindingMock('GetSettings', async () => makeSettings({ activityRunLiveDefault: 'collapsed' }));
+    setBindingMock('UpdateSettings', async (patch: unknown) => makeSettings(patch as Parameters<typeof makeSettings>[0]));
+    await loadSettings();
+    const { updateSetting } = await import('../../stores/settings.svelte');
+    const items = [user(), tool('t1', 1)];
+    installPaneMocks(items);
+    const pane = createThreadPane();
+    await pane.switchThread(makeThread({ id: THREAD }));
+    const projection = mountProjection(pane);
+    try {
+      const [closed] = runs(projection.nodes);
+      expect(closed.atTail).toBe(true);
+      expect(closed.collapsed).toBe(true);
+      expect(pane.activityRuns.openedLiveRunIds()).toEqual([]);
+
+      await updateSetting('activityRunLiveDefault', 'expanded');
+      flushSync();
+      const [opened] = runs(projection.nodes);
+      expect(opened.collapsed).toBe(false);
+      expect(pane.activityRuns.openedLiveRunIds()).toEqual([opened.runId]);
+
+      await updateSetting('activityRunLiveDefault', 'collapsed');
+      flushSync();
+      const [closedAgain] = runs(projection.nodes);
+      expect(closedAgain.collapsed).toBe(true);
+      expect(pane.activityRuns.openedLiveRunIds()).toEqual([]);
     } finally {
       projection.dispose();
     }

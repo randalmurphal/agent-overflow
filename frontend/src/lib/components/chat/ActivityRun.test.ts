@@ -124,9 +124,7 @@ async function flushJump(): Promise<void> {
 
 describe('<ActivityRun>', () => {
   beforeEach(async () => {
-    // This suite's baseline is an EXPANDED run: the shipped default now
-    // collapses, and the cases about that seed 'collapsed' themselves.
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
+    setBindingMock('GetSettings', async () => makeSettings());
     setBindingMock('UpdateSettings', async (patch: unknown) =>
       makeSettings(patch as Parameters<typeof makeSettings>[0]));
     await loadSettings();
@@ -467,9 +465,15 @@ describe('<ActivityRun>', () => {
         finished([tool('t0', 0), tool('t1', 1)]),
       );
       const header = getByTestId('activity-run-header');
+      expect(getByTestId('activity-run').dataset.collapsed).toBe('true');
+
+      await fireEvent.click(header);
+      await tick();
+
       expect(getByTestId('activity-run').dataset.collapsed).toBe('false');
       // Present while open, and saying so — the chevron and the screen reader
       // read the same attribute.
+      expect(getByTestId('activity-run-header')).toBe(header);
       expect(header.getAttribute('aria-expanded')).toBe('true');
       expect(header.getAttribute('aria-label')).toContain('Collapse');
 
@@ -482,12 +486,6 @@ describe('<ActivityRun>', () => {
       expect(getByTestId('activity-run-header')).toBe(header);
       expect(header.getAttribute('aria-expanded')).toBe('false');
       expect(header.getAttribute('aria-label')).toContain('Expand');
-
-      await fireEvent.click(header);
-      await tick();
-
-      expect(getByTestId('activity-run').dataset.collapsed).toBe('false');
-      expect(getByTestId('activity-run-clip')).toBeInTheDocument();
     });
 
     it('collapses from the rail and expands from the header', async () => {
@@ -496,6 +494,9 @@ describe('<ActivityRun>', () => {
       const { getByTestId, queryByTestId } = await renderRun(
         finished([tool('t0', 0), tool('t1', 1)]),
       );
+      await fireEvent.click(getByTestId('activity-run-header'));
+      await tick();
+      expect(getByTestId('activity-run-clip')).toBeInTheDocument();
 
       await fireEvent.click(getByTestId('activity-run-rail'));
       await tick();
@@ -602,25 +603,22 @@ describe('<ActivityRun>', () => {
       expect(getByTestId('activity-run').dataset.collapsed).toBe('true');
     });
 
-    it('starts collapsed when the setting says so', async () => {
-      await updateSetting('activityRunDefault', 'collapsed');
+    it('starts historical runs collapsed under the default expanded mode', async () => {
       const { getByTestId, queryByTestId } = await renderRun(finished([tool('t0', 0)]));
 
       expect(queryByTestId('activity-run-clip')).toBeNull();
       expect(getByTestId('activity-run-header')).toBeInTheDocument();
     });
 
-    it('renders open while it is still working, whatever the default says', async () => {
-      // Collapsing a thread must not mean going blind to what it is doing right
-      // now, so a default of `collapsed` describes how a run SITS once it has
-      // settled — a live one nobody has answered for renders open, and stays
-      // open past its settle until the timeline's gate collapses it off-screen
+    it('renders open while it is still working under expanded mode', async () => {
+      // Under expanded mode (the default), historical runs start collapsed
+      // while a live run nobody has answered for renders open and stays open
+      // past its settle until the timeline's gate collapses it off-screen
       // (timelineActivityRunAutoCollapse.ts).
       //
       // And it renders open HONESTLY: the header reports expanded, because a
       // chevron claiming collapsed over a clip full of streaming rows describes
       // neither what is on screen nor what the next click will do.
-      await updateSetting('activityRunDefault', 'collapsed');
       const { getByTestId } = await renderRun([tool('t0', 0), tool('t1', 1)]);
 
       expect(getByTestId('activity-run').dataset.live).toBe('true');
@@ -629,12 +627,34 @@ describe('<ActivityRun>', () => {
       expect(getByTestId('activity-run-header').getAttribute('aria-expanded')).toBe('true');
     });
 
+    it('keeps live runs closed under collapsed mode while keeping header indicators and click-to-open', async () => {
+      await updateSetting('activityRunLiveDefault', 'collapsed');
+      const { getByTestId, queryByTestId } = await renderRun([
+        tool('t0', 0, { status: 'errored' }),
+        tool('t1', 1, { toolName: 'Grep', status: 'running' }),
+      ]);
+
+      expect(getByTestId('activity-run').dataset.live).toBe('true');
+      expect(getByTestId('activity-run').dataset.collapsed).toBe('true');
+      expect(queryByTestId('activity-run-clip')).toBeNull();
+      expect(getByTestId('activity-run-header').getAttribute('aria-expanded')).toBe('false');
+      expect(getByTestId('activity-run-header-counts').textContent?.trim()).toBe('1 Bash, 1 Grep');
+      expect(getByTestId('activity-run-header-failure')).toBeInTheDocument();
+      expect(getByTestId('activity-run-header-running').textContent).toContain('Grep');
+
+      // Clicking opens the live run even in always-collapsed mode.
+      await fireEvent.click(getByTestId('activity-run-header'));
+      await tick();
+
+      expect(getByTestId('activity-run').dataset.collapsed).toBe('false');
+      expect(getByTestId('activity-run-clip')).toBeInTheDocument();
+    });
+
     it('collapses a live run when asked, without waiting for it to finish', async () => {
       // The click is an answer about THIS run, and it beats the liveness that
       // decides for runs nobody has answered for. Previously liveness won, so
       // the clip stayed and the only thing the click moved was the chevron —
       // the reader collapsed the run they were watching and nothing closed.
-      await updateSetting('activityRunDefault', 'collapsed');
       const { getByTestId, queryByTestId } = await renderRun([tool('t0', 0), tool('t1', 1)]);
       expect(getByTestId('activity-run-clip')).toBeInTheDocument();
 
@@ -659,9 +679,8 @@ describe('<ActivityRun>', () => {
       // watching it stream, and the fold animation that used to soften the
       // snap was rejected too. The run stays open under its recorded
       // open-because-live hold; the timeline's gate releases that hold once
-      // the run is provably out of sight, and only then does the default
-      // apply — instantly, because by then nobody can see it happen.
-      await updateSetting('activityRunDefault', 'collapsed');
+      // the run is provably out of sight, and only then does it collapse —
+      // instantly, because by then nobody can see it happen.
       const { getByTestId, queryByTestId, pane } = await renderRun([
         tool('t0', 0),
         tool('t1', 1),
@@ -694,7 +713,6 @@ describe('<ActivityRun>', () => {
     it('collapses a settled held-open run instantly when asked', async () => {
       // The hold exists to avoid moving things under the reader; a click IS
       // the reader, so it beats the hold the same way it beats liveness.
-      await updateSetting('activityRunDefault', 'collapsed');
       const { getByTestId, queryByTestId, pane } = await renderRun([
         tool('t0', 0),
         tool('t1', 1),
@@ -722,7 +740,6 @@ describe('<ActivityRun>', () => {
       // the gate reads that fact from the registry snapshot after the rows
       // are long unmounted. Losing this write would let the gate collapse a
       // run over the exact reader the engagement rule exists to protect.
-      await updateSetting('activityRunDefault', 'collapsed');
       const { getByTestId, pane } = await renderRun(
         Array.from({ length: 14 }, (_, i) => tool(`t${i}`, i)),
       );
@@ -770,7 +787,7 @@ describe('<ActivityRun>', () => {
 
   describe('header summary', () => {
     async function collapsed(items: Item[], provider: Thread['provider'] = 'claude') {
-      await updateSetting('activityRunDefault', 'collapsed');
+      await updateSetting('activityRunLiveDefault', 'collapsed');
       return renderRun(items, provider);
     }
 
@@ -890,7 +907,7 @@ describe('<ActivityRun>', () => {
     });
 
     it('does not claim a child tool is running after its enclosing agent settled without a result', async () => {
-      await updateSetting('activityRunDefault', 'collapsed');
+      await updateSetting('activityRunLiveDefault', 'collapsed');
       const sourcePane = await buildPane(undefined, [tool('t0', 0, { status: 'running' })]);
       const settledTurns = new Proxy(sourcePane.timelineTurns, {
         get(target, property, receiver) {
@@ -984,7 +1001,7 @@ describe('<ActivityRun>', () => {
     });
 
     it('recounts from live items as the run streams', async () => {
-      await updateSetting('activityRunDefault', 'collapsed');
+      await updateSetting('activityRunLiveDefault', 'collapsed');
       const pane = await buildPane(undefined, [tool('t0', 0, { status: 'running' })]);
       const { getByTestId, queryByTestId } = render(MessageTimeline, { props: { pane } });
 
@@ -1004,7 +1021,7 @@ describe('<ActivityRun>', () => {
       // header's signature is a counter now, so BOTH have to bump it — a
       // signature that only the batch path fed would leave a run streaming
       // "Bash" forever after its last tool finished.
-      await updateSetting('activityRunDefault', 'collapsed');
+      await updateSetting('activityRunLiveDefault', 'collapsed');
       const pane = await buildPane(undefined, [tool('t0', 0, { status: 'running' })]);
       const { getByTestId, queryByTestId } = render(MessageTimeline, { props: { pane } });
       expect(getByTestId('activity-run-header-running').textContent).toContain('Bash');
@@ -1024,7 +1041,7 @@ describe('<ActivityRun>', () => {
       // reveal tick does thousands of times a turn, and it changes nothing
       // the header shows. Pinned at the DOM because that is the contract;
       // `activityRunSummaryFieldsChanged` pins the mechanism.
-      await updateSetting('activityRunDefault', 'collapsed');
+      await updateSetting('activityRunLiveDefault', 'collapsed');
       const pane = await buildPane(undefined, [tool('t0', 0, { status: 'running' })]);
       const { getByTestId } = render(MessageTimeline, { props: { pane } });
       const before = getByTestId('activity-run-header-running').textContent;
@@ -1067,7 +1084,7 @@ describe('<ActivityRun>', () => {
     });
 
     it('expands a run whose header could not show the hit', async () => {
-      await updateSetting('activityRunDefault', 'collapsed');
+      await updateSetting('activityRunLiveDefault', 'collapsed');
       const { getByTestId, container } = await jumpTo('t20');
 
       // The header stays — it always does — but it now reports an OPEN run,
@@ -1239,13 +1256,14 @@ describe('<ActivityRun>', () => {
       ]);
       pane.setActiveTurn({ turnId: 'turn-1', turnIndex: 0, startedAt: Date.now() });
       pane.upsertItem(tool('t0', 1, { turnIndex: 0, status: 'completed' }));
+      const { getAllByTestId } = render(MessageTimeline, { props: { pane } });
+      await tick();
+
       pane.upsertItem(makeItem({
         id: 'prose:0:2', kind: 'assistant_text', role: 'assistant', status: 'completed',
         turnIndex: 0, itemIndex: 2, summary: 'closing prose', updatedAt: 2,
       }));
       pane.upsertItem(tool('t1', 3, { turnIndex: 0, status: 'streaming' }));
-
-      const { getAllByTestId } = render(MessageTimeline, { props: { pane } });
       await tick();
 
       const clips = getAllByTestId('activity-run-clip');

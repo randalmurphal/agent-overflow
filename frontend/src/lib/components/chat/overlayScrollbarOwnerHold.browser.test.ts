@@ -4,7 +4,7 @@
 // The 2026-08-29 report: the bar is meant to stay hidden unless the reader
 // scrolls, but it faded in at the bottom right as a glide ended. Mechanism:
 // every `preserveViewportBottom` transaction (the auto-collapse gate's
-// releases, bulk collapse, restore snaps) runs under a `pauseAutoScroll`
+// releases, run collapse, restore snaps) runs under a `pauseAutoScroll`
 // lease, and the timeline keyed `ownerDrivenPosition` on `stick.isSticky` —
 // which demands `pauseDepth === 0`. So the transaction's own bottom-restore
 // write and the browser's shrink-clamp arrived at the bar as "not owner
@@ -25,6 +25,7 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
   distanceToBottom,
+  expandActivityRuns,
   mountTimeline,
   seedTimelineItems,
   setupTimelineHarness,
@@ -47,8 +48,7 @@ const PROSE = {
   replyList: `- a point\n- another point\n- a third with \`inline code\``,
 };
 
-// A settled activity run NEAR the bottom but not AT the tail: bulk collapse
-// skips the tail run (tail-ness outranks the bulk state), and a collapsed
+// A settled activity run NEAR the bottom but not AT the tail: a collapsed
 // clip must shrink in-viewport content so the browser's clamp really fires
 // a scroll event during the transaction's pause window.
 function transcript(): Item[] {
@@ -109,6 +109,7 @@ function hidden(track: HTMLElement): boolean {
 describe('overlay scrollbar owner-hold attribution', () => {
   it('owner transactions never reveal the bar; a reader gesture does', async () => {
     const { pane, scrollEl, host } = await mountTimeline(THREAD_ID, transcript(), QUIET);
+    await expandActivityRuns(scrollEl, QUIET);
     const track = paneBar(host);
 
     // Precondition: the mount choreography (restore snap, warm-up settle)
@@ -131,9 +132,9 @@ describe('overlay scrollbar owner-hold attribution', () => {
       release();
     }
 
-    // Phase 2 — the production transaction: bulk collapse shrinks the
-    // settled run's clip inside the viewport, the browser clamps scrollTop,
-    // and the transaction restores the bottom, all under its own lease.
+    // Phase 2 — the production transaction: collapsing the settled run shrinks
+    // its clip inside the viewport, the browser clamps scrollTop, and the
+    // transaction restores the bottom, all under its own lease.
     let scrollEvents = 0;
     const countScroll = (): void => {
       scrollEvents += 1;
@@ -141,7 +142,9 @@ describe('overlay scrollbar owner-hold attribution', () => {
     scrollEl.addEventListener('scroll', countScroll);
     const revealedFrames: number[] = [];
     try {
-      pane.activityRuns.setAllCollapsed(true);
+      const header = scrollEl.querySelector<HTMLButtonElement>('[data-testid="activity-run"][data-collapsed="false"] [data-testid="activity-run-header"]');
+      expect(header, 'expanded run header').not.toBeNull();
+      header!.click();
       for (let frame = 0; frame < 30; frame++) {
         if (!hidden(track)) revealedFrames.push(frame);
         await raf();

@@ -29,7 +29,7 @@ const push = (item: Item) => { applyItemStreamEvent({ action: 'upsert', threadId
 
 beforeEach(async () => {
   installTimelineScopeCapability();
-  setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
+  setBindingMock('GetSettings', async () => makeSettings());
   await loadSettings();
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });

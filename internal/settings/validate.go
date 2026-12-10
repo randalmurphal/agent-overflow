@@ -56,7 +56,7 @@ var (
 		"comfortable": {},
 		"spacious":    {},
 	}
-	allowedActivityRunDefaults = map[string]struct{}{
+	allowedActivityRunLiveDefaults = map[string]struct{}{
 		"expanded":  {},
 		"collapsed": {},
 	}
@@ -154,11 +154,11 @@ func validateSettings(current Settings) (Settings, error) {
 		return Settings{}, err
 	}
 
-	current.ActivityRunDefault = strings.TrimSpace(current.ActivityRunDefault)
+	current.ActivityRunLiveDefault = strings.TrimSpace(current.ActivityRunLiveDefault)
 	if err := validateOption(
-		"activityRunDefault",
-		current.ActivityRunDefault,
-		allowedActivityRunDefaults,
+		"activityRunLiveDefault",
+		current.ActivityRunLiveDefault,
+		allowedActivityRunLiveDefaults,
 	); err != nil {
 		return Settings{}, err
 	}
@@ -449,11 +449,11 @@ func sanitizeLoadedSettings(current Settings) Settings {
 		DefaultSettings.PaneDensity,
 		allowedPaneDensities,
 	)
-	current.ActivityRunDefault = sanitizeOption(
-		"activityRunDefault",
-		current.ActivityRunDefault,
-		DefaultSettings.ActivityRunDefault,
-		allowedActivityRunDefaults,
+	current.ActivityRunLiveDefault = sanitizeOption(
+		"activityRunLiveDefault",
+		current.ActivityRunLiveDefault,
+		DefaultSettings.ActivityRunLiveDefault,
+		allowedActivityRunLiveDefaults,
 	)
 	current.NotifyQuietWhen = sanitizeOption(
 		"notifyQuietWhen",

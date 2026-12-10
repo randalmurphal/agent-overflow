@@ -65,8 +65,8 @@ func TestGetReturnsDefaultsOnMissingFile(t *testing.T) {
 	if got.FontSize != 13 {
 		t.Errorf("FontSize default = %d, want 13", got.FontSize)
 	}
-	if got.ActivityRunDefault != "collapsed" {
-		t.Errorf("ActivityRunDefault default = %q, want %q", got.ActivityRunDefault, "collapsed")
+	if got.ActivityRunLiveDefault != "expanded" {
+		t.Errorf("ActivityRunLiveDefault default = %q, want %q", got.ActivityRunLiveDefault, "expanded")
 	}
 	if got.ActivityRunWindowRows != 30 {
 		t.Errorf("ActivityRunWindowRows default = %d, want 30", got.ActivityRunWindowRows)
