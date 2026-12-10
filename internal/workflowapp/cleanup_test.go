@@ -1,7 +1,6 @@
 package workflowapp
 
 import (
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"os"
@@ -435,20 +434,9 @@ func TestMergeReceiptReportsACleanupItCouldNotRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.run(store.WorkItem{ID: "root", State: string(engine.StateDone), WorktreePath: rootPath, Branch: rootBranch, Snapshot: snapshot})
-	raw, err := sql.Open("sqlite", f.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := raw.Close(); err != nil {
-			t.Errorf("close raw database: %v", err)
-		}
-	})
 	// The landing's own receipt saves; the one that records the cleanup does not.
-	if _, err := raw.Exec(`CREATE TRIGGER refuse_cleanup_receipt BEFORE UPDATE OF disposition ON work_items
-		WHEN NEW.disposition LIKE '%worktreesRemoved%' BEGIN SELECT RAISE(ABORT, 'receipt refused'); END`); err != nil {
-		t.Fatal(err)
-	}
+	storetest.ExecSQL(t, f.path, `CREATE TRIGGER refuse_cleanup_receipt BEFORE UPDATE OF disposition ON work_items
+		WHEN NEW.disposition LIKE '%worktreesRemoved%' BEGIN SELECT RAISE(ABORT, 'receipt refused'); END`)
 
 	receipt, err := f.service.MergeItem(t.Context(), "root")
 	if err != nil {

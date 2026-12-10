@@ -1,6 +1,7 @@
 package storetest
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -82,6 +83,21 @@ func rowsStoringServedSubagentKeysAt(path string) ([]string, error) {
 	}
 	rows, err := s.RowsStoringServedSubagentKeys(10)
 	return rows, errors.Join(err, s.Close())
+}
+
+// ExecSQL runs query on the database file at path over a connection of its
+// own, for a test that plants a state no store method writes, such as a
+// trigger that refuses one write of the store under test.
+func ExecSQL(tb testing.TB, path, query string, args ...any) {
+	tb.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		tb.Fatalf("storetest: open %s: %v", path, err)
+	}
+	_, err = db.Exec(query, args...)
+	if err = errors.Join(err, db.Close()); err != nil {
+		tb.Fatalf("storetest: exec on %s: %v", path, err)
+	}
 }
 
 // ClonePath writes a migrated database into tb.TempDir and returns its path
