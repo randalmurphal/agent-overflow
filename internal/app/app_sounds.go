@@ -1,22 +1,6 @@
 package app
 
-import (
-	"log"
-
-	"agent-overflow/internal/assetwatch"
-	"agent-overflow/internal/eventchan"
-	"agent-overflow/internal/soundlib"
-)
-
-// soundService returns the lazy-initialized sounds-directory service.
-// Construction is one-shot — subsequent calls reuse the same Service (and
-// its mutex), matching themeService and workingSpriteService.
-func (a *App) soundService() (*soundlib.Service, error) {
-	a.soundOnce.Do(func() {
-		a.sound, a.soundErr = soundlib.New(a.configDir)
-	})
-	return a.sound, a.soundErr
-}
+import "agent-overflow/internal/soundlib"
 
 // GetSoundFiles returns every custom notification cue in
 // <configDir>/sounds: the directory it lives in, each validated cue as
@@ -36,7 +20,7 @@ func (a *App) soundService() (*soundlib.Service, error) {
 //ao:scope settings:read
 //ao:route home
 func (a *App) GetSoundFiles() (soundlib.Files, error) {
-	service, err := a.soundService()
+	service, err := a.assetLibraryService().Sounds()
 	if err != nil {
 		return soundlib.Files{}, err
 	}
@@ -59,31 +43,7 @@ func (a *App) GetSoundFiles() (soundlib.Files, error) {
 //ao:scope settings:write
 //ao:route home
 func (a *App) PutSoundFile(id string, wavBase64 string) error {
-	service, err := a.soundService()
-	if err != nil {
-		return err
-	}
-	// The size is checked before the decode, inside soundlib.DecodeWAV.
-	wav, err := soundlib.DecodeWAV(id, wavBase64)
-	if err != nil {
-		return err
-	}
-	// Path validates the id, so a wire string can never reach the
-	// suppression ledger or a filesystem path built from it.
-	path, err := service.Path(id)
-	if err != nil {
-		return err
-	}
-	a.suppressSoundWatch(path)
-	defer a.suppressSoundWatch(path)
-	if err := service.Put(id, wav); err != nil {
-		return err
-	}
-	// The watcher's event for this write is suppressed, so the listing
-	// change has to be announced here or the OTHER screens attached to this
-	// backend would keep showing the old library.
-	a.emit(eventchan.SoundChangedSignal.Event())
-	return nil
+	return a.assetLibraryService().PutSound(id, wavBase64)
 }
 
 // DeleteSoundFile removes one custom cue.
@@ -96,43 +56,5 @@ func (a *App) PutSoundFile(id string, wavBase64 string) error {
 //ao:scope settings:write
 //ao:route home
 func (a *App) DeleteSoundFile(id string) error {
-	service, err := a.soundService()
-	if err != nil {
-		return err
-	}
-	path, err := service.Path(id)
-	if err != nil {
-		return err
-	}
-	a.suppressSoundWatch(path)
-	defer a.suppressSoundWatch(path)
-	if err := service.Delete(id); err != nil {
-		return err
-	}
-	a.emit(eventchan.SoundChangedSignal.Event())
-	return nil
-}
-
-// startSoundWatcher arms the sounds-directory watcher. A watcher that cannot
-// start is logged and skipped rather than failing boot: live reload is a
-// convenience on top of GetSoundFiles, and the app is fully usable without
-// it (the built-in cues ship with the frontend).
-func (a *App) startSoundWatcher(dir string) {
-	watcher, err := assetwatch.NewSoundWatcher(dir, func() {
-		a.emit(eventchan.SoundChangedSignal.Event())
-	})
-	if err != nil {
-		log.Printf("sound watcher unavailable: %v", err)
-		return
-	}
-	a.soundWatcher = watcher
-}
-
-// suppressSoundWatch marks a path as written by this process. Nil-safe so
-// the write paths do not care whether the watcher started.
-func (a *App) suppressSoundWatch(path string) {
-	if a.soundWatcher == nil {
-		return
-	}
-	a.soundWatcher.Suppress(path)
+	return a.assetLibraryService().DeleteSound(id)
 }

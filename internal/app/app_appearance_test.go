@@ -1,12 +1,16 @@
 package app
 
 import (
+	"context"
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
+	"agent-overflow/internal/assetwatch"
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/theme"
 	"agent-overflow/internal/workingsprite"
@@ -22,14 +26,6 @@ func newThemeTestApp(t *testing.T) (*App, string) {
 	t.Helper()
 	configDir := t.TempDir()
 	return &App{configDir: configDir}, configDir
-}
-
-// A nil watcher is the production shape when fsnotify was unavailable at
-// boot; the appearance write path must not care.
-func TestSuppressThemeWatchIsNilSafe(t *testing.T) {
-	t.Parallel()
-	app := &App{}
-	app.suppressThemeWatch("/tmp/whatever/appearance.json")
 }
 
 func TestGetThemeFilesAndSetAppearanceRoundTrip(t *testing.T) {
@@ -123,10 +119,10 @@ func TestSetWindowBackgroundColorValidatesThenApplies(t *testing.T) {
 
 // The retirement migration, end to end: an existing settings.json carries
 // `theme` as a plain JSON key that the Settings struct no longer has, and
-// initThemeDirectory must still find it and seed appearance.json's mode with
-// it. This is the whole user-visible promise of retiring the field — someone
-// who chose Light two releases ago does not get a dark app back.
-func TestInitThemeDirectorySeedsModeFromRetiredSettingsField(t *testing.T) {
+// the boot must still find it and seed appearance.json's mode with it. This
+// is the whole user-visible promise of retiring the field: someone who chose
+// Light two releases ago does not get a dark app back.
+func TestBootAssetLibrariesSeedsModeFromRetiredSettingsField(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
 	settingsPath := filepath.Join(configDir, "settings.json")
@@ -142,10 +138,10 @@ func TestInitThemeDirectorySeedsModeFromRetiredSettingsField(t *testing.T) {
 	}
 
 	app := &App{configDir: configDir, settings: svc}
-	app.initThemeDirectory()
+	app.bootAssetLibraries()
 	t.Cleanup(func() {
-		if app.themeWatcher != nil {
-			_ = app.themeWatcher.Close()
+		if err := app.assetLibraryService().Close(); err != nil {
+			t.Errorf("close asset libraries: %v", err)
 		}
 	})
 
@@ -159,7 +155,7 @@ func TestInitThemeDirectorySeedsModeFromRetiredSettingsField(t *testing.T) {
 
 	// A retired key is NOT republished: the next settings write drops it,
 	// which is the whole point of retiring rather than preserving. That is
-	// safe precisely because of the ordering above — initThemeDirectory runs
+	// safe precisely because of the ordering above: bootAssetLibraries runs
 	// on the boot path, before any Update can reach the file, so the value is
 	// consumed before it is dropped. Pinned here because the reverse order
 	// would silently lose an upgrading user's choice.
@@ -176,73 +172,6 @@ func TestInitThemeDirectorySeedsModeFromRetiredSettingsField(t *testing.T) {
 	}
 	if files.Appearance.Mode != "light" {
 		t.Fatalf("mode after the legacy key was dropped = %q, want light", files.Appearance.Mode)
-	}
-}
-
-// The migration's one hole, closed: boot 1 cannot create the themes
-// directory (here a FILE sits on the path — a read-only parent or a full
-// disk does the same thing), so nothing seeds appearance.json. The next
-// settings write then drops the retired `theme` key, and by boot 2 the
-// user's choice does not exist anywhere on disk. The pending legacy mode
-// therefore lives in the process for as long as the process does, and the
-// seed heals the instant the blocker is gone.
-func TestThemeSeedSurvivesABlockedBootAndHealsOnTheNextRead(t *testing.T) {
-	t.Parallel()
-	configDir := t.TempDir()
-	settingsPath := filepath.Join(configDir, "settings.json")
-	if err := os.WriteFile(settingsPath, []byte(`{"theme":"light"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	// A regular file where the themes directory belongs: MkdirAll fails,
-	// so EnsureBoot cannot seed.
-	blocker := filepath.Join(configDir, theme.DirName)
-	if err := os.WriteFile(blocker, []byte("in the way"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	svc := settings.NewService(configDir)
-	app := &App{configDir: configDir, settings: svc}
-	app.initThemeDirectory()
-	t.Cleanup(func() {
-		if app.themeWatcher != nil {
-			_ = app.themeWatcher.Close()
-		}
-	})
-
-	// A blocked themes directory still answers — degraded, not broken.
-	files, err := app.GetThemeFiles()
-	if err != nil {
-		t.Fatalf("GetThemeFiles while blocked: %v", err)
-	}
-	if files.Appearance.Mode != theme.DefaultMode {
-		t.Fatalf("blocked read mode = %q, want the default", files.Appearance.Mode)
-	}
-
-	// The value is now gone from disk: this is the step that used to lose
-	// it permanently.
-	if _, err := svc.Update(map[string]any{"timestampFormat": "12-hour"}); err != nil {
-		t.Fatalf("Update: %v", err)
-	}
-	if got := svc.RetiredString("theme"); got != "" {
-		t.Fatalf("sanity: the retired key survived the write = %q", got)
-	}
-
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
-	}
-	files, err = app.GetThemeFiles()
-	if err != nil {
-		t.Fatalf("GetThemeFiles after unblocking: %v", err)
-	}
-	if files.Appearance.Mode != "light" {
-		t.Fatalf("healed mode = %q, want the ORIGINAL legacy value the blocked boot was carrying", files.Appearance.Mode)
-	}
-	if len(files.Warnings) != 0 {
-		t.Fatalf("a healed listing still warns: %v", files.Warnings)
-	}
-	// The seed is real, not just in memory: the next process finds it.
-	if _, err := os.Stat(filepath.Join(files.Dir, theme.AppearanceFileName)); err != nil {
-		t.Fatalf("appearance.json was not written: %v", err)
 	}
 }
 
@@ -303,61 +232,36 @@ func TestGetSpinnerFilesListsUserSprites(t *testing.T) {
 	}
 }
 
-func TestInitWorkingSpriteDirectorySeedsTheReferenceAndArmsTheWatcher(t *testing.T) {
+// Each library change reaches its own event channel.
+func TestEmitAssetChangedProjectsEachKind(t *testing.T) {
 	t.Parallel()
-	app, configDir := newWorkingSpriteTestApp(t)
-	app.initWorkingSpriteDirectory()
-	t.Cleanup(func() {
-		if app.workingSpriteWatcher != nil {
-			_ = app.workingSpriteWatcher.Close()
-		}
-	})
-
-	dir := filepath.Join(configDir, workingsprite.DirName)
-	if _, err := os.Stat(filepath.Join(dir, workingsprite.ReferenceFileName)); err != nil {
-		t.Fatalf("%s was not seeded: %v", workingsprite.ReferenceFileName, err)
+	app := &App{configDir: t.TempDir()}
+	var got []string
+	app.setTestEmitHook(func(name string, _ any) { got = append(got, name) })
+	for _, kind := range []assetwatch.Kind{assetwatch.Themes, assetwatch.WorkingSprites, assetwatch.Sounds} {
+		app.emitAssetChanged(kind)
 	}
-	if app.workingSpriteWatcher == nil {
-		t.Fatal("the working-sprites watcher did not start")
+	want := []string{eventchan.ThemeChanged.String(), eventchan.WorkingSpritesChanged.String(), eventchan.SoundChanged.String()}
+	if !slices.Equal(got, want) {
+		t.Fatalf("emitted %v, want %v", got, want)
 	}
 }
 
-func TestInitWorkingSpriteDirectorySurvivesABlockedBoot(t *testing.T) {
-	t.Parallel()
-	app, configDir := newWorkingSpriteTestApp(t)
-	blocker := filepath.Join(configDir, workingsprite.DirName)
-	if err := os.WriteFile(blocker, []byte("in the way"), 0o600); err != nil {
-		t.Fatal(err)
+// Shutdown closes the watchers the boot armed, as one recorded step.
+// Serial: newFullyWiredTestApp sets the environment.
+func TestShutdownClosesBootedAssetLibraryWatchers(t *testing.T) {
+	app, rec := newFullyWiredTestApp(t)
+	app.bootAssetLibraries()
+	if !app.assetLibraryService().Watching() {
+		t.Fatal("sanity: the boot armed no asset watcher")
 	}
-
-	app.initWorkingSpriteDirectory()
-	t.Cleanup(func() {
-		if app.workingSpriteWatcher != nil {
-			_ = app.workingSpriteWatcher.Close()
-		}
-	})
-	if app.workingSpriteWatcher != nil {
-		t.Fatal("a watcher armed over a path that is a file")
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
 	}
-
-	files, err := app.GetSpinnerFiles()
-	if err != nil {
-		t.Fatalf("GetSpinnerFiles while blocked: %v", err)
+	if !slices.Contains(rec.snapshot(), "close asset library watchers") {
+		t.Fatalf("steps %v do not close the asset library watchers", rec.snapshot())
 	}
-	if len(files.Sprites) != 0 {
-		t.Fatalf("blocked listing = %+v, want empty", files.Sprites)
-	}
-
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
-	}
-	if files, err = app.GetSpinnerFiles(); err != nil {
-		t.Fatalf("GetSpinnerFiles after unblocking: %v", err)
-	}
-	if len(files.Warnings) != 0 {
-		t.Fatalf("a healed listing still warns: %v", files.Warnings)
-	}
-	if _, err := os.Stat(filepath.Join(files.Dir, workingsprite.ReferenceFileName)); err != nil {
-		t.Fatalf("the reference was never seeded after unblocking: %v", err)
+	if app.assetLibraryService().Watching() {
+		t.Fatal("an asset watcher is still armed after Shutdown")
 	}
 }

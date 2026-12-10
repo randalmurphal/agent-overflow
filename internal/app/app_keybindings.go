@@ -7,16 +7,6 @@ import (
 	"agent-overflow/internal/keybindings"
 )
 
-// keybindingsService returns the lazy-initialized persisted-config
-// service. Construction is one-shot — subsequent calls reuse the same
-// Service (and its mutex).
-func (a *App) keybindingsService() (*keybindings.Service, error) {
-	a.keybindingsOnce.Do(func() {
-		a.keybindings, a.keybindingsErr = keybindings.New(a.configDir)
-	})
-	return a.keybindings, a.keybindingsErr
-}
-
 // GetKeybindings returns the effective keybindings: defaults with any
 // user overrides layered on top, plus the reason the user's override
 // file could not be read when that happened.
@@ -29,7 +19,7 @@ func (a *App) keybindingsService() (*keybindings.Service, error) {
 //ao:scope settings:read
 //ao:route home
 func (a *App) GetKeybindings() (keybindings.LoadResult, error) {
-	svc, err := a.keybindingsService()
+	svc, err := a.assetLibraryService().Keybindings()
 	if err != nil {
 		return keybindings.LoadResult{}, err
 	}
@@ -43,7 +33,7 @@ func (a *App) GetKeybindings() (keybindings.LoadResult, error) {
 //ao:scope settings:write
 //ao:route home
 func (a *App) UpdateKeybindings(bindings []keybindings.Keybinding) error {
-	svc, err := a.keybindingsService()
+	svc, err := a.assetLibraryService().Keybindings()
 	if err != nil {
 		return err
 	}
@@ -71,7 +61,7 @@ func (a *App) announceKeybindingsChange() {
 // Called at startup and after every keybindings write: the set is read per
 // keypress on the UI thread, so it is computed here, once, not there.
 func (a *App) refreshBrowserAccelerators() {
-	svc, err := a.keybindingsService()
+	svc, err := a.assetLibraryService().Keybindings()
 	if err != nil {
 		return
 	}
@@ -97,7 +87,7 @@ func (a *App) browserAccelerators() keybindings.AcceleratorSet {
 //ao:scope settings:write
 //ao:route home
 func (a *App) ResetKeybindings() error {
-	svc, err := a.keybindingsService()
+	svc, err := a.assetLibraryService().Keybindings()
 	if err != nil {
 		return err
 	}

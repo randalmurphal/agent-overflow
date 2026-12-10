@@ -611,7 +611,7 @@ func TestRetiredChatDefaultSettingsAreDropped(t *testing.T) {
 		"modelContextWindows",
 		// "theme" moved to <configDir>/themes/appearance.json. It is
 		// consumed once on the boot path and dropped here, which is exactly
-		// why initThemeDirectory has to run before any Update — and why a
+		// why bootAssetLibraries has to run before any Update, and why a
 		// boot that could not seed keeps the value in process memory
 		// (theme.Service.bootPending).
 		"theme",

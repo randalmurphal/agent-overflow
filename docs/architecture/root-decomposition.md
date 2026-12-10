@@ -50,6 +50,7 @@ that recreates App's surface moves files without moving authority.
 | managed provider accounts | `internal/provideraccountapp` |
 | provider discovery and quota lifecycle | `internal/providerdiscoveryapp`, `internal/providerlifecycleapp` |
 | account auto-switch decisions | `internal/accountswitch` |
+| theme, working-sprite, sound and keybindings libraries and their directory watchers | `internal/assetwatch` (`Libraries`) |
 | thread persistence and action locks | `internal/threadapp` |
 | git status/fetch and worktree queries | `internal/gitapp`, `internal/worktreeapp` |
 | worktree registry watch (external removals) | `internal/worktreewatch` |

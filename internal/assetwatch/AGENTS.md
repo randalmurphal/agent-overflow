@@ -13,5 +13,11 @@ or delete an entry, and the reload that echo causes changes nothing. The
 device-name watcher does not suppress its own write because its debounced
 event propagates to peers.
 
+`Libraries` owns the configDir-rooted theme, working-sprite, sound and
+keybindings services, boots their directories, arms the first three
+watchers, brackets the app's theme and sound writes with suppression, and
+closes the watchers. It reports changes through a `Changed(Kind)` callback;
+internal/app projects each kind onto its event channel.
+
 Application lifecycle, event channels, and degraded-startup reporting remain in
 internal/app.

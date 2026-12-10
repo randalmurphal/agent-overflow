@@ -1,23 +1,9 @@
 package app
 
 import (
-	"log"
-
-	"agent-overflow/internal/assetwatch"
-	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/theme"
 	"agent-overflow/internal/workingsprite"
 )
-
-// themeService returns the lazy-initialized themes-directory service.
-// Construction is one-shot — subsequent calls reuse the same Service
-// (and its mutex), matching keybindingsService.
-func (a *App) themeService() (*theme.Service, error) {
-	a.themeOnce.Do(func() {
-		a.theme, a.themeErr = theme.New(a.configDir)
-	})
-	return a.theme, a.themeErr
-}
 
 // GetThemeFiles returns everything the frontend needs to resolve a
 // theme: the directory it lives in, every readable theme file as raw
@@ -36,7 +22,7 @@ func (a *App) themeService() (*theme.Service, error) {
 //ao:scope settings:read
 //ao:route home
 func (a *App) GetThemeFiles() (theme.Files, error) {
-	service, err := a.themeService()
+	service, err := a.assetLibraryService().Themes()
 	if err != nil {
 		return theme.Files{}, err
 	}
@@ -62,14 +48,7 @@ func (a *App) GetThemeFiles() (theme.Files, error) {
 //ao:scope host
 //ao:route home
 func (a *App) SetAppearance(appearance theme.Appearance) error {
-	service, err := a.themeService()
-	if err != nil {
-		return err
-	}
-	path := service.AppearancePath()
-	a.suppressThemeWatch(path)
-	defer a.suppressThemeWatch(path)
-	return service.SetAppearance(appearance)
+	return a.assetLibraryService().SetAppearance(appearance)
 }
 
 // SetWindowBackgroundColor paints the native window chrome — the color
@@ -101,39 +80,6 @@ func (a *App) SetWindowBackgroundColor(hex string) error {
 	return nil
 }
 
-// startThemeWatcher arms the themes-directory watcher. A watcher that
-// cannot start is logged and skipped rather than failing boot: live
-// reload is a convenience on top of the RPC, and the app is fully usable
-// without it (the frontend still reads themes on demand).
-func (a *App) startThemeWatcher(dir string) {
-	watcher, err := assetwatch.NewThemeWatcher(dir, func() {
-		a.emit(eventchan.ThemeChangedSignal.Event())
-	})
-	if err != nil {
-		log.Printf("theme watcher unavailable: %v", err)
-		return
-	}
-	a.themeWatcher = watcher
-}
-
-// suppressThemeWatch marks a path as written by this process. Nil-safe
-// so the App's write path does not care whether the watcher started.
-func (a *App) suppressThemeWatch(path string) {
-	if a.themeWatcher == nil {
-		return
-	}
-	a.themeWatcher.Suppress(path)
-}
-
-// workingSpriteService returns the lazy-initialized working-sprites directory
-// service. Construction is one-shot, matching themeService and keybindingsService.
-func (a *App) workingSpriteService() (*workingsprite.Service, error) {
-	a.workingSpriteOnce.Do(func() {
-		a.workingSprite, a.workingSpriteErr = workingsprite.New(a.configDir)
-	})
-	return a.workingSprite, a.workingSpriteErr
-}
-
 // GetSpinnerFiles returns every custom working sprite the user has dropped
 // into <configDir>/spinners: the directory it lives in, each sprite as its
 // manifest text plus base64 strip bytes, and the reasons any sprite could
@@ -146,22 +92,9 @@ func (a *App) workingSpriteService() (*workingsprite.Service, error) {
 //ao:scope settings:read
 //ao:route home
 func (a *App) GetSpinnerFiles() (workingsprite.Files, error) {
-	service, err := a.workingSpriteService()
+	service, err := a.assetLibraryService().WorkingSprites()
 	if err != nil {
 		return workingsprite.Files{}, err
 	}
 	return service.Files(), nil
-}
-
-// startWorkingSpriteWatcher arms the working-sprites directory watcher. A
-// watcher that cannot start is logged and skipped rather than failing boot.
-func (a *App) startWorkingSpriteWatcher(dir string) {
-	watcher, err := assetwatch.NewWorkingSpriteWatcher(dir, func() {
-		a.emit(eventchan.WorkingSpritesChangedSignal.Event())
-	})
-	if err != nil {
-		log.Printf("working-sprite watcher unavailable: %v", err)
-		return
-	}
-	a.workingSpriteWatcher = watcher
 }
