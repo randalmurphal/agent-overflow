@@ -359,7 +359,7 @@ func TestPointerForkPayloadLengthsNeverMaterializeBlobs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	cursors := map[int]physicalBlob{}
 	checked := 0
 	for rows.Next() {

@@ -145,7 +145,7 @@ func TestMigrationV119CollectsReplacedPayloads(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		got := map[string]bool{}
 		for rows.Next() {
 			var id string

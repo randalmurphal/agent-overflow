@@ -79,8 +79,7 @@ func newHookRelay(ctx context.Context, feed func(json.RawMessage), onSession fun
 	}
 	token, err := mintToken()
 	if err != nil {
-		ln.Close()
-		return nil, err
+		return nil, errors.Join(err, ln.Close())
 	}
 	h := &hookRelay{
 		token:      token,

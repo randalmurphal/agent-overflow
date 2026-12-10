@@ -433,16 +433,16 @@ func forceCloseRunningToolCallsTx(tx *sql.Tx, w *cardWrite, turnIndex int, summa
 	for rows.Next() {
 		it, err := scanItemRowSansPayload(rows)
 		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("store: force-close scan: %w", err)
+			return nil, errors.Join(fmt.Errorf("store: force-close scan: %w", err), rows.Close())
 		}
 		flipped = append(flipped, it)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("store: force-close rows err: %w", err)
+		return nil, errors.Join(fmt.Errorf("store: force-close rows err: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("store: force-close close rows: %w", err)
+	}
 
 	// A row an agent owns outlives the turn that wrote it: the agent's
 	// end settles it (UpsertAgentEnd).
@@ -496,7 +496,7 @@ func forceCloseRunningToolCallsTx(tx *sql.Tx, w *cardWrite, turnIndex int, summa
 	return flipped, nil
 }
 
-func (s *Store) ListIncompleteCodexSubagentLaunches(threadID string) ([]Item, error) {
+func (s *Store) ListIncompleteCodexSubagentLaunches(threadID string) (_ []Item, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+itemColumns+`
 		   FROM items
@@ -512,7 +512,7 @@ func (s *Store) ListIncompleteCodexSubagentLaunches(threadID string) ([]Item, er
 	if err != nil {
 		return nil, fmt.Errorf("store: list incomplete Codex subagent launches for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list incomplete Codex subagent launches", &err)
 
 	var items []Item
 	for rows.Next() {
@@ -536,7 +536,7 @@ type CodexSubagentOwnership struct {
 // state AO may have missed while offline. Receiver thread ids, canonical agent
 // paths, and launch profile metadata all live in meta, so this query never
 // joins or loads payload content.
-func (s *Store) ListIncompleteCodexSubagentOwnerships(threadID string) ([]CodexSubagentOwnership, error) {
+func (s *Store) ListIncompleteCodexSubagentOwnerships(threadID string) (_ []CodexSubagentOwnership, err error) {
 	rows, err := s.reader().Query(
 		`SELECT items.id, items.meta
 		   FROM items
@@ -552,7 +552,7 @@ func (s *Store) ListIncompleteCodexSubagentOwnerships(threadID string) ([]CodexS
 	if err != nil {
 		return nil, fmt.Errorf("store: list incomplete Codex subagent ownerships for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list incomplete Codex subagent ownerships", &err)
 
 	var items []CodexSubagentOwnership
 	for rows.Next() {
@@ -637,7 +637,7 @@ func (s *Store) ListRecoverableClaudeBackgroundLaunchesForThread(threadID string
 	return s.listRecoverableClaudeBackgroundLaunches(threadID)
 }
 
-func (s *Store) listRecoverableClaudeBackgroundLaunches(threadID string) ([]Item, error) {
+func (s *Store) listRecoverableClaudeBackgroundLaunches(threadID string) (_ []Item, err error) {
 	// The unscoped form is the one query in the file with no thread
 	// scope, so its plan matters at multi-GB history sizes: the outer
 	// predicate is served by the partial idx_items_running_bg_tool_calls
@@ -664,7 +664,7 @@ func (s *Store) listRecoverableClaudeBackgroundLaunches(threadID string) ([]Item
 	if err != nil {
 		return nil, fmt.Errorf("store: list recoverable Claude background launches: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list recoverable Claude background launches", &err)
 
 	var items []Item
 	for rows.Next() {
@@ -695,7 +695,7 @@ func (s *Store) listRecoverableClaudeBackgroundLaunches(threadID string) ([]Item
 // the schema marked inactive or a completion sibling settled (a parked
 // stop settles nothing). A task no call names is not known to have ended:
 // its row may not have landed yet. Served by idx_items_meta_task_id.
-func (s *Store) EndedClaudeTask(threadID, taskID string) (bool, []string, error) {
+func (s *Store) EndedClaudeTask(threadID, taskID string) (_ bool, _ []string, err error) {
 	if strings.TrimSpace(taskID) == "" {
 		return false, nil, nil
 	}
@@ -714,7 +714,7 @@ func (s *Store) EndedClaudeTask(threadID, taskID string) (bool, []string, error)
 	if err != nil {
 		return false, nil, fmt.Errorf("store: ended claude task %s/%s: %w", threadID, taskID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: ended claude task", &err)
 	var ids []string
 	for rows.Next() {
 		var id string
@@ -739,7 +739,7 @@ func (s *Store) EndedClaudeTask(threadID, taskID string) (bool, []string, error)
 // runs while no ending sibling settled it and the schema did not mark it
 // inactive; a parked stop settles nothing. No rows means the agent's last
 // run has ended.
-func (s *Store) LiveAgentRunRows(threadID, rootID string) ([]string, error) {
+func (s *Store) LiveAgentRunRows(threadID, rootID string) (_ []string, err error) {
 	if strings.TrimSpace(rootID) == "" {
 		return nil, nil
 	}
@@ -762,7 +762,7 @@ func (s *Store) LiveAgentRunRows(threadID, rootID string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: live runs of agent %s/%s: %w", threadID, rootID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: live runs", &err)
 	var ids []string
 	for rows.Next() {
 		var id string

@@ -88,7 +88,9 @@ func TestReadLoopEmitsDisconnectedOnExit(t *testing.T) {
 	go s.readLoop()
 
 	// Close the session — should emit disconnected.
-	s.Close()
+	if err := s.Close(); err != nil {
+		t.Errorf("close session: %v", err)
+	}
 
 	var gotDisconnected bool
 	timeout := time.After(5 * time.Second)
@@ -143,7 +145,7 @@ func TestReadLoopEmitsErrorOnOversizedLine(t *testing.T) {
 
 	var gotOverflowError, gotDisconnected bool
 	timeout := time.After(15 * time.Second)
-	for !(gotOverflowError && gotDisconnected) {
+	for !gotOverflowError || !gotDisconnected {
 		select {
 		case evt := <-eventCh:
 			if evt.Kind == provider.EventError && containsAny(evt.Content, "exceeded maximum size", "cap=") {

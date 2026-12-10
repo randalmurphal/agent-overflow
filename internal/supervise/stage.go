@@ -60,12 +60,16 @@ func StageBinary(layout Layout, version, source string) error {
 	return atomicfile.SyncDir(layout.VersionsDir())
 }
 
-func fileDigest(path string) ([]byte, error) {
+func fileDigest(path string) (_ []byte, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, fmt.Errorf("supervise: open %s: %w", path, err)
 	}
-	defer file.Close()
+	defer func() {
+		if cerr := file.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("supervise: close %s: %w", path, cerr))
+		}
+	}()
 	hasher := sha256.New()
 	if _, err := io.Copy(hasher, file); err != nil {
 		return nil, fmt.Errorf("supervise: read %s: %w", path, err)

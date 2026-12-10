@@ -57,7 +57,7 @@ func BeginUpload(directory, digest string, size int64) (UploadProgress, error) {
 	return progress, nil
 }
 
-func readUpload(directory string) (UploadProgress, bool, error) {
+func readUpload(directory string) (_ UploadProgress, _ bool, err error) {
 	var progress UploadProgress
 	if directory == "" {
 		return progress, false, errors.New("transfer: missing upload directory")
@@ -69,7 +69,7 @@ func readUpload(directory string) (UploadProgress, bool, error) {
 	if err != nil {
 		return progress, false, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	data, err := io.ReadAll(io.LimitReader(file, 4097))
 	if err != nil {
 		return progress, true, err
@@ -128,7 +128,7 @@ func ReadUpload(directory string) (UploadProgress, error) {
 // before advancing the checkpoint. A retry compares an already accepted range
 // rather than appending it twice. An uncommitted crash tail is truncated back to
 // the checkpoint before the next append, never reported as progress.
-func ReceiveChunk(ctx context.Context, directory string, offset, size int64, digest string, input io.Reader) (UploadProgress, error) {
+func ReceiveChunk(ctx context.Context, directory string, offset, size int64, digest string, input io.Reader) (_ UploadProgress, err error) {
 	progress, err := ReadUpload(directory)
 	if err != nil {
 		return progress, err
@@ -169,7 +169,7 @@ func ReceiveChunk(ctx context.Context, directory string, offset, size int64, dig
 	if err != nil {
 		return progress, err
 	}
-	defer archive.Close()
+	defer func() { err = errors.Join(err, archive.Close()) }()
 	info, err := archive.Stat()
 	if err != nil {
 		return progress, err

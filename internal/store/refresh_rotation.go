@@ -43,7 +43,7 @@ type RefreshRotationResult struct {
 // RotateRefreshSecret commits the entire generation change durably. A crash,
 // failed insert or revocation cannot leave a spent predecessor without its
 // successor, nor let an acknowledgment rewind after a power loss.
-func (s *Store) RotateRefreshSecret(ctx context.Context, in RefreshRotation) (RefreshRotationResult, error) {
+func (s *Store) RotateRefreshSecret(ctx context.Context, in RefreshRotation) (_ RefreshRotationResult, err error) {
 	var out RefreshRotationResult
 	if in.SessionID == "" || in.DeviceID == "" || len(in.OldHash) != 32 || len(in.NextHash) != 32 ||
 		in.Now <= 0 || in.AccessUntil <= in.Now || in.RefreshUntil <= in.Now ||
@@ -55,7 +55,7 @@ func (s *Store) RotateRefreshSecret(ctx context.Context, in RefreshRotation) (Re
 		return out, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: create refresh successor", &err)
 	// The proof was checked by identity. Recheck its session/device inside
 	// this same writer transaction so revocation cannot race the extension.
 	session, err := scanSession(tx.QueryRowContext(ctx, sessionSelect+`

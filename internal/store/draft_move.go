@@ -8,7 +8,7 @@ import (
 	"fmt"
 )
 
-var ErrNotUnsentDraft = errors.New("Only an unsent draft can change projects.")
+var ErrNotUnsentDraft = errors.New("Only an unsent draft can change projects.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
 // ErrAssistantNextThread refuses a move of an assistant's next thread: it
 // lives in the assistant's home, and the assistant moves to it there.
@@ -38,7 +38,7 @@ func consumeTransferredDraft(tx *sql.Tx, transfer ThreadTransfer) error {
 	}
 	current.UpdatedAt, private.Draft.UpdatedAt = 0, 0
 	if current != *private.Draft {
-		return errors.New("The source draft changed during transfer.")
+		return errors.New("The source draft changed during transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if _, err = tx.Exec(`DELETE FROM thread_drafts WHERE thread_id = ?`, transfer.ThreadID); err != nil {
 		return err
@@ -64,7 +64,7 @@ type DraftMove struct {
 // draft, so the emptied source is deletable and the destination is the
 // linked thread. It reports the write on each: the destination gains the
 // draft, the source loses it.
-func (s *Store) MoveThreadDraft(expected, destination ThreadDraft) (DraftMove, error) {
+func (s *Store) MoveThreadDraft(expected, destination ThreadDraft) (_ DraftMove, err error) {
 	if expected.ThreadID == "" || destination.ThreadID == "" || expected.ThreadID == destination.ThreadID {
 		return DraftMove{}, errors.New("draft move requires two different threads")
 	}
@@ -73,7 +73,7 @@ func (s *Store) MoveThreadDraft(expected, destination ThreadDraft) (DraftMove, e
 		return DraftMove{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: move thread draft", &err)
 	for _, id := range []string{expected.ThreadID, destination.ThreadID} {
 		if err := checkThreadTransferAccess(tx, id); err != nil {
 			return DraftMove{}, err

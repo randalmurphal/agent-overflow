@@ -771,13 +771,13 @@ func validateWorktreeBranchPrefix(value string) (string, error) {
 		return "", fmt.Errorf("worktreeBranchPrefix must not start with -")
 	}
 	if strings.HasPrefix(trimmed, ".") {
-		return "", fmt.Errorf("worktreeBranchPrefix must not start with .")
+		return "", fmt.Errorf("worktreeBranchPrefix must not start with .") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if strings.Contains(trimmed, "/") {
 		return "", fmt.Errorf("worktreeBranchPrefix must not contain /")
 	}
 	if strings.Contains(trimmed, "..") {
-		return "", fmt.Errorf("worktreeBranchPrefix must not contain ..")
+		return "", fmt.Errorf("worktreeBranchPrefix must not contain ..") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	for _, r := range trimmed {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '-' || r == '_' || r == '.' {

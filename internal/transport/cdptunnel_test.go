@@ -33,7 +33,9 @@ func (r *recordingTunnel) ServeCDPTunnel(ctx context.Context, conn *websocket.Co
 func newCDPTunnelServer(t *testing.T, tunnel CDPTunnelEndpoint) *Server {
 	t.Helper()
 	d := NewDispatcher()
-	d.Register(&fakeApp{}, RegisterOptions{Package: "main", TypeName: "App"})
+	if _, err := d.Register(&fakeApp{}, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
 	srv, err := New(Config{Dispatcher: d, EventBus: NewEventBus(4), Token: "test-token", CDPTunnel: tunnel})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +61,7 @@ func TestCDPTunnelRouteAcceptsTheLaunchToken(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial the tunnel route: %v", err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer closeWebSocketT(t, conn)
 
 	select {
 	case <-tunnel.served:

@@ -149,7 +149,7 @@ func readMutableSubagentRowTx(tx *sql.Tx, threadID, itemID, label string) (subag
 
 // visible is visibleItemsFilterFor.
 func (r subagentRow) visible() bool {
-	return !(r.kind == "notification" && r.toolName == "plan_update")
+	return r.kind != "notification" || r.toolName != "plan_update"
 }
 
 // counts reports a row some card may count: a visible row with a parent.

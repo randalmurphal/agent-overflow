@@ -307,7 +307,7 @@ func (s *Store) RestoreFlushQueueToDraft(r QueueDraftRestore) (QueueDraftRestore
 // row kept is the caller's to remove (RemoveFlushQueueItem, or its owner's
 // own withdrawal, WithdrawThreadWake for a request's wake), so a dropped
 // answer goes back to its request rather than reading as delivered.
-func (s *Store) DeleteFlushQueueItemsForThread(threadID, keepSendIDPrefix string, keepIDs ...string) error {
+func (s *Store) DeleteFlushQueueItemsForThread(threadID, keepSendIDPrefix string, keepIDs ...string) (err error) {
 	if strings.TrimSpace(threadID) == "" {
 		return nil
 	}
@@ -319,7 +319,7 @@ func (s *Store) DeleteFlushQueueItemsForThread(threadID, keepSendIDPrefix string
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: delete flush queue items", &err)
 	dropped := `thread_id = ? AND (? = '' OR substr(send_id, 1, ?) <> ?) AND id NOT IN (SELECT value FROM json_each(?))`
 	args := []any{threadID, keepSendIDPrefix, len(keepSendIDPrefix), keepSendIDPrefix, string(kept)}
 	if _, err := tx.Exec(`UPDATE async_questions SET state='unanswered',answer='',send_id='',user_item_id=''
@@ -351,7 +351,7 @@ func (s *Store) RemoveFlushQueueItem(id string) (bool, error) {
 // ListFlushQueueItems returns one thread's queued messages in queue order.
 // `rowid` is the tiebreak because two messages queued inside one millisecond
 // still have a first one, and the queue is a FIFO.
-func (s *Store) ListFlushQueueItems(threadID string) ([]FlushQueueItem, error) {
+func (s *Store) ListFlushQueueItems(threadID string) (_ []FlushQueueItem, err error) {
 	rows, err := s.reader().Query(
 		`SELECT id, thread_id, send_id, message, payload, enqueued_at
 		   FROM flush_queue_items
@@ -362,7 +362,7 @@ func (s *Store) ListFlushQueueItems(threadID string) ([]FlushQueueItem, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list flush queue items for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list flush queue items", &err)
 	items := []FlushQueueItem{}
 	for rows.Next() {
 		item, err := scanFlushQueueItem(rows)
@@ -409,14 +409,14 @@ func scanFlushQueueItem(row rowScanner) (FlushQueueItem, error) {
 // ListThreadsWithFlushQueueItems returns the threads holding at least one
 // queued message. The boot sweep asks this first so a machine with no crash
 // residue pays one indexed scan and reads no rows.
-func (s *Store) ListThreadsWithFlushQueueItems() ([]string, error) {
+func (s *Store) ListThreadsWithFlushQueueItems() (_ []string, err error) {
 	rows, err := s.reader().Query(
 		`SELECT DISTINCT thread_id FROM flush_queue_items ORDER BY thread_id`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads with flush queue items: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads", &err)
 	threadIDs := []string{}
 	for rows.Next() {
 		var threadID string

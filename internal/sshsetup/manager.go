@@ -404,8 +404,8 @@ func (m *Manager) notice(held *session, text string) {
 
 func (m *Manager) run(ctx context.Context, request Request, binary remoteBinary, held *session, input *io.PipeReader) {
 	defer held.cancel()
-	defer input.Close()
-	defer held.input.Close()
+	defer closeConsoleInput(input, "reader")
+	defer closeConsoleInput(held.input, "writer")
 	err := m.setup(ctx, request, binary, held, input)
 	m.mu.Lock()
 	attached, dispatched := held.attached, held.dispatched
@@ -444,6 +444,14 @@ func (m *Manager) run(ctx context.Context, request Request, binary remoteBinary,
 
 // setup prepares the host and pairs it. Each step acts only on what the probe
 // found, so a repeated setup of a ready host goes straight to pairing.
+// closeConsoleInput closes one end of a console's stdin pipe. The goroutine
+// that owns it has no caller to return to.
+func closeConsoleInput(end io.Closer, which string) {
+	if err := end.Close(); err != nil {
+		log.Printf("sshsetup: close console input %s: %v", which, err)
+	}
+}
+
 func (m *Manager) setup(ctx context.Context, request Request, binary remoteBinary, held *session, input *io.PipeReader) error {
 	target := request.Target
 	probe, err := runProbe(ctx, m.deps.Runner, target, binary)

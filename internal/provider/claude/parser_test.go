@@ -23,7 +23,11 @@ func TestParseRealCLIFixture(t *testing.T) {
 	if err != nil {
 		t.Skipf("skipping real fixture test: %v", err)
 	}
-	defer f.Close()
+	defer func() {
+		if err := f.Close(); err != nil {
+			t.Errorf("close fixture: %v", err)
+		}
+	}()
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 0, 64*1024), 10*1024*1024)

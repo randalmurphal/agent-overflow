@@ -2,7 +2,7 @@ package store
 
 import "errors"
 
-var ErrProjectReceivingTransfer = errors.New("This project is receiving a conversation. Finish or cancel its transfer before deleting the project.")
+var ErrProjectReceivingTransfer = errors.New("This project is receiving a conversation. Finish or cancel its transfer before deleting the project.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
 // CheckProjectTransferAccess is the early user-facing refusal. DeleteProject's
 // conditional write repeats the predicate atomically with offer reservation.

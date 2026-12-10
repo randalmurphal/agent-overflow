@@ -139,7 +139,7 @@ func TestSettleDesktopUpdateSettlesOnlyThePendingUpdateItNames(t *testing.T) {
 	// One that started a trial may have a trial's database: its recovery
 	// restores or resumes it, so it is not settled here.
 	tried := desktopUpdateRecord(t, filepath.Join(t.TempDir(), "agent-overflow"), "fedcba9876543210")
-	state, err := tried.State.Retry()
+	state, err := tried.Retry()
 	if err != nil {
 		t.Fatal(err)
 	}

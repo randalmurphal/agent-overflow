@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -202,8 +203,7 @@ func TestRefreshIdentityRereadsEveryRowAndAnnouncesOnlyMoves(t *testing.T) {
 		}
 		seen[ask.path] = true
 	}
-	if len(announced) != 2 || !(announced[0] == rows[moved].ID || announced[1] == rows[moved].ID) ||
-		!(announced[0] == rows[archived].ID || announced[1] == rows[archived].ID) {
+	if len(announced) != 2 || !slices.Contains(announced, rows[moved].ID) || !slices.Contains(announced, rows[archived].ID) {
 		t.Fatalf("announced %v, want exactly the moved and archived rows", announced)
 	}
 	if got := mustGet(t, database, rows[moved].ID).RepositoryID; got != "github:github.com:2" {
@@ -448,7 +448,7 @@ func TestRefreshIdentityReturnsUnavailableForgesAndRetryRereadsOnlyThose(t *test
 	if err != nil {
 		t.Fatalf("RefreshIdentity: %v", err)
 	}
-	if len(retry) != 2 || !(retry[0] == rows[unavailable].ID && retry[1] == rows[deleted].ID || retry[1] == rows[unavailable].ID && retry[0] == rows[deleted].ID) {
+	if len(retry) != 2 || !slices.Contains(retry, rows[unavailable].ID) || !slices.Contains(retry, rows[deleted].ID) {
 		t.Fatalf("retry = %v, want exactly the rows whose forge was unavailable", retry)
 	}
 

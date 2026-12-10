@@ -26,7 +26,7 @@ func (s *Store) SetAssistantNextThread(currentThreadID, threadID string) (next s
 	if err != nil {
 		return "", false, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	agent, err := scanStandingAgent(tx.QueryRow(`SELECT `+standingAgentColumns+` FROM agents WHERE thread_id = ?`, currentThreadID))
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", false, ErrNotAssistantCurrentThread

@@ -33,7 +33,7 @@ func TestBatchedForkSearchMatchesSingleRowIndexAndReplacesOldText(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer tx.Rollback()
+		defer rollbackT(t, tx)
 		copied := append([]Item(nil), items...)
 		for i := range copied {
 			copied[i].Summary = word

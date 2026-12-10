@@ -712,7 +712,7 @@ func newHeldSocketRig(t *testing.T, sessionID string) *heldSocketRig {
 		if err != nil {
 			return
 		}
-		defer conn.CloseNow()
+		defer closeNowT(t, conn)
 		close(upgraded)
 		// Hold it open and echo, so a test can ask whether the socket
 		// still round-trips. A real HMR socket is idle almost all the

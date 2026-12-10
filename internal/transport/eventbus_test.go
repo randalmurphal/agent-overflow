@@ -17,7 +17,7 @@ func TestEventBus_ReplayBaselineCoversQuietChannelsAtSubscription(t *testing.T) 
 	defer bus.Close()
 	started := string(eventchan.ProviderTurnStarted)
 	completed := string(eventchan.ProviderTurnCompleted)
-	bus.Emit(eventchan.ProviderTurnStarted, "before attach")
+	emitT(t, bus, eventchan.ProviderTurnStarted, "before attach")
 	sub, baseline := bus.SubscribeWithReplayBaseline()
 	defer sub.Close()
 	if seq, ok := baseline[completed]; !ok || seq != 0 {
@@ -29,7 +29,7 @@ func TestEventBus_ReplayBaselineCoversQuietChannelsAtSubscription(t *testing.T) 
 	if len(baseline) > MaxReplayChannels {
 		t.Fatalf("registered channels exceed the replay request limit: %d", len(baseline))
 	}
-	bus.Emit(eventchan.ProviderTurnCompleted, "finished during outage")
+	emitT(t, bus, eventchan.ProviderTurnCompleted, "finished during outage")
 	replay := bus.Replay(baseline)
 	if len(replay) != 1 || replay[0].Channel != completed || replay[0].Seq != 1 || replay[0].Gap {
 		t.Fatalf("first completion must replay, pre-attach activity must not: %+v", replay)
@@ -69,8 +69,8 @@ func TestEventBus_DropRetainedKeepsSequenceAndReplaysNothing(t *testing.T) {
 	bus := NewEventBus(0)
 	defer bus.Close()
 	channel := string(eventchan.NotificationActivated)
-	bus.Emit(eventchan.NotificationActivated, "before reset")
-	bus.Emit(eventchan.NotificationActivated, "also before reset")
+	emitT(t, bus, eventchan.NotificationActivated, "before reset")
+	emitT(t, bus, eventchan.NotificationActivated, "also before reset")
 	bus.DropRetained()
 	if replay := bus.Replay(map[string]uint64{channel: 0}); len(replay) != 0 {
 		t.Fatalf("a cold cursor must replay nothing after the drop, got %+v", replay)
@@ -153,9 +153,9 @@ func TestEventBus_RingCapacityOne(t *testing.T) {
 	bus := NewEventBus(1)
 	defer bus.Close()
 
-	bus.Emit("ch1", "a")
-	bus.Emit("ch1", "b")
-	bus.Emit("ch1", "c")
+	emitT(t, bus, "ch1", "a")
+	emitT(t, bus, "ch1", "b")
+	emitT(t, bus, "ch1", "c")
 
 	// Only "c" survives (seq=3). Client at seq 0 is way out of window.
 	out := bus.Replay(map[string]uint64{"ch1": 0})
@@ -291,7 +291,7 @@ func TestEventBus_Replay_MixedKnownUnknown(t *testing.T) {
 	bus := NewEventBus(10)
 	defer bus.Close()
 
-	bus.Emit("ch1", "alpha")
+	emitT(t, bus, "ch1", "alpha")
 	out := bus.Replay(map[string]uint64{
 		"ch1":     0,
 		"unknown": 5,
@@ -320,7 +320,7 @@ func TestEventBus_Replay_MixedKnownUnknown(t *testing.T) {
 func TestEventBus_Replay_EmptyMapIsNil(t *testing.T) {
 	bus := NewEventBus(10)
 	defer bus.Close()
-	bus.Emit("ch1", "a")
+	emitT(t, bus, "ch1", "a")
 	out := bus.Replay(map[string]uint64{})
 	if len(out) != 0 {
 		t.Fatalf("expected nil/empty replay for empty input, got %d", len(out))
@@ -334,8 +334,8 @@ func TestEventBus_Subscribe_LiveDelivery(t *testing.T) {
 	sub := bus.Subscribe()
 	defer sub.Close()
 
-	bus.Emit("ch1", "a")
-	bus.Emit("ch1", "b")
+	emitT(t, bus, "ch1", "a")
+	emitT(t, bus, "ch1", "b")
 
 	got := drainEvents(t, sub, 2, 200*time.Millisecond)
 	if len(got) != 2 {
@@ -489,7 +489,9 @@ func TestEventBus_ConcurrentEmit_AllPersist(t *testing.T) {
 		go func(pid int) {
 			defer wg.Done()
 			for i := 0; i < each; i++ {
-				bus.Emit("ch1", map[string]int{"p": pid, "i": i})
+				if _, err := bus.Emit("ch1", map[string]int{"p": pid, "i": i}); err != nil {
+					t.Errorf("emit: %v", err)
+				}
 			}
 		}(p)
 	}
@@ -641,7 +643,7 @@ func TestEventBus_GapMarkerHasWireBytes(t *testing.T) {
 
 	// Overflow the ring so a fresh client at seq=0 sees a gap marker.
 	for i := 0; i < 5; i++ {
-		bus.Emit("ch1", i)
+		emitT(t, bus, "ch1", i)
 	}
 
 	out := bus.Replay(map[string]uint64{"ch1": 0})
@@ -813,7 +815,7 @@ func TestEventBus_LatestOnlyChannel_RetainsOneAndNeverGaps(t *testing.T) {
 	// system:stats is RetentionLatestOnly in channelPolicies: whole-state
 	// frames where the newest supersedes everything prior.
 	for i := 1; i <= 5; i++ {
-		bus.Emit("system:stats", i)
+		emitT(t, bus, "system:stats", i)
 	}
 
 	// A fresh client (or one that missed any number of frames) gets
@@ -1472,7 +1474,7 @@ func TestChannelSequenceReadsThePublishedBoundary(t *testing.T) {
 	if got := bus.ChannelSequence(eventchan.ProviderItemEvent); got != 0 {
 		t.Fatal(got)
 	}
-	bus.Emit(eventchan.ProviderTurnStarted, nil)
+	emitT(t, bus, eventchan.ProviderTurnStarted, nil)
 	event, err := bus.Emit(eventchan.ProviderItemEvent, "before cut")
 	if err != nil {
 		t.Fatal(err)
@@ -1480,7 +1482,7 @@ func TestChannelSequenceReadsThePublishedBoundary(t *testing.T) {
 	if got := bus.ChannelSequence(eventchan.ProviderItemEvent); got != event.Seq {
 		t.Fatalf("boundary %d, event %d", got, event.Seq)
 	}
-	bus.Emit(eventchan.ProviderItemEvent, "replacement")
+	emitT(t, bus, eventchan.ProviderItemEvent, "replacement")
 	if got := bus.ChannelSequence(eventchan.ProviderItemEvent); got != event.Seq+1 {
 		t.Fatal(got)
 	}
@@ -1555,5 +1557,14 @@ func TestEventBus_LatestOnlyPendingFlushesAheadOfNewerChannels(t *testing.T) {
 	}
 	if sub.takeDeferred() != nil {
 		t.Fatal("expected deferred state empty after draining updater:ready and power:keepawake")
+	}
+}
+
+// emitT emits one event from the test goroutine and fails the test when the
+// bus refuses it.
+func emitT(t testing.TB, bus *EventBus, channel eventchan.Channel, payload any) {
+	t.Helper()
+	if _, err := bus.Emit(channel, payload); err != nil {
+		t.Fatalf("emit %s: %v", channel, err)
 	}
 }

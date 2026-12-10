@@ -2,19 +2,31 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
 
-// closeTestRows closes rows a test read and fails the test if the close
+// closeT closes a resource a test opened and fails the test if the close
 // fails.
-func closeTestRows(t *testing.T, rows *sql.Rows) {
-	t.Helper()
-	if err := rows.Close(); err != nil {
-		t.Errorf("close rows: %v", err)
+func closeT(tb testing.TB, c io.Closer, what string) {
+	tb.Helper()
+	if err := c.Close(); err != nil {
+		tb.Errorf("close %s: %v", what, err)
+	}
+}
+
+// rollbackT rolls back a test transaction and fails the test if the
+// rollback fails. A transaction the test already committed or rolled back
+// is not a failure, so a deferred rollbackT can guard a committed tx.
+func rollbackT(tb testing.TB, tx *sql.Tx) {
+	tb.Helper()
+	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		tb.Errorf("rollback: %v", err)
 	}
 }
 
@@ -32,7 +44,7 @@ func pragmaForeignKeyViolations(t *testing.T, tx *sql.Tx) map[fkRef]bool {
 	if err != nil {
 		t.Fatalf("foreign_key_check: %v", err)
 	}
-	defer closeTestRows(t, rows)
+	defer closeT(t, rows, "rows")
 	found := map[fkRef]bool{}
 	for rows.Next() {
 		var table, parent sql.NullString
@@ -117,7 +129,7 @@ func schemaForeignKeys(t *testing.T, db *sql.DB) []schemaForeignKey {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTestRows(t, rows)
+	defer closeT(t, rows, "rows")
 	var keys []schemaForeignKey
 	for rows.Next() {
 		var table, from string
@@ -148,7 +160,7 @@ func schemaColumns(t *testing.T, tx *sql.Tx, table string) []schemaColumn {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTestRows(t, rows)
+	defer closeT(t, rows, "rows")
 	var columns []schemaColumn
 	for rows.Next() {
 		var c schemaColumn
@@ -528,7 +540,7 @@ func queryPlanDetails(t *testing.T, tx *sql.Tx, query string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeTestRows(t, rows)
+	defer closeT(t, rows, "rows")
 	var details []string
 	for rows.Next() {
 		var id, parent, notUsed int

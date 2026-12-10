@@ -211,7 +211,7 @@ func TestCheckpointDoesNotWaitForTheWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if _, err := tx.Exec(`UPDATE threads SET title = 'held' WHERE id = 't-00'`); err != nil {
 		t.Fatal(err)
 	}
@@ -415,7 +415,7 @@ func TestNewDatabaseUsesIncrementalAutoVacuum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 
 	mode, err := s.AutoVacuumMode()
 	if err != nil {
@@ -532,7 +532,7 @@ func TestReclaimFreeSpaceIsNoOpWithoutIncrementalAutoVacuum(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 
 	if mode, err := s.AutoVacuumMode(); err != nil || mode != AutoVacuumNone {
 		t.Fatalf("auto_vacuum = %v (%v), want none: migrations must not convert an existing file", mode, err)

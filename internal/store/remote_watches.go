@@ -101,7 +101,7 @@ func (w RemoteWatch) Refused() bool {
 // revives delivery already handed to the message queue.
 // True permits cleanup on a definite refusal (new or previously refused).
 // False preserves an earlier accepted/uncertain attempt, even if a retry fails.
-func (s *Store) RegisterRemoteWatch(w RemoteWatch) (bool, error) {
+func (s *Store) RegisterRemoteWatch(w RemoteWatch) (_ bool, err error) {
 	if !entityid.Valid(w.ComputerID) || !entityid.Valid(w.RequestID) || !entityid.Valid(w.ThreadID) || !validTransferDigest(w.Fingerprint) || len(w.Label) > 1024 || len(w.Command) > 1024 || len(w.ComputerName) > 1024 {
 		return false, errors.New("invalid remote job watch")
 	}
@@ -110,7 +110,7 @@ func (s *Store) RegisterRemoteWatch(w RemoteWatch) (bool, error) {
 		return false, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: register remote watch", &err)
 	old, err := scanRemoteWatch(tx.QueryRow(`SELECT `+remoteWatchColumns+` FROM remote_watches WHERE computer_id=? AND request_id=?`, w.ComputerID, w.RequestID))
 	if err == nil {
 		if old.LaunchedIn != w.ThreadID || old.Fingerprint != w.Fingerprint {
@@ -204,7 +204,7 @@ func (s *Store) nextRemoteWatchMoment(query string) (ScheduledMoment, error) {
 	return ScheduledMoment{At: at, Set: true}, nil
 }
 
-func (s *Store) ListRemoteWatches(threadID string, due int64, limit int) ([]RemoteWatch, error) {
+func (s *Store) ListRemoteWatches(threadID string, due int64, limit int) (_ []RemoteWatch, err error) {
 	if limit < 1 || limit > 256 {
 		limit = 100
 	}
@@ -219,7 +219,7 @@ func (s *Store) ListRemoteWatches(threadID string, due int64, limit int) ([]Remo
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list remote watches", &err)
 	out := []RemoteWatch{}
 	for rows.Next() {
 		w, e := scanRemoteWatch(rows)
@@ -275,12 +275,12 @@ func (s *Store) RefuseRemoteWatch(computerID, requestID, issue string) error {
 const remoteWatchThreadIDsSQL = `SELECT DISTINCT thread_id FROM remote_watches INDEXED BY idx_remote_watches_pending
 	WHERE notification='pending'`
 
-func (s *Store) RemoteWatchThreadIDs() ([]string, error) {
+func (s *Store) RemoteWatchThreadIDs() (_ []string, err error) {
 	rows, err := s.reader().Query(remoteWatchThreadIDsSQL)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: remote watch thread ids", &err)
 	var ids []string
 	for rows.Next() {
 		var id string
@@ -295,13 +295,13 @@ func (s *Store) RemoteWatchThreadIDs() ([]string, error) {
 // QueueRemoteCompletion transfers delivery responsibility and inserts the
 // ordinary queue message in ONE durable transaction. A crash on either side
 // cannot create a second notification or lose both copies.
-func (s *Store) QueueRemoteCompletion(computerID, requestID string, item FlushQueueItem) error {
+func (s *Store) QueueRemoteCompletion(computerID, requestID string, item FlushQueueItem) (err error) {
 	tx, release, err := s.beginDurableTx(context.Background())
 	if err != nil {
 		return err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: queue remote completion", &err)
 	r, err := tx.Exec(`UPDATE remote_watches SET notification='queued' WHERE computer_id=? AND request_id=? AND thread_id=? AND notification='pending'`, computerID, requestID, item.ThreadID)
 	if err != nil {
 		return err

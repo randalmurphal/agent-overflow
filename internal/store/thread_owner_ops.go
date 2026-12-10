@@ -87,7 +87,7 @@ func oweRemoteOpsTx(tx *sql.Tx, callers []string, op string, now int64, hold Own
 	if err != nil {
 		return nil, fmt.Errorf("owe %s: %w", op, err)
 	}
-	defer closeAgentWakeRows(rows, "store: owe "+op, &err)
+	defer closeRows(rows, "store: owe "+op, &err)
 	for rows.Next() {
 		row := OwnerOp{Op: op, OwedAt: now, NextAt: now}
 		if err := rows.Scan(&row.Token, &row.ComputerID, &row.SourceThreadID, &row.Seq); err != nil {
@@ -216,7 +216,7 @@ func (s *Store) DueOwnerOps(now int64, limit int) (ops []OwnerOp, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: read due owner operations: %w", err)
 	}
-	defer closeAgentWakeRows(rows, "store: read due owner operations", &err)
+	defer closeRows(rows, "store: read due owner operations", &err)
 	for rows.Next() {
 		op, err := scanOwnerOp(rows)
 		if err != nil {

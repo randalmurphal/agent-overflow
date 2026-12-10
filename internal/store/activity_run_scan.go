@@ -199,7 +199,7 @@ var (
 // queryHydratedTimelineItems' narrow sibling and joins payloads exactly
 // as that does, local overlay included, so payload kind and the
 // file-change sources are the same values a hydrated row would carry.
-func queryActivityScanRows(q sqlQueryer, threadID string, capacity int, sel idSelection) ([]activityScanRow, error) {
+func queryActivityScanRows(q sqlQueryer, threadID string, capacity int, sel idSelection) (_ []activityScanRow, err error) {
 	set, setArgs, found, err := selectedSet(q, sel)
 	if err != nil {
 		return nil, fmt.Errorf("store: select activity scan rows for %s: %w", threadID, err)
@@ -218,7 +218,7 @@ func queryActivityScanRows(q sqlQueryer, threadID string, capacity int, sel idSe
 	if err != nil {
 		return nil, fmt.Errorf("store: query activity scan rows for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: select activity scan rows", &err)
 
 	out := make([]activityScanRow, 0, capacity)
 	var row activityScanRow

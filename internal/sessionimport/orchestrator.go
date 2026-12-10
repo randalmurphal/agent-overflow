@@ -324,7 +324,7 @@ func scanClaude(ctx context.Context, d Deps, known map[store.ProviderSessionRef]
 	}
 	sessions, warnings, err := claudesessions.List(ctx, claudesessions.Options{ProjectsDir: home})
 	if err != nil {
-		return nil, nil, fmt.Errorf("Claude sessions could not be read: %w", err)
+		return nil, nil, fmt.Errorf("Claude sessions could not be read: %w", err) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 
 	rows := make([]Row, 0, len(sessions))
@@ -361,7 +361,7 @@ func scanCodex(ctx context.Context, d Deps, known map[store.ProviderSessionRef]s
 	}
 	sessions, warnings, err := rollout.List(ctx, rollout.ListOptions{CodexHome: home})
 	if err != nil {
-		return nil, nil, fmt.Errorf("Codex sessions could not be read: %w", err)
+		return nil, nil, fmt.Errorf("Codex sessions could not be read: %w", err) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 
 	candidates := make([]rollout.SessionInfo, 0, len(sessions))

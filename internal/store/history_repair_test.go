@@ -25,7 +25,7 @@ func sealItemsForTest(t *testing.T, s *Store, threadID string, ids ...string) st
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	chunk := importHistoryChunk{id: sealedChunkLow + uuid.NewString()}
 	for _, id := range ids {
 		item, err := scanItemRow(tx.QueryRow(`SELECT `+itemHydrationColumns("items.thread_id", "''", "''", "''", "items.meta", "NULL", "items.rev")+` FROM items WHERE thread_id=? AND id=?`, threadID, id))
@@ -128,7 +128,7 @@ func legacyCopyForkForTest(t *testing.T, s *Store, src, fork string, throughTurn
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	const split = `FROM thread_import_chunks refs JOIN import_history_items items ON items.chunk_id = refs.chunk_id
  WHERE refs.thread_id = ? AND refs.max_turn_index > ? AND items.turn_index <= ?`
 	if _, err := tx.Exec(`INSERT INTO thread_import_chunks(thread_id, chunk_order, chunk_id)
@@ -162,7 +162,7 @@ func legacyCopyForkForTest(t *testing.T, s *Store, src, fork string, throughTurn
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var run []Item
 	var runShared bool
 	index := func() {
@@ -301,7 +301,7 @@ func readRepairView(t *testing.T, s *Store, thread string) repairView {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var r repairSearchRow
 		if err := rows.Scan(&r.Rowid, &r.Item, &r.Source, &r.Kind); err != nil {
@@ -387,7 +387,7 @@ func requireCheckpointed(t *testing.T, s *Store, label string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer closeT(t, file, "file")
 	if got, want := read(file), read(s.db); got != want {
 		t.Fatalf("%s: database file shows %v, store shows %v: a repair transaction was not checkpointed", label, got, want)
 	}
@@ -730,7 +730,7 @@ func TestUnsealThreadHistoryBatchSelectionReadsTurnIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var id, parent, notused int
 		var detail string

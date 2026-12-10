@@ -130,12 +130,12 @@ func (s *Store) legacyTranscriptPayloads(ctx context.Context) ([]legacyTranscrip
 // blankLegacyTranscriptBatch empties the batch's payloads that still hold a
 // transcript copy, in one transaction. It returns how many it emptied and
 // their bytes.
-func (s *Store) blankLegacyTranscriptBatch(batch []legacyTranscriptPayload) (int, int64, error) {
+func (s *Store) blankLegacyTranscriptBatch(batch []legacyTranscriptPayload) (_ int, _ int64, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, 0, fmt.Errorf("store: begin transcript blank: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: transcript blank", &err)
 	count, bytes := 0, int64(0)
 	if err := fixShownHistoryTx(tx, func() error {
 		for _, payload := range batch {

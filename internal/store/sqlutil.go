@@ -30,11 +30,11 @@ type contextReadTx struct {
 }
 
 func (q *contextReadTx) Query(query string, args ...any) (*sql.Rows, error) {
-	return q.Tx.QueryContext(q.ctx, query, args...)
+	return q.QueryContext(q.ctx, query, args...)
 }
 
 func (q *contextReadTx) QueryRow(query string, args ...any) *sql.Row {
-	return q.Tx.QueryRowContext(q.ctx, query, args...)
+	return q.QueryRowContext(q.ctx, query, args...)
 }
 
 // jsonList encodes values as one JSON array, bound once and read with

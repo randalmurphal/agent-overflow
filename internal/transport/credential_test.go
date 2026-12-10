@@ -204,7 +204,7 @@ func TestCredential_BootstrapWithoutAnyCredentialIsRefused(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer resp.Body.Close()
+			defer closeT(t, resp.Body, "resp.Body")
 			if resp.StatusCode != http.StatusNotFound {
 				t.Fatalf("status = %d, want 404", resp.StatusCode)
 			}
@@ -237,14 +237,14 @@ func TestCredential_StaleTicketAfterRestartFailsCleanly(t *testing.T) {
 		t.Skip("second launch reused the first launch's port")
 	}
 	resp := bootstrapWithTicket(t, second.srv.Addr(), staleTicket)
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("stale ticket at a restarted backend = %d, want 404", resp.StatusCode)
 	}
 	// And the restarted backend still serves a page that asks properly,
 	// which is what makes the refusal recoverable by re-opening the app.
 	fresh := bootstrapWithTicket(t, second.srv.Addr(), pageURLTicket(t, second.srv))
-	defer fresh.Body.Close()
+	defer closeT(t, fresh.Body, "fresh.Body")
 	if fresh.StatusCode != http.StatusOK {
 		t.Fatalf("fresh ticket after restart = %d, want 200", fresh.StatusCode)
 	}
@@ -337,7 +337,7 @@ func TestCredential_PageURLRouteMintsForTokenHolders(t *testing.T) {
 
 	t.Run("refuses a caller with no credential", func(t *testing.T) {
 		resp := ask(t, nil)
-		defer resp.Body.Close()
+		defer closeT(t, resp.Body, "resp.Body")
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", resp.StatusCode)
 		}
@@ -351,7 +351,7 @@ func TestCredential_PageURLRouteMintsForTokenHolders(t *testing.T) {
 			withToken(r)
 			r.Header.Set("Origin", "http://untrusted.example")
 		})
-		defer resp.Body.Close()
+		defer closeT(t, resp.Body, "resp.Body")
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404", resp.StatusCode)
 		}

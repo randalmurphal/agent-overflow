@@ -89,7 +89,7 @@ func TestTLSAndCleartextShareTheOnePort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLS request: %v", err)
 	}
-	defer secure.Body.Close()
+	defer closeT(t, secure.Body, "secure.Body")
 	if secure.StatusCode != http.StatusOK {
 		t.Fatalf("TLS %s = %d, want 200", HealthPath, secure.StatusCode)
 	}
@@ -101,7 +101,7 @@ func TestTLSAndCleartextShareTheOnePort(t *testing.T) {
 	if err != nil {
 		t.Fatalf("cleartext request: %v", err)
 	}
-	defer plain.Body.Close()
+	defer closeT(t, plain.Body, "plain.Body")
 	if plain.StatusCode != http.StatusOK {
 		t.Fatalf("cleartext %s = %d, want 200 — a browser still has to reach this listener", HealthPath, plain.StatusCode)
 	}
@@ -135,7 +135,7 @@ func TestWebSocketUpgradesOverTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial wss: %v", err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer closeWebSocketT(t, conn)
 
 	// The hello frame is written synchronously before anything else, so
 	// reading it proves the socket carries real traffic in both
@@ -206,7 +206,7 @@ func TestRebindKeepsTerminatingTLS(t *testing.T) {
 	if err != nil {
 		t.Fatalf("TLS request after rebind: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("TLS %s after rebind = %d, want 200", HealthPath, resp.StatusCode)
 	}
@@ -226,7 +226,7 @@ func TestASilentConnectionIsClosedWithoutHoldingUpTheAcceptLoop(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	defer silent.Close()
+	defer closeT(t, silent, "silent")
 
 	// Still inside the silent connection's window: a client that speaks
 	// must be answered anyway.

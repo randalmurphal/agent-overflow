@@ -117,7 +117,7 @@ func TestItemRevUpdateTriggerListsEveryColumnButRev(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read items columns: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var want []string
 	for rows.Next() {
 		var name string
@@ -655,7 +655,7 @@ func TestItemRevisionUnderBulkLoad(t *testing.T) {
 		t.Fatalf("begin: %v", err)
 	}
 	if _, err := localizeImportedItemTx(tx, "t", "imported", "test localize"); err != nil {
-		tx.Rollback()
+		rollbackT(t, tx)
 		t.Fatalf("materialize: %v", err)
 	}
 	if err := tx.Commit(); err != nil {

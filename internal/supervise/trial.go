@@ -357,7 +357,7 @@ func (t *trialRun) run(ctx context.Context) error {
 
 		case <-c.exited:
 			outcome, decided := t.drainAfterExit()
-			c.conn.Close()
+			closeChildConn(c, t.cfg.Log)
 			if !decided {
 				outcome = t.fail(exitReason(c.exitErr))
 			}

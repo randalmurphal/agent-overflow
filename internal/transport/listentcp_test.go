@@ -34,7 +34,7 @@ func TestListenTCPBindsAnExplicitPortInsideWSL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
+	defer closeT(t, ln, "ln")
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
 	if want := []string{"127.0.0.1:0", "127.0.0.1:" + port}; len(rec.addrs) != 2 || rec.addrs[0] != want[0] || rec.addrs[1] != want[1] {
 		t.Fatalf("binds = %v, want %v", rec.addrs, want)
@@ -58,14 +58,14 @@ func TestListenTCPBindsDirectlyOutsideWSLOrForAnExplicitPort(t *testing.T) {
 					t.Fatal(err)
 				}
 				addr = probe.Addr().String()
-				probe.Close()
+				closeT(t, probe, "probe")
 			}
 			rec := &recordingListen{}
 			ln, err := listenTCP("tcp4", addr, tc.wsl, rec.listen)
 			if err != nil {
 				t.Fatal(err)
 			}
-			ln.Close()
+			closeT(t, ln, "ln")
 			if len(rec.addrs) != 1 || rec.addrs[0] != addr {
 				t.Fatalf("binds = %v, want one bind of %s", rec.addrs, addr)
 			}
@@ -81,7 +81,7 @@ func TestListenTCPReprobesOnlyAPortTakenInBetween(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ln.Close()
+	closeT(t, ln, "ln")
 	if len(rec.addrs) != 4 {
 		t.Fatalf("binds = %v, want probe, taken, probe, bind", rec.addrs)
 	}

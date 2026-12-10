@@ -94,7 +94,7 @@ func (s *Store) GetPendingBackgroundTerminal(threadID, taskID string) (PendingBa
 // (zero, false, nil) when no row exists — observation arriving before
 // task_updated, or for foreground-stall task_notifications that have no
 // stash by design.
-func (s *Store) TakePendingBackgroundTerminal(threadID, taskID string) (PendingBackgroundTaskTerminal, bool, error) {
+func (s *Store) TakePendingBackgroundTerminal(threadID, taskID string) (_ PendingBackgroundTaskTerminal, _ bool, err error) {
 	if threadID == "" || taskID == "" {
 		return PendingBackgroundTaskTerminal{}, false, nil
 	}
@@ -102,7 +102,7 @@ func (s *Store) TakePendingBackgroundTerminal(threadID, taskID string) (PendingB
 	if err != nil {
 		return PendingBackgroundTaskTerminal{}, false, fmt.Errorf("store: begin take pending terminal %s/%s: %w", threadID, taskID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: take pending terminal", &err)
 
 	row := tx.QueryRow(
 		`SELECT `+pendingTerminalColumns+`

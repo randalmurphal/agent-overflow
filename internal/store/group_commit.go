@@ -158,7 +158,15 @@ func (s *Store) commitGroup(tx *sql.Tx, beginErr error, group []*groupWrite) {
 		}
 		return
 	}
-	defer tx.Rollback()
+	// A rollback that fails after no write committed is each write's
+	// outcome: the transaction they ran in did not end cleanly.
+	defer func() {
+		if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+			for _, w := range group {
+				w.err = errors.Join(w.err, fmt.Errorf("store: roll back %s in %s: %w", w.label, w.threadID, err))
+			}
+		}
+	}()
 	savepoints := len(group) > 1
 	var ran []*groupWrite
 	for i, w := range group {

@@ -90,9 +90,7 @@ func startChild(spec childSpec) (*child, error) {
 	}
 	parentReads, childWrites, err := os.Pipe()
 	if err != nil {
-		childReads.Close()
-		parentWrites.Close()
-		return nil, fmt.Errorf("supervise: create backend->supervisor pipe: %w", err)
+		return nil, errors.Join(fmt.Errorf("supervise: create backend->supervisor pipe: %w", err), closeAll(childReads, parentWrites))
 	}
 
 	// No context, deliberately. The supervisor's own ctx must NOT reach exec:
@@ -122,21 +120,21 @@ func startChild(spec childSpec) (*child, error) {
 
 	conn := NewConn(parentReads, parentWrites, parentReads)
 	if err := conn.Send(spec.activate); err != nil {
-		closeAll(childReads, childWrites, parentReads, parentWrites)
-		return nil, err
+		return nil, errors.Join(err, closeAll(childReads, childWrites, parentReads, parentWrites))
 	}
 
 	if err := command.Start(); err != nil {
-		closeAll(childReads, childWrites, parentReads, parentWrites)
-		return nil, fmt.Errorf("supervise: start %s: %w", spec.binary, err)
+		return nil, errors.Join(fmt.Errorf("supervise: start %s: %w", spec.binary, err), closeAll(childReads, childWrites, parentReads, parentWrites))
 	}
-	// The child owns its ends now. Holding them here would keep the read side
-	// open after the child dies, and the supervisor would never see EOF.
-	closeAll(childReads, childWrites)
-
 	logf := spec.log
 	if logf == nil {
 		logf = func(string, ...any) {}
+	}
+	// The child owns its ends now. Holding them here would keep the read side
+	// open after the child dies, and the supervisor would never see EOF. The
+	// child is running, so a close failure is logged rather than returned.
+	if err := closeAll(childReads, childWrites); err != nil {
+		logf("supervise: close the child's channel ends: %v", err)
 	}
 	c := &child{
 		cmd: command, conn: conn,
@@ -204,7 +202,7 @@ func stopChildProcess(c *child, timeout time.Duration, logf func(string, ...any)
 	if c == nil {
 		return false
 	}
-	defer c.conn.Close()
+	defer closeChildConn(c, logf)
 	if c.cmd.Process == nil {
 		return false
 	}
@@ -237,11 +235,21 @@ func (s *Supervisor) childEnv() []string {
 	return os.Environ()
 }
 
-func closeAll(files ...*os.File) {
+func closeAll(files ...*os.File) error {
+	var failures []error
 	for _, file := range files {
 		if file != nil {
-			_ = file.Close()
+			failures = append(failures, file.Close())
 		}
+	}
+	return errors.Join(failures...)
+}
+
+// closeChildConn closes the supervisor's end of a child's channel. Conn.Close
+// runs once, so a repeated close returns nil.
+func closeChildConn(c *child, logf func(string, ...any)) {
+	if err := c.conn.Close(); err != nil {
+		logf("supervise: close the channel to version %s: %v", c.version, err)
 	}
 }
 

@@ -146,12 +146,16 @@ func (a *Artifact) Stage(layout Layout, version string) error {
 	return atomicfile.SyncDir(layout.VersionsDir())
 }
 
-func unpackAppBundle(ctx context.Context, archive, root string) error {
+func unpackAppBundle(ctx context.Context, archive, root string) (err error) {
 	z, err := zip.OpenReader(archive)
 	if err != nil {
 		return fmt.Errorf("supervise: open release archive: %w", err)
 	}
-	defer z.Close()
+	defer func() {
+		if cerr := z.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("supervise: close release archive: %w", cerr))
+		}
+	}()
 	if len(z.File) > maxArtifactEntries {
 		return errors.New("supervise: release archive has too many entries")
 	}
@@ -190,7 +194,9 @@ func unpackAppBundle(ctx context.Context, archive, root string) error {
 		}
 		if mode&os.ModeSymlink != 0 {
 			data, readErr := io.ReadAll(io.LimitReader(r, 4097))
-			r.Close()
+			if err := r.Close(); err != nil {
+				return fmt.Errorf("supervise: close bundle link %q: %w", name, err)
+			}
 			target := string(data)
 			resolved := path.Clean(path.Join(path.Dir(name), target))
 			if readErr != nil || len(data) > 4096 || target == "" || path.IsAbs(target) || strings.ContainsAny(target, "\\:\x00") || !strings.HasPrefix(resolved, appBundleName+"/") {
@@ -201,8 +207,7 @@ func unpackAppBundle(ctx context.Context, archive, root string) error {
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
-			r.Close()
-			return err
+			return errors.Join(err, r.Close())
 		}
 		var n int64
 		copyErr := writeArtifactFileWith(dest, 0o600|mode.Perm()&0o111, func(file *os.File) error {
@@ -210,7 +215,9 @@ func unpackAppBundle(ctx context.Context, archive, root string) error {
 			n, err = io.Copy(file, io.LimitReader(&artifactReader{ctx: ctx, Reader: r}, remaining+1))
 			return err
 		})
-		r.Close()
+		if err := r.Close(); err != nil {
+			copyErr = errors.Join(copyErr, fmt.Errorf("supervise: close bundle entry %q: %w", name, err))
+		}
 		remaining -= n
 		if copyErr != nil {
 			return copyErr

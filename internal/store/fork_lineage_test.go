@@ -32,7 +32,7 @@ func forkLineage(t *testing.T, s *Store, threadID string) []string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var out []string
 	for rows.Next() {
 		var depth, turn, item int
@@ -265,7 +265,7 @@ func TestLastRowThroughTurnFindsSparseRows(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer tx.Rollback()
+			defer rollbackT(t, tx)
 			row, found, err := lastRowThroughTurnTx(tx, "F", tc.maxTurn, tc.where, tc.args...)
 			if err != nil {
 				t.Fatal(err)

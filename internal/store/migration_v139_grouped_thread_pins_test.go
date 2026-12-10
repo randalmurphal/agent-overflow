@@ -133,7 +133,7 @@ func migrationSchema(t *testing.T, db *sql.DB) map[string]string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	out := map[string]string{}
 	for rows.Next() {
 		var name, sqlText string

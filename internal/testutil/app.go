@@ -150,7 +150,7 @@ func WriteMockClaudeScript(t *testing.T, dir string, responses [][]string) strin
 	b.WriteString("  esac\n")
 	b.WriteString("  case $idx in\n")
 	for i, batch := range responses {
-		b.WriteString(fmt.Sprintf("    %d)\n", i))
+		fmt.Fprintf(&b, "    %d)\n", i)
 		for _, line := range batch {
 			if line == mockReplayUserMessage {
 				b.WriteString("      emit \"{\\\"isReplay\\\":true,${line#\\{}\"\n")
@@ -289,10 +289,10 @@ func WriteMockGhCLI(t *testing.T, dir string, responses map[string]string) strin
 	for key, body := range responses {
 		cond := fmt.Sprintf("[[ \"$cmd\" == %s* ]]", stringsx.ShellQuote(key))
 		if first {
-			b.WriteString(fmt.Sprintf("if %s; then\n", cond))
+			fmt.Fprintf(&b, "if %s; then\n", cond)
 			first = false
 		} else {
-			b.WriteString(fmt.Sprintf("elif %s; then\n", cond))
+			fmt.Fprintf(&b, "elif %s; then\n", cond)
 		}
 		// Escape body by rendering via printf %s and passing through single-quoted.
 		fmt.Fprintf(&b, "  printf '%%s\\n' %s\n", stringsx.ShellQuote(body))

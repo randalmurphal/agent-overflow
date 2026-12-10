@@ -423,7 +423,7 @@ func TestNewScratchFromTemplateRefusesExistingFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			if s, err := NewScratchFromTemplate(context.Background(), path); err == nil {
-				s.Close()
+				closeT(t, s, "store")
 				t.Fatal("opened over an existing file")
 			}
 			if data, err := os.ReadFile(path + existing); err != nil || string(data) != "keep" {
@@ -444,7 +444,7 @@ func TestNewScratchFromTemplateRemovesADatabaseThatFailsToOpen(t *testing.T) {
 	}, scratchReadConns)
 	dir := t.TempDir()
 	if s, err := tmpl.open(context.Background(), filepath.Join(dir, "history.db")); err == nil {
-		s.Close()
+		closeT(t, s, "store")
 		t.Fatal("opened a corrupt image")
 	}
 	if names := dirNames(t, dir); len(names) != 0 {

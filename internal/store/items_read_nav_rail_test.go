@@ -293,7 +293,7 @@ func TestTurnPreviewWalkMatchesTheView(t *testing.T) {
 		if err != nil {
 			t.Fatalf("walk: %v\n%s", err, query)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		var got []string
 		for rows.Next() {
 			var kind, summary string
@@ -328,7 +328,7 @@ func TestTurnPreviewWalkMatchesTheView(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		positions := []TimelineCursor{{TurnIndex: -1, ItemIndex: -1}}
 		for rows.Next() {
 			var at TimelineCursor

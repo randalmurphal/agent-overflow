@@ -45,13 +45,13 @@ func checkTransferActivation(row ThreadTransfer, digest string, secret []byte) e
 // destination offer. A lost reply can be retried without reading/importing again.
 // This is the ONLY incoming completion path; phase-only advancement cannot
 // unlock a destination without both the source secret and complete history.
-func (s *Store) CommitIncomingThreadTransfer(ctx context.Context, id, digest string, secret []byte, target Thread, history io.Reader) (ThreadTransfer, error) {
+func (s *Store) CommitIncomingThreadTransfer(ctx context.Context, id, digest string, secret []byte, target Thread, history io.Reader) (_ ThreadTransfer, err error) {
 	tx, release, err := s.beginDurableTx(ctx)
 	if err != nil {
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: read history stamp", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return ThreadTransfer{}, err

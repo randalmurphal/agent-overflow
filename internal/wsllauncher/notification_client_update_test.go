@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -426,23 +427,27 @@ func startBridgeStub(t *testing.T, script func(ctx context.Context, conn *websoc
 	t.Helper()
 	var connections atomic.Int32
 	scriptErrors := make(chan error, 8)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := &wsStub{t: t}
+	server := httptest.NewServer(stub.serve(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("token") != "test-token" {
 			http.Error(w, "bad token", http.StatusUnauthorized)
 			return
 		}
-		conn, err := websocket.Accept(w, r, nil)
+		conn, err := stub.accept(w, r)
 		if err != nil {
-			scriptErrors <- err
+			if !errors.Is(err, errStubClosed) {
+				scriptErrors <- err
+			}
 			return
 		}
-		defer conn.Close(websocket.StatusNormalClosure, "")
+		defer closeStubConn(t, conn)
 		if err := script(r.Context(), conn, int(connections.Add(1))); err != nil {
 			scriptErrors <- err
 		}
 	}))
 	t.Cleanup(func() {
 		server.Close()
+		stub.close()
 		for {
 			select {
 			case err := <-scriptErrors:
@@ -453,6 +458,78 @@ func startBridgeStub(t *testing.T, script func(ctx context.Context, conn *websoc
 		}
 	})
 	return "ws" + strings.TrimPrefix(server.URL, "http")
+}
+
+// errStubClosed refuses a socket accepted after its stub's cleanup began.
+var errStubClosed = errors.New("websocket stub closed")
+
+// wsStub tracks a websocket stub server's handlers. httptest.Server.Close
+// does not wait for a handler whose connection was hijacked, so close ends
+// every socket the stub accepted and waits for its handlers: none may call
+// t.Logf after its test returns.
+type wsStub struct {
+	t        *testing.T
+	mu       sync.Mutex
+	closed   bool
+	conns    []*websocket.Conn
+	handlers sync.WaitGroup
+}
+
+// serve counts handler as one of the stub's handlers. Its request context
+// ends with the test's: a hijacked request's own context ends only when
+// its handler returns, so a script waiting on it would never return.
+func (s *wsStub) serve(handler http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.handlers.Add(1)
+		defer s.handlers.Done()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		defer context.AfterFunc(s.t.Context(), cancel)()
+		handler(w, r.WithContext(ctx))
+	}
+}
+
+// accept upgrades the request and records the socket for close. A socket
+// accepted after close began is closed at once and refused.
+func (s *wsStub) accept(w http.ResponseWriter, r *http.Request) (*websocket.Conn, error) {
+	conn, err := websocket.Accept(w, r, nil)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil, errors.Join(errStubClosed, conn.CloseNow())
+	}
+	s.conns = append(s.conns, conn)
+	return conn, nil
+}
+
+// close ends every accepted socket, which unblocks a handler reading or
+// writing it, and waits for the handlers. It runs after server.Close, which
+// returns once every handler that accepts a socket has hijacked it.
+func (s *wsStub) close() {
+	t := s.t
+	t.Helper()
+	s.mu.Lock()
+	s.closed = true
+	conns := s.conns
+	s.mu.Unlock()
+	for _, conn := range conns {
+		if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+			t.Logf("stub close now: %v", err)
+		}
+	}
+	s.handlers.Wait()
+}
+
+// closeStubConn ends a stub's side of the socket. The client under test may
+// hang up first, which fails the close handshake; that timing is not what
+// these tests check, so the failure is logged rather than judged.
+func closeStubConn(t *testing.T, conn *websocket.Conn) {
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Logf("stub close: %v", err)
+	}
 }
 
 func newTestBridgeClient(t *testing.T, wsURL string, handleInstall func(selfupdate.InstallDirective)) (*NotificationClient, *bridgeLog) {

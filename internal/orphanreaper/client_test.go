@@ -33,7 +33,11 @@ func TestClientWritesProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("close r: %v", err)
+		}
+	}()
 	c := &Client{w: w}
 
 	c.Watch(100)
@@ -60,7 +64,11 @@ func TestClientCloseIdempotentAndStopsSends(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer r.Close()
+	defer func() {
+		if err := r.Close(); err != nil {
+			t.Errorf("close r: %v", err)
+		}
+	}()
 	c := &Client{w: w}
 
 	if err := c.Close(); err != nil {

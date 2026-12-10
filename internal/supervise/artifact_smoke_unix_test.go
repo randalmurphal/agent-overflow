@@ -99,12 +99,18 @@ func TestProductionServiceArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	address := listener.Addr().String()
-	listener.Close()
+	if err := listener.Close(); err != nil {
+		t.Errorf("close listener: %v", err)
+	}
 	log, err := os.CreateTemp(t.TempDir(), "service-*.log")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer log.Close()
+	defer func() {
+		if err := log.Close(); err != nil {
+			t.Errorf("close log: %v", err)
+		}
+	}()
 	t.Cleanup(func() {
 		if t.Failed() {
 			body, _ := os.ReadFile(log.Name())
@@ -163,7 +169,9 @@ func TestProductionServiceArtifact(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = db.Exec("CREATE TABLE service_smoke_marker (value TEXT NOT NULL); INSERT INTO service_smoke_marker VALUES ('retained across trial')")
-	db.Close()
+	if err := db.Close(); err != nil {
+		t.Errorf("close db: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -193,7 +201,11 @@ func TestProductionServiceArtifact(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer func() {
+		if err := db.Close(); err != nil {
+			t.Errorf("close db: %v", err)
+		}
+	}()
 	var marker string
 	if err := db.QueryRow("SELECT value FROM service_smoke_marker").Scan(&marker); err != nil || marker != "retained across trial" {
 		t.Fatalf("persisted row after update and restart: %q, %v", marker, err)
@@ -286,7 +298,7 @@ func productionBackendReady(client *http.Client, address, data, wantVersion stri
 	return manifest.BackendID, nil
 }
 
-func productionGet(client *http.Client, url, token string, into any) error {
+func productionGet(client *http.Client, url, token string, into any) (err error) {
 	request, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -298,7 +310,7 @@ func productionGet(client *http.Client, url, token string, into any) error {
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	if response.StatusCode != http.StatusOK {
 		return errors.New(url + " answered " + response.Status)
 	}

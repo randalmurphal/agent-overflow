@@ -39,7 +39,7 @@ func TestProviderItemIndexMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var plan []string
 	for rows.Next() {
 		var id, parent, notused int

@@ -13,7 +13,7 @@ func (s *Store) AgentProjectIDs(agentID string) (_ []string, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	ids := []string{}
 	for rows.Next() {
 		var id string
@@ -40,7 +40,7 @@ func (s *Store) ServedProjects(agentID string) (_ []Project, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	out := []Project{}
 	for rows.Next() {
 		project, err := scanProject(rows)
@@ -64,7 +64,7 @@ func (s *Store) SetAgentProjects(agentID string, all bool, projectIDs []string) 
 	if err != nil {
 		return StandingAgent{}, false, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	result, err := tx.Exec(`UPDATE agents SET all_projects = ? WHERE id = ?`, all, agentID)
 	if err != nil {
 		return StandingAgent{}, false, fmt.Errorf("%s: %w", action, err)

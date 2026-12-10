@@ -23,7 +23,7 @@ import (
 // in-flight turn can't drift past the cutoff.
 //
 // Uses idx_threads_updated for the range scan + ORDER BY.
-func (s *Store) ThreadIDsOlderThan(cutoffMs int64) ([]string, error) {
+func (s *Store) ThreadIDsOlderThan(cutoffMs int64) (_ []string, err error) {
 	rows, err := s.reader().Query(
 		`SELECT id FROM threads WHERE updated_at < ? AND mode <> ?
 			AND NOT EXISTS(SELECT 1 FROM thread_draft_recoveries r WHERE r.thread_id = threads.id)
@@ -35,7 +35,7 @@ func (s *Store) ThreadIDsOlderThan(cutoffMs int64) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads older than %d: %w", cutoffMs, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads older than", &err)
 
 	var ids []string
 	for rows.Next() {

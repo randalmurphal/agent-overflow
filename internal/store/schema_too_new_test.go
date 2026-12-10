@@ -26,7 +26,7 @@ func stampAhead(t *testing.T, path string, migration, watermark int) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeT(t, raw, "raw")
 	if migration > 0 {
 		mustExec(t, raw, `INSERT INTO migration_versions(version, name) VALUES(?, 'from a newer build')`, migration)
 	}
@@ -63,7 +63,7 @@ func TestNewRefusesADatabaseANewerBuildMigrated(t *testing.T) {
 
 			s, err := New(path)
 			if err == nil {
-				s.Close()
+				closeT(t, s, "store")
 				t.Fatal("a database ahead of this build opened")
 			}
 			want := fmt.Sprintf("database is at schema v%d; this build knows v%d; install the newer version", tc.want, known)

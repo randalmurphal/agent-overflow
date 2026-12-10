@@ -672,7 +672,7 @@ type SubagentRecompute struct {
 //
 // A stamp it writes moves to a new generation, so a card accumulator
 // read before it recomputes at its next flush rather than write over it.
-func (s *Store) RecomputeSubagentAggregates(ctx context.Context, threadID string, limit int) (SubagentRecompute, error) {
+func (s *Store) RecomputeSubagentAggregates(ctx context.Context, threadID string, limit int) (_ SubagentRecompute, err error) {
 	if limit <= 0 {
 		return SubagentRecompute{}, fmt.Errorf("store: recompute subagent aggregates for %s: limit %d is not positive", threadID, limit)
 	}
@@ -715,7 +715,7 @@ func (s *Store) RecomputeSubagentAggregates(ctx context.Context, threadID string
 	if err != nil {
 		return SubagentRecompute{}, fmt.Errorf("store: begin subagent recompute write for %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: recompute subagent aggregates", &err)
 	if len(writes) > 0 {
 		if _, err := tx.Exec(bumpSubagentAggregateRevSQL, threadID); err != nil {
 			return SubagentRecompute{}, fmt.Errorf("store: bump history for subagent stamps in %s: %w", threadID, err)
@@ -909,12 +909,12 @@ func (s *Store) RecoverSubagentCards(ctx context.Context) (int, error) {
 
 // markLiveSubagentChainsDirty is RecoverSubagentCards' first step, one
 // transaction: it returns the threads it marked.
-func (s *Store) markLiveSubagentChainsDirty() ([]string, error) {
+func (s *Store) markLiveSubagentChainsDirty() (_ []string, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("store: begin subagent card recovery: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: subagent card recovery", &err)
 	rows, err := tx.Query(liveSubagentAgentsSQL)
 	if err != nil {
 		return nil, fmt.Errorf("store: select running agents: %w", err)

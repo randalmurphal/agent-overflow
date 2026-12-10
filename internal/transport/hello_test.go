@@ -168,7 +168,7 @@ func TestServer_HelloLaunchIDMatchesBootstrapAndChangesOnlyAcrossBoots(t *testin
 		resp := getBootstrap(t, f.srv.Addr())
 		var bootstrap Bootstrap
 		err := json.NewDecoder(resp.Body).Decode(&bootstrap)
-		resp.Body.Close()
+		closeT(t, resp.Body, "resp.Body")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -185,7 +185,7 @@ func TestServer_HelloLaunchIDMatchesBootstrapAndChangesOnlyAcrossBoots(t *testin
 				t.Fatalf("hello identity = (%q, %q), want (same-installation, %q)",
 					hello.BackendID, hello.LaunchID, bootstrap.LaunchID)
 			}
-			conn.CloseNow()
+			closeNowT(t, conn)
 		}
 		previousLaunch = bootstrap.LaunchID
 	}

@@ -17,7 +17,7 @@ func TestMigrationV36PendingBackgroundTaskTerminals(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PRAGMA table_info: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 
 	type col struct {
 		name    string

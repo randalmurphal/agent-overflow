@@ -55,7 +55,7 @@ func TestSpawnMultipleLines(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn cat: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	lines := []string{"first", "second", "third"}
 	for _, l := range lines {
@@ -97,6 +97,18 @@ func TestCloseGraceful(t *testing.T) {
 	}
 }
 
+// killProcess kills p. The leader's exit status is expected, since the
+// kill or the child's own exit ends it, as is the cancellation of a test
+// that ended it through its context; anything else is reported.
+func killProcess(t testing.TB, p *Process) {
+	t.Helper()
+	if err := p.Kill(); err != nil && !errors.Is(err, context.Canceled) {
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+			t.Errorf("kill process: %v", err)
+		}
+	}
+}
+
 func TestKillImmediate(t *testing.T) {
 	ctx := context.Background()
 	// sleep won't exit on stdin close, so Kill is the only way.
@@ -106,7 +118,7 @@ func TestKillImmediate(t *testing.T) {
 	}
 
 	start := time.Now()
-	p.Kill()
+	killProcess(t, p)
 	elapsed := time.Since(start)
 
 	if elapsed > 2*time.Second {
@@ -169,7 +181,7 @@ func TestSetpgid(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn cat: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	// Verify Setpgid was configured by checking the SysProcAttr.
 	if p.cmd.SysProcAttr == nil {
@@ -509,7 +521,11 @@ func TestProviderEventLoggingCapturesInputAndOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer logger.Close()
+	defer func() {
+		if err := logger.Close(); err != nil {
+			t.Errorf("close event logger: %v", err)
+		}
+	}()
 
 	p, err := Spawn(ctx, testLifetime, SpawnConfig{
 		Binary:      "cat",
@@ -520,7 +536,7 @@ func TestProviderEventLoggingCapturesInputAndOutput(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	if err := p.WriteLine([]byte(`{"hello":"world"}`)); err != nil {
 		t.Fatalf("WriteLine: %v", err)
@@ -565,7 +581,11 @@ func TestProviderEventLoggingUsesRedactor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewLogger: %v", err)
 	}
-	defer logger.Close()
+	defer func() {
+		if err := logger.Close(); err != nil {
+			t.Errorf("close event logger: %v", err)
+		}
+	}()
 
 	p, err := Spawn(ctx, testLifetime, SpawnConfig{
 		Binary:      "cat",
@@ -579,7 +599,7 @@ func TestProviderEventLoggingUsesRedactor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	if err := p.WriteLine([]byte(`{"token":"secret-token"}`)); err != nil {
 		t.Fatalf("WriteLine: %v", err)
@@ -618,7 +638,7 @@ func TestReadLineReturnsCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	if err := p.WriteLine([]byte("first")); err != nil {
 		t.Fatalf("write: %v", err)
@@ -838,8 +858,14 @@ func TestIsClosedPipeErr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	defer w.Close()
-	r.Close()
+	defer func() {
+		if err := w.Close(); err != nil {
+			t.Errorf("close pipe writer: %v", err)
+		}
+	}()
+	if err := r.Close(); err != nil {
+		t.Fatalf("close pipe reader: %v", err)
+	}
 	if _, readErr := r.Read(make([]byte, 8)); !isClosedPipeErr(readErr) {
 		t.Fatalf("read on closed pipe: isClosedPipeErr(%v) = false, want true", readErr)
 	}
@@ -850,8 +876,14 @@ func TestIsClosedPipeErr(t *testing.T) {
 	if err != nil {
 		t.Fatalf("pipe: %v", err)
 	}
-	defer epipeW.Close()
-	epipeR.Close()
+	defer func() {
+		if err := epipeW.Close(); err != nil {
+			t.Errorf("close broken pipe writer: %v", err)
+		}
+	}()
+	if err := epipeR.Close(); err != nil {
+		t.Fatalf("close broken pipe reader: %v", err)
+	}
 	if _, writeErr := epipeW.Write([]byte("x")); !isClosedPipeErr(writeErr) {
 		t.Fatalf("write to broken pipe: isClosedPipeErr(%v) = false, want true", writeErr)
 	}
@@ -905,7 +937,7 @@ func TestCloseEscalatesToKillWhenTermIsIgnored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 	waitForScriptReady(t, p)
 
 	start := time.Now()
@@ -1047,7 +1079,7 @@ func TestReadLineJustUnderCapSucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn under-cap emitter: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	line, err := p.ReadLine()
 	if err != nil {
@@ -1073,7 +1105,7 @@ func TestReadLineManyUnderCap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("spawn many-lines emitter: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 
 	for i := 0; i < 50; i++ {
 		line, err := p.ReadLine()
@@ -1232,7 +1264,7 @@ func TestGracefulCancelSignalsTermBeforeKilling(t *testing.T) {
 		cancel()
 		t.Fatalf("spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 	waitForScriptReady(t, p)
 
 	cancel()
@@ -1275,7 +1307,7 @@ func TestGracefulCancelEscalatesToKillWhenTermIsIgnored(t *testing.T) {
 		cancel()
 		t.Fatalf("spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 	waitForScriptReady(t, p)
 
 	cancel()
@@ -1307,7 +1339,7 @@ func TestSpawnWithoutGracefulCancelKillsImmediately(t *testing.T) {
 		cancel()
 		t.Fatalf("spawn: %v", err)
 	}
-	defer p.Kill()
+	defer killProcess(t, p)
 	waitForScriptReady(t, p)
 
 	cancel()

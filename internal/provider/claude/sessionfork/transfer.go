@@ -21,7 +21,7 @@ import (
 // search every projects directory for --resume UUID, even with a different cwd.
 // On installation the app also relocates into the destination workspace's slug
 // through RelocateSession, preserving compatibility with older native clients.
-func TransferFiles(ctx context.Context, projectsDir, sessionID, workspace string) ([]transferfiles.Source, error) {
+func TransferFiles(ctx context.Context, projectsDir, sessionID, workspace string) (_ []transferfiles.Source, err error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -41,7 +41,7 @@ func TransferFiles(ctx context.Context, projectsDir, sessionID, workspace string
 	if err != nil {
 		return nil, err
 	}
-	defer root.Close()
+	defer closeInto(root, "projects directory", &err)
 	info, err := root.Lstat(filepath.FromSlash(relative))
 	if err != nil {
 		return nil, err

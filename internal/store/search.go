@@ -332,7 +332,7 @@ func threadFindChanged(q sqlQueryer, threadID, filter string, filterArgs []any, 
 // fan-out. Most-recently-active threads first. paused is the assistants
 // filter (assistantHiddenSQL): a thread under an assistant is no hit while
 // assistants are off.
-func searchTitleHits(q sqlQueryer, pattern, paused string, limit int) ([]ThreadMessageHit, error) {
+func searchTitleHits(q sqlQueryer, pattern, paused string, limit int) (_ []ThreadMessageHit, err error) {
 	rows, err := q.Query(`
 		SELECT id, title, provider, ownership_epoch
 		FROM owned_threads
@@ -344,7 +344,7 @@ func searchTitleHits(q sqlQueryer, pattern, paused string, limit int) ([]ThreadM
 	if err != nil {
 		return nil, fmt.Errorf("store: search thread titles: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: search thread titles", &err)
 
 	var hits []ThreadMessageHit
 	for rows.Next() {

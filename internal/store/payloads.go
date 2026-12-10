@@ -328,12 +328,12 @@ func payloadLengthsQ(q sqlQueryer, threadID, id string) (int, int, error) {
 // handle "no row yet" by creating the item+payload pair first
 // (InsertItemWithPayload / AppendItemWithPayload / UpsertItem); this
 // method only handles the append path.
-func (s *Store) AppendPayloadData(threadID, id string, delta []byte, meta string, createdAt int64) error {
+func (s *Store) AppendPayloadData(threadID, id string, delta []byte, meta string, createdAt int64) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin append payload data %s: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: append payload data", &err)
 
 	if err := appendPayloadDataTx(tx, threadID, id, delta, meta, true, createdAt); err != nil {
 		return err
@@ -415,12 +415,12 @@ func appendPayloadDataTx(tx *sql.Tx, threadID, id string, delta []byte, meta str
 //
 // threadID names the thread whose history_rev this advances — see
 // AppendPayloadData.
-func (s *Store) ReplacePayloadData(threadID, id string, data []byte, meta string, createdAt int64) error {
+func (s *Store) ReplacePayloadData(threadID, id string, data []byte, meta string, createdAt int64) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin replace payload data %s: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: replace payload data", &err)
 	label := fmt.Sprintf("store: replace payload data %s", id)
 	if err := requireMutablePayloadTx(tx, threadID, id, label); err != nil {
 		return err
@@ -470,13 +470,13 @@ func (s *Store) ReplacePayloadData(threadID, id string, data []byte, meta string
 // a bare statement.
 //
 // Returns sql.ErrNoRows (wrapped) if no payload matches id.
-func (s *Store) UpdatePayloadMeta(threadID, id, meta string) error {
+func (s *Store) UpdatePayloadMeta(threadID, id, meta string) (err error) {
 	label := fmt.Sprintf("store: update payload meta %s", id)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin update payload meta %s: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update payload meta", &err)
 	if err := requireMutablePayloadTx(tx, threadID, id, label); err != nil {
 		return err
 	}
@@ -521,13 +521,13 @@ func (s *Store) UpdatePayloadMeta(threadID, id, meta string) error {
 // Returns sql.ErrNoRows (wrapped) if no payload matches id — the
 // span worker racing a thread deletion hits this and treats it as a
 // benign drop.
-func (s *Store) UpdatePayloadSpans(threadID, id, previewSpans, spans string) error {
+func (s *Store) UpdatePayloadSpans(threadID, id, previewSpans, spans string) (err error) {
 	label := fmt.Sprintf("store: update payload spans %s", id)
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin update payload spans %s: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update payload spans", &err)
 	// Spans are a cache of the payload's content, so they are written where
 	// the content lives: a pointer fork's inherited payload gets its spans
 	// on the ancestor's row, and every fork that reads it sees them.

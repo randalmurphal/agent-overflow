@@ -431,7 +431,7 @@ func (s *Store) CreateThreadAndRead(t Thread) (Thread, error) {
 	return s.createThread(t, true)
 }
 
-func (s *Store) createThread(t Thread, readBack bool) (Thread, error) {
+func (s *Store) createThread(t Thread, readBack bool) (_ Thread, err error) {
 	prepared, lastReadAtArg, err := prepareThreadForCreate(t)
 	if err != nil {
 		return Thread{}, err
@@ -443,7 +443,7 @@ func (s *Store) createThread(t Thread, readBack bool) (Thread, error) {
 	if err != nil {
 		return Thread{}, fmt.Errorf("store: begin create thread: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: create thread", &err)
 	if err := insertThread(tx, prepared, lastReadAtArg); err != nil {
 		return Thread{}, fmt.Errorf("store: create thread: %w", err)
 	}
@@ -710,12 +710,12 @@ func (s *Store) ThreadExists(id string) (bool, error) {
 	return true, nil
 }
 
-func (s *Store) ListThreads() ([]Thread, error) {
+func (s *Store) ListThreads() (_ []Thread, err error) {
 	rows, err := s.reader().Query(listThreadsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads", &err)
 	return scanThreads(rows, 64, "store: scan thread row")
 }
 
@@ -727,12 +727,12 @@ func (s *Store) ListThreads() ([]Thread, error) {
 // included: they are first-class sidebar fixtures that never carry items or
 // drafts, so the item/draft gates would otherwise hide them. A hidden-mode
 // or owned thread is never listed (catalogThreadClause).
-func (s *Store) ListThreadsWithItems() ([]Thread, error) {
+func (s *Store) ListThreadsWithItems() (_ []Thread, err error) {
 	rows, err := s.reader().Query(listThreadsWithItemsQuery())
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads with items: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads", &err)
 	return scanThreads(rows, 64, "store: scan thread row")
 }
 
@@ -741,25 +741,25 @@ func (s *Store) ListThreadsWithItems() ([]Thread, error) {
 // settings panel to surface threads that have been hidden from the sidebar
 // so the user can unarchive or permanently delete them; an archived owned
 // thread is its owner's to show.
-func (s *Store) ListArchivedThreads() ([]Thread, error) {
+func (s *Store) ListArchivedThreads() (_ []Thread, err error) {
 	rows, err := s.reader().Query(listArchivedThreadsQuery())
 	if err != nil {
 		return nil, fmt.Errorf("store: list archived threads: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list archived threads", &err)
 	return scanThreads(rows, 32, "store: scan archived thread row")
 }
 
 // ListThreadsByProject returns all non-archived threads belonging to a
 // project, newest-touched first. Used by the sidebar to render the threads
 // nested under a project row.
-func (s *Store) ListThreadsByProject(projectID string) ([]Thread, error) {
+func (s *Store) ListThreadsByProject(projectID string) (_ []Thread, err error) {
 	query, args := listProjectThreadsQuery(projectID)
 	rows, err := s.reader().Query(query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads for project %s: %w", projectID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads", &err)
 	return scanThreads(rows, 32, "store: scan project thread row")
 }
 
@@ -834,12 +834,12 @@ func (s *Store) queryThreadWorkspaceRefs(query string, args ...any) (refs []Thre
 // `threadapp.UpdateBranch`, which resolves each spelling against the
 // directory it is about to re-branch so `UpdateBranchForWorkspace` can stay
 // an exact match. Distinct spellings number the workspaces, not the threads.
-func (s *Store) ListThreadWorkspacePaths() ([]string, error) {
+func (s *Store) ListThreadWorkspacePaths() (_ []string, err error) {
 	rows, err := s.reader().Query(`SELECT DISTINCT workspace_path FROM threads WHERE workspace_path != ''`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list thread workspace paths: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list thread workspace paths", &err)
 
 	var paths []string
 	for rows.Next() {
@@ -967,8 +967,8 @@ func updateThreadArgs(t Thread) []any {
 // an assistant's invariants as the narrow writers do: the title of its
 // current thread is its name (checkAssistantTitleTx), and that thread stays
 // in its home (ErrAssistantThreadNotInHome).
-func (s *Store) UpdateThread(t Thread) error {
-	t, err := normalizeThreadForUpdate(t)
+func (s *Store) UpdateThread(t Thread) (err error) {
+	t, err = normalizeThreadForUpdate(t)
 	if err != nil {
 		return err
 	}
@@ -977,7 +977,7 @@ func (s *Store) UpdateThread(t Thread) error {
 	if err != nil {
 		return fmt.Errorf("store: begin update thread %s: %w", t.ID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update thread", &err)
 	if err := checkAssistantTitleTx(tx, t.ID, t.Title); err != nil {
 		return err
 	}
@@ -1540,12 +1540,12 @@ func (s *Store) SetThreadForkResume(threadID, sessionRef, pendingForkRef, pinned
 // triage at user_text persist, turn settle, and approval / user-input
 // request creation.
 
-func (s *Store) UpdateTitle(threadID, title string) error {
+func (s *Store) UpdateTitle(threadID, title string) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin update title for %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update title", &err)
 	if err := updateTitleTx(tx, threadID, title); err != nil {
 		return err
 	}
@@ -1581,7 +1581,7 @@ func (s *Store) UpdateProviderTitle(threadID, title string) (_ bool, err error) 
 	if err != nil {
 		return false, fmt.Errorf("store: begin provider title for %s: %w", threadID, err)
 	}
-	defer rollbackAgentWakeTx(tx, "store: provider title for "+threadID, &err)
+	defer rollbackTx(tx, "store: provider title for "+threadID, &err)
 	var assistant bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM agents WHERE thread_id = ?)`, threadID).Scan(&assistant); err != nil {
 		return false, fmt.Errorf("store: read the assistant of %s: %w", threadID, err)
@@ -1598,12 +1598,12 @@ func (s *Store) UpdateProviderTitle(threadID, title string) (_ bool, err error) 
 	return true, nil
 }
 
-func (s *Store) UpdateTitleIfCurrent(threadID, currentTitle, newTitle string) (bool, error) {
+func (s *Store) UpdateTitleIfCurrent(threadID, currentTitle, newTitle string) (_ bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: compare-and-swap title", &err)
 	if err := checkThreadTransferAccess(tx, threadID); err != nil {
 		var transfer *ThreadTransferError
 		if errors.As(err, &transfer) {
@@ -1879,7 +1879,7 @@ func (s *Store) UpdateContextSettings(threadID string, tokens, standardPercent, 
 // the UPDATE returned, so the rows handed back are exactly the rows written:
 // neither a concurrent writer nor a thread that already sat on this branch
 // can widen the answer.
-func (s *Store) UpdateBranchForWorkspace(spellings []string, branch string) ([]Thread, error) {
+func (s *Store) UpdateBranchForWorkspace(spellings []string, branch string) (_ []Thread, err error) {
 	keys := make([]string, 0, len(spellings))
 	for _, spelling := range spellings {
 		if spelling != "" && !slices.Contains(keys, spelling) {
@@ -1895,7 +1895,7 @@ func (s *Store) UpdateBranchForWorkspace(spellings []string, branch string) ([]T
 	if err != nil {
 		return nil, fmt.Errorf("store: begin branch write for workspace %s: %w", workspacePath, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update branch", &err)
 
 	value := nilIfEmpty(branch)
 	args := make([]any, 0, len(keys)+2)
@@ -1917,16 +1917,16 @@ func (s *Store) UpdateBranchForWorkspace(spellings []string, branch string) ([]T
 	for updated.Next() {
 		var id string
 		if err := updated.Scan(&id); err != nil {
-			updated.Close()
-			return nil, fmt.Errorf("store: scan updated branch row in %s: %w", workspacePath, err)
+			return nil, errors.Join(fmt.Errorf("store: scan updated branch row in %s: %w", workspacePath, err), updated.Close())
 		}
 		ids = append(ids, id)
 	}
 	if err := updated.Err(); err != nil {
-		updated.Close()
-		return nil, fmt.Errorf("store: iterate updated branch rows in %s: %w", workspacePath, err)
+		return nil, errors.Join(fmt.Errorf("store: iterate updated branch rows in %s: %w", workspacePath, err), updated.Close())
 	}
-	updated.Close()
+	if err := updated.Close(); err != nil {
+		return nil, fmt.Errorf("store: close updated branch rows in %s: %w", workspacePath, err)
+	}
 
 	if len(ids) == 0 {
 		if err := tx.Commit(); err != nil {
@@ -1968,7 +1968,7 @@ func scanThreadQuery(tx *sql.Tx, query string, args ...any) ([]Thread, error) {
 	return threads, nil
 }
 
-func listThreadsByIDTx(tx *sql.Tx, ids []string) ([]Thread, error) {
+func listThreadsByIDTx(tx *sql.Tx, ids []string) (_ []Thread, err error) {
 	placeholders := make([]string, len(ids))
 	args := make([]any, len(ids))
 	for i, id := range ids {
@@ -1982,7 +1982,7 @@ func listThreadsByIDTx(tx *sql.Tx, ids []string) ([]Thread, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads by id", &err)
 
 	threads := make([]Thread, 0, len(ids))
 	for rows.Next() {

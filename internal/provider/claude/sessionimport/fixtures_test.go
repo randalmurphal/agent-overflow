@@ -16,6 +16,14 @@ import (
 
 // writeJSONL writes lines (each a map or a raw string) as a JSONL file,
 // creating parent directories.
+// closeLoaded closes a loaded session and reports a failed close.
+func closeLoaded(t testing.TB, loaded *LoadedSession) {
+	t.Helper()
+	if err := loaded.Close(); err != nil {
+		t.Errorf("close loaded session: %v", err)
+	}
+}
+
 func writeJSONL(t *testing.T, path string, lines ...any) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

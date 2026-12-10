@@ -273,7 +273,7 @@ func (m *Manager) usageTransaction(
 		case codexErr != nil:
 			probeErr = codexErr
 		case len(snapshot.Limits) == 0:
-			probeErr = errors.New("Codex did not return usage limits")
+			probeErr = errors.New("Codex did not return usage limits") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		refresh.readingComplete = probeErr == nil
 		// What the CLI rotated in the temporary home is settled whatever the

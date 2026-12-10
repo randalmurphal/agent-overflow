@@ -56,14 +56,14 @@ func scanThreadGroup(scanner interface{ Scan(...any) error }) (ThreadGroup, erro
 // once beside ListThreads and buckets by project itself, so there is no
 // per-project read: the table holds one row per user-created group, not
 // one per thread.
-func (s *Store) ListThreadGroups() ([]ThreadGroup, error) {
+func (s *Store) ListThreadGroups() (_ []ThreadGroup, err error) {
 	rows, err := s.reader().Query(
 		`SELECT ` + threadGroupColumns + ` FROM thread_groups ORDER BY project_id, created_at, id`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list thread groups: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list thread groups", &err)
 
 	out := []ThreadGroup{}
 	for rows.Next() {
@@ -219,12 +219,12 @@ func (s *Store) RenameThreadGroup(id, name string) error {
 // members are ungrouped in the same transaction before the group row goes:
 // the placement CHECK would refuse the FK's ON DELETE SET NULL on a row
 // still grouped. No thread is deleted.
-func (s *Store) DeleteThreadGroup(id string) ([]Thread, error) {
+func (s *Store) DeleteThreadGroup(id string) (_ []Thread, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("store: begin delete thread group %s: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: delete thread group", &err)
 
 	members, err := queryIDs(tx,
 		`UPDATE threads SET pinned_at = NULL, pin_group = NULL, group_id = NULL, placement = 'standalone'
@@ -281,12 +281,12 @@ func (s *Store) DeleteThreadGroup(id string) ([]Thread, error) {
 //
 // Each row comes back with how the move took it across the sidebar
 // listing (ThreadMove): an owned worker moved into a group joins it.
-func (s *Store) SetThreadGroup(threadIDs []string, groupID string) ([]ThreadMove, error) {
+func (s *Store) SetThreadGroup(threadIDs []string, groupID string) (_ []ThreadMove, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, fmt.Errorf("store: begin thread group move: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: thread group move", &err)
 
 	ids := uniqueNonEmptyStrings(threadIDs)
 	before, err := threadsListedTx(tx, ids)

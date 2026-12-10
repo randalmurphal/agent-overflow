@@ -5,6 +5,7 @@ package shellenv
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -261,7 +262,13 @@ func TestProbe_InBackgroundProcessGroupCompletes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("start the helper on a terminal: %v", err)
 	}
-	defer terminal.Close()
+	// The test closes the terminal once the helper exits; this covers an
+	// earlier failure.
+	defer func() {
+		if err := terminal.Close(); err != nil && !errors.Is(err, os.ErrClosed) {
+			t.Errorf("close terminal: %v", err)
+		}
+	}()
 	var output bytes.Buffer
 	copied := make(chan struct{})
 	go func() {
@@ -276,7 +283,9 @@ func TestProbe_InBackgroundProcessGroupCompletes(t *testing.T) {
 		_ = cmd.Process.Kill()
 		t.Fatal("the terminal helper did not exit")
 	}
-	terminal.Close()
+	if err := terminal.Close(); err != nil {
+		t.Errorf("close terminal: %v", err)
+	}
 	<-copied
 	if err != nil {
 		t.Fatalf("helper failed: %v\n%s", err, output.String())

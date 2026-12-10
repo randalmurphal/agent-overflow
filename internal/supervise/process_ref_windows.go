@@ -15,7 +15,7 @@ import (
 
 // waitForExit holds one handle from the start-time check to the end of the
 // wait, so the process it waits on is the one it checked.
-func waitForExit(ctx context.Context, r ProcessRef, timeout time.Duration) error {
+func waitForExit(ctx context.Context, r ProcessRef, timeout time.Duration) (err error) {
 	h, err := windows.OpenProcess(windows.SYNCHRONIZE|windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(r.PID))
 	if err != nil {
 		if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
@@ -23,7 +23,11 @@ func waitForExit(ctx context.Context, r ProcessRef, timeout time.Duration) error
 		}
 		return fmt.Errorf("open process %d: %w", r.PID, err)
 	}
-	defer windows.CloseHandle(h)
+	defer func() {
+		if cerr := windows.CloseHandle(h); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close process %d: %w", r.PID, cerr))
+		}
+	}()
 	start, alive, err := instanceinfo.HandleStart(r.PID, h)
 	if err != nil {
 		return err

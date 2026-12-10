@@ -35,8 +35,8 @@ func normalizeUIStateScope(scope string) (string, error) {
 // GetUIState returns every key/value pair in the scope. A scope with
 // no rows returns an empty, non-nil map — a fresh client simply has
 // no persisted state yet, which is not an error.
-func (s *Store) GetUIState(scope string) (map[string]string, error) {
-	scope, err := normalizeUIStateScope(scope)
+func (s *Store) GetUIState(scope string) (_ map[string]string, err error) {
+	scope, err = normalizeUIStateScope(scope)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +46,7 @@ func (s *Store) GetUIState(scope string) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: get ui state for %q: %w", scope, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: get ui state", &err)
 
 	out := make(map[string]string, 16)
 	for rows.Next() {
@@ -64,8 +64,8 @@ func (s *Store) GetUIState(scope string) (map[string]string, error) {
 
 // SetUIState upserts every entry in one transaction. Empty keys are
 // rejected; an empty entries map is a no-op.
-func (s *Store) SetUIState(scope string, entries map[string]string) error {
-	scope, err := normalizeUIStateScope(scope)
+func (s *Store) SetUIState(scope string, entries map[string]string) (err error) {
+	scope, err = normalizeUIStateScope(scope)
 	if err != nil {
 		return err
 	}
@@ -81,12 +81,7 @@ func (s *Store) SetUIState(scope string, entries map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("store: set ui state for %q: begin: %w", scope, err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
+	defer rollbackTx(tx, fmt.Sprintf("store: set ui state for %q", scope), &err)
 
 	stmt, err := tx.Prepare(
 		`INSERT INTO ui_state (scope, key, value, updated_at)
@@ -98,7 +93,7 @@ func (s *Store) SetUIState(scope string, entries map[string]string) error {
 	if err != nil {
 		return fmt.Errorf("store: set ui state for %q: prepare: %w", scope, err)
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt, fmt.Sprintf("store: set ui state for %q", scope), &err)
 
 	now := nowMillis()
 	for key, value := range entries {
@@ -109,14 +104,13 @@ func (s *Store) SetUIState(scope string, entries map[string]string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: set ui state for %q: commit: %w", scope, err)
 	}
-	committed = true
 	return nil
 }
 
 // DeleteUIState removes the given keys from the scope. Missing keys
 // are a no-op — delete is idempotent.
-func (s *Store) DeleteUIState(scope string, keys []string) error {
-	scope, err := normalizeUIStateScope(scope)
+func (s *Store) DeleteUIState(scope string, keys []string) (err error) {
+	scope, err = normalizeUIStateScope(scope)
 	if err != nil {
 		return err
 	}
@@ -127,18 +121,13 @@ func (s *Store) DeleteUIState(scope string, keys []string) error {
 	if err != nil {
 		return fmt.Errorf("store: delete ui state for %q: begin: %w", scope, err)
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			_ = tx.Rollback()
-		}
-	}()
+	defer rollbackTx(tx, fmt.Sprintf("store: delete ui state for %q", scope), &err)
 
 	stmt, err := tx.Prepare(`DELETE FROM ui_state WHERE scope = ? AND key = ?`)
 	if err != nil {
 		return fmt.Errorf("store: delete ui state for %q: prepare: %w", scope, err)
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt, fmt.Sprintf("store: delete ui state for %q", scope), &err)
 
 	for _, key := range keys {
 		if _, err := stmt.Exec(scope, key); err != nil {
@@ -148,7 +137,6 @@ func (s *Store) DeleteUIState(scope string, keys []string) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("store: delete ui state for %q: commit: %w", scope, err)
 	}
-	committed = true
 	return nil
 }
 

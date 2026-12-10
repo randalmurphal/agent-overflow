@@ -135,7 +135,7 @@ func (s *Store) resolveTimelineDigest(q sqlQueryer, threadID string, scope *time
 		scope.context.Completion = &anchor
 	}
 	bounds, values := d.filter("items.")
-	pick := func(kind, order string) (string, error) {
+	pick := func(kind, order string) (_ string, err error) {
 		where := "items.parent_id <> '' AND items.parent_id=" + boundText + " AND items.kind=" + boundText + " AND " + bounds
 		args := append([]any{root, kind}, values...)
 		query, args, err := timelineArms(q, threadID, timelineSelection{Columns: timelineIDColumns, KeyFirst: true, Where: where, WhereArgs: args, OrderBy: order, Limit: 1})
@@ -146,7 +146,7 @@ func (s *Store) resolveTimelineDigest(q sqlQueryer, threadID string, scope *time
 		if err != nil {
 			return "", err
 		}
-		defer rows.Close()
+		defer closeRows(rows, "store: resolve timeline digest", &err)
 		var id string
 		var turn, index int
 		if rows.Next() {

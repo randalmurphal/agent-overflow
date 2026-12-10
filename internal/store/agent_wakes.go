@@ -118,7 +118,7 @@ func scanAgentWake(scanner interface{ Scan(...any) error }) (AgentWake, error) {
 }
 
 func collectAgentWakes(rows *sql.Rows, action string) (_ []AgentWake, err error) {
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	var out []AgentWake
 	for rows.Next() {
 		row, err := scanAgentWake(rows)
@@ -131,22 +131,6 @@ func collectAgentWakes(rows *sql.Rows, action string) (_ []AgentWake, err error)
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
 	return out, nil
-}
-
-// closeAgentWakeRows closes a read's rows and joins a failed close into the
-// read's error.
-func closeAgentWakeRows(rows *sql.Rows, action string, result *error) {
-	if err := rows.Close(); err != nil {
-		*result = errors.Join(*result, fmt.Errorf("%s: close rows: %w", action, err))
-	}
-}
-
-// rollbackAgentWakeTx ends a transaction its write did not commit and joins a
-// failed rollback into the write's error.
-func rollbackAgentWakeTx(tx *sql.Tx, action string, result *error) {
-	if err := tx.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
-		*result = errors.Join(*result, fmt.Errorf("%s: rollback: %w", action, err))
-	}
 }
 
 func nullableMillis(value int64) any {
@@ -181,7 +165,7 @@ func (s *Store) RegisterAgentWake(w AgentWake) (_ AgentWake, err error) {
 	if err != nil {
 		return AgentWake{}, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 
 	existing, found, err := agentWakeByLabelTx(tx, w.ThreadID, w.Label)
 	if err != nil {
@@ -538,7 +522,7 @@ func (s *Store) CancelAgentWake(threadID, label, kind, outcome string) (_ AgentW
 	if err != nil {
 		return AgentWake{}, false, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	row, found, err := agentWakeByLabelTx(tx, threadID, label)
 	if err != nil {
 		return AgentWake{}, false, fmt.Errorf("%s: %w", action, err)
@@ -569,7 +553,7 @@ func (s *Store) CancelAgentWakesForThread(threadID, kind, outcome string) (_ []s
 	if err != nil {
 		return nil, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	ids, err := func() (_ []string, err error) {
 		rows, err := tx.Query(`UPDATE agent_wakes SET state = 'cancelled', next_at = NULL, last_outcome = ?,
 			    last_output = '', last_stderr = ''
@@ -578,7 +562,7 @@ func (s *Store) CancelAgentWakesForThread(threadID, kind, outcome string) (_ []s
 		if err != nil {
 			return nil, err
 		}
-		defer closeAgentWakeRows(rows, action, &err)
+		defer closeRows(rows, action, &err)
 		var ids []string
 		for rows.Next() {
 			var id string
@@ -660,7 +644,7 @@ func (s *Store) QueueAgentWake(item FlushQueueItem, sendIDPrefix string, ahead i
 		return fmt.Errorf("%s: begin: %w", action, err)
 	}
 	defer release()
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	var pending int
 	if err := tx.QueryRow(`SELECT COUNT(*) FROM flush_queue_items
 		WHERE thread_id = ? AND substr(send_id, 1, ?) = ?`,

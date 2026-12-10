@@ -320,7 +320,7 @@ func windowDigestRowsTx(
 	oldest, newest TimelineCursor,
 	limit int,
 	scope timelineScope,
-) ([]WindowDigestRow, error) {
+) (_ []WindowDigestRow, err error) {
 	if limit <= 0 || limit > MaxHeldWindowItems+1 {
 		return nil, fmt.Errorf(
 			"store: held window row limit %d for %s is outside 1..%d",
@@ -355,7 +355,7 @@ func windowDigestRowsTx(
 	if err != nil {
 		return nil, fmt.Errorf("store: read held window rows for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: held window row limit", &err)
 
 	out := make([]WindowDigestRow, 0, limit)
 	for rows.Next() {

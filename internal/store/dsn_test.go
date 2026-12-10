@@ -114,14 +114,14 @@ func TestPageCachesStayWithinTheirBudget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer writer.Close()
+	defer closeT(t, writer, "writer")
 	conns := []*sql.Conn{writer}
 	for range readPoolConns {
 		conn, err := s.read.Conn(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.Close()
+		defer closeT(t, conn, "conn")
 		var n int
 		if err := conn.QueryRowContext(ctx, `SELECT sum(length(b)) FROM zz_pages`).Scan(&n); err != nil {
 			t.Fatal(err)
@@ -188,7 +188,7 @@ func TestVerifyConnPragmasRejectsAPragmaThatDidNotApply(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	defer db.Close()
+	defer closeT(t, db, "db")
 
 	err = verifyConnPragmas(db, []connPragma{{name: "foreign_keys", dsnValue: "1", want: 1}})
 	if err == nil {
@@ -234,7 +234,7 @@ func TestTruncateCheckpointShrinksTheWALFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 
 	before := growWAL(t, s, dbPath)
 	if before == 0 {
@@ -287,7 +287,7 @@ func TestCloseWaitsForAReadInFlightBeforeTruncating(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open guard: %v", err)
 	}
-	defer guard.Close()
+	defer closeT(t, guard, "guard")
 	if err := guard.Ping(); err != nil {
 		t.Fatalf("guard probe: %v", err)
 	}
@@ -414,7 +414,7 @@ func TestNewTruncatesAWALLeftByAnUngracefulExit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reopen store: %v", err)
 	}
-	defer reopened.Close()
+	defer closeT(t, reopened, "reopened")
 	after := walSize(t, dbPath)
 	if after != 0 {
 		t.Fatalf("WAL = %d bytes after boot, want 0 (stranded at %d)", after, stranded)

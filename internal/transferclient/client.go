@@ -132,13 +132,13 @@ func (c *Client) Cancel(ctx context.Context, secret string) (transferwire.State,
 
 // Chunk makes ONE attempt. The coordinator reads the durable offset after an
 // unknown outcome; this client never assumes a failed response means no write.
-func (c *Client) Chunk(ctx context.Context, offset int64, digest string, data []byte) (transferwire.State, error) {
+func (c *Client) Chunk(ctx context.Context, offset int64, digest string, data []byte) (_ transferwire.State, err error) {
 	size := int64(len(data))
 	if offset < 0 || size < 1 || size > transferwire.MaxChunkBytes || offset > transferwire.MaxUploadBytes-size || !transferwire.ValidDigest(digest) {
 		return transferwire.State{}, &Error{Code: "invalid_chunk"}
 	}
 	input := &chunkBody{reader: bytes.NewReader(data)}
-	defer input.Close()
+	defer func() { err = errors.Join(err, input.Close()) }()
 	return c.call(ctx, "chunk", http.MethodPut, map[string]string{
 		transferwire.OffsetHeader: strconv.FormatInt(offset, 10), transferwire.DigestHeader: digest,
 	}, input, size)
@@ -177,7 +177,7 @@ func (c *Client) control(ctx context.Context, action string, value any) (transfe
 	return c.call(ctx, action, http.MethodPost, nil, bytes.NewReader(body), int64(len(body)))
 }
 
-func (c *Client) call(ctx context.Context, action, method string, headers map[string]string, input io.Reader, size int64) (transferwire.State, error) {
+func (c *Client) call(ctx context.Context, action, method string, headers map[string]string, input io.Reader, size int64) (_ transferwire.State, err error) {
 	request, err := http.NewRequestWithContext(ctx, method, c.offer.Endpoint+transferwire.PathPrefix+c.offer.OperationID+"/"+action, input)
 	if err != nil {
 		return transferwire.State{}, &Error{Code: "invalid_request"}
@@ -201,7 +201,11 @@ func (c *Client) call(ctx context.Context, action, method string, headers map[st
 		}
 		return transferwire.State{}, &Error{Code: code, cause: err}
 	}
-	defer response.Body.Close()
+	defer func() {
+		if cerr := response.Body.Close(); cerr != nil {
+			err = errors.Join(err, &Error{Code: "connection_failed", cause: cerr})
+		}
+	}()
 	if response.StatusCode >= 300 && response.StatusCode < 400 {
 		return transferwire.State{}, &Error{Code: "redirect_refused"}
 	}

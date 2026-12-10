@@ -394,12 +394,16 @@ func explainConfigureError(err error) error {
 	return fmt.Errorf("%w (the user namespace holds no capabilities; on Ubuntu 23.10 and later AppArmor restricts unprivileged user namespaces while kernel.apparmor_restrict_unprivileged_userns is 1)", err)
 }
 
-func configureIsolatedNetwork() error {
+func configureIsolatedNetwork() (err error) {
 	conn, err := rtnetlink.Dial(nil)
 	if err != nil {
 		return fmt.Errorf("open netlink: %w", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if cerr := conn.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("close netlink: %w", cerr))
+		}
+	}()
 	lo, err := net.InterfaceByName("lo")
 	if err != nil {
 		return fmt.Errorf("find loopback: %w", err)

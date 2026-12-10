@@ -328,7 +328,7 @@ func threadHistoryDump(t *testing.T, s *Store, threadID string) string {
 		if err != nil {
 			t.Fatalf("dump %s: %v", label, err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		columns, err := rows.Columns()
 		if err != nil {
 			t.Fatalf("dump %s columns: %v", label, err)

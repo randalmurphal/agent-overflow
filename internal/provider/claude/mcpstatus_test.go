@@ -52,8 +52,8 @@ example-code: podman run --rm -i -v /home/user/example-config.json:/home/guest/e
 		if got.Status != expected {
 			t.Errorf("server %q: status = %q, want %q", got.Name, got.Status, expected)
 		}
-		if got.Key.Provider != mcpstatus.ProviderClaude {
-			t.Errorf("server %q: provider = %q, want %q", got.Name, got.Key.Provider, mcpstatus.ProviderClaude)
+		if got.Provider != mcpstatus.ProviderClaude {
+			t.Errorf("server %q: provider = %q, want %q", got.Name, got.Provider, mcpstatus.ProviderClaude)
 		}
 		if got.Source != mcpstatus.SourceEphemeralFetch {
 			t.Errorf("server %q: source = %q, want %q", got.Name, got.Source, mcpstatus.SourceEphemeralFetch)

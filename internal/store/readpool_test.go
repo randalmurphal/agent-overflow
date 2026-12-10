@@ -39,7 +39,7 @@ func TestReadPoolDisabledForMemoryStore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new store: %v", err)
 	}
-	defer s.Close()
+	defer closeT(t, s, "store")
 	if s.read != nil {
 		t.Fatal(":memory: store must not open a read pool (a second open is a different database)")
 	}

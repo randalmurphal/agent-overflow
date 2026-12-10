@@ -254,13 +254,13 @@ func (s *Store) PasskeyByCredentialID(credentialID []byte) (Passkey, error) {
 // longer answers to. Such a credential can never assert again, and hiding
 // it would leave a person looking at an entry in their own authenticator
 // with nothing here to remove.
-func (s *Store) ListPasskeysForUser(userID string) ([]Passkey, error) {
+func (s *Store) ListPasskeysForUser(userID string) (_ []Passkey, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+passkeyColumns+` FROM passkeys WHERE user_id = ? ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list passkeys: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list passkeys", &err)
 	var out []Passkey
 	for rows.Next() {
 		passkey, err := scanPasskey(rows)

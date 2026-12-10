@@ -90,10 +90,7 @@ func TestTerm_WriteAndReadRoundTrip(t *testing.T) {
 	waitfor.Until(t, "terminal condition", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		if strings.Contains(captured.String(), "hi there") {
-			return true
-		}
-		return false
+		return strings.Contains(captured.String(), "hi there")
 	})
 }
 

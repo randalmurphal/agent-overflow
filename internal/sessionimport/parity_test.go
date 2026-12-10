@@ -297,12 +297,12 @@ func TestImportBuildIsDeterministic(t *testing.T) {
 				if err != nil {
 					t.Fatalf("open second handle: %v", err)
 				}
-				defer raw.Close()
+				defer closeT(t, raw, "second handle")
 				rows, err := raw.Query(`SELECT chunk_id FROM thread_import_chunks WHERE thread_id = ? ORDER BY chunk_order`, thread.ID)
 				if err != nil {
 					t.Fatalf("read chunk ids: %v", err)
 				}
-				defer rows.Close()
+				defer closeT(t, rows, "chunk rows")
 				var chunks []string
 				for rows.Next() {
 					var id string

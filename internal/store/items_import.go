@@ -56,7 +56,7 @@ type ImportBatch struct {
 // unread, which is the opposite of what the original timestamps say.
 // Item timestamps are likewise written verbatim — applyItemDefaults only
 // fills zeros, and imported rows always carry the provider's own.
-func (s *Store) ApplyImportBatch(threadID string, batch ImportBatch) error {
+func (s *Store) ApplyImportBatch(threadID string, batch ImportBatch) (err error) {
 	if threadID == "" {
 		return fmt.Errorf("store: apply import batch: thread id is required")
 	}
@@ -69,7 +69,7 @@ func (s *Store) ApplyImportBatch(threadID string, batch ImportBatch) error {
 	if err != nil {
 		return fmt.Errorf("store: begin import batch tx for thread %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: apply import batch", &err)
 
 	// Turns and usage are small prepared-statement loops. Payloads and items
 	// use bounded multi-row INSERTs below: large branched transcripts can carry
@@ -174,7 +174,7 @@ func finishImportItemHistoryTx(tx *sql.Tx, threadID string, rowCount int) error 
 // importTurnsTx inserts the batch's turns. Turns are born with a NULL
 // completed_at and their completions arrive next; see turnState in
 // internal/sessionimport for why none may survive the batch that way.
-func importTurnsTx(tx *sql.Tx, threadID string, turns []Turn) error {
+func importTurnsTx(tx *sql.Tx, threadID string, turns []Turn) (err error) {
 	if len(turns) == 0 {
 		return nil
 	}
@@ -185,7 +185,7 @@ func importTurnsTx(tx *sql.Tx, threadID string, turns []Turn) error {
 	if err != nil {
 		return fmt.Errorf("store: import turn prepare for thread %s: %w", threadID, err)
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt, "store: import turns into thread "+threadID, &err)
 
 	for _, turn := range turns {
 		if turn.TurnID == "" {
@@ -204,7 +204,7 @@ func importTurnsTx(tx *sql.Tx, threadID string, turns []Turn) error {
 // inserts, because a refresh settles a turn an earlier import wrote — which
 // is also why a completion that matched no row is an error rather than a
 // silent no-op.
-func importTurnCompletionsTx(tx *sql.Tx, threadID string, completions []TurnCompletion) error {
+func importTurnCompletionsTx(tx *sql.Tx, threadID string, completions []TurnCompletion) (err error) {
 	if len(completions) == 0 {
 		return nil
 	}
@@ -219,7 +219,7 @@ func importTurnCompletionsTx(tx *sql.Tx, threadID string, completions []TurnComp
 	if err != nil {
 		return fmt.Errorf("store: import turn completion prepare for thread %s: %w", threadID, err)
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt, "store: import turn completions into thread "+threadID, &err)
 
 	for _, completion := range completions {
 		if completion.TurnID == "" {
@@ -254,7 +254,7 @@ func execImportInsertChunks[T any](
 	argsFor func(T) []any,
 	labelFor func(T) string,
 	kind string,
-) error {
+) (err error) {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -263,12 +263,11 @@ func execImportInsertChunks[T any](
 	fullQuery := importInsertQuery(prefix, values, fullChunkRows)
 	var fullStmt *sql.Stmt
 	if len(rows) > importRowsPerInsert {
-		var err error
 		fullStmt, err = tx.Prepare(fullQuery)
 		if err != nil {
 			return fmt.Errorf("store: prepare import %s chunks: %w", kind, err)
 		}
-		defer fullStmt.Close()
+		defer closeStmt(fullStmt, "store: import "+kind+" chunks", &err)
 	}
 
 	for start := 0; start < len(rows); start += importRowsPerInsert {

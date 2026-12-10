@@ -139,41 +139,55 @@ func RemoveSessionTranscript(jsonlPath string) error {
 // copyFile streams src to dst via a temp file in dst's directory, fsyncs, and
 // renames into place — never io.ReadAll (session JSONLs run to many MB). perm
 // is applied to the final file.
-func copyFile(src, dst string, perm os.FileMode) error {
+func copyFile(src, dst string, perm os.FileMode) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("sessionfork: open %s: %w", src, err)
 	}
-	defer in.Close()
+	defer closeInto(in, src, &err)
 
 	tmp, err := os.CreateTemp(filepath.Dir(dst), ".relocate-*.tmp")
 	if err != nil {
 		return fmt.Errorf("sessionfork: temp for %s: %w", dst, err)
 	}
 	tmpName := tmp.Name()
-	cleanup := func() { tmp.Close(); _ = os.Remove(tmpName) }
+	cleanup := func(cause error) error {
+		closeInto(tmp, tmpName, &cause)
+		return removePartial(tmpName, cause)
+	}
 
 	if _, err := io.Copy(tmp, in); err != nil {
-		cleanup()
-		return fmt.Errorf("sessionfork: copy %s -> %s: %w", src, dst, err)
+		return cleanup(fmt.Errorf("sessionfork: copy %s -> %s: %w", src, dst, err))
 	}
 	if err := tmp.Sync(); err != nil {
-		cleanup()
-		return fmt.Errorf("sessionfork: fsync %s: %w", tmpName, err)
+		return cleanup(fmt.Errorf("sessionfork: fsync %s: %w", tmpName, err))
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("sessionfork: close %s: %w", tmpName, err)
+		return removePartial(tmpName, fmt.Errorf("sessionfork: close %s: %w", tmpName, err))
 	}
 	if err := os.Chmod(tmpName, perm); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("sessionfork: chmod %s: %w", tmpName, err)
+		return removePartial(tmpName, fmt.Errorf("sessionfork: chmod %s: %w", tmpName, err))
 	}
 	if err := os.Rename(tmpName, dst); err != nil {
-		_ = os.Remove(tmpName)
-		return fmt.Errorf("sessionfork: rename %s -> %s: %w", tmpName, dst, err)
+		return removePartial(tmpName, fmt.Errorf("sessionfork: rename %s -> %s: %w", tmpName, dst, err))
 	}
 	return nil
+}
+
+// closeInto closes c and joins a failure, naming what, into *err.
+func closeInto(c io.Closer, what string, err *error) {
+	if cerr := c.Close(); cerr != nil {
+		*err = errors.Join(*err, fmt.Errorf("sessionfork: close %s: %w", what, cerr))
+	}
+}
+
+// removePartial removes a partially written file after cause and joins a
+// failed removal into the returned error.
+func removePartial(path string, cause error) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return errors.Join(cause, fmt.Errorf("sessionfork: remove partial %s: %w", path, err))
+	}
+	return cause
 }
 
 // copyTree recursively copies a directory tree (used for the <sessionID>/

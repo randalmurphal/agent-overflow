@@ -60,7 +60,11 @@ func TestServesProfilesOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GET heap profile: %v", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
+	}()
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("heap profile status = %d", resp.StatusCode)
 	}
@@ -110,7 +114,9 @@ func TestRefusesAListenerThatDidNotBindLoopback(t *testing.T) {
 		t.Fatalf("error %q does not name the bound address", err)
 	}
 	if conn, dialErr := net.Dial("tcp", inner.Addr().String()); dialErr == nil {
-		conn.Close()
+		if err := conn.Close(); err != nil {
+			t.Errorf("close conn: %v", err)
+		}
 		t.Fatal("the refused listener is still accepting")
 	}
 }

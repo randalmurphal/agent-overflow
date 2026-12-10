@@ -191,7 +191,12 @@ func (g *gateway) handle(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// As above, a canceled inbound context explains a failed close.
+		if err := resp.Body.Close(); err != nil && r.Context().Err() == nil {
+			g.onError(fmt.Errorf("claudetui gateway: close upstream response: %w", err))
+		}
+	}()
 
 	copyHeader(w.Header(), resp.Header)
 	w.WriteHeader(resp.StatusCode)

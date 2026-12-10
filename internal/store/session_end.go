@@ -84,7 +84,7 @@ func endSessionsTx(tx *sql.Tx, end sessionEnd, at int64, devices []string, where
 // scanEndedSessions reads an ending statement's (id, device_id) rows and
 // adds each device to devices once.
 func scanEndedSessions(rows *sql.Rows, devices []string) (ids, _ []string, err error) {
-	defer closeAgentWakeRows(rows, "store: end sessions", &err)
+	defer closeRows(rows, "store: end sessions", &err)
 	ids = []string{}
 	for rows.Next() {
 		var id, device string

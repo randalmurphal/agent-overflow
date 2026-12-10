@@ -299,7 +299,7 @@ func TestRetireToHolderClassifiesEveryThreadReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var refs []string
 	for rows.Next() {
 		var table, column string
@@ -460,7 +460,7 @@ func TestDeleteThreadSearchItemsTakesAnyNumberOfIDs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if err := deleteThreadSearchItemsTx(tx, "T", ids); err != nil {
 		t.Fatal(err)
 	}

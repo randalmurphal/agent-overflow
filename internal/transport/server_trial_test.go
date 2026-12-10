@@ -50,7 +50,7 @@ func TestTrialKeepsEveryClientRouteOutsideTheRollbackBoundary(t *testing.T) {
 				return
 			}
 			_, _ = io.Copy(io.Discard, response.Body)
-			response.Body.Close()
+			closeT(t, response.Body, "response.Body")
 			done <- answer{status: response.StatusCode}
 		}()
 		return done

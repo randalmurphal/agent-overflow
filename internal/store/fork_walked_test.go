@@ -100,7 +100,7 @@ func assertForkWalkParity(t *testing.T, s *Store, threadID, stage string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	stripReadStampsForTest(t, tx, threadID)
 	if _, err := tx.Exec(`INSERT OR IGNORE INTO subagent_aggregate_backfill(thread_id) VALUES (?)`, threadID); err != nil {
 		t.Fatal(err)
@@ -926,7 +926,7 @@ func holderStampRowsForTest(t *testing.T, s *Store, threadID string) map[string]
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	out := map[string]string{}
 	for rows.Next() {
 		var id, row string

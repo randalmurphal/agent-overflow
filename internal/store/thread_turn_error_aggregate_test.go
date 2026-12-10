@@ -267,7 +267,7 @@ func seedImportedChunkThread(t *testing.T, s *Store, thread string, chunks int) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	for i := 0; i < chunks; i++ {
 		chunk := fmt.Sprintf("%s-chunk-%04d", thread, i)
 		for _, stmt := range []struct {

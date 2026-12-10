@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -122,7 +123,7 @@ type fcmError struct {
 // though Google documents it as one possibility: it is also what a
 // malformed payload of OUR OWN gets, and a bug in this package must not
 // unregister every phone the owner has on its way out.
-func (s *FCMSender) Send(ctx context.Context, message Message) error {
+func (s *FCMSender) Send(ctx context.Context, message Message) (err error) {
 	body, err := json.Marshal(fcmRequest{Message: fcmMessage{
 		Token:   message.Token,
 		Data:    message.Data,
@@ -145,7 +146,11 @@ func (s *FCMSender) Send(ctx context.Context, message Message) error {
 	if err != nil {
 		return fmt.Errorf("push: send: %w", err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if cerr := response.Body.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("push: close the send response: %w", cerr))
+		}
+	}()
 	if response.StatusCode == http.StatusOK {
 		// The answer names the message id and nothing this side needs.
 		_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxErrorBody))

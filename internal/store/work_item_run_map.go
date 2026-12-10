@@ -107,7 +107,7 @@ type WorkItemTreeRead struct {
 // inside it would be a second statement on a connection already streaming one.
 func (s *Store) ReadWorkItemTree(
 	ctx context.Context, rootID string, maxDepth, maxMembers int, visit func(WorkItemTreeRun) error,
-) (WorkItemTreeRead, error) {
+) (_ WorkItemTreeRead, err error) {
 	if rootID == "" {
 		return WorkItemTreeRead{}, fmt.Errorf("store: read work item tree: empty root id")
 	}
@@ -117,7 +117,7 @@ func (s *Store) ReadWorkItemTree(
 	}
 	// Read-only: the read pool's connections carry query_only(1), and nothing
 	// here writes. Rollback is the whole cleanup.
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: read work item tree", &err)
 
 	if err := scanWorkItemTreeRuns(tx, rootID, maxDepth, maxMembers, visit); err != nil {
 		return WorkItemTreeRead{}, err
@@ -147,7 +147,7 @@ func (s *Store) ReadWorkItemTree(
 // has two writers and three readers, and every listing that carried it would
 // pay for a value almost every run holds as 0. A run with nothing armed is
 // absent from the result, not a zero row.
-func listWorkItemTreeAutoResumes(q sqlQueryer, rootID string) ([]WorkItemAutoResume, error) {
+func listWorkItemTreeAutoResumes(q sqlQueryer, rootID string) (_ []WorkItemAutoResume, err error) {
 	if rootID == "" {
 		return nil, fmt.Errorf("store: list work item tree auto resumes: empty root id")
 	}
@@ -160,7 +160,7 @@ func listWorkItemTreeAutoResumes(q sqlQueryer, rootID string) ([]WorkItemAutoRes
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item tree auto resumes %s: %w", rootID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item tree auto resumes", &err)
 	resumes := make([]WorkItemAutoResume, 0)
 	for rows.Next() {
 		var resume WorkItemAutoResume
@@ -178,7 +178,7 @@ func listWorkItemTreeAutoResumes(q sqlQueryer, rootID string) ([]WorkItemAutoRes
 // listWorkItemTreePhaseStatuses returns every attempt of every run in the tree,
 // grouped by run and then in the per-run order `ListWorkItemPhases` uses, so a
 // tree read and a single-run read describe the same timeline.
-func listWorkItemTreePhaseStatuses(q sqlQueryer, rootID string) ([]WorkItemPhaseStatus, error) {
+func listWorkItemTreePhaseStatuses(q sqlQueryer, rootID string) (_ []WorkItemPhaseStatus, err error) {
 	if rootID == "" {
 		return nil, fmt.Errorf("store: list work item tree phase statuses: empty root id")
 	}
@@ -198,7 +198,7 @@ func listWorkItemTreePhaseStatuses(q sqlQueryer, rootID string) ([]WorkItemPhase
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item tree phase statuses %s: %w", rootID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item tree phase statuses", &err)
 	statuses := make([]WorkItemPhaseStatus, 0)
 	for rows.Next() {
 		var phase WorkItemPhaseStatus
@@ -221,7 +221,7 @@ func listWorkItemTreePhaseStatuses(q sqlQueryer, rootID string) ([]WorkItemPhase
 // grouped by run and then in `ListWorkItemUnits`' order — phase, attempt,
 // launch index — so a fan-out's columns read left to right in the order the
 // engine expanded them.
-func listWorkItemTreeUnitStatuses(q sqlQueryer, rootID string) ([]WorkItemUnitStatus, error) {
+func listWorkItemTreeUnitStatuses(q sqlQueryer, rootID string) (_ []WorkItemUnitStatus, err error) {
 	if rootID == "" {
 		return nil, fmt.Errorf("store: list work item tree unit statuses: empty root id")
 	}
@@ -236,7 +236,7 @@ func listWorkItemTreeUnitStatuses(q sqlQueryer, rootID string) ([]WorkItemUnitSt
 	if err != nil {
 		return nil, fmt.Errorf("store: list work item tree unit statuses %s: %w", rootID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list work item tree unit statuses", &err)
 	statuses := make([]WorkItemUnitStatus, 0)
 	for rows.Next() {
 		var unit WorkItemUnitStatus

@@ -36,7 +36,7 @@ import (
 // ListThreadsByActivity, and answering it here would hand back the whole
 // table under the name of a lookup. A non-positive limit matches nothing
 // either.
-func (s *Store) ResolveThreadPrefix(prefix string, limit int) ([]Thread, error) {
+func (s *Store) ResolveThreadPrefix(prefix string, limit int) (_ []Thread, err error) {
 	if prefix == "" || limit <= 0 {
 		return nil, nil
 	}
@@ -56,7 +56,7 @@ func (s *Store) ResolveThreadPrefix(prefix string, limit int) ([]Thread, error) 
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve thread prefix %q: %w", prefix, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: resolve thread prefix", &err)
 
 	var threads []Thread
 	for rows.Next() {
@@ -97,7 +97,7 @@ func prefixUpperBound(prefix string) (string, bool) {
 //
 // Ties break on id so LIMIT/OFFSET paging is stable across calls. Kinds and
 // SnippetBudget are ignored; every other filter field applies.
-func (s *Store) ListThreadsByActivity(filter ThreadSearchFilter) ([]Thread, error) {
+func (s *Store) ListThreadsByActivity(filter ThreadSearchFilter) (_ []Thread, err error) {
 	conditions, args, err := filter.threadRowConditions("threads.")
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads by activity: %w", err)
@@ -130,7 +130,7 @@ func (s *Store) ListThreadsByActivity(filter ThreadSearchFilter) ([]Thread, erro
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads by activity: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads", &err)
 
 	var threads []Thread
 	for rows.Next() {
@@ -150,7 +150,7 @@ func (s *Store) ListThreadsByActivity(filter ThreadSearchFilter) ([]Thread, erro
 //
 // An id this computer does not own is simply absent, so the caller matches
 // the result by id rather than by position.
-func (s *Store) ListOwnedThreadsByID(ids []string) ([]Thread, error) {
+func (s *Store) ListOwnedThreadsByID(ids []string) (_ []Thread, err error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
@@ -163,7 +163,7 @@ func (s *Store) ListOwnedThreadsByID(ids []string) ([]Thread, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list threads by id: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list threads", &err)
 
 	var threads []Thread
 	for rows.Next() {
@@ -235,7 +235,7 @@ var threadLastMessageSQL = func() string {
 // statement, keyed by thread id. A thread with none is absent. A non-empty
 // cutAt ends each text before its first occurrence, before the tail is
 // taken.
-func (s *Store) ListThreadLastMessages(threadIDs []string, cutAt string) (map[string]ThreadLastMessage, error) {
+func (s *Store) ListThreadLastMessages(threadIDs []string, cutAt string) (_ map[string]ThreadLastMessage, err error) {
 	out := make(map[string]ThreadLastMessage, len(threadIDs))
 	if len(threadIDs) == 0 {
 		return out, nil
@@ -248,7 +248,7 @@ func (s *Store) ListThreadLastMessages(threadIDs []string, cutAt string) (map[st
 	if err != nil {
 		return nil, fmt.Errorf("store: list thread last messages: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: encode thread ids", &err)
 	for rows.Next() {
 		var id string
 		var encoded sql.NullString

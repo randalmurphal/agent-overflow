@@ -36,7 +36,11 @@ func TestLsofInUseJudgesBundlesAndExecutables(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer file.Close()
+			defer func() {
+				if err := file.Close(); err != nil {
+					t.Errorf("close %s: %v", tc.open, err)
+				}
+			}()
 			if inUse, err := lsofInUse(t.Context(), tc.path); err != nil || !inUse {
 				t.Fatalf("an open %s: lsofInUse = %v, %v; want true", tc.name, inUse, err)
 			}

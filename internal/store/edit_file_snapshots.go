@@ -21,7 +21,7 @@ const MaxEditFileSnapshotBytes = 4 << 20
 // deleted under the async persist worker surfaces as wrapped
 // sql.ErrNoRows (a benign drop for the caller) instead of a foreign-key
 // violation. Re-persisting the same payload overwrites the row.
-func (s *Store) PutEditFileSnapshot(threadID, payloadID, path, content string, createdAt int64) error {
+func (s *Store) PutEditFileSnapshot(threadID, payloadID, path, content string, createdAt int64) (err error) {
 	if len(content) > MaxEditFileSnapshotBytes {
 		return fmt.Errorf("store: edit file snapshot %s %s: %d bytes exceeds the %d byte capture limit", payloadID, path, len(content), MaxEditFileSnapshotBytes)
 	}
@@ -33,7 +33,7 @@ func (s *Store) PutEditFileSnapshot(threadID, payloadID, path, content string, c
 	if err != nil {
 		return fmt.Errorf("store: begin put edit file snapshot %s %s: %w", payloadID, path, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: edit file snapshot", &err)
 	label := fmt.Sprintf("store: put edit file snapshot %s %s", payloadID, path)
 	// A snapshot is a cache of the edit's content, so it is written where
 	// the payload lives, as UpdatePayloadSpans does: every fork that reads
@@ -129,7 +129,7 @@ func DecompressEditFileSnapshot(blob []byte, take func(n int64) ([]byte, error))
 // readSnapshotInto decompresses a snapshot blob into the buffer take
 // answers for its recorded size (gzip's ISIZE trailer, the length mod 2^32,
 // exact below the capture limit).
-func readSnapshotInto(blob []byte, take func(n int64) ([]byte, error)) (int64, error) {
+func readSnapshotInto(blob []byte, take func(n int64) ([]byte, error)) (_ int64, err error) {
 	if len(blob) < 18 {
 		return 0, errors.New("snapshot is not gzip")
 	}
@@ -141,8 +141,7 @@ func readSnapshotInto(blob []byte, take func(n int64) ([]byte, error)) (int64, e
 	if err != nil {
 		return 0, err
 	}
-	// Closing a gzip.Reader releases nothing the read below has not checked.
-	defer func() { _ = zr.Close() }()
+	defer closeSnapshotReader(zr, &err)
 	var buf []byte
 	if size > 0 {
 		if buf, err = take(size); err != nil {
@@ -171,12 +170,12 @@ func gzipSnapshotContent(content string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func gunzipSnapshotContent(blob []byte) (string, error) {
+func gunzipSnapshotContent(blob []byte) (_ string, err error) {
 	zr, err := gzip.NewReader(bytes.NewReader(blob))
 	if err != nil {
 		return "", err
 	}
-	defer zr.Close()
+	defer closeSnapshotReader(zr, &err)
 	content, err := io.ReadAll(io.LimitReader(zr, MaxEditFileSnapshotBytes+1))
 	if err != nil {
 		return "", err
@@ -185,4 +184,13 @@ func gunzipSnapshotContent(blob []byte) (string, error) {
 		return "", fmt.Errorf("snapshot exceeds %d byte cap", MaxEditFileSnapshotBytes)
 	}
 	return string(content), nil
+}
+
+// closeSnapshotReader closes a snapshot's gzip reader. Close returns the
+// decompressor's sticky read error, which a failed read already reports,
+// so it is kept only when the read succeeded.
+func closeSnapshotReader(zr *gzip.Reader, result *error) {
+	if err := zr.Close(); err != nil && *result == nil {
+		*result = fmt.Errorf("close snapshot reader: %w", err)
+	}
 }

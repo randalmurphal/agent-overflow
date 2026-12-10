@@ -204,8 +204,10 @@ func (s *logStore) create(id string) (*jobLog, error) {
 	}
 	writer := &jobLog{file: file, capacity: s.options.MaxJobBytes, writable: true, options: s.options, checked: time.Now()}
 	if err = writer.saveHeader(); err != nil {
-		file.Close()
-		os.Remove(file.Name())
+		err = errors.Join(err, file.Close())
+		if rerr := os.Remove(file.Name()); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
 		return nil, err
 	}
 	s.active[id] = writer
@@ -298,7 +300,9 @@ func (s *logStore) finish(id string) {
 			writer.lost = true
 			_ = writer.saveHeader()
 		}
-		writer.file.Close()
+		if err := writer.file.Close(); err != nil {
+			log.Printf("remote log close failed: %v", err)
+		}
 		writer.mu.Unlock()
 		delete(s.active, id)
 	}
@@ -315,7 +319,7 @@ func (l *jobLog) info(id string) LogInfo {
 // withLog holds the active writer during reads; settled files are immutable.
 // Holding the store lock also keeps retention from removing a file mid-read on
 // Windows, where unlinking an open file is not portable.
-func (s *logStore) withLog(id string, fn func(*jobLog) error) error {
+func (s *logStore) withLog(id string, fn func(*jobLog) error) (err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if writer := s.active[id]; writer != nil {
@@ -327,7 +331,7 @@ func (s *logStore) withLog(id string, fn func(*jobLog) error) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 	l, err := readSettledHeader(file)
 	if err != nil {
 		return err
@@ -479,8 +483,7 @@ func (m *Manager) OpenSettledLog(ownerID, id string) (*SettledLog, error) {
 	}
 	log, err := readSettledHeader(file)
 	if err != nil {
-		file.Close()
-		return nil, logReadError(err)
+		return nil, logReadError(errors.Join(err, file.Close()))
 	}
 	return &SettledLog{Receipt: receipt, Info: log.info(id), file: file, capacity: log.capacity}, nil
 }

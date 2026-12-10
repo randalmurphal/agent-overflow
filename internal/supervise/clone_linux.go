@@ -25,8 +25,7 @@ func platformCloneFile(in *os.File, destination string) (bool, error) {
 		return false, errors.Join(err, closeErr)
 	}
 	if err := out.Sync(); err != nil {
-		out.Close()
-		return false, err
+		return false, errors.Join(err, out.Close())
 	}
 	return true, out.Close()
 }

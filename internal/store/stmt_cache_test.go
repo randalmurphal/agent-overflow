@@ -330,7 +330,7 @@ func TestStatementCacheFollowsSchemaChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer other.Close()
+	defer closeT(t, other, "other")
 	mustExec(t, other, `CREATE TABLE cache_probe (a INTEGER)`)
 	mustExec(t, other, `INSERT INTO cache_probe (a) VALUES (7)`)
 	mustExec(t, other, `CREATE VIEW cache_probe_view AS SELECT 1 AS x`)
@@ -339,7 +339,7 @@ func TestStatementCacheFollowsSchemaChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeT(t, conn, "conn")
 	readOne := func(query string) (int, error) {
 		var v int
 		err := conn.QueryRowContext(context.Background(), query).Scan(&v)
@@ -401,7 +401,7 @@ func TestStatementCacheFollowsForeignKeyPragma(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeT(t, conn, "conn")
 	const insert = `INSERT INTO cache_child (parent_id) VALUES (?)`
 	orphan := func() error {
 		_, err := conn.ExecContext(ctx, insert, "missing")
@@ -441,7 +441,7 @@ func TestStatementCacheBusyStatementRunsUncached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	readAll := func(rows *sql.Rows) ([]string, error) {
 		var ids []string
 		for rows.Next() {
@@ -457,7 +457,7 @@ func TestStatementCacheBusyStatementRunsUncached(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer outer.Close()
+	defer closeT(t, outer, "outer")
 	var outerIDs []string
 	for outer.Next() {
 		var id string
@@ -543,7 +543,7 @@ func TestStatementCacheEvictsLeastRecentlyUsed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeT(t, conn, "conn")
 	const extra = 10
 	query := func(i int) string { return fmt.Sprintf("SELECT %d AS probe", i) }
 	run := func(i int) {

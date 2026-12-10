@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,7 +30,11 @@ func TestArchiveRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer in.Close()
+	defer func() {
+		if err := in.Close(); err != nil {
+			t.Errorf("close archive: %v", err)
+		}
+	}()
 	dest := filepath.Join(t.TempDir(), "staged")
 	files, err := Extract(context.Background(), in, digest, dest)
 	if err != nil {
@@ -88,6 +93,40 @@ func TestArchiveRejectsUntrustedMembersAndDiscardsStaging(t *testing.T) {
 	}
 }
 
+// TestArchiveAcceptsLegacyRegularMember pins that a member typed with the
+// pre-POSIX regular-file flag ('\x00') still extracts as a regular file.
+func TestArchiveAcceptsLegacyRegularMember(t *testing.T) {
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: "native/file", Size: 1, Mode: 0o600, Typeflag: tar.TypeReg, Format: tar.FormatUSTAR}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	// Rewrite the typeflag and the header checksum the way a legacy writer
+	// would have produced them.
+	header := data[:512]
+	header[156] = 0
+	copy(header[148:156], "        ")
+	var sum int64
+	for _, b := range header {
+		sum += int64(b)
+	}
+	copy(header[148:156], fmt.Sprintf("%06o\x00 ", sum))
+	files, err := Extract(context.Background(), bytes.NewReader(data), checksum(data), filepath.Join(t.TempDir(), "staged"))
+	if err != nil {
+		t.Fatalf("legacy regular member refused: %v", err)
+	}
+	if len(files) != 1 || files[0].Name != "native/file" || files[0].Size != 1 {
+		t.Fatalf("manifest: %+v", files)
+	}
+}
+
 func TestArchiveRefusesCorruptionTruncationAndCancellation(t *testing.T) {
 	var buf bytes.Buffer
 	tw := tar.NewWriter(&buf)
@@ -133,8 +172,7 @@ func TestArchiveRefusesSymlinkSourcesAndExcessSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := f.Truncate(MaxFileBytes + 1); err != nil {
-		f.Close()
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, f.Close()))
 	}
 	_ = f.Close()
 	destination := filepath.Join(t.TempDir(), "bundle")
@@ -156,7 +194,11 @@ func TestArchiveEmptySnapshotAndPortableNames(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer in.Close()
+	defer func() {
+		if err := in.Close(); err != nil {
+			t.Errorf("close archive: %v", err)
+		}
+	}()
 	files, err := Extract(context.Background(), in, digest, filepath.Join(t.TempDir(), "staged"))
 	if err != nil || len(files) != 0 {
 		t.Fatalf("empty snapshot: %v %v", files, err)

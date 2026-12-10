@@ -383,7 +383,7 @@ func deleteConversationFromItemTx(tx *sql.Tx, w *cardWrite, threadID, itemID str
 
 // listTurnTimelineItemIDs returns the ids of one turn's timeline rows,
 // mutable and imported, in item order.
-func listTurnTimelineItemIDs(q sqlQueryer, threadID string, turnIndex int) ([]string, error) {
+func listTurnTimelineItemIDs(q sqlQueryer, threadID string, turnIndex int) (_ []string, err error) {
 	selection, err := timelineIDSelection(q, threadID, timelineSelection{Turn: boundInt, TurnArgs: []any{turnIndex}, OrderBy: "turn_index, item_index"})
 	if err != nil {
 		return nil, err
@@ -392,7 +392,7 @@ func listTurnTimelineItemIDs(q sqlQueryer, threadID string, turnIndex int) ([]st
 	if err != nil {
 		return nil, fmt.Errorf("store: list turn %d items for thread %s: %w", turnIndex, threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list turn", &err)
 	var ids []string
 	for rows.Next() {
 		var id string

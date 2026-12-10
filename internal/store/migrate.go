@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -2046,7 +2047,7 @@ var validTableName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 // tableColumns returns the set of column names defined on the given
 // table. Kept exported-within-package because items_lifecycle_test.go
 // and items_parent_test.go use it as a schema-existence probe.
-func tableColumns(db sqlQueryer, table string) (map[string]bool, error) {
+func tableColumns(db sqlQueryer, table string) (_ map[string]bool, err error) {
 	if !validTableName.MatchString(table) {
 		return nil, fmt.Errorf("invalid table name: %q", table)
 	}
@@ -2054,7 +2055,7 @@ func tableColumns(db sqlQueryer, table string) (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pragma table_info(%s): %w", table, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: table columns", &err)
 
 	columns := make(map[string]bool)
 	for rows.Next() {
@@ -2224,7 +2225,11 @@ func applyRebuildMigrationSteps(ctx context.Context, db *sql.DB, m Migration, ac
 	if err != nil {
 		return fmt.Errorf("pin connection for rebuild v%d: %w", m.Version, err)
 	}
-	defer conn.Close()
+	defer func() {
+		if closeErr := conn.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("release connection for rebuild v%d: %w", m.Version, closeErr))
+		}
+	}()
 
 	if _, err := conn.ExecContext(ctx, "PRAGMA foreign_keys=OFF"); err != nil {
 		return fmt.Errorf("disable foreign keys for rebuild v%d: %w", m.Version, err)

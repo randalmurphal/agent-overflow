@@ -796,7 +796,7 @@ func (s *Store) GetPairingLink(id string) (PairingLink, error) {
 // ListPairingLinksForUser returns one account's links, newest first,
 // settled ones included — the list is also the record of who joined when.
 // A non-positive limit returns no links without reading.
-func (s *Store) ListPairingLinksForUser(userID string, limit int) ([]PairingLink, error) {
+func (s *Store) ListPairingLinksForUser(userID string, limit int) (_ []PairingLink, err error) {
 	if limit <= 0 {
 		return nil, nil
 	}
@@ -806,7 +806,7 @@ func (s *Store) ListPairingLinksForUser(userID string, limit int) ([]PairingLink
 	if err != nil {
 		return nil, fmt.Errorf("store: list pairing links: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list pairing links", &err)
 	out := make([]PairingLink, 0, limit)
 	for rows.Next() {
 		link, err := scanPairingLink(rows)
@@ -948,14 +948,14 @@ func (s *Store) EndRefreshFamily(sessionID string, at int64, reason string) (Ref
 
 // ListRefreshSecretsForSession returns one session's chain, newest first.
 // For tests and for the audit view that shows how often a device renewed.
-func (s *Store) ListRefreshSecretsForSession(sessionID string) ([]RefreshSecret, error) {
+func (s *Store) ListRefreshSecretsForSession(sessionID string) (_ []RefreshSecret, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+refreshSecretColumns+` FROM refresh_secrets
 		  WHERE session_id = ? ORDER BY created_at DESC, id`, sessionID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list refresh secrets: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list refresh secrets", &err)
 	var out []RefreshSecret
 	for rows.Next() {
 		secret, err := scanRefreshSecret(rows)

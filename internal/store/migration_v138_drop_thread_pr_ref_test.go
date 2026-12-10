@@ -47,7 +47,7 @@ func threadColumnSet(t *testing.T, db *sql.DB) map[string]bool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	columns := map[string]bool{}
 	for rows.Next() {
 		var name string

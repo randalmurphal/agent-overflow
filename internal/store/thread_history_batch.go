@@ -104,7 +104,7 @@ func scopeThreadHistoryBatch(threadID string, batch ThreadHistoryBatch) ([]Turn,
 	return turns, rows, nil
 }
 
-func insertHistoryTurnsTx(tx *sql.Tx, threadID string, turns []Turn) error {
+func insertHistoryTurnsTx(tx *sql.Tx, threadID string, turns []Turn) (err error) {
 	if len(turns) == 0 {
 		return nil
 	}
@@ -115,9 +115,9 @@ func insertHistoryTurnsTx(tx *sql.Tx, threadID string, turns []Turn) error {
 	if err != nil {
 		return fmt.Errorf("store: prepare thread history turn insert for thread %s: %w", threadID, err)
 	}
-	defer one.Close()
+	defer closeStmt(one, "store: thread history turn insert for thread "+threadID, &err)
 	if chunk != nil {
-		defer chunk.Close()
+		defer closeStmt(chunk, "store: thread history turn insert for thread "+threadID, &err)
 	}
 	err = execHistoryRows(one, chunk, turns, func(turn Turn) []any {
 		return []any{turn.TurnID, turn.ThreadID, turn.TurnIndex, turn.StartedAt, turn.ProviderTurnID}
@@ -184,7 +184,7 @@ func execHistoryRows[T any](one, chunk *sql.Stmt, rows []T, argsFor func(T) []an
 // anchor, or a row with a parent) is written alone so its RETURNING sees
 // every row before it; the runs of other rows between them go through
 // execHistoryRows.
-func insertHistoryRowsTx(tx *sql.Tx, w *cardWrite, rows []HistoryRow) error {
+func insertHistoryRowsTx(tx *sql.Tx, w *cardWrite, rows []HistoryRow) (err error) {
 	if len(rows) == 0 {
 		return nil
 	}
@@ -193,20 +193,20 @@ func insertHistoryRowsTx(tx *sql.Tx, w *cardWrite, rows []HistoryRow) error {
 	if err != nil {
 		return fmt.Errorf("store: prepare thread history payload insert for thread %s: %w", threadID, err)
 	}
-	defer payloadStmt.Close()
+	defer closeStmt(payloadStmt, "store: thread history payload insert for thread "+threadID, &err)
 	itemStmt, chunkStmt, err := prepareHistoryInsertTx(tx, itemInsertPrefix, itemInsertValues, len(rows))
 	if err != nil {
 		return fmt.Errorf("store: prepare thread history item insert for thread %s: %w", threadID, err)
 	}
-	defer itemStmt.Close()
+	defer closeStmt(itemStmt, "store: thread history item insert for thread "+threadID, &err)
 	if chunkStmt != nil {
-		defer chunkStmt.Close()
+		defer closeStmt(chunkStmt, "store: thread history item insert for thread "+threadID, &err)
 	}
 	adoptingStmt, err := tx.Prepare(itemInsertAdoptingSQL)
 	if err != nil {
 		return fmt.Errorf("store: prepare thread history adopting item insert for thread %s: %w", threadID, err)
 	}
-	defer adoptingStmt.Close()
+	defer closeStmt(adoptingStmt, "store: thread history adopting item insert for thread "+threadID, &err)
 
 	indexBatch := make([]Item, 0, 128)
 	written := func(item Item) error {

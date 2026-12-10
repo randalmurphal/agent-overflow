@@ -49,7 +49,11 @@ func TestNativeNetworkConfigurationAndReportUseExistingOwnerRPC(t *testing.T) {
 				return err
 			}
 		}
-		conn.Read(ctx)
+		// Hold the connection until the client hangs up; how that read ends
+		// is not part of this test.
+		if _, _, err := conn.Read(ctx); err != nil {
+			t.Logf("bridge stub read ended: %v", err)
+		}
 		return nil
 	})
 	client, _ := newTestBrowserHostClient(t, wsURL, func(webview2host.Directive) {})

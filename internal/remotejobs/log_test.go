@@ -127,7 +127,9 @@ func TestDiskFailureDrainsAndRecoversWithExplicitMissingRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer.Write([]byte("before"))
+	if _, err := writer.Write([]byte("before")); err != nil {
+		t.Fatal(err)
+	}
 	free.Store(0)
 	writer.checked = time.Time{}
 	if n, err := writer.Write([]byte("discarded")); err != nil || n != 9 {
@@ -135,7 +137,9 @@ func TestDiskFailureDrainsAndRecoversWithExplicitMissingRange(t *testing.T) {
 	}
 	free.Store(1 << 40)
 	writer.checked = time.Time{}
-	writer.Write([]byte("after"))
+	if _, err := writer.Write([]byte("after")); err != nil {
+		t.Fatal(err)
+	}
 	s.finish(id)
 	err = s.withLog(id, func(l *jobLog) error {
 		info := l.info(id)
@@ -153,7 +157,9 @@ func TestDiskFailureDrainsAndRecoversWithExplicitMissingRange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writer.file.Close()
+	if err := writer.file.Close(); err != nil {
+		t.Errorf("close writer.file: %v", err)
+	}
 	if n, err := writer.Write([]byte("still drain")); n != 11 || err != nil {
 		t.Fatalf("disk write failure n=%d err=%v", n, err)
 	}
@@ -265,7 +271,9 @@ func TestLogIncompleteOverwriteAndAdmissionFailureAreExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = file.WriteAt([]byte{1}, 33)
-	file.Close()
+	if err := file.Close(); err != nil {
+		t.Errorf("close file: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +289,9 @@ func TestLogIncompleteOverwriteAndAdmissionFailureAreExplicit(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = file.WriteAt([]byte("BADMAGIC"), 0)
-	file.Close()
+	if err := file.Close(); err != nil {
+		t.Errorf("close file: %v", err)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +373,11 @@ func TestSettledLogCopiesRetainedBytesAndRefusesRunningOrExpired(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer log.Close()
+	defer func() {
+		if err := log.Close(); err != nil {
+			t.Errorf("close log: %v", err)
+		}
+	}()
 	if log.Info.RetainedBytes != 16 || log.Info.TotalBytes != 36 || !log.Info.Truncated || log.Receipt.ID != id {
 		t.Fatalf("settled info: %+v receipt=%+v", log.Info, log.Receipt)
 	}

@@ -53,7 +53,12 @@ func echoListener(t *testing.T) int {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				defer conn.Close()
+				// The cleanup may have closed it first to end the read.
+				defer func() {
+					if err := conn.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
+						t.Errorf("close conn: %v", err)
+					}
+				}()
 				buf := make([]byte, 4096)
 				for {
 					n, err := conn.Read(buf)
@@ -363,7 +368,11 @@ func TestCDPTunnelAnnouncesAStreamTheCDPSideClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close listener: %v", err)
+		}
+	}()
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -391,7 +400,11 @@ func TestCDPTunnelCloseFrameEndsTheStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	defer func() {
+		if err := listener.Close(); err != nil {
+			t.Errorf("close listener: %v", err)
+		}
+	}()
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {

@@ -46,7 +46,7 @@ func TestRebind_FailedLANEnableKeepsThePortExclusive(t *testing.T) {
 	if err != nil {
 		t.Skipf("cannot hold 127.0.0.2:%s: %v", port, err)
 	}
-	defer blocker.Close()
+	defer closeT(t, blocker, "blocker")
 
 	if err := f.srv.Rebind("0.0.0.0:"+port, nil); err == nil {
 		t.Fatal("the wildcard bound beside a socket that did not share the port")

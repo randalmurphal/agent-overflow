@@ -183,13 +183,13 @@ func (s *Store) GetSession(id string) (Session, error) {
 
 // ListSessionsForDevice returns a device's sessions, newest first,
 // revoked and expired ones included.
-func (s *Store) ListSessionsForDevice(deviceID string) ([]Session, error) {
+func (s *Store) ListSessionsForDevice(deviceID string) (_ []Session, err error) {
 	rows, err := s.reader().Query(
 		sessionSelect+` WHERE s.device_id = ? ORDER BY s.created_at DESC, s.id`, deviceID)
 	if err != nil {
 		return nil, fmt.Errorf("store: list sessions: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list sessions", &err)
 	var out []Session
 	for rows.Next() {
 		session, err := scanSession(rows)
@@ -204,7 +204,7 @@ func (s *Store) ListSessionsForDevice(deviceID string) ([]Session, error) {
 // ListLiveSessions returns every session that would still admit a
 // presentation at now, newest first. Used to warm the in-memory session
 // table at boot and to render the device-management list.
-func (s *Store) ListLiveSessions(now int64) ([]Session, error) {
+func (s *Store) ListLiveSessions(now int64) (_ []Session, err error) {
 	rows, err := s.reader().Query(
 		sessionSelect+` WHERE s.revoked_at IS NULL AND d.revoked_at IS NULL
 		 AND s.activated_at IS NOT NULL AND (s.expires_at IS NULL OR s.expires_at > ?)
@@ -212,7 +212,7 @@ func (s *Store) ListLiveSessions(now int64) ([]Session, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list live sessions: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list live sessions", &err)
 	var out []Session
 	for rows.Next() {
 		session, err := scanSession(rows)

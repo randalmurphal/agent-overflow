@@ -188,7 +188,7 @@ func retryAfterDuration(value string, now time.Time) time.Duration {
 	return 0
 }
 
-func readCredentialFile(path string) ([]byte, error) {
+func readCredentialFile(path string) (_ []byte, err error) {
 	info, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -206,7 +206,11 @@ func readCredentialFile(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("claude: open credentials: %w", err)
 	}
-	defer file.Close()
+	defer func() {
+		if cerr := file.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("claude: close credentials: %w", cerr))
+		}
+	}()
 	openedInfo, err := file.Stat()
 	if err != nil {
 		return nil, fmt.Errorf("claude: inspect opened credentials: %w", err)
@@ -243,7 +247,7 @@ func loadOAuthBearer(data []byte) (string, error) {
 // UsageURL is the OAuth usage endpoint the rate-limit probe reads.
 const UsageURL = anthropicAPIBaseURL + "/api/oauth/usage"
 
-func executeUsageProbe(ctx context.Context, httpClient *http.Client, bearer string) ([]byte, http.Header, error) {
+func executeUsageProbe(ctx context.Context, httpClient *http.Client, bearer string) (_ []byte, _ http.Header, err error) {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
@@ -260,7 +264,11 @@ func executeUsageProbe(ctx context.Context, httpClient *http.Client, bearer stri
 	if err != nil {
 		return nil, nil, fmt.Errorf("claude: usage request: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		if cerr := resp.Body.Close(); cerr != nil {
+			err = errors.Join(err, fmt.Errorf("claude: close usage response: %w", cerr))
+		}
+	}()
 	body, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if readErr != nil {
 		return nil, nil, fmt.Errorf("claude: read usage response: %w", readErr)

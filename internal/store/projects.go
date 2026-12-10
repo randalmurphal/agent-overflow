@@ -181,14 +181,14 @@ func (s *Store) GetProjectBySlug(slug string) (Project, error) {
 // ListProjects returns all non-archived projects ordered by name ASC.
 // The frontend re-sorts client-side when the user picks a different
 // ordering.
-func (s *Store) ListProjects() ([]Project, error) {
+func (s *Store) ListProjects() (_ []Project, err error) {
 	rows, err := s.reader().Query(
 		`SELECT ` + projectColumns + ` FROM projects WHERE archived = 0 ORDER BY name ASC`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list projects: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list projects", &err)
 
 	var out []Project
 	for rows.Next() {
@@ -205,14 +205,14 @@ func (s *Store) ListProjects() ([]Project, error) {
 // name. ListProjects hides archived rows because the sidebar does; the boot
 // identity refresh must not, because an archived project can be unarchived
 // later and would otherwise keep a stale identity.
-func (s *Store) ListAllProjects() ([]Project, error) {
+func (s *Store) ListAllProjects() (_ []Project, err error) {
 	rows, err := s.reader().Query(
 		`SELECT ` + projectColumns + ` FROM projects ORDER BY name ASC`,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list all projects: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list all projects", &err)
 
 	var out []Project
 	for rows.Next() {
@@ -257,12 +257,12 @@ func listProjectsWithThreadCountsQuery() string {
 // configuring an unsent thread does not move the project to the top of
 // the sidebar — only real activity (first message send and onward,
 // gated by MarkThreadActivity) counts.
-func (s *Store) ListProjectsWithThreadCounts() ([]ProjectWithCounts, error) {
+func (s *Store) ListProjectsWithThreadCounts() (_ []ProjectWithCounts, err error) {
 	rows, err := s.reader().Query(listProjectsWithThreadCountsQuery())
 	if err != nil {
 		return nil, fmt.Errorf("store: list projects with counts: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list projects", &err)
 
 	var out []ProjectWithCounts
 	for rows.Next() {
@@ -349,7 +349,7 @@ func (s *Store) UpdateProjectIdentity(id string, identity ProjectIdentity) (Proj
 // really did change, and `RETURNING id` names exactly the matched set, so an
 // id belonging to no row is skipped rather than refused. That is the behavior
 // this call already had, since it never checked rows-affected.
-func (s *Store) UpdateProjectSortPositions(orderedIDs []string) ([]Project, error) {
+func (s *Store) UpdateProjectSortPositions(orderedIDs []string) (_ []Project, err error) {
 	if len(orderedIDs) == 0 {
 		return nil, nil
 	}
@@ -357,7 +357,7 @@ func (s *Store) UpdateProjectSortPositions(orderedIDs []string) ([]Project, erro
 	if err != nil {
 		return nil, fmt.Errorf("store: update project sort positions: begin tx: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update project sort positions", &err)
 
 	stmt, err := tx.Prepare(
 		`UPDATE projects SET sort_position = ?, updated_at = ? WHERE id = ? RETURNING id`,
@@ -365,7 +365,7 @@ func (s *Store) UpdateProjectSortPositions(orderedIDs []string) ([]Project, erro
 	if err != nil {
 		return nil, fmt.Errorf("store: update project sort positions: prepare: %w", err)
 	}
-	defer stmt.Close()
+	defer closeStmt(stmt, "store: update project sort positions", &err)
 
 	now := nowMillis()
 	movedIDs := make([]string, 0, len(orderedIDs))
@@ -478,14 +478,14 @@ func (s *Store) ThreadIDsOutsideProjects() ([]string, error) {
 // ListThreadIDsForProject returns every thread owned by a project. The app
 // layer uses the list to tear each thread down and to tell the frontend which
 // pane state to prune after project deletion.
-func (s *Store) ListThreadIDsForProject(projectID string) ([]string, error) {
+func (s *Store) ListThreadIDsForProject(projectID string) (_ []string, err error) {
 	rows, err := s.reader().Query(
 		`SELECT id FROM threads WHERE project_id = ?`, projectID,
 	)
 	if err != nil {
 		return nil, fmt.Errorf("store: list thread ids for project %s: %w", projectID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list thread ids", &err)
 
 	var ids []string
 	for rows.Next() {

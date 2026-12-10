@@ -85,13 +85,13 @@ func applyProjectRowWriteTx(tx *sql.Tx, write rowWrite) (Project, bool, error) {
 // commitRowWrite gives a lone row write the transaction applyRowWriteTx
 // runs in. A no-op commits too, as it did when that transaction lived
 // inside the write itself: the miss probe ran in it.
-func commitRowWrite[T any](s *Store, write rowWrite, apply func(*sql.Tx, rowWrite) (T, bool, error)) (T, bool, error) {
+func commitRowWrite[T any](s *Store, write rowWrite, apply func(*sql.Tx, rowWrite) (T, bool, error)) (_ T, _ bool, err error) {
 	var zero T
 	tx, err := s.db.Begin()
 	if err != nil {
 		return zero, false, fmt.Errorf("%s: begin: %w", write.Action, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: commit row write", &err)
 
 	row, changed, err := apply(tx, write)
 	if err != nil {

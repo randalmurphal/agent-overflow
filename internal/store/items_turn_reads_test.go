@@ -77,7 +77,7 @@ func narrowViewTurn(t *testing.T, s *Store, threadID string, turn int) []narrowV
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var out []narrowViewRow
 	for rows.Next() {
 		var r narrowViewRow

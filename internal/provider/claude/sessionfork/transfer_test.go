@@ -39,7 +39,11 @@ func TestTransferCarriesOpaqueSidecarsAcrossHomes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer in.Close()
+	defer func() {
+		if err := in.Close(); err != nil {
+			t.Errorf("close archive: %v", err)
+		}
+	}()
 	stage := filepath.Join(t.TempDir(), "stage")
 	files, err := transferfiles.Extract(context.Background(), in, digest, stage)
 	if err != nil {

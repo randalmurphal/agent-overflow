@@ -91,7 +91,7 @@ func (s *Store) GetMessageAnchor(threadID, userItemID string) (MessageAnchor, bo
 // Echo-time replaces and interrupt-batch writes make created_at
 // non-monotonic against the timeline, and callers read the order as
 // message order.
-func (s *Store) ListMessageAnchors(threadID string) ([]MessageAnchor, error) {
+func (s *Store) ListMessageAnchors(threadID string) (_ []MessageAnchor, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+messageAnchorColumnsQualified+` FROM message_anchors a
 		 JOIN items i ON i.thread_id = a.thread_id AND i.id = a.user_item_id
@@ -102,7 +102,7 @@ func (s *Store) ListMessageAnchors(threadID string) ([]MessageAnchor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list message anchors for %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list message anchors", &err)
 
 	var out []MessageAnchor
 	for rows.Next() {

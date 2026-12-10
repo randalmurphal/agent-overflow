@@ -286,12 +286,12 @@ func CreateScratchFiles(schema string) (schemaPath, outputPath string, cleanup f
 // ReadOutputFile reads at most JSONOutputLimit bytes from the path.
 // Files larger than the limit produce an error so a runaway CLI cannot
 // stream gigabytes through the JSON decoder.
-func ReadOutputFile(path string) ([]byte, error) {
+func ReadOutputFile(path string) (_ []byte, err error) {
 	file, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 
 	limited, err := io.ReadAll(io.LimitReader(file, JSONOutputLimit+1))
 	if err != nil {

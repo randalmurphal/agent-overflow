@@ -17,7 +17,7 @@ func (s *Service) CheckTransferReadiness(ctx context.Context, name, minimumCodex
 		return err
 	}
 	if name != string(provider.Claude) && name != string(provider.Codex) && name != string(provider.Agy) {
-		return errors.New("Unsupported conversation provider.")
+		return errors.New("Unsupported conversation provider.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	binary := s.deps.ProviderBinary(name)
 	status := s.deps.DetectProvider(name, binary)
@@ -33,14 +33,14 @@ func (s *Service) CheckTransferReadiness(ctx context.Context, name, minimumCodex
 			// names the versions and not the binary's path.
 			return fmt.Errorf("This computer cannot receive the conversation yet. %s", provider.CodexCLIUpgradeMessage(status.Version)) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
-		return fmt.Errorf("Set up %s on this computer before receiving the conversation (%s).", name, status.Status)
+		return fmt.Errorf("Set up %s on this computer before receiving the conversation (%s).", name, status.Status) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if minimumCodexVersion != "" {
 		if name != string(provider.Codex) {
-			return errors.New("Unsupported provider format requirement.")
+			return errors.New("Unsupported provider format requirement.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 		if !provider.CodexCLIVersionAtLeast(provider.ParseCodexCLIVersion(status.Version), minimumCodexVersion) {
-			return fmt.Errorf("This conversation uses paginated Codex history. Update Codex on this computer to %s or newer before receiving it.", minimumCodexVersion)
+			return fmt.Errorf("This conversation uses paginated Codex history. Update Codex on this computer to %s or newer before receiving it.", minimumCodexVersion) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	if name == string(provider.Claude) && s.deps.CheckClaudeTransferAccount != nil {
@@ -52,5 +52,5 @@ func (s *Service) CheckTransferReadiness(ctx context.Context, name, minimumCodex
 	if name == string(provider.Agy) && s.deps.CheckAgyTransferAccount != nil {
 		return s.deps.CheckAgyTransferAccount(ctx, binary)
 	}
-	return errors.New("Provider account checks are unavailable while this computer is starting.")
+	return errors.New("Provider account checks are unavailable while this computer is starting.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 }

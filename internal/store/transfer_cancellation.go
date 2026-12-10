@@ -17,13 +17,13 @@ func (s *Store) ThreadTransferCancellationRequested(id string) (bool, error) {
 // An interrupted cancellation must resume cancellation after restart, not fall
 // back into the ordinary move path. The thread stays fenced until the peer
 // acknowledges that it cannot activate (or no offer was ever bound).
-func (s *Store) RequestThreadTransferCancellation(id string) (ThreadTransfer, error) {
+func (s *Store) RequestThreadTransferCancellation(id string) (_ ThreadTransfer, err error) {
 	tx, release, err := s.beginDurableTx(context.Background())
 	if err != nil {
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: request thread transfer cancellation", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return ThreadTransfer{}, err
@@ -62,19 +62,19 @@ func (s *Store) CheckIncomingTransferCancellation(id string, secret []byte) (Thr
 // have retired: retirement requires the prepared acknowledgment. The owning
 // coordinator serializes this with preparation and cleans inert reservations
 // before this transaction. Once prepared, cancellation needs the source proof.
-func (s *Store) DiscardUnpreparedIncomingTransfer(id string) error {
+func (s *Store) DiscardUnpreparedIncomingTransfer(id string) (err error) {
 	tx, release, err := s.beginDurableTx(context.Background())
 	if err != nil {
 		return err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: discard unprepared incoming transfer", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id=?`, id))
 	if err != nil {
 		return err
 	}
 	if row.Direction != "incoming" || (row.Phase != "preparing" && row.Phase != "canceled") {
-		return errors.New("Cancel this prepared transfer from its source computer.")
+		return errors.New("Cancel this prepared transfer from its source computer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if _, err := tx.Exec(`UPDATE thread_transfers SET phase='canceled',error='',updated_at=? WHERE id=?`, nextTransferStamp(row.UpdatedAt), id); err != nil {
 		return err
@@ -86,13 +86,13 @@ func (s *Store) DiscardUnpreparedIncomingTransfer(id string) error {
 // does. A frontend holding only the destination offer cannot race retirement by
 // canceling the destination independently. The source durably records its cancel
 // intent before releasing this proof, and cannot subsequently retire/activate.
-func (s *Store) CancelIncomingThreadTransfer(id string, secret []byte) (ThreadTransfer, error) {
+func (s *Store) CancelIncomingThreadTransfer(id string, secret []byte) (_ ThreadTransfer, err error) {
 	tx, release, err := s.beginDurableTx(context.Background())
 	if err != nil {
 		return ThreadTransfer{}, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: cancel incoming thread transfer", &err)
 	row, err := scanThreadTransfer(tx.QueryRow(`SELECT `+transferColumns+` FROM thread_transfers WHERE id = ?`, id))
 	if err != nil {
 		return ThreadTransfer{}, err

@@ -203,7 +203,7 @@ func TestServer_AuthRequiresToken(t *testing.T) {
 func TestServer_BootstrapEndpoint(t *testing.T) {
 	f := newServerFixture(t)
 	resp := getBootstrap(t, f.srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != 200 {
 		t.Fatalf("bootstrap status: %d", resp.StatusCode)
 	}
@@ -313,7 +313,7 @@ func TestServer_BootstrapStartupFailureBeatsReadinessGate(t *testing.T) {
 
 	srv.MarkStartupFailed()
 	resp := getBootstrap(t, srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("bootstrap status after startup failure = %d, want %d", resp.StatusCode, http.StatusInternalServerError)
 	}
@@ -349,7 +349,7 @@ func TestServer_BootstrapReportsARefusalToMigrateLive(t *testing.T) {
 	srv.MarkStartupFailed()
 	resp := getBootstrap(t, srv.Addr())
 	body, err := io.ReadAll(resp.Body)
-	resp.Body.Close()
+	closeT(t, resp.Body, "resp.Body")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -364,7 +364,7 @@ func TestServer_BootstrapReportsARefusalToMigrateLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	unauthenticated.Body.Close()
+	closeT(t, unauthenticated.Body, "unauthenticated.Body")
 	if unauthenticated.StatusCode != http.StatusNotFound {
 		t.Fatalf("unauthenticated bootstrap = %d, want 404", unauthenticated.StatusCode)
 	}
@@ -429,7 +429,7 @@ func TestServer_BootstrapAdmitsALiveSessionWithoutAPageCredential(t *testing.T) 
 	}
 
 	live := get("cred-live")
-	defer live.Body.Close()
+	defer closeT(t, live.Body, "live.Body")
 	if live.StatusCode != http.StatusOK {
 		t.Fatalf("live session bootstrap = %d, want 200", live.StatusCode)
 	}
@@ -440,7 +440,7 @@ func TestServer_BootstrapAdmitsALiveSessionWithoutAPageCredential(t *testing.T) 
 	}
 
 	refused := get("cred-unknown")
-	defer refused.Body.Close()
+	defer closeT(t, refused.Body, "refused.Body")
 	if refused.StatusCode != http.StatusNotFound {
 		t.Fatalf("refused session bootstrap = %d, want 404", refused.StatusCode)
 	}
@@ -457,7 +457,7 @@ func TestServer_EventLiveDelivery(t *testing.T) {
 	})
 
 	want := map[string]string{"hello": "world"}
-	f.bus.Emit("ch1", want)
+	emitT(t, f.bus, "ch1", want)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 1*time.Second)
 	defer cancel()
@@ -606,7 +606,7 @@ func TestServer_ReplayMissedEvents(t *testing.T) {
 	// Emit some events BEFORE any client connects. They fill the ring
 	// but never go to a live subscriber.
 	for i := 0; i < 3; i++ {
-		f.bus.Emit("ch1", i)
+		emitT(t, f.bus, "ch1", i)
 	}
 
 	conn := f.dial(t)
@@ -716,7 +716,7 @@ func TestServer_ReplayChunksIntoBatchFrames(t *testing.T) {
 func TestServer_ReplayCursorAboveHeadGetsGapMarker(t *testing.T) {
 	f := newServerFixture(t)
 	for i := 0; i < 3; i++ {
-		f.bus.Emit("ch1", i)
+		emitT(t, f.bus, "ch1", i)
 	}
 	conn := f.dial(t)
 
@@ -743,7 +743,7 @@ func TestServer_ReplayCursorAboveHeadGapsLatestOnlyChannel(t *testing.T) {
 		t.Fatalf("%s is no longer a latest-only channel; pick another fixture", channel)
 	}
 	for i := 0; i < 3; i++ {
-		f.bus.Emit(eventchan.Channel(channel), i)
+		emitT(t, f.bus, eventchan.Channel(channel), i)
 	}
 	conn := f.dial(t)
 
@@ -1051,7 +1051,9 @@ func TestServer_ClientDropsDuringReplay(t *testing.T) {
 func TestServer_ReplayGapMarker(t *testing.T) {
 	d := NewDispatcher()
 	app := &fakeApp{}
-	d.Register(app, RegisterOptions{Package: "main", TypeName: "App"})
+	if _, err := d.Register(app, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
 	bus := NewEventBus(2) // tiny ring forces eviction
 	srv, err := New(Config{Dispatcher: d, EventBus: bus, Token: "test-token"})
 	if err != nil {
@@ -1068,7 +1070,7 @@ func TestServer_ReplayGapMarker(t *testing.T) {
 
 	// Emit 5 events into a 2-cap ring — oldest 3 evicted.
 	for i := 0; i < 5; i++ {
-		bus.Emit("ch1", i)
+		emitT(t, bus, "ch1", i)
 	}
 
 	url := "ws://" + srv.Addr() + "/ws?token=test-token"
@@ -1076,7 +1078,7 @@ func TestServer_ReplayGapMarker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer closeWebSocketT(t, conn)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -1231,7 +1233,11 @@ func TestServer_ConcurrentRPCs(t *testing.T) {
 						continue
 					}
 					var v int
-					json.Unmarshal(resp.Result, &v)
+					if err := json.Unmarshal(resp.Result, &v); err != nil {
+						t.Errorf("decode result %s: %v", id, err)
+						results <- result{id: id, fail: true}
+						continue
+					}
 					results <- result{id: id, val: v}
 				case <-time.After(2 * time.Second):
 					results <- result{id: id, fail: true}
@@ -1299,7 +1305,9 @@ func TestServer_MethodNotFound(t *testing.T) {
 func TestServer_StartTwiceIsError(t *testing.T) {
 	d := NewDispatcher()
 	app := &fakeApp{}
-	d.Register(app, RegisterOptions{Package: "main", TypeName: "App"})
+	if _, err := d.Register(app, RegisterOptions{Package: "main", TypeName: "App"}); err != nil {
+		t.Fatalf("register: %v", err)
+	}
 	bus := NewEventBus(10)
 	srv, err := New(Config{Dispatcher: d, EventBus: bus, Token: "t"})
 	if err != nil {
@@ -1606,7 +1614,7 @@ func TestRebind_InvalidAddrLeavesStateIntact(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stage foreign listener: %v", err)
 	}
-	defer foreign.Close()
+	defer closeT(t, foreign, "foreign")
 
 	for _, tc := range []struct{ name, addr string }{
 		// Not a valid IPv4: net.Listen rejects it before any state is mutated.
@@ -1784,7 +1792,7 @@ func TestServer_BootstrapRejectsRebindHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Do: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for rebind Host, got %d", resp.StatusCode)
 	}
@@ -1814,7 +1822,7 @@ func TestServer_BootstrapAcceptsLoopbackHosts(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Do: %v", err)
 			}
-			defer resp.Body.Close()
+			defer closeT(t, resp.Body, "resp.Body")
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("Host %q got %d, want 200", host, resp.StatusCode)
 			}
@@ -1844,7 +1852,7 @@ func TestServer_BootstrapAcceptsTheCanonicalDomainAndNoOtherName(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Do: %v", err)
 		}
-		defer resp.Body.Close()
+		defer closeT(t, resp.Body, "resp.Body")
 		return resp.StatusCode
 	}
 
@@ -1897,7 +1905,7 @@ func TestServer_BootstrapAcceptsAnyHostInLANMode(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Do: %v", err)
 		}
-		defer resp.Body.Close()
+		defer closeT(t, resp.Body, "resp.Body")
 		return resp.StatusCode
 	}
 
@@ -2071,8 +2079,8 @@ func TestServer_HostToolingReceiverAnswersALoopbackPeer(t *testing.T) {
 	}
 }
 
-func readAllAndClose(resp *http.Response) (string, error) {
-	defer resp.Body.Close()
+func readAllAndClose(resp *http.Response) (_ string, err error) {
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	body, err := io.ReadAll(resp.Body)
 	return string(body), err
 }
@@ -2273,7 +2281,7 @@ func TestServer_PortInUseFailsWithoutFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer squatter.Close()
+	defer closeT(t, squatter, "squatter")
 
 	srv := newPortTestServer(t, Config{BindAddr: "127.0.0.1", Port: squatter.Addr().(*net.TCPAddr).Port})
 	if err := srv.Start(); err == nil {
@@ -2294,7 +2302,7 @@ func TestServer_PortInUseFallsBackToEphemeral(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer squatter.Close()
+	defer closeT(t, squatter, "squatter")
 	taken := squatter.Addr().(*net.TCPAddr).Port
 
 	srv := newPortTestServer(t, Config{BindAddr: "127.0.0.1", Port: taken, EphemeralPortFallback: true})
@@ -2476,7 +2484,7 @@ func TestServer_BootstrapServesFrontendTimingOnlyInHarnessMode(t *testing.T) {
 func bootstrapDoc(t *testing.T, f *serverFixture) Bootstrap {
 	t.Helper()
 	resp := getBootstrap(t, f.srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	if resp.StatusCode != 200 {
 		t.Fatalf("bootstrap status: %d", resp.StatusCode)
 	}
@@ -2504,7 +2512,7 @@ func TestBootstrapCarriesTheBackendName(t *testing.T) {
 		cfg.BackendIdentity = func() (string, string) { return "backend-1", "gen-1" }
 	})
 	resp := getBootstrap(t, f.srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	var manifest Bootstrap
 	if err := json.NewDecoder(resp.Body).Decode(&manifest); err != nil {
 		t.Fatalf("decode manifest: %v", err)
@@ -2520,7 +2528,7 @@ func TestBootstrapCarriesTheBackendName(t *testing.T) {
 func TestBootstrapOmitsAnUnknownBackendName(t *testing.T) {
 	f := newServerFixture(t)
 	resp := getBootstrap(t, f.srv.Addr())
-	defer resp.Body.Close()
+	defer closeT(t, resp.Body, "resp.Body")
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Fatalf("read manifest: %v", err)
@@ -2551,5 +2559,32 @@ func TestRebind_RapidLANTogglesReleaseRetiredListeners(t *testing.T) {
 	}
 	if response := f.rpc(t, conn, 0, "Greet", "still connected"); response.Error != nil {
 		t.Fatalf("existing WebSocket was lost across LAN toggles: %+v", response.Error)
+	}
+}
+
+// closeT closes c and reports a failure without stopping the test, so it
+// serves deferred closes and goroutines alike.
+func closeT(t testing.TB, c io.Closer, what string) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close %s: %v", what, err)
+	}
+}
+
+// closeWebSocketT ends a test's socket with a close handshake. A socket the
+// peer already closed reports net.ErrClosed.
+func closeWebSocketT(t testing.TB, conn *websocket.Conn) {
+	t.Helper()
+	if err := conn.Close(websocket.StatusNormalClosure, ""); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close websocket: %v", err)
+	}
+}
+
+// closeNowT ends a test's socket without a handshake. A socket the peer
+// already closed reports net.ErrClosed.
+func closeNowT(t testing.TB, conn *websocket.Conn) {
+	t.Helper()
+	if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close websocket: %v", err)
 	}
 }

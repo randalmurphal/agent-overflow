@@ -21,7 +21,7 @@ import (
 
 const Path = "/auth/pair/nearby"
 
-var ErrAddress = errors.New("Enter a hostname or IP address, with a port if needed")
+var ErrAddress = errors.New("Enter a hostname or IP address, with a port if needed") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 
 // exchangeTimeout bounds one exchange, both its round trips; one answer
 // within it waits at most responseHeaderTimeout.
@@ -135,7 +135,7 @@ func Exchange(ctx context.Context, transport *http.Client, endpoint, label, plat
 	return client.Open(sealed)
 }
 
-func exchange(ctx context.Context, hc *http.Client, endpoint string, body Request, result any) error {
+func exchange(ctx context.Context, hc *http.Client, endpoint string, body Request, result any) (err error) {
 	b, _ := json.Marshal(body)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(b))
 	if err != nil {
@@ -146,7 +146,7 @@ func exchange(ctx context.Context, hc *http.Client, endpoint string, body Reques
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { err = errors.Join(err, resp.Body.Close()) }()
 	if resp.StatusCode == http.StatusTooManyRequests {
 		// A refused begin left the window free, so the same connect works
 		// after the wait; a refused reveal left it holding this commitment.
@@ -157,7 +157,7 @@ func exchange(ctx context.Context, hc *http.Client, endpoint string, body Reques
 		return limited
 	}
 	if resp.StatusCode == http.StatusNotFound {
-		return errors.New("This computer does not support direct pairing. Update Agent Overflow there, or use its pairing link")
+		return errors.New("This computer does not support direct pairing. Update Agent Overflow there, or use its pairing link") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("Pairing request failed (HTTP %d). %s", resp.StatusCode, openWindowHint) //nolint:staticcheck // ST1005: the user sees this sentence as written.

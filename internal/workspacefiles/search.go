@@ -553,7 +553,7 @@ func rankEntries(entries []searchableEntry, query string, limit int) []rankedEnt
 // means "no match".
 func scoreEntry(entry searchableEntry, query string) int {
 	if query == "" {
-		if entry.WorkspaceFile.Kind == "directory" {
+		if entry.Kind == "directory" {
 			return 0
 		}
 		return 1

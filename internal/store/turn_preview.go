@@ -36,7 +36,7 @@ func (s *Store) ThreadTurnPreview(threadID, itemID string) (TurnPreview, bool, e
 	return value.preview, value.found, err
 }
 
-func (s *Store) threadTurnPreview(q sqlQueryer, threadID, itemID string) (TurnPreview, bool, error) {
+func (s *Store) threadTurnPreview(q sqlQueryer, threadID, itemID string) (_ TurnPreview, _ bool, err error) {
 	var userText, parentID string
 	var turnIndex, itemIndex int
 	anchor, anchorArgs, err := timelineArms(q, threadID, timelineSelection{
@@ -75,7 +75,7 @@ func (s *Store) threadTurnPreview(q sqlQueryer, threadID, itemID string) (TurnPr
 	if err != nil {
 		return TurnPreview{}, false, fmt.Errorf("store: turn preview walk after %s on thread %s: %w", itemID, threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: turn preview anchor", &err)
 	assistantText := ""
 	for rows.Next() {
 		var kind, summary string

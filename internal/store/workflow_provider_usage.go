@@ -311,7 +311,7 @@ func (s *Store) ReassignWorkflowProviderUsageAttentionSource(claim WorkflowProvi
 // runs that may currently be wholly attributable to scopeID. A unit-failed run
 // is intentionally only a candidate here: the app verifies that every failed
 // unit has the same scope before coalescing its attention.
-func (s *Store) ListWorkflowProviderUsageAffectedItemIDs(scopeID WorkflowProviderUsageScopeID) ([]string, error) {
+func (s *Store) ListWorkflowProviderUsageAffectedItemIDs(scopeID WorkflowProviderUsageScopeID) (_ []string, err error) {
 	if scopeID <= 0 {
 		return nil, fmt.Errorf("store: list workflow provider usage affected items: scope must be positive")
 	}
@@ -342,7 +342,7 @@ func (s *Store) ListWorkflowProviderUsageAffectedItemIDs(scopeID WorkflowProvide
 	if err != nil {
 		return nil, fmt.Errorf("store: list workflow provider usage affected items for scope %d: %w", scopeID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list workflow provider usage affected items", &err)
 	var itemIDs []string
 	for rows.Next() {
 		var itemID string

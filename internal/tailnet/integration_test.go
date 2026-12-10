@@ -131,13 +131,17 @@ func TestATailnetPeerReachesTheAppThroughTheAuxiliaryListener(t *testing.T) {
 		t.Fatalf("build request: %v", err)
 	}
 	if resp, err := client.Do(req); err == nil {
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
 		t.Errorf("the tailnet listener answered %d after being detached", resp.StatusCode)
 	}
 	if resp, err := http.Get("http://" + srv.Addr() + transport.HealthPath); err != nil {
 		t.Errorf("the main listener stopped answering after a tailnet detach: %v", err)
 	} else {
-		resp.Body.Close()
+		if err := resp.Body.Close(); err != nil {
+			t.Errorf("close resp.Body: %v", err)
+		}
 		if resp.StatusCode != http.StatusOK {
 			t.Errorf("the main listener answered %d after a tailnet detach, want 200", resp.StatusCode)
 		}
@@ -229,7 +233,11 @@ func getOverTailnet(t *testing.T, ctx context.Context, client *http.Client, url 
 		}
 		resp, err := client.Do(req)
 		if err == nil {
-			defer resp.Body.Close()
+			defer func() {
+				if err := resp.Body.Close(); err != nil {
+					t.Errorf("close resp.Body: %v", err)
+				}
+			}()
 			body, _ := io.ReadAll(resp.Body)
 			return resp.StatusCode, string(body)
 		}

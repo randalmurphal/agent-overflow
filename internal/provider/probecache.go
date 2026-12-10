@@ -67,11 +67,12 @@ func EnvFingerprint(env map[string]string) string {
 		names = append(names, name)
 	}
 	slices.Sort(names)
-	h := sha256.New()
+	var encoded []byte
 	for _, name := range names {
-		fmt.Fprintf(h, "%d:%s=%d:%s\n", len(name), name, len(env[name]), env[name])
+		encoded = fmt.Appendf(encoded, "%d:%s=%d:%s\n", len(name), name, len(env[name]), env[name])
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	sum := sha256.Sum256(encoded)
+	return hex.EncodeToString(sum[:])
 }
 
 // ProbeCache stores recent AccountInfo results keyed by ProbeCacheKey.

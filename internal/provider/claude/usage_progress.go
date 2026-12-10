@@ -71,7 +71,7 @@ func (p *Parser) reportMessageUsage(threadID, id, model string, usage *assistant
 		current.CacheCreationInputTokens = max(current.CacheCreationInputTokens, usage.CacheCreationInputTokens)
 	}
 	s.messages[id] = current
-	if current == previous || current.TokenUsage.IsZero() {
+	if current == previous || current.IsZero() {
 		return nil
 	}
 	if s.totals == nil {

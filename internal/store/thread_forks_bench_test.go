@@ -40,7 +40,7 @@ func BenchmarkForkHistory(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			defer tx.Rollback()
+			defer rollbackT(b, tx)
 			data := strings.Repeat("tool output\n", 3000)
 			for i := range count {
 				id := fmt.Sprint(i)

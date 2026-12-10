@@ -195,7 +195,7 @@ func writerPagesForTest(t *testing.T, s *Store, reset bool) int {
 	if err != nil {
 		t.Fatalf("writer conn: %v", err)
 	}
-	defer conn.Close()
+	defer closeT(t, conn, "conn")
 	total := 0
 	if err := conn.Raw(func(dc any) error {
 		if cached, ok := dc.(*stmtCacheConn); ok {
@@ -259,7 +259,7 @@ func TestSubagentAggregateTriggersDoNotScanASubtree(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if err := setHistoryBulkLoadTx(tx, thread, true, "test seed"); err != nil {
 		t.Fatal(err)
 	}
@@ -1044,7 +1044,7 @@ func TestSubagentAggregateRecomputeSkipsARowWrittenSinceItsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	landed, err := writeSubagentStampsTx(tx, thread, writes, true)
 	if err != nil {
 		t.Fatal(err)
@@ -1066,7 +1066,7 @@ func TestSubagentAggregateBulkLoadRestamps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if err := setHistoryBulkLoadTx(tx, thread, true, "test load"); err != nil {
 		t.Fatal(err)
 	}

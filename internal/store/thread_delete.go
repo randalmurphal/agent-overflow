@@ -268,7 +268,7 @@ func (s *Store) claimDeleteFamily(op string, ids []string, link *LinkFence) (mem
 	if err != nil {
 		return nil, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	members, err = deleteFamily(tx, ids)
 	if err != nil {
 		return nil, err
@@ -364,7 +364,7 @@ func (s *Store) CommitDeleteClaim(op string, hold OwnerOpHold) (commit DeleteCom
 	if err != nil {
 		return DeleteCommit{}, fmt.Errorf("%s: begin: %w", action, err)
 	}
-	defer rollbackAgentWakeTx(tx, action, &err)
+	defer rollbackTx(tx, action, &err)
 	if commit.Threads, err = queryIDs(tx, `UPDATE threads SET deleting = 1
 		 WHERE delete_claim = ?1 AND delete_claim <> '' AND deleting = 0 RETURNING id`, op); err != nil {
 		return DeleteCommit{}, fmt.Errorf("%s: %w", action, err)
@@ -394,7 +394,7 @@ func oweCommittedRemoteOpsTx(tx *sql.Tx, committed []string, hold OwnerOpHold) (
 	if err != nil {
 		return nil, fmt.Errorf("read the committed threads' lineage: %w", err)
 	}
-	defer closeAgentWakeRows(rows, "store: read the committed threads' lineage", &err)
+	defer closeRows(rows, "store: read the committed threads' lineage", &err)
 	var deleted, released []string
 	for rows.Next() {
 		var id string
@@ -506,14 +506,14 @@ func readsThroughLineageTx(tx *sql.Tx, id string) (bool, error) {
 // finishThreadDelete is DeleteThreadPaced's last transaction. It reports
 // false when rows remain that no fork reads any more, for the drain to
 // take first.
-func (s *Store) finishThreadDelete(id string) (bool, error) {
+func (s *Store) finishThreadDelete(id string) (_ bool, err error) {
 	dropCards, unlockCards := s.cards.lockForRemoval(id)
 	defer unlockCards()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin delete thread %s: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: delete thread", &err)
 	reads, err := readsThroughLineageTx(tx, id)
 	if err != nil {
 		return false, err
@@ -589,7 +589,7 @@ func maxReaderCutTx(q sqlQueryer, id string) (timelineRow, bool, error) {
 // deletes, exact rev/epoch advance, and flag reset share one
 // transaction: readers either see the prior chunk or the shortened history
 // with its new stamp, and any failure rolls the flag back with the rows.
-func (s *Store) deleteThreadItemsChunk(id string) (int64, error) {
+func (s *Store) deleteThreadItemsChunk(id string) (_ int64, err error) {
 	t := s.cards.acquire(id, true)
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -599,7 +599,7 @@ func (s *Store) deleteThreadItemsChunk(id string) (int64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("store: begin delete thread %s item chunk: %w", id, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: delete thread", &err)
 
 	result, err := tx.Exec(
 		`UPDATE threads SET history_bulk_load = 1

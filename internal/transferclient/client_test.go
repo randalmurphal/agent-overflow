@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -90,10 +91,16 @@ func TestTransferClientPinsTLSAndBindsEachReply(t *testing.T) {
 					t.Error("incorrect authority carrier")
 				}
 				if change == "oversized reply" {
-					io.WriteString(w, strings.Repeat("x", 32<<10))
+					// The client hangs up once it reads past its bound, so
+					// the tail of this write may find the connection gone.
+					if _, err := io.WriteString(w, strings.Repeat("x", 32<<10)); err != nil && !errors.Is(err, syscall.EPIPE) && !errors.Is(err, syscall.ECONNRESET) {
+						t.Errorf("write oversized reply: %v", err)
+					}
 					return
 				}
-				json.NewEncoder(w).Encode(reply)
+				if err := json.NewEncoder(w).Encode(reply); err != nil {
+					t.Errorf("encode reply: %v", err)
+				}
 			}))
 			host.Config.ErrorLog = log.New(io.Discard, "", 0)
 			host.StartTLS()
@@ -248,7 +255,9 @@ func TestTransferClientCarriesHTTPSOverTheSuppliedDialer(t *testing.T) {
 	remotetest.Require(t)
 	offer := testOffer()
 	host := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		json.NewEncoder(w).Encode(transferwire.Reply{Version: 1, BackendID: offer.BackendID, OperationID: offer.OperationID, State: &transferwire.State{Phase: "preparing"}})
+		if err := json.NewEncoder(w).Encode(transferwire.Reply{Version: 1, BackendID: offer.BackendID, OperationID: offer.OperationID, State: &transferwire.State{Phase: "preparing"}}); err != nil {
+			t.Errorf("encode reply: %v", err)
+		}
 	}))
 	host.Config.ErrorLog = log.New(io.Discard, "", 0)
 	host.StartTLS()

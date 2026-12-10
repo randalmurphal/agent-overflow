@@ -875,7 +875,7 @@ func TestCodexRefreshReadsIdentityAndTailFromTheHeldHandleNotThePath(t *testing.
 	if err != nil {
 		t.Fatalf("re-open rollout path: %v", err)
 	}
-	defer fresh.Close()
+	defer closeT(t, fresh, "rollout")
 	freshIdentity, err := rollout.ReadSourceIdentityAt(fresh, path, codexThreadA)
 	if err != nil {
 		t.Fatalf("ReadSourceIdentityAt on a fresh handle: %v", err)

@@ -16,7 +16,7 @@ type TransferJob struct {
 	RetryCount                  int
 }
 
-func (s *Store) NextThreadTransferJobs(limit int) ([]TransferJob, error) {
+func (s *Store) NextThreadTransferJobs(limit int) (_ []TransferJob, err error) {
 	if limit < 1 || limit > 128 {
 		return nil, fmt.Errorf("store: thread transfer jobs limit %d is outside 1..128", limit)
 	}
@@ -28,7 +28,7 @@ ORDER BY next_attempt_at,created_at,id LIMIT ` + strconv.Itoa(limit))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: thread transfer jobs limit", &err)
 	var jobs []TransferJob
 	for rows.Next() {
 		var job TransferJob

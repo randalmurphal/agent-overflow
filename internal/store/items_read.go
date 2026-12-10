@@ -646,7 +646,7 @@ type UserMessageTick struct {
 // / 17 ms became 736 / 1-3 ms on a 67k-item thread. Its cost still grows
 // with the thread, so it takes a history read slot.
 func (s *Store) ListThreadUserMessageTicks(threadID string, selection TimelineSelection) ([]UserMessageTick, error) {
-	return historyReadSnapshot(context.Background(), s, "user message ticks", func(q sqlQueryer) ([]UserMessageTick, error) {
+	return historyReadSnapshot(context.Background(), s, "user message ticks", func(q sqlQueryer) (_ []UserMessageTick, err error) {
 		scope, err := s.resolveTimelineScope(q, threadID, selection)
 		if err != nil {
 			return nil, err
@@ -672,7 +672,7 @@ func (s *Store) ListThreadUserMessageTicks(threadID string, selection TimelineSe
 		if err != nil {
 			return nil, fmt.Errorf("store: list user message ticks on thread %s: %w", threadID, err)
 		}
-		defer rows.Close()
+		defer closeRows(rows, "store: list user message ticks", &err)
 		ticks := []UserMessageTick{}
 		for rows.Next() {
 			var t UserMessageTick
@@ -715,7 +715,7 @@ func (s *Store) ListThreadUserMessageHistory(threadID string, limit int) ([]User
 	if limit <= 0 {
 		return []UserMessageHistoryEntry{}, nil
 	}
-	return historyReadSnapshot(context.Background(), s, "user message history", func(q sqlQueryer) ([]UserMessageHistoryEntry, error) {
+	return historyReadSnapshot(context.Background(), s, "user message history", func(q sqlQueryer) (_ []UserMessageHistoryEntry, err error) {
 		sql, args, err := timelineArms(q, threadID, timelineSelection{
 			Columns: func(string, string) string {
 				return `items.id AS id, items.turn_index AS turn_index,
@@ -732,7 +732,7 @@ func (s *Store) ListThreadUserMessageHistory(threadID string, limit int) ([]User
 		if err != nil {
 			return nil, fmt.Errorf("store: list user message history on thread %s: %w", threadID, err)
 		}
-		defer rows.Close()
+		defer closeRows(rows, "store: list user message history", &err)
 		entries := []UserMessageHistoryEntry{}
 		for rows.Next() {
 			var e UserMessageHistoryEntry
@@ -1021,8 +1021,8 @@ func threadTitleContextItems(q sqlQueryer, threadID string, limit int) ([]Item, 
 // scanThreadTitleContextItems drains one of the two statements above.
 // The scan loop is all they share — the statements themselves are
 // written out in full, because their projections differ.
-func scanThreadTitleContextItems(rows *sql.Rows) ([]Item, error) {
-	defer rows.Close()
+func scanThreadTitleContextItems(rows *sql.Rows) (_ []Item, err error) {
+	defer closeRows(rows, "store: scan thread title context items", &err)
 
 	var items []Item
 	for rows.Next() {
@@ -1101,7 +1101,7 @@ func (s *Store) MaxItemIndexForTurn(threadID string, turnIndex int) (int, bool, 
 //
 // Ordered by timeline position so a caller reporting them names them in the
 // order the provider will run them.
-func (s *Store) ListUnclaimedProviderQueuedUserItemIDs(threadID string) ([]string, error) {
+func (s *Store) ListUnclaimedProviderQueuedUserItemIDs(threadID string) (_ []string, err error) {
 	rows, err := s.reader().Query(
 		`SELECT id FROM items
 		  WHERE thread_id = ?
@@ -1114,7 +1114,7 @@ func (s *Store) ListUnclaimedProviderQueuedUserItemIDs(threadID string) ([]strin
 	if err != nil {
 		return nil, fmt.Errorf("store: list provider-queued user rows for thread %s: %w", threadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list provider-queued user rows", &err)
 	var ids []string
 	for rows.Next() {
 		var id string

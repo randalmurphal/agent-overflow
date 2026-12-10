@@ -127,16 +127,16 @@ func (s *Store) openRowOwners(ctx context.Context, threadID string) ([]string, e
 	for rows.Next() {
 		var parent string
 		if err := rows.Scan(&parent); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("store: scan a parent of open rows of %s: %w", threadID, err)
+			return nil, errors.Join(fmt.Errorf("store: scan a parent of open rows of %s: %w", threadID, err), rows.Close())
 		}
 		parents = append(parents, parent)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("store: iterate the parents of open rows of %s: %w", threadID, err)
+		return nil, errors.Join(fmt.Errorf("store: iterate the parents of open rows of %s: %w", threadID, err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("store: close the parents of open rows of %s: %w", threadID, err)
+	}
 	owners, err := agentOwners(s.reader(), threadID, parents)
 	if err != nil {
 		return nil, err

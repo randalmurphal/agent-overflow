@@ -83,7 +83,7 @@ func ValidateProposedPlanCommentRangeForApp(startLine, endLine int) error {
 	return validateCommentLines(startLine, endLine)
 }
 
-func (s *Store) CreateProposedPlanComment(comment ProposedPlanComment) (ProposedPlanComment, error) {
+func (s *Store) CreateProposedPlanComment(comment ProposedPlanComment) (_ ProposedPlanComment, err error) {
 	if comment.ID == "" || comment.ThreadID == "" || comment.PlanItemID == "" {
 		return ProposedPlanComment{}, fmt.Errorf("store: proposed plan comment id, thread id, and plan item id are required")
 	}
@@ -107,7 +107,7 @@ func (s *Store) CreateProposedPlanComment(comment ProposedPlanComment) (Proposed
 	if err != nil {
 		return ProposedPlanComment{}, fmt.Errorf("store: begin create proposed plan comment %s: %w", comment.ID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: create proposed plan comment", &err)
 
 	if _, err := tx.Exec(
 		`INSERT INTO proposed_plan_comments (
@@ -132,7 +132,7 @@ func (s *Store) CreateProposedPlanComment(comment ProposedPlanComment) (Proposed
 	return stored, nil
 }
 
-func (s *Store) UpdateProposedPlanComment(threadID, commentID string, update ProposedPlanCommentUpdate, now int64) (ProposedPlanComment, error) {
+func (s *Store) UpdateProposedPlanComment(threadID, commentID string, update ProposedPlanCommentUpdate, now int64) (_ ProposedPlanComment, err error) {
 	body, err := normalizeCommentBody(update.Body)
 	if err != nil {
 		return ProposedPlanComment{}, err
@@ -141,7 +141,7 @@ func (s *Store) UpdateProposedPlanComment(threadID, commentID string, update Pro
 	if err != nil {
 		return ProposedPlanComment{}, fmt.Errorf("store: begin update proposed plan comment %s/%s: %w", threadID, commentID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: update proposed plan comment", &err)
 
 	res, err := tx.Exec(
 		`UPDATE proposed_plan_comments
@@ -174,12 +174,12 @@ func (s *Store) UpdateProposedPlanComment(threadID, commentID string, update Pro
 // anything already sent. The status read happens inside the write
 // transaction so a concurrent send cannot make the branch decision stale
 // between the read and the write it chose.
-func (s *Store) DeleteOrResolveProposedPlanComment(threadID, commentID string, now int64) error {
+func (s *Store) DeleteOrResolveProposedPlanComment(threadID, commentID string, now int64) (err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return fmt.Errorf("store: begin delete-or-resolve proposed plan comment %s/%s: %w", threadID, commentID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: delete-or-resolve proposed plan comment", &err)
 
 	comment, err := getProposedPlanCommentQ(tx, threadID, commentID)
 	if err != nil {
@@ -210,7 +210,7 @@ func (s *Store) DeleteOrResolveProposedPlanComment(threadID, commentID string, n
 // one turn id. Idempotent for a replayed send: when the UPDATE matches
 // nothing because this very turn already sent them, it commits without a
 // bump, since nothing changed.
-func (s *Store) MarkProposedPlanCommentsSent(threadID, planItemID string, commentIDs []string, sentAt int64, sentTurnID string) error {
+func (s *Store) MarkProposedPlanCommentsSent(threadID, planItemID string, commentIDs []string, sentAt int64, sentTurnID string) (err error) {
 	ids := uniqueNonEmptyStrings(commentIDs)
 	if len(ids) == 0 {
 		return nil
@@ -222,7 +222,7 @@ func (s *Store) MarkProposedPlanCommentsSent(threadID, planItemID string, commen
 	if err != nil {
 		return fmt.Errorf("store: begin mark proposed plan comments sent for %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: mark proposed plan comments sent", &err)
 
 	query := `UPDATE proposed_plan_comments
 	             SET status = 'sent', sent_at = ?, sent_turn_id = ?, updated_at = ?
@@ -301,7 +301,7 @@ func (s *Store) GetProposedPlanComment(threadID, commentID string) (ProposedPlan
 	return getProposedPlanCommentQ(s.reader(), threadID, commentID)
 }
 
-func (s *Store) ListProposedPlanComments(threadID, planItemID string) ([]ProposedPlanComment, error) {
+func (s *Store) ListProposedPlanComments(threadID, planItemID string) (_ []ProposedPlanComment, err error) {
 	rows, err := s.reader().Query(
 		`SELECT `+proposedPlanCommentColumns+`
 		   FROM proposed_plan_comments
@@ -312,7 +312,7 @@ func (s *Store) ListProposedPlanComments(threadID, planItemID string) ([]Propose
 	if err != nil {
 		return nil, fmt.Errorf("store: list proposed plan comments %s/%s: %w", threadID, planItemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list proposed plan comments", &err)
 
 	out := []ProposedPlanComment{}
 	for rows.Next() {
@@ -328,7 +328,7 @@ func (s *Store) ListProposedPlanComments(threadID, planItemID string) ([]Propose
 	return out, nil
 }
 
-func (s *Store) ListDraftProposedPlanCommentsByID(threadID, planItemID string, ids []string) ([]ProposedPlanComment, error) {
+func (s *Store) ListDraftProposedPlanCommentsByID(threadID, planItemID string, ids []string) (_ []ProposedPlanComment, err error) {
 	wanted := uniqueNonEmptyStrings(ids)
 	if len(wanted) == 0 {
 		return []ProposedPlanComment{}, nil
@@ -352,7 +352,7 @@ func (s *Store) ListDraftProposedPlanCommentsByID(threadID, planItemID string, i
 	if err != nil {
 		return nil, fmt.Errorf("store: list selected draft proposed plan comments %s/%s: %w", threadID, planItemID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list selected draft proposed plan comments", &err)
 
 	out := make([]ProposedPlanComment, 0, len(wanted))
 	for rows.Next() {
@@ -380,7 +380,7 @@ func scanProposedPlanComment(scanner interface{ Scan(...any) error }) (ProposedP
 	return comment, nil
 }
 
-func (s *Store) proposedPlanCommentCountsByItemID(q sqlQueryer, threadID string, itemIDs []string) (map[string]proposedPlanCommentCounts, error) {
+func (s *Store) proposedPlanCommentCountsByItemID(q sqlQueryer, threadID string, itemIDs []string) (_ map[string]proposedPlanCommentCounts, err error) {
 	list, err := jsonList(itemIDs)
 	if err != nil {
 		return nil, err
@@ -392,7 +392,7 @@ func (s *Store) proposedPlanCommentCountsByItemID(q sqlQueryer, threadID string,
 	if err != nil {
 		return nil, fmt.Errorf("store: list proposed plan comment counts: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list proposed plan comment counts", &err)
 
 	out := make(map[string]proposedPlanCommentCounts, len(itemIDs))
 	for rows.Next() {

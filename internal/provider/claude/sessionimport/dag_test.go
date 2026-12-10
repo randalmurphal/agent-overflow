@@ -202,7 +202,7 @@ func TestLoadSessionReadsTitlesAndToleratesGarbage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSession: %v", err)
 	}
-	defer loaded.Close()
+	defer closeLoaded(t, loaded)
 	if loaded.SessionID != sessionA {
 		t.Errorf("sessionID = %q, want %q", loaded.SessionID, sessionA)
 	}
@@ -244,7 +244,7 @@ func TestConvertBranchFillsTheTitleFallbackFromTheDecodedChain(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSession: %v", err)
 	}
-	defer loaded.Close()
+	defer closeLoaded(t, loaded)
 	if loaded.Branches[0].Title != "" {
 		t.Errorf("skeleton branch title = %q, want empty (the text is not in the skeleton)", loaded.Branches[0].Title)
 	}
@@ -272,7 +272,7 @@ func TestConvertActiveBranchSelectsTheFileOrderLastLeaf(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSession: %v", err)
 	}
-	defer loaded.Close()
+	defer closeLoaded(t, loaded)
 	if len(loaded.Branches) != 2 {
 		t.Fatalf("branches = %d, want 2", len(loaded.Branches))
 	}

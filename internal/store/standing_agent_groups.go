@@ -83,7 +83,7 @@ func (s *Store) ListOwnedWorkersToArchive(ownerID string) (workers []OwnedWorker
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	for rows.Next() {
 		var worker OwnedWorker
 		if err := rows.Scan(&worker.ThreadID, &worker.OwnerID); err != nil {
@@ -175,7 +175,7 @@ func deleteFamily(q sqlQueryer, threadIDs []string) (members []DeleteMember, err
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	type reached struct {
 		member                            DeleteMember
 		pastOf, helperOf, nextOf, spawner string
@@ -386,7 +386,7 @@ func (s *Store) ListAssistantPastThreads(agentID string, after PastThreadsCursor
 	if err != nil {
 		return PastThreadsPage{}, fmt.Errorf("%s: %w", action, err)
 	}
-	defer closeAgentWakeRows(rows, action, &err)
+	defer closeRows(rows, action, &err)
 	page.Threads = []Thread{}
 	for rows.Next() {
 		thread, err := scanThread(rows)

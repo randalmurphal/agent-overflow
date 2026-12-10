@@ -1429,7 +1429,7 @@ func (q *cardSequence) stampSnapshot(thread string) map[string]string {
 	if err != nil {
 		q.t.Fatalf("read stamps: %v", err)
 	}
-	defer rows.Close()
+	defer closeT(q.t, rows, "rows")
 	out := make(map[string]string)
 	for rows.Next() {
 		var id, values string
@@ -1676,7 +1676,7 @@ func (q *cardSequence) assertRebuildThread(rebuiltStore *Store, thread string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
+	defer rollbackT(t, tx)
 	if err := rebuiltStore.restampSubagentAggregatesTx(tx, thread); err != nil {
 		t.Fatalf("rebuild %s: %v", thread, err)
 	}

@@ -147,12 +147,12 @@ func (s *Store) ListBackgroundTrayRows(threadID string, retentionCutoffMillis in
 // readTrayRows runs one tray statement and serves its rows: the run state
 // from the stop the statement read, then the latest-tool line a clean
 // stamped launch already carries and the rest read.
-func (s *Store) readTrayRows(threadID, query string, args ...any) ([]Item, error) {
+func (s *Store) readTrayRows(threadID, query string, args ...any) (_ []Item, err error) {
 	rows, err := s.reader().Query(query, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: read tray rows", &err)
 
 	out := []Item{}
 	stops := []parkedRun{}

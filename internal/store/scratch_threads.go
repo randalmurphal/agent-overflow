@@ -66,13 +66,13 @@ func (s *Store) GetScratchThread(threadID string) (ScratchThread, bool, error) {
 
 // ListScratchThreads returns every scratch record, oldest first. Boot uses it
 // to delete the threads a restart left behind.
-func (s *Store) ListScratchThreads() ([]ScratchThread, error) {
+func (s *Store) ListScratchThreads() (_ []ScratchThread, err error) {
 	rows, err := s.reader().Query(
 		`SELECT ` + scratchThreadColumns + ` FROM scratch_threads ORDER BY created_at ASC, thread_id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list scratch threads: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list scratch threads", &err)
 	out := []ScratchThread{}
 	for rows.Next() {
 		row, err := scanScratchThread(rows)
@@ -114,7 +114,7 @@ func (s *Store) ScratchThreadCaller(threadID string) (callerThreadID string, scr
 
 // ListCallerScratchThreadIDs returns the scratch threads one calling thread
 // owns: the forks its own asks minted. An empty caller owns none.
-func (s *Store) ListCallerScratchThreadIDs(callerThreadID string) ([]string, error) {
+func (s *Store) ListCallerScratchThreadIDs(callerThreadID string) (_ []string, err error) {
 	if callerThreadID == "" {
 		return nil, nil
 	}
@@ -127,7 +127,7 @@ func (s *Store) ListCallerScratchThreadIDs(callerThreadID string) ([]string, err
 	if err != nil {
 		return nil, fmt.Errorf("store: list scratch threads for caller %s: %w", callerThreadID, err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list scratch threads", &err)
 	var ids []string
 	for rows.Next() {
 		var id string
@@ -167,12 +167,12 @@ func (s *Store) DeleteScratchThread(threadID string) (bool, error) {
 // mode in both directions, because a caller that set the mode by hand would
 // leave the scratch record behind and delete the thread at the next boot
 // sweep.
-func (s *Store) PromoteScratchThread(threadID string) (Thread, error) {
+func (s *Store) PromoteScratchThread(threadID string) (_ Thread, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Thread{}, fmt.Errorf("store: begin promote scratch thread %s: %w", threadID, err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: promote scratch thread", &err)
 
 	var returnMode string
 	if err := tx.QueryRow(

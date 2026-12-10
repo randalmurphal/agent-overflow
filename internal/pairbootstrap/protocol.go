@@ -29,8 +29,8 @@ const RestartHint = "close the pairing dialog on the other computer, open Settin
 
 var (
 	ErrClosed  = errors.New(openWindowHint) //nolint:staticcheck // ST1005: the user sees this sentence as written.
-	ErrBusy    = errors.New("Another device is pairing; finish or cancel it on the other computer")
-	ErrInvalid = errors.New("Pairing verification failed; cancel and try again")
+	ErrBusy    = errors.New("another device is pairing; finish or cancel it on the other computer")
+	ErrInvalid = errors.New("Pairing verification failed; cancel and try again") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 )
 
 type Commitment struct {

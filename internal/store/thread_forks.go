@@ -118,7 +118,7 @@ type forkCut struct {
 // timeline row marks it.
 //
 // A cut that keeps nothing creates an ordinary empty thread.
-func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, summarise func(string) string, now int64) error {
+func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, summarise func(string) string, now int64) (err error) {
 	if summarise == nil {
 		return fmt.Errorf("store: create fork: summarise is required")
 	}
@@ -133,7 +133,7 @@ func (s *Store) CreatePointerFork(fork Thread, sourceID string, cut ForkCut, sum
 	if err != nil {
 		return fmt.Errorf("store: begin create fork: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: create fork", &err)
 	if err := insertThread(tx, prepared, lastReadAtArg); err != nil {
 		return fmt.Errorf("store: create fork thread: %w", err)
 	}

@@ -419,7 +419,9 @@ serve_until_stopped`))
 		t.Fatal("descriptor 5 was not open in the trial")
 	}
 	// The parent lets go; the trial still holds the open file description.
-	lock.Close()
+	if err := lock.Close(); err != nil {
+		t.Errorf("close lock: %v", err)
+	}
 	if lockable(t, lockPath) {
 		t.Fatal("the data root was unlocked while the trial ran")
 	}
@@ -479,7 +481,11 @@ func TestAdoptInheritedLockMakesTheDescriptorCloseOnExec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close file: %v", err)
+		}
+	}()
 	fd, err := syscall.Dup(int(file.Fd()))
 	if err != nil {
 		t.Fatal(err)
@@ -491,7 +497,11 @@ func TestAdoptInheritedLockMakesTheDescriptorCloseOnExec(t *testing.T) {
 	if err != nil || adopted == nil {
 		t.Fatalf("AdoptInheritedLock = %v, %v", adopted, err)
 	}
-	defer adopted.Close()
+	defer func() {
+		if err := adopted.Close(); err != nil {
+			t.Errorf("close adopted: %v", err)
+		}
+	}()
 	if _, still := env[EnvInheritedLock]; still {
 		t.Fatal("the marker was left for children to inherit")
 	}
@@ -516,13 +526,25 @@ func TestRefusedInheritedDescriptorsStayWithTheirOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close file: %v", err)
+		}
+	}()
 	read, write, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer read.Close()
-	defer write.Close()
+	defer func() {
+		if err := read.Close(); err != nil {
+			t.Errorf("close read: %v", err)
+		}
+	}()
+	defer func() {
+		if err := write.Close(); err != nil {
+			t.Errorf("close write: %v", err)
+		}
+	}()
 	pipeFD, fileFD := itoa(int(read.Fd())), itoa(int(file.Fd()))
 
 	// The read end passes and the write end does not.
@@ -568,8 +590,16 @@ func TestOpenChildChannelMakesTheChannelCloseOnExec(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer read.Close()
-	defer write.Close()
+	defer func() {
+		if err := read.Close(); err != nil {
+			t.Errorf("close read: %v", err)
+		}
+	}()
+	defer func() {
+		if err := write.Close(); err != nil {
+			t.Errorf("close write: %v", err)
+		}
+	}()
 	readFD, err := syscall.Dup(int(read.Fd()))
 	if err != nil {
 		t.Fatal(err)
@@ -582,7 +612,11 @@ func TestOpenChildChannelMakesTheChannelCloseOnExec(t *testing.T) {
 	if err != nil {
 		t.Fatalf("OpenChildChannel: %v", err)
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			t.Errorf("close conn: %v", err)
+		}
+	}()
 	if !closeOnExec(t, readFD) || !closeOnExec(t, writeFD) {
 		t.Fatal("the channel would leak into every process the backend starts")
 	}

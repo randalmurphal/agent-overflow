@@ -37,7 +37,7 @@ type destinationTestInstaller struct {
 	failAfterFiles              bool
 }
 
-func (i *destinationTestInstaller) Prepare(ctx context.Context, row store.ThreadTransfer, stage string, files []transferfiles.File) (json.RawMessage, error) {
+func (i *destinationTestInstaller) Prepare(ctx context.Context, row store.ThreadTransfer, stage string, files []transferfiles.File) (_ json.RawMessage, err error) {
 	i.preparations++
 	// Parse the whole history into an isolated database. Validation must not
 	// hold the destination's live SQLite writer while reading a large history.
@@ -45,12 +45,12 @@ func (i *destinationTestInstaller) Prepare(ctx context.Context, row store.Thread
 	if err != nil {
 		return nil, err
 	}
-	defer scratch.Close()
+	defer func() { err = errors.Join(err, scratch.Close()) }()
 	history, err := os.Open(filepath.Join(stage, "history.ndjson"))
 	if err != nil {
 		return nil, err
 	}
-	defer history.Close()
+	defer func() { err = errors.Join(err, history.Close()) }()
 	if err := scratch.ImportThreadHistory(ctx, i.target, history); err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (i *destinationTestInstaller) Prepare(ctx context.Context, row store.Thread
 	return json.Marshal(plan)
 }
 
-func (i *destinationTestInstaller) Install(ctx context.Context, row store.ThreadTransfer, stage string, plan json.RawMessage, secret []byte) error {
+func (i *destinationTestInstaller) Install(ctx context.Context, row store.ThreadTransfer, stage string, plan json.RawMessage, secret []byte) (err error) {
 	i.installations++
 	var installs []transferfiles.Installation
 	if err := json.Unmarshal(plan, &installs); err != nil {
@@ -87,7 +87,7 @@ func (i *destinationTestInstaller) Install(ctx context.Context, row store.Thread
 	if err != nil {
 		return err
 	}
-	defer history.Close()
+	defer func() { err = errors.Join(err, history.Close()) }()
 	_, err = i.st.CommitIncomingThreadTransfer(ctx, row.ID, row.ManifestHash, secret, i.target, history)
 	return err
 }
@@ -173,14 +173,22 @@ func newDestinationFixture(t *testing.T, invalidHistory ...bool) *destinationFix
 		t.Fatal(err)
 	}
 	f.installer = &destinationTestInstaller{t: t, st: st, native: t.TempDir()}
-	t.Cleanup(func() { f.installer.st.Close() })
+	t.Cleanup(func() {
+		if err := f.installer.st.Close(); err != nil {
+			t.Errorf("close destination store: %v", err)
+		}
+	})
 	id := entityid.New()
 	f.installer.target = store.Thread{ID: entityid.New(), Provider: "claude", Title: "Transferred conversation", WorkspacePath: t.TempDir(), ProjectPath: t.TempDir(), Mode: "chat", Model: "test", RuntimeMode: "auto"}
 	source, err := store.New(storetest.ClonePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer source.Close()
+	defer func() {
+		if err := source.Close(); err != nil {
+			t.Errorf("close source store: %v", err)
+		}
+	}()
 	if err := source.CreateThread(f.installer.target); err != nil {
 		t.Fatal(err)
 	}
@@ -533,12 +541,20 @@ func TestSourceAndDestinationHandoffThroughRealHTTP(t *testing.T) {
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer server.Shutdown(ctx)
+	defer func() {
+		if err := server.Shutdown(ctx); err != nil {
+			t.Errorf("shut down transport: %v", err)
+		}
+	}()
 	sourceStore, err := store.New(storetest.ClonePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer sourceStore.Close()
+	defer func() {
+		if err := sourceStore.Close(); err != nil {
+			t.Errorf("close source store: %v", err)
+		}
+	}()
 	if err := sourceStore.CreateThread(f.installer.target); err != nil {
 		t.Fatal(err)
 	}

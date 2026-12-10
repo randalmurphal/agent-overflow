@@ -19,7 +19,7 @@ func TestBootPhaseFailuresReachEveryHello(t *testing.T) {
 	readHello := func() (helloFrame, string) {
 		t.Helper()
 		conn := f.dial(t)
-		defer conn.CloseNow()
+		defer closeNowT(t, conn)
 		raw := readFirstFrame(t, conn)
 		var hello helloFrame
 		if err := json.Unmarshal(raw, &hello); err != nil {

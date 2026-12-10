@@ -16,7 +16,7 @@ func (s *Store) CheckTransferHistoryConflicts(ctx context.Context, candidate *St
 	var exists int
 	err := s.reader().QueryRowContext(ctx, `SELECT 1 FROM owned_threads WHERE id = ?`, threadID).Scan(&exists)
 	if err == nil {
-		return errors.New("The destination already has an active conversation with this identity.")
+		return errors.New("The destination already has an active conversation with this identity.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -32,18 +32,15 @@ func (s *Store) CheckTransferHistoryConflicts(ctx context.Context, candidate *St
 			for rows.Next() {
 				var id string
 				if err := rows.Scan(&id); err != nil {
-					rows.Close()
-					return err
+					return errors.Join(err, rows.Close())
 				}
 				if id == "" || len(id) > 4096 {
-					rows.Close()
-					return errors.New("transfer: invalid history row identity")
+					return errors.Join(errors.New("transfer: invalid history row identity"), rows.Close())
 				}
 				ids = append(ids, id)
 				after = id
 			}
-			err = rows.Err()
-			rows.Close()
+			err = errors.Join(rows.Err(), rows.Close())
 			if err != nil {
 				return err
 			}
@@ -54,7 +51,7 @@ func (s *Store) CheckTransferHistoryConflicts(ctx context.Context, candidate *St
 			query := `SELECT 1 FROM ` + key.table + ` WHERE thread_id <> ? AND ` + key.column + ` IN (` + strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",") + `) LIMIT 1`
 			err = s.reader().QueryRowContext(ctx, query, args...).Scan(&exists)
 			if err == nil {
-				return fmt.Errorf("The destination has conflicting %s. Copy the conversation instead of moving it.", key.label)
+				return fmt.Errorf("The destination has conflicting %s. Copy the conversation instead of moving it.", key.label) //nolint:staticcheck // ST1005: the user sees this sentence as written.
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
@@ -76,7 +73,7 @@ func (s *Store) CheckTransferHistoryConflicts(ctx context.Context, candidate *St
 			return err
 		}
 		if actual != expected {
-			return errors.New("The destination has a conflicting attachment record.")
+			return errors.New("The destination has a conflicting attachment record.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 		}
 	}
 	return nil

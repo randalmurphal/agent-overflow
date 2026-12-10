@@ -75,7 +75,7 @@ func itemRevs(t *testing.T, s *Store, thread string) []itemRev {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var revs []itemRev
 	for rows.Next() {
 		var rev itemRev

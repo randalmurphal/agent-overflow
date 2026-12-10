@@ -258,7 +258,7 @@ func TestRecursiveWalksProbeTheQueuedKey(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer rows.Close()
+		defer closeT(t, rows, "rows")
 		triggers := map[string]string{}
 		for rows.Next() {
 			var name, text string
@@ -270,7 +270,7 @@ func TestRecursiveWalksProbeTheQueuedKey(t *testing.T) {
 		if err := rows.Err(); err != nil {
 			t.Fatal(err)
 		}
-		rows.Close()
+		closeT(t, rows, "rows")
 		for _, name := range []string{"trg_items_rev_insert", "trg_items_rev_update", "trg_items_rev_delete"} {
 			if triggers[name] == "" {
 				t.Fatalf("trigger %s does not walk the parent chain", name)

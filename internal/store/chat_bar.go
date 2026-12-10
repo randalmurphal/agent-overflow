@@ -30,7 +30,7 @@ func normalizeChatBarFavorite(fav ChatBarFavorite) (ChatBarFavorite, error) {
 }
 
 // ListChatBarFavorites returns starred composer-menu entries newest first.
-func (s *Store) ListChatBarFavorites() ([]ChatBarFavorite, error) {
+func (s *Store) ListChatBarFavorites() (_ []ChatBarFavorite, err error) {
 	rows, err := s.reader().Query(
 		`SELECT kind, provider, value, label, created_at
 		   FROM chat_bar_favorites
@@ -39,7 +39,7 @@ func (s *Store) ListChatBarFavorites() ([]ChatBarFavorite, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: list chat bar favorites: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: list chat bar favorites", &err)
 
 	var favorites []ChatBarFavorite
 	for rows.Next() {
@@ -55,7 +55,7 @@ func (s *Store) ListChatBarFavorites() ([]ChatBarFavorite, error) {
 // AddChatBarFavorite stars a model. Re-adding an existing
 // favorite refreshes its label but preserves the original created_at so
 // accidental double-clicks do not reshuffle the list.
-func (s *Store) AddChatBarFavorite(fav ChatBarFavorite) error {
+func (s *Store) AddChatBarFavorite(fav ChatBarFavorite) (err error) {
 	normalized, err := normalizeChatBarFavorite(fav)
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func (s *Store) AddChatBarFavorite(fav ChatBarFavorite) error {
 	if err != nil {
 		return fmt.Errorf("store: begin add chat bar favorite: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: add chat bar favorite", &err)
 
 	_, err = tx.Exec(
 		`INSERT INTO chat_bar_favorites (kind, provider, value, label, created_at)

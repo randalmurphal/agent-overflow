@@ -82,7 +82,7 @@ func (s *Store) AcceptRemoteJob(job RemoteJob) (accepted RemoteJob, fresh bool, 
 		return RemoteJob{}, false, err
 	}
 	defer release()
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: accept remote job", &err)
 	previous, err := scanRemoteJob(tx.QueryRow(`SELECT `+remoteJobColumns+` FROM remote_jobs WHERE id = ?`, job.ID))
 	if err == nil {
 		if previous.OwnerID != job.OwnerID || previous.Fingerprint != job.Fingerprint {
@@ -107,7 +107,7 @@ func (s *Store) AcceptRemoteJob(job RemoteJob) (accepted RemoteJob, fresh bool, 
 	return job, true, nil
 }
 
-func (s *Store) FinishRemoteJob(job RemoteJob) error {
+func (s *Store) FinishRemoteJob(job RemoteJob) (err error) {
 	if job.State != "succeeded" && job.State != "failed" && job.State != "canceled" && job.State != "interrupted" {
 		return errors.New("remote command: invalid terminal state")
 	}
@@ -118,7 +118,7 @@ func (s *Store) FinishRemoteJob(job RemoteJob) error {
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: finish remote job", &err)
 	result, err := tx.Exec(`UPDATE remote_jobs SET state = ?, finished_at = ?, exit_code = ?, output = ?, truncated = ?, error = ?, warning = ? WHERE id = ? AND state = 'running'`,
 		job.State, time.Now().UnixMilli(), job.ExitCode, job.Output, job.Truncated, job.Error, job.Warning, job.ID)
 	if err != nil {

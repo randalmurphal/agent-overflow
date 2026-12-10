@@ -55,7 +55,7 @@ func TestManagerEnqueueWhenDisabledDrops(t *testing.T) {
 		Enabled:      false,
 		DropHook:     func() { drops.Add(1) },
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	rec, _ := NewRecord(time.Now(), "t-1", "k", nil)
 	if m.Enqueue(rec) {
@@ -83,7 +83,7 @@ func TestManagerEnqueueWhenEnabledWrites(t *testing.T) {
 		IdleTimeout:  100 * time.Second, // don't evict during the test
 		Enabled:      true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	for i := 0; i < 3; i++ {
 		rec, _ := NewRecord(time.Unix(0, int64(i)*int64(time.Millisecond)), "t-1", "turn:start", map[string]int{"i": i})
@@ -117,7 +117,7 @@ func TestManagerDropsWhenQueueFullAndInvokesHook(t *testing.T) {
 		Enabled:      true,
 		DropHook:     func() { drops.Add(1) },
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	// A tight loop of records outruns the single drainer, so the size-2
 	// queue overflows.
@@ -167,7 +167,7 @@ func TestManagerLostCountsWriteFailures(t *testing.T) {
 		RootDir: filepath.Join(blocker, "replay"),
 		Enabled: true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	rec, _ := NewRecord(time.Unix(0, 0), "t-1", "k", nil)
 	if !m.Enqueue(rec) {
@@ -191,7 +191,7 @@ func TestManagerReaperClosesIdleWriters(t *testing.T) {
 		IdleTimeout:  idle,
 		Enabled:      true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	rec, _ := NewRecord(time.Now(), "t-1", "k", nil)
 	if !m.Enqueue(rec) {
@@ -224,7 +224,7 @@ func TestManagerSetEnabledToggle(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      false,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	rec1, _ := NewRecord(time.Unix(0, 1_000_000), "t-1", "k", nil)
 	if m.Enqueue(rec1) {
@@ -407,7 +407,7 @@ func TestManagerEnqueueRoundTrip(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	rec, _ := NewRecord(time.Unix(0, 42*int64(time.Millisecond)), "thread-x", "diff", map[string]string{"file": "main.go"})
 	if !m.Enqueue(rec) {
@@ -452,7 +452,7 @@ func TestManagerConcurrentEnqueueAllWritten(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	const total = 200
 	done := make(chan struct{}, total)
@@ -517,7 +517,7 @@ func TestRemoveThreadLogRemovesFileAndClosesWriter(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	rec, _ := NewRecord(time.Now(), "t-remove", "k", nil)
 	if !m.Enqueue(rec) {
@@ -556,7 +556,7 @@ func TestRemoveThreadLogRemovesRotatedBackups(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      false, // we're going to plant files by hand
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	// Simulate previous runs that left the main log plus rotated backups.
 	// We don't need the writer involved for this branch — RemoveThreadLog
@@ -590,7 +590,7 @@ func TestRemoveThreadLogNoFileNoError(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      true,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	for _, tc := range []struct{ name, threadID string }{
 		{"thread never wrote", "t-never-wrote"},
@@ -662,7 +662,7 @@ func TestRapidEnableDisableCyclingDoesNotLeak(t *testing.T) {
 		IdleTimeout:  100 * time.Second,
 		Enabled:      false,
 	})
-	defer m.Shutdown(context.Background())
+	defer shutdownT(t, m)
 
 	const cycles = 50
 	for i := 0; i < cycles; i++ {
@@ -699,5 +699,14 @@ func TestShutdownAfterDisableIsNoOp(t *testing.T) {
 	rec, _ := NewRecord(time.Now(), "t", "k", nil)
 	if m.Enqueue(rec) {
 		t.Error("Enqueue accepted after Shutdown + SetEnabled(true)")
+	}
+}
+
+// shutdownT shuts m down at the end of a test. Shutdown is idempotent, so a
+// test that already shut it down sees nil here.
+func shutdownT(t *testing.T, m *Manager) {
+	t.Helper()
+	if err := m.Shutdown(t.Context()); err != nil {
+		t.Errorf("shutdown: %v", err)
 	}
 }

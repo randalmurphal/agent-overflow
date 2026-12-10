@@ -4,6 +4,7 @@ package tailnet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -103,9 +104,21 @@ func TestOutboundDialAndPeerDiscoveryUseApplicationNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "from peer") })}
-	go server.Serve(listener)
-	t.Cleanup(func() { server.Close() })
+	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := fmt.Fprint(w, "from peer"); err != nil {
+			t.Errorf("write peer response: %v", err)
+		}
+	})}
+	served := make(chan error, 1)
+	go func() { served <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		if err := server.Close(); err != nil {
+			t.Errorf("close peer server: %v", err)
+		}
+		if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+			t.Errorf("serve peer: %v", err)
+		}
+	})
 	transport := &http.Transport{DialContext: source.DialContext}
 	defer transport.CloseIdleConnections()
 	client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
@@ -117,7 +130,11 @@ func TestOutboundDialAndPeerDiscoveryUseApplicationNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer response.Body.Close()
+	defer func() {
+		if err := response.Body.Close(); err != nil {
+			t.Errorf("close response.Body: %v", err)
+		}
+	}()
 	body, err := io.ReadAll(response.Body)
 	if err != nil || string(body) != "from peer" {
 		t.Fatalf("body=%q error=%v", body, err)

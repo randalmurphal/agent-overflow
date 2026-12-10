@@ -64,7 +64,7 @@ func presentedLeaf(t *testing.T, addr, serverName string) *x509.Certificate {
 	if err != nil {
 		t.Fatalf("handshake with SNI %q: %v", serverName, err)
 	}
-	defer conn.Close()
+	defer closeT(t, conn, "conn")
 	chain := conn.ConnectionState().PeerCertificates
 	if len(chain) == 0 {
 		t.Fatalf("SNI %q was answered with no certificate", serverName)

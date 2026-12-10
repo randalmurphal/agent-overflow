@@ -34,7 +34,7 @@ func TestNewestChunkRefsIndexMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	var chunks []string
 	for rows.Next() {
 		var chunk string
@@ -89,7 +89,7 @@ func statementVMSteps(t *testing.T, s *Store, query string, args ...any) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer closeT(t, conn, "conn")
 	read := func() {
 		t.Helper()
 		rows, err := conn.QueryContext(ctx, query, args...)

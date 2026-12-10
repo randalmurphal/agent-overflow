@@ -3,7 +3,9 @@ package claude
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +17,33 @@ import (
 )
 
 const testThread = "thread-test"
+
+// closeSession closes s at test end and reports a failed shutdown.
+func closeSession(t testing.TB, s *Session) {
+	t.Helper()
+	if err := s.Close(); err != nil {
+		t.Errorf("close session: %v", err)
+	}
+}
+
+// closeProcess closes proc and reports a failed shutdown.
+func closeProcess(t testing.TB, proc *provider.Process) {
+	t.Helper()
+	if err := proc.Close(); err != nil {
+		t.Errorf("close process: %v", err)
+	}
+}
+
+// killProcess kills proc. The leader's exit status is expected, since the
+// kill or the script's own exit ends it; anything else is reported.
+func killProcess(t testing.TB, proc *provider.Process) {
+	t.Helper()
+	if err := proc.Kill(); err != nil {
+		if _, ok := errors.AsType[*exec.ExitError](err); !ok {
+			t.Errorf("kill process: %v", err)
+		}
+	}
+}
 
 // assistantMessageStartLine builds the stream_event.message_start that
 // precedes a normal streamed assistant message. Its id marks the message
@@ -52,8 +81,8 @@ func newTestClaudeSession(t *testing.T) (*Session, <-chan provider.ProviderEvent
 	}
 	go s.readLoop()
 	t.Cleanup(func() {
+		closeProcess(t, proc)
 		cancel()
-		proc.Close()
 	})
 	return s, eventCh
 }
@@ -227,8 +256,8 @@ func newTestClaudeSessionWithPendingRequests(t *testing.T) (*Session, <-chan pro
 	}
 	go s.readLoop()
 	t.Cleanup(func() {
+		closeProcess(t, proc)
 		cancel()
-		proc.Close()
 	})
 	return s, eventCh
 }

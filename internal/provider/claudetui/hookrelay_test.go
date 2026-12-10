@@ -32,6 +32,14 @@ func newTestRelay(t *testing.T, fed chan<- json.RawMessage) *hookRelay {
 	return relay
 }
 
+// closeBody closes a response body and reports a failed close.
+func closeBody(t testing.TB, resp *http.Response) {
+	t.Helper()
+	if err := resp.Body.Close(); err != nil {
+		t.Errorf("close response body: %v", err)
+	}
+}
+
 func postHook(t *testing.T, relay *hookRelay, token, body string) *http.Response {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, relay.url(), strings.NewReader(body))
@@ -94,13 +102,13 @@ func TestHookRelayRejectsBadToken(t *testing.T) {
 	relay := newTestRelay(t, nil)
 
 	resp := postHook(t, relay, "wrong-token", `{"hook_event_name":"PostToolUse"}`)
-	defer resp.Body.Close()
+	defer closeBody(t, resp)
 	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("bad token status = %d, want 401", resp.StatusCode)
 	}
 
 	ok := postHook(t, relay, relay.authToken(), `{"hook_event_name":"SessionStart"}`)
-	defer ok.Body.Close()
+	defer closeBody(t, ok)
 	if ok.StatusCode != http.StatusOK {
 		t.Fatalf("good token status = %d, want 200", ok.StatusCode)
 	}
@@ -113,7 +121,7 @@ func TestHookRelayObserveDispatch(t *testing.T) {
 	body := `{"hook_event_name":"PostToolUse","tool_name":"Bash","tool_use_id":"toolu_9",` +
 		`"tool_response":{"stdout":"hi","exit_code":0}}`
 	resp := postHook(t, relay, relay.authToken(), body)
-	defer resp.Body.Close()
+	defer closeBody(t, resp)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("observe status = %d, want 200", resp.StatusCode)
 	}
@@ -169,7 +177,7 @@ func TestHookRelayAskUserQuestionRoundTrip(t *testing.T) {
 
 	select {
 	case resp := <-respCh:
-		defer resp.Body.Close()
+		defer closeBody(t, resp)
 		out, _ := io.ReadAll(resp.Body)
 		s := string(out)
 		if !strings.Contains(s, "hookSpecificOutput") || !strings.Contains(s, "updatedInput") {

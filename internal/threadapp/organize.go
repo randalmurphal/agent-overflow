@@ -223,8 +223,8 @@ func planOrganizePatch(database *store.Store, thread store.Thread, patch Organiz
 	// in one group.
 	if patch.Group != nil {
 		name := strings.TrimSpace(*patch.Group)
-		switch {
-		case name == "":
+		switch name {
+		case "":
 			plan.moveGroup = thread.GroupID != ""
 		default:
 			if thread.ProjectID == "" {

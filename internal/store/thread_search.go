@@ -238,7 +238,7 @@ func (f ThreadSearchFilter) threadRowConditions(alias string) ([]string, []any, 
 // A message is indexed once, under the thread that owns its row. A pointer
 // fork shows its source's rows without an index row of its own, so a match
 // on a row a fork inherits is also a hit in the fork, at the same rank.
-func (s *Store) SearchThreads(query string, filter ThreadSearchFilter) ([]ThreadSearchHit, error) {
+func (s *Store) SearchThreads(query string, filter ThreadSearchFilter) (_ []ThreadSearchHit, err error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		return nil, errors.New("store: search threads: empty query")
@@ -336,7 +336,7 @@ func (s *Store) SearchThreads(query string, filter ThreadSearchFilter) ([]Thread
 	if err != nil {
 		return nil, fmt.Errorf("store: search threads: %w", err)
 	}
-	defer rows.Close()
+	defer closeRows(rows, "store: search threads", &err)
 
 	budget := filter.SnippetBudget
 	if budget < 1 {
@@ -461,12 +461,12 @@ func (s *Store) searchBuildProgress() (searchBuildProgress, bool, error) {
 // buildSearchIndexItems indexes one batch of `items` in (thread_id, id) order
 // and advances the cursor in the same transaction. It reports done=false while
 // the items pass has more to do.
-func (s *Store) buildSearchIndexItems(progress searchBuildProgress) (bool, error) {
+func (s *Store) buildSearchIndexItems(progress searchBuildProgress) (_ bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin thread search build batch: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: thread search build batch", &err)
 
 	rows, err := tx.Query(searchBuildItemsBatchSQL, progress.cursorThreadID, progress.cursorItemID)
 	if err != nil {
@@ -477,16 +477,16 @@ func (s *Store) buildSearchIndexItems(progress searchBuildProgress) (bool, error
 	for rows.Next() {
 		var row indexable
 		if err := rows.Scan(&row.threadID, &row.itemID, &row.kind, &row.status, &row.summary); err != nil {
-			rows.Close()
-			return false, fmt.Errorf("store: scan thread search build batch: %w", err)
+			return false, errors.Join(fmt.Errorf("store: scan thread search build batch: %w", err), rows.Close())
 		}
 		batch = append(batch, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return false, fmt.Errorf("store: iterate thread search build batch: %w", err)
+		return false, errors.Join(fmt.Errorf("store: iterate thread search build batch: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return false, fmt.Errorf("store: close thread search build batch: %w", err)
+	}
 
 	if len(batch) == 0 {
 		if err := advanceSearchBuildCursorTx(tx, searchBuildItemsDoneCursor, ""); err != nil {
@@ -515,12 +515,12 @@ func (s *Store) buildSearchIndexItems(progress searchBuildProgress) (bool, error
 // then titles — and finishes by sweeping mapping rows whose thread or item is
 // gone and deleting the progress row. Each pass is one transaction: both are
 // bounded by the number of attached chunks and threads, not by history size.
-func (s *Store) buildSearchIndexTail(progress searchBuildProgress) (bool, error) {
+func (s *Store) buildSearchIndexTail(progress searchBuildProgress) (_ bool, err error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return false, fmt.Errorf("store: begin thread search build pass: %w", err)
 	}
-	defer tx.Rollback()
+	defer rollbackTx(tx, "store: thread search build pass", &err)
 
 	switch {
 	case !progress.importsDone:
@@ -579,16 +579,16 @@ func indexThreadTitlesTx(tx *sql.Tx) error {
 	for rows.Next() {
 		var row titleRow
 		if err := rows.Scan(&row.id, &row.title); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: scan thread title for search build: %w", err)
+			return errors.Join(fmt.Errorf("store: scan thread title for search build: %w", err), rows.Close())
 		}
 		titles = append(titles, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("store: iterate thread titles for search build: %w", err)
+		return errors.Join(fmt.Errorf("store: iterate thread titles for search build: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: close thread titles for search build: %w", err)
+	}
 	for _, row := range titles {
 		if _, err := buildThreadSearchRowTx(tx, row.id, "", ThreadSearchSourceItem, ThreadSearchKindTitle, row.title); err != nil {
 			return err
@@ -620,16 +620,16 @@ func sweepThreadSearchOrphansTx(tx *sql.Tx) error {
 	for rows.Next() {
 		var rowid int64
 		if err := rows.Scan(&rowid); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: scan thread search orphan: %w", err)
+			return errors.Join(fmt.Errorf("store: scan thread search orphan: %w", err), rows.Close())
 		}
 		rowids = append(rowids, rowid)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("store: iterate thread search orphans: %w", err)
+		return errors.Join(fmt.Errorf("store: iterate thread search orphans: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: close thread search orphans: %w", err)
+	}
 	for _, rowid := range rowids {
 		if err := deleteThreadSearchRowidTx(tx, rowid); err != nil {
 			return err
@@ -768,16 +768,16 @@ func deleteItemsAndSearchRowsTx(tx *sql.Tx, threadID, query string, args []any, 
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return 0, fmt.Errorf("%s: scan deleted id: %w", action, err)
+			return 0, errors.Join(fmt.Errorf("%s: scan deleted id: %w", action, err), rows.Close())
 		}
 		deleted = append(deleted, id)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return 0, fmt.Errorf("%s: iterate deleted ids: %w", action, err)
+		return 0, errors.Join(fmt.Errorf("%s: iterate deleted ids: %w", action, err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return 0, fmt.Errorf("%s: close deleted ids: %w", action, err)
+	}
 	if err := deleteThreadSearchItemsTx(tx, threadID, deleted); err != nil {
 		return 0, err
 	}
@@ -836,16 +836,16 @@ func indexImportedHistoryTx(tx *sql.Tx, threadID, chunkID string) error {
 	for rows.Next() {
 		var row importedRow
 		if err := rows.Scan(&row.threadID, &row.itemID, &row.kind, &row.status, &row.summary); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: scan imported history for search: %w", err)
+			return errors.Join(fmt.Errorf("store: scan imported history for search: %w", err), rows.Close())
 		}
 		imported = append(imported, row)
 	}
 	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("store: iterate imported history for search: %w", err)
+		return errors.Join(fmt.Errorf("store: iterate imported history for search: %w", err), rows.Close())
 	}
-	rows.Close()
+	if err := rows.Close(); err != nil {
+		return fmt.Errorf("store: close imported history for search: %w", err)
+	}
 	for _, row := range imported {
 		kind, indexed := threadSearchItemKinds[row.kind]
 		if !indexed || !settledItemStatus(row.status) {

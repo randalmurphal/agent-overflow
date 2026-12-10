@@ -28,7 +28,7 @@ func TestSummaryOnlyDiffIndexMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer rows.Close()
+	defer closeT(t, rows, "rows")
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
