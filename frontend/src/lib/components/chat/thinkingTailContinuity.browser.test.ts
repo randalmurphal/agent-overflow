@@ -311,7 +311,7 @@ async function runScenario(s: Scenario): Promise<Frame[]> {
 }
 
 function fmt(fr: Frame): string {
-  return `f${fr.f} t${fr.t} ${fr.item} y=${fr.y} y0=${fr.y0} idx=${fr.idx} yPrev=${fr.yPrevIdx} box=${fr.boxTop}..${fr.boxBottom}/${fr.boxH} len=${fr.len} clip=${fr.clipTop} pane=${fr.paneTop} ty=${fr.ty.toFixed(1)} ${fr.status}${fr.marks.length ? ' MARK ' + fr.marks.join(',') : ''}`;
+  return `f${fr.f} t${fr.t} w${fr.wall.toFixed(1)} ${fr.item} y=${fr.y} y0=${fr.y0} idx=${fr.idx} yPrev=${fr.yPrevIdx} box=${fr.boxTop}..${fr.boxBottom}/${fr.boxH} len=${fr.len} clip=${fr.clipTop} pane=${fr.paneTop} ty=${fr.ty.toFixed(1)} ${fr.status}${fr.marks.length ? ' MARK ' + fr.marks.join(',') : ''}`;
 }
 
 type Finding = { at: number; what: string };

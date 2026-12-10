@@ -5,6 +5,34 @@ import { paintedSlideDt, type TimedFrame } from './tailSlideFrameDt';
 
 const GLYPH_SLACK_PX = 3;
 
+// Production steps on every frame the batcher dispatches, from cadence
+// state that predates the sampler (the shared frame step outlives a mount).
+// `history` frames run before the sampler starts; `missed` frames run
+// without a sample. A sampled interval drains the steps credited inside it.
+function sampleProduction(
+  history: ReadonlyArray<readonly [presented: number, wall: number]>,
+  gaps: ReadonlyArray<readonly [presented: number, wall: number]>,
+  missed: ReadonlySet<number> = new Set(),
+): { frames: TimedFrame[]; credited: number[] } {
+  const cadence = createFrameStep();
+  for (const [dt, dw] of history) cadence.step(dw, dt);
+  const frames: TimedFrame[] = [{ t: 0, wall: 0 }];
+  const credited: number[] = [0];
+  let t = 0;
+  let wall = 0;
+  let pending = 0;
+  gaps.forEach(([dt, dw], k) => {
+    t += dt;
+    wall += dw;
+    pending += cadence.step(dw, dt);
+    if (missed.has(k)) return;
+    frames.push({ t, wall });
+    credited.push(pending);
+    pending = 0;
+  });
+  return { frames, credited };
+}
+
 function buildFrames(gaps: ReadonlyArray<readonly [presented: number, wall: number]>): TimedFrame[] {
   const frames: TimedFrame[] = [{ t: 0, wall: 0 }];
   let t = 0;
@@ -135,5 +163,45 @@ describe('paintedSlideDt', () => {
 
     const frames = buildFrames(gaps);
     expect(paintedSlideDt(frames, frames.length - 1)).toBeCloseTo(20, 2);
+  });
+
+  // CI trace (capped-lists-slow): a 33.3ms interval on a synthetic 16.67ms
+  // clock drained ty 66 -> 22, two 21ms delivered-median frames. Production
+  // counts min(presented, delivered) whole frames per dispatched frame, so
+  // an upper bound for the interval is its presented frames.
+  it('bounds a two-unit interval when the delivered count rounds differently on the two medians', () => {
+    // Production's median still holds 21ms frames from before the sampler
+    // started; the sampler's own is 21.6ms. 32ms delivered rounds to two
+    // frames on the first and one on the second.
+    const { frames, credited } = sampleProduction(
+      Array.from({ length: 24 }, () => [16.67, 21] as const),
+      [...Array.from({ length: 12 }, () => [16.67, 21.6] as const), [33.34, 32]],
+    );
+    const last = frames.length - 1;
+    expect(credited[last]).toBeCloseTo(42, 2);
+    expect(66 - stepSlide(66, credited[last]!)).toBeGreaterThan(66 - stepSlide(66, 33.34) + GLYPH_SLACK_PX);
+
+    const dt = paintedSlideDt(frames, last);
+    expect(dt).toBeGreaterThanOrEqual(credited[last]!);
+    expect(66).toBeGreaterThan(66 - stepSlide(66, dt) + GLYPH_SLACK_PX);
+  });
+
+  it('bounds an interval spanning two dispatched frames by both frames', () => {
+    // The sampler misses a catch-up frame delivered 12ms after the last;
+    // each of the two frames credits one 21.25ms median, 42.5ms for an
+    // interval delivered in 30ms: ty 66 -> 22.
+    const { frames, credited } = sampleProduction(
+      [],
+      [...Array.from({ length: 40 }, () => [16.67, 21.25] as const), [16.67, 12], [16.67, 18]],
+      new Set([40]),
+    );
+    const last = frames.length - 1;
+    expect(frames[last]!.wall - frames[last - 1]!.wall).toBeCloseTo(30, 2);
+    expect(credited[last]).toBeCloseTo(42.5, 2);
+    expect(stepSlide(66, credited[last]!)).toBeCloseTo(22, 0);
+
+    const dt = paintedSlideDt(frames, last);
+    expect(dt).toBeGreaterThanOrEqual(credited[last]!);
+    expect(66).toBeGreaterThan(66 - stepSlide(66, dt) + GLYPH_SLACK_PX);
   });
 });

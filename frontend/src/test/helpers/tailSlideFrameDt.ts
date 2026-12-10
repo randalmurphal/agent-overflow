@@ -129,14 +129,19 @@ function frameStepBound(frames: readonly TimedFrame[], index: number): number {
       (unitMed > 0 && Math.abs(unitMed - wallMed) > wallMed * CLOCK_RATE_TOLERANCE);
     if (!clockDiverged) continue;
 
-    const deliveredFrames = Math.max(1, Math.round(delivered / wallMed));
-    let count = deliveredFrames;
+    // Production counts min(presented, delivered) whole frames per
+    // dispatched frame, at least one, on its own delivered median. Its
+    // median can differ from the sampler's (its window predates the
+    // sampler), so a delivered count rounded here can land one frame short
+    // of production's at a half-frame boundary; and an interval spanning
+    // two dispatched frames credits at least one median each, however
+    // soon the second arrived. The presented frames bound both.
+    let count = Math.max(1, Math.round(delivered / wallMed));
     if (presented > 0 && unitMed > 0) {
-      const presentedFrames = Math.round(presented / unitMed);
-      if (presentedFrames === 0) continue;
-      count = Math.min(presentedFrames, deliveredFrames);
+      count = Math.round(presented / unitMed);
+      if (count === 0) continue;
     }
-    bound = Math.max(bound, Math.max(1, count) * wallMed);
+    bound = Math.max(bound, count * wallMed);
   }
   return bound;
 }
