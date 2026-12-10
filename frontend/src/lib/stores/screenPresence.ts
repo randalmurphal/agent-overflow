@@ -28,15 +28,16 @@
 // IntersectionObserver per pane, which is per-frame work on every scroll for
 // a notification the person will see the moment they scroll back — a bad
 // trade in both directions. Compact is exact, because the strip is one pane
-// wide there: the revealed pane is the focused one.
+// wide there: it answers for the pane the strip shows, which focus can run
+// ahead of (a selected pane is focused before the strip reaches it).
 //
 // A leaf, like ./watchedThreads.ts: it reads the pane and layout accessors
 // and hands the answer to transport/backends.ts, which owns "every attached
 // backend, and every one attached afterwards". Its one rune is the attended
 // cell below, which the read mark tracks.
 import { setPresenceEverywhere } from '../transport/backends';
-import { getCompactScreen, isCompactLayout } from './layoutMode.svelte';
-import { getFocusedPaneOrNull, openThreadIds } from './panes.svelte';
+import { isCompactLayout } from './layoutMode.svelte';
+import { getFocusedThreadPaneId, getThreadPaneOf, openThreadIds, paneCommandTarget } from './panes.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
 import { browserLock } from './browserLock.svelte';
@@ -61,13 +62,18 @@ export interface ScreenPresence {
   threads: string[];
 }
 
+// The thread pane the compact strip shows: none on the list screen, and a
+// panel companion (review, plan, browser) resolved to its source thread
+// pane, as focus on one resolves.
+function compactShownThreadPane() {
+  return getThreadPaneOf(paneCommandTarget());
+}
+
 function threadsOnScreen(): string[] {
   if (isCompactLayout()) {
-    // The phone shows the list or one thread, never both, and the revealed
-    // pane is the focused one — so this branch is exact where the desktop's
-    // is an approximation.
-    if (getCompactScreen() !== 'thread') return [];
-    const threadId = getFocusedPaneOrNull()?.threadId;
+    // The phone shows the list or one pane, never both, so this branch is
+    // exact where the desktop's is an approximation.
+    const threadId = compactShownThreadPane()?.threadId;
     return threadId ? [threadId] : [];
   }
   return [...openThreadIds()];
@@ -95,8 +101,8 @@ function composePresence(): ScreenPresence {
 /**
  * Whether the person can see this screen's focused pane right now: the page
  * is visible, its window is in front, the browser lock's cover is down, and
- * under the compact layout the thread screen is showing rather than the
- * list. The read mark (components/chat/ChatView.svelte) gates on it, so a
+ * under the compact layout the strip shows the focused pane or a panel
+ * companion of it, not the list or another pane. The read mark (components/chat/ChatView.svelte) gates on it, so a
  * thread's completion, flag, failure or interruption stays unread while
  * nobody is looking, and is read when they come back. Reactive.
  *
@@ -109,7 +115,9 @@ export function isFocusedPaneAttended(): boolean {
   const now = documentAttended();
   if (attended.current !== now) queueMicrotask(resampleAttended);
   if (!now || browserLock.locked) return false;
-  return !isCompactLayout() || getCompactScreen() === 'thread';
+  if (!isCompactLayout()) return true;
+  const shown = compactShownThreadPane();
+  return shown !== null && shown.paneId === getFocusedThreadPaneId();
 }
 
 /**

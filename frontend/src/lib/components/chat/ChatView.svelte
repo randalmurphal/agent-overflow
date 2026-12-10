@@ -284,8 +284,8 @@
     // Reading getFocusedThreadPaneId() here registers a reactive dep, so
     // the effect re-runs (and can fire the read-mark) the moment the
     // user focuses this pane. Nor while nobody can see it (page hidden,
-    // window behind another app, compact list showing); the attended
-    // read re-runs this when they come back.
+    // window behind another app, compact strip on the list or another
+    // pane); the attended read re-runs this when they come back.
     if (getFocusedThreadPaneId() !== pane.paneId || !isFocusedPaneAttended()) return;
     // `lastReadAt` belongs in the marker: a wholesale thread replace
     // (transport-gap resync, stale backend snapshot) can move it

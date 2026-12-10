@@ -34,12 +34,13 @@ import type { Item, Thread } from '../../types/models';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { installPaneMocks, installThreadSwitchMocks, makeItem } from '../../../test/helpers/chat';
-import { setCompactLayoutForTest, showCompactThread } from '../../stores/layoutMode.svelte';
+import { noteCompactPaneShown, setCompactLayoutForTest, showCompactThread } from '../../stores/layoutMode.svelte';
 import { installScreenPresence } from '../../stores/screenPresence';
 import { browserLock, installBrowserLock } from '../../stores/browserLock.svelte';
 import { BROWSER_LOCK_KEY } from '../../utils/browserLock';
 import {
   setMainPaneLayoutForTest,
+  setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 import { resetEditResendExecutionForTest } from './editResendFlow.svelte';
 import appCss from '../../../app.css?raw';
@@ -1464,6 +1465,78 @@ describe('<ChatView>', () => {
 
       vi.setSystemTime(3_000);
       showCompactThread();
+      noteCompactPaneShown('pane');
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+    } finally {
+      setCompactLayoutForTest(false);
+      vi.useRealTimers();
+    }
+  });
+
+  // Compact: selecting a pane that is already mounted moves focus at once,
+  // and the strip glides to it afterwards. The thread is read once the
+  // strip shows its pane, not when focus moves.
+  it('leaves the newly focused compact pane unread until the strip shows it', async () => {
+    vi.useFakeTimers();
+    try {
+      const shown = { ...seedThread(), id: 'thread-shown', latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+      const unread = { ...seedThread(), id: 'thread-unread', latestTurnCompletedAt: 2_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [shown, unread]);
+      await loadSidebarCatalogs();
+      await buildPane(shown, [], 'pane-shown');
+      const pane = await buildPane(unread, [], 'pane-unread');
+      setCompactLayoutForTest(true);
+      showCompactThread();
+      noteCompactPaneShown('pane-shown');
+      focusPane('pane-shown');
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      render(ChatView, { props: { pane } });
+      await tick();
+
+      vi.setSystemTime(3_000);
+      focusPane('pane-unread');
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+      expect(pane.thread?.lastReadAt).toBe(500);
+
+      vi.setSystemTime(4_000);
+      noteCompactPaneShown('pane-unread');
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(markRead).toHaveBeenLastCalledWith('thread-unread');
+      expect(pane.thread?.lastReadAt).toBe(4_000);
+    } finally {
+      setCompactLayoutForTest(false);
+      vi.useRealTimers();
+    }
+  });
+
+  // A companion that is not a thread of its own counts as viewing its
+  // source thread, on compact too: the strip showing the source's review
+  // pane reads the source, wherever focus sits between the two.
+  it.each(['pane', 'review'])('reads the source thread while the compact strip shows its review companion, focus on %s', async (focused) => {
+    vi.useFakeTimers();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 2_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      setPaneLayoutItemsForTest([
+        { id: 'pane', paneId: 'pane', kind: 'thread', widthPx: 600 },
+        { id: 'review', paneId: 'review', kind: 'review', sourcePaneId: 'pane', widthPx: 400 },
+      ]);
+      focusPane(focused);
+      setCompactLayoutForTest(true);
+      showCompactThread();
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      vi.setSystemTime(3_000);
+      render(ChatView, { props: { pane } });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+
+      noteCompactPaneShown('review');
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
       expect(pane.thread?.lastReadAt).toBe(3_000);

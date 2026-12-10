@@ -212,9 +212,10 @@ Mechanism in
   restored by a reload included. After that, the focused pane marks its
   thread read as news arrives only while the person can see it: the page
   is visible, the app's window is in front, a connected browser's lock
-  cover is down, and on the compact layout the thread screen is showing.
-  A focused companion that is not a thread of its own (review, plan,
-  browser, the terminal mirror) counts as viewing its source thread.
+  cover is down, and on the compact layout the strip shows the focused
+  pane, not the list or another pane. A companion that is not a thread of
+  its own (review, plan, browser, the terminal mirror) counts as viewing
+  its source thread, focused or shown.
   Focus inside the built-in browser's native page may leave the app page
   without focus, which defers the read until focus returns to it.
   Completed, Failed, Interrupted and an attention flag all follow this
@@ -223,7 +224,11 @@ Mechanism in
   turn ends, so it notifies. The read lands when the person comes back
   (`isFocusedPaneAttended` in `frontend/src/lib/stores/screenPresence.ts`).
   The phone shell's unlock cover is not part of the rule: the thread
-  under it is read before the person unlocks.
+  under it is read before the person unlocks. Two reads are not covered
+  yet. A reload loads every restored pane, so a reload in a background or
+  locked tab reads them all. A read requested while an earlier one is in
+  flight is sent when that one settles, even after the person looked
+  away, and it reads whatever news the thread holds when it runs.
 
 - Multi-computer ownership and UI follow [Connected computers](specs/connected-computers.md): frontend-local preferences, selectable host configuration, portable conversations, optional peer tools, and machine names in the existing metadata row. No additional sidebar attention feed or artifact dashboard.
 
