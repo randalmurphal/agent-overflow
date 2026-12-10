@@ -14,35 +14,16 @@
  * refusal, and a reason this build knows that the backend never sends is
  * simply never shown.
  *
- * Pinned against the Go set by `TestFrontendHintsCoverEveryRefusal` in
- * internal/identity, which reads this file. Add a code here in the same
- * change that adds it there.
+ * The codes are generated from internal/identity/reason.go
+ * (`AUTH_REASON_CODES`), and PRESENTATIONS is keyed by every one of them,
+ * so a code added there fails the type check until it has a hint here.
  */
 
 import { ACCESS_SETTINGS_PATH } from './accessSettingsPath';
+import { AUTH_REASON_CODES } from '../generated/transportConstants';
 
 /** The refusal codes this build can explain. */
-export const AUTH_REASON_CODES = [
-  'missing_proof',
-  'malformed_proof',
-  'key_mismatch',
-  'invalid_signature',
-  'outside_time_window',
-  'unknown_session',
-  'revoked_session',
-  'expired_session',
-  'pending_confirmation',
-  'unknown_credential',
-  'revoked_device',
-  'proof_replayed',
-  'proof_not_bound',
-  'proof_downgraded',
-  'passkey_unavailable',
-  'passkey_challenge_unknown',
-  'passkey_refused',
-  'temporarily_unavailable',
-  'refresh_superseded',
-] as const;
+export { AUTH_REASON_CODES };
 
 export type AuthReasonCode = (typeof AUTH_REASON_CODES)[number];
 

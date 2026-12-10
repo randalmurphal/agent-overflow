@@ -82,83 +82,36 @@ import { HOME_BACKEND, type BackendKey } from './backendKey';
 import { pairedSessionScopes } from './deviceSession';
 import { onPairedSessionChanged } from './pairedSessionEvents';
 import { inTrackingContext } from './scopesTracking.svelte';
+import { EXECUTE_SCOPES, SCOPES } from '../generated/transportConstants';
 
 /**
- * Grantable capability names — the subset a session row can actually hold.
- * Mirrors `identity.Scopes` on the Go side (`session` and `host` are method
- * properties, never session grants).
- */
-export type GrantableScope =
-  | 'threads:read'
-  | 'files:read'
-  | 'threads:operate'
-  | 'approvals:respond'
-  | 'threads:autonomy'
-  | 'terminal:operate'
-  | 'preview:open'
-  | 'git:operate'
-  | 'attachments:write'
-  | 'settings:read'
-  | 'settings:write'
-  | 'access:admin'
-  | 'tracker:read'
-  | 'tracker:operate';
-
-/**
- * Wire capability vocabulary — grantable scopes plus the two method-property
+ * Wire capability vocabulary: grantable scopes plus the two method-property
  * names (`session` and `host`) that refusals may carry on the wire.
+ * Generated from internal/transport/scopes.go's `Scopes`.
  */
-export type WireScope = GrantableScope | 'session' | 'host';
+export type WireScope = (typeof SCOPES)[number];
+
+/**
+ * Grantable capability names, the subset a session row can actually hold
+ * (`session` and `host` are method properties, never session grants).
+ */
+export type GrantableScope = Exclude<WireScope, 'session' | 'host'>;
 
 /** Alias of `WireScope` preserved for existing callers. */
 export type Scope = WireScope;
 
 /**
- * The EXECUTE-tier capability names, mirroring
- * internal/transport/scopes.go's `scopeTiers` (every entry whose tier is
- * `TierExecute`). Restated here rather than derived, for the reason the
- * scope list itself is restated: this build has to be able to answer the
- * question without a round trip, and the two sides are pinned to each
- * other by test.
- *
- * `session` and `host` are absent on purpose — neither is a grant, so
- * neither can be in a session's set (see the module header).
+ * Every declared capability, in the spec table's order, and the
+ * EXECUTE-tier names among them (internal/transport/scopes.go's
+ * `scopeTiers` entries whose tier is `TierExecute`), generated so this
+ * build answers without a round trip. `session` and `host` are never
+ * execute-tier: neither is a grant, so neither can be in a session's set
+ * (see the module header).
  */
-export const EXECUTE_SCOPES: readonly Scope[] = [
-  'threads:operate',
-  'approvals:respond',
-  'threads:autonomy',
-  'terminal:operate',
-  'preview:open',
-  'git:operate',
-  'attachments:write',
-  'settings:write',
-  'access:admin',
-  'tracker:operate',
-] as const;
-
-/** Every declared capability, in the spec table's order. */
-export const SCOPES: readonly Scope[] = [
-  'threads:read',
-  'files:read',
-  'threads:operate',
-  'approvals:respond',
-  'threads:autonomy',
-  'terminal:operate',
-  'preview:open',
-  'git:operate',
-  'attachments:write',
-  'settings:read',
-  'settings:write',
-  'access:admin',
-  'tracker:read',
-  'tracker:operate',
-  'session',
-  'host',
-] as const;
+export { EXECUTE_SCOPES, SCOPES };
 
 const SCOPE_SET: ReadonlySet<string> = new Set(SCOPES);
-const EXECUTE_SCOPE_SET: ReadonlySet<Scope> = new Set(EXECUTE_SCOPES);
+const EXECUTE_SCOPE_SET: ReadonlySet<Scope> = new Set<Scope>(EXECUTE_SCOPES);
 
 /**
  * Is this a capability name this build knows?

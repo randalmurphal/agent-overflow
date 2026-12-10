@@ -21,7 +21,8 @@ import (
 
 // GeometryMessagePrefix starts every geometry message the SPA posts. Wails
 // handles messages starting "wails:" itself and hands the rest to the raw
-// message handler. Mirrored by frontend/src/lib/native/paneGeometryBridge.ts.
+// message handler. internal/constgen generates it for
+// frontend/src/lib/native/paneGeometryBridge.ts.
 const GeometryMessagePrefix = "ao:pane-geometry:"
 
 // GeometryCapabilityGlobal is the window property the launcher sets in the

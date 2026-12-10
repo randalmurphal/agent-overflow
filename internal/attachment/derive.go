@@ -10,8 +10,8 @@ import (
 
 // DeriveWidths is the ladder of display widths a derivative is made at. A
 // request rounds UP to the next tier, so a handful of widths serve every pane
-// and device pixel ratio and each one is derived once. The frontend mirrors
-// this list.
+// and device pixel ratio and each one is derived once. internal/constgen
+// generates this list for the frontend.
 var DeriveWidths = []int{320, 480, 720, 1080, 1440, 2160, 2880, 3840, 5120}
 
 // DeriveFormat names what Derive produces for a source and tier. A caller

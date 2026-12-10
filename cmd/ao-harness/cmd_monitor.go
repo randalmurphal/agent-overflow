@@ -117,9 +117,9 @@ func finiteNonNegative(value float64) bool {
 	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= 0
 }
 
-// monitorCompatibilityLegs are the legs the page's monitor catalog has
-// (MONITOR_COMPATIBILITY_LEGS in frontend/src/lib/harness/monitorTypes.ts;
-// monitorTypes.test.ts there fails when the two lists differ).
+// monitorCompatibilityLegs are the legs the page's monitor catalog has:
+// internal/constgen generates them into the frontend, where
+// frontend/src/lib/harness/monitorTypes.ts reads them.
 var monitorCompatibilityLegs = []string{"clean-renderer", "instrumented-renderer", "functional"}
 
 // validateMonitorLeg is the check every command and run plan that takes a

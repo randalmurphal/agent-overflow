@@ -1,11 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 import vectors from '../../test/fixtures/findVectors.json';
-import foldTable from '../../../../internal/stringsx/findfold_table.go?raw';
 import {
   countFindMatches, FIND_FILTER_CODE_POINTS, findFilterPattern, findMatchChunk, findNeedle, flagFilterLines, foldFindText, forEachFindMatch, LONG_TEXT,
   textsMatchNeedle,
 } from './findMatch';
-import { FIND_FOLD_RANGES, FIND_FOLD_UNICODE_VERSION } from './findFoldTable';
 import { seededRandom as random } from '../../test/helpers/seededRandom';
 
 // Where each of `lines` starts in them joined by newlines.
@@ -193,15 +191,6 @@ describe('find matching', () => {
     expect(textsMatchNeedle(findNeedle('ÉCOLE'), ['une école'])).toBe(true);
     expect(textsMatchNeedle(findNeedle('strasse'), ['Straße'])).toBe(false);
     expect(textsMatchNeedle('', [])).toBe(true);
-  });
-
-  it('reads the table the Go side reads', () => {
-    // Tests run from frontend/.
-    const go = foldTable;
-    expect(go).toContain(`const FindFoldUnicodeVersion = "${FIND_FOLD_UNICODE_VERSION}"`);
-    const ranges = [...go.matchAll(/^\t\{(0x[0-9A-F]+), (0x[0-9A-F]+), (-?\d+), (\d+)\},$/gm)].flatMap((m) => m.slice(1).map(Number));
-    expect(ranges.length).toBeGreaterThan(100);
-    expect(Array.from(FIND_FOLD_RANGES)).toEqual(ranges);
   });
 
   it('folds by the table, not the engine: U+1C89 (Unicode 16) lowers to U+1C8A', () => {

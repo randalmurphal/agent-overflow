@@ -1,4 +1,3 @@
-import deriveSource from '../../../../internal/attachment/derive.go?raw';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   IMAGE_TIER_MEMO_MAX_ENTRIES,
@@ -91,14 +90,6 @@ afterEach(() => {
 });
 
 describe('the tier ladder', () => {
-  it('is the backend ladder, literally', () => {
-    expect(IMAGE_TIER_WIDTHS).toEqual([320, 480, 720, 1080, 1440, 2160, 2880, 3840, 5120]);
-    // The other copy: a change to either side fails here until both agree.
-    const derive = deriveSource;
-    const literal = /var DeriveWidths = \[\]int\{([^}]*)\}/.exec(derive)?.[1];
-    expect(literal?.split(',').map((width) => Number(width.trim()))).toEqual([...IMAGE_TIER_WIDTHS]);
-  });
-
   it('rounds the device width up to the next tier', () => {
     expect(imageTierFor(300, 1)).toBe(320);
     expect(imageTierFor(320, 1)).toBe(320);

@@ -12,25 +12,28 @@
 // advertises itself with its number for this document, and every message
 // names it; reports are numbered too, since the shell may apply them out of
 // order and keeps only the newest. The Go half is
-// internal/uikeys/pagechords.go; the names mirror it.
+// internal/uikeys/pagechords.go; the names are generated from it.
 
 import type { CommandContext } from '../stores/commandRegistry.svelte';
 import { browserPaneReservesChord } from '../stores/browserCommands.svelte';
 import { isMacPlatform } from '../utils/platform';
 import { createLifetime } from '../utils/lifetime';
 import { postToHostBridge } from './hostBridge';
+import {
+  SHELL_CHORD_CAPABILITY_GLOBAL as CAPABILITY_GLOBAL,
+  SHELL_CHORD_HANDLER_GLOBAL as HANDLER_GLOBAL,
+  SHELL_CHORD_READY_EVENT as READY_EVENT,
+  SHELL_CHORD_RELOAD_APP_MESSAGE,
+  SHELL_CHORD_ROUTE_MESSAGE,
+} from '../generated/shellChordConstants';
 
-const MESSAGE_PREFIX = 'ao:shell:';
-const CAPABILITY_GLOBAL = '__aoShellChords';
-const READY_EVENT = 'ao-shell-chords';
-const HANDLER_GLOBAL = '__aoShellChord';
 export function reloadAppMessage(document: number): string {
-  return `${MESSAGE_PREFIX}reload-app:${document}`;
+  return `${SHELL_CHORD_RELOAD_APP_MESSAGE}${document}`;
 }
 
 /** The SPA's seq-th report, in the shell's document `document`. */
 function routeMessage(document: number, seq: number, route: boolean): string {
-  return `${MESSAGE_PREFIX}route-reload:${document}:${seq}:${route ? 1 : 0}`;
+  return `${SHELL_CHORD_ROUTE_MESSAGE}${document}:${seq}:${route ? 1 : 0}`;
 }
 
 // The number of the last report, across installs in this document.

@@ -5,11 +5,6 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
-	"maps"
-	"os"
-	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -18,18 +13,13 @@ import (
 
 // The backend:set-changed frame is declared once, in
 // internal/attachedbackends (SetChange), emitted by two desktops
-// (internal/app and internal/frontendclient) and mirrored once in the
-// frontend (systems.svelte.ts BackendSetChangeEvent). Nothing type-checks
-// across that boundary, so the two tests here do: the action vocabulary is
-// compared against the TS mirror in both directions, and every emit site is
-// required to carry the typed frame rather than a map or a hand-spelled
-// action — which is exactly how the frontend-only desktop came to emit a
-// second shape of the same channel.
+// (internal/app and internal/frontendclient) and read once in the frontend
+// (systems.svelte.ts BackendSetChangeEvent, whose action and reason unions
+// internal/constgen generates). The test here requires every emit site to
+// carry the typed frame rather than a map or a hand-spelled action, so the
+// two desktops cannot emit two shapes of the same channel.
 
-const (
-	setChangePackageDir = "internal/attachedbackends"
-	setChangeMirrorPath = "frontend/src/lib/stores/systems.svelte.ts"
-)
+const setChangePackageDir = "internal/attachedbackends"
 
 // setChangeEmitters are the packages whose production sources may emit
 // backend:set-changed. Each must have at least one site, so the scan cannot
@@ -43,37 +33,6 @@ var setChangeTypeSpellings = map[string]bool{
 	"attachedbackends.SetChange": true,
 	"BackendSetChange":           true,
 	"SetChange":                  true,
-}
-
-// TestBackendSetChangeVocabularyMatchesTheFrontend pins the action and
-// reason sets between the Go declaration and the TS mirror, both ways: a
-// Go action the frontend does not know is a frame it drops on the floor,
-// and a TS action Go never emits is a branch nothing reaches.
-func TestBackendSetChangeVocabularyMatchesTheFrontend(t *testing.T) {
-	t.Parallel()
-	for _, pair := range []struct{ goType, tsField string }{
-		{"SetAction", "action"},
-		{"RemovalReason", "reason"},
-	} {
-		declared := setChangeConstants(t, pair.goType)
-		// The empty constant is the omitted optional field, which the TS
-		// side spells as `?:` rather than as a member of the union.
-		delete(declared, "")
-		mirrored := setChangeMirrorUnion(t, pair.tsField)
-		if len(declared) == 0 || len(mirrored) == 0 {
-			t.Fatalf("%s/%s: declared=%v mirrored=%v; one side is empty", pair.goType, pair.tsField, declared, mirrored)
-		}
-		for _, name := range slices.Sorted(maps.Keys(declared)) {
-			if !mirrored[name] {
-				t.Errorf("%s declares %q and %s's %s union does not", pair.goType, name, setChangeMirrorPath, pair.tsField)
-			}
-		}
-		for _, name := range slices.Sorted(maps.Keys(mirrored)) {
-			if !declared[name] {
-				t.Errorf("%s's %s union names %q and %s.%s does not", setChangeMirrorPath, pair.tsField, name, setChangePackageDir, pair.goType)
-			}
-		}
-	}
 }
 
 // TestBackendSetChangeEmitsCarryTheTypedFrame walks the production sources
@@ -211,70 +170,6 @@ func (s paramScopes) paramType(at token.Pos, name string) string {
 		}
 	}
 	return best
-}
-
-// setChangeConstants reads the string constants of one named type out of
-// internal/attachedbackends, by parsing rather than importing, so the test
-// sees what is DECLARED and not what happens to be referenced.
-func setChangeConstants(t *testing.T, typeName string) map[string]bool {
-	t.Helper()
-	fset := token.NewFileSet()
-	out := map[string]bool{}
-	for _, path := range productionGoFiles(t, setChangePackageDir) {
-		file, err := reporoot.ParseGoFile(t, fset, path, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", path, err)
-		}
-		for _, decl := range file.Decls {
-			gen, ok := decl.(*ast.GenDecl)
-			if !ok || gen.Tok != token.CONST {
-				continue
-			}
-			for _, spec := range gen.Specs {
-				value := spec.(*ast.ValueSpec)
-				if value.Type == nil || types.ExprString(value.Type) != typeName {
-					continue
-				}
-				for _, expr := range value.Values {
-					lit, ok := expr.(*ast.BasicLit)
-					if !ok || lit.Kind != token.STRING {
-						t.Fatalf("%s: %s constant is not a string literal", fset.Position(expr.Pos()), typeName)
-					}
-					text, err := strconv.Unquote(lit.Value)
-					if err != nil {
-						t.Fatal(err)
-					}
-					out[text] = true
-				}
-			}
-		}
-	}
-	return out
-}
-
-// setChangeMirrorUnion reads one field's string-literal union out of the
-// BackendSetChangeEvent interface in the frontend store.
-func setChangeMirrorUnion(t *testing.T, field string) map[string]bool {
-	t.Helper()
-	source, err := os.ReadFile(reporoot.Path(t, setChangeMirrorPath))
-	if err != nil {
-		t.Fatalf("read %s: %v", setChangeMirrorPath, err)
-	}
-	start := strings.Index(string(source), "export interface BackendSetChangeEvent {")
-	if start < 0 {
-		t.Fatalf("%s no longer declares BackendSetChangeEvent", setChangeMirrorPath)
-	}
-	body := string(source[start:])
-	body = body[:strings.Index(body, "\n}")]
-	line := regexp.MustCompile(`(?m)^\s*` + regexp.QuoteMeta(field) + `\??:\s*(.+);`).FindStringSubmatch(body)
-	if line == nil {
-		t.Fatalf("%s: BackendSetChangeEvent has no %q field", setChangeMirrorPath, field)
-	}
-	out := map[string]bool{}
-	for _, match := range regexp.MustCompile(`'([^']*)'`).FindAllStringSubmatch(line[1], -1) {
-		out[match[1]] = true
-	}
-	return out
 }
 
 // productionGoFiles lists one package directory's non-test Go sources.

@@ -5,9 +5,10 @@ package attachedbackends
 // ceremony. Two desktops emit it — internal/app for the one with a backend
 // and internal/frontendclient for the frontend-only one — and both take it
 // from here, so the frontend mirrors ONE shape
-// (frontend/src/lib/stores/systems.svelte.ts BackendSetChangeEvent).
-// internal/app's TestBackendSetChangeVocabularyMatchesTheFrontend pins the
-// action set against that mirror and refuses an emit that spells one by hand.
+// (frontend/src/lib/stores/systems.svelte.ts BackendSetChangeEvent), whose
+// action and reason unions internal/constgen generates from the constants
+// below. internal/treecheck's TestBackendSetChangeEmitsCarryTheTypedFrame
+// refuses an emit that spells one by hand.
 //
 // Its own channel rather than a second meaning on backend:attach, because
 // the two answer different questions — "how did the pairing I started end"

@@ -13,10 +13,10 @@ sessions. See `docs/specs/prompt-tool-overrides.md`.
   pass. Unknown placeholders remain verbatim, missing facts become empty text,
   and substituted values are never rescanned.
 - Adding a placeholder requires updating `Facts`, `Render`, `Placeholders`,
-  the application fact gatherer, render tests, and the frontend token list.
-  `TestPlaceholdersMatchTheFrontendMirror` pins the shared tokens, meanings
-  and providers; the prompts directory README is generated from
-  `Placeholders`.
+  the application fact gatherer and render tests, then running
+  `make constgen`, which generates the settings legend from `Placeholders`.
+  `TestPlaceholdersDescribeEveryToken` holds `Placeholders` to the `Token*`
+  constants; the prompts directory README is generated from `Placeholders`.
 - Keep matching and rendering free of subprocesses, host probes, and writes so
   they remain safe on live reconciliation paths.
 - `ClaudeMemoryDir` delegates workspace encoding to

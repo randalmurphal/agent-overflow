@@ -7,6 +7,12 @@
 // its query id, and a change to the file itself never reaches the
 // importer. Watching the file from the importer records it under its own
 // path, which is the path the walk compares with the changed files.
+//
+// It also refuses a `?raw` import of a Go source outside GO_SOURCE_READERS.
+// A test that reads a Go constant or table out of the source text restates
+// its value with a pattern that drifts silently when the declaration is
+// reformatted; internal/constgen generates such values into
+// src/lib/generated/, which a test imports instead.
 import { extname } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
 
@@ -20,6 +26,23 @@ const MODULE_EXTENSIONS = new Set([
   ...SCRIPT_EXTENSIONS,
   '.css', '.less', '.sass', '.scss', '.styl', '.stylus', '.pcss', '.postcss',
 ]);
+
+/**
+ * The modules, by their path under frontend/, that may read Go sources, each
+ * with why what it reads is not a value constgen could generate. The list
+ * only shrinks (rawImportsPlugin.test.ts fails on an entry that no longer
+ * reads Go).
+ */
+export const GO_SOURCE_READERS: Readonly<Record<string, string>> = {
+  'src/lib/wireContractCallers.test.ts':
+    "scans the wire's Go clients (internal/aocli, cmd/, the launcher packages) for a call site of every bound "
+    + 'method and a subscription of every channel, which is source analysis of Go code, and reads '
+    + 'methods_gen.go and channels.go for the Go names those call sites spell',
+};
+
+function readsGoSources(id: string): boolean {
+  return Object.keys(GO_SOURCE_READERS).some((path) => id.endsWith(`/frontend/${path}`));
+}
 
 function isRaw(id: string): boolean {
   const query = id.split('?')[1];
@@ -59,6 +82,12 @@ export function rawImportsPlugin(): Plugin {
         const resolved = await this.resolve(source, id);
         if (resolved === null) throw new Error(`${id} imports ${source}, which does not resolve`);
         const file = resolved.id.split('?')[0];
+        if (extname(file) === '.go' && !readsGoSources(id)) {
+          throw new Error(
+            `${id} imports the Go source ${source}: import the value from the module internal/constgen ` +
+              'generates under src/lib/generated/ (add it to internal/constgen/specs.go), not from its source text',
+          );
+        }
         if (!MODULE_EXTENSIONS.has(extname(file))) this.addWatchFile(file);
       }
       return null;

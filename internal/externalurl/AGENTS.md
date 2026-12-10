@@ -15,8 +15,8 @@ the browser for `http(s)`, the mail client for `mailto:`, an editor for
   handlers with remote-code-execution history, and the app's own scheme.
   `file:` is refused because the Windows shell opener executes the target;
   files open through `internal/editor.ResolvePath`. The frontend renders
-  links from the same list (`markdown/render/elements/urlSchemes.ts`) and
-  `TestDeniedSchemesMatchFrontend` fails when the two differ; change both.
+  links from the same list (`markdown/render/elements/urlSchemes.ts`), which
+  `make constgen` generates from `deniedSchemes`.
   The opener never sees a shell, so a URL cannot become an argument to the
   handler beyond what that handler parses from the URL itself.
 - Do not invoke a shell. Build commands as argv slices so URLs cannot become

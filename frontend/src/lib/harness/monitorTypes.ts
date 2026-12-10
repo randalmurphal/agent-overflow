@@ -7,13 +7,15 @@
  * screenshots into a harness run.
  */
 
+// With its extension: the e2e flow script loads this module under Node's
+// type stripping, which resolves no extensionless import.
+import { MONITOR_COMPATIBILITY_LEGS as HARNESS_LEGS } from '../generated/harnessConstants.ts';
+
 export const MONITOR_SPEC_VERSION = 1 as const;
 export type MonitorSpecVersion = typeof MONITOR_SPEC_VERSION;
 
-export type MonitorCompatibilityLeg =
-  | 'clean-renderer'
-  | 'instrumented-renderer'
-  | 'functional';
+/** A leg ao-harness accepts (cmd/ao-harness `monitorCompatibilityLegs`). */
+export type MonitorCompatibilityLeg = (typeof HARNESS_LEGS)[number];
 
 export type MeasurementPerturbation =
   | 'none'
@@ -48,9 +50,7 @@ export const MONITOR_CAPABILITIES: readonly MonitorCapability[] = [
   'focus',
 ];
 
-export const MONITOR_COMPATIBILITY_LEGS: readonly MonitorCompatibilityLeg[] = [
-  'clean-renderer', 'instrumented-renderer', 'functional',
-];
+export const MONITOR_COMPATIBILITY_LEGS: readonly MonitorCompatibilityLeg[] = HARNESS_LEGS;
 
 export const MONITOR_PERTURBATIONS: readonly MeasurementPerturbation[] = [
   'none', 'animation-frame', 'performance-observer', 'event-listener', 'dom-observer',

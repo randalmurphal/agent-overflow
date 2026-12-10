@@ -5,6 +5,7 @@
 
 import type { BootFailure } from './bootFailures';
 import { truncateEnd } from '../utils/truncate';
+import { PAGE_MESSAGE_LIMIT } from '../generated/transportConstants';
 
 export interface ServerRPCFrame {
   type: 'rpc';
@@ -281,8 +282,10 @@ export type ClientFrame =
 
 // Logged strings (channel names, error messages) get clamped before
 // reaching console / toast surfaces. Bounds remote log output while
-// preserving the prefix that identifies the channel.
-const LOG_STRING_MAX = 256;
+// preserving the prefix that identifies the channel. The bound is
+// internal/app's pageMessageLimit, which shortens a remote error's label
+// so its remedy fits.
+const LOG_STRING_MAX = PAGE_MESSAGE_LIMIT;
 
 // clampString truncates oversized log content before it reaches
 // console or toast surfaces. The `…` suffix preserves the visual signal

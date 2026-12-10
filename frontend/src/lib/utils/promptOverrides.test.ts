@@ -28,6 +28,7 @@ import {
   withToolsAdded,
   withToolsRemoved,
 } from './promptOverrides';
+import { CODEX_DISABLED_TOOL_TOGGLE_IDS } from '../generated/promptOverrideConstants';
 import { makeSettings } from '../../test/helpers/settings';
 import type { PromptOverride } from '../types/settings';
 
@@ -283,16 +284,9 @@ describe('agent instructions', () => {
 
 describe('codex toggle ids', () => {
   // The ids are a locked contract with the backend's config mapping, not
-  // display strings — a rename here silently stops disabling the tool.
-  it('is exactly the curated set', () => {
-    expect(CODEX_TOOL_TOGGLES.map((t) => t.id)).toEqual([
-      'web_search',
-      'update_plan',
-      'view_image',
-      'request_user_input',
-      'collab_agents',
-      'image_generation',
-      'tool_suggest',
-    ]);
+  // display strings: an id the backend knows and no switch offers is a
+  // capability the settings cannot turn off.
+  it('offers a switch for every id the backend maps, once', () => {
+    expect(CODEX_TOOL_TOGGLES.map((t) => t.id).sort()).toEqual([...CODEX_DISABLED_TOOL_TOGGLE_IDS]);
   });
 });

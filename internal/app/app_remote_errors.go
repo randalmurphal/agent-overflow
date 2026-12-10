@@ -217,7 +217,8 @@ func (a *App) remoteUserError(verb, computerID, requestID string, err error) err
 
 // pageMessageLimit is how much of an RPC error's message a page shows: it
 // clamps the rest (LOG_STRING_MAX in frontend/src/lib/transport/frames.ts,
-// counted in UTF-16 code units).
+// counted in UTF-16 code units), and internal/constgen generates its value
+// there from this one.
 const pageMessageLimit = 256
 
 // remoteUserNameMax bounds the computer's name in a person's error, which

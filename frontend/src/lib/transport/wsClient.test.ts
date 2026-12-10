@@ -122,7 +122,7 @@ import wsClientSource from './wsClient.ts?raw';
 import { disconnectSentence, installComputerNamer } from './disconnectWording';
 import { errString } from '../utils/errors';
 import { userFacingError } from '../utils/userFacingError';
-import connSource from '../../../../internal/transport/conn.go?raw';
+import { SERVER_MAX_CONCURRENT_RPCS } from '../generated/transportConstants';
 
 const bootstrap = async () => ({ wsUrl: 'ws://example/ws', token: 'test-token' });
 
@@ -7719,11 +7719,8 @@ describe('transport contracts', () => {
   // The server refuses a call past its per-connection cap; the client's
   // wire cap must stay strictly below it (see MAX_WIRE_RPCS).
   it('keeps MAX_WIRE_RPCS below the server\'s DefaultMaxConcurrentRPCs', () => {
-    const match = /^const DefaultMaxConcurrentRPCs = (\d+)$/m.exec(connSource);
-    expect(match).not.toBeNull();
-    const serverCap = Number(match![1]);
     expect(MAX_WIRE_RPCS).toBeGreaterThan(0);
-    expect(MAX_WIRE_RPCS).toBeLessThan(serverCap);
+    expect(MAX_WIRE_RPCS).toBeLessThan(SERVER_MAX_CONCURRENT_RPCS);
   });
 
   // emitGap owns restart-recovery bookkeeping; a second producer would emit

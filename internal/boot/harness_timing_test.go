@@ -11,7 +11,6 @@ import (
 	"time"
 
 	appservice "agent-overflow/internal/app"
-	"agent-overflow/internal/testutil/reporoot"
 )
 
 func TestParseHarnessTiming(t *testing.T) {
@@ -251,34 +250,5 @@ func TestEveryHarnessTimerReachesItsOwner(t *testing.T) {
 		if !named[name] {
 			t.Errorf("harnessTimerOwners names %s, which harnessTimers does not hold", name)
 		}
-	}
-}
-
-// The page names the same timers the boot serves it: an entry the page
-// does not name fails its manifest, and one the boot does not serve never
-// moves the page's timer.
-func TestFrontendTimersMatchThePage(t *testing.T) {
-	var served []string
-	for _, timer := range harnessTimers {
-		if timer.field == nil {
-			served = append(served, timer.name)
-		}
-	}
-	source, err := os.ReadFile(reporoot.Path(t, "frontend/src/lib/transport/harnessMode.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	list := regexp.MustCompile(`(?s)const FRONTEND_TIMERS[^\[]*\[(.*?)\]`).FindSubmatch(source)
-	if list == nil {
-		t.Fatal("harnessMode.ts no longer declares FRONTEND_TIMERS")
-	}
-	var named []string
-	for _, m := range regexp.MustCompile(`'([a-z-]+)'`).FindAllSubmatch(list[1], -1) {
-		named = append(named, string(m[1]))
-	}
-	slices.Sort(served)
-	slices.Sort(named)
-	if !slices.Equal(served, named) {
-		t.Fatalf("the boot serves the page %v; harnessMode.ts FRONTEND_TIMERS names %v", served, named)
 	}
 }

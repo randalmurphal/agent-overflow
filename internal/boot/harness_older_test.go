@@ -2,52 +2,34 @@ package boot
 
 import (
 	"encoding/json"
-	"os"
 	"reflect"
-	"regexp"
 	"slices"
-	"sort"
-	"strings"
 	"testing"
 
 	appservice "agent-overflow/internal/app"
 	"agent-overflow/internal/olderrelease"
 	"agent-overflow/internal/settings"
-	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/transport"
 )
 
 // TestOlderComputerSurfaceIsV0019s: the harness's older computer leaves
 // out exactly the methods this build binds and the frozen release
-// (internal/olderrelease) does not; answers null for exactly the ones the
-// frontend's tests do (frontend/src/test/helpers/olderComputer.ts), each
-// served and answering a value in this build; and answers every settings
-// snapshot without exactly the keys the frontend's tests leave out, each a
-// key this build always sends.
+// (internal/olderrelease) does not; answers null for exactly
+// resultlessAtV0019, each served and answering a value in this build; and
+// answers every settings snapshot without exactly settingsAfterV0019, each
+// a key this build always sends. internal/constgen hands both lists to the
+// frontend's tests (frontend/src/test/helpers/olderComputer.ts).
 func TestOlderComputerSurfaceIsV0019s(t *testing.T) {
 	absent, reshape := olderComputerSurface()
-	source, err := os.ReadFile(reporoot.Path(t, "frontend/src/test/helpers/olderComputer.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	var resultless []string
 	for name, rewrite := range reshape {
 		if answer, err := rewrite(json.RawMessage(`{"value":1}`)); err == nil && string(answer) == `null` {
 			resultless = append(resultless, name)
 		}
 	}
-	for _, list := range []struct {
-		name    string
-		harness []string
-	}{
-		{"RESULTLESS_AT_V0_0_19", resultless},
-		{"SETTINGS_AFTER_V0_0_19", slices.Clone(settingsAfterV0019)},
-	} {
-		frontend := frontendNames(t, source, list.name)
-		sort.Strings(list.harness)
-		if strings.Join(frontend, ",") != strings.Join(list.harness, ",") {
-			t.Errorf("older computer's %s is %v, the frontend's is %v", list.name, list.harness, frontend)
-		}
+	slices.Sort(resultless)
+	if want := slices.Sorted(slices.Values(resultlessAtV0019)); !slices.Equal(resultless, want) {
+		t.Errorf("older computer answers null for %v, resultlessAtV0019 is %v", resultless, want)
 	}
 
 	bound := transport.NewMethodAllowList()
@@ -115,19 +97,4 @@ func TestOlderComputerSurfaceIsV0019s(t *testing.T) {
 	if len(full)-len(older) != len(settingsAfterV0019) {
 		t.Errorf("the older computer's settings drop %d keys, want %d", len(full)-len(older), len(settingsAfterV0019))
 	}
-}
-
-// frontendNames reads the sorted quoted names of the array const `name`.
-func frontendNames(t *testing.T, source []byte, name string) []string {
-	t.Helper()
-	list := regexp.MustCompile(`(?s)` + name + ` = \[(.*?)\]`).FindSubmatch(source)
-	if list == nil {
-		t.Fatalf("frontend/src/test/helpers/olderComputer.ts names no %s", name)
-	}
-	var names []string
-	for _, match := range regexp.MustCompile(`'(\w+)'`).FindAllSubmatch(list[1], -1) {
-		names = append(names, string(match[1]))
-	}
-	sort.Strings(names)
-	return names
 }

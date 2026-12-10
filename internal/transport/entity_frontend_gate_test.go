@@ -16,8 +16,9 @@ import (
 //   - A channel the frontend lists and this package does not filter suppresses
 //     drop detection on a channel where nothing is withheld.
 //
-// Textual, the same shape as TestFrontendScopeVocabularyMatches: the
-// literal is a flat list of quoted strings by construction.
+// Textual: eventgen writes the literal as a flat list of quoted strings,
+// and this reads eventgen's output against the policy table's runtime
+// answer, which eventgen's own scan of the table does not consult.
 func TestFrontendEntityFilteredChannelsMatch(t *testing.T) {
 	const modulePath = "../../frontend/src/lib/generated/eventContracts.ts"
 	source, err := os.ReadFile(modulePath)

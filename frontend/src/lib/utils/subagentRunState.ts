@@ -1,17 +1,23 @@
 import { parseJsonObject } from './parseJsonObject';
+import {
+  META_KEY_SUBAGENT_PARKED_COMMANDS,
+  META_KEY_SUBAGENT_PARKED_REPORT_ID,
+  META_KEY_SUBAGENT_PARKED_REPORT_PREVIEW,
+  META_KEY_SUBAGENT_RUN_STATE,
+  SUBAGENT_RUN_STATES,
+} from '../generated/storeConstants';
 
 // A Claude background agent's run state (claude-wire.md §E6b), served on
 // the rows of a `ListLiveBackgroundTasks` read and never stored or pushed.
-// Keep these values mirrored with internal/store/background_tray_run_state.go;
-// mirror_pins_test.go enforces the cross-language contract.
+// The keys and states are internal/store/background_tray_run_state.go's.
 export const SUBAGENT_RUN_STATE_META = {
-  state: 'subagentRunState',
-  parkedCommands: 'subagentParkedCommands',
-  parkedReportId: 'subagentParkedReportId',
-  parkedReportPreview: 'subagentParkedReportPreview',
+  state: META_KEY_SUBAGENT_RUN_STATE,
+  parkedCommands: META_KEY_SUBAGENT_PARKED_COMMANDS,
+  parkedReportId: META_KEY_SUBAGENT_PARKED_REPORT_ID,
+  parkedReportPreview: META_KEY_SUBAGENT_PARKED_REPORT_PREVIEW,
 } as const;
 
-export const SUBAGENT_RUN_STATES = ['running', 'parked', 'done', 'ended'] as const;
+export { SUBAGENT_RUN_STATES };
 export type SubagentRunStateName = (typeof SUBAGENT_RUN_STATES)[number];
 
 export interface SubagentRunState {

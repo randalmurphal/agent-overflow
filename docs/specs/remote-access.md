@@ -1407,9 +1407,9 @@ the link again from Agent Overflow."
 **`preview:open` is a new execute-tier scope**, not `terminal:operate`
 reused. A future named reviewer (§11) who may look at a preview but
 not run terminals is a real shape; the scope vocabulary is exactly
-where that distinction has to be expressible, and the two vocabulary
-gates (`TestFrontendScopeVocabularyMatches`,
-`TestScopeVocabularyMatchesIdentity`) carry it through. View-only
+where that distinction has to be expressible, and the generated frontend
+vocabulary (`internal/constgen`) and `TestScopeVocabularyMatchesIdentity`
+carry it through. View-only
 devices cannot open previews, which is what execute tier means.
 
 **The proxy.** One `http.Server` per preview listener,

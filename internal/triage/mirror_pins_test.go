@@ -126,64 +126,6 @@ func TestUserEchoClientIDKeyMatchesTheProviderConstant(t *testing.T) {
 	}
 }
 
-// Store meta keys the frontend reads back by name, each pinned against the
-// frontend module that spells them. A parked stop's sibling, for one,
-// records its run in stored meta and its status, and the timeline reads both
-// back by these names.
-func TestStoreMetaKeysMatchFrontendMirrors(t *testing.T) {
-	for _, mirror := range []struct {
-		backend  string
-		frontend string
-		names    []string
-	}{
-		{
-			backend:  "internal/store/subagent_items.go",
-			frontend: "frontend/src/lib/utils/codexTrayProjection.ts",
-			names: []string{
-				"metaKeySubagentLatestToolSummary",
-				"metaKeySubagentLatestToolTurn",
-				"metaKeySubagentLatestToolItem",
-			},
-		},
-		{
-			backend:  "internal/store/background_tray_run_state.go",
-			frontend: "frontend/src/lib/utils/subagentRunState.ts",
-			names: []string{
-				"MetaKeySubagentRunState",
-				"MetaKeySubagentParkedCommands",
-				"MetaKeySubagentParkedReportID",
-				"MetaKeySubagentParkedReportPreview",
-				"AgentRunRunning",
-				"AgentRunParked",
-				"AgentRunDone",
-				"AgentRunEnded",
-			},
-		},
-		{
-			backend:  "internal/store/agent_stops.go",
-			frontend: "frontend/src/lib/utils/parkedStop.ts",
-			names:    []string{"MetaKeyParkedCommands", "MetaKeyParkedReportItemID", "MetaKeyRunStartedAt", "MetaKeyRunWoke", "ItemStatusParked"},
-		},
-	} {
-		t.Run(mirror.frontend, func(t *testing.T) {
-			backendValues := goStringConstants(t, mirror.backend)
-			frontendSource, err := os.ReadFile(reporoot.Path(t, mirror.frontend))
-			if err != nil {
-				t.Fatalf("read %s: %v", mirror.frontend, err)
-			}
-			for _, name := range mirror.names {
-				value, ok := backendValues[name]
-				if !ok || value == "" {
-					t.Fatalf("%s no longer declares %s", mirror.backend, name)
-				}
-				if !strings.Contains(string(frontendSource), `'`+value+`'`) {
-					t.Errorf("%s does not mirror %s = %q", mirror.frontend, name, value)
-				}
-			}
-		})
-	}
-}
-
 // The origin vocabulary is duplicated across the provider boundary on
 // purpose (triage is provider-agnostic by contract and may not reach into a
 // provider package for a term), so each triage origin is pinned against the

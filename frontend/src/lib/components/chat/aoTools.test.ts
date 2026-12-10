@@ -1,6 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import schemas from '../../../../../internal/threadtools/schemas.go?raw';
-import readonlyTools from '../../../../../internal/readonlytools/tools.go?raw';
 import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import {
   AO_TOOL_SERVERS,
@@ -15,6 +13,7 @@ import {
   remoteRunCommand,
   type AoToolNames,
 } from './aoTools';
+import { READONLY_TOOL_NAMES, THREAD_TOOL_NAMES } from '../../generated/toolConstants';
 
 function meta(server: string, tool: string, input: Record<string, unknown> = {}) {
   return { mcp: { server, tool }, input };
@@ -34,12 +33,7 @@ const names: AoToolNames = {
 };
 
 describe('AO tool presentation', () => {
-  it('names the servers the Go side registers', () => {
-    expect(REMOTE_TOOLS_SERVER).toBe('ao-remote-tools');
-    expect(THREAD_TOOLS_SERVER).toBe('ao-thread-tools');
-    expect(WORKFLOW_TOOLS_SERVER).toBe('ao-workflow-tools');
-    expect(TRACKER_TOOLS_SERVER).toBe('ao-tracker-tools');
-    expect(READONLY_TOOLS_SERVER).toBe(/const MCPServerName = "([^"]+)"/.exec(readonlyTools)?.[1]);
+  it('presents every server the Go side registers', () => {
     expect(Object.keys(AO_TOOL_SERVERS).sort()).toEqual(
       [BROWSER_TOOLS_SERVER, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER, TRACKER_TOOLS_SERVER, READONLY_TOOLS_SERVER].sort(),
     );
@@ -104,10 +98,7 @@ describe('AO tool presentation', () => {
     const tid = '7f2c9a41-aaaa-bbbb-cccc-dddddddddddd';
 
     it('presents every tool the thread tools server lists in its own words', () => {
-      const table = /var toolTable = \[\]struct \{[^}]*\}\{([\s\S]*?)\n\}/.exec(schemas)?.[1] ?? '';
-      const tools = [...table.matchAll(/\{"(thread_[a-z_]+)",/g)].map((match) => match[1]);
-      expect(tools.length).toBeGreaterThan(10);
-      for (const tool of tools) {
+      for (const tool of THREAD_TOOL_NAMES) {
         // A tool the table does not know lists its inputs as key=value.
         const p = aoToolPresentation(meta(THREAD_TOOLS_SERVER, tool, { unlisted: 'x' }), names)!;
         expect(p.fullWhat, tool).not.toContain('unlisted=');
@@ -312,10 +303,7 @@ describe('AO tool presentation', () => {
 
   describe('read-only tools', () => {
     it('presents every tool the read-only tools server lists', () => {
-      const table = /var toolTable = \[\]toolSpec\{([\s\S]*?)\n\}/.exec(readonlyTools)?.[1] ?? '';
-      const tools = [...table.matchAll(/^\s*name:\s*"([a-z_]+)",/gm)].map((match) => match[1]);
-      expect(tools.length).toBeGreaterThan(2);
-      expect(Object.keys(AO_TOOL_SERVERS[READONLY_TOOLS_SERVER].tools).sort()).toEqual([...tools].sort());
+      expect(Object.keys(AO_TOOL_SERVERS[READONLY_TOOLS_SERVER].tools).sort()).toEqual([...READONLY_TOOL_NAMES].sort());
     });
 
     it.each([

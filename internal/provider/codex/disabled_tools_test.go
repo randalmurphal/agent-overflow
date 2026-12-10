@@ -6,14 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"testing"
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
-	"agent-overflow/internal/testutil/reporoot"
 )
 
 // The table is the whole feature: a wrong or missing key leaves a tool the
@@ -230,82 +228,6 @@ func TestSessionResumeRepeatsTheThreadScopedOverrides(t *testing.T) {
 			t.Errorf("thread/resume carried %s: %v", key, params)
 		}
 	}
-}
-
-// The settings UI renders its Codex toggles from a hand-mirrored copy of the
-// id set this package owns, and the two cannot be one table: the frontend
-// needs labels and copy Go has no business holding, and Go's ids are config
-// keys the frontend has no business holding. What they must agree on is the
-// ID SET — an id only the frontend knows renders a switch that disables
-// nothing (the spawn path skips it with a log line the user never sees), and
-// an id only Go knows is a capability the settings UI cannot turn off at
-// all. The test parses the mirror the way internal/highlight pins its JS
-// hash parity.
-func TestDisabledToolTogglesMatchTheFrontendMirror(t *testing.T) {
-	t.Parallel()
-	const mirror = "frontend/src/lib/utils/promptOverrides.ts"
-	source := readRepoFile(t, mirror)
-	frontend := setOf(exportedArrayLiterals(t, source, mirror, "CODEX_TOOL_TOGGLES", `\bid:\s*'([^']*)'`))
-	owned := setOf(DisabledToolToggleIDs())
-
-	for id := range owned {
-		if _, ok := frontend[id]; !ok {
-			t.Errorf("disabled_tools.go knows toggle %q but %s does not offer it", id, mirror)
-		}
-	}
-	for id := range frontend {
-		if _, ok := owned[id]; !ok {
-			t.Errorf("%s offers toggle %q but disabled_tools.go maps it to no config keys", mirror, id)
-		}
-	}
-}
-
-func setOf(values []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		set[value] = struct{}{}
-	}
-	return set
-}
-
-// readRepoFile reads a file by its repository-relative path.
-func readRepoFile(t *testing.T, rel string) string {
-	t.Helper()
-	data, err := os.ReadFile(reporoot.Path(t, rel))
-	if err != nil {
-		t.Fatalf("read %s: %v", rel, err)
-	}
-	return string(data)
-}
-
-// exportedArrayLiterals pulls every capture of pattern out of the
-// `export const <name> = [ … ]` block of a TypeScript source. Anchoring on
-// the const name and on the flush-left `]` that closes it keeps comments,
-// blank lines and reformatting inside the array harmless; the file carries
-// a comment saying a Go test parses it. Extracting nothing is a hard
-// failure — a silently empty set would pin nothing while looking green.
-func exportedArrayLiterals(t *testing.T, source, path, name, pattern string) []string {
-	t.Helper()
-
-	start := strings.Index(source, "export const "+name)
-	if start < 0 {
-		t.Fatalf("%s: no `export const %s` — this pin cannot find its mirror", path, name)
-	}
-	block := source[start:]
-	open := strings.Index(block, "[")
-	end := strings.Index(block, "\n]")
-	if open < 0 || end < open {
-		t.Fatalf("%s: `export const %s` is not a bracketed array literal", path, name)
-	}
-	matches := regexp.MustCompile(pattern).FindAllStringSubmatch(block[open:end], -1)
-	if len(matches) == 0 {
-		t.Fatalf("%s: %s matched no %s literals — the entry syntax the pin parses changed", path, name, pattern)
-	}
-	values := make([]string, 0, len(matches))
-	for _, match := range matches {
-		values = append(values, match[1])
-	}
-	return values
 }
 
 // requestLoggingCodex writes a mock app-server that appends every request

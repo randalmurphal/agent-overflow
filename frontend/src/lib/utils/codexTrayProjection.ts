@@ -1,15 +1,19 @@
 import type { Item } from '../types/models';
 import { parseJsonObject } from './parseJsonObject';
+import {
+  META_KEY_SUBAGENT_LATEST_TOOL_ITEM,
+  META_KEY_SUBAGENT_LATEST_TOOL_SUMMARY,
+  META_KEY_SUBAGENT_LATEST_TOOL_TURN,
+} from '../generated/storeConstants';
 
 // The tray's latest-tool decoration on an agent row: the summary and
 // position of the agent's newest direct tool call. The store writes it on
-// the rows the tray reads (Codex agent rows today). Keep these values
-// mirrored with internal/store/subagent_items.go; mirror_pins_test.go
-// enforces the cross-language contract.
+// the rows the tray reads (Codex agent rows today), under the keys
+// internal/store/subagent_items.go writes.
 export const TRAY_LATEST_TOOL_META = {
-  summary: 'subagentLatestToolSummary',
-  turnIndex: 'subagentLatestToolTurnIndex',
-  itemIndex: 'subagentLatestToolItemIndex',
+  summary: META_KEY_SUBAGENT_LATEST_TOOL_SUMMARY,
+  turnIndex: META_KEY_SUBAGENT_LATEST_TOOL_TURN,
+  itemIndex: META_KEY_SUBAGENT_LATEST_TOOL_ITEM,
 } as const;
 
 interface LatestTool {

@@ -54,6 +54,7 @@ func TestEveryGoFile(t *testing.T) {
 		cookieNamedByHandCheck(),
 		trackerStringTagCheck(),
 		wholeTreeReadersCheck(),
+		frontendSourceReadsCheck(),
 		rawGoroutineBudgetCheck(),
 		contextBackgroundBudgetCheck(),
 		racePkgsCoverageCheck(),

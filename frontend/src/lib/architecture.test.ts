@@ -22,7 +22,6 @@ import {
   repoPath,
   scannedSources,
 } from '../test/sourceScan';
-import browserCompanionActions from '../../../internal/app/app_browser_companion_action.go?raw';
 import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
 import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
@@ -277,8 +276,8 @@ const BROWSER_BINDING_CHECKS: Record<string, string> = {
 // takes a number in its pane mount's order, and why. A kind that reads or
 // changes the tab strip's selection, order or membership is numbered, so no
 // later one from the same pane overtakes it. A new kind is added here with
-// its choice; the test below fails until the wire (NUMBERED_KINDS) and the
-// backend's companionSpecs agree with it.
+// its choice; the test below fails until the backend's companionSpecs, which
+// NUMBERED_KINDS is generated from, agree with it.
 const NUMBERED_WIRE_KINDS: Record<string, readonly [numbered: boolean, why: string]> = {
   activate: [true, 'selects a tab'],
   step: [true, 'selects the tab beside the active one in strip order'],
@@ -650,10 +649,12 @@ const WINDOW_DISPATCH_SITES: Record<string, { count: number; reason: string }> =
 };
 // The wire text of a dispatcher refusal from a release before the frame's
 // "dispatch" field: a call it does not have, or one whose arguments did not
-// fit. Only the legacy table in its owner matches it; everything else reads
-// the transport's verdict, and the message is already the sentence.
+// fit. Only the legacy table matches it, generated from internal/dispatchrefusal
+// into a module its owner alone imports; everything else reads the
+// transport's verdict, and the message is already the sentence.
 const DISPATCH_REFUSAL_TEXT = /method not registered|params, got \d|too many parameters|bad parameter \d/;
 const DISPATCH_REFUSAL_OWNER = 'lib/transport/dispatchRefusal.ts';
+const DISPATCH_REFUSAL_TABLE = 'lib/generated/dispatchRefusalConstants.ts';
 const RANDOM_ID_ALLOWLIST: Record<string, string> = {};
 
 // 7. A send is built by the one builder that mints its idempotency id.
@@ -1749,17 +1750,10 @@ describe('architecture', () => {
 
   it('numbers every wire kind that reads or changes the tab strip, on both sides', () => {
     const decided = Object.fromEntries(Object.entries(NUMBERED_WIRE_KINDS).map(([kind, [numbered]]) => [kind, numbered]));
-    expect({ ...NUMBERED_KINDS }).toEqual(decided);
-    const specs = browserCompanionActions;
-    const backend = new Map(
-      [...specs.matchAll(/^\t+"([a-z-]+)":\s+\{kind: kind\w+[^}]*\}/gm)].map((match) => [
-        match[1],
-        /place: place(Numbered|IfFromPane)\b/.test(match[0]),
-      ]),
-    );
-    expect(backend.size).toBeGreaterThan(20);
-    for (const kind of BACKEND_ONLY_WIRE_KINDS) backend.delete(kind);
-    expect(Object.fromEntries(backend)).toEqual(decided);
+    // NUMBERED_KINDS is generated from the backend's companionSpecs.
+    const backend: Record<string, boolean> = { ...NUMBERED_KINDS };
+    for (const kind of BACKEND_ONLY_WIRE_KINDS) delete backend[kind];
+    expect(backend).toEqual(decided);
   });
 
   it('keeps OpenInEditor behind its view-only gate', () => {
@@ -2230,8 +2224,15 @@ describe('architecture', () => {
   it('words a refusal by the computer\'s dispatcher only through the transport', () => {
     const offenders = new Map<string, string[]>();
     for (const source of sources) {
-      if (!source.namesDispatchRefusalText || source.path === DISPATCH_REFUSAL_OWNER) continue;
-      offenders.set(source.path, ['matches or shows the wire text of a dispatcher refusal']);
+      if (source.path === DISPATCH_REFUSAL_OWNER || source.path === DISPATCH_REFUSAL_TABLE) continue;
+      const reasons: string[] = [];
+      if (source.namesDispatchRefusalText) reasons.push('matches or shows the wire text of a dispatcher refusal');
+      for (const parsed of source.imports) {
+        if (resolveLocalModule(source.file, parsed.specifier) === join(SRC_ROOT, DISPATCH_REFUSAL_TABLE.replace(/\.ts$/, ''))) {
+          reasons.push(`imports the legacy refusal table '${parsed.specifier}' its owner alone reads`);
+        }
+      }
+      if (reasons.length > 0) offenders.set(source.path, reasons);
     }
     expectAllowlistExact(
       offenders,
@@ -2240,7 +2241,7 @@ describe('architecture', () => {
       'Branch on the code with isMethodUnavailableError; the error\'s message is already the'
       + ' sentence for the refusal (transport/dispatchRefusal.ts).',
     );
-    expect(sources.some((source) => source.path === DISPATCH_REFUSAL_OWNER && source.namesDispatchRefusalText), `${DISPATCH_REFUSAL_OWNER} holds the legacy table`).toBe(true);
+    expect(sources.some((source) => source.path === DISPATCH_REFUSAL_TABLE && source.namesDispatchRefusalText), `${DISPATCH_REFUSAL_TABLE} holds the legacy table`).toBe(true);
     const main = SCANNED.text(join(SRC_ROOT, 'main.ts'));
     expect(main, 'src/main.ts installs the named wording (stores/versionMismatch.ts)').toMatch(/^installVersionMismatchWording\(\);$/m);
   });

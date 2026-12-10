@@ -18,13 +18,14 @@
 
 import { isCompactLayout } from './layoutMode.svelte';
 import { createStore } from '../utils/store.svelte';
+import { IMAGE_TIER_WIDTHS as DERIVE_WIDTHS } from '../generated/storeConstants';
 
 /**
- * The ladder, in device pixels. `internal/attachment/derive.go`
- * (`DeriveWidths`) is the other copy; the two must match, or a request
- * between two tiers would be served at a width this side never asks for.
+ * The ladder, in device pixels: `internal/attachment/derive.go`
+ * (`DeriveWidths`), generated, so a request never falls between two tiers
+ * the backend derives.
  */
-export const IMAGE_TIER_WIDTHS: readonly number[] = [320, 480, 720, 1080, 1440, 2160, 2880, 3840, 5120];
+export const IMAGE_TIER_WIDTHS: readonly number[] = DERIVE_WIDTHS;
 
 /**
  * The tier that serves a box `cssWidth` CSS pixels wide at
