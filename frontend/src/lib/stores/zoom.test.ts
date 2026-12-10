@@ -4,6 +4,7 @@ import {
   clampSectionZoom,
   getSectionZoom,
   installSectionZoomWheel,
+  linkSidebarZoomToPanes,
   installZoomKeybindings,
   screenToSectionPx,
   sectionZoomStyle,
@@ -125,20 +126,100 @@ describe('section zoom', () => {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', ctrlKey: true }));
   }
 
+  function separateMode(on: boolean): void {
+    vi.mocked(getSettings).mockReturnValue(
+      { fontSize: 13, separateSidebarZoom: on } as ReturnType<typeof getSettings>,
+    );
+  }
+
+  function ctrlZero(): void {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '0', ctrlKey: true, cancelable: true }));
+  }
+
+  function pointerOver(target: HTMLElement): void {
+    target.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }));
+  }
+
+  let uninstallKeys: (() => void) | null = null;
+
   beforeEach(() => {
+    separateMode(true);
     setSectionZoom('sidebar', 1);
     setSectionZoom('main', 1);
     sidebar = section('sidebar');
     main = section('main');
     outside = section(null);
     uninstall = installSectionZoomWheel();
+    uninstallKeys = installZoomKeybindings();
   });
 
   afterEach(() => {
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control' }));
     uninstall?.();
     uninstall = null;
+    uninstallKeys?.();
+    uninstallKeys = null;
     document.body.replaceChildren();
+  });
+
+  describe('linked (default)', () => {
+    beforeEach(() => separateMode(false));
+
+    it('zooms the sidebar and the panes together from anywhere, as one value', () => {
+      holdCtrl();
+      wheel(sidebar, { deltaY: -100, ctrlKey: true });
+      expect(getSectionZoom('sidebar')).toBe(1.1);
+      expect(getSectionZoom('main')).toBe(1.1);
+      wheel(main, { deltaY: -100, ctrlKey: true });
+      expect(wheel(outside, { deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(true);
+      expect(getSectionZoom('sidebar')).toBe(1.3);
+      expect(getSectionZoom('main')).toBe(1.3);
+      expect(appStorageGet('zoom:main')).toBe('1.3');
+    });
+
+    it('resets both on Ctrl+0, wherever the pointer is', () => {
+      setSectionZoom('sidebar', 1.6);
+      pointerOver(sidebar);
+      ctrlZero();
+      expect(getSectionZoom('sidebar')).toBe(1);
+      expect(getSectionZoom('main')).toBe(1);
+    });
+  });
+
+  describe('separate sidebar zoom', () => {
+    it('resets only the zone under the pointer on Ctrl+0', () => {
+      setSectionZoom('sidebar', 1.5);
+      setSectionZoom('main', 1.4);
+      pointerOver(sidebar);
+      ctrlZero();
+      expect(getSectionZoom('sidebar')).toBe(1);
+      expect(getSectionZoom('main')).toBe(1.4);
+      setSectionZoom('sidebar', 1.5);
+      pointerOver(main);
+      ctrlZero();
+      expect(getSectionZoom('main')).toBe(1);
+      expect(getSectionZoom('sidebar')).toBe(1.5);
+    });
+
+    it('resets both on Ctrl+0 when the pointer is over neither zone', () => {
+      setSectionZoom('sidebar', 1.5);
+      setSectionZoom('main', 1.4);
+      pointerOver(outside);
+      ctrlZero();
+      expect(getSectionZoom('sidebar')).toBe(1);
+      expect(getSectionZoom('main')).toBe(1);
+    });
+
+    it('turning it off gives both zones the panes zoom, and back on starts there', () => {
+      setSectionZoom('sidebar', 0.7);
+      setSectionZoom('main', 1.3);
+      linkSidebarZoomToPanes();
+      separateMode(false);
+      expect(getSectionZoom('sidebar')).toBe(1.3);
+      separateMode(true);
+      expect(getSectionZoom('sidebar')).toBe(1.3);
+      expect(appStorageGet('zoom:sidebar')).toBe('1.3');
+    });
   });
 
   it('clamps to 50%..200% in 10% steps and treats garbage as 100%', () => {
@@ -149,7 +230,7 @@ describe('section zoom', () => {
     expect(clampSectionZoom(Number.NaN)).toBe(1);
   });
 
-  it('zooms only the section under the pointer', () => {
+  it('zooms only the section under the pointer in separate mode', () => {
     holdCtrl();
     const ev = wheel(sidebar, { deltaY: -100, ctrlKey: true });
     expect(ev.defaultPrevented).toBe(true);

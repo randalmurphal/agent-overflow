@@ -9,6 +9,7 @@
   import SettingsField from './SettingsField.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import { settingsComputer } from './settingsComputer';
+  import { linkSidebarZoomToPanes } from '../../stores/zoom';
 
   const { getSettings, updateSetting } = settingsComputer();
 
@@ -94,6 +95,20 @@
       checked={getSettings().chatFullWidth}
       ariaLabel="Toggle Full-Width Chat"
       onToggle={(value) => updateSetting('chatFullWidth', value)}
+    />
+  </SettingsField>
+  <SettingsField
+    id="chat.separate-sidebar-zoom"
+    label="Separate sidebar zoom"
+    hint="Ctrl+scroll and Ctrl+0 zoom only the sidebar or the panes, whichever is under the pointer."
+  >
+    <ToggleSwitch
+      checked={getSettings().separateSidebarZoom}
+      ariaLabel="Toggle Separate Sidebar Zoom"
+      onToggle={(value) => {
+        if (!value) linkSidebarZoomToPanes();
+        void updateSetting('separateSidebarZoom', value);
+      }}
     />
   </SettingsField>
 </section>

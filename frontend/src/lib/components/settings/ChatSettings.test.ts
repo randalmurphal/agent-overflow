@@ -68,6 +68,16 @@ describe('<ChatSettings> — Pane density', () => {
 
     expect(getBindingMock('UpdateSettings')!.mock.calls[0][0]).toEqual({ chatFullWidth: true });
   });
+
+  it('dispatches separateSidebarZoom patch from its toggle, off by default', async () => {
+    const { getByRole } = render(ChatSettings);
+    const toggle = getByRole('switch', { name: 'Toggle Separate Sidebar Zoom' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    await fireEvent.click(toggle);
+
+    expect(getBindingMock('UpdateSettings')!.mock.calls[0][0]).toEqual({ separateSidebarZoom: true });
+  });
 });
 
 describe('<ChatSettings> — Activity runs', () => {

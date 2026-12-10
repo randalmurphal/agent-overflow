@@ -388,6 +388,10 @@ type Settings struct {
 	// margins instead of capping it at the reading width.
 	ChatFullWidth bool `json:"chatFullWidth"`
 
+	// SeparateSidebarZoom lets Ctrl+wheel zoom the sidebar and the panes
+	// apart. Off, one zoom value drives both.
+	SeparateSidebarZoom bool `json:"separateSidebarZoom"`
+
 	// ActivityRunDefault is the starting state for a run of consecutive
 	// tool/thinking rows in the transcript. One of {"expanded",
 	// "collapsed"}. Applies to every run the user has not explicitly

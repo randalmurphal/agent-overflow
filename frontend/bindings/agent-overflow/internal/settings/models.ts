@@ -1066,6 +1066,12 @@ export class Settings {
     "chatFullWidth": boolean;
 
     /**
+     * SeparateSidebarZoom lets Ctrl+wheel zoom the sidebar and the panes
+     * apart. Off, one zoom value drives both.
+     */
+    "separateSidebarZoom": boolean;
+
+    /**
      * ActivityRunDefault is the starting state for a run of consecutive
      * tool/thinking rows in the transcript. One of {"expanded",
      * "collapsed"}. Applies to every run the user has not explicitly
@@ -1587,6 +1593,9 @@ export class Settings {
         }
         if (!("chatFullWidth" in $$source)) {
             this["chatFullWidth"] = false;
+        }
+        if (!("separateSidebarZoom" in $$source)) {
+            this["separateSidebarZoom"] = false;
         }
         if (!("activityRunDefault" in $$source)) {
             this["activityRunDefault"] = "";

@@ -578,6 +578,8 @@ export interface Settings {
   paneDensity: PaneDensityMode;
   /** Transcript column fills the pane instead of capping at the reading width. */
   chatFullWidth: boolean;
+  /** Ctrl+wheel zooms the sidebar and the panes apart; off, one zoom drives both. */
+  separateSidebarZoom: boolean;
   activityRunDefault: ActivityRunDefaultMode;
   activityRunWindowRows: number;
   /**

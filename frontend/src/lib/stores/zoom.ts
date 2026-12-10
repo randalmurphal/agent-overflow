@@ -54,18 +54,31 @@ function handleZoomKeydown(e: KeyboardEvent): void {
     if (current !== BODY_TEXT_PX) {
       void updateSetting('fontSize', BODY_TEXT_PX);
     }
+    resetSectionZoom(pointerSection.current);
   }
+}
+
+function trackPointerSection(e: PointerEvent): void {
+  pointerSection.current = zoomSectionOf(e.target);
+}
+
+function clearPointerSection(e: PointerEvent): void {
+  if (e.relatedTarget === null) pointerSection.current = null;
 }
 
 export function installZoomKeybindings(): () => void {
   const life = createLifetime();
   life.listen(window, 'keydown', handleZoomKeydown);
+  life.listen(window, 'pointerover', trackPointerSection, { passive: true });
+  life.listen(window, 'pointerout', clearPointerSection, { passive: true });
   return life.dispose;
 }
 
-// Ctrl+wheel zooms only the section under the pointer (CSS `zoom` on the
-// element marked `data-zoom-section`), on top of the global font size above.
-// Per-client view state, so it persists through appStorage, not Settings.
+// Ctrl+wheel zooms the sidebar and the panes (CSS `zoom` on the elements
+// marked `data-zoom-section`), on top of the global font size above. One
+// value drives both unless the separateSidebarZoom setting is on; then each
+// zone under the pointer zooms alone. Per-client view state, so the values
+// persist through appStorage, not Settings.
 export type ZoomSection = 'sidebar' | 'main';
 export const SECTION_ZOOM_MIN = 0.5;
 export const SECTION_ZOOM_MAX = 2;
@@ -85,28 +98,55 @@ function readSectionZoom(section: ZoomSection): number {
   return raw === null ? 1 : clampSectionZoom(Number.parseFloat(raw));
 }
 
+// The panes' value is also the linked value both zones share.
 const sidebarZoom = store.state(() => readSectionZoom('sidebar'));
 const mainZoom = store.state(() => readSectionZoom('main'));
 const wheelCarryPx = store.value(() => 0);
-const zoomCell = (section: ZoomSection) => (section === 'sidebar' ? sidebarZoom : mainZoom);
+// The zone under the pointer, for Ctrl+0 in separate mode.
+const pointerSection = store.value<ZoomSection | null>(() => null);
+
+const separateZoom = () => getSettings().separateSidebarZoom === true;
+const zoomCell = (section: ZoomSection) =>
+  section === 'sidebar' && separateZoom() ? sidebarZoom : mainZoom;
+
+function zoomSectionOf(target: EventTarget | null): ZoomSection | null {
+  const host = target instanceof Element ? target.closest('[data-zoom-section]') : null;
+  const section = host?.getAttribute('data-zoom-section');
+  return section === 'sidebar' || section === 'main' ? section : null;
+}
+
+function writeZoom(cell: typeof mainZoom, key: ZoomSection, value: number): void {
+  const next = clampSectionZoom(value);
+  if (next === cell.current) return;
+  cell.current = next;
+  appStorageSet(sectionZoomKey(key), String(next));
+}
 
 export function getSectionZoom(section: ZoomSection): number {
   return zoomCell(section).current;
 }
 
+/** Linked mode writes the shared value, so either section moves both. */
 export function setSectionZoom(section: ZoomSection, value: number): void {
-  const next = clampSectionZoom(value);
   const cell = zoomCell(section);
-  if (next === cell.current) return;
-  cell.current = next;
-  appStorageSet(sectionZoomKey(section), String(next));
+  writeZoom(cell, cell === sidebarZoom ? 'sidebar' : 'main', value);
+}
+
+/** Ctrl+0: the shared value when linked; in separate mode the given zone, or both for none. */
+export function resetSectionZoom(section: ZoomSection | null): void {
+  if (!separateZoom() || section !== 'sidebar') writeZoom(mainZoom, 'main', 1);
+  if (separateZoom() && section !== 'main') writeZoom(sidebarZoom, 'sidebar', 1);
+}
+
+/** Leaving separate mode: the sidebar takes the panes' zoom. */
+export function linkSidebarZoomToPanes(): void {
+  writeZoom(sidebarZoom, 'sidebar', mainZoom.current);
 }
 
 /** Adopts the durable values once appStorage hydration lands. */
 export function syncSectionZoomFromAppStorage(): void {
-  for (const section of ['sidebar', 'main'] as const) {
-    const next = readSectionZoom(section);
-    const cell = zoomCell(section);
+  for (const [cell, key] of [[sidebarZoom, 'sidebar'], [mainZoom, 'main']] as const) {
+    const next = readSectionZoom(key);
     if (next !== cell.current) cell.current = next;
   }
 }
@@ -114,9 +154,9 @@ export function syncSectionZoomFromAppStorage(): void {
 function handleZoomWheel(e: WheelEvent): void {
   // A surface with its own ctrl+wheel (diagram and image pan-zoom) claims it first.
   if (!e.ctrlKey || e.altKey || e.defaultPrevented) return;
-  const host = e.target instanceof Element ? e.target.closest('[data-zoom-section]') : null;
-  const section = host?.getAttribute('data-zoom-section');
-  if (section !== 'sidebar' && section !== 'main') return;
+  // Linked: anywhere zooms both. Separate: only the zone under the pointer.
+  const section = separateZoom() ? zoomSectionOf(e.target) : 'main';
+  if (section === null) return;
   e.preventDefault();
   wheelCarryPx.current += e.deltaMode === 0 ? e.deltaY : Math.sign(e.deltaY) * WHEEL_NOTCH_PX;
   const notches = Math.trunc(wheelCarryPx.current / WHEEL_NOTCH_PX);
