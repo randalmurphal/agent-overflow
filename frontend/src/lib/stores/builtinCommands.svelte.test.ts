@@ -2508,16 +2508,16 @@ describe('sidebar.toggle command', () => {
     expect(focusCount).toBe(1);
   });
 
-  it('thread.jump.N expands before resolving the Nth front-burner pin', async () => {
+  it('thread.jump.N asks for the Nth pin and leaves a collapsed sidebar collapsed', async () => {
     const jumps: number[] = [];
     register({ requestThreadJump: (index) => jumps.push(index) });
     setSidebarCollapsed(true);
 
     runCommand('thread.jump.3', makeCommandContext(null, {}) as CommandContext);
-    expect(jumps).toEqual([]);
+    expect(jumps).toEqual([3]);
     await tick();
     expect(jumps).toEqual([3]);
-    expect(isSidebarCollapsed()).toBe(false);
+    expect(isSidebarCollapsed()).toBe(true);
   });
 
   it('sidebar cursor activate chords go inert while the sidebar is hidden', () => {
