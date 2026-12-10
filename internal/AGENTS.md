@@ -28,6 +28,7 @@ it as a process root.
 | Debounced filesystem watch loop: debounce, emit, close | `fswatch/` (package comment); its users are `assetwatch/` and `workflowdefs/` |
 | Polling pump core: handles, pause while hidden, request hand-off, retry schedule | `pump/` (package comment) |
 | Forge pumps: PR updates, pipelines, the PR list and its stored copy, CI actions and followed logs | `forgeapp/` (package comment); contract in [forge-transport.md](../docs/architecture/forge-transport.md) |
+| Review diffs clients hold: handles, pinned files records, worktree snapshots and the review image store | `reviewdiffapp/` (package comment); contract in [review-diff-streaming.md](../docs/architecture/review-diff-streaming.md) |
 | Issue tracker clients: Jira, Tempo, Linear, their HTTP transport and the ADF converter | `tracker/` (package comments); contract in [tracker-clients.md](../docs/architecture/tracker-clients.md); what is built on them in [tracker-backend.md](../docs/architecture/tracker-backend.md) |
 | Tracker connections, their key files, clients and providers | `trackerapp/` (package comment), `app/app_tracker*.go`; design in [tracker-backend.md](../docs/architecture/tracker-backend.md) |
 | A board's dashboards: metrics, their sandboxed evaluation, ranges and drills | `trackerdash/` (package comment); contract in [tracker-backend.md](../docs/architecture/tracker-backend.md#dashboards) |

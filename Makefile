@@ -556,6 +556,7 @@ RACE_PKGS ?= \
 	./internal/providerupdate \
 	./internal/readonlytools \
 	./internal/remotejobs \
+	./internal/reviewdiffapp \
 	./internal/rpcclient \
 	./internal/serialqueue \
 	./internal/sessionimport \

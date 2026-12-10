@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/jstext"
 	"agent-overflow/internal/jstext/jstexttest"
+	"agent-overflow/internal/reviewdiffapp"
 )
 
 // wireRoundTrip marshals v as the transport does and decodes it into out,
@@ -92,8 +93,8 @@ func TestReviewDiffKeyIsTheWholeTextsAtAnyChunkingOfAnEditsDiff(t *testing.T) {
 	app := newTestAppWithStore(t)
 	rng := rand.New(rand.NewPCG(9, 10))
 	threadID := seedEditPayloads(t, app, 1,
-		jstexttest.ArbitraryText(rng, reviewDiffFirstChunkBytes, gitdiff.MinChunkBytes)+"\n\n",
-		jstexttest.ArbitraryText(rng, 2*reviewDiffFirstChunkBytes, gitdiff.MinChunkBytes),
+		jstexttest.ArbitraryText(rng, reviewdiffapp.FirstChunkBytes, gitdiff.MinChunkBytes)+"\n\n",
+		jstexttest.ArbitraryText(rng, 2*reviewdiffapp.FirstChunkBytes, gitdiff.MinChunkBytes),
 		"\n",
 		jstexttest.ArbitraryText(rng, 1000, gitdiff.MinChunkBytes))
 	ctx, _ := reviewDiffConn(t)
@@ -110,7 +111,7 @@ func TestReviewDiffKeysServeConcurrentReads(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	rng := rand.New(rand.NewPCG(11, 12))
-	threadID := seedEditPayloads(t, app, 1, jstexttest.ArbitraryText(rng, 3*reviewDiffFirstChunkBytes, gitdiff.MinChunkBytes))
+	threadID := seedEditPayloads(t, app, 1, jstexttest.ArbitraryText(rng, 3*reviewdiffapp.FirstChunkBytes, gitdiff.MinChunkBytes))
 	ctx, _ := reviewDiffConn(t)
 	opened, err := app.OpenTurnEditsDiff(ctx, threadID, 1)
 	if err != nil || opened.ID == "" {

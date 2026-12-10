@@ -104,6 +104,9 @@ import * as providerupdate$0 from "./internal/providerupdate/models.js";
 import * as remotejobs$0 from "./internal/remotejobs/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as reviewdiffapp$0 from "./internal/reviewdiffapp/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as settings$0 from "./internal/settings/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -2103,7 +2106,7 @@ export function GetGitActionOutcome(ws: app$0.WorkspaceRef, action: string, atte
  * A Git LFS pointer whose object is in the local LFS store serves that
  * object, verified against the pointer (gitops.Core.ReadImage), under the
  * object's own key, the one the review diff shows a pointer side's object
- * by (reviewDiffLFSSide). A positive maxWidth serves a derivative at the next
+ * by (reviewdiffapp's lfsSide). A positive maxWidth serves a derivative at the next
  * ladder width (attachment.Derive), held in the same store under the blob
  * and tier and looked up first: the original is read only to derive a
  * tier not held. Concurrent calls share one read and one derivation. The
@@ -8687,7 +8690,7 @@ const $$createType71 = app$0.DeleteDependents.createFrom;
 const $$createType72 = devscan$0.DevServerList.createFrom;
 const $$createType73 = app$0.DiffContextResult.createFrom;
 const $$createType74 = app$0.Draft.createFrom;
-const $$createType75 = app$0.ReviewDiffImage.createFrom;
+const $$createType75 = reviewdiffapp$0.ReviewDiffImage.createFrom;
 const $$createType76 = settings$0.EditorSettings.createFrom;
 const $$createType77 = app$0.ErrorLogLines.createFrom;
 const $$createType78 = app$0.GitActionOutcome.createFrom;
@@ -8721,7 +8724,7 @@ const $$createType105 = flushqueue$0.QueuedItem.createFrom;
 const $$createType106 = $Create.Array($$createType105);
 const $$createType107 = provider$0.RateLimitsSnapshot.createFrom;
 const $$createType108 = $Create.Array($$createType107);
-const $$createType109 = app$0.ReviewDiffFileSizes.createFrom;
+const $$createType109 = reviewdiffapp$0.ReviewDiffFileSizes.createFrom;
 const $$createType110 = $Create.Array($$createType109);
 const $$createType111 = sshsetup$0.Status.createFrom;
 const $$createType112 = soundlib$0.Files.createFrom;
@@ -8840,7 +8843,7 @@ const $$createType224 = $Create.Array($$createType223);
 const $$createType225 = app$0.FlushSettlement.createFrom;
 const $$createType226 = wsllauncher$0.Distro.createFrom;
 const $$createType227 = $Create.Array($$createType226);
-const $$createType228 = app$0.ReviewDiffOpened.createFrom;
+const $$createType228 = reviewdiffapp$0.ReviewDiffOpened.createFrom;
 const $$createType229 = app$0.ComputerPairingWindow.createFrom;
 const $$createType230 = app$0.OpenPRThreadResult.createFrom;
 const $$createType231 = app$0.TerminalHandle.createFrom;
@@ -8862,7 +8865,7 @@ const $$createType246 = app$0.ProviderTerminalHandle.createFrom;
 const $$createType247 = app$0.ReadAloudSourceStatus.createFrom;
 const $$createType248 = app$0.PipelineStages.createFrom;
 const $$createType249 = $Create.Map($Create.Any, $$createType248);
-const $$createType250 = app$0.ReviewDiffChunk.createFrom;
+const $$createType250 = reviewdiffapp$0.ReviewDiffChunk.createFrom;
 const $$createType251 = app$0.ShellOutputPage.createFrom;
 const $$createType252 = remotejobs$0.LogChunk.createFrom;
 const $$createType253 = provider$0.AccountInfo.createFrom;

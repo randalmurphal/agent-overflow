@@ -210,7 +210,7 @@ func (a *App) startBeforeClients() []bootStep {
 			a.cliBinDir = a.ensureCLIBinDir(a.configDir)
 			return nil
 		},
-		a.reportedBootStep("app.sweep_review_diffs", "Removing review diff snapshots from the last run", a.sweepReviewDiffSnapshots),
+		a.reportedBootStep("app.sweep_review_diffs", "Removing review diff snapshots from the last run", a.reviewDiffService().SweepSnapshots),
 		func() error {
 			endPhase := a.bootPhase("app.clean_preparing_forks", "Removing forks the last run did not finish")
 			defer endPhase()

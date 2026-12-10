@@ -47,7 +47,7 @@ import (
 	"agent-overflow/internal/providerupdate/updatefake"
 	"agent-overflow/internal/readaloud"
 	"agent-overflow/internal/remotejobs"
-	"agent-overflow/internal/reviewimage"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/serialqueue"
 	"agent-overflow/internal/sessionruntime"
 	"agent-overflow/internal/settings"
@@ -420,26 +420,10 @@ type App struct {
 	// the reason forgeAttachCache is.
 	localImageOnce    sync.Once
 	localImageService atomic.Pointer[localimage.Service]
-	// reviewDiffImageStore holds the image bytes of review diff files for
-	// the same byte route (app_review_diff_files.go). Lazy for the reason
-	// forgeAttachCache is.
-	reviewDiffImageOnce  sync.Once
-	reviewDiffImageStore atomic.Pointer[reviewimage.Store]
-	// reviewDiffFiles remembers what each git-backed review diff open
-	// pinned, for its file reads (app_review_diff_records.go).
-	reviewDiffFiles reviewDiffRecords
-	// reviewDiffPinTimeout overrides reviewDiffPinTimeout in tests.
-	reviewDiffPinTimeout time.Duration
-	// reviewDiffPinHook, set only by tests, runs at the start of each pin
-	// with the pin's context.
-	reviewDiffPinHook func(context.Context)
-	// reviewDiffReadHook, set only by tests, runs in a file read after its
-	// record is found and before it waits for the pin.
-	reviewDiffReadHook func()
-	// gitBlobHook, set only by tests, runs in GetGitBlobImage and in the
-	// review diff's read of a Git LFS object before the bytes are read
-	// (step "read", with the read's context) and before a derivative is
-	// made (step "derive").
+	// gitBlobHook, set only by tests, runs in GetGitBlobImage before the
+	// bytes are read (step "read", with the read's context) and before a
+	// derivative is made (step "derive"). The review diff's read of a Git
+	// LFS object has its own (reviewdiffapp.Hooks.LFSRead).
 	gitBlobHook func(ctx context.Context, step string)
 	// claudeRetentionLogged is the last Claude transcript-retention failure
 	// logged per working directory, so a repeated one is logged once
@@ -619,9 +603,11 @@ type App struct {
 	// mergedPRs removes a thread's worktree once its pull request merges
 	// (`app_worktree_merge_cleanup.go`).
 	mergedPRs mergedPRCleanupState
-	// reviewDiffs holds the review diffs clients are reading
-	// (`app_review_diff_handles.go`).
-	reviewDiffs appReviewDiffState
+	// reviewDiff owns the review diffs clients are reading, the files
+	// records their opens pin and the review image store
+	// (`app_review_diff_application.go`). Built on first use.
+	reviewDiffOnce sync.Once
+	reviewDiff     *reviewdiffapp.Service
 	// providerDiscovery owns bounded provider probe/model caches and the
 	// separate Claude, Codex, status, and custom-environment coordinators.
 	// This shell retains the stable Wails façades and account/event adapters.

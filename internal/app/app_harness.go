@@ -494,8 +494,7 @@ func (h *harnessHost) ResetRemoteJobs() error {
 }
 
 func (h *harnessHost) DropReviewDiffImages() {
-	h.app.reviewDiffImages().Clear()
-	h.app.dropReviewDiffRecords()
+	h.app.reviewDiffService().Reset()
 }
 
 func (h *harnessHost) DropRetainedEvents() {

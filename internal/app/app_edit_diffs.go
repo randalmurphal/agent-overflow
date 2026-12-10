@@ -199,7 +199,7 @@ func (a *App) openEditsDiff(ctx context.Context, conn *transport.ConnState, acti
 	if err != nil {
 		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
 	}
-	opened, err := a.holdOpenedReviewDiff(ctx, conn, action, transport.ScopeThreadsRead, diff)
+	opened, err := a.reviewDiffService().Hold(ctx, conn, action, transport.ScopeThreadsRead, diff)
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}

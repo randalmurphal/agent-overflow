@@ -20,6 +20,7 @@ import (
 
 	"agent-overflow/internal/attachment"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/reviewimage"
 	"agent-overflow/internal/testutil"
 )
@@ -237,7 +238,7 @@ func TestGetGitBlobImageStaysWithinTheStoreBudget(t *testing.T) {
 	testutil.RunGit(t, repo, "add", "-A")
 	testutil.RunGit(t, repo, "commit", "-qm", "many")
 	budget := 4 * largest
-	app.reviewDiffImageOnce.Do(func() { app.reviewDiffImageStore.Store(reviewimage.New(budget, time.Hour, time.Second)) })
+	app.reviewDiffService().SetHooks(reviewdiffapp.Hooks{Images: reviewimage.New(budget, time.Hour, time.Second)})
 	ref := testWorkspaceRef(t, app, repo)
 	reads, _ := countBlobSteps(app, nil)
 	oid := func(i int) string { return revParseIn(t, repo, fmt.Sprintf("HEAD:img/%d.png", i)) }
@@ -271,8 +272,8 @@ func TestGetGitBlobImageHeldTierNeedsNoOriginal(t *testing.T) {
 	fillerOID := revParseIn(t, r.dir, "HEAD:filler.png")
 	original := int64(len(r.wideBytes))
 	// Room for a derivation's reservation beside its original, and no more.
-	budget := reviewDiffImageMaxBytes + original
-	app.reviewDiffImageOnce.Do(func() { app.reviewDiffImageStore.Store(reviewimage.New(budget, time.Hour, time.Second)) })
+	budget := reviewdiffapp.ImageMaxBytes + original
+	app.reviewDiffService().SetHooks(reviewdiffapp.Hooks{Images: reviewimage.New(budget, time.Hour, time.Second)})
 	ref := testWorkspaceRef(t, app, r.dir)
 	reads, derives := countBlobSteps(app, nil)
 

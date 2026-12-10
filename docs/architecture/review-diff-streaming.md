@@ -6,7 +6,7 @@ diff.
 
 ## Reading a diff
 
-An `Open*Diff` call (`internal/app/app_review_diff_handles.go`) returns the
+An `Open*Diff` call (`internal/reviewdiffapp/handles.go`) returns the
 first chunk of the patch and, when the patch continues, a handle. The handle
 belongs to the connection that opened it and records the scope its `Open*`
 method required; `ReadReviewDiff(id, offset, maxBytes)` requires that scope
@@ -87,7 +87,7 @@ least recently used first out, counted from reservation, and at most
 20000 paths and 8 MiB of names across all records: a settling pin that
 needs room evicts least recently used records, never itself, until it
 fits. Only a pin past 5000 paths or 8 MiB of names on its own fails with a
-sentence (`app_review_diff_records.go`); an evicted record's reads answer
+sentence (`internal/reviewdiffapp/records.go`); an evicted record's reads answer
 `review_diff_files_gone`.
 
 `GetReviewDiffFileSizes` (up to 100 files) and `GetReviewDiffImage` (one

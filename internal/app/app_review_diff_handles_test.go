@@ -3,18 +3,15 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"testing"
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/identity"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/testutil"
-	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -95,7 +92,7 @@ func openPRCommitPatch(t *testing.T, app *App, ref WorkspaceRef, rev gitops.PRRe
 
 func snapshotEntries(t *testing.T, app *App) int {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(app.configDir, reviewDiffSnapshotDir))
+	entries, err := os.ReadDir(filepath.Join(app.configDir, reviewdiffapp.SnapshotDir))
 	if errors.Is(err, os.ErrNotExist) {
 		return 0
 	}
@@ -106,9 +103,7 @@ func snapshotEntries(t *testing.T, app *App) int {
 }
 
 func openReviewDiffCount(app *App) int {
-	app.reviewDiffs.mu.Lock()
-	defer app.reviewDiffs.mu.Unlock()
-	return len(app.reviewDiffs.diffs)
+	return app.reviewDiffService().Holds().Diffs
 }
 
 // largeWorkspace returns a workspace whose uncommitted patch is several
@@ -117,114 +112,13 @@ func largeWorkspace(t *testing.T, app *App) (WorkspaceRef, string) {
 	t.Helper()
 	repo := initMainGitRepo(t)
 	var b strings.Builder
-	for b.Len() < 3*reviewDiffFirstChunkBytes {
+	for b.Len() < 3*reviewdiffapp.FirstChunkBytes {
 		b.WriteString("a line of generated content that goes on for a while\n")
 	}
 	if err := os.WriteFile(filepath.Join(repo, "generated.txt"), []byte(b.String()), 0o644); err != nil {
 		t.Fatalf("write generated file: %v", err)
 	}
 	return testWorkspaceRef(t, app, repo), b.String()
-}
-
-func TestOpenReviewDiffHoldsNothingForAPatchThatFitsTheFirstChunk(t *testing.T) {
-	t.Parallel()
-	app := newReviewDiffTestApp(t)
-	repo := initMainGitRepo(t)
-	if err := os.WriteFile(filepath.Join(repo, "README.txt"), []byte("hello\nedited\n"), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	ctx, _ := reviewDiffConn(t)
-	opened, err := app.OpenWorkspaceDiff(ctx, testWorkspaceRef(t, app, repo), false)
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDiff: %v", err)
-	}
-	if opened.ID != "" || !opened.Chunk.EOF || !strings.Contains(opened.Chunk.Data, "+edited") {
-		t.Fatalf("opened = %+v; want the whole patch and no handle", opened)
-	}
-	if n := openReviewDiffCount(app); n != 0 {
-		t.Fatalf("%d diffs held after a one-chunk patch", n)
-	}
-	// The files pin holds the snapshot until it settles, then lets go.
-	app.reviewDiffFiles.pins.Wait()
-	if n := snapshotEntries(t, app); n != 0 {
-		t.Fatalf("%d snapshots left after a one-chunk patch", n)
-	}
-}
-
-func TestReviewDiffHandleReadsTheRestOnlyOnItsConnection(t *testing.T) {
-	t.Parallel()
-	app := newReviewDiffTestApp(t)
-	ref, content := largeWorkspace(t, app)
-	ctx, _ := reviewDiffConn(t)
-	opened, err := app.OpenWorkspaceDiff(ctx, ref, false)
-	if err != nil {
-		t.Fatalf("OpenWorkspaceDiff: %v", err)
-	}
-	if opened.ID == "" || opened.Chunk.EOF {
-		t.Fatalf("a %d-byte patch must hold a handle past its first chunk", len(content))
-	}
-
-	otherCtx, _ := reviewDiffConn(t)
-	if _, err := app.ReadReviewDiff(otherCtx, opened.ID, opened.Chunk.NextOffset, 1<<20); !errors.Is(err, ErrReviewDiffNotFound) {
-		t.Fatalf("read on another connection: err = %v, want ErrReviewDiffNotFound", err)
-	}
-	if err := app.ReleaseReviewDiff(otherCtx, opened.ID); err != nil {
-		t.Fatalf("release on another connection: %v", err)
-	}
-	if n := openReviewDiffCount(app); n != 1 {
-		t.Fatalf("another connection's release closed the diff: %d held", n)
-	}
-
-	patch, err := readOpenedReviewDiff(t, app, ctx, opened)
-	if err != nil {
-		t.Fatalf("read the rest: %v", err)
-	}
-	if want := "+" + strings.ReplaceAll(strings.TrimSuffix(content, "\n"), "\n", "\n+") + "\n"; !strings.Contains(patch, want) {
-		t.Fatal("the reassembled patch does not hold the whole file")
-	}
-	if n := openReviewDiffCount(app); n != 0 {
-		t.Fatalf("%d diffs held after release", n)
-	}
-	app.reviewDiffFiles.pins.Wait()
-	if n := snapshotEntries(t, app); n != 0 {
-		t.Fatalf("%d snapshots left after release", n)
-	}
-	if _, err := app.ReadReviewDiff(ctx, opened.ID, 0, 1<<20); !errors.Is(err, ErrReviewDiffNotFound) {
-		t.Fatalf("read after release: err = %v, want ErrReviewDiffNotFound", err)
-	}
-}
-
-func TestReviewDiffIsReleasedWithItsConnection(t *testing.T) {
-	t.Parallel()
-	app := newReviewDiffTestApp(t)
-	ref, _ := largeWorkspace(t, app)
-	ctx, state := reviewDiffConn(t)
-	opened, err := app.OpenWorkspaceDiff(ctx, ref, false)
-	if err != nil || opened.ID == "" {
-		t.Fatalf("OpenWorkspaceDiff: %+v, %v", opened.ID, err)
-	}
-	state.RunCleanups()
-	waitfor.Until(t, "the diff to close with its connection", func() bool {
-		return openReviewDiffCount(app) == 0 && snapshotEntries(t, app) == 0
-	})
-}
-
-func TestReviewDiffBootSweepRemovesSnapshotsFromTheLastRun(t *testing.T) {
-	t.Parallel()
-	app := newReviewDiffTestApp(t)
-	left := filepath.Join(app.configDir, reviewDiffSnapshotDir, "snapshot-123", "objects")
-	if err := os.MkdirAll(left, 0o700); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(left, "blob"), []byte("left behind"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if err := app.sweepReviewDiffSnapshots(); err != nil {
-		t.Fatalf("sweepReviewDiffSnapshots: %v", err)
-	}
-	if n := snapshotEntries(t, app); n != 0 {
-		t.Fatalf("%d snapshots survived the boot sweep", n)
-	}
 }
 
 // The forge's base tip has moved on past the clone's origin/main: the read
@@ -323,10 +217,11 @@ func TestReadReviewDiffRequiresTheScopeItsOpenRequired(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newEditsDiff() error = %v", err)
 	}
-	id, err := app.holdReviewDiff(testConnection(t, ctx), diff, transport.ScopeFilesRead)
-	if err != nil {
-		t.Fatalf("holdReviewDiff() error = %v", err)
+	held, err := app.reviewDiffService().Hold(ctx, testConnection(t, ctx), "hold", transport.ScopeFilesRead, diff)
+	if err != nil || held.ID == "" {
+		t.Fatalf("Hold() = %+v, %v", held.ID, err)
 	}
+	id := held.ID
 	_, err = app.ReadReviewDiff(ctx, id, 0, 1<<20)
 	wantScopeRefusal(t, err, transport.ScopeFilesRead)
 	if err := app.ReleaseReviewDiff(ctx, id); err != nil {
@@ -334,29 +229,6 @@ func TestReadReviewDiffRequiresTheScopeItsOpenRequired(t *testing.T) {
 	}
 	if n := openReviewDiffCount(app); n != 1 {
 		t.Fatalf("%d diffs held, want only the edits diff", n)
-	}
-}
-
-// A read that finds its diff closed under it answers "not open", the one
-// error the client retries from a fresh Open.
-func TestReadReviewDiffOfAClosedDiffIsNotOpen(t *testing.T) {
-	t.Parallel()
-	app := newReviewDiffTestApp(t)
-	ref, _ := largeWorkspace(t, app)
-	ctx, _ := reviewDiffConn(t)
-	opened, err := app.OpenWorkspaceDiff(ctx, ref, false)
-	if err != nil || opened.ID == "" {
-		t.Fatalf("OpenWorkspaceDiff: %+v, %v", opened.ID, err)
-	}
-	open, err := app.ownedReviewDiff(ctx, opened.ID)
-	if err != nil {
-		t.Fatalf("ownedReviewDiff: %v", err)
-	}
-	if err := open.diff.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if _, err := app.ReadReviewDiff(ctx, opened.ID, opened.Chunk.NextOffset, 1<<20); !errors.Is(err, ErrReviewDiffNotFound) {
-		t.Fatalf("read of a closed diff: err = %v, want ErrReviewDiffNotFound", err)
 	}
 }
 
@@ -377,8 +249,8 @@ const reviewDiffTieUncommitted = "uncommitted.txt"
 func gitReviewDiffConnectionTie(t *testing.T, open func(*App, context.Context, reviewDiffTieFixture) (ReviewDiffOpened, error)) connectionTie {
 	app := newReviewDiffTestApp(t)
 	t.Cleanup(func() {
-		app.closeReviewDiffRecords()
-		if err := app.closeReviewDiffs(); err != nil {
+		app.reviewDiffService().ClosePins()
+		if err := app.reviewDiffService().CloseDiffs(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -396,7 +268,7 @@ func gitReviewDiffConnectionTie(t *testing.T, open func(*App, context.Context, r
 			}
 			return opened.FilesHandle, err
 		},
-		held: func() int { return app.reviewDiffFiles.len() + openReviewDiffCount(app) },
+		held: func() int { holds := app.reviewDiffService().Holds(); return holds.Records + holds.Diffs },
 	}
 }
 
@@ -406,7 +278,7 @@ func gitReviewDiffConnectionTie(t *testing.T, open func(*App, context.Context, r
 func editsReviewDiffConnectionTie(t *testing.T, open func(*App, context.Context, string) (ReviewDiffOpened, error)) connectionTie {
 	app := newReviewDiffTestApp(t)
 	t.Cleanup(func() {
-		if err := app.closeReviewDiffs(); err != nil {
+		if err := app.reviewDiffService().CloseDiffs(); err != nil {
 			t.Error(err)
 		}
 	})
@@ -421,137 +293,6 @@ func editsReviewDiffConnectionTie(t *testing.T, open func(*App, context.Context,
 		},
 		held:    func() int { return openReviewDiffCount(app) },
 		release: app.ReleaseReviewDiff,
-		key:     reviewDiffCleanupKey,
-	}
-}
-
-// closeCountingDiff is a held diff that counts its closes and fails them
-// with errClosingDiff.
-type closeCountingDiff struct {
-	reviewDiffReader
-	closes atomic.Int32
-}
-
-var errClosingDiff = errors.New("closing the diff failed")
-
-func (d *closeCountingDiff) Close() error {
-	d.closes.Add(1)
-	return errClosingDiff
-}
-
-// A diff whose hold is refused, on a connection that is closing or on none
-// at all, is closed before the refusal returns, its close's failure joins
-// the refusal, and nothing is held: the refusal does not hand the close to
-// a release that runs later.
-func TestARefusedHoldClosesTheDiffBeforeItReturns(t *testing.T) {
-	t.Parallel()
-	closing, state := newTestConnection(t, transport.ConnPrincipal{})
-	state.RunCleanups()
-	for _, tc := range []struct {
-		name string
-		conn *transport.ConnState
-		want error
-	}{
-		{"a closing connection", testConnection(t, closing), transport.ErrConnectionClosing},
-		{"no connection", nil, transport.ErrNoConnection},
-	} {
-		app := newReviewDiffTestApp(t)
-		diff := &closeCountingDiff{}
-		_, err := app.holdReviewDiff(tc.conn, diff, transport.ScopeFilesRead)
-		if !errors.Is(err, tc.want) || !errors.Is(err, errClosingDiff) {
-			t.Fatalf("%s: hold = %v, want %v joined with the close's failure", tc.name, err, tc.want)
-		}
-		if got := diff.closes.Load(); got != 1 {
-			t.Fatalf("%s: the refused diff was closed %d times by the time the refusal returned, want 1", tc.name, got)
-		}
-		if n := openReviewDiffCount(app); n != 0 {
-			t.Fatalf("%s: a refused hold left %d diffs held", tc.name, n)
-		}
-	}
-}
-
-// A record is tied to its connection from the moment it is reserved, so an
-// eviction that lands before its open finishes unties what it removes,
-// and a record evicted from under its open leaves nothing bound.
-func TestAReviewDiffRecordIsTiedWhenItIsReserved(t *testing.T) {
-	t.Parallel()
-	ctx, state := newTestConnection(t, transport.ConnPrincipal{})
-	conn := testConnection(t, ctx)
-	records := &reviewDiffRecords{}
-	first, _, err := records.reserve("/w", conn, transport.ScopeFilesRead, func() {})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !state.Bound(reviewDiffFilesCleanupKey(first.id)) {
-		t.Fatal("a reserved record is not tied to its connection yet")
-	}
-	close(first.done)
-	var evicted []*reviewDiffRecord
-	for range maxReviewDiffRecords {
-		record, pushed, err := records.reserve("/w", conn, transport.ScopeFilesRead, func() {})
-		if err != nil {
-			t.Fatal(err)
-		}
-		close(record.done)
-		evicted = append(evicted, pushed...)
-	}
-	if len(evicted) != 1 || evicted[0] != first {
-		t.Fatalf("evicted %d records, want the first", len(evicted))
-	}
-	stopReviewDiffRecords(evicted...)
-	if state.Bound(reviewDiffFilesCleanupKey(first.id)) {
-		t.Fatal("an evicted record left its release bound on its connection")
-	}
-	none, _, err := records.reserve("/w", nil, transport.ScopeFilesRead, func() {})
-	if !errors.Is(err, transport.ErrNoConnection) || none != nil {
-		t.Fatalf("reserve with no connection = %v, %v; want ErrNoConnection and no record", none, err)
-	}
-	if n := records.len(); n != maxReviewDiffRecords {
-		t.Fatalf("%d records after a refused reserve, want %d", n, maxReviewDiffRecords)
-	}
-}
-
-// An open refused after its record was reserved (the handle cap is
-// reached) removes the record and leaves nothing bound on its connection.
-func TestAnOpenRefusedAfterItsRecordLeavesNothingTied(t *testing.T) {
-	t.Parallel()
-	app := newReviewDiffTestApp(t)
-	t.Cleanup(app.closeReviewDiffRecords)
-	ref, _ := largeWorkspace(t, app)
-	app.reviewDiffs.diffs = make(map[string]*openReviewDiff, maxReviewDiffHandles)
-	for i := range maxReviewDiffHandles {
-		app.reviewDiffs.diffs[fmt.Sprint("held-", i)] = &openReviewDiff{}
-	}
-	t.Cleanup(func() { app.reviewDiffs.diffs = nil })
-	ctx, state := newTestConnection(t, transport.ConnPrincipal{})
-	// The handle registry's lock holds the open at its hold, after its
-	// record was reserved, so the record's tie is seen before the refusal
-	// rolls it back: the rollback is proven only if there was a release.
-	app.reviewDiffs.mu.Lock()
-	var unlockOnce sync.Once
-	unlock := func() { unlockOnce.Do(app.reviewDiffs.mu.Unlock) }
-	t.Cleanup(unlock)
-	refused := make(chan error, 1)
-	go func() {
-		_, err := app.OpenWorkspaceDiff(ctx, ref, false)
-		refused <- err
-	}()
-	waitfor.Until(t, "the open to bind its reserved record", func() bool { return len(state.BoundKeys()) != 0 })
-	tied := state.BoundKeys()
-	unlock()
-	if err := <-refused; !errors.Is(err, ErrTooManyReviewDiffs) {
-		t.Fatalf("open past the handle cap = %v, want ErrTooManyReviewDiffs", err)
-	}
-	if len(tied) != 1 {
-		t.Fatalf("the open's reserved record had %d releases bound before its refusal, want 1: %v", len(tied), tied)
-	}
-	if n := app.reviewDiffFiles.len(); n != 0 {
-		t.Fatalf("the refused open left %d records", n)
-	}
-	if keys := state.BoundKeys(); len(keys) != 0 {
-		t.Fatalf("the refused open left releases bound on its connection: %v", keys)
-	}
-	if n := snapshotEntries(t, app); n != 0 {
-		t.Fatalf("a refused open left %d snapshots", n)
+		key:     reviewdiffapp.CleanupKey,
 	}
 }

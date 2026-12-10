@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/attachment"
 	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadmode"
@@ -97,7 +98,7 @@ func seedLastRun(t *testing.T, a *App) lastRun {
 		}
 		return path
 	}
-	run.promptFile, run.reviewDiff = leftover(claudePromptDir), leftover(reviewDiffSnapshotDir)
+	run.promptFile, run.reviewDiff = leftover(claudePromptDir), leftover(reviewdiffapp.SnapshotDir)
 	run.cliCommand = filepath.Join(dataDir, "bin", cliCommandName)
 	run.providerAccounts = filepath.Join(dataDir, "provider-accounts.json")
 	return run

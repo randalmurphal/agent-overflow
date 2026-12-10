@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/attachment"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/reviewimage"
 )
 
@@ -42,7 +43,7 @@ func (a *App) ResolveForgeFacts(ctx context.Context, ws WorkspaceRef, pr gitops.
 // A Git LFS pointer whose object is in the local LFS store serves that
 // object, verified against the pointer (gitops.Core.ReadImage), under the
 // object's own key, the one the review diff shows a pointer side's object
-// by (reviewDiffLFSSide). A positive maxWidth serves a derivative at the next
+// by (reviewdiffapp's lfsSide). A positive maxWidth serves a derivative at the next
 // ladder width (attachment.Derive), held in the same store under the blob
 // and tier and looked up first: the original is read only to derive a
 // tier not held. Concurrent calls share one read and one derivation. The
@@ -79,7 +80,7 @@ func (a *App) GetGitBlobImage(ctx context.Context, ws WorkspaceRef, oid string, 
 	}
 	var served reviewimage.Entry
 	if tier := attachment.DeriveTier(maxWidth); tier > 0 {
-		derived, err := images.LoadWithin(ctx, key+"\x00"+strconv.Itoa(tier), reviewDiffImageMaxBytes, func(take func(int64) ([]byte, error)) (string, error) {
+		derived, err := images.LoadWithin(ctx, key+"\x00"+strconv.Itoa(tier), reviewdiffapp.ImageMaxBytes, func(take func(int64) ([]byte, error)) (string, error) {
 			original, err := loadOriginal()
 			if err != nil {
 				return "", err

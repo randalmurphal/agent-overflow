@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/highlight"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workspacefiles"
 	"agent-overflow/internal/workspacepath"
@@ -52,9 +53,9 @@ func (a *App) OpenWorkspaceDiff(ctx context.Context, ws WorkspaceRef, ignoreWhit
 		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
 	}
 	if !isRepo {
-		return emptyReviewDiffOpened(), nil
+		return reviewdiffapp.EmptyOpened(), nil
 	}
-	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
+	return a.reviewDiffService().Open(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
 		return gitdiff.WorktreeSides(ctx, workspace, tempRoot)
 	})
 }
@@ -86,11 +87,43 @@ func (a *App) OpenBranchBaseDiff(ctx context.Context, ws WorkspaceRef, baseBranc
 		return ReviewDiffOpened{}, fmt.Errorf("%s: %w", action, err)
 	}
 	if !isRepo {
-		return emptyReviewDiffOpened(), nil
+		return reviewdiffapp.EmptyOpened(), nil
 	}
-	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
+	return a.reviewDiffService().Open(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(tempRoot string) (*gitdiff.Sides, error) {
 		return gitdiff.BranchBaseSides(ctx, workspace, tempRoot, baseBranch)
 	})
+}
+
+// ReadReviewDiff returns up to maxBytes of an open review diff from offset,
+// which is 0 or a NextOffset an earlier chunk of this diff returned. A
+// chunk ends at a line boundary unless one line is longer than the chunk.
+// The handle stays open at the end of the patch, so earlier chunks can be
+// read again until ReleaseReviewDiff.
+//
+// Only the connection that opened the diff can read it; the handle means
+// nothing on another connection or another computer, so callers pin the
+// computer that opened it. The method's floor is any session because the
+// handle decides the authority: a read requires the scope its Open
+// required.
+//
+//ao:scope session
+//ao:route home
+//ao:family subscription
+//ao:callerbound
+func (a *App) ReadReviewDiff(ctx context.Context, id string, offset int64, maxBytes int) (ReviewDiffChunk, error) {
+	return a.reviewDiffService().Read(ctx, id, offset, maxBytes)
+}
+
+// ReleaseReviewDiff closes an open review diff: its git process ends and
+// its worktree snapshot is removed. Releasing a handle the connection no
+// longer holds is a no-op, because the connection's own cleanup may have
+// released it first. Any session may release what its connection holds.
+//
+//ao:scope session
+//ao:route home
+//ao:family subscription
+func (a *App) ReleaseReviewDiff(ctx context.Context, id string) error {
+	return a.reviewDiffService().Release(ctx, id)
 }
 
 // BranchCommit is the wire shape of one row in the review pane's
@@ -186,7 +219,7 @@ func (a *App) OpenCommitDiff(ctx context.Context, ws WorkspaceRef, sha string, i
 	if !isRepo {
 		return ReviewDiffOpened{}, fmt.Errorf("%s: workspace is not a git repository", action)
 	}
-	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
+	return a.reviewDiffService().Open(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
 		return gitdiff.CommitSides(ctx, workspace, sha)
 	})
 }
