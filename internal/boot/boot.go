@@ -46,6 +46,7 @@ import (
 	"agent-overflow/internal/observability/goroutinedump"
 	"agent-overflow/internal/observability/pprofserve"
 	"agent-overflow/internal/platform"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/servercert"
 	"agent-overflow/internal/settings"
@@ -159,6 +160,13 @@ func Main(cfg Config) {
 	// output. Same tiny-sidecar shape. See internal/memory/hook.go.
 	if len(os.Args) > 1 && os.Args[1] == memory.HookSubcommand {
 		os.Exit(memory.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
+	// A read-only agy process runs this binary as its PreToolUse hook before
+	// every tool call; it prints allow or deny for the call. Same sidecar
+	// shape. See internal/provider/agy/readonly_gate.go.
+	if len(os.Args) > 1 && os.Args[1] == agy.ReadOnlyGateSubcommand {
+		os.Exit(agy.RunReadOnlyGate(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 
 	// A supervisor asks a staged binary what it is before it writes anything
