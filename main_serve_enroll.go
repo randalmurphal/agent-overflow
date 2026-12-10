@@ -70,6 +70,8 @@ type serveConsole struct {
 	// is a func rather than a bool so production can ask the OS and a test
 	// can answer either way without one.
 	interactive func() bool
+	// logf receives an outcome line the console could not take.
+	logf func(format string, args ...any)
 }
 
 func defaultServeConsole() serveConsole {
@@ -77,6 +79,7 @@ func defaultServeConsole() serveConsole {
 		in:          bufio.NewReader(os.Stdin),
 		out:         os.Stdout,
 		interactive: stdinIsTerminal,
+		logf:        log.Printf,
 	}
 }
 
@@ -88,10 +91,12 @@ func (c serveConsole) say(format string, args ...any) error {
 }
 
 // report writes an outcome to the console. Nothing waits on an outcome
-// line, so a console that cannot take it is logged instead.
+// line, so a console that cannot take it logs the line itself, with the
+// pairing failure it may carry, beside the write error.
 func (c serveConsole) report(format string, args ...any) {
-	if err := c.say(format, args...); err != nil {
-		log.Printf("serve: write to the console: %v", err)
+	line := fmt.Sprintf(format, args...)
+	if err := c.say("%s", line); err != nil {
+		c.logf("serve: the console could not take %q: %v", strings.TrimSpace(line), err)
 	}
 }
 
