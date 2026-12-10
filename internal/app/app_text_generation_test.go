@@ -149,7 +149,7 @@ func TestATitleRequestedBeforeClaudeReportsRunsTheNewestReportedHaiku(t *testing
 	}
 	done := make(chan answer, 1)
 	go func() {
-		title, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil)
+		title, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil, threadtitle.Ticket{}), nil)
 		done <- answer{title, err}
 	}()
 	waitfor.Until(t, "the title to wait for Claude's models", func() bool {
@@ -195,7 +195,7 @@ func TestATitleAfterAnAccountSwitchWaitsForThatAccountsReport(t *testing.T) {
 	}
 	done := make(chan answer, 1)
 	go func() {
-		title, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil)
+		title, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil, threadtitle.Ticket{}), nil)
 		done <- answer{title, err}
 	}()
 	waitfor.Until(t, "the title to wait for this account's models", func() bool {
@@ -231,7 +231,7 @@ func TestATitleFailsOnClaudePastTheProbeBoundAndTriesCodex(t *testing.T) {
 	}
 	thread := testThread("title-past-bound")
 	thread.WorkspacePath = t.TempDir()
-	if _, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil); err == nil || !strings.Contains(err.Error(), "Claude has not reported its models") {
+	if _, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil, threadtitle.Ticket{}), nil); err == nil || !strings.Contains(err.Error(), "Claude has not reported its models") {
 		t.Fatalf("title error = %v, want the Claude attempt's", err)
 	}
 	if runs := ran(); !slices.Equal(runs, []string{"codex/gpt-6-luna"}) {
@@ -269,7 +269,7 @@ func TestTheWaitForClaudesModelsEndsWithShutdownAndTheCaller(t *testing.T) {
 	thread.WorkspacePath = t.TempDir()
 	shut := make(chan error, 1)
 	go func() {
-		_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil)
+		_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil, threadtitle.Ticket{}), nil)
 		shut <- err
 	}()
 	waitfor.Until(t, "the title to wait for Claude's models", func() bool {

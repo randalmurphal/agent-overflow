@@ -26,9 +26,10 @@ func (a *App) threadTitleApplication() *threadtitleapp.Service {
 			generator = a.generateThreadTitlePrompt
 		}
 		a.threadTitleApp = threadtitleapp.New(threadtitleapp.Config{
-			Store:       a.store,
-			Attachments: a.attachments,
-			Generate:    generator,
+			Store:           a.store,
+			Attachments:     a.attachments,
+			Generate:        generator,
+			TrackersEnabled: a.trackersEnabled,
 			Applied: func(applied threadtitleapp.Applied) {
 				a.announceThreadPatch(applied.ThreadID, triage.ThreadUpdateEvent{Title: &applied.Title})
 				// A live Claude session with the peer inbox open advertises

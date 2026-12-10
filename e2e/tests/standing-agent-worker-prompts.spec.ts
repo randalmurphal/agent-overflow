@@ -36,8 +36,7 @@ import {
 import { runAsyncQuestionAnsweredBySpawner, runAsyncQuestionHandedBack } from './standing-agent-worker-async-questions-flow.js';
 
 test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded', assistantsEnabled: true });
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
 });
 
 /**

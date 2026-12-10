@@ -76,11 +76,6 @@ const rowShape = (rows: Item[]) => rows.map((row) => [row.id, row.kind, row.stat
 const framesFor = (harness: HarnessApp, id: string) =>
   harness.countEvents<ItemEvent>('provider:item_event', (event) => event.threadId === id);
 
-test.beforeEach(async ({ harness }) => {
-  // Tool runs render expanded, so a spawn row would render as its own row.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
-
 // Deletes sourceId through the RPC and waits for the page to receive its
 // `deleted` broadcast, which follows the delete's last write.
 async function deleteSource(harness: HarnessApp, page: Page, sourceId: string) {

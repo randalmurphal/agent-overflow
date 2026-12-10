@@ -41,7 +41,7 @@ interface Harness {
 function harness(): Harness {
   const runs = createThreadActivityRuns({
     activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-    defaultCollapsed: () => true,
+    openLive: () => true,
     windowRows: () => 30,
     windowVerified: () => true,
     scrollController: () => null,

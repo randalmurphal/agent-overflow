@@ -9,8 +9,6 @@
 import { expect, it } from 'vitest';
 import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
-import { makeSettings } from '../../../test/helpers/settings';
-import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { raf, waitFor, wheelAt } from '../../../test/helpers/browserFrames';
 import {
   distanceToBottom,
@@ -19,7 +17,6 @@ import {
   waitForQuietBottom,
   type QuietBottomOptions,
 } from '../../../test/helpers/timelineBrowserHarness';
-import { updateSettingsPatch } from '../../stores/settings.svelte';
 import { ACTIVE_TIMELINE_WINDOW_MAX_ITEMS } from '../../stores/threadPaneShared';
 import { getThreadScrollSnapshot } from '../../utils/threadScrollSnapshots';
 import type { Item } from '../../types/models';
@@ -49,9 +46,6 @@ function row(id: string, turnIndex: number, itemIndex: number, kind: 'prose' | '
 }
 
 it('quiet work at the reader-idle edge lands the deferred prune and holds the run without moving an escaped reader', async () => {
-  setBindingMock('UpdateSettings', async (patch: unknown) =>
-    makeSettings(patch as Parameters<typeof makeSettings>[0]));
-  await updateSettingsPatch({ activityRunDefault: 'collapsed' });
   const max = ACTIVE_TIMELINE_WINDOW_MAX_ITEMS;
   const live = max + 1;
   const seed: Item[] = [];

@@ -57,7 +57,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
 import { intendFocus, paneFocusScope, type FocusIntent } from '../utils/focusIntent';
 import { TERMINAL_FOCUS_REGION } from './terminalStore.svelte';
-import { activityRunDefaultCollapsed, activityRunWindowRows } from './activityRunPrefs.svelte';
+import { activityRunOpenLive, activityRunWindowRows } from './activityRunPrefs.svelte';
 import type { TimelineTurnFacet } from './threadTurnProjection';
 import { createThreadRowUiState, type RowUiStateRetention } from './threadRowUiState.svelte';
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
@@ -345,9 +345,10 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
   const pendingInteractiveState = createThreadPendingInteractiveState();
   // Activity-run registry: stable run identity across window edges, plus
   // collapse overrides and inner scroll/mount state. Session-only, matching
-  // item-expansion leases; the durable layer is the user setting.
+  // item-expansion leases; historical runs start collapsed and
+  // `activityRunLiveDefault` controls whether live runs auto-open.
   const activityRuns = createThreadActivityRuns({
-    defaultCollapsed: () => activityRunDefaultCollapsed(),
+    openLive: () => activityRunOpenLive(),
     windowRows: () => activityRunWindowRows(),
     // `loading` spans a switch's cached paint through its sync, and a
     // history retry; a window is verified once it is false.

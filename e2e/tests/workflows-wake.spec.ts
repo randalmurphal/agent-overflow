@@ -5,6 +5,7 @@ import { test, expect, type HarnessMockEvent } from './fixtures.js';
 import type { HarnessApp } from '../src/harness.js';
 import { captureAgentMessageInView } from './wake-rows-helpers.js';
 import { timelineOf } from './timeline-follow-helpers.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import {
   assistantText,
   callChildren,
@@ -21,11 +22,6 @@ import {
   waitForWorkflowState,
   type WorkflowDetail,
 } from './workflows-helpers.js';
-
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 // Thread binding, wake, pause/resume, and discard (spec §5, decisions D17/D23)
 // over the real engine and real git checkouts. Every surface here is RPC-only:
@@ -192,6 +188,7 @@ test('a bound run wakes its origin thread when it rests', async ({ harness, page
   await harness.open(page);
   await page.getByTestId('thread-row').getByText('Wake origin', { exact: true }).click();
   const row = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="workflow"]');
+  await expandActivityRunsFor(page, row);
   await expect(row.getByTestId('agent-message-sender')).toHaveText('wake-flow');
   await expect(row.getByTestId('agent-message-first-line')).toHaveText(
     new RegExp(`^Run "${item.id}" \\(workflow "wake-flow"\\) is done`),

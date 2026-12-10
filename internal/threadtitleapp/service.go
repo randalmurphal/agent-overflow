@@ -49,12 +49,13 @@ type Completion struct {
 }
 
 type Config struct {
-	Store       Store
-	Attachments Attachments
-	Generate    Generator
-	Applied     func(Applied)
-	Completed   func(Completion)
-	Logf        func(format string, args ...any)
+	Store           Store
+	Attachments     Attachments
+	Generate        Generator
+	TrackersEnabled func() bool
+	Applied         func(Applied)
+	Completed       func(Completion)
+	Logf            func(format string, args ...any)
 }
 
 // Service owns the one in-flight generation slot per thread and all policy
@@ -69,6 +70,9 @@ type Service struct {
 }
 
 func New(config Config) *Service {
+	if config.TrackersEnabled == nil {
+		config.TrackersEnabled = func() bool { return false }
+	}
 	if config.Applied == nil {
 		config.Applied = func(Applied) {}
 	}
@@ -184,13 +188,14 @@ func (s *Service) runClaimed(threadID string, body func() error) {
 }
 
 func (s *Service) autoTitle(thread store.Thread, content string, attachments []store.Attachment, hasPriorItems bool) (string, error) {
+	ticket := s.linkedTicket(thread)
 	if hasPriorItems {
 		threadContext, err := s.threadContext(thread.ID)
 		if err != nil {
 			s.config.Logf("generate thread title: build context for thread %s: %v", thread.ID, err)
 		}
 		if threadContext != "" {
-			return s.generate(thread, threadtitle.BuildRegeneratePrompt(strings.TrimSpace(thread.Title), threadContext), nil)
+			return s.generate(thread, threadtitle.BuildRegeneratePrompt(strings.TrimSpace(thread.Title), threadContext, ticket), nil)
 		}
 	}
 
@@ -198,7 +203,7 @@ func (s *Service) autoTitle(thread store.Thread, content string, attachments []s
 	if err != nil {
 		return "", err
 	}
-	return s.generate(thread, threadtitle.BuildPrompt(content, attachments), imagePaths)
+	return s.generate(thread, threadtitle.BuildPrompt(content, attachments, ticket), imagePaths)
 }
 
 func (s *Service) runRegeneration(thread store.Thread) error {
@@ -212,7 +217,7 @@ func (s *Service) runRegeneration(thread store.Thread) error {
 		return nil
 	}
 
-	title, err := s.generate(thread, threadtitle.BuildRegeneratePrompt(previousTitle, threadContext), nil)
+	title, err := s.generate(thread, threadtitle.BuildRegeneratePrompt(previousTitle, threadContext, s.linkedTicket(thread)), nil)
 	if err != nil {
 		s.config.Logf("regenerate thread title: %s", textgen.RedactError(err))
 		return err
@@ -225,6 +230,16 @@ func (s *Service) runRegeneration(thread store.Thread) error {
 		return err
 	}
 	return nil
+}
+
+func (s *Service) linkedTicket(thread store.Thread) threadtitle.Ticket {
+	if thread.TicketLink == nil || !s.config.TrackersEnabled() {
+		return threadtitle.Ticket{}
+	}
+	return threadtitle.Ticket{
+		Key:   thread.TicketLink.Key,
+		Title: thread.TicketLink.Title,
+	}
 }
 
 func (s *Service) generate(thread store.Thread, prompt string, imagePaths []string) (string, error) {

@@ -530,3 +530,96 @@ test('a live run a switch-back sync ships mid-run counts the members it gained d
   await expect(page.getByText('Failed to refresh activity')).toHaveCount(0);
   await expect(page.getByText('Failed to load activity')).toHaveCount(0);
 });
+
+test('two-state activity run default toggles live runs without hiding lone warnings or agent messages', async ({ harness, page }) => {
+  await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{
+      name: 'ar-two-state',
+      repo: {},
+      threads: [{
+        title: 'Two-state runs',
+        provider: 'claude',
+        turns: [
+          {
+            userText: 'Check the build',
+            items: [
+              { kind: 'tool_call', toolName: 'Bash', summary: 'Bash: echo hist-1', status: 'completed' },
+              { kind: 'tool_call', toolName: 'Bash', summary: 'Bash: echo hist-2', status: 'completed' },
+              { kind: 'assistant_text', summary: 'Checked history.' },
+              {
+                kind: 'notification',
+                role: 'system',
+                toolName: 'permission_notice',
+                summary: 'Permission warning on disk',
+                meta: { kind: 'permission_denied', title: 'Permission warning on disk' },
+              },
+              { kind: 'assistant_text', summary: 'After warning.' },
+            ],
+          },
+          {
+            userText: 'Reply from thread "Reviewer" (t-rev).\n\nAll checks green.',
+            userMeta: {
+              origin: 'agent-thread',
+              originThread: { threadId: 't-rev', title: 'Reviewer', kind: 'reply', token: 'tok-1' },
+              sendId: 'thread-reply:tok-1',
+            },
+            items: [
+              { kind: 'assistant_text', summary: 'Starting final pass.' },
+              { kind: 'tool_call', toolName: 'Bash', summary: 'Bash: echo live-1', status: 'completed' },
+              { kind: 'tool_call', toolName: 'Grep', summary: 'Grep: live-pattern', status: 'running' },
+            ],
+          },
+        ],
+      }],
+    }],
+  });
+
+  try {
+    await harness.open(page);
+    await page.getByTestId('thread-row').getByText('Two-state runs', { exact: true }).click();
+
+    const runs = page.getByTestId('activity-run');
+    await expect(runs).toHaveCount(4);
+
+    // Default (Expanded): historical runs start collapsed with informative
+    // headers; the live tail run starts open with its running indicator.
+    await expect(runs.nth(0)).toHaveAttribute('data-collapsed', 'true');
+    await expect(runs.nth(0).getByTestId('activity-run-header-counts')).toHaveText('2 Bash');
+    await expect(runs.nth(1)).toHaveAttribute('data-collapsed', 'true');
+    await expect(runs.nth(1).getByTestId('activity-run-header-notification')).toHaveText('Permission warning on disk');
+    await expect(runs.nth(2)).toHaveAttribute('data-collapsed', 'true');
+    await expect(runs.nth(2).getByTestId('activity-run-header-message-sender')).toHaveText('Reviewer');
+    await expect(runs.nth(3)).toHaveAttribute('data-collapsed', 'false');
+    await expect(runs.nth(3).getByTestId('activity-run-clip')).toBeVisible();
+    await expect(runs.nth(3).getByTestId('activity-run-header-running')).toContainText('Grep');
+
+    // Switch to Collapsed in Settings -> Chat -> Activity runs.
+    await page.getByTestId('sidebar-settings-button').click();
+    await page.getByRole('tab', { name: 'Chat' }).click();
+    const expandedRadio = page.getByTestId('activity-run-option-expanded').locator('input[type="radio"]');
+    const collapsedRadio = page.getByTestId('activity-run-option-collapsed').locator('input[type="radio"]');
+    await expect(expandedRadio).toBeChecked();
+    await collapsedRadio.click();
+    await expect(collapsedRadio).toBeChecked();
+    await expect
+      .poll(async () => (await harness.rpc<{ activityRunLiveDefault: string }>('GetSettings')).activityRunLiveDefault)
+      .toBe('collapsed');
+    await page.keyboard.press('Escape');
+
+    // Live tail run is now closed too, keeping counts + running indicator +
+    // informative headers on historical lone warning and agent message runs.
+    await expect(runs.nth(3)).toHaveAttribute('data-collapsed', 'true');
+    await expect(runs.nth(3).getByTestId('activity-run-clip')).toHaveCount(0);
+    await expect(runs.nth(3).getByTestId('activity-run-header-counts')).toHaveText('1 Bash, 1 Grep');
+    await expect(runs.nth(3).getByTestId('activity-run-header-running')).toContainText('Grep');
+    await expect(runs.nth(1).getByTestId('activity-run-header-notification')).toHaveText('Permission warning on disk');
+    await expect(runs.nth(2).getByTestId('activity-run-header-message-sender')).toHaveText('Reviewer');
+
+    // Clicking the live run header still opens it on demand in Collapsed mode.
+    await runs.nth(3).getByTestId('activity-run-header').click();
+    await expect(runs.nth(3)).toHaveAttribute('data-collapsed', 'false');
+    await expect(runs.nth(3).getByTestId('activity-run-clip')).toBeVisible();
+  } finally {
+    await harness.rpc('UpdateSettings', { activityRunLiveDefault: 'expanded' });
+  }
+});

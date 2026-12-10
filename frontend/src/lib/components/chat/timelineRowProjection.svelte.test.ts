@@ -13,7 +13,6 @@
 // rebuild" would pass on a derivation that never re-runs at all, so every
 // no-rebuild case is paired with the structural change that must rebuild.
 
-import { getSettings } from '../../stores/settings.svelte';
 import { ActivityRunStub } from '../../../../bindings/agent-overflow/internal/store/models';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
@@ -362,7 +361,6 @@ it('renders no run for a notification the bell filter hides', async () => {
 it('does not open a run for a hidden live bell that renders later', async () => {
   const task = JSON.stringify({ task_id: 'T1' });
   installRunMembersOnSightCapability();
-  getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(undefined, [makeItem({ id: 'p0', itemIndex: 0, kind: 'assistant_text', summary: 'start' })]);
   const threadId = pane.threadId!;
   const bell = makeItem({ id: 'bell', threadId, itemIndex: 3, kind: 'notification', role: 'system', toolName: 'Bash', meta: task });

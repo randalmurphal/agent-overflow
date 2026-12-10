@@ -28,6 +28,7 @@ import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
+  expandActivityRuns,
   mountTimeline,
   setupTimelineHarness,
   type QuietBottomOptions,
@@ -363,7 +364,8 @@ describe('tail handoff', () => {
     for (let i = 0; i < 18; i += 1) seed.push(tool(`t${i}`, i, threadId));
     seed.push(prose('p0', 30, threadId));
 
-    const { host } = await mountTimeline(threadId, seed, QUIET_BOTTOM);
+    const { scrollEl, host } = await mountTimeline(threadId, seed, QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
     const clip = clipOf(host);
     expect(clip.scrollHeight).toBeGreaterThan(clip.clientHeight + 40);
     const bar = barOf(clip);

@@ -3,8 +3,7 @@
 // (`openedLive` in the pane's run
 // registry); this gate releases that hold once doing so is invisible and
 // unwanted by nobody — off-screen, well behind the tail, nothing the reader
-// engaged with inside. Released, the run takes the thread's defaults, which
-// is an instant collapse when those say collapsed.
+// engaged with inside. Released, the run collapses instantly.
 //
 // Instant-while-hidden is the whole design. The fold animation this replaced
 // collapsed the run in front of the reader, and no easing made losing a

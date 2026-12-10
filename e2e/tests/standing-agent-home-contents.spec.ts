@@ -36,6 +36,7 @@ import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
 import { capture } from './wake-rows-helpers.js';
 import type { ProviderName } from './thread-tools-helpers.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import {
   AGENT_SENTENCE,
   ATTACHED_OPENING,
@@ -48,11 +49,6 @@ import {
   showTextUncovered,
   undeliveredWarning,
 } from './standing-agent-home-contents-helpers.js';
-
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 /** Opens the row titled `title` in a sidebar section: an assistant's row, or a thread in a project. */
 async function openThread(page: Page, section: 'assistants' | 'projects', title: string): Promise<void> {
@@ -88,6 +84,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     await harness.rpc('SetThreadPlacement', [run.worker], 'standalone');
     await openThread(page, 'projects', 'Parser review');
     const first = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="spawn"]');
+    await expandActivityRunsFor(page, first);
     await expect(first).toHaveCount(1);
     await expect(first.getByTestId('agent-message-sender')).toHaveText('Release lead');
     await expect(first.getByTestId('agent-message-role')).toHaveText(ROLE);

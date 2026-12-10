@@ -142,8 +142,8 @@ export interface ActivityRunIdentity {
    * Separate from `resolve` because it needs `atTail`, which is only known
    * once every run in the pass exists — a run cannot tell from its own members
    * whether anything follows it. The registry owns the rule (a per-run answer,
-   * then the thread's defaults, with the newest run showing its work when
-   * nobody has answered); this pass owns the fact it needs.
+   * then live-open handling under `expanded`, else collapsed); this pass owns
+   * the fact it needs.
    *
    * `atTail` is deliberately WIDER than the node's `live`. The open-hold the
    * registry records from it (`openedLive`) is a claim about the READER — the
@@ -156,10 +156,10 @@ export interface ActivityRunIdentity {
    * construction (the live run is always the tail run), so nothing that
    * opened under the old rule closes under this one.
    *
-   * The registry records the hold only from a window the pane has verified
-   * (`ThreadActivityRunsOptions.windowVerified`): an unverified cached paint
-   * still renders its tail run open, but a hold recorded from it would
-   * outlive the sync that replaces the paint.
+   * Under `expanded` mode, the registry records the hold only from a window
+   * the pane has verified (`ThreadActivityRunsOptions.windowVerified`): an
+   * unverified cached paint still renders its tail run open, but a hold
+   * recorded from it would outlive the sync that replaces the paint.
    */
   collapsedFor(runId: string, atTail: boolean): boolean;
   endPass(): void;

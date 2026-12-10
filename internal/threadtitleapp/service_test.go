@@ -532,3 +532,67 @@ func TestRegenerateUnknownThreadIsTheOnlySynchronousFailure(t *testing.T) {
 		t.Fatalf("Regenerate() error = %v", err)
 	}
 }
+
+func TestLinkedTicketContextRespectsTrackersEnabledAcrossAllTitlePaths(t *testing.T) {
+	link := &store.ThreadTicketLink{
+		Kind:  store.TrackerKindJira,
+		Key:   "ABC-123",
+		Title: "Fix login timeout",
+	}
+	wantTicket := "\n\nLinked ticket:\nKey: ABC-123\nTitle: Fix login timeout\n\n"
+
+	for _, tc := range []struct {
+		name            string
+		trackersEnabled func() bool
+		wantIncluded    bool
+	}{
+		{name: "enabled", trackersEnabled: func() bool { return true }, wantIncluded: true},
+		{name: "disabled", trackersEnabled: func() bool { return false }, wantIncluded: false},
+		{name: "nil callback fails closed", trackersEnabled: nil, wantIncluded: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			firstTurn := testThread("first-"+tc.name, threadtitle.Default)
+			firstTurn.TicketLink = link
+
+			heal := testThread("heal-"+tc.name, threadtitle.Default)
+			heal.TicketLink = link
+
+			regen := testThread("regen-"+tc.name, "Old title")
+			regen.TicketLink = link
+
+			database := newFakeStore(firstTurn, heal, regen)
+			database.items[heal.ID] = []store.Item{{Kind: "user_text", Role: "user", Summary: "earlier turn"}}
+			database.items[regen.ID] = []store.Item{{Kind: "user_text", Role: "user", Summary: "implement this"}}
+
+			prompts := make(chan string, 3)
+			events := &recordedEvents{}
+			service := New(Config{
+				Store:           database,
+				TrackersEnabled: tc.trackersEnabled,
+				Generate: func(_ store.Thread, prompt string, _ []string) (string, error) {
+					prompts <- prompt
+					return "ABC-123 Fix login timeout", nil
+				},
+				Completed: events.completed,
+			})
+
+			service.Auto(firstTurn, "implement this", nil, false)
+			service.Auto(heal, "follow up", nil, true)
+			if err := service.Regenerate(regen.ID); err != nil {
+				t.Fatalf("Regenerate() error = %v", err)
+			}
+			events.waitFor(t, 3)
+
+			for i := range 3 {
+				prompt := <-prompts
+				if tc.wantIncluded {
+					if !strings.Contains(prompt, wantTicket) {
+						t.Fatalf("prompt %d missing linked ticket block:\n%s", i, prompt)
+					}
+				} else if strings.Contains(prompt, "Linked ticket:") {
+					t.Fatalf("prompt %d leaked Linked ticket header while trackers off:\n%s", i, prompt)
+				}
+			}
+		})
+	}
+}

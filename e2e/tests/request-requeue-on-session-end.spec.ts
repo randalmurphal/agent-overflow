@@ -19,16 +19,12 @@
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 import type { HarnessApp } from '../src/harness.js';
+import { expandActivityRuns, expandActivityRunsFor } from './activity-run-helpers.js';
 import { advanceGate, awaitGate, awaitToolAnswer, plainScenario, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 import { goRow, type FlushedEvent } from './agent-message-rows-helpers.js';
 import { captureAgentMessage, captureAgentMessageInView } from './wake-rows-helpers.js';
 import { timelineOf } from './timeline-follow-helpers.js';
 import { agentsBody, openAgents } from './agents-tray-helpers.js';
-
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 const REQUEST = 'Look at the flaky test as well.';
 const ANSWER = 'The flaky test waits on a timer.';
@@ -104,6 +100,7 @@ async function expectAnsweredOnce(harness: HarnessApp, page: Page, sender: strin
   await expect.poll(() => requestState(harness, sender, token), { timeout: 60_000 }).toBe('finished');
   await page.getByTestId('thread-row-title').filter({ hasText: 'Sender' }).first().click();
   const wakes = page.getByTestId('agent-message-row').filter({ hasText: ANSWER });
+  await expandActivityRunsFor(page, wakes);
   await expect(wakes).toHaveCount(1);
   await expect(page.getByTestId('message-timeline-scroll').getByText(/session ended|Stopped by/)).toHaveCount(0);
 }
@@ -134,6 +131,7 @@ test('claude: a Stop gives back a request the CLI had not taken in, and the next
   await setScenario(harness, targetPath, plainScenario({ name: 'requeue-stop-next', provider: 'claude', texts: [ANSWER], afterTurns: 'silent' }));
   await harness.startSession(target);
   await expect(page.getByTestId('message-timeline-scroll').getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+  await expandActivityRunsFor(page, page.getByTestId('agent-message-row').filter({ hasText: REQUEST }));
   await expect(page.getByTestId('agent-message-row').filter({ hasText: REQUEST })).toHaveCount(1);
   await expect(incoming).toHaveCount(0);
   await expectAnsweredOnce(harness, page, sender, token);
@@ -151,6 +149,7 @@ test('claude: a session death gives back a request the CLI had not taken in, and
   await died;
 
   await expect(page.getByTestId('message-timeline-scroll').getByText(ANSWER)).toBeVisible({ timeout: 60_000 });
+  await expandActivityRunsFor(page, page.getByTestId('agent-message-row').filter({ hasText: REQUEST }));
   await expect(page.getByTestId('agent-message-row').filter({ hasText: REQUEST })).toHaveCount(1);
   await expectAnsweredOnce(harness, page, sender, token);
 });
@@ -173,6 +172,7 @@ test('claude: archiving a thread holding a request it had not taken in tells the
   await harness.open(page);
   await page.getByTestId('thread-row-title').filter({ hasText: 'Sender' }).first().click();
   const wake = agentRow(page, 'interrupted');
+  await expandActivityRunsFor(page, wake, { timeout: 60_000 });
   await expect(wake).toHaveCount(1, { timeout: 60_000 });
   await expect(wake.getByTestId('agent-message-sender')).toHaveText('Held worker');
   const body = await expand(wake);
@@ -213,6 +213,8 @@ for (const provider of ['claude', 'codex'] as const) {
     });
     await harness.open(page);
     await page.getByTestId('thread-row-title').filter({ hasText: 'Lead' }).first().click();
+    await expect(page.getByTestId('message-timeline-scroll').getByText('Noted 0.')).toBeVisible();
+    await expandActivityRuns(page);
     const rows = agentRow(page, 'interrupted');
     await expect(rows).toHaveCount(UNANSWERED.length);
     for (const [i, want] of UNANSWERED.entries()) {

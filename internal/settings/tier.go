@@ -189,19 +189,19 @@ var tierByKey = map[string]Tier{
 	"projectSortMode": TierUser,
 
 	// ---- device: this screen and this installation ----------------------
-	"lowPowerMode":          TierDevice,
-	"sansFont":              TierDevice,
-	"monoFont":              TierDevice,
-	"fontSize":              TierDevice,
-	"paneDensity":           TierDevice,
-	"activityRunWindowRows": TierDevice,
-	"activityRunDefault":    TierDevice,
-	"streamingEnabled":      TierDevice,
-	"diffWordWrap":          TierDevice,
-	"collapseDiffPreviews":  TierDevice,
-	"timestampFormat":       TierDevice,
-	"usagePeriod":           TierDevice,
-	"recentWorkspaces":      TierDevice,
+	"lowPowerMode":           TierDevice,
+	"sansFont":               TierDevice,
+	"monoFont":               TierDevice,
+	"fontSize":               TierDevice,
+	"paneDensity":            TierDevice,
+	"activityRunWindowRows":  TierDevice,
+	"activityRunLiveDefault": TierDevice,
+	"streamingEnabled":       TierDevice,
+	"diffWordWrap":           TierDevice,
+	"collapseDiffPreviews":   TierDevice,
+	"timestampFormat":        TierDevice,
+	"usagePeriod":            TierDevice,
+	"recentWorkspaces":       TierDevice,
 	// OS notifications are a property of the SCREEN they interrupt: a
 	// laptop at the desk wants approval alerts, a phone in a pocket wants
 	// only the ones that block work, and a wall display wants none. §9

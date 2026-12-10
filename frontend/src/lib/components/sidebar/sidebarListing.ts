@@ -15,7 +15,7 @@ import { isSidebarCollapsed } from '../../stores/sidebarLayout.svelte';
 import { getSidebarJumpThreadIds, SIDEBAR_JUMP_LIMIT } from '../../stores/sidebarThreadOrder';
 import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { getThreadGroups } from '../../stores/threadGroups.svelte';
-import { getThreadLiveActivityAt, getThreads } from '../../stores/threads.svelte';
+import { getThreadById, getThreadLiveActivityAt, getThreads } from '../../stores/threads.svelte';
 import { getEffectiveThreadStatus, getThreadWaitingOn } from '../../stores/threadStatuses.svelte';
 import { buildSidebarThreadTree, sidebarPinGroup, type SidebarTreeNode } from '../../utils/sidebarTree';
 import { bucketSidebarThreads, type SidebarBuckets } from './sidebarBuckets';
@@ -150,4 +150,75 @@ function listedJumpThreadIds(pane: ThreadPane | null): string[] {
 export function sidebarJumpThreadIds(pane: ThreadPane | null): string[] {
   if (isSidebarCollapsed() && !isCompactLayout()) return listedJumpThreadIds(pane);
   return getSidebarJumpThreadIds();
+}
+
+export interface SidebarJumpGroup {
+  id: string;
+  name: string;
+  projectName: string;
+  memberCount: number;
+  threads: Thread[];
+}
+
+export interface SidebarGroupJumpSnapshot {
+  visibleGroups: SidebarJumpGroup[];
+  focusedGroup: SidebarJumpGroup | null;
+  focusedThreadId: string | null;
+}
+
+/**
+ * Non-empty groups and their sorted members in sidebar order (capped at
+ * SIDEBAR_JUMP_LIMIT), derived from the same store projection ProjectsSection
+ * renders. Works identically when the sidebar or a group is collapsed so Mod+G
+ * jump pills and jump targets stay 1:1. Projects folded locally mid-search in
+ * ProjectsSection remain listed here (matching listedJumpThreadIds); when any
+ * target row is not mounted in the sidebar DOM, GroupJumpOverlay presents the
+ * numbered list so pills and jumps still agree.
+ */
+export function readSidebarGroupJumpSnapshot(pane: ThreadPane | null): SidebarGroupJumpSnapshot {
+  const focusedThreadId = pane?.threadId ?? null;
+  const focusedThread = focusedThreadId
+    ? (getThreadById(focusedThreadId) ?? pane?.thread ?? null)
+    : (pane?.thread ?? null);
+  const focusedGroupId = focusedThread?.groupId || null;
+
+  const query = sidebarSearchQuery();
+  const projectsShown = isSidebarSectionShown('projects', query !== '');
+  const buckets = listedSidebarBuckets(query);
+  const entries = sortSidebarEntries(
+    buildSidebarEntries({ visible: sidebarBackendVisible, previous: [] })
+      .filter((entry) => searchListsEntry(entry, buckets, query)),
+    getProjectSortMode(),
+  );
+
+  const visibleGroups: SidebarJumpGroup[] = [];
+  let focusedGroup: SidebarJumpGroup | null = null;
+
+  for (const entry of entries) {
+    const entryGroups = buckets.groupsByProject.get(entry.rowKey) ?? [];
+    if (entryGroups.length === 0) continue;
+    const expanded = projectsShown && (entry.expanded || (query !== '' && entryHasRows(entry, buckets)));
+    const hasFocusedGroup = focusedGroupId !== null && entryGroups.some((group) => group.id === focusedGroupId);
+    if (!expanded && !hasFocusedGroup) continue;
+
+    const threads = buckets.threadsByProject.get(entry.rowKey) ?? [];
+    for (const node of sidebarListTree(threads, entryGroups)) {
+      if (node.kind !== 'group' || node.children.length === 0) continue;
+      const item: SidebarJumpGroup = {
+        id: node.group.id,
+        name: node.group.name,
+        projectName: entry.name,
+        memberCount: node.children.length,
+        threads: node.children.slice(0, SIDEBAR_JUMP_LIMIT).map((child) => child.thread),
+      };
+      if (expanded && visibleGroups.length < SIDEBAR_JUMP_LIMIT) {
+        visibleGroups.push(item);
+      }
+      if (focusedGroupId !== null && node.group.id === focusedGroupId) {
+        focusedGroup = item;
+      }
+    }
+  }
+
+  return { visibleGroups, focusedGroup, focusedThreadId };
 }

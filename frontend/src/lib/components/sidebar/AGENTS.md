@@ -14,7 +14,8 @@ which adds the project's empty state and drop targets.
   for normal and grouped entries. Shared controls such as
   `ThreadRowPinButton` receive callbacks; they do not own entities.
 - Groups are not pinnable. A group's members pin like top-level threads, but
-  never as numbered jump targets.
+  plain `Mod+1..9` counts top-level front-burner pins only; holding `Mod` and
+  tapping `G` temporarily targets the current group's threads or visible groups.
 - An assistant is one row in the Assistants section, `ThreadRow`'s agent
   variant: its glyph in the pin column, its state line
   (`stores/threadWakes.svelte.ts`) and projects line under the title, and
