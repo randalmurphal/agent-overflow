@@ -7,6 +7,7 @@ function initialViewportWidth(): number {
 const store = createStore();
 const appShellWidth = store.state(initialViewportWidth);
 const paneHostWidth = store.state(() => Number.POSITIVE_INFINITY);
+const paneStripMinWidth = store.state(() => 0);
 // Deliberately NOT reactive: every consumer reads it imperatively (a
 // divider's drag-start snapshot), and ResizeObserver writes
 // land every frame during a resize drag — a clone-on-write $state Map
@@ -31,6 +32,15 @@ export function getPaneHostWidth(): number {
 export function setPaneHostWidth(width: number): void {
   if (!Number.isFinite(width) || width <= 0) return;
   paneHostWidth.current = Math.round(width);
+}
+
+/** The width every open pane needs at its minimum, side by side. */
+export function getPaneStripMinWidth(): number {
+  return paneStripMinWidth.current;
+}
+
+export function setPaneStripMinWidth(width: number): void {
+  paneStripMinWidth.current = Number.isFinite(width) && width > 0 ? Math.round(width) : 0;
 }
 
 export function getPaneWidth(paneId: string): number {

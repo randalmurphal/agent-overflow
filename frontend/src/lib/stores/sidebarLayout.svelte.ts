@@ -19,7 +19,8 @@ import {
   appStorageGet,
   appStorageSet,
 } from './appStorage';
-import { getAppShellWidth } from './layoutMetrics.svelte';
+import { getAppShellWidth, getPaneStripMinWidth } from './layoutMetrics.svelte';
+import { getSettings } from './settings.svelte';
 import { createStore } from '../utils/store.svelte';
 
 const WIDTH_KEY = 'sidebar:width';
@@ -34,10 +35,33 @@ export const SIDEBAR_RAIL_WIDTH = 36;
 /** Main pane reserve — keeps the composer + chat legible no matter how
  *  the user drags. */
 const MAIN_RESERVE = 560;
+// The body text size the zoom scales from (stores/zoom.ts).
+const BODY_TEXT_PX = 13;
 
+/** How far the zoom (Ctrl +/-) has scaled the text; the sidebar scales with it. */
+function zoomScale(): number {
+  const size = getSettings().fontSize;
+  return Number.isFinite(size) && size > 0 ? size / BODY_TEXT_PX : 1;
+}
+
+/**
+ * The width the sidebar shows: the preferred width, held under the main
+ * pane's reserve. When the open panes would fit side by side at their
+ * minimum if the sidebar gave way, it gives way so the strip need not
+ * scroll; when they cannot fit anyway, the sidebar keeps its width.
+ */
+export function fitSidebarWidth(preferred: number, shellWidth: number, stripMinWidth: number): number {
+  const fits = shellWidth - SIDEBAR_MIN_WIDTH >= stripMinWidth;
+  const reserve = fits ? Math.max(MAIN_RESERVE, stripMinWidth) : MAIN_RESERVE;
+  return Math.round(Math.max(SIDEBAR_MIN_WIDTH, Math.min(shellWidth - reserve, preferred)));
+}
+
+// The stored width is the width at 100% zoom, so its bounds divide by the zoom.
 function clamp(px: number): number {
-  const viewportMax = Math.max(SIDEBAR_MIN_WIDTH, getAppShellWidth() - MAIN_RESERVE);
-  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(viewportMax, Math.round(px)));
+  const scale = zoomScale();
+  const min = SIDEBAR_MIN_WIDTH / scale;
+  const viewportMax = Math.max(min, (getAppShellWidth() - MAIN_RESERVE) / scale);
+  return Math.round(Math.max(min, Math.min(viewportMax, px)));
 }
 
 function parseWidth(raw: string): string | null {
@@ -76,6 +100,16 @@ const collapsed = store.state(readPersistedCollapsed);
 
 export function getSidebarWidth(): number {
   return width.current;
+}
+
+/** The width on screen: the stored width scaled by the zoom and fitted to the window. */
+export function getSidebarShownWidth(): number {
+  return fitSidebarWidth(width.current * zoomScale(), getAppShellWidth(), getPaneStripMinWidth());
+}
+
+/** Live drag update in on-screen pixels; stores the matching 100%-zoom width. */
+export function setSidebarShownWidthLive(next: number): void {
+  setSidebarWidthLive(next / zoomScale());
 }
 
 export function isSidebarCollapsed(): boolean {
@@ -165,5 +199,5 @@ export function syncSidebarLayoutFromAppStorage(): void {
 /** Viewport-derived maximum — callers use this to render a resize-cap
  *  visual cue or to refuse a drag that would eat the main pane. */
 export function getSidebarMaxWidth(): number {
-  return Math.max(SIDEBAR_MIN_WIDTH, getAppShellWidth() - MAIN_RESERVE);
+  return fitSidebarWidth(Number.POSITIVE_INFINITY, getAppShellWidth(), getPaneStripMinWidth());
 }

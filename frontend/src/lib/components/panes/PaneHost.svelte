@@ -32,7 +32,7 @@
     type PaneLayoutItem,
   } from '../../stores/paneLayout.svelte';
   import { isToolKind } from '../../types/toolPane';
-  import { setPaneHostWidth } from '../../stores/layoutMetrics.svelte';
+  import { setPaneHostWidth, setPaneStripMinWidth } from '../../stores/layoutMetrics.svelte';
   import { onPaneReveal } from '../../stores/uiChannels';
   import { compactShownPaneId, getCompactScreen, isCompactLayout, noteCompactPaneShown } from '../../stores/layoutMode.svelte';
   import PaneDivider from './PaneDivider.svelte';
@@ -83,6 +83,12 @@
       sum += Math.max(item.widthPx, minPaneWidth);
     }
     return sum;
+  });
+  // The sidebar gives way to this when that lets every pane fit (stores/sidebarLayout).
+  let paneStripMinWidthPx = $derived(compact ? 0 : layoutItems.length * minPaneWidth);
+  $effect(() => {
+    setPaneStripMinWidth(paneStripMinWidthPx);
+    return () => setPaneStripMinWidth(0);
   });
   let stripScrollableX = $derived(
     compact

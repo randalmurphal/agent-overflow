@@ -41,10 +41,12 @@
           <span class="truncate text-fg-subtle" title={row?.name}>{row?.name ?? ' '}</span>
         {/if}
         {#if row?.stats}
-          <div class="flex min-w-0 items-center justify-between gap-2 tabular-nums whitespace-nowrap">
-            {#if row.stats.isWsl}<span class="text-fg-subtle">WSL</span>{/if}
-            <span><span class="text-fg-subtle">CPU</span> {Math.round(row.stats.cpuPercent)}%</span>
-            <span><span class="text-fg-subtle">RAM</span> {formatGiB(row.stats.memUsedBytes)} / {formatGiB(row.stats.memTotalBytes)} GB</span>
+          {@const ram = `${formatGiB(row.stats.memUsedBytes)} / ${formatGiB(row.stats.memTotalBytes)} GB`}
+          <!-- One line at any width or zoom: RAM gives way first, cut with an ellipsis. -->
+          <div class="flex min-w-0 items-center justify-between gap-2 tabular-nums whitespace-nowrap" data-testid="system-stats-line">
+            {#if row.stats.isWsl}<span class="shrink-0 text-fg-subtle">WSL</span>{/if}
+            <span class="shrink-0"><span class="text-fg-subtle">CPU</span> {Math.round(row.stats.cpuPercent)}%</span>
+            <span class="min-w-0 truncate" title={`RAM ${ram}`}><span class="text-fg-subtle">RAM</span> {ram}</span>
           </div>
         {:else}<span class="text-fg-subtle">{!row || row.connected || row.starting ? 'Waiting for system stats…' : 'Offline'}</span>{/if}
       </div>

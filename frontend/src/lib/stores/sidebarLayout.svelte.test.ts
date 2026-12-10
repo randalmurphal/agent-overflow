@@ -1,8 +1,11 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   SIDEBAR_MIN_WIDTH,
+  fitSidebarWidth,
   getSidebarMaxWidth,
+  getSidebarShownWidth,
   getSidebarWidth,
+  setSidebarShownWidthLive,
   isSidebarCollapsed,
   persistSidebarWidth,
   readPersistedCollapsed,
@@ -14,7 +17,9 @@ import {
   toggleSidebarCollapsed,
 } from './sidebarLayout.svelte';
 import { appStorageGet, appStorageSet, reinitAppStorageForTest } from './appStorage';
-import { setAppShellWidth } from './layoutMetrics.svelte';
+import { setAppShellWidth, setPaneStripMinWidth } from './layoutMetrics.svelte';
+import { applySettingsSnapshot } from './settings.svelte';
+import { makeSettings } from '../../test/helpers/settings';
 
 const WIDTH_KEY = 'sidebar:width';
 const COLLAPSED_KEY = 'sidebar:collapsed';
@@ -182,6 +187,75 @@ describe('sidebar layout store', () => {
       setSidebarCollapsed(true);
       setSidebarCollapsed(false);
       expect(getSidebarWidth()).toBe(400);
+    });
+  });
+
+  describe('fitSidebarWidth', () => {
+    it('keeps the preferred width when the window has room', () => {
+      expect(fitSidebarWidth(280, 1920, 560)).toBe(280);
+    });
+
+    it('gives way so open panes fit side by side', () => {
+      // Three 560px panes need 1680px: a 1920px window leaves 240px.
+      expect(fitSidebarWidth(280, 1920, 1680)).toBe(240);
+    });
+
+    it('keeps its width when the panes cannot fit even at the minimum', () => {
+      expect(fitSidebarWidth(280, 1280, 1120)).toBe(280);
+    });
+
+    it('never drops under the minimum or into the main reserve', () => {
+      expect(fitSidebarWidth(280, 1880, 1680)).toBe(SIDEBAR_MIN_WIDTH);
+      expect(fitSidebarWidth(900, 1000, 0)).toBe(440);
+      expect(fitSidebarWidth(280, 600, 0)).toBe(SIDEBAR_MIN_WIDTH);
+    });
+  });
+
+  describe('shown width', () => {
+    afterEach(() => {
+      applySettingsSnapshot(makeSettings({ fontSize: 13 }));
+      setPaneStripMinWidth(0);
+    });
+
+    it('follows a window that shrinks after the width was set', () => {
+      setAppShellWidth(1600);
+      setSidebarWidth(600);
+      setAppShellWidth(1000);
+      expect(getSidebarShownWidth()).toBe(440);
+      // The preference is kept for when the window grows back.
+      expect(getSidebarWidth()).toBe(600);
+      setAppShellWidth(1600);
+      expect(getSidebarShownWidth()).toBe(600);
+    });
+
+    it('scales with the zoom', () => {
+      setAppShellWidth(1920);
+      setSidebarWidth(280);
+      // 20px text is about 154% of the 13px default.
+      applySettingsSnapshot(makeSettings({ fontSize: 20 }));
+      expect(getSidebarShownWidth()).toBe(431);
+      expect(getSidebarWidth()).toBe(280);
+    });
+
+    it('a drag at a zoom stores the 100% width', () => {
+      setAppShellWidth(1920);
+      applySettingsSnapshot(makeSettings({ fontSize: 20 }));
+      setSidebarShownWidthLive(400);
+      expect(getSidebarWidth()).toBe(260);
+      expect(getSidebarShownWidth()).toBe(400);
+      // The minimum holds on screen, not in stored pixels.
+      setSidebarShownWidthLive(SIDEBAR_MIN_WIDTH);
+      expect(getSidebarShownWidth()).toBe(SIDEBAR_MIN_WIDTH);
+    });
+
+    it('gives way to the open panes and comes back when they close', () => {
+      setAppShellWidth(1920);
+      setSidebarWidth(280);
+      setPaneStripMinWidth(1680);
+      expect(getSidebarShownWidth()).toBe(240);
+      expect(getSidebarMaxWidth()).toBe(240);
+      setPaneStripMinWidth(1120);
+      expect(getSidebarShownWidth()).toBe(280);
     });
   });
 

@@ -64,6 +64,28 @@ it.each([false, true])('system stats footer holds its height from mount (compact
   expect(footer.getBoundingClientRect().height).toBe(before);
 });
 
+it('system stats stay on one line inside the sidebar at its minimum width and a large zoom', async () => {
+  document.documentElement.style.fontSize = '24px';
+  onTestFinished(() => {
+    document.documentElement.style.removeProperty('font-size');
+  });
+  const view = render(SystemStatsFooter);
+  view.container.style.width = '200px';
+  setSystemStats({ isWsl: true, cpuPercent: 100, memUsedBytes: 123.4 * 1024 ** 3, memTotalBytes: 127.9 * 1024 ** 3 });
+  await tick();
+  const footer = view.getByTestId('sidebar-system-stats').getBoundingClientRect();
+  const line = view.getByTestId('system-stats-line');
+  expect(line.getClientRects()).toHaveLength(1);
+  for (const part of line.children) {
+    const rect = part.getBoundingClientRect();
+    expect(rect.right).toBeLessThanOrEqual(footer.right);
+    expect(rect.left).toBeGreaterThanOrEqual(footer.left);
+  }
+  const ram = line.lastElementChild as HTMLElement;
+  expect(ram.scrollWidth).toBeGreaterThan(ram.clientWidth);
+  expect(ram.title).toBe('RAM 123.4 / 127.9 GB');
+});
+
 it.each([false, true])('usage footer holds its height while the first reply is pending (compact %s)', async (compact) => {
   setCompactLayoutForTest(compact);
   const resolve = deferredUsage();
