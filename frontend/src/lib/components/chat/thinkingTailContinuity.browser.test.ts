@@ -23,14 +23,13 @@ import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { wait } from '../../../test/helpers/browserFrames';
 import { seededFraction } from '../../../test/helpers/seededRandom';
-import { paintedSlideDt, sampleAnimationFrame } from '../../../test/helpers/tailSlideFrameDt';
+import { legitGlyphMove, startFrameStepRecorder } from '../../../test/helpers/tailSlideFrameDt';
 import {
   mountTimeline,
   setupTimelineHarness,
   type QuietBottomOptions,
 } from '../../../test/helpers/timelineBrowserHarness';
 import type { Item } from '../../types/models';
-import { stepSlide } from '../../utils/tailSlide';
 import { TAIL_CLAMP_LINES } from '../../utils/tailWindow';
 
 setupTimelineHarness();
@@ -38,12 +37,6 @@ setupTimelineHarness();
 const QUIET_BOTTOM: QuietBottomOptions = { epsilonPx: 2, stableFrames: 12, frameBudget: 480 };
 const LINE_PX = 19.5;
 const FRAME_MS = 1000 / 60;
-// Between two samples the slide tracker moves a glyph by at most one drain
-// step of the offset that was pending at the first sample; anything past
-// that (with slack for sub-pixel geometry) is a teleport.
-const GLYPH_SLACK_PX = 3;
-const legitGlyphMove = (pendingTy: number, dtMs: number): number =>
-  pendingTy - stepSlide(pendingTy, dtMs) + GLYPH_SLACK_PX;
 // A scroll offset that moves once, alone, is a snap: a glide accelerates in
 // over several frames and decelerates out, so its neighbours are never this
 // much smaller. Compared per frame of wall time so a gap's catch-up step
@@ -181,6 +174,8 @@ type Frame = {
   f: number;
   t: number;
   wall: number;
+  /** Frame steps credited since the previous sample, one per dispatch. */
+  steps: number[];
   item: string;
   /** Tracked glyph's bottom, pane-relative: the start of the last line. */
   y: number | null;
@@ -238,9 +233,13 @@ async function runScenario(s: Scenario): Promise<Frame[]> {
   let stop = false;
   let f = 0;
   const t0 = performance.now();
+  const recorder = startFrameStepRecorder();
+  let lastDispatch = 0;
   const sampler = (async () => {
     while (!stop) {
-      const { frameTime, wall } = await sampleAnimationFrame();
+      const { frameTime, wall, dispatch } = await recorder.sample();
+      const steps = frames.length ? recorder.stepsBetween(lastDispatch, dispatch) : [];
+      lastDispatch = dispatch;
       const clips = host.querySelectorAll<HTMLElement>('[data-testid="activity-run-clip"]');
       const clip = clips[clips.length - 1] ?? null;
       const row = scrollEl.querySelector<HTMLElement>(`[data-item-id="${watched}"]`);
@@ -258,6 +257,7 @@ async function runScenario(s: Scenario): Promise<Frame[]> {
         f: f++,
         t: frameTime - t0,
         wall: wall - t0,
+        steps,
         item: watched,
         y: r(node ? glyphRect(node, idx)?.bottom : null),
         idx,
@@ -276,42 +276,46 @@ async function runScenario(s: Scenario): Promise<Frame[]> {
     }
   })();
 
-  const rnd = seededFraction(s.seed);
-  const msPerChar = 1000 / s.wireCps;
-  for (let k = 0; k < s.thinks.length; k += 1) {
-    const id = k === 0 ? firstThink : `th${k}`;
-    if (k > 0) {
-      marks.push(`${id}-start`);
-      pane.applyProviderItemUpserts([thinking(id, turn, nextIndex++, threadId)]);
+  try {
+    const rnd = seededFraction(s.seed);
+    const msPerChar = 1000 / s.wireCps;
+    for (let k = 0; k < s.thinks.length; k += 1) {
+      const id = k === 0 ? firstThink : `th${k}`;
+      if (k > 0) {
+        marks.push(`${id}-start`);
+        pane.applyProviderItemUpserts([thinking(id, turn, nextIndex++, threadId)]);
+        await tick();
+      }
+      watched = id;
+      for (const c of chunk(s.thinks[k]!, rnd, s.chunkMin, s.chunkMax)) {
+        pane.applyItemDelta({ threadId, itemId: id, kind: 'thinking', delta: c, updatedAt: 1 });
+        await wait(Math.max(4, c.length * msPerChar * (0.5 + rnd())));
+      }
+      marks.push(`${id}-complete`);
+      pane.applyItemPatch({ threadId, itemId: id, kind: 'thinking', patch: { rev: 0, status: 'completed', updatedAt: 2 } });
+      await tick();
+      await wait(80 + rnd() * 200);
+      marks.push(`tool-after-${id}`);
+      pane.applyProviderItemUpserts([tool(`tA${k}`, turn, nextIndex++, threadId)]);
+      await tick();
+      await wait(150 + rnd() * 400);
+    }
+    if (s.withProse) {
+      marks.push('prose-append');
+      pane.applyProviderItemUpserts([prose('pZ', turn, nextIndex++, threadId)]);
       await tick();
     }
-    watched = id;
-    for (const c of chunk(s.thinks[k]!, rnd, s.chunkMin, s.chunkMax)) {
-      pane.applyItemDelta({ threadId, itemId: id, kind: 'thinking', delta: c, updatedAt: 1 });
-      await wait(Math.max(4, c.length * msPerChar * (0.5 + rnd())));
-    }
-    marks.push(`${id}-complete`);
-    pane.applyItemPatch({ threadId, itemId: id, kind: 'thinking', patch: { rev: 0, status: 'completed', updatedAt: 2 } });
-    await tick();
-    await wait(80 + rnd() * 200);
-    marks.push(`tool-after-${id}`);
-    pane.applyProviderItemUpserts([tool(`tA${k}`, turn, nextIndex++, threadId)]);
-    await tick();
-    await wait(150 + rnd() * 400);
+    await wait(1500);
+  } finally {
+    stop = true;
+    await sampler;
+    recorder.stop();
   }
-  if (s.withProse) {
-    marks.push('prose-append');
-    pane.applyProviderItemUpserts([prose('pZ', turn, nextIndex++, threadId)]);
-    await tick();
-  }
-  await wait(1500);
-  stop = true;
-  await sampler;
   return frames;
 }
 
 function fmt(fr: Frame): string {
-  return `f${fr.f} t${fr.t} w${fr.wall.toFixed(1)} ${fr.item} y=${fr.y} y0=${fr.y0} idx=${fr.idx} yPrev=${fr.yPrevIdx} box=${fr.boxTop}..${fr.boxBottom}/${fr.boxH} len=${fr.len} clip=${fr.clipTop} pane=${fr.paneTop} ty=${fr.ty.toFixed(1)} ${fr.status}${fr.marks.length ? ' MARK ' + fr.marks.join(',') : ''}`;
+  return `f${fr.f} t${fr.t} w${fr.wall.toFixed(1)} steps=${fr.steps.map((step) => step.toFixed(1)).join('+')} ${fr.item} y=${fr.y} y0=${fr.y0} idx=${fr.idx} yPrev=${fr.yPrevIdx} box=${fr.boxTop}..${fr.boxBottom}/${fr.boxH} len=${fr.len} clip=${fr.clipTop} pane=${fr.paneTop} ty=${fr.ty.toFixed(1)} ${fr.status}${fr.marks.length ? ' MARK ' + fr.marks.join(',') : ''}`;
 }
 
 type Finding = { at: number; what: string };
@@ -328,8 +332,9 @@ function analyse(frames: Frame[]): Finding[] {
   const findings: Finding[] = [];
   const clipDeltas = frames.map((fr, i) => (i === 0 ? 0 : fr.clipTop - frames[i - 1]!.clipTop));
   const paneDeltas = frames.map((fr, i) => (i === 0 ? 0 : fr.paneTop - frames[i - 1]!.paneTop));
+  const elapsed = (fr: Frame): number => fr.steps.reduce((sum, step) => sum + step, 0);
   const perFrame = (deltas: number[]): number[] =>
-    deltas.map((d, i) => (i === 0 ? 0 : (d * FRAME_MS) / Math.max(FRAME_MS, paintedSlideDt(frames, i))));
+    deltas.map((d, i) => (i === 0 ? 0 : (d * FRAME_MS) / Math.max(FRAME_MS, elapsed(frames[i]!))));
   const clipPerFrame = perFrame(clipDeltas);
   const panePerFrame = perFrame(paneDeltas);
   let restFrames = 0;
@@ -341,7 +346,7 @@ function analyse(frames: Frame[]): Finding[] {
     //    glyph on screen legitimately, so they are factored out.
     if (a.item === b.item && a.y !== null && b.yPrevIdx !== null) {
       const dyContent = b.yPrevIdx - a.y + (clipDeltas[i] ?? 0) + (paneDeltas[i] ?? 0);
-      if (Math.abs(dyContent) > legitGlyphMove(a.ty, paintedSlideDt(frames, i))) {
+      if (Math.abs(dyContent) > legitGlyphMove(a.ty, b.steps)) {
         findings.push({ at: i, what: `glyph teleport dy=${dyContent.toFixed(1)} (ty ${a.ty.toFixed(1)}->${b.ty.toFixed(1)}, len ${a.len}->${b.len}, box ${a.boxH}->${b.boxH})` });
       }
     }

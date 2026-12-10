@@ -1,207 +1,170 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  __resetAnimationFrameCoordinatorForTest,
+  createAnimationFrameBatcher,
+  getCurrentFrameStepMs,
+} from '../../lib/utils/animationFrameBatcher';
 import { stepSlide } from '../../lib/utils/tailSlide';
-import { createFrameStep } from '../../lib/utils/scroll/cadence';
-import { paintedSlideDt, type TimedFrame } from './tailSlideFrameDt';
+import { GLYPH_SLACK_PX, legitGlyphMove, startFrameStepRecorder, type FrameStepRecorder } from './tailSlideFrameDt';
 
-const GLYPH_SLACK_PX = 3;
+const LINE_PX = 19.5;
 
-// Production steps on every frame the batcher dispatches, from cadence
-// state that predates the sampler (the shared frame step outlives a mount).
-// `history` frames run before the sampler starts; `missed` frames run
-// without a sample. A sampled interval drains the steps credited inside it.
-function sampleProduction(
-  history: ReadonlyArray<readonly [presented: number, wall: number]>,
-  gaps: ReadonlyArray<readonly [presented: number, wall: number]>,
-  missed: ReadonlySet<number> = new Set(),
-): { frames: TimedFrame[]; credited: number[] } {
-  const cadence = createFrameStep();
-  for (const [dt, dw] of history) cadence.step(dw, dt);
-  const frames: TimedFrame[] = [{ t: 0, wall: 0 }];
-  const credited: number[] = [0];
-  let t = 0;
-  let wall = 0;
-  let pending = 0;
-  gaps.forEach(([dt, dw], k) => {
-    t += dt;
-    wall += dw;
-    pending += cadence.step(dw, dt);
-    if (missed.has(k)) return;
-    frames.push({ t, wall });
-    credited.push(pending);
-    pending = 0;
+// The real frame coordinator on a scripted display: each dispatch advances
+// the rAF timestamp by its presented gap and the clock by its delivered gap.
+// A consumer standing in for the line slide re-arms every dispatch and
+// records the step it was credited, as TailClampedText reads it.
+describe('frame step recorder', () => {
+  let pending: FrameRequestCallback[];
+  let ts: number;
+  let wall: number;
+  let slideSteps: number[];
+  let stopSlide: () => void;
+
+  beforeEach(() => {
+    __resetAnimationFrameCoordinatorForTest();
+    pending = [];
+    ts = 1000;
+    wall = 1000;
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => pending.push(callback));
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    vi.spyOn(performance, 'now').mockImplementation(() => wall);
+    slideSteps = [];
+    const slide = createAnimationFrameBatcher('test-slide');
+    let stopped = false;
+    const step = (): void => {
+      if (stopped) return;
+      const credited = getCurrentFrameStepMs();
+      if (credited !== null) slideSteps.push(credited);
+      slide.request(step);
+    };
+    slide.request(step);
+    stopSlide = () => {
+      stopped = true;
+    };
   });
-  return { frames, credited };
-}
 
-function buildFrames(gaps: ReadonlyArray<readonly [presented: number, wall: number]>): TimedFrame[] {
-  const frames: TimedFrame[] = [{ t: 0, wall: 0 }];
-  let t = 0;
-  let wall = 0;
-  for (const [dt, dw] of gaps) {
-    t += dt;
-    wall += dw;
-    frames.push({ t, wall });
+  afterEach(() => {
+    stopSlide();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    __resetAnimationFrameCoordinatorForTest();
+  });
+
+  function dispatch(presented: number, delivered: number): void {
+    ts += presented;
+    wall += delivered;
+    const callbacks = pending.splice(0);
+    for (const callback of callbacks) callback(ts);
   }
-  return frames;
-}
 
-describe('paintedSlideDt', () => {
-  it('stays tight on a healthy 60Hz clock and still catches an oversized step or snap', () => {
-    const frames = buildFrames(Array.from({ length: 20 }, () => [16.67, 16.67] as const));
-    const dt = paintedSlideDt(frames, 15);
-    expect(dt).toBeCloseTo(16.67, 2);
+  function run(gaps: ReadonlyArray<readonly [presented: number, delivered: number]>): void {
+    for (const [presented, delivered] of gaps) dispatch(presented, delivered);
+  }
 
-    const pendingTy = 30;
-    const legit = pendingTy - stepSlide(pendingTy, dt) + GLYPH_SLACK_PX;
-    expect(legit).toBeCloseTo(13.5, 1);
-    // A buggy 2-frame drain (33.3ms -> 17.3px) or snap-to-zero (30px) fails.
-    expect(pendingTy - stepSlide(pendingTy, 33.33)).toBeGreaterThan(legit);
-    expect(pendingTy).toBeGreaterThan(legit);
+  async function sampleAt(recorder: FrameStepRecorder, presented: number, delivered: number) {
+    const sample = recorder.sample();
+    dispatch(presented, delivered);
+    return sample;
+  }
+
+  const repeat = (count: number, presented: number, delivered: number) =>
+    Array.from({ length: count }, () => [presented, delivered] as const);
+
+  it('bounds a step that counts one delivered frame below a whole extra line', async () => {
+    // A 26ms delivered median against 16.67ms timestamps: a dispatch that
+    // presents two units but was delivered one median after the last steps
+    // one median, 26ms. Draining 75px by 26ms moves a glyph 36.7px; an
+    // uncompensated line on top of it (56.2px) is a teleport.
+    run(repeat(40, 16.67, 26));
+    const recorder = startFrameStepRecorder();
+    const first = await sampleAt(recorder, 16.67, 26);
+    const second = await sampleAt(recorder, 33.34, 26);
+    recorder.stop();
+
+    const steps = recorder.stepsBetween(first.dispatch, second.dispatch);
+    expect(steps).toEqual([slideSteps.at(-1)]);
+    expect(steps[0]).toBeCloseTo(26, 6);
+    const drain = 75 - stepSlide(75, 26);
+    expect(drain).toBeCloseTo(36.7, 1);
+    expect(drain).toBeLessThanOrEqual(legitGlyphMove(75, steps));
+    expect(drain + LINE_PX).toBeGreaterThan(legitGlyphMove(75, steps));
   });
 
-  it('bounds each painted interval by its own frames, not the interval before it', () => {
-    const frames = buildFrames([
-      [16.67, 16.67],
-      [33.34, 33.34],
-      [16.67, 16.67],
-    ]);
-    expect(paintedSlideDt(frames, 2)).toBeCloseTo(33.34, 2);
-    expect(paintedSlideDt(frames, 3)).toBeCloseTo(16.67, 2);
+  it('bounds a step by the cadence history the slide had before the sampler started', async () => {
+    // The shared cadence's window still holds 26ms deliveries from before
+    // the recorder; the sampler then sees 20ms ones. 40ms delivered counts
+    // two of the retained 26ms medians, a 52ms step the sampler's own
+    // clocks would put at 40ms.
+    run(repeat(24, 16.67, 26));
+    const recorder = startFrameStepRecorder();
+    run(repeat(11, 16.67, 20));
+    const first = await sampleAt(recorder, 16.67, 20);
+    const second = await sampleAt(recorder, 33.34, 40);
+    recorder.stop();
+
+    const steps = recorder.stepsBetween(first.dispatch, second.dispatch);
+    expect(steps).toEqual([slideSteps.at(-1)]);
+    expect(steps[0]).toBeCloseTo(52, 6);
+    expect(75 - stepSlide(75, steps[0]!)).toBeLessThanOrEqual(legitGlyphMove(75, steps));
+    expect(75 - stepSlide(75, 40)).toBeLessThan(75 - stepSlide(75, steps[0]!) - GLYPH_SLACK_PX);
   });
 
-  it('matches createFrameStep foreign-clock warmup hold without reading batcher state', () => {
-    // Deterministic repro of loaded software Chromium: 8 warmup frames arrive
-    // at 30.2ms wall time against synthetic 16.67ms rAF timestamps, followed by
-    // 7 steady 16.67ms frames while the 8-sample median stays held.
-    const gaps: Array<readonly [number, number]> = [
-      ...Array.from({ length: 8 }, () => [16.67, 30.2] as const),
-      ...Array.from({ length: 7 }, () => [16.67, 16.67] as const),
-    ];
+  // CI trace (capped-lists-slow, f50 -> f51): 33.3ms presented on a
+  // synthetic 16.67ms clock, ty 66 -> 22, two ~21ms fallback frames.
+  it('passes the CI drain when one dispatch counts two delivered frames', async () => {
+    run(repeat(40, 16.67, 21.25));
+    const recorder = startFrameStepRecorder();
+    const first = await sampleAt(recorder, 16.67, 21.25);
+    const second = await sampleAt(recorder, 33.34, 32);
+    recorder.stop();
 
-    const cadence = createFrameStep();
-    const resolved: number[] = [];
-    for (const [presented, wall] of gaps) {
-      resolved.push(cadence.step(wall, presented));
-    }
-    // Frames 8..15 resolve to the held 30.2ms delivered median despite 16.67ms timestamps.
-    for (let idx = 7; idx < 15; idx += 1) {
-      expect(resolved[idx]).toBeCloseTo(30.2, 2);
-    }
-
-    const frames = buildFrames(gaps);
-    for (let i = 8; i <= 15; i += 1) {
-      const dt = paintedSlideDt(frames, i);
-      expect(dt).toBeGreaterThanOrEqual(30.2 - 0.01);
-      // Legitimate drain of ty=31.5 over 30.2ms (~17.3px) passes; snap-to-zero (31.5px) fails.
-      const legit = 31.5 - stepSlide(31.5, dt) + GLYPH_SLACK_PX;
-      expect(31.5 - stepSlide(31.5, 30.2)).toBeLessThanOrEqual(legit);
-      expect(31.5).toBeGreaterThan(legit);
-    }
+    const steps = recorder.stepsBetween(first.dispatch, second.dispatch);
+    expect(steps[0]).toBeCloseTo(42.5, 6);
+    expect(stepSlide(66, steps[0]!)).toBeCloseTo(22, 0);
+    expect(44).toBeLessThanOrEqual(legitGlyphMove(66, steps));
+    expect(66).toBeGreaterThan(legitGlyphMove(66, steps));
   });
 
-  it('allows multi-frame delivered-median catch-up on a throttled clock while rejecting snaps', () => {
-    const gaps: Array<readonly [number, number]> = [
-      ...Array.from({ length: 12 }, () => [16.67, 21.3] as const),
-      [33.34, 42.6],
-    ];
-    const frames = buildFrames(gaps);
-    const dt = paintedSlideDt(frames, frames.length - 1);
-    expect(dt).toBeCloseTo(42.6, 1);
+  it('counts every dispatch between two samples, sampled or not', async () => {
+    run(repeat(40, 16.67, 21.25));
+    const recorder = startFrameStepRecorder();
+    const first = await sampleAt(recorder, 16.67, 21.25);
+    // A catch-up dispatch 12ms after the last runs before the sampler asks
+    // again; each of the two dispatches steps one 21.25ms median.
+    dispatch(16.67, 12);
+    const second = await sampleAt(recorder, 16.67, 18);
+    recorder.stop();
 
-    // Matches CI observation: ty 39.8 -> 33.0 (dy -26.2) and ty 13.0 -> 4.3 (dy -8.8).
-    expect(26.2).toBeLessThanOrEqual(39.8 - stepSlide(39.8, dt) + GLYPH_SLACK_PX);
-    expect(39.8).toBeGreaterThan(39.8 - stepSlide(39.8, dt) + GLYPH_SLACK_PX);
-    expect(8.8).toBeLessThanOrEqual(13.0 - stepSlide(13.0, dt) + GLYPH_SLACK_PX);
-    expect(13.0).toBeGreaterThan(13.0 - stepSlide(13.0, dt) + GLYPH_SLACK_PX);
+    const steps = recorder.stepsBetween(first.dispatch, second.dispatch);
+    expect(steps).toEqual(slideSteps.slice(-2));
+    expect(steps.reduce((sum, step) => sum + step, 0)).toBeCloseTo(42.5, 6);
+    expect(44).toBeLessThanOrEqual(legitGlyphMove(66, steps));
+    expect(66).toBeGreaterThan(legitGlyphMove(66, steps));
   });
 
-  it('does not widen the bound for an isolated late callback on a healthy clock', () => {
-    const gaps: Array<readonly [number, number]> = [
-      ...Array.from({ length: 16 }, () => [16.67, 16.67] as const),
-      [16.67, 50],
-    ];
-    const frames = buildFrames(gaps);
-    const dt = paintedSlideDt(frames, frames.length - 1);
-    expect(dt).toBeCloseTo(16.67, 2);
+  it('bounds a healthy 60Hz frame by one frame of drain', async () => {
+    const recorder = startFrameStepRecorder();
+    run(repeat(20, 16.67, 16.67));
+    const first = await sampleAt(recorder, 16.67, 16.67);
+    const second = await sampleAt(recorder, 16.67, 16.67);
+    recorder.stop();
 
-    const pendingTy = 30;
-    const legit = pendingTy - stepSlide(pendingTy, dt) + GLYPH_SLACK_PX;
-    expect(19.5).toBeGreaterThan(legit);
+    const steps = recorder.stepsBetween(first.dispatch, second.dispatch);
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toBeCloseTo(16.67, 6);
+    // A doubled drain or a snap to zero exceeds it.
+    expect(30 - stepSlide(30, 33.34)).toBeGreaterThan(legitGlyphMove(30, steps));
+    expect(30).toBeGreaterThan(legitGlyphMove(30, steps));
   });
 
-  it('holds fallback stepping after the medians agree again while the mismatch hold lasts', () => {
-    // A foreign clock (21ms delivered against 16.67ms timestamps) builds the
-    // hold; then delivery settles within the rate tolerance. Once every window
-    // of the last refresh epoch agrees, production still steps by the
-    // delivered median until the hold drains.
-    const gaps: Array<readonly [number, number]> = [
-      ...Array.from({ length: 16 }, () => [16.67, 21] as const),
-      ...Array.from({ length: 40 }, () => [16.67, 17.8] as const),
-    ];
-    const cadence = createFrameStep();
-    const resolved = gaps.map(([presented, wall]) => cadence.step(wall, presented));
-    const frames = buildFrames(gaps);
-    for (let i = 16 + 25; i <= gaps.length; i += 1) {
-      expect(resolved[i - 1]).toBeCloseTo(17.8, 2);
-      expect(paintedSlideDt(frames, i)).toBeGreaterThanOrEqual(resolved[i - 1]! - 0.01);
-    }
-  });
-
-  it('holds fallback stepping after a repeated timestamp even when medians agree', () => {
-    const gaps: Array<readonly [number, number]> = [
-      ...Array.from({ length: 32 }, () => [20, 20] as const),
-      [0, 20],
-      [12, 12],
-      [12, 12],
-    ];
-    const cadence = createFrameStep();
-    let lastResolved = 0;
-    for (const [presented, wall] of gaps) {
-      lastResolved = cadence.step(wall, presented);
-    }
-    expect(lastResolved).toBeCloseTo(20, 2);
-
-    const frames = buildFrames(gaps);
-    expect(paintedSlideDt(frames, frames.length - 1)).toBeCloseTo(20, 2);
-  });
-
-  // CI trace (capped-lists-slow): a 33.3ms interval on a synthetic 16.67ms
-  // clock drained ty 66 -> 22, two 21ms delivered-median frames. Production
-  // counts min(presented, delivered) whole frames per dispatched frame, so
-  // an upper bound for the interval is its presented frames.
-  it('bounds a two-unit interval when the delivered count rounds differently on the two medians', () => {
-    // Production's median still holds 21ms frames from before the sampler
-    // started; the sampler's own is 21.6ms. 32ms delivered rounds to two
-    // frames on the first and one on the second.
-    const { frames, credited } = sampleProduction(
-      Array.from({ length: 24 }, () => [16.67, 21] as const),
-      [...Array.from({ length: 12 }, () => [16.67, 21.6] as const), [33.34, 32]],
-    );
-    const last = frames.length - 1;
-    expect(credited[last]).toBeCloseTo(42, 2);
-    expect(66 - stepSlide(66, credited[last]!)).toBeGreaterThan(66 - stepSlide(66, 33.34) + GLYPH_SLACK_PX);
-
-    const dt = paintedSlideDt(frames, last);
-    expect(dt).toBeGreaterThanOrEqual(credited[last]!);
-    expect(66).toBeGreaterThan(66 - stepSlide(66, dt) + GLYPH_SLACK_PX);
-  });
-
-  it('bounds an interval spanning two dispatched frames by both frames', () => {
-    // The sampler misses a catch-up frame delivered 12ms after the last;
-    // each of the two frames credits one 21.25ms median, 42.5ms for an
-    // interval delivered in 30ms: ty 66 -> 22.
-    const { frames, credited } = sampleProduction(
-      [],
-      [...Array.from({ length: 40 }, () => [16.67, 21.25] as const), [16.67, 12], [16.67, 18]],
-      new Set([40]),
-    );
-    const last = frames.length - 1;
-    expect(frames[last]!.wall - frames[last - 1]!.wall).toBeCloseTo(30, 2);
-    expect(credited[last]).toBeCloseTo(42.5, 2);
-    expect(stepSlide(66, credited[last]!)).toBeCloseTo(22, 0);
-
-    const dt = paintedSlideDt(frames, last);
-    expect(dt).toBeGreaterThanOrEqual(credited[last]!);
-    expect(66).toBeGreaterThan(66 - stepSlide(66, dt) + GLYPH_SLACK_PX);
+  it('stops requesting frames once stopped', () => {
+    stopSlide();
+    dispatch(16.67, 16.67);
+    expect(pending).toHaveLength(0);
+    const recorder = startFrameStepRecorder();
+    expect(pending).toHaveLength(1);
+    recorder.stop();
+    dispatch(16.67, 16.67);
+    expect(pending).toHaveLength(0);
   });
 });

@@ -11,9 +11,10 @@
 //
 // The store installs a presenting hold at PROMOTION_PRESENT_CEILING_MS
 // whether its presenter landed or not, and the motion steps at most one
-// 60Hz frame per painted frame, so a run whose frames starve for the whole
-// presentation installs mid-motion. The claims about where the motion
-// landed hold when the presenter completed the promotion (`landed`).
+// 60Hz frame per painted frame, so a presenter painting fewer frames than
+// its springs take to land before the ceiling installs mid-motion. The
+// claims about where the motion landed hold when the presenter completed
+// the promotion (`landed`); a presenter that stalls or crawls still fails.
 import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { tick } from 'svelte';
@@ -32,7 +33,7 @@ import { getSettings } from '../../stores/settings.svelte';
 import { PROMOTION_PRESENT_CEILING_MS } from '../../stores/threadRowPromotions.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { Item } from '../../types/models';
-import { SPRING_MAX_VELOCITY_PX_PER_FRAME } from '../../utils/scroll/motion';
+import { SPRING_MAX_VELOCITY_PX_PER_FRAME, SpringValue } from '../../utils/scroll/motion';
 
 setupTimelineHarness();
 
@@ -40,7 +41,6 @@ const QUIET_BOTTOM: QuietBottomOptions = { epsilonPx: 2, stableFrames: 12, frame
 const TURN = 100;
 const NARRATION_ID = 'think-narration';
 const QUEUED_ID = 'queued-bash';
-const FRAME_MS = 1000 / 60;
 
 const PROSE = {
   question: (i: number) => `Question ${i}: does the fixture hold **enough** prose to wrap?`,
@@ -136,6 +136,8 @@ interface Frame {
   at: number;
   /** Stage box height, while it is mounted. */
   stageHeight: number | null;
+  /** Natural height of the stage's content: the height the stage opens to. */
+  stageContent: number | null;
   /** Height of the box that closes, while the stage is mounted. */
   departingHeight: number | null;
   /** Top of the prose body in content coordinates (stage or installed row). */
@@ -175,6 +177,9 @@ function sampleFrame(scrollEl: HTMLElement, runSelector: string): Frame {
     phase: stage ? 'stage' : leaf ? (inRun ? 'thinking' : 'prose') : 'absent',
     at: performance.now(),
     stageHeight: stage ? stage.getBoundingClientRect().height : null,
+    stageContent: stage
+      ? (stage.firstElementChild as HTMLElement).getBoundingClientRect().height
+      : null,
     departingHeight: stage
       ? (runOnly ? run!.getBoundingClientRect().height : departing?.getBoundingClientRect().height ?? null)
       : null,
@@ -240,11 +245,31 @@ function describeFrames(frames: Frame[]): string {
 }
 
 /**
+ * Painted frames the promotion's springs take to land from `from` (the
+ * box that closes) and 0 (the stage) to `target`, stepping one 60Hz frame
+ * per painted frame as the motion does on any display at or below 60Hz.
+ */
+function landingFrames(from: number, target: number): number {
+  const closingSpring = new SpringValue();
+  const openingSpring = new SpringValue();
+  let closing = from;
+  let opening = 0;
+  for (let frames = 1; frames <= 1000; frames += 1) {
+    closing = closingSpring.step(closing, 0, 1);
+    opening = openingSpring.step(opening, target, 1);
+    if (closing === 0 && opening === target) return frames;
+  }
+  throw new Error(`the promotion springs did not land from ${from} to ${target}`);
+}
+
+/**
  * The shared contract of a presented promotion. `landed` is false only when
- * the ceiling installed the row: the install came at least the ceiling after
- * the hold could have started presenting (after the last sample without the
- * stage), with fewer frames painted than the ceiling holds at 60Hz. A motion
- * that runs past the ceiling on healthy frames still fails here.
+ * the ceiling installed the row before the presenter could land it: the
+ * install came at least the ceiling after the hold could have started
+ * presenting (the last sample without the stage), the motion moved on every
+ * frame it painted, and it painted fewer frames than its springs take to
+ * land. A presenter that stalls, or that crawls past its landing frame
+ * count, fails either way.
  */
 function expectPresentedPromotion(frames: Frame[]): { stage: Frame[]; installed: Frame; landed: boolean } {
   const detail = () => describeFrames(frames);
@@ -283,9 +308,16 @@ function expectPresentedPromotion(frames: Frame[]): { stage: Frame[]; installed:
   expect(Math.max(...stage.map((frame) => frame.transitions))).toBe(0);
 
   const installed = frames[installedAt];
-  const landed = installed.at - frames[firstStage - 1].at < PROMOTION_PRESENT_CEILING_MS
-    || stage.length >= PROMOTION_PRESENT_CEILING_MS / FRAME_MS;
-  if (!landed) return { stage, installed, landed };
+  if (installed.at - frames[firstStage - 1].at >= PROMOTION_PRESENT_CEILING_MS) {
+    for (let i = 1; i < stage.length; i += 1) {
+      const moved = heights[i] - heights[i - 1] > 0.01 || departing[i - 1] - departing[i] > 0.01;
+      expect(moved, `the presenter moves on every frame it paints\n${detail()}`).toBe(true);
+    }
+    // stage[0] is the mount's write; each later frame is one motion step.
+    expect(stage.length - 1, `the presenter had frames enough to land before the ceiling\n${detail()}`)
+      .toBeLessThan(landingFrames(departing[0], stage.at(-1)!.stageContent!));
+    return { stage, installed, landed: false };
+  }
 
   // The install lands the prose where the stage showed it.
   expect(departing.at(-1)!, `the old row is closed when the row installs\n${detail()}`).toBeLessThanOrEqual(2);
@@ -294,7 +326,7 @@ function expectPresentedPromotion(frames: Frame[]): { stage: Frame[]; installed:
     .toBeLessThanOrEqual(1.5);
   expect(Math.abs(installed.proseBottom! - before.proseBottom!), `prose bottom holds across the install\n${detail()}`)
     .toBeLessThanOrEqual(1.5);
-  return { stage, installed, landed };
+  return { stage, installed, landed: true };
 }
 
 describe('narration promotion in the timeline', () => {
