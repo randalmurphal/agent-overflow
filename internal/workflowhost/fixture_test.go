@@ -68,6 +68,9 @@ type fakeHost struct {
 	// processStarts counts ProcessReaper calls: the runner asks for the
 	// reaper as it spawns a tool process.
 	processStarts atomic.Int32
+	// spawning, when set, runs on each ProcessReaper call, as the runner
+	// spawns a tool process.
+	spawning func()
 
 	observerMu     sync.Mutex
 	observers      map[string]map[int]func(string, provider.ProviderEvent)
@@ -319,6 +322,9 @@ func (h *fakeHost) RequireWorkflowEngine() (*engine.Engine, error) {
 
 func (h *fakeHost) ProcessReaper() procutil.Reaper {
 	h.processStarts.Add(1)
+	if h.spawning != nil {
+		h.spawning()
+	}
 	return procutiltest.Reaper()
 }
 

@@ -436,11 +436,12 @@ func TestNewTestRunnerStopsToolProcessesBeforeCleanupEnds(t *testing.T) {
 
 // stopHeldArgv runs a command that traps the stop and exits only once the
 // test creates "go" in its workspace, so a wait that returns before then
-// returned before the command exited. It creates ready once the trap is set.
+// returned before the command exited. It opens ready for writing once the
+// trap is set: a file it creates, or a FIFO a reader waits on.
 func stopHeldArgv(ready string) []string {
 	return []string{"/bin/sh", "-c", `trap 'while [ ! -e go ]; do sleep 0.01; done; touch finished; exit 0' TERM
 echo $$ > pid
-touch "$1"
+: > "$1"
 while :; do sleep 0.01; done`, "sh", ready}
 }
 
@@ -450,6 +451,27 @@ func awaitStopHeldReady(t *testing.T, ready string) {
 		_, err := os.Stat(ready)
 		return err == nil
 	})
+}
+
+// stopHeldFIFOReady reports whether the stopHeldArgv command set its trap
+// within the timeout, its ready path being a FIFO. It does not fail the
+// test, so a caller holding the runner lock can release it first.
+func stopHeldFIFOReady(ready string, timeout time.Duration) bool {
+	read := make(chan error, 1)
+	go func() {
+		_, err := os.ReadFile(ready)
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		return err == nil
+	case <-time.After(timeout):
+		// Opening the write end ends the reader's wait.
+		if writer, err := os.OpenFile(ready, os.O_WRONLY, 0); err == nil {
+			_ = writer.Close()
+		}
+		return false
+	}
 }
 
 // releaseStopHeld lets the stopHeldArgv command exit and checks StopHosted
@@ -489,17 +511,25 @@ func expiredContext() context.Context {
 func TestStopHostedWaitsForTheCommandACancelledStartStopped(t *testing.T) {
 	fixture := newStartWatchdogFixture(t)
 	ready := filepath.Join(t.TempDir(), "ready")
+	if err := syscall.Mkfifo(ready, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	timers := fixture.runner.newTimer
 	// The watchdog timer is armed after the spawn and before the start's
-	// last cancellation check: the cancel lands in exactly that window.
+	// last cancellation check: the cancel lands in exactly that window. It
+	// is armed under the runner lock, so the wait reports after the start.
+	var trapped bool
 	fixture.runner.newTimer = func(delay time.Duration, callback func()) Timer {
-		awaitStopHeldReady(t, ready)
+		trapped = stopHeldFIFOReady(ready, 10*time.Second)
 		cancel()
 		return timers(delay, callback)
 	}
 	run, err := startToolProcessUnder(t, ctx, fixture, stopHeldArgv(ready), time.Hour)
+	if !trapped {
+		t.Fatal("the command never trapped the stop")
+	}
 	if err == nil || !strings.Contains(err.Error(), "startup cancelled") {
 		t.Fatalf("start err = %v, want a cancelled startup", err)
 	}
@@ -527,4 +557,39 @@ func TestStopHostedRetriedAfterItsWaitExpiredWaitsAgain(t *testing.T) {
 		}
 	}
 	run.releaseStopHeld(t, pid)
+}
+
+// A stop that claims the attempt while its command is spawning, of a command
+// that then fails to start, leaves no claimed attempt behind.
+func TestToolRunStopDuringAFailedSpawnLeavesNothingClaimed(t *testing.T) {
+	fixture := newStartWatchdogFixture(t)
+	key := engine.RunKey{ItemID: fixture.itemID, PhaseID: fixture.phaseID, Attempt: 1}
+	stops := make(chan error, 1)
+	fixture.host.spawning = func() {
+		if _, claimed := fixture.runner.stopToolAttempt(workflowRunKey(key), workflowToolTornDown); !claimed {
+			stops <- errors.New("the spawning attempt was not registered")
+			return
+		}
+		stops <- nil
+	}
+	run, err := startToolProcess(t, fixture, []string{"/nonexistent/ao-tool-binary"}, time.Hour)
+	if !errors.Is(err, engine.ErrSetupFailed) {
+		t.Fatalf("start err = %v, want a setup failure", err)
+	}
+	if err := <-stops; err != nil {
+		t.Fatal(err)
+	}
+	fixture.runner.mu.Lock()
+	left := len(fixture.runner.stoppedTools)
+	fixture.runner.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d attempts stayed claimed after a failed spawn", left)
+	}
+	if err := fixture.runner.StopHosted(expiredContext(), run.key); err != nil {
+		t.Fatalf("StopHosted after a failed spawn err = %v", err)
+	}
+	if run.registered() {
+		t.Fatal("a failed start left its attempt registered")
+	}
+	fixture.refuteOutcome("a failed start reported an outcome")
 }

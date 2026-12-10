@@ -201,8 +201,16 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 	})
 	if err != nil {
 		leaveReapers()
+		r.mu.Lock()
+		// A stop that claimed the attempt while it spawned holds it in
+		// stoppedTools, which only a reaper empties; there is none.
+		r.stopToolAttemptLocked(runKey, workflowToolTornDown)
+		if r.stoppedTools[runKey] == attempt {
+			delete(r.stoppedTools, runKey)
+		}
 		close(attempt.reaped)
-		r.stopToolAttempt(runKey, workflowToolTornDown)
+		r.mu.Unlock()
+		attempt.cancel()
 		startErr := fmt.Errorf("workflow runner: start tool %s command %s: %w", run.label, workflowrunner.FormatArgv(run.argv), err)
 		r.writeToolNarrative(attempt, workflowrunner.ToolReport{
 			Outcome:  "the command could not be started: " + err.Error(),

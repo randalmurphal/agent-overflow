@@ -73,7 +73,8 @@ type workflowRemoteHosting struct {
 	work    workgroup.Group
 	// hook, set only by tests, runs at the named step: "setup" before the
 	// start checks out the worktree, "started" once StartHosted returned,
-	// and "stop" when a stop starts waiting on a start or another stop.
+	// "stop" when a stop starts waiting on a start or another stop, and
+	// "tombstone" before a stop that found no receipt records its tombstone.
 	hook func(step string)
 }
 
@@ -98,10 +99,17 @@ type workflowRemoteRun struct {
 	done    chan struct{}
 	started bool
 	stopped bool
-	// stopping is the stop in flight, closed once what the element ran has
-	// ended, and stopErr its failure; a later stop waits on it.
-	stopping chan struct{}
-	stopErr  error
+	// stopping is the stop in flight; a stop that overlaps it waits on it.
+	stopping *workflowRemoteStopFlight
+}
+
+// workflowRemoteStopFlight is one stop's wait for what the element ran to
+// end. done is closed once err holds the wait's result; a stop retried after
+// a failed wait gets a flight of its own, so it never changes what an
+// earlier flight's waiters read.
+type workflowRemoteStopFlight struct {
+	done chan struct{}
+	err  error
 }
 
 // releaseWorkflowRemoteRun forgets run, if it is still the receipt's entry.
@@ -759,10 +767,15 @@ func (a *App) WorkflowRemoteStop(ctx context.Context, dispatchID string) (workfl
 		}
 		// The stop overtook its dispatch: the tombstone keeps the dispatch,
 		// should it still arrive, from running anything.
+		a.workflowRemote.at("tombstone")
 		if receipt, err = a.store.RecordWorkflowRemoteStopTombstone(owner, dispatchID); err != nil {
 			return workflowhost.RemoteReceipt{}, err
 		}
-		return a.workflowRemoteReceiptView(receipt)
+		if receipt.Terminal() {
+			return a.workflowRemoteReceiptView(receipt)
+		}
+		// The dispatch was accepted in between; it is stopped as any other.
+		receipt, err = a.store.RequestWorkflowRemoteReceiptStop(owner, dispatchID)
 	}
 	if err != nil {
 		return workflowhost.RemoteReceipt{}, err
@@ -797,16 +810,14 @@ func (a *App) stopWorkflowRemoteRun(ctx context.Context, receiptKey string) erro
 		a.workflowRemote.mu.Unlock()
 		a.workflowRemote.at("stop")
 		select {
-		case <-flight:
+		case <-flight.done:
+			return flight.err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		a.workflowRemote.mu.Lock()
-		defer a.workflowRemote.mu.Unlock()
-		return run.stopErr
 	}
-	flight := make(chan struct{})
-	run.stopping, run.stopped, run.stopErr = flight, true, nil
+	flight := &workflowRemoteStopFlight{done: make(chan struct{})}
+	run.stopping, run.stopped = flight, true
 	started := run.started
 	run.cancel()
 	a.workflowRemote.mu.Unlock()
@@ -825,15 +836,16 @@ func (a *App) stopWorkflowRemoteRun(ctx context.Context, receiptKey string) erro
 			err = ctx.Err()
 		}
 	}
-	a.workflowRemote.mu.Lock()
-	run.stopErr = err
 	if err != nil {
+		err = fmt.Errorf("stop the work: %w", err)
+		a.workflowRemote.mu.Lock()
 		run.stopping = nil
+		a.workflowRemote.mu.Unlock()
 	}
-	a.workflowRemote.mu.Unlock()
-	close(flight)
+	flight.err = err
+	close(flight.done)
 	if err != nil {
-		return fmt.Errorf("stop the work: %w", err)
+		return err
 	}
 	if started {
 		a.releaseWorkflowRemoteRun(receiptKey, run)
