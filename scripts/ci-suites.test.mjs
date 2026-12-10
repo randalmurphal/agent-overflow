@@ -568,7 +568,7 @@ test('each Vitest project job restores its own Vitest caches, and a push cuts an
 
 // The whole-tree gates run on every run of their job: a change selects the
 // job, and the gate's finding need not be in the change.
-const wholeTreeGates = { frontend: ['make frontend-deadcode', 'make frontend-lint'], 'go-lint': ['make go-lint-whole-tree'] };
+const wholeTreeGates = { frontend: ['make frontend-deadcode', 'make frontend-lint'], 'go-lint': ['make go-lint'] };
 
 test('each whole-tree gate is a step of its job with no condition of its own', () => {
   const found = ciJobs();
@@ -579,6 +579,18 @@ test('each whole-tree gate is a step of its job with no condition of its own', (
       assert.doesNotMatch(steps[0], /^\s*(- )?if:/m, `${id} runs ${target} on a condition`);
     }
   }
+});
+
+// The lint job compiles the root package against a one-file stand-in for
+// frontend/dist, written before the lint, instead of building the bundle.
+test('the lint job stands in for the embedded bundle instead of building it', () => {
+  const steps = ciJobs()['go-lint'].steps;
+  const setup = steps.findIndex(step => step.includes('uses: ./.github/actions/setup'));
+  const stub = steps.findIndex(step => step.includes('frontend/dist/index.html'));
+  const lint = steps.findIndex(step => /^\s*(- )?run: make go-lint$/m.test(step));
+  assert.ok(setup >= 0 && stub > setup && lint > stub, `setup ${setup}, stand-in ${stub}, lint ${lint}`);
+  assert.doesNotMatch(steps[setup], /frontend-dist|frontend-deps|node:/);
+  assert.ok(!steps.some(step => /GO_LINT_FLAGS|new-from/.test(step)), 'CI lints the whole tree');
 });
 
 test('a pull request analyzes the CodeQL languages its paths can reach; a push and the schedule analyze every one', () => {

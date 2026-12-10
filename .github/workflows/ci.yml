@@ -176,7 +176,7 @@ jobs:
       - uses: ./.github/actions/cache-save
 
   go-lint:
-    name: golangci-lint (new issues) and govulncheck
+    name: golangci-lint and govulncheck
     needs: toolchain
     if: fromJSON(needs.toolchain.outputs.plan || '{}')['go-lint']
     runs-on: ubuntu-latest
@@ -193,14 +193,13 @@ jobs:
         with:
           go: "true"
           gtk: "true"
-          node: "true"
-          frontend-dist: "true"
           cache-name: lint
-      - name: Resolve the change under test
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/ci-change.sh "$RUNNER_TEMP/change"
+      # The root package embeds frontend/dist, whose content neither tool
+      # reads: one file satisfies the embed without building the bundle.
+      - name: Stand in for the embedded frontend bundle
+        run: |
+          mkdir -p frontend/dist
+          printf '<!doctype html>\n' > frontend/dist/index.html
       - name: Choose the golangci-lint binary
         run: |
           set -euo pipefail
@@ -210,14 +209,10 @@ jobs:
           if golangci-lint version 2>/dev/null | grep -q "version $(sed -n 's/^GOLANGCI_LINT_VERSION *:= *v//p' Makefile) "; then
             echo "GOLANGCI_LINT=golangci-lint" >> "$GITHUB_ENV"
           fi
-      - name: golangci-lint on the change
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
-        run: make go-lint GO_LINT_FLAGS="--new-from-patch=$RUNNER_TEMP/change/change.diff"
-      # unused and exhaustive report where a change need not touch; the
-      # Makefile recipe says why. The macOS job runs exhaustive for the
-      # files only macOS compiles.
-      - name: unused and exhaustive on the whole tree
-        run: make go-lint-whole-tree
+      # Every enabled linter over the whole tree, on every run: a finding
+      # need not be in the change's lines. The macOS job runs exhaustive for
+      # the files only macOS compiles.
+      - run: make go-lint
       - run: make go-vuln
       - uses: ./.github/actions/cache-save
 

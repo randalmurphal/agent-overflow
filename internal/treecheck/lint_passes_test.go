@@ -15,8 +15,8 @@ import (
 	"agent-overflow/internal/testutil/reporoot"
 )
 
-// lintTarget is one system the exhaustive linter runs as, with the build tag
-// sets of its passes.
+// lintTarget is one system golangci-lint runs as, with the build tag sets
+// of its passes.
 type lintTarget struct {
 	goos   string
 	cgo    bool
@@ -27,10 +27,10 @@ type lintTarget struct {
 	wholeTree bool
 }
 
-// The exhaustive linter sees only the files a pass compiles, so a file whose
-// build constraint no pass satisfies is never checked. `make
-// go-lint-whole-tree` runs few passes on the strength of one fact about the
-// tree: no file needs one tag on and another off. This test holds that fact.
+// A linter sees only the files a pass compiles, so a file whose build
+// constraint no pass satisfies is never checked. `make go-lint` runs few
+// passes on the strength of one fact about the tree: no file needs one tag
+// on and another off. This test holds that fact.
 // It fails for a file that some combination of build tags compiles on a
 // linted system and that no pass compiles. The Windows passes name only the
 // launcher's packages, so they count only for a file that neither Linux nor
@@ -54,8 +54,8 @@ func TestExhaustiveLintPassesReachEveryFile(t *testing.T) {
 		}
 	})
 	if len(unreached) > 0 {
-		t.Fatalf("no exhaustive lint pass compiles these files; add a pass to the "+
-			"go-lint-whole-tree recipe whose build tags satisfy them:\n%s",
+		t.Fatalf("no lint pass compiles these files; add a pass to the "+
+			"go-lint recipe whose build tags satisfy them:\n%s",
 			strings.Join(unreached, "\n"))
 	}
 }
@@ -121,29 +121,29 @@ func eachConstrainedGoFile(t *testing.T, visit func(rel, path string, expr const
 }
 
 // exhaustiveLintTargets reads the passes from where they are run: this
-// host's and the Windows launcher's from the go-lint-whole-tree recipe, and
-// the macOS job's from the CI workflow and the go-lint-host-files recipe.
+// host's and the Windows launcher's from the go-lint recipe, and the macOS
+// job's from the CI workflow and the go-lint-host-files recipe.
 func exhaustiveLintTargets(t *testing.T) []lintTarget {
 	t.Helper()
-	recipe := reporoot.MakefileRecipe(t, "go-lint-whole-tree")
+	recipe := reporoot.MakefileRecipe(t, "go-lint")
 
 	var host [][]string
-	hostPass := regexp.MustCompile(`(?m)^\t\$\(GO_LINT_WHOLE_TREE\) --enable-only exhaustive(,unused)?(?: --build-tags (\S+))? \./\.\.\.$`)
+	hostPass := regexp.MustCompile(`(?m)^\t\$\(GO_LINT\)( --disable unused)?(?: --build-tags (\S+))? \./\.\.\.$`)
 	for _, match := range hostPass.FindAllStringSubmatch(recipe, -1) {
 		tags := splitTags(match[2])
 		// unused reads one file set: the untagged pass, and only it.
-		if (match[1] != "") != (len(tags) == 0) {
-			t.Fatalf("go-lint-whole-tree runs unused on the untagged pass only; the pass with tags %v has unused=%v", tags, match[1] != "")
+		if (match[1] == "") != (len(tags) == 0) {
+			t.Fatalf("go-lint runs unused on the untagged pass only; the pass with tags %v has unused=%v", tags, match[1] == "")
 		}
 		host = append(host, tags)
 	}
 	if !slices.ContainsFunc(host, func(tags []string) bool { return len(tags) == 0 }) {
-		t.Fatalf("the go-lint-whole-tree recipe has no exhaustive pass without build tags:\n%s", recipe)
+		t.Fatalf("the go-lint recipe has no pass without build tags:\n%s", recipe)
 	}
 
 	windowsLoop := regexp.MustCompile(`for tags in ([^;]+); do`).FindStringSubmatch(recipe)
-	if windowsLoop == nil || !strings.Contains(recipe, "GOOS=windows CGO_ENABLED=0 $(GO_LINT_WHOLE_TREE) --enable-only exhaustive") {
-		t.Fatalf("the go-lint-whole-tree recipe has no Windows launcher passes:\n%s", recipe)
+	if windowsLoop == nil || !strings.Contains(recipe, "GOOS=windows CGO_ENABLED=0 $(GO_LINT) --disable unused") {
+		t.Fatalf("the go-lint recipe has no Windows launcher passes:\n%s", recipe)
 	}
 	var windows [][]string
 	for _, tags := range strings.Fields(windowsLoop[1]) {
@@ -158,7 +158,7 @@ func exhaustiveLintTargets(t *testing.T) []lintTarget {
 	if !strings.Contains(macOSJob, "run: make go-lint-host-files\n") {
 		t.Fatal("the CI workflow's macOS job no longer runs make go-lint-host-files")
 	}
-	if hostFiles := reporoot.MakefileRecipe(t, "go-lint-host-files"); !strings.Contains(hostFiles, "\t$(GO_LINT_WHOLE_TREE) --enable-only exhaustive $$packages\n") {
+	if hostFiles := reporoot.MakefileRecipe(t, "go-lint-host-files"); !strings.Contains(hostFiles, "\t$(GO_LINT) --enable-only exhaustive $$packages\n") {
 		t.Fatalf("the go-lint-host-files recipe no longer runs exhaustive with no build tag over the packages it finds:\n%s", hostFiles)
 	}
 

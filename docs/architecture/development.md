@@ -151,8 +151,7 @@ It does not reach:
 - build tag and platform variants other than `go-vet`'s `nogui` and
   `noremote` passes (`go-build`, `go-test-noremote`, the macOS and Windows
   files);
-- `go-lint`, `go-lint-whole-tree`, `bindings-check` and the Playwright
-  suite.
+- `go-lint`, `bindings-check` and the Playwright suite.
 
 CI's plan covers them on the pull request.
 
@@ -176,8 +175,7 @@ and then `cache-cleanup`. A manual run runs every job but dependency review
 and `cache-cleanup`. The jobs are one Linux job for `fmt-check`,
 `tidy-check`, `go-vet`, `go-build`, `provider-smoke-compile`,
 `bindings-check` and `frontend-build-prod-deps`, a macOS `go-build` and
-`exhaustive` pass, one job for `go-lint`, `go-lint-whole-tree` and
-`go-vuln`, the
+`exhaustive` pass, one job for `go-lint` and `go-vuln`, the
 frontend job (`check`, `build`, `frontend-deadcode`, `frontend-lint`),
 `go-test` in three shards by package weight
 (`GO_TEST_PKGS`, `GO_TEST_EXCLUDE`) plus `make go-test-noremote`, the
@@ -290,21 +288,19 @@ one-file stand-in for `frontend/dist` rather than building the bundle.
 Gradle and actions; `dependency-review-action` checks pull request
 dependency changes.
 
-The `go-lint` job gates new issues only: `scripts/ci-change.sh` writes the
-change (a pull request's merge against the base branch it merged into,
-checked by `scripts/test-ci-change.sh`) and `go-lint` runs with
-`--new-from-patch`, until the existing backlog is cleared (`make go-lint`
-shows it). `frontend-lint` runs `--deny-warnings` over the whole frontend.
-The `exhaustive` and
-`unused` linters have none, so the `go-lint` job also runs them over the
-whole tree (`make go-lint-whole-tree`), in one golangci-lint process for
-the untagged file set. `exhaustive` fails at every switch that does not
-name a constant added to an enum. It reaches every Go file its host
-compiles in two passes, one with no build tag and one with `nogui`,
-`noremote`, `providersmoke` and `linearlive` together
-(`TestExhaustiveLintPassesReachEveryFile` fails for a file no pass
-compiles), then lints the Windows
-launcher's packages as Windows compiles them. The macOS job runs the linter
+The `go-lint` job runs `make go-lint`: every linter `.golangci.yml`
+enables, over the whole tree, with no backlog. A finding need not be in
+the change's lines: `exhaustive` fails at every switch that does not name
+a constant added to an enum, and `unused` at an identifier whose last use
+a change deleted. `GO_LINT_FLAGS=--new-from-rev=origin/main` narrows a
+local run to a change's lines and misses both; CI passes no flags.
+`frontend-lint` runs `--deny-warnings` over the whole frontend.
+`make go-lint` reaches every Go file its host compiles in two passes, one
+with no build tag and one with `nogui`, `noremote`, `providersmoke` and
+`linearlive` together (`TestExhaustiveLintPassesReachEveryFile` fails for
+a file no pass compiles), then lints the Windows launcher's packages as
+Windows compiles them. `unused` runs on the untagged pass only. The
+macOS job runs the `exhaustive` linter
 with no build tag over the packages whose files differ between macOS and
 Linux (`make go-lint-host-files`), which hold every file only macOS
 compiles. It does not read a switch in another package, so a file only
@@ -315,8 +311,7 @@ launcher's packages is compiled by no job and is not checked.
 
 Dead code fails two whole-tree gates, neither with a backlog. `unused`
 reads the Linux file set with no build tag, test files included, and
-reports an unexported identifier nothing uses, which the new-issues gate
-misses when a change deletes the last use and not the identifier. A helper
+reports an unexported identifier nothing uses. A helper
 that only another platform or a build tag calls lives in that platform's
 or tag's files. The frontend job runs knip (`make frontend-deadcode`,
 configured in `knip.config.ts` at the root with the frontend's rules in
