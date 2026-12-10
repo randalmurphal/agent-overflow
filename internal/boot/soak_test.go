@@ -208,8 +208,10 @@ func TestSoakScenarioIsShipped(t *testing.T) {
 // provider pins would still let a scenario write into a real repository.
 // forgeCLIs is the same rule for gh and glab: a mode without it runs the
 // developer's real forge CLIs, logged in, against the network.
-// scanScope is the same rule for dev-server discovery: a mode without
-// it dials every listener on the machine.
+// ScopeScan is the same rule for dev-server discovery: a mode without it
+// dials every listener on the machine. The scope lives in
+// internal/previewapp, so its pin is the call that sets it rather than an
+// assignment.
 func TestMockedBootModesShareOneIsolationHelper(t *testing.T) {
 	pins := []string{
 		"providerBinaryOverride",
@@ -219,12 +221,17 @@ func TestMockedBootModesShareOneIsolationHelper(t *testing.T) {
 		"mockEngine",
 		"isolatedWorkspaceRoot",
 		"forgeCLIs",
-		"scanScope",
+		"ScopeScan",
 		"rateLimitProbeClientOverride",
 		"providerUpdateClientOverride",
 	}
+	calls := map[string]bool{"ScopeScan": true}
 	assignment := make([]*regexp.Regexp, len(pins))
 	for i, pin := range pins {
+		if calls[pin] {
+			assignment[i] = regexp.MustCompile(`\.` + pin + `\(`)
+			continue
+		}
 		assignment[i] = regexp.MustCompile(`\.` + pin + `\s*=[^=]`)
 	}
 
