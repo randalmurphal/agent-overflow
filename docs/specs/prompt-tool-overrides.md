@@ -479,11 +479,10 @@ app-managed server adds one.
   `session/new` and `session/resume`. agy shows the model no server's MCP
   `instructions` either
   ([agy-wire.md §Session open](../references/agy-wire.md#session-open-and-live-reconfiguration)).
-  The append is rebuilt on every open from its current inputs (the
-  guide setting, a standing agent's block, the servers and their
-  switches, spawn instructions and memory), so equal inputs give the
-  same bytes. Whether agy applies a changed append on resume is
-  unproven.
+  AO rebuilds the append on every open from current state (the composed
+  prompt parts, including each registered server's rendered guide, and
+  memory), so it can differ between opens of one thread. Whether agy
+  applies a changed append on `session/resume` is unproven.
 
 ### Claude prompt snapshot
 
