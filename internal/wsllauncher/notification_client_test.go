@@ -3,6 +3,7 @@ package wsllauncher
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -25,14 +26,17 @@ func TestNotificationClientReconnectsReplaysAndPostsActivation(t *testing.T) {
 	var replayMu sync.Mutex
 	var replaySeqs []uint64
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	stub := &wsStub{t: t}
+	server := httptest.NewServer(stub.serve(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("token") != "test-token" {
 			http.Error(w, "bad token", http.StatusUnauthorized)
 			return
 		}
-		conn, err := websocket.Accept(w, r, nil)
+		conn, err := stub.accept(w, r)
 		if err != nil {
-			serverErrors <- err
+			if !errors.Is(err, errStubClosed) {
+				serverErrors <- err
+			}
 			return
 		}
 		defer closeStubConn(t, conn)
@@ -120,7 +124,10 @@ func TestNotificationClientReconnectsReplaysAndPostsActivation(t *testing.T) {
 			serverErrors <- err
 		}
 	}))
-	defer server.Close()
+	t.Cleanup(func() {
+		server.Close()
+		stub.close()
+	})
 
 	client, err := NewNotificationClient(NotificationClientConfig{
 		WSURL:      "ws" + strings.TrimPrefix(server.URL, "http"),

@@ -81,8 +81,8 @@ func newTestClaudeSession(t *testing.T) (*Session, <-chan provider.ProviderEvent
 	}
 	go s.readLoop()
 	t.Cleanup(func() {
-		cancel()
 		closeProcess(t, proc)
+		cancel()
 	})
 	return s, eventCh
 }
@@ -256,8 +256,8 @@ func newTestClaudeSessionWithPendingRequests(t *testing.T) (*Session, <-chan pro
 	}
 	go s.readLoop()
 	t.Cleanup(func() {
-		cancel()
 		closeProcess(t, proc)
+		cancel()
 	})
 	return s, eventCh
 }

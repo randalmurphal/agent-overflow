@@ -139,8 +139,8 @@ func TestSessionRespondToUserInputIncludesQuestionsInUpdatedInput(t *testing.T) 
 		cancel:   cancel,
 	}
 	t.Cleanup(func() {
-		cancel()
 		closeProcess(t, proc)
+		cancel()
 	})
 
 	questions := []provider.UserInputQuestion{{
@@ -781,8 +781,8 @@ func TestAutoModeSurfacesFallbackApprovalRequest(t *testing.T) {
 	}
 	go s.readLoop()
 	t.Cleanup(func() {
-		cancel()
 		closeProcess(t, proc)
+		cancel()
 	})
 
 	// Guard the premise: the mode under test really is auto, not a typo that
