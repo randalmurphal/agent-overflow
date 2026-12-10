@@ -1,4 +1,4 @@
-package app
+package previewapp
 
 import (
 	"context"
@@ -44,21 +44,21 @@ func (s *listeningPreviewSource) addr(port int) string {
 // An idle discovery tick, with nobody off this machine reading the list,
 // keeps every listener while a browser holds a live grant: that browser
 // was admitted on its own and outlives the app connection that handed it
-// the preview. The tick goes through the app's own idle path
-// (devServerScanTick), the one a browser's preview meets once the phone
+// the preview. The tick goes through the service's own idle path
+// (scanTick), the one a browser's preview meets once the phone
 // that opened it leaves.
 func TestAnIdleTickKeepsTheListenersOfALiveBrowserGrant(t *testing.T) {
 	t.Parallel()
-	app := newPreviewTestApp(t, &fakeScanner{})
+	svc := newTestService(t, &fakeScanner{})
 	source := &listeningPreviewSource{}
 	gateway := transport.NewPreviewGateway(transport.PreviewGatewayConfig{
 		Sources:     []transport.PreviewListenerSource{source},
 		SessionLive: func(string) bool { return true },
 	})
 	t.Cleanup(gateway.Close)
-	app.preview.mu.Lock()
-	app.preview.gateway = gateway
-	app.preview.mu.Unlock()
+	svc.mu.Lock()
+	svc.gateway = gateway
+	svc.mu.Unlock()
 	gateway.SetPorts([]transport.PreviewTarget{{Port: 5173, Scheme: "http"}, {Port: 3000, Scheme: "http"}})
 	served := gateway.Ports()
 
@@ -83,10 +83,10 @@ func TestAnIdleTickKeepsTheListenersOfALiveBrowserGrant(t *testing.T) {
 		t.Fatalf("ticket exchange = %d with %d cookies, want a 302 granting one", resp.StatusCode, len(resp.Cookies()))
 	}
 
-	if app.devServerScanWanted() {
+	if svc.deps.Wanted() {
 		t.Fatal("the fixture has a reader off this machine; the tick would scan instead of idling")
 	}
-	if !app.devServerScanTick(context.Background()) {
+	if !svc.scanTick(context.Background()) {
 		t.Fatal("the idle tick stopped the loop")
 	}
 	if got := gateway.Ports(); len(got) != len(served) {

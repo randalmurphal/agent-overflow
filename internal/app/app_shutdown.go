@@ -180,10 +180,11 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// the worktree watcher closes, because the watch's first read feeds it,
 	// and before the stores close, because each loop reads settings or rows.
 	a.unattendedLoops.Close()
-	// Join long-lived App background loops (system stats sampler,
-	// dev-server preview scanner) before closing preview gateways,
-	// provider sessions, or SQLite.
+	// Join long-lived App background loops (system stats sampler) and the
+	// dev-server scan loop before closing preview gateways, provider
+	// sessions, or SQLite.
 	a.bgLoops.Close()
+	a.previewApplication().Stop()
 	a.stopThreadAgentActivityTimers()
 	// Cancel and join any in-flight app-update download and discard abandoned
 	// staging on both desktop and WSL backends.

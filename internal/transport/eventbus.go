@@ -849,7 +849,7 @@ func (b *EventBus) ChannelSubscriberCount(channel string) int {
 // BOTH off this machine and granted the scope this channel takes. It is
 // the "is anybody out there who could use this" question, and it exists
 // for work a backend should not do at all when the answer is nobody: the
-// dev-server scan (app_preview.go) polls every 3 seconds, and a
+// dev-server scan (internal/previewapp) polls every 3 seconds, and a
 // desktop-only install must never pay for it.
 //
 // Channel SUBSCRIPTION is deliberately not consulted, unlike

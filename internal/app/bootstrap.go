@@ -182,7 +182,7 @@ func ConfigureIsolation(a *App, config IsolationConfig) {
 	}
 	a.prLookupRetryBase = config.PRLookupRetryBase
 	a.trackerCadence.Delta, a.trackerCadence.Ticket = config.TrackerPollInterval, config.TrackerPollInterval
-	a.preview.scanScope = isolatedScanScope(config.ScanScopePIDs)
+	a.previewApplication().ScopeScan(config.ScanScopePIDs)
 	a.downloadsIsolated = true
 	a.threadPollOverride = config.ThreadRequestPoll
 	a.ownerOpsOmitted = config.OmitOwnerOps

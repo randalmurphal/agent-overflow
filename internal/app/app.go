@@ -36,6 +36,7 @@ import (
 	"agent-overflow/internal/observability/replay"
 	"agent-overflow/internal/orphanreaper"
 	"agent-overflow/internal/power"
+	"agent-overflow/internal/previewapp"
 	"agent-overflow/internal/projectapp"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
@@ -1109,12 +1110,11 @@ type App struct {
 	// settings write, the rebind and the reconciler kicks are one act) across
 	// the settings screen and the own-devices worker. See app_network.go.
 	networkApply sync.Mutex
-	// preview owns this machine's dev-server list: the scanner, the one
-	// goroutine that polls it while somebody off-machine is watching, and
-	// the platform refusal once a platform has given one. Zero value is
-	// an App with no loop and no scanner, which is every fixture that
-	// never calls Start. See app_preview.go.
-	preview previewState
+	// preview owns this machine's dev-server list, its scan loop and its
+	// preview listeners, built on first use. See
+	// app_preview_application.go.
+	previewOnce sync.Once
+	preview     *previewapp.Service
 	// providerExtraEnv is merged into the environment of every provider
 	// spawn something outside the process has to STEER: sessions
 	// (sessionProcessEnv) and account sign-ins (Deps.LoginSpawnEnv on the
