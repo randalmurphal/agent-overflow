@@ -111,7 +111,7 @@ describe('rateLimitsInfo', () => {
     }
   });
 
-  // Codex pushes both windows together — the same merge path handles it.
+  // Codex pushes both windows together; the same merge path handles it.
   it('stores Codex multi-window snapshots in one call', () => {
     setProviderRateLimits({
       provider: 'codex',
@@ -305,7 +305,7 @@ describe('rateLimitsInfo', () => {
   it('drops snapshots for unrecognised providers', () => {
     setProviderRateLimits({
       // The Go type allows any string, the TS type narrows; defense
-      // in depth — dropping unknown providers means no untyped slots
+      // in depth: dropping unknown providers means no untyped slots
       // leak into the Map.
       provider: 'mistral' as unknown as 'claude',
       limits: [
@@ -497,7 +497,7 @@ describe('rateLimitsInfo', () => {
   // the stale-window guard rejected every real post-reset snapshot.
   describe('reset boundary expiry', () => {
     // Real numbers from the incident: previous window closed 23:40:00Z,
-    // the next window closed 04:30:00Z — 4h50m later, not 5h.
+    // the next window closed 04:30:00Z, 4h50m later, not 5h.
     const OLD_BOUNDARY = 1786146000;
     const NEXT_BOUNDARY = 1786163400;
 
@@ -631,6 +631,19 @@ describe('rateLimitsInfo', () => {
     const fiveHour = getProviderRateLimitsForWindow('agy', 300, 'agy-2');
     expect(fiveHour.primary?.limitId).toBe('gemini-pro-5h');
     expect(fiveHour.secondary?.limitId).toBe('3p-5h');
+  });
+
+  it('falls back to the first bucket for Antigravity when no Gemini bucket is reported', () => {
+    setProviderRateLimits({
+      provider: 'agy',
+      accountId: 'agy-3',
+      limits: [
+        { limitId: '3p-5h', limitName: 'Claude & GPT · 5-hour', usedPercent: 70, windowMins: 300, resetsAt: 0 },
+      ],
+      updatedAt: 1784823000,
+    });
+
+    expect(getProviderRateLimitsForWindow('agy', 300, 'agy-3').primary?.limitId).toBe('3p-5h');
   });
 
   it('provides readable names for unnamed provider limits', () => {

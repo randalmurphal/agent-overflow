@@ -4,6 +4,7 @@
 
 import type { RateLimitEntry, RateLimitsSnapshot } from '../types/events';
 import { asProviderID, type ProviderID } from '../types/providers';
+import { getProviderDefinition } from '../providers/catalog';
 import { getProviderAccount } from './accountInfo.svelte';
 import { onBackendDetached } from '../transport/backends';
 import { compositeKey } from '../utils/compositeKey';
@@ -23,7 +24,7 @@ const limitsByProvider = store.raw<ReadonlyMap<string, AccountMap>>(() => new Ma
 // Releases the armed expiry timer.
 const cancelExpiry = store.value<(() => void) | null>(() => null);
 // Bumped when a stored reset boundary passes so getter-driven $deriveds
-// re-read. The stored entries themselves are never rewritten at expiry —
+// re-read. The stored entries themselves are never rewritten at expiry;
 // see entriesForAccount.
 const expiryGeneration = store.state(() => 0);
 // Monotonic per-account live mutation counter + per-backend hydration tracking
@@ -121,13 +122,11 @@ function applyProviderRateLimits(snapshot: RateLimitsSnapshot, backend: BackendK
       if (resetDelta < -RESET_JITTER_TOLERANCE_SECONDS && !snapshot.complete) continue;
       // Same window: the NEWEST reading wins, even when its used-percent is
       // lower. Every event carries the server's current answer, and the
-      // server legitimately lowers same-window utilization — a limit
-      // increase, or an outright server-side usage reset under an unchanged
-      // boundary (2026-09-01: Anthropic manually reset weekly usage
-      // mid-window; the backend accepted the drop while this store's copy of
-      // the keep-the-max rule froze the meters at the stale figure until the
-      // next app restart). MergeSnapshot in internal/providerlifecycleapp
-      // is this rule's backend twin — change both together.
+      // server legitimately lowers same-window utilization: a limit
+      // increase, or a server-side usage reset under an unchanged boundary,
+      // which a keep-the-max rule would freeze at the stale figure until
+      // restart. MergeSnapshot in internal/providerlifecycleapp is this
+      // rule's backend twin; change both together.
       if (Math.abs(resetDelta) <= RESET_JITTER_TOLERANCE_SECONDS) {
         // Claude's endpoint can move an otherwise identical reset boundary by
         // a few seconds. Stabilize it so the UI accepts updates without
@@ -143,8 +142,7 @@ function applyProviderRateLimits(snapshot: RateLimitsSnapshot, backend: BackendK
     // The whole answer for this account, so a stored limit it omits is gone.
     // A provider drops a bucket once it has no usage, which is what a
     // mid-window reset produces, and merging alone kept the pre-reset
-    // percentage for the rest of the window (2026-09-01: a Fable weekly row
-    // stuck at 90% while session and all-models read 0%). MergeSnapshot in
+    // percentage for the rest of the window. MergeSnapshot in
     // internal/providerlifecycleapp is this rule's twin; change both.
     const present = new Set<string>();
     for (const entry of snapshot.limits) {
@@ -192,9 +190,8 @@ function limitsForAccount(provider: ProviderID, accountId: string | undefined, b
 // boundary has passed to 0% used with no reset time, and re-runs consumers
 // when a boundary passes (expiryGeneration). The next window starts at the
 // account's first request after the reset, so its boundary is unknown until a
-// reading reports it (Claude anchors both 5h and weekly windows on first use;
-// a fabricated `old + window` boundary sat 10 minutes past the real one on
-// 2026-08-07). The projection is read-time only: the stored entry keeps the
+// reading reports it (Claude anchors both 5h and weekly windows on first use,
+// so `old + window` is not the next boundary). The projection is read-time only: the stored entry keeps the
 // server-reported boundary for the stale-reading guard in
 // setProviderRateLimits.
 function entriesForAccount(provider: ProviderID, accountId: string | undefined, backend: BackendKey): RateLimitEntry[] {
@@ -210,27 +207,14 @@ function projectExpired(entry: RateLimitEntry, nowSeconds: number): RateLimitEnt
 }
 
 function defaultLimit(provider: ProviderID, entries: RateLimitEntry[]): RateLimitEntry | null {
-  if (provider === 'codex') {
-    return entries.find((entry) => entry.limitId.toLowerCase() === 'codex') ?? null;
-  }
-  if (provider === 'claude') {
-    return entries.find((entry) => {
-      const id = entry.limitId.toLowerCase();
-      return id === 'session' || id === 'weekly_all'
-        || id === 'five_hour' || id === 'seven_day';
-    }) ?? null;
-  }
-  if (provider === 'agy') {
-    const geminiPrimary = entries.find((entry) => {
-      const id = entry.limitId.toLowerCase();
-      return id === 'gemini-5h' || id === 'gemini-weekly' || id === 'gemini-quota';
-    });
-    if (geminiPrimary) return geminiPrimary;
-    // Prefer any Gemini family bucket (e.g. gemini-argon-5h) over shared 3P buckets.
-    const anyGemini = entries.find((entry) => entry.limitId.toLowerCase().startsWith('gemini-'));
-    return anyGemini ?? entries[0] ?? null;
-  }
-  return null;
+  const rule = getProviderDefinition(provider).primaryRateLimit;
+  if (!rule) return null;
+  const idOf = (entry: RateLimitEntry) => entry.limitId.toLowerCase();
+  const { familyPrefix } = rule;
+  return entries.find((entry) => rule.ids.includes(idOf(entry)))
+    ?? (familyPrefix === undefined ? undefined : entries.find((entry) => idOf(entry).startsWith(familyPrefix)))
+    ?? (rule.anyFallback ? entries[0] : undefined)
+    ?? null;
 }
 
 export function rateLimitDisplayName(
@@ -414,8 +398,8 @@ export function reconcileBackendRateLimits(
 }
 
 // Arms one timer for the nearest future reset boundary. Firing only bumps
-// expiryGeneration — the read-time projection in entriesForAccount is what
-// flips the display to 0% — then re-arms for the next boundary.
+// expiryGeneration (the read-time projection in entriesForAccount is what
+// flips the display to 0%), then re-arms for the next boundary.
 function scheduleExpiry(): void {
   cancelExpiry.current?.();
   cancelExpiry.current = null;

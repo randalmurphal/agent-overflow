@@ -18,11 +18,11 @@
 // Owned by `Composer.svelte`, not the rail (an agent pane owns its own,
 // read through `scopedTrayTasks`): the composer's `railVisible`
 // predicate reads `count`, and the rail + height-reservation spacer must
-// render as complements of that one predicate — a controller living
+// render as complements of that one predicate; a controller living
 // inside the rail would be torn down by the very unmount its count
 // triggers. Lifecycle is driven by `mount(...)` (call from the host's
 // `onMount`) and the returned `dispose` function (call from
-// `onDestroy`). No global state — one controller per Composer mount.
+// `onDestroy`). No global state: one controller per Composer mount.
 
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { ListLiveBackgroundTasks } from '../../stores/bindings';
@@ -36,6 +36,7 @@ import { transportGapChannel } from '../../transport/wsClient';
 import type { BackgroundTrayEvent } from '../../types/events';
 import type { Item } from '../../types/models';
 import { asProviderID, type ProviderID } from '../../types/providers';
+import { getProviderDefinition } from '../../providers/catalog';
 import { applyTrayDelta, createTrayTaskMemo, deriveTrayTasks, type TrayTask } from '../../utils/backgroundTray';
 import { createRefreshScheduler } from '../../utils/refreshScheduler';
 import { createTrayLatestToolProjection } from '../../utils/codexTrayProjection';
@@ -53,10 +54,9 @@ const COMPLETION_RETENTION_MS = 200;
 // never shortens it.
 export const AGENT_ROW_SETTLED_LINGER_MS = 8_000;
 // The tray pill is an authoritative count read at a glance, and background
-// activity arrives as an unbroken event stream while any pane streams — so the
+// activity arrives as an unbroken event stream while any pane streams, so the
 // coalescing delay needs an absolute bound behind it. 100ms collapses a burst;
-// 400ms is the longest the pill may disagree with the backend (it read 10 over
-// a truth of 3-4 under the old trailing debounce, 2026-08-29) and caps a flood
+// 400ms is the longest the pill may disagree with the backend and caps a flood
 // at a handful of list calls per second.
 const REFRESH_DELAY_MS = 100;
 const REFRESH_MAX_WAIT_MS = 400;
@@ -130,7 +130,7 @@ export function createBackgroundController(
   // record, not the settled spawn row pushed here, so that push changes
   // nothing. A child's ordinary tool_completion names no listed launch.
   function applyUpsert(item: Item): void {
-    if (provider !== 'codex') {
+    if (!pushRereads) {
       const listed = listedLaunches.get(item.id);
       if (listed !== undefined && !item.completionOf && item.status === 'running') {
         backgroundItems = latestTools.applyPushedLaunch(backgroundItems, item);
@@ -163,11 +163,13 @@ export function createBackgroundController(
     return !pane || pane.hasDraftPlaceholder ? null : pane.thread?.id ?? null;
   });
   const provider = $derived(asProviderID(getPane()?.thread?.provider));
+  // Whether a tray push is a cue to read the tray again (a Codex thread's)
+  // rather than a delta to fold in.
+  const pushRereads = $derived(provider !== null && getProviderDefinition(provider).backgroundTrayPush === 'reread');
 
   // The scheduler owns staleness: its token flips false the moment a run is
   // superseded, the thread switches (reset) or the controller unmounts
-  // (dispose), which is what the hand-rolled fetchSeq used to do — badly, since
-  // it could not see a dispose. The thread-id comparison stays beside it: the
+  // (dispose). The thread-id comparison stays beside it: the
   // token answers "is this run still the live one", the id answers "is this
   // answer about the thread we are showing".
   const refresh = createRefreshScheduler({
@@ -250,7 +252,7 @@ export function createBackgroundController(
       });
       const cancelBackgroundTray = onBackgroundTrayEvent((evt) => {
         if (evt.threadId !== threadId) return;
-        if (evt.refresh || provider === 'codex') {
+        if (evt.refresh || pushRereads) {
           refresh.request();
           return;
         }

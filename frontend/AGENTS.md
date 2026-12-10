@@ -50,6 +50,11 @@ through `stores/layoutMode.svelte.ts`.
 - `components/panes/` is the only layer that mounts layout items as panes.
 - Put state that outlives a component in the store for the entity it describes.
   Components derive from stores rather than maintaining consumer-keyed copies.
+- What a provider can do, and the settings keys and labels that come with
+  it, is declared in `providers/catalog.ts`. Code outside `providers/` asks
+  the catalog instead of comparing provider ids;
+  `src/lib/providers/providerBranches.static.test.ts` freezes the provider
+  protocol sites that remain.
 - Workspace actions use `pane.workspace` and the constructors in
   `utils/workspaceKey.ts`. Do not construct `WorkspaceRef` values at call sites.
 - Keep heavy transcript payloads lazy and bounded to the visible window.
@@ -235,6 +240,7 @@ repository files through imports (`?raw`, JSON, `import.meta.glob`), never
 A unit test never waits on the wall clock. Pass a product timer on a fake clock
 (fake only the timers the code uses, beside real ones it needs), or wait for the
 condition; read the product's constant rather than repeating its value.
+`src/test/wallClockSleepRatchet.test.ts` freezes the sleeps that remain.
 A child process goes through `runNodeWorkload`. Randomized tests take their
 generator, seed count and loop from `src/test/helpers/seededRandom.ts`. A
 browser test whose assertion is not per painted frame drives the streaming

@@ -41,6 +41,7 @@
   import SendToBack from '@lucide/svelte/icons/send-to-back';
   import { BackgroundClaudeTask } from '../../stores/bindings';
   import { threadScopeGrant } from '../../transport/entityScopes';
+  import { providerHasFeature } from '../../providers/catalog';
 
   let {
     pane,
@@ -125,8 +126,7 @@
   let outputDomId = $derived(chatRowDomId(pane, 'cmd-output', payloadId || item.id));
   // Two deriveds, not one: `effectiveDisplayItem` is a fresh object on
   // every streamed upsert, so a single derived re-ran the shell-word
-  // split on every chunk of output (7MB/min of strings in the 2026-08-23
-  // profile). The command TEXT is a string, and a derived whose value is
+  // split on every chunk of output. The command TEXT is a string, and a derived whose value is
   // unchanged does not wake its dependents, so the strip runs once per
   // distinct command.
   let commandText = $derived(commandTextForItem(effectiveDisplayItem, meta));
@@ -161,14 +161,14 @@
   // Background button (docs/specs/agent-visibility.md Q9): the
   // control-request form of the Claude TUI's Ctrl+B, on a running
   // FOREGROUND Claude Bash launch. Keyed by the launch row id (the
-  // tool_use_id — what the `background_tasks` control takes). Codex
+  // tool_use_id, which the `background_tasks` control takes). Codex
   // command rows (`command_execution`) never qualify: backgrounding
   // there is model-initiated (invariant 25), not a client control.
   // BackgroundClaudeTask rides `threads:operate`; a session without it is
   // not offered the control (hidden, like the other rows this button has).
   let canBackground = $derived(
     pane !== undefined &&
-      pane.thread?.provider === 'claude' &&
+      providerHasFeature(pane.thread?.provider, 'taskBackgrounding') &&
       isRunning &&
       threadScopeGrant('threads:operate', item.threadId) === 'granted' &&
       !isBackgroundedLaunch &&

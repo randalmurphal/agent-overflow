@@ -8,7 +8,7 @@
 // Pages are clustered under a group label in the nav rail. `group` is part of
 // the section shape rather than a parallel table so a new page cannot be
 // added without placing it, and settingsSectionGroups / settingsSectionIds
-// are both derived from that one array — visual order and keyboard-nav order
+// are both derived from that one array: visual order and keyboard-nav order
 // are the same list by construction, not by convention.
 //
 // One topic per page. `description` is the page's one-line subtitle, rendered
@@ -16,7 +16,7 @@
 // name; a page that needs a longer explanation puts it under a section
 // header inside the page.
 
-import { getProviderDefinition } from '../providers/catalog';
+import { getProviderDefinition, isProviderSettingsPage, type ProviderSettingsPage } from '../providers/catalog';
 import { anyTrackersOn } from './trackers.svelte';
 import { remoteAccessAvailable } from '../transport/buildVariant';
 import { isNativeShell } from '../native/platform';
@@ -359,9 +359,9 @@ export function settingsSectionDef(id: SettingsSection): SettingsSectionDef {
  * deep link for it lands there. Throws on a provider with no page rather
  * than guessing, so a new provider cannot silently route to the wrong one.
  */
-export function providerSettingsSection(provider: ProviderID): 'claude' | 'codex' | 'agy' {
+export function providerSettingsSection(provider: ProviderID): ProviderSettingsPage {
   const root = getProviderDefinition(provider).dependsOnProvider ?? provider;
-  if (root === 'claude' || root === 'codex' || root === 'agy') return root;
+  if (isProviderSettingsPage(root)) return root;
   throw new Error(`no settings page for provider ${provider}`);
 }
 

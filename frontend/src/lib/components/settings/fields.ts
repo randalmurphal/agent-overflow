@@ -10,21 +10,21 @@
 //
 // Labels here are canonical. `fields.test.ts` mounts every page and fails
 // when a registered id does not render, when a rendered anchor is not
-// registered, or when a rendered label differs from the one listed — so the
+// registered, or when a rendered label differs from the one listed, so the
 // index cannot silently drift from the pages. A `conditional` entry is one
 // the default fixture cannot show (a platform-gated block, a control behind
 // another setting); the test tolerates its absence but still checks the
 // label when it is present.
 //
-// `hint` is the rendered hint where it is static — it carries the words a
-// user actually searches for ("sleep", "dark") — and `keywords` covers what
+// `hint` is the rendered hint where it is static (it carries the words a
+// user actually searches for, "sleep", "dark") and `keywords` covers what
 // neither label nor hint says, or replaces the hint where the rendered one
 // is computed from state.
 
 import { remoteAccessAvailable } from '../../transport/buildVariant';
 import { anyAssistantsOn, assistantsOn } from '../../stores/assistants.svelte';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
-import { PROVIDER_DEFINITIONS } from '../../providers/catalog';
+import { PROVIDER_DEFINITIONS, PROVIDER_SETTINGS_ORDER, type ProviderSettingsPage } from '../../providers/catalog';
 import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
 import { settingsSectionAvailable, type SettingsSection } from '../../stores/settingsSections';
 
@@ -45,10 +45,10 @@ export interface SettingsFieldDef {
   readonly assistantsOffHint?: string;
 }
 
-/** The providers that get a settings page each. Mirrors `PROVIDER_SETTINGS_ORDER`. */
-export const SETTINGS_PROVIDERS = ['claude', 'codex', 'agy'] as const;
+/** The providers that get a settings page each. */
+export const SETTINGS_PROVIDERS = PROVIDER_SETTINGS_ORDER;
 
-export type SettingsProvider = (typeof SETTINGS_PROVIDERS)[number];
+export type SettingsProvider = ProviderSettingsPage;
 
 const PROVIDER_LABELS: Record<SettingsProvider, string> = {
   claude: 'Claude',

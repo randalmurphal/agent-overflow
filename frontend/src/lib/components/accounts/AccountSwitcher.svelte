@@ -3,7 +3,7 @@
   import ComputerSelect from '../primitives/ComputerSelect.svelte';
   import { hasMultipleBackends } from '../../stores/attachedBackends.svelte';
   import { selectedBackend } from '../../stores/selectedBackend.svelte';
-  // Account switcher: the quick surface for the one recurring Settings trip —
+  // Account switcher: the quick surface for the one recurring Settings trip:
   // "which account am I on, how much is left on it, switch me to the other
   // one". Top-aligned picker over every saved Claude and Codex account.
   //
@@ -55,7 +55,7 @@
   interface PickerRow {
     provider: ProviderID;
     account: ManagedProviderAccount;
-    /** Position across ALL sections — arrow keys walk one flat list. */
+    /** Position across ALL sections; arrow keys walk one flat list. */
     index: number;
   }
 
@@ -117,7 +117,7 @@
     ),
   );
 
-  // Fresh listing on every open — an account may have been switched from
+  // Fresh listing on every open: an account may have been switched from
   // Settings, or its quotas refreshed, since the last time this was up. Only
   // the LISTING is refetched: usage is whatever was last recorded, so opening
   // the picker never fans out a probe per account.
@@ -164,14 +164,14 @@
   function handleKeydown(event: KeyboardEvent): void {
     // Keyboard navigation belongs to the list, not to anything Tab-focused
     // inside it. A row button or its refresh button owns Enter/Space itself,
-    // and the highlight no longer tracks DOM focus once Tab has moved — so
+    // and the highlight no longer tracks DOM focus once Tab has moved, so
     // acting on `activeIndex` here would switch an account the user isn't on.
     if (event.target !== listEl) return;
     if (rows.length === 0) return;
     const key = event.key;
     // j/k mirror the arrows when no modifier is held (there is no text input
     // in this picker). With a modifier they fall through so global chords
-    // still reach the window-level handler — same rule as Menu.
+    // still reach the window-level handler, the same rule as Menu.
     const plain =
       !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
     if (key === 'ArrowDown' || (plain && key === 'j')) {
@@ -333,7 +333,7 @@
                   {#snippet resets()}
                     <ProviderAccountResets {account} {backend} admin={true} {credentialOpInFlight} />
                   {/snippet}
-                  <ProviderAccountLimits {limits} lineEnd={group.provider === 'codex' ? resets : undefined} />
+                  <ProviderAccountLimits {limits} lineEnd={providerHasFeature(group.provider, 'accountUsageResets') ? resets : undefined} />
                 </li>
               {/each}
             </ul>

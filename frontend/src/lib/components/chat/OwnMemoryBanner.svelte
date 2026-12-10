@@ -22,15 +22,10 @@
   let { thread }: { thread: Thread | null } = $props();
 
   let backend = $derived(thread ? threadMachine(thread.id, thread.projectId) : null);
-  let supportsOwnMemory = $derived(getProviderDefinition(thread?.provider)?.features.ownMemory ?? false);
-  // claude-tui runs the same Claude Code, with the same memory.
-  let memoryFamily = $derived<'claude' | 'codex' | null>(
-    !supportsOwnMemory ? null : thread?.provider === 'codex' ? 'codex' : thread?.provider === 'claude' || thread?.provider === 'claude-tui' ? 'claude' : null,
-  );
-  let key = $derived(memoryFamily === 'codex' ? 'codexOwnMemoryOff' as const : 'claudeOwnMemoryOff' as const);
-  let providerName = $derived(memoryFamily === 'codex' ? 'Codex' : 'Claude');
+  let ownMemory = $derived(getProviderDefinition(thread?.provider)?.ownMemory ?? null);
+  let providerName = $derived(ownMemory?.label ?? '');
   let never = $derived(
-    memoryFamily !== null && !!thread?.agentId && backend !== null && computerHasSetting(key, backend) && getSettings(backend)[key] === 'never',
+    ownMemory !== null && !!thread?.agentId && backend !== null && computerHasSetting(ownMemory.offKey, backend) && getSettings(backend)[ownMemory.offKey] === 'never',
   );
 
   $effect(() => {
@@ -39,10 +34,8 @@
   });
 
   let shown = $derived.by(() => {
-    if (!never || backend === null || memoryFamily === null) return false;
-    const status = providerMemory(backend)?.status;
-    const own = memoryFamily === 'codex' ? status?.codex : status?.claude;
-    return !!own?.on;
+    if (!never || backend === null || ownMemory === null) return false;
+    return !!providerMemory(backend)?.status?.[ownMemory.status]?.on;
   });
 </script>
 

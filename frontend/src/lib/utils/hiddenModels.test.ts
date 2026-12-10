@@ -63,6 +63,19 @@ describe('hiddenModels', () => {
       expect(catalogWithdrawals({ provider: 'claude', model: 'claude-opus-4-5' }, [{ slug: 'claude-opus-4-5', name: 'Opus 4.5', provider: 'claude' }])).toEqual([]);
     });
 
+    it('reads a selection through its provider\'s context-tier marker and effort list', () => {
+      const opus = { slug: 'claude-opus-4-5', name: 'Opus 4.5', provider: 'claude' };
+      // Claude and Claude TUI share the catalog and its `[1m]` tier marker.
+      expect(catalogWithdrawals({ provider: 'claude', model: 'claude-opus-4-5[1m]' }, [opus])).toEqual([]);
+      expect(catalogWithdrawals({ provider: 'claude-tui', model: 'claude-opus-4-5[1m]' }, [opus])).toEqual([]);
+      expect(catalogWithdrawals({ provider: 'codex', model: 'claude-opus-4-5[1m]' }, [opus])).toEqual(['claude-opus-4-5[1m]']);
+      // A Claude row that lists no efforts constrains none; a Codex row lists
+      // every effort its model accepts.
+      expect(catalogWithdrawals({ provider: 'claude', model: opus.slug, reasoningEffort: 'high' }, [opus])).toEqual([]);
+      const gpt = { slug: 'gpt-known', name: 'GPT', provider: 'codex' };
+      expect(catalogWithdrawals({ provider: 'codex', model: gpt.slug, reasoningEffort: 'high' }, [gpt])).toEqual(['high effort']);
+    });
+
     it('pickers keep a model a thread ran this week, and its withdrawal by the provider still warns', () => {
       // The backend clears unlisted for a model kept by recent use, and
       // says the provider does not list it in providerUnlisted.

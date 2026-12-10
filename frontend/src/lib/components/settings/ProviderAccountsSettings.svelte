@@ -3,7 +3,7 @@
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   const { backend, scopeGrant } = settingsComputer();
   // The Accounts section of a provider's settings page. The account
-  // logic itself lives in stores/providerAccounts.svelte.ts — shared with the
+  // logic itself lives in stores/providerAccounts.svelte.ts, shared with the
   // account-switcher picker, so a switch made in either surface is the same
   // state change. This component owns only the settings-side chrome: the
   // "log in to another account" button, the cards, their order, and the
@@ -331,8 +331,8 @@
 <svelte:window onkeydowncapture={cancelDragOnEscape} />
 
 <!--
-  Not a SettingsField — the block is a header, a button and a list of cards
-  rather than one labelled row — so it stamps the search index's anchor and
+  Not a SettingsField (the block is a header, a button and a list of cards
+  rather than one labelled row), so it stamps the search index's anchor and
   label itself. See fields.ts.
 -->
 <div
@@ -593,7 +593,7 @@
           {#snippet resets()}
             <ProviderAccountResets {account} {backend} {admin} {credentialOpInFlight} {ungrantedTitle} />
           {/snippet}
-          <ProviderAccountLimits {limits} lineEnd={provider === 'codex' ? resets : undefined} />
+          <ProviderAccountLimits {limits} lineEnd={providerHasFeature(provider, 'accountUsageResets') ? resets : undefined} />
         </div>
       {/each}
     </div>

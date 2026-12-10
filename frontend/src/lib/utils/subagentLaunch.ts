@@ -10,11 +10,11 @@
 //
 // The four shapes, and the wire fact each is read from:
 //
-//   - Claude `Agent` / `Task` tool_call — the ordinary subagent launch.
+//   - Claude `Agent` / `Task` tool_call: the ordinary subagent launch.
 //     `isBackground` distinguishes awaited from async (claude-wire.md
 //     §E5: the CLI stamps it from the `isAsync` / `async_launched` ack,
 //     so a foreground launch is the ABSENCE of the flag, never `false`).
-//   - Claude forked `Skill` tool_call — structural detection only, never
+//   - Claude forked `Skill` tool_call: structural detection only, never
 //     a skill-name list (claude-wire.md §E9). A fork is proven by any of
 //     four signals, in cost order: a loaded child row attributed to the
 //     Skill tool_use, the local_agent `task_type` the fork's own
@@ -25,14 +25,14 @@
 //     children at all, so a live fork shows through the meta signals; a
 //     history window has only the decoration). An INLINE skill has none
 //     of them and is not a launch; it stays a plain tool row.
-//   - Claude `SendMessage` background carrier — the §E6 resume rebind.
+//   - Claude `SendMessage` background carrier: the §E6 resume rebind.
 //     The parser marks the resuming tool_use backgrounded and triage
 //     stamps the rebound `task_id` on it, so "backgrounded SendMessage
 //     carrying a task id" is the carrier and nothing else is. A carrier
 //     is the round's LIFECYCLE row only: the round's rows stay parented
 //     to the original launch, which `agentScopeRootId` resolves from
 //     `meta.transcript_root_id`.
-//   - Codex `spawn_agent` (normalized to `toolName=collab_agent`) — child
+//   - Codex `spawn_agent` (normalized to `toolName=collab_agent`): child
 //     threads, always asynchronous.
 //
 // `ctx.hasChildren` is supplied by the caller because only the caller
@@ -131,7 +131,7 @@ export function agentPathLabel(agentPath: string): string {
 }
 
 /**
- * `name [qualifier]` — but only when the two actually differ. The
+ * `name [qualifier]`, but only when the two actually differ. The
  * qualifier is the V2 task name or the V1 role; "reviewer [reviewer]" is
  * noise that also costs the row its truncation budget. Matched
  * case-insensitively: the nickname is free-form text, the qualifier a slug.
@@ -295,7 +295,7 @@ export interface SubagentLaunchInfo {
   kind: SubagentLaunchKind;
   provider: 'claude' | 'codex' | 'agy';
   /**
-   * The launch runs asynchronously — the main turn is not blocked on it.
+   * The launch runs asynchronously: the main turn is not blocked on it.
    * Codex children are always async; a Claude agent is async when the CLI
    * stamped `is_background` (an explicit `run_in_background`, the §E5
    * async ack, or a mid-flight `background_tasks` control_request).
@@ -324,8 +324,31 @@ export interface SubagentLaunchContext {
 }
 
 /**
+ * The provider whose `Agent`/`Task` wire a Claude-shaped launch speaks.
+ * Antigravity normalizes its subagents onto the same tool names: its rows
+ * carry `meta.provider`, and older ones only the thread's provider.
+ */
+export function agentToolProvider(
+  threadProvider: string | undefined,
+  meta: Record<string, unknown> | null,
+): 'claude' | 'agy' {
+  return threadProvider === 'agy' || meta?.provider === 'agy' ? 'agy' : 'claude';
+}
+
+/**
+ * The provider a subagent card reads its launch as: Antigravity's on an
+ * Antigravity thread, else the launch's own, else Claude's.
+ */
+export function subagentProvider(
+  threadProvider: string | undefined,
+  launch: SubagentLaunchInfo | null,
+): SubagentLaunchInfo['provider'] {
+  return threadProvider === 'agy' ? 'agy' : (launch?.provider ?? 'claude');
+}
+
+/**
  * Context for callers with no loaded rows to offer (a single row read in
- * isolation — a tray entry, a background-section entry). Forked skills
+ * isolation: a tray entry, a background-section entry). Forked skills
  * then rest on their two meta signals, which is exactly the cold-thread
  * case those surfaces are in anyway.
  */
@@ -374,7 +397,7 @@ export function subagentDescendantCountFromMeta(
 }
 
 /**
- * Cheap tool-name prefilter — a strict SUPERSET of `subagentLaunchInfo`,
+ * Cheap tool-name prefilter: a strict SUPERSET of `subagentLaunchInfo`,
  * parsing no meta. Used by the grouping pass's no-signal fast path, which
  * only has to be conservative: a false positive costs one grouping walk,
  * a false negative would render a launch as a leaf.
@@ -401,14 +424,14 @@ function trimmedInputString(
 }
 
 /**
- * Structural fork detection (claude-wire.md §E9) — "did this Skill fork"
+ * Structural fork detection (claude-wire.md §E9): "did this Skill fork"
  * is answered by attribution and by the completion's `status:"forked"`,
  * never by a skill-name list. Four signals, checked cheapest first:
  *
  *  1. a loaded row is attributed to the Skill tool_use;
- *  2. `meta.task_type: "local_agent"` — the fork's own task, which its
+ *  2. `meta.task_type: "local_agent"`, the fork's own task, which its
  *     `system/task_started` stamps before any child row exists;
- *  3. `meta.skillFork` — what the parser stamps from the fork's
+ *  3. `meta.skillFork`, what the parser stamps from the fork's
  *     completion (`{agentId, commandName}`), which survives on the launch
  *     row because triage merges completion meta into it;
  *  4. the backend's descendant-count decoration, stamped on history loads
@@ -450,7 +473,7 @@ function forkedSkillName(item: Item): string {
  * A §E6 resume carrier: the `SendMessage` tool_use Claude rebound an idle
  * async agent's task onto. The parser marks it backgrounded and triage
  * stamps the rebound `task_id`, so "backgrounded SendMessage carrying a
- * task id" is the carrier and nothing else is — an ordinary SendMessage
+ * task id" is the carrier and nothing else is; an ordinary SendMessage
  * (a cross-session peer message) is neither and stays a plain tool row.
  */
 export function isClaudeResumeCarrierItem(item: Item): boolean {
@@ -463,7 +486,7 @@ export function isClaudeResumeCarrierItem(item: Item): boolean {
 /**
  * The ORIGINAL launch a resume carrier's round belongs to, or '' for
  * every other row (claude-wire.md §E6). Claude parents a resumed round's
- * rows — tool calls, prose, nested launches, background Bash — to the
+ * rows (tool calls, prose, nested launches, background Bash) to the
  * launch that STARTED the agent, in every round; only the task
  * LIFECYCLE (progress ticks, the terminal, Stop) rebinds onto the
  * carrier. Triage stamps the original's id as `meta.transcript_root_id`,
@@ -481,7 +504,7 @@ export function claudeResumeTranscriptRootId(item: Item): string {
 /**
  * THE agent-scope resolver: the id whose SUBTREE is this launch's
  * transcript. Every surface that opens or hydrates an agent scope goes
- * through it — the row door, the card, the tray, the pane — so a resumed
+ * through it (the row door, the card, the tray, the pane), so a resumed
  * agent's pane, hydration and breadcrumb all land on the one row the
  * rounds are parented to. Identity (name, description, model) stays with
  * whatever row the caller was looking at; only the SCOPE moves.
@@ -507,7 +530,7 @@ export interface ClaudeResumeCarrierIdentity {
   /** Higher tiers the sender may have been at instead of `effort`. */
   effortAlternatives: string[];
   /**
-   * The one-line task beside the name — the original launch description.
+   * The one-line task beside the name: the original launch description.
    * Empty when the description already IS the name (no `subagent_type`
    * stamp), so a card never renders the same line twice.
    */
@@ -555,7 +578,7 @@ export function claudeResumeCarrierIdentity(item: Item): ClaudeResumeCarrierIden
 }
 
 /**
- * Whether a launch runs DETACHED from the main turn — stamped at launch
+ * Whether a launch runs DETACHED from the main turn, stamped at launch
  * (the §E5 async ack, an explicit `run_in_background`, a Codex spawn, a
  * SendMessage resume carrier) or mid-flight (the background button /
  * Ctrl+B, which triage stamps on the launch row as
@@ -563,7 +586,7 @@ export function claudeResumeCarrierIdentity(item: Item): ClaudeResumeCarrierIden
  *
  * The one rule the card and the grouping share for "does this launch keep
  * its pre-card launch row?": a detached launch's row never changes after
- * the spawn (the tray invariant — it stays `running` forever and its
+ * the spawn (the tray invariant: it stays `running` forever and its
  * outcome lands on a separate `complete:<id>` sibling), so it is never a
  * group. A Claude detached launch's card sits at its completion point
  * (`SubagentGroupNode.anchor`); a Codex spawn has no card.
@@ -577,7 +600,7 @@ export function launchRunsDetached(
 
 /**
  * THE launch predicate. Returns null for every row that does not anchor a
- * subagent — including an inline (non-forking) `Skill` and a
+ * subagent, including an inline (non-forking) `Skill` and a
  * `SendMessage` that is just a message.
  */
 export function subagentLaunchInfo(
@@ -590,10 +613,7 @@ export function subagentLaunchInfo(
   if (toolName === 'Agent' || toolName === 'Task') {
     const input = readClaudeSubagentInputFromStrings(item.payloadMeta, item.meta);
     const agentType = trimmedInputString(input, 'subagent_type');
-    const provider: 'claude' | 'agy' =
-      ctx.threadProvider === 'agy' || parseJsonObject(item.meta)?.provider === 'agy'
-        ? 'agy'
-        : 'claude';
+    const provider = agentToolProvider(ctx.threadProvider, parseJsonObject(item.meta));
     return {
       kind: 'agent',
       provider,
@@ -622,10 +642,7 @@ export function subagentLaunchInfo(
     // task id; an ordinary SendMessage is neither.
     if (!isClaudeResumeCarrierItem(item)) return null;
     const identity = claudeResumeCarrierIdentity(item);
-    const provider: 'claude' | 'agy' =
-      ctx.threadProvider === 'agy' || parseJsonObject(item.meta)?.provider === 'agy'
-        ? 'agy'
-        : 'claude';
+    const provider = agentToolProvider(ctx.threadProvider, parseJsonObject(item.meta));
     return {
       kind: 'agent',
       provider,
@@ -683,7 +700,7 @@ export function isCodexAgentLaunchItem(item: Item): boolean {
  * the launch's completion record (`payloadMeta.preview`, the first 240
  * chars of the answer). A settled agent's conclusion is what a reader
  * wants on the collapsed row, not its last progress beat. The rule is the
- * same for both providers (ruling 2026-09-10): a Codex completion is
+ * same for both providers: a Codex completion is
  * written when the child's FINAL_ANSWER lands and carries it as payload;
  * a Claude background agent's completion carries the `output_file`
  * report (`notification_output_loaded`), and only then, so the ack a
@@ -718,7 +735,7 @@ export function completionAnswerPreview(
  * The one-line task description a Codex spawn shows beside its label.
  *
  * Codex-shaped on purpose, so a spawn never reads the CLAUDE input keys
- * by coincidence — `description` there is returned untruncated, and
+ * by coincidence: `description` there is returned untruncated, and
  * Codex growing a key by that name would put an unclamped string on the
  * row.
  *

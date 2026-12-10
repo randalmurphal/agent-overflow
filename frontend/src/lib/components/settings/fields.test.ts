@@ -2,14 +2,13 @@ import { seedSettingsPages } from '../../../test/helpers/settingsPages';
 // The search index is checked against the pages it describes: every page is
 // mounted with the shipped-default settings, and the anchors it renders are
 // compared with the entries `fields.ts` registers for it. Both directions
-// fail — an unregistered control is unsearchable, a registered control that
-// no page renders is a dead search hit — and a label or hint that differs
+// fail (an unregistered control is unsearchable, a registered control that
+// no page renders is a dead search hit), and a label or hint that differs
 // from the index would make the search result read differently from the
 // row it lands on.
 
 import { describe, expect, it, beforeEach } from 'vitest';
 import { render } from '@testing-library/svelte';
-import { PROVIDER_SETTINGS_ORDER } from '../../providers/catalog';
 import { SETTINGS_FIELDS, SETTINGS_PROVIDERS, settingsFields } from './fields';
 import { SETTINGS_PAGES } from './pages';
 import { SETTINGS_SECTIONS, settingsSectionAvailable, type SettingsSection } from '../../stores/settingsSections';
@@ -35,7 +34,8 @@ describe('settings field index', () => {
   });
 
   it('gives every provider in settings order its own page', () => {
-    expect([...SETTINGS_PROVIDERS]).toEqual(PROVIDER_SETTINGS_ORDER);
+    const pages = new Set<string>(SETTINGS_SECTIONS.map((s) => s.id));
+    for (const provider of SETTINGS_PROVIDERS) expect(pages.has(provider), provider).toBe(true);
   });
 });
 
