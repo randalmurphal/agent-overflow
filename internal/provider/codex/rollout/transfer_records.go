@@ -229,6 +229,22 @@ func (r *transferRecords) collabResult(text string) (string, error) {
 	return string(data), err
 }
 
+// transferStop is a visitor's signal that ends a walkTransferRecords walk
+// early. It is not a failure; the caller tests for it with errors.Is.
+type transferStop string
+
+func (s transferStop) Error() string { return string(s) }
+
+// joinWalkClose adds a close failure to a walk's result. The failure replaces
+// a visitor's stop, so a caller that accepts the stop never drops it.
+func joinWalkClose(err, closeErr error) error {
+	var stop transferStop
+	if closeErr != nil && errors.As(err, &stop) {
+		return closeErr
+	}
+	return errors.Join(err, closeErr)
+}
+
 // walkTransferRecords refuses partial/oversized records instead of silently
 // dropping native history. Limits apply to decoded bytes, including zstd input.
 func walkTransferRecords(ctx context.Context, source transferfiles.Source, visit func(scanLine) error) (err error) {
@@ -236,12 +252,12 @@ func walkTransferRecords(ctx context.Context, source transferfiles.Source, visit
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, root.Close()) }()
+	defer func() { err = joinWalkClose(err, root.Close()) }()
 	file, err := root.Open(filepath.FromSlash(source.Path))
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, file.Close()) }()
+	defer func() { err = joinWalkClose(err, file.Close()) }()
 	var reader io.Reader = file
 	if strings.HasSuffix(source.Path, ".zst") {
 		decoder, err := zstd.NewReader(file, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(64<<20))

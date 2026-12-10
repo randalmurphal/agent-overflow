@@ -16,7 +16,7 @@ import (
 	"agent-overflow/internal/transferfiles"
 )
 
-var errTransferHistoryBoundary = errors.New("codex transfer: reached history boundary")
+const errTransferHistoryBoundary = transferStop("codex transfer: reached history boundary")
 
 // FlattenTransferFiles makes each executable paginated session self-contained.
 // A fresh native home can resume context from history_base files but does not
@@ -207,7 +207,7 @@ func flattenedTransferBoundary(ctx context.Context, source transferfiles.Source,
 		return 0, nil
 	}
 	boundary, seen := uint64(1), uint64(0) // the new standalone header
-	stop := errors.New("codex transfer: found subagent boundary")
+	const stop = transferStop("codex transfer: found subagent boundary")
 	err := walkTransferVisibleHistory(ctx, source, index, nil, 0, readBytes, func(line scanLine) error {
 		var row struct {
 			Ordinal uint64 `json:"ordinal"`

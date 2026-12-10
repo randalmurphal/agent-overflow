@@ -100,9 +100,9 @@ func Parse(ctx context.Context, opts ParseOptions) (_ ParseResult, err error) {
 
 	file := opts.File
 	if file == nil {
-		opened, err := os.Open(opts.Path)
-		if err != nil {
-			return ParseResult{}, fmt.Errorf("rollout: open %s: %w", opts.Path, err)
+		opened, openErr := os.Open(opts.Path)
+		if openErr != nil {
+			return ParseResult{}, fmt.Errorf("rollout: open %s: %w", opts.Path, openErr)
 		}
 		defer func() { err = errors.Join(err, opened.Close()) }()
 		file = opened
