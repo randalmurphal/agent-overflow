@@ -1007,3 +1007,27 @@ func TestSidebarToggleBindsModBAndYieldsToTerminalFocus(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupJumpBindsModGAndYieldsToTerminalFocus(t *testing.T) {
+	var found int
+	for _, b := range Defaults {
+		if b.Command != "thread.jump.group" {
+			continue
+		}
+		found++
+		if b.Key != "mod+g" {
+			t.Errorf("thread.jump.group key = %q, want %q", b.Key, "mod+g")
+		}
+		if b.When != "!terminalFocus && !paletteOpen && !anyModalOpen" {
+			t.Errorf("thread.jump.group when = %q, want %q", b.When, "!terminalFocus && !paletteOpen && !anyModalOpen")
+		}
+	}
+	if found != 1 {
+		t.Fatalf("Defaults bind thread.jump.group %d times, want exactly 1", found)
+	}
+	for _, b := range Defaults {
+		if b.Key == "mod+g" && b.Command != "thread.jump.group" {
+			t.Errorf("mod+g is also bound to %q (when %q)", b.Command, b.When)
+		}
+	}
+}

@@ -9,6 +9,7 @@
 // and is checked on desktop.
 import type { Locator, Page } from '@playwright/test';
 import { test, expect } from './fixtures.js';
+import { expandActivityRunsFor, expandActivityRunsUntil } from './activity-run-helpers.js';
 import { captureAgentMessageInView as keep } from './wake-rows-helpers.js';
 import { timelineOf } from './timeline-follow-helpers.js';
 import { expectUncovered, showTextUncovered } from './standing-agent-home-contents-helpers.js';
@@ -31,11 +32,6 @@ import {
   runReplyMidWork,
   seedInbox,
 } from './agent-message-rows-helpers.js';
-
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 const openThread = async (page: Page, title: string) => {
   if ((await page.locator('html').getAttribute('data-compact-screen')) === 'thread') {
@@ -68,6 +64,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await flow.settled();
 
     const request = agentRow(page, 'request');
+    await expandActivityRunsFor(page, request, { compact: true });
     await expect(request.getByTestId('agent-message-sender')).toHaveText(LEAD);
     await expect(request.getByTestId('agent-message-first-line')).toHaveText(REQUEST);
     await expectUncovered(request.getByTestId('agent-message-toggle'));
@@ -79,6 +76,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect(page.getByTestId('chat-header-title')).toHaveText(LEAD);
 
     const reply = agentRow(page, 'reply');
+    await expandActivityRunsFor(page, reply, { compact: true });
     await expect(reply.getByTestId('agent-message-sender')).toHaveText(BUSY);
     await expect(reply.getByTestId('agent-message-first-line')).toHaveText(REPLY);
     await expect(agentRow(page, 'finished').getByTestId('agent-message-sender')).toHaveText(AUDIT);
@@ -90,6 +88,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await agentRow(page, 'finished').getByTestId('agent-message-sender').tap();
     await expect(page.getByTestId('chat-header-title')).toHaveText(AUDIT);
     const spawn = agentRow(page, 'spawn');
+    await expandActivityRunsFor(page, spawn, { compact: true });
     await expect(spawn.getByTestId('agent-message-first-line')).toHaveText(SPAWN_PROMPT);
     await expect(page.getByTestId('user-message-bubble')).toHaveCount(0);
     await keep(timelineOf(spawn), `compact-${provider}-spawn-collapsed.png`, spawn);
@@ -102,6 +101,11 @@ for (const provider of ['claude', 'codex'] as const) {
     await harness.open(page);
     await openThread(page, INBOX);
     await expect(page.getByTestId('user-message-bubble')).toHaveCount(2);
+    await expandActivityRunsUntil(
+      page,
+      () => expect(page.getByTestId('agent-message-row')).toHaveCount(rows.length, { timeout: 1_000 }),
+      { compact: true },
+    );
     for (const row of rows) {
       const locator = agentRow(page, row.kind);
       await expect(locator.getByTestId('agent-message-kind')).toHaveText(row.label);
@@ -141,8 +145,6 @@ for (const provider of ['claude', 'codex'] as const) {
 
   test(`compact ${provider}: a lone reply's run names it collapsed and opens with taps`, async ({ harness, page }) => {
     test.setTimeout(180_000);
-    // Settings outlive a test in the worker; this one is about the collapsed shape.
-    await harness.rpc('UpdateSettings', { activityRunDefault: 'collapsed' });
     await runLoneReply(harness, provider, `camr-lone-${provider}`);
     await harness.open(page);
     await openThread(page, REVIEW_LEAD);

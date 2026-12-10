@@ -543,10 +543,10 @@ A deliberate change to a run's height goes through
 `PaneScrollController.preserveViewportBottom` (`timelineWindowAnchor.svelte.ts`,
 the same module as the prune transaction, reached via
 `withViewportBottomHeld`). Today that is every activity-run collapse or
-expand: the ones the reader asked for (a toggle, the header's collapse-all)
+expand: the ones the reader asked for (a run toggle)
 and the auto-collapse gate's batched off-screen releases. The hold is not a
 call-site convention. It lives inside the registry's own mutators
-(`ThreadActivityRuns.setCollapsed` / `setAllCollapsed` /
+(`ThreadActivityRuns.setCollapsed` /
 `releaseOpenedLive`), so a new caller cannot forget it and must not wrap a
 hold of its own. The one hold-free write is `expandForReveal`, reachable
 only through `revealActivityRunItem`: the jump owns the viewport, and a

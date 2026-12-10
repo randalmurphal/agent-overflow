@@ -14,7 +14,7 @@ export type ActivityRunRegistry = ReturnType<typeof createThreadActivityRuns>;
 
 export function registry(
   overrides: {
-    defaultCollapsed?: boolean;
+    openLive?: boolean;
     windowRows?: number;
     /**
      * Default null: `withViewportBottomHeld` falls back to running the change
@@ -45,7 +45,7 @@ export function registry(
 ): ActivityRunRegistry {
   return createThreadActivityRuns({
     activityRunRule: overrides.activityRunRule ?? (() => MEMBERS_ON_SIGHT_RULE),
-    defaultCollapsed: () => overrides.defaultCollapsed ?? false,
+    openLive: () => overrides.openLive ?? true,
     windowRows: () => overrides.windowRows ?? 30,
     windowVerified: overrides.windowVerified ?? (() => true),
     scrollController: () => overrides.scrollController ?? null,

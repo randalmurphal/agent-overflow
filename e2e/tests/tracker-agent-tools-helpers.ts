@@ -11,6 +11,7 @@ import type { HarnessApp } from '../src/harness.js';
 import type { SeedResult } from './fixtures.js';
 import { setScenario, threadToolsScenario, type ProviderName } from './thread-tools-helpers.js';
 import { connectFakeJiraBoard } from './tracker-helpers.js';
+import { expandActivityRuns as expandSharedActivityRuns } from './activity-run-helpers.js';
 
 export const TRACKER_TOOLS_SERVER = 'ao-tracker-tools';
 export const TICKETS_TITLE = 'Ticket reader';
@@ -95,12 +96,8 @@ export async function openTicketReader(harness: HarnessApp, page: Page): Promise
 
 /** Expands every activity run the open thread shows, once the first shows. */
 export async function expandActivityRuns(page: Page): Promise<void> {
-  const runs = page.getByTestId('activity-run');
-  await expect(runs.first()).toBeAttached({ timeout: 30_000 });
-  for (let index = 0; index < (await runs.count()); index++) {
-    const run = runs.nth(index);
-    if ((await run.getAttribute('data-collapsed')) === 'true') await run.getByTestId('activity-run-header').click();
-  }
+  await expect(page.getByTestId('activity-run').first()).toBeVisible({ timeout: 30_000 });
+  await expandSharedActivityRuns(page);
 }
 
 /** What each row's result says once open, by row. */

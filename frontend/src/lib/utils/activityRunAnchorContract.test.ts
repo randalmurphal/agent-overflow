@@ -137,7 +137,7 @@ function capturingIdentity(): {
 } {
   const real = createThreadActivityRuns({
     activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-    defaultCollapsed: () => false,
+    openLive: () => true,
     windowRows: () => 30,
     windowVerified: () => true,
     scrollController: () => null,

@@ -22,6 +22,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test, expect, type HarnessMockEvent, type SeedResult } from './fixtures.js';
 import type { HarnessApp } from '../src/harness.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { sessionConfigs } from './workflows-helpers.js';
 import {
   CODEX_STEER_NOT_STEERABLE,
@@ -45,9 +46,8 @@ import {
 } from './thread-tools-helpers.js';
 
 test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows (inside activity runs) and list
-  // all 17 thread tools including the assistants-only tools.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded', assistantsEnabled: true });
+  // List all 17 thread tools including the assistants-only tools.
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
 });
 
 const TOOL_NAMES = [
@@ -614,9 +614,11 @@ test('thread_spawn opens a visible thread, delivers the prompt with its footer a
     page.getByTestId('thread-row-title').filter({ hasText: title }).first();
   await sidebarRow('Launcher audit').click();
   const prompt = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="spawn"]');
+  await expandActivityRunsFor(page, prompt);
   await expect(prompt.getByTestId('agent-message-sender')).toHaveText('Spawn caller');
   await sidebarRow('Spawn caller').click();
   const answer = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="finished"]');
+  await expandActivityRunsFor(page, answer);
   await expect(answer.getByTestId('agent-message-sender')).toHaveText('Launcher audit');
 });
 

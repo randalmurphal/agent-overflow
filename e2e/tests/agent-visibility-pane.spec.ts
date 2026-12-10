@@ -17,6 +17,7 @@
 // ack and backgrounds the launch — which is the wire's rule, not a bug, but
 // it would make this a background scenario by accident.
 import { test, expect } from './fixtures.js';
+import { expandActivityRuns } from './activity-run-helpers.js';
 import {
   RESULT_LINE,
   claudeScenario,
@@ -35,12 +36,6 @@ const THINKING = 'Deciding which files matter first.';
 const INTERMEDIATE = 'Intermediate note: starting with the parser.';
 const SURVEY_FINAL = 'Survey complete: no drift.';
 const PROBE_NOTE = 'Probe note: the grammar looks stable.';
-
-test.beforeEach(async ({ harness }) => {
-  // These specs exercise card and pane contents, not the shipped collapse
-  // preference. Keep their transcript fixtures open explicitly.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 /** localStorage key this context's appStorage bucket lives under. */
 const APP_STORAGE_BUCKET_KEY = 'agent-overflow:uistate:bucket';
@@ -132,8 +127,9 @@ test('an agent card opens as a scoped, read-only thread view that survives reloa
   await expect(pane.getByTestId('agent-pane-breadcrumb-current')).toHaveText('Surveyor');
 
   const paneTimeline = pane.getByTestId('agent-pane-timeline');
-  await expect(paneTimeline.getByTestId('thinking-toggle')).toHaveCount(1);
   await expect(paneTimeline.getByText(INTERMEDIATE)).toBeVisible();
+  await expandActivityRuns(paneTimeline);
+  await expect(paneTimeline.getByTestId('thinking-toggle')).toHaveCount(1);
   await expect(paneTimeline.getByText(SURVEY_FINAL)).toBeVisible();
 
   // Read-only by construction (Q20): a composer-shaped shell that is not a
@@ -213,6 +209,8 @@ test(
     await expect(pane.getByLabel('Orphan Subagent Item')).toHaveCount(0);
 
     // Consequence 2: the nested launch is a card with a descend control.
+    await expect(paneTimeline.getByText(INTERMEDIATE)).toBeVisible();
+    await expandActivityRuns(paneTimeline);
     const childCard = paneTimeline.getByTestId('subagent-group').first();
     await expect(childCard.getByTestId('subagent-group-label')).toContainText('Prober');
     await childCard.getByTestId('subagent-group-open-pane').first().click();

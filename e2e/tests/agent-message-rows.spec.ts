@@ -25,6 +25,7 @@
 // kind, sender and first line.
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
+import { expandActivityRuns, expandActivityRunsFor, expandActivityRunsUntil } from './activity-run-helpers.js';
 import { captureAgentMessage, captureAgentMessageInView as keep } from './wake-rows-helpers.js';
 import { timelineOf } from './timeline-follow-helpers.js';
 import {
@@ -63,11 +64,6 @@ import {
   seedRemoteDigest,
   wakeMeta,
 } from './agent-message-rows-helpers.js';
-
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 const openThread = async (page: Page, title: string) => {
   await page.getByTestId('thread-row-title').filter({ hasText: title }).first().click();
@@ -117,6 +113,7 @@ for (const provider of ['claude', 'codex'] as const) {
 
     // The busy thread: two person messages, one request from the lead.
     const request = agentRow(page, 'request');
+    await expandActivityRunsFor(page, request);
     await expect(request).toHaveCount(1);
     await expect(request.getByTestId('agent-message-kind')).toHaveText('Send');
     await expect(request.getByTestId('agent-message-sender')).toHaveText(LEAD);
@@ -144,7 +141,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await expect(page.getByTestId('user-message-bubble').first()).toContainText(LEAD_ASK);
     await expect(page.getByTestId('user-message-bubble').last()).toContainText(FOLLOW_UP);
     await expect(ticks(page)).toHaveCount(2);
-    await expect(agentRows(page)).toHaveCount(2);
+    await expandActivityRunsUntil(page, () => expect(agentRows(page)).toHaveCount(2, { timeout: 1_000 }));
     const finished = agentRow(page, 'finished');
     await expect(finished.getByTestId('agent-message-sender')).toHaveText(AUDIT);
     await expect(finished.getByTestId('agent-message-first-line')).toHaveText(AUDIT_ANSWER);
@@ -172,6 +169,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await agentRow(page, 'finished').getByTestId('agent-message-sender').click();
     await expect(page.getByTestId('chat-header-title').filter({ hasText: AUDIT })).toBeVisible();
     const spawn = agentRow(page, 'spawn');
+    await expandActivityRunsFor(page, spawn);
     await expect(spawn.getByTestId('agent-message-kind')).toHaveText('Spawn');
     await expect(spawn.getByTestId('agent-message-sender')).toHaveText(LEAD);
     await expect(spawn.getByTestId('agent-message-first-line')).toHaveText(SPAWN_PROMPT);
@@ -198,7 +196,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await openThread(page, INBOX);
 
     await expect(page.getByTestId('user-message-bubble')).toHaveCount(2);
-    await expect(agentRows(page)).toHaveCount(rows.length);
+    await expandActivityRunsUntil(page, () => expect(agentRows(page)).toHaveCount(rows.length, { timeout: 1_000 }));
     for (const row of rows) {
       const locator = agentRow(page, row.kind);
       await expect(locator.getByTestId('agent-message-kind')).toHaveText(row.label);
@@ -289,8 +287,6 @@ for (const provider of ['claude', 'codex'] as const) {
 
   test(`${provider}: a lone reply is an activity run whose collapsed header names it`, async ({ harness, page }) => {
     test.setTimeout(180_000);
-    // Settings outlive a test in the worker; this one is about the collapsed shape.
-    await harness.rpc('UpdateSettings', { activityRunDefault: 'collapsed' });
     await runLoneReply(harness, provider, `amr-lone-${provider}`);
     await harness.open(page);
     await openThread(page, REVIEW_LEAD);
@@ -359,6 +355,7 @@ test('the navigator leaves agent messages out of history it has not loaded', asy
   await expect(ticks(page)).toHaveCount(161);
   await page.getByTestId('message-nav-rail').getByRole('button', { name: 'Jump to first message', exact: true }).click();
   await expect(scroller.getByText('Rail question 0', { exact: true })).toBeInViewport();
+  await expandActivityRuns(page);
   await expect(agentRows(page).first()).toBeAttached();
   await expect(ticks(page)).toHaveCount(161);
 });
@@ -376,17 +373,18 @@ test('claude: a waiting request is not listed as the person\'s queued message', 
   // already shows in the timeline as the agent's row.
   await expect(preview.filter({ hasText: OWN_QUEUED })).toHaveCount(1);
   await expect(preview.filter({ hasText: QUEUED_REQUEST })).toHaveCount(0);
+  await expandActivityRunsFor(page, agentRow(page, 'request'));
   await expect(agentRow(page, 'request').getByTestId('agent-message-first-line')).toHaveText(QUEUED_REQUEST);
   await keep(timelineOf(agentRow(page, 'request')), 'claude-queue-preview.png', page.getByTestId('send-queue-preview'));
   await queued.release();
   await expect(preview).toHaveCount(0, { timeout: 30_000 });
+  await expandActivityRunsFor(page, agentRow(page, 'request'));
   await expect(agentRow(page, 'request')).toHaveCount(1);
 });
 
 test('claude: a remote job\'s completion is the app\'s report, not the person\'s message', async ({ pairedHarness, page }) => {
   test.setTimeout(240_000);
   const harness = pairedHarness.home;
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
   const queued = await runRemoteCompletion(pairedHarness, 'amr-remote');
   await harness.open(page);
   await openThread(page, BUILDER);
@@ -400,6 +398,7 @@ test('claude: a remote job\'s completion is the app\'s report, not the person\'s
   await expect(preview.filter({ hasText: OWN_QUEUED })).toHaveCount(1);
   await expect(preview).toHaveCount(1);
   const job = agentRow(page, 'job');
+  await expandActivityRunsFor(page, job);
   await expect(job.getByTestId('agent-message-kind')).toHaveText('Job');
   await expect(job.getByTestId('agent-message-sender')).toHaveText('nightly build on Build box');
   await expect(job.getByTestId('agent-message-first-line')).toHaveText('succeeded; exit code: 0');
@@ -411,6 +410,7 @@ test('claude: a remote job\'s completion is the app\'s report, not the person\'s
   // between them is not one.
   await expect(page.getByTestId('user-message-bubble')).toHaveCount(2);
   await expect(page.getByTestId('user-message-bubble').filter({ hasText: BUILD_ASK })).toHaveCount(1);
+  await expandActivityRunsFor(page, job);
   await expect(job).toHaveCount(1);
   await expect(ticks(page)).toHaveCount(2);
   const body = await expand(job);
@@ -431,11 +431,11 @@ test('claude: a remote job\'s completion is the app\'s report, not the person\'s
 test("claude: a digest opens a thread it answers for on a paired computer", async ({ pairedHarness, page }) => {
   test.setTimeout(240_000);
   const harness = pairedHarness.home;
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
   await seedRemoteDigest(pairedHarness, 'amr-digest');
   await harness.open(page);
   await openThread(page, DIGEST_INBOX);
   const digest = agentRow(page, 'reply');
+  await expandActivityRunsFor(page, digest);
   await expect(digest.getByTestId('agent-message-sender')).toHaveText('2 threads');
   const body = await expand(digest);
   // The text names the remote thread by its computer's display name

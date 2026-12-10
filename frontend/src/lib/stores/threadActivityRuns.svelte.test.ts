@@ -12,26 +12,26 @@ import { pass, registry, rows } from '../../test/helpers/activityRuns';
 import { MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 
 describe('collapse state', () => {
-  it('follows the setting default until explicitly toggled', () => {
-    const runs = registry({ defaultCollapsed: true });
+  it('collapses historical runs by default until explicitly expanded', () => {
+    const runs = registry();
     const [run] = pass(runs, [['a']]);
 
     expect(run.collapsed).toBe(true);
   });
 
-  it('an explicit override wins over the setting default', () => {
-    const runs = registry({ defaultCollapsed: true });
+  it('an explicit override wins over the default', () => {
+    const runs = registry();
     const [run] = pass(runs, [['a']]);
     runs.setCollapsed(run.runId, false);
 
     expect(pass(runs, [['a']])[0].collapsed).toBe(false);
   });
 
-  it('an override survives a default flip in either direction', () => {
-    let collapsedDefault = false;
+  it('an explicit override survives toggling openLive in either direction', () => {
+    let openLive = true;
     const runs = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => collapsedDefault,
+      openLive: () => openLive,
       windowRows: () => 30,
       windowVerified: () => true,
       scrollController: () => null,
@@ -40,30 +40,115 @@ describe('collapse state', () => {
       pageShape: () => ({ inlinePreviews: true, runWindowRows: 5, maxBytes: 1024 }),
       mountRunMembers: () => {},
       windowBounds: () => ({ oldest: null, newest: null }),
-    reloadWindow: async () => {},
+      reloadWindow: async () => {},
       reportFetchFailure: () => {},
     });
     const [run] = pass(runs, [['a']]);
-    runs.setCollapsed(run.runId, true);
+    runs.setCollapsed(run.runId, false);
 
-    collapsedDefault = true;
+    openLive = false;
+    expect(pass(runs, [['a']])[0].collapsed).toBe(false);
+    openLive = true;
+    expect(pass(runs, [['a']])[0].collapsed).toBe(false);
+  });
+});
+
+describe('always-collapsed mode (openLive: false)', () => {
+  it('keeps live/tail runs closed and records no openedLive hold', () => {
+    const runs = registry({ openLive: false });
+    const [live] = pass(runs, [['a']], 'thread-1', 0);
+
+    expect(live.collapsed).toBe(true);
+    expect(runs.openedLiveRunIds()).toEqual([]);
+
+    // Settled afterwards, still collapsed and still no hold.
     expect(pass(runs, [['a']])[0].collapsed).toBe(true);
-    collapsedDefault = false;
-    expect(pass(runs, [['a']])[0].collapsed).toBe(true);
+    expect(runs.openedLiveRunIds()).toEqual([]);
   });
 
+  it('clears stale openedLive holds and inner position when switching to always-collapsed mid-session', () => {
+    let openLive = true;
+    const runs = createThreadActivityRuns({
+      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
+      openLive: () => openLive,
+      windowRows: () => 30,
+      windowVerified: () => true,
+      scrollController: () => null,
+      items: () => [],
+      threadId: () => null,
+      pageShape: () => ({ inlinePreviews: true, runWindowRows: 5, maxBytes: 1024 }),
+      mountRunMembers: () => {},
+      windowBounds: () => ({ oldest: null, newest: null }),
+      reloadWindow: async () => {},
+      reportFetchFailure: () => {},
+    });
+
+    // Run 1 opens live, then settles (held by openedLive); run 2 is live at tail.
+    const [first] = pass(runs, [rows(60)], 'thread-1', 0);
+    expect(first.collapsed).toBe(false);
+    runs.setWindowAnchor(first.runId, 'i10');
+    runs.saveScrollSnapshot(first.runId, { scrollTop: 240, escaped: true });
+
+    const [settledFirst, liveSecond] = pass(runs, [rows(60), ['b']], 'thread-1', 1);
+    expect(settledFirst.collapsed).toBe(false);
+    expect(liveSecond.collapsed).toBe(false);
+    expect(runs.openedLiveRunIds().sort()).toEqual([settledFirst.runId, liveSecond.runId].sort());
+
+    // Switch to always-collapsed: both close on the next pass, holds and inner position clear.
+    openLive = false;
+    const [closedFirst, closedSecond] = pass(runs, [rows(60), ['b']], 'thread-1', 1);
+    expect(closedFirst.collapsed).toBe(true);
+    expect(closedSecond.collapsed).toBe(true);
+    expect(runs.openedLiveRunIds()).toEqual([]);
+    expect(runs.scrollSnapshot(closedFirst.runId)).toBeNull();
+    expect(runs.windowAnchor(closedFirst.runId)).toBeNull();
+
+    // Toggling back to expanded must NOT pop the displaced run back open; only the active tail reopens.
+    openLive = true;
+    const [afterFirst, afterSecond] = pass(runs, [rows(60), ['b']], 'thread-1', 1);
+    expect(afterFirst.collapsed).toBe(true);
+    expect(afterSecond.collapsed).toBe(false);
+    expect(runs.openedLiveRunIds()).toEqual([afterSecond.runId]);
+  });
+
+  it('clears pending live admissions when switching to always-collapsed before projection', () => {
+    let openLive = true;
+    const item = makeItem({ id: 'tool', threadId: 'thread-1', kind: 'tool_call' });
+    const runs = createThreadActivityRuns({
+      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
+      openLive: () => openLive,
+      windowRows: () => 30,
+      windowVerified: () => true,
+      scrollController: () => null,
+      items: () => [item],
+      threadId: () => 'thread-1',
+      pageShape: () => ({ inlinePreviews: true, runWindowRows: 5, maxBytes: 1024 }),
+      mountRunMembers: () => {},
+      windowBounds: () => ({ oldest: null, newest: null }),
+      reloadWindow: async () => {},
+      reportFetchFailure: () => {},
+    });
+
+    runs.noteLiveAppend([item], undefined);
+    openLive = false;
+    expect(pass(runs, [['tool']])[0].collapsed).toBe(true);
+
+    // Switching back must not consume the dropped admission.
+    openLive = true;
+    expect(pass(runs, [['tool']])[0].collapsed).toBe(true);
+    expect(runs.openedLiveRunIds()).toEqual([]);
+  });
 });
 
 describe('collapse state while a run is still working', () => {
   it('renders open while live, and stays open once settled until released', () => {
-    // The defaults say how a run should SIT, and one still filling has not
-    // settled into anything yet — collapsing by default must not mean going
-    // blind to work that is still arriving. And losing the tail is NOT what
-    // closes it: snapping shut on the settle frame would remove a viewport of
-    // content in front of whoever watched it stream, so the open-because-live
-    // hold outlives liveness until the timeline's gate releases it off-screen
+    // Settled runs default to collapsed, while a live run opens so the reader
+    // can watch arriving work. Losing the tail is NOT what closes it: snapping
+    // shut on the settle frame would remove a viewport of content in front of
+    // whoever watched it stream, so the open-because-live hold outlives
+    // liveness until the timeline's gate releases it off-screen
     // (`releaseOpenedLive`).
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [live] = pass(runs, [['a']], 'thread-1', 0);
     expect(live.collapsed).toBe(false);
 
@@ -78,7 +163,7 @@ describe('collapse state while a run is still working', () => {
     // No pass ever resolved it open-because-live — a history load, or a
     // thread switch back — so there is no hold and nothing owed: nobody was
     // watching this run stream.
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
 
     expect(pass(runs, [['a']])[0].collapsed).toBe(true);
     expect(runs.openedLiveRunIds()).toEqual([]);
@@ -88,7 +173,7 @@ describe('collapse state while a run is still working', () => {
     // The click is about this run, right now. A collapse that waited for the run
     // to finish would leave the reader with nothing to show the click landed —
     // which is the entire visible effect of collapsing.
-    const runs = registry({ defaultCollapsed: false });
+    const runs = registry();
     const [run] = pass(runs, [['a']], 'thread-1', 0);
 
     runs.setCollapsed(run.runId, true);
@@ -100,31 +185,11 @@ describe('collapse state while a run is still working', () => {
   it('keeps an explicitly expanded run open once it settles', () => {
     // The other direction of the same rule: an answer about the run outlives
     // the liveness that would otherwise have decided for it.
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a']], 'thread-1', 0);
     runs.setCollapsed(run.runId, false);
 
     expect(pass(runs, [['a']])[0].collapsed).toBe(false);
-  });
-
-  it('is not closed by a bulk collapse, which is a default and not an answer', () => {
-    // `setAllCollapsed` sets the thread's default and DROPS per-run overrides
-    // (that is how a later flip reaches every run), so it is the same kind of
-    // fact as the setting: it governs runs that have settled. The one still
-    // working keeps showing its work — it re-records its open-because-live
-    // hold on the very next pass — and once it settles, the gate collapses it
-    // off-screen like any other held-open run.
-    const runs = registry({ defaultCollapsed: false });
-    pass(runs, [['a']], 'thread-1', 0);
-
-    runs.setAllCollapsed(true);
-
-    expect(pass(runs, [['a']], 'thread-1', 0)[0].collapsed).toBe(false);
-    const [settled] = pass(runs, [['a']]);
-    expect(settled.collapsed).toBe(false);
-
-    runs.releaseOpenedLive([settled.runId]);
-    expect(pass(runs, [['a']])[0].collapsed).toBe(true);
   });
 });
 
@@ -135,7 +200,7 @@ describe('the hold and an unverified window', () => {
   // written from the guess would keep a displaced run open after the sync
   // replaced the paint.
   it('renders the tail run open without recording a hold', () => {
-    const runs = registry({ defaultCollapsed: true, windowVerified: () => false });
+    const runs = registry({ windowVerified: () => false });
     const [tail] = pass(runs, [['a']], 'thread-1', 0);
 
     expect(tail.collapsed).toBe(false);
@@ -144,7 +209,7 @@ describe('the hold and an unverified window', () => {
 
   it('a run the sync displaces takes the defaults', () => {
     let verified = false;
-    const runs = registry({ defaultCollapsed: true, windowVerified: () => verified });
+    const runs = registry({ windowVerified: () => verified });
     pass(runs, [['a']], 'thread-1', 0);
 
     // The replacing page: prose after the run, a newer run at the tail.
@@ -157,7 +222,7 @@ describe('the hold and an unverified window', () => {
 
   it('records the hold on the first pass after verification', () => {
     let verified = false;
-    const runs = registry({ defaultCollapsed: true, windowVerified: () => verified });
+    const runs = registry({ windowVerified: () => verified });
     const [guess] = pass(runs, [['a']], 'thread-1', 0);
     expect(runs.openedLiveRunIds()).toEqual([]);
 
@@ -179,7 +244,7 @@ describe('the open-because-live hold', () => {
   it('lists held runs for the gate, including the one still live', () => {
     // The registry cannot know liveness, so it cannot filter the live run
     // out — the gate does, from `node.live`.
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a']], 'thread-1', 0);
 
     expect(runs.openedLiveRunIds()).toEqual([run.runId]);
@@ -192,7 +257,7 @@ describe('the open-because-live hold', () => {
   });
 
   it('release applies the default, forgets the inner position, and rebuilds', () => {
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a', 'b']], 'thread-1', 0);
     pass(runs, [['a', 'b']]);
     // Held open, so the clip is real and its position recordable.
@@ -209,31 +274,8 @@ describe('the open-because-live hold', () => {
     expect(pass(runs, [['a', 'b']])[0].collapsed).toBe(true);
   });
 
-  it('release under an expanded default changes nothing it would have to undo', () => {
-    // The run keeps rendering exactly as it was, so dropping its inner
-    // position would yank a still-open clip to its tail, and a revision bump
-    // would rebuild the projection to change nothing.
-    const overrides = { defaultCollapsed: false };
-    const runs = registry(overrides);
-    const [run] = pass(runs, [['a', 'b']], 'thread-1', 0);
-    pass(runs, [['a', 'b']]);
-    runs.saveScrollSnapshot(run.runId, { scrollTop: 240, escaped: true });
-    const before = runs.revision;
-
-    runs.releaseOpenedLive([run.runId]);
-
-    expect(runs.revision).toBe(before);
-    expect(runs.scrollSnapshot(run.runId)).toEqual({ scrollTop: 240, escaped: true });
-    expect(pass(runs, [['a', 'b']])[0].collapsed).toBe(false);
-    // Retired all the same: a later default flip treats this run like any
-    // other settled one instead of finding a years-old hold.
-    expect(runs.openedLiveRunIds()).toEqual([]);
-    overrides.defaultCollapsed = true;
-    expect(pass(runs, [['a', 'b']])[0].collapsed).toBe(true);
-  });
-
   it('release is idempotent and ignores a run that does not exist', () => {
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a']], 'thread-1', 0);
     pass(runs, [['a']]);
 
@@ -246,7 +288,7 @@ describe('the open-because-live hold', () => {
   });
 
   it('a reader collapse retires the hold, in both directions of the click', () => {
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a']], 'thread-1', 0);
     pass(runs, [['a']]);
 
@@ -260,22 +302,11 @@ describe('the open-because-live hold', () => {
     expect(pass(runs, [['a']])[0].collapsed).toBe(false);
   });
 
-  it('a bulk action retires every hold it can reach', () => {
-    const runs = registry({ defaultCollapsed: true });
-    pass(runs, [['a']], 'thread-1', 0);
-    pass(runs, [['a']]);
-
-    runs.setAllCollapsed(true);
-
-    expect(runs.openedLiveRunIds()).toEqual([]);
-    expect(pass(runs, [['a']])[0].collapsed).toBe(true);
-  });
-
   it('re-arms when a released run becomes live again', () => {
     // A completion pairing into a settled run can hand it the tail back. The
     // hold is not a one-shot: opening because live is the same commitment the
     // second time.
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a']], 'thread-1', 0);
     pass(runs, [['a']]);
     runs.releaseOpenedLive([run.runId]);
@@ -291,7 +322,7 @@ describe('the open-because-live hold', () => {
     // A run coming back from the archive mounts fresh rows nobody was
     // watching stream; holding it open would preserve a courtesy for a
     // reader who is no longer there.
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a', 'b']], 'thread-1', 0);
     pass(runs, [['a', 'b']]);
     // Something explicit so the sweep archives the entry at all.
@@ -305,77 +336,11 @@ describe('the open-because-live hold', () => {
   });
 });
 
-describe('collapsing all', () => {
-  it('reports the thread default the control renders from', () => {
-    const runs = registry({ defaultCollapsed: false });
-
-    expect(runs.bulkCollapsed).toBe(false);
-    runs.setAllCollapsed(true);
-    expect(runs.bulkCollapsed).toBe(true);
-  });
-
-  it('takes runs that had their own state with it, in both directions', () => {
-    const runs = registry({ defaultCollapsed: false });
-    const [kept, flipped] = pass(runs, [['a'], ['b']]);
-    runs.setCollapsed(flipped.runId, true);
-
-    runs.setAllCollapsed(true);
-    expect(pass(runs, [['a'], ['b']]).map((r) => r.collapsed)).toEqual([true, true]);
-
-    // And back: the override that said "collapsed" was dropped, not inverted,
-    // so it cannot survive to contradict the next bulk action either.
-    runs.setAllCollapsed(false);
-    expect(pass(runs, [['a'], ['b']]).map((r) => r.collapsed)).toEqual([false, false]);
-    expect(kept.runId).not.toBe(flipped.runId);
-  });
-
-  it('governs a run that does not exist yet', () => {
-    // Older history pages in after the action. A bulk state that only reached
-    // the runs loaded at the time would not be "all".
-    const runs = registry({ defaultCollapsed: false });
-    pass(runs, [['b']]);
-    runs.setAllCollapsed(true);
-
-    expect(pass(runs, [['b'], ['c']])[1].collapsed).toBe(true);
-  });
-
-  it('governs a run that comes back from the archive', () => {
-    const runs = registry({ defaultCollapsed: false });
-    const [run] = pass(runs, [['a']]);
-    // An explicit expand, archived when the run leaves the loaded window.
-    runs.setCollapsed(run.runId, false);
-    pass(runs, [['z']]);
-
-    runs.setAllCollapsed(true);
-
-    expect(pass(runs, [['a']])[0].collapsed).toBe(true);
-  });
-
-  it('leaves a single run free to disagree afterwards', () => {
-    const runs = registry({ defaultCollapsed: false });
-    const [run] = pass(runs, [['a'], ['b']]);
-    runs.setAllCollapsed(true);
-
-    runs.setCollapsed(run.runId, false);
-
-    expect(pass(runs, [['a'], ['b']]).map((r) => r.collapsed)).toEqual([false, true]);
-  });
-
-  it('is scoped to its thread', () => {
-    const runs = registry({ defaultCollapsed: false });
-    pass(runs, [['a']]);
-    runs.setAllCollapsed(true);
-
-    runs.clear();
-
-    expect(runs.bulkCollapsed).toBe(false);
-  });
-});
-
 describe('scroll snapshots', () => {
   it('round-trips through a simulated remount', () => {
     const runs = registry();
     const [run] = pass(runs, [['a', 'b']]);
+    runs.setCollapsed(run.runId, false);
 
     runs.saveScrollSnapshot(run.runId, { scrollTop: 240, escaped: true });
 
@@ -392,6 +357,7 @@ describe('scroll snapshots', () => {
   it('is dropped when the run collapses, so it reopens at its newest row', () => {
     const runs = registry();
     const [run] = pass(runs, [rows(60)]);
+    runs.setCollapsed(run.runId, false);
     runs.setWindowAnchor(run.runId, 'i10');
     runs.saveScrollSnapshot(run.runId, { scrollTop: 240, escaped: true });
 
@@ -411,6 +377,7 @@ describe('scroll snapshots', () => {
     // collapse-then-expand would reopen the run at its first row.
     const runs = registry();
     const [run] = pass(runs, [['a', 'b']]);
+    runs.setCollapsed(run.runId, false);
     runs.setCollapsed(run.runId, true);
 
     runs.saveScrollSnapshot(run.runId, { scrollTop: 0, escaped: false });
@@ -422,7 +389,7 @@ describe('scroll snapshots', () => {
     // Presence is recorded by `collapsedFor` itself — the resolution IS what
     // the row renders — so a run sitting collapsed under the defaults has no
     // clip to have produced this save, whoever claims otherwise.
-    const runs = registry({ defaultCollapsed: true });
+    const runs = registry();
     const [run] = pass(runs, [['a', 'b']]);
 
     runs.saveScrollSnapshot(run.runId, { scrollTop: 120, escaped: false });
@@ -445,6 +412,7 @@ describe('scroll snapshots', () => {
   it('survives the window edges that re-key a run', () => {
     const runs = registry();
     const [before] = pass(runs, [['b', 'c']]);
+    runs.setCollapsed(before.runId, false);
     runs.saveScrollSnapshot(before.runId, { scrollTop: 120, escaped: false });
 
     // Lazy paging prepends 'a'; the run keeps its id, so its scroll position
@@ -485,7 +453,7 @@ describe('mount window', () => {
     let windowRows = 30;
     const runs = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => false,
+      openLive: () => true,
       windowRows: () => windowRows,
       windowVerified: () => true,
       scrollController: () => null,
@@ -580,7 +548,7 @@ describe('mount window', () => {
     let windowRows = 30;
     const runs = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => false,
+      openLive: () => true,
       windowRows: () => windowRows,
       windowVerified: () => true,
       scrollController: () => null,
@@ -731,7 +699,7 @@ describe('entry lifecycle', () => {
     // `resolve` is the only thing that creates an entry. A stale call — a
     // click landing after the pass that swept its run, or a typo — must not
     // seed state for whichever run later mints that id.
-    runs.setCollapsed('r1', true);
+    runs.setCollapsed('r1', false);
     runs.saveScrollSnapshot('r1', { scrollTop: 400, escaped: true });
     runs.setWindowAnchor('r1', 'i40');
     // The one mutator that reports: a jump has a gesture to abandon, while a
@@ -743,7 +711,7 @@ describe('entry lifecycle', () => {
     const [run] = pass(runs, [rows(100)]);
 
     expect(run.runId).toBe('r1');
-    expect(run.collapsed).toBe(false);
+    expect(run.collapsed).toBe(true);
     expect(run.mountedFrom).toBe(90);
     expect(runs.windowAnchor('r1')).toBeNull();
     expect(runs.scrollSnapshot('r1')).toBeNull();
@@ -753,6 +721,7 @@ describe('entry lifecycle', () => {
   it('drops a snapshot saved after the registry was cleared', () => {
     const runs = registry();
     const [run] = pass(runs, [['a']]);
+    runs.setCollapsed(run.runId, false);
     runs.saveScrollSnapshot(run.runId, { scrollTop: 120, escaped: true });
 
     // The row tears down AFTER the thread switch cleared the registry. Its
@@ -774,7 +743,7 @@ describe('entry lifecycle', () => {
     // archive slot stays free for a run the user actually acted on.
     pass(runs, [['z']]);
 
-    expect(pass(runs, [['a']])[0].collapsed).toBe(false);
+    expect(pass(runs, [['a']])[0].collapsed).toBe(true);
   });
 
   // Pins the unchanged-membership fast path in `indexMembers`: identical
@@ -806,25 +775,23 @@ describe('entry lifecycle', () => {
 });
 
 describe('state across a sweep', () => {
-  // Deliberately two tests over one combined case: a collapsed run has no
-  // inner position by construction, so a single run carrying both a collapse
-  // override and a scroll snapshot is a state that cannot occur.
-  it('brings a collapsed run back collapsed', () => {
+  it('brings an expanded run back expanded', () => {
     const runs = registry();
     const [run] = pass(runs, [['a', 'b', 'c']]);
-    runs.setCollapsed(run.runId, true);
+    runs.setCollapsed(run.runId, false);
 
     // The live-window prune takes every item this run had.
     pass(runs, [['z']]);
     // Load-older brings them back.
     const [back] = pass(runs, [['a', 'b', 'c']]);
 
-    expect(back.collapsed).toBe(true);
+    expect(back.collapsed).toBe(false);
   });
 
   it('brings an expanded run back where the reader left it', () => {
     const runs = registry();
     const [run] = pass(runs, [['a', 'b', 'c']]);
+    runs.setCollapsed(run.runId, false);
     runs.saveScrollSnapshot(run.runId, { scrollTop: 240, escaped: true });
 
     pass(runs, [['z']]);
@@ -849,16 +816,17 @@ describe('state across a sweep', () => {
   ])('%s', (_name, back) => {
     const runs = registry();
     const [run] = pass(runs, [['a', 'b', 'c', 'd']]);
-    runs.setCollapsed(run.runId, true);
+    runs.setCollapsed(run.runId, false);
 
     pass(runs, [['z']]);
 
-    expect(pass(runs, [back])[0].collapsed).toBe(true);
+    expect(pass(runs, [back])[0].collapsed).toBe(false);
   });
 
   it('survives a thread switch and back', () => {
     const runs = registry({ windowRows: 30 });
     const [run] = pass(runs, [rows(50)]);
+    runs.setCollapsed(run.runId, false);
     runs.setMountWindow(run.runId, { rows: 12, startItemId: null });
     runs.saveScrollSnapshot(run.runId, { scrollTop: 90, escaped: true });
 
@@ -874,7 +842,7 @@ describe('state across a sweep', () => {
   it('does not hand one thread the state another thread archived', () => {
     const runs = registry();
     const [run] = pass(runs, [['think:0:0', 'think:0:1']]);
-    runs.setCollapsed(run.runId, true);
+    runs.setCollapsed(run.runId, false);
 
     // Item ids are unique only WITHIN a thread — the store's key is
     // (thread_id, item_id), and synthesized ids are deterministic per turn —
@@ -882,37 +850,37 @@ describe('state across a sweep', () => {
     // outgoing one just archived.
     runs.clear();
     const [other] = pass(runs, [['think:0:0', 'think:0:1']], 'thread-2');
-    expect(other.collapsed).toBe(false);
+    expect(other.collapsed).toBe(true);
 
     // And the thread it belongs to still finds it.
     runs.clear();
-    expect(pass(runs, [['think:0:0', 'think:0:1']])[0].collapsed).toBe(true);
+    expect(pass(runs, [['think:0:0', 'think:0:1']])[0].collapsed).toBe(false);
   });
 
   it('gives a revived run a live id, not the swept one', () => {
     const runs = registry();
     const [run] = pass(runs, [['a']]);
-    runs.setCollapsed(run.runId, true);
+    runs.setCollapsed(run.runId, false);
     pass(runs, [['z']]);
 
     const [back] = pass(runs, [['a']]);
 
     expect(back.runId).not.toBe(run.runId);
-    expect(back.collapsed).toBe(true);
+    expect(back.collapsed).toBe(false);
   });
 
   it('is claimed once — a split cannot revive the same state twice', () => {
     const runs = registry();
     const [run] = pass(runs, [['a', 'b']]);
-    runs.setCollapsed(run.runId, true);
+    runs.setCollapsed(run.runId, false);
     pass(runs, [['z']]);
 
     // A `proposed_plan` arriving mid-run splits it in two. Only the half
     // holding an archived key inherits; the other starts from the default.
     const [left, right] = pass(runs, [['a'], ['b']]);
 
-    expect(left.collapsed).toBe(true);
-    expect(right.collapsed).toBe(false);
+    expect(left.collapsed).toBe(false);
+    expect(right.collapsed).toBe(true);
   });
 
   it('a live entry beats an archived one for the same member', () => {
@@ -1118,7 +1086,7 @@ describe('viewport hold ownership', () => {
   // hold-free verb cannot collapse. These pin which writes ride the
   // transaction and with which takeover, against a controller stub that
   // records the calls.
-  function heldRegistry(overrides: { defaultCollapsed?: boolean } = {}) {
+  function heldRegistry(overrides: { openLive?: boolean } = {}) {
     const holds: { takeover: string; ranInside: boolean }[] = [];
     const controller: PaneScrollController = {
       pauseAutoScroll: () => () => {},
@@ -1138,7 +1106,7 @@ describe('viewport hold ownership', () => {
     };
     const runs = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => overrides.defaultCollapsed ?? false,
+      openLive: () => overrides.openLive ?? true,
       windowRows: () => 30,
       windowVerified: () => true,
       scrollController: () => controller,
@@ -1147,7 +1115,7 @@ describe('viewport hold ownership', () => {
       pageShape: () => ({ inlinePreviews: true, runWindowRows: 5, maxBytes: 1024 }),
       mountRunMembers: () => {},
       windowBounds: () => ({ oldest: null, newest: null }),
-    reloadWindow: async () => {},
+      reloadWindow: async () => {},
       reportFetchFailure: () => {},
     });
     return { runs, holds };
@@ -1164,18 +1132,8 @@ describe('viewport hold ownership', () => {
     expect(runs.revision, 'the write must land inside the hold').toBe(revisionBefore + 1);
   });
 
-  it('setAllCollapsed writes inside a claim-takeover hold', () => {
-    const { runs, holds } = heldRegistry();
-    pass(runs, [['a']]);
-
-    runs.setAllCollapsed(true);
-
-    expect(holds).toEqual([{ takeover: 'claim', ranInside: true }]);
-    expect(runs.bulkCollapsed).toBe(true);
-  });
-
   it('releaseOpenedLive runs the whole batch inside ONE yield-takeover hold', () => {
-    const { runs, holds } = heldRegistry({ defaultCollapsed: true });
+    const { runs, holds } = heldRegistry();
     // Both runs held open: each streamed as the tail once, so each recorded
     // an open-because-live hold that outlives its liveness.
     pass(runs, [['a']], 'thread-1', 0);
@@ -1193,9 +1151,10 @@ describe('viewport hold ownership', () => {
 
   it('releaseOpenedLive with nothing releasable opens no transaction', () => {
     // The transaction pauses the spring and ends any older hold's restore,
-    // so a batch that changes nothing must not run one. The gate pre-filters too, but the property
-    // belongs to the API: entries can be swept between capture and release.
-    const { runs, holds } = heldRegistry({ defaultCollapsed: true });
+    // so a batch that changes nothing must not run one. The gate pre-filters
+    // too, but the property belongs to the API: entries can be swept between
+    // capture and release.
+    const { runs, holds } = heldRegistry();
     const [run] = pass(runs, [['a']]);
     expect(runs.openedLiveRunIds()).toEqual([]);
 
@@ -1205,23 +1164,8 @@ describe('viewport hold ownership', () => {
     expect(holds).toEqual([]);
   });
 
-  it('releaseOpenedLive with expanded defaults retires holds without a transaction', () => {
-    // Nothing visible changes on this path — the run keeps rendering exactly
-    // as it was — so there is no geometry for a viewport hold to guard.
-    const { runs, holds } = heldRegistry({ defaultCollapsed: false });
-    pass(runs, [['a']], 'thread-1', 0);
-    const [run] = pass(runs, [['a']]);
-    expect(runs.openedLiveRunIds()).toEqual([run.runId]);
-
-    runs.releaseOpenedLive([run.runId]);
-
-    expect(holds).toEqual([]);
-    expect(runs.openedLiveRunIds()).toEqual([]);
-    expect(pass(runs, [['a']])[0].collapsed).toBe(false);
-  });
-
   it('expandForReveal writes with NO hold — the jump owns the viewport', () => {
-    const { runs, holds } = heldRegistry({ defaultCollapsed: true });
+    const { runs, holds } = heldRegistry();
     const [run] = pass(runs, [['a']]);
     expect(run.collapsed).toBe(true);
 

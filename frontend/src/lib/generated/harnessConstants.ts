@@ -28,6 +28,7 @@ export const OLDER_COMPUTER_RESULTLESS = ['ArchiveThread', 'DeleteThread'] as co
  */
 export const OLDER_COMPUTER_SETTINGS_AFTER = [
   'accountAutoSwitchWeeklyThreshold',
+  'activityRunLiveDefault',
   'agentNotes',
   'agentProfiles',
   'agyBinaryPath',

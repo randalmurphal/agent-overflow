@@ -30,6 +30,12 @@ import { replaceAllThreads } from '../../stores/threads.svelte';
 import type { Thread, ThreadGroup } from '../../types/models';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
+import {
+  cycleGroupJumpMode,
+  setGroupJumpSnapshotReader,
+  subscribeJumpHints,
+} from '../../stores/keyboardModifiers.svelte';
+import { setKeybindingsForTest } from '../../stores/keybindings.svelte';
 
 function mkThread(id: string, overrides: Partial<Thread> = {}): Thread {
   return {
@@ -398,5 +404,37 @@ describe('<ThreadGroupRow> rolled-up dot', () => {
     expanded.unmount();
     const dark = renderRow({ expanded: false, status: null });
     expect(dark.queryByTestId('thread-group-row-status-dot')).toBeNull();
+  });
+});
+
+describe('<ThreadGroupRow> group-jump pill', () => {
+  it('shows the numbered shortcut pill in groups jump mode and restores controls on release', async () => {
+    setKeybindingsForTest([{ key: 'mod+1', command: 'thread.jump.1' }]);
+    const releaseHints = subscribeJumpHints();
+    const releaseReader = setGroupJumpSnapshotReader(() => ({
+      visibleGroups: [{
+        id: 'group-1',
+        threads: [{ id: 't1' }, { id: 't2' }],
+      }],
+      focusedGroup: null,
+    }));
+    const { queryByTestId } = renderRow({ expanded: false });
+    expect(queryByTestId('thread-group-row-jump-hint')).toBeNull();
+    expect(queryByTestId('thread-group-row-count')).not.toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Control', bubbles: true }));
+    expect(cycleGroupJumpMode()).toBe(true);
+    await tick();
+
+    expect(queryByTestId('thread-group-row-jump-hint')?.textContent?.trim()).toBe('Ctrl+1');
+    expect(queryByTestId('thread-group-row-count')).toBeNull();
+
+    window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control', bubbles: true }));
+    await tick();
+
+    expect(queryByTestId('thread-group-row-jump-hint')).toBeNull();
+    expect(queryByTestId('thread-group-row-count')).not.toBeNull();
+    releaseReader();
+    releaseHints();
   });
 });

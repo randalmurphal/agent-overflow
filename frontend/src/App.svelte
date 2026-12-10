@@ -8,7 +8,13 @@
   import { onMount, onDestroy } from 'svelte';
   import { documentHidden } from './lib/utils/pageVisibility';
   import { isSurfaceDismissalEvent } from './lib/utils/surfaceDismissal';
-  import { getFocusedPaneOrNull, getPane, openThreadFromNavigation, resetPaneRegistry } from './lib/stores/panes.svelte';
+  import {
+    getFocusedPaneOrNull,
+    getPane,
+    openThreadFromNavigation,
+    paneCommandTarget,
+    resetPaneRegistry,
+  } from './lib/stores/panes.svelte';
   import { setupEventListeners } from './lib/stores/events';
   import { requestGitDialog } from './lib/stores/uiChannels';
   import { getThreadById } from './lib/stores/threads.svelte';
@@ -85,11 +91,13 @@
   import { trimColdCaches } from './lib/stores/idleCacheTrim';
   import { applyFontScale, installZoomKeybindings } from './lib/stores/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
+  import GroupJumpOverlay from './lib/components/sidebar/GroupJumpOverlay.svelte';
   import PaneHost from './lib/components/panes/PaneHost.svelte';
   import StartupScreen from './lib/components/shared/StartupScreen.svelte';
   import { redirectTypingToFocusedComposer } from './lib/components/panes/typeToFocusComposer';
   import LazyOverlay from './lib/components/primitives/LazyOverlay.svelte';
   import Toast from './lib/components/shared/Toast.svelte';
+  import RenderBoundary from './lib/components/shared/RenderBoundary.svelte';
   import TransportStatusBanner from './lib/components/shared/TransportStatusBanner.svelte';
   import CommandPalette from './lib/components/palette/CommandPalette.svelte';
   import MessageSearch from './lib/components/palette/MessageSearch.svelte';
@@ -127,7 +135,17 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   import { warmHighlightTables } from './lib/stores/syntaxSpans';
   import { dispatchTextEditing } from './lib/utils/textEditingKeymap';
   import { installExternalLinkDelegate } from './lib/stores/externalLinks';
-  import { sidebarJumpThreadIds } from './lib/components/sidebar/sidebarListing';
+  import {
+    readSidebarGroupJumpSnapshot,
+    sidebarJumpThreadIds,
+  } from './lib/components/sidebar/sidebarListing';
+  import {
+    enterGroupThreadsJump,
+    findJumpGroup,
+    getJumpMode,
+    setGroupJumpSnapshotReader,
+    syncGroupJumpHints,
+  } from './lib/stores/keyboardModifiers.svelte';
   import { setAppShellWidth } from './lib/stores/layoutMetrics.svelte';
   import DiagramInteractionHost from './lib/components/chat/DiagramInteractionHost.svelte';
   import ImageMenuHost from './lib/components/chat/ImageMenuHost.svelte';
@@ -153,6 +171,11 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   let paneLayoutRestored = $state(false);
 
   let sidebarPane = $derived(getFocusedPaneOrNull());
+  let jumpTargetPane = $derived.by(() => {
+    const targetId = paneCommandTarget();
+    if (!targetId) return null;
+    return getPane(targetId) ?? (isCompactLayout() ? null : sidebarPane);
+  });
   // Commands that fire even when focus sits inside an INPUT / TEXTAREA /
   // contentEditable. Each command self-declares the flag at registration
   // (see commandRegistry's `editableReachable`); the set is derived from
@@ -287,6 +310,32 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   }
 
   function requestThreadJump(index: number): void {
+    let mode = getJumpMode();
+    if (mode.kind !== 'pins') {
+      const snapshot = readSidebarGroupJumpSnapshot(jumpTargetPane);
+      // Reconcile against fresh store state first so a group deleted or
+      // emptied mid-hold (including with a collapsed sidebar) falls back
+      // cleanly to top-level pin jumps instead of dead digits.
+      syncGroupJumpHints(snapshot);
+      mode = getJumpMode();
+      if (mode.kind === 'groups') {
+        const group = snapshot.visibleGroups[index - 1];
+        const topThread = group?.threads[0];
+        if (!group || !topThread) return;
+        void openThreadFromNavigation(topThread);
+        // Immediately flip pills to that group's threads so holding Mod and
+        // tapping another digit lands straight on a specific member.
+        enterGroupThreadsJump(group.id, snapshot);
+        return;
+      }
+      if (mode.kind === 'group-threads') {
+        const group = findJumpGroup(snapshot, mode.groupId);
+        const target = group?.threads[index - 1];
+        if (target) void openThreadFromNavigation(target);
+        return;
+      }
+    }
+
     const ids = sidebarJumpThreadIds(sidebarPane);
     const targetId = ids[index - 1];
     if (!targetId) return;
@@ -616,6 +665,9 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
 
     // Register the built-in commands. The hooks close over stable references
     // so commands see the live pane state each time they run.
+    const releaseGroupJumpReader = setGroupJumpSnapshotReader(
+      () => readSidebarGroupJumpSnapshot(jumpTargetPane),
+    );
     clearCommandRegistry();
     registerBuiltinCommands({
       openThreadForm: () => requestNewThread(false),
@@ -698,6 +750,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       cleanupComputerRoutes();
       cleanupLoafTrace();
       cleanupHarnessBridge();
+      releaseGroupJumpReader();
       life.dispose();
     };
   });
@@ -782,6 +835,9 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   props={{}}
 />
 <Toast />
+<RenderBoundary label="Group jump overlay" testId="group-jump-overlay-error">
+  <GroupJumpOverlay pane={jumpTargetPane} />
+</RenderBoundary>
 <!-- Delegated contextmenu hosts, most specific first: document listeners run
      in mount order and each host yields on an event already claimed, so a
      press opens exactly one menu. -->

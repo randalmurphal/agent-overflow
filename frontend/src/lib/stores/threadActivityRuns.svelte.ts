@@ -23,8 +23,9 @@
 // is the run-level form of the position loss `utils/threadScrollSnapshots.ts`
 // exists to prevent.
 //
-// Session-only: the archive is per pane and dies with it. The durable layer
-// is the `activityRunDefault` setting.
+// Session-only: the archive is per pane and dies with it. Historical runs
+// default to collapsed; `activityRunLiveDefault` controls whether live runs
+// open automatically.
 
 import { compareItemsByTimelinePosition } from './threadItems';
 import { createActivityRunLookup } from './activityRunLookup';
@@ -192,8 +193,8 @@ export interface ActivityRunScrollSnapshot {
 }
 
 export interface ThreadActivityRunsOptions {
-  /** `expanded` | `collapsed` from user settings. Read per resolve. */
-  defaultCollapsed(): boolean;
+  /** Whether live/tail runs open automatically (`activityRunLiveDefault === 'expanded'`). Read per resolve. */
+  openLive(): boolean;
   /** `activityRunWindowRows` — how many tail rows a run mounts by default. */
   windowRows(): number;
   /**
@@ -305,23 +306,6 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
    * borrowed for a collapse.
    */
   expandForReveal(runId: string): void;
-  /**
-   * What a run with no explicit state does in this thread: the bulk override
-   * if one has been taken, otherwise the `activityRunDefault` setting. No
-   * chrome surfaces the bulk override today (the chat header's toggle was
-   * removed 2026-09-13; the setting is the reader's control); the layer
-   * remains the registry's one thread-wide default.
-   */
-  readonly bulkCollapsed: boolean;
-  /**
-   * Collapse or expand every run in this thread, now and as more load.
-   *
-   * Sets the thread's default AND drops the per-run overrides it contradicts,
-   * including archived ones: a bulk action the next revived run silently
-   * ignored would not be "all". A run the reader toggles afterwards takes its
-   * own override again, on top of this.
-   */
-  setAllCollapsed(collapsed: boolean): void;
   scrollSnapshot(runId: string): ActivityRunScrollSnapshot | null;
   saveScrollSnapshot(runId: string, snapshot: ActivityRunScrollSnapshot): void;
   /**
@@ -334,16 +318,13 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
    */
   openedLiveRunIds(): string[];
   /**
-   * Let a settled run take the thread's defaults again, dropping the
-   * open-because-live hold `collapsedFor` recorded. Called by the
-   * auto-collapse gate once the reader is provably elsewhere — never from a
-   * click, which goes through `setCollapsed` and beats this hold outright.
+   * Drop the open-because-live hold `collapsedFor` recorded so a settled run
+   * returns to its collapsed historical default. Called by the auto-collapse
+   * gate once the reader is provably elsewhere — never from a click, which
+   * goes through `setCollapsed` and beats this hold outright.
    *
-   * When the defaults say collapsed this IS the auto-collapse: the run's
-   * next projection renders it as a chip, and its inner position is
-   * forgotten the same way a clicked collapse forgets it. When they say
-   * expanded, nothing visible changes — the hold is simply retired, so a
-   * later default flip treats the run like any other settled one.
+   * The run's next projection renders it as a header-only chip, and its inner
+   * position is forgotten the same way a clicked collapse forgets it.
    *
    * Takes the batch because the gate releases everything eligible at once,
    * and the whole batch runs inside ONE `withViewportBottomHeld` with
@@ -353,8 +334,7 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
    * bottom write landing it instantly (bug-report-20260731T141600Z;
    * regression: appendAfterQuiet.browser.test.ts). The transaction only
    * opens when the batch actually collapses something: a batch with no
-   * releasable id, or one whose releases change no geometry (defaults say
-   * expanded), pauses no spring and burns no hold token.
+   * releasable id pauses no spring and burns no hold token.
    */
   releaseOpenedLive(runIds: readonly string[]): void;
   /**
@@ -662,9 +642,9 @@ interface RunEntry {
    * closing prose arrives: the flag outlives tail-ness, so the run keeps
    * rendering open until the timeline's auto-collapse gate releases it
    * (`releaseOpenedLive`) once the reader is provably elsewhere — or until
-   * the reader answers directly (`setCollapsed` / `setAllCollapsed`), which
-   * clears it, because an explicit answer beats a hold that exists only to
-   * avoid moving things under them.
+   * the reader answers directly (`setCollapsed`), which clears it, because an
+   * explicit answer beats a hold that exists only to avoid moving things under
+   * them.
    *
    * Never archived, deliberately: a run revived after a sweep or a thread
    * switch mounts fresh rows the reader is not looking at, so it follows the
@@ -862,12 +842,6 @@ export function createThreadActivityRuns(
   const archive = new Map<string, ArchivedRun>();
   let claimed = new Set<string>();
   let nextRunId = 1;
-
-  // The thread's own collapse default, or null to follow the setting. Set by
-  // `setAllCollapsed` and reset on thread switch: it is a view action taken
-  // on a thread ("I don't want to read activity in THIS one"), and carrying
-  // it into an unrelated thread would surprise.
-  let bulkCollapsed = $state<boolean | null>(null);
 
   // The run records (docs/architecture/timeline-window-pages.md §6), keyed
   // by the run's first physical member. Plain, not reactive: every value
@@ -1430,7 +1404,7 @@ export function createThreadActivityRuns(
   ): string {
     // Earliest matching member wins. That is what makes a split deterministic:
     // the entry follows the sub-run holding its previous first member, and the
-    // other sub-run starts fresh from the setting default. On a merge the
+    // other sub-run starts fresh as collapsed. On a merge the
     // earliest-positioned entry survives and the later one is swept.
     for (const row of rowMemberIds) {
       for (const id of row) {
@@ -1665,15 +1639,11 @@ export function createThreadActivityRuns(
     pendingLiveMembers.delete(itemId);
   }
 
-  function threadDefaultCollapsed(): boolean {
-    return bulkCollapsed ?? options.defaultCollapsed();
-  }
-
   function collapsedFor(runId: string, atTail: boolean): boolean {
     const entry = entries.get(runId);
     const collapsed = resolveCollapsed(entry, atTail);
     // The resolved answer IS clip presence — the row renders its clip from
-    // exactly this — and only this resolution sees all three inputs, so it
+    // exactly this — and only this resolution sees all inputs, so it
     // records its own answer rather than having the row report back what it
     // was just told (see the field's declaration).
     if (entry) entry.clipOpen = !collapsed;
@@ -1681,11 +1651,22 @@ export function createThreadActivityRuns(
   }
 
   function resolveCollapsed(entry: RunEntry | undefined, atTail: boolean): boolean {
-    // An answer about THIS run beats everything, including tail-ness. A reader
-    // who collapses the run they are watching means now, not when it finishes —
-    // the clip closing is the only evidence the click did anything.
+    // An answer about THIS run beats everything, including tail-ness and the
+    // setting. A reader who collapses the run they are watching means now,
+    // and one who expands a run in always-collapsed mode sees it open at once.
     const override = entry?.collapsed;
     if (override !== null && override !== undefined) return override;
+    // Always-collapsed mode (`activityRunLiveDefault === 'collapsed'`): live/tail
+    // runs stay closed and never record an `openedLive` hold. Clear any hold
+    // recorded before switching into this mode so it cannot linger in
+    // `openedLiveRunIds()` or pop the run back open when toggled back.
+    if (!options.openLive()) {
+      if (entry?.openedLive) {
+        entry.openedLive = false;
+        forgetInnerPosition(entry);
+      }
+      return true;
+    }
     // Nobody has answered for it, and this is the timeline's newest revealed
     // run — it shows its work, recorded, because rendering open is a
     // commitment that outlives the moment: snapping shut on the exact frame
@@ -1711,9 +1692,8 @@ export function createThreadActivityRuns(
     // It keeps rendering open until the timeline's auto-collapse gate releases
     // it off-screen (`releaseOpenedLive`) or the reader answers directly.
     if (entry?.openedLive) return false;
-    // The defaults — the thread's bulk state and the `activityRunDefault`
-    // setting — say how a run should SIT, and this one has settled into them.
-    return threadDefaultCollapsed();
+    // Historical runs always default to collapsed.
+    return true;
   }
 
   function writeCollapsed(runId: string, collapsed: boolean): void {
@@ -1791,37 +1771,6 @@ export function createThreadActivityRuns(
     expandForReveal: (runId) => {
       writeCollapsed(runId, false);
     },
-    get bulkCollapsed() {
-      return threadDefaultCollapsed();
-    },
-    setAllCollapsed: (collapsed) => withViewportBottomHeld(options.scrollController(), () => {
-      bulkCollapsed = collapsed;
-      // Per-run overrides are dropped rather than overwritten so the runs go
-      // back to following the thread, which is what makes a later flip apply
-      // to them too. Collapsing also forgets each run's inner position, for
-      // the same reason a single collapse does. Open-because-live holds are
-      // retired the same way `setCollapsed` retires them — "all" includes the
-      // settled runs those holds were keeping open — and the run that is
-      // STILL live simply re-records its hold on the next pass, which is what
-      // keeps a bulk collapse from blinding the reader to work in flight.
-      for (const entry of entries.values()) {
-        entry.collapsed = null;
-        entry.openedLive = false;
-        if (collapsed) forgetInnerPosition(entry);
-        else entry.clipOpen = true;
-      }
-      // Archived runs are the ones a bulk action would otherwise miss: they
-      // come back as the reader pages, and an override from before the action
-      // would revive against it.
-      for (const record of archive.values()) {
-        record.collapsed = null;
-        if (collapsed) {
-          record.scroll = null;
-          record.windowStartItemId = null;
-        }
-      }
-      revision += 1;
-    }),
     scrollSnapshot: (runId) => entries.get(runId)?.scroll ?? null,
     saveScrollSnapshot: (runId, snapshot) => {
       // A row torn down AFTER its registry was cleared has nothing to save
@@ -1860,18 +1809,6 @@ export function createThreadActivityRuns(
       // actually move.
       const releasable = runIds.filter((runId) => entries.get(runId)?.openedLive);
       if (releasable.length === 0) return;
-      // No override check: a hold only exists while nobody has answered —
-      // `resolveCollapsed` records it under a null override and every
-      // `setCollapsed` write retires it — so the defaults alone decide here.
-      // Only an actual auto-collapse rebuilds and forgets. With the defaults
-      // saying expanded the run keeps rendering exactly as it was — dropping
-      // its inner position then would yank a still-open clip to its tail, a
-      // revision bump would rebuild the projection to change nothing, and a
-      // viewport transaction would guard a change with no geometry in it.
-      if (!threadDefaultCollapsed()) {
-        for (const runId of releasable) entries.get(runId)!.openedLive = false;
-        return;
-      }
       withViewportBottomHeld(
         options.scrollController(),
         () => {
@@ -2020,9 +1957,6 @@ export function createThreadActivityRuns(
       recordBounds.clear();
       runKeyByMemberId.clear();
       memberFetch.reset();
-      // The bulk override is scoped to the thread it was taken on (see its
-      // declaration), so the incoming thread starts from the setting again.
-      bulkCollapsed = null;
       revision += 1;
     },
   };

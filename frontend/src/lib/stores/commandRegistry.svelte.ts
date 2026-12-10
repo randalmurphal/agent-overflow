@@ -52,6 +52,10 @@ export interface CommandFlags {
    * highlighted). Gates the cursor.open chord so plain Enter inside
    * the composer keeps sending. */
   sidebarCursorActive: boolean;
+  /** True while the platform jump modifier (Cmd on macOS, Ctrl elsewhere) is
+   * held down. Keeps `thread.jump.group` out of the palette and refuses
+   * non-Mod invocations that would leave group-jump mode stuck. */
+  jumpModifierHeld: boolean;
   /** True while any picker (palette, thread picker, message search,
    * composer toolbar menu, etc.) is open. Gates the mod+/ in-picker
    * input toggle. */

@@ -3,7 +3,6 @@ import { buildPane, installRunMembersOnSightCapability, makeItem, makeThread } f
 import { __setTransportHelloForTest } from './transportStatus.svelte';
 import { installThreadPaneTestEnv } from '../../test/helpers/threadPane';
 import { pass, registry } from '../../test/helpers/activityRuns';
-import { getSettings } from './settings.svelte';
 import { groupActivityRuns } from '../utils/activityRunGrouping';
 import type { ThreadPane } from './thread.svelte';
 
@@ -17,7 +16,6 @@ function runs(pane: ThreadPane) {
 }
 
 it.each(['assistant_text', 'user_text'] as const)('opens a live singleton arriving with %s in one batch', async kind => {
-  getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(makeThread());
   try {
     pane.applyProviderItemUpserts([
@@ -34,7 +32,6 @@ it.each(['assistant_text', 'user_text'] as const)('opens a live singleton arrivi
 
 it.each([true, false])('opens a live lone agent message the way it opens a live tool row when it is a member (%s)', async members => {
   if (members) installRunMembersOnSightCapability();
-  getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(makeThread());
   try {
     pane.applyProviderItemUpserts([
@@ -58,7 +55,6 @@ it.each([true, false])('opens a live lone agent message the way it opens a live 
 
 it.each([true, false])('opens a live lone notification the way it opens a live tool row when it is a member (%s)', async members => {
   if (members) installRunMembersOnSightCapability();
-  getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(makeThread(), [
     makeItem({ id: 'before', itemIndex: 0, kind: 'assistant_text', status: 'completed', summary: 'idle now' }),
   ]);
@@ -85,7 +81,6 @@ it.each([true, false])('opens a live lone notification the way it opens a live t
 });
 
 it('preserves manual collapse when more live work joins the run', async () => {
-  getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(makeThread());
   try {
     pane.applyProviderItemUpserts([makeItem({ id: 'one', itemIndex: 1, kind: 'tool_call' })]);
@@ -99,7 +94,6 @@ it('preserves manual collapse when more live work joins the run', async () => {
 });
 
 it('keeps loaded history and late historical inserts under the default', async () => {
-  getSettings().activityRunDefault = 'collapsed';
   const pane = await buildPane(makeThread(), [
     makeItem({ id: 'old', itemIndex: 1, kind: 'tool_call' }),
     makeItem({ id: 'answer', itemIndex: 4, kind: 'assistant_text', summary: 'done' }),
@@ -115,7 +109,7 @@ it('keeps loaded history and late historical inserts under the default', async (
 it.each(['clear', 'replace'] as const)('forgets unrendered live admissions on %s', action => {
   const item = makeItem({ id: 'tool', threadId: 'thread-1', kind: 'tool_call' });
   let items = [item];
-  const state = registry({ defaultCollapsed: true, threadId: () => 'thread-1', items: () => items });
+  const state = registry({ threadId: () => 'thread-1', items: () => items });
   try {
     state.noteLiveAppend([item], undefined);
     if (action === 'clear') state.clear();
@@ -133,7 +127,7 @@ it.each(['clear', 'replace'] as const)('forgets unrendered live admissions on %s
 it('only holds verified live arrivals and consumes an admission once', () => {
   const item = makeItem({ id: 'tool', threadId: 'thread-1', kind: 'tool_call' });
   let verified = false;
-  const state = registry({ defaultCollapsed: true, threadId: () => 'thread-1',
+  const state = registry({ threadId: () => 'thread-1',
     items: () => [item], windowVerified: () => verified });
   try {
     state.noteLiveAppend([item], undefined);

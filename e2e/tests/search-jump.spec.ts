@@ -122,7 +122,6 @@ test('a hit far above another thread\'s tail switches to it and centers the row 
 });
 
 test('a hit on a hidden background-command bell lands on the command that covers it', async ({ harness, page }) => {
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'collapsed' });
   const turns = Array.from({ length: TURNS }, (_, i) => fillerTurn(i));
   turns[20] = { userText: 'Run it in the background', items: [
     { kind: 'tool_call', toolName: 'Bash', summary: 'echo covered-command', meta: { task_id: 'bg-7' } },

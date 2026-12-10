@@ -9,13 +9,12 @@
   // which is why no row-count threshold is needed. Collapsed, the header is
   // all that is left.
   //
-  // With one overlap: a run the thread's defaults would collapse still keeps
-  // its clip while it is LIVE, so collapsing a thread never means going blind
-  // to what it is doing right now — and it keeps it after settling, too,
-  // until the timeline's gate collapses it off-screen
-  // (timelineActivityRunAutoCollapse.ts). Both are the registry's resolution
-  // (`collapsedFor`), so `run.collapsed` is the whole answer here: this
-  // component renders presence, it never decides it.
+  // Under `activityRunLiveDefault: 'expanded'`, a live run keeps its clip
+  // while working and after settling until the timeline's gate collapses it
+  // off-screen (timelineActivityRunAutoCollapse.ts). Under `'collapsed'`, even
+  // live runs render header-only unless opened explicitly. Both are the
+  // registry's resolution (`collapsedFor`), so `run.collapsed` is the whole
+  // answer here: this component renders presence, it never decides it.
   //
   // The rail belongs to the run, not to its rows: one continuous border for
   // the block of rows, doubling as a second, larger collapse target. Per-row
@@ -244,11 +243,11 @@
   let clipId = $derived(chatRowDomId(pane, 'activity-run', run.runId));
 
   function toggle(): void {
-    // The state on screen, not the registry's idea of it: a run with no
-    // override renders open while it is live whatever the defaults say, so
-    // asking the registry to invert its own answer would hand back the state
-    // the reader is already looking at. The viewport-bottom hold is the
-    // registry's own (see `ThreadActivityRuns.setCollapsed`) — do not wrap.
+    // The state on screen, not the registry's override: an un-overridden live
+    // run renders open under `expanded` mode, so asking the registry to invert
+    // its override would hand back the state the reader is already looking at.
+    // The viewport-bottom hold is the registry's own (see
+    // `ThreadActivityRuns.setCollapsed`) — do not wrap.
     pane.activityRuns.setCollapsed(run.runId, !collapsed);
   }
 

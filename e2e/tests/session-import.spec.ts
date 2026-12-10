@@ -44,15 +44,10 @@ import {
   seedImportFixtures,
   type FixtureSession,
 } from './session-import-fixtures.js';
+import { expandActivityRuns } from './activity-run-helpers.js';
 import { expandRow } from './ao-tool-rows-helpers.js';
 import type { Page } from '@playwright/test';
 import type { HarnessApp } from '../src/harness.js';
-
-test.beforeEach(async ({ harness }) => {
-  // Import assertions inspect tool/thinking rows. State that fixture policy
-  // directly instead of inheriting the product's collapsed-run default.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 /** One frame of `session-import:progress` (app_session_import_run.go). */
 interface ImportProgressFrame {
@@ -327,6 +322,7 @@ test('importing a selection creates the threads and renders their history', asyn
   await threadRow(page, fx.claudeLinear.title).click();
   await expect(page.getByText('Running the suite first.')).toBeVisible();
   await expect(page.getByText('Added the retry helper with a backoff test.')).toBeVisible();
+  await expandActivityRuns(page);
   // The Bash call imported as an ordinary tool row — launch and result folded
   // into one card the way a live turn writes it, with the output in a payload
   // the row loads on demand.
@@ -392,6 +388,7 @@ test('a Codex thread another Codex thread started lists by its prompt and opens 
     'From another Codex thread',
   );
   await expect(page.getByText(DELEGATED_ANSWER)).toBeVisible();
+  await expandActivityRuns(page);
 
   // The MCP result reads as the server's text with Codex's cut marked, not
   // as clipped escaped JSON. Its call-less twins add no second card.
@@ -442,6 +439,7 @@ test('a multi-leaf Claude transcript imports one coherent active thread', async 
   await expect(page.getByText('Parsed it.')).toBeVisible();
   await expect(page.getByText('Benchmarked the parser at 120ns/op.')).toBeVisible();
   await expect(page.getByText('Documented the parser.')).toHaveCount(0);
+  await expandActivityRuns(page);
   await expectThinkingPayload(page, BRANCH_B_THINKING_PREFIX, BRANCH_A_THINKING_PREFIX);
 });
 

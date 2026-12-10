@@ -261,11 +261,12 @@ export interface ActivityRunNode {
   /** The wrapped rows, in timeline order. Always >= 1. */
   children: TimelineNode[];
   /**
-   * Resolved at projection time from the per-pane registry, falling back to
-   * the `activityRunDefault` setting. Carried on the node so the row
-   * signature can price a chip differently from a clip — folding it into
-   * the entry-level `expansionSig` instead would drop every row's prior in
-   * the thread each time one run was toggled.
+   * Resolved at projection time from the per-pane registry (per-run override,
+   * live-open hold under `activityRunLiveDefault === 'expanded'`, else
+   * collapsed). Carried on the node so the row signature can price a chip
+   * differently from a clip — folding it into the entry-level `expansionSig`
+   * instead would drop every row's prior in the thread each time one run was
+   * toggled.
    */
   collapsed: boolean;
   /**

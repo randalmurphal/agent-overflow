@@ -36,18 +36,13 @@ import type { HarnessApp } from '../src/harness.js';
 import { test, expect, type SeedResult } from './fixtures.js';
 import { RESULT_LINE, claudeScenario, emit, emitBurst, listItems, startMock, toolResultLine, toolUseLine } from './agent-visibility-helpers.js';
 import { awaitTurnCompleted } from './thread-tools-helpers.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 
 const LIST_ITEMS_BEFORE_CURSOR = 162135710;
 const LIST_ITEMS_AFTER_CURSOR = 2915892537;
 const RECORD_SUMMARY = 'Discarded by Claude after a stalled response';
 
 const j = (value: unknown): string => JSON.stringify(value);
-
-test.beforeEach(async ({ harness }) => {
-  // The record follows discarded prose in every case here, so it is an
-  // activity run of one; expanded runs keep its row mounted.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 /**
  * Holds paging answers at the socket. Newer pages are held from the start;
@@ -141,7 +136,7 @@ async function reachNewestEdge(scroller: Locator, row: Locator, record: Locator,
 async function releaseAndExpectMarked(scroller: Locator, row: Locator, record: Locator, hold: PagingHold): Promise<void> {
   // The record and what follows land below; the row keeps its mark.
   hold.releaseNewer();
-  await expect(record).toHaveCount(1);
+  await expandActivityRunsFor(scroller, record, { hasText: RECORD_SUMMARY });
   await record.scrollIntoViewIfNeeded();
   await expect(record).toContainText(RECORD_SUMMARY);
   await expect(row).toHaveAttribute('data-discarded', 'true');
@@ -272,7 +267,7 @@ test('a discarded reasoning row served without its record still shows the cue', 
   await expect(record).toHaveCount(0);
 
   hold.releaseNewer();
-  await expect(record).toHaveCount(1);
+  await expandActivityRunsFor(scroller, record, { hasText: RECORD_SUMMARY });
   await expect(row).toHaveAttribute('data-discarded', 'true');
   await expect(cue).toBeVisible();
 });
