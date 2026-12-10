@@ -11,8 +11,6 @@ import { launchHarness, type HarnessApp, type HarnessMockEventData } from '../sr
 import { webkitKeychainHome } from '../src/webkit-keychain.js';
 import { expectBuildBoxPaired, pairBuildBox, type BuildBoxPair } from './build-box-helpers.js';
 
-export type { BuildBoxPair } from './build-box-helpers.js';
-
 interface WorkerFixtures {
   harnessWorker: HarnessApp;
   pairedHarnessWorker: BuildBoxPair;
