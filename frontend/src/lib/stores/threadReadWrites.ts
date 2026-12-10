@@ -57,22 +57,34 @@ export function claimLocalReadMarker(
   lastReadAt: number | undefined,
 ): () => void {
   if (!threadId) return () => {};
-  const existing = claims.get(threadId);
-  if (existing) {
-    existing.count += 1;
-    existing.lastReadAt = lastReadAt;
+  let claim = claims.get(threadId);
+  if (claim) {
+    claim.count += 1;
+    claim.lastReadAt = lastReadAt;
   } else {
-    claims.set(threadId, { count: 1, lastReadAt });
+    claim = { count: 1, lastReadAt };
+    claims.set(threadId, claim);
   }
   let released = false;
   return () => {
     if (released) return;
     released = true;
-    const claim = claims.get(threadId);
-    if (!claim) return;
+    // A claim forgotten since (forgetLocalReadMarker) is not this one's to
+    // release, nor is the claim a later write took after it.
+    if (claims.get(threadId) !== claim) return;
     claim.count -= 1;
     if (claim.count <= 0) claims.delete(threadId);
   };
+}
+
+/**
+ * Drop every claim on `threadId`'s read marker: the thread moved to
+ * another computer, so a write still in flight to the old owner says
+ * nothing about the rows the new owner sends, which are the authority
+ * from here. The writes' own releases then do nothing.
+ */
+export function forgetLocalReadMarker(threadId: string): void {
+  claims.delete(threadId);
 }
 
 /**

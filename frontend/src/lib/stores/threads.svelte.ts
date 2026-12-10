@@ -31,7 +31,7 @@ import { releaseThreadTerminalState } from './terminalStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { claimLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
+import { claimLocalReadMarker, forgetLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
 import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 import { settleCatalogAnswers } from './catalogLoad.svelte';
 import { createStore } from '../utils/store.svelte';
@@ -115,7 +115,8 @@ function oneCurrentThreadPerAssistant(before: readonly Thread[], rows: readonly 
 // otherwise removing the destination could expose the old offline snapshot.
 // A read of the former owner still in flight needs nothing: admission
 // (currentThreadRow) drops the moved row from its answer.
-onThreadOwnershipChanged((_id, previousBackend) => {
+onThreadOwnershipChanged((id, previousBackend) => {
+  forgetLocalReadMarker(id);
   invalidateReplicaCatalog(previousBackend, 'threads');
   catalogWriter.changed(previousBackend);
 });

@@ -15,6 +15,8 @@ import {
   replaceThread,
 } from './threads.svelte';
 import { noteThreadRowFrame } from './threadRowFrames';
+import { noteThread } from '../transport/entityIndex';
+import { syncThreadRow } from './eventsThreadRows';
 import type { Thread } from '../types/models';
 
 function mkThread(id: string, lastReadAt: number | undefined): Thread {
@@ -99,6 +101,28 @@ describe('threadReadWrites', () => {
 
     expect(duringRpc).toEqual({ held: true, lastReadAt: 1_234 });
     expect(pendingLocalReadMarker('thread-1').held).toBe(false);
+  });
+
+  // After a transfer the new owner's rows are the authority: a read still
+  // in flight to the old owner does not hold the marker against them, and
+  // its release does not drop a claim a later write took.
+  it('lets a row from the thread\'s new owner win over a read in flight to the old one', async () => {
+    replaceAllThreads([mkThread('t-moved', 100)]);
+    noteThread('t-moved', 'home', 1);
+    let settle!: () => void;
+    setBindingMock('MarkThreadReadShown', () => new Promise<void>((resolve) => { settle = resolve; }));
+    const read = markThreadRead('t-moved', 1_234);
+    expect(pendingLocalReadMarker('t-moved')).toEqual({ held: true, lastReadAt: 1_234 });
+
+    noteThread('t-moved', 'laptop', 2);
+    expect(pendingLocalReadMarker('t-moved').held).toBe(false);
+    expect(syncThreadRow({ ...mkThread('t-moved', 0), ownershipEpoch: 2 }).lastReadAt).toBe(0);
+
+    const release = claimLocalReadMarker('t-moved', 2_000);
+    settle();
+    await read;
+    expect(pendingLocalReadMarker('t-moved')).toEqual({ held: true, lastReadAt: 2_000 });
+    release();
   });
 
   it('swallows a failed read stamp and still releases the claim', async () => {
