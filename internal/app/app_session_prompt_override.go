@@ -251,7 +251,7 @@ func (a *App) promptOverrideGitFacts(workDir string, needBlock bool) (isRepo, bl
 // than failures. Every workspace that reaches promptoverride.ClaudeMemoryDir
 // resolves, so beyond those two guards only the error answers false.
 func (a *App) claudeMemoryDirForThread(t store.Thread, workDir string) (string, bool, error) {
-	if t.Provider != string(provider.Claude) && t.Provider != string(provider.ClaudeTUI) {
+	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return "", false, nil
 	}
 	if strings.TrimSpace(workDir) == "" {

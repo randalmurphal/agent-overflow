@@ -947,7 +947,7 @@ func claudeSessionRefs(t store.Thread) []string {
 // it resumes by thread id from ~/.codex, not a cwd slug, so it has no equivalent
 // failure.
 func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace string) ([]string, error) {
-	if t.Provider != string(provider.Claude) && t.Provider != string(provider.ClaudeTUI) {
+	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return nil, nil
 	}
 	projectsDir, err := a.claudeProjectsDir()
@@ -1000,7 +1000,7 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 // still gets its chance to resolve the transcript, and if it cannot, its
 // own "No conversation found" reaches the user through the normal path.
 func (a *App) settleClaudeTranscriptForWorkspace(t store.Thread) {
-	if t.Provider != string(provider.Claude) && t.Provider != string(provider.ClaudeTUI) {
+	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return
 	}
 	ref := strings.TrimSpace(t.SessionRef)

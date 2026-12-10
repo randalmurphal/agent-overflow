@@ -57,6 +57,7 @@ func TestEveryGoFile(t *testing.T) {
 		rawGoroutineBudgetCheck(),
 		contextBackgroundBudgetCheck(),
 		racePkgsCoverageCheck(),
+		providerKindComparisonCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {

@@ -131,12 +131,12 @@ func (s *Service) fireAutoResume(itemID string) {
 		s.ClearAutoResume(itemID)
 		return
 	}
-	if s.deps.ResumeRun == nil {
+	if s.deps.Runs == nil {
 		s.deps.Logf("workflow auto-resume %s: resume unavailable (retrying in %s)", itemID, AutoResumeRetryDelay)
 		s.armAutoResume(itemID, AutoResumeRetryDelay)
 		return
 	}
-	if err := s.deps.ResumeRun(s.deps.Context(), itemID); err != nil {
+	if err := s.deps.Runs.Resume(s.deps.Context(), itemID); err != nil {
 		s.deps.Logf("workflow auto-resume %s: resume (retrying in %s): %v", itemID, AutoResumeRetryDelay, err)
 		s.armAutoResume(itemID, AutoResumeRetryDelay)
 	}

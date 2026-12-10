@@ -52,8 +52,7 @@ func newCleanupFixture(t *testing.T) *cleanupFixture {
 		ProjectProfile: func(string) (DispositionProfile, error) {
 			return DispositionProfile{BaseBranch: "main"}, nil
 		},
-		ParkDisposition:    func(string) error { return nil },
-		ResolveDisposition: func(string) error { return nil },
+		Runs: fakeRuns{},
 		RemoveWorktreeKeepingBranch: func(_, projectPath, path string) (bool, error) {
 			f.mu.Lock()
 			f.removals = append(f.removals, path)

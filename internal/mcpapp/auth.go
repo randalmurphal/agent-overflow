@@ -438,8 +438,8 @@ func (a *Service) HandleCodexMCPOAuthCompleted(threadID, serverName string, succ
 	// all of them rather than leaving sibling panes stale until their next
 	// restart.
 	var sessions []CodexLiveSession
-	if a.deps.CodexSessions != nil {
-		sessions = a.deps.CodexSessions()
+	if a.deps.Sessions != nil {
+		sessions = a.deps.Sessions.Codex()
 	}
 	for _, live := range sessions {
 		live.Session.ForgetMCPStartupState(serverName)

@@ -50,12 +50,6 @@ var (
 	ErrSteerUnconfirmed = errors.New("workflow steer: written but not acknowledged")
 )
 
-// steerableProvider reports whether a provider's mid-turn input is bounded to
-// the turn it joins. See the file comment for why Claude is not.
-func steerableProvider(name string) bool {
-	return name == string(provider.Codex) || name == string(provider.Agy)
-}
-
 // SteerTurn implements `engine.Runner`. It runs on the engine's command loop,
 // so it takes only the runner lock.
 func (r *Runner) SteerTurn(key engine.RunKey) engine.SteerTurn {
@@ -78,7 +72,7 @@ func (r *Runner) SteerTurn(key engine.RunKey) engine.SteerTurn {
 		turn.Refused = notSteerable("this element's session is starting and no turn is running yet")
 	case attempt == nil:
 		turn.Refused = missedTurn("the turn ended before the steer arrived")
-	case !steerableProvider(attempt.provider):
+	case !provider.CapabilitiesForProvider(attempt.provider).SteersActiveTurn:
 		turn.Refused = notSteerable(fmt.Sprintf(
 			"provider %q cannot take a steer bounded to the running turn (its mid-turn input can start a new turn after the phase's envelope); use run_guide for the next phase entry",
 			attempt.provider))

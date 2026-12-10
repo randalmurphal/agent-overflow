@@ -42,14 +42,12 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 		RunBudget: func(context.Context, store.WorkItem) (*Budget, error) {
 			return &Budget{Kind: engine.BudgetKindTokens, CeilingTokens: 100, SpentTokens: 25, Percent: 25}, nil
 		},
-		MemoryProvenance: func(_, phaseID string) memory.Provenance {
+		Memory: fakeMemory{provenance: func(_, phaseID string) memory.Provenance {
 			return memory.Provenance{PhaseID: phaseID, Attempt: 2}
-		},
-		MemoryTree: func(item store.WorkItem) (MemoryTree, error) {
+		}, tree: func(item store.WorkItem) (MemoryTree, error) {
 			path, err := memory.NotesPath(fixture.root, item.ID)
 			return MemoryTree{RootID: item.ID, NotesPath: path, Wave: item.CallDepth}, err
-		},
-		RecordMemory: func(item store.WorkItem, provenance memory.Provenance, drafts []memory.Draft) (int, error) {
+		}, record: func(item store.WorkItem, provenance memory.Provenance, drafts []memory.Draft) (int, error) {
 			path, err := memory.NotesPath(fixture.root, item.ID)
 			if err != nil {
 				return 0, err
@@ -65,7 +63,7 @@ func newServiceFixture(t *testing.T) *serviceFixture {
 				}
 			}
 			return len(drafts), nil
-		},
+		}},
 		Now: func() time.Time { return time.UnixMilli(10_000) },
 	})
 	return fixture
@@ -346,10 +344,10 @@ func TestDispositionStateRejectsCalledAndRunningRuns(t *testing.T) {
 
 func TestCancelTreeMembersCancelsOnlyTheShallowestLiveAncestor(t *testing.T) {
 	var cancelled []string
-	service := New(Deps{CancelRun: func(itemID string) error {
+	service := New(Deps{Runs: fakeRuns{cancel: func(itemID string) error {
 		cancelled = append(cancelled, itemID)
 		return nil
-	}})
+	}}})
 	members := []store.WorkItem{
 		{ID: "root", State: string(engine.StateRunning)},
 		{ID: "child", ParentItemID: "root", State: string(engine.StateNeedsHuman), Reason: string(engine.ReasonGate)},
@@ -491,7 +489,7 @@ func TestAutoResumeOwnsDurableAndLiveScheduleTogether(t *testing.T) {
 func TestAutoResumeFailedFireKeepsDurableScheduleAndRearms(t *testing.T) {
 	f := newServiceFixture(t)
 	item := f.run("run-resume", string(engine.StateNeedsHuman), string(engine.ReasonProviderRetriesExhausted))
-	f.service.deps.ResumeRun = func(context.Context, string) error { return errors.New("engine unavailable") }
+	f.service.deps.Runs = fakeRuns{resume: func(context.Context, string) error { return errors.New("engine unavailable") }}
 	var installed []*testAutoResumeTimer
 	f.service.ConfigureAutoResumeTimer(func(delay time.Duration, fire func()) Timer {
 		timer := &testAutoResumeTimer{delay: delay, fire: fire}
@@ -581,14 +579,14 @@ func TestDisarmTreeAutoResumesIsFencedAgainstAFireAndTheSweep(t *testing.T) {
 	item := f.run("run-fenced", string(engine.StateNeedsHuman), string(engine.ReasonPaused))
 	entered, release := make(chan struct{}), make(chan struct{})
 	resumes := 0
-	f.service.deps.ResumeRun = func(context.Context, string) error {
+	f.service.deps.Runs = fakeRuns{resume: func(context.Context, string) error {
 		resumes++
 		if resumes == 1 {
 			close(entered)
 			<-release
 		}
 		return nil
-	}
+	}}
 	var installed []*testAutoResumeTimer
 	f.service.ConfigureAutoResumeTimer(func(delay time.Duration, fire func()) Timer {
 		timer := &testAutoResumeTimer{delay: delay, fire: fire}

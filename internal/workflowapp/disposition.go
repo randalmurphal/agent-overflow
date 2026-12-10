@@ -76,19 +76,19 @@ func (s *Service) runDisposition(ctx context.Context, itemID string, action disp
 	receipt, dispositionErr := s.applyDisposition(ctx, item, action, policy)
 	if dispositionErr != nil && receipt.Action == "" && item.State == string(engine.StateDone) {
 		var parkErr error
-		if s.deps.ParkDisposition == nil {
+		if s.deps.Runs == nil {
 			parkErr = errors.New("workflow disposition engine unavailable")
 		} else {
-			parkErr = s.deps.ParkDisposition(item.ID)
+			parkErr = s.deps.Runs.ParkDisposition(item.ID)
 		}
 		return DispositionReceipt{}, errors.Join(dispositionErr, parkErr)
 	}
 	if dispositionErr == nil && receipt.Action != "" && item.State == string(engine.StateNeedsHuman) && item.Reason == string(engine.ReasonDisposition) {
 		var resolveErr error
-		if s.deps.ResolveDisposition == nil {
+		if s.deps.Runs == nil {
 			resolveErr = errors.New("workflow disposition engine unavailable")
 		} else {
-			resolveErr = s.deps.ResolveDisposition(item.ID)
+			resolveErr = s.deps.Runs.ResolveDisposition(item.ID)
 		}
 		dispositionErr = errors.Join(dispositionErr, resolveErr)
 	}
@@ -352,8 +352,8 @@ func (s *Service) AutoDispose(itemID string) error {
 	}
 	item, err := database.GetWorkItem(itemID)
 	if err != nil {
-		if s.deps.ParkDisposition != nil {
-			err = errors.Join(err, s.deps.ParkDisposition(itemID))
+		if s.deps.Runs != nil {
+			err = errors.Join(err, s.deps.Runs.ParkDisposition(itemID))
 		}
 		return fmt.Errorf("load item: %w", err)
 	}
@@ -366,8 +366,8 @@ func (s *Service) AutoDispose(itemID string) error {
 	projectProfile, err := s.deps.ProjectProfile(item.ProjectID)
 	if err != nil {
 		failure := fmt.Errorf("load live workflow profile: %w", err)
-		if s.deps.ParkDisposition != nil {
-			failure = errors.Join(failure, s.deps.ParkDisposition(item.ID))
+		if s.deps.Runs != nil {
+			failure = errors.Join(failure, s.deps.Runs.ParkDisposition(item.ID))
 		}
 		return failure
 	}

@@ -120,6 +120,39 @@ func TestRevertAndResendRejectsClaudeTUI(t *testing.T) {
 	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "does not support in-place revert", 2, nil)
 }
 
+// TestRevertAndResendUnknownProviderRestoresTheEdit pins that only a known
+// provider without rollback is refused before staging: a thread whose
+// provider is not recognized stages the edit, the rollback refuses it, and
+// the edited text comes back in the composer draft.
+func TestRevertAndResendUnknownProviderRestoresTheEdit(t *testing.T) {
+	t.Parallel()
+	app, dbPath := newTestAppWithStorePath(t)
+	thread := createAppTestThread(t, app, "t-unknown", "claude", t.TempDir())
+	// A row a newer build wrote: the store refuses to create one.
+	execOnStore(t, dbPath, `UPDATE threads SET provider = 'retired-provider' WHERE id = ?`, thread.ID)
+	insertUserItem(t, app.store, thread.ID, "user:0", 0, "first")
+	insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")
+
+	err := revertAndResendForTest(app, context.Background(), thread.ID, "user:1", RevertAndResendOptions{Content: "edited replacement"})
+	if err == nil || !strings.Contains(err.Error(), "does not support conversation rollback") {
+		t.Fatalf("error = %v, want the rollback's refusal", err)
+	}
+	items, err := app.store.ListItems(thread.ID)
+	if err != nil {
+		t.Fatalf("list items: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("items after refused revert = %+v, want 2 preserved", items)
+	}
+	draft, ok, err := app.store.GetThreadDraft(thread.ID)
+	if err != nil || !ok {
+		t.Fatalf("get draft: %+v ok=%v err=%v", draft, ok, err)
+	}
+	if draft.Content != "edited replacement" {
+		t.Fatalf("draft content = %q, want the edited text restored", draft.Content)
+	}
+}
+
 // TestRevertAndResendRejectsWorkflowThread makes the workflow exclusion
 // structural. A send into a workflow thread has to detach the run first,
 // and that preparation re-acquires this thread's action lock — which

@@ -23,14 +23,14 @@ func (s *Service) AddMemory(ctx context.Context, input MemoryInput) (MemoryResul
 		return MemoryResult{}, err
 	}
 	provenance := memory.Provenance{}
-	if scope.IsPhase() && s.deps.MemoryProvenance != nil {
-		provenance = s.deps.MemoryProvenance(scope.ThreadID, scope.PhaseID)
+	if scope.IsPhase() && s.deps.Memory != nil {
+		provenance = s.deps.Memory.Provenance(scope.ThreadID, scope.PhaseID)
 	}
 	draft := memory.Draft{Kind: input.Kind, Text: input.Text, Files: input.Files}
-	if s.deps.RecordMemory == nil {
+	if s.deps.Memory == nil {
 		return MemoryResult{}, errors.New("workflow memory add: writer unavailable")
 	}
-	if _, err := s.deps.RecordMemory(item, provenance, []memory.Draft{draft}); err != nil {
+	if _, err := s.deps.Memory.Record(item, provenance, []memory.Draft{draft}); err != nil {
 		return MemoryResult{}, describeMemoryFindings("workflow memory add", err)
 	}
 	tree, err := s.memoryTree(item)
@@ -102,10 +102,10 @@ func (s *Service) memoryScopedRun(scope transport.CallerScope, itemID, action st
 }
 
 func (s *Service) memoryTree(item store.WorkItem) (MemoryTree, error) {
-	if s == nil || s.deps.MemoryTree == nil {
+	if s == nil || s.deps.Memory == nil {
 		return MemoryTree{}, errors.New("workflow memory tree: resolver unavailable")
 	}
-	return s.deps.MemoryTree(item)
+	return s.deps.Memory.Tree(item)
 }
 
 // describeMemoryFindings renders draft validation for a CLI caller. The CLI

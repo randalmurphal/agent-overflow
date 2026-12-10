@@ -103,43 +103,7 @@ func (a *App) mcpDeps() mcpapp.Deps {
 		Reaper:         a.groupReaper("mcp sign-in"),
 		Context:        a.lifeCtx,
 		IsShuttingDown: a.shuttingDown.Load,
-		// Under the thread's action lock, as a send starts one, so the
-		// start cannot race a delete or replace a session another caller
-		// just started.
-		EnsureSession: func(threadID string) error {
-			unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
-			if err != nil {
-				return err
-			}
-			defer unlock()
-			if a.hasActiveSession(threadID) {
-				return nil
-			}
-			return a.startSession(a.lifeCtx(), threadID)
-		},
-		Session: func(threadID string) (mcpapp.Session, bool) {
-			sess, ok := a.sessionManager().get(threadID)
-			if !ok {
-				return mcpapp.Session{}, false
-			}
-			return mcpapp.Session{Claude: sess.Claude, Codex: sess.Codex}, true
-		},
-		CodexSessions: func() []mcpapp.CodexLiveSession {
-			live := a.sessionManager().runtime.CodexMCPSessions()
-			out := make([]mcpapp.CodexLiveSession, len(live))
-			for i, item := range live {
-				out[i] = mcpapp.CodexLiveSession{ThreadID: item.ThreadID, Session: item.Session}
-			}
-			return out
-		},
-		ClaudeSessions: func(workspacePath string) []mcpapp.ClaudeLiveSession {
-			live := a.sessionManager().runtime.ClaudeMCPSessions(workspacePath)
-			out := make([]mcpapp.ClaudeLiveSession, len(live))
-			for i, item := range live {
-				out[i] = mcpapp.ClaudeLiveSession{ThreadID: item.ThreadID, Session: item.Session}
-			}
-			return out
-		},
+		Sessions:       mcpSessions{app: a},
 		ProviderBinary: a.providerBinaryPath,
 		SessionProcessEnv: func(providerName string) provider.EnvInput {
 			return a.sessionProcessEnv(providerName)
@@ -159,6 +123,51 @@ func (a *App) mcpDeps() mcpapp.Deps {
 		Logger:               a.logger,
 		ShutdownError:        ErrShuttingDown,
 	}
+}
+
+// mcpSessions is the live sessions mcpapp reads and starts.
+type mcpSessions struct{ app *App }
+
+// Ensure starts the thread's session under its action lock, as a send
+// starts one, so the start cannot race a delete or replace a session
+// another caller just started.
+func (s mcpSessions) Ensure(threadID string) error {
+	a := s.app
+	unlock, err := a.threadLocks().LockCtx(a.lifeCtx(), threadID)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if a.hasActiveSession(threadID) {
+		return nil
+	}
+	return a.startSession(a.lifeCtx(), threadID)
+}
+
+func (s mcpSessions) Get(threadID string) (mcpapp.Session, bool) {
+	sess, ok := s.app.sessionManager().get(threadID)
+	if !ok {
+		return mcpapp.Session{}, false
+	}
+	return mcpapp.Session{Claude: sess.Claude, Codex: sess.Codex}, true
+}
+
+func (s mcpSessions) Codex() []mcpapp.CodexLiveSession {
+	live := s.app.sessionManager().runtime.CodexMCPSessions()
+	out := make([]mcpapp.CodexLiveSession, len(live))
+	for i, item := range live {
+		out[i] = mcpapp.CodexLiveSession{ThreadID: item.ThreadID, Session: item.Session}
+	}
+	return out
+}
+
+func (s mcpSessions) Claude(workspacePath string) []mcpapp.ClaudeLiveSession {
+	live := s.app.sessionManager().runtime.ClaudeMCPSessions(workspacePath)
+	out := make([]mcpapp.ClaudeLiveSession, len(live))
+	for i, item := range live {
+		out[i] = mcpapp.ClaudeLiveSession{ThreadID: item.ThreadID, Session: item.Session}
+	}
+	return out
 }
 
 func (a *App) readClaudeMCPCredential() ([]byte, error) {

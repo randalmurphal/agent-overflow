@@ -313,8 +313,8 @@ func (a *Service) applyWorkspaceMCPAuthToLiveSessions(key workspaceMCPAuthKey) {
 	switch key.provider {
 	case string(provider.Codex):
 		var sessions []CodexLiveSession
-		if a.deps.CodexSessions != nil {
-			sessions = a.deps.CodexSessions()
+		if a.deps.Sessions != nil {
+			sessions = a.deps.Sessions.Codex()
 		}
 		for _, live := range sessions {
 			live.Session.ForgetMCPStartupState(key.server)
@@ -322,8 +322,8 @@ func (a *Service) applyWorkspaceMCPAuthToLiveSessions(key workspaceMCPAuthKey) {
 		}
 	case string(provider.Claude):
 		var sessions []ClaudeLiveSession
-		if a.deps.ClaudeSessions != nil {
-			sessions = a.deps.ClaudeSessions(key.workspace)
+		if a.deps.Sessions != nil {
+			sessions = a.deps.Sessions.Claude(key.workspace)
 		}
 		for _, live := range sessions {
 			ctx, cancel := context.WithTimeout(a.lifeCtx(), mcpLiveApplyTimeout)
