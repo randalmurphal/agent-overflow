@@ -30,18 +30,21 @@ describe('threadMatchesQuery', () => {
     applySettingsSnapshot(makeSettings({ issueTrackersEnabled: true }));
   });
 
-  it('does not match linked ticket key or title when issue trackers are off', () => {
+  it('does not match linked ticket key or title when issue trackers are off, while branch still matches', () => {
     applySettingsSnapshot(makeSettings({ issueTrackersEnabled: false }));
-    expect(threadMatchesQuery(makeFixtureThread({ ticketLink: ticketLink() }), 'web-1')).toBe(false);
-    expect(threadMatchesQuery(makeFixtureThread({ ticketLink: ticketLink() }), 'retry cursor')).toBe(false);
+    const thread = makeFixtureThread({ branch: 'feat/web-9-login', ticketLink: ticketLink() });
+    expect(threadMatchesQuery(thread, 'web-1')).toBe(false);
+    expect(threadMatchesQuery(thread, 'retry cursor')).toBe(false);
+    expect(threadMatchesQuery(thread, 'web-9')).toBe(true);
   });
   it.each([
     ['matches everything when the query is empty (no filter)', {}, '', true],
     ['matches on a title substring', { title: 'Deploy Script' }, 'deploy', true],
     ['matches on a workspace-path substring', { workspacePath: '/var/logs/app' }, 'logs', true],
+    ['matches on a branch substring', { branch: 'feat/ABC-123-login-timeout' }, 'abc-123', true],
     [
-      'returns false when neither title nor path contains the query',
-      { title: 'abc', workspacePath: '/x/y' },
+      'returns false when title, path, and branch do not contain the query',
+      { title: 'abc', workspacePath: '/x/y', branch: 'main' },
       'zzz',
       false,
     ],
