@@ -5,6 +5,7 @@ import {
   getSectionZoom,
   installSectionZoomWheel,
   installZoomKeybindings,
+  screenToSectionPx,
   sectionZoomStyle,
   setSectionZoom,
   syncSectionZoomFromAppStorage,
@@ -196,6 +197,12 @@ describe('section zoom', () => {
     window.dispatchEvent(new KeyboardEvent('keyup', { key: 'Control' }));
     expect(wheel(main, { deltaY: -100, ctrlKey: true }).defaultPrevented).toBe(false);
     expect(getSectionZoom('main')).toBe(1);
+  });
+
+  it('converts pointer travel to the zoomed section px for divider drags', () => {
+    expect(screenToSectionPx(100, 1)).toBe(100);
+    expect(screenToSectionPx(100, 1.25)).toBe(80);
+    expect(screenToSectionPx(-60, 0.5)).toBe(-120);
   });
 
   it('persists each section and adopts the hydrated values', () => {

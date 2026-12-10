@@ -11,6 +11,7 @@ import {
   NAV_RAIL_TEXT_GAP_PX,
   NAV_RAIL_TICK_LEFT_PX,
   rowShellStyle,
+  composerColumnStyle,
   deriveNavTicks,
   itemWindowBounds,
   mergeNavTicks,
@@ -225,6 +226,13 @@ describe('rail geometry', () => {
       .toBe('max-width: none; padding-left: 40px; padding-right: 16px');
     expect(rowShellStyle(true, true))
       .toBe('max-width: none; padding-left: 16px; padding-right: 16px');
+  });
+
+  it('stretches the composer column to the full-width row edges, and only when on', () => {
+    expect(composerColumnStyle(false, false)).toBeUndefined();
+    expect(composerColumnStyle(true, false)).toBeUndefined();
+    expect(composerColumnStyle(false, true)).toBe(rowShellStyle(false, true));
+    expect(composerColumnStyle(true, true)).toBe(rowShellStyle(true, true));
   });
 
   it('grows by the spacing constant until the column caps the window', () => {

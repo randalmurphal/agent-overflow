@@ -148,6 +148,11 @@ export function installSectionZoomWheel(): () => void {
   return life.dispose;
 }
 
+/** Screen px (pointer clientX travel) to the section's own layout px. */
+export function screenToSectionPx(px: number, zoom: number): number {
+  return px / zoom;
+}
+
 /** Inline `zoom` for a section; none at 100%, so the default adds no style. */
 export function sectionZoomStyle(section: ZoomSection): string | undefined {
   const zoom = getSectionZoom(section);

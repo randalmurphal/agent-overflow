@@ -97,6 +97,11 @@ export function rowShellStyle(compact: boolean, fullWidth: boolean): string {
   ].join('; ');
 }
 
+/** Full-width composer column: the row column's insets, so both share edges. None keeps the default box. */
+export function composerColumnStyle(compact: boolean, fullWidth: boolean): string | undefined {
+  return fullWidth ? rowShellStyle(compact, true) : undefined;
+}
+
 /**
  * User messages are always TOP-LEVEL leaves: the projection never wraps
  * them into activity runs (a run cannot straddle a user message) and the
