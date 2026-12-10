@@ -3156,6 +3156,73 @@ func TestThreadRequestsListAndExport(t *testing.T) {
 	}
 }
 
+// thread_status with to_file waits as it does without it: a request still
+// running when the wait ends gets its status report, and an answer that
+// lands during the wait is written to the file.
+func TestThreadStatusToFileWaitsForTheAnswer(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.mockClaudeHoldingTheTurn(t, "thinking")
+	ack := f.runningRequest(t, "who won?")
+	status := func(t *testing.T, wait int) (map[string]any, error) {
+		answer, err := f.app.threadToolsServer().Call(context.Background(), f.callerIdentity(), "thread_status",
+			json.RawMessage(fmt.Sprintf(`{"tokens":[%q],"to_file":true,"wait_seconds":%d}`, ack.Token, wait)))
+		if err != nil {
+			return nil, err
+		}
+		encoded, err := json.Marshal(answer)
+		if err != nil {
+			return nil, err
+		}
+		var reply map[string]any
+		return reply, json.Unmarshal(encoded, &reply)
+	}
+
+	reply, err := status(t, 1)
+	if err != nil {
+		t.Fatalf("thread_status to_file on a running request: %v", err)
+	}
+	requests, _ := reply["requests"].([]any)
+	if len(requests) != 1 || reply["timed_out"] != true || reply["file"] != nil {
+		t.Fatalf("reply = %v, want the timed-out status of the one request and no file", reply)
+	}
+	if state := requests[0].(map[string]any)["state"]; state != threadtools.RequestRunning {
+		t.Fatalf("state = %v, want running", state)
+	}
+
+	done := make(chan map[string]any, 1)
+	go func() {
+		reply, err := status(t, 30)
+		if err != nil {
+			reply = map[string]any{"error": err.Error()}
+		}
+		done <- reply
+	}()
+	waitUntil(t, 10*time.Second, func() bool { return f.waitersOn(ack.Token) == 1 })
+	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{
+		Token: ack.Token, Text: "the cache did",
+	}); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	select {
+	case reply = <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the parked to_file call never returned")
+	}
+	file, _ := reply["file"].(map[string]any)
+	path, _ := file["path"].(string)
+	if path == "" {
+		t.Fatalf("reply = %v, want the answer written to a file", reply)
+	}
+	if body, err := os.ReadFile(path); err != nil || !strings.Contains(string(body), "the cache did") {
+		t.Fatalf("file = %q, %v; want the reply", body, err)
+	}
+	// The file delivered the answer, so no message is owed on top of it.
+	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
+		t.Fatalf("a wake was queued for an answer the file delivered: %+v", rows)
+	}
+}
+
 // waitersOn counts the calls parked on one key, which is how a test knows
 // both of them arrived before the settlement it is about to write.
 func (f *requestFixture) waitersOn(key string) int {

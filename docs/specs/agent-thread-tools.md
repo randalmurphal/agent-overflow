@@ -834,7 +834,9 @@ owed. A listing or a `to_file` export that delivers an answer holds its
 token the same way. The
 answer is returned whole; a long one pages by `cursor` or goes to a
 file with `to_file`, and it stays available for the request's
-lifetime even when the thread that wrote it is gone.
+lifetime even when the thread that wrote it is gone. `to_file` waits
+like any status call; a request with no answer when the wait ends
+returns its status report instead of a file.
 
 Without `tokens` or `thread_ids` it lists this thread's requests,
 open ones first, newest first, paged by `cursor`, each with its token,
