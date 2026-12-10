@@ -53,6 +53,9 @@ import * as dirbrowse$0 from "./internal/dirbrowse/models.js";
 import * as flushqueue$0 from "./internal/flushqueue/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
+import * as forgeapp$0 from "./internal/forgeapp/models.js";
+// eslint-disable-next-line @typescript-eslint/ban-ts-comment
+// @ts-ignore: Unused imports
 import * as git$0 from "./internal/git/models.js";
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-ignore: Unused imports
@@ -8790,7 +8793,7 @@ const $$createType177 = store$0.ChatBarFavorite.createFrom;
 const $$createType178 = $Create.Array($$createType177);
 const $$createType179 = app$0.CommitFiles.createFrom;
 const $$createType180 = $Create.Array($$createType33);
-const $$createType181 = app$0.ForgeProject.createFrom;
+const $$createType181 = forgeapp$0.ForgeProject.createFrom;
 const $$createType182 = $Create.Array($$createType181);
 const $$createType183 = app$0.ImportScanResult.createFrom;
 const $$createType184 = store$0.PagedItems.createFrom;
@@ -8877,7 +8880,7 @@ const $$createType264 = $Create.Array($$createType47);
 const $$createType265 = git$0.ForgeFacts.createFrom;
 const $$createType266 = app$0.RevertAndResendResult.createFrom;
 const $$createType267 = app$0.DeviceRevocationResult.createFrom;
-const $$createType268 = app$0.CIActionResult.createFrom;
+const $$createType268 = forgeapp$0.CIActionResult.createFrom;
 const $$createType269 = app$0.BackgroundKillAgent.createFrom;
 const $$createType270 = $Create.Array($$createType269);
 const $$createType271 = app$0.CIArtifactsSaved.createFrom;
@@ -8887,7 +8890,7 @@ const $$createType274 = store$0.ThreadFindAnswer.createFrom;
 const $$createType275 = store$0.ThreadMessageHit.createFrom;
 const $$createType276 = $Create.Array($$createType275);
 const $$createType277 = app$0.WorkspaceFileSearchResult.createFrom;
-const $$createType278 = app$0.PRCILogFollowResult.createFrom;
+const $$createType278 = forgeapp$0.PRCILogFollowResult.createFrom;
 const $$createType279 = trackerapp$0.SetupSave.createFrom;
 const $$createType280 = trackerapp$0.ForgeAccountsView.createFrom;
 const $$createType281 = app$0.BackgroundTaskStop.createFrom;
@@ -8895,9 +8898,9 @@ const $$createType282 = $Create.Array($$createType281);
 const $$createType283 = app$0.ThreadAgentStop.createFrom;
 const $$createType284 = $Create.Array($$createType283);
 const $$createType285 = app$0.SubmitPRReviewResult.createFrom;
-const $$createType286 = app$0.PRListSubscriptionResult.createFrom;
-const $$createType287 = app$0.PRUpdateSubscriptionResult.createFrom;
-const $$createType288 = app$0.PipelineSubscriptionResult.createFrom;
+const $$createType286 = forgeapp$0.PRListSubscriptionResult.createFrom;
+const $$createType287 = forgeapp$0.PRUpdateSubscriptionResult.createFrom;
+const $$createType288 = forgeapp$0.PipelineSubscriptionResult.createFrom;
 const $$createType289 = trackerapp$0.BoardSubscription.createFrom;
 const $$createType290 = trackerapp$0.TicketSubscription.createFrom;
 const $$createType291 = app$0.SyncThreadWindowResponse.createFrom;

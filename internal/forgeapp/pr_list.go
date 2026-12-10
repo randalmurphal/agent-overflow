@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -19,13 +19,26 @@ import (
 // tied to their connections, paused while every handle is hidden, one
 // sequence. A tick reads each project with its forge's fixed request set
 // and publishes, and stores, each project as its read lands
-// (app_pr_list_tick.go). The store's copy (app_pr_list_store.go) answers a
+// (pr_list_tick.go). The store's copy (pr_list_store.go) answers a
 // subscribe before any forge read, and the pump holds nothing once its
 // last subscriber leaves.
 
 // ErrTooManyPRListSubscriptions is returned once the list handle cap
 // (maxPRUpdateHandles) is hit.
 var ErrTooManyPRListSubscriptions = errors.New("pr list: too many active subscriptions")
+
+// ForgeProject is one of this backend's projects whose origin names a
+// repository on a supported forge: the Pull requests page lists its PRs
+// and pipelines. Error is set, with Repo zero, when git could not read the
+// origin (missing directory, corrupt config, git or I/O failure); the PR
+// list keeps the repository and rows it read before beside it.
+type ForgeProject struct {
+	ProjectID string               `json:"projectId"`
+	Name      string               `json:"name"`
+	Path      string               `json:"path"`
+	Repo      gitops.RepoReference `json:"repo"`
+	Error     string               `json:"error,omitempty"`
+}
 
 // PRListSnapshot is the pulls:updated frame and SubscribePRList's
 // snapshot: every forge project's rows, and Error when the projects
@@ -103,7 +116,7 @@ type prListPump struct {
 	// gen is the pump's listGen: it owns the stored copy until another
 	// pump starts.
 	gen uint64
-	// The tick's state (app_pr_list_tick.go), under App.prUpdates.mu:
+	// The tick's state (pr_list_tick.go), under Service.mu:
 	// snapshot and encoded the last published frame, forge and forgeErr
 	// the projects the running or last tick read, projects each
 	// repository's rows and failure by key. seeded is the store's copy
@@ -123,11 +136,12 @@ type prListHandle struct {
 	ref *pump.Handle[prPumpRequest]
 }
 
-func prListCleanupKey(id string) string { return "pr-list:" + id }
+// PRListCleanupKey is the connection cleanup key of a PR list handle.
+func PRListCleanupKey(id string) string { return "pr-list:" + id }
 
 // SubscribePRList starts the list pump, or joins it, and answers at once:
 // with the pump's last frame when it published one, else the snapshot
-// assembled from the stored copy (app_pr_list_store.go). The pump starts
+// assembled from the stored copy (pr_list_store.go). The pump starts
 // after that read, so its first tick, the user's action and so
 // interactive, follows the answer with a frame per project as each read
 // lands. The subscription ends with the calling
@@ -135,25 +149,20 @@ func prListCleanupKey(id string) string { return "pr-list:" + id }
 // the handle calls route home, and the caller pins them to the computer
 // that answered.
 //
-//ao:scope git:operate
-//ao:route selected
-//ao:callerbound
-func (a *App) SubscribePRList(ctx context.Context) (PRListSubscriptionResult, error) {
-	conn, err := transport.CallerConnection(ctx)
-	if err != nil {
-		return PRListSubscriptionResult{}, err
+// conn is the caller's connection (transport.CallerConnection); the
+// handle's release is tied to it.
+func (s *Service) SubscribePRList(ctx context.Context, conn *transport.ConnState) (PRListSubscriptionResult, error) {
+	if s.deps.ShuttingDown() {
+		return PRListSubscriptionResult{}, s.deps.ShutdownError
 	}
-	if a.shuttingDown.Load() {
-		return PRListSubscriptionResult{}, ErrShuttingDown
-	}
-	id, pump, start, published, seq, err := a.takePRListHandle(conn)
+	id, pump, start, published, seq, err := s.takePRListHandle(conn)
 	if err != nil {
 		return PRListSubscriptionResult{}, err
 	}
 	if start {
 		// The pump's first forge read follows the answer: it starts once
 		// the stored copy is read, on every path out.
-		defer a.prUpdates.wg.Go(func() { a.pumpPRList(pump) })
+		defer s.wg.Go(func() { s.pumpPRList(pump) })
 	}
 	if published != nil {
 		return PRListSubscriptionResult{ID: id, Snapshot: *published}, nil
@@ -161,9 +170,9 @@ func (a *App) SubscribePRList(ctx context.Context) (PRListSubscriptionResult, er
 	// The sequence was taken before the store is read: a frame the pump
 	// publishes meanwhile is newer than what this read can see, and
 	// outranks it.
-	snapshot, err := a.storedPRListSnapshot(ctx)
+	snapshot, err := s.storedPRListSnapshot(ctx)
 	if err != nil {
-		a.unsubscribePRList(id)
+		s.unsubscribePRList(id)
 		return PRListSubscriptionResult{}, err
 	}
 	snapshot.Seq = seq
@@ -176,64 +185,58 @@ func (a *App) SubscribePRList(ctx context.Context) (PRListSubscriptionResult, er
 // the sequence the caller's stored snapshot carries. The handle is tied
 // to conn as it is published; a connection that is closing gets none,
 // and no pump is created for it.
-func (a *App) takePRListHandle(conn *transport.ConnState) (id string, pump *prListPump, start bool, published *PRListSnapshot, seq uint64, err error) {
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
-	if a.prUpdates.listHandles == nil {
-		a.prUpdates.listHandles = make(map[string]*prListHandle)
+func (s *Service) takePRListHandle(conn *transport.ConnState) (id string, pump *prListPump, start bool, published *PRListSnapshot, seq uint64, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listHandles == nil {
+		s.listHandles = make(map[string]*prListHandle)
 	}
-	if len(a.prUpdates.listHandles) >= maxPRUpdateHandles {
+	if len(s.listHandles) >= maxPRUpdateHandles {
 		return "", nil, false, nil, 0, ErrTooManyPRListSubscriptions
 	}
-	handle, err := bindPumpHandle(conn, "pr list", prListCleanupKey, a.unsubscribePRList)
+	handle, err := bindPumpHandle(conn, "pr list", PRListCleanupKey, s.unsubscribePRList)
 	if err != nil {
 		return "", nil, false, nil, 0, err
 	}
 	id, tie := handle.id, handle.tie
-	pump = a.prUpdates.list
+	pump = s.list
 	if pump == nil || pump.DeadLocked() {
-		a.prUpdates.listGen++
-		pump = &prListPump{pumpCore: a.newPumpCore(), gen: a.prUpdates.listGen, projects: map[string]*prListProjectState{}}
-		a.prUpdates.list = pump
+		s.listGen++
+		pump = &prListPump{pumpCore: s.newPumpCore(), gen: s.listGen, projects: map[string]*prListProjectState{}}
+		s.list = pump
 		start = true
 	}
-	a.prUpdates.listHandles[id] = &prListHandle{tie: tie, ref: pump.TakeLocked()}
+	s.listHandles[id] = &prListHandle{tie: tie, ref: pump.TakeLocked()}
 	if pump.snapshot.Seq != 0 {
 		snapshot := pump.snapshot
 		return id, pump, start, &snapshot, 0, nil
 	}
-	return id, pump, start, nil, a.nextPRUpdateSeqLocked(), nil
+	return id, pump, start, nil, s.nextPRUpdateSeqLocked(), nil
 }
 
 // SetPRListActive reports whether one subscriber shows the list; the pump
 // reads nothing while every subscriber is hidden. An unknown id is a
 // no-op.
-//
-//ao:scope git:operate
-//ao:route home
-func (a *App) SetPRListActive(ctx context.Context, subscriptionID string, active bool) error {
-	a.prUpdates.mu.Lock()
-	if handle, ok := a.prUpdates.listHandles[subscriptionID]; ok {
+func (s *Service) SetPRListActive(ctx context.Context, subscriptionID string, active bool) error {
+	s.mu.Lock()
+	if handle, ok := s.listHandles[subscriptionID]; ok {
 		handle.ref.VoteLocked(active)
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	return nil
 }
 
 // RefreshPRList has the pump read every project now, as the user's
 // action. Per-project failures are in the frames that follow.
-//
-//ao:scope git:operate
-//ao:route home
-func (a *App) RefreshPRList(ctx context.Context, subscriptionID string) error {
-	if a.shuttingDown.Load() {
-		return ErrShuttingDown
+func (s *Service) RefreshPRList(ctx context.Context, subscriptionID string) error {
+	if s.deps.ShuttingDown() {
+		return s.deps.ShutdownError
 	}
-	a.prUpdates.mu.Lock()
-	_, ok := a.prUpdates.listHandles[subscriptionID]
-	pump := a.prUpdates.list
+	s.mu.Lock()
+	_, ok := s.listHandles[subscriptionID]
+	pump := s.list
 	live := ok && pump != nil && !pump.DeadLocked()
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	if !live {
 		return errPRUpdatesUnknownSubscription
 	}
@@ -242,42 +245,39 @@ func (a *App) RefreshPRList(ctx context.Context, subscriptionID string) error {
 
 // UnsubscribePRList releases a subscription, from whichever connection
 // asks; the connection that subscribed is untied with the handle.
-//
-//ao:scope git:operate
-//ao:route home
-func (a *App) UnsubscribePRList(ctx context.Context, subscriptionID string) error {
-	a.unsubscribePRList(subscriptionID)
+func (s *Service) UnsubscribePRList(ctx context.Context, subscriptionID string) error {
+	s.unsubscribePRList(subscriptionID)
 	return nil
 }
 
-func (a *App) unsubscribePRList(id string) {
-	a.prUpdates.mu.Lock()
-	handle, ok := a.prUpdates.listHandles[id]
-	pump := a.prUpdates.list
+func (s *Service) unsubscribePRList(id string) {
+	s.mu.Lock()
+	handle, ok := s.listHandles[id]
+	pump := s.list
 	if !ok || pump == nil {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return
 	}
-	delete(a.prUpdates.listHandles, id)
+	delete(s.listHandles, id)
 	handle.tie.Untie()
 	if handle.ref.ReleaseLocked() {
-		a.prUpdates.list = nil
+		s.list = nil
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 }
 
 // dropPRListPump stops a pump whose goroutine exited, forgets it with
 // every handle on it when it exited on its own, and drops what it held: a
 // request still waiting on it is refused, and the next subscribe reads the
 // store.
-func (a *App) dropPRListPump(pump *prListPump) {
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+func (s *Service) dropPRListPump(pump *prListPump) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	pump.StopLocked()
-	if a.prUpdates.list == pump {
-		a.prUpdates.list = nil
-		for id, handle := range a.prUpdates.listHandles {
-			delete(a.prUpdates.listHandles, id)
+	if s.list == pump {
+		s.list = nil
+		for id, handle := range s.listHandles {
+			delete(s.listHandles, id)
 			handle.tie.Untie()
 		}
 	}
@@ -287,39 +287,39 @@ func (a *App) dropPRListPump(pump *prListPump) {
 
 // closePRListPump releases every list handle; the caller joins the
 // goroutine (closePRUpdatePumps).
-func (a *App) closePRListPump() {
-	a.prUpdates.mu.Lock()
-	ids := make([]string, 0, len(a.prUpdates.listHandles))
-	for id := range a.prUpdates.listHandles {
+func (s *Service) closePRListPump() {
+	s.mu.Lock()
+	ids := make([]string, 0, len(s.listHandles))
+	for id := range s.listHandles {
 		ids = append(ids, id)
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	for _, id := range ids {
-		a.unsubscribePRList(id)
+		s.unsubscribePRList(id)
 	}
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
-	if pump := a.prUpdates.list; pump != nil {
-		a.prUpdates.list = nil
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if pump := s.list; pump != nil {
+		s.list = nil
 		pump.StopLocked()
 	}
 }
 
-func (a *App) pumpPRList(pump *prListPump) {
+func (s *Service) pumpPRList(pump *prListPump) {
 	defer func() {
 		if r := recover(); r != nil {
 			log.Printf("pr list: pump panic: %v", r)
 		}
-		a.dropPRListPump(pump)
+		s.dropPRListPump(pump)
 	}()
-	interval := a.prUpdatePollInterval()
+	interval := s.prUpdatePollInterval()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
-	retry := a.newPumpRetry(interval)
+	retry := s.newPumpRetry(interval)
 	missed := false
 	tick := func(ctx context.Context) {
 		missed = false
-		failing, release := a.pollPRList(ctx, pump)
+		failing, release := s.pollPRList(ctx, pump)
 		// A failing project retries on the doubling schedule; one held by a
 		// rate limit waits for its release, while the others ride the
 		// ticker.

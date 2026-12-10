@@ -24,13 +24,13 @@ func TestIsolationTimingReachesThreadPollAndTransferJobs(t *testing.T) {
 		ThreadRequestPoll: poll, TransferPendingRetry: retry,
 		PRUpdateRetryBase: prRetry, PRCILiveInterval: ciLive, PRCIFollowInterval: ciFollow,
 	})
-	if got := f.app.prUpdateRetryBase(); got != prRetry {
+	if got := f.app.forgeService().Cadence().RetryBase; got != prRetry {
 		t.Fatalf("pr update retry base = %s, want %s", got, prRetry)
 	}
-	if got := f.app.prCILiveInterval(); got != ciLive {
+	if got := f.app.forgeService().Cadence().CILiveInterval; got != ciLive {
 		t.Fatalf("pr ci live interval = %s, want %s", got, ciLive)
 	}
-	if got := f.app.prCIFollowInterval(); got != ciFollow {
+	if got := f.app.forgeService().Cadence().CIFollowInterval; got != ciFollow {
 		t.Fatalf("pr ci follow interval = %s, want %s", got, ciFollow)
 	}
 	computer := uuid.NewString()
@@ -111,11 +111,11 @@ func TestAgentSettledWindowSpan(t *testing.T) {
 var isolationConsumers = map[string]func(a *App) time.Duration{
 	"ThreadRequestPoll":       (*App).threadPollNormal,
 	"TransferPendingRetry":    func(a *App) time.Duration { return a.transferPendingRetry },
-	"PRUpdateInterval":        (*App).prUpdatePollInterval,
-	"PRUpdateRetryBase":       (*App).prUpdateRetryBase,
-	"PRCILiveInterval":        (*App).prCILiveInterval,
-	"PRCIFollowInterval":      (*App).prCIFollowInterval,
-	"PRCILogWaitInterval":     (*App).prCILogWaitInterval,
+	"PRUpdateInterval":        func(a *App) time.Duration { return a.forgeService().Cadence().Interval },
+	"PRUpdateRetryBase":       func(a *App) time.Duration { return a.forgeService().Cadence().RetryBase },
+	"PRCILiveInterval":        func(a *App) time.Duration { return a.forgeService().Cadence().CILiveInterval },
+	"PRCIFollowInterval":      func(a *App) time.Duration { return a.forgeService().Cadence().CIFollowInterval },
+	"PRCILogWaitInterval":     func(a *App) time.Duration { return a.forgeService().Cadence().CILogWaitInterval },
 	"MergedPRPollInterval":    func(a *App) time.Duration { return a.mergedPRs.pollInterval() },
 	"PRLookupRetryBase":       func(a *App) time.Duration { return a.prLookupRetryBase },
 	"IdleReapThreshold":       (*App).idleReapThreshold,

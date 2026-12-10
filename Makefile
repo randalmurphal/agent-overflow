@@ -532,6 +532,7 @@ RACE_PKGS ?= \
 	./internal/devscan \
 	./internal/editor/... \
 	./internal/forgeapi \
+	./internal/forgeapp \
 	./internal/frontendclient \
 	./internal/fswatch/... \
 	./internal/git \

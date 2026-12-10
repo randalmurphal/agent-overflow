@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 )
 
@@ -34,7 +35,7 @@ type ticketHeadLookup struct {
 // searchTicketForge adds to read what the forge holds for the ticket's
 // key in the repositories of origins, Work's origins whose pull request
 // history cannot answer for the ticket (addTicketHistory), in two rounds
-// of concurrent requests, at most prListReadConcurrency at a time:
+// of concurrent requests, at most forgeapp.PRListReadConcurrency at a time:
 //
 //   - one key search per distinct repository Work's projects clone
 //     (gitops.Core.SearchPRsByKey), however many projects clone it: the
@@ -60,7 +61,7 @@ func (a *App) searchTicketForge(ctx context.Context, read *ticketWorkRead, origi
 	byKey := map[string]*ticketSearchRepo{}
 	for _, origin := range origins {
 		if origin.Error != "" {
-			read.work.ForgeProblems = append(read.work.ForgeProblems, TicketForgeProblem{ProjectID: origin.ProjectID, Error: origin.Error, ErrorKind: forgeFailureForge})
+			read.work.ForgeProblems = append(read.work.ForgeProblems, TicketForgeProblem{ProjectID: origin.ProjectID, Error: origin.Error, ErrorKind: forgeapp.FailureForge})
 			continue
 		}
 		key := origin.Repo.Identity()
@@ -75,7 +76,7 @@ func (a *App) searchTicketForge(ctx context.Context, read *ticketWorkRead, origi
 	}
 
 	ticketKey := read.work.Key
-	runBounded(len(repos), prListReadConcurrency, func(i int) {
+	runBounded(len(repos), forgeapp.PRListReadConcurrency, func(i int) {
 		repos[i].found, repos[i].err = a.gitCore().SearchPRsByKey(ctx, repos[i].repo, ticketKey)
 	})
 	var lookups []*ticketHeadLookup
@@ -107,7 +108,7 @@ func (a *App) searchTicketForge(ctx context.Context, read *ticketWorkRead, origi
 			look(branch, repo.projects[0])
 		}
 	}
-	runBounded(len(lookups), prListReadConcurrency, func(i int) {
+	runBounded(len(lookups), forgeapp.PRListReadConcurrency, func(i int) {
 		l := lookups[i]
 		l.found, l.err = a.gitCore().ListPRsByHead(ctx, l.repo.paths[l.projectID], l.branch)
 	})
@@ -130,11 +131,11 @@ func (a *App) searchTicketForge(ctx context.Context, read *ticketWorkRead, origi
 		if repo.err == nil {
 			continue
 		}
-		fail := a.newRepoForgeFailure(repo.repo, repo.err)
-		log.Printf("ticket work: search of %s for %s failed (id: %s): %v", repo.repo.Key(), ticketKey, fail.correlationID, repo.err)
+		fail := a.forgeService().RepoFailure(repo.repo, repo.err)
+		log.Printf("ticket work: search of %s for %s failed (id: %s): %v", repo.repo.Key(), ticketKey, fail.CorrelationID, repo.err)
 		read.work.ForgeProblems = append(read.work.ForgeProblems, TicketForgeProblem{
-			ProjectID: repo.projects[0], Repo: repo.repo, Error: fail.wire, ErrorKind: fail.kind, ErrorDetails: fail.detail,
-			Reserve: fail.reserve, ResumeAt: fail.resumeAt,
+			ProjectID: repo.projects[0], Repo: repo.repo, Error: fail.Wire, ErrorKind: fail.Kind, ErrorDetails: fail.Detail,
+			Reserve: fail.Reserve, ResumeAt: fail.ResumeAt,
 		})
 	}
 	return read.observeListedRows()

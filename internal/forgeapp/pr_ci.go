@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 	gitops "agent-overflow/internal/git"
 )
 
-// The PR pump's CI phase (app_ci_phase.go) is its head pipeline: polled on
+// The PR pump's CI phase (ci_phase.go) is its head pipeline: polled on
 // start, again whenever a snapshot poll moves the head or the check
 // summary (prCIStamp), and on the phase's own cadence while anything is
 // live.
@@ -30,25 +30,25 @@ type PRCIUpdatedEvent struct {
 	Seq       uint64             `json:"seq"`
 }
 
-func (a *App) fetchPRCI(ctx context.Context, pr gitops.PRReference, prev *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error) {
-	if a.prUpdates.ciFetchFn != nil {
-		return a.prUpdates.ciFetchFn(ctx, pr, prev, stepsFor)
+func (s *Service) fetchPRCI(ctx context.Context, pr gitops.PRReference, prev *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error) {
+	if s.ciFetchFn != nil {
+		return s.ciFetchFn(ctx, pr, prev, stepsFor)
 	}
-	read, err := a.gitCore().ReadPR(ctx, pr, gitops.PRReadParts{CI: true}, prev, stepsFor)
+	read, err := s.git().ReadPR(ctx, pr, gitops.PRReadParts{CI: true}, prev, stepsFor)
 	return read.CI, err
 }
 
 // prCIStamp is the part of a snapshot a pipeline poll depends on: a new
 // head means a new pipeline, a moved check summary means job state moved.
-func prCIStamp(snapshot prUpdateSnapshot) string {
+func prCIStamp(snapshot PRSnapshot) string {
 	checks, _ := json.Marshal(snapshot.Detail.Checks)
 	return snapshot.Detail.HeadSHA + "\n" + string(checks)
 }
 
 // pollPRCI polls the head pipeline (pollCIPhase), recording the snapshot
 // it was polled under, and words a change as the PR's frame.
-func (a *App) pollPRCI(ctx context.Context, pump *prUpdatePump) (PRCIUpdatedEvent, bool) {
-	result, changed := a.pollCIPhase(ctx, &pump.ciPhase, func() {
+func (s *Service) pollPRCI(ctx context.Context, pump *prUpdatePump) (PRCIUpdatedEvent, bool) {
+	result, changed := s.pollCIPhase(ctx, &pump.ciPhase, func() {
 		pump.ciStamp = prCIStamp(pump.lastSnapshot)
 	})
 	if !changed {
@@ -65,16 +65,20 @@ func (a *App) pollPRCI(ctx context.Context, pump *prUpdatePump) (PRCIUpdatedEven
 	}, true
 }
 
-// refreshPRCI has the pump poll the pipeline now and reports that poll's
-// failure, if any; the pipeline itself travels on pr:ci_updated.
-func (a *App) refreshPRCI(ctx context.Context, subscriptionID string) error {
-	a.prUpdates.mu.Lock()
-	handle, ok := a.prUpdates.handles[subscriptionID]
+// RefreshPRCI has a subscribed PR's pump poll its pipeline now and
+// reports that poll's failure, if any; the pipeline itself reaches every
+// subscriber on pr:ci_updated when it changed.
+func (s *Service) RefreshPRCI(ctx context.Context, subscriptionID string) error {
+	if s.deps.ShuttingDown() {
+		return s.deps.ShutdownError
+	}
+	s.mu.Lock()
+	handle, ok := s.handles[subscriptionID]
 	if !ok || handle.pump.DeadLocked() {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return errPRUpdatesUnknownSubscription
 	}
 	pump := handle.pump
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	return pump.Request(ctx, prPumpRequest{ci: true})
 }

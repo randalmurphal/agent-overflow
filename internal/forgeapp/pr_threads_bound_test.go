@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -19,14 +19,14 @@ func TestPRUpdateSnapshotSaysTheThreadsAreBounded(t *testing.T) {
 		for _, n := range []int{1000, 1001} {
 			t.Run(fmt.Sprintf("%s %d", forge, n), func(t *testing.T) {
 				t.Parallel()
-				app, _ := newTestAppWithStorePath(t)
-				engine := forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
+				app := newTestApp()
+				engine := forgefake.New(forgefake.Options{APIToken: forgeToken})
 				comments := make([]forgefake.Comment, n)
 				for i := range comments {
 					comments[i] = forgefake.Comment{Body: fmt.Sprintf("comment %d", i)}
 				}
 				if _, err := engine.Seed(forgefake.Fixture{Viewer: "alice", Repos: []forgefake.Repo{{Forge: forge, Project: "acme/widgets", Pulls: []forgefake.Pull{
-					{Number: 9, Title: "Widgets", Author: "octo", HeadRef: "feature", HeadSHA: reviewTestHead, State: "open", Comments: comments},
+					{Number: 9, Title: "Widgets", Author: "octo", HeadRef: "feature", HeadSHA: "c0ffee0000000000000000000000000000000001", State: "open", Comments: comments},
 				}}}}); err != nil {
 					t.Fatal(err)
 				}
@@ -52,14 +52,14 @@ func TestPRUpdateSnapshotSaysTheThreadsAreBounded(t *testing.T) {
 // change of it alone is a frame.
 func TestThreadsTruncatedReachesThePane(t *testing.T) {
 	t.Parallel()
-	app := NewApp()
+	app := newTestApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = 5 * time.Millisecond
+	app.interval = 5 * time.Millisecond
 	const notice = "Only the first 1000 threads and comments of this conversation are shown; the rest are on GitHub."
 	var sentence atomic.Value
 	sentence.Store(notice)
-	app.prUpdates.fetchFn = func(_ context.Context, pr gitops.PRReference) (prUpdateSnapshot, error) {
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head"}, ThreadsTruncated: sentence.Load().(string)}, nil
+	app.fetchFn = func(_ context.Context, pr gitops.PRReference) (PRSnapshot, error) {
+		return PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head"}, ThreadsTruncated: sentence.Load().(string)}, nil
 	}
 	events := capturePRUpdates(t, app)
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
@@ -68,7 +68,7 @@ func TestThreadsTruncatedReachesThePane(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = app.UnsubscribePRUpdates(context.Background(), sub.ID)
-		app.prUpdates.wg.Wait()
+		app.wg.Wait()
 	})
 	if sub.ThreadsTruncated != notice {
 		t.Fatalf("subscribe ThreadsTruncated = %q", sub.ThreadsTruncated)

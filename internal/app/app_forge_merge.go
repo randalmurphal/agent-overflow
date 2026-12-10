@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 
 	"agent-overflow/internal/forgeapi"
@@ -129,37 +128,9 @@ func (a *App) settlePRAction(ctx context.Context, pr gitops.PRReference, action 
 		_, unconfirmed := errors.AsType[*gitops.UnconfirmedWriteError](err)
 		_, partial := errors.AsType[*gitops.PartialWriteError](err)
 		if merged || unconfirmed || partial {
-			a.refreshPRSnapshot(ctx, pr)
+			a.forgeService().RefreshPRSnapshot(ctx, pr)
 		}
 		return PRActionResult{}, gitops.ExplainForgeError(pr, action, err)
 	}
-	return PRActionResult{Seq: a.refreshPRSnapshot(ctx, pr)}, nil
-}
-
-// refreshPRSnapshot polls a live pump's snapshot at once, for the caller
-// whose action changed the PR, and reports the pump's sequence once the
-// poll ran. No pump (no pane is watching) means nothing to refresh and
-// sequence zero; so does a refresh that did not run or whose poll failed
-// (a failure frame, or a transient one held back for its retry): no frame
-// shows the change, the caller settles on the write the forge accepted,
-// and the pump's failure tells the pane it is stale.
-func (a *App) refreshPRSnapshot(ctx context.Context, pr gitops.PRReference) uint64 {
-	a.prUpdates.mu.Lock()
-	pump := a.livePRUpdatePumpLocked(prUpdateKey(pr))
-	a.prUpdates.mu.Unlock()
-	if pump == nil {
-		return 0
-	}
-	if err := pump.Request(ctx, prPumpRequest{snapshot: true}); err != nil {
-		if !errors.Is(err, errPRUpdatesUnknownSubscription) && !errors.Is(err, context.Canceled) {
-			log.Printf("pr updates: refresh after action failed for pr=%s: %v", prUpdateKey(pr), err)
-		}
-		return 0
-	}
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
-	if pump.fail.failing() || pump.graced {
-		return 0
-	}
-	return pump.seq
+	return PRActionResult{Seq: a.forgeService().RefreshPRSnapshot(ctx, pr)}, nil
 }

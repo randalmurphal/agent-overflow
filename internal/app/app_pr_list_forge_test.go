@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/testutil"
@@ -62,7 +63,7 @@ func reviewersThen(n int, login string) []string {
 func TestPRListReadsBothForgesThroughTheirAPIs(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	setForgeInterval(app, time.Hour)
 	engine := forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
 	line := 1
 	if _, err := engine.Seed(forgefake.Fixture{Repos: []forgefake.Repo{
@@ -124,7 +125,7 @@ func TestPRListReadsBothForgesThroughTheirAPIs(t *testing.T) {
 		}
 	}
 
-	t.Cleanup(app.prUpdates.wg.Wait)
+	t.Cleanup(app.forgeService().Close)
 	events := capturePRList(t, app)
 	subscribePRList(t, app)
 	snapshot := awaitPRListRead(t, events)
@@ -156,20 +157,20 @@ func TestPRListReadsBothForgesThroughTheirAPIs(t *testing.T) {
 		}
 	}
 	check(prListProject(t, snapshot, github), map[int]want{
-		1: {state: PRStateReady, approvals: &PRApprovals{Given: 1}, unresolved: 1},
-		2: {state: PRStateYourTurn, reason: PRReasonReviewRequested, approvals: &PRApprovals{}},
-		3: {state: PRStatePipelineFailed, approvals: &PRApprovals{}, ci: gitops.CIStatusFailed},
-		4: {state: PRStateYourTurn, reason: PRReasonReplied, approvals: &PRApprovals{}},
-		5: {state: PRStateWaitingOnAuthor, approvals: &PRApprovals{}},
+		1: {state: forgeapp.PRStateReady, approvals: &PRApprovals{Given: 1}, unresolved: 1},
+		2: {state: forgeapp.PRStateYourTurn, reason: forgeapp.PRReasonReviewRequested, approvals: &PRApprovals{}},
+		3: {state: forgeapp.PRStatePipelineFailed, approvals: &PRApprovals{}, ci: gitops.CIStatusFailed},
+		4: {state: forgeapp.PRStateYourTurn, reason: forgeapp.PRReasonReplied, approvals: &PRApprovals{}},
+		5: {state: forgeapp.PRStateWaitingOnAuthor, approvals: &PRApprovals{}},
 	})
 	check(prListProject(t, snapshot, gitlab), map[int]want{
-		7: {state: PRStatePipelineFailed, approvals: &PRApprovals{Given: 1, Required: 1}, unresolved: 1, ci: gitops.CIStatusFailed},
+		7: {state: forgeapp.PRStatePipelineFailed, approvals: &PRApprovals{Given: 1, Required: 1}, unresolved: 1, ci: gitops.CIStatusFailed},
 		// Each merge request requires its own rules' approvals.
-		8:  {state: PRStateApproved, reason: PRReasonApproved, approvals: &PRApprovals{Given: 1, Required: 2}},
-		9:  {state: PRStateYourTurn, reason: PRReasonReviewRequested, approvals: &PRApprovals{}},
-		10: {state: PRStateApproved, reason: PRReasonApproved, approvals: &PRApprovals{Given: 1}},
-		11: {state: PRStateWaitingOnAuthor, approvals: &PRApprovals{}},
-		12: {state: PRStateOpen, unresolved: -1},
+		8:  {state: forgeapp.PRStateApproved, reason: forgeapp.PRReasonApproved, approvals: &PRApprovals{Given: 1, Required: 2}},
+		9:  {state: forgeapp.PRStateYourTurn, reason: forgeapp.PRReasonReviewRequested, approvals: &PRApprovals{}},
+		10: {state: forgeapp.PRStateApproved, reason: forgeapp.PRReasonApproved, approvals: &PRApprovals{Given: 1}},
+		11: {state: forgeapp.PRStateWaitingOnAuthor, approvals: &PRApprovals{}},
+		12: {state: forgeapp.PRStateOpen, unresolved: -1},
 	})
 	for _, row := range prListProject(t, snapshot, github).Rows {
 		if row.Ref.Number == 4 && row.Reason.Replies != 1 {
@@ -211,7 +212,7 @@ func TestPRListReadsBothForgesThroughTheirAPIs(t *testing.T) {
 func TestPRListGitLabCutFeedHidesNoLaterActivity(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	setForgeInterval(app, time.Hour)
 	engine := forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
 	now := time.Now().UTC()
 	ago := func(d time.Duration) string { return now.Add(-d).Format(time.RFC3339) }
@@ -235,7 +236,7 @@ func TestPRListGitLabCutFeedHidesNoLaterActivity(t *testing.T) {
 	}
 	useForgefake(t, app, engine)
 	gitlab := forgeProjectRepo(t, app, "https://gitlab.com/team/app.git")
-	t.Cleanup(app.prUpdates.wg.Wait)
+	t.Cleanup(app.forgeService().Close)
 	events := capturePRList(t, app)
 	subscribePRList(t, app)
 	project := prListProject(t, awaitPRListRead(t, events), gitlab)
@@ -243,7 +244,7 @@ func TestPRListGitLabCutFeedHidesNoLaterActivity(t *testing.T) {
 		t.Fatalf("project = %+v", project)
 	}
 	for _, row := range project.Rows {
-		if row.State != PRStateApproved || row.Reason == nil || row.Reason.Kind != PRReasonApproved {
+		if row.State != forgeapp.PRStateApproved || row.Reason == nil || row.Reason.Kind != forgeapp.PRReasonApproved {
 			t.Errorf("!%d = %s/%+v, want approved by you", row.Ref.Number, row.State, row.Reason)
 		}
 	}
@@ -255,7 +256,7 @@ func TestPRListGitLabCutFeedHidesNoLaterActivity(t *testing.T) {
 func TestPRListKeepsAProjectWhoseOriginCannotBeRead(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	setForgeInterval(app, time.Hour)
 	engine := forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
 	if _, err := engine.Seed(forgefake.Fixture{Repos: []forgefake.Repo{
 		{Forge: "github", Project: "acme/widgets", Pulls: []forgefake.Pull{{Number: 1, Title: "One", Author: "carol"}}},
@@ -268,7 +269,7 @@ func TestPRListKeepsAProjectWhoseOriginCannotBeRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.prUpdates.wg.Wait)
+	t.Cleanup(app.forgeService().Close)
 	events := capturePRList(t, app)
 	sub := subscribePRList(t, app)
 	if got := prListProject(t, awaitPRListRead(t, events), projectID); got.Error != "" || len(got.Rows) != 1 {
@@ -287,8 +288,8 @@ func TestPRListKeepsAProjectWhoseOriginCannotBeRead(t *testing.T) {
 	if err := app.RefreshPRList(context.Background(), sub.ID); err != nil {
 		t.Fatal(err)
 	}
-	got := prListProject(t, prListSnapshotNow(app), projectID)
-	if got.Error == "" || got.ErrorKind != forgeFailureForge || len(got.Rows) != 1 || got.Repo.Key() != "github:acme/widgets" {
+	got := prListProject(t, prListSnapshotNow(t, app), projectID)
+	if got.Error == "" || got.ErrorKind != forgeapp.FailureForge || len(got.Rows) != 1 || got.Repo.Key() != "github:acme/widgets" {
 		t.Fatalf("unreadable project = %+v, want its error beside the rows read before", got)
 	}
 
@@ -298,7 +299,7 @@ func TestPRListKeepsAProjectWhoseOriginCannotBeRead(t *testing.T) {
 	if err := app.RefreshPRList(context.Background(), sub.ID); err != nil {
 		t.Fatal(err)
 	}
-	if got := prListProject(t, prListSnapshotNow(app), projectID); got.Error != "" || len(got.Rows) != 1 {
+	if got := prListProject(t, prListSnapshotNow(t, app), projectID); got.Error != "" || len(got.Rows) != 1 {
 		t.Fatalf("recovered project = %+v", got)
 	}
 }

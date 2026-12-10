@@ -59,18 +59,7 @@ func TestPRRevisionReadsOnlyAUserReadArmsTheRetry(t *testing.T) {
 			origin := moveOriginMainOn(t, clone)
 			rev := gitops.PRRevision{BaseRef: "main", BaseSHA: revParseIn(t, origin, "main"), HeadSHA: prSHAs[0]}
 			testutil.RunGit(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
-			pump := &prUpdatePump{}
-			app.prUpdates.mu.Lock()
-			if app.prUpdates.pumps == nil {
-				app.prUpdates.pumps = make(map[string]*prUpdatePump)
-			}
-			app.prUpdates.pumps[prUpdateKey(prRef())] = pump
-			app.prUpdates.mu.Unlock()
-			armed := func() bool {
-				app.prUpdates.mu.Lock()
-				defer app.prUpdates.mu.Unlock()
-				return pump.readFailed
-			}
+			armed := prReadRetryArmed(t, app, prRef())
 
 			if err := tc.read(t, app, ref, rev, prSHAs[0], false); err == nil || !strings.Contains(err.Error(), "fetch pull request commits") {
 				t.Fatalf("automatic read err = %v, want the fetch failure", err)

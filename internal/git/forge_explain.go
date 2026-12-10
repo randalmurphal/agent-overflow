@@ -38,7 +38,7 @@ func (e *ForgeActionError) PublicDetails() (code, message string) {
 }
 
 // ForgeActionError.Kind values. The first four are the PR pump's failure
-// kinds (internal/app/app_forge_failure.go); the rest are refusals of
+// kinds (internal/forgeapp/failure.go); the rest are refusals of
 // one action.
 const (
 	ForgeErrorTransient   = "transient"

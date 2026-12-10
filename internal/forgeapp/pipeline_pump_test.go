@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -25,8 +25,8 @@ func newPipelineFixture(t *testing.T) *pipelineFixture {
 	t.Helper()
 	f := &pipelineFixture{prCIFixture: newPRCIFixture(t, true), events: make(chan PipelineUpdatedEvent, 64), reads: make(chan string, 256)}
 	// Registered first, so it runs after every subscription's release.
-	t.Cleanup(f.app.prUpdates.wg.Wait)
-	f.app.prUpdates.pipelineFetchFn = func(ctx context.Context, repo gitops.RepoReference, id string, _ *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error) {
+	t.Cleanup(f.app.wg.Wait)
+	f.app.pipelineFetchFn = func(ctx context.Context, repo gitops.RepoReference, id string, _ *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.ciInteractive = append(f.ciInteractive, forgeapi.IsInteractive(ctx))
@@ -64,9 +64,9 @@ func (f *pipelineFixture) subscribe(t *testing.T, id string) PipelineSubscriptio
 }
 
 func (f *pipelineFixture) pumpCount() int {
-	f.app.prUpdates.mu.Lock()
-	defer f.app.prUpdates.mu.Unlock()
-	return len(f.app.prUpdates.pipelines)
+	f.app.mu.Lock()
+	defer f.app.mu.Unlock()
+	return len(f.app.pipelines)
 }
 
 func awaitPipelineEvent(t *testing.T, events <-chan PipelineUpdatedEvent, why string) PipelineUpdatedEvent {
@@ -178,10 +178,10 @@ func TestPipelinePumpPollsAQueuedPipelineWithoutJobs(t *testing.T) {
 func TestPipelinePumpFirstReadFailureIsCarriedAndRetried(t *testing.T) {
 	t.Parallel()
 	f := newPipelineFixture(t)
-	f.app.prUpdates.retryBase = 5 * time.Millisecond
+	f.app.retryBase = 5 * time.Millisecond
 	f.publish(gitops.CIPipeline{}, &forgeapi.TransientError{Err: errors.New("dial refused")})
 	sub := f.subscribe(t, "41")
-	if sub.Pipeline != nil || sub.ErrorKind != forgeFailureTransient || sub.Error == "" {
+	if sub.Pipeline != nil || sub.ErrorKind != FailureTransient || sub.Error == "" {
 		t.Fatalf("failed subscription = %+v", sub)
 	}
 	f.publish(pipelineWith(gitops.CIStatusSuccess), nil)
@@ -226,62 +226,5 @@ func TestPipelineFollowsFetchLogsUnderThePipelineKey(t *testing.T) {
 	}
 	if _, err := f.app.SetPipelineFollows(context.Background(), "nope", []string{"7"}); !errors.Is(err, errPRUpdatesUnknownSubscription) {
 		t.Fatalf("unknown subscription: %v", err)
-	}
-}
-
-// pipelineConnectionTie is SubscribePipeline's row of connectionTieChecks:
-// a handle on the pipeline's pump, released by any caller.
-func pipelineConnectionTie(t *testing.T) connectionTie {
-	f := newPipelineFixture(t)
-	f.publish(pipelineWith(gitops.CIStatusSuccess), nil)
-	lifetime := newCountedLifetime()
-	f.app.appCtx = lifetime
-	t.Cleanup(f.app.closePRUpdatePumps)
-	return connectionTie{
-		open: func(ctx context.Context) (string, error) {
-			sub, err := f.app.SubscribePipeline(ctx, testPR.Repository(), "41")
-			return sub.ID, err
-		},
-		// The handle and its pump's lifetime context.
-		held: func() int {
-			f.app.prUpdates.mu.Lock()
-			defer f.app.prUpdates.mu.Unlock()
-			return len(f.app.prUpdates.pipelineHandles) + lifetime.count()
-		},
-		unit:      2,
-		release:   f.app.UnsubscribePipeline,
-		anyCaller: true,
-		key:       pipelineCleanupKey,
-	}
-}
-
-// The stage summaries: bounded, names and statuses only, and one failed
-// read is that row's error beside the others.
-func TestPipelineStagesAreBoundedAndReportPerPipelineFailures(t *testing.T) {
-	t.Parallel()
-	app := NewApp()
-	app.prUpdates.pipelineFetchFn = func(_ context.Context, _ gitops.RepoReference, id string, _ *gitops.CIPipeline, _ []string) (gitops.CIPipeline, error) {
-		if id == "2" {
-			return gitops.CIPipeline{}, errors.New("HTTP 404")
-		}
-		return pipelineWith(gitops.CIStatusFailed, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusFailed}), nil
-	}
-	ids := make([]string, maxPipelineStageReads+1)
-	for i := range ids {
-		ids[i] = fmt.Sprint(i + 1)
-	}
-	if _, err := app.ReadPipelineStages(context.Background(), testPR.Repository(), ids, true); err == nil {
-		t.Fatal("a read over the bound was accepted")
-	}
-	got, err := app.ReadPipelineStages(context.Background(), testPR.Repository(), []string{"1", "2"}, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	one := got["1"]
-	if one.Error != "" || len(one.Stages) != 1 || one.Stages[0].Name != "test" || one.Stages[0].Status != gitops.CIStatusFailed || len(one.Stages[0].Jobs) != 0 {
-		t.Fatalf("pipeline 1 = %+v", one)
-	}
-	if two := got["2"]; two.Error == "" || len(two.Stages) != 0 {
-		t.Fatalf("pipeline 2 = %+v", two)
 	}
 }

@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -25,16 +25,16 @@ func refreshDeadline(t *testing.T) context.Context {
 
 func TestPRCIRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 	t.Parallel()
-	app := NewApp()
+	app := newTestApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = time.Hour
-	app.prUpdates.fetchFn = func(_ context.Context, got gitops.PRReference) (prUpdateSnapshot, error) {
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: "head-a", BaseRefSHA: "base-a"}}, nil
+	app.interval = time.Hour
+	app.fetchFn = func(_ context.Context, got gitops.PRReference) (PRSnapshot, error) {
+		return PRSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: "head-a", BaseRefSHA: "base-a"}}, nil
 	}
 	var explode atomic.Bool
 	firstPoll := make(chan struct{})
 	var firstPolled sync.Once
-	app.prUpdates.ciFetchFn = func(context.Context, gitops.PRReference, *gitops.CIPipeline, []string) (gitops.CIPipeline, error) {
+	app.ciFetchFn = func(context.Context, gitops.PRReference, *gitops.CIPipeline, []string) (gitops.CIPipeline, error) {
 		if explode.Load() {
 			panic("test: the CI poll panicked")
 		}
@@ -47,7 +47,7 @@ func TestPRCIRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		app.unsubscribePRUpdates(sub.ID)
-		app.prUpdates.wg.Wait()
+		app.wg.Wait()
 	})
 	// The loop's first CI poll ran, so the refresh is served by the loop
 	// rather than refused by a pump that already died on that poll.
@@ -57,18 +57,18 @@ func TestPRCIRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 		t.Fatal("the pump's first CI poll never ran")
 	}
 	explode.Store(true)
-	if err := app.refreshPRCI(refreshDeadline(t), sub.ID); !errors.Is(err, errPRUpdatesUnknownSubscription) {
+	if err := app.RefreshPRCI(refreshDeadline(t), sub.ID); !errors.Is(err, errPRUpdatesUnknownSubscription) {
 		t.Fatalf("refresh against a pump whose loop panicked = %v, want the unknown subscription", err)
 	}
 }
 
 func TestPipelineRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 	t.Parallel()
-	app := NewApp()
+	app := newTestApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	var explode atomic.Bool
-	app.prUpdates.pipelineFetchFn = func(context.Context, gitops.RepoReference, string, *gitops.CIPipeline, []string) (gitops.CIPipeline, error) {
+	app.pipelineFetchFn = func(context.Context, gitops.RepoReference, string, *gitops.CIPipeline, []string) (gitops.CIPipeline, error) {
 		if explode.Load() {
 			panic("test: the pipeline read panicked")
 		}
@@ -80,7 +80,7 @@ func TestPipelineRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		app.unsubscribePipeline(sub.ID)
-		app.prUpdates.wg.Wait()
+		app.wg.Wait()
 	})
 	explode.Store(true)
 	if err := app.RefreshPipeline(refreshDeadline(t), sub.ID); !errors.Is(err, errPRUpdatesUnknownSubscription) {
@@ -91,7 +91,7 @@ func TestPipelineRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 func TestPRListRefreshReturnsWhenThePumpLoopPanics(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	events := capturePRList(t, app)
 	sub := subscribePRList(t, app)

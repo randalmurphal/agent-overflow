@@ -9,19 +9,6 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// ForgeProject is one of this backend's projects whose origin names a
-// repository on a supported forge: the Pull requests page lists its PRs
-// and pipelines. Error is set, with Repo zero, when git could not read the
-// origin (missing directory, corrupt config, git or I/O failure); the PR
-// list keeps the repository and rows it read before beside it.
-type ForgeProject struct {
-	ProjectID string               `json:"projectId"`
-	Name      string               `json:"name"`
-	Path      string               `json:"path"`
-	Repo      gitops.RepoReference `json:"repo"`
-	Error     string               `json:"error,omitempty"`
-}
-
 // ListForgeProjects lists this backend's projects (the non-archived ones
 // the sidebar shows) whose origin is a known forge repository, in the
 // sidebar's name order. A project that is not a git repository, or has
@@ -38,9 +25,6 @@ func (a *App) ListForgeProjects(ctx context.Context) ([]ForgeProject, error) {
 }
 
 func (a *App) forgeProjects(ctx context.Context) ([]ForgeProject, error) {
-	if a.prUpdates.listProjectsFn != nil {
-		return a.prUpdates.listProjectsFn(ctx)
-	}
 	projects, err := a.store.ListProjects()
 	if err != nil {
 		return nil, fmt.Errorf("list forge projects: %w", err)

@@ -943,11 +943,13 @@ export type {
   ForgeProject,
   PipelineListResult,
   PipelineStages,
+  PRThread,
+} from '../../../bindings/agent-overflow/internal/app/models.js';
+export type {
   PRListItem,
   PRListSnapshot,
-  PRThread,
   ProjectPRList,
-} from '../../../bindings/agent-overflow/internal/app/models.js';
+} from '../../../bindings/agent-overflow/internal/forgeapp/models.js';
 export type {
   Notes as ProviderUpdateNotes,
   Status as ProviderUpdateStatus,

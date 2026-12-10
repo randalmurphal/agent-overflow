@@ -680,11 +680,11 @@ span many runs, so `ReadPR` leaves its `ID` empty.
 
 ### The PR list pump
 
-`SubscribePRList` (`internal/app/app_pr_list.go`) starts or joins the one
+`SubscribePRList` (`internal/forgeapp/pr_list.go`) starts or joins the one
 list pump of a backend; its handle calls (`SetPRListActive`,
 `RefreshPRList`, `UnsubscribePRList`) route home and the caller pins
 them to the computer whose subscribe answered, as the PR pump's. The pump
-shares the PR pump's core (`internal/pump`, bound in `app_pump_core.go`): refcounted handles bound
+shares the PR pump's core (`internal/pump`, bound in `internal/forgeapp/pump_core.go`): refcounted handles bound
 to their connections, paused while every handle is hidden, frames stamped
 from the shared PR update sequence. The subscribe answers at once: with
 the pump's last frame when one runs, else with the snapshot assembled
@@ -695,7 +695,7 @@ A new pump starts once that answer is read, so no forge request precedes
 it. Its first tick is the user's action and so interactive, as a refresh
 is; later ticks run at the PR update interval.
 
-A tick (`app_pr_list_tick.go`) reads the backend's forge projects
+A tick (`internal/forgeapp/pr_list_tick.go`) reads the backend's forge projects
 (`ListForgeProjects`: the non-archived projects whose origin names a
 forge repository, and those whose origin git could not read, with that
 failure as their `Error`) and lists each repository once however many
@@ -713,11 +713,11 @@ rate-limited repository is skipped by background ticks until its
 release, a project whose origin cannot be read keeps the repository and
 rows the last tick read beside that error, and a removed project takes
 its rows along, from the pump and the store. Each row's attention state,
-group and reason come from `prAttention` (`app_pr_attention.go`), a pure
+group and reason come from `prAttention` (`internal/forgeapp/attention.go`), a pure
 function of the row. The last unsubscribe stops the pump, cancels its reads in flight and
 drops what it held.
 
-The boot prefetch (`app_pr_list_store.go`) runs once after
+The boot prefetch (`internal/forgeapp/pr_list_store.go`) runs once after
 `awaitFirstReadsSettled`: one background read, with no pump, of every
 forge repository whose stored read is missing or older than the PR
 update interval, storing each landed read, pruning repositories no
@@ -738,10 +738,10 @@ a current stored copy rather than a stale one.
 
 ### The pipeline pump and stage reads
 
-`SubscribePipeline(repo, id)` (`app_pipeline_pump.go`) follows one
+`SubscribePipeline(repo, id)` (`internal/forgeapp/pipeline_pump.go`) follows one
 pipeline of a repository, one pump per (repository, id) however many
 panes show it. It is the PR pump's CI phase without a PR
-(`app_ci_phase.go`): the first subscriber reads the pipeline, a joiner
+(`internal/forgeapp/ci_phase.go`): the first subscriber reads the pipeline, a joiner
 takes the pump's state, the pipeline is polled at the live cadence while
 it or a job of it is queued or running (`git.CIPipelineLive`: a queued
 pipeline may list no job yet) and its followed job logs (`SetPipelineFollows`) at the follow
@@ -776,7 +776,7 @@ remembered answers `ReadPipeline` keeps.
 ### CI actions
 
 `RunPRCIAction(subscriptionID, req)` and `RunPipelineAction(subscriptionID,
-req)` (`app_ci_actions.go`) act on the pipeline a PR pump's or a pipeline
+req)` (`internal/forgeapp/ci_actions.go`) act on the pipeline a PR pump's or a pipeline
 pump's CI phase holds, through one implementation. The request is checked
 against that pipeline's capability flags (`CIJob.Actions`,
 `CIPipeline.Actions`: empty when the action does not apply, `denied` when
@@ -1638,7 +1638,7 @@ out when the resume time moves and not on every tick. `pr:updated`,
 `rate_limited`, `setup`, `forbidden`, `forge`), `Reserve` and `ResumeAt` (RFC 3339, set
 for `rate_limited` only) beside the caller-safe `Error`, so the pane
 chooses the surface instead of parsing text. `classifyForgeFailure`
-(`internal/app/app_forge_failure.go`) is the one classification. A bound
+(`internal/forgeapp/failure.go`) is the one classification. A bound
 method's rate-limited failure (`forge_rate_limited`) carries the same
 `reserve` and `resumeAt` on its error frame
 ([RPC failures](transport.md#rpc-failures)).

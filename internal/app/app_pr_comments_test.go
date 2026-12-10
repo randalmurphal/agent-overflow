@@ -119,7 +119,7 @@ func TestPRCommentActionsSettleOnTheFrameThatShowsThem(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				_ = c.app.UnsubscribePRUpdates(context.Background(), sub.ID)
-				c.app.prUpdates.wg.Wait()
+				c.app.forgeService().Close()
 			})
 			// frameAt is the frame with seq, the change the answer awaits.
 			frameAt := func(seq uint64, why string) PRUpdatedEvent {
@@ -326,7 +326,7 @@ func TestPRCommentCreatesWithALostAnswerAreUnconfirmed(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				_ = c.app.UnsubscribePRUpdates(context.Background(), sub.ID)
-				c.app.prUpdates.wg.Wait()
+				c.app.forgeService().Close()
 			})
 			head := c.head(t)
 			theirs := threadWithBody(c.threads(t), "theirs")
@@ -462,7 +462,7 @@ func TestSetPRThreadResolvedChecksThePullAndSettles(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = c.app.UnsubscribePRUpdates(context.Background(), sub.ID)
-		c.app.prUpdates.wg.Wait()
+		c.app.forgeService().Close()
 	})
 	other := c.pr
 	other.Number = 10

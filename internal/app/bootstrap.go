@@ -17,6 +17,7 @@ import (
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/dictation"
+	"agent-overflow/internal/forgeapp"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/openai/openaifake"
 	"agent-overflow/internal/provider/claude/claudefake"
@@ -189,11 +190,13 @@ func ConfigureIsolation(a *App, config IsolationConfig) {
 	a.usageProbeGap = config.UsageProbeGap
 	a.usagePollInterval = config.UsagePollInterval
 	a.transferPendingRetry = config.TransferPendingRetry
-	a.prUpdates.interval = config.PRUpdateInterval
-	a.prUpdates.retryBase = config.PRUpdateRetryBase
-	a.prUpdates.ciLiveInterval = config.PRCILiveInterval
-	a.prUpdates.ciFollowInterval = config.PRCIFollowInterval
-	a.prUpdates.ciLogWaitInterval = config.PRCILogWaitInterval
+	a.forgeService().SetTiming(forgeapp.Timing{
+		Interval:          config.PRUpdateInterval,
+		RetryBase:         config.PRUpdateRetryBase,
+		CILiveInterval:    config.PRCILiveInterval,
+		CIFollowInterval:  config.PRCIFollowInterval,
+		CILogWaitInterval: config.PRCILogWaitInterval,
+	})
 	a.idleReap = idleReapTiming{
 		threshold:   config.IdleReapThreshold,
 		interval:    config.IdleReapInterval,

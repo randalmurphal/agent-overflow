@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -12,8 +12,8 @@ import (
 	gitops "agent-overflow/internal/git"
 )
 
-// The log half of the CI phase (app_ci_phase.go). A followed job's log is
-// downloaded into the CI log cache (app_ci_logs.go), pinned there while
+// The log half of the CI phase (ci_phase.go). A followed job's log is
+// downloaded into the CI log cache (ci_log_cache.go), pinned there while
 // anyone follows it, and reported as its index: line and byte counts, the
 // job's rows and the version its lines belong to. Its text never rides a
 // frame; the frontend reads the lines it shows through GetPRCILogLines.
@@ -43,8 +43,42 @@ type PRCILogEvent struct {
 	PRCILogState
 }
 
+// PRCILogState is one followed job's log as the pump currently holds it:
+// the index of the version in the CI log cache, never its text, which
+// GetPRCILogLines reads a window at a time. A reader holding lines of
+// version Version-1 keeps the first StableLines of them and reads the rest
+// again; lines of any other version are read again. Sections are the
+// job's rows (GitHub steps, GitLab sections) with their line ranges; a
+// GitHub job's steps are listed before its log exists. Available is false
+// while the forge cannot serve the log: it has not published it yet
+// (GitHub answers 404 until the job's log blob exists, in practice once
+// the job completed); the version held from before, if any, stays
+// readable. Downloading is a download the forge cut off, resumed on the
+// next poll. Error is the caller-safe summary of the last failure, with
+// its kind fields (see PRUpdatedEvent).
+type PRCILogState struct {
+	Version     uint64          `json:"version"`
+	TotalLines  int             `json:"totalLines"`
+	TotalBytes  int64           `json:"totalBytes"`
+	StableLines int             `json:"stableLines"`
+	Sections    []cilog.Section `json:"sections"`
+	Available   bool            `json:"available"`
+	Downloading bool            `json:"downloading"`
+	Error       string          `json:"error"`
+	ErrorKind   string          `json:"errorKind"`
+	Reserve     bool            `json:"reserve"`
+	ResumeAt    string          `json:"resumeAt"`
+	Seq         uint64          `json:"seq"`
+}
+
+// PRCILogFollowResult answers SetPRCILogFollows with the current state of
+// every job the call asked to follow, keyed by job id.
+type PRCILogFollowResult struct {
+	Logs map[string]PRCILogState `json:"logs"`
+}
+
 // prCILogFollow is one followed job's log state, refcounted across the
-// handles following it. Guarded by App.prUpdates.mu; store and key are
+// handles following it. Guarded by Service.mu; store and key are
 // fixed at creation.
 type prCILogFollow struct {
 	refs  int
@@ -96,11 +130,11 @@ type prCILogOutcome struct {
 // held by a rate limit waits for its release. Every follow's index is
 // read each tick, since its rows move with the pipeline's step states as
 // well as with the log.
-func (a *App) pollCILogs(ctx context.Context, phase *ciPhase, forced map[string]bool) []PRCILogEvent {
+func (s *Service) pollCILogs(ctx context.Context, phase *ciPhase, forced map[string]bool) []PRCILogEvent {
 	now := time.Now()
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	if phase.core.DeadLocked() || len(phase.follows) == 0 {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return nil
 	}
 	work := make([]prCILogWork, 0, len(phase.follows))
@@ -118,16 +152,16 @@ func (a *App) pollCILogs(ctx context.Context, phase *ciPhase, forced map[string]
 		fetch := !held && (live || forced[jobID] || !follow.fetched || follow.pendingFinal || follow.downloading || follow.fail.rateLimited())
 		work = append(work, prCILogWork{jobID: jobID, store: follow.store, key: follow.key, live: live, fetch: fetch, job: ciLogJob(job)})
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 
 	outcomes := make([]prCILogOutcome, 0, len(work))
 	for _, w := range work {
-		outcomes = append(outcomes, a.advanceCILog(ctx, phase.repo, w))
+		outcomes = append(outcomes, s.advanceCILog(ctx, phase.repo, w))
 	}
 
 	var events []PRCILogEvent
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if phase.core.DeadLocked() {
 		return nil
 	}
@@ -137,7 +171,7 @@ func (a *App) pollCILogs(ctx context.Context, phase *ciPhase, forced map[string]
 			// Unfollowed while the fetch ran.
 			continue
 		}
-		if event, ok := a.foldCILogLocked(phase, follow, out, forced[out.work.jobID]); ok {
+		if event, ok := s.foldCILogLocked(phase, follow, out, forced[out.work.jobID]); ok {
 			events = append(events, event)
 		}
 	}
@@ -147,11 +181,11 @@ func (a *App) pollCILogs(ctx context.Context, phase *ciPhase, forced map[string]
 // advanceCILog downloads one job's log when the tick asks for it and
 // reads its index. A log whose file went from under the cache (a user
 // cleared it) was dropped by the read, so it is downloaded again now.
-func (a *App) advanceCILog(ctx context.Context, repo gitops.RepoReference, w prCILogWork) prCILogOutcome {
+func (s *Service) advanceCILog(ctx context.Context, repo gitops.RepoReference, w prCILogWork) prCILogOutcome {
 	out := prCILogOutcome{work: w}
 	fetch := func() {
 		out.fetched = true
-		out.result, out.err = w.store.Fetch(ctx, w.key, a.ciLogSource(repo, w.jobID))
+		out.result, out.err = w.store.Fetch(ctx, w.key, s.ciLogSource(repo, w.jobID))
 	}
 	if w.fetch {
 		fetch()
@@ -166,7 +200,7 @@ func (a *App) advanceCILog(ctx context.Context, repo gitops.RepoReference, w prC
 
 // foldCILogLocked applies one job's outcome to its follow and returns
 // the frame to emit when its state changed, or on the first decision.
-func (a *App) foldCILogLocked(phase *ciPhase, follow *prCILogFollow, out prCILogOutcome, forced bool) (PRCILogEvent, bool) {
+func (s *Service) foldCILogLocked(phase *ciPhase, follow *prCILogFollow, out prCILogOutcome, forced bool) (PRCILogEvent, bool) {
 	before := prCILogStateLocked(follow)
 	first := !follow.fetched
 	var failure error
@@ -235,7 +269,7 @@ func (a *App) foldCILogLocked(phase *ciPhase, follow *prCILogFollow, out prCILog
 	if (!first || !follow.fetched) && reflect.DeepEqual(before, after) {
 		return PRCILogEvent{}, false
 	}
-	follow.seq = a.nextPRUpdateSeqLocked()
+	follow.seq = s.nextPRUpdateSeqLocked()
 	after.Seq = follow.seq
 	return PRCILogEvent{PRKey: phase.prKey, PipelineKey: phase.pipelineKey, RepoKey: phase.repo.Key(), JobID: out.work.jobID, PRCILogState: after}, true
 }
@@ -284,10 +318,23 @@ func dropFollowLocked(phase *ciPhase, jobID string) {
 	}
 }
 
-// setPRCILogFollows replaces one PR subscription's follow set.
-func (a *App) setPRCILogFollows(ctx context.Context, subscriptionID string, jobIDs []string) (PRCILogFollowResult, error) {
-	return a.setCILogFollows(ctx, jobIDs, func() (*ciPhase, *map[string]bool, bool) {
-		handle, ok := a.prUpdates.handles[subscriptionID]
+// SetPRCILogFollows replaces the set of CI job logs one PR subscription
+// follows (SetPipelineFollows for a pipeline's). The pump polls every
+// requested job now, so the reply carries each job's current log; from
+// then on the pump keeps a live job's log moving through "pr:ci_log"
+// frames until the job completes and its final log is in hand. An empty
+// list stops following. Re-sending a job id fetches it again.
+func (s *Service) SetPRCILogFollows(ctx context.Context, subscriptionID string, jobIDs []string) (PRCILogFollowResult, error) {
+	if s.deps.ShuttingDown() {
+		return PRCILogFollowResult{}, s.deps.ShutdownError
+	}
+	for _, jobID := range jobIDs {
+		if err := gitops.ValidateCIJobID(jobID); err != nil {
+			return PRCILogFollowResult{}, err
+		}
+	}
+	return s.setCILogFollows(ctx, jobIDs, func() (*ciPhase, *map[string]bool, bool) {
+		handle, ok := s.handles[subscriptionID]
 		if !ok || handle.pump.DeadLocked() {
 			return nil, nil, false
 		}
@@ -297,23 +344,23 @@ func (a *App) setPRCILogFollows(ctx context.Context, subscriptionID string, jobI
 
 // setCILogFollows replaces one handle's follow set and has its pump fetch
 // the requested jobs now, so the reply is the current state. lookup runs
-// under App.prUpdates.mu and names the handle's phase and follow set, or
+// under Service.mu and names the handle's phase and follow set, or
 // reports the subscription unknown.
-func (a *App) setCILogFollows(ctx context.Context, jobIDs []string, lookup func() (*ciPhase, *map[string]bool, bool)) (PRCILogFollowResult, error) {
+func (s *Service) setCILogFollows(ctx context.Context, jobIDs []string, lookup func() (*ciPhase, *map[string]bool, bool)) (PRCILogFollowResult, error) {
 	if len(jobIDs) > maxPRCILogFollowsPerHandle {
 		return PRCILogFollowResult{}, ErrTooManyPRCILogFollows
 	}
 	var store *cilog.Store
 	if len(jobIDs) > 0 {
 		var err error
-		if store, err = a.ciLogs(); err != nil {
+		if store, err = s.CILogs(); err != nil {
 			return PRCILogFollowResult{}, err
 		}
 	}
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	phase, handleFollows, ok := lookup()
 	if !ok {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return PRCILogFollowResult{}, errPRUpdatesUnknownSubscription
 	}
 	want := make(map[string]bool, len(jobIDs))
@@ -339,7 +386,7 @@ func (a *App) setCILogFollows(ctx context.Context, jobIDs []string, lookup func(
 		(*handleFollows)[jobID] = true
 		follow := phase.follows[jobID]
 		if follow == nil {
-			follow = &prCILogFollow{store: store, key: ciLogKey(phase.repo, jobID)}
+			follow = &prCILogFollow{store: store, key: CILogKey(phase.repo, jobID)}
 			store.Pin(follow.key)
 			phase.follows[jobID] = follow
 			// A followed job's steps ride the pipeline, which the forge
@@ -348,7 +395,7 @@ func (a *App) setCILogFollows(ctx context.Context, jobIDs []string, lookup func(
 		}
 		follow.refs++
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 
 	result := PRCILogFollowResult{Logs: make(map[string]PRCILogState, len(jobIDs))}
 	if len(jobIDs) == 0 {
@@ -357,8 +404,8 @@ func (a *App) setCILogFollows(ctx context.Context, jobIDs []string, lookup func(
 	if err := phase.core.Request(ctx, prPumpRequest{jobIDs: jobIDs}); err != nil {
 		return PRCILogFollowResult{}, err
 	}
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, jobID := range jobIDs {
 		if follow := phase.follows[jobID]; follow != nil {
 			result.Logs[jobID] = prCILogStateLocked(follow)

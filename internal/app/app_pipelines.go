@@ -13,10 +13,10 @@ import (
 // The Pipelines tab's plain reads: a project's pipelines on any ref, and
 // the stage summaries of the rows on screen. The page refreshes them
 // while visible; the selected pipeline is a pipeline pump's
-// (app_pipeline_pump.go). Each read says whether it is the user's action
-// (interactive: opening the tab, its refresh, a filter change), which may
-// spend the rate limit reserve, or the page's own refresh, which may not
-// (forgeapi.WithInteractive).
+// (internal/forgeapp/pipeline_pump.go). Each read says whether it is the
+// user's action (interactive: opening the tab, its refresh, a filter
+// change), which may spend the rate limit reserve, or the page's own
+// refresh, which may not (forgeapi.WithInteractive).
 
 // pipelineReadContext is ctx marked as the user's action when interactive.
 func pipelineReadContext(ctx context.Context, interactive bool) context.Context {
@@ -100,7 +100,7 @@ func (a *App) ReadPipelineStages(ctx context.Context, repo gitops.RepoReference,
 	ctx = pipelineReadContext(ctx, interactive)
 	rows := make([]PipelineStages, len(ids))
 	runBounded(len(ids), pipelineStageReadConcurrency, func(i int) {
-		pipeline, err := a.fetchPipeline(ctx, repo, ids[i], nil, nil)
+		pipeline, err := a.forgeService().FetchPipeline(ctx, repo, ids[i], nil, nil)
 		row := PipelineStages{Stages: []gitops.CIStage{}}
 		if err != nil {
 			explained := gitops.ExplainRepoForgeError(repo, gitops.ActionRead, err)

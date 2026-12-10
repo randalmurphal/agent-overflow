@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"bytes"
@@ -29,20 +29,20 @@ func TestClassifyForgeFailure(t *testing.T) {
 		reserve bool
 		until   time.Time
 	}{
-		{"rate limit", &forgeapi.RateLimitedError{Host: "github.com", Pool: "graphql", Until: until}, forgeFailureRateLimited, false, until},
-		{"reserve", fmt.Errorf("read: %w", &forgeapi.RateLimitedError{Host: "github.com", Pool: "core", Until: until, Reserve: true}), forgeFailureRateLimited, true, until},
-		{"setup", &forgeapi.SetupError{Forge: "github", Binary: "gh", Kind: forgeapi.SetupUnauthenticated, Message: "Run gh auth login."}, forgeFailureSetup, false, time.Time{}},
-		{"forbidden", fmt.Errorf("read: %w", &forgeapi.ForbiddenError{Status: &forgeapi.StatusError{Method: "GET", URL: "https://api.github.com/repos/o/r/pulls/9", Status: 403}, Scope: "repo"}), forgeFailureForbidden, false, time.Time{}},
-		{"transient", fmt.Errorf("read: %w", &forgeapi.TransientError{Err: errors.New("dial tcp: connection refused")}), forgeFailureTransient, false, time.Time{}},
-		{"deadline", fmt.Errorf("read: %w", context.DeadlineExceeded), forgeFailureTransient, false, time.Time{}},
-		{"forge", errors.New("forge GET repos/o/r/pulls/9: HTTP 500"), forgeFailureForge, false, time.Time{}},
+		{"rate limit", &forgeapi.RateLimitedError{Host: "github.com", Pool: "graphql", Until: until}, FailureRateLimited, false, until},
+		{"reserve", fmt.Errorf("read: %w", &forgeapi.RateLimitedError{Host: "github.com", Pool: "core", Until: until, Reserve: true}), FailureRateLimited, true, until},
+		{"setup", &forgeapi.SetupError{Forge: "github", Binary: "gh", Kind: forgeapi.SetupUnauthenticated, Message: "Run gh auth login."}, FailureSetup, false, time.Time{}},
+		{"forbidden", fmt.Errorf("read: %w", &forgeapi.ForbiddenError{Status: &forgeapi.StatusError{Method: "GET", URL: "https://api.github.com/repos/o/r/pulls/9", Status: 403}, Scope: "repo"}), FailureForbidden, false, time.Time{}},
+		{"transient", fmt.Errorf("read: %w", &forgeapi.TransientError{Err: errors.New("dial tcp: connection refused")}), FailureTransient, false, time.Time{}},
+		{"deadline", fmt.Errorf("read: %w", context.DeadlineExceeded), FailureTransient, false, time.Time{}},
+		{"forge", errors.New("forge GET repos/o/r/pulls/9: HTTP 500"), FailureForge, false, time.Time{}},
 		// GitHub refuses a GraphQL read for the login (single sign-on, a
 		// scope, an organization's policy) as a FORBIDDEN or
 		// INSUFFICIENT_SCOPES answer: the login's to fix, not a failed
 		// refresh to retry.
-		{"GraphQL FORBIDDEN", fmt.Errorf("read: %w", &forgeapi.GraphQLError{Problems: []forgeapi.GraphQLProblem{{Type: "FORBIDDEN", Message: "Resource protected by organization SAML enforcement."}}}), forgeFailureForbidden, false, time.Time{}},
-		{"GraphQL scopes", &forgeapi.GraphQLError{Problems: []forgeapi.GraphQLProblem{{Type: "INSUFFICIENT_SCOPES", Message: "needs read:org"}}}, forgeFailureForbidden, false, time.Time{}},
-		{"GraphQL other", &forgeapi.GraphQLError{Problems: []forgeapi.GraphQLProblem{{Message: "Something went wrong"}}}, forgeFailureForge, false, time.Time{}},
+		{"GraphQL FORBIDDEN", fmt.Errorf("read: %w", &forgeapi.GraphQLError{Problems: []forgeapi.GraphQLProblem{{Type: "FORBIDDEN", Message: "Resource protected by organization SAML enforcement."}}}), FailureForbidden, false, time.Time{}},
+		{"GraphQL scopes", &forgeapi.GraphQLError{Problems: []forgeapi.GraphQLProblem{{Type: "INSUFFICIENT_SCOPES", Message: "needs read:org"}}}, FailureForbidden, false, time.Time{}},
+		{"GraphQL other", &forgeapi.GraphQLError{Problems: []forgeapi.GraphQLProblem{{Message: "Something went wrong"}}}, FailureForge, false, time.Time{}},
 	}
 	for _, tc := range cases {
 		kind, reserve, got := classifyForgeFailure(tc.err)
@@ -61,15 +61,15 @@ type scriptedFetch struct {
 	at    []time.Time
 }
 
-func (s *scriptedFetch) fetch(_ context.Context, pr gitops.PRReference) (prUpdateSnapshot, error) {
+func (s *scriptedFetch) fetch(_ context.Context, pr gitops.PRReference) (PRSnapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	step := s.steps[min(len(s.at), len(s.steps)-1)]
 	s.at = append(s.at, time.Now())
 	if err := step(); err != nil {
-		return prUpdateSnapshot{}, err
+		return PRSnapshot{}, err
 	}
-	return prUpdateSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-a"}}, nil
+	return PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-a"}}, nil
 }
 
 func (s *scriptedFetch) calls() []time.Time {
@@ -84,22 +84,22 @@ func fails(err error) func() error { return func() error { return err } }
 
 // newScriptedPump subscribes a bare App whose snapshot polls follow
 // steps, ticking every 5ms.
-func newScriptedPump(t *testing.T, steps ...func() error) (*App, *scriptedFetch, chan PRUpdatedEvent, PRUpdateSubscriptionResult) {
+func newScriptedPump(t *testing.T, steps ...func() error) (*testApp, *scriptedFetch, chan PRUpdatedEvent, PRUpdateSubscriptionResult) {
 	t.Helper()
 	return newStaggeredScriptedPump(t, 0, steps...)
 }
 
 // newStaggeredScriptedPump is newScriptedPump with stagger added to a rate
 // limit's resume time, set before the pump starts.
-func newStaggeredScriptedPump(t *testing.T, stagger time.Duration, steps ...func() error) (*App, *scriptedFetch, chan PRUpdatedEvent, PRUpdateSubscriptionResult) {
+func newStaggeredScriptedPump(t *testing.T, stagger time.Duration, steps ...func() error) (*testApp, *scriptedFetch, chan PRUpdatedEvent, PRUpdateSubscriptionResult) {
 	t.Helper()
-	app := NewApp()
+	app := newTestApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = 5 * time.Millisecond
-	app.prUpdates.retryBase = 5 * time.Millisecond
-	app.prUpdates.staggerFn = func() time.Duration { return stagger }
+	app.interval = 5 * time.Millisecond
+	app.retryBase = 5 * time.Millisecond
+	app.staggerFn = func() time.Duration { return stagger }
 	script := &scriptedFetch{steps: steps}
-	app.prUpdates.fetchFn = script.fetch
+	app.fetchFn = script.fetch
 	events := capturePRUpdates(t, app)
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
@@ -107,7 +107,7 @@ func newStaggeredScriptedPump(t *testing.T, stagger time.Duration, steps ...func
 	}
 	t.Cleanup(func() {
 		_ = app.UnsubscribePRUpdates(context.Background(), sub.ID)
-		app.prUpdates.wg.Wait()
+		app.wg.Wait()
 	})
 	return app, script, events, sub
 }
@@ -129,14 +129,14 @@ func TestPRUpdateRateLimitDedupsOnKindReserveAndResumeAt(t *testing.T) {
 	)
 	want := resume.UTC().Format(time.RFC3339)
 	limited := awaitPRUpdate(t, events, "rate limit frame")
-	if limited.ErrorKind != forgeFailureRateLimited || limited.Reserve || limited.ResumeAt != want ||
+	if limited.ErrorKind != FailureRateLimited || limited.Reserve || limited.ResumeAt != want ||
 		!strings.HasPrefix(limited.Error, "failed to refresh pull request (id: ") {
 		t.Fatalf("rate limit frame = %+v, want rate_limited at %s", limited, want)
 	}
 	// The next frame is the reserve one: the other pool's identical limit
 	// sent nothing.
 	reserve := awaitPRUpdate(t, events, "reserve frame")
-	if reserve.ErrorKind != forgeFailureRateLimited || !reserve.Reserve || reserve.ResumeAt != want || reserve.Seq <= limited.Seq {
+	if reserve.ErrorKind != FailureRateLimited || !reserve.Reserve || reserve.ResumeAt != want || reserve.Seq <= limited.Seq {
 		t.Fatalf("reserve frame = %+v", reserve)
 	}
 	movedFrame := awaitPRUpdate(t, events, "moved resume time frame")
@@ -167,7 +167,7 @@ func TestPRUpdateRateLimitHoldsPollingUntilResumeAt(t *testing.T) {
 	)
 	limited := awaitPRUpdate(t, events, "rate limit frame")
 	until := *resume.Load()
-	if limited.ErrorKind != forgeFailureRateLimited || limited.ResumeAt != until.UTC().Format(time.RFC3339) {
+	if limited.ErrorKind != FailureRateLimited || limited.ResumeAt != until.UTC().Format(time.RFC3339) {
 		t.Fatalf("rate limit frame = %+v", limited)
 	}
 	recovered := awaitPRUpdate(t, events, "recovery frame")
@@ -196,22 +196,22 @@ func TestPRCIRateLimitHoldsThePipelinePollUntilResumeAt(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newPRCIFixture(t, true)
-			f.app.prUpdates.interval = tc.interval
+			f.app.interval = tc.interval
 			const stagger = 50 * time.Millisecond
-			f.app.prUpdates.staggerFn = func() time.Duration { return stagger }
+			f.app.staggerFn = func() time.Duration { return stagger }
 			until := time.Now().Add(700 * time.Millisecond)
 			release := until.Add(stagger)
 			f.publish(gitops.CIPipeline{}, &forgeapi.RateLimitedError{Host: "github.com", Pool: "core", Until: until, Reserve: true})
 			sub := f.subscribe(t)
 			limited := awaitCIEvent(t, f.ciEvents, "rate limit frame")
-			if limited.ErrorKind != forgeFailureRateLimited || !limited.Reserve || limited.ResumeAt != until.UTC().Format(time.RFC3339) {
+			if limited.ErrorKind != FailureRateLimited || !limited.Reserve || limited.ResumeAt != until.UTC().Format(time.RFC3339) {
 				t.Fatalf("CI rate limit frame = %+v", limited)
 			}
 			joined, err := f.app.SubscribePRUpdates(connCtx(t), testPR)
 			if err != nil {
 				t.Fatalf("join: %v", err)
 			}
-			if joined.CIErrorKind != forgeFailureRateLimited || !joined.CIReserve || joined.CIResumeAt != limited.ResumeAt {
+			if joined.CIErrorKind != FailureRateLimited || !joined.CIReserve || joined.CIResumeAt != limited.ResumeAt {
 				t.Fatalf("joiner CI failure = %q %t %q", joined.CIErrorKind, joined.CIReserve, joined.CIResumeAt)
 			}
 			if err := f.app.UnsubscribePRUpdates(context.Background(), joined.ID); err != nil {
@@ -265,7 +265,7 @@ func TestPRUpdateTransientFailureReportsTheRetrysFailure(t *testing.T) {
 	t.Parallel()
 	_, _, events, _ := newScriptedPump(t, ok, fails(transientErr()), fails(transientErr()), ok)
 	failed := awaitPRUpdate(t, events, "second transient failure")
-	if failed.ErrorKind != forgeFailureTransient || !strings.HasPrefix(failed.Error, "failed to refresh pull request (id: ") {
+	if failed.ErrorKind != FailureTransient || !strings.HasPrefix(failed.Error, "failed to refresh pull request (id: ") {
 		t.Fatalf("transient frame = %+v", failed)
 	}
 	if recovered := awaitPRUpdate(t, events, "recovery"); recovered.Error != "" {
@@ -274,7 +274,7 @@ func TestPRUpdateTransientFailureReportsTheRetrysFailure(t *testing.T) {
 
 	_, _, events, _ = newScriptedPump(t, ok, fails(transientErr()), fails(errors.New("forge GET: HTTP 502")))
 	failed = awaitPRUpdate(t, events, "retry's forge failure")
-	if failed.ErrorKind != forgeFailureForge {
+	if failed.ErrorKind != FailureForge {
 		t.Fatalf("retry frame = %+v, want kind forge", failed)
 	}
 	expectNoPRUpdate(t, events, "the same forge failure again")
@@ -285,7 +285,7 @@ func TestPRUpdateTransientFailureReportsTheRetrysFailure(t *testing.T) {
 func TestPRUpdateFirstFetchTransientFailureIsReportedAtOnce(t *testing.T) {
 	t.Parallel()
 	_, _, _, sub := newScriptedPump(t, fails(transientErr()))
-	if sub.ErrorKind != forgeFailureTransient || !strings.HasPrefix(sub.Error, "failed to refresh pull request (id: ") {
+	if sub.ErrorKind != FailureTransient || !strings.HasPrefix(sub.Error, "failed to refresh pull request (id: ") {
 		t.Fatalf("subscribe = %+v", sub)
 	}
 }
@@ -296,7 +296,7 @@ func TestPRUpdateSetupFailureCarriesItsMessage(t *testing.T) {
 	t.Parallel()
 	setup := &forgeapi.SetupError{Forge: "github", Binary: "gh", Kind: forgeapi.SetupUnauthenticated, Message: "GitHub CLI is not logged in. Run gh auth login."}
 	_, _, events, sub := newScriptedPump(t, fails(setup), ok)
-	if sub.ErrorKind != forgeFailureSetup || sub.Error != setup.Message || sub.ResumeAt != "" {
+	if sub.ErrorKind != FailureSetup || sub.Error != setup.Message || sub.ResumeAt != "" {
 		t.Fatalf("subscribe = %+v", sub)
 	}
 	if recovered := awaitPRUpdate(t, events, "recovery"); recovered.Error != "" || recovered.ErrorKind != "" {
@@ -310,25 +310,22 @@ func TestPRUpdateRefusedReadCarriesItsSentence(t *testing.T) {
 	t.Parallel()
 	refused := fmt.Errorf("read: %w", &gitops.ForgeActionError{Kind: gitops.ForgeErrorRefused, Message: "GitLab on gitlab.example runs 17.6; GitLab 18.0 or later is needed."})
 	_, _, _, sub := newScriptedPump(t, fails(refused), ok)
-	if sub.ErrorKind != forgeFailureForge || sub.Error != "GitLab on gitlab.example runs 17.6; GitLab 18.0 or later is needed." {
+	if sub.ErrorKind != FailureForge || sub.Error != "GitLab on gitlab.example runs 17.6; GitLab 18.0 or later is needed." {
 		t.Fatalf("subscribe = %+v", sub)
 	}
 }
 
-// isolatedForgeCore builds the App's git core over an isolated transport
-// pointed at handler.
-func isolatedForgeCore(t *testing.T, app *App, handler http.Handler) {
+// isolatedForgeCore builds the app's git core over an isolated transport
+// pointed at handler, as an isolated boot does: no forge CLI resolves.
+func isolatedForgeCore(t *testing.T, app *testApp, handler http.Handler) {
 	t.Helper()
 	fake := newForgeFake(t, handler)
-	app.version = "1.2.3"
-	ConfigureIsolation(app, IsolationConfig{})
-	SetForgeAPI(app, ForgeAPI{BaseURL: fake.URL, Token: "fake-token-1"})
-	core, err := app.newGitCore()
+	forgeAPI, err := forgeapi.New(forgeapi.Options{Version: "1.2.3", Isolated: &forgeapi.Isolated{BaseURL: fake.URL, Token: "fake-token-1"}})
 	if err != nil {
-		t.Fatalf("newGitCore: %v", err)
+		t.Fatalf("forge API transport: %v", err)
 	}
-	t.Cleanup(func() { core.ForgeAPI().Close() })
-	app.git = core
+	t.Cleanup(forgeAPI.Close)
+	app.git = gitops.NewCore(gitops.WithForgeAPI(forgeAPI), gitops.WithIsolatedForgeCLIs("", nil))
 }
 
 // A GitLab snapshot tick whose reads all answer 304 sends nothing and
@@ -391,10 +388,10 @@ func TestPRUpdateGitLabNotModifiedTickIsQuiet(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(body))
 	})
-	app := NewApp()
+	app := newTestApp()
 	stubPRCIFetch(app)
 	isolatedForgeCore(t, app, handler)
-	app.prUpdates.interval = 10 * time.Millisecond
+	app.interval = 10 * time.Millisecond
 	events := capturePRUpdates(t, app)
 	sub, err := app.SubscribePRUpdates(connCtx(t), testGitLabPR)
 	if err != nil || sub.Error != "" || sub.Detail.Number != 12 {
@@ -402,7 +399,7 @@ func TestPRUpdateGitLabNotModifiedTickIsQuiet(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = app.UnsubscribePRUpdates(context.Background(), sub.ID)
-		app.prUpdates.wg.Wait()
+		app.wg.Wait()
 	})
 	waitfor.Within(t, 2*time.Second, "several 304 ticks", func() bool {
 		mu.Lock()
@@ -468,13 +465,13 @@ func TestPRCILogFollowOfALargeTraceIsCachedWhole(t *testing.T) {
 		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(full))
 	})
 	f := newPRCIFixture(t, true)
-	f.app.prUpdates.ciLogStreamFn = nil
+	f.app.ciLogStreamFn = nil
 	isolatedForgeCore(t, f.app, handler)
 	// ConfigureIsolation keeps the product cadences; this follow ticks
 	// every 20ms.
-	f.app.prUpdates.interval = time.Hour
-	f.app.prUpdates.ciLiveInterval = time.Hour
-	f.app.prUpdates.ciFollowInterval = 20 * time.Millisecond
+	f.app.interval = time.Hour
+	f.app.ciLiveInterval = time.Hour
+	f.app.ciFollowInterval = 20 * time.Millisecond
 	f.publish(pipelineWith(gitops.CIStatusRunning, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusRunning, LogsAvailable: true}), nil)
 	pr := testGitLabPR
 	sub, err := f.app.SubscribePRUpdates(connCtx(t), pr)
@@ -483,7 +480,7 @@ func TestPRCILogFollowOfALargeTraceIsCachedWhole(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = f.app.UnsubscribePRUpdates(context.Background(), sub.ID)
-		f.app.prUpdates.wg.Wait()
+		f.app.wg.Wait()
 	})
 	awaitCIEvent(t, f.ciEvents, "running pipeline frame")
 	result, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"7"})

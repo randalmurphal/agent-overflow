@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -22,10 +23,7 @@ func TestPRActionRefreshPollsTheLivePump(t *testing.T) {
 	app, script, events, sub := newScriptedPump(t, ok)
 	// Park the ticker: a 5ms interval would poll on its own and hide
 	// whether the refresh did.
-	app.prUpdates.mu.Lock()
-	pump := app.livePRUpdatePumpLocked(sub.PRKey)
-	app.prUpdates.mu.Unlock()
-	if pump == nil {
+	if app.forgeService().Holds().PRPumps != 1 {
 		t.Fatal("no live pump after subscribe")
 	}
 	if err := app.SetPRUpdatesActive(sub.ID, false); err != nil {
@@ -37,12 +35,12 @@ func TestPRActionRefreshPollsTheLivePump(t *testing.T) {
 	script.mu.Lock()
 	script.steps = []func() error{func() error { return nil }}
 	script.mu.Unlock()
-	app.prUpdates.fetchFn = func(_ context.Context, pr gitops.PRReference) (prUpdateSnapshot, error) {
+	app.forgeService().SetFakes(forgeapp.Fakes{Snapshot: func(_ context.Context, pr gitops.PRReference) (forgeapp.PRSnapshot, error) {
 		script.mu.Lock()
 		script.at = append(script.at, time.Now())
 		script.mu.Unlock()
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-b"}, Events: []gitops.ReviewEvent{{ID: "e1", Kind: gitops.EventApproved}}}, nil
-	}
+		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-b"}, Events: []gitops.ReviewEvent{{ID: "e1", Kind: gitops.EventApproved}}}, nil
+	}})
 	if _, err := app.settlePRAction(context.Background(), testPR, gitops.ActionApprove, nil); err != nil {
 		t.Fatalf("settle: %v", err)
 	}
@@ -62,7 +60,7 @@ func TestPRActionRefreshPollsInteractively(t *testing.T) {
 	t.Parallel()
 	app := NewApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = 5 * time.Millisecond
+	setForgeInterval(app, 5*time.Millisecond)
 	var mu sync.Mutex
 	var polls []bool
 	recorded := func() []bool {
@@ -70,12 +68,12 @@ func TestPRActionRefreshPollsInteractively(t *testing.T) {
 		defer mu.Unlock()
 		return slices.Clone(polls)
 	}
-	app.prUpdates.fetchFn = func(ctx context.Context, pr gitops.PRReference) (prUpdateSnapshot, error) {
+	app.forgeService().SetFakes(forgeapp.Fakes{Snapshot: func(ctx context.Context, pr gitops.PRReference) (forgeapp.PRSnapshot, error) {
 		mu.Lock()
 		polls = append(polls, forgeapi.IsInteractive(ctx))
 		mu.Unlock()
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head"}}, nil
-	}
+		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head"}}, nil
+	}})
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
 		t.Fatalf("SubscribePRUpdates: %v", err)
@@ -84,7 +82,7 @@ func TestPRActionRefreshPollsInteractively(t *testing.T) {
 		if err := app.UnsubscribePRUpdates(context.Background(), sub.ID); err != nil {
 			t.Fatalf("UnsubscribePRUpdates: %v", err)
 		}
-		app.prUpdates.wg.Wait()
+		app.forgeService().Close()
 	}()
 	// The subscribe's own fetch is the person's; the ticker's are not.
 	waitfor.Within(t, 2*time.Second, "three polls", func() bool { return len(recorded()) >= 3 })
@@ -112,17 +110,14 @@ func TestPRActionRefreshPollsInteractively(t *testing.T) {
 func TestPRActionFailureIsExplained(t *testing.T) {
 	t.Parallel()
 	app, script, _, sub := newScriptedPump(t, ok)
-	app.prUpdates.mu.Lock()
-	pump := app.livePRUpdatePumpLocked(sub.PRKey)
-	app.prUpdates.mu.Unlock()
-	if pump == nil {
+	if app.forgeService().Holds().PRPumps != 1 {
 		t.Fatal("no live pump after subscribe")
 	}
 	if err := app.SetPRUpdatesActive(sub.ID, false); err != nil {
 		t.Fatalf("hide the pane: %v", err)
 	}
 	// A tick in flight when the pump was parked finishes first.
-	settlePumps(t, app)
+	settlePump(t, app, sub.ID)
 	before := len(script.calls())
 	_, err := app.settlePRAction(context.Background(), testPR, gitops.ActionMerge, errors.New("forge PUT merge: HTTP 418"))
 	var explained *gitops.ForgeActionError
@@ -131,7 +126,7 @@ func TestPRActionFailureIsExplained(t *testing.T) {
 	}
 	// A refresh is a pump request, served before settlePRAction returns;
 	// settling the pump also joins one handed over later.
-	settlePumps(t, app)
+	settlePump(t, app, sub.ID)
 	if polls := len(script.calls()) - before; polls != 0 {
 		t.Fatalf("a failure should not poll; got %d", polls)
 	}
@@ -171,12 +166,12 @@ func TestSettlePRActionRefreshesWhenThePRChanged(t *testing.T) {
 	t.Parallel()
 	app := NewApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = time.Hour
+	setForgeInterval(app, time.Hour)
 	var fetches atomic.Int32
-	app.prUpdates.fetchFn = func(_ context.Context, got gitops.PRReference) (prUpdateSnapshot, error) {
+	app.forgeService().SetFakes(forgeapp.Fakes{Snapshot: func(_ context.Context, got gitops.PRReference) (forgeapp.PRSnapshot, error) {
 		fetches.Add(1)
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: "head", Mergeability: gitops.MergeabilityClean}}, nil
-	}
+		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: "head", Mergeability: gitops.MergeabilityClean}}, nil
+	}})
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
 		t.Fatalf("SubscribePRUpdates: %v", err)
@@ -185,7 +180,7 @@ func TestSettlePRActionRefreshesWhenThePRChanged(t *testing.T) {
 		if err := app.UnsubscribePRUpdates(context.Background(), sub.ID); err != nil {
 			t.Fatalf("UnsubscribePRUpdates: %v", err)
 		}
-		app.prUpdates.wg.Wait()
+		app.forgeService().Close()
 	}()
 	base := fetches.Load()
 
@@ -238,7 +233,7 @@ func TestPRActionWhoseRefreshFailedAnswersNoSequence(t *testing.T) {
 				t.Fatalf("hide the pane: %v", err)
 			}
 			// A tick in flight when the pump was parked finishes first.
-			settlePumps(t, app)
+			settlePump(t, app, sub.ID)
 			script.mu.Lock()
 			script.steps = []func() error{fails(failure)}
 			script.at = nil

@@ -192,7 +192,7 @@ func (a *App) refreshAfterSubmit(ctx context.Context, pr gitops.PRReference, err
 		// After the budget's cutoff too: what posted shows.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), reviewRefreshWait)
 		defer cancel()
-		a.refreshPRSnapshot(ctx, pr)
+		a.forgeService().RefreshPRSnapshot(ctx, pr)
 	}
 }
 

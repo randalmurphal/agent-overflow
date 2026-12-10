@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/store"
@@ -253,8 +254,8 @@ func TestSearchTicketWorkNamesARepositoryTheLoginCannotSee(t *testing.T) {
 		}
 	}
 	want := map[string]string{
-		"github:example/private": forgeFailureForge + ": example/private was not found on GitHub, or this login cannot see it.",
-		"gitlab:grp/private":     forgeFailureForge + ": grp/private was not found on GitLab, or this login cannot see it.",
+		"github:example/private": forgeapp.FailureForge + ": example/private was not found on GitHub, or this login cannot see it.",
+		"gitlab:grp/private":     forgeapp.FailureForge + ": grp/private was not found on GitLab, or this login cannot see it.",
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("problems = %q\nwant %q", got, want)
@@ -307,7 +308,7 @@ func TestSearchTicketWorkSaysAFailedSearchBesideTheRest(t *testing.T) {
 		byRepo[p.Repo.Key()] = p
 	}
 	limited := byRepo["github:example/web"]
-	if resume, err := time.Parse(time.RFC3339, limited.ResumeAt); limited.ErrorKind != forgeFailureRateLimited || limited.ProjectID != f.project ||
+	if resume, err := time.Parse(time.RFC3339, limited.ResumeAt); limited.ErrorKind != forgeapp.FailureRateLimited || limited.ProjectID != f.project ||
 		err != nil || !resume.After(time.Now()) || limited.ErrorDetails == nil {
 		t.Errorf("rate limited = %+v; want a resume time to come", limited)
 	}
@@ -317,7 +318,7 @@ func TestSearchTicketWorkSaysAFailedSearchBesideTheRest(t *testing.T) {
 			refused = p
 		}
 	}
-	if refused.ErrorKind != forgeFailureForbidden || refused.Error == "" {
+	if refused.ErrorKind != forgeapp.FailureForbidden || refused.Error == "" {
 		t.Errorf("refused = %+v", refused)
 	}
 	var listed []string

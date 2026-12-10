@@ -61,6 +61,7 @@ that recreates App's surface moves files without moving authority.
 | MCP coordination | `internal/mcpapp` |
 | agent thread tool contract and rendering | `internal/threadtools` |
 | issue tracker connections, key files and clients | `internal/trackerapp` |
+| forge pumps (PR, pipeline and PR list), CI phases and actions, followed CI logs, the PR list's stored copy and the CI log cache | `internal/forgeapp` (`Service`) |
 
 Consult the nearest package guide before changing an owner boundary.
 

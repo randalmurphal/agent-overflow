@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"slices"
+	"sync"
 	"time"
 
 	"agent-overflow/internal/forgeapi"
@@ -13,16 +14,36 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// One tick of the PR list pump (app_pr_list.go): each forge project's
+// One tick of the PR list pump (pr_list.go): each forge project's
 // read (git.Core.ListProjectPRs: the forge's fixed request set, never one
-// per row), once per repository with at most prListReadConcurrency at a
+// per row), once per repository with at most PRListReadConcurrency at a
 // time. Each read is folded in, stored and published as it lands, in the
 // pump goroutine, so frames go out in sequence order. Reads run outside
-// App.prUpdates.mu.
+// Service.mu.
 
-// prListReadConcurrency bounds the project reads one tick runs at once.
+// PRListReadConcurrency bounds the project reads one tick runs at once.
 // Each read is itself a few concurrent requests (3 to 7 on GitLab).
-const prListReadConcurrency = 4
+const PRListReadConcurrency = 4
+
+// startBounded runs fn(0) to fn(n-1), at most limit at a time, on its own
+// goroutine and returns the func that joins them, for a caller that
+// consumes fn's results as they arrive.
+func startBounded(n, limit int, fn func(int)) (join func()) {
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		sem := make(chan struct{}, limit)
+		var members sync.WaitGroup
+		for i := range n {
+			sem <- struct{}{}
+			members.Go(func() {
+				defer func() { <-sem }()
+				fn(i)
+			})
+		}
+		members.Wait()
+	})
+	return wg.Wait
+}
 
 // prListProjectState is one repository's rows as last read: list is its
 // repository-level ProjectPRList (rows, ReadAt, DetailError, and the
@@ -39,11 +60,11 @@ type prListProjectState struct {
 	graced          bool
 }
 
-func (a *App) listProjectPRs(ctx context.Context, repo gitops.RepoReference) ([]gitops.PRListRow, error) {
-	if a.prUpdates.listFetchFn != nil {
-		return a.prUpdates.listFetchFn(ctx, repo)
+func (s *Service) listProjectPRs(ctx context.Context, repo gitops.RepoReference) ([]gitops.PRListRow, error) {
+	if s.listFetchFn != nil {
+		return s.listFetchFn(ctx, repo)
 	}
-	return a.gitCore().ListProjectPRs(ctx, repo)
+	return s.git().ListProjectPRs(ctx, repo)
 }
 
 // lastForgeRepo is the repository a tick before read for projectID, from
@@ -81,19 +102,19 @@ type prListRepoRead struct {
 // pollPRList runs one tick under ctx (interactive for a subscribe or a
 // refresh). It reports whether a project is failing (the retry schedule)
 // and the earliest rate limit release among held projects.
-func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time) {
-	projects, projectsErr := a.forgeProjects(ctx)
+func (s *Service) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time) {
+	projects, projectsErr := s.projects(ctx)
 	if ctx.Err() != nil {
 		return false, time.Time{}
 	}
 	interactive := forgeapi.IsInteractive(ctx)
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	seeded := pump.seeded
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	var stored map[string]ProjectPRList
 	if !seeded {
 		var err error
-		if stored, _, err = a.storedPRLists(); err != nil {
+		if stored, _, err = s.storedPRLists(); err != nil {
 			log.Printf("pr list: %v", err)
 		}
 	}
@@ -104,9 +125,9 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 	var order []string
 	current := map[string]bool{}
 	projects = slices.Clone(projects)
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	if pump.DeadLocked() {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return false, time.Time{}
 	}
 	if !pump.seeded {
@@ -153,16 +174,16 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 			}
 		}
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	if projectsErr == nil {
-		a.prunePRListStore(prListWriter{gen: pump.gen, pump: pump}, current)
+		s.prunePRListStore(prListWriter{gen: pump.gen, pump: pump}, current)
 	}
 
 	results := make(chan prListRepoRead, len(order))
 	round := gitops.WithPRListRound(ctx)
-	joinReads := startBounded(len(order), prListReadConcurrency, func(i int) {
+	joinReads := startBounded(len(order), PRListReadConcurrency, func(i int) {
 		read := prListRepoRead{key: order[i], repo: repos[order[i]], started: time.Now()}
-		read.rows, read.err = a.listProjectPRs(round, read.repo)
+		read.rows, read.err = s.listProjectPRs(round, read.repo)
 		results <- read
 	})
 	defer joinReads()
@@ -172,7 +193,7 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 		if ctx.Err() != nil {
 			continue
 		}
-		changed := a.landPRListRead(pump, read)
+		changed := s.landPRListRead(pump, read)
 		// Drain any other repository reads already buffered in results before
 		// publishing, avoiding O(N^2) snapshot marshals when repos finish together.
 	drain:
@@ -180,7 +201,7 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 			select {
 			case next := <-results:
 				i++
-				if ctx.Err() == nil && a.landPRListRead(pump, next) {
+				if ctx.Err() == nil && s.landPRListRead(pump, next) {
 					changed = true
 				}
 			default:
@@ -188,16 +209,16 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 			}
 		}
 		if changed {
-			a.publishPRList(pump)
+			s.publishPRList(pump)
 		}
 	}
 	if ctx.Err() != nil {
 		return false, time.Time{}
 	}
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	pump.landed = true
-	a.prUpdates.mu.Unlock()
-	_, failing, release := a.publishPRList(pump)
+	s.mu.Unlock()
+	_, failing, release := s.publishPRList(pump)
 	return failing, release
 }
 
@@ -205,19 +226,19 @@ func (a *App) pollPRList(ctx context.Context, pump *prListPump) (bool, time.Time
 // successful one at the time its request started (refreshing SQLite
 // read_at even when semantically unchanged), and reports whether the
 // published pump state changed.
-func (a *App) landPRListRead(pump *prListPump, read prListRepoRead) bool {
+func (s *Service) landPRListRead(pump *prListPump, read prListRepoRead) bool {
 	var detailErr *gitops.PRListDetailError
 	listed := read.err == nil || errors.As(read.err, &detailErr)
 	var tickets [][]store.KeyedTicket
 	if listed {
-		a.prUpdates.mu.Lock()
+		s.mu.Lock()
 		projectID, _ := pump.projectNamingLocked(read.repo)
-		a.prUpdates.mu.Unlock()
-		tickets = a.prRowTickets(read.key, projectID, read.rows)
+		s.mu.Unlock()
+		tickets = s.deps.RowTickets(read.key, projectID, read.rows)
 	}
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	if pump.DeadLocked() {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return false
 	}
 	state := pump.projects[read.key]
@@ -234,12 +255,12 @@ func (a *App) landPRListRead(pump *prListPump, read prListRepoRead) bool {
 	case listed:
 		if detailErr == nil {
 			state.detailFail = prForgeFailure{}
-		} else if fail := a.newRepoForgeFailure(read.repo, read.err); state.detailFail.key != fail.key {
+		} else if fail := s.newRepoForgeFailure(read.repo, read.err); state.detailFail.key != fail.key {
 			state.detailFail = fail
 			log.Printf("pr list: detail of %s failed (id: %s): %v", read.key, fail.correlationID, read.err)
 		}
 		projectID, name := pump.projectNamingLocked(read.repo)
-		nextList := prListReadOf(projectID, name, read.repo, read.rows, tickets, readAt, state.detailFail.wire)
+		nextList := PRListRead(projectID, name, read.repo, read.rows, tickets, readAt, state.detailFail.wire)
 		semantic := nextList
 		semantic.ReadAt = ""
 		semanticJSON, semErr := json.Marshal(semantic)
@@ -267,9 +288,9 @@ func (a *App) landPRListRead(pump *prListPump, read prListRepoRead) bool {
 			fallbackList = &copyList
 		}
 	default:
-		fail := a.newRepoForgeFailure(read.repo, read.err)
+		fail := s.newRepoForgeFailure(read.repo, read.err)
 		switch {
-		case fail.kind == forgeFailureTransient && state.read && !state.fail.failing() && !state.graced:
+		case fail.kind == FailureTransient && state.read && !state.fail.failing() && !state.graced:
 			state.graced = true
 			log.Printf("pr list: read of %s failed (id: %s), retrying before reporting it: %v", read.key, fail.correlationID, read.err)
 		case state.fail.key != fail.key:
@@ -281,24 +302,24 @@ func (a *App) landPRListRead(pump *prListPump, read prListRepoRead) bool {
 			state.graced = false
 		}
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	writer := prListWriter{gen: pump.gen, pump: pump}
 	if record != nil {
-		a.storePRListRead(writer, store.PRListProject{RepoKey: read.key, ProjectJSON: record, ReadAt: readAt.UnixMilli()})
+		s.storePRListRead(writer, store.PRListProject{RepoKey: read.key, ProjectJSON: record, ReadAt: readAt.UnixMilli()})
 	} else if touchReadAt {
-		if owned, updated := a.touchPRListReadAt(writer, read.key, readAt.UnixMilli()); owned && !updated && fallbackList != nil {
+		if owned, updated := s.touchPRListReadAt(writer, read.key, readAt.UnixMilli()); owned && !updated && fallbackList != nil {
 			if encoded, err := json.Marshal(*fallbackList); err == nil {
-				a.storePRListRead(writer, store.PRListProject{RepoKey: read.key, ProjectJSON: encoded, ReadAt: readAt.UnixMilli()})
+				s.storePRListRead(writer, store.PRListProject{RepoKey: read.key, ProjectJSON: encoded, ReadAt: readAt.UnixMilli()})
 			}
 		}
 	}
 	return changed
 }
 
-// prListReadOf is a repository's landed read as the list publishes and
+// PRListRead is a repository's landed read as the list publishes and
 // stores it: each row with its attention, sorted.
 // tickets holds each row's tickets (prRowTickets), nil for none.
-func prListReadOf(projectID, name string, repo gitops.RepoReference, rows []gitops.PRListRow, tickets [][]store.KeyedTicket, readAt time.Time, detailError string) ProjectPRList {
+func PRListRead(projectID, name string, repo gitops.RepoReference, rows []gitops.PRListRow, tickets [][]store.KeyedTicket, readAt time.Time, detailError string) ProjectPRList {
 	list := ProjectPRList{
 		ProjectID: projectID, Name: name, Repo: repo, Rows: make([]PRListItem, 0, len(rows)),
 		ReadAt: readAt.UTC().Format(time.RFC3339), DetailError: detailError,
@@ -343,10 +364,10 @@ func (p *prListPump) listsLocked() map[string]ProjectPRList {
 // differs from the last one, stamps, keeps and emits it. It reports the
 // snapshot, whether a project is failing and the earliest rate limit
 // release, for the retry schedule.
-func (a *App) publishPRList(pump *prListPump) (PRListSnapshot, bool, time.Time) {
-	a.prUpdates.mu.Lock()
+func (s *Service) publishPRList(pump *prListPump) (PRListSnapshot, bool, time.Time) {
+	s.mu.Lock()
 	if pump.DeadLocked() {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return PRListSnapshot{}, false, time.Time{}
 	}
 	failing := false
@@ -363,22 +384,22 @@ func (a *App) publishPRList(pump *prListPump) (PRListSnapshot, bool, time.Time) 
 	snapshot.Stale = !pump.landed
 	encoded, err := json.Marshal(snapshot)
 	if err != nil {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		log.Printf("pr list: encode the snapshot: %v", err)
 		return snapshot, failing, release
 	}
 	if string(encoded) == string(pump.encoded) {
 		snapshot = pump.snapshot
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return snapshot, failing, release
 	}
 	pump.encoded = encoded
-	pump.seq = a.nextPRUpdateSeqLocked()
+	pump.seq = s.nextPRUpdateSeqLocked()
 	snapshot.Seq = pump.seq
 	snapshot.FetchedAt = time.Now().UTC().Format(time.RFC3339)
 	pump.snapshot = snapshot
-	a.prUpdates.mu.Unlock()
-	a.emitPumpEvent(&pump.pumpCore, pullsUpdatedChannel.With(snapshot))
+	s.mu.Unlock()
+	s.emitPumpEvent(&pump.pumpCore, snapshot)
 	return snapshot, failing, release
 }
 
@@ -411,7 +432,7 @@ func assemblePRListSnapshot(projects []ForgeProject, projectsErr error, lists ma
 		}
 		if project.Error != "" {
 			// The origin's failure, beside the rows read before it.
-			list.Error, list.ErrorKind, list.ErrorDetails, list.Reserve, list.ResumeAt = project.Error, forgeFailureForge, nil, false, ""
+			list.Error, list.ErrorKind, list.ErrorDetails, list.Reserve, list.ResumeAt = project.Error, FailureForge, nil, false, ""
 		}
 		snapshot.Projects = append(snapshot.Projects, list)
 	}

@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -14,8 +14,8 @@ import (
 )
 
 // The CI phase every pump that shows a pipeline owns: the PR pump's head
-// pipeline (app_forge_ci.go) and a pipeline pump's one pipeline
-// (app_pipeline_pump.go). It holds the pipeline last fetched and the logs
+// pipeline (pr_ci.go) and a pipeline pump's one pipeline
+// (pipeline_pump.go). It holds the pipeline last fetched and the logs
 // of the jobs somebody is watching, so one pipeline costs one poller
 // however many panes show it, pauses with them, and emits each
 // observation once. Cadence follows what can still change: nothing while
@@ -29,13 +29,13 @@ import (
 // running logs, its final log is still being fetched or a download it was
 // cut off in resumes, and prCILogWaitInterval while a completed job's log
 // stays unpublished after the quick tries. The logs themselves are in
-// app_forge_ci_log.go.
+// ci_log.go.
 //
 // Everything below runs on the owning pump's goroutine, including the work
 // an RPC asks for through its requests: one writer per pump keeps frame
 // order equal to sequence order, which a log's versions depend on.
 
-// MaxPRCILiveInterval is the longest IsolationConfig.PRCILiveInterval: the
+// MaxPRCILiveInterval is the longest Timing.CILiveInterval: the
 // CI retry starts from it and doubles.
 const MaxPRCILiveInterval = time.Duration(math.MaxInt64 / 2)
 
@@ -52,7 +52,7 @@ const (
 )
 
 // ciPhase is one pump's pipeline and followed logs, guarded by
-// App.prUpdates.mu but for retryDelay, which only the pump goroutine
+// Service.mu but for retryDelay, which only the pump goroutine
 // touches. Its configuration is fixed at creation: the repository the
 // pipeline and its job logs belong to, the keys its log frames carry (a
 // PR pump's PR key, or a pipeline pump's key), how to fetch the pipeline
@@ -79,7 +79,7 @@ type ciPhase struct {
 	// retryDelay is the doubling delay while the pipeline fetch fails.
 	retryDelay time.Duration
 	// actedAt is when a CI action last touched the pipeline
-	// (app_ci_actions.go); for ciActionFollowWindow after it the phase
+	// (ci_actions.go); for ciActionFollowWindow after it the phase
 	// polls at the live cadence.
 	actedAt time.Time
 }
@@ -103,34 +103,34 @@ type prPumpRequest struct {
 	jobIDs   []string
 }
 
-func (a *App) ciLogStreams(repo gitops.RepoReference) bool {
-	if a.prUpdates.ciLogStreams != nil {
-		return *a.prUpdates.ciLogStreams
+func (s *Service) streamsCILogs(repo gitops.RepoReference) bool {
+	if s.ciLogStreams != nil {
+		return *s.ciLogStreams
 	}
-	return a.gitCore().CILogStreams(repo)
+	return s.git().CILogStreams(repo)
 }
 
-func (a *App) prCILiveInterval() time.Duration {
-	if a.prUpdates.ciLiveInterval > 0 {
-		return a.prUpdates.ciLiveInterval
+func (s *Service) prCILiveInterval() time.Duration {
+	if s.ciLiveInterval > 0 {
+		return s.ciLiveInterval
 	}
 	return defaultPRCILiveInterval
 }
 
-func (a *App) prCIFollowInterval() time.Duration {
-	if a.prUpdates.ciFollowInterval > 0 {
-		return a.prUpdates.ciFollowInterval
+func (s *Service) prCIFollowInterval() time.Duration {
+	if s.ciFollowInterval > 0 {
+		return s.ciFollowInterval
 	}
 	return defaultPRCIFollowInterval
 }
 
 // prCILogWaitInterval paces a followed job's log the forge has still not
 // published after prCILogFinalAttempts tries: the snapshot cadence.
-func (a *App) prCILogWaitInterval() time.Duration {
-	if a.prUpdates.ciLogWaitInterval > 0 {
-		return a.prUpdates.ciLogWaitInterval
+func (s *Service) prCILogWaitInterval() time.Duration {
+	if s.ciLogWaitInterval > 0 {
+		return s.ciLogWaitInterval
 	}
-	return a.prUpdatePollInterval()
+	return s.prUpdatePollInterval()
 }
 
 // ciInterval is the delay until the phase's next poll, 0 for none: the
@@ -140,19 +140,19 @@ func (a *App) prCILogWaitInterval() time.Duration {
 // pipeline or log waits for its failure's release instead. A live
 // followed job's log is asked for at the follow cadence where the forge
 // streams it, and at the live cadence elsewhere.
-func (a *App) ciInterval(phase *ciPhase) time.Duration {
-	streams := a.ciLogStreams(phase.repo)
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+func (s *Service) ciInterval(phase *ciPhase) time.Duration {
+	streams := s.streamsCILogs(phase.repo)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if phase.ciFail.rateLimited() {
 		phase.retryDelay = 0
 		return pump.HeldUntil(phase.ciFail.release)
 	}
 	if phase.ciFail.failing() {
 		if phase.retryDelay == 0 {
-			phase.retryDelay = a.prCILiveInterval()
+			phase.retryDelay = s.prCILiveInterval()
 		} else {
-			phase.retryDelay = min(phase.retryDelay*2, a.prUpdatePollInterval())
+			phase.retryDelay = min(phase.retryDelay*2, s.prUpdatePollInterval())
 		}
 		return phase.retryDelay
 	}
@@ -168,19 +168,19 @@ func (a *App) ciInterval(phase *ciPhase) time.Duration {
 		case follow.fail.rateLimited():
 			consider(pump.HeldUntil(follow.fail.release))
 		case follow.downloading:
-			consider(a.prCIFollowInterval())
+			consider(s.prCIFollowInterval())
 		case follow.pendingFinal && follow.finalAttempts < prCILogFinalAttempts:
-			consider(a.prCIFollowInterval())
+			consider(s.prCIFollowInterval())
 		case follow.pendingFinal:
-			consider(a.prCILogWaitInterval())
+			consider(s.prCILogWaitInterval())
 		case follow.wasLive && streams:
-			consider(a.prCIFollowInterval())
+			consider(s.prCIFollowInterval())
 		case follow.wasLive:
-			consider(a.prCILiveInterval())
+			consider(s.prCILiveInterval())
 		}
 	}
 	if (phase.ciKnown && gitops.CIPipelineLive(phase.ci)) || time.Since(phase.actedAt) < ciActionFollowWindow {
-		consider(a.prCILiveInterval())
+		consider(s.prCILiveInterval())
 	}
 	if phase.ciKnown && phase.ci.ActionsUnavailable != "" {
 		consider(ciCapabilityRetryDelay(phase.ci.ActionsRetryAt))
@@ -201,9 +201,9 @@ func ciCapabilityRetryDelay(retryAt time.Time) time.Duration {
 	return min(max(time.Until(retryAt), 10*time.Millisecond), ciCapabilityRetryMax)
 }
 
-func (a *App) ciWantsPoll(phase *ciPhase) bool {
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+func (s *Service) ciWantsPoll(phase *ciPhase) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return phase.ciDirty || !phase.ciKnown
 }
 
@@ -221,10 +221,10 @@ type ciPollResult struct {
 // limit's release asks nothing; a person's request (an interactive ctx)
 // still goes to the transport, whose gate decides. before runs in the
 // critical section the poll starts in, once it is going ahead.
-func (a *App) pollCIPhase(ctx context.Context, phase *ciPhase, before func()) (ciPollResult, bool) {
-	a.prUpdates.mu.Lock()
+func (s *Service) pollCIPhase(ctx context.Context, phase *ciPhase, before func()) (ciPollResult, bool) {
+	s.mu.Lock()
 	if phase.core.DeadLocked() || (!forgeapi.IsInteractive(ctx) && time.Now().Before(phase.ciFail.release)) {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return ciPollResult{}, false
 	}
 	if before != nil {
@@ -241,16 +241,16 @@ func (a *App) pollCIPhase(ctx context.Context, phase *ciPhase, before func()) (c
 	for jobID := range phase.follows {
 		stepsFor = append(stepsFor, jobID)
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 
 	pipeline, err := phase.fetch(ctx, prev, stepsFor)
 	if err == nil {
 		var encoded []byte
 		encoded, err = json.Marshal(pipeline)
 		if err == nil {
-			a.prUpdates.mu.Lock()
+			s.mu.Lock()
 			if phase.core.DeadLocked() {
-				a.prUpdates.mu.Unlock()
+				s.mu.Unlock()
 				return ciPollResult{}, false
 			}
 			unchanged := phase.ciKnown && string(encoded) == string(phase.ciLast) && !phase.ciFail.failing()
@@ -263,10 +263,10 @@ func (a *App) pollCIPhase(ctx context.Context, phase *ciPhase, before func()) (c
 				phase.ciKnown = true
 				phase.ciLast = encoded
 				phase.ciFail = prForgeFailure{}
-				phase.core.seq = a.nextPRUpdateSeqLocked()
+				phase.core.seq = s.nextPRUpdateSeqLocked()
 				seq = phase.core.seq
 			}
-			a.prUpdates.mu.Unlock()
+			s.mu.Unlock()
 			if unchanged {
 				return ciPollResult{}, false
 			}
@@ -274,19 +274,19 @@ func (a *App) pollCIPhase(ctx context.Context, phase *ciPhase, before func()) (c
 		}
 	}
 	fail := phase.failure(err)
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	if phase.core.DeadLocked() {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return ciPollResult{}, false
 	}
 	duplicate := phase.ciFail.key == fail.key
 	var seq uint64
 	if !duplicate {
 		phase.ciFail = fail
-		phase.core.seq = a.nextPRUpdateSeqLocked()
+		phase.core.seq = s.nextPRUpdateSeqLocked()
 		seq = phase.core.seq
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	if duplicate {
 		return ciPollResult{}, false
 	}
@@ -298,14 +298,14 @@ func (a *App) pollCIPhase(ctx context.Context, phase *ciPhase, before func()) (c
 // when asked or dirty (pollPipeline emits it in the owner's frame), then
 // every followed log, each change emitted on pr:ci_log. It returns the
 // delay until the phase wants its next turn, 0 for none.
-func (a *App) runCIPhase(ctx context.Context, phase *ciPhase, forced map[string]bool, poll bool, pollPipeline func(context.Context)) time.Duration {
-	if poll || a.ciWantsPoll(phase) {
+func (s *Service) runCIPhase(ctx context.Context, phase *ciPhase, forced map[string]bool, poll bool, pollPipeline func(context.Context)) time.Duration {
+	if poll || s.ciWantsPoll(phase) {
 		pollPipeline(ctx)
 	}
-	for _, event := range a.pollCILogs(ctx, phase, forced) {
-		a.emitPumpEvent(phase.core, prCILogChannel.With(event))
+	for _, event := range s.pollCILogs(ctx, phase, forced) {
+		s.emitPumpEvent(phase.core, event)
 	}
-	return a.ciInterval(phase)
+	return s.ciInterval(phase)
 }
 
 // servePumpRequest runs on the pump goroutine: polls what the request asks
@@ -313,7 +313,7 @@ func (a *App) runCIPhase(ctx context.Context, phase *ciPhase, forced map[string]
 // failure when the request asked for one, the request's answer.
 // runSnapshot is nil for a pump with no snapshot. The polls run under the
 // pump's context, marked interactive: a person asked for them.
-func (a *App) servePumpRequest(phase *ciPhase, req prPumpRequest, runSnapshot func(ctx context.Context), runCI func(ctx context.Context, forced map[string]bool, pollPipeline bool)) error {
+func (s *Service) servePumpRequest(phase *ciPhase, req prPumpRequest, runSnapshot func(ctx context.Context), runCI func(ctx context.Context, forced map[string]bool, pollPipeline bool)) error {
 	ctx := forgeapi.WithInteractive(phase.core.Context())
 	if req.snapshot && runSnapshot != nil {
 		runSnapshot(ctx)
@@ -327,8 +327,8 @@ func (a *App) servePumpRequest(phase *ciPhase, req prPumpRequest, runSnapshot fu
 	if !req.ci {
 		return nil
 	}
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if phase.ciFail.failing() {
 		return errors.New(phase.ciFail.wire)
 	}
