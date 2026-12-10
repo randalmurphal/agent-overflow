@@ -5,7 +5,7 @@
 // here assert NON-calls as hard as they assert behaviour: one SaveDraft or
 // one registry write from a local store overwrites work the user can see.
 
-import { describe, expect, it, beforeEach } from 'vitest';
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import {
   createComposerDraftStore,
 } from './composerDraft.svelte';
@@ -13,6 +13,7 @@ import { getRememberedDraftSnapshot } from './composerDraftSnapshots';
 import type { Attachment } from '../types/attachment';
 import type { ComposerDraftSnapshot } from '../types/draft';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { DRAFT_SAVE_DEBOUNCE_MS } from '../pageTiming';
 
 function sampleAttachment(id: string): Attachment {
   return {
@@ -62,16 +63,24 @@ function expectSilent(bindings: ReturnType<typeof draftBindings>): void {
   expect(bindings.list).not.toHaveBeenCalled();
 }
 
-/** Settle the debounce window a persisting store would have used. */
+/**
+ * Run out the debounce window a persisting store would have used, on the
+ * fake clock each test installs, so a save a local store armed would fire.
+ */
 async function settle(): Promise<void> {
-  await new Promise((resolve) => setTimeout(resolve, 10));
+  await vi.advanceTimersByTimeAsync(DRAFT_SAVE_DEBOUNCE_MS);
 }
 
 describe('composerDraft store — persistence: none', () => {
   let bindings: ReturnType<typeof draftBindings>;
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     bindings = draftBindings();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it('seeds thread + content without hydrating', async () => {

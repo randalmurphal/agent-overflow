@@ -84,8 +84,11 @@ function timelineStick(): UseStickToBottomController {
   return controller;
 }
 
-function waitForScrollIntent(): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, 5));
+// The scroll controller classifies an event synchronously and publishes
+// through Svelte's flush; this drains that flush and the tasks it queued.
+async function flushScrollWork(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve));
+  await tick();
 }
 
 function waitForAnimationFrame(): Promise<void> {
@@ -359,7 +362,7 @@ describe('scroll integration — per-thread snapshot save/restore', () => {
     clearThreadScrollSnapshotsForTest();
     ctrl.markEscaped();
     await fireEvent.scroll(scroll);
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     expect(ctrl.isAtBottom).toBe(false);
     const snap = getThreadScrollSnapshot('thread-escaped-near-bottom');
@@ -843,7 +846,9 @@ describe('scroll integration — scroll-to-item requests', () => {
     pane.withdrawScrollToItem(owner);
     await tick();
     finishLookup!('loaded');
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // A landing follows the lookup's answer through ticks and no timer:
+    // draining the tasks it queued is past the point it would land.
+    await new Promise((resolve) => setTimeout(resolve));
     expect(escaped, 'a withdrawn jump must not land').not.toHaveBeenCalled();
 
     // Untaken: withdrawn while the pane still loads, so it is never run.
@@ -885,6 +890,7 @@ describe('scroll integration — scroll-to-item requests', () => {
     let answer!: (page: unknown) => void;
     const slice = vi.fn(() => new Promise((resolve) => { answer = resolve; }));
     setBindingMock('ListThreadSliceAround', slice);
+    const lookup = vi.spyOn(pane, 'loadUntilItem');
     render(MessageTimeline, { props: { pane } });
     await tick();
     const owner = {};
@@ -914,7 +920,9 @@ describe('scroll integration — scroll-to-item requests', () => {
       hasMore: true,
       hasMoreNewer: true,
     });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // The jump's lookup returns once it has dealt with the slice.
+    expect(lookup).toHaveBeenCalledOnce();
+    await lookup.mock.results[0]!.value;
     expect(pane.items.map((item) => item.id)).toEqual(['held']);
     expect(pane.hasMoreNewer).toBe(false);
     expect(pane.loadingOlder).toBe(true);
@@ -1248,7 +1256,7 @@ describe('scroll integration — auto-follow + button', () => {
     // Fire a scroll event so the controller refreshes isNearBottomState
     // from the new geometry.
     wrapper.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
     await tick();
     await tick();
 
@@ -1301,7 +1309,7 @@ describe('scroll integration — auto-follow + button', () => {
     scrollEl.dispatchEvent(wheel);
     scrollTop = 399;
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     const ctrl = timelineStick();
     expect(ctrl.escapedFromLock).toBe(true);
@@ -1341,11 +1349,11 @@ describe('scroll integration — auto-follow + button', () => {
     });
 
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
     scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
     scrollTop = 399;
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     const ctrl = timelineStick();
     expect(ctrl.escapedFromLock).toBe(true);
@@ -1381,10 +1389,10 @@ describe('scroll integration — auto-follow + button', () => {
     });
 
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
     scrollTop = 399;
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     const ctrl = timelineStick();
     expect(ctrl.escapedFromLock).toBe(false);
@@ -1438,7 +1446,7 @@ describe('scroll integration — auto-follow + button', () => {
     scrollEl.dispatchEvent(wheelUp);
     scrollTop = 100;
     scrollEl.dispatchEvent(new Event('scroll', { bubbles: true }));
-    await waitForScrollIntent();
+    await flushScrollWork();
     const ctrl = timelineStick();
     expect(ctrl.escapedFromLock).toBe(true);
 
@@ -1459,7 +1467,7 @@ describe('scroll integration — auto-follow + button', () => {
     //    succeed.
     scrollHeight = 1060;
     pane.scrollController?.observe('content');
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     expect(ctrl.escapedFromLock).toBe(false);
     expect(ctrl.isSticky).toBe(true);
@@ -2151,7 +2159,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     await tick();
     await tick();
     await waitForAnimationFrame();
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     // The whole switch + async slice load + loading-settle must not arm the
     // structural-append spring.
@@ -2255,7 +2263,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     });
     await tick();
     await waitForAnimationFrame();
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     expect(notifyWatch.liveCalls()).toBe(0);
     expect(notifyWatch.instantCalls()).toBe(0);
@@ -2297,7 +2305,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     }));
     await tick();
     await waitForAnimationFrame();
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     expect(notifyWatch.liveCalls()).toBe(0);
     expect(notifyWatch.instantCalls()).toBe(0);
@@ -2339,7 +2347,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     })]);
     await tick();
     await waitForAnimationFrame();
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     expect(notifyWatch.liveCalls()).toBe(0);
     expect(notifyWatch.instantCalls()).toBe(0);
@@ -2393,7 +2401,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     })]);
     await tick();
     await waitForAnimationFrame();
-    await waitForScrollIntent();
+    await flushScrollWork();
 
     expect(notifyWatch.liveCalls()).toBe(0);
     expect(notifyWatch.instantCalls()).toBe(0);

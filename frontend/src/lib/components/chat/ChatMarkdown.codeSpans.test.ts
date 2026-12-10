@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ChatMarkdown from './ChatMarkdown.svelte';
@@ -13,6 +13,7 @@ import { resetRegistry } from '../../../test/resetRegistry';
 import { isCodeBlockUnwrapped } from './markdown/codeWrapState';
 import { installDiagnosticsCapture } from '../../../test/helpers/diagnostics';
 import {
+  MIN_FIRE_INTERVAL_MS,
   __streamdownCodeHostStatsForTest,
 } from './markdown/StreamdownCodeHost.svelte';
 import { createProvenAppend } from '../../markdown';
@@ -78,6 +79,22 @@ async function pushLive(text: string, lines: object[], overrides: Partial<Highli
   if (!firstPush) await ensureSyntaxClassNames();
   applyLiveCode(event, '');
   await tick();
+}
+
+// The host fires a span request at once or on its throttle timer, at most
+// MIN_FIRE_INTERVAL_MS later. A test proving that no request is made fakes
+// that timer and the clock it reads (`nowMs`), and keeps the clock fake while
+// it waits: `vi.waitFor` advances it.
+function fakeFireThrottle(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+// Runs every fire the host has queued and settles the request each starts.
+async function runQueuedFires(): Promise<void> {
+  await vi.advanceTimersByTimeAsync(MIN_FIRE_INTERVAL_MS);
 }
 
 function keywordText(container: HTMLElement): string[] {
@@ -424,17 +441,18 @@ describe('<ChatMarkdown> code-block spans', () => {
   });
 
   it('renders plain text immediately and skips the RPC for language-less fences', async () => {
+    fakeFireThrottle();
     const rpc = setBindingMock('HighlightCode', async () => keywordSpans());
     const { container } = render(ChatMarkdown, {
       props: { source: '```\nplain text block\n```', pathRefs: [] },
     });
 
-    await waitFor(() => {
+    await vi.waitFor(() => {
       expect(container.querySelector('[data-code-source] code')?.textContent).toBe(
         'plain text block',
       );
     });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -554,7 +572,9 @@ describe('<ChatMarkdown> code-block spans', () => {
       const run = setBindingMock('RunThreadShellCommand', async () => ({ state: 'running' }));
       const { container } = render(ChatMarkdown, { props: { source: FENCES, pathRefs: [] } });
       await fireEvent.click(await settledRunButton(container));
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      // The click decides before its first await; a macrotask settles any
+      // call it started.
+      await new Promise((resolve) => setTimeout(resolve));
       expect(run).not.toHaveBeenCalled();
     });
 
@@ -880,7 +900,11 @@ describe('<ChatMarkdown> code-block spans', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-code-source] code')?.textContent).toBe(SOURCE);
     });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // The failed request settles and the block retires to static HTML.
+    await waitFor(() => {
+      expect(getToasts().map((toast) => toast.message)).toContain('Syntax highlighting unavailable for python');
+      expect(container.querySelector('[data-static-code-copy]')).not.toBeNull();
+    });
     expect(container.querySelector('.syntax-keyword')).toBeNull();
     expect(container.querySelector('[data-code-source] code')?.textContent).toBe(SOURCE);
   });
@@ -996,7 +1020,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     // spans against A's text.
     const staleContent = 'stale_content';
     let releaseStale: ((v: ReturnType<typeof keywordSpans>) => void) | undefined;
-    setBindingMock('HighlightCode', async (req: { source: string }) => {
+    const rpc = setBindingMock('HighlightCode', async (req: { source: string }) => {
       if (req.source === staleContent) {
         return new Promise<ReturnType<typeof keywordSpans>>((resolve) => {
           releaseStale = resolve;
@@ -1012,12 +1036,19 @@ describe('<ChatMarkdown> code-block spans', () => {
     });
 
     await view.rerender({ source: '```python\n' + staleContent + '\n```', pathRefs: [] });
+    // B's request goes out, now or on the throttle timer, and stays in flight.
+    await waitFor(() => expect(releaseStale).toBeDefined());
+    const staleReply = rpc.mock.results[
+      rpc.mock.calls.findIndex(([req]) => (req as { source: string }).source === staleContent)
+    ].value as Promise<unknown>;
     await view.rerender({ source: '```python\n' + SOURCE + '\n```', pathRefs: [] });
 
-    // Let any queued fire run, then resolve B with distinct classes.
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    releaseStale?.({ lang: 'python', lines: [{ r: [staleContent.length, 2] }], truncated: false });
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Resolve B with distinct classes. A macrotask settles what its reply
+    // starts, and a frame runs any static retry it requests.
+    releaseStale!({ lang: 'python', lines: [{ r: [staleContent.length, 2] }], truncated: false });
+    await staleReply;
+    await new Promise((resolve) => setTimeout(resolve));
+    await new Promise((resolve) => requestAnimationFrame(resolve));
 
     expect(view.container.querySelector('.syntax-string')).toBeNull();
     expect(view.container.querySelector('.syntax-keyword')?.textContent).toBe('def');
@@ -1043,7 +1074,12 @@ describe('<ChatMarkdown> code-block spans', () => {
         replacement,
       );
     });
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // The failed request settles and the replacement retires to static HTML.
+    await waitFor(() => {
+      expect(getToasts().map((toast) => toast.message)).toContain('Syntax highlighting unavailable for python');
+      expect(view.container.querySelector('[data-static-code-copy]')).not.toBeNull();
+    });
+    expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe(replacement);
     expect(view.container.querySelector('.syntax-keyword')).toBeNull();
   });
 
@@ -1099,7 +1135,7 @@ describe('<ChatMarkdown> code-block spans', () => {
     // and a superseded request that never resolves must not block it.
     const settled = vi.fn();
     const staleContent = 'stale_content';
-    setBindingMock('HighlightCode', async (req: { source: string }) =>
+    const rpc = setBindingMock('HighlightCode', async (req: { source: string }) =>
       req.source === staleContent ? new Promise<never>(() => {}) : keywordSpans(),
     );
     const view = render(ChatMarkdown, {
@@ -1112,8 +1148,8 @@ describe('<ChatMarkdown> code-block spans', () => {
     await waitFor(() => expect(settled).toHaveBeenCalled());
 
     await view.rerender({ source: '```python\n' + staleContent + '\n```', pathRefs: [] });
-    // Let the throttled fire dispatch so the stale request is in flight.
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    // The throttled fire dispatches the stale request, which stays in flight.
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith({ lang: 'python', source: staleContent }));
     settled.mockClear();
 
     await view.rerender({ source: '```python\n' + SOURCE + '\n```', pathRefs: [] });
@@ -1126,13 +1162,14 @@ describe('<ChatMarkdown> code-block spans', () => {
     // looks them up under the same identity.
     { name: 'matches pushed spans against an attributed fence', info: 'python title=demo' },
   ])('$name', async ({ info }) => {
+    fakeFireThrottle();
     const rpc = setBindingMock('HighlightCode', async () => keywordSpans());
     await pushLive(SOURCE, [{ r: [3, 1] }, {}]);
     const { container } = render(ChatMarkdown, {
       props: { source: '```' + info + '\n' + SOURCE, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW },
     });
-    await waitFor(() => expect(keywordText(container)).toEqual(['def']));
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await vi.waitFor(() => expect(keywordText(container)).toEqual(['def']));
+    await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -1181,16 +1218,18 @@ describe('<ChatMarkdown> code-block spans', () => {
   });
 
   it('requests nothing for a streaming block with no text yet', async () => {
+    fakeFireThrottle();
     const rpc = setBindingMock('HighlightCode', async () => keywordSpans());
     const { container } = render(ChatMarkdown, {
       props: { source: 'Intro\n\n```python\n', streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW },
     });
-    await waitFor(() => expect(container.querySelector('[data-code-source] code')).not.toBeNull());
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await vi.waitFor(() => expect(container.querySelector('[data-code-source] code')).not.toBeNull());
+    await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
   });
 
   it('waits on a fence whose first push has no spans, then paints its first line by the head', async () => {
+    fakeFireThrottle();
     const rpc = setBindingMock('HighlightCode', async () => keywordSpans());
     // The fence's first push: hashes and head of what the backend has, no
     // spans. The block shows more of the first line than the fence has.
@@ -1198,41 +1237,43 @@ describe('<ChatMarkdown> code-block spans', () => {
     const view = render(ChatMarkdown, {
       props: { source: '```python\ndef route', streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW },
     });
-    await waitFor(() => expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe('def route'));
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await vi.waitFor(() => expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe('def route'));
+    await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
     expect(keywordText(view.container)).toEqual([]);
     // The backend is now ahead: its first line is whole; the block's
     // partial first line is a prefix of it and takes its spans, clipped.
     await pushLive(SOURCE, [{ r: [3, 1] }, {}], { head: 'def route():' });
-    await waitFor(() => expect(keywordText(view.container)).toEqual(['def']));
+    await vi.waitFor(() => expect(keywordText(view.container)).toEqual(['def']));
+    await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
   });
 
   it('keeps requested colors until a push colors as many lines', async () => {
+    fakeFireThrottle();
     const rpc = setBindingMock('HighlightCode', async () => ({ lang: 'python', lines: [{ r: [3, 1] }, { r: [4, 0, 4, 1] }], truncated: false }));
     const view = render(ChatMarkdown, {
       props: { source: '```python\n' + SOURCE, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW },
     });
-    await waitFor(() => expect(keywordText(view.container)).toEqual(['def', 'pass']));
+    await vi.waitFor(() => expect(keywordText(view.container)).toEqual(['def', 'pass']));
     // A fence that colors only the first line does not take over.
     await pushLive('def route():\n', [{ r: [3, 1] }, {}], { seq: 1, lines: [{}, {}], head: 'def route():' });
     await pushLive('def route():\n', [{ r: [3, 1] }, {}]);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await runQueuedFires();
     expect(keywordText(view.container)).toEqual(['def', 'pass']);
     const previous = '```python\n' + SOURCE;
     const append = createProvenAppend(previous, '\n    return');
     await view.rerender({ source: append.next, sourceAppend: append, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
-    await waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(rpc).toHaveBeenCalledTimes(2));
     // One that colors every line takes over once the block grows past its
     // requested spans.
-    await waitFor(() => expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe(append.next.slice('```python\n'.length)));
+    await vi.waitFor(() => expect(view.container.querySelector('[data-code-source] code')?.textContent).toBe(append.next.slice('```python\n'.length)));
     rpc.mockClear();
     const grown = createProvenAppend(append.next, '\n    x');
     await pushLive(grown.next.slice('```python\n'.length), [{ r: [3, 1] }, { r: [4, 0, 4, 1] }, { r: [4, 0, 6, 1] }, {}], { seq: 3 });
     await view.rerender({ source: grown.next, sourceAppend: grown, streaming: true, pathRefs: [], liveCodeRow: LIVE_ROW });
-    await waitFor(() => expect(keywordText(view.container)).toEqual(['def', 'pass', 'return']));
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    await vi.waitFor(() => expect(keywordText(view.container)).toEqual(['def', 'pass', 'return']));
+    await runQueuedFires();
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -1284,7 +1325,7 @@ describe('<ChatMarkdown> code-block spans', () => {
   });
 
   it('ignores pushed spans on a surface that names no row', async () => {
-    setBindingMock('HighlightCode', () => new Promise<never>(() => {}));
+    const rpc = setBindingMock('HighlightCode', () => new Promise<never>(() => {}));
     await pushLive(SOURCE, [{ r: [3, 1] }, {}]);
     const { container } = render(ChatMarkdown, {
       props: { source: '```python\n' + SOURCE, streaming: true, pathRefs: [] },
@@ -1292,7 +1333,8 @@ describe('<ChatMarkdown> code-block spans', () => {
     await waitFor(() => {
       expect(container.querySelector('[data-code-source] code')?.textContent).toBe(SOURCE);
     });
-    await new Promise((resolve) => setTimeout(resolve, 100));
+    // The host requests its own spans, which never arrive: it took no pushed fence.
+    await waitFor(() => expect(rpc).toHaveBeenCalledWith({ lang: 'python', source: SOURCE }));
     expect(container.querySelector('.syntax-keyword')).toBeNull();
   });
 
@@ -1341,10 +1383,11 @@ describe('<ChatMarkdown> code-block spans', () => {
     // Truncated over-cap results come back with no lines; remembering
     // them would retain the full dead source for nothing.
     setBindingMock('HighlightCode', async () => ({ lang: 'python', lines: [], truncated: true }));
-    render(ChatMarkdown, {
+    const { container } = render(ChatMarkdown, {
       props: { source: '```python\n' + SOURCE + '\n```', pathRefs: [] },
     });
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // The block adopts the empty result, then retires to static HTML.
+    await waitFor(() => expect(container.querySelector('[data-static-code-copy]')).not.toBeNull());
     expect(__streamdownCodeHostStatsForTest().lastAdopted).toBe(0);
     expect(__streamdownCodeHostStatsForTest().chars).toBe(0);
   });
@@ -1357,11 +1400,12 @@ describe('<ChatMarkdown> code-block spans', () => {
       { length: 10 },
       (_, i) => '```lang' + i + '\nblock ' + i + '\n```',
     ).join('\n\n');
-    render(ChatMarkdown, { props: { source: fences, pathRefs: [] } });
+    const { container } = render(ChatMarkdown, { props: { source: fences, pathRefs: [] } });
     await waitFor(() => {
       expect(__streamdownCodeHostStatsForTest().lastAdopted).toBeGreaterThan(0);
     });
-    await new Promise((resolve) => setTimeout(resolve, 250));
+    // Every block adopts its result before it retires to static HTML.
+    await waitFor(() => expect(container.querySelectorAll('[data-static-code-copy]')).toHaveLength(10));
     expect(__streamdownCodeHostStatsForTest().lastAdopted).toBeLessThanOrEqual(8);
   });
 

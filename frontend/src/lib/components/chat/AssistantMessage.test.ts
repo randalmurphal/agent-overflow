@@ -7,6 +7,7 @@ import AssistantMessage from './AssistantMessage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { forgetBackendEntities, noteThread } from '../../transport/entityIndex';
 import { flushMicrotasks } from '../../../test/helpers/threadPane';
+import { StreamingAssistantRevealRouter } from '../../stores/streamingAssistantReveal';
 
 const codeSource = (host: Element | null | undefined): string =>
   host?.querySelector('code')?.textContent ?? '';
@@ -177,6 +178,59 @@ describe('<AssistantMessage>', () => {
     });
     await waitFor(() => expect(register).toHaveBeenCalledTimes(2));
     expect(unregister).toHaveBeenCalledOnce();
+  });
+
+  // A seal whose new volatile tail is byte-identical to the parser checkpoint
+  // leaves the volatile Streamdown's content unchanged, so the renderer
+  // publishes nothing to the literal host. The text the owner painted after
+  // that checkpoint must still give way to the authoritative tail in the same
+  // flush that commits the sealed paragraph, or the paragraph paints twice.
+  it('replaces painted literal text when a seal leaves the volatile tail unchanged', async () => {
+    const router = new StreamingAssistantRevealRouter();
+    const pane = {
+      isItemSmoothing: () => true,
+      assistantRevealRegistrationGeneration: 0,
+      registerAssistantRevealSink: (itemId: string, sink: Parameters<StreamingAssistantRevealRouter['register']>[1]) =>
+        router.register(itemId, sink, () => {}),
+      assistantMarkdownParserSource: (itemId: string, canonical: string, context: Parameters<StreamingAssistantRevealRouter['parserSourceFor']>[2]) =>
+        router.parserSourceFor(itemId, canonical, context),
+    } as unknown as ThreadPane;
+    let item = makeItem({ id: 'seal-row', status: 'streaming', summary: 'Para one.' });
+    const view = render(AssistantMessage, { props: { pane, item } });
+    await flushMicrotasks();
+
+    let rendered: Promise<void> = Promise.resolve();
+    const reveal = (delta: string): boolean => router.publish(
+      item.id,
+      item.summary.charCodeAt(item.summary.length - 1),
+      item.summary,
+      delta,
+      (nextSource, mode) => {
+        if (mode === 'direct') {
+          // The pane's quiet canonical write: no row signal.
+          item.summary = nextSource;
+          return;
+        }
+        item = { ...item, summary: nextSource };
+        rendered = view.rerender({ pane, item });
+      },
+    );
+    const volatileText = (): string =>
+      view.container.querySelector('.md-volatile')?.textContent?.trim() ?? '';
+    const paragraphs = (): string[] =>
+      Array.from(view.container.querySelectorAll('.markdown-body p'), (p) => p.textContent?.trim() ?? '');
+
+    expect(reveal('\n\nBeat ')).toBe(false);
+    await rendered;
+    expect(reveal('eleven ')).toBe(true);
+    expect(reveal('keeps ')).toBe(true);
+    expect(volatileText()).toBe('Beat eleven keeps');
+
+    expect(reveal('growing.\n\nBeat ')).toBe(false);
+    await rendered;
+
+    expect(volatileText()).toBe('Beat');
+    expect(paragraphs()).toEqual(['Para one.', 'Beat eleven keeps growing.', 'Beat']);
   });
 
   it('registers the replacement pane before surfacing a failed prior release', async () => {

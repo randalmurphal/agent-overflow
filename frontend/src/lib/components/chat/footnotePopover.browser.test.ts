@@ -1,5 +1,6 @@
 import { render, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { tick } from 'svelte';
 import '../../../app.css';
 import ChatMarkdown from './ChatMarkdown.svelte';
 import FootnotePopoverHost from './FootnotePopoverHost.svelte';
@@ -199,9 +200,10 @@ describe('footnote popup geometry', () => {
 // The hover contract: resting the pointer on a chip opens the popup after
 // a short delay; leaving both the chip and the popup closes it after a
 // grace window (long enough to travel from one into the other); a click
-// PINS it, after which pointer-leave no longer closes it. Real timers —
-// the delays are 200/300ms and the assertions are arrival/departure, not
-// slot alignment.
+// PINS it, after which pointer-leave no longer closes it. A test that
+// asserts a timer did not act fakes the host's setTimeout and runs every
+// timer still pending, whatever its delay; the popup renders through
+// microtasks and frames, which stay real.
 
 function pointerOver(el: Element, relatedTarget: Element | null = null): void {
   el.dispatchEvent(
@@ -236,6 +238,20 @@ async function hoverFixture(): Promise<HTMLElement> {
 const openPopup = (): HTMLElement | null =>
   document.body.querySelector<HTMLElement>('[data-footnote-popover]');
 
+/** Fakes the host's hover timers until the test ends. */
+function fakeHoverTimers(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+}
+
+/** Runs every hover timer still pending, then the flush it causes. */
+async function runPendingHoverTimers(): Promise<void> {
+  await vi.runOnlyPendingTimersAsync();
+  await tick();
+}
+
 describe('footnote popup hover', () => {
   it('opens on hover after the delay, survives travel into the popup, closes on leave', async () => {
     const chip = await hoverFixture();
@@ -251,13 +267,16 @@ describe('footnote popup hover', () => {
 
     // Travel chip → popup: the departure schedules the grace close and the
     // arrival cancels it.
+    fakeHoverTimers();
     pointerOut(chip, document.body);
     pointerOver(popup);
-    await new Promise((r) => setTimeout(r, 450));
+    await runPendingHoverTimers();
     expect(openPopup()).not.toBeNull();
 
     // Leaving the popup for unrelated ground closes after the grace.
     pointerOut(popup, document.body);
+    await runPendingHoverTimers();
+    vi.useRealTimers();
     await waitFor(() => {
       expect(openPopup()).toBeNull();
     });
@@ -266,9 +285,10 @@ describe('footnote popup hover', () => {
 
   it('a leave before the open delay cancels the pending open', async () => {
     const chip = await hoverFixture();
+    fakeHoverTimers();
     pointerOver(chip);
     pointerOut(chip, document.body);
-    await new Promise((r) => setTimeout(r, 350));
+    await runPendingHoverTimers();
     expect(openPopup()).toBeNull();
   });
 
@@ -282,9 +302,11 @@ describe('footnote popup hover', () => {
     chip.click(); // pin, not toggle-close
     expect(openPopup()).not.toBeNull();
 
+    fakeHoverTimers();
     pointerOut(chip, document.body);
-    await new Promise((r) => setTimeout(r, 450));
+    await runPendingHoverTimers();
     expect(openPopup()).not.toBeNull();
+    vi.useRealTimers();
 
     chip.click(); // the pinned popup's chip toggle still closes
     await waitFor(() => {

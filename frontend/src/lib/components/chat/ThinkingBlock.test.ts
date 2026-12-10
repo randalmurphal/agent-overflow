@@ -321,8 +321,11 @@ describe('<ThinkingBlock>', () => {
 
     await fireEvent.click(getByRole('button', { name: /toggle thinking block/i }));
     await waitFor(() => expect(getPayloadData).toHaveBeenCalledTimes(1));
-    // Let the loaded payload reach the body before judging it.
-    await new Promise(resolve => setTimeout(resolve, 20));
+    // Let the loaded payload reach the body before judging it: the read's
+    // reply settles, then the expansion stores it and the flush paints it
+    // without a timer in between.
+    await getPayloadData.mock.results[0]!.value;
+    await new Promise((resolve) => setTimeout(resolve));
     await tick();
     expect(container.querySelector('[data-testid="thinking-body"]')?.textContent).toBe('The quick');
 

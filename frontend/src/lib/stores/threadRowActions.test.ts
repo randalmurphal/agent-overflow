@@ -463,11 +463,6 @@ describe('thread actions on a computer on v0.0.19', () => {
   });
 });
 
-/** Lets an action that was not refused reach its RPC. */
-function settle(): Promise<void> {
-  return new Promise((resolve) => { setTimeout(resolve, 20); });
-}
-
 describe('standing agent actions', () => {
   beforeEach(() => {
     clearThreadsForTest();
@@ -511,19 +506,22 @@ describe('standing agent actions', () => {
   });
 
   it('opens one next thread when a row is clicked twice', async () => {
-    const waiting: (() => void)[] = [];
+    let calls = 0;
+    let answerFirst!: () => void;
+    const firstAnswered = new Promise<void>((resolve) => { answerFirst = resolve; });
     const next = setBindingMock('StartNextAssistantThread', async () => {
-      await new Promise<void>((resolve) => { waiting.push(resolve); });
+      if (calls++ === 0) await firstAnswered;
       return makeBaseThread({ id: 'thread-2', title: 'Ops', nextOfAgentId: 'agent-1' });
     });
     const ctx = makeCtx({ agentId: 'agent-1' });
     const first = nextAssistantThreadAction(ctx);
     await vi.waitFor(() => expect(next).toHaveBeenCalledTimes(1));
-    const second = nextAssistantThreadAction(makeCtx({ agentId: 'agent-1' }));
-    await settle();
+    // The second click finishes while the first call is still held, so a
+    // click the guard let through has made its RPC by now.
+    await nextAssistantThreadAction(makeCtx({ agentId: 'agent-1' }));
     expect(next).toHaveBeenCalledTimes(1);
-    for (const resolve of waiting.splice(0)) resolve();
-    await Promise.all([first, second]);
+    answerFirst();
+    await first;
     expect(ctx.reportError).not.toHaveBeenCalled();
   });
 });

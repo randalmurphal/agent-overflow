@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeAll, beforeEach, afterEach, vi } from 'vitest';
+import { describe, expect, it, beforeAll, beforeEach, afterEach, onTestFinished, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
 import {
@@ -166,10 +166,15 @@ describe('a saved pane restored before the bootstrap manifest resolves', () => {
     await renderRestored();
     const windowReads = getBindingMock('ListThreadSliceAround')?.mock.calls.length ?? 0;
 
+    // The gated legs run when the grants settle, inside pairViewOnly, and
+    // the connected edge's effects run in the flush. A refresh that is not
+    // immediate waits on the scheduler's timer, which the fake clock fires.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    onTestFinished(() => { vi.useRealTimers(); });
     await pairViewOnly();
     __setTransportStatusForTest({ status: 'connected', nextAttemptAt: null });
     await flush();
-    await new Promise((settle) => setTimeout(settle, 300));
+    await vi.runOnlyPendingTimersAsync();
     for (const name of operateCalls) {
       expect(getBindingMock(name), `${name} is not granted`).not.toHaveBeenCalled();
     }

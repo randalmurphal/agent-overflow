@@ -28,7 +28,9 @@ import {
 setFlagsFromString('--expose-gc');
 const gc = runInNewContext('gc') as () => void;
 
-const settle = () => new Promise((r) => setTimeout(r, 25));
+// One macrotask turn: Svelte's queued clears run, and the WeakRef targets
+// the previous task touched are released.
+const settle = () => new Promise((r) => setTimeout(r));
 
 async function collectHard(): Promise<void> {
   for (let i = 0; i < 5; i += 1) {

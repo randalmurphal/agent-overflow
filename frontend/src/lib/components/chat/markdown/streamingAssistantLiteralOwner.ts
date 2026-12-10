@@ -210,7 +210,7 @@ export function createStreamingAssistantLiteralOwner(
   let runSource = '';
   let runActive = false;
   let pendingWhitespaceLength = 0;
-  let selectionRestoreGeneration = 0;
+  let relinquishGeneration = 0;
 
   function findHostElement(root: HTMLElement): HTMLElement | null {
     const hosts = root.querySelectorAll<HTMLElement>(
@@ -475,31 +475,48 @@ export function createStreamingAssistantLiteralOwner(
    * The router's fallback: relinquish the RUN and let an authoritative render
    * land. Nothing is removed — see the returned `reset`.
    *
-   * The selection dance is the one thing that must survive it. This owner
-   * never destroys a Text node the reader has selected, but the render that
-   * follows can: a closing marker turns a literal leaf into an `<em>`, and
-   * Svelte rebuilds that whole subtree, host included. So capture before the
-   * flush and repair after it. `restoreStreamingAssistantSelection` no-ops
-   * when the live selection already matches the snapshot, which is the
-   * ordinary case here (an extending update touches no existing node), so the
-   * repair costs nothing when nothing broke — and nothing at all is allocated
-   * unless the reader actually has a selection in this body.
+   * The render presents through `present` only when it republishes the leaf.
+   * A boundary move can leave the volatile tail byte-identical to the parser
+   * checkpoint the run extended (a seal whose next paragraph opens with the
+   * same words), so the renderer publishes nothing while the committed prefix
+   * gains the text this owner painted, and that text would show twice until a
+   * later render. After the flush the owner presents the host's authoritative
+   * text itself; when the render already did, that is a no-op.
+   *
+   * The selection dance must survive it too. This owner never destroys a Text
+   * node the reader has selected, but the render that follows can: a closing
+   * marker turns a literal leaf into an `<em>`, and Svelte rebuilds that whole
+   * subtree, host included. So capture before the flush and repair after it.
+   * `restoreStreamingAssistantSelection` no-ops when the live selection
+   * already matches the snapshot, which is the ordinary case here (an
+   * extending update touches no existing node), so the repair costs nothing
+   * when nothing broke, and nothing at all is allocated unless the reader
+   * actually has a selection in this body.
    */
   function relinquishForAuthoritativeRender(): void {
     const root = options.getRoot();
     const selection = root ? captureStreamingAssistantSelection(root) : null;
     relinquishRun();
-    if (!selection) return;
-    const generation = ++selectionRestoreGeneration;
+    const generation = ++relinquishGeneration;
     // The first microtask lets the canonical row write schedule Svelte's
-    // flush; the second runs after that flush has rebuilt the leaf.
+    // flush; the second runs after that flush has rendered the new source.
     queueMicrotask(() => queueMicrotask(() => {
+      if (generation !== relinquishGeneration) return;
+      presentAuthoritativeLeaf();
       if (
-        generation === selectionRestoreGeneration &&
+        selection &&
         selection.root.isConnected &&
         options.getRoot()?.contains(selection.root)
       ) restoreStreamingAssistantSelection(selection);
     }));
+  }
+
+  /** Present the held host's last authoritative text unless a run took it back. */
+  function presentAuthoritativeLeaf(): void {
+    const host = hostElement;
+    if (runActive || !host || !releaseHost || !host.isConnected) return;
+    const handle = streamdownLiteralHostOf(host);
+    if (handle) present(handle.text);
   }
 
   /**

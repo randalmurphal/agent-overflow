@@ -53,7 +53,7 @@
    * in-flight one, so this floor only matters when the round trip is
    * faster than it — it keeps a local backend from being asked to
    * re-parse the same growing block on every streamed chunk. */
-  const MIN_FIRE_INTERVAL_MS = 25;
+  export const MIN_FIRE_INTERVAL_MS = 25;
 
   // Last adopted spans per language, for remount seeding (see above).
   // Fence languages are arbitrary first words of info strings, so the

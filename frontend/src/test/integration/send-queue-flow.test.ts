@@ -34,6 +34,7 @@ import {
   replaceQueueForThread,
 } from '../../lib/stores/sendQueue.svelte';
 import { clearThreadStatus } from '../../lib/stores/threadStatuses.svelte';
+import { onItemUpsert } from '../../lib/stores/eventsItemStream';
 import {
   flush,
   installAnimateShim,
@@ -62,6 +63,20 @@ async function mountWithActiveThread(
   await fireEvent.click(rows[0]);
   await flush(15);
   return { ...rendered, thread };
+}
+
+/**
+ * Resolves once the item-event flush has applied and announced the upsert
+ * of `itemId`: the pass that would clear a Zone 2 marker it must not.
+ */
+function upsertApplied(itemId: string): Promise<void> {
+  return new Promise((resolve) => {
+    const cancel = onItemUpsert((item) => {
+      if (item.id !== itemId) return;
+      cancel();
+      resolve();
+    });
+  });
 }
 
 // Drive the round through `provider:turn_started` so isTurnActive flips
@@ -405,6 +420,7 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
     // The echo lands at the turn TAIL, after the still-draining row. The
     // window admits it; the gate does not mount it. Clearing Zone 2 here
     // would put the message in neither place for the whole drain.
+    const echoApplied = upsertApplied('user:0:flush:1');
     emitItemEventUpsert(makeItem({
       id: 'user:0:flush:1',
       threadId: 'thread-1',
@@ -416,8 +432,8 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
       summary: 'behind the prose',
       meta: JSON.stringify({ provider_item_id: 'wire-echo-001' }),
     }));
+    await echoApplied;
     await flush();
-    await new Promise<void>((r) => setTimeout(r, 60));
     expect(pane.items.some((item) => item.id === 'user:0:flush:1')).toBe(true);
     expect(pane.revealBoundary).toEqual({ turnIndex: 0, itemIndex: 0 });
     expect(getFlushedForThread('thread-1').map((f) => f.userItemId)).toEqual([
@@ -488,6 +504,7 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
 
     // Above the loaded ceiling with newer history unloaded: the merge drops
     // the row rather than opening a hole in the window.
+    const echoApplied = upsertApplied('user:9:flush:1');
     emitItemEventUpsert(makeItem({
       id: 'user:9:flush:1',
       threadId: thread.id,
@@ -499,8 +516,8 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
       summary: 'past the ceiling',
       meta: JSON.stringify({ provider_item_id: 'wire-echo-009' }),
     }));
+    await echoApplied;
     await flush();
-    await new Promise<void>((r) => setTimeout(r, 60));
     expect(pane.items.some((item) => item.id === 'user:9:flush:1')).toBe(false);
     expect(getFlushedForThread(thread.id).map((f) => f.userItemId)).toEqual([
       'user:9:flush:1',
@@ -552,6 +569,7 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
     // path. Its id has no `:flush:` scope, so the Zone 2 confirm
     // gate must skip it — confirming on this would clear an
     // unrelated queued message's marker.
+    const rowApplied = upsertApplied('user:0');
     emitItemEventUpsert({
       rev: 0,
       id: 'user:0',
@@ -566,7 +584,8 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
       createdAt: 1,
       updatedAt: 1,
     });
-    await new Promise<void>((r) => setTimeout(r, 60));
+    await rowApplied;
+    await flush();
     expect(getFlushedForThread('thread-1').map((f) => f.userItemId)).toEqual([
       'user:0:flush:1',
     ]);
