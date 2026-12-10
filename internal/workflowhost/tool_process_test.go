@@ -33,6 +33,11 @@ type toolProcessRun struct {
 
 func startToolProcess(t *testing.T, fixture *startWatchdogFixture, argv []string, watchdog time.Duration) (*toolProcessRun, error) {
 	t.Helper()
+	return startToolProcessUnder(t, context.Background(), fixture, argv, watchdog)
+}
+
+func startToolProcessUnder(t *testing.T, ctx context.Context, fixture *startWatchdogFixture, argv []string, watchdog time.Duration) (*toolProcessRun, error) {
+	t.Helper()
 	run := &toolProcessRun{
 		fixture:       fixture,
 		key:           engine.RunKey{ItemID: fixture.itemID, PhaseID: fixture.phaseID, Attempt: 1},
@@ -45,7 +50,7 @@ func startToolProcess(t *testing.T, fixture *startWatchdogFixture, argv []string
 	// those directories are removed.
 	t.Cleanup(fixture.runner.StopTools)
 	phase := def.Phase{ID: fixture.phaseID, Driver: def.DriverTool, Shape: def.ShapeSingle}
-	err := fixture.runner.startToolRun(context.Background(), workflowToolRun{
+	err := fixture.runner.startToolRun(ctx, workflowToolRun{
 		workflowCompletion: workflowCompletion{
 			key: run.key, narrativePath: run.narrativePath,
 			workspace: run.workspace, projectPath: run.workspace,
@@ -427,4 +432,164 @@ func TestNewTestRunnerStopsToolProcessesBeforeCleanupEnds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// stopHeldArgv runs a command that traps the stop and exits only once the
+// test creates "go" in its workspace, so a wait that returns before then
+// returned before the command exited. It opens ready for writing once the
+// trap is set: a file it creates, or a FIFO a reader waits on.
+func stopHeldArgv(ready string) []string {
+	return []string{"/bin/sh", "-c", `trap 'while [ ! -e go ]; do sleep 0.01; done; touch finished; exit 0' TERM
+echo $$ > pid
+: > "$1"
+while :; do sleep 0.01; done`, "sh", ready}
+}
+
+func awaitStopHeldReady(t *testing.T, ready string) {
+	t.Helper()
+	waitfor.Within(t, 10*time.Second, "the command to trap the stop", func() bool {
+		_, err := os.Stat(ready)
+		return err == nil
+	})
+}
+
+// stopHeldFIFOReady reports whether the stopHeldArgv command set its trap
+// within the timeout, its ready path being a FIFO. It does not fail the
+// test, so a caller holding the runner lock can release it first.
+func stopHeldFIFOReady(ready string, timeout time.Duration) bool {
+	read := make(chan error, 1)
+	go func() {
+		_, err := os.ReadFile(ready)
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		return err == nil
+	case <-time.After(timeout):
+		// Opening the write end ends the reader's wait.
+		if writer, err := os.OpenFile(ready, os.O_WRONLY, 0); err == nil {
+			_ = writer.Close()
+		}
+		return false
+	}
+}
+
+// releaseStopHeld lets the stopHeldArgv command exit and checks StopHosted
+// then returns only once it has, leaving no claimed attempt behind.
+func (run *toolProcessRun) releaseStopHeld(t *testing.T, pid int) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(run.workspace, "go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run.fixture.runner.StopHosted(context.Background(), run.key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(run.workspace, "finished")); err != nil {
+		t.Fatalf("StopHosted returned before the command finished: %v", err)
+	}
+	if toolProcessRunning(pid) {
+		t.Fatal("StopHosted returned while the command still ran")
+	}
+	run.fixture.runner.mu.Lock()
+	left := len(run.fixture.runner.stoppedTools)
+	run.fixture.runner.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d reaped attempts stayed claimed", left)
+	}
+	run.fixture.refuteOutcome("a stopped command reported an outcome")
+}
+
+func expiredContext() context.Context {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return ctx
+}
+
+// A start cancelled after it spawned the command stops the command itself;
+// StopHosted after it still waits for that command's exit, so a stopped
+// hosted element's worktree is final when the receipt reads it.
+func TestStopHostedWaitsForTheCommandACancelledStartStopped(t *testing.T) {
+	fixture := newStartWatchdogFixture(t)
+	ready := filepath.Join(t.TempDir(), "ready")
+	if err := syscall.Mkfifo(ready, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timers := fixture.runner.newTimer
+	// The watchdog timer is armed after the spawn and before the start's
+	// last cancellation check: the cancel lands in exactly that window. It
+	// is armed under the runner lock, so the wait reports after the start.
+	var trapped bool
+	fixture.runner.newTimer = func(delay time.Duration, callback func()) Timer {
+		trapped = stopHeldFIFOReady(ready, 10*time.Second)
+		cancel()
+		return timers(delay, callback)
+	}
+	run, err := startToolProcessUnder(t, ctx, fixture, stopHeldArgv(ready), time.Hour)
+	if !trapped {
+		t.Fatal("the command never trapped the stop")
+	}
+	if err == nil || !strings.Contains(err.Error(), "startup cancelled") {
+		t.Fatalf("start err = %v, want a cancelled startup", err)
+	}
+	pid := run.recordedPID(t)
+	if err := fixture.runner.StopHosted(expiredContext(), run.key); err == nil {
+		t.Fatal("StopHosted returned nil while the command a cancelled start stopped still ran")
+	}
+	run.releaseStopHeld(t, pid)
+}
+
+// A StopHosted whose wait expired leaves the command claimed; the next one
+// waits for the same exit rather than finding nothing to stop.
+func TestStopHostedRetriedAfterItsWaitExpiredWaitsAgain(t *testing.T) {
+	fixture := newStartWatchdogFixture(t)
+	ready := filepath.Join(t.TempDir(), "ready")
+	run, err := startToolProcess(t, fixture, stopHeldArgv(ready), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := run.recordedPID(t)
+	awaitStopHeldReady(t, ready)
+	for attempt := range 2 {
+		if err := fixture.runner.StopHosted(expiredContext(), run.key); err == nil {
+			t.Fatalf("stop %d returned nil while the command still ran", attempt+1)
+		}
+	}
+	run.releaseStopHeld(t, pid)
+}
+
+// A stop that claims the attempt while its command is spawning, of a command
+// that then fails to start, leaves no claimed attempt behind.
+func TestToolRunStopDuringAFailedSpawnLeavesNothingClaimed(t *testing.T) {
+	fixture := newStartWatchdogFixture(t)
+	key := engine.RunKey{ItemID: fixture.itemID, PhaseID: fixture.phaseID, Attempt: 1}
+	stops := make(chan error, 1)
+	fixture.host.spawning = func() {
+		if _, claimed := fixture.runner.stopToolAttempt(workflowRunKey(key), workflowToolTornDown); !claimed {
+			stops <- errors.New("the spawning attempt was not registered")
+			return
+		}
+		stops <- nil
+	}
+	run, err := startToolProcess(t, fixture, []string{"/nonexistent/ao-tool-binary"}, time.Hour)
+	if !errors.Is(err, engine.ErrSetupFailed) {
+		t.Fatalf("start err = %v, want a setup failure", err)
+	}
+	if err := <-stops; err != nil {
+		t.Fatal(err)
+	}
+	fixture.runner.mu.Lock()
+	left := len(fixture.runner.stoppedTools)
+	fixture.runner.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("%d attempts stayed claimed after a failed spawn", left)
+	}
+	if err := fixture.runner.StopHosted(expiredContext(), run.key); err != nil {
+		t.Fatalf("StopHosted after a failed spawn err = %v", err)
+	}
+	if run.registered() {
+		t.Fatal("a failed start left its attempt registered")
+	}
+	fixture.refuteOutcome("a failed start reported an outcome")
 }

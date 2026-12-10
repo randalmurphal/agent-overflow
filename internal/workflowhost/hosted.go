@@ -203,9 +203,16 @@ func (r *Runner) RunHostedWorktreeSetup(ctx context.Context, projectPath, worktr
 
 // StopHosted stops a hosted element and returns once what it ran has ended:
 // a tool command's process is reaped, so its worktree and commits are final
-// when the receipt reads them. ctx bounds the wait.
+// when the receipt reads them. A command another stop already claimed, such
+// as a cancelled start's or an earlier StopHosted whose wait expired, is
+// waited for the same way. ctx bounds the wait.
 func (r *Runner) StopHosted(ctx context.Context, key engine.RunKey) error {
-	if attempt, stopped := r.stopToolAttempt(workflowRunKey(key), workflowToolTornDown); stopped {
+	runKey := workflowRunKey(key)
+	attempt, stopped := r.stopToolAttempt(runKey, workflowToolTornDown)
+	if !stopped {
+		attempt = r.stoppingToolAttempt(runKey)
+	}
+	if attempt != nil {
 		select {
 		case <-attempt.reaped:
 			return nil

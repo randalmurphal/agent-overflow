@@ -71,23 +71,45 @@ type workflowRemoteHosting struct {
 	packs   sync.Mutex
 	collect sync.Mutex
 	work    workgroup.Group
+	// hook, set only by tests, runs at the named step: "setup" before the
+	// start checks out the worktree, "started" once StartHosted returned,
+	// "stop" when a stop starts waiting on a start or another stop, and
+	// "tombstone" before a stop that found no receipt records its tombstone.
+	hook func(step string)
+}
+
+func (h *workflowRemoteHosting) at(step string) {
+	if h.hook != nil {
+		h.hook(step)
+	}
 }
 
 // workflowRemoteRun is one receipt from acceptance until its element has
 // started or its start was given up. The start runs under ctx, which a stop
 // cancels; started and stopped, read and written under the hosting lock,
 // decide which of the start and the stop stops the runner's attempt, so a
-// stop that arrives at any point of the start stops it.
+// stop that arrives at any point of the start stops it. A stop that finds
+// the element not started leaves the stop to the start and waits for done.
 type workflowRemoteRun struct {
-	key     engine.RunKey
-	ctx     context.Context
-	cancel  context.CancelFunc
+	key    engine.RunKey
+	ctx    context.Context
+	cancel context.CancelFunc
+	// done is closed when the start has returned: the element started, or
+	// what the start made has ended and the run was released.
+	done    chan struct{}
 	started bool
 	stopped bool
-	// stopping is the stop in flight, closed once what the element ran has
-	// ended, and stopErr its failure; a later stop waits on it.
-	stopping chan struct{}
-	stopErr  error
+	// stopping is the stop in flight; a stop that overlaps it waits on it.
+	stopping *workflowRemoteStopFlight
+}
+
+// workflowRemoteStopFlight is one stop's wait for what the element ran to
+// end. done is closed once err holds the wait's result; a stop retried after
+// a failed wait gets a flight of its own, so it never changes what an
+// earlier flight's waiters read.
+type workflowRemoteStopFlight struct {
+	done chan struct{}
+	err  error
 }
 
 // releaseWorkflowRemoteRun forgets run, if it is still the receipt's entry.
@@ -352,7 +374,7 @@ func (a *App) startWorkflowRemoteReceipt(owner string, request workflowhost.Remo
 		return err
 	}
 	ctx, cancel := context.WithCancel(a.lifeCtx())
-	run := &workflowRemoteRun{key: key, ctx: ctx, cancel: cancel}
+	run := &workflowRemoteRun{key: key, ctx: ctx, cancel: cancel, done: make(chan struct{})}
 	receiptKey := workflowRemoteReceiptKey(owner, request.DispatchID)
 	a.workflowRemote.mu.Lock()
 	if a.workflowRemote.running == nil {
@@ -362,6 +384,7 @@ func (a *App) startWorkflowRemoteReceipt(owner string, request workflowhost.Remo
 	a.workflowRemote.mu.Unlock()
 	if !a.workflowRemote.work.Go(func() { a.runWorkflowRemoteReceipt(owner, request, project, run) }) {
 		a.releaseWorkflowRemoteRun(receiptKey, run)
+		close(run.done)
 		return errors.New("the computer is shutting down")
 	}
 	return nil
@@ -373,20 +396,26 @@ func (a *App) startWorkflowRemoteReceipt(owner string, request workflowhost.Remo
 // recorded on the receipt before they are made, so its collect retires
 // exactly what it made.
 func (a *App) runWorkflowRemoteReceipt(owner string, request workflowhost.RemoteDispatchRequest, project store.Project, run *workflowRemoteRun) {
+	defer close(run.done)
 	receiptKey := workflowRemoteReceiptKey(owner, request.DispatchID)
 	ctx := run.ctx
-	finish := func(kind engine.OutcomeKind, detail string) {
-		a.finishWorkflowRemoteReceipt(owner, request.DispatchID, store.WorkflowReceiptFinished,
-			workflowhost.RemoteOutcome{Kind: kind, Detail: detail}, "", "", nil)
-		a.releaseWorkflowRemoteRun(receiptKey, run)
-	}
 	stopped := func() bool {
 		a.workflowRemote.mu.Lock()
 		defer a.workflowRemote.mu.Unlock()
 		return run.stopped
 	}
 	end := func() {
-		// A stop finished the receipt; what was made is retired by its collect.
+		// A stop finishes the receipt; what was made is retired by its collect.
+		a.releaseWorkflowRemoteRun(receiptKey, run)
+	}
+	finish := func(kind engine.OutcomeKind, detail string) {
+		if stopped() {
+			// The stop answers; a failure its cancel caused is not the answer.
+			end()
+			return
+		}
+		a.finishWorkflowRemoteReceipt(owner, request.DispatchID, store.WorkflowReceiptFinished,
+			workflowhost.RemoteOutcome{Kind: kind, Detail: detail}, "", "", nil)
 		a.releaseWorkflowRemoteRun(receiptKey, run)
 	}
 	runner := a.workflowApplication().Runner()
@@ -414,6 +443,7 @@ func (a *App) runWorkflowRemoteReceipt(owner string, request workflowhost.Remote
 		end()
 		return
 	}
+	a.workflowRemote.at("setup")
 	// Content another computer chose runs no hook by being checked out.
 	if _, err := a.gitCore().CreateInertWorktreeAtCommit(ctx, project.Path, worktree, request.InputCommit, branch); err != nil {
 		finish(engine.OutcomeSetupFailure, "checking out the input commit there failed: "+err.Error())
@@ -454,18 +484,18 @@ func (a *App) runWorkflowRemoteReceipt(owner string, request workflowhost.Remote
 		a.releaseWorkflowRemoteRun(receiptKey, run)
 		a.completeWorkflowRemoteReceipt(owner, request, worktree, outcome)
 	})
+	a.workflowRemote.at("started")
 	a.workflowRemote.mu.Lock()
-	run.started = err == nil
 	stoppedDuringStart := run.stopped
+	run.started = err == nil && !stoppedDuringStart
 	a.workflowRemote.mu.Unlock()
 	switch {
 	case stoppedDuringStart:
-		// The stop arrived while the start ran and found nothing to stop;
-		// the start stops what it made.
-		if err == nil {
-			if stopErr := runner.StopHosted(context.WithoutCancel(ctx), run.key); stopErr != nil {
-				log.Printf("workflow remote %s: stop the element: %v", request.DispatchID, stopErr)
-			}
+		// The stop arrived while the start ran and waits on done; the start
+		// stops what it made and waits for it to end, a command its
+		// cancelled start already stopped included.
+		if stopErr := runner.StopHosted(context.WithoutCancel(ctx), run.key); stopErr != nil {
+			log.Printf("workflow remote %s: stop the element: %v", request.DispatchID, stopErr)
 		}
 		end()
 	case err != nil:
@@ -737,10 +767,15 @@ func (a *App) WorkflowRemoteStop(ctx context.Context, dispatchID string) (workfl
 		}
 		// The stop overtook its dispatch: the tombstone keeps the dispatch,
 		// should it still arrive, from running anything.
+		a.workflowRemote.at("tombstone")
 		if receipt, err = a.store.RecordWorkflowRemoteStopTombstone(owner, dispatchID); err != nil {
 			return workflowhost.RemoteReceipt{}, err
 		}
-		return a.workflowRemoteReceiptView(receipt)
+		if receipt.Terminal() {
+			return a.workflowRemoteReceiptView(receipt)
+		}
+		// The dispatch was accepted in between; it is stopped as any other.
+		receipt, err = a.store.RequestWorkflowRemoteReceiptStop(owner, dispatchID)
 	}
 	if err != nil {
 		return workflowhost.RemoteReceipt{}, err
@@ -759,10 +794,11 @@ func (a *App) WorkflowRemoteStop(ctx context.Context, dispatchID string) (workfl
 	return a.workflowRemoteReceiptView(receipt)
 }
 
-// stopWorkflowRemoteRun stops a receipt's start or element once: the first
-// stop cancels the start and, for an element that started, waits until what
-// it ran has ended; a stop that overlaps it waits for that. A failed wait is
-// returned and leaves the receipt unfinished, so a later stop waits again.
+// stopWorkflowRemoteRun stops a receipt's start or element once and returns
+// when what it ran has ended: the first stop cancels the start and stops an
+// element that started, or waits for the start to stop what it made; a stop
+// that overlaps it waits for that. A failed wait is returned and leaves the
+// receipt unfinished, so a later stop waits again.
 func (a *App) stopWorkflowRemoteRun(ctx context.Context, receiptKey string) error {
 	a.workflowRemote.mu.Lock()
 	run := a.workflowRemote.running[receiptKey]
@@ -772,35 +808,44 @@ func (a *App) stopWorkflowRemoteRun(ctx context.Context, receiptKey string) erro
 	}
 	if flight := run.stopping; flight != nil {
 		a.workflowRemote.mu.Unlock()
+		a.workflowRemote.at("stop")
 		select {
-		case <-flight:
+		case <-flight.done:
+			return flight.err
 		case <-ctx.Done():
 			return ctx.Err()
 		}
-		a.workflowRemote.mu.Lock()
-		defer a.workflowRemote.mu.Unlock()
-		return run.stopErr
 	}
-	flight := make(chan struct{})
-	run.stopping, run.stopped, run.stopErr = flight, true, nil
+	flight := &workflowRemoteStopFlight{done: make(chan struct{})}
+	run.stopping, run.stopped = flight, true
 	started := run.started
 	run.cancel()
 	a.workflowRemote.mu.Unlock()
 	var err error
-	if runner := a.workflowApplication().Runner(); started && runner != nil {
-		// Returns once what the element ran has ended, so the stopped
-		// answer reads the worktree's final commit.
-		err = runner.StopHosted(ctx, run.key)
+	if started {
+		if runner := a.workflowApplication().Runner(); runner != nil {
+			// Returns once what the element ran has ended, so the stopped
+			// answer reads the worktree's final commit.
+			err = runner.StopHosted(ctx, run.key)
+		}
+	} else {
+		a.workflowRemote.at("stop")
+		select {
+		case <-run.done:
+		case <-ctx.Done():
+			err = ctx.Err()
+		}
 	}
-	a.workflowRemote.mu.Lock()
-	run.stopErr = err
 	if err != nil {
+		err = fmt.Errorf("stop the work: %w", err)
+		a.workflowRemote.mu.Lock()
 		run.stopping = nil
+		a.workflowRemote.mu.Unlock()
 	}
-	a.workflowRemote.mu.Unlock()
-	close(flight)
+	flight.err = err
+	close(flight.done)
 	if err != nil {
-		return fmt.Errorf("stop the work: %w", err)
+		return err
 	}
 	if started {
 		a.releaseWorkflowRemoteRun(receiptKey, run)

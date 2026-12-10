@@ -201,8 +201,16 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 	})
 	if err != nil {
 		leaveReapers()
+		r.mu.Lock()
+		// A stop that claimed the attempt while it spawned holds it in
+		// stoppedTools, which only a reaper empties; there is none.
+		r.stopToolAttemptLocked(runKey, workflowToolTornDown)
+		if r.stoppedTools[runKey] == attempt {
+			delete(r.stoppedTools, runKey)
+		}
 		close(attempt.reaped)
-		r.stopToolAttempt(runKey, workflowToolTornDown)
+		r.mu.Unlock()
+		attempt.cancel()
 		startErr := fmt.Errorf("workflow runner: start tool %s command %s: %w", run.label, workflowrunner.FormatArgv(run.argv), err)
 		r.writeToolNarrative(attempt, workflowrunner.ToolReport{
 			Outcome:  "the command could not be started: " + err.Error(),
@@ -231,7 +239,14 @@ func (r *Runner) startToolRun(ctx context.Context, run workflowToolRun, complete
 // reports an outcome. It always writes the attempt narrative, including when
 // teardown owns the transition, so a killed command still explains itself.
 func (r *Runner) awaitToolPhase(runKey string, attempt *workflowToolAttempt, group *procutil.Group) {
-	defer close(attempt.reaped)
+	defer func() {
+		r.mu.Lock()
+		if r.stoppedTools[runKey] == attempt {
+			delete(r.stoppedTools, runKey)
+		}
+		close(attempt.reaped)
+		r.mu.Unlock()
+	}()
 	process, waitErr := group.Wait()
 	attempt.cancel()
 	stop := r.detachToolAttempt(runKey, attempt)
@@ -591,7 +606,21 @@ func (r *Runner) stopToolAttemptLocked(runKey string, stop workflowToolStop) (*w
 	attempt.stop = stop
 	delete(r.tools, runKey)
 	r.disarmToolTimerLocked(attempt)
+	select {
+	case <-attempt.reaped:
+	default:
+		// Until its reaper reaps it, under this lock.
+		r.stoppedTools[runKey] = attempt
+	}
 	return attempt, true
+}
+
+// stoppingToolAttempt is the attempt an earlier stop claimed whose process is
+// not yet reaped, nil when there is none.
+func (r *Runner) stoppingToolAttempt(runKey string) *workflowToolAttempt {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stoppedTools[runKey]
 }
 
 // detachToolAttempt removes a finished attempt and reports why it stopped.

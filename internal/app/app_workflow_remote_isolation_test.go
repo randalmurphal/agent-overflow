@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -318,7 +319,7 @@ func TestRemoteWorkflowStopDuringSetupNeverStartsTheElement(t *testing.T) {
 	if err := pair.initiator.WorkflowPauseItem(context.Background(), item.ID); err != nil {
 		t.Fatal(err)
 	}
-	// The stop records its answer and the start gives up, in either order.
+	// The stop answers once the start has given up.
 	receiptKey := workflowRemoteReceiptKey(receipt.CallerDeviceID, receipt.DispatchID)
 	var stopped store.WorkflowRemoteReceipt
 	waitfor.Until(t, "the destination to record the stop and give up the start", func() bool {
@@ -331,8 +332,8 @@ func TestRemoteWorkflowStopDuringSetupNeverStartsTheElement(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(receipt.WorktreePath, "remote.txt")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the element ran after its stop: %v", err)
 	}
-	// A collect that raced the stopping start was refused and stays owed;
-	// the reconciler delivers it.
+	// The collect follows the stop's answer, directly or through the
+	// reconciler.
 	runner := pair.initiator.workflowApplication().Runner()
 	waitfor.Until(t, "the reconciler to collect the stopped receipt", func() bool {
 		runner.ReconcileRemoteDispatches(context.Background())
@@ -383,8 +384,15 @@ func TestRemoteWorkflowStopDuringTheCheckoutAnswersNoCommit(t *testing.T) {
 	if app.workflowRemote.running == nil {
 		app.workflowRemote.running = map[string]*workflowRemoteRun{}
 	}
-	app.workflowRemote.running[receiptKey] = &workflowRemoteRun{ctx: start, cancel: cancel}
+	run := &workflowRemoteRun{ctx: start, cancel: cancel, done: make(chan struct{})}
+	app.workflowRemote.running[receiptKey] = run
 	app.workflowRemote.mu.Unlock()
+	// The start gives up once the stop cancels it, as runWorkflowRemoteReceipt does.
+	go func() {
+		<-start.Done()
+		app.releaseWorkflowRemoteRun(receiptKey, run)
+		close(run.done)
+	}()
 	stopped, err := app.WorkflowRemoteStop(context.Background(), dispatchID)
 	if err != nil || stopped.State != store.WorkflowReceiptStopped || stopped.OutputCommit != "" {
 		t.Fatalf("stop during the checkout = %+v err=%v, want stopped with no commit", stopped, err)
@@ -684,6 +692,255 @@ func TestRemoteWorkflowConcurrentStopsBothWaitForTheExit(t *testing.T) {
 		if answer := <-answers; answer.State != store.WorkflowReceiptStopped || answer.OutputCommit == "" || answer.OutputCommit == active[0].InputCommit {
 			t.Fatalf("a stop answered before the command's last commit: %+v", answer)
 		}
+	}
+}
+
+// remoteStopAnswer is one WorkflowRemoteStop's result.
+type remoteStopAnswer struct {
+	receipt workflowhost.RemoteReceipt
+	err     error
+}
+
+// heldRemoteStart holds a destination's start at one step until released and
+// counts the stops that wait on it.
+type heldRemoteStart struct {
+	reached chan struct{}
+	release chan struct{}
+	waiting chan struct{}
+	once    sync.Once
+	// tombstone, when set before a stop is sent, runs where a stop that
+	// found no receipt records its tombstone.
+	tombstone func()
+}
+
+// holdRemoteStart holds app's next start at step. A test that fails while it
+// holds releases it in cleanup, so the destination's shutdown can join it.
+func holdRemoteStart(t *testing.T, app *App, step string) *heldRemoteStart {
+	held := &heldRemoteStart{reached: make(chan struct{}), release: make(chan struct{}), waiting: make(chan struct{}, 4)}
+	t.Cleanup(held.releaseStart)
+	app.workflowRemote.hook = func(at string) {
+		switch at {
+		case step:
+			close(held.reached)
+			<-held.release
+		case "stop":
+			held.waiting <- struct{}{}
+		case "tombstone":
+			if held.tombstone != nil {
+				held.tombstone()
+			}
+		}
+	}
+	return held
+}
+
+// awaitStopWaiting returns once one more stop waits on the held start.
+func (held *heldRemoteStart) awaitStopWaiting(t *testing.T) {
+	t.Helper()
+	select {
+	case <-held.waiting:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no stop waited on the held start")
+	}
+}
+
+func awaitStopAnswer(t *testing.T, answers <-chan remoteStopAnswer) remoteStopAnswer {
+	t.Helper()
+	select {
+	case answer := <-answers:
+		return answer
+	case <-time.After(20 * time.Second):
+		t.Fatal("a stop never answered")
+		return remoteStopAnswer{}
+	}
+}
+
+func sendRemoteStop(ctx context.Context, app *App, dispatchID string) chan remoteStopAnswer {
+	answer := make(chan remoteStopAnswer, 1)
+	go func() {
+		receipt, err := app.WorkflowRemoteStop(ctx, dispatchID)
+		answer <- remoteStopAnswer{receipt: receipt, err: err}
+	}()
+	return answer
+}
+
+// newHeldRemoteDispatch is an app hosting remote work, a dispatch request for
+// one of its projects, and a hold on the dispatch's start at setup.
+func newHeldRemoteDispatch(t *testing.T) (*App, workflowhost.RemoteDispatchRequest, *heldRemoteStart) {
+	t.Helper()
+	app, _ := setupE2EApp(t)
+	repo := testutil.InitGitRepo(t)
+	identifiedProject(t, app, repo)
+	head, err := app.gitCore().HeadSHA(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startWorkflowEngineForTest(t, app, t.TempDir())
+	t.Cleanup(app.stopWorkflowRemoteHosting)
+	held := holdRemoteStart(t, app, "setup")
+	request := remoteAuthorizationRequest(workflowhost.RemoteElement{Kind: workflowhost.RemoteElementPhase, Phase: def.Phase{
+		ID: "build", Driver: def.DriverTool, Check: "build", Access: def.AccessWrite}})
+	request.InputCommit = head
+	return app, request, held
+}
+
+func (held *heldRemoteStart) releaseStart() { held.once.Do(func() { close(held.release) }) }
+
+func (held *heldRemoteStart) awaitReached(t *testing.T) {
+	t.Helper()
+	select {
+	case <-held.reached:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the start never reached its held step")
+	}
+}
+
+// stopWhileHeld sends count stops for the held receipt and returns their
+// answers once each stop is waiting on the held start; a stop that answers
+// while the start is held fails the test.
+func (held *heldRemoteStart) stopWhileHeld(t *testing.T, app *App, dispatchID string, count int) chan remoteStopAnswer {
+	t.Helper()
+	answers := make(chan remoteStopAnswer, count)
+	for range count {
+		go func() { answers <- awaitStopAnswer(t, sendRemoteStop(context.Background(), app, dispatchID)) }()
+	}
+	for range count {
+		select {
+		case <-held.waiting:
+		case answer := <-answers:
+			t.Fatalf("a stop answered while its start was still running: %+v err=%v", answer.receipt, answer.err)
+		case <-time.After(10 * time.Second):
+			t.Fatal("a stop neither waited nor answered")
+		}
+	}
+	held.releaseStart()
+	return answers
+}
+
+// Two stops that arrive after StartHosted spawned the command but before the
+// start recorded it wait for the start to stop the command and for its exit,
+// so neither answers before the command's last commit.
+func TestRemoteWorkflowStopsDuringTheStartWaitForTheExit(t *testing.T) {
+	t.Parallel()
+	marker := filepath.Join(t.TempDir(), "started")
+	pair := newRemotePairRunning(t, "#!/bin/sh\n"+
+		"trap 'echo stopped > stopped.txt; git add stopped.txt; git -c user.name=Remote -c user.email=remote@example.invalid commit -q -m stopped; exit 0' TERM\n"+
+		"touch '"+marker+"'\n"+
+		"sleep 600 &\n"+
+		"wait\n")
+	held := holdRemoteStart(t, pair.destination, "started")
+	pair.startRun(t)
+	held.awaitReached(t)
+	waitUntil(t, 10*time.Second, func() bool {
+		_, err := os.Stat(marker)
+		return err == nil
+	})
+	active, err := pair.destination.store.ListActiveWorkflowRemoteReceipts()
+	if err != nil || len(active) != 1 {
+		t.Fatalf("active receipts = %+v err=%v", active, err)
+	}
+	answers := held.stopWhileHeld(t, pair.destination, active[0].DispatchID, 2)
+	for range 2 {
+		answer := awaitStopAnswer(t, answers)
+		if answer.err != nil {
+			t.Fatal(answer.err)
+		}
+		if answer.receipt.State != store.WorkflowReceiptStopped || answer.receipt.OutputCommit == "" || answer.receipt.OutputCommit == active[0].InputCommit {
+			t.Fatalf("a stop answered before the command's last commit: %+v", answer.receipt)
+		}
+	}
+	if err := pair.destination.WorkflowRemoteCollect(context.Background(), active[0].DispatchID); err != nil {
+		t.Fatalf("collect right after the stop's answer err = %v", err)
+	}
+}
+
+// A stop that arrives while the start sets up the worktree waits for the
+// start to give up: it answers stopped, not with a failure its cancel caused,
+// the receipt collects at once, and the command never runs.
+func TestRemoteWorkflowStopDuringSetupWaitsForTheStart(t *testing.T) {
+	t.Parallel()
+	marker := filepath.Join(t.TempDir(), "ran")
+	pair := newRemotePairRunning(t, "#!/bin/sh\ntouch '"+marker+"'\n")
+	held := holdRemoteStart(t, pair.destination, "setup")
+	pair.startRun(t)
+	held.awaitReached(t)
+	active, err := pair.destination.store.ListActiveWorkflowRemoteReceipts()
+	if err != nil || len(active) != 1 {
+		t.Fatalf("active receipts = %+v err=%v", active, err)
+	}
+	answer := awaitStopAnswer(t, held.stopWhileHeld(t, pair.destination, active[0].DispatchID, 1))
+	if answer.err != nil || answer.receipt.State != store.WorkflowReceiptStopped || answer.receipt.OutputCommit != "" {
+		t.Fatalf("stop during setup = %+v err=%v", answer.receipt, answer.err)
+	}
+	if err := pair.destination.WorkflowRemoteCollect(context.Background(), active[0].DispatchID); err != nil {
+		t.Fatalf("collect right after the stop's answer err = %v", err)
+	}
+	if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the stopped element ran: %v", err)
+	}
+}
+
+// A stop whose wait expired fails, as does the stop that waited on it, and
+// the receipt stays unfinished; a later stop waits again and answers stopped.
+func TestRemoteWorkflowStopRetriedAfterAnExpiredWaitWaitsAgain(t *testing.T) {
+	t.Parallel()
+	app, request, held := newHeldRemoteDispatch(t)
+	if _, err := app.WorkflowRemoteDispatch(context.Background(), request); err != nil {
+		t.Fatal(err)
+	}
+	held.awaitReached(t)
+	expiring, expire := context.WithCancel(context.Background())
+	defer expire()
+	first := sendRemoteStop(expiring, app, request.DispatchID)
+	held.awaitStopWaiting(t)
+	overlapping := sendRemoteStop(context.Background(), app, request.DispatchID)
+	held.awaitStopWaiting(t)
+	expire()
+	for _, answers := range []chan remoteStopAnswer{first, overlapping} {
+		if answer := awaitStopAnswer(t, answers); answer.err == nil {
+			t.Fatalf("a stop answered though the wait it shared expired: %+v", answer.receipt)
+		}
+	}
+	if receipt, err := app.store.GetWorkflowRemoteReceipt("local", request.DispatchID); err != nil || receipt.Terminal() {
+		t.Fatalf("receipt after the expired stops = %+v err=%v", receipt, err)
+	}
+	answer := awaitStopAnswer(t, held.stopWhileHeld(t, app, request.DispatchID, 1))
+	if answer.err != nil || answer.receipt.State != store.WorkflowReceiptStopped {
+		t.Fatalf("retried stop = %+v err=%v", answer.receipt, answer.err)
+	}
+	if err := app.WorkflowRemoteCollect(context.Background(), request.DispatchID); err != nil {
+		t.Fatalf("collect right after the stop's answer err = %v", err)
+	}
+}
+
+// A dispatch accepted after its stop found no receipt, and before the stop
+// recorded its tombstone, is stopped by that stop rather than answered as
+// still running.
+func TestRemoteWorkflowStopRacingItsDispatchStopsIt(t *testing.T) {
+	t.Parallel()
+	app, request, held := newHeldRemoteDispatch(t)
+	dispatched := make(chan error, 1)
+	held.tombstone = func() {
+		_, err := app.WorkflowRemoteDispatch(context.Background(), request)
+		dispatched <- err
+	}
+	answer := awaitStopAnswer(t, held.stopWhileHeld(t, app, request.DispatchID, 1))
+	select {
+	case err := <-dispatched:
+		if err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatal("the dispatch never ran between the stop's lookup and its tombstone")
+	}
+	if answer.err != nil || answer.receipt.State != store.WorkflowReceiptStopped {
+		t.Fatalf("stop racing its dispatch = %+v err=%v", answer.receipt, answer.err)
+	}
+	if app.workflowRemoteRunning(workflowRemoteReceiptKey("local", request.DispatchID)) {
+		t.Fatal("the stopped dispatch is still running")
+	}
+	if err := app.WorkflowRemoteCollect(context.Background(), request.DispatchID); err != nil {
+		t.Fatalf("collect right after the stop's answer err = %v", err)
 	}
 }
 
