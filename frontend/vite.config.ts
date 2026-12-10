@@ -3,6 +3,8 @@ import { svelte } from "@sveltejs/vite-plugin-svelte";
 import tailwindcss from "@tailwindcss/vite";
 import { resolve } from "node:path";
 import { PAGE_VERSION_GLOBAL, buildReleaseVersion, bundleIdPlugin } from "./scripts/bundleId.ts";
+import { asciiBundlePlugin } from "./scripts/asciiBundle.ts";
+import { bindingsTreeShakePlugin } from "./scripts/bindingsTreeShake.ts";
 import { eagerBudgetPlugin } from "./scripts/eagerBudget.ts";
 
 // Phase B aliases @wailsio/runtime to the local transport shim. The shim
@@ -43,9 +45,11 @@ export default defineConfig({
   // production build whose startup assets leave the band in
   // `scripts/eagerBudget.json` (`scripts/eagerBudget.ts`).
   plugins: [
+    bindingsTreeShakePlugin(resolve(import.meta.dirname, "bindings/agent-overflow")),
     tailwindcss(),
     svelte({ configFile: false }),
     bundleIdPlugin(pageVersion),
+    asciiBundlePlugin(),
     eagerBudgetPlugin(resolve(import.meta.dirname, "scripts/eagerBudget.json")),
   ],
   server: {
@@ -80,6 +84,10 @@ export default defineConfig({
     assetsInlineLimit: (file) => (/\.woff2?$/.test(file) ? false : undefined),
     rolldownOptions: {
       output: {
+        // Emit 7-bit ASCII JS bundles (\uXXXX / \u{...} escapes) so V8 and
+        // JavaScriptCore keep every multi-MB script source buffer in 1-byte
+        // Latin-1 instead of widening the entire script to 2-byte UTF-16.
+        charset: "ascii",
         codeSplitting: {
           groups: [
             {

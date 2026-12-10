@@ -16,7 +16,7 @@ import type { Thread } from '../types/models';
 import { GetThread, WorkflowTakeOverUnit } from './bindings';
 import { getThreadById } from './threads.svelte';
 import { findPaneShowingThread, focusPane, getPane, openThreadInPane, revealPane } from './panes.svelte';
-import { openReviewCompanion, reviewSubjectForPane } from './reviewPane.svelte';
+import { openReviewCompanion, reviewSubjectForPane } from './threadPaneCompanions';
 import { addErrorToast, addToast } from './toast.svelte';
 import { userFacingError } from '../utils/userFacingError';
 

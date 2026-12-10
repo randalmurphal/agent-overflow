@@ -164,7 +164,8 @@ const wiring = store.wiring((life) => {
   life.add(registerIdleCacheTrimmer(() => commentsBySource.trim()));
 });
 
-/** Trims cold draft sources when idle: wired at boot by stores/wireAppStores.ts. */
+/** Trims cold draft sources when idle; wired on load because this store lives outside the startup graph. */
 export function wirePrDiffReviewComments(): () => void {
   return wiring();
 }
+wirePrDiffReviewComments();

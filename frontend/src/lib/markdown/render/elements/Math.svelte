@@ -4,7 +4,7 @@
 	// architecture causes each settled math block to remount once when migrating
 	// from the volatile tail Streamdown to the committed prefix Streamdown.
 	// Caching the module and output makes remounts synchronous with zero blank frame.
-	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrim';
+	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrimRegistry';
 	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 

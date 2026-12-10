@@ -1,5 +1,4 @@
 import { threadMachine } from './attachedBackends.svelte';
-import { companionSubjectKey } from './companionSubject';
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import { composeWorkspaceKey } from '../utils/workspaceKey';
@@ -39,7 +38,15 @@ import {
   UpdatePRBranch,
   VerifyEditDiffs,
 } from './bindings';
-import { addCompanionClosedObserver, openCompanion } from './companionPanes.svelte';
+import { addCompanionClosedObserver } from './companionPanes.svelte';
+import {
+  peekPendingReviewOpen,
+  type OpenReviewCompanionOpts,
+  type PinnedReviewPR,
+  type ReadIntent,
+  type ReviewScope,
+  type ReviewSubject,
+} from './reviewOpenIntent';
 import { addThreadRemovedObserver } from './threads.svelte';
 import { peekGitStatus, peekGitStatusError } from './gitStatusStore.svelte';
 import { getTransportHelloFor, isTransportClassError } from './transportStatus.svelte';
@@ -107,7 +114,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { persistScope, readPersistedScope } from './reviewPaneScope';
 import { getSettings } from './settings.svelte';
 import { getActiveTurn } from './threadStatuses.svelte';
-import type { BranchCommit, WorkspaceRef } from '../types/git';
+import type { BranchCommit } from '../types/git';
 import type {
   CIJob,
   CILogLines,
@@ -116,7 +123,6 @@ import type {
   CIPipeline,
   DiffReviewComment,
   DiffReviewCommentInput,
-  DiffReviewScope,
   MergeMessage,
   MergeOutcome,
   PRDetail,
@@ -195,7 +201,13 @@ import { createReviewPRLineIndex, type PRLineIndexState } from './reviewPRLineIn
 import { buildPRLineIndex, type PRLineIndex } from '../utils/prLineIndex';
 import { lineCommentReason, lineCommentTarget, rangePROrphans, rangeSaveAnchor, rangeShownDrafts, type LineCommentTarget } from './reviewRangeComments';
 
-export type ReviewScope = DiffReviewScope;
+export type {
+  OpenReviewCompanionOpts,
+  PinnedReviewPR,
+  ReadIntent,
+  ReviewScope,
+  ReviewSubject,
+};
 
 const utf8Encoder = new TextEncoder();
 
@@ -666,10 +678,6 @@ export interface ReviewPaneState extends ReviewCommentActionsState, ReviewCommen
  * retry, only then. Every entry point defaults to unattended, so a load
  * nobody asked for cannot prompt by omission; a user action says so.
  */
-export interface ReadIntent {
-  userInitiated?: boolean;
-}
-
 const CI_RESULT_STATUSES = new Set(['success', 'failed', 'running', 'pending', 'canceled', 'skipped', 'manual']);
 
 /** A fence longer than any backtick run in `text`. */
@@ -739,32 +747,6 @@ const EMPTY_COMMENTS: readonly DiffReviewComment[] = Object.freeze([]);
 const NO_RANGES: readonly LineRange[] = Object.freeze([]);
 // What a chat-bound call on a pinned review answers; the pane offers none.
 const PINNED_NO_CHAT = 'This review has no chat to send to.';
-
-/**
- * What a review pane is looking at. The values travel together because
- * they answer different questions and only agree by accident:
- * `identity` keys the registry (a draft placeholder has one without a row),
- * `threadId` is the REAL row and is null until the draft materializes,
- * `rowId` is the pane's thread row id (a draft placeholder's synthetic one)
- * and owns the diff span-cache entries, which thread switch, delete and
- * draft materialization address by row id, and `workspace` is the checkout
- * every workspace-scoped RPC addresses. `pinned` is set only by
- * `reviewSubjectForPR`: the review is of that PR alone, with no thread.
- */
-export interface ReviewSubject {
-  readonly identity: string;
-  readonly threadId: string | null;
-  readonly rowId: string;
-  readonly workspace: WorkspaceRef;
-  readonly pinned?: PinnedReviewPR;
-}
-
-/** The PR a review with no thread is pinned to, and the computer that
- * listed it: every PR and workspace call of the review routes there. */
-export interface PinnedReviewPR {
-  readonly pr: PRRef;
-  readonly backend: BackendKey;
-}
 
 /** An open new-comment editor of the review (utils/editorPlacement.ts). */
 export type ReviewEditor = EditorRow;
@@ -955,23 +937,6 @@ const REVIEW_ANSWER_LOST = 'The connection dropped before the forge answered, so
 const REVIEW_UNCONFIRMED = 'The forge did not confirm the review, so it may already be on the PR. Check the PR before you submit again.';
 const REVIEW_OUTCOME_FORGOTTEN = 'The computer no longer has this review\'s outcome, so it may already be on the PR. Check the PR before you submit again.';
 
-/** The one place a review subject is built. Structural in the pane so both
- *  `ThreadPane` and the narrower `PanelContext` projection satisfy it. */
-export function reviewSubjectForPane(pane: {
-  threadId: string | null;
-  thread: Thread | null;
-  workspace: WorkspaceRef | null;
-}): ReviewSubject | null {
-  const workspace = pane.workspace;
-  if (!pane.thread || !workspace) return null;
-  return {
-    identity: companionSubjectKey(pane),
-    threadId: pane.threadId,
-    rowId: pane.thread.id,
-    workspace,
-  };
-}
-
 export function reviewStateForPane(
   sourcePaneId: string,
   subject: ReviewSubject,
@@ -987,7 +952,12 @@ export function reviewStateForPane(
   // The replaced state may own a live PR-update subscription; drop it or
   // the Go-side poll pump outlives the state that could unsubscribe it.
   existing?.dispose();
-  const state = createReviewPaneState(sourcePaneId, subject, opts.deferInitialLoad ?? false, opts.userInitiated ?? false);
+  const pending = opts.deferInitialLoad === undefined
+    ? peekPendingReviewOpen(sourcePaneId, subject.identity)
+    : null;
+  const deferInitialLoad = opts.deferInitialLoad ?? pending?.deferInitialLoad ?? false;
+  const userInitiated = opts.userInitiated ?? pending?.userInitiated ?? false;
+  const state = createReviewPaneState(sourcePaneId, subject, deferInitialLoad, userInitiated);
   statesBySourcePane.set(sourcePaneId, state);
   return state;
 }
@@ -1004,18 +974,15 @@ export function disposeReviewStateForPane(sourcePaneId: string, state: ReviewPan
   state.dispose();
 }
 
-export async function openReviewCompanion(
+/**
+ * Lazy body of `openReviewCompanion` (`stores/reviewCompanion.ts`), called once
+ * the companion slot is open and this module has loaded.
+ */
+export async function applyReviewCompanionOpen(
   sourcePaneId: string,
   subject: ReviewSubject,
-  opts: {
-    scope?: ReviewScope;
-    filePath?: string;
-    /** Edits scope: the edit tool call to pin on load. */
-    editItemId?: string;
-  } & ReadIntent = {},
-): Promise<ReviewPaneState | null> {
-  const companion = openCompanion(sourcePaneId, 'review');
-  if (!companion) return null;
+  opts: OpenReviewCompanionOpts = {},
+): Promise<ReviewPaneState> {
   const hasExplicitSelection = opts.scope !== undefined || opts.editItemId !== undefined;
   const userInitiated = opts.userInitiated ?? false;
   const state = reviewStateForPane(sourcePaneId, subject, { deferInitialLoad: hasExplicitSelection, userInitiated });

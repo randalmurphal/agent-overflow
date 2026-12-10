@@ -17,7 +17,7 @@ import { loadSettingsFixture as loadSettings } from '../../../test/helpers/setti
 import { makeSettings } from '../../../test/helpers/settings';
 import { buildPane, makeItem } from '../../../test/helpers/chat';
 import { formatTimeOfDay } from '../../utils/format';
-import { openReviewCompanion } from '../../stores/reviewPane.svelte';
+import { openReviewCompanion } from '../../stores/threadPaneCompanions';
 
 // Mocked so the collapse tests can assert that collapsed cards skip
 // the span request; line-tint rendering does not depend on it.
@@ -32,8 +32,8 @@ vi.mock('../../stores/diffSpanCache.svelte', () => ({
 
 // The subject derivation stays real: what the card hands the companion is
 // part of what these tests assert.
-vi.mock('../../stores/reviewPane.svelte', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../stores/reviewPane.svelte')>()),
+vi.mock('../../stores/threadPaneCompanions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stores/threadPaneCompanions')>()),
   openReviewCompanion: vi.fn(async () => null),
 }));
 

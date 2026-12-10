@@ -1,7 +1,7 @@
 <script lang="ts" module>
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
-	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrim';
+	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrimRegistry';
 	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 

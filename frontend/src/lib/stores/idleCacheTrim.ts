@@ -23,36 +23,13 @@ import { clearAnsiClassCache } from '../utils/ansiText';
 import { trimSizePriors } from '../utils/virtual/priors';
 import { trimItemProjectionSources } from './itemProjectionSource.svelte';
 import { trimPatchText } from '../utils/patchMemory.svelte';
-import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { createStore } from '../utils/store.svelte';
+import {
+  registerIdleCacheTrimmer,
+  runRegisteredIdleCacheTrimmers,
+  type CacheTrimMode,
+} from './idleCacheTrimRegistry';
 
-/** How far a trim goes.
- *
- * - `idle`: the page is visible and the reader is not interacting. Caches
- *   keep a warm floor so what the reader returns to repaints from memory.
- * - `hidden`: the page is not shown (minimized window, background tab).
- *   Caches a remount rebuilds synchronously drop to zero, and so do the
- *   heavy pools (review text past its budget, parked terminals). Caches
- *   whose miss paints a placeholder first (payload bodies, highlight
- *   spans, thread snapshots, projection sources) keep their idle floor,
- *   so a row remounted after the page shows again paints as before. What
- *   a mounted surface holds or pins stays in both modes. */
-export type CacheTrimMode = 'idle' | 'hidden';
-
-type CacheTrimmer = (mode: CacheTrimMode) => void;
-
-// Filled by other modules' wiring, and by a lazy chunk's as it loads.
-const store = createStore();
-const extraTrimmers = store.registry(new Set<CacheTrimmer>());
-
-/** Register a module's cold-cache trimmer without pulling that module into
- *  the startup graph (e.g. Mermaid.svelte, Math.svelte). */
-export function registerIdleCacheTrimmer(trimmer: CacheTrimmer): () => void {
-  extraTrimmers.add(trimmer);
-  return () => {
-    extraTrimmers.delete(trimmer);
-  };
-}
+export { registerIdleCacheTrimmer, type CacheTrimMode };
 
 /** Release cold/unretained entries across renderer caches so the next GC can
  *  decommit pooled Oilpan and V8 pages instead of parking at high-water mark. */
@@ -82,14 +59,5 @@ export function trimColdCaches(mode: CacheTrimMode = 'idle'): void {
   clearPathLinkExtensionCache();
   clearPathRefsMemo();
   clearAnsiClassCache();
-  for (const trimmer of extraTrimmers) {
-    try {
-      trimmer(mode);
-    } catch (err) {
-      reportFrontendDiagnostic(
-        '[idleCacheTrim] cache trimmer failed',
-        err instanceof Error ? (err.stack ?? err.message) : String(err),
-      );
-    }
-  }
+  runRegisteredIdleCacheTrimmers(mode);
 }

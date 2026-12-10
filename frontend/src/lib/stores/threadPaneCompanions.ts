@@ -24,9 +24,52 @@ import {
   openCompanion,
   toggleCompanion,
 } from './companionPanes.svelte';
-import { openReviewCompanion, type ReviewSubject } from './reviewPane.svelte';
+import {
+  claimPendingReviewOpen,
+  consumePendingReviewOpen,
+  releasePendingReviewOpen,
+  reviewSubjectForPane,
+  type OpenReviewCompanionOpts,
+  type ReviewSubject,
+} from './reviewOpenIntent';
+import type { ReviewPaneState } from './reviewPane.svelte';
 import { disposeAgentStateForPane, openAgentCompanion } from './agentPane.svelte';
 import { stashCompanions } from './companionStash';
+
+export { reviewSubjectForPane, type OpenReviewCompanionOpts, type ReviewSubject };
+
+/**
+ * Open the companion review pane for `sourcePaneId`. Opens the companion slot
+ * synchronously so layout/toggle state flips on the same tick, then loads
+ * `reviewPane.svelte.ts` lazily and applies any explicit scope, edit pin, or
+ * file jump.
+ */
+export async function openReviewCompanion(
+  sourcePaneId: string,
+  subject: ReviewSubject,
+  opts: OpenReviewCompanionOpts = {},
+): Promise<ReviewPaneState | null> {
+  const companion = openCompanion(sourcePaneId, 'review');
+  if (!companion) return null;
+  const hasExplicitSelection = opts.scope !== undefined || opts.editItemId !== undefined;
+  const userInitiated = opts.userInitiated ?? false;
+  const token = claimPendingReviewOpen(sourcePaneId, subject.identity, {
+    deferInitialLoad: hasExplicitSelection,
+    userInitiated,
+  });
+  let mod: typeof import('./reviewPane.svelte');
+  try {
+    mod = await import('./reviewPane.svelte');
+  } catch (err) {
+    releasePendingReviewOpen(sourcePaneId, token);
+    throw err;
+  }
+  // Superseded by a newer open or cleared by a test reset while loading.
+  if (!consumePendingReviewOpen(sourcePaneId, token)) return null;
+  // Closed while the lazy review chunk was still loading.
+  if (!companionForSource(sourcePaneId, 'review')) return null;
+  return mod.applyReviewCompanionOpen(sourcePaneId, subject, opts);
+}
 
 export interface ThreadPaneCompanionsOptions {
   paneId: string;

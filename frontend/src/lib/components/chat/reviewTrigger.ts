@@ -5,7 +5,7 @@
 // affordance.
 
 import type { PaneSession } from '../../stores/threadPaneRoles';
-import { openReviewCompanion, reviewSubjectForPane } from '../../stores/reviewPane.svelte';
+import { openReviewCompanion, reviewSubjectForPane } from '../../stores/threadPaneCompanions';
 
 export interface OpenReviewForItemOpts {
   filePath?: string;

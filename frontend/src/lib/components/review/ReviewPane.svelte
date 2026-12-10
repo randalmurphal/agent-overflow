@@ -25,10 +25,10 @@
   import {
     disposeReviewStateForPane,
     reviewStateForPane,
-    reviewSubjectForPane,
     type ReviewPaneState,
     type ReviewSubject,
   } from '../../stores/reviewPane.svelte';
+  import { reviewSubjectForPane } from '../../stores/reviewOpenIntent';
   import { reviewStateForPR, reviewSubjectForPR } from '../../stores/reviewPanePinned.svelte';
   import { GitListBranches } from '../../stores/bindings';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
