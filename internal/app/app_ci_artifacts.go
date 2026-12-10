@@ -72,7 +72,7 @@ func (a *App) SaveCIArtifacts(ctx context.Context, repo gitops.RepoReference, re
 	core := a.gitCore()
 	artifacts, err := core.ListCIArtifacts(ctx, repo, req)
 	if err != nil {
-		a.refreshStaleArtifactsFlag(repo, req, err)
+		a.forgeService().RefreshStaleArtifactsFlag(repo, req, err)
 		return CIArtifactsSaved{}, gitops.ExplainCIError(repo, explained, gitops.ActionArtifacts, err)
 	}
 	if len(artifacts) > maxCIArtifactsPerSave {
@@ -86,37 +86,12 @@ func (a *App) SaveCIArtifacts(ctx context.Context, repo gitops.RepoReference, re
 			return name, core.StreamCIArtifact(ctx, repo, artifact, w, ciArtifactMaxBytes)
 		})
 		if err != nil {
-			a.refreshStaleArtifactsFlag(repo, req, err)
+			a.forgeService().RefreshStaleArtifactsFlag(repo, req, err)
 			return saved, a.explainArtifactFailure(repo, explained, artifact, saved, budgetError(ctx, err))
 		}
 		saved.Paths = append(saved.Paths, path)
 	}
 	return saved, nil
-}
-
-// refreshStaleArtifactsFlag has every pump showing the download's job or
-// runs poll when the download found nothing to save: the flag that
-// offered it is stale (git.Core dropped its remembered answer), and the
-// poll clears it with no timer.
-func (a *App) refreshStaleArtifactsFlag(repo gitops.RepoReference, req gitops.CIArtifactsRequest, err error) {
-	if !errors.Is(err, gitops.ErrNoCIArtifacts) && !errors.Is(err, gitops.ErrCIArtifactExpired) {
-		return
-	}
-	runs := make(map[string]bool, len(req.RunIDs))
-	for _, id := range req.RunIDs {
-		runs[id] = true
-	}
-	a.pollCIPumpsShowing(repo, nil, false, func(phase *ciPhase) bool {
-		if req.JobID != "" {
-			return gitops.FindCIJob(phase.ci, req.JobID) != nil
-		}
-		for id := range ciPipelineIDs(phase.ci) {
-			if runs[id] {
-				return true
-			}
-		}
-		return false
-	})
 }
 
 // explainArtifactFailure words a failed download: an artifact past the

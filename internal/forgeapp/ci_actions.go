@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -14,7 +14,7 @@ import (
 // The CI actions of the review pane and the Pipelines tab: retry a job,
 // retry a pipeline's failed jobs, cancel a job (GitLab) or a pipeline,
 // run a manual job (GitLab). Both surfaces render one CI view over a CI
-// phase (app_ci_phase.go): a PR pump's head pipeline or a pipeline pump's
+// phase (ci_phase.go): a PR pump's head pipeline or a pipeline pump's
 // pipeline, so one implementation serves both, keyed by the caller's
 // subscription as RefreshPRCI and RefreshPipeline are. An action is
 // checked against the pipeline the phase holds (the one the caller
@@ -51,7 +51,7 @@ type CIActionResult struct {
 }
 
 // ciActionTarget is the phase an action acts through, found under
-// App.prUpdates.mu: its pump, and the PR whose head checks it shows (nil
+// Service.mu: its pump, and the PR whose head checks it shows (nil
 // for a pipeline pump).
 type ciActionTarget struct {
 	phase *ciPhase
@@ -61,12 +61,9 @@ type ciActionTarget struct {
 
 // RunPRCIAction runs one CI action on a subscribed pull request's head
 // pipeline (SubscribePRUpdates' id).
-//
-//ao:scope git:operate
-//ao:route home
-func (a *App) RunPRCIAction(ctx context.Context, subscriptionID string, req CIActionRequest) (CIActionResult, error) {
-	return a.runCIAction(ctx, req, func() (ciActionTarget, bool) {
-		handle, ok := a.prUpdates.handles[subscriptionID]
+func (s *Service) RunPRCIAction(ctx context.Context, subscriptionID string, req CIActionRequest) (CIActionResult, error) {
+	return s.runCIAction(ctx, req, func() (ciActionTarget, bool) {
+		handle, ok := s.handles[subscriptionID]
 		if !ok || handle.pump.DeadLocked() {
 			return ciActionTarget{}, false
 		}
@@ -77,12 +74,9 @@ func (a *App) RunPRCIAction(ctx context.Context, subscriptionID string, req CIAc
 
 // RunPipelineAction runs one CI action on a subscribed pipeline
 // (SubscribePipeline's id).
-//
-//ao:scope git:operate
-//ao:route home
-func (a *App) RunPipelineAction(ctx context.Context, subscriptionID string, req CIActionRequest) (CIActionResult, error) {
-	return a.runCIAction(ctx, req, func() (ciActionTarget, bool) {
-		handle, ok := a.prUpdates.pipelineHandles[subscriptionID]
+func (s *Service) RunPipelineAction(ctx context.Context, subscriptionID string, req CIActionRequest) (CIActionResult, error) {
+	return s.runCIAction(ctx, req, func() (ciActionTarget, bool) {
+		handle, ok := s.pipelineHandles[subscriptionID]
 		if !ok || handle.pump.DeadLocked() {
 			return ciActionTarget{}, false
 		}
@@ -96,11 +90,11 @@ func ciActionRefusal(kind, message string) error {
 	return &gitops.ForgeActionError{Kind: kind, Message: message}
 }
 
-// runCIAction is both bound methods: lookup runs under App.prUpdates.mu
+// runCIAction is both bound methods: lookup runs under Service.mu
 // and names the caller's phase.
-func (a *App) runCIAction(ctx context.Context, req CIActionRequest, lookup func() (ciActionTarget, bool)) (CIActionResult, error) {
-	if a.shuttingDown.Load() {
-		return CIActionResult{}, ErrShuttingDown
+func (s *Service) runCIAction(ctx context.Context, req CIActionRequest, lookup func() (ciActionTarget, bool)) (CIActionResult, error) {
+	if s.deps.ShuttingDown() {
+		return CIActionResult{}, s.deps.ShutdownError
 	}
 	if err := req.Kind.Validate(); err != nil {
 		return CIActionResult{}, err
@@ -113,15 +107,15 @@ func (a *App) runCIAction(ctx context.Context, req CIActionRequest, lookup func(
 		return CIActionResult{}, errors.New("a pipeline action names no job")
 	}
 
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	target, ok := lookup()
 	if !ok {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return CIActionResult{}, errPRUpdatesUnknownSubscription
 	}
 	phase := target.phase
 	if !phase.ciKnown {
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return CIActionResult{}, ciActionRefusal(gitops.ForgeErrorRefused, "The pipeline has not been read yet. Refresh and try again.")
 	}
 	pipeline := phase.ci
@@ -131,7 +125,7 @@ func (a *App) runCIAction(ctx context.Context, req CIActionRequest, lookup func(
 	if req.Kind.JobScoped() {
 		job = gitops.FindCIJob(pipeline, req.JobID)
 		if job == nil {
-			a.prUpdates.mu.Unlock()
+			s.mu.Unlock()
 			return CIActionResult{}, ciActionRefusal(gitops.ForgeErrorNotFound, "This job is no longer in the pipeline. Refresh to see its current jobs.")
 		}
 		subject = gitops.CIJobSubject(repo, job.Name)
@@ -140,39 +134,39 @@ func (a *App) runCIAction(ctx context.Context, req CIActionRequest, lookup func(
 	switch req.Kind.State(job, pipeline) {
 	case gitops.CIActionAllowed:
 	case gitops.CIActionDenied:
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return CIActionResult{}, ciActionRefusal(gitops.ForgeErrorForbidden, "This login may not "+string(action)+" "+subject+".")
 	default:
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 		return CIActionResult{}, ciActionRefusal(gitops.ForgeErrorRefused, "You can no longer "+string(action)+" "+subject+". Refresh to see its current state.")
 	}
 	keys := ciActionKeys(repo, pipeline, job, phase)
-	if slices.ContainsFunc(keys, func(key string) bool { return a.prUpdates.ciActions[key] }) {
-		a.prUpdates.mu.Unlock()
+	if slices.ContainsFunc(keys, func(key string) bool { return s.ciActions[key] }) {
+		s.mu.Unlock()
 		return CIActionResult{}, ciActionRefusal(gitops.ForgeErrorRefused, "Another action on this pipeline is still running. Wait for it to finish.")
 	}
-	if a.prUpdates.ciActions == nil {
-		a.prUpdates.ciActions = make(map[string]bool)
+	if s.ciActions == nil {
+		s.ciActions = make(map[string]bool)
 	}
 	for _, key := range keys {
-		a.prUpdates.ciActions[key] = true
+		s.ciActions[key] = true
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	defer func() {
-		a.prUpdates.mu.Lock()
+		s.mu.Lock()
 		for _, key := range keys {
-			delete(a.prUpdates.ciActions, key)
+			delete(s.ciActions, key)
 		}
-		a.prUpdates.mu.Unlock()
+		s.mu.Unlock()
 	}()
 
-	err := a.gitCore().RunCIAction(forgeapi.WithInteractive(ctx), repo, req.Kind, req.JobID, pipeline)
+	err := s.git().RunCIAction(forgeapi.WithInteractive(ctx), repo, req.Kind, req.JobID, pipeline)
 	// A write that took effect, or may have, is followed on the forge; one
 	// the forge refused in full changed nothing.
 	if partial, ok := errors.AsType[*gitops.CIPartialError](err); err != nil && (!ok || !partial.Applied()) {
 		return CIActionResult{}, gitops.ExplainCIError(repo, subject, action, err)
 	}
-	seq := a.refreshCIAfterAction(ctx, target, repo, pipeline)
+	seq := s.refreshCIAfterAction(ctx, target, repo, pipeline)
 	return CIActionResult{Seq: seq}, gitops.ExplainCIError(repo, subject, action, err)
 }
 
@@ -228,12 +222,12 @@ func ciPipelineIDs(pipeline gitops.CIPipeline) map[string]bool {
 // the answer. Each affected phase then polls at the live cadence for
 // ciActionFollowWindow. A poll's own failure does not fail the action:
 // the pump reports it on its own channel.
-func (a *App) refreshCIAfterAction(ctx context.Context, target ciActionTarget, repo gitops.RepoReference, pipeline gitops.CIPipeline) uint64 {
+func (s *Service) refreshCIAfterAction(ctx context.Context, target ciActionTarget, repo gitops.RepoReference, pipeline gitops.CIPipeline) uint64 {
 	touched := ciPipelineIDs(pipeline)
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	target.phase.actedAt = time.Now()
-	a.prUpdates.mu.Unlock()
-	a.pollCIPumpsShowing(repo, target.core, true, func(phase *ciPhase) bool {
+	s.mu.Unlock()
+	s.pollCIPumpsShowing(repo, target.core, true, func(phase *ciPhase) bool {
 		for id := range ciPipelineIDs(phase.ci) {
 			if touched[id] {
 				return true
@@ -244,8 +238,8 @@ func (a *App) refreshCIAfterAction(ctx context.Context, target ciActionTarget, r
 	if err := target.core.Request(ctx, prPumpRequest{ci: true}); err != nil && !errors.Is(err, errPRUpdatesUnknownSubscription) && !errors.Is(err, context.Canceled) {
 		log.Printf("pr updates: ci refresh after an action failed for %s: %v", target.phase.name(), err)
 	}
-	a.prUpdates.mu.Lock()
-	defer a.prUpdates.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	return target.core.seq
 }
 
@@ -253,14 +247,14 @@ func (a *App) refreshCIAfterAction(ctx context.Context, target ciActionTarget, r
 // holds a pipeline of repo that shows selects, other than skip, to poll
 // its CI at once, without waiting for the polls. acted starts each one's
 // follow window (ciActionFollowWindow).
-func (a *App) pollCIPumpsShowing(repo gitops.RepoReference, skip *pumpCore, acted bool, shows func(*ciPhase) bool) {
+func (s *Service) pollCIPumpsShowing(repo gitops.RepoReference, skip *pumpCore, acted bool, shows func(*ciPhase) bool) {
 	match := func(core *pumpCore, phase *ciPhase) bool {
 		return core != skip && phase.repo.Key() == repo.Key() && phase.ciKnown && shows(phase)
 	}
 	now := time.Now()
-	a.prUpdates.mu.Lock()
+	s.mu.Lock()
 	var cores []*pumpCore
-	for _, pump := range a.prUpdates.pumps {
+	for _, pump := range s.pumps {
 		if !pump.DeadLocked() && match(&pump.pumpCore, &pump.ciPhase) {
 			cores = append(cores, &pump.pumpCore)
 			if acted {
@@ -268,7 +262,7 @@ func (a *App) pollCIPumpsShowing(repo gitops.RepoReference, skip *pumpCore, acte
 			}
 		}
 	}
-	for _, pump := range a.prUpdates.pipelines {
+	for _, pump := range s.pipelines {
 		if !pump.DeadLocked() && match(&pump.pumpCore, &pump.ciPhase) {
 			cores = append(cores, &pump.pumpCore)
 			if acted {
@@ -276,12 +270,37 @@ func (a *App) pollCIPumpsShowing(repo gitops.RepoReference, skip *pumpCore, acte
 			}
 		}
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	for _, core := range cores {
-		a.prUpdates.wg.Go(func() {
-			if err := core.Request(a.lifeCtx(), prPumpRequest{ci: true}); err != nil && !errors.Is(err, errPRUpdatesUnknownSubscription) && !errors.Is(err, ErrShuttingDown) && !errors.Is(err, context.Canceled) {
+		s.wg.Go(func() {
+			if err := core.Request(s.deps.Context(), prPumpRequest{ci: true}); err != nil && !errors.Is(err, errPRUpdatesUnknownSubscription) && !errors.Is(err, s.deps.ShutdownError) && !errors.Is(err, context.Canceled) {
 				log.Printf("pr updates: ci refresh of a pipeline another caller changed failed: %v", err)
 			}
 		})
 	}
+}
+
+// RefreshStaleArtifactsFlag has every pump showing the download's job or
+// runs poll when the download found nothing to save: the flag that
+// offered it is stale (git.Core dropped its remembered answer), and the
+// poll clears it with no timer.
+func (s *Service) RefreshStaleArtifactsFlag(repo gitops.RepoReference, req gitops.CIArtifactsRequest, err error) {
+	if !errors.Is(err, gitops.ErrNoCIArtifacts) && !errors.Is(err, gitops.ErrCIArtifactExpired) {
+		return
+	}
+	runs := make(map[string]bool, len(req.RunIDs))
+	for _, id := range req.RunIDs {
+		runs[id] = true
+	}
+	s.pollCIPumpsShowing(repo, nil, false, func(phase *ciPhase) bool {
+		if req.JobID != "" {
+			return gitops.FindCIJob(phase.ci, req.JobID) != nil
+		}
+		for id := range ciPipelineIDs(phase.ci) {
+			if runs[id] {
+				return true
+			}
+		}
+		return false
+	})
 }

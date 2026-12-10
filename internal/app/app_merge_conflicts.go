@@ -45,7 +45,7 @@ func (a *App) GetPRMergeConflicts(ws WorkspaceRef, pr gitops.PRReference, rev gi
 	baseTip, err := remoteBranchTip(workspace, rev.BaseRef)
 	if err != nil {
 		if userInitiated {
-			a.notePRReadFailed(pr)
+			a.forgeService().NotePRReadFailed(pr)
 		}
 		return PRMergeConflictsResult{}, fmt.Errorf("%s: %w", action, err)
 	}

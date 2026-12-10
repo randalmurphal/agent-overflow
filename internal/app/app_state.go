@@ -2,14 +2,12 @@ package app
 
 import (
 	"context"
-	"io"
 	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
 
 	appbrowser "agent-overflow/internal/browser"
-	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/triage"
@@ -137,77 +135,6 @@ type appActiveSendState struct {
 type activeThreadSend struct {
 	id     uint64
 	cancel context.CancelFunc
-}
-
-// appPRUpdateState is the PR-scope review-pane polling concern
-// (`app_forge_review.go`).
-type appPRUpdateState struct {
-	// pumps index active PR-scope polling by PR key
-	// ("<forge>:<namespace>/<repo>:<number>"). Each PR owns ONE
-	// low-cadence poller and one change-detection state however many
-	// callers watch it, and emits only when the normalized snapshot (or
-	// its failure) changes. handles maps each caller's wire-visible
-	// SubscribePRUpdates id to its reference on that pump, which is what
-	// UnsubscribePRUpdates, SetPRUpdatesActive, and the per-connection
-	// cleanup act on. Both maps are guarded by mu; wg tracks pump goroutines
-	// so Shutdown drains them before returning. A pump starts from any
-	// goroutine (a subscribe, a CI action) while that drain or a test waits,
-	// so wg is a workgroup.Group; it is never closed, so Go always starts its
-	// member. seq stamps every stored pump
-	// state so a subscriber can order the frames it sees against the state
-	// its subscribe returned; it is GLOBAL rather than per-pump because a
-	// pump can be replaced under its key (a dead pump's successor), and a
-	// per-pump counter would restart at zero — letting the dead one's late
-	// frames outrank the replacement's fresh state.
-	mu        sync.Mutex
-	pumps     map[string]*prUpdatePump
-	handles   map[string]*prUpdateHandle
-	seq       uint64
-	wg        workgroup.Group
-	interval  time.Duration
-	retryBase time.Duration
-	// ciLiveInterval, ciFollowInterval and ciLogWaitInterval are the CI
-	// phase cadences (see prCIInterval); zero keeps the defaults.
-	ciLiveInterval    time.Duration
-	ciFollowInterval  time.Duration
-	ciLogWaitInterval time.Duration
-	fetchFn           func(context.Context, gitops.PRReference) (prUpdateSnapshot, error)
-	// ciFetchFn and ciLogStreamFn stand in for the forge in tests, like
-	// fetchFn; ciLogStreams overrides the forge's answer when set.
-	ciFetchFn     func(ctx context.Context, pr gitops.PRReference, prev *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error)
-	ciLogStreamFn func(ctx context.Context, repo gitops.RepoReference, req gitops.CIJobLogRequest, begin func(gitops.CIJobLogStart) (io.Writer, error)) (bool, error)
-	ciLogStreams  *bool
-	// staggerFn replaces the random delay added to a rate limit's resume
-	// time (prUpdateStagger), for tests.
-	staggerFn func() time.Duration
-
-	// pipelines index the pipeline pumps (app_pipeline_pump.go) by
-	// pipelineKey, and pipelineHandles each SubscribePipeline caller's
-	// reference, as pumps and handles do for PRs. pipelineFetchFn stands
-	// in for the forge's ReadPipeline in tests.
-	pipelines       map[string]*pipelinePump
-	pipelineHandles map[string]*pipelineHandle
-	pipelineFetchFn func(ctx context.Context, repo gitops.RepoReference, id string, prev *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error)
-	// ciActions holds the pipelines a CI action is running on, by
-	// ciActionKey (app_ci_actions.go): one at a time per pipeline.
-	ciActions map[string]bool
-
-	// list is this backend's PR list pump (app_pr_list.go), nil while no
-	// page subscribes, and listHandles its subscribers. The list fetch
-	// hooks stand in for the forge in tests.
-	list           *prListPump
-	listHandles    map[string]*prListHandle
-	listProjectsFn func(ctx context.Context) ([]ForgeProject, error)
-	listFetchFn    func(ctx context.Context, repo gitops.RepoReference) ([]gitops.PRListRow, error)
-	// listGen counts the writers of the PR list's stored copy started (each
-	// list pump and the boot prefetch), under mu: the latest owns the copy
-	// (commitPRListStore). listStore serializes that copy's writes and
-	// prunes with their ownership checks. listStoreHook, for tests, runs at
-	// each change's stages: "enter" before listStore is taken, "owned"
-	// once the writer is found to own the copy.
-	listGen       uint64
-	listStore     sync.Mutex
-	listStoreHook func(stage string)
 }
 
 // appSessionImportState is the session-import concern

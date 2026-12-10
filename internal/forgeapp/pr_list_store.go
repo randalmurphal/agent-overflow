@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -25,8 +25,8 @@ import (
 // storedPRLists reads every stored list, by repository key, with when
 // each read's request started. A row that does not decode is skipped and logged: it
 // is a cache the next read replaces.
-func (a *App) storedPRLists() (map[string]ProjectPRList, map[string]time.Time, error) {
-	records, err := a.store.ListPRListProjects()
+func (s *Service) storedPRLists() (map[string]ProjectPRList, map[string]time.Time, error) {
+	records, err := s.deps.Store().ListPRListProjects()
 	if err != nil {
 		return nil, nil, fmt.Errorf("read the stored lists: %w", err)
 	}
@@ -48,18 +48,18 @@ func (a *App) storedPRLists() (map[string]ProjectPRList, map[string]time.Time, e
 // projects from the stored copy. It is Stale when a project's stored read
 // is missing or older than the PR update interval. Seq and FetchedAt are
 // the caller's.
-func (a *App) storedPRListSnapshot(ctx context.Context) (PRListSnapshot, error) {
-	projects, projectsErr := a.forgeProjects(ctx)
+func (s *Service) storedPRListSnapshot(ctx context.Context) (PRListSnapshot, error) {
+	projects, projectsErr := s.projects(ctx)
 	if err := ctx.Err(); err != nil {
 		return PRListSnapshot{}, err
 	}
-	lists, readAt, err := a.storedPRLists()
+	lists, readAt, err := s.storedPRLists()
 	if err != nil {
 		return PRListSnapshot{}, fmt.Errorf("pr list: %w", err)
 	}
 	snapshot := assemblePRListSnapshot(projects, projectsErr, lists)
 	snapshot.FetchedAt = time.Now().UTC().Format(time.RFC3339)
-	interval := a.prUpdatePollInterval()
+	interval := s.prUpdatePollInterval()
 	for _, project := range snapshot.Projects {
 		if project.Repo == (gitops.RepoReference{}) {
 			continue
@@ -73,7 +73,7 @@ func (a *App) storedPRListSnapshot(ctx context.Context) (PRListSnapshot, error) 
 }
 
 // prListWriter is a writer of the stored copy: the generation it took
-// when it started (App.prUpdates.listGen) and, for a pump, the pump.
+// when it started (Service.listGen) and, for a pump, the pump.
 type prListWriter struct {
 	gen  uint64
 	pump *prListPump
@@ -85,20 +85,20 @@ type prListWriter struct {
 // dropped. The store lock holds the ownership check and the write
 // together, so a writer that lost the copy after its check cannot land
 // after the new owner's write.
-func (a *App) commitPRListStore(w prListWriter, write func() error) (bool, error) {
-	if a.prUpdates.listStoreHook != nil {
-		a.prUpdates.listStoreHook("enter")
+func (s *Service) commitPRListStore(w prListWriter, write func() error) (bool, error) {
+	if s.listStoreHook != nil {
+		s.listStoreHook("enter")
 	}
-	a.prUpdates.listStore.Lock()
-	defer a.prUpdates.listStore.Unlock()
-	a.prUpdates.mu.Lock()
-	owner := a.prUpdates.listGen == w.gen && (w.pump == nil || a.prUpdates.list == w.pump)
-	a.prUpdates.mu.Unlock()
+	s.listStore.Lock()
+	defer s.listStore.Unlock()
+	s.mu.Lock()
+	owner := s.listGen == w.gen && (w.pump == nil || s.list == w.pump)
+	s.mu.Unlock()
 	if !owner {
 		return false, nil
 	}
-	if a.prUpdates.listStoreHook != nil {
-		a.prUpdates.listStoreHook("owned")
+	if s.listStoreHook != nil {
+		s.listStoreHook("owned")
 	}
 	return true, write()
 }
@@ -106,9 +106,9 @@ func (a *App) commitPRListStore(w prListWriter, write func() error) (bool, error
 // storePRListRead stores one repository's landed read for writer w,
 // and reports whether it was stored. A failure is logged: the copy is a
 // cache the next read replaces, and the page shows the read either way.
-func (a *App) storePRListRead(w prListWriter, record store.PRListProject) bool {
-	stored, err := a.commitPRListStore(w, func() error {
-		return a.store.PutPRListProject(record)
+func (s *Service) storePRListRead(w prListWriter, record store.PRListProject) bool {
+	stored, err := s.commitPRListStore(w, func() error {
+		return s.deps.Store().PutPRListProject(record)
 	})
 	if err != nil {
 		log.Printf("pr list: store the read of %s: %v", record.RepoKey, err)
@@ -119,11 +119,11 @@ func (a *App) storePRListRead(w prListWriter, record store.PRListProject) bool {
 // touchPRListReadAt refreshes a repository's stored read_at timestamp for
 // writer w when its PR rows are semantically unchanged, returning whether a
 // stored row existed to update (or whether w no longer owns the store).
-func (a *App) touchPRListReadAt(w prListWriter, repoKey string, readAt int64) (owned, updated bool) {
+func (s *Service) touchPRListReadAt(w prListWriter, repoKey string, readAt int64) (owned, updated bool) {
 	var ok bool
-	owned, err := a.commitPRListStore(w, func() error {
+	owned, err := s.commitPRListStore(w, func() error {
 		var touchErr error
-		ok, touchErr = a.store.TouchPRListProjectReadAt(repoKey, readAt)
+		ok, touchErr = s.deps.Store().TouchPRListProjectReadAt(repoKey, readAt)
 		return touchErr
 	})
 	if err != nil {
@@ -135,66 +135,66 @@ func (a *App) touchPRListReadAt(w prListWriter, repoKey string, readAt int64) (o
 
 // prunePRListStore deletes, for writer w, the stored lists of
 // repositories no project names (current).
-func (a *App) prunePRListStore(w prListWriter, current map[string]bool) {
+func (s *Service) prunePRListStore(w prListWriter, current map[string]bool) {
 	keep := make([]string, 0, len(current))
 	for key := range current {
 		keep = append(keep, key)
 	}
-	if _, err := a.commitPRListStore(w, func() error {
-		_, err := a.store.DeletePRListProjectsExcept(keep)
+	if _, err := s.commitPRListStore(w, func() error {
+		_, err := s.deps.Store().DeletePRListProjectsExcept(keep)
 		return err
 	}); err != nil {
 		log.Printf("pr list: prune the stored lists: %v", err)
 	}
 }
 
-// startPRListPrefetch reads every forge project once in the background
-// after the first client's reads settled, so the stored copy is current
-// when the page opens and its subscribe answers fresh rather than stale
-// (prefetchPRList).
-func (a *App) startPRListPrefetch() {
-	a.prUpdates.wg.Go(func() {
-		ctx := a.lifeCtx()
-		if err := a.awaitFirstReadsSettled(ctx); err != nil {
+// StartPRListPrefetch reads every forge project once in the background
+// once settled returns (the first client's reads settled), so the stored
+// copy is current when the page opens and its subscribe answers fresh
+// rather than stale (PrefetchPRList). Close joins it.
+func (s *Service) StartPRListPrefetch(settled func(context.Context) error) {
+	s.wg.Go(func() {
+		ctx := s.deps.Context()
+		if err := settled(ctx); err != nil {
 			return
 		}
-		if _, err := a.prefetchPRList(ctx); err != nil && ctx.Err() == nil {
+		if _, err := s.PrefetchPRList(ctx); err != nil && ctx.Err() == nil {
 			log.Printf("pr list: boot prefetch: %v", err)
 		}
 	})
 }
 
-// prefetchPRList reads, with background admission, no pump and no
+// PrefetchPRList reads, with background admission, no pump and no
 // subscriber, every forge repository whose stored read is missing or
 // older than the PR update interval, stores each landed read and holds
 // nothing after. It takes the stored copy from any writer before it and
 // owns it until a list pump starts: it reads nothing when one runs, and
 // drops what lands after one started. It reports how many repositories it
 // stored.
-func (a *App) prefetchPRList(ctx context.Context) (int, error) {
+func (s *Service) PrefetchPRList(ctx context.Context) (int, error) {
 	// The prefetch takes its own generation: a pump that stopped before
 	// it started loses the copy to it, and one that starts after takes it
 	// back.
-	a.prUpdates.mu.Lock()
-	running := a.prUpdates.list != nil && !a.prUpdates.list.DeadLocked()
+	s.mu.Lock()
+	running := s.list != nil && !s.list.DeadLocked()
 	var writer prListWriter
 	if !running {
-		a.prUpdates.listGen++
-		writer.gen = a.prUpdates.listGen
+		s.listGen++
+		writer.gen = s.listGen
 	}
-	a.prUpdates.mu.Unlock()
+	s.mu.Unlock()
 	if running {
 		return 0, nil
 	}
-	projects, err := a.forgeProjects(ctx)
+	projects, err := s.projects(ctx)
 	if err != nil {
 		return 0, fmt.Errorf("list forge projects: %w", err)
 	}
-	lists, readAt, err := a.storedPRLists()
+	lists, readAt, err := s.storedPRLists()
 	if err != nil {
 		return 0, err
 	}
-	interval := a.prUpdatePollInterval()
+	interval := s.prUpdatePollInterval()
 	repos := map[string]gitops.RepoReference{}
 	names := map[string]ForgeProject{}
 	current := map[string]bool{}
@@ -219,16 +219,16 @@ func (a *App) prefetchPRList(ctx context.Context) (int, error) {
 			order = append(order, key)
 		}
 	}
-	a.prunePRListStore(writer, current)
+	s.prunePRListStore(writer, current)
 	if len(order) == 0 {
 		return 0, nil
 	}
 
 	results := make(chan prListRepoRead, len(order))
 	round := gitops.WithPRListRound(ctx)
-	joinReads := startBounded(len(order), prListReadConcurrency, func(i int) {
+	joinReads := startBounded(len(order), PRListReadConcurrency, func(i int) {
 		read := prListRepoRead{key: order[i], repo: repos[order[i]], started: time.Now()}
-		read.rows, read.err = a.listProjectPRs(round, read.repo)
+		read.rows, read.err = s.listProjectPRs(round, read.repo)
 		results <- read
 	})
 	defer joinReads()
@@ -245,17 +245,17 @@ func (a *App) prefetchPRList(ctx context.Context) (int, error) {
 		}
 		detail := ""
 		if detailErr != nil {
-			fail := a.newRepoForgeFailure(read.repo, read.err)
+			fail := s.newRepoForgeFailure(read.repo, read.err)
 			detail = fail.wire
 			log.Printf("pr list: prefetch detail of %s failed (id: %s): %v", read.key, fail.correlationID, read.err)
 		}
 		project := names[read.key]
-		encoded, err := json.Marshal(prListReadOf(project.ProjectID, project.Name, read.repo, read.rows, a.prRowTickets(read.key, project.ProjectID, read.rows), read.started, detail))
+		encoded, err := json.Marshal(PRListRead(project.ProjectID, project.Name, read.repo, read.rows, s.deps.RowTickets(read.key, project.ProjectID, read.rows), read.started, detail))
 		if err != nil {
 			log.Printf("pr list: encode the prefetch of %s: %v", read.key, err)
 			continue
 		}
-		if a.storePRListRead(writer, store.PRListProject{RepoKey: read.key, ProjectJSON: encoded, ReadAt: read.started.UnixMilli()}) {
+		if s.storePRListRead(writer, store.PRListProject{RepoKey: read.key, ProjectJSON: encoded, ReadAt: read.started.UnixMilli()}) {
 			stored++
 		}
 	}

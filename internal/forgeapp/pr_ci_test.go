@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -24,7 +24,7 @@ import (
 // test currently publishes, the log fetch answers the test's current text
 // per job. Counters tell a test what the pump actually asked for.
 type prCIFixture struct {
-	app         *App
+	app         *testApp
 	mu          sync.Mutex
 	pipeline    gitops.CIPipeline
 	pipelineErr error
@@ -51,7 +51,7 @@ type prCIFixture struct {
 func newPRCIFixture(t *testing.T, streams bool) *prCIFixture {
 	t.Helper()
 	f := &prCIFixture{
-		app:       NewApp(),
+		app:       newTestApp(),
 		logs:      map[string]string{},
 		logErrs:   map[string]error{},
 		logCuts:   map[string]int{},
@@ -60,14 +60,14 @@ func newPRCIFixture(t *testing.T, streams bool) *prCIFixture {
 	}
 	head := "head-a"
 	f.snapshotHead.Store(&head)
-	f.app.prUpdates.interval = time.Hour
-	f.app.prUpdates.ciLiveInterval = 5 * time.Millisecond
-	f.app.prUpdates.ciFollowInterval = 5 * time.Millisecond
-	f.app.prUpdates.ciLogStreams = &streams
-	f.app.prUpdates.fetchFn = func(_ context.Context, got gitops.PRReference) (prUpdateSnapshot, error) {
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: *f.snapshotHead.Load()}}, nil
+	f.app.interval = time.Hour
+	f.app.ciLiveInterval = 5 * time.Millisecond
+	f.app.ciFollowInterval = 5 * time.Millisecond
+	f.app.ciLogStreams = &streams
+	f.app.fetchFn = func(_ context.Context, got gitops.PRReference) (PRSnapshot, error) {
+		return PRSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: *f.snapshotHead.Load()}}, nil
 	}
-	f.app.prUpdates.ciFetchFn = func(ctx context.Context, _ gitops.PRReference, _ *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error) {
+	f.app.ciFetchFn = func(ctx context.Context, _ gitops.PRReference, _ *gitops.CIPipeline, stepsFor []string) (gitops.CIPipeline, error) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		f.ciInteractive = append(f.ciInteractive, forgeapi.IsInteractive(ctx))
@@ -76,7 +76,7 @@ func newPRCIFixture(t *testing.T, streams bool) *prCIFixture {
 		return f.pipeline, f.pipelineErr
 	}
 	f.app.configDir = t.TempDir()
-	f.app.prUpdates.ciLogStreamFn = func(ctx context.Context, _ gitops.RepoReference, req gitops.CIJobLogRequest, begin func(gitops.CIJobLogStart) (io.Writer, error)) (bool, error) {
+	f.app.ciLogStreamFn = func(ctx context.Context, _ gitops.RepoReference, req gitops.CIJobLogRequest, begin func(gitops.CIJobLogStart) (io.Writer, error)) (bool, error) {
 		f.logFetches.Add(1)
 		f.mu.Lock()
 		f.logInteractive = append(f.logInteractive, forgeapi.IsInteractive(ctx))
@@ -213,7 +213,7 @@ func (f *prCIFixture) subscribe(t *testing.T) PRUpdateSubscriptionResult {
 		if err := f.app.UnsubscribePRUpdates(context.Background(), sub.ID); err != nil {
 			t.Fatalf("UnsubscribePRUpdates: %v", err)
 		}
-		f.app.prUpdates.wg.Wait()
+		f.app.wg.Wait()
 	})
 	return sub
 }
@@ -276,17 +276,17 @@ func awaitSettledCIEvent(t *testing.T, f *prCIFixture, why string) PRCIUpdatedEv
 // settlePumps returns once every PR and pipeline pump of app served an
 // empty request. A pump takes a request only between turns, so no turn
 // that began before the call is still running.
-func settlePumps(t *testing.T, app *App) {
+func settlePumps(t *testing.T, app *testApp) {
 	t.Helper()
-	app.prUpdates.mu.Lock()
-	cores := make([]*pumpCore, 0, len(app.prUpdates.pumps)+len(app.prUpdates.pipelines))
-	for _, pump := range app.prUpdates.pumps {
+	app.mu.Lock()
+	cores := make([]*pumpCore, 0, len(app.pumps)+len(app.pipelines))
+	for _, pump := range app.pumps {
 		cores = append(cores, &pump.pumpCore)
 	}
-	for _, pump := range app.prUpdates.pipelines {
+	for _, pump := range app.pipelines {
 		cores = append(cores, &pump.pumpCore)
 	}
-	app.prUpdates.mu.Unlock()
+	app.mu.Unlock()
 	for _, core := range cores {
 		// A pump that stopped runs no turn.
 		if err := core.Request(t.Context(), prPumpRequest{}); err != nil && !errors.Is(err, errPRUpdatesUnknownSubscription) {
@@ -353,7 +353,7 @@ func TestPRCIPollsWhileLiveAndStopsWhenTerminal(t *testing.T) {
 func TestPRCIRepollsWhenTheSnapshotHeadMoves(t *testing.T) {
 	t.Parallel()
 	f := newPRCIFixture(t, true)
-	f.app.prUpdates.interval = 5 * time.Millisecond
+	f.app.interval = 5 * time.Millisecond
 	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "1", Name: "unit", Status: gitops.CIStatusSuccess}), nil)
 	f.subscribe(t)
 	awaitCIEvent(t, f.ciEvents, "first pipeline frame")
@@ -420,14 +420,14 @@ func TestPRCIIntervalPacesEachFollow(t *testing.T) {
 		wait   = 11 * time.Millisecond
 		poll   = 13 * time.Millisecond
 	)
-	app := NewApp()
-	app.prUpdates.interval = poll
-	app.prUpdates.ciFollowInterval = follow
-	app.prUpdates.ciLiveInterval = live
+	app := newTestApp()
+	app.interval = poll
+	app.ciFollowInterval = follow
+	app.ciLiveInterval = live
 	running := pipelineWith(gitops.CIStatusRunning, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusRunning})
 	interval := func(streams bool, ci *gitops.CIPipeline, state prCILogFollow) time.Duration {
 		t.Helper()
-		app.prUpdates.ciLogStreams = &streams
+		app.ciLogStreams = &streams
 		phase := &ciPhase{repo: testPR.Repository(), follows: map[string]*prCILogFollow{"7": &state}}
 		if ci != nil {
 			phase.ci, phase.ciKnown = *ci, true
@@ -445,7 +445,7 @@ func TestPRCIIntervalPacesEachFollow(t *testing.T) {
 	if got := interval(false, nil, prCILogFollow{pendingFinal: true, finalAttempts: prCILogFinalAttempts}); got != poll {
 		t.Fatalf("wait interval = %v, want the snapshot cadence %v", got, poll)
 	}
-	app.prUpdates.ciLogWaitInterval = wait
+	app.ciLogWaitInterval = wait
 	if got := interval(false, nil, prCILogFollow{pendingFinal: true, finalAttempts: prCILogFinalAttempts + 50}); got != wait {
 		t.Fatalf("wait interval = %v, want %v", got, wait)
 	}
@@ -575,14 +575,14 @@ func TestPRPumpMarksOnlyRequestedPollsInteractive(t *testing.T) {
 // to run out its timeout.
 func TestPRPumpCancelsItsForgeCallWhenTheLastSubscriberLeaves(t *testing.T) {
 	t.Parallel()
-	app := NewApp()
-	app.prUpdates.interval = time.Hour
-	app.prUpdates.fetchFn = func(context.Context, gitops.PRReference) (prUpdateSnapshot, error) {
-		return prUpdateSnapshot{}, nil
+	app := newTestApp()
+	app.interval = time.Hour
+	app.fetchFn = func(context.Context, gitops.PRReference) (PRSnapshot, error) {
+		return PRSnapshot{}, nil
 	}
 	entered := make(chan struct{})
 	released := make(chan error, 1)
-	app.prUpdates.ciFetchFn = func(ctx context.Context, _ gitops.PRReference, _ *gitops.CIPipeline, _ []string) (gitops.CIPipeline, error) {
+	app.ciFetchFn = func(ctx context.Context, _ gitops.PRReference, _ *gitops.CIPipeline, _ []string) (gitops.CIPipeline, error) {
 		close(entered)
 		select {
 		case <-ctx.Done():
@@ -592,9 +592,9 @@ func TestPRPumpCancelsItsForgeCallWhenTheLastSubscriberLeaves(t *testing.T) {
 		}
 		return gitops.CIPipeline{}, ctx.Err()
 	}
-	app.prUpdates.ciLogStreamFn = emptyCILogStream
+	app.ciLogStreamFn = emptyCILogStream
 	streams := true
-	app.prUpdates.ciLogStreams = &streams
+	app.ciLogStreams = &streams
 
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
@@ -611,7 +611,7 @@ func TestPRPumpCancelsItsForgeCallWhenTheLastSubscriberLeaves(t *testing.T) {
 	if err := <-released; !errors.Is(err, context.Canceled) {
 		t.Fatalf("in-flight fetch ended with %v, want context.Canceled", err)
 	}
-	app.prUpdates.wg.Wait()
+	app.wg.Wait()
 }
 
 // TestSubscribePRUpdatesAbandonedCallCreatesNoPump: the first fetch runs
@@ -620,24 +620,24 @@ func TestPRPumpCancelsItsForgeCallWhenTheLastSubscriberLeaves(t *testing.T) {
 // failure.
 func TestSubscribePRUpdatesAbandonedCallCreatesNoPump(t *testing.T) {
 	t.Parallel()
-	app := NewApp()
+	app := newTestApp()
 	stubPRCIFetch(app)
 	ctx, cancel := context.WithCancel(connCtx(t))
-	app.prUpdates.fetchFn = func(fetchCtx context.Context, _ gitops.PRReference) (prUpdateSnapshot, error) {
+	app.fetchFn = func(fetchCtx context.Context, _ gitops.PRReference) (PRSnapshot, error) {
 		cancel()
 		<-fetchCtx.Done()
-		return prUpdateSnapshot{}, fetchCtx.Err()
+		return PRSnapshot{}, fetchCtx.Err()
 	}
 	if _, err := app.SubscribePRUpdates(ctx, testPR); !errors.Is(err, context.Canceled) {
 		t.Fatalf("SubscribePRUpdates error = %v, want context.Canceled", err)
 	}
-	app.prUpdates.mu.Lock()
-	pumps, handles := len(app.prUpdates.pumps), len(app.prUpdates.handles)
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	pumps, handles := len(app.pumps), len(app.handles)
+	app.mu.Unlock()
 	if pumps != 0 || handles != 0 {
 		t.Fatalf("abandoned subscribe left %d pumps and %d handles", pumps, handles)
 	}
-	app.prUpdates.wg.Wait()
+	app.wg.Wait()
 }
 
 // TestSubscribePRUpdatesMarksOnlyTheFirstFetchInteractive: opening the
@@ -645,20 +645,20 @@ func TestSubscribePRUpdatesAbandonedCallCreatesNoPump(t *testing.T) {
 // pump's own detail polls after it are not.
 func TestSubscribePRUpdatesMarksOnlyTheFirstFetchInteractive(t *testing.T) {
 	t.Parallel()
-	app := NewApp()
-	app.prUpdates.interval = time.Millisecond
+	app := newTestApp()
+	app.interval = time.Millisecond
 	marks := make(chan bool, 64)
-	app.prUpdates.fetchFn = func(ctx context.Context, _ gitops.PRReference) (prUpdateSnapshot, error) {
+	app.fetchFn = func(ctx context.Context, _ gitops.PRReference) (PRSnapshot, error) {
 		select {
 		case marks <- forgeapi.IsInteractive(ctx):
 		default:
 		}
-		return prUpdateSnapshot{}, nil
+		return PRSnapshot{}, nil
 	}
-	app.prUpdates.ciFetchFn = func(context.Context, gitops.PRReference, *gitops.CIPipeline, []string) (gitops.CIPipeline, error) {
+	app.ciFetchFn = func(context.Context, gitops.PRReference, *gitops.CIPipeline, []string) (gitops.CIPipeline, error) {
 		return gitops.CIPipeline{}, nil
 	}
-	app.prUpdates.ciLogStreamFn = emptyCILogStream
+	app.ciLogStreamFn = emptyCILogStream
 
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
@@ -677,5 +677,5 @@ func TestSubscribePRUpdatesMarksOnlyTheFirstFetchInteractive(t *testing.T) {
 	if err := app.UnsubscribePRUpdates(t.Context(), sub.ID); err != nil {
 		t.Fatalf("UnsubscribePRUpdates: %v", err)
 	}
-	app.prUpdates.wg.Wait()
+	app.wg.Wait()
 }

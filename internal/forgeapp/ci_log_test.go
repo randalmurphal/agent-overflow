@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -103,7 +103,7 @@ func TestSetPRCILogFollowsFetchesNowAndEmitsIndexesUntilTerminal(t *testing.T) {
 func TestPRCILogFollowOnANonStreamingForgeWaitsForCompletion(t *testing.T) {
 	t.Parallel()
 	f := newPRCIFixture(t, false)
-	f.app.prUpdates.ciLogWaitInterval = 5 * time.Millisecond
+	f.app.ciLogWaitInterval = 5 * time.Millisecond
 	running := gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusRunning, LogsAvailable: true, Steps: []gitops.CIStep{
 		{Number: 1, Name: "Set up job", Status: gitops.CIStatusSuccess, StartedAt: "2026-10-11T00:00:00Z", CompletedAt: "2026-10-11T00:00:01Z"},
 		{Number: 2, Name: "Run make test", Status: gitops.CIStatusRunning, StartedAt: "2026-10-11T00:00:01Z"},
@@ -124,7 +124,7 @@ func TestPRCILogFollowOnANonStreamingForgeWaitsForCompletion(t *testing.T) {
 	if len(state.Sections) != 2 || state.Sections[1].Name != "Run make test" || state.Sections[1].Status != gitops.CIStatusRunning || state.Sections[1].Lines != 0 {
 		t.Fatalf("rows before the log exists = %+v, want the steps without lines", state.Sections)
 	}
-	if _, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 0, 10); !errors.Is(err, errCILogNotDownloaded) {
+	if _, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 0, 10); !errors.Is(err, ErrCILogNotDownloaded) {
 		t.Fatalf("lines of an unpublished log = %v", err)
 	}
 	if frame := awaitLogEvent(t, f.logEvents, "unavailable frame"); frame.Available || frame.Error != "" {
@@ -212,7 +212,7 @@ func TestPRCILogLiveUnpublishedLogIsAWaitThenFollowsGrowth(t *testing.T) {
 func TestPRCILogFinalFetchFailureSurfacesAfterTheQuickTries(t *testing.T) {
 	t.Parallel()
 	f := newPRCIFixture(t, true)
-	f.app.prUpdates.ciLogWaitInterval = 5 * time.Millisecond
+	f.app.ciLogWaitInterval = 5 * time.Millisecond
 	f.publish(pipelineWith(gitops.CIStatusRunning, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusRunning, LogsAvailable: true}), nil)
 	f.setLog("7", "partial\n", nil)
 	sub := f.subscribe(t)
@@ -260,7 +260,7 @@ func TestPRCILogFinalFetchFailureSurfacesAfterTheQuickTries(t *testing.T) {
 func TestPRCILogUnpublishedFinalLogIsAWaitNotAFailure(t *testing.T) {
 	t.Parallel()
 	f := newPRCIFixture(t, true)
-	f.app.prUpdates.ciLogWaitInterval = 5 * time.Millisecond
+	f.app.ciLogWaitInterval = 5 * time.Millisecond
 	f.publish(pipelineWith(gitops.CIStatusRunning, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusRunning, LogsAvailable: true}), nil)
 	f.setLog("7", "partial\n", nil)
 	sub := f.subscribe(t)
@@ -306,7 +306,7 @@ func TestPRCILogUnpublishedFinalLogIsAWaitNotAFailure(t *testing.T) {
 func TestPRCILogCutDownloadResumes(t *testing.T) {
 	t.Parallel()
 	f := newPRCIFixture(t, true)
-	f.app.prUpdates.ciLogWaitInterval = time.Hour
+	f.app.ciLogWaitInterval = time.Hour
 	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusSuccess, LogsAvailable: true}), nil)
 	body := strings.Repeat("0123456789abcdef\n", 2000)
 	f.setLog("7", body, nil)
@@ -382,9 +382,9 @@ func TestPRCILogFollowsAreRefcountedAndReleasedWithTheHandle(t *testing.T) {
 		}
 	}
 	follows := func() int {
-		f.app.prUpdates.mu.Lock()
-		defer f.app.prUpdates.mu.Unlock()
-		pump := f.app.prUpdates.pumps[sub.PRKey]
+		f.app.mu.Lock()
+		defer f.app.mu.Unlock()
+		pump := f.app.pumps[sub.PRKey]
 		if pump.follows["7"] == nil {
 			return 0
 		}
@@ -456,15 +456,15 @@ func TestPRCILogFollowPinsItsLogInTheCache(t *testing.T) {
 	if _, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"7", "8"}); err != nil {
 		t.Fatalf("follow 8: %v", err)
 	}
-	if !store.Has(ciLogKey(testPR.Repository(), "7")) || !store.Has(ciLogKey(testPR.Repository(), "8")) {
+	if !store.Has(CILogKey(testPR.Repository(), "7")) || !store.Has(CILogKey(testPR.Repository(), "8")) {
 		t.Fatal("a followed log was evicted")
 	}
 	// Unfollowing 7 lets the bound take it.
 	if _, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"8"}); err != nil {
 		t.Fatalf("unfollow 7: %v", err)
 	}
-	if store.Has(ciLogKey(testPR.Repository(), "7")) || !store.Has(ciLogKey(testPR.Repository(), "8")) {
-		t.Fatalf("after unfollowing 7: has 7 %v, has 8 %v; want 7 evicted", store.Has(ciLogKey(testPR.Repository(), "7")), store.Has(ciLogKey(testPR.Repository(), "8")))
+	if store.Has(CILogKey(testPR.Repository(), "7")) || !store.Has(CILogKey(testPR.Repository(), "8")) {
+		t.Fatalf("after unfollowing 7: has 7 %v, has 8 %v; want 7 evicted", store.Has(CILogKey(testPR.Repository(), "7")), store.Has(CILogKey(testPR.Repository(), "8")))
 	}
 
 	// A pump that died on its own releases its handles' follows.
@@ -475,73 +475,15 @@ func TestPRCILogFollowPinsItsLogInTheCache(t *testing.T) {
 	if _, err := f.app.SetPRCILogFollows(context.Background(), other.ID, []string{"9"}); err != nil {
 		t.Fatalf("follow 9: %v", err)
 	}
-	if !store.Has(ciLogKey(testPR.Repository(), "8")) || !store.Has(ciLogKey(testPR.Repository(), "9")) {
+	if !store.Has(CILogKey(testPR.Repository(), "8")) || !store.Has(CILogKey(testPR.Repository(), "9")) {
 		t.Fatal("a followed log was evicted")
 	}
-	f.app.prUpdates.mu.Lock()
-	pump := f.app.prUpdates.pumps[sub.PRKey]
-	f.app.prUpdates.mu.Unlock()
+	f.app.mu.Lock()
+	pump := f.app.pumps[sub.PRKey]
+	f.app.mu.Unlock()
 	f.app.dropPRUpdatePump(pump)
-	if store.Has(ciLogKey(testPR.Repository(), "8")) || store.Has(ciLogKey(testPR.Repository(), "9")) {
+	if store.Has(CILogKey(testPR.Repository(), "8")) || store.Has(CILogKey(testPR.Repository(), "9")) {
 		t.Fatal("a dropped pump's follows stayed pinned over the bound")
-	}
-}
-
-// GetPRCILogLines validates its window inside the method and bounds each
-// reply by lines and by bytes.
-func TestGetPRCILogLinesIsBounded(t *testing.T) {
-	t.Parallel()
-	f := newPRCIFixture(t, true)
-	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusSuccess, LogsAvailable: true}), nil)
-	// 3000 lines of 1 KB: past both bounds.
-	line := strings.Repeat("y", 1023)
-	f.setLog("7", strings.Repeat(line+"\n", 3000), nil)
-	sub := f.subscribe(t)
-	awaitCIEvent(t, f.ciEvents, "pipeline frame")
-	if _, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"7"}); err != nil {
-		t.Fatalf("SetPRCILogFollows: %v", err)
-	}
-	window, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 100, maxCILogLinesPerRead)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bytes := 0
-	for _, l := range window.Lines {
-		bytes += len(l)
-	}
-	if window.From != 100 || window.TotalLines != 3000 || len(window.Lines) == 0 || bytes > maxCILogBytesPerRead || len(window.Lines) != maxCILogBytesPerRead/len(line) {
-		t.Fatalf("window from %d: %d lines, %d bytes of %d lines", window.From, len(window.Lines), bytes, window.TotalLines)
-	}
-	if window, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 2990, 50); err != nil || len(window.Lines) != 10 {
-		t.Fatalf("window at the end = %d lines, %v", len(window.Lines), err)
-	}
-	if window, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 3000, 5); err != nil || len(window.Lines) != 0 || window.Lines == nil {
-		t.Fatalf("window past the end = %+v, %v", window.Lines, err)
-	}
-	// A line past the line bound is shown clipped, and listed.
-	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "8", Name: "build", Status: gitops.CIStatusSuccess, LogsAvailable: true}), nil)
-	f.setLog("8", "before\n"+strings.Repeat("z", 3*maxCILogLineBytes)+"\nafter\n", nil)
-	if _, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"8"}); err != nil {
-		t.Fatalf("SetPRCILogFollows: %v", err)
-	}
-	long, err := f.app.GetPRCILogLines(testPR.Repository(), "8", 0, 3)
-	if err != nil || len(long.Lines) != 3 || len(long.Lines[1]) != maxCILogLineBytes || !slices.Equal(long.Clipped, []int{1}) || long.Lines[2] != "after" {
-		t.Fatalf("long line read = %d lines, clipped %v, %v", len(long.Lines), long.Clipped, err)
-	}
-	for _, bad := range []struct {
-		pr          gitops.PRReference
-		job         string
-		from, count int
-	}{
-		{testPR, "7", -1, 1},
-		{testPR, "7", 0, 0},
-		{testPR, "7", 0, maxCILogLinesPerRead + 1},
-		{testPR, "7; rm", 0, 1},
-		{gitops.PRReference{Forge: "github"}, "7", 0, 1},
-	} {
-		if _, err := f.app.GetPRCILogLines(bad.pr.Repository(), bad.job, bad.from, bad.count); err == nil {
-			t.Fatalf("GetPRCILogLines(%+v, %q, %d, %d) was accepted", bad.pr, bad.job, bad.from, bad.count)
-		}
 	}
 }
 
@@ -551,7 +493,7 @@ func TestGetPRCILogLinesIsBounded(t *testing.T) {
 func TestPRCILogRefusedResumeStartsOver(t *testing.T) {
 	t.Parallel()
 	f := newPRCIFixture(t, true)
-	f.app.prUpdates.ciLogWaitInterval = time.Hour
+	f.app.ciLogWaitInterval = time.Hour
 	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusSuccess, LogsAvailable: true}), nil)
 	body := strings.Repeat("0123456789abcdef\n", 2000)
 	f.setLog("7", body, nil)

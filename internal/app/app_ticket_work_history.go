@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/store"
 )
@@ -76,7 +77,7 @@ func (h ticketHistory) sources(origin ForgeProject) (have []store.ForgeHistorySo
 
 // catchUpTicketHistory reads again each stored source of Work's origins
 // and their parents whose last read is forgeHistoryCatchUp old, one read
-// each, at most prListReadConcurrency at once, within ctx and its
+// each, at most forgeapp.PRListReadConcurrency at once, within ctx and its
 // priority; a read of the source already running is joined. A source's
 // forge failure is recorded on it (readForgeHistorySource); the error
 // returned is the store's. A read ctx ended stores nothing and is no
@@ -87,7 +88,7 @@ func (a *App) catchUpTicketHistory(ctx context.Context, read *ticketWorkRead) er
 		return err
 	}
 	errs := make([]error, len(sources))
-	runBounded(len(sources), prListReadConcurrency, func(i int) {
+	runBounded(len(sources), forgeapp.PRListReadConcurrency, func(i int) {
 		errs[i] = a.readForgeHistorySource(ctx, sources[i].ID, forgeHistoryStale)
 	})
 	if ctx.Err() != nil {

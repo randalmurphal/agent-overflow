@@ -24,7 +24,7 @@ func TestAPullRequestRowCarriesTheTicketsItNames(t *testing.T) {
 	f.subscribe(t, ctx)
 	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return slices.Contains(e.Changed, "10101") })
 
-	f.a.prUpdates.interval = time.Hour
+	setForgeInterval(f.a, time.Hour)
 	fake := newPRListFake(t, f.a)
 	fake.set(func(pf *prListFake) {
 		pf.projects = pf.projects[:1]
@@ -55,14 +55,10 @@ func TestAPullRequestRowCarriesTheTicketsItNames(t *testing.T) {
 	}
 
 	// The prefetch lands a read as the pump's tick does.
-	if n, err := f.a.prefetchPRList(context.Background()); err != nil || n != 1 {
+	if n, err := f.a.forgeService().PrefetchPRList(context.Background()); err != nil || n != 1 {
 		t.Fatalf("prefetch = %d, %v", n, err)
 	}
-	stored, _, err := f.a.storedPRLists()
-	if err != nil {
-		t.Fatal(err)
-	}
-	check("the prefetched", stored[prListRepoA.Key()].Rows)
+	check("the prefetched", storedPRLists(t, f.a)[prListRepoA.Key()].Rows)
 
 	events := capturePRList(t, f.a)
 	subscribePRList(t, f.a)

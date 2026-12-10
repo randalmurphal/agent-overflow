@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -21,28 +21,30 @@ import (
 // log limit of 100 MB at under 1 MB/s.
 const ciLogAttemptTimeout = 2 * time.Minute
 
-// errCIJobLogUnpublished answers a person's request for a log the forge
+// ErrCIJobLogUnpublished answers a person's request for a log the forge
 // answered 404 for: the job has not started, or the forge has not
 // published its log yet.
-var errCIJobLogUnpublished = errors.New("the forge has not published this job's log yet")
+var ErrCIJobLogUnpublished = errors.New("the forge has not published this job's log yet")
 
-// errCILogNotDownloaded answers a read of a log the cache does not hold:
+// ErrCILogNotDownloaded answers a read of a log the cache does not hold:
 // nobody followed the job, or the cache dropped it.
-var errCILogNotDownloaded = errors.New("this job's log is not downloaded; refresh to download it")
+var ErrCILogNotDownloaded = errors.New("this job's log is not downloaded; refresh to download it")
 
-// ciLogs is the CI job log cache under <data dir>/ci-logs/cache, opened on
+// CILogs is the CI job log cache under <data dir>/ci-logs/cache, opened on
 // first use. Saved logs are written beside it, in ci-logs.
-func (a *App) ciLogs() (*cilog.Store, error) {
-	if a.configDir == "" {
+func (s *Service) CILogs() (*cilog.Store, error) {
+	dir := s.deps.CILogDir()
+	if dir == "" {
 		return nil, errors.New("app data directory is not initialised")
 	}
-	a.ciLogOnce.Do(func() {
-		a.ciLogStore = cilog.Open(filepath.Join(a.configDir, "ci-logs", "cache"), cilog.CacheBytes, log.Printf)
+	s.ciLogOnce.Do(func() {
+		s.ciLogStore = cilog.Open(filepath.Join(dir, "cache"), cilog.CacheBytes, log.Printf)
 	})
-	return a.ciLogStore, nil
+	return s.ciLogStore, nil
 }
 
-func ciLogKey(repo gitops.RepoReference, jobID string) cilog.Key {
+// CILogKey is the CI log cache's key of a repository's job.
+func CILogKey(repo gitops.RepoReference, jobID string) cilog.Key {
 	return cilog.Key{Forge: repo.Forge, Host: repo.Host, Project: repo.Project(), JobID: jobID}
 }
 
@@ -64,15 +66,15 @@ func ciLogJob(job *gitops.CIJob) cilog.Job {
 }
 
 // ciLogSource downloads one job's log from its forge for the cache.
-func (a *App) ciLogSource(repo gitops.RepoReference, jobID string) cilog.Source {
+func (s *Service) ciLogSource(repo gitops.RepoReference, jobID string) cilog.Source {
 	return func(ctx context.Context, req cilog.Request, begin func(cilog.Start) (io.Writer, error)) (bool, error) {
 		forgeReq := gitops.CIJobLogRequest{JobID: jobID, ETag: req.ETag, From: req.From, Timeout: ciLogAttemptTimeout}
 		start := func(st gitops.CIJobLogStart) (io.Writer, error) {
 			return begin(cilog.Start{Status: st.Status, ETag: st.ETag, Offset: st.Offset})
 		}
-		stream := a.gitCore().StreamCIJobLog
-		if a.prUpdates.ciLogStreamFn != nil {
-			stream = a.prUpdates.ciLogStreamFn
+		stream := s.git().StreamCIJobLog
+		if s.ciLogStreamFn != nil {
+			stream = s.ciLogStreamFn
 		}
 		notModified, err := stream(ctx, repo, forgeReq, start)
 		if errors.Is(err, gitops.ErrCIJobLogRangeUnsatisfiable) {
@@ -82,20 +84,20 @@ func (a *App) ciLogSource(repo gitops.RepoReference, jobID string) cilog.Source 
 	}
 }
 
-// downloadCILog brings a job's log into the cache for a person's request,
+// DownloadCILog brings a job's log into the cache for a person's request,
 // resuming each download the forge cuts off. Every resumed attempt carried
 // the download further (a cut that made no progress is Fetch's error), so
 // the loop ends with the log, a failure or the caller's cancellation.
-func (a *App) downloadCILog(ctx context.Context, store *cilog.Store, repo gitops.RepoReference, jobID string) error {
-	key := ciLogKey(repo, jobID)
+func (s *Service) DownloadCILog(ctx context.Context, store *cilog.Store, repo gitops.RepoReference, jobID string) error {
+	key := CILogKey(repo, jobID)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		result, err := store.Fetch(ctx, key, a.ciLogSource(repo, jobID))
+		result, err := store.Fetch(ctx, key, s.ciLogSource(repo, jobID))
 		switch {
 		case errors.Is(err, gitops.ErrCIJobLogNotFound):
-			return errCIJobLogUnpublished
+			return ErrCIJobLogUnpublished
 		case err != nil:
 			return err
 		case !result.Partial:

@@ -477,7 +477,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 		record("close gitwatch manager", nil)
 	}
 
-	a.closePRUpdatePumps()
+	a.forgeService().Close()
 	record("close PR update subscriptions", nil)
 	a.closeBackgroundTaskTailer()
 	record("close background task output tails", nil)

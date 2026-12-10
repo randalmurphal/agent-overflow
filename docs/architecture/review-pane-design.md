@@ -178,7 +178,7 @@ polling.
   pending (`openPrLookupPending`) and carries the branch's last known PR,
   which the pane loads; with none, it waits on the lookup rather than
   reading empty PR fields as "no PR". No background polling in v1.
-- **CI rides the same pump** (`internal/app/app_forge_ci.go`). The pump
+- **CI rides the same pump** (`internal/forgeapp/pr_ci.go`). The pump
   reads the head pipeline on start and re-reads it only while something
   can change: every 10s while a job is queued or running, every 5s while
   a followed job is live on a forge that streams its log (GitLab) or a

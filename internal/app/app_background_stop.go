@@ -327,14 +327,6 @@ func runBounded(n, limit int, fn func(int)) {
 	wg.Wait()
 }
 
-// startBounded runs runBounded on its own goroutine and returns the func
-// that joins it, for a caller that consumes fn's results as they arrive.
-func startBounded(n, limit int, fn func(int)) (join func()) {
-	var wg sync.WaitGroup
-	wg.Go(func() { runBounded(n, limit, fn) })
-	return wg.Wait
-}
-
 // distinctLaunchIDs trims, drops blank and dedupes ids, keeping order.
 func distinctLaunchIDs(ids []string) []string {
 	out := make([]string, 0, len(ids))

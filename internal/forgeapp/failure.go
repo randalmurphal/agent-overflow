@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -18,24 +18,24 @@ import (
 // so a pane chooses its surface without reading the text. See
 // docs/architecture/forge-transport.md#failure-presentation.
 const (
-	// forgeFailureTransient is a forge the next attempt may reach: dial,
+	// FailureTransient is a forge the next attempt may reach: dial,
 	// DNS, TLS, a timeout.
-	forgeFailureTransient = "transient"
-	// forgeFailureRateLimited is a pool the forge (or the transport's
+	FailureTransient = "transient"
+	// FailureRateLimited is a pool the forge (or the transport's
 	// reserve) refuses until ResumeAt.
-	forgeFailureRateLimited = "rate_limited"
-	// forgeFailureSetup is a login the user fixes outside the app: the CLI
+	FailureRateLimited = "rate_limited"
+	// FailureSetup is a login the user fixes outside the app: the CLI
 	// is missing or has no token for the host.
-	forgeFailureSetup = "setup"
-	// forgeFailureForbidden is a forge that refused the login: a token
+	FailureSetup = "setup"
+	// FailureForbidden is a forge that refused the login: a token
 	// without the scope, not authorized for single sign-on or refused by
 	// an organization's policy, a GitHub GraphQL FORBIDDEN or
 	// INSUFFICIENT_SCOPES answer, or no access to the project. The wire
 	// carries the sentence naming which (git.ExplainForgeError).
-	forgeFailureForbidden = "forbidden"
-	// forgeFailureForge is every other forge answer: a status, a GraphQL
+	FailureForbidden = "forbidden"
+	// FailureForge is every other forge answer: a status, a GraphQL
 	// error, a body the app could not read.
-	forgeFailureForge = "forge"
+	FailureForge = "forge"
 )
 
 // prUpdateStaggerMax bounds the random delay a pump adds to a rate limit's
@@ -55,15 +55,15 @@ func classifyForgeFailure(err error) (kind string, reserve bool, until time.Time
 	var graphQL *forgeapi.GraphQLError
 	switch {
 	case errors.As(err, &limited):
-		return forgeFailureRateLimited, limited.Reserve, limited.Until
+		return FailureRateLimited, limited.Reserve, limited.Until
 	case errors.As(err, &setup):
-		return forgeFailureSetup, false, time.Time{}
+		return FailureSetup, false, time.Time{}
 	case errors.As(err, &forbidden), errors.As(err, &graphQL) && graphQL.Forbidden():
-		return forgeFailureForbidden, false, time.Time{}
+		return FailureForbidden, false, time.Time{}
 	case errors.As(err, &transient), errors.Is(err, context.DeadlineExceeded):
-		return forgeFailureTransient, false, time.Time{}
+		return FailureTransient, false, time.Time{}
 	}
-	return forgeFailureForge, false, time.Time{}
+	return FailureForge, false, time.Time{}
 }
 
 // prForgeFailure is one failed forge read as the PR pump holds it. The
@@ -109,14 +109,14 @@ type ForgeErrorDetail struct {
 func (f prForgeFailure) failing() bool { return f.key != "" }
 
 // rateLimited reports whether the failure holds its poller until release.
-func (f prForgeFailure) rateLimited() bool { return f.kind == forgeFailureRateLimited }
+func (f prForgeFailure) rateLimited() bool { return f.kind == FailureRateLimited }
 
 // newPRForgeFailure classifies err, from a read of pr, and mints its wire
 // summary: the correlation summary, or for a setup or forbidden failure
 // the sentence naming the login to fix (git.ExplainForgeError), which
 // carries no forge text.
-func (a *App) newPRForgeFailure(pr gitops.PRReference, err error) prForgeFailure {
-	return a.newForgeFailure(err, "pull request read", prUpdateErrorMessage, func(err error) error {
+func (s *Service) newPRForgeFailure(pr gitops.PRReference, err error) prForgeFailure {
+	return s.newForgeFailure(err, "pull request read", prUpdateErrorMessage, func(err error) error {
 		return gitops.ExplainForgeError(pr, gitops.ActionRead, err)
 	})
 }
@@ -125,10 +125,31 @@ func (a *App) newPRForgeFailure(pr gitops.PRReference, err error) prForgeFailure
 // repository (its PR list, a pipeline of it): the setup and forbidden
 // sentences name the project, and every other kind reads as a failed
 // refresh of the repository.
-func (a *App) newRepoForgeFailure(repo gitops.RepoReference, err error) prForgeFailure {
-	return a.newForgeFailure(err, "repository read", repoRefreshErrorMessage, func(err error) error {
+func (s *Service) newRepoForgeFailure(repo gitops.RepoReference, err error) prForgeFailure {
+	return s.newForgeFailure(err, "repository read", repoRefreshErrorMessage, func(err error) error {
 		return gitops.ExplainRepoForgeError(repo, gitops.ActionRead, err)
 	})
+}
+
+// Failure is a failed forge read of a whole repository as a caller outside
+// the pumps reports it (RepoFailure): Wire is the caller-safe sentence,
+// Kind its kind, Reserve and ResumeAt a rate limit's fields, Detail the
+// record behind it for "Details", and CorrelationID the id the server log
+// line carries.
+type Failure struct {
+	Wire          string
+	Kind          string
+	Reserve       bool
+	ResumeAt      string
+	CorrelationID string
+	Detail        *ForgeErrorDetail
+}
+
+// RepoFailure classifies a failed read of repo as the PR list words it
+// (newRepoForgeFailure).
+func (s *Service) RepoFailure(repo gitops.RepoReference, err error) Failure {
+	f := s.newRepoForgeFailure(repo, err)
+	return Failure{Wire: f.wire, Kind: f.kind, Reserve: f.reserve, ResumeAt: f.resumeAt, CorrelationID: f.correlationID, Detail: f.detail}
 }
 
 // repoRefreshErrorMessage is the repository read's counterpart of
@@ -142,7 +163,7 @@ func repoRefreshErrorMessage(correlationID string) string {
 // the read in the failure's detail. A list read whose detail errors are
 // all notices (git.PRListNotices) carries their sentences, which name
 // what the rows leave out.
-func (a *App) newForgeFailure(err error, read string, summary func(correlationID string) string, explain func(error) error) prForgeFailure {
+func (s *Service) newForgeFailure(err error, read string, summary func(correlationID string) string, explain func(error) error) prForgeFailure {
 	kind, reserve, until := classifyForgeFailure(err)
 	f := prForgeFailure{key: err.Error(), kind: kind, correlationID: uuid.NewString()}
 	f.wire = summary(f.correlationID)
@@ -152,13 +173,13 @@ func (a *App) newForgeFailure(err error, read string, summary func(correlationID
 		return f
 	}
 	switch kind {
-	case forgeFailureSetup, forgeFailureForbidden:
+	case FailureSetup, FailureForbidden:
 		f.wire = explain(err).Error()
-	case forgeFailureRateLimited:
+	case FailureRateLimited:
 		f.reserve = reserve
 		f.resumeAt = until.UTC().Format(time.RFC3339)
 		f.key = fmt.Sprintf("%s\x00%t\x00%s", kind, reserve, f.resumeAt)
-		f.release = until.Add(a.prUpdateStagger())
+		f.release = until.Add(s.prUpdateStagger())
 	default:
 		// A read the forge adapter refused in its own words (a GitLab below
 		// the supported floor) says that sentence.
@@ -175,9 +196,9 @@ func (a *App) newForgeFailure(err error, read string, summary func(correlationID
 
 // prUpdateStagger is the random 0 to prUpdateStaggerMax a poller adds to a
 // rate limit's resume time.
-func (a *App) prUpdateStagger() time.Duration {
-	if a.prUpdates.staggerFn != nil {
-		return a.prUpdates.staggerFn()
+func (s *Service) prUpdateStagger() time.Duration {
+	if s.staggerFn != nil {
+		return s.staggerFn()
 	}
 	return rand.N(prUpdateStaggerMax)
 }

@@ -74,17 +74,17 @@ var callerConnectionRefusals = map[string]connectionRefusal{
 		call: func(a *App, ctx context.Context) error {
 			return ignoreResult(a.SubscribePRUpdates(ctx, gitops.PRReference{}))
 		},
-		created: func(a *App) bool { return a.prUpdates.pumps != nil || a.prUpdates.handles != nil },
+		created: func(a *App) bool { h := a.forgeService().Holds(); return h.PRPumps+h.PRHandles > 0 },
 	},
 	"SubscribePRList": {
 		call:    func(a *App, ctx context.Context) error { return ignoreResult(a.SubscribePRList(ctx)) },
-		created: func(a *App) bool { return a.prUpdates.list != nil || a.prUpdates.listHandles != nil },
+		created: func(a *App) bool { h := a.forgeService().Holds(); return h.List || h.ListHandles > 0 },
 	},
 	"SubscribePipeline": {
 		call: func(a *App, ctx context.Context) error {
 			return ignoreResult(a.SubscribePipeline(ctx, gitops.RepoReference{}, ""))
 		},
-		created: func(a *App) bool { return a.prUpdates.pipelines != nil || a.prUpdates.pipelineHandles != nil },
+		created: func(a *App) bool { h := a.forgeService().Holds(); return h.Pipelines+h.PipelineHandles > 0 },
 	},
 	"GitStatusSubscribe": {
 		call: func(a *App, ctx context.Context) error {

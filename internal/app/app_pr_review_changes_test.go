@@ -50,7 +50,7 @@ func TestSubmitPRReviewRequestChangesShowsTheStateTheForgeRecorded(t *testing.T)
 			t.Parallel()
 			c := newChangesCase(t, "19.6.0-ee", tc.noChanges)
 			stubPRCIFetch(c.app)
-			c.app.prUpdates.interval = time.Hour
+			setForgeInterval(c.app, time.Hour)
 			events := capturePRUpdates(t, c.app)
 			sub, err := c.app.SubscribePRUpdates(connCtx(t), c.pr)
 			if err != nil {
@@ -58,7 +58,7 @@ func TestSubmitPRReviewRequestChangesShowsTheStateTheForgeRecorded(t *testing.T)
 			}
 			t.Cleanup(func() {
 				_ = c.app.UnsubscribePRUpdates(context.Background(), sub.ID)
-				c.app.prUpdates.wg.Wait()
+				c.app.forgeService().Close()
 			})
 			if got := viewerReviewState(sub.Detail); got == gitops.ReviewerChangesRequested {
 				t.Fatalf("before the submit alice reads %q", got)

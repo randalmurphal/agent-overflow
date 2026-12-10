@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/mdsuggest"
 )
@@ -95,12 +96,12 @@ func TestReactionsUnavailableReachesThePane(t *testing.T) {
 	t.Parallel()
 	app := NewApp()
 	stubPRCIFetch(app)
-	app.prUpdates.interval = 5 * time.Millisecond
+	setForgeInterval(app, 5*time.Millisecond)
 	var sentence atomic.Value
 	sentence.Store("Reactions are not shown: GitLab's reactions could not be read.")
-	app.prUpdates.fetchFn = func(_ context.Context, pr gitops.PRReference) (prUpdateSnapshot, error) {
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head"}, ReactionsUnavailable: sentence.Load().(string)}, nil
-	}
+	app.forgeService().SetFakes(forgeapp.Fakes{Snapshot: func(_ context.Context, pr gitops.PRReference) (forgeapp.PRSnapshot, error) {
+		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head"}, ReactionsUnavailable: sentence.Load().(string)}, nil
+	}})
 	events := capturePRUpdates(t, app)
 	sub, err := app.SubscribePRUpdates(connCtx(t), testPR)
 	if err != nil {
@@ -108,7 +109,7 @@ func TestReactionsUnavailableReachesThePane(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		_ = app.UnsubscribePRUpdates(context.Background(), sub.ID)
-		app.prUpdates.wg.Wait()
+		app.forgeService().Close()
 	})
 	if sub.ReactionsUnavailable != "Reactions are not shown: GitLab's reactions could not be read." {
 		t.Fatalf("subscribe ReactionsUnavailable = %q", sub.ReactionsUnavailable)

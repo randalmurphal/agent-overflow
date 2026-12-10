@@ -16,11 +16,11 @@ import (
 	"agent-overflow/internal/assetwatch"
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/attachment"
-	"agent-overflow/internal/cilog"
 	"agent-overflow/internal/claudeapp"
 	"agent-overflow/internal/codexapp"
 	"agent-overflow/internal/codexthread"
 	"agent-overflow/internal/dictation"
+	"agent-overflow/internal/forgeapp"
 	"agent-overflow/internal/forgeattach"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitapp"
@@ -438,10 +438,6 @@ type App struct {
 	// (step "read", with the read's context) and before a derivative is
 	// made (step "derive").
 	gitBlobHook func(ctx context.Context, step string)
-	// ciLogStore is the CI job log cache (app_ci_logs.go), opened on
-	// first use for the reason forgeAttachCache is lazy.
-	ciLogOnce  sync.Once
-	ciLogStore *cilog.Store
 	// claudeRetentionLogged is the last Claude transcript-retention failure
 	// logged per working directory, so a repeated one is logged once
 	// (app_claude_retention.go).
@@ -607,9 +603,10 @@ type App struct {
 	// sendsPending publishes provider:sends_pending
 	// (`app_sends_pending.go`).
 	sendsPending appSendsPendingState
-	// prUpdates is the PR-scope review-pane polling concern
-	// (`app_pr_updates.go`).
-	prUpdates appPRUpdateState
+	// forge owns the forge pumps, the PR list's stored copy and the CI log
+	// cache (app_forge_application.go), built on first use.
+	forgeOnce sync.Once
+	forge     *forgeapp.Service
 	// prManage runs one PR's management writes one at a time
 	// (app_pr_manage.go).
 	prManage keyedlock.Registry
@@ -1266,10 +1263,6 @@ func NewAppWithVersion(buildVersion string) *App {
 		sessionConfigApplyLocks: keyedlock.New(),
 		turnObservers: appTurnObserverState{
 			byThread: make(map[string]map[uint64]turnObserver),
-		},
-		prUpdates: appPRUpdateState{
-			pumps:   make(map[string]*prUpdatePump),
-			handles: make(map[string]*prUpdateHandle),
 		},
 	}
 	app.providerAccounts = newProviderAccountManager(app)

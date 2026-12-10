@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"context"
@@ -41,7 +41,7 @@ type prListFake struct {
 	projectsGate func(ctx context.Context)
 }
 
-func newPRListFake(t *testing.T, app *App) *prListFake {
+func newPRListFake(t *testing.T, app *testApp) *prListFake {
 	f := &prListFake{
 		projects: []ForgeProject{
 			{ProjectID: "p-a", Name: "Widgets", Path: "/w", Repo: prListRepoA},
@@ -53,8 +53,8 @@ func newPRListFake(t *testing.T, app *App) *prListFake {
 		interactive: map[string][]bool{},
 	}
 	// Registered before any subscription, so it runs after their release.
-	t.Cleanup(app.prUpdates.wg.Wait)
-	app.prUpdates.listProjectsFn = func(ctx context.Context) ([]ForgeProject, error) {
+	t.Cleanup(app.wg.Wait)
+	app.listProjectsFn = func(ctx context.Context) ([]ForgeProject, error) {
 		f.mu.Lock()
 		gate := f.projectsGate
 		f.mu.Unlock()
@@ -65,7 +65,7 @@ func newPRListFake(t *testing.T, app *App) *prListFake {
 		defer f.mu.Unlock()
 		return slices.Clone(f.projects), nil
 	}
-	app.prUpdates.listFetchFn = func(ctx context.Context, repo gitops.RepoReference) ([]gitops.PRListRow, error) {
+	app.listFetchFn = func(ctx context.Context, repo gitops.RepoReference) ([]gitops.PRListRow, error) {
 		f.mu.Lock()
 		gate := f.listGate
 		f.mu.Unlock()
@@ -118,7 +118,7 @@ type prListEvents struct {
 	updates chan PRListSnapshot
 }
 
-func capturePRList(t *testing.T, app *App) prListEvents {
+func capturePRList(t *testing.T, app *testApp) prListEvents {
 	t.Helper()
 	events := prListEvents{updates: make(chan PRListSnapshot, 64)}
 	app.setTestEmitHook(func(name string, data any) {
@@ -169,13 +169,13 @@ func prListProject(t *testing.T, snapshot PRListSnapshot, projectID string) Proj
 	return ProjectPRList{}
 }
 
-func prListPumpLive(app *App) bool {
-	app.prUpdates.mu.Lock()
-	defer app.prUpdates.mu.Unlock()
-	return app.prUpdates.list != nil && !app.prUpdates.list.DeadLocked()
+func prListPumpLive(app *testApp) bool {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return app.list != nil && !app.list.DeadLocked()
 }
 
-func subscribePRList(t *testing.T, app *App) PRListSubscriptionResult {
+func subscribePRList(t *testing.T, app *testApp) PRListSubscriptionResult {
 	t.Helper()
 	sub, err := app.SubscribePRList(connCtx(t))
 	if err != nil {
@@ -189,18 +189,18 @@ func subscribePRList(t *testing.T, app *App) PRListSubscriptionResult {
 	return sub
 }
 
-func prListSnapshotNow(app *App) PRListSnapshot {
-	app.prUpdates.mu.Lock()
-	defer app.prUpdates.mu.Unlock()
-	return app.prUpdates.list.snapshot
+func prListSnapshotNow(app *testApp) PRListSnapshot {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	return app.list.snapshot
 }
 
 // storePRList writes a repository's read into the store as a tick would,
 // readAt ago.
-func storePRList(t *testing.T, app *App, projectID string, repo gitops.RepoReference, rows []gitops.PRListRow, ago time.Duration) {
+func storePRList(t *testing.T, app *testApp, projectID string, repo gitops.RepoReference, rows []gitops.PRListRow, ago time.Duration) {
 	t.Helper()
 	at := time.Now().Add(-ago)
-	encoded, err := json.Marshal(prListReadOf(projectID, "stored", repo, rows, nil, at, ""))
+	encoded, err := json.Marshal(PRListRead(projectID, "stored", repo, rows, nil, at, ""))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +209,7 @@ func storePRList(t *testing.T, app *App, projectID string, repo gitops.RepoRefer
 	}
 }
 
-func storedPRListKeys(t *testing.T, app *App) []string {
+func storedPRListKeys(t *testing.T, app *testApp) []string {
 	t.Helper()
 	records, err := app.store.ListPRListProjects()
 	if err != nil {
@@ -227,7 +227,7 @@ func storedPRListKeys(t *testing.T, app *App) []string {
 func TestPRListSubscribeAnswersFromTheStoreBeforeAnyForgeCall(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	storePRList(t, app, "p-a", prListRepoA, []gitops.PRListRow{prListRow(prListRepoA, 1, func(r *gitops.PRListRow) { r.ViewerReviewState = "unreviewed" })}, 2*time.Hour)
 	release := make(chan struct{})
@@ -301,7 +301,7 @@ func TestPRListSubscribeAnswersFromTheStoreBeforeAnyForgeCall(t *testing.T) {
 	}
 
 	fresh := newTestAppWithStore(t)
-	fresh.prUpdates.interval = time.Hour
+	fresh.interval = time.Hour
 	freshFake := newPRListFake(t, fresh)
 	freshFake.set(func(f *prListFake) { f.projects = f.projects[:1] })
 	storePRList(t, fresh, "p-a", prListRepoA, nil, time.Minute)
@@ -316,7 +316,7 @@ func TestPRListSubscribeAnswersFromTheStoreBeforeAnyForgeCall(t *testing.T) {
 func TestPRListTickPublishesEachProjectAsItLands(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	release := make(chan struct{})
 	// A failed assertion before B's release still releases it, so the
@@ -359,7 +359,7 @@ func TestPRListTickPublishesEachProjectAsItLands(t *testing.T) {
 func TestPRListSubscribeReadsEachRepositoryOnceAndJoinersShareIt(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		// A second clone of the same repository is a second project.
@@ -411,7 +411,7 @@ func TestPRListSubscribeReadsEachRepositoryOnceAndJoinersShareIt(t *testing.T) {
 func TestPRListPumpHoldsNothingAfterTheLastUnsubscribe(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.rows[prListRepoA.Key()] = []gitops.PRListRow{prListRow(prListRepoA, 1, nil)}
@@ -442,16 +442,16 @@ func TestPRListPumpHoldsNothingAfterTheLastUnsubscribe(t *testing.T) {
 	// The refresh's answer is moot: its subscription ends while it runs.
 	go func() { _ = app.RefreshPRList(context.Background(), sub.ID) }()
 	<-inFlight
-	app.prUpdates.mu.Lock()
-	pump := app.prUpdates.list
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	pump := app.list
+	app.mu.Unlock()
 	if err := app.UnsubscribePRList(context.Background(), sub.ID); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-cancelled; !errors.Is(err, context.Canceled) {
 		t.Fatalf("the in-flight read ended with %v, want its cancellation", err)
 	}
-	app.prUpdates.wg.Wait()
+	app.wg.Wait()
 	records, err := app.store.ListPRListProjects()
 	if err != nil {
 		t.Fatal(err)
@@ -462,9 +462,9 @@ func TestPRListPumpHoldsNothingAfterTheLastUnsubscribe(t *testing.T) {
 	if prListPumpLive(app) {
 		t.Fatal("the pump survived its last subscriber")
 	}
-	app.prUpdates.mu.Lock()
-	held := pump.projects != nil || pump.encoded != nil || pump.snapshot.Seq != 0 || pump.forge != nil || app.prUpdates.list != nil
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	held := pump.projects != nil || pump.encoded != nil || pump.snapshot.Seq != 0 || pump.forge != nil || app.list != nil
+	app.mu.Unlock()
 	if held {
 		t.Fatalf("the stopped pump still holds state: projects %v encoded %d bytes snapshot seq %d", pump.projects, len(pump.encoded), pump.snapshot.Seq)
 	}
@@ -481,7 +481,7 @@ func TestPRListPumpHoldsNothingAfterTheLastUnsubscribe(t *testing.T) {
 func TestPRListPausesWhileHiddenAndCatchesUpOnResume(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = 5 * time.Millisecond
+	app.interval = 5 * time.Millisecond
 	fake := newPRListFake(t, app)
 	events := capturePRList(t, app)
 	sub := subscribePRList(t, app)
@@ -518,7 +518,7 @@ func TestPRListPausesWhileHiddenAndCatchesUpOnResume(t *testing.T) {
 func TestPRListDetailFailureListsTheRowsBesideIt(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.rows[prListRepoB.Key()] = []gitops.PRListRow{prListRow(prListRepoB, 2, func(r *gitops.PRListRow) { r.ViewerIsReviewer = true })}
@@ -553,7 +553,7 @@ func TestPRListDetailFailureListsTheRowsBesideIt(t *testing.T) {
 func TestPRListNoticesAreTheProjectsDetail(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	notice := &gitops.PRListNotice{Sentence: "Check states are not shown: GitHub refused them."}
 	fake.set(func(f *prListFake) {
@@ -582,7 +582,7 @@ func TestPRListNoticesAreTheProjectsDetail(t *testing.T) {
 func TestPRListProjectFailureKeepsRowsAndIsolatesProjects(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.rows[prListRepoA.Key()] = []gitops.PRListRow{prListRow(prListRepoA, 1, nil)}
@@ -608,7 +608,7 @@ func TestPRListProjectFailureKeepsRowsAndIsolatesProjects(t *testing.T) {
 	}
 	snapshot = prListSnapshotNow(app)
 	b := prListProject(t, snapshot, "p-b")
-	if b.ErrorKind != forgeFailureTransient || b.Error == "" || len(b.Rows) != 1 || b.Rows[0].Ref.Number != 2 {
+	if b.ErrorKind != FailureTransient || b.Error == "" || len(b.Rows) != 1 || b.Rows[0].Ref.Number != 2 {
 		t.Fatalf("failing project = %+v", b)
 	}
 	if a := prListProject(t, snapshot, "p-a"); a.Error != "" || len(a.Rows) != 2 {
@@ -631,9 +631,9 @@ func TestPRListProjectFailureKeepsRowsAndIsolatesProjects(t *testing.T) {
 	if len(snapshot.Projects) != 1 {
 		t.Fatalf("projects after removal = %+v", snapshot.Projects)
 	}
-	app.prUpdates.mu.Lock()
-	_, kept := app.prUpdates.list.projects[prListRepoB.Key()]
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	_, kept := app.list.projects[prListRepoB.Key()]
+	app.mu.Unlock()
 	if kept {
 		t.Fatal("the removed project's rows were kept")
 	}
@@ -649,7 +649,7 @@ func TestPRListProjectFailureKeepsRowsAndIsolatesProjects(t *testing.T) {
 func TestPRListProjectFailureCarriesItsDetails(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.projects = f.projects[1:]
@@ -670,7 +670,7 @@ func TestPRListProjectFailureCarriesItsDetails(t *testing.T) {
 	}
 	snapshot := prListSnapshotNow(app)
 	b := prListProject(t, snapshot, "p-b")
-	if b.ErrorKind != forgeFailureForbidden || b.ErrorDetails == nil || len(b.Rows) != 1 {
+	if b.ErrorKind != FailureForbidden || b.ErrorDetails == nil || len(b.Rows) != 1 {
 		t.Fatalf("failing project = %+v", b)
 	}
 	detail := *b.ErrorDetails
@@ -706,7 +706,7 @@ func TestPRListProjectFailureCarriesItsDetails(t *testing.T) {
 func TestPRListReportsAProjectWhoseOriginFailed(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	repoC := gitops.RepoReference{Forge: "github", Host: "github.com", Namespace: "acme", Repo: "broken"}
 	storePRList(t, app, "p-c", repoC, []gitops.PRListRow{prListRow(repoC, 5, nil)}, time.Hour)
@@ -717,7 +717,7 @@ func TestPRListReportsAProjectWhoseOriginFailed(t *testing.T) {
 	sub := subscribePRList(t, app)
 	for _, snapshot := range []PRListSnapshot{sub.Snapshot, awaitPRListRead(t, events)} {
 		c := prListProject(t, snapshot, "p-c")
-		if c.Error != "origin unreadable" || c.ErrorKind != forgeFailureForge || len(c.Rows) != 1 || c.Repo != repoC {
+		if c.Error != "origin unreadable" || c.ErrorKind != FailureForge || len(c.Rows) != 1 || c.Repo != repoC {
 			t.Fatalf("project = %+v", c)
 		}
 	}
@@ -736,7 +736,7 @@ func TestPRListReportsAProjectWhoseOriginFailed(t *testing.T) {
 func TestPRListPrefetchWritesTheStoreAndSkipsWhenFresh(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.rows[prListRepoA.Key()] = []gitops.PRListRow{prListRow(prListRepoA, 1, func(r *gitops.PRListRow) { r.ViewerReviewState = "unreviewed" })}
@@ -744,7 +744,7 @@ func TestPRListPrefetchWritesTheStoreAndSkipsWhenFresh(t *testing.T) {
 	})
 	gone := gitops.RepoReference{Forge: "github", Host: "github.com", Namespace: "acme", Repo: "gone"}
 	storePRList(t, app, "p-gone", gone, nil, 2*time.Hour)
-	stored, err := app.prefetchPRList(context.Background())
+	stored, err := app.PrefetchPRList(context.Background())
 	if err != nil || stored != 2 {
 		t.Fatalf("prefetch = %d, %v", stored, err)
 	}
@@ -756,45 +756,22 @@ func TestPRListPrefetchWritesTheStoreAndSkipsWhenFresh(t *testing.T) {
 			t.Errorf("prefetch admission = %v, want background", f.interactive[prListRepoA.Key()])
 		}
 	})
-	if prListPumpLive(app) || app.prUpdates.list != nil {
+	if prListPumpLive(app) || app.list != nil {
 		t.Fatal("the prefetch left a pump")
 	}
-	if got, err := app.prefetchPRList(context.Background()); err != nil || got != 0 || fake.listCount(prListRepoA) != 1 {
+	if got, err := app.PrefetchPRList(context.Background()); err != nil || got != 0 || fake.listCount(prListRepoA) != 1 {
 		t.Fatalf("a prefetch over a fresh copy = %d, %v, reads %d", got, err, fake.listCount(prListRepoA))
 	}
 
 	live := newTestAppWithStore(t)
-	live.prUpdates.interval = time.Hour
+	live.interval = time.Hour
 	liveFake := newPRListFake(t, live)
 	hold := make(chan struct{})
 	liveFake.set(func(f *prListFake) { f.listGate = func(context.Context, gitops.RepoReference) { <-hold } })
 	subscribePRList(t, live)
 	t.Cleanup(func() { close(hold) })
-	if got, err := live.prefetchPRList(context.Background()); err != nil || got != 0 {
+	if got, err := live.PrefetchPRList(context.Background()); err != nil || got != 0 {
 		t.Fatalf("a prefetch beside a live pump = %d, %v", got, err)
-	}
-}
-
-// prListConnectionTie is SubscribePRList's row of connectionTieChecks: a
-// handle on the list pump, released by any caller.
-func prListConnectionTie(t *testing.T) connectionTie {
-	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
-	newPRListFake(t, app)
-	t.Cleanup(app.closePRUpdatePumps)
-	return connectionTie{
-		open: func(ctx context.Context) (string, error) {
-			sub, err := app.SubscribePRList(ctx)
-			return sub.ID, err
-		},
-		held: func() int {
-			app.prUpdates.mu.Lock()
-			defer app.prUpdates.mu.Unlock()
-			return len(app.prUpdates.listHandles)
-		},
-		release:   app.UnsubscribePRList,
-		anyCaller: true,
-		key:       prListCleanupKey,
 	}
 }
 
@@ -803,7 +780,7 @@ func prListConnectionTie(t *testing.T) connectionTie {
 func TestSubscribePRListThatFailsItsStoredReadLeavesNothingTied(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	newPRListFake(t, app)
 	t.Cleanup(app.closePRUpdatePumps)
 	conn, state := newTestConnection(t, transport.ConnPrincipal{})
@@ -815,15 +792,15 @@ func TestSubscribePRListThatFailsItsStoredReadLeavesNothingTied(t *testing.T) {
 	var once sync.Once
 	var taken []string
 	tiedDuringRead := false
-	projects := app.prUpdates.listProjectsFn
-	app.prUpdates.listProjectsFn = func(ctx context.Context) ([]ForgeProject, error) {
+	projects := app.listProjectsFn
+	app.listProjectsFn = func(ctx context.Context) ([]ForgeProject, error) {
 		once.Do(func() {
-			app.prUpdates.mu.Lock()
-			for id := range app.prUpdates.listHandles {
+			app.mu.Lock()
+			for id := range app.listHandles {
 				taken = append(taken, id)
 			}
-			app.prUpdates.mu.Unlock()
-			tiedDuringRead = len(taken) == 1 && state.Bound(prListCleanupKey(taken[0]))
+			app.mu.Unlock()
+			tiedDuringRead = len(taken) == 1 && state.Bound(PRListCleanupKey(taken[0]))
 			cancel()
 		})
 		return projects(ctx)
@@ -839,13 +816,13 @@ func TestSubscribePRListThatFailsItsStoredReadLeavesNothingTied(t *testing.T) {
 	if !tiedDuringRead {
 		t.Fatal("the handle was not tied to its connection while its stored read ran")
 	}
-	app.prUpdates.mu.Lock()
-	handles := len(app.prUpdates.listHandles)
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	handles := len(app.listHandles)
+	app.mu.Unlock()
 	if handles != 0 {
 		t.Fatalf("the failed subscribe left %d handles", handles)
 	}
-	if state.Bound(prListCleanupKey(taken[0])) {
+	if state.Bound(PRListCleanupKey(taken[0])) {
 		t.Fatal("the failed subscribe left its release bound on its connection")
 	}
 }
@@ -857,7 +834,7 @@ func TestSubscribePRListThatFailsItsStoredReadLeavesNothingTied(t *testing.T) {
 func TestPRListPrefetchLosesTheStoredCopyToAPumpThatStarted(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	held, release := make(chan struct{}), make(chan struct{})
 	reads := 0
@@ -882,7 +859,7 @@ func TestPRListPrefetchLosesTheStoredCopyToAPumpThatStarted(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		stored, err := app.prefetchPRList(context.Background())
+		stored, err := app.PrefetchPRList(context.Background())
 		done <- result{stored, err}
 	}()
 	<-held
@@ -918,7 +895,7 @@ func TestPRListPrefetchLosesTheStoredCopyToAPumpThatStarted(t *testing.T) {
 func TestPRListPruneDeletesARemovedRepositoryEvenWhenEveryReadFails(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.rows[prListRepoA.Key()] = []gitops.PRListRow{prListRow(prListRepoA, 1, func(r *gitops.PRListRow) { r.ViewerReviewState = "unreviewed" })}
@@ -946,10 +923,10 @@ func TestPRListPruneDeletesARemovedRepositoryEvenWhenEveryReadFails(t *testing.T
 func TestPRListPrefetchReadsOnlyTheStaleOrMissingRepositories(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	storePRList(t, app, "p-a", prListRepoA, nil, time.Minute)
-	stored, err := app.prefetchPRList(context.Background())
+	stored, err := app.PrefetchPRList(context.Background())
 	if err != nil || stored != 1 {
 		t.Fatalf("prefetch = %d, %v; want the missing one stored", stored, err)
 	}
@@ -965,7 +942,7 @@ func TestPRListPrefetchReadsOnlyTheStaleOrMissingRepositories(t *testing.T) {
 func TestPRListStoppedPumpLosesTheCopyToAPrefetch(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.projects = f.projects[:1]
@@ -976,7 +953,7 @@ func TestPRListStoppedPumpLosesTheCopyToAPrefetch(t *testing.T) {
 	changes, inPrefetch := 0, false
 	// Runs on the pump's goroutine: its first change is the prune, its
 	// second the prepared read's write, before it takes the store lock.
-	app.prUpdates.listStoreHook = func(stage string) {
+	app.listStoreHook = func(stage string) {
 		if stage != "enter" || inPrefetch {
 			return
 		}
@@ -986,7 +963,7 @@ func TestPRListStoppedPumpLosesTheCopyToAPrefetch(t *testing.T) {
 		app.unsubscribePRList(<-ids)
 		fake.set(func(f *prListFake) { f.rows[prListRepoA.Key()] = []gitops.PRListRow{prListRow(prListRepoA, 2, nil)} })
 		inPrefetch = true
-		stored, err := app.prefetchPRList(context.Background())
+		stored, err := app.PrefetchPRList(context.Background())
 		inPrefetch = false
 		if err != nil {
 			t.Errorf("prefetch: %v", err)
@@ -1006,7 +983,7 @@ func TestPRListStoppedPumpLosesTheCopyToAPrefetch(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the pump never reached its write")
 	}
-	app.prUpdates.wg.Wait()
+	app.wg.Wait()
 	lists, _, err := app.storedPRLists()
 	if err != nil {
 		t.Fatal(err)
@@ -1021,7 +998,7 @@ func TestPRListStoppedPumpLosesTheCopyToAPrefetch(t *testing.T) {
 func TestPRListStoppedPumpStoresNothing(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.projects = f.projects[:1]
@@ -1032,7 +1009,7 @@ func TestPRListStoppedPumpStoresNothing(t *testing.T) {
 	changes := 0
 	// The pump's first change is its prune, its second the prepared
 	// read's write, before it takes the store lock.
-	app.prUpdates.listStoreHook = func(stage string) {
+	app.listStoreHook = func(stage string) {
 		if stage != "enter" {
 			return
 		}
@@ -1051,7 +1028,7 @@ func TestPRListStoppedPumpStoresNothing(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the pump never reached its write")
 	}
-	app.prUpdates.wg.Wait()
+	app.wg.Wait()
 	lists, _, err := app.storedPRLists()
 	if err != nil {
 		t.Fatal(err)
@@ -1067,7 +1044,7 @@ func TestPRListStoppedPumpStoresNothing(t *testing.T) {
 func TestPRListUnchangedTickRefreshesStoredReadAtWithoutPublishing(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	fake.set(func(f *prListFake) {
 		f.projects = f.projects[:1]
@@ -1120,7 +1097,7 @@ func TestPRListUnchangedTickRefreshesStoredReadAtWithoutPublishing(t *testing.T)
 func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	app.prUpdates.interval = time.Hour
+	app.interval = time.Hour
 	fake := newPRListFake(t, app)
 	type heldRead struct {
 		at      time.Time
@@ -1175,7 +1152,7 @@ func TestPRListStoresEachReadAtItsRequestsStart(t *testing.T) {
 	}
 	prefetched := make(chan error, 1)
 	go func() {
-		_, err := app.prefetchPRList(context.Background())
+		_, err := app.PrefetchPRList(context.Background())
 		prefetched <- err
 	}()
 	entered := landRead(prefetched)

@@ -13,18 +13,19 @@ import (
 // interactiveForgeCalls names the forge call each user-initiated path makes
 // and the owner it reaches it through; an empty owner is a method on a. The forge transport ranks a call marked
 // with forgeapi.WithInteractive ahead of background polls, so a path that drops
-// the mark makes the user wait behind the pump. The pump's own marking is
-// covered by TestPRPumpMarksOnlyRequestedPollsInteractive.
+// the mark makes the user wait behind the pump. The pumps' own marking,
+// a subscribe's first fetch included, is covered in internal/forgeapp by
+// TestPRPumpMarksOnlyRequestedPollsInteractive and
+// TestSubscribePRUpdatesMarksOnlyTheFirstFetchInteractive.
 var interactiveForgeCalls = map[string]struct{ owner, call string }{
 	"GetPRDetail":            {"gitCore", "GetPRDetail"},
 	"ListPRReviewThreads":    {"gitCore", "ListReviewThreads"},
 	"submitPRReviewLocked":   {"gitCore", "SubmitReview"},
 	"ReplyToPRThread":        {"gitCore", "ReplyToThread"},
 	"SetPRThreadResolved":    {"gitCore", "SetThreadResolved"},
-	"SavePRCIJobLog":         {"", "downloadCILog"},
+	"SavePRCIJobLog":         {"forgeService", "DownloadCILog"},
 	"resolveForgeAttachment": {"gitCore", "FetchAttachment"},
 	"GitCreatePR":            {"gitApplication", "CreatePR"},
-	"SubscribePRUpdates":     {"", "fetchPRUpdateSnapshot"},
 }
 
 func TestUserForgeCallsAreMarkedInteractive(t *testing.T) {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"io"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 )
 
@@ -149,7 +151,7 @@ func TestSavePRCIJobLogNamesAnUnpublishedLog(t *testing.T) {
 
 	pr := gitops.PRReference{Forge: "github", Host: "github.com", Namespace: "acme", Repo: "widgets", Number: 7}
 	_, err := app.SavePRCIJobLog(t.Context(), pr.Repository(), "901", "build")
-	if !errors.Is(err, errCIJobLogUnpublished) {
+	if !errors.Is(err, forgeapp.ErrCIJobLogUnpublished) {
 		t.Fatalf("SavePRCIJobLog error = %v, want the unpublished-log answer", err)
 	}
 	if got := savedLogs(t, app); len(got) != 0 {
@@ -248,7 +250,7 @@ func TestSavePRCIJobLogSectionWritesTheSection(t *testing.T) {
 	sub := f.subscribe(t)
 	awaitCIEvent(t, f.ciEvents, "pipeline frame")
 	pr := testPR
-	if _, err := f.app.SavePRCIJobLogSection(pr.Repository(), "901", "build", "step:2"); !errors.Is(err, errCILogNotDownloaded) {
+	if _, err := f.app.SavePRCIJobLogSection(pr.Repository(), "901", "build", "step:2"); !errors.Is(err, forgeapp.ErrCILogNotDownloaded) {
 		t.Fatalf("section of a log not downloaded = %v", err)
 	}
 	result, err := f.app.SetPRCILogFollows(t.Context(), sub.ID, []string{"901"})
@@ -292,5 +294,63 @@ func TestSavePRCIJobLogSectionWritesTheSection(t *testing.T) {
 	}
 	if got := savedLogs(t, f.app); !slices.Equal(got, []string{filepath.Base(path)}) {
 		t.Fatalf("ci-logs holds %v, want only the saved section", got)
+	}
+}
+
+// GetPRCILogLines validates its window inside the method and bounds each
+// reply by lines and by bytes.
+func TestGetPRCILogLinesIsBounded(t *testing.T) {
+	t.Parallel()
+	f := newPRCIFixture(t, true)
+	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "7", Name: "unit", Status: gitops.CIStatusSuccess, LogsAvailable: true}), nil)
+	// 3000 lines of 1 KB: past both bounds.
+	line := strings.Repeat("y", 1023)
+	f.setLog("7", strings.Repeat(line+"\n", 3000), nil)
+	sub := f.subscribe(t)
+	awaitCIEvent(t, f.ciEvents, "pipeline frame")
+	if _, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"7"}); err != nil {
+		t.Fatalf("SetPRCILogFollows: %v", err)
+	}
+	window, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 100, maxCILogLinesPerRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytes := 0
+	for _, l := range window.Lines {
+		bytes += len(l)
+	}
+	if window.From != 100 || window.TotalLines != 3000 || len(window.Lines) == 0 || bytes > maxCILogBytesPerRead || len(window.Lines) != maxCILogBytesPerRead/len(line) {
+		t.Fatalf("window from %d: %d lines, %d bytes of %d lines", window.From, len(window.Lines), bytes, window.TotalLines)
+	}
+	if window, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 2990, 50); err != nil || len(window.Lines) != 10 {
+		t.Fatalf("window at the end = %d lines, %v", len(window.Lines), err)
+	}
+	if window, err := f.app.GetPRCILogLines(testPR.Repository(), "7", 3000, 5); err != nil || len(window.Lines) != 0 || window.Lines == nil {
+		t.Fatalf("window past the end = %+v, %v", window.Lines, err)
+	}
+	// A line past the line bound is shown clipped, and listed.
+	f.publish(pipelineWith(gitops.CIStatusSuccess, gitops.CIJob{ID: "8", Name: "build", Status: gitops.CIStatusSuccess, LogsAvailable: true}), nil)
+	f.setLog("8", "before\n"+strings.Repeat("z", 3*maxCILogLineBytes)+"\nafter\n", nil)
+	if _, err := f.app.SetPRCILogFollows(context.Background(), sub.ID, []string{"8"}); err != nil {
+		t.Fatalf("SetPRCILogFollows: %v", err)
+	}
+	long, err := f.app.GetPRCILogLines(testPR.Repository(), "8", 0, 3)
+	if err != nil || len(long.Lines) != 3 || len(long.Lines[1]) != maxCILogLineBytes || !slices.Equal(long.Clipped, []int{1}) || long.Lines[2] != "after" {
+		t.Fatalf("long line read = %d lines, clipped %v, %v", len(long.Lines), long.Clipped, err)
+	}
+	for _, bad := range []struct {
+		pr          gitops.PRReference
+		job         string
+		from, count int
+	}{
+		{testPR, "7", -1, 1},
+		{testPR, "7", 0, 0},
+		{testPR, "7", 0, maxCILogLinesPerRead + 1},
+		{testPR, "7; rm", 0, 1},
+		{gitops.PRReference{Forge: "github"}, "7", 0, 1},
+	} {
+		if _, err := f.app.GetPRCILogLines(bad.pr.Repository(), bad.job, bad.from, bad.count); err == nil {
+			t.Fatalf("GetPRCILogLines(%+v, %q, %d, %d) was accepted", bad.pr, bad.job, bad.from, bad.count)
+		}
 	}
 }

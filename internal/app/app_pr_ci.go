@@ -13,42 +13,9 @@ import (
 
 	"agent-overflow/internal/cilog"
 	"agent-overflow/internal/forgeapi"
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 )
-
-// PRCILogState is one followed job's log as the pump currently holds it:
-// the index of the version in the CI log cache, never its text, which
-// GetPRCILogLines reads a window at a time. A reader holding lines of
-// version Version-1 keeps the first StableLines of them and reads the rest
-// again; lines of any other version are read again. Sections are the
-// job's rows (GitHub steps, GitLab sections) with their line ranges; a
-// GitHub job's steps are listed before its log exists. Available is false
-// while the forge cannot serve the log: it has not published it yet
-// (GitHub answers 404 until the job's log blob exists, in practice once
-// the job completed); the version held from before, if any, stays
-// readable. Downloading is a download the forge cut off, resumed on the
-// next poll. Error is the caller-safe summary of the last failure, with
-// its kind fields (see PRUpdatedEvent).
-type PRCILogState struct {
-	Version     uint64          `json:"version"`
-	TotalLines  int             `json:"totalLines"`
-	TotalBytes  int64           `json:"totalBytes"`
-	StableLines int             `json:"stableLines"`
-	Sections    []cilog.Section `json:"sections"`
-	Available   bool            `json:"available"`
-	Downloading bool            `json:"downloading"`
-	Error       string          `json:"error"`
-	ErrorKind   string          `json:"errorKind"`
-	Reserve     bool            `json:"reserve"`
-	ResumeAt    string          `json:"resumeAt"`
-	Seq         uint64          `json:"seq"`
-}
-
-// PRCILogFollowResult answers SetPRCILogFollows with the current state of
-// every job the call asked to follow, keyed by job id.
-type PRCILogFollowResult struct {
-	Logs map[string]PRCILogState `json:"logs"`
-}
 
 // SetPRCILogFollows replaces the set of CI job logs one subscription
 // follows. The pump polls every requested job now, so the reply carries
@@ -60,15 +27,7 @@ type PRCILogFollowResult struct {
 //ao:scope git:operate
 //ao:route home
 func (a *App) SetPRCILogFollows(ctx context.Context, subscriptionID string, jobIDs []string) (PRCILogFollowResult, error) {
-	if a.shuttingDown.Load() {
-		return PRCILogFollowResult{}, ErrShuttingDown
-	}
-	for _, jobID := range jobIDs {
-		if err := gitops.ValidateCIJobID(jobID); err != nil {
-			return PRCILogFollowResult{}, err
-		}
-	}
-	return a.setPRCILogFollows(ctx, subscriptionID, jobIDs)
+	return a.forgeService().SetPRCILogFollows(ctx, subscriptionID, jobIDs)
 }
 
 // RefreshPRCI polls a subscribed pull request's pipeline now. The result
@@ -79,10 +38,7 @@ func (a *App) SetPRCILogFollows(ctx context.Context, subscriptionID string, jobI
 //ao:scope git:operate
 //ao:route home
 func (a *App) RefreshPRCI(ctx context.Context, subscriptionID string) error {
-	if a.shuttingDown.Load() {
-		return ErrShuttingDown
-	}
-	return a.refreshPRCI(ctx, subscriptionID)
+	return a.forgeService().RefreshPRCI(ctx, subscriptionID)
 }
 
 // GetPRCILogLines bounds one read of a cached log: enough lines for
@@ -123,13 +79,13 @@ func (a *App) GetPRCILogLines(repo gitops.RepoReference, jobID string, fromLine,
 	if count < 1 || count > maxCILogLinesPerRead {
 		return cilog.Lines{}, fmt.Errorf("CI log read of %d lines is outside 1 to %d", count, maxCILogLinesPerRead)
 	}
-	store, err := a.ciLogs()
+	store, err := a.forgeService().CILogs()
 	if err != nil {
 		return cilog.Lines{}, err
 	}
-	lines, err := store.Lines(ciLogKey(repo, jobID), fromLine, count, maxCILogBytesPerRead, maxCILogLineBytes)
+	lines, err := store.Lines(forgeapp.CILogKey(repo, jobID), fromLine, count, maxCILogBytesPerRead, maxCILogLineBytes)
 	if errors.Is(err, cilog.ErrNoLog) {
-		return cilog.Lines{}, errCILogNotDownloaded
+		return cilog.Lines{}, forgeapp.ErrCILogNotDownloaded
 	}
 	return lines, err
 }
@@ -163,13 +119,13 @@ func (a *App) SearchPRCILog(ctx context.Context, repo gitops.RepoReference, jobI
 	if limit < 1 || limit > maxCILogSearchMatches {
 		return cilog.Search{}, fmt.Errorf("CI log search limit %d is outside 1 to %d", limit, maxCILogSearchMatches)
 	}
-	store, err := a.ciLogs()
+	store, err := a.forgeService().CILogs()
 	if err != nil {
 		return cilog.Search{}, err
 	}
-	found, err := store.Search(ctx, ciLogKey(repo, jobID), query, limit, maxCILogLineBytes)
+	found, err := store.Search(ctx, forgeapp.CILogKey(repo, jobID), query, limit, maxCILogLineBytes)
 	if errors.Is(err, cilog.ErrNoLog) {
-		return cilog.Search{}, errCILogNotDownloaded
+		return cilog.Search{}, forgeapp.ErrCILogNotDownloaded
 	}
 	return found, err
 }
@@ -193,11 +149,11 @@ func (a *App) SavePRCIJobLog(ctx context.Context, repo gitops.RepoReference, job
 	if err := gitops.ValidateCIJobID(jobID); err != nil {
 		return "", err
 	}
-	store, err := a.ciLogs()
+	store, err := a.forgeService().CILogs()
 	if err != nil {
 		return "", err
 	}
-	key := ciLogKey(repo, jobID)
+	key := forgeapp.CILogKey(repo, jobID)
 	store.Pin(key)
 	defer store.Unpin(key)
 	name := ciLogFileName(jobID, jobName)
@@ -207,7 +163,7 @@ func (a *App) SavePRCIJobLog(ctx context.Context, repo gitops.RepoReference, job
 	defer cancel()
 	for attempt := 0; ; attempt++ {
 		if !store.Has(key) {
-			if err := a.downloadCILog(forgeapi.WithInteractive(ctx), store, repo, jobID); err != nil {
+			if err := a.forgeService().DownloadCILog(forgeapi.WithInteractive(ctx), store, repo, jobID); err != nil {
 				return "", budgetError(ctx, err)
 			}
 		}
@@ -246,11 +202,11 @@ func (a *App) SavePRCIJobLogSection(repo gitops.RepoReference, jobID, jobName, s
 	if sectionKey == "" {
 		return "", errors.New("CI log section key is empty")
 	}
-	store, err := a.ciLogs()
+	store, err := a.forgeService().CILogs()
 	if err != nil {
 		return "", err
 	}
-	key := ciLogKey(repo, jobID)
+	key := forgeapp.CILogKey(repo, jobID)
 	var section cilog.Section
 	stem := strings.TrimSuffix(ciLogFileName(jobID, jobName), ".log")
 	// The name comes from the row the copy finds, so the copy goes to a
@@ -272,7 +228,7 @@ func (a *App) SavePRCIJobLogSection(repo gitops.RepoReference, jobID, jobName, s
 		return name + ".log", nil
 	})
 	if errors.Is(err, cilog.ErrNoLog) {
-		return "", errCILogNotDownloaded
+		return "", forgeapp.ErrCILogNotDownloaded
 	}
 	return path, err
 }

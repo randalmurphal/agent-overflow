@@ -272,8 +272,8 @@ func (a *App) lockForgeHistorySource(ctx context.Context, id int64) (func(), err
 }
 
 // forgeHistoryFailureDetail is what a source's FailureDetail holds: the
-// parts of a failed read's failure (newRepoForgeFailure) a Pull requests
-// page project carries beside its sentence and kind.
+// parts of a failed read's failure (forgeapp.Service.RepoFailure) a Pull
+// requests page project carries beside its sentence and kind.
 type forgeHistoryFailureDetail struct {
 	ErrorDetails *ForgeErrorDetail `json:"errorDetails,omitempty"`
 	Reserve      bool              `json:"reserve,omitempty"`
@@ -318,13 +318,13 @@ func (a *App) readForgeHistorySource(ctx context.Context, id int64, due func(sto
 	read := forgeHistoryRead(src, h)
 	read.ReadAt, read.WindowStart = now.UnixMilli(), windowStart.UnixMilli()
 	if readErr != nil {
-		fail := a.newRepoForgeFailure(repo, readErr)
-		log.Printf("forge history: read of %s failed (id: %s): %v", repo.Key(), fail.correlationID, readErr)
-		detail, err := json.Marshal(forgeHistoryFailureDetail{ErrorDetails: fail.detail, Reserve: fail.reserve, ResumeAt: fail.resumeAt})
+		fail := a.forgeService().RepoFailure(repo, readErr)
+		log.Printf("forge history: read of %s failed (id: %s): %v", repo.Key(), fail.CorrelationID, readErr)
+		detail, err := json.Marshal(forgeHistoryFailureDetail{ErrorDetails: fail.Detail, Reserve: fail.Reserve, ResumeAt: fail.ResumeAt})
 		if err != nil {
 			return fmt.Errorf("record the failed read of %s: %w", repo.Key(), err)
 		}
-		read.FailureKind, read.Failure, read.FailureDetail = fail.kind, fail.wire, detail
+		read.FailureKind, read.Failure, read.FailureDetail = fail.Kind, fail.Wire, detail
 	}
 	change, err := a.store.ApplyForgeHistory(read)
 	switch {

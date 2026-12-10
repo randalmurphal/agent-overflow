@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/store"
@@ -264,7 +265,7 @@ func TestTicketWorkShowsAFailedHistoryReadWithoutSearching(t *testing.T) {
 			t.Fatalf("%s problems = %+v; want the history's", name, work.ForgeProblems)
 		}
 		p := work.ForgeProblems[0]
-		if resume, err := time.Parse(time.RFC3339, p.ResumeAt); !p.History || p.ErrorKind != forgeFailureRateLimited || p.ProjectID != f.project ||
+		if resume, err := time.Parse(time.RFC3339, p.ResumeAt); !p.History || p.ErrorKind != forgeapp.FailureRateLimited || p.ProjectID != f.project ||
 			p.Repo.Key() != "github:example/web" || p.ErrorDetails == nil || p.FailedAt == 0 || err != nil || !resume.After(time.Now()) {
 			t.Errorf("%s problem = %+v", name, p)
 		}
@@ -294,7 +295,7 @@ func TestALandedHistoryReadClearsItsFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(work.ForgeProblems) != 1 || !work.ForgeProblems[0].History || work.ForgeProblems[0].ErrorKind != forgeFailureForge || len(work.PullRequests) != 0 {
+	if len(work.ForgeProblems) != 1 || !work.ForgeProblems[0].History || work.ForgeProblems[0].ErrorKind != forgeapp.FailureForge || len(work.PullRequests) != 0 {
 		t.Fatalf("Work after a failed first read = %v, problems %+v; want the failure alone", workPulls(work), work.ForgeProblems)
 	}
 	_, from := f.historyOps(0)

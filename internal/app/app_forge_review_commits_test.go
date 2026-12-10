@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/forgeapp"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/testutil"
 )
@@ -179,19 +180,27 @@ func TestFailedPRReadMakesTheNextUnchangedPollEmit(t *testing.T) {
 	t.Parallel()
 	app := newReviewDiffTestApp(t)
 	stubPRCIFetch(app)
-	app.prUpdates.interval = time.Hour
-	app.prUpdates.fetchFn = func(_ context.Context, got gitops.PRReference) (prUpdateSnapshot, error) {
-		return prUpdateSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: "head-a"}}, nil
-	}
+	setForgeInterval(app, time.Hour)
+	app.forgeService().SetFakes(forgeapp.Fakes{Snapshot: func(_ context.Context, got gitops.PRReference) (forgeapp.PRSnapshot, error) {
+		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: got.Number, HeadSHA: "head-a"}}, nil
+	}})
+	events := capturePRUpdates(t, app)
 	sub, err := app.SubscribePRUpdates(connCtx(t), prRef())
 	if err != nil {
 		t.Fatalf("subscribe: %v", err)
 	}
 	t.Cleanup(func() { _ = app.UnsubscribePRUpdates(context.Background(), sub.ID) })
-	app.prUpdates.mu.Lock()
-	pump := app.prUpdates.pumps[sub.PRKey]
-	app.prUpdates.mu.Unlock()
-	if _, changed := app.pollPRUpdate(pump.Context(), pump); changed {
+	// A refresh is one snapshot poll, and the pump emits before it answers.
+	poll := func() (PRUpdatedEvent, bool) {
+		app.forgeService().RefreshPRSnapshot(context.Background(), prRef())
+		select {
+		case evt := <-events:
+			return evt, true
+		default:
+			return PRUpdatedEvent{}, false
+		}
+	}
+	if _, changed := poll(); changed {
 		t.Fatal("an unchanged poll emitted before any read failed")
 	}
 
@@ -202,11 +211,11 @@ func TestFailedPRReadMakesTheNextUnchangedPollEmit(t *testing.T) {
 		t.Fatal("ListPRCommits succeeded without its base commit")
 	}
 
-	evt, changed := app.pollPRUpdate(pump.Context(), pump)
+	evt, changed := poll()
 	if !changed || evt.Error != "" || evt.Detail.HeadSHA != "head-a" || evt.Seq <= sub.Seq {
 		t.Fatalf("poll after the failed read = %+v changed=%v, want the unchanged snapshot under a new seq", evt, changed)
 	}
-	if _, changed := app.pollPRUpdate(pump.Context(), pump); changed {
+	if _, changed := poll(); changed {
 		t.Fatal("a second unchanged poll emitted; the failure should cue one frame")
 	}
 }

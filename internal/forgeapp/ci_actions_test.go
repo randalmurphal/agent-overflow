@@ -1,13 +1,10 @@
-package app
+package forgeapp
 
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/testutil/waitfor"
@@ -52,22 +48,22 @@ var (
 
 // newCIActionsApp is an App whose git core reads the fake forge seeded
 // with repos, with the pumps' own cadences out of the way.
-func newCIActionsApp(t *testing.T, repos []forgefake.Repo) (*App, *forgefake.Engine) {
+func newCIActionsApp(t *testing.T, repos []forgefake.Repo) (*testApp, *forgefake.Engine) {
 	t.Helper()
 	return newCIActionsAppWith(t, repos, nil)
 }
 
 // newCIActionsAppWith is newCIActionsApp with the fake forge behind wrap,
 // for a test that holds or loses an answer.
-func newCIActionsAppWith(t *testing.T, repos []forgefake.Repo, wrap func(http.Handler) http.Handler, opts ...gitops.CoreOption) (*App, *forgefake.Engine) {
+func newCIActionsAppWith(t *testing.T, repos []forgefake.Repo, wrap func(http.Handler) http.Handler, opts ...gitops.CoreOption) (*testApp, *forgefake.Engine) {
 	t.Helper()
-	app := NewApp()
+	app := newTestApp()
 	// Registered first, so it runs after every subscription's release.
-	t.Cleanup(app.prUpdates.wg.Wait)
+	t.Cleanup(app.wg.Wait)
 	app.configDir = t.TempDir()
-	app.prUpdates.interval = time.Hour
-	app.prUpdates.ciLiveInterval = time.Hour
-	engine := forgefake.New(forgefake.Options{APIToken: mergeForgeToken})
+	app.interval = time.Hour
+	app.ciLiveInterval = time.Hour
+	engine := forgefake.New(forgefake.Options{APIToken: forgeToken})
 	if _, err := engine.Seed(forgefake.Fixture{Repos: repos}); err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +76,12 @@ func newCIActionsAppWith(t *testing.T, repos []forgefake.Repo, wrap func(http.Ha
 }
 
 // waitPRCI waits until a PR subscription's pump has read its pipeline.
-func waitPRCI(t *testing.T, app *App, subscriptionID string) {
+func waitPRCI(t *testing.T, app *testApp, subscriptionID string) {
 	t.Helper()
 	waitfor.Until(t, "the PR pump to read its pipeline", func() bool {
-		app.prUpdates.mu.Lock()
-		defer app.prUpdates.mu.Unlock()
-		return app.prUpdates.handles[subscriptionID].pump.ciKnown
+		app.mu.Lock()
+		defer app.mu.Unlock()
+		return app.handles[subscriptionID].pump.ciKnown
 	})
 }
 
@@ -146,9 +142,9 @@ func TestCIActionsReserveTheRunsTheyReach(t *testing.T) {
 	if err := <-first; err != nil {
 		t.Fatalf("the first action: %v", err)
 	}
-	app.prUpdates.mu.Lock()
-	pending := len(app.prUpdates.ciActions)
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	pending := len(app.ciActions)
+	app.mu.Unlock()
 	if pending != 0 {
 		t.Fatalf("a settled action still reserves %d identities", pending)
 	}
@@ -184,39 +180,15 @@ func TestCIActionUnconfirmedWriteIsFollowed(t *testing.T) {
 		!idAbove(t, retries[0].ID, old.ID) || pipeline.ID == "" || pipeline.ID != sub.Pipeline.ID {
 		t.Fatalf("after the lost answer: seq %d (pump %d), pipeline %+v", result.Seq, seq, pipeline)
 	}
-	app.prUpdates.mu.Lock()
-	acted := app.prUpdates.pipelineHandles[sub.ID].pump.actedAt
-	app.prUpdates.mu.Unlock()
+	app.mu.Lock()
+	acted := app.pipelineHandles[sub.ID].pump.actedAt
+	app.mu.Unlock()
 	if acted.IsZero() {
 		t.Fatal("the phase does not follow the unconfirmed write")
 	}
 }
 
-// A download that finds the artifacts gone clears the flag that offered
-// it: the remembered capability is dropped and the pump polls, with no
-// timer.
-func TestCIArtifactsGoneClearsTheFlag(t *testing.T) {
-	t.Parallel()
-	app, engine := newCIActionsApp(t, ciActionsRepos())
-	sub := subscribeCIPipeline(t, app, ciActionsGitHub, "400")
-	if sub.Pipeline.Actions.Artifacts != gitops.CIActionAllowed {
-		t.Fatalf("artifacts flag = %q", sub.Pipeline.Actions.Artifacts)
-	}
-	repos := ciActionsRepos()
-	repos[0].Pipelines[0].Artifacts[0].Expired = true
-	if _, err := engine.Seed(forgefake.Fixture{Repos: repos[:1]}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := app.SaveCIArtifacts(context.Background(), ciActionsGitHub, gitops.CIArtifactsRequest{RunIDs: []string{"400"}}, "CI"); err == nil {
-		t.Fatal("a download of expired artifacts succeeded")
-	}
-	waitfor.Until(t, "the artifacts flag to clear after the download that found none", func() bool {
-		pipeline, _ := pipelineState(app, sub.ID)
-		return pipeline.Actions.Artifacts == ""
-	})
-}
-
-func subscribeCIPipeline(t *testing.T, app *App, repo gitops.RepoReference, id string) PipelineSubscriptionResult {
+func subscribeCIPipeline(t *testing.T, app *testApp, repo gitops.RepoReference, id string) PipelineSubscriptionResult {
 	t.Helper()
 	sub, err := app.SubscribePipeline(connCtx(t), repo, id)
 	if err != nil || sub.Pipeline == nil {
@@ -228,10 +200,10 @@ func subscribeCIPipeline(t *testing.T, app *App, repo gitops.RepoReference, id s
 
 // pipelineState is the pipeline a subscription's pump holds and its
 // sequence.
-func pipelineState(app *App, subscriptionID string) (gitops.CIPipeline, uint64) {
-	app.prUpdates.mu.Lock()
-	defer app.prUpdates.mu.Unlock()
-	pump := app.prUpdates.pipelineHandles[subscriptionID].pump
+func pipelineState(app *testApp, subscriptionID string) (gitops.CIPipeline, uint64) {
+	app.mu.Lock()
+	defer app.mu.Unlock()
+	pump := app.pipelineHandles[subscriptionID].pump
 	return pump.ci, pump.seq
 }
 
@@ -431,66 +403,6 @@ func TestCIActionFromThePRReachesThePipelinePump(t *testing.T) {
 	})
 }
 
-// Artifacts download to files under the app data directory: a GitHub
-// run's artifacts and a GitLab job's archive, the bytes the forge
-// served; a job with none reads as its sentence.
-func TestSaveCIArtifacts(t *testing.T) {
-	t.Parallel()
-	app, _ := newCIActionsApp(t, ciActionsRepos())
-	for _, tc := range []struct {
-		repo    gitops.RepoReference
-		req     gitops.CIArtifactsRequest
-		subject string
-		name    string
-		content string
-	}{
-		{ciActionsGitHub, gitops.CIArtifactsRequest{RunIDs: []string{"400"}}, "CI", "400-71-coverage.zip", "PK-gh-coverage"},
-		{ciActionsGitLab, gitops.CIArtifactsRequest{JobID: "8101"}, "unit", "8101-unit.zip", "PK-gl-unit"},
-	} {
-		saved, err := app.SaveCIArtifacts(context.Background(), tc.repo, tc.req, tc.subject)
-		dir := filepath.Join(app.configDir, "ci-artifacts", tc.repo.Forge, tc.repo.Host, tc.repo.Namespace, tc.repo.Repo)
-		if err != nil || len(saved.Paths) != 1 || saved.Paths[0] != filepath.Join(dir, tc.name) || saved.Dir != dir {
-			t.Fatalf("%s SaveCIArtifacts = %+v, %v", tc.repo.Forge, saved, err)
-		}
-		if body, err := os.ReadFile(saved.Paths[0]); err != nil || string(body) != tc.content {
-			t.Fatalf("%s saved file = %q, %v", tc.repo.Forge, body, err)
-		}
-	}
-	_, err := app.SaveCIArtifacts(context.Background(), ciActionsGitLab, gitops.CIArtifactsRequest{JobID: "8102"}, "lint")
-	var sentence *gitops.ForgeActionError
-	if !errors.As(err, &sentence) || sentence.Message != "Job lint of grp/acts has no artifacts to download on GitLab." {
-		t.Fatalf("a job without artifacts = %v", err)
-	}
-	entries, _ := os.ReadDir(filepath.Join(app.configDir, "ci-artifacts", "gitlab", "gitlab.com", "grp", "acts"))
-	for _, entry := range entries {
-		if strings.HasPrefix(entry.Name(), ".save-") {
-			t.Fatalf("a failed download left %s", entry.Name())
-		}
-	}
-	if _, err := app.SaveCIArtifacts(context.Background(), ciActionsGitLab, gitops.CIArtifactsRequest{JobID: "../x"}, "x"); err == nil {
-		t.Fatal("a job id that is not a number was accepted")
-	}
-}
-
-// An artifact past the cap is named in its sentence, and a failure after
-// some files were saved says where they are.
-func TestCIArtifactFailureSentences(t *testing.T) {
-	t.Parallel()
-	app := &App{}
-	artifact := gitops.CIArtifact{ID: "7", Name: "coverage", RunID: "400"}
-	tooLarge := fmt.Errorf("artifact coverage: %w", forgeapi.ErrBodyTooLarge)
-	var sentence *gitops.ForgeActionError
-	err := app.explainArtifactFailure(ciActionsGitHub, "pipeline 400 of acme/acts", artifact, CIArtifactsSaved{}, tooLarge)
-	if !errors.As(err, &sentence) || sentence.Kind != gitops.ForgeErrorRefused || sentence.Message != "The artifact coverage of pipeline 400 of acme/acts is larger than the 1024 MiB the app downloads. Download it from the forge." {
-		t.Fatalf("too large = %v", err)
-	}
-	saved := CIArtifactsSaved{Dir: "/data/ci-artifacts", Paths: []string{"/data/ci-artifacts/a.zip"}}
-	err = app.explainArtifactFailure(ciActionsGitHub, "pipeline 400 of acme/acts", artifact, saved, gitops.ErrCIArtifactExpired)
-	if !errors.As(err, &sentence) || sentence.Kind != gitops.ForgeErrorNotFound || sentence.Message != "Saved 1 artifacts to /data/ci-artifacts before the download stopped. The artifacts of pipeline 400 of acme/acts have expired on GitHub." {
-		t.Fatalf("after a saved file = %v", err)
-	}
-}
-
 // A completed pipeline whose capability read failed is read again by its
 // pump when the capability's backoff is due, with no person asking and
 // no live job: the sentence and the absent flag clear, and with them the
@@ -512,13 +424,13 @@ func TestCIPhaseRetriesAFailedCapabilityRead(t *testing.T) {
 	tab := subscribeCIPipeline(t, app, ciActionsGitHub, "400")
 
 	phases := map[string]func() *ciPhase{
-		"PR":       func() *ciPhase { return &app.prUpdates.handles[sub.ID].pump.ciPhase },
-		"pipeline": func() *ciPhase { return &app.prUpdates.pipelineHandles[tab.ID].pump.ciPhase },
+		"PR":       func() *ciPhase { return &app.handles[sub.ID].pump.ciPhase },
+		"pipeline": func() *ciPhase { return &app.pipelineHandles[tab.ID].pump.ciPhase },
 	}
 	for name, phaseOf := range phases {
-		app.prUpdates.mu.Lock()
+		app.mu.Lock()
 		unavailable := phaseOf().ci.ActionsUnavailable
-		app.prUpdates.mu.Unlock()
+		app.mu.Unlock()
 		if unavailable == "" {
 			t.Fatalf("%s: the refused artifacts read left no sentence", name)
 		}
@@ -535,8 +447,8 @@ func TestCIPhaseRetriesAFailedCapabilityRead(t *testing.T) {
 	}
 	for name, phaseOf := range phases {
 		waitfor.Until(t, name+": a retry of the failed capability read", func() bool {
-			app.prUpdates.mu.Lock()
-			defer app.prUpdates.mu.Unlock()
+			app.mu.Lock()
+			defer app.mu.Unlock()
 			pipeline := phaseOf().ci
 			return pipeline.ActionsUnavailable == "" && pipeline.Actions.Artifacts == gitops.CIActionAllowed
 		})
@@ -547,16 +459,6 @@ func TestCIPhaseRetriesAFailedCapabilityRead(t *testing.T) {
 	// Two phases, each read at 0.2, 0.6 and 1.4 s (doubling), then once more.
 	if n := countRoute(engine, "gh api run artifacts"); n > 12 {
 		t.Fatalf("artifacts reads = %d, want one per backoff step", n)
-	}
-}
-
-// githubPRRunReposArtifacts gives run 500 of acme/runs an artifact.
-func githubPRRunReposArtifacts(t *testing.T, engine *forgefake.Engine) {
-	t.Helper()
-	repos := githubPRRunRepos()
-	repos[0].Pulls[0].CI.Artifacts = []forgefake.Artifact{{ID: 81, Name: "coverage", Text: "PK"}}
-	if _, err := engine.Seed(forgefake.Fixture{Repos: repos}); err != nil {
-		t.Fatal(err)
 	}
 }
 

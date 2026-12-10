@@ -142,18 +142,7 @@ func TestGetPRMergeConflictsOnlyAUserReadArmsTheRetry(t *testing.T) {
 	testutil.RunGit(t, clone, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
 	ref := testWorkspaceRef(t, app, clone)
 	pr := gitops.PRReference{Forge: "github", Host: "github.com", Namespace: "owner", Repo: "repo", Number: 9}
-	pump := &prUpdatePump{}
-	app.prUpdates.mu.Lock()
-	if app.prUpdates.pumps == nil {
-		app.prUpdates.pumps = make(map[string]*prUpdatePump)
-	}
-	app.prUpdates.pumps[prUpdateKey(pr)] = pump
-	app.prUpdates.mu.Unlock()
-	armed := func() bool {
-		app.prUpdates.mu.Lock()
-		defer app.prUpdates.mu.Unlock()
-		return pump.readFailed
-	}
+	armed := prReadRetryArmed(t, app, pr)
 
 	if _, err := app.GetPRMergeConflicts(ref, pr, rev, "feature", false); err == nil || !strings.Contains(err.Error(), "read main on origin") {
 		t.Fatalf("automatic read err = %v, want the base tip read failure", err)

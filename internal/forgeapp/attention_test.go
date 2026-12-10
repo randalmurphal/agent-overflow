@@ -1,4 +1,4 @@
-package app
+package forgeapp
 
 import (
 	"testing"
