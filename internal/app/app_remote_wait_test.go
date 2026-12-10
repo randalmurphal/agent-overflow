@@ -341,6 +341,10 @@ func TestRemoteReplyIsDismissedBeforeItsWaitEnds(t *testing.T) {
 	if receipt := f.run(t, id, 0.2); receipt.State != "running" {
 		t.Fatalf("expected a running receipt: %+v", receipt)
 	}
+	// The remote_run's reply reads the settle hook after it is written and
+	// then releases its wait; once the wait is released the hook below is
+	// the status call's alone.
+	waitfor.Until(t, "the remote_run's wait to release", func() bool { return !f.source.remoteWaitActive(f.peerID, id) })
 	landed := false
 	f.source.remoteReplySettledForTest = func() {
 		landed = true
