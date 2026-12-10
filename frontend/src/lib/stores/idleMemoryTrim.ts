@@ -86,6 +86,13 @@ export const LOCAL_TRIM_COOLDOWN_MS = 60_000;
  * bursts would drop entries the next burst reads again. */
 export const LOCAL_TRIM_ACTIVITY_QUIET_MS = 30_000;
 
+/** Maximum time cold frontend caches may stay un-trimmed under sustained
+ * streaming. Once this ceiling elapses since the first streamed frame after
+ * the last local trim, cold caches trim without waiting for frame/input quiet
+ * (and without issuing the forced GC RPC, so active streaming never sees a GC
+ * stall). Normal non-streaming interaction still waits for an input-quiet pause. */
+export const LOCAL_TRIM_MAX_WAIT_MS = 120_000;
+
 /** How often idleness is re-evaluated. Must stay below the threshold or
  * short quiet windows are missed entirely. */
 export const IDLE_TRIM_CHECK_MS = 5_000;
@@ -147,6 +154,9 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
   let lastLocalTrimAt = 0;
   let retryAfterAt = 0;
   let inFlight = false;
+  // When streamed frame activity first arrived since the last local cache
+  // trim; 0 when no streamed frames have landed since the last trim.
+  let streamDirtySinceAt = 0;
   // When the backend last ACCEPTED a trim from this page. The input fact
   // sent with each request — "did input land after that" — is this side's
   // half of the backend's activity gate: with no input here and no provider
@@ -169,14 +179,26 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
 
   const activityQuiet = (now: number): boolean =>
     now - lastActivityAt >= LOCAL_TRIM_ACTIVITY_QUIET_MS;
+  // Whether any new input or streamed frame landed since the last local trim
+  // (or no local trim has run yet). Checked without the cooldown when a GC
+  // request is about to fire so Windows GC always has a fresh release ahead of it.
+  const localTrimHasWork = (): boolean =>
+    lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt || lastActivityAt >= lastLocalTrimAt;
   // Local cache trims are gated on input or streamed frames since the last
   // LOCAL trim (not backend acceptance), so long active turns returning
   // skipped-active-turn and overnight idle never repeat cache trimmers
   // with nothing new to release.
   const localTrimPending = (now: number): boolean =>
-    (lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt || lastActivityAt >= lastLocalTrimAt)
-    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
+    localTrimHasWork() && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
   const localTrimDue = (now: number): boolean => localTrimPending(now) && activityQuiet(now);
+  // Sustained streaming cannot starve cold-cache eviction past
+  // LOCAL_TRIM_MAX_WAIT_MS (even if the user is also moving the pointer).
+  const localTrimOverdue = (now: number): boolean =>
+    gc.state !== 'pending'
+    && lastActivityAt >= lastLocalTrimAt
+    && streamDirtySinceAt > 0
+    && now - streamDirtySinceAt >= LOCAL_TRIM_MAX_WAIT_MS
+    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
   // Frames quiet for the input threshold, as input is: the GC lands in the
   // first quiet window after a turn, not half a minute later.
   const requestDue = (now: number): boolean =>
@@ -193,33 +215,48 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
     const activity = cacheActivityCount();
     if (activity !== seenActivity) {
       seenActivity = activity;
-      lastActivityAt = Date.now();
+      const now = Date.now();
+      lastActivityAt = now;
+      if (streamDirtySinceAt === 0) streamDirtySinceAt = now;
     }
     if (document.hidden || inFlight) return;
     let now = Date.now();
-    if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
-    if (!due(now)) return;
+    const quietCandidate = now - lastInputAt >= IDLE_TRIM_THRESHOLD_MS && due(now);
+    if (!quietCandidate && !localTrimOverdue(now)) return;
     // A pane mid-reveal means the reader is watching motion; a GC stall
-    // there is a visible stutter, not an invisible pause. Skip WITHOUT
-    // stamping the floor so the next 5s check retries — the trim lands
-    // on the first quiet check after the drain, not a floor later.
+    // there is a visible stutter, not an invisible pause. Skip the GC path
+    // WITHOUT stamping the floor so the next 5s check retries — the GC lands
+    // on the first quiet check after the drain, not a floor later. When only
+    // the max-wait local trim ceiling fired while draining, run in `busy` mode
+    // so cold caches still release without dropping live reveal spans.
     const drain = await revealDrainStats().catch(() => null);
-    if (drain !== null && drain.draining > 0) return;
     // A stop can land while the probe answers.
     if (life.disposed || document.hidden || inFlight) return;
     // Re-read the clocks: input may have landed during the await, and
     // the stamp must be the send time, not the pre-await time.
     now = Date.now();
-    if (now - lastInputAt < IDLE_TRIM_THRESHOLD_MS) return;
-    if (!due(now)) return;
+    const draining = drain !== null && drain.draining > 0;
+    const quietReady = !draining && now - lastInputAt >= IDLE_TRIM_THRESHOLD_MS && due(now);
+    if (!quietReady) {
+      if (localTrimOverdue(now)) {
+        trimColdCaches(draining ? 'busy' : 'idle');
+        lastLocalTrimAt = now;
+        streamDirtySinceAt = 0;
+      }
+      return;
+    }
     // Release cold unretained frontend caches BEFORE sending the trim RPC so
     // the objects are already unreachable when the backend emits webview:trim
     // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
     // cache trimmers after input resumes or the lifetime is disposed).
+    // When `request` is due, bypass `LOCAL_TRIM_COOLDOWN_MS` so Windows GC
+    // always gets a fresh release right ahead of it even if a max-wait trim
+    // ran less than a minute earlier.
     const request = requestDue(now);
-    if (localTrimPending(now) && (request || activityQuiet(now))) {
+    if (localTrimHasWork() && (request || (now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS && activityQuiet(now)))) {
       trimColdCaches('idle');
       lastLocalTrimAt = now;
+      streamDirtySinceAt = 0;
     }
     if (!request) return;
     inFlight = true;

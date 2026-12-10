@@ -1,3 +1,4 @@
+import { flushSync } from 'svelte';
 import { describe, expect, it } from 'vitest';
 import {
   createThreadTerminalState,
@@ -446,5 +447,38 @@ describe('pendingOutput cap', () => {
     s.appendOutput('T', enc('dup'), 6);
     s.appendOutput('T', enc('new'), 7);
     expect(s.drainOutput('T').map(dec)).toEqual(['new']);
+  });
+
+  it('hasTab returns false inside Svelte 5 teardown effects triggered by removeTab or clear', () => {
+    const s = createThreadTerminalState();
+    s.addTab(makeSummary({ terminalID: 'term-exit' }));
+    let seenInCleanup: boolean | null = null;
+    const dispose = $effect.root(() => {
+      $effect(() => {
+        const active = s.activeTerminalID;
+        if (!active) return;
+        return () => {
+          seenInCleanup = s.hasTab(active);
+        };
+      });
+    });
+    try {
+      flushSync();
+      expect(s.hasTab('term-exit')).toBe(true);
+      // Removing the active tab triggers teardown in the same Svelte 5 batch;
+      // hasTab must not read pre-commit old_values and return true.
+      s.removeTab('term-exit');
+      flushSync();
+      expect(seenInCleanup).toBe(false);
+
+      seenInCleanup = null;
+      s.addTab(makeSummary({ terminalID: 'term-clear' }));
+      flushSync();
+      s.clear();
+      flushSync();
+      expect(seenInCleanup).toBe(false);
+    } finally {
+      dispose();
+    }
   });
 });

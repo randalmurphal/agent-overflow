@@ -41,9 +41,37 @@ const mocks = vi.hoisted(() => {
   const throwOn = new Set<string>();
   const decoder = new TextDecoder();
   let lastTerminal: FakeTerminal | null = null;
+  let produceWebglCanvas = false;
+  const webglAddons: FakeWebglAddon[] = [];
   const track = (terminal: FakeTerminal): void => {
     lastTerminal = terminal;
   };
+  class FakeWebglAddon {
+    canvas: HTMLCanvasElement | null = null;
+    disposed = false;
+    loseContext = vi.fn();
+    constructor() {
+      webglAddons.push(this);
+    }
+    activate(terminal: FakeTerminal): void {
+      if (!produceWebglCanvas || !terminal.element) return;
+      const canvas = terminal.element.ownerDocument.createElement('canvas');
+      canvas.width = 640;
+      canvas.height = 240;
+      const loseContext = this.loseContext;
+      (canvas as unknown as { getContext: (id: string) => unknown }).getContext = (id: string) =>
+        id === 'webgl2'
+          ? { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext } : null) }
+          : null;
+      terminal.element.appendChild(canvas);
+      this.canvas = canvas;
+    }
+    onContextLoss(): void {}
+    dispose(): void {
+      this.disposed = true;
+      this.canvas?.remove();
+    }
+  }
   class FakeTerminal {
     options: Record<string, unknown>;
     dataHandler: ((data: string) => void) | null = null;
@@ -57,15 +85,24 @@ const mocks = vi.hoisted(() => {
     // Stand-in for xterm's hidden helper textarea, so focus tests have a real
     // focusable node inside the mount to observe.
     textarea: HTMLTextAreaElement | null = null;
+    element: HTMLDivElement | null = null;
     clears = 0;
     unicode = { activeVersion: '6' };
     constructor(options: Record<string, unknown> = {}) {
       this.options = { ...options };
       track(this);
     }
-    loadAddon(): void {}
+    loadAddon(addon: unknown): void {
+      if (addon instanceof FakeWebglAddon) addon.activate(this);
+    }
     open(mount?: HTMLElement): void {
       if (!mount) return;
+      if (produceWebglCanvas) {
+        const wrapper = mount.ownerDocument.createElement('div');
+        wrapper.className = 'xterm';
+        mount.appendChild(wrapper);
+        this.element = wrapper;
+      }
       const el = mount.ownerDocument.createElement('textarea');
       el.setAttribute('data-testid', 'fake-xterm-textarea');
       mount.appendChild(el);
@@ -85,6 +122,8 @@ const mocks = vi.hoisted(() => {
     clearSelection(): void {
       this.selection = '';
     }
+    blur(): void {}
+    refresh(): void {}
     paste(data: string): void {
       this.pastes.push(data);
     }
@@ -195,6 +234,11 @@ const mocks = vi.hoisted(() => {
     timeline,
     throwOn,
     FakeTerminal,
+    FakeWebglAddon,
+    webglAddons,
+    setProduceWebglCanvas: (enabled: boolean): void => {
+      produceWebglCanvas = enabled;
+    },
     getLastTerminal: (): FakeTerminal | null => lastTerminal,
     GetTerminalReplay: vi.fn(),
     WriteTerminal: vi.fn(async () => {}),
@@ -219,10 +263,7 @@ vi.mock('../../stores/themeMode.svelte', async (importOriginal) => ({
 vi.mock('@xterm/addon-unicode11', () => ({ Unicode11Addon: class {} }));
 vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: class {} }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: class {
-    onContextLoss(): void {}
-    dispose(): void {}
-  },
+  WebglAddon: mocks.FakeWebglAddon,
 }));
 vi.mock('../../stores/bindings', () => ({
   GetTerminalReplay: mocks.GetTerminalReplay,
@@ -1508,5 +1549,49 @@ describe('TerminalBody transport gap recovery', () => {
     const secondMount = renderGapTerminal(handle, 'term-unmount', 'pane-unmount-2');
     await vi.waitFor(() => expect(mocks.writes).toEqual(['remount-replay', 'TAIL-6']));
     secondMount.unmount();
+  });
+
+  it('releases WebGL2 on warm park and restores WebGL2 when TerminalBody remounts the warm terminal', async () => {
+    mocks.webglAddons.length = 0;
+    mocks.setProduceWebglCanvas(true);
+    try {
+      const handle = createThreadTerminalState();
+      handle.addTab(makeSummary('term-warm-webgl'));
+      mocks.GetTerminalReplay.mockResolvedValueOnce({
+        data: btoa('WARM_INITIAL'),
+        fromSequence: 1,
+        throughSequence: 2,
+      });
+
+      const first = renderGapTerminal(handle, 'term-warm-webgl', 'pane-warm-1');
+      await vi.waitFor(() => expect(mocks.writes).toEqual(['WARM_INITIAL']));
+      const xterm = mocks.getLastTerminal()!;
+      expect(mocks.webglAddons).toHaveLength(1);
+      expect(mocks.webglAddons[0]!.disposed).toBe(false);
+
+      // Collapse while the tab stays live: xterm parks warm with WebGL released.
+      first.unmount();
+      expect(xterm.disposed).toBe(false);
+      expect(mocks.webglAddons[0]!.disposed).toBe(true);
+      expect(mocks.webglAddons[0]!.loseContext).toHaveBeenCalledOnce();
+
+      // Reopen: reuses the warm xterm (no second replay RPC) and calls restoreWebgl().
+      const second = renderGapTerminal(handle, 'term-warm-webgl', 'pane-warm-1');
+      await tick();
+      expect(mocks.GetTerminalReplay).toHaveBeenCalledTimes(1);
+      expect(mocks.getLastTerminal()).toBe(xterm);
+      expect(mocks.webglAddons).toHaveLength(2);
+      expect(mocks.webglAddons[1]!.disposed).toBe(false);
+      expect(second.container.querySelector('canvas')).not.toBeNull();
+
+      // Tab exits before unmount: both WebGL and xterm dispose instead of parking.
+      handle.removeTab('term-warm-webgl');
+      second.unmount();
+      expect(mocks.webglAddons[1]!.disposed).toBe(true);
+      expect(xterm.disposed).toBe(true);
+    } finally {
+      mocks.setProduceWebglCanvas(false);
+      mocks.webglAddons.length = 0;
+    }
   });
 });

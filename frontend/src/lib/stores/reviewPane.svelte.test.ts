@@ -4796,6 +4796,12 @@ describe('reviewPane store — diffs past the memory budget', () => {
     state.dispose();
     expect(release).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledWith('diff-1');
+    // The disposed state releases its parsed file list and per-pane buffers immediately.
+    expect(state.files).toEqual([]);
+    expect(state.commits).toEqual([]);
+    expect(state.edits).toEqual([]);
+    expect(state.openEditors).toEqual([]);
+    expect(state.revealedPaths.size).toBe(0);
     // The diff's own text is gone. The global count is not compared exactly:
     // stores other tests never disposed stop being counted when the garbage
     // collector finds them, which can happen at any point of this test.

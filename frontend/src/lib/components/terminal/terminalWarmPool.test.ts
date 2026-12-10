@@ -9,48 +9,86 @@ import { reconcileTerminalSurfaces, resyncTerminalOutputs } from '../../stores/e
 function fakeBuilt(initialWebgl = true): {
   built: BuiltTerminal;
   setHasWebgl: (value: boolean) => void;
+  setCanRestoreWebgl: (value: boolean) => void;
+  releaseWebgl: ReturnType<typeof vi.fn>;
+  restoreWebgl: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
 } {
   let hasWebgl = initialWebgl;
-  const dispose = vi.fn();
+  let canRestoreWebgl = initialWebgl;
+  const releaseWebgl = vi.fn(() => {
+    hasWebgl = false;
+  });
+  const restoreWebgl = vi.fn(() => {
+    if (!canRestoreWebgl) return false;
+    hasWebgl = true;
+    return true;
+  });
+  const dispose = vi.fn(() => {
+    hasWebgl = false;
+    canRestoreWebgl = false;
+  });
   const built = {
     get hasWebgl() {
       return hasWebgl;
     },
+    get canRestoreWebgl() {
+      return canRestoreWebgl;
+    },
+    releaseWebgl,
+    restoreWebgl,
     dispose,
   } as unknown as BuiltTerminal;
   return {
     built,
     setHasWebgl: (value: boolean) => {
       hasWebgl = value;
+      if (!value) canRestoreWebgl = false;
     },
+    setCanRestoreWebgl: (value: boolean) => {
+      canRestoreWebgl = value;
+    },
+    releaseWebgl,
+    restoreWebgl,
     dispose,
   };
 }
 
 describe('terminalWarmPool', () => {
-  it('releases a parked terminal\'s idle-eviction timer when it is taken back or evicted', () => {
+  it('releases WebGL immediately on park and clears its idle-eviction timer when taken back or evicted', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     try {
       const handle = {};
       const taken = fakeBuilt(true);
       parkWarmTerminal({ terminalID: 'term-take', handle, paneId: 'main', backend: 'home', built: taken.built });
+      expect(taken.releaseWebgl).toHaveBeenCalledOnce();
+      expect(taken.built.hasWebgl).toBe(false);
+      expect(taken.built.canRestoreWebgl).toBe(true);
       expect(vi.getTimerCount()).toBe(1);
       expect(takeWarmTerminal(handle, 'term-take')).toBe(taken.built);
       expect(vi.getTimerCount()).toBe(0);
 
       const lost = fakeBuilt(true);
       parkWarmTerminal({ terminalID: 'term-lost', handle, paneId: 'main', backend: 'home', built: lost.built });
-      lost.setHasWebgl(false);
+      lost.setCanRestoreWebgl(false);
       expect(takeWarmTerminal(handle, 'term-lost')).toBeNull();
       expect(lost.dispose).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
+
+      // Parked xterm keeps scrollback across a 60s collapse and evicts at 120s.
+      const aged = fakeBuilt(true);
+      parkWarmTerminal({ terminalID: 'term-aged', handle, paneId: 'main', backend: 'home', built: aged.built });
+      vi.advanceTimersByTime(60_000);
+      expect(aged.dispose).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(aged.dispose).toHaveBeenCalledOnce();
+      expect(takeWarmTerminal(handle, 'term-aged')).toBeNull();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('discards and disposes a parked terminal whose WebGL2 context was lost while parked', () => {
+  it('discards and disposes a parked terminal whose WebGL2 context cannot be restored', () => {
     const handle = {};
     const entry = fakeBuilt(true);
     parkWarmTerminal({
@@ -128,22 +166,17 @@ describe('terminalWarmPool', () => {
     expect(handle.isReleased()).toBe(true);
   });
 
-  it('an idle trim keeps the most recently parked terminal, and a hidden trim disposes every one', () => {
+  it.each(['idle', 'busy', 'hidden'] as const)('a %s trim disposes every parked terminal', (mode) => {
     const handle = {};
     const older = fakeBuilt(true);
     const newer = fakeBuilt(true);
     parkWarmTerminal({ terminalID: 'term-older', handle, paneId: 'main', backend: 'home', built: older.built });
     parkWarmTerminal({ terminalID: 'term-newer', handle, paneId: 'main', backend: 'home', built: newer.built });
 
-    trimColdCaches('idle');
+    trimColdCaches(mode);
     expect(older.dispose).toHaveBeenCalledOnce();
-    expect(newer.dispose).not.toHaveBeenCalled();
-    expect(takeWarmTerminal(handle, 'term-older')).toBeNull();
-    expect(takeWarmTerminal(handle, 'term-newer')).toBe(newer.built);
-
-    parkWarmTerminal({ terminalID: 'term-newer', handle, paneId: 'main', backend: 'home', built: newer.built });
-    trimColdCaches('hidden');
     expect(newer.dispose).toHaveBeenCalledOnce();
+    expect(takeWarmTerminal(handle, 'term-older')).toBeNull();
     expect(takeWarmTerminal(handle, 'term-newer')).toBeNull();
   });
 
