@@ -66,16 +66,33 @@ func racePkgsCoverageCheck() goFileCheck {
 	}
 }
 
-// racePkgPatterns reads the package patterns of the `RACE_PKGS ?= ...` line.
-// Make ends the value at a `#` comment.
+// racePkgPatterns reads the package patterns of the `RACE_PKGS ?= ...`
+// definition. As make does, it joins lines that end in a backslash into one
+// logical line and ends the value at a `#` comment.
 func racePkgPatterns(makefile string) ([]string, error) {
+	var value strings.Builder
+	found := false
 	for line := range strings.Lines(makefile) {
-		if value, ok := strings.CutPrefix(line, "RACE_PKGS ?= "); ok {
-			value, _, _ = strings.Cut(value, "#")
-			return strings.Fields(value), nil
+		line = strings.TrimRight(line, "\r\n")
+		if !found {
+			rest, ok := strings.CutPrefix(line, "RACE_PKGS ?=")
+			if !ok {
+				continue
+			}
+			found, line = true, rest
+		}
+		body, continued := strings.CutSuffix(line, "\\")
+		value.WriteString(body)
+		value.WriteByte(' ')
+		if !continued {
+			break
 		}
 	}
-	return nil, fmt.Errorf("the Makefile has no \"RACE_PKGS ?=\" line")
+	if !found {
+		return nil, fmt.Errorf("the Makefile has no \"RACE_PKGS ?=\" line")
+	}
+	patterns, _, _ := strings.Cut(value.String(), "#")
+	return strings.Fields(patterns), nil
 }
 
 // racePkgsCover reports whether a pattern names the package in dir: "./dir"
@@ -115,5 +132,31 @@ func TestRacePkgsCover(t *testing.T) {
 	}
 	if _, err := racePkgPatterns("TEST_PKGS ?= ./x\n"); err == nil {
 		t.Error("a Makefile without RACE_PKGS was accepted")
+	}
+}
+
+func TestRacePkgPatternsJoinsContinuationLines(t *testing.T) {
+	t.Parallel()
+	makefile := "X ?= y\n" +
+		"RACE_PKGS ?= \\\n" +
+		"\t. \\\r\n" +
+		"\t./internal/provider/... \\\n" +
+		"\t./internal/workgroup # ./internal/app \\\n" +
+		"\t./internal/coalescer\n" +
+		"RACE_EXCLUDE ?= ./internal/serialqueue\n"
+	patterns, err := racePkgPatterns(makefile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{".", "./internal/provider/...", "./internal/workgroup"}
+	if !slices.Equal(patterns, want) {
+		t.Fatalf("racePkgPatterns = %q, want %q", patterns, want)
+	}
+	// A package missing from the continued definition, one inside its
+	// trailing comment and one on the next variable are not covered.
+	for _, dir := range []string{"internal/boundedcache", "internal/app", "internal/coalescer", "internal/serialqueue"} {
+		if racePkgsCover(patterns, dir) {
+			t.Errorf("racePkgsCover(%s) = true, want false", dir)
+		}
 	}
 }

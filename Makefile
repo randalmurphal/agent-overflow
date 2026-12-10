@@ -510,7 +510,75 @@ frontend-build-prod-deps: $(FRONTEND_DEPS)
 # idle WSL host (2026-08-25); before it, root alone hit 1800s. The
 # timeout stays 1800s for deadlock protection on loaded hosts —
 # tighten only if you've measured headroom.
-RACE_PKGS ?= ./internal/transport/... ./internal/triage/... ./internal/provider/... ./internal/wsllauncher/... ./internal/clientmode/... ./internal/editor/... ./internal/browser/... ./internal/boundedcache ./internal/coalescer ./internal/codexmodels ./internal/codexskills ./internal/codexusage ./internal/logging ./internal/mcpstatus ./internal/providerlifecycleapp ./internal/serialqueue ./internal/sshsetup ./internal/readonlytools ./internal/threadmcp ./internal/workgroup ./internal/workflowhost ./internal/testutil ./internal/app/... ./internal/attachedbackends ./internal/deviceclient ./internal/git ./internal/sessionruntime ./internal/harnessclient ./internal/webview2host ./internal/tracker/... ./internal/trackerapp ./internal/cdprelay ./internal/fswatch/... ./internal/harness/... ./internal/harnessrpc ./internal/highlightapp ./internal/procutil ./internal/sessionimport ./internal/shellrun ./internal/supervise ./internal/worktreewatch . ./internal/activity ./internal/tasktail ./internal/testutil/providerpath ./internal/appupdate ./internal/backendproxy ./internal/devscan ./internal/observability/... ./internal/nativenetwork ./internal/tailnet ./internal/cdpclient ./internal/rpcclient ./internal/frontendclient ./internal/accountswitch ./internal/codexthread ./internal/forgeapi ./internal/gitapp ./internal/gitwatch ./internal/mcpapp ./internal/openai/... ./internal/provideraccountapp ./internal/providerupdate ./internal/remotejobs ./internal/threadtitleapp ./internal/threadtransfer ./internal/workflowapp ./internal/worktreesetupapp
+RACE_PKGS ?= \
+	. \
+	./internal/accountswitch \
+	./internal/activity \
+	./internal/app/... \
+	./internal/appupdate \
+	./internal/attachedbackends \
+	./internal/backendproxy \
+	./internal/boundedcache \
+	./internal/browser/... \
+	./internal/cdpclient \
+	./internal/cdprelay \
+	./internal/clientmode/... \
+	./internal/coalescer \
+	./internal/codexmodels \
+	./internal/codexskills \
+	./internal/codexthread \
+	./internal/codexusage \
+	./internal/deviceclient \
+	./internal/devscan \
+	./internal/editor/... \
+	./internal/forgeapi \
+	./internal/frontendclient \
+	./internal/fswatch/... \
+	./internal/git \
+	./internal/gitapp \
+	./internal/gitwatch \
+	./internal/harness/... \
+	./internal/harnessclient \
+	./internal/harnessrpc \
+	./internal/highlightapp \
+	./internal/logging \
+	./internal/mcpapp \
+	./internal/mcpstatus \
+	./internal/nativenetwork \
+	./internal/observability/... \
+	./internal/openai/... \
+	./internal/procutil \
+	./internal/provider/... \
+	./internal/provideraccountapp \
+	./internal/providerlifecycleapp \
+	./internal/providerupdate \
+	./internal/readonlytools \
+	./internal/remotejobs \
+	./internal/rpcclient \
+	./internal/serialqueue \
+	./internal/sessionimport \
+	./internal/sessionruntime \
+	./internal/shellrun \
+	./internal/sshsetup \
+	./internal/supervise \
+	./internal/tailnet \
+	./internal/tasktail \
+	./internal/testutil \
+	./internal/testutil/providerpath \
+	./internal/threadmcp \
+	./internal/threadtitleapp \
+	./internal/threadtransfer \
+	./internal/tracker/... \
+	./internal/trackerapp \
+	./internal/transport/... \
+	./internal/triage/... \
+	./internal/webview2host \
+	./internal/workflowapp \
+	./internal/workflowhost \
+	./internal/workgroup \
+	./internal/worktreesetupapp \
+	./internal/worktreewatch \
+	./internal/wsllauncher/...
 RACE_EXCLUDE ?=
 RACE_FLAGS ?=
 test-race: netns-tool gocache-trim-tool
