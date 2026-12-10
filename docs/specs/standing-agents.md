@@ -1362,7 +1362,9 @@ repeated Stop finds the thread at rest.
 The sidebar has two sections, Assistants above Projects, in one scroll
 area, each under a header that collapses the whole section (persisted
 per client in `sidebar:collapsedSections`). A search shows its matches
-in a collapsed section. The Assistants header carries New Assistant.
+in a collapsed section. The Assistants header carries New Assistant;
+collapsed, it also shows the assistants' top status as one dot, ranked as
+a collapsed project's.
 
 **Assistant row.** Each assistant on every attached computer is one
 row in the Assistants section (ruling 4), ordered by the top-level
