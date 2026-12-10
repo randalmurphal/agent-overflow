@@ -16,7 +16,6 @@ import (
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
-	"agent-overflow/internal/workflow/memory"
 	"agent-overflow/internal/workflowdefs"
 	"agent-overflow/internal/workflowhost"
 	"agent-overflow/internal/workflowwatch"
@@ -32,30 +31,21 @@ type Deps struct {
 	Store               *store.Store
 	DataRoot            func() string
 	RunBudget           func(context.Context, store.WorkItem) (*Budget, error)
-	MemoryProvenance    func(threadID, phaseID string) memory.Provenance
-	RecordMemory        func(store.WorkItem, memory.Provenance, []memory.Draft) (int, error)
-	MemoryTree          func(store.WorkItem) (MemoryTree, error)
+	Memory              MemoryPorts
 	Git                 func() Git
 	Context             func() context.Context // the owner's lifetime; required
 	ListBranchCommits   ListBranchCommitsFunc
 	ProjectProfile      func(projectID string) (DispositionProfile, error)
-	ParkDisposition     func(itemID string) error
-	ResolveDisposition  func(itemID string) error
-	CancelRun           func(itemID string) error
+	Runs                RunControl
 	InvalidateWorkspace func(path string)
 	EmitState           func(engine.StateEvent)
 	EmitError           func(engine.ErrorEvent)
-	EnsureWorkflowReady func() error
-	LockTriage          func(itemID string) func()
-	NewTriageThread     func(TriageThreadInput) store.Thread
-	SendThreadMessage   func(threadID, message string) error
-	DeleteThread        func(threadID string) error
+	TriageThreads       TriageThreads
 	Digest              func(store.WorkItem, string, json.RawMessage, string) Digest
 	GenerateDigest      func(context.Context, store.WorkItem, Digest) (Digest, error)
 	Lifecycle           LifecyclePorts
 	WakeDelivery        WakeDeliveryPorts
 	Attention           AttentionPorts
-	ResumeRun           func(context.Context, string) error
 	// RemoveWorktreeKeepingBranch removes one of the project's worktrees
 	// without force: a dirty checkout or one a working thread occupies is
 	// refused, and the branch is kept. removed reports that git deleted it,

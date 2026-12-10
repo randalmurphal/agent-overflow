@@ -129,10 +129,10 @@ func (s *Service) prCoordinates(itemID string) (prCoordinates, error) {
 }
 
 func (s *Service) sendThreadMessage(threadID, message string) error {
-	if s.deps.SendThreadMessage == nil {
+	if s.deps.TriageThreads == nil {
 		return fmt.Errorf("workflow triage: message sender unavailable")
 	}
-	return s.deps.SendThreadMessage(threadID, message)
+	return s.deps.TriageThreads.Send(threadID, message)
 }
 
 func PRReviewCommentsMessage(prURL string, ref gitops.PRReference, threads []gitops.ReviewThread) string {

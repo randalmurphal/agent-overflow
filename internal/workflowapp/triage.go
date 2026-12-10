@@ -27,14 +27,14 @@ const (
 
 // OpenTriageThread opens or reuses a run's one linked PR follow-up thread.
 func (s *Service) OpenTriageThread(itemID string) (store.Thread, error) {
-	if s.deps.EnsureWorkflowReady != nil {
-		if err := s.deps.EnsureWorkflowReady(); err != nil {
+	if s.deps.Runs != nil {
+		if err := s.deps.Runs.Ready(); err != nil {
 			return store.Thread{}, err
 		}
 	}
 	unlock := func() {}
-	if s.deps.LockTriage != nil {
-		unlock = s.deps.LockTriage(itemID)
+	if s.deps.TriageThreads != nil {
+		unlock = s.deps.TriageThreads.Lock(itemID)
 	}
 	defer unlock()
 
@@ -83,10 +83,10 @@ func (s *Service) OpenTriageThread(itemID string) (store.Thread, error) {
 		return store.Thread{}, err
 	}
 	if thread.ID == "" {
-		if s.deps.NewTriageThread == nil {
+		if s.deps.TriageThreads == nil {
 			return store.Thread{}, errors.New("workflow triage: thread factory unavailable")
 		}
-		thread = s.deps.NewTriageThread(TriageThreadInput{
+		thread = s.deps.TriageThreads.Create(TriageThreadInput{
 			// Globally unique by construction (internal/entityid).
 			ID: entityid.New(), Project: project, Workspace: workspace, Branch: item.Branch,
 			Title: threadtitle.Sanitize("Workflow triage: " + item.Goal), Provider: providerName, Model: model,
@@ -103,10 +103,10 @@ func (s *Service) OpenTriageThread(itemID string) (store.Thread, error) {
 }
 
 func (s *Service) deleteFailedTriageThread(itemID, threadID string) error {
-	if s.deps.DeleteThread == nil {
+	if s.deps.TriageThreads == nil {
 		return errors.New("clean up failed workflow triage thread: deleter unavailable")
 	}
-	if err := s.deps.DeleteThread(threadID); err != nil {
+	if err := s.deps.TriageThreads.Delete(threadID); err != nil {
 		return fmt.Errorf("clean up failed workflow triage thread: %w", err)
 	}
 	database, err := s.store()

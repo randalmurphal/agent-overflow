@@ -79,8 +79,8 @@ func newPRDispositionFixture(t *testing.T, git *prGit) (*Service, *store.Store, 
 		ProjectProfile: func(string) (DispositionProfile, error) {
 			return DispositionProfile{BaseBranch: "main"}, nil
 		},
-		ParkDisposition: func(string) error { return nil },
-		Now:             func() time.Time { return time.UnixMilli(10_000) },
+		Runs: fakeRuns{},
+		Now:  func() time.Time { return time.UnixMilli(10_000) },
 	})
 	return service, database, item
 }

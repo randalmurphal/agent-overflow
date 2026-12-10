@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/usermessage"
 	"agent-overflow/internal/workflow/engine"
+	"agent-overflow/internal/workflow/memory"
 	"agent-overflow/internal/workflow/wake"
 	"agent-overflow/internal/workflowapp"
 
@@ -23,8 +24,7 @@ func (a *App) workflowApplication() *workflowapp.Service {
 		a.workflowApp = workflowapp.New(workflowapp.Deps{
 			Store:             a.store,
 			DataRoot:          a.workflowDataRoot,
-			MemoryProvenance:  a.workflowMemoryProvenance,
-			RecordMemory:      a.recordWorkflowMemory,
+			Memory:            workflowMemory{app: a},
 			Git:               func() workflowapp.Git { return workflowGit{Core: a.gitCore(), app: a} },
 			Context:           a.lifeCtx,
 			ListBranchCommits: gitdiff.ListBranchCommits,
@@ -37,27 +37,7 @@ func (a *App) workflowApplication() *workflowapp.Service {
 					BaseBranch: value.BaseBranch, Disposition: string(value.Disposition),
 				}, nil
 			},
-			ParkDisposition: func(itemID string) error {
-				workflowEngine, err := a.requireWorkflowEngine()
-				if err != nil {
-					return err
-				}
-				return workflowEngine.ParkDisposition(itemID)
-			},
-			ResolveDisposition: func(itemID string) error {
-				workflowEngine, err := a.requireWorkflowEngine()
-				if err != nil {
-					return err
-				}
-				return workflowEngine.ResolveDisposition(itemID)
-			},
-			CancelRun: func(itemID string) error {
-				workflowEngine, err := a.requireWorkflowEngine()
-				if err != nil {
-					return err
-				}
-				return workflowEngine.Cancel(itemID)
-			},
+			Runs: workflowRuns{app: a},
 			RemoveWorktreeKeepingBranch: func(projectID, projectPath, path string) (bool, error) {
 				_, err := a.removeProjectWorktree(projectID, projectPath, path, worktreeRemovalPolicy{keepsBranch: true})
 				return worktreeRemoved(err), err
@@ -73,24 +53,7 @@ func (a *App) workflowApplication() *workflowapp.Service {
 			EmitError: func(event engine.ErrorEvent) {
 				a.emit(engine.ErrorChannel.With(event))
 			},
-			EnsureWorkflowReady: func() error {
-				_, err := a.requireWorkflowEngine()
-				return err
-			},
-			LockTriage: func(itemID string) func() {
-				return a.threadLocks().Lock("workflow-item-triage:" + itemID)
-			},
-			NewTriageThread: func(input workflowapp.TriageThreadInput) store.Thread {
-				return a.newWorkflowTriageThread(
-					input.ID, input.Project, input.Workspace, input.Branch,
-					input.Title, input.Provider, input.Model,
-				)
-			},
-			SendThreadMessage: func(threadID, message string) error {
-				_, err := a.sendMessageWithOptions(a.lifeCtx(), threadID, message, sendMessageOptions{})
-				return err
-			},
-			DeleteThread: a.deleteThread,
+			TriageThreads: workflowTriageThreads{app: a},
 			Digest: func(item store.WorkItem, phaseID string, output json.RawMessage, check string) workflowapp.Digest {
 				value := workflowTemplateDigest(item, phaseID, output, check)
 				return workflowapp.Digest{WhatHappened: value.WhatHappened, WhatItNeeds: value.WhatItNeeds}
@@ -109,9 +72,6 @@ func (a *App) workflowApplication() *workflowapp.Service {
 			},
 			Lifecycle: workflowapp.LifecyclePorts{
 				AutoDispose: a.autoDisposeWorkflowItem,
-			},
-			ResumeRun: func(ctx context.Context, itemID string) error {
-				return a.WorkflowResumeItem(ctx, itemID, "", false)
 			},
 			OriginChanged: a.noteWorkflowOriginChange,
 			// The thread the run reports to may rest now that its report
@@ -151,10 +111,6 @@ func (a *App) workflowApplication() *workflowapp.Service {
 					}
 					return a.queueWorkflowWake(threadID, workflowID, composed, onDurable)
 				},
-			},
-			MemoryTree: func(item store.WorkItem) (workflowapp.MemoryTree, error) {
-				tree, err := a.workflowMemoryTreeFor(item)
-				return workflowapp.MemoryTree{RootID: tree.RootID, NotesPath: tree.NotesPath, Wave: tree.Wave}, err
 			},
 			RunBudget: func(ctx context.Context, item store.WorkItem) (*workflowapp.Budget, error) {
 				budget, err := a.workflowRunBudget(ctx, item)
@@ -294,6 +250,79 @@ func projectWorkflowMemoryLog(value workflowapp.MemoryLog) WorkflowAgentMemoryLo
 		ItemID: value.ItemID, RootID: value.RootID, Path: value.Path,
 		Notes: value.Notes, Total: value.Total, Skipped: value.Skipped,
 	}
+}
+
+// workflowRuns drives runs through the workflow engine for workflowapp.
+type workflowRuns struct{ app *App }
+
+func (r workflowRuns) Ready() error {
+	_, err := r.app.requireWorkflowEngine()
+	return err
+}
+
+func (r workflowRuns) ParkDisposition(itemID string) error {
+	workflowEngine, err := r.app.requireWorkflowEngine()
+	if err != nil {
+		return err
+	}
+	return workflowEngine.ParkDisposition(itemID)
+}
+
+func (r workflowRuns) ResolveDisposition(itemID string) error {
+	workflowEngine, err := r.app.requireWorkflowEngine()
+	if err != nil {
+		return err
+	}
+	return workflowEngine.ResolveDisposition(itemID)
+}
+
+func (r workflowRuns) Cancel(itemID string) error {
+	workflowEngine, err := r.app.requireWorkflowEngine()
+	if err != nil {
+		return err
+	}
+	return workflowEngine.Cancel(itemID)
+}
+
+func (r workflowRuns) Resume(ctx context.Context, itemID string) error {
+	return r.app.WorkflowResumeItem(ctx, itemID, "", false)
+}
+
+// workflowTriageThreads opens and drives a run's PR follow-up thread.
+type workflowTriageThreads struct{ app *App }
+
+func (t workflowTriageThreads) Lock(itemID string) func() {
+	return t.app.threadLocks().Lock("workflow-item-triage:" + itemID)
+}
+
+func (t workflowTriageThreads) Create(input workflowapp.TriageThreadInput) store.Thread {
+	return t.app.newWorkflowTriageThread(
+		input.ID, input.Project, input.Workspace, input.Branch,
+		input.Title, input.Provider, input.Model,
+	)
+}
+
+func (t workflowTriageThreads) Send(threadID, message string) error {
+	_, err := t.app.sendMessageWithOptions(t.app.lifeCtx(), threadID, message, sendMessageOptions{})
+	return err
+}
+
+func (t workflowTriageThreads) Delete(threadID string) error { return t.app.deleteThread(threadID) }
+
+// workflowMemory is a run's campaign memory for workflowapp.
+type workflowMemory struct{ app *App }
+
+func (m workflowMemory) Provenance(threadID, phaseID string) memory.Provenance {
+	return m.app.workflowMemoryProvenance(threadID, phaseID)
+}
+
+func (m workflowMemory) Record(item store.WorkItem, provenance memory.Provenance, drafts []memory.Draft) (int, error) {
+	return m.app.recordWorkflowMemory(item, provenance, drafts)
+}
+
+func (m workflowMemory) Tree(item store.WorkItem) (workflowapp.MemoryTree, error) {
+	tree, err := m.app.workflowMemoryTreeFor(item)
+	return workflowapp.MemoryTree{RootID: tree.RootID, NotesPath: tree.NotesPath, Wave: tree.Wave}, err
 }
 
 // workflowGit is the git surface workflow disposition and discard use. Its

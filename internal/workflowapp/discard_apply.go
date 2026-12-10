@@ -90,7 +90,7 @@ func (s *Service) CancelTreeMembers(members []store.WorkItem) ([]string, error) 
 	if len(live) == 0 {
 		return stopped, nil
 	}
-	if s.deps.CancelRun == nil {
+	if s.deps.Runs == nil {
 		return stopped, errors.New("workflow discard: engine unavailable")
 	}
 	cancelled := make(map[string]bool, len(live))
@@ -101,7 +101,7 @@ func (s *Service) CancelTreeMembers(members []store.WorkItem) ([]string, error) 
 			stopped = append(stopped, member.ID)
 			continue
 		}
-		if err := s.deps.CancelRun(member.ID); err != nil {
+		if err := s.deps.Runs.Cancel(member.ID); err != nil {
 			errs = append(errs, fmt.Errorf("cancel run %s: %w", member.ID, err))
 			continue
 		}
