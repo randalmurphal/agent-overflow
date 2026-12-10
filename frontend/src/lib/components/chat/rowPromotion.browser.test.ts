@@ -8,6 +8,13 @@
 //     row closes), never a jump and never a CSS transition,
 //   - the install lands the prose row where the stage showed it,
 //   - rows queued behind the block mount only after the install.
+//
+// The store installs a presenting hold at PROMOTION_PRESENT_CEILING_MS
+// whether its presenter landed or not, and the motion steps at most one
+// 60Hz frame per painted frame, so a presenter painting fewer frames than
+// its springs take to land before the ceiling installs mid-motion. The
+// claims about where the motion landed hold when the presenter completed
+// the promotion (`landed`); a presenter that stalls or crawls still fails.
 import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { tick } from 'svelte';
@@ -23,9 +30,10 @@ import {
   type QuietBottomOptions,
 } from '../../../test/helpers/timelineBrowserHarness';
 import { getSettings } from '../../stores/settings.svelte';
+import { PROMOTION_PRESENT_CEILING_MS } from '../../stores/threadRowPromotions.svelte';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import type { Item } from '../../types/models';
-import { SPRING_MAX_VELOCITY_PX_PER_FRAME } from '../../utils/scroll/motion';
+import { SPRING_MAX_VELOCITY_PX_PER_FRAME, SpringValue } from '../../utils/scroll/motion';
 
 setupTimelineHarness();
 
@@ -124,8 +132,12 @@ async function streamNarration(
 
 interface Frame {
   phase: 'thinking' | 'stage' | 'prose' | 'absent';
+  /** When the sample was taken (ms). */
+  at: number;
   /** Stage box height, while it is mounted. */
   stageHeight: number | null;
+  /** Natural height of the stage's content: the height the stage opens to. */
+  stageContent: number | null;
   /** Height of the box that closes, while the stage is mounted. */
   departingHeight: number | null;
   /** Top of the prose body in content coordinates (stage or installed row). */
@@ -163,7 +175,11 @@ function sampleFrame(scrollEl: HTMLElement, runSelector: string): Frame {
   const runOnly = run !== null && run.querySelectorAll('[data-run-key]').length === 1;
   return {
     phase: stage ? 'stage' : leaf ? (inRun ? 'thinking' : 'prose') : 'absent',
+    at: performance.now(),
     stageHeight: stage ? stage.getBoundingClientRect().height : null,
+    stageContent: stage
+      ? (stage.firstElementChild as HTMLElement).getBoundingClientRect().height
+      : null,
     departingHeight: stage
       ? (runOnly ? run!.getBoundingClientRect().height : departing?.getBoundingClientRect().height ?? null)
       : null,
@@ -228,8 +244,34 @@ function describeFrames(frames: Frame[]): string {
     .join('\n');
 }
 
-/** The shared contract of a presented promotion. */
-function expectPresentedPromotion(frames: Frame[]): { stage: Frame[]; installed: Frame } {
+/**
+ * Painted frames the promotion's springs take to land from `from` (the
+ * box that closes) and 0 (the stage) to `target`, stepping one 60Hz frame
+ * per painted frame as the motion does on any display at or below 60Hz.
+ */
+function landingFrames(from: number, target: number): number {
+  const closingSpring = new SpringValue();
+  const openingSpring = new SpringValue();
+  let closing = from;
+  let opening = 0;
+  for (let frames = 1; frames <= 1000; frames += 1) {
+    closing = closingSpring.step(closing, 0, 1);
+    opening = openingSpring.step(opening, target, 1);
+    if (closing === 0 && opening === target) return frames;
+  }
+  throw new Error(`the promotion springs did not land from ${from} to ${target}`);
+}
+
+/**
+ * The shared contract of a presented promotion. `landed` is false only when
+ * the ceiling installed the row before the presenter could land it: the
+ * install came at least the ceiling after the hold could have started
+ * presenting (the last sample without the stage), the motion moved on every
+ * frame it painted, and it painted fewer frames than its springs take to
+ * land. A presenter that stalls, or that crawls past its landing frame
+ * count, fails either way.
+ */
+function expectPresentedPromotion(frames: Frame[]): { stage: Frame[]; installed: Frame; landed: boolean } {
   const detail = () => describeFrames(frames);
   const firstStage = frames.findIndex((frame) => frame.phase === 'stage');
   const installedAt = frames.findIndex((frame) => frame.phase === 'prose');
@@ -261,19 +303,30 @@ function expectPresentedPromotion(frames: Frame[]): { stage: Frame[]; installed:
       .toBeLessThanOrEqual(SPRING_MAX_VELOCITY_PX_PER_FRAME + 1);
   }
   expect(departing[0], `the old row starts whole\n${detail()}`).toBeGreaterThan(16);
-  expect(departing.at(-1)!, `the old row is closed when the row installs\n${detail()}`).toBeLessThanOrEqual(2);
 
   // Frame-driven: the timeline's transition rule holds through it.
   expect(Math.max(...stage.map((frame) => frame.transitions))).toBe(0);
 
-  // The install lands the prose where the stage showed it.
-  const before = stage.at(-1)!;
   const installed = frames[installedAt];
+  if (installed.at - frames[firstStage - 1].at >= PROMOTION_PRESENT_CEILING_MS) {
+    for (let i = 1; i < stage.length; i += 1) {
+      const moved = heights[i] - heights[i - 1] > 0.01 || departing[i - 1] - departing[i] > 0.01;
+      expect(moved, `the presenter moves on every frame it paints\n${detail()}`).toBe(true);
+    }
+    // stage[0] is the mount's write; each later frame is one motion step.
+    expect(stage.length - 1, `the presenter had frames enough to land before the ceiling\n${detail()}`)
+      .toBeLessThan(landingFrames(departing[0], stage.at(-1)!.stageContent!));
+    return { stage, installed, landed: false };
+  }
+
+  // The install lands the prose where the stage showed it.
+  expect(departing.at(-1)!, `the old row is closed when the row installs\n${detail()}`).toBeLessThanOrEqual(2);
+  const before = stage.at(-1)!;
   expect(Math.abs(installed.proseTop! - before.proseTop!), `prose top holds across the install\n${detail()}`)
     .toBeLessThanOrEqual(1.5);
   expect(Math.abs(installed.proseBottom! - before.proseBottom!), `prose bottom holds across the install\n${detail()}`)
     .toBeLessThanOrEqual(1.5);
-  return { stage, installed };
+  return { stage, installed, landed: true };
 }
 
 describe('narration promotion in the timeline', () => {
@@ -288,7 +341,7 @@ describe('narration promotion in the timeline', () => {
     );
     await streamNarration(pane, threadId, 2, [bash(QUEUED_ID, 3, threadId, 'running')]);
     const frames = await recording;
-    const { stage } = expectPresentedPromotion(frames);
+    const { stage, landed } = expectPresentedPromotion(frames);
 
     // The queued tool call waits for the install: never beside the thinking
     // row or the stage.
@@ -309,8 +362,10 @@ describe('narration promotion in the timeline', () => {
     expect(rowMargin).toBeGreaterThan(0);
     // The stage opened exactly the box the row now occupies: gap, divider
     // with its margins, and message.
-    expect(Math.abs(stage.at(-1)!.stageHeight! - (rowMargin + row.getBoundingClientRect().height)))
-      .toBeLessThanOrEqual(2);
+    if (landed) {
+      expect(Math.abs(stage.at(-1)!.stageHeight! - (rowMargin + row.getBoundingClientRect().height)))
+        .toBeLessThanOrEqual(2);
+    }
     const firstRun = scrollEl.querySelector<HTMLElement>('[data-testid="activity-run"]')!;
     expect(firstRun.querySelectorAll('[data-run-key]').length).toBe(2);
     expect(pane.getItemById(NARRATION_ID)).toMatchObject({ kind: 'assistant_text', status: 'completed' });
@@ -325,14 +380,16 @@ describe('narration promotion in the timeline', () => {
     const recording = recordUntilInstalled(scrollEl, '[data-testid="activity-run"]');
     await streamNarration(pane, threadId, 0);
     const frames = await recording;
-    const { stage, installed } = expectPresentedPromotion(frames);
+    const { stage, installed, landed } = expectPresentedPromotion(frames);
 
-    // Nothing else changed in that commit, so the page height holds too.
-    expect(Math.abs(installed.scrollHeight - stage.at(-1)!.scrollHeight)).toBeLessThanOrEqual(1.5);
     // Prose after prose has no boundary gap: the run row's gap closes with it.
     const margins = stage.map((frame) => frame.runRowMargin!);
     expect(margins[0]).toBeGreaterThan(8);
-    expect(margins.at(-1)!).toBeLessThanOrEqual(1);
+    if (landed) {
+      // Nothing else changed in that commit, so the page height holds too.
+      expect(Math.abs(installed.scrollHeight - stage.at(-1)!.scrollHeight)).toBeLessThanOrEqual(1.5);
+      expect(margins.at(-1)!).toBeLessThanOrEqual(1);
+    }
     for (let i = 1; i < margins.length; i += 1) expect(margins[i]).toBeLessThanOrEqual(margins[i - 1] + 0.01);
 
     expect(scrollEl.querySelector('[data-testid="activity-run"]')).toBeNull();
@@ -361,17 +418,19 @@ describe('narration promotion in the timeline', () => {
     const recording = recordUntilInstalled(scrollEl, runOfOne);
     await streamNarration(pane, threadId, 2);
     const frames = await recording;
-    const { stage, installed } = expectPresentedPromotion(frames);
+    const { stage, installed, landed } = expectPresentedPromotion(frames);
 
     const leaf = scrollEl.querySelector<HTMLElement>(`[data-item-id="${NARRATION_ID}"]`)!;
     const row = leaf.closest<HTMLElement>('[data-row-index]')!;
     expect(row.querySelector('[data-testid="response-divider"]')).toBeNull();
     expect(scrollEl.querySelectorAll('[data-testid="activity-run"]').length).toBe(1);
-    // The stage opened exactly the box the installed row occupies.
-    const rowMargin = Number.parseFloat(getComputedStyle(row).marginTop);
-    expect(Math.abs(stage.at(-1)!.stageHeight! - (rowMargin + row.getBoundingClientRect().height)))
-      .toBeLessThanOrEqual(2);
-    expect(Math.abs(installed.scrollHeight - stage.at(-1)!.scrollHeight)).toBeLessThanOrEqual(1.5);
+    if (landed) {
+      // The stage opened exactly the box the installed row occupies.
+      const rowMargin = Number.parseFloat(getComputedStyle(row).marginTop);
+      expect(Math.abs(stage.at(-1)!.stageHeight! - (rowMargin + row.getBoundingClientRect().height)))
+        .toBeLessThanOrEqual(2);
+      expect(Math.abs(installed.scrollHeight - stage.at(-1)!.scrollHeight)).toBeLessThanOrEqual(1.5);
+    }
   });
 
   it('scrolls a capped run down as the block leaves it', async () => {
@@ -387,14 +446,14 @@ describe('narration promotion in the timeline', () => {
     );
     await streamNarration(pane, threadId, 16, [bash(QUEUED_ID, 17, threadId, 'running')]);
     const frames = await recording;
-    const { stage } = expectPresentedPromotion(frames);
+    const { stage, landed } = expectPresentedPromotion(frames);
 
     // The clip finishes chasing the last revealed line and then stays on
     // its own bottom: the closing row never opens a gap under it.
     const gaps = stage.map((frame) => frame.clipGap).filter((gap): gap is number => gap !== null);
     expect(gaps.length).toBeGreaterThan(0);
     for (let i = 1; i < gaps.length; i += 1) expect(gaps[i]).toBeLessThanOrEqual(gaps[i - 1] + 0.01);
-    expect(gaps.at(-1)!).toBeLessThanOrEqual(1);
+    if (landed) expect(gaps.at(-1)!).toBeLessThanOrEqual(1);
     await waitForQuietBottom(scrollEl, 'bottom follow after the promotion', QUIET_BOTTOM);
   });
 

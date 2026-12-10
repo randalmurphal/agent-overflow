@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { makeItem } from '../../../test/helpers/chat';
 import { wait, waitFor } from '../../../test/helpers/browserFrames';
-import { paintedSlideDt, sampleAnimationFrame } from '../../../test/helpers/tailSlideFrameDt';
+import { GLYPH_SLACK_PX, legitGlyphMove, startFrameStepRecorder } from '../../../test/helpers/tailSlideFrameDt';
 import {
   mountTimeline,
   setupTimelineHarness,
@@ -17,7 +17,7 @@ import {
 } from '../../../test/helpers/timelineBrowserHarness';
 import type { Item } from '../../types/models';
 import { LIVE_WINDOW_RECUT_CHARS } from '../../utils/liveText';
-import { stepSlide, transformTranslateY } from '../../utils/tailSlide';
+import { transformTranslateY } from '../../utils/tailSlide';
 import { TAIL_WINDOW_KEEP_LINES } from '../../utils/tailWindow';
 
 setupTimelineHarness();
@@ -25,8 +25,6 @@ setupTimelineHarness();
 const QUIET_BOTTOM: QuietBottomOptions = { epsilonPx: 2, stableFrames: 12, frameBudget: 480 };
 const THREAD_ID = 'thread-tail-recut';
 const THINKING_ID = 'think-recut';
-// Sub-pixel geometry slack on a glyph's per-frame move.
-const GLYPH_SLACK_PX = 3;
 
 type Feed = {
   text: string;
@@ -195,6 +193,8 @@ function lastLineStart(node: Text): number {
 type Frame = {
   t: number;
   wall: number;
+  /** Frame steps credited since the previous sample, one per dispatch. */
+  steps: number[];
   /** Start of the live window the row renders from; 0 until it recuts. */
   windowStart: number;
   /** Stream offset of the rendered text's first character. */
@@ -218,9 +218,12 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
     const frames: Frame[] = [];
     let stop = false;
     const t0 = performance.now();
+    const recorder = startFrameStepRecorder();
+    let lastDispatch = 0;
     const sampler = (async () => {
       while (!stop) {
-        const { frameTime, wall } = await sampleAnimationFrame();
+        const { frameTime, wall, dispatch } = await recorder.sample();
+        const steps = frames.length ? recorder.stepsBetween(lastDispatch, dispatch) : [];
         const body = scrollEl.querySelector<HTMLElement>(
           `[data-item-id="${THINKING_ID}"] [data-testid="thinking-body"]`,
         );
@@ -240,6 +243,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
         frames.push({
           t: frameTime - t0,
           wall: wall - t0,
+          steps,
           windowStart: source.start,
           renderedStart,
           tracked,
@@ -248,25 +252,30 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
           ty: transformTranslateY(getComputedStyle(inner).transform),
           rows: Math.round(inner.offsetHeight / Number.parseFloat(getComputedStyle(body).lineHeight)),
         });
+        lastDispatch = dispatch;
       }
     })();
 
-    if (leadFrames) await waitFor(() => frames.length >= leadFrames, 'the lead frames sampled');
-    let end = seed.length;
-    for (const { text, chunk, everyMs } of feeds) {
-      for (const delta of text.match(new RegExp(`[^]{1,${chunk}}`, 'g'))!) {
-        pane.applyItemDelta({ threadId: THREAD_ID, itemId: THINKING_ID, kind: 'thinking', delta, updatedAt: 1 });
-        await wait(everyMs);
+    try {
+      if (leadFrames) await waitFor(() => frames.length >= leadFrames, 'the lead frames sampled');
+      let end = seed.length;
+      for (const { text, chunk, everyMs } of feeds) {
+        for (const delta of text.match(new RegExp(`[^]{1,${chunk}}`, 'g'))!) {
+          pane.applyItemDelta({ threadId: THREAD_ID, itemId: THINKING_ID, kind: 'thinking', delta, updatedAt: 1 });
+          await wait(everyMs);
+        }
+        end += text.length;
       }
-      end += text.length;
+      await waitFor(() => {
+        const window = pane.liveThinkingWindowForItem(THINKING_ID);
+        return window !== null && window.start + window.text.length === end;
+      }, 'the reveal to catch up');
+      await wait(300);
+    } finally {
+      stop = true;
+      await sampler;
+      recorder.stop();
     }
-    await waitFor(() => {
-      const window = pane.liveThinkingWindowForItem(THINKING_ID);
-      return window !== null && window.start + window.text.length === end;
-    }, 'the reveal to catch up');
-    await wait(300);
-    stop = true;
-    await sampler;
 
     // The window recut while the clamp was sampled, with frames on both sides.
     const recut = frames.findIndex((frame) => frame.windowStart > 0);
@@ -291,8 +300,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
       const b = frames[i]!;
       if (b.yPrev === null || Number.isNaN(a.y)) continue;
       const dy = b.yPrev - a.y;
-      const legit = a.ty - stepSlide(a.ty, paintedSlideDt(frames, i)) + GLYPH_SLACK_PX;
-      if (Math.abs(dy) > legit) {
+      if (Math.abs(dy) > legitGlyphMove(a.ty, b.steps)) {
         teleports.push(`frame ${i}${i === recut ? ' (recut)' : ''}: dy ${dy.toFixed(1)}, ty ${a.ty.toFixed(1)} -> ${b.ty.toFixed(1)}`);
       }
     }
