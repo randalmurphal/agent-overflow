@@ -888,4 +888,30 @@ describe('<OverlayScrollbar>', () => {
       stick.detach();
     }
   });
+
+  it('reveals a faded scrollbar when the pointer approaches the right edge of its host', async () => {
+    vi.useFakeTimers();
+    try {
+      const { track } = await mount();
+      vi.advanceTimersByTime(1000);
+      await tick();
+
+      expect(track.dataset.shown).toBe('false');
+      expect(track.className).toContain('opacity-0');
+
+      const host = track.parentElement!;
+      // Far from the right edge (track right = 6): stays faded.
+      await fireEvent(host, new PointerEvent('pointermove', { bubbles: true, clientX: -40, pointerType: 'mouse' }));
+      await tick();
+      expect(track.dataset.shown).toBe('false');
+
+      // Within the 12px right-edge reveal zone (track right = 6): reveals cleanly.
+      await fireEvent(host, new PointerEvent('pointermove', { bubbles: true, clientX: 4, pointerType: 'mouse' }));
+      await tick();
+      expect(track.dataset.shown).toBe('true');
+      expect(track.className).toContain('opacity-100');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

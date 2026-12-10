@@ -106,6 +106,8 @@
     footerSize?: number;
     /** External scroll container. The engine never owns or styles it. */
     scrollRef?: HTMLElement;
+    /** Optional width source when the scroller box itself is wider than the visible viewport. */
+    widthRef?: HTMLElement;
     /**
      * Makes the external scroller size to virtual content up to this CSS
      * max-height. The virtualizer applies the same value to the scroller and
@@ -141,6 +143,7 @@
     footer,
     footerSize,
     scrollRef,
+    widthRef,
     intrinsicViewportMaxHeight,
     estimate,
     bufferSize = DEFAULT_BUFFER_PX,
@@ -786,6 +789,7 @@
   // mounted DOM through unreachable high-index entries.
   const rowElementByIndex = new Map<number, HTMLElement>();
   let observedScroller: HTMLElement | undefined;
+  let observedWidthRef: HTMLElement | undefined;
 
   // ------------------------------------------------------------------
   // Reading anchor (sub-row attribution for the straddling row)
@@ -937,6 +941,14 @@
       // visibility read forced layout once per visible row delivery while four
       // streaming panes were continuously measuring their tails.
       if (entry.contentRect.width === 0 && entry.contentRect.height === 0) continue;
+      if (target === observedWidthRef && observedWidthRef !== observedScroller) {
+        const width = entry.contentRect.width;
+        if (width !== scrollerContentWidth) {
+          scrollerContentWidth = width;
+          contentGeometryTrigger++;
+        }
+        continue;
+      }
       if (target === observedScroller) {
         viewportHeight = entry.contentRect.height;
         if (viewportHeight !== scrollerContentHeight) {
@@ -948,21 +960,24 @@
           contentGeometryTrigger++;
         }
         // Sibling width observer: MessageTimeline's
-        // observeScrollSurfaceContentWidth watches this same scroller for
-        // the size-priors validity key. It must outlive the `{#key}`
-        // remount that recreates this component (and report before this
-        // component mounts), so the two observations stay separate. Both
-        // are async RO content-box reads; neither may become a sync
-        // layout read (width-oscillation incident 2026-06-26).
-        const width = entry.contentRect.width;
-        if (width !== scrollerContentWidth) {
-          scrollerContentWidth = width;
-          // Bump the post-flush effect: a width-only reflow produces no
-          // engine update (rows re-wrap at unchanged heights → all
-          // measurement entries filter out), yet the controller needs the
-          // width sample to open its width-reflow settle window. The
-          // first fire is also what starts geometry deliveries.
-          contentGeometryTrigger++;
+        // observeScrollSurfaceContentWidth watches the clipped viewport
+        // (widthRef, defaulting to this scroller) for the size-priors validity
+        // key. It must outlive the `{#key}` remount that recreates this
+        // component (and report before this component mounts), so the two
+        // observations stay separate. Both are async RO content-box reads;
+        // neither may become a sync layout read (width-oscillation incident
+        // 2026-06-26).
+        if (observedWidthRef === observedScroller) {
+          const width = entry.contentRect.width;
+          if (width !== scrollerContentWidth) {
+            scrollerContentWidth = width;
+            // Bump the post-flush effect: a width-only reflow produces no
+            // engine update (rows re-wrap at unchanged heights → all
+            // measurement entries filter out), yet the controller needs the
+            // width sample to open its width-reflow settle window. The
+            // first fire is also what starts geometry deliveries.
+            contentGeometryTrigger++;
+          }
         }
         continue;
       }
@@ -1130,28 +1145,33 @@
 
   $effect(() => {
     const scroller = scrollRef;
+    const widthTarget = widthRef ?? scroller;
     const intrinsicLimit = intrinsicViewportLimitEl;
     const attachedIntrinsicLimitCss = intrinsicViewportLimitCss;
     if (!scroller) return;
     const priorInlineMaxHeight = scroller.style.maxHeight;
     if (attachedIntrinsicLimitCss === undefined) {
       observeResize(scroller);
+      if (widthTarget && widthTarget !== scroller) observeResize(widthTarget);
     } else {
       if (!intrinsicLimit) return;
       scroller.style.maxHeight = attachedIntrinsicLimitCss;
       observeResize(intrinsicLimit);
     }
     observedScroller = scroller;
+    observedWidthRef = widthTarget;
     const life = createLifetime();
     // Registered first so it runs after the listeners detach.
     life.add(() => {
       if (attachedIntrinsicLimitCss === undefined) {
         resizeObserver?.unobserve(scroller);
+        if (widthTarget && widthTarget !== scroller) resizeObserver?.unobserve(widthTarget);
       } else {
         if (intrinsicLimit) resizeObserver?.unobserve(intrinsicLimit);
         scroller.style.maxHeight = priorInlineMaxHeight;
       }
       observedScroller = undefined;
+      observedWidthRef = undefined;
       scrollEnd.cancel();
     });
     const passive = { passive: true } as const;

@@ -13,7 +13,7 @@ import {
 } from '../../stores/threadStatuses.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import { clearThreadScrollSnapshotsForTest } from '../../utils/threadScrollSnapshots';
-import MessageTimeline from './MessageTimeline.svelte';
+import MessageTimeline, { isWebKitEngine } from './MessageTimeline.svelte';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
 import { addProjectLocal, updateProjectLocal } from '../../stores/projects.svelte';
 import { reloadReadAloudPreferencesForTest, setReadAloudPreference } from '../../stores/readAloudPreferences.svelte';
@@ -1682,5 +1682,20 @@ describe('<MessageTimeline> read-aloud source', () => {
     render(MessageTimeline, { props: { pane: await buildPane() } });
     for (let i = 0; i < 5; i += 1) await tick();
     expect(reads).not.toHaveBeenCalled();
+  });
+});
+
+describe('isWebKitEngine', () => {
+  it('matches macOS WKWebView, Safari, and iOS WebKit while rejecting Chromium, HeadlessChrome, Edge, and Firefox', () => {
+    expect(isWebKitEngine('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)')).toBe(true);
+    expect(isWebKitEngine('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15')).toBe(true);
+    expect(isWebKitEngine('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1')).toBe(true);
+
+    expect(isWebKitEngine('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/145.0.0.0 Safari/537.36')).toBe(false);
+    expect(isWebKitEngine('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/145.0.0.0 Safari/537.36')).toBe(false);
+    expect(isWebKitEngine('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chromium/134.0.0.0 Safari/537.36')).toBe(false);
+    expect(isWebKitEngine('Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0')).toBe(false);
+    expect(isWebKitEngine('Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:136.0) Gecko/20100101 Firefox/136.0')).toBe(false);
+    expect(isWebKitEngine('Mozilla/5.0 (X11; Linux x64) AppleWebKit/537.36 (KHTML, like Gecko) HappyDOM/20.0.0')).toBe(false);
   });
 });

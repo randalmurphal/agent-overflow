@@ -41,6 +41,7 @@ export interface TimelineDiagnosticsOptions {
   getPane(): PaneSession & TimelineSource & TimelineWindow;
   stick: UseStickToBottomController;
   getScrollEl(): HTMLDivElement | undefined;
+  getViewportEl?(): HTMLDivElement | undefined;
   getContentEl(): HTMLDivElement | undefined;
   getListRef(): TimelineVirtualizerHandle | undefined;
   getRevealedNodes(): TimelineNode[];
@@ -128,7 +129,7 @@ export function createTimelineDiagnostics(
         snapshot.scrollTop = Math.round(surface.scrollTop);
         snapshot.scrollHeight = Math.round(surface.scrollHeight);
         snapshot.clientHeight = Math.round(surface.clientHeight);
-        snapshot.clientWidth = Math.round(surface.clientWidth);
+        snapshot.clientWidth = Math.round((options.getViewportEl?.() ?? surface).clientWidth);
         snapshot.distanceFromBottom = Math.round(
           surface.scrollHeight - surface.scrollTop - surface.clientHeight,
         );

@@ -669,15 +669,21 @@
   >
     <div
       style="height: fit-content; width: 100%;"
-      class={token.firstLine ? `${streamdown.theme.code.container} md-code-numbered` : streamdown.theme.code.container}
+      class={token.firstLine ? `${streamdown.theme.code.container} md-code-numbered` : `${streamdown.theme.code.container} pan-x-frame pan-x-frame-code`}
     >
       <!-- A numbered block (a file excerpt): its line numbers, chrome that
            is never copied or found; its lines never wrap. Keep in step
            with renderStaticCodeBlockHtml. -->
-      {#if token.firstLine}<span class="md-code-line-numbers" aria-hidden="true" data-find-skip
+      {#if token.firstLine}
+        <span class="md-code-line-numbers" aria-hidden="true" data-find-skip
           >{codeLineNumbers(token.firstLine, token.text)}</span
-        >{/if}
-      <pre class={streamdown.theme.code.pre} {@attach panXFade}><code {@attach mountCodeLines}></code></pre>
+        >
+        <div class="pan-x-frame pan-x-frame-code">
+          <pre class={streamdown.theme.code.pre} {@attach panXFade}><code {@attach mountCodeLines}></code></pre>
+        </div>
+      {:else}
+        <pre class={streamdown.theme.code.pre} {@attach panXFade}><code {@attach mountCodeLines}></code></pre>
+      {/if}
     </div>
   </div>
 

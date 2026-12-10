@@ -23,22 +23,25 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-function unwrappedCode(): { pre: HTMLElement; code: HTMLElement } {
+function unwrappedCode(): { frame: HTMLElement; pre: HTMLElement; code: HTMLElement } {
   const body = document.body.appendChild(document.createElement('div'));
   body.className = 'markdown-body';
   body.style.width = '240px';
   const host = body.appendChild(document.createElement('div'));
   host.className = 'streamdown-code-host';
   host.setAttribute('data-code-unwrapped', '');
-  const pre = host.appendChild(document.createElement('pre'));
+  const frame = host.appendChild(document.createElement('div'));
+  frame.className = 'pan-x-frame pan-x-frame-code';
+  const pre = frame.appendChild(document.createElement('pre'));
   const code = pre.appendChild(document.createElement('code'));
-  return { pre, code };
+  return { frame, pre, code };
 }
 
 function fade(el: HTMLElement): { start: string; end: string; attr: boolean } {
+  const frame = el.parentElement;
   return {
-    start: el.style.getPropertyValue(PAN_X_FADE_START),
-    end: el.style.getPropertyValue(PAN_X_FADE_END),
+    start: frame?.style.getPropertyValue(PAN_X_FADE_START) ?? '',
+    end: frame?.style.getPropertyValue(PAN_X_FADE_END) ?? '',
     attr: el.hasAttribute(PAN_X_FADE_ATTR),
   };
 }
@@ -51,21 +54,25 @@ function frames(count = 3): Promise<void> {
 }
 
 it('fades a code block once an appended line overflows it, and clears it when a replace fits again', async () => {
-  const { pre, code } = unwrappedCode();
+  const { frame, pre, code } = unwrappedCode();
   const renderer = new CodeDomRenderer('short');
   renderer.mount(code);
   observePanX(pre);
   await frames();
   expect(fade(pre)).toEqual({ start: '', end: '', attr: false });
   expect(getComputedStyle(pre).maskImage).toBe('none');
+  expect(getComputedStyle(frame, '::after').content).toBe('none');
 
   renderer.append(` ${'wide '.repeat(80)}`);
   expect(pre.scrollWidth).toBeGreaterThan(pre.clientWidth);
   await expect.poll(() => fade(pre)).toEqual({ start: '', end: '1', attr: true });
-  expect(getComputedStyle(pre).maskImage).toContain('linear-gradient');
+  expect(getComputedStyle(pre).maskImage).toBe('none');
+  expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
+  expect(getComputedStyle(frame, '::after').width).toBe('24px');
 
   renderer.replace('short');
   expect(pre.scrollWidth).toBe(pre.clientWidth);
   await expect.poll(() => fade(pre)).toEqual({ start: '', end: '', attr: false });
   expect(getComputedStyle(pre).maskImage).toBe('none');
+  expect(getComputedStyle(frame, '::after').content).toBe('none');
 });

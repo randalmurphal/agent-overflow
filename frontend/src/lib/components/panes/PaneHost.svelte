@@ -67,6 +67,28 @@
   let pairedSourceIds = $derived(new Set(pairedSourceKey.split('\n')));
   let stripEl: HTMLDivElement | undefined = $state(undefined);
   let hostEl: HTMLDivElement | undefined = $state(undefined);
+  // Gate `overflow-x: auto` on actual horizontal overflow so fitting panes stay
+  // `overflow: clip` and never promote a full-strip scroll container layer.
+  // Reactive sum of pane flow minimums enables scrolling on the exact flush a
+  // pane is added or widened; `measuredOverflowX` catches divider/subpixel
+  // overflow from live layout. Compact keeps `overflow-x: hidden` whenever more
+  // than one pane is mounted because compact switches panes via programmatic
+  // `scrollLeft` glides.
+  let hostWidthPx = $state(0);
+  let measuredOverflowX = $state(false);
+  let minStripWidthPx = $derived.by(() => {
+    if (compact) return 0;
+    let sum = 0;
+    for (const item of layoutItems) {
+      sum += Math.max(item.widthPx, minPaneWidth);
+    }
+    return sum;
+  });
+  let stripScrollableX = $derived(
+    compact
+      ? layoutItems.length > 1
+      : measuredOverflowX || (hostWidthPx > 0 && minStripWidthPx > hostWidthPx),
+  );
   // The sections' offsets and the strip width they were measured at, one
   // snapshot: every offset in it holds for `width`, so a reader at another
   // width (a scroll delivered between a resize and the host's observer)
@@ -192,6 +214,9 @@
       if (paneId && !offsets.has(paneId)) offsets.set(paneId, child.offsetLeft);
     }
     stripGeometry = { width: el.clientWidth, offsets };
+    if (!untrack(() => compact)) {
+      measuredOverflowX = flowScrollMax(el) > 0;
+    }
   }
 
   // The strip's scroll range from its flow alone: sections, slots and gap
@@ -246,12 +271,17 @@
     };
     life.observe(new ResizeObserver((entries) => {
       const entry = entries[0];
-      if (entry) setPaneHostWidth(entry.contentRect.width);
+      if (entry) {
+        hostWidthPx = entry.contentRect.width;
+        setPaneHostWidth(entry.contentRect.width);
+      }
       reconcilePaneHostGeometry();
       if (promotion.shownId !== null) promotion.holdStrip(node, flowScrollMax(node));
       realignCompactStrip();
     }), node);
-    setPaneHostWidth(node.getBoundingClientRect().width);
+    const initialWidth = node.getBoundingClientRect().width;
+    hostWidthPx = initialWidth;
+    setPaneHostWidth(initialWidth);
     reconcilePaneHostGeometry();
     life.listen(node, 'scroll', publishScrollPosition, { passive: true });
     life.listen(node, 'wheel', cancelGlideOnUserScroll, { passive: true });
@@ -570,7 +600,10 @@
   {@attach followPaneReveals}
   {@attach blockStripWheelWhileShown}
   class={[
-    'relative flex-1 flex min-w-0 min-h-0 overflow-x-auto overflow-y-hidden compact:overflow-x-hidden',
+    'relative flex-1 flex min-w-0 min-h-0',
+    stripScrollableX
+      ? 'overflow-x-auto overflow-y-hidden compact:overflow-x-hidden'
+      : 'overflow-clip',
     shownPromotedId !== null ? 'pane-host-promoted' : '',
   ].join(' ')}
   inert={threadInert}

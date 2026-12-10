@@ -237,14 +237,16 @@ export function renderStaticCodeBlockHtml(
       attribute('data-streamdown-code', id) +
       attribute('class', streamdown.theme.code.base) +
     '><div style="height: fit-content; width: 100%;"' +
-      attribute('class', numbered ? `${streamdown.theme.code.container} md-code-numbered` : streamdown.theme.code.container) +
+      attribute('class', numbered ? `${streamdown.theme.code.container} md-code-numbered` : `${streamdown.theme.code.container} pan-x-frame pan-x-frame-code`) +
     '>' +
     (numbered
-      ? '<span class="md-code-line-numbers" aria-hidden="true" data-find-skip="">' + codeLineNumbers(token.firstLine!, token.text) + '</span>'
+      ? '<span class="md-code-line-numbers" aria-hidden="true" data-find-skip="">' + codeLineNumbers(token.firstLine!, token.text) + '</span><div class="pan-x-frame pan-x-frame-code">'
       : '') +
     '<pre' + attribute('class', streamdown.theme.code.pre) + '><code>' +
       code.join('') +
-    '</code></pre></div></div>' +
+    '</code></pre>' +
+    (numbered ? '</div>' : '') +
+    '</div></div>' +
     '<div' + attribute('class', CODE_OVERLAY_CLASS) + '>' +
       (isRunnableShellLang(fenceLanguage(token.lang)) ? runButtonHtml() : '') +
       (numbered

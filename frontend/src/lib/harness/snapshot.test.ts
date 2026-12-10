@@ -161,6 +161,29 @@ describe('readViewport', () => {
     expect(snapshot.panes[1]!.threadId).toBe('thread-2');
   });
 
+  it('uses message-timeline-viewport rather than a widened scroller for row visibility', () => {
+    const doc = html(`
+      <section data-pane-id="pane-a" data-pane-kind="chat" data-pane-focused="true">
+        <div data-ui-surface="chat" data-thread-id="thread-1">
+          <div data-testid="message-timeline-viewport">
+            <div data-testid="message-timeline-scroll">
+              ${row(0, 'i1', 'assistant_text', 'assistant', 'streaming', 'Short streaming reply')}
+            </div>
+          </div>
+        </div>
+      </section>`);
+    const viewport = doc.querySelector('[data-testid="message-timeline-viewport"]')!;
+    const scroller = doc.querySelector('[data-testid="message-timeline-scroll"]')!;
+    const leafEl = doc.querySelector('[data-item-id="i1"]')!;
+    vi.spyOn(viewport, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 480, 600));
+    // Simulate a WebKit short-stream scroller widened to 2049px with a stale/different rect.
+    vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 900, 2049, 200));
+    vi.spyOn(leafEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 40, 480, 50));
+
+    const snapshot = readViewport(doc, { sinceMutationMs: 0 });
+    expect(snapshot.panes[0]!.rows[0]!.inViewport).toBe(true);
+  });
+
   it('reports unsettled while the document is still changing', () => {
     const doc = html('<section data-pane-id="p"></section>');
     expect(readViewport(doc, { sinceMutationMs: 40 }).settled).toBe(false);
