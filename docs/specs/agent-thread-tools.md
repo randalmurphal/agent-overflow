@@ -594,12 +594,12 @@ what each computer runs.
 
 `thread_spawn` `instructions` (at most 8 KiB with the profile's) is a
 one-off role appended to the new thread's system prompt for its whole
-life: after the app guide, a standing agent's block and, on Codex, the
-server guides, so it follows everything the app and the person append
+life: after the app guide, a standing agent's block and, on Codex and
+agy, the server guides, so it follows everything the app and the person append
 and replaces none of it. The profile's instructions come first, then the
 call's. They are stored with the thread (`threads.spawn_instructions`),
-appended on every start and resume of Claude, Claude's terminal and
-Codex sessions, kept by a fork (which appends its own call's), and
+appended on every start and resume of Claude, Claude's terminal, Codex
+and agy sessions, kept by a fork (which appends its own call's), and
 carried by a transfer. A provider that cannot append a system prompt is
 refused. A paired computer that does not list `spawn_instructions` in
 its options is refused rather than dropping them, and a transfer to a
@@ -706,7 +706,13 @@ marker, and the guide says the same to the responder. A `token` resolves to
 one pending request on the responder's own computer; one reply per
 token. A retry with the same token and the same text returns the
 existing acceptance; a different second reply is refused with the
-reason. Unknown token: loud error. A
+reason. Unknown token: loud error. A token for a request the calling
+thread made itself is refused as `thread_request_not_yours`, wherever its
+receipt is. A refusal points at `thread_send` with the thread to reach,
+only when the calling thread's own `thread_send` would resolve it, and
+with its computer only when this one holds a pairing with it: for a request that settled `errored` or
+`interrupted`, the requester (never from an ask's hidden copy), and for
+the caller's own token, that request's thread. A
 reply is stored where the responder runs, so it succeeds even when the
 caller's computer is unreachable at that moment; the caller receives it
 when the connection is back. A reply reaches the sender as a message
@@ -830,11 +836,14 @@ wake already in the queue, or already writing to it, still lands and the
 reply says so. The call holds the token from its first read until its
 reply is written, so no wake is queued while the reply is on its way, and
 a reply that never reaches the agent delivers nothing: the wake is still
-owed. A listing or a `to_file` export that delivers an answer holds its
-token the same way. The
+owed. A listing that delivers an answer holds its token the same way.
+The
 answer is returned whole; a long one pages by `cursor` or goes to a
 file with `to_file`, and it stays available for the request's
-lifetime even when the thread that wrote it is gone.
+lifetime even when the thread that wrote it is gone. `to_file` waits
+like any status call and writes the file only for a settlement newer
+than `after_revision`; otherwise it returns the status report it would
+return without `to_file`.
 
 Without `tokens` or `thread_ids` it lists this thread's requests,
 open ones first, newest first, paged by `cursor`, each with its token,
@@ -1009,14 +1018,22 @@ Creates an assistant ([standing agents](standing-agents.md#standing-agent),
 rulings 6 and 37): `name`; `role`, the caller's opening role text for
 it; and `projects`, the ids of the projects it serves, each one the
 caller serves, default every project the caller serves (all projects
-for a caller serving all of them). Refused with the reason unless the
+for a caller serving all of them); and the settings its thread runs
+with, `provider`, `model`, `effort`, `runtime_mode` and `profile`,
+named, validated, defaulted and refused as `thread_spawn`'s are, by the
+same resolution, and judged by the same `threads:autonomy` rule on the
+resolved runtime mode. A profile gives the assistant its provider,
+model, effort and runtime mode and never its instructions: an
+assistant's instructions are its home's `instructions.md`. There is no
+`mode` (an assistant's thread is a chat) and no `instructions`.
+Refused with the reason unless the
 caller is an assistant's current thread on this computer, so a worker
 never creates one; never forwarded to another computer. While
 assistants are turned off it is not listed, and a session that started
 before lists it but is refused
 ([standing agents](standing-agents.md#turning-assistants-off)). The assistant
 is created on the caller's computer outside every project, in its
-home, with provider and model as `thread_spawn` defaults them, its home
+home, with those settings, its home
 made and its creator recorded,
 and it is started as a spawn whose prompt is the opening block for a
 created assistant: its creator, that it reports to it, that it has no
@@ -1065,8 +1082,9 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > `group` (by name), `state`, `spawned_by_me`, or `agents` for the
 > assistants with each one's role line. Check `errors` and
 > `indexing` before treating an empty result as conclusive. Open a hit
-> with `thread_show` `around` its item id. Read what a thread concluded
-> with `thread_show` `last_answer`, and its recent end with the default:
+> with `thread_show` `window` `around` and the hit's `item_id`. Read what
+> a thread concluded with `window` `last_answer`, and its recent end with
+> the default `tail`:
 > the last 20 turns of what people said, newest kept first, with each
 > run of tool calls folded to one line; add `include` for `tool_calls`,
 > thinking, tool outputs, diffs or subagent runs. A result that stops
@@ -1185,7 +1203,9 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > started is still running, so make your last message the result. A
 > later `thread_reply` reaches it either way. Use
 > `thread_send` to the sender only to start a separate exchange, never
-> to answer a token. A thread you spawned on this computer does
+> to answer a token. A reply to a request you made carries that
+> request's token, which is yours and not one to answer: follow it up
+> with `thread_send`. A thread you spawned on this computer does
 > not wait on the user: its question or approval wakes you
 > as a message badged with that thread, with a token. Answer it with
 > `thread_reply` on that token: your answer in `text`, one per part in
@@ -1260,8 +1280,8 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > again. Answers from another computer wait up to a day for you if the
 > connection is down, and each says when it expires.
 >
-> Ids are UUIDs; a prefix of six or more characters works when it is
-> unambiguous. An assistant's name addresses its current thread wherever
+> Thread ids are UUIDs; a prefix of six or more characters works when it
+> is unambiguous. A request token works only whole. An assistant's name addresses its current thread wherever
 > a thread id is taken. Never guess an id: take it from a result.
 
 With no paired computers the first paragraph says "on this computer",
@@ -1307,7 +1327,7 @@ the standing-agent sentence when there is one, else on a line of its
 own after the first. A sender on another computer carries its role in the
 forwarded call. A wake starts with one line: reply,
 finished without replying, errored, cancelled, interrupted (by a restart
-of its computer, its session ending, a move to another computer or
+of Agent Overflow on its computer, its session ending, a move to another computer or
 another interrupt, as its settlement recorded), stopped by the user
 (with the turn's last message), or expired,
 with the thread's title and id, the token, its computer and the
@@ -1612,12 +1632,12 @@ What settles a request, in order:
    `thread_cancel` (named, with its computer when it is another one),
    the user stopping it from the Agents tray, the user taking the thread
    over from its workflow, the workflow ending its attempt, a restart of
-   the responder's computer, the thread's session ending (a crash, a
-   stop, a teardown or a replacement; one of three sentences, by how far
-   the request got), or the thread moving to another computer. Every
-   interrupt names who is stopping the turn, recorded before the
-   interrupt is sent; the stopped thread's timeline row names the same
-   stopper. The user's own Stop of the thread settles `interrupted`
+   Agent Overflow on the responder's computer, the thread's session
+   ending (a crash, a stop, a teardown or a replacement; one of three
+   sentences, by how far the request got), or the thread moving to
+   another computer. Every interrupt names who is stopping the turn,
+   recorded before the interrupt is sent; the stopped thread's timeline
+   row names the same stopper. The user's own Stop of the thread settles `interrupted`
    with its cause and what the turn said by then as its `final` answer,
    which is all `thread_status` reports as its text; its wake says the
    user stopped the turn.

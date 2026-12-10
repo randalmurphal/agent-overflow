@@ -20,7 +20,7 @@ func spawnSchema(shape Shape) map[string]any {
 			"description": "Fork thread id (placed like any spawn; exclusive with workspace_path/worktree/base).",
 		},
 		"project_id":     map[string]any{"type": "string", "description": "Id, slug or name; defaults to yours; required remotely."},
-		"workspace_path": map[string]any{"type": "string"},
+		"workspace_path": map[string]any{"type": "string", "description": "A thread_options workspace."},
 		"worktree": map[string]any{
 			"type":        "string",
 			"description": "Branch or tag to run on: reuses checked-out branch, checks out existing local/remote branch or tag (detached; refs/heads/ or refs/tags/), or creates new branch from base.",
@@ -60,10 +60,7 @@ func spawnSchema(shape Shape) map[string]any {
 	}
 	waitProperties(properties, 0, shape.maxWaitSeconds(), "answer")
 	computerIDProperty(shape, properties, "the project")
-	description := "Spawn a new worker thread with prompt (returns thread_id and token). Inherits settings. Default is your worker with no sidebar row; pass placement standalone or group only for threads meant for the user."
-	if shape.Paired() {
-		description += " Remote spawns require computer_id and project_id."
-	}
+	description := "Spawn a worker thread with prompt (returns thread_id and token). Inherits settings. Default is your worker with no sidebar row; pass placement standalone or group only for threads meant for the user."
 	return tool("thread_spawn", description, properties, "prompt")
 }
 
@@ -177,7 +174,7 @@ func statusSchema(shape Shape) map[string]any {
 			"maximum": MaxShowBytes,
 			"default": DefaultShowBytes,
 		},
-		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file."},
+		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file once settled (after any wait)."},
 		"cursor":  map[string]any{"type": "string"},
 	}
 	description := "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests, loops and watches."
@@ -230,7 +227,7 @@ func remindSchema() map[string]any {
 	properties := map[string]any{
 		"after_seconds": map[string]any{"type": "integer", "minimum": 1},
 		"at":            map[string]any{"type": "string", "description": "RFC 3339 wake time."},
-		"note":          map[string]any{"type": "string", "minLength": 1, "maxLength": MaxNoteRunes, "description": "Brief wake cue (keep concise; thread keeps its context)."},
+		"note":          map[string]any{"type": "string", "minLength": 1, "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
 	}
 	description := "Schedule a one-shot wake (pass after_seconds or at). Use instead of sleeping."
 	return tool("thread_remind", description, properties, "note")

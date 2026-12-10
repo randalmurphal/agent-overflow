@@ -10,28 +10,24 @@
 
   import { settingsComputer } from './settingsComputer';
   const { getSettings, updateSetting } = settingsComputer();
+  import { BODY_TEXT_PX, MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../stores/zoom';
   import type { MonoFont, SansFont } from '../../types/settings';
   import SettingsField from './SettingsField.svelte';
   import { SELECT_CLASS } from './styles';
-
-  // Mirrors internal/settings.{Min,Max}FontSize and DefaultSettings.FontSize.
-  const MIN_FONT_SIZE = 10;
-  const MAX_FONT_SIZE = 20;
-  const DEFAULT_FONT_SIZE = 13;
 
   const SCALE_OPTIONS = Array.from(
     { length: MAX_FONT_SIZE - MIN_FONT_SIZE + 1 },
     (_, i) => MIN_FONT_SIZE + i,
   ).map((px) => ({
     px,
-    label: `${Math.round((px / DEFAULT_FONT_SIZE) * 100)}%${px === DEFAULT_FONT_SIZE ? ' (default)' : ''}`,
+    label: `${Math.round((px / BODY_TEXT_PX) * 100)}%${px === BODY_TEXT_PX ? ' (default)' : ''}`,
   }));
 
   let settings = $derived(getSettings());
 
   function pickScale(raw: string): void {
     const parsed = parseInt(raw, 10);
-    let next = Number.isFinite(parsed) ? parsed : DEFAULT_FONT_SIZE;
+    let next = Number.isFinite(parsed) ? parsed : BODY_TEXT_PX;
     if (next < MIN_FONT_SIZE) next = MIN_FONT_SIZE;
     if (next > MAX_FONT_SIZE) next = MAX_FONT_SIZE;
     void updateSetting('fontSize', next);

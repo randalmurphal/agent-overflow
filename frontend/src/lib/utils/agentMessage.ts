@@ -97,7 +97,7 @@ export interface WakeFacts {
   tokens: string[];
   agentRole: string | null;
   /**
-   * What stopped an `interrupted` request: a computer's restart, the person,
+   * What stopped an `interrupted` request: a restart of Agent Overflow, the person,
    * its session ending, a move or another interrupt.
    */
   stoppedBy: string;

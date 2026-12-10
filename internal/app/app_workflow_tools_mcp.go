@@ -438,9 +438,9 @@ func (w workflowToolsAdapter) ListMemory(ctx context.Context, runID, kind string
 
 var _ workflowtools.App = workflowToolsAdapter{}
 
-// workflowToolsInstructions is the guide a Codex session receives in its
-// developer instructions, computed from the same caller its registration
-// carries. Codex never shows a server's instructions to the model.
+// workflowToolsInstructions is the guide a Codex or agy session receives in
+// its prompt (serverGuidesPrompt), computed from the same caller its
+// registration carries.
 func (a *App) workflowToolsInstructions(threadID string) string {
 	// A guide that named tools the session does not have would be worse than
 	// none, so a thread whose authority cannot be read gets none; its calls

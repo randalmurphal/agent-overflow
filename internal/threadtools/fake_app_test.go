@@ -319,10 +319,6 @@ func (f *fakeApp) ExportTranscript(_ context.Context, _ ExportQuery) (ExportFile
 	return f.export, nil
 }
 
-func (f *fakeApp) ExportAnswer(_ context.Context, _ Caller, _ string) (ExportFile, error) {
-	return f.export, nil
-}
-
 func (f *fakeApp) Catalog(_ context.Context, q CatalogQuery) (Catalog, error) {
 	f.catalogs = append(f.catalogs, q)
 	if f.catalogErr != nil {
@@ -371,6 +367,9 @@ func (f *fakeApp) Reply(_ context.Context, _ Caller, call ReplyCall) (ReplyAck, 
 
 func (f *fakeApp) RequestStates(_ context.Context, _ Caller, call StatusCall) (StatusReport, error) {
 	f.states = append(f.states, call)
+	if call.ToFile {
+		return StatusReport{File: &f.export}, nil
+	}
 	return f.status, nil
 }
 

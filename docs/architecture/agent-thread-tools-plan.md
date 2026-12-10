@@ -491,7 +491,7 @@ the local side and by the destination app on the peer side:
 
 - reads: `Thread`, `LiveState`, `ResolveThreadRef`, `ResolveWindow`,
   `Transcript`, `ItemPayload`, `SearchThreads`, `ExportTranscript`,
-  `ExportAnswer`, `Catalog` (providers, models, runtime modes, projects);
+  `Catalog` (providers, models, runtime modes, projects);
 - writes: `Spawn` (with `FromThread`), `Send`, `Ask`, `Reply`,
   `RequestStates`, `ListRequests`, `Cancel`, `Remind`, `UpdateThreads`,
   `UpdateGroup`;
@@ -1059,8 +1059,8 @@ Requests and waits:
 - Responder rests on a pending approval: not settled; the human
   decides; the caller's wait returns `blocked` at once with `notify`
   armed, and the answer arrives when the turn finally rests.
-- Responder's computer restarts mid-turn: `interrupted`, collected by
-  the poller when the computer is back.
+- Agent Overflow on the responder's computer restarts mid-turn:
+  `interrupted`, collected by the poller when it is back.
 - Scratch fork of a thread whose provider session cannot fork (no
   session file yet, provider error): the receipt, already inserted for
   idempotency, is settled `errored` with the fork error and that is the

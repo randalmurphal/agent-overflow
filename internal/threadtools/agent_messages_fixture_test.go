@@ -205,13 +205,13 @@ func wakePart(wake Wake) fixtureMessage {
 				Age: fixtureAge(source.Age), Tokens: source.Tokens, AgentRole: role(source.Agent),
 			})
 		}
-		restarted = wake.restartedComputers()
+		restarted = wake.restartedApps()
 	case len(wake.Sources) == 1 && wake.Kind != WakeReminder:
 		source := wake.Sources[0]
 		part.Wake.Title, part.Wake.ThreadID, part.Wake.Computer = source.Title, source.ThreadID, source.Computer
 		part.Wake.AgentRole = role(source.Agent)
 		part.Wake.Age = fixtureAge(source.Age)
-		restarted = restartedComputer(source.Computer)
+		restarted = restartedApp(source.Computer)
 	}
 	switch wake.Kind {
 	case WakeReply, WakeFinished, WakeErrored, WakeReminder:

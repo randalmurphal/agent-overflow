@@ -3,16 +3,17 @@
 // 0.8125rem = 13px at that default. All text-[Npx] classes have been
 // converted to rem equivalents so they respond to this.
 
+import { SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
+import { settingRange } from '../utils/settingRange';
 import { getSettings, updateSetting } from './settings.svelte';
 import { createStore } from '../utils/store.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { appStorageGet, appStorageSet } from './appStorage';
 
-// Must match internal/settings.DefaultSettings.FontSize and
-// internal/settings.{Min,Max}FontSize.
-const BODY_TEXT_PX = 13;
-const MIN_FONT_SIZE = 10;
-const MAX_FONT_SIZE = 20;
+// Mirrors internal/settings.DefaultSettings.FontSize and
+// internal/settings.{Min,Max}FontSize through the generated settings defaults.
+export const BODY_TEXT_PX = SETTINGS_DEFAULTS.fontSize;
+export const [MIN_FONT_SIZE, MAX_FONT_SIZE] = settingRange('fontSize');
 const BROWSER_DEFAULT_ROOT_PX = 16;
 
 const store = createStore();
@@ -80,8 +81,9 @@ export function installZoomKeybindings(): () => void {
 // zone under the pointer zooms alone. Per-client view state, so the values
 // persist through appStorage, not Settings.
 export type ZoomSection = 'sidebar' | 'main';
-export const SECTION_ZOOM_MIN = 0.5;
-export const SECTION_ZOOM_MAX = 2;
+// Same range as the font-size zoom.
+export const SECTION_ZOOM_MIN = MIN_FONT_SIZE / BODY_TEXT_PX;
+export const SECTION_ZOOM_MAX = MAX_FONT_SIZE / BODY_TEXT_PX;
 export const SECTION_ZOOM_STEP = 0.1;
 // Chromium reports one wheel notch as 100px; trackpad pinches send smaller deltas.
 const WHEEL_NOTCH_PX = 100;

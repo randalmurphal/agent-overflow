@@ -10,7 +10,6 @@ var providerKindComparisonBudgets = map[string]int{
 	"cmd/ao-mockprovider/scenario_source.go":           2,
 	"internal/accountswitch/notices.go":                3,
 	"internal/accountswitch/policy.go":                 12,
-	"internal/app/app_agent_guide.go":                  1,
 	"internal/app/app_assistant_handoff.go":            3,
 	"internal/app/app_async_questions.go":              1,
 	"internal/app/app_background_kill.go":              1,

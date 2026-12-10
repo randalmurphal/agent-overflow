@@ -639,8 +639,8 @@ func sanitizeRetentionDays(value int) int {
 }
 
 const (
-	MinFontSize = 10
-	MaxFontSize = 20
+	MinFontSize = 8
+	MaxFontSize = 26
 )
 
 // Bounds for ActivityRunWindowRows (internal/runwindow).

@@ -225,7 +225,7 @@ func checkInterval(seconds, floor int, required bool) error {
 func loopSchema(floor int) map[string]any {
 	properties := map[string]any{
 		"label":         map[string]any{"type": "string", "minLength": 1, "maxLength": MaxWakeLabelRunes},
-		"note":          map[string]any{"type": "string", "maxLength": MaxNoteRunes, "description": "Brief wake cue (keep concise; thread keeps its context)."},
+		"note":          map[string]any{"type": "string", "maxLength": MaxNoteRunes, "description": "Brief wake cue (thread keeps its context)."},
 		"every_seconds": map[string]any{"type": "integer", "minimum": floor, "maximum": MaxWakeIntervalSeconds},
 		"stop":          map[string]any{"type": "boolean"},
 	}

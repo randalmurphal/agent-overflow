@@ -14,7 +14,8 @@ import (
 // TestBuiltInMCPToolSchemaBudget keeps the built-in AO MCP servers an agy
 // session can carry (the tracker tools are not offered to agy)
 // safely under agy's 20,000-token customization_token_budget (estimated at
-// ceil(bytes/3)) when agy loads every ACP MCP server eagerly.
+// ceil(bytes/3)): every one of their tools is marked always-load, so agy
+// loads them all eagerly.
 func TestBuiltInMCPToolSchemaBudget(t *testing.T) {
 	t.Parallel()
 

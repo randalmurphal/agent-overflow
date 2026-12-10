@@ -6,6 +6,7 @@ import (
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/trackertools"
@@ -14,8 +15,9 @@ import (
 // The app guide is the short text Agent Overflow appends to an interactive
 // session's system prompt (settings.AgentGuideEnabled): what the chat pane
 // renders, and which of the app's own tool servers the session has on. It
-// rides `--append-system-prompt-file` on both Claude providers and the
-// composed `developerInstructions` on Codex (docs/specs/prompt-tool-overrides.md).
+// rides `--append-system-prompt-file` on both Claude providers, the
+// composed `developerInstructions` on Codex and the appended system prompt
+// on agy (docs/specs/prompt-tool-overrides.md).
 //
 // Workflow sessions (phases and units) never carry it: they run under the
 // workflow's own prompt and structured output, and their tool servers are
@@ -114,15 +116,16 @@ func (a *App) agentGuideFor(thread store.Thread, registered map[string]any) (str
 }
 
 // sessionPrompts is what one session appends to its provider's system
-// prompt: claudeAppend for Claude and Claude's terminal, codexDeveloper for
-// Codex. Both keep one order: the app guide, a standing agent's block, on
-// Codex the on servers' guides, and last the thread's spawn instructions,
-// so a spawn's role follows everything the app and the person append and
+// prompt: claudeAppend for Claude and Claude's terminal, withServerGuides
+// for Codex's developer instructions and agy's appended prompt. Both keep
+// one order: the app guide, a standing agent's block, in withServerGuides
+// the on servers' guides, and last the thread's spawn instructions, so a
+// spawn's role follows everything the app and the person append and
 // replaces none of it. The person's own system prompt override is a
 // separate channel (SessionOptions.SystemPrompt) that both follow.
 type sessionPrompts struct {
-	claudeAppend   string
-	codexDeveloper string
+	claudeAppend     string
+	withServerGuides string
 }
 
 // sessionPromptsFor composes a session's sessionPrompts. A standing
@@ -137,19 +140,19 @@ func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agent
 	}
 	guide = joinPromptParts(guide, agentBlock)
 	prompts := sessionPrompts{claudeAppend: joinPromptParts(guide, t.SpawnInstructions)}
-	if t.Provider == string(provider.Codex) {
-		prompts.codexDeveloper = joinPromptParts(a.codexDeveloperInstructions(t.ID, guide, registered, place), t.SpawnInstructions)
+	if provider.CapabilitiesForProvider(t.Provider).HidesMCPInstructions {
+		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place), t.SpawnInstructions)
 	}
 	return prompts, nil
 }
 
-// codexDeveloperInstructions composes everything Codex reads as developer
-// instructions: the app guide, then the guide of each on server that
-// Claude would read from the MCP handshake instead. Codex never shows a
-// server's `instructions` to the model, so this is the only way those
-// guides reach it. Empty when nothing applies, and the caller then omits
-// the field so the cwd's configured instructions stand unchanged.
-func (a *App) codexDeveloperInstructions(threadID, appGuide string, registered map[string]any, place subThreadPlace) string {
+// serverGuidesPrompt composes the app guide, then the guide of each on
+// server that Claude would read from the MCP handshake instead. Neither
+// Codex nor agy shows a server's `instructions` to the model (agy only
+// writes them to a file in its app data directory), so this is the only
+// way those guides reach it. Empty when nothing applies, and Codex then
+// omits the field so the cwd's configured instructions stand unchanged.
+func (a *App) serverGuidesPrompt(threadID, appGuide string, registered map[string]any, place subThreadPlace) string {
 	on := a.agentGuideServersOn(threadID, registered)
 	parts := make([]string, 0, 3)
 	if appGuide != "" {
@@ -166,6 +169,9 @@ func (a *App) codexDeveloperInstructions(threadID, appGuide string, registered m
 	}
 	if on[trackerMCPName] {
 		parts = append(parts, trackertools.Instructions)
+	}
+	if on[readonlyMCPName] {
+		parts = append(parts, readonlytools.Instructions)
 	}
 	return strings.Join(parts, "\n\n")
 }

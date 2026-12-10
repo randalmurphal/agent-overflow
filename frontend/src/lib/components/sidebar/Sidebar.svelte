@@ -8,11 +8,10 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { subscribeJumpHints, trackSidebarJumpRows } from '../../stores/keyboardModifiers.svelte';
   import {
-    SIDEBAR_RAIL_WIDTH,
-    getSidebarWidth,
+    getSidebarShownWidth,
     isSidebarCollapsed,
     persistSidebarWidth,
-    setSidebarWidthLive,
+    setSidebarShownWidthLive,
   } from '../../stores/sidebarLayout.svelte';
   import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
   import { getSectionZoom } from '../../stores/zoom';
@@ -60,10 +59,10 @@
   // cleared, so a window widened back honours the user's choice.
   let collapsed = $derived(isSidebarCollapsed() && !compact);
   let listInert = $derived(compact && getCompactScreen() !== 'list');
-  // CSS zoom scales the width too, so divide it back out to keep the stored width on screen.
+  // CSS zoom scales the width too, so divide it back out to keep the fitted width on screen.
   let sidebarStyle = $derived.by(() => {
     const zoom = getSectionZoom('sidebar');
-    const parts = compact ? [] : [`width: ${getSidebarWidth() / zoom}px`];
+    const parts = compact ? [] : [`width: ${getSidebarShownWidth() / zoom}px`];
     if (zoom !== 1) parts.push(`zoom: ${zoom}`);
     return parts.length ? parts.join('; ') : undefined;
   });
@@ -86,8 +85,7 @@
 -->
 {#if collapsed}
   <aside
-    class="relative shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full items-center pt-3"
-    style="width: {SIDEBAR_RAIL_WIDTH}px"
+    class="relative w-9 shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full items-center pt-3"
     data-testid="sidebar-rail"
   >
     <SidebarToggleButton />
@@ -126,8 +124,8 @@
     -->
     {#if !compact}
       <SidebarResizer
-        width={getSidebarWidth()}
-        onResizeLive={setSidebarWidthLive}
+        width={getSidebarShownWidth()}
+        onResizeLive={setSidebarShownWidthLive}
         onResizeEnd={persistSidebarWidth}
         pane={pane ?? undefined}
       />

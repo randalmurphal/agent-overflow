@@ -133,14 +133,14 @@ func TestWakeTemplates(t *testing.T) {
 			want: "\"Parser\" (7f3a) [token tok]: Its workflow stopped the turn before it answered.",
 		},
 		{
-			name: "interrupted by a restart of another computer",
+			name: "interrupted by a restart of Agent Overflow on another computer",
 			wake: Wake{Kind: WakeInterrupted, Sources: []WakeSource{{Title: "Parser", ThreadID: "7f3a", Computer: "Studio", Tokens: []string{"tok"}}}, Cause: Cause{Code: CauseRestart}},
-			want: "\"Parser\" (7f3a, on \"Studio\") [token tok] was interrupted by a restart of \"Studio\".",
+			want: "\"Parser\" (7f3a, on \"Studio\") [token tok] was interrupted by a restart of Agent Overflow on \"Studio\".",
 		},
 		{
 			name: "interrupted locally names this computer",
 			wake: Wake{Kind: WakeInterrupted, Sources: []WakeSource{{Title: "Parser", ThreadID: "7f3a", Tokens: []string{"tok"}}}, Cause: Cause{Code: CauseRestart}},
-			want: "\"Parser\" (7f3a) [token tok] was interrupted by a restart of this computer.",
+			want: "\"Parser\" (7f3a) [token tok] was interrupted by a restart of Agent Overflow on this computer.",
 		},
 		{
 			name: "interrupted by its session ending before it read the request",
@@ -384,9 +384,9 @@ func TestWakeDigestNamesEveryThread(t *testing.T) {
 			tail: "The thread's session ended before it read the request.",
 		},
 		{
-			name: "interrupted by restarts of the computers they ran on",
+			name: "interrupted by restarts of Agent Overflow on the computers they ran on",
 			wake: Wake{Kind: WakeInterrupted, Sources: sources, Cause: Cause{Code: CauseRestart}},
-			head: "2 threads were interrupted by a restart of the computer each ran on.",
+			head: "2 threads were interrupted by a restart of Agent Overflow on the computer each ran on.",
 		},
 		{
 			name: "stopped by the user",
@@ -485,7 +485,7 @@ func TestWakeDigestOnOneComputerNamesIt(t *testing.T) {
 		{Title: "Parser", ThreadID: "7f3a", Tokens: []string{"tok-a"}},
 		{Title: "Lexer", ThreadID: "91bb", Tokens: []string{"tok-b"}},
 	}}.String()
-	if head, _, _ := strings.Cut(got, "\n"); head != "2 threads were interrupted by a restart of this computer." {
+	if head, _, _ := strings.Cut(got, "\n"); head != "2 threads were interrupted by a restart of Agent Overflow on this computer." {
 		t.Fatalf("digest head: %q", head)
 	}
 }

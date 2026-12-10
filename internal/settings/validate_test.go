@@ -64,15 +64,15 @@ func TestUpdateRejectsInvalidEnumeratedValues(t *testing.T) {
 		},
 		{
 			name:  "fontSizeTooHigh",
-			patch: map[string]any{"fontSize": 25},
+			patch: map[string]any{"fontSize": MaxFontSize + 5},
 		},
 		{
 			name:  "fontSizeJustBelowMin",
-			patch: map[string]any{"fontSize": 9},
+			patch: map[string]any{"fontSize": MinFontSize - 1},
 		},
 		{
 			name:  "fontSizeJustAboveMax",
-			patch: map[string]any{"fontSize": 21},
+			patch: map[string]any{"fontSize": MaxFontSize + 1},
 		},
 		{
 			name:  "retentionNegative",
@@ -433,6 +433,9 @@ func TestRetentionClampsOnLoad(t *testing.T) {
 }
 
 func TestFontSizeUpdateRoundTrip(t *testing.T) {
+	if MinFontSize != 8 || MaxFontSize != 26 {
+		t.Fatalf("fontSize bounds = [%d, %d], want [8, 26]", MinFontSize, MaxFontSize)
+	}
 	svc := NewService(t.TempDir())
 
 	got, err := svc.Update(map[string]any{"fontSize": 16})
@@ -443,20 +446,20 @@ func TestFontSizeUpdateRoundTrip(t *testing.T) {
 		t.Fatalf("fontSize=16 round-trip: got %d, want 16", got.FontSize)
 	}
 
-	got, err = svc.Update(map[string]any{"fontSize": 10})
+	got, err = svc.Update(map[string]any{"fontSize": MinFontSize})
 	if err != nil {
-		t.Fatalf("fontSize=10: %v", err)
+		t.Fatalf("fontSize=%d: %v", MinFontSize, err)
 	}
-	if got.FontSize != 10 {
-		t.Fatalf("fontSize=10 round-trip: got %d, want 10", got.FontSize)
+	if got.FontSize != MinFontSize {
+		t.Fatalf("fontSize=%d round-trip: got %d, want %d", MinFontSize, got.FontSize, MinFontSize)
 	}
 
-	got, err = svc.Update(map[string]any{"fontSize": 20})
+	got, err = svc.Update(map[string]any{"fontSize": MaxFontSize})
 	if err != nil {
-		t.Fatalf("fontSize=20: %v", err)
+		t.Fatalf("fontSize=%d: %v", MaxFontSize, err)
 	}
-	if got.FontSize != 20 {
-		t.Fatalf("fontSize=20 round-trip: got %d, want 20", got.FontSize)
+	if got.FontSize != MaxFontSize {
+		t.Fatalf("fontSize=%d round-trip: got %d, want %d", MaxFontSize, got.FontSize, MaxFontSize)
 	}
 }
 

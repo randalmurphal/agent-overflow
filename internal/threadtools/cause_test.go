@@ -14,7 +14,7 @@ func TestCauseAnswerKeepsItsWords(t *testing.T) {
 		written string
 		want    string
 	}{
-		{Cause{Code: CauseRestart}, "", "This computer restarted before the request finished."},
+		{Cause{Code: CauseRestart}, "", "Agent Overflow restarted before the request finished."},
 		{Cause{Code: CauseSessionEndedUnread}, "", "The thread's session ended before it read the request."},
 		{Cause{Code: CauseSessionEndedUnanswered}, "", "The thread's session ended before it answered the request."},
 		{Cause{Code: CauseSessionEndedMidTurn}, "", "The thread's session ended during the turn that read the request."},

@@ -6,6 +6,8 @@ import {
   startMock,
   textLines,
 } from './agent-visibility-helpers.js';
+import { rowIn, shellIn } from './sidebar-sections-helpers.js';
+import { advanceGate, awaitGate, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 /**
  * The pipe under test is: `notifyOS` -> the transport sender -> the
@@ -226,3 +228,93 @@ test('every notification send carries a distinct id', async ({ harness }) => {
   expect(b.id).toBeTruthy();
   expect(a.id).not.toBe(b.id);
 });
+
+// The read mark needs the person to see the thread. A flag its agent raises
+// while the thread sits in the focused pane of a page nobody is looking at
+// stays unread, so the turn's end still finds it pending and says it; the
+// read lands when the person comes back. Headless Chromium keeps every page
+// visible and focused, so the page is told otherwise the way the browser
+// would tell it: the property, then its event.
+const away = {
+  'the page is hidden': {
+    leave: () => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+    back: () => {
+      Reflect.deleteProperty(document, 'hidden');
+      document.dispatchEvent(new Event('visibilitychange'));
+    },
+  },
+  'the window is behind another app': {
+    leave: () => {
+      Object.defineProperty(document, 'hasFocus', { configurable: true, value: () => false });
+      window.dispatchEvent(new Event('blur'));
+    },
+    back: () => {
+      Reflect.deleteProperty(document, 'hasFocus');
+      window.dispatchEvent(new Event('focus'));
+    },
+  },
+};
+
+for (const [where, screen] of Object.entries(away)) {
+  test(`a flag raised on the focused thread while ${where} notifies at turn end`, async ({ harness, page }) => {
+    test.setTimeout(120_000);
+    const tag = where.replace(/\W+/g, '-');
+    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+      projects: [{ name: `notify-away-${tag}`, repo: {}, threads: [{
+        title: 'Schema choice',
+        provider: 'claude',
+        // A thread with no turn is not listed, and the page opens it from its row.
+        turns: [{ userText: 'Hello', items: [{ kind: 'assistant_text', summary: 'Hi.' }] }],
+      }] }],
+    });
+    const project = seed.projects[0];
+    const threadId = project.threadIds[0];
+    await setScenario(harness, project.path, threadToolsScenario({
+      name: `notify-away-${tag}`,
+      provider: 'claude',
+      turns: [{
+        steps: [
+          { call: { tool: 'thread_attention', args: { kind: 'decision', reason: 'Pick a schema' } } },
+          { gate: 'flagged' },
+        ],
+        text: 'Flagged.',
+      }],
+      afterTurns: 'silent',
+    }));
+    // The send is gated on the flag, not on whether this screen is attended.
+    await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
+
+    await harness.open(page);
+    await rowIn(page, threadId).click();
+    await expect(page.getByTestId('message-timeline-scroll')).toBeVisible();
+    await page.evaluate(screen.leave);
+
+    await harness.send(threadId, 'Choose for me');
+    const { mockId } = await awaitGate(harness, 'flagged', project.path);
+    // Barrier: the page has applied every frame sent before this rename,
+    // the flag's among them, and has had its chance to read it.
+    await harness.rpc('RenameThread', threadId, 'Schema choice, flagged');
+    await expect(rowIn(page, threadId)).toContainText('Schema choice, flagged');
+    await expect(shellIn(page, threadId).getByTestId('thread-row-attention')).toHaveAttribute('data-kind', 'decision');
+
+    const rest = harness.waitForEvent<NotificationSend>(
+      'notification:send',
+      (data) => !data.retract && data.target.threadId === threadId,
+    );
+    await advanceGate(harness, mockId, 'flagged');
+    const sent = await rest;
+    expect(sent.kind).toBe('thread-attention');
+    expect(sent.body).toBe('Needs your decision');
+
+    // Coming back reads it.
+    await page.evaluate(screen.back);
+    await expect(shellIn(page, threadId).getByTestId('thread-row-attention')).toHaveCount(0);
+    await expect.poll(async () => {
+      const read = await harness.rpc<{ attention?: { at: number } | null; lastReadAt?: number | null }>('GetThread', threadId);
+      return read.attention != null && (read.lastReadAt ?? 0) >= read.attention.at;
+    }, { message: 'the read covers the flag once the person is back' }).toBe(true);
+  });
+}

@@ -379,13 +379,11 @@ func (a *App) notificationBackendID() string {
 // logNotificationFailure reports the first failure of each kind and stays
 // quiet afterwards.
 //
-// Neither GATE outcome is a failure. A suppressed send is the user's
-// preference being honoured, and an attended-screen refusal is them already
-// looking at the thing — logging either would put a line in the log every
-// time a turn completed on a machine where turn notifications are off, or on
-// every turn a person watched finish. Everything else logs ONCE per code: a
-// notification daemon that is not running, or an authorization the user
-// denied, is a standing condition, and one line says it as well as a thousand.
+// No GATE outcome is a failure: a refusal is the user's preference being
+// honoured, and notifyOS's decision line already records it. Everything else
+// logs ONCE per code: a notification daemon that is not running, or an
+// authorization the user denied, is a standing condition, and one line says
+// it as well as a thousand.
 func (a *App) logNotificationFailure(err error) {
 	if err == nil {
 		return

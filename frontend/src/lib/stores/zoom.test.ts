@@ -1,5 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  BODY_TEXT_PX,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
   applyFontScale,
   clampSectionZoom,
   getSectionZoom,
@@ -93,8 +96,26 @@ describe('installZoomKeybindings', () => {
     const reset = new KeyboardEvent('keydown', { key: '0', ctrlKey: true, cancelable: true });
     window.dispatchEvent(reset);
     expect(reset.defaultPrevented).toBe(true);
-    expect(updateSetting).toHaveBeenNthCalledWith(3, 'fontSize', 13);
+    expect(updateSetting).toHaveBeenNthCalledWith(3, 'fontSize', BODY_TEXT_PX);
     expect(updateSetting).toHaveBeenCalledTimes(3);
+  });
+
+  it('steps down to MIN_FONT_SIZE and up to MAX_FONT_SIZE without crossing the bounds', () => {
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MIN_FONT_SIZE + 1 } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenNthCalledWith(1, 'fontSize', MIN_FONT_SIZE);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MIN_FONT_SIZE } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenCalledTimes(1);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MAX_FONT_SIZE - 1 } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenNthCalledWith(2, 'fontSize', MAX_FONT_SIZE);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MAX_FONT_SIZE } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -222,8 +243,8 @@ describe('section zoom', () => {
     });
   });
 
-  it('clamps to 50%..200% in 10% steps and treats garbage as 100%', () => {
-    expect(clampSectionZoom(0.1)).toBe(0.5);
+  it('clamps to the font-size range (62%..200%) in 10% steps and treats garbage as 100%', () => {
+    expect(clampSectionZoom(0.1)).toBe(0.62);
     expect(clampSectionZoom(5)).toBe(2);
     expect(clampSectionZoom(1.23)).toBe(1.2);
     expect(clampSectionZoom(0.7 + 0.1 + 0.1)).toBe(0.9);
@@ -259,7 +280,7 @@ describe('section zoom', () => {
     for (let i = 0; i < 30; i++) wheel(sidebar, { deltaY: -100, ctrlKey: true });
     expect(getSectionZoom('sidebar')).toBe(2);
     for (let i = 0; i < 30; i++) wheel(sidebar, { deltaY: 100, ctrlKey: true });
-    expect(getSectionZoom('sidebar')).toBe(0.5);
+    expect(getSectionZoom('sidebar')).toBe(0.62);
   });
 
   it('leaves plain scrolls, AltGr, claimed wheels and other areas alone', () => {

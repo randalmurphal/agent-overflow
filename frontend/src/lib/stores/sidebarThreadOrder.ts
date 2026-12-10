@@ -2,7 +2,8 @@
  * Sidebar navigation order is owned by the rendered sidebar tree: it already
  * accounts for project grouping, collapsed active-thread pins, filters, and
  * truncation. Keep the DOM query isolated here so pane-focused navigation code
- * does not duplicate the sidebar's sorting rules.
+ * does not duplicate the sidebar's sorting rules. A collapsed sidebar renders
+ * no rows: components/sidebar/sidebarListing.ts lists its jump targets.
  */
 export function getVisibleSidebarThreadIds(
   root: ParentNode | null = typeof document === 'undefined' ? null : document,

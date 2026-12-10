@@ -126,11 +126,20 @@ func (a *App) notifyOS(send notify.Send) error {
 		return err
 	}
 	if !send.Retract {
-		if err := a.notificationPreferenceRefusal(send); err != nil {
-			return err
+		// ONE READING of the screen's settings judges both halves, picks the
+		// sound and is what the decision line reports.
+		current := a.backendScreenSettings()
+		refusal := notificationPreferenceRefusalIn(current, send)
+		presence := screenPresence{read: "not_asked"}
+		if refusal == nil {
+			var attended bool
+			if attended, presence = a.screenIsAlreadyLooking(current, send); attended {
+				refusal = &NotificationError{Code: NotificationScreenAttended}
+			}
 		}
-		if a.screenIsAlreadyLooking(send) {
-			return &NotificationError{Code: NotificationScreenAttended}
+		logNotificationDecision(current, send, refusal, presence)
+		if refusal != nil {
+			return refusal
 		}
 		// Both halves of the gate said yes, so this moment may interrupt
 		// this screen. The cue rides that one answer rather than asking
@@ -144,7 +153,6 @@ func (a *App) notifyOS(send notify.Send) error {
 		// A send that arrives Silent asks for no sound at all: a quiet
 		// report, such as an update that committed.
 		quiet := send.Silent
-		current := a.backendScreenSettings()
 		send.Silent = quiet || hostBannerSilentIn(current, send.Kind)
 		if !quiet {
 			a.publishNotificationSound(current, send.Kind)
@@ -322,14 +330,6 @@ func notificationPreviewFor(event notify.SoundEvent) (notify.Kind, string, bool)
 	}
 }
 
-// notificationPreferenceRefusal answers the PER-KIND half of the gate for the
-// backend machine's own screen, as the typed refusal notifyOS returns, or nil
-// when the screen's preferences let the send through.
-func (a *App) notificationPreferenceRefusal(send notify.Send) error {
-	current := a.backendScreenSettings()
-	return notificationPreferenceRefusalIn(current, send)
-}
-
 // notificationPreferenceRefusalIn is the per-kind gate plus the one
 // narrowing that sits inside it, with the screen taken out: given ONE
 // screen's settings, may this send interrupt it?
@@ -387,7 +387,8 @@ func (a *App) notifyOSUngated(send notify.Send) error {
 
 // screenIsAlreadyLooking answers the ATTENDED-SCREEN half of the gate for one
 // presentation: is the backend machine's own screen showing what this send
-// was about to say?
+// was about to say? It also returns the presence it judged by, for the
+// decision line.
 //
 // The preference comes from that screen (Service.BackendScreen) for the same
 // reason the per-kind ones do — it is the screen this process interrupts — and
@@ -411,27 +412,62 @@ func (a *App) notifyOSUngated(send notify.Send) error {
 // update kinds name nothing, so there is no thread for a pane to be showing.
 // Under the two thread readings those sends are therefore always raised, and
 // under the focused reading they are judged by focus alone.
-func (a *App) screenIsAlreadyLooking(send notify.Send) bool {
-	current := a.backendScreenSettings()
+func (a *App) screenIsAlreadyLooking(current settings.Settings, send notify.Send) (bool, screenPresence) {
+	presence := screenPresence{hasThreadTarget: send.Target.Kind == notify.TargetThread}
 	if current.NotifyQuietWhen == settings.NotifyQuietNever {
 		// screenAttendedIn answers the same for this reading. Short-circuited
 		// here only to skip the presence read, which takes the bus lock.
-		return false
+		presence.read = "not_asked"
+		return false, presence
 	}
 	bus := a.eventBus.Load()
 	if bus == nil {
 		// No transport, so no screen has told us anything. "Not attended" is
 		// the answer that raises the notification, which is the behavior
 		// before this gate existed.
-		return false
+		presence.read = "no_bus"
+		return false, presence
 	}
-	hasThreadTarget := send.Target.Kind == notify.TargetThread
 	threadID := ""
-	if hasThreadTarget {
+	if presence.hasThreadTarget {
 		threadID = send.Target.ThreadID
 	}
-	focused, threadVisible := bus.LocalScreenPresence(threadID)
-	return screenAttendedIn(current.NotifyQuietWhen, focused, threadVisible, hasThreadTarget)
+	presence.read = "read"
+	presence.focused, presence.threadVisible = bus.LocalScreenPresence(threadID)
+	return screenAttendedIn(current.NotifyQuietWhen, presence.focused, presence.threadVisible, presence.hasThreadTarget), presence
+}
+
+// screenPresence is what screenIsAlreadyLooking read. read says whether the
+// facts came from the screen ("read"), or were never asked ("not_asked":
+// the preference half refused first, or the reading is quiet-never) or could
+// not be ("no_bus"), in which case both facts are false.
+type screenPresence struct {
+	read                                    string
+	focused, threadVisible, hasThreadTarget bool
+}
+
+// logNotificationDecision writes the one line that answers "why did I (not)
+// get a notification" for a presentation notifyOS judged, from the values
+// the judgment used. Ids, enums and booleans only: the title and body carry
+// thread titles and message text and never reach the log. The gate runs once
+// per mapped moment (a turn at rest, a prompt, a sign-out edge, a workflow
+// rest), never per streaming event, so one line per decision is bounded by
+// those. outcome=sent means the gate admitted the send; a presenter failure
+// after it is logNotificationFailure's.
+func logNotificationDecision(current settings.Settings, send notify.Send, refusal error, presence screenPresence) {
+	outcome := "sent"
+	var refused *NotificationError
+	if errors.As(refusal, &refused) {
+		outcome = string(refused.Code)
+	}
+	facts := ""
+	if presence.read == "read" {
+		facts = fmt.Sprintf(" focused=%t thread_visible=%t", presence.focused, presence.threadVisible)
+	}
+	log.Printf("notifications: decision id=%s kind=%s target=%s thread=%s hidden=%t outcome=%s notifications_on=%t kind_allowed=%t quiet_when=%s hidden_threads=%t presence=%s%s",
+		send.ID, send.Kind, send.Target.Kind, send.Target.ThreadID, send.HiddenThread, outcome,
+		current.NotificationsEnabled, outcome != string(NotificationSuppressed), current.NotifyQuietWhen,
+		current.NotifyHiddenThreads, presence.read, facts)
 }
 
 // screenAttendedIn is the attended-screen switch with the App, the settings
