@@ -413,7 +413,7 @@ these axes so the pairing cannot be forgotten:
 ## App guide
 
 The app guide is a short text Agent Overflow appends to the system
-prompt of interactive Claude, claude-tui and Codex sessions: how the chat
+prompt of interactive Claude, claude-tui, Codex and agy sessions: how the chat
 pane renders replies, then one sentence per app-managed tool server the
 session has on. The text and its composition live in
 `internal/app/app_agent_guide.go`. `TestAgentGuideNamesEveryAppManagedServer`
@@ -422,7 +422,7 @@ app-managed server adds one.
 
 - **Setting.** `AgentGuideEnabled`, user tier, default on, on the App
   guide page of the Agents group. Off, no session carries the guide.
-- **Scope.** `agentGuideFor` answers the guide for those three providers
+- **Scope.** `agentGuideFor` answers the guide for those four providers
   only, and never for a workflow-mode thread (`threadmode.ModeWorkflow`:
   phases and units, attached to an attempt or not): a workflow session
   runs under its workflow's prompt and structured output, and its tool
@@ -441,8 +441,8 @@ app-managed server adds one.
   start or resume.
 - **Spawn instructions.** A thread a spawn gave instructions
   (`threads.spawn_instructions`) appends them last on every provider:
-  after the guide and a standing agent's block, and on Codex after the
-  server guides (`sessionPromptsFor`). They ride the same channels,
+  after the guide and a standing agent's block, and on Codex and agy
+  after the server guides (`sessionPromptsFor`). They ride the same channels,
   whatever `AgentGuideEnabled` says
   ([agent-thread-tools.md §Spawn instructions](agent-thread-tools.md#spawn-instructions)).
 
@@ -455,12 +455,12 @@ app-managed server adds one.
   the session otherwise runs with (the default body, a settings override
   or a feature-owned prompt), joined by a blank line
   ([claude-wire.md §Appended prompt and prompt snapshot](../references/claude-wire.md#appended-prompt-and-prompt-snapshot-verified-21284)).
-- **Codex:** `codexDeveloperInstructions` joins, with blank lines, the
-  app guide, the browser server's guide (`appbrowser.Instructions()`)
-  when the browser tools are on, and the thread tools guide when those
-  are on. Codex never shows a server's MCP `instructions` to the model,
-  so the server guides reach it only this way; they follow their
-  servers, not `AgentGuideEnabled` or the phase exclusion. The provider
+- **Codex:** `serverGuidesPrompt` joins, with blank lines, the app guide
+  and the guide of each server the session has on, in a fixed order:
+  browser, thread, workflow, tracker and read-only tools. Codex never
+  shows a server's MCP `instructions` to the model, so the server guides
+  reach it only this way; they follow their servers, not
+  `AgentGuideEnabled` or the phase exclusion. The provider
   appends the result to the cwd's configured `developer_instructions`
   (read with `config/read`) and sends it as `developerInstructions` on
   `thread/start` and `thread/resume`; `ForkAt` carries the composed value
@@ -473,6 +473,14 @@ app-managed server adds one.
   fork child's first start, gets the text as one injected developer
   message before its first turn
   ([codex-wire.md §Developer instructions on a resumed or forked thread](../references/codex-wire.md#developer-instructions-on-a-resumed-or-forked-thread-verified-01621)).
+
+- **agy:** the same `serverGuidesPrompt` composition, then the session's
+  memory, sent as `_meta.antigravity.systemPrompt.append` on
+  `session/new` and `session/resume`. agy shows the model no server's MCP
+  `instructions` either
+  ([agy-wire.md §Session open](../references/agy-wire.md#session-open-and-live-reconfiguration)).
+  The append is rebuilt identically for the same servers on every open;
+  whether agy applies a changed append on resume is unverified.
 
 ### Claude prompt snapshot
 

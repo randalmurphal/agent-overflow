@@ -594,12 +594,12 @@ what each computer runs.
 
 `thread_spawn` `instructions` (at most 8 KiB with the profile's) is a
 one-off role appended to the new thread's system prompt for its whole
-life: after the app guide, a standing agent's block and, on Codex, the
-server guides, so it follows everything the app and the person append
+life: after the app guide, a standing agent's block and, on Codex and
+agy, the server guides, so it follows everything the app and the person append
 and replaces none of it. The profile's instructions come first, then the
 call's. They are stored with the thread (`threads.spawn_instructions`),
-appended on every start and resume of Claude, Claude's terminal and
-Codex sessions, kept by a fork (which appends its own call's), and
+appended on every start and resume of Claude, Claude's terminal, Codex
+and agy sessions, kept by a fork (which appends its own call's), and
 carried by a transfer. A provider that cannot append a system prompt is
 refused. A paired computer that does not list `spawn_instructions` in
 its options is refused rather than dropping them, and a transfer to a

@@ -130,6 +130,10 @@ type Capabilities struct {
 	// SupportsAppendSystemPrompt reports whether the provider can append
 	// instructions / agent guide text to its system prompt.
 	SupportsAppendSystemPrompt bool
+	// PromptsMCPInstructions reports that the provider never shows the model
+	// an MCP server's `initialize` instructions, so AO's server guides ride
+	// the session's appended prompt instead.
+	PromptsMCPInstructions bool
 	// SupportsOwnMemory reports whether the provider has a native memory
 	// feature that AO can toggle off for assistants.
 	SupportsOwnMemory bool
@@ -217,6 +221,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsWorkflowMCP:        true,
 			SupportsTrackerMCP:         true,
 			SupportsAppendSystemPrompt: true,
+			PromptsMCPInstructions:     true,
 			SupportsOwnMemory:          true,
 			AccountMode:                AccountModeMulti,
 			RollbackGranularity:        RollbackTurn,
@@ -272,6 +277,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsAppManagedMCP:      true,
 			SupportsWorkflowMCP:        true,
 			SupportsAppendSystemPrompt: true,
+			PromptsMCPInstructions:     true,
 			// agy 1.5.16 hardcodes a 180s MCP tool call timeout when ACP
 			// session/new has no timeoutSeconds override; keep 30s headroom
 			// so AO returns a backgrounded receipt before agy aborts the call.
