@@ -226,10 +226,13 @@ func TestALinkedWorkersPromptIsHeldForItsSpawnerThere(t *testing.T) {
 func TestAHeldPromptStaysWithItsSpawnerThereWhileItsLinkStands(t *testing.T) {
 	t.Parallel()
 	f := newLinkedWorkers(t, 2)
+	clock := usePromptClock(f.app)
 	named, unnamed := f.ask(t, 0), f.ask(t, 1)
 	f.list(t, 0, named)
 	f.list(t, 1)
-	time.Sleep(3 * time.Second)
+	// The registry's time moves a day, past every wait it keeps, and runs
+	// whatever came due.
+	clock.advance(24 * time.Hour)
 	if err := f.app.drainWorkerPrompts(t.Context(), 10*time.Second); err != nil {
 		t.Fatal(err)
 	}

@@ -580,6 +580,8 @@ func TestRemoveOtherWorktreeHoldsGitStatusOfTheRemovedPath(t *testing.T) {
 
 	f.remove(t)
 
+	// A negative window: the held watcher computes nothing, so no event
+	// marks a pass it skipped, and only time shows none was emitted.
 	time.Sleep(time.Second)
 	if got := gitStatusEventsFor(events, mu, sub.Cwd); len(got) != 0 {
 		t.Fatalf("git:status for the removed worktree = %+v, want none", got)

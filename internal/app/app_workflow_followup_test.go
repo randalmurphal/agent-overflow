@@ -7,6 +7,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -891,21 +892,21 @@ done
 
 func waitForRunningWorkflowThread(t *testing.T, app *App, itemID string) string {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
+	var threadID string
+	waitfor.Until(t, "workflow item "+itemID+" to expose a running phase thread", func() bool {
 		item, err := app.store.GetWorkItem(itemID)
-		if err == nil && item.State == string(engine.StateRunning) {
-			phases, phaseErr := app.store.ListWorkItemPhases(itemID)
-			if phaseErr == nil && len(phases) > 0 && phases[len(phases)-1].ThreadID != "" {
-				if _, active, activeErr := app.store.GetActiveTurn(phases[len(phases)-1].ThreadID); activeErr == nil && active {
-					return phases[len(phases)-1].ThreadID
-				}
-			}
+		if err != nil || item.State != string(engine.StateRunning) {
+			return false
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("workflow item %s did not expose a running phase thread", itemID)
-	return ""
+		phases, err := app.store.ListWorkItemPhases(itemID)
+		if err != nil || len(phases) == 0 || phases[len(phases)-1].ThreadID == "" {
+			return false
+		}
+		threadID = phases[len(phases)-1].ThreadID
+		_, active, err := app.store.GetActiveTurn(threadID)
+		return err == nil && active
+	})
+	return threadID
 }
 
 func writeWorkflowTakeoverCodex(t *testing.T, capturePath, counterPath string) string {

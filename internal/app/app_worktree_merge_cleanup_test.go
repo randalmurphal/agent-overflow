@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workgroup"
 	"agent-overflow/internal/worktreesetup"
 )
@@ -247,13 +248,7 @@ func newMergeCase(t *testing.T, branch string) *mergeCase {
 // awaitForgeQuiet waits until the forge is reading or answering no request.
 func (m *mergeCase) awaitForgeQuiet(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for m.inFlight.Load() != 0 {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d forge requests still in flight after 2s", m.inFlight.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the forge to finish its requests in flight", func() bool { return m.inFlight.Load() == 0 })
 }
 
 // seed puts PR #5 on the forge in state.
@@ -742,17 +737,17 @@ func (m *mergeCase) setBackgroundFetch(t *testing.T, on bool) {
 // awaitHandled waits for PR #5's row to be handled and returns it.
 func (m *mergeCase) awaitHandled(t *testing.T) store.ThreadPullRequest {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		row := m.row(t, m.thread.ID)
-		if row.HandledAt != 0 {
-			return row
+	var row store.ThreadPullRequest
+	defer func() {
+		if t.Failed() {
+			t.Logf("PR #5's row when the wait ended: %+v", row)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("PR #5 was never handled: %+v", row)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	}()
+	waitfor.Until(t, "PR #5 to be handled", func() bool {
+		row = m.row(t, m.thread.ID)
+		return row.HandledAt != 0
+	})
+	return row
 }
 
 // A poll pass is recorded when it ends, under the time it began; a pass
@@ -819,10 +814,12 @@ func TestMergedPRPollFollowsTheBackgroundFetchSetting(t *testing.T) {
 	m.app.startMergedPRCleanup()
 	t.Cleanup(m.app.stopMergedPRCleanup)
 
-	time.Sleep(15 * c.interval)
 	if c.mergedPRPollRunning() {
 		t.Fatal("the poll runs with the setting off")
 	}
+	// The poll is the only reader on a timer; the worker's ticks each run
+	// this drain, which with nothing observed reads nothing.
+	m.app.mergedPRDrain(t.Context())
 	if n := m.requests.Load(); n != 0 {
 		t.Fatalf("the cleanup made %d forge requests with the setting off", n)
 	}
@@ -866,13 +863,7 @@ func TestMergedPRCleanupPauseJoinsAndResumesFromNothing(t *testing.T) {
 	m.app.startMergedPRCleanup()
 	t.Cleanup(m.app.stopMergedPRCleanup)
 	// The poll reads the open PR before the pause.
-	deadline := time.Now().Add(10 * time.Second)
-	for m.requests.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the poll never read the PR")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the poll to read the PR", func() bool { return m.requests.Load() != 0 })
 	// Hold the poll's next request inside the fake forge, already counted,
 	// so the pause lands while it is in flight. Counting is server-side: a
 	// request the poll sent before the pause but the server had not yet
@@ -902,7 +893,8 @@ func TestMergedPRCleanupPauseJoinsAndResumesFromNothing(t *testing.T) {
 	// A lookup backoff left from before the pause; nothing else prunes one
 	// for a repository nobody tracks.
 	backoffFor(&c.lookups, "stale").next = time.Now().Add(time.Hour)
-	time.Sleep(10 * c.interval)
+	// The poll and the worker, the cleanup's only goroutines, are joined
+	// above, so nothing is left to read while paused.
 	if n := m.requests.Load(); n != before {
 		t.Fatalf("%d forge requests while paused", n-before)
 	}
@@ -1018,9 +1010,18 @@ func TestMergedPRObserverPreservesAcceptanceOrder(t *testing.T) {
 		defer close(secondDone)
 		m.app.gitCore().RefreshOpenPR(context.Background(), m.path)
 	}()
-	// Wait briefly for #20 to finish its forge lookup and queue behind #10.
-	time.Sleep(50 * time.Millisecond)
-	close(releaseFirst)
+	release := sync.OnceFunc(func() { close(releaseFirst) })
+	t.Cleanup(release)
+	// #20 has finished its forge lookup and waits behind #10's delivery.
+	waitfor.Until(t, "#20 to queue behind #10", func() bool {
+		select {
+		case <-secondDone:
+			t.Fatal("the second refresh returned while #10's delivery was in flight")
+		default:
+		}
+		return goroutinesIn("(*Core).flushOpenPRObservations", "[sync.Mutex.Lock") > 0
+	})
+	release()
 	<-firstDone
 	<-secondDone
 	m.app.mergedPRDrain(context.Background())

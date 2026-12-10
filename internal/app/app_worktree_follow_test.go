@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -326,8 +327,9 @@ func TestFollowIgnoresResultFromReplacedSession(t *testing.T) {
 
 	f.send(t, "token-old", provider.WorkspaceChangeMeta{Tool: "EnterWorktree", Cwd: worktree, WorktreePath: worktree})
 
-	// Give the goroutine a chance to misbehave, then prove it did not.
-	time.Sleep(200 * time.Millisecond)
+	// The follow runs on configReconnectLoops; once it ended, prove it did
+	// not move the row.
+	waitfor.Until(t, "the follow to end", func() bool { return f.app.configReconnectLoops.Members() == 0 })
 	row, err := f.app.store.GetThread(f.thread.ID)
 	if err != nil {
 		t.Fatalf("GetThread: %v", err)

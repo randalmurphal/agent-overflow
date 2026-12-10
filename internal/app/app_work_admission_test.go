@@ -3,12 +3,15 @@ package app
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -167,41 +170,46 @@ func TestUpdateAdmissionWaitersReleaseBeforeTransportDrain(t *testing.T) {
 
 func TestWorkAdmissionIdleCheckIsAtomicWithNewWork(t *testing.T) {
 	t.Parallel()
-	var gate workAdmission
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	checking, checked := make(chan struct{}), make(chan struct{})
-	proceed := make(chan struct{})
-	go func() {
-		_, _ = gate.quiesce(func() (string, error) {
-			close(checking)
-			<-proceed
-			return "", nil
-		})
-		close(checked)
-	}()
-	<-checking
-	entered := make(chan struct{})
-	go func() {
-		release, err := gate.begin(ctx)
-		if err == nil {
-			release()
-			close(entered)
+	synctest.Test(t, func(t *testing.T) {
+		var gate workAdmission
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		checking, checked := make(chan struct{}), make(chan struct{})
+		proceed := make(chan struct{})
+		go func() {
+			_, _ = gate.quiesce(func() (string, error) {
+				close(checking)
+				<-proceed
+				return "", nil
+			})
+			close(checked)
+		}()
+		<-checking
+		entered := make(chan struct{})
+		go func() {
+			release, err := gate.begin(ctx)
+			if err == nil {
+				release()
+				close(entered)
+			}
+		}()
+		close(proceed)
+		<-checked
+		// The begin has taken the mutex quiesce held and now waits on the
+		// fence or has entered: a mutex wait does not durably block.
+		synctest.Wait()
+		select {
+		case <-entered:
+			t.Fatal("admission slipped between idle check and fence")
+		default:
 		}
-	}()
-	close(proceed)
-	<-checked
-	select {
-	case <-entered:
-		t.Fatal("admission slipped between idle check and fence")
-	case <-time.After(20 * time.Millisecond):
-	}
-	gate.reopen()
-	select {
-	case <-entered:
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
-	}
+		gate.reopen()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+	})
 }
 
 func TestServiceUpdateWaitsForWorkAndCanBeCanceled(t *testing.T) {
@@ -209,29 +217,23 @@ func TestServiceUpdateWaitsForWorkAndCanBeCanceled(t *testing.T) {
 	for _, cancelUpdate := range []bool{false, true} {
 		t.Run(map[bool]string{false: "finish", true: "cancel"}[cancelUpdate], func(t *testing.T) {
 			rig := newServiceUpdateRig(t, serviceUpdateOptions{configure: true, supervised: true})
-			release, err := rig.app.workAdmission.begin(rig.app.lifeCtx())
+			end, err := rig.app.workAdmission.begin(rig.app.lifeCtx())
 			if err != nil {
 				t.Fatal(err)
 			}
+			release := sync.OnceFunc(end)
 			if err := rig.app.RequestServiceUpdate(context.Background(), "v1.5.0"); err != nil {
 				release()
 				t.Fatal(err)
 			}
-			deadline := time.Now().Add(5 * time.Second)
-			for {
-				status, _ := rig.app.GetServiceUpdateStatus()
-				if status.Phase == serviceUpdatePhaseWaiting {
-					if !status.Cancelable || status.WaitingFor == "" {
-						release()
-						t.Fatalf("waiting status: %+v", status)
-					}
-					break
-				}
-				if time.Now().After(deadline) {
-					release()
-					t.Fatalf("did not wait: %+v", status)
-				}
-				time.Sleep(5 * time.Millisecond)
+			t.Cleanup(release)
+			var status ServiceUpdateStatus
+			waitfor.Until(t, "the service update to wait for the work", func() bool {
+				status, _ = rig.app.GetServiceUpdateStatus()
+				return status.Phase == serviceUpdatePhaseWaiting
+			})
+			if !status.Cancelable || status.WaitingFor == "" {
+				t.Fatalf("waiting status: %+v", status)
 			}
 			if cancelUpdate {
 				if err := rig.app.CancelServiceUpdate(); err != nil {
@@ -240,7 +242,7 @@ func TestServiceUpdateWaitsForWorkAndCanBeCanceled(t *testing.T) {
 				}
 			}
 			release()
-			status := rig.settled()
+			status = rig.settled()
 			want := serviceUpdatePhaseRequested
 			if cancelUpdate {
 				want = serviceUpdatePhaseCanceled

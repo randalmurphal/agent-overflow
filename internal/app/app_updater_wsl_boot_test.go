@@ -83,6 +83,8 @@ func TestGitLabReleaseClientUsesTheAppsForgeAPI(t *testing.T) {
 		mu.Unlock()
 		select {
 		case d := <-delay:
+			// The answer must outlast the transport's real-clock read
+			// timeout, which no barrier can stand in for.
 			time.Sleep(d)
 		default:
 		}

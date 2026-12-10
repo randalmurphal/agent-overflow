@@ -5,6 +5,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflowhost"
 	"context"
@@ -791,8 +792,8 @@ reliability:
 
 func waitForRunningWorkflowUnitThread(t *testing.T, app *App, itemID, unitID string) string {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
+	var threadID string
+	waitfor.Until(t, "unit "+unitID+" of item "+itemID+" to expose a live thread", func() bool {
 		units, err := app.store.ListWorkItemUnits(itemID)
 		if err != nil {
 			t.Fatal(err)
@@ -802,13 +803,13 @@ func waitForRunningWorkflowUnitThread(t *testing.T, app *App, itemID, unitID str
 				continue
 			}
 			if _, active, activeErr := app.store.GetActiveTurn(unit.ThreadID); activeErr == nil && active {
-				return unit.ThreadID
+				threadID = unit.ThreadID
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("unit %q of item %s never exposed a live thread", unitID, itemID)
-	return ""
+		return false
+	})
+	return threadID
 }
 
 // writeFanOutTakeoverClaude hangs the beta unit's first turn so it can be taken

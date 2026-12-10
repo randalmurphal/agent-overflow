@@ -23,6 +23,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/transport"
@@ -896,17 +897,16 @@ func TestABootFinishesTheLastRunsTrackerCleanup(t *testing.T) {
 	if failures := progress.failures(); len(failures) != 0 {
 		t.Fatalf("boot failures = %v", failures)
 	}
-	for until := time.Now().Add(200 * time.Millisecond); time.Now().Before(until); time.Sleep(10 * time.Millisecond) {
-		if roots() != 1 {
-			t.Fatal("the cleanup ran before the first client's reads settled")
-		}
+	// The cleanup's goroutine is parked on the unsettled gate, past the
+	// point where a cleanup that did not wait would already have run.
+	waitfor.Until(t, "the tracker cleanup to wait on the first reads", func() bool {
+		return goroutinesIn("(*App).startTrackers.func", "(*firstReadsGate).await") == 1
+	})
+	if roots() != 1 {
+		t.Fatal("the cleanup ran before the first client's reads settled")
 	}
 	a.firstReads.expire()
-	for deadline := time.Now().Add(10 * time.Second); roots() != 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the detached root was not drained once the first reads settled")
-		}
-	}
+	waitfor.Until(t, "the detached root to drain once the first reads settled", func() bool { return roots() == 0 })
 }
 
 // A trackers' step that cannot arm the linked-issues loop fails, which its
@@ -967,11 +967,7 @@ func TestTheTrackersBootStepReportsAFailedCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	a.firstReads.expire()
-	for deadline := time.Now().Add(10 * time.Second); len(progress.failures()) == 0; time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("the failed cleanup was not reported")
-		}
-	}
+	waitfor.Until(t, "the failed cleanup to be reported", func() bool { return len(progress.failures()) != 0 })
 	if got := progress.failures(); len(got) != 1 || !strings.Contains(got[0], "finish the issue tracker cleanup the last run left") {
 		t.Fatalf("boot failures = %v", got)
 	}

@@ -9,6 +9,7 @@ import (
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 	"agent-overflow/internal/workflow/profile"
@@ -542,13 +543,21 @@ done
 
 func waitForWorkflowItem(t *testing.T, app *App, itemID string, state engine.State, reason engine.Reason) store.WorkItem {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		item, err := app.store.GetWorkItem(itemID)
-		if err == nil && item.State == string(state) && item.Reason == string(reason) {
-			return item
+	var item store.WorkItem
+	defer func() {
+		if t.Failed() {
+			t.Logf("item %s when the wait for %s/%s ended: %+v", itemID, state, reason, item)
 		}
-		if err == nil && item.State == string(engine.StateNeedsHuman) && item.Reason != string(reason) {
+	}()
+	waitfor.Until(t, fmt.Sprintf("item %s to reach %s/%s", itemID, state, reason), func() bool {
+		var err error
+		if item, err = app.store.GetWorkItem(itemID); err != nil {
+			return false
+		}
+		if item.State == string(state) && item.Reason == string(reason) {
+			return true
+		}
+		if item.State == string(engine.StateNeedsHuman) && item.Reason != string(reason) {
 			detail, _ := app.WorkflowGetItem(itemID)
 			var timeline []store.Item
 			if len(detail.Phases) > 0 {
@@ -556,11 +565,9 @@ func waitForWorkflowItem(t *testing.T, app *App, itemID string, state engine.Sta
 			}
 			t.Fatalf("item %s parked as %s instead of %s: %+v timeline=%+v", itemID, item.Reason, reason, detail, timeline)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	item, err := app.store.GetWorkItem(itemID)
-	t.Fatalf("item %s did not reach %s/%s: item=%+v err=%v", itemID, state, reason, item, err)
-	return store.WorkItem{}
+		return false
+	})
+	return item
 }
 
 // requireWorkspaceLockForgotten asserts a finished run left no workspace-lock
@@ -571,16 +578,9 @@ func waitForWorkflowItem(t *testing.T, app *App, itemID string, state engine.Sta
 // reads.
 func requireWorkspaceLockForgotten(t *testing.T, app *App, itemID string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if app.workflowApplication().WorkspaceLockRefs(itemID) == 0 {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("workspace lock entry for %s still registered after the run ended", itemID)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the workspace lock entry for "+itemID+" to be forgotten after the run ended", func() bool {
+		return app.workflowApplication().WorkspaceLockRefs(itemID) == 0
+	})
 }
 
 func assertWorkflowEmissions(t *testing.T, bus *capturedEventBus, itemID string) {

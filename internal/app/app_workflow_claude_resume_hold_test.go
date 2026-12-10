@@ -42,7 +42,7 @@ func TestEnsureProvenSessionSerializesProofsOfOneThread(t *testing.T) {
 	first := f.ensureAsync(t.Context())
 	f.waitStdin(`"subtype":"mcp_status"`)
 	second := f.ensureAsync(t.Context())
-	time.Sleep(heldWindow)
+	waitfor.Until(t, "the second proof to wait for the thread", func() bool { return f.app.threadLocks().Refs(f.thread.ID) >= 2 })
 	select {
 	case got := <-second:
 		t.Fatalf("second proof returned %+v while the first held the thread", got)
@@ -105,22 +105,33 @@ func TestEnsureProvenSessionReusesALiveCodexOrClaudeTUISession(t *testing.T) {
 	}
 }
 
-// heldWindow is how long a test watches for an input that must not reach
-// the CLI while its proof is pending. An input that is not held arrives in
-// milliseconds.
-const heldWindow = 500 * time.Millisecond
-
-// requireNoStdinFor fails if the CLI reads a line containing part within
-// heldWindow.
-func (f *workflowResumeFixture) requireNoStdinFor(part, why string) {
+// requireHeldOffTheCLI waits until the input part is held, its sender
+// parked behind the pending proof (held), and fails if the CLI read a line
+// containing part first.
+func (f *workflowResumeFixture) requireHeldOffTheCLI(part, why string, held func() bool) {
 	f.t.Helper()
-	deadline := time.Now().Add(heldWindow)
-	for time.Now().Before(deadline) {
+	waitfor.Until(f.t, why+" to wait for the proof", func() bool {
 		if f.stdinIndex(part) >= 0 {
 			f.t.Fatalf("%s reached the CLI before its proof returned: %q", why, f.stdinLines())
 		}
-		time.Sleep(20 * time.Millisecond)
+		return held()
+	})
+	if f.stdinIndex(part) >= 0 {
+		f.t.Fatalf("%s reached the CLI before its proof returned: %q", why, f.stdinLines())
 	}
+}
+
+// waitsForThread reports whether a caller waits on the thread's action lock
+// beside the proof that holds it.
+func (f *workflowResumeFixture) waitsForThread() bool {
+	return f.app.threadLocks().Refs(f.thread.ID) >= 2
+}
+
+// awaitsTheProof reports whether a proof waits on its session's start
+// outcome, the step that sends a continuation's prompt once it returns. A
+// parallel test's proof counts too.
+func awaitsTheProof() bool {
+	return goroutinesIn("(*App).ensureProvenSession", "AwaitStart") > 0
 }
 
 func (f *workflowResumeFixture) startAsync(ctx context.Context) <-chan error {
@@ -168,7 +179,7 @@ func TestWorkflowContinuationHoldsAQueuedFlushOffTheClaudeProof(t *testing.T) {
 
 			errs := f.startAsync(t.Context())
 			f.waitStdin(`"subtype":"mcp_status"`)
-			f.requireNoStdinFor(queued, "the queued message")
+			f.requireHeldOffTheCLI(queued, "the queued message", f.waitsForThread)
 			requirePending(t, errs, "the CLI had not answered")
 			f.openGate()
 			err := awaitStart(t, errs)
@@ -215,7 +226,7 @@ func TestWorkflowContinuationHoldsASendOffTheClaudeProof(t *testing.T) {
 	go func() {
 		sendErrs <- f.app.sendWorkflowMessage(t.Context(), f.thread.ID, sent, json.RawMessage(`{"type":"object"}`), nil)
 	}()
-	f.requireNoStdinFor(sent, "the send")
+	f.requireHeldOffTheCLI(sent, "the send", f.waitsForThread)
 	f.openGate()
 	if err := awaitStart(t, errs); err != nil {
 		t.Fatalf("continuation start = %v, want the resumed session kept", err)
@@ -241,7 +252,7 @@ func TestWorkflowContinuationProvesARegisteredClaudeSession(t *testing.T) {
 
 		errs := f.startAsync(t.Context())
 		f.waitStdin(`"subtype":"mcp_status"`)
-		f.requireNoStdinFor(`"type":"user"`, "the continuation prompt")
+		f.requireHeldOffTheCLI(`"type":"user"`, "the continuation prompt", awaitsTheProof)
 		requirePending(t, errs, "the registered session had not loaded")
 		f.openGate()
 		if err := awaitStart(t, errs); err != nil {

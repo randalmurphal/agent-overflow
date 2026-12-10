@@ -5,14 +5,15 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/engine"
 )
 
@@ -93,57 +94,46 @@ func silentSleepCommand(pidPath string) []string {
 
 func waitForRecordedPIDs(t *testing.T, path string) []int {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
+	var pids []int
+	waitfor.Until(t, "the tool phase command to record its process ids at "+path, func() bool {
 		data, err := os.ReadFile(path)
-		if err == nil {
-			fields := strings.Fields(string(data))
-			pids := make([]int, 0, len(fields))
-			for _, field := range fields {
-				pid, convErr := strconv.Atoi(field)
-				if convErr != nil {
-					t.Fatalf("pid file %q contains %q", path, data)
-				}
-				pids = append(pids, pid)
-			}
-			if len(pids) == 2 {
-				return pids
-			}
+		if err != nil {
+			return false
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("tool phase command never recorded its process ids at %s", path)
-	return nil
+		fields := strings.Fields(string(data))
+		pids = make([]int, 0, len(fields))
+		for _, field := range fields {
+			pid, convErr := strconv.Atoi(field)
+			if convErr != nil {
+				t.Fatalf("pid file %q contains %q", path, data)
+			}
+			pids = append(pids, pid)
+		}
+		return len(pids) == 2
+	})
+	return pids
 }
 
 func waitForProcessDeath(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		// Signal 0 probes for existence. A reaped child of this test process
-		// is gone entirely; an unrelated survivor answers.
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("process %d survived its workflow phase", pid)
+	// Signal 0 probes for existence. A reaped child of this test process is
+	// gone entirely; an unrelated survivor answers.
+	waitfor.Until(t, fmt.Sprintf("process %d to end with its workflow phase", pid), func() bool {
+		return errors.Is(syscall.Kill(pid, 0), syscall.ESRCH)
+	})
 }
 
 // waitForNarrative tolerates the narrative being written by the reaping
 // goroutine just after teardown transitioned the item.
 func waitForNarrative(t *testing.T, path string) string {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
+	var narrative string
+	waitfor.Until(t, "the tool phase narrative "+path+" to be written", func() bool {
 		data, err := os.ReadFile(path)
-		if err == nil && len(data) > 0 {
-			return string(data)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("tool phase narrative %s was never written", path)
-	return ""
+		narrative = string(data)
+		return err == nil && len(data) > 0
+	})
+	return narrative
 }
 
 // A tool command is stopped with SIGTERM first, so Shutdown has to wait for
@@ -162,20 +152,16 @@ func TestShutdownWaitsForARunningWorkflowToolCommandToStop(t *testing.T) {
 	item := fixture.start(t, "shutdown")
 
 	var pid int
-	deadline := time.Now().Add(8 * time.Second)
-	for pid == 0 {
-		if data, err := os.ReadFile(pidPath); err == nil {
-			parsed, convErr := strconv.Atoi(strings.TrimSpace(string(data)))
-			if convErr != nil {
-				t.Fatalf("pid file contains %q", data)
-			}
-			pid = parsed
-		} else if time.Now().After(deadline) {
-			t.Fatal("the tool command never recorded its process id")
-		} else {
-			time.Sleep(5 * time.Millisecond)
+	waitfor.Until(t, "the tool command to record its process id", func() bool {
+		data, err := os.ReadFile(pidPath)
+		if err != nil {
+			return false
 		}
-	}
+		if pid, err = strconv.Atoi(strings.TrimSpace(string(data))); err != nil {
+			t.Fatalf("pid file contains %q", data)
+		}
+		return true
+	})
 	t.Cleanup(func() {
 		if err := syscall.Kill(-pid, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
 			t.Errorf("kill tool command group %d: %v", pid, err)

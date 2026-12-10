@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/harness/trackerfake"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/trackerapi"
 	"agent-overflow/internal/trackerapp"
@@ -151,20 +152,20 @@ func (f *trackerBoardFixture) issueEvent(t *testing.T, what string, ok func(trac
 // after an event, satisfies ok.
 func (f *trackerBoardFixture) ticketShows(t *testing.T, ctx context.Context, sub, what string, ok func(*trackerapp.DetailView) bool) *trackerapp.DetailView {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		v, err := f.a.TrackerTicket(ctx, sub)
-		if err != nil {
+	var v trackerapp.TicketView
+	defer func() {
+		if t.Failed() {
+			t.Logf("the last ticket read: %+v", v)
+		}
+	}()
+	waitfor.Until(t, "the ticket to show "+what, func() bool {
+		var err error
+		if v, err = f.a.TrackerTicket(ctx, sub); err != nil {
 			t.Fatal(err)
 		}
-		if v.Loaded && ok(v.Detail) {
-			return v.Detail
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the ticket never showed %s: %+v", what, v)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return v.Loaded && ok(v.Detail)
+	})
+	return v.Detail
 }
 
 func appliedOnly(v trackerapp.WriteView) bool {

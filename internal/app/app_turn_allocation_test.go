@@ -3,12 +3,14 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
@@ -175,19 +177,24 @@ func TestFlushDispatchHoldsTurnAllocationThroughRegistration(t *testing.T) {
 	sess := installSteerTestSession(t, app, thread, "ok")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "alloc-token", Codex: sess})
 
-	unlock := app.triageRouter().LockTurnAllocation(thread.ID)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:alloc", Message: "queued", Payload: json.RawMessage(`{}`)}})
-	}()
-	time.Sleep(100 * time.Millisecond)
+	unlock := sync.OnceFunc(app.triageRouter().LockTurnAllocation(thread.ID))
+	t.Cleanup(unlock)
+	items := handedOut(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:alloc", Message: "queued", Payload: json.RawMessage(`{}`)}})
+	app.enqueueFlushDispatch(thread.ID, items)
+	// The worker waits on the held lock, so a send registered before the
+	// lock would already show.
+	waitfor.Until(t, "the dispatch to wait on the turn allocation lock", func() bool {
+		return goroutinesIn("(*App).runFlushDispatchWorker", "(*Router).LockTurnAllocation") > 0
+	})
 	if app.triageRouter().HasPendingSendForThread(thread.ID) {
-		unlock()
 		t.Fatal("dispatch registered its send while the turn allocation lock was held")
 	}
 	unlock()
-	<-done
+	waitfor.Until(t, "the thread's dispatch worker to finish", func() bool {
+		app.flushDispatch.mu.Lock()
+		defer app.flushDispatch.mu.Unlock()
+		return !app.flushDispatch.running[thread.ID]
+	})
 	if !app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("dispatch did not register its send")
 	}

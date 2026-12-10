@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -591,12 +592,14 @@ func TestWorkflowAgentWatchRunBlocksUntilTheRunMoves(t *testing.T) {
 		answered <- result
 	}()
 	// The watcher is parked; the transition is what releases it.
-	time.Sleep(20 * time.Millisecond)
-	select {
-	case result := <-answered:
-		t.Fatalf("watch answered before anything happened: %#v", result)
-	default:
-	}
+	waitfor.Until(t, "the watch to park", func() bool {
+		select {
+		case result := <-answered:
+			t.Fatalf("watch answered before anything happened: %#v", result)
+		default:
+		}
+		return watchesParked() > 0
+	})
 	h.move(t, item.ID, "survey", 2, engine.StateRunning, engine.StateNeedsHuman, engine.ReasonStuck)
 
 	select {
@@ -898,13 +901,19 @@ func TestWorkflowAgentWatchRunReturnsWhenTheCallerHangsUp(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	time.Sleep(20 * time.Millisecond)
+	waitfor.Until(t, "the watch to park", func() bool { return watchesParked() > 0 })
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("a cancelled watch kept blocking")
 	}
+}
+
+// watchesParked counts the workflow watches parked in their wait for a
+// transition, a parallel test's included.
+func watchesParked() int {
+	return goroutinesIn("(*Service).WatchRun", "[select")
 }
 
 // The same row-level rule every read verb takes: a phase session with no read

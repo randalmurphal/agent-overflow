@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness/trackerfake"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/trackerapp"
 	"agent-overflow/internal/transport"
 )
@@ -41,20 +42,20 @@ func TestTrackerPokerMethodsCarryTheirScopeAndRoute(t *testing.T) {
 // reads them after an event, satisfy ok.
 func (f *trackerBoardFixture) pokerShows(t *testing.T, ctx context.Context, sub, what string, ok func(trackerapp.PokerView) bool) trackerapp.PokerView {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		v, err := f.a.TrackerPoker(ctx, sub)
-		if err != nil {
+	var v trackerapp.PokerView
+	defer func() {
+		if t.Failed() {
+			t.Logf("the last votes read: %+v", v)
+		}
+	}()
+	waitfor.Until(t, "the votes to show "+what, func() bool {
+		var err error
+		if v, err = f.a.TrackerPoker(ctx, sub); err != nil {
 			t.Fatal(err)
 		}
-		if ok(v) {
-			return v
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the votes never showed %s: %+v", what, v)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return ok(v)
+	})
+	return v
 }
 
 // Planning poker is reached end to end from a client through the bound
