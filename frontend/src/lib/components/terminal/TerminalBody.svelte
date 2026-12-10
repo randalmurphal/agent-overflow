@@ -295,8 +295,8 @@
       readClipboard = activeBuilt.readClipboard;
       detachXterm = handle.attachXterm(terminalID, term);
 
-      // Sync theme and fontSize only when changed while parked so the WebGL2
-      // glyph atlas is not cleared and rebuilt on a no-op warm reattach.
+      // Sync theme and fontSize BEFORE restoring WebGL2 so the new glyph atlas
+      // builds once with the current theme and fontSize.
       const nextTheme = getXtermTheme(getResolvedTheme());
       if (!sameXtermTheme(term.options.theme, nextTheme)) {
         term.options.theme = nextTheme;
@@ -314,6 +314,8 @@
           console.error('terminal: write during warm reattach drain failed', err);
         }
       }
+
+      warm.restoreWebgl();
     } else {
       activeBuilt = buildTerminal(mountEl, callbacks);
       built = activeBuilt;
@@ -539,10 +541,18 @@
     paste = null;
     readClipboard = null;
     if (activeBuilt) {
-      if (activeBuilt.hasWebgl && hydrated && !handle.isReleased() && handle.hasTab(terminalID)) {
+      if (
+        (activeBuilt.hasWebgl || activeBuilt.canRestoreWebgl)
+        && hydrated
+        && !handle.isReleased()
+        && handle.hasTab(terminalID)
+      ) {
         const threadID = handle.tabs.find((t) => t.terminalID === terminalID)?.summary.threadID ?? '';
         const backend = terminalBackend(terminalID) ?? threadMachine(threadID, null);
         activeBuilt.term.clearSelection();
+        // Release WebGL2 BEFORE detaching so WebKit's reshape(0, 0) runs while
+        // the canvas is still attached to the document tree.
+        activeBuilt.releaseWebgl();
         activeBuilt.detachMount();
         parkWarmTerminal({ terminalID, handle, paneId, backend, built: activeBuilt });
       } else {

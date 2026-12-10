@@ -5,31 +5,137 @@ import { resetRunMode, setRunMode } from '../../../test/runMode';
 
 const mocks = vi.hoisted(() => {
   const linkHandlers: Array<((event: MouseEvent, uri: string) => void) | undefined> = [];
+  const webglInstances: FakeWebglAddon[] = [];
+  const webglEvents: string[] = [];
+  let sharedAtlasCanvas: HTMLCanvasElement | null = null;
+  let webglThrows = false;
+
+  class FakeWebglAddon {
+    textureAtlas: HTMLCanvasElement | undefined;
+    contextLossListeners: Array<() => void> = [];
+    addAtlasListeners: Array<(canvas: HTMLCanvasElement) => void> = [];
+    removeAtlasListeners: Array<(canvas: HTMLCanvasElement) => void> = [];
+    disposed = false;
+    terminal: FakeTerminal | null = null;
+    webglCanvas: HTMLCanvasElement | null = null;
+    linkCanvas: HTMLCanvasElement | null = null;
+    loseContext = vi.fn(() => {
+      webglEvents.push('loseContext');
+    });
+    constructor() {
+      if (webglThrows) throw new Error('webgl2 unavailable');
+      webglInstances.push(this);
+    }
+    activate(terminal: FakeTerminal): void {
+      this.terminal = terminal;
+      const el = terminal.element;
+      if (el) {
+        const doc = el.ownerDocument;
+        const linkCanvas = doc.createElement('canvas');
+        linkCanvas.className = 'xterm-link-layer';
+        linkCanvas.width = 980;
+        linkCanvas.height = 240;
+        const canvas = doc.createElement('canvas');
+        canvas.width = 980;
+        canvas.height = 240;
+        const loseContext = this.loseContext;
+        (canvas as unknown as { getContext: (id: string) => unknown }).getContext = (id: string) =>
+          id === 'webgl2'
+            ? { getExtension: (name: string) => (name === 'WEBGL_lose_context' ? { loseContext } : null) }
+            : null;
+        el.appendChild(linkCanvas);
+        el.appendChild(canvas);
+        this.linkCanvas = linkCanvas;
+        this.webglCanvas = canvas;
+        if (sharedAtlasCanvas) {
+          this.textureAtlas = sharedAtlasCanvas;
+        } else {
+          const atlas = doc.createElement('canvas');
+          atlas.width = 512;
+          atlas.height = 512;
+          this.textureAtlas = atlas;
+        }
+      }
+    }
+    onContextLoss(listener: () => void): { dispose(): void } {
+      this.contextLossListeners.push(listener);
+      return { dispose: () => {} };
+    }
+    onAddTextureAtlasCanvas(listener: (canvas: HTMLCanvasElement) => void): { dispose(): void } {
+      this.addAtlasListeners.push(listener);
+      return { dispose: () => {} };
+    }
+    onRemoveTextureAtlasCanvas(listener: (canvas: HTMLCanvasElement) => void): { dispose(): void } {
+      this.removeAtlasListeners.push(listener);
+      return { dispose: () => {} };
+    }
+    fireContextLoss(): void {
+      for (const listener of Array.from(this.contextLossListeners)) listener();
+    }
+    canvasWidthAtDispose: number | null = null;
+    canvasAttachedAtDispose = false;
+    dispose(): void {
+      this.disposed = true;
+      this.canvasWidthAtDispose = this.webglCanvas?.width ?? null;
+      this.canvasAttachedAtDispose = Boolean(this.webglCanvas?.isConnected);
+      webglEvents.push('addon.dispose');
+      this.webglCanvas?.remove();
+      this.linkCanvas?.remove();
+    }
+  }
+
+  class FakeTerminal {
+    unicode = { activeVersion: '6' };
+    element: HTMLDivElement | undefined;
+    rows = 24;
+    cols = 80;
+    // The buffer events a test fires, and what clear() and reset() did.
+    writeParsed: Array<() => void> = [];
+    resized: Array<() => void> = [];
+    calls: string[] = [];
+    loadAddon(addon: unknown): void {
+      if (addon instanceof FakeWebglAddon) addon.activate(this);
+    }
+    open(host?: HTMLElement): void {
+      if (!host) return;
+      const el = host.ownerDocument.createElement('div');
+      el.className = 'xterm';
+      host.appendChild(el);
+      this.element = el;
+    }
+    attachCustomKeyEventHandler(): void {}
+    onWriteParsed(listener: () => void): void {
+      this.writeParsed.push(listener);
+    }
+    onResize(listener: () => void): void {
+      this.resized.push(listener);
+    }
+    clear(): void {
+      this.calls.push('clear');
+    }
+    reset(): void {
+      this.calls.push('reset');
+    }
+    refresh(): void {
+      this.calls.push('refresh');
+    }
+    dispose(): void {
+      this.calls.push('dispose');
+    }
+  }
+
   return {
     linkHandlers,
-    FakeTerminal: class {
-      unicode = { activeVersion: '6' };
-      // The buffer events a test fires, and what clear() and reset() did.
-      writeParsed: Array<() => void> = [];
-      resized: Array<() => void> = [];
-      calls: string[] = [];
-      loadAddon(): void {}
-      open(): void {}
-      attachCustomKeyEventHandler(): void {}
-      onWriteParsed(listener: () => void): void {
-        this.writeParsed.push(listener);
-      }
-      onResize(listener: () => void): void {
-        this.resized.push(listener);
-      }
-      clear(): void {
-        this.calls.push('clear');
-      }
-      reset(): void {
-        this.calls.push('reset');
-      }
-      dispose(): void {}
+    webglInstances,
+    webglEvents,
+    setSharedAtlasCanvas: (canvas: HTMLCanvasElement | null) => {
+      sharedAtlasCanvas = canvas;
     },
+    setWebglThrows: (value: boolean) => {
+      webglThrows = value;
+    },
+    FakeTerminal,
+    FakeWebglAddon,
     FakeWebLinksAddon: class {
       constructor(handler?: (event: MouseEvent, uri: string) => void) {
         linkHandlers.push(handler);
@@ -43,10 +149,7 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { fit(): void {} } }));
 vi.mock('@xterm/addon-unicode11', () => ({ Unicode11Addon: class {} }));
 vi.mock('@xterm/addon-web-links', () => ({ WebLinksAddon: mocks.FakeWebLinksAddon }));
 vi.mock('@xterm/addon-webgl', () => ({
-  WebglAddon: class {
-    onContextLoss(): void {}
-    dispose(): void {}
-  },
+  WebglAddon: mocks.FakeWebglAddon,
 }));
 vi.mock('../../stores/keybindings.svelte', () => ({
   eventEscapesTerminalToCommand: vi.fn(() => false),
@@ -59,8 +162,9 @@ vi.mock('../../stores/toast.svelte', () => ({ addToast: vi.fn(), addErrorToast: 
 
 function buildAndTakeLinkHandler(): (event: MouseEvent, uri: string) => void {
   mocks.linkHandlers.length = 0;
-  buildTerminal(document.createElement('div'), { onInput: () => {} });
+  const built = buildTerminal(document.createElement('div'), { onInput: () => {} });
   const handler = mocks.linkHandlers.at(-1);
+  built.dispose();
   expect(handler).toBeTypeOf('function');
   return handler!;
 }
@@ -138,6 +242,128 @@ describe('buildTerminal onBufferChange', () => {
     subscription.dispose();
     built.term.clear();
     expect(seen).toHaveLength(4);
+    built.dispose();
+  });
+});
+
+describe('buildTerminal WebGL2 release, restore, atlas refcounting and visibility', () => {
+  beforeEach(() => {
+    mocks.webglInstances.length = 0;
+    mocks.webglEvents.length = 0;
+    mocks.setSharedAtlasCanvas(null);
+    mocks.setWebglThrows(false);
   });
 
+  it('zeroes WebGL canvas while attached, disposes WebglAddon, then loses context', () => {
+    const mount = document.createElement('div');
+    document.body.appendChild(mount);
+    const built = buildTerminal(mount, { onInput: () => {} });
+    const first = mocks.webglInstances.at(-1)!;
+    expect(built.hasWebgl).toBe(true);
+    expect(built.canRestoreWebgl).toBe(true);
+    expect(first.webglCanvas?.width).toBe(980);
+    expect(first.linkCanvas?.width).toBe(980);
+    expect(first.textureAtlas?.width).toBe(512);
+
+    built.releaseWebgl();
+    expect(mocks.webglEvents).toEqual(['addon.dispose', 'loseContext']);
+    expect(first.canvasWidthAtDispose).toBe(0);
+    expect(first.canvasAttachedAtDispose).toBe(true);
+    expect(first.disposed).toBe(true);
+    expect(first.loseContext).toHaveBeenCalledOnce();
+    expect(first.webglCanvas?.width).toBe(0);
+    expect(first.webglCanvas?.height).toBe(0);
+    expect(first.linkCanvas?.width).toBe(0);
+    expect(first.linkCanvas?.height).toBe(0);
+    expect(first.textureAtlas?.width).toBe(0);
+    expect(first.textureAtlas?.height).toBe(0);
+    expect(built.hasWebgl).toBe(false);
+    expect(built.canRestoreWebgl).toBe(true);
+
+    // Restoring re-attaches a fresh WebglAddon and refreshes the viewport.
+    expect(built.restoreWebgl()).toBe(true);
+    expect(built.hasWebgl).toBe(true);
+    expect(mocks.webglInstances).toHaveLength(2);
+
+    const second = mocks.webglInstances.at(-1)!;
+    built.dispose();
+    expect(second.canvasWidthAtDispose).toBe(0);
+    expect(second.canvasAttachedAtDispose).toBe(true);
+    expect(built.hasWebgl).toBe(false);
+    expect(built.canRestoreWebgl).toBe(false);
+    mount.remove();
+  });
+
+  it('only zeroes a shared TextureAtlas canvas after the last terminal using it releases WebGL', () => {
+    const shared = document.createElement('canvas');
+    shared.width = 512;
+    shared.height = 512;
+    mocks.setSharedAtlasCanvas(shared);
+
+    const a = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    const b = buildTerminal(document.createElement('div'), { onInput: () => {} });
+
+    a.releaseWebgl();
+    expect(shared.width).toBe(512);
+    expect(shared.height).toBe(512);
+
+    b.releaseWebgl();
+    expect(shared.width).toBe(0);
+    expect(shared.height).toBe(0);
+
+    a.dispose();
+    b.dispose();
+  });
+
+  it('releases WebGL2 when the page hides and restores it when the page becomes visible again', () => {
+    let hidden = false;
+    const visibility = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => hidden);
+    const built = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    try {
+      expect(built.hasWebgl).toBe(true);
+      const first = mocks.webglInstances[0]!;
+
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(built.hasWebgl).toBe(false);
+      expect(built.canRestoreWebgl).toBe(true);
+      expect(first.disposed).toBe(true);
+      expect(first.loseContext).toHaveBeenCalledOnce();
+
+      // Restoring while still hidden is a no-op so GPU contexts are not rebuilt off-screen.
+      expect(built.restoreWebgl()).toBe(false);
+      expect(mocks.webglInstances).toHaveLength(1);
+
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(built.hasWebgl).toBe(true);
+      expect(mocks.webglInstances).toHaveLength(2);
+
+      // After dispose, visibility events do not re-attach WebGL.
+      built.dispose();
+      hidden = true;
+      document.dispatchEvent(new Event('visibilitychange'));
+      hidden = false;
+      document.dispatchEvent(new Event('visibilitychange'));
+      expect(mocks.webglInstances).toHaveLength(2);
+    } finally {
+      built.dispose();
+      visibility.mockRestore();
+    }
+  });
+
+  it('marks WebGL non-restorable after genuine GPU context loss', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const built = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    try {
+      mocks.webglInstances[0]!.fireContextLoss();
+      expect(built.hasWebgl).toBe(false);
+      expect(built.canRestoreWebgl).toBe(false);
+      expect(built.restoreWebgl()).toBe(false);
+      expect(mocks.webglInstances).toHaveLength(1);
+    } finally {
+      built.dispose();
+      warn.mockRestore();
+    }
+  });
 });

@@ -49,6 +49,36 @@ import { isCompactLayout } from '../../stores/layoutMode.svelte';
 import { createTerminalFindLayer, type TerminalFindLayer } from './terminalFindLayer';
 import { isLocalEnter } from '../../utils/localEnter';
 import { createLifetime, type Lifetime } from '../../utils/lifetime';
+import { createStore } from '../../utils/store.svelte';
+
+const store = createStore();
+// Cross-terminal refcount for xterm TextureAtlas page canvases: xterm shares
+// one TextureAtlas across live terminals with identical config, so a canvas
+// backing store is zeroed on WebGL release only when no other live terminal
+// still references it.
+const atlasCanvasRefCounts = store.collection(new Map<HTMLCanvasElement, number>());
+
+function retainAtlasCanvas(owned: Set<HTMLCanvasElement>, canvas: HTMLCanvasElement | null | undefined): void {
+  if (!canvas || owned.has(canvas)) return;
+  owned.add(canvas);
+  atlasCanvasRefCounts.set(canvas, (atlasCanvasRefCounts.get(canvas) ?? 0) + 1);
+}
+
+function releaseAtlasCanvas(owned: Set<HTMLCanvasElement>, canvas: HTMLCanvasElement | null | undefined): boolean {
+  if (!canvas || !owned.delete(canvas)) return false;
+  const remaining = (atlasCanvasRefCounts.get(canvas) ?? 1) - 1;
+  if (remaining <= 0) {
+    atlasCanvasRefCounts.delete(canvas);
+    return true;
+  }
+  atlasCanvasRefCounts.set(canvas, remaining);
+  return false;
+}
+
+function releaseCanvasBackingStore(canvas: HTMLCanvasElement): void {
+  canvas.width = 0;
+  canvas.height = 0;
+}
 
 const isMac = isMacPlatform();
 
@@ -82,8 +112,18 @@ export interface BuildTerminalOptions {
 export interface BuiltTerminal {
   term: Terminal;
   fit: FitAddon;
-  /** True when the WebGL2 renderer attached a live canvas. */
+  /** True when the WebGL2 renderer currently holds a live canvas. */
   readonly hasWebgl: boolean;
+  /** True when WebGL2 is attached or intentionally suspended (parked/hidden)
+   * and can be restored on reattach; false after genuine GPU context loss or
+   * when WebGL2 is unavailable. */
+  readonly canRestoreWebgl: boolean;
+  /** Tear down the WebGL2 renderer, release GPU context + unshared atlas
+   * canvases, and fall back to the lightweight DOM renderer while parked or
+   * hidden. */
+  releaseWebgl(): void;
+  /** Re-attach the WebGL2 renderer after `releaseWebgl()`. */
+  restoreWebgl(): boolean;
   /**
    * Fires after every change to the buffer: parsed output (which covers a
    * full reset, the alternate screen and scrollback trimming), a resize,
@@ -126,7 +166,13 @@ export function buildTerminal(
   // Owns the listeners on `currentMount` until it is detached.
   let mountLife: Lifetime | null = null;
   let webglAddon: WebglAddon | null = null;
+  let webglCanvas: HTMLCanvasElement | null = null;
+  let webglContext: WebGL2RenderingContext | WebGLRenderingContext | null = null;
+  let webglAtlasDisposables: IDisposable[] = [];
+  const ownedAtlasCanvases = new Set<HTMLCanvasElement>();
   let hasWebgl = false;
+  let webglSuspended = false;
+  let webglLost = false;
   let disposed = false;
 
   const host = initialMount.ownerDocument.createElement('div');
@@ -310,6 +356,15 @@ export function buildTerminal(
     mount.appendChild(host);
     mountLife = createLifetime();
     mountLife.listen(mount, 'contextmenu', handleContextMenu);
+    const doc = mount.ownerDocument;
+    mountLife.listen(doc, 'visibilitychange', () => {
+      if (disposed || currentMount !== mount) return;
+      if (doc.hidden) {
+        releaseWebgl();
+      } else if (webglSuspended) {
+        restoreWebgl();
+      }
+    });
   }
 
   attachMount(initialMount);
@@ -378,24 +433,144 @@ export function buildTerminal(
   // unavailable (headless tests, or any webview that disables 3D APIs), and
   // onContextLoss reverts to the DOM renderer if the GPU drops the context at
   // runtime.
-  try {
-    const webgl = new WebglAddon();
-    webgl.onContextLoss(() => {
-      if (disposed) return;
-      console.warn('terminal: WebGL context lost; reverting to DOM renderer');
-      webglAddon = null;
-      hasWebgl = false;
-      webgl.dispose();
-    });
-    terminal.loadAddon(webgl);
-    webglAddon = webgl;
-    hasWebgl = Boolean(terminal.element?.querySelector('canvas'));
-  } catch (err) {
-    console.warn(
-      'terminal: WebGL renderer unavailable; using DOM renderer ' +
-        '(block/box glyphs fall back to the system font)',
-      err,
-    );
+  function findWebglCanvas(): {
+    canvas: HTMLCanvasElement | null;
+    gl: WebGL2RenderingContext | WebGLRenderingContext | null;
+  } {
+    const canvases = terminal.element?.querySelectorAll('canvas') ?? [];
+    for (const canvas of canvases) {
+      if (canvas.classList.contains('xterm-link-layer')) continue;
+      let gl: WebGL2RenderingContext | WebGLRenderingContext | null = null;
+      ignoreThrow(() => {
+        gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
+      }, 'best-effort');
+      if (gl) return { canvas, gl };
+    }
+    return { canvas: null, gl: null };
+  }
+
+  function releaseWebgl(): void {
+    if (!webglAddon) return;
+    const wasActive = hasWebgl;
+    const canvases = Array.from(terminal.element?.querySelectorAll('canvas') ?? []);
+    const capturedCanvas = webglCanvas;
+    let capturedGl = webglContext;
+    if (!capturedGl) {
+      capturedGl = findWebglCanvas().gl;
+    }
+    const unsharedAtlasCanvases: HTMLCanvasElement[] = [];
+    for (const canvas of ownedAtlasCanvases) {
+      if (releaseAtlasCanvas(ownedAtlasCanvases, canvas)) {
+        unsharedAtlasCanvases.push(canvas);
+      }
+    }
+    for (const d of webglAtlasDisposables) {
+      ignoreThrow(() => d.dispose(), 'best-effort');
+    }
+    webglAtlasDisposables = [];
+
+    const addon = webglAddon;
+    webglAddon = null;
+    webglCanvas = null;
+    webglContext = null;
+    hasWebgl = false;
+    if (!disposed && !webglLost && wasActive) {
+      webglSuspended = true;
+    }
+
+    // Zero DOM/WebGL canvas dimensions FIRST while the canvas is still attached
+    // and the GL context is still valid: on WebKit/macOS, setting width=0/height=0
+    // after loseContext() or after detaching skips GraphicsContextGL::reshape(0,0)
+    // and retains the triple-buffered IOSurface swap chain.
+    if (capturedCanvas && !canvases.includes(capturedCanvas)) {
+      canvases.push(capturedCanvas);
+    }
+    for (const canvas of canvases) {
+      ignoreThrow(() => releaseCanvasBackingStore(canvas), 'best-effort');
+    }
+
+    // Dispose the addon BEFORE losing the GL context so xterm deletes GL
+    // buffers/textures/programs cleanly, unregisters its webglcontextlost
+    // listener (preventing a 3s restoration timer retaining the renderer),
+    // and removes this terminal from the shared TextureAtlas cache.
+    ignoreThrow(() => addon.dispose(), 'best-effort');
+
+    // Explicitly lose the WebGL context so WebKit/Chromium release GPU/Metal
+    // resources immediately rather than waiting for GC finalization.
+    ignoreThrow(() => {
+      capturedGl?.getExtension('WEBGL_lose_context')?.loseContext();
+    }, 'best-effort');
+
+    // Zero any unshared TextureAtlas 2D canvases now that addon.dispose() has
+    // finished reading/releasing them.
+    for (const canvas of unsharedAtlasCanvases) {
+      ignoreThrow(() => releaseCanvasBackingStore(canvas), 'best-effort');
+    }
+  }
+
+  function attachWebgl(): boolean {
+    if (disposed || webglLost || webglAddon) return hasWebgl;
+    try {
+      const webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        if (disposed || webglAddon !== webgl) return;
+        console.warn('terminal: WebGL context lost; reverting to DOM renderer');
+        webglLost = true;
+        webglSuspended = false;
+        releaseWebgl();
+      });
+      if (typeof webgl.onAddTextureAtlasCanvas === 'function') {
+        webglAtlasDisposables.push(
+          webgl.onAddTextureAtlasCanvas((canvas) => {
+            if (webglAddon === webgl) retainAtlasCanvas(ownedAtlasCanvases, canvas);
+          }),
+        );
+      }
+      if (typeof webgl.onRemoveTextureAtlasCanvas === 'function') {
+        webglAtlasDisposables.push(
+          webgl.onRemoveTextureAtlasCanvas((canvas) => {
+            if (releaseAtlasCanvas(ownedAtlasCanvases, canvas)) {
+              ignoreThrow(() => releaseCanvasBackingStore(canvas), 'best-effort');
+            }
+          }),
+        );
+      }
+      terminal.loadAddon(webgl);
+      webglAddon = webgl;
+      retainAtlasCanvas(ownedAtlasCanvases, webgl.textureAtlas);
+      const found = findWebglCanvas();
+      webglCanvas = found.canvas ?? terminal.element?.querySelector('canvas') ?? null;
+      webglContext = found.gl;
+      hasWebgl = Boolean(webglCanvas);
+      webglSuspended = false;
+      return hasWebgl;
+    } catch (err) {
+      webglLost = true;
+      webglSuspended = false;
+      console.warn(
+        'terminal: WebGL renderer unavailable; using DOM renderer ' +
+          '(block/box glyphs fall back to the system font)',
+        err,
+      );
+      return false;
+    }
+  }
+
+  function restoreWebgl(): boolean {
+    if (disposed || webglLost) return false;
+    if (webglAddon) return hasWebgl;
+    if (currentMount?.ownerDocument.hidden) return false;
+    const attached = attachWebgl();
+    if (attached && terminal.rows > 0) {
+      ignoreThrow(() => terminal.refresh(0, terminal.rows - 1), 'best-effort');
+    }
+    return attached;
+  }
+
+  if (initialMount.ownerDocument.hidden) {
+    webglSuspended = true;
+  } else {
+    attachWebgl();
   }
 
   const findLayer = createTerminalFindLayer(host, terminal);
@@ -403,22 +578,13 @@ export function buildTerminal(
   function dispose(): void {
     if (disposed) return;
     disposed = true;
+    webglSuspended = false;
+    // Release WebGL2 BEFORE detaching from the DOM so WebKit's reshape(0, 0)
+    // runs while the canvas is still in the document tree.
+    releaseWebgl();
     detachMount();
     findLayer.clear();
     bufferListeners.clear();
-    if (webglAddon) {
-      const canvases = terminal.element?.querySelectorAll('canvas') ?? [];
-      for (const canvas of canvases) {
-        ignoreThrow(() => {
-          const gl = canvas.getContext('webgl2') ?? canvas.getContext('webgl');
-          gl?.getExtension('WEBGL_lose_context')?.loseContext();
-        }, 'best-effort');
-      }
-      const addon = webglAddon;
-      ignoreThrow(() => addon.dispose(), 'best-effort');
-      webglAddon = null;
-      hasWebgl = false;
-    }
     terminal.dispose();
   }
 
@@ -426,6 +592,9 @@ export function buildTerminal(
     term: terminal,
     fit: fitAddon,
     get hasWebgl() { return hasWebgl; },
+    get canRestoreWebgl() { return !disposed && !webglLost && (hasWebgl || webglSuspended); },
+    releaseWebgl,
+    restoreWebgl,
     onBufferChange: (listener) => listen(bufferListeners, listener),
     obscured,
     onObscuredChange,

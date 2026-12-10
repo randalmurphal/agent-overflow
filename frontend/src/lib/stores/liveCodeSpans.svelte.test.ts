@@ -194,6 +194,16 @@ describe('row lifetime', () => {
     expect(getCachedBlockSpans('python', text)).toEqual(linesOf(text));
   });
 
+  it('preserves finished rows across a busy trim while a pane is draining its reveal', () => {
+    const text = 'def f():\n    pass';
+    push(text, { itemId: 'done', final: true, contentKey: contentKey(text) });
+    push('a = 1\nb');
+    expect(__liveCodeSpanStatsForTest()).toEqual({ rows: 2, finished: 1 });
+    trimColdCaches('busy');
+    expect(__liveCodeSpanStatsForTest()).toEqual({ rows: 2, finished: 1 });
+    expect(liveCodeRow('t1', 'done')).toBeDefined();
+  });
+
   it('drops the rows of threads no longer watched', () => {
     push('a = 1');
     push('a = 1', { threadId: 't2' });

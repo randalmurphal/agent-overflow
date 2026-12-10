@@ -1789,6 +1789,39 @@ export function createReviewPaneState(
     manage.dispose();
     releasePR();
     prIdentity.dispose();
+    // Drop references to parsed diff files, patch stores, context expansions,
+    // commits, edits and per-pane UI collections immediately on close so closed
+    // review payloads can be reclaimed without waiting on lingering closures.
+    // Persisted draft comments live in the backend/comment stores and are unaffected.
+    loadedFiles = [];
+    patchKey = '';
+    shown = null;
+    commits = [];
+    commitsTotal = 0;
+    commitsHead = '';
+    edits = [];
+    editTurnLabels = new Map();
+    selectedEdit = null;
+    openEditors = [];
+    armedEditorId = null;
+    lastEditorId = null;
+    pendingEditorFocusId = null;
+    pendingEditItemID = null;
+    pendingJumpFilePath = null;
+    pendingJumpRowKey = null;
+    failedPRLoad = null;
+    clearContextExpansions();
+    draftBodies.clear();
+    draftEditBodies.clear();
+    collapsedPaths = new SvelteSet<string>();
+    collapseOverrides.clear();
+    revealedPaths.clear();
+    renderedSvgPaths.clear();
+    overviewScrollTops.clear();
+    expandedPRThreadIds.clear();
+    resolveErrors.clear();
+    resolvingThreadIds.clear();
+    surfacePanes.clear();
     // Release review-only primed diff spans unless another open review pane
     // shares this rowId. Pinned PR review states manage their own shared-owner
     // eviction in `disposePinnedState` (`reviewPanePinned.svelte.ts`).

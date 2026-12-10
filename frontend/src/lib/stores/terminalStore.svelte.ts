@@ -142,6 +142,12 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
   let activeTerminalID: string | null = $state(null);
   let drawerHeight: number = $state(DEFAULT_DRAWER_HEIGHT);
   let released = false;
+  // Non-reactive mirror of live tab IDs. `hasTab` is consulted from Svelte 5
+  // `onDestroy` during a batch teardown (shell exit, tab close), where reading
+  // `$state.raw` (`tabs`) returns the pre-commit `old_values` snapshot and
+  // would otherwise report a removed tab as still present and park its dead
+  // xterm into `terminalWarmPool`.
+  const liveTabIDs = new Set<string>();
   const pendingSequencesByTerminal = new Map<string, number[]>();
   const pendingBytesByTerminal = new Map<string, number>();
   const pendingEvictedMaxSeqByTerminal = new Map<string, number>();
@@ -187,6 +193,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
         pendingOutput: [],
       },
     ];
+    liveTabIDs.add(summary.terminalID);
     pendingSequencesByTerminal.set(summary.terminalID, []);
     pendingBytesByTerminal.set(summary.terminalID, 0);
     pendingEvictedMaxSeqByTerminal.set(summary.terminalID, 0);
@@ -198,6 +205,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
   // A tab goes only when its terminal ended, so its find state goes with
   // it, whether or not a surface shows the tab.
   function removeTab(terminalID: string): void {
+    liveTabIDs.delete(terminalID);
     noteTabChange(terminalID);
     dropPaneFindRegion(terminalFindRegion(terminalID));
     evictWarmTerminals((warm) => warm.terminalID === terminalID);
@@ -221,7 +229,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
     get drawerHeight() { return drawerHeight; },
 
     hasTab(terminalID: string): boolean {
-      return tabs.some((t) => t.terminalID === terminalID);
+      return liveTabIDs.has(terminalID);
     },
 
     addTab,
@@ -449,6 +457,7 @@ export function createThreadTerminalState(): ThreadTerminalStateHandle {
     },
 
     clear(): void {
+      liveTabIDs.clear();
       evictWarmTerminals((warm) => warm.handle === handle);
       tabs = [];
       activeTerminalID = null;

@@ -1,14 +1,16 @@
-// Bounded LRU pool of detached live xterm instances (WebGL2 renderer only)
-// so toggling the terminal drawer or switching terminal tabs reattaches the
-// existing WebGL2 canvas + glyph atlas in <2ms instead of tearing down and
-// recompiling WebGL2 shaders (~150ms GPU stall per toggle).
+// Bounded LRU pool of detached live xterm instances so toggling the terminal
+// drawer or switching terminal tabs reattaches the existing terminal buffer
+// and scrollback without an RPC replay round-trip.
+//
+// While parked, the WebGL2 renderer + glyph atlas + GPU context are released
+// immediately (`releaseWebgl()`) so collapsed drawers and background tabs hold
+// zero WebGL2 contexts or Metal/IOSurface backing stores; `TerminalBody`
+// restores WebGL2 on warm reattach.
 //
 // Instances are evicted immediately when their tab exits, their pane leaves
 // the layout, their pending output overflows while parked, the LRU cap is
-// reached, or they sit unused past the idle window. The idle cache trim
-// keeps only the most recently parked one, and the trim when the page
-// hides disposes them all: a parked instance holds its WebGL2 context,
-// glyph atlas and scrollback, and nothing shows it.
+// reached, they sit unused past the idle window, or any idle/hidden cache trim
+// runs (the backend PTY and its 256 KiB replay ring stay alive independently).
 
 import { registerIdleCacheTrimmer } from '../../stores/idleCacheTrim';
 import { onPaneLayoutItemsRemoved } from '../../stores/paneLayout.svelte';
@@ -32,9 +34,11 @@ interface StoredWarmTerminal extends WarmTerminalEntry {
 }
 
 const MAX_WARM_TERMINALS = 2;
-/** Parked terminals an idle trim keeps: the one a drawer toggle reattaches. */
-const IDLE_WARM_TERMINALS = 1;
-const IDLE_EVICT_MS = 120_000;
+/** Parked terminals an idle trim keeps: 0, since the backend PTY and replay
+ * ring stay alive independently and parked xterms still hold scrollback +
+ * MediaQueryList listeners. */
+const IDLE_WARM_TERMINALS = 0;
+const IDLE_EVICT_MS = 30_000;
 
 const store = createStore();
 const pool = store.collection(new Map<string, StoredWarmTerminal>());
@@ -86,6 +90,9 @@ export function parkWarmTerminal(entry: WarmTerminalEntry): void {
     pool.delete(oldestKey);
     if (oldest) disposeEntry(oldest);
   }
+  // Release the WebGL2 context + CharAtlas canvases immediately on park so a
+  // collapsed drawer holds zero GPU/WebGL resources while keeping scrollback warm.
+  entry.built.releaseWebgl();
   const stored: StoredWarmTerminal = { ...entry, parked: createLifetime() };
   stored.parked.timeout(() => {
     if (pool.get(entry.terminalID) !== stored) return;
@@ -101,7 +108,7 @@ export function takeWarmTerminal(
 ): BuiltTerminal | null {
   const entry = pool.get(terminalID);
   if (!entry) return null;
-  if (entry.handle !== handle || !entry.built.hasWebgl) {
+  if (entry.handle !== handle || !(entry.built.hasWebgl || entry.built.canRestoreWebgl)) {
     pool.delete(terminalID);
     disposeEntry(entry);
     return null;

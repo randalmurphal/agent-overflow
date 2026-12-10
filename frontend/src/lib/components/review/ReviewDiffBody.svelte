@@ -205,6 +205,9 @@
   $effect.pre(() => {
     blockRows.retain(files);
   });
+  onDestroy(() => {
+    blockRows.retain([]);
+  });
   // Stable identity for the engine's constructor; reads live through
   // the deriveds above (see the coherence note in the header block).
   const estimate: RowEstimate = {

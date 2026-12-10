@@ -1,16 +1,26 @@
+<script lang="ts" module>
+  /** Delay after `active` turns false before unmounting the loaded overlay,
+   * giving Modal (160ms) and OverlayShell (120ms) exit transitions time to finish. */
+  export const OVERLAY_UNMOUNT_DELAY_MS = 250;
+</script>
+
 <script lang="ts" generics="TProps extends Record<string, unknown>">
   /*
    * Lazy mount gate for overlay components (modals/drawers) whose chunk
    * should stay out of the eager startup graph. Overlays can't simply be
    * wrapped in `{#if open}` at the call site: they gate visibility
-   * internally so Modal's exit transitions can play on close, and an
-   * external unmount would cut those off. Instead the first `active`
-   * latches the load; the component then stays mounted with the live
-   * props, exactly as a static mount would — every open after the first
-   * is warm and synchronous.
+   * internally so Modal/OverlayShell exit transitions can play on close, and
+   * an immediate external unmount would cut those off. Instead the first
+   * `active` latches the module load; once `active` turns false and the exit
+   * transition window finishes, the overlay instance unmounts cleanly so
+   * closed surfaces do not hold reactive subscriptions or DOM forever (while
+   * the loaded component stays cached so every later open is synchronous).
+   * Dialogs that preserve component-local draft state across close/reopen pass
+   * `keepMounted`.
    */
   import type { Component } from 'svelte';
   import { errString } from '../../utils/errors';
+  import { createLifetime } from '../../utils/lifetime';
 
   interface Props {
     /** Module loader; called once, on the first `active`. */
@@ -19,26 +29,40 @@
     active: boolean;
     /** Props forwarded to the loaded component (keep `open` in here too). */
     props: TProps;
+    /** Keep the overlay mounted while closed (for dialogs with local drafts). */
+    keepMounted?: boolean;
   }
 
-  let { load, active, props }: Props = $props();
+  let { load, active, props, keepMounted = false }: Props = $props();
 
-  // Latch, not a derived: once loading starts it must never restart or
-  // remount the overlay, regardless of later `active`/`load` changes.
+  // Latch, not a derived: once loading starts it must never restart,
+  // regardless of later `active`/`load` changes.
   let loading = false;
   let Overlay = $state.raw<Component<TProps> | null>(null);
   let loadError = $state.raw<{ err: unknown } | null>(null);
+  let mounted = $state(false);
   $effect(() => {
-    if (!active || loading) return;
-    loading = true;
-    load().then(
-      (mod) => { Overlay = mod.default; },
-      (err: unknown) => { loadError = { err }; },
-    );
+    if (active) {
+      mounted = true;
+      if (!loading) {
+        loading = true;
+        load().then(
+          (mod) => { Overlay = mod.default; },
+          (err: unknown) => { loadError = { err }; },
+        );
+      }
+      return;
+    }
+    if (keepMounted || !mounted) return;
+    const life = createLifetime();
+    life.timeout(() => {
+      mounted = false;
+    }, OVERLAY_UNMOUNT_DELAY_MS);
+    return life.dispose;
   });
 </script>
 
-{#if Overlay}
+{#if Overlay && mounted}
   <Overlay {...props} />
 {:else if loadError}
   <!-- The overlay never loaded, so nothing renders its frame. This branch

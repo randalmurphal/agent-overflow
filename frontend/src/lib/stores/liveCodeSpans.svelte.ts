@@ -438,7 +438,10 @@ const wiring = store.wiring((life) => {
   // already in the block cache (seedFinalBlockSpans). The idle trim runs only
   // once no pane is draining its reveal, and the hidden one after every
   // timeline snapped to what it received, so no host still reads them.
-  life.add(registerIdleCacheTrimmer(() => {
+  life.add(registerIdleCacheTrimmer((mode) => {
+    // A `busy` trim runs on the max-wait ceiling while a pane is still
+    // draining its reveal; keep finished rows until the drain ends.
+    if (mode === 'busy') return;
     for (const key of finished) rows.delete(key);
     finished.clear();
   }));

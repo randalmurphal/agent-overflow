@@ -24,11 +24,22 @@
 	});
 	type MermaidApi = typeof import('mermaid').default;
 	let loadedMermaid: MermaidApi | null = null;
+	const defaultFetchMermaid = (): Promise<MermaidApi> => import('mermaid').then((mod) => mod.default);
+	let fetchMermaid: () => Promise<MermaidApi> = defaultFetchMermaid;
+
+	/** Replaces the Mermaid chunk loader in tests and clears cached module state. */
+	export function setMermaidLoaderForTest(loader: (() => Promise<MermaidApi>) | null): void {
+		fetchMermaid = loader ?? defaultFetchMermaid;
+		loadedMermaid = null;
+		_mermaidSvgCache.clear();
+	}
 
 	const store = createStore();
 	const wiring = store.wiring((life) => {
-		life.add(registerIdleCacheTrimmer(() =>
-			_mermaidSvgCache.trimTo({ maxEntries: _MERMAID_IDLE_KEEP, maxWeight: 1024 * 1024 })
+		life.add(registerIdleCacheTrimmer((mode) =>
+			mode === 'hidden'
+				? _mermaidSvgCache.clear()
+				: _mermaidSvgCache.trimTo({ maxEntries: _MERMAID_IDLE_KEEP, maxWeight: 1024 * 1024 })
 		));
 	});
 
@@ -41,15 +52,14 @@
 
 	function loadMermaid(): Promise<MermaidApi> {
 		if (loadedMermaid) return Promise.resolve(loadedMermaid);
-		return import('mermaid').then((mod) => {
+		return fetchMermaid().then((loaded) => {
 			if (!loadedMermaid) {
-				const loaded = mod.default;
 				// The first initialize registers the diagram detectors that
 				// `detectType` reads; render re-initializes per diagram kind.
 				loaded.initialize(mermaidRenderConfig(''));
 				loadedMermaid = loaded;
 			}
-			return loadedMermaid ?? mod.default;
+			return loadedMermaid ?? loaded;
 		});
 	}
 
