@@ -30,6 +30,7 @@ describe('searchSettings', () => {
     expect(allIds).not.toContain('agy.auto-switch-strategy');
     expect(allIds).not.toContain('agy.auto-switch-threshold');
     expect(allIds).toContain('agy.auto-continue');
+    expect(SETTINGS_FIELDS.find((field) => field.id === 'agy.auto-continue')?.hint).toMatch(/^Applies to every provider\. /);
   });
 
   it('returns nothing for an empty or whitespace query', () => {

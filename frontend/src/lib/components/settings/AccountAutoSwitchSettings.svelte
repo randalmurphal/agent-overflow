@@ -121,7 +121,7 @@
   <SettingsField
     id={providerFieldId(provider, 'auto-continue')}
     label="Continue threads after a usage limit"
-    hint={'When a usage limit stops a thread, send it "Continue" once another account takes over or the limit resets.'}
+    hint={'Applies to every provider. When a usage limit stops a thread, send it "Continue" once another account takes over or the limit resets.'}
   >
     <ToggleSwitch
       checked={settings.accountAutoContinue}
