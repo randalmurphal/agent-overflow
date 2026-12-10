@@ -16,8 +16,6 @@ import {
 } from './bridge';
 import { harnessGlobalNames } from './globals';
 import { PERF_WATCHDOG_MS } from './perf';
-import { setPatchTextBudgetForTest } from '../utils/patchMemory.svelte';
-import { streamPatch } from '../../test/helpers/streamedPatch';
 
 interface ErrorEnvelope {
   error?: string;
@@ -201,18 +199,27 @@ describe('globals query', () => {
 // A spec lowers the review diff text budget through this kind to cross it
 // with a diff of a few megabytes.
 describe('review-diff-memory kind', () => {
-  afterEach(() => setPatchTextBudgetForTest(null));
+  // The bridge loads patch memory lazily, so after the reload test resets
+  // the module graph it reaches a fresh copy. The test reads the bridge,
+  // patch memory and the patch it streams from the graph current when it
+  // runs, so all three share one copy.
+  const current = async () => ({
+    bridge: await import('./bridge'),
+    memory: await import('../utils/patchMemory.svelte'),
+    patches: await import('../../test/helpers/streamedPatch'),
+  });
+  afterEach(async () => (await current()).memory.setPatchTextBudgetForTest(null));
 
   interface Memory { heldBytes: number; pinnedBytes: number; evictableChunks: number }
   const query = async (over: Record<string, unknown> = {}) =>
-    (await answerHarnessQuery({ v: 1, kind: 'review-diff-memory', ...over })) as Memory & ErrorEnvelope;
+    (await (await current()).bridge.answerHarnessQuery({ v: 1, kind: 'review-diff-memory', ...over })) as Memory & ErrorEnvelope;
 
   it('sets the budget, enforces it at once, and reads what it holds', async () => {
     const base = await query();
     const lines = Array.from({ length: 200 }, (_, i) => `+line ${String(i).padStart(4, '0')}`);
     const patch = ['diff --git a/a b/a', '--- a/a', '+++ b/a', '@@ -0,0 +1,200 @@', ...lines, ''].join('\n');
     expect((await query({ budgetBytes: 1000 })).error).toBeUndefined();
-    const streamed = streamPatch(patch, 200);
+    const streamed = (await current()).patches.streamPatch(patch, 200);
     try {
       const held = await query();
       expect(held.heldBytes - base.heldBytes).toBeGreaterThan(0);

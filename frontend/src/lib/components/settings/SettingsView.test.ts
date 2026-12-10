@@ -237,6 +237,9 @@ describe('<SettingsView> tabs', () => {
   });
 
   it('rovers arrow/Home/End across group boundaries', async () => {
+    // The walk passes through Computers, whose page reads the computer list
+    // once its lazily loaded body has mounted.
+    setBindingMock('ListBackends', async () => []);
     const { getByRole } = render(SettingsView, { onClose: vi.fn() });
 
     // Experimental → Computers crosses from the App cluster into Devices without
