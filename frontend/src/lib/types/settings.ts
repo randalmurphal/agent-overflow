@@ -578,7 +578,7 @@ export interface Settings {
   worktreeBranchPrefix: string;
   /** Minimum pane width preset used by the workspace pane host. */
   paneDensity: PaneDensityMode;
-  activityRunDefault: ActivityRunDefaultMode;
+  activityRunLiveDefault: ActivityRunDefaultMode;
   activityRunWindowRows: number;
   /**
    * Text generation: which CLI writes commit messages / PR bodies /

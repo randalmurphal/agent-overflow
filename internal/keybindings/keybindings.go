@@ -221,6 +221,11 @@ var Defaults = []Keybinding{
 	{Key: "mod+7", Command: "thread.jump.7", DefaultID: "thread.jump.7"},
 	{Key: "mod+8", Command: "thread.jump.8", DefaultID: "thread.jump.8"},
 	{Key: "mod+9", Command: "thread.jump.9", DefaultID: "thread.jump.9"},
+	// Hold Mod and tap G to flip active Mod+1..9 jump targets to the current
+	// group's threads or all visible groups; releasing Mod resets to top-level
+	// front-burner pins. !terminalFocus keeps Ctrl+G reaching the shell/editor
+	// inside a focused terminal.
+	{Key: "mod+g", Command: "thread.jump.group", When: "!terminalFocus && !paletteOpen && !anyModalOpen", DefaultID: "thread.jump.group"},
 	// Help + global message search — both open dialogs that trap
 	// focus and close with Esc, so they don't need separate
 	// `!terminalFocus` guards the way thread.new does.

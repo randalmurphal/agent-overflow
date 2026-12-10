@@ -29,7 +29,7 @@ import {
 import { groupConsecutiveReads } from '../../utils/readGrouping';
 import { groupActivityRuns } from '../../utils/activityRunGrouping';
 import {
-  activityRunDefaultCollapsed,
+  activityRunOpenLive,
   activityRunWindowRows,
 } from '../../stores/activityRunPrefs.svelte';
 import { timelineRowDecorations, type TimelineRowDecorationSets } from './timelineRows';
@@ -167,7 +167,7 @@ export function createTimelineRowProjection(
     const withheld = withheldNodes;
     const pane = options.getPane();
     void pane.activityRuns.revision;
-    activityRunDefaultCollapsed();
+    activityRunOpenLive();
     activityRunWindowRows();
     // Both tail facts are pane state the registry reads inside the untracked
     // walk (`windowVerified`) or this pass stamps from (`windowReachesTail`),

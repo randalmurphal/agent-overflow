@@ -4,7 +4,7 @@
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
-import type { Project, Thread } from '../../lib/types/models';
+import type { Project, Thread, ThreadGroup } from '../../lib/types/models';
 import { setBindingMock } from '../mocks/bindings-app';
 import {
   flush,
@@ -18,13 +18,16 @@ import {
 } from './_helpers';
 import { setPaneLayoutItemsForTest } from '../../lib/stores/paneLayout.svelte';
 import { answerBackPress } from '../../lib/native/lifecycle';
-import { registerCommand } from '../../lib/stores/commandRegistry.svelte';
-import { getCompactScreen, setCompactLayoutForTest, showCompactThread } from '../../lib/stores/layoutMode.svelte';
+import { offeredCommands, registerCommand } from '../../lib/stores/commandRegistry.svelte';
+import { getCompactScreen, noteCompactPaneShown, setCompactLayoutForTest, showCompactList, showCompactThread } from '../../lib/stores/layoutMode.svelte';
 import { setThreadFilterQuery } from '../../lib/stores/threadFilter.svelte';
 import { isSidebarCollapsed, setSidebarCollapsed } from '../../lib/stores/sidebarLayout.svelte';
 import { getSidebarJumpThreadIds } from '../../lib/stores/sidebarThreadOrder';
 import { sidebarJumpThreadIds } from '../../lib/components/sidebar/sidebarListing';
 import { setEntryExpanded } from '../../lib/stores/sidebarEntryContinuity.svelte';
+import { getJumpMode } from '../../lib/stores/keyboardModifiers.svelte';
+import { deleteThreadGroupLocal } from '../../lib/stores/threadGroups.svelte';
+import { makeCommandContext } from '../../lib/stores/builtinCommands.svelte';
 
 beforeAll(installAnimateShim);
 
@@ -40,9 +43,10 @@ async function loadKeybindingsFromMock(rules: Array<{
   await mod.loadKeybindings();
 }
 
-async function mountBareApp(threads: Thread[] = [], projects?: Project[]) {
+async function mountBareApp(threads: Thread[] = [], projects?: Project[], groups: ThreadGroup[] = []) {
   installAppDefaults();
   setBindingMock('ListThreads', async () => threads);
+  setBindingMock('ListThreadGroups', async () => groups);
   // The sidebar is projects-first — each thread must live under a
   // project and its project must be expanded for the row to render.
   if (projects) {
@@ -90,6 +94,7 @@ describe('App integration — keybindings + palette', () => {
       await fireEvent.keyDown(window, { key: 'Escape' });
       expect(interrupt).toHaveBeenCalledOnce();
     } finally {
+      noteCompactPaneShown(null);
       setCompactLayoutForTest(false);
     }
   });
@@ -554,5 +559,141 @@ describe('App integration — keybindings + palette', () => {
     await fireEvent.keyDown(rendered.getByTestId('command-palette-input'), { key: 'Escape' });
     await waitFor(() => expect(rendered.queryByTestId('command-palette-backdrop')).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(composer));
+  });
+
+  it('thread.jump.group stays out of the palette without Mod, guards Esc against thread.interrupt, and handles stale/truncated/compact overlays', async () => {
+    const groups: ThreadGroup[] = [
+      { id: 'grp-big', projectId: 'proj-int', name: 'Big Group', createdAt: 1, updatedAt: 200 },
+      { id: 'grp-beta', projectId: 'proj-int', name: 'Beta Group', createdAt: 2, updatedAt: 100 },
+    ];
+    // 9 members in grp-big exceeds THREAD_PREVIEW_LIMIT (8), exercising the
+    // truncated ("Show N More") overlay path alongside collapsed-sidebar and compact.
+    const threads: Thread[] = [
+      makeIntegrationThread({ id: 'pin-1', title: 'Top Pin', pinnedAt: 1, updatedAt: 900 }),
+      ...Array.from({ length: 9 }, (_, i) =>
+        makeIntegrationThread({
+          id: `big-${i + 1}`,
+          title: `Big ${i + 1}`,
+          groupId: 'grp-big',
+          updatedAt: 800 - i * 10,
+        }),
+      ),
+      makeIntegrationThread({ id: 'b-1', title: 'Beta One', groupId: 'grp-beta', updatedAt: 100 }),
+    ];
+    const rendered = await mountBareApp(threads, undefined, groups);
+    await waitForThreadStore(threads.length);
+    await loadKeybindingsFromMock([
+      { key: 'mod+1', command: 'thread.jump.1' },
+      { key: 'mod+9', command: 'thread.jump.9' },
+      { key: 'mod+g', command: 'thread.jump.group', when: '!terminalFocus && !paletteOpen && !anyModalOpen' },
+      { key: 'escape', command: 'thread.interrupt', when: 'hasActiveThread && !anyModalOpen' },
+    ]);
+    await waitFor(() => expect(document.querySelectorAll('[data-sidebar-group-id]')).toHaveLength(2));
+
+    const paneMod = await import('../../lib/stores/panes.svelte');
+    const pane = paneMod.ensureMainPane();
+    await pane.switchThread(threads[1]); // big-1
+    setPaneLayoutItemsForTest([{ id: 'main', paneId: 'main', kind: 'thread', widthPx: 1 }]);
+    paneMod.focusPane('main');
+    await flush(15);
+
+    async function pressMod(key: string) {
+      await fireEvent.keyDown(window, { key, metaKey: true });
+      await fireEvent.keyDown(window, { key, ctrlKey: true });
+      await flush(10);
+    }
+
+    async function releaseMod() {
+      await fireEvent.keyUp(window, { key: 'Meta' });
+      await fireEvent.keyUp(window, { key: 'Control' });
+      await flush(5);
+    }
+
+    // 1. Without Mod held, thread.jump.group is absent from offeredCommands
+    // and cannot leave group mode stuck.
+    expect(offeredCommands(makeCommandContext(pane, {})).some((cmd) => cmd.id === 'thread.jump.group')).toBe(false);
+
+    // 2. Truncated group (9 members > preview limit 8): overlay appears so
+    // member #9 is visible and jumpable, and Esc cancels without firing thread.interrupt.
+    const interrupt = vi.fn();
+    registerCommand({ id: 'thread.interrupt', label: 'Interrupt', editableReachable: true, run: interrupt });
+
+    await fireEvent.keyDown(window, { key: 'Control' });
+    await pressMod('g');
+    expect(getJumpMode()).toEqual({ kind: 'group-threads', groupId: 'grp-big' });
+    expect(rendered.getByTestId('group-jump-overlay').getAttribute('data-jump-mode')).toBe('group-threads');
+    expect(rendered.getAllByTestId('group-jump-overlay-item')).toHaveLength(9);
+
+    await pressMod('9');
+    await waitFor(() => expect(pane.thread?.id).toBe('big-9'));
+
+    const esc = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    window.dispatchEvent(esc);
+    await flush(5);
+    expect(esc.defaultPrevented).toBe(true);
+    expect(getJumpMode()).toEqual({ kind: 'pins' });
+    expect(rendered.queryByTestId('group-jump-overlay')).toBeNull();
+    expect(interrupt).not.toHaveBeenCalled();
+
+    // 3. Stale group deleted mid-hold while sidebar is collapsed falls back
+    // cleanly to top-level pin jump on Mod+1 instead of leaving digits dead.
+    setSidebarCollapsed(true);
+    await flush(5);
+    await fireEvent.keyDown(window, { key: 'Control' });
+    await pressMod('g');
+    expect(getJumpMode()).toEqual({ kind: 'group-threads', groupId: 'grp-big' });
+
+    deleteThreadGroupLocal('grp-big');
+    await flush(5);
+    await pressMod('1');
+    await waitFor(() => expect(pane.thread?.id).toBe('pin-1'));
+    expect(getJumpMode()).toEqual({ kind: 'pins' });
+    await releaseMod();
+    setSidebarCollapsed(false);
+
+    // 4. Compact layout: on the thread screen (list hidden), Mod+G shows the
+    // overlay; on the list screen, covered pane does not hijack group selection.
+    setCompactLayoutForTest(true);
+    try {
+      await paneMod.openThreadFromNavigation(threads[10], pane); // b-1 in grp-beta
+      showCompactThread();
+      noteCompactPaneShown('main');
+      await flush(10);
+      await fireEvent.keyDown(window, { key: 'Control' });
+      await pressMod('g');
+      expect(getJumpMode()).toEqual({ kind: 'group-threads', groupId: 'grp-beta' });
+      expect(rendered.getByTestId('group-jump-overlay').getAttribute('data-jump-mode')).toBe('group-threads');
+      await releaseMod();
+
+      showCompactList();
+      await flush(5);
+      await fireEvent.keyDown(window, { key: 'Control' });
+      await pressMod('g');
+      expect(getJumpMode()).toEqual({ kind: 'groups' });
+      await releaseMod();
+    } finally {
+      noteCompactPaneShown(null);
+      setCompactLayoutForTest(false);
+    }
+  });
+
+  it('Mod+G is a clean no-op when no groups exist', async () => {
+    const threads: Thread[] = [
+      makeIntegrationThread({ id: 'pin-1', title: 'Top Pin', pinnedAt: 1 }),
+    ];
+    const rendered = await mountBareApp(threads);
+    await waitForThreadStore(threads.length);
+    await loadKeybindingsFromMock([
+      { key: 'mod+1', command: 'thread.jump.1' },
+      { key: 'mod+g', command: 'thread.jump.group', when: '!terminalFocus && !paletteOpen && !anyModalOpen' },
+    ]);
+
+    await fireEvent.keyDown(window, { key: 'Control' });
+    await fireEvent.keyDown(window, { key: 'g', metaKey: true });
+    await fireEvent.keyDown(window, { key: 'g', ctrlKey: true });
+    await flush(5);
+
+    expect(getJumpMode()).toEqual({ kind: 'pins' });
+    expect(rendered.queryByTestId('group-jump-overlay')).toBeNull();
   });
 });

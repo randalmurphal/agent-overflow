@@ -228,10 +228,11 @@ easy to assume wrong:
   interior rows) gets a default run. Accepted: keying every member would
   scale the archive with run length, and the loss is one collapse override.
 
-Per `runId` the registry holds: the collapse override (absent → the setting),
-the inner scroll offset plus the controller's escape flag, the mount window,
-and a pending jump focus request. Session-only, matching item-expansion
-leases; the setting is the durable layer.
+Per `runId` the registry holds: the collapse override (absent falls through to
+live-open handling and then collapsed), the inner scroll offset plus the
+controller's escape flag, the mount window, and a pending jump focus request.
+Session-only, matching item-expansion leases; historical runs always start
+collapsed and `activityRunLiveDefault` controls whether live runs auto-open.
 
 `revision` bumps whenever a value `resolve` returns could differ. The
 projection walk runs `untrack`ed (it would otherwise re-run on every
@@ -360,46 +361,48 @@ canonical classifier and carries the resolved icon kind on each count entry.
 Thinking and tool buckets have distinct presentation identities, so a tool
 named `thinking` cannot inherit reasoning's hue or sort position.
 
-### A working run shows what it is doing
+### A working run shows what it is doing (unless always collapsed)
 
-Collapsing a thread should compress its history, not blind the reader to the
-work in front of them. So a run whose collapse comes from a DEFAULT renders open
-while it is the timeline's newest revealed run: the default (the
-`activityRunDefault` setting, or the thread's bulk default) says how a
-run should sit once the reader has moved past it, and the newest run is the one
-in front of them.
+Historical runs start collapsed so a tool-heavy thread stays compact, while the
+working run in front of the reader opens by default (`activityRunLiveDefault:
+"expanded"`). Readers who prefer even live work to stay on one line choose
+`activityRunLiveDefault: "collapsed"`, which keeps every run closed until
+clicked while preserving the header's per-tool counts, lone
+notification/warning lines, lone agent message previews, failure dot, and live
+running indicator.
 
-Four facts, ranked once, in the registry
+Five facts, ranked once, in the registry
 (`ActivityRunIdentity.collapsedFor(runId, atTail)`):
 
 1. **The reader's answer for this run** wins outright. Including against
-   tail-ness: somebody who collapses the run they are watching means now, and
-   the clip going away is the only evidence the click landed at all.
-2. **Tail-ness**: the timeline's newest revealed run renders open when nobody
-   has answered, and rendering open is RECORDED (`openedLive` on the entry),
-   because it is a commitment that outlives the moment. Tail-ness rather than
-   the node's `live`, deliberately (2026-08-18): `live` goes false as soon as
-   the run's closing prose EXISTS, revealed or not, so a fast run whose next
-   section arrived behind the reveal gate before the run's first projection
-   pass was never once seen live. No hold was ever recorded, and the run was
-   born collapsed in front of the reader who watched it stream (the
-   sampled-liveness race). The revealed tail run is what the reader is
-   watching whether or not the wire has raced ahead, and the live run is
-   always the tail run, so the widening only ADDS holds. `node.live` itself
-   keeps the strict withheld-aware definition. Widening IT is what flapped.
-   Since 2026-08-19 the scroll controller and the auto-collapse gate key on
-   tail-ness too (`node.atTail`, stamped beside `live`); what remains on the
-   strict field is the row's `data-live` attribute, the diagnostic seam that
-   proves the withheld window exists.
-3. **The recorded hold.** A run that opened as the newest keeps rendering
-   open after prose displaces it, until the timeline's auto-collapse gate
-   releases it (below) or the reader answers directly.
-4. **The thread's bulk default**, then the setting behind it. Both are
-   defaults (`setAllCollapsed` sets the thread's and DROPS per-run overrides,
-   which is what lets a later flip reach every run), so both are answers about
-   how runs sit, not about the one that is working or the one nobody has
-   moved past yet. No chrome sets the bulk default today; the setting is the
-   reader's control.
+   tail-ness and the setting: somebody who collapses the run they are watching
+   means now, and somebody who opens a run under `collapsed` sees its clip at
+   once.
+2. **Always-collapsed mode (`activityRunLiveDefault: "collapsed"`).** When
+   `openLive()` is false, live/tail runs do not auto-open, no `openedLive` hold
+   is recorded, any prior `openedLive` hold is cleared (forgetting inner
+   position), and the run resolves collapsed.
+3. **Tail-ness**: under `activityRunLiveDefault: "expanded"`, the timeline's
+   newest revealed run renders open when nobody has answered, and rendering open
+   is RECORDED (`openedLive` on the entry), because it is a commitment that
+   outlives the moment. Tail-ness rather than the node's `live`, deliberately
+   (2026-08-18): `live` goes false as soon as the run's closing prose EXISTS,
+   revealed or not, so a fast run whose next section arrived behind the reveal
+   gate before the run's first projection pass was never once seen live. No
+   hold was ever recorded, and the run was born collapsed in front of the
+   reader who watched it stream (the sampled-liveness race). The revealed tail
+   run is what the reader is watching whether or not the wire has raced ahead,
+   and the live run is always the tail run, so the widening only ADDS holds.
+   `node.live` itself keeps the strict withheld-aware definition. Widening IT
+   is what flapped. Since 2026-08-19 the scroll controller and the auto-collapse
+   gate key on tail-ness too (`node.atTail`, stamped beside `live`); what
+   remains on the strict field is the row's `data-live` attribute, the
+   diagnostic seam that proves the withheld window exists.
+4. **The recorded hold.** Under `expanded`, a run that opened as the newest
+   keeps rendering open after prose displaces it, until the timeline's
+   auto-collapse gate releases it (below) or the reader answers directly.
+5. **Historical default: collapsed.** Settled runs with no override and no
+   live hold render collapsed to a single line.
 
 Everything downstream then reads one field. `collapsed` on the node means
 "renders without its clip", and the row's template, the structure signature and
@@ -540,36 +543,10 @@ sees all four facts. `forgetInnerPosition` still closes it eagerly on the
 same flush as the collapse, so a save arriving between the collapse and the
 next projection is refused too.
 
-### Collapsing all
-
-`setAllCollapsed` sets a per-thread default and drops the per-run overrides
-that contradict it, in the live entries **and in the archive**. An archived
-override would revive against the bulk state as the reader pages, which would
-make "all" untrue a scroll later. Runs projected afterwards follow it too, so
-loading older history cannot reintroduce expanded runs.
-
-The control renders from that default rather than from a survey of the
-rendered runs. A survey would have to answer "all of *which* runs" (only the
-loaded window holds any) and would relabel itself as older history paged in.
-Reset by `clear()`: it is a view action taken on one thread, and carrying it
-into an unrelated one would surprise. A run the reader toggles afterwards
-takes its own override again, on top.
-
-Because it is a default rather than a per-run answer, it does not close the run
-that is still working. That one keeps showing its work (it re-records its
-open-because-live hold on the next pass) and is auto-collapsed off-screen once
-it settles, like any other held-open run. The bulk action does retire every
-hold it can reach: "all" includes the settled runs those holds were keeping
-open. This follows from what the action IS: it drops overrides
-instead of writing them, precisely so a later flip still reaches every run, and
-a fact that governs runs it has never seen governs how they sit rather than what
-the reader wants from one of them. Collapsing the live run is one more click on
-its own header, and that click is instant.
-
 ### A toggle opens upward
 
-Every path that flips collapse state (the header, the rail, `setAllCollapsed`,
-and the auto-collapse gate's batch release) runs inside
+Every path that flips collapse state (the header, the rail, and the
+auto-collapse gate's batch release) runs inside
 `withViewportBottomHeld`, which holds the viewport's BOTTOM edge across the
 change. The hold lives inside the registry's mutators, not at the call
 sites; the one hold-free write is `expandForReveal`, for jumps that retarget
@@ -1146,14 +1123,22 @@ of N estimated ones.
 
 ## Settings
 
-- `activityRunDefault`: `expanded` | `collapsed`, default `collapsed`
-  (flipped 2026-08-30). Applies to the tail run too, which is where the
-  collapsed-but-open state comes from: with `collapsed`, a streaming run shows
-  its header AND its work, keeps showing it after it settles, and collapses
-  only once the reader is provably past it (the auto-collapse gate). This is
-  the durable layer under the registry's per-thread bulk default
-  (`setAllCollapsed`), which overrides it for one thread and dies with the
-  pane. No chrome sets that default today.
+- `activityRunLiveDefault`: `expanded` | `collapsed`, default `expanded`.
+  Historical runs always start collapsed to a single line; the setting decides
+  whether live/tail runs auto-open:
+  - `expanded` (default): live/tail runs open while working, keep showing
+    their work after settling, and auto-collapse once the reader is provably
+    past them (the auto-collapse gate).
+  - `collapsed`: always collapsed. Live/tail runs stay closed with no
+    `openedLive` hold, keeping the single-line header (per-tool counts, lone
+    notification/warning line, lone agent message preview, failure dot, warning
+    tint, and live running indicator). Switching into `collapsed` clears any
+    stale `openedLive` holds so previously live-opened runs do not linger or
+    reopen when toggled back.
+  The prior `activityRunDefault` key is retired in `retiredSettingsFieldNames`
+  so upgrading installs do not inherit its old `"collapsed"` default into
+  always-collapsed mode, and older paired computers stay isolated via
+  `computerHasSetting`.
 - `activityRunWindowRows`: default 30, clamped `[10, 200]`, validated
   strictly on update and clamped leniently on load.
 

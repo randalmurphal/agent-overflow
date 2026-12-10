@@ -926,7 +926,7 @@ to migrate legacy view state into its own storage.
   The user tier and typed validation remain phase-4 work.
 - Device tier (defaults per device class; `lowPowerMode` is opt-in
   on every class, including phones): `lowPowerMode`, fonts + `fontSize`, `paneDensity`,
-  `activityRunWindowRows`, `activityRunDefault`, `streamingEnabled`,
+  `activityRunWindowRows`, `activityRunLiveDefault`, `streamingEnabled`,
   `diffWordWrap`, `collapseDiffPreviews`, `timestampFormat`,
   `editor.preference`, `backgroundGitFetch`, `usagePeriod`,
   `recentWorkspaces`, plus the six spinner-appearance keys the taxonomy

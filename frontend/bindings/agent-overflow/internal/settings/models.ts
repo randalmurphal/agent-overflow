@@ -1067,13 +1067,14 @@ export class Settings {
     "paneDensity": string;
 
     /**
-     * ActivityRunDefault is the starting state for a run of consecutive
-     * tool/thinking rows in the transcript. One of {"expanded",
-     * "collapsed"}. Applies to every run the user has not explicitly
-     * toggled, including the live one -- with "collapsed" a streaming run
-     * shows as a chip with counts ticking until opened.
+     * ActivityRunLiveDefault controls whether live/tail activity runs (tool calls,
+     * thinking, agent messages, notifications) open automatically while working.
+     * One of {"expanded", "collapsed"}. "expanded" (default) opens the live/tail
+     * run while working and auto-collapses it once scrolled off, while historical
+     * runs start collapsed. "collapsed" keeps every run collapsed by default,
+     * including live/streaming runs, until the user opens it.
      */
-    "activityRunDefault": string;
+    "activityRunLiveDefault": string;
 
     /**
      * ActivityRunWindowRows is how many of a run's newest rows stay mounted.
@@ -1586,8 +1587,8 @@ export class Settings {
         if (!("paneDensity" in $$source)) {
             this["paneDensity"] = "";
         }
-        if (!("activityRunDefault" in $$source)) {
-            this["activityRunDefault"] = "";
+        if (!("activityRunLiveDefault" in $$source)) {
+            this["activityRunLiveDefault"] = "";
         }
         if (!("activityRunWindowRows" in $$source)) {
             this["activityRunWindowRows"] = 0;

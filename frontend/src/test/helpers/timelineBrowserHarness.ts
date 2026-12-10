@@ -11,7 +11,7 @@
 // AGENTS.md "Test Notes"); the harness does not force the production cascade
 // on its importers.
 import { afterEach, beforeEach, expect } from 'vitest';
-import { mount, unmount } from 'svelte';
+import { mount, tick, unmount } from 'svelte';
 import MessageTimeline from '../../lib/components/chat/MessageTimeline.svelte';
 import { loadSettings } from '../../lib/stores/settings.svelte';
 import type { ThreadPane } from '../../lib/stores/thread.svelte';
@@ -51,10 +51,10 @@ const mounted: MountedEntry[] = [];
 // after. Call once at module scope in each test file that uses mountTimeline.
 export function setupTimelineHarness(): void {
   beforeEach(async () => {
-    // Geometry/outcome suites begin with runs open, then exercise collapse as
-    // an explicit action. The shipped default is now collapsed, so pin the
-    // fixture policy instead of inheriting a product preference accidentally.
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
+    // Pin the shipped default explicitly so suites do not inherit stale
+    // settings from an earlier test. Historical runs start collapsed; suites
+    // that exercise an open historical run expand it explicitly.
+    setBindingMock('GetSettings', async () => makeSettings());
     setBindingMock('GetThreadUserMessageTicks', async () => []);
     await loadSettings();
   });
@@ -152,6 +152,24 @@ export async function waitForQuietBottom(
     await raf();
   }
   throw new Error(`timed out waiting for quiet bottom: ${label}`);
+}
+
+/**
+ * Opens every currently mounted collapsed activity run through its header
+ * button (the path a reader uses) and waits for layout to settle.
+ */
+export async function expandActivityRuns(
+  scrollEl: HTMLElement,
+  quiet?: QuietBottomOptions,
+): Promise<void> {
+  const headers = scrollEl.querySelectorAll<HTMLButtonElement>(
+    '[data-testid="activity-run"][data-collapsed="true"] [data-testid="activity-run-header"]',
+  );
+  for (const header of headers) header.click();
+  await tick();
+  await raf();
+  await raf();
+  if (quiet) await waitForQuietBottom(scrollEl, 'expanded activity runs settle', quiet);
 }
 
 // Quiet at the very top AND the tail row genuinely unmounted — the

@@ -13,7 +13,11 @@
 // A group longer than the preview shows its first members and reveals the
 // rest like a project list, and the reveal persists through reload.
 // Collapse keeps only the focused member visible across pane switches,
-// backend updates and reload. With either catalog's answer held, a
+// backend updates and reload. Hold-Mod + G group jumping numbers the current
+// group's threads or visible groups, hops between groups while Mod stays held,
+// shows the transient overlay for collapsed groups and a collapsed sidebar,
+// works from a focused composer without inserting text, dismisses on Esc or
+// Mod release, and leaves plain Mod+1..9 on top-level front-burner pins. With either catalog's answer held, a
 // project's threads and groups are not listed until both have answered,
 // then appear in their final arrangement and do not move, at open and
 // after reload. A listed project's refresh whose group answer comes past
@@ -772,3 +776,154 @@ for (const entry of ['button', 'menu'] as const) {
     }).toEqual([{ groupId: group.id, draft: false, pinned: false }]);
   });
 }
+
+test('Hold Mod + G jumps within groups, across groups, and through collapsed groups and sidebar', async ({
+  harness,
+  page,
+}) => {
+  const seed = await harness.rpc<SeedResult>(
+    'HarnessSeed',
+    seedProject('groups-mod-g-app', [
+      'Top Pin',
+      'Ungrouped',
+      'Alpha One',
+      'Alpha Two',
+      'Alpha Three',
+      'Beta One',
+      'Beta Two',
+    ]),
+  );
+  const { projectId, threadIds } = seed.projects[0];
+  const [topPinId, _ungroupedId, alpha1, alpha2, alpha3, beta1, beta2] = threadIds;
+  await harness.rpc('PinThread', topPinId);
+  const alphaGroup = await harness.rpc<ThreadGroup>('CreateThreadGroup', projectId, 'Alpha Group');
+  const betaGroup = await harness.rpc<ThreadGroup>('CreateThreadGroup', projectId, 'Beta Group');
+  await harness.rpc('SetThreadGroup', [alpha1, alpha2, alpha3], alphaGroup.id);
+  await harness.rpc('SetThreadGroup', [beta1, beta2], betaGroup.id);
+
+  await harness.open(page);
+  await expect(page.locator('[data-sidebar-group-id]')).toHaveCount(2);
+
+  // Read rendered sidebar group and member orders without coupling to wrapper
+  // DOM structure or timestamp tie-breaking.
+  const orderedGroups = await page.locator('[data-sidebar-group-id]').evaluateAll((els) =>
+    els.map((el) => ({
+      id: el.getAttribute('data-sidebar-group-id') ?? '',
+      name: el.querySelector('[data-testid="thread-group-row-name"]')?.textContent?.trim() ?? '',
+    })),
+  );
+  const allMemberTitles = await page
+    .locator('[data-group-member] [data-testid="thread-row-title"]')
+    .allTextContents();
+  const membersFor = (groupName: string) => {
+    const prefix = groupName.split(' ')[0];
+    return allMemberTitles.map((t) => t.trim()).filter((t) => t.startsWith(prefix));
+  };
+  const firstGroupId = orderedGroups[0].id;
+  const firstGroupMembers = membersFor(orderedGroups[0].name);
+  const secondGroupMembers = membersFor(orderedGroups[1].name);
+  expect(firstGroupMembers.length + secondGroupMembers.length).toBe(5);
+
+  const expectFocusedThreadTitle = async (title: string) => {
+    await expect(
+      page.getByTestId('chat-header').getByRole('button', { name: title, exact: true }),
+    ).toBeVisible();
+  };
+
+  // Start on the ungrouped thread. Plain Mod+1 jumps to top-level front-burner pin.
+  await page.getByTestId('thread-row').filter({ hasText: 'Ungrouped' }).click();
+  await expectFocusedThreadTitle('Ungrouped');
+  await page.keyboard.press('ControlOrMeta+1');
+  await expectFocusedThreadTitle('Top Pin');
+
+  // From a top-level thread, Hold Mod + G numbers visible groups (inline pills, no overlay).
+  await page.keyboard.down('ControlOrMeta');
+  await page.keyboard.press('g');
+  await expect(page.getByTestId('thread-group-row-jump-hint')).toHaveCount(2);
+  await expect(page.getByTestId('thread-row-jump-hint')).toHaveCount(0);
+  await expect(page.getByTestId('group-jump-overlay')).toHaveCount(0);
+
+  // Pressing 2 while Mod stays held opens the 2nd group's top thread AND
+  // flips active pills directly to the 2nd group's threads.
+  await page.keyboard.press('2');
+  await expectFocusedThreadTitle(secondGroupMembers[0]);
+  await expect(page.getByTestId('thread-group-row-jump-hint')).toHaveCount(0);
+  await expect(page.getByTestId('thread-row-jump-hint')).toHaveCount(secondGroupMembers.length);
+
+  // Tapping 2 again while Mod stays held jumps to the 2nd member of that group.
+  await page.keyboard.press('2');
+  await expectFocusedThreadTitle(secondGroupMembers[1]);
+
+  // Tapping G again flips back to all visible groups so we can hop directly to group 1.
+  await page.keyboard.press('g');
+  await expect(page.getByTestId('thread-group-row-jump-hint')).toHaveCount(2);
+  await page.keyboard.press('1');
+  await expectFocusedThreadTitle(firstGroupMembers[0]);
+  await expect(page.getByTestId('thread-row-jump-hint')).toHaveCount(firstGroupMembers.length);
+
+  // Release Mod: immediately resets to normal; next Mod+1 returns to Top Pin.
+  await page.keyboard.up('ControlOrMeta');
+  await expect(page.getByTestId('thread-row-jump-hint')).toHaveCount(0);
+  await expect(page.getByTestId('thread-group-row-jump-hint')).toHaveCount(0);
+  await page.keyboard.press('ControlOrMeta+1');
+  await expectFocusedThreadTitle('Top Pin');
+
+  // Composer focus (editableReachable): Mod+G + digit jumps directly while
+  // the textarea holds focus.
+  const composer = page.getByLabel('Message Input');
+  await composer.click();
+  await expect(composer).toBeFocused();
+  await page.keyboard.down('ControlOrMeta');
+  await page.keyboard.press('g');
+  await expect(page.getByTestId('thread-group-row-jump-hint')).toHaveCount(2);
+  await page.keyboard.press('1');
+  await expectFocusedThreadTitle(firstGroupMembers[0]);
+  await page.keyboard.up('ControlOrMeta');
+  await expect(page.getByTestId('thread-row-jump-hint')).toHaveCount(0);
+
+  // Collapsed group: Mod+G from a member shows the transient overlay with ALL
+  // members (not stuck on the 1-row collapsed preview) and jumps without expanding.
+  const firstGroupRow = page.locator(`[data-sidebar-group-id="${firstGroupId}"]`);
+  await firstGroupRow.getByTestId('thread-group-row-expand').click();
+  await expect(firstGroupRow).toHaveAttribute('data-expanded', 'false');
+
+  await page.keyboard.down('ControlOrMeta');
+  await page.keyboard.press('g');
+  const overlay = page.getByTestId('group-jump-overlay');
+  await expect(overlay).toBeVisible();
+  await expect(overlay).toHaveAttribute('data-jump-mode', 'group-threads');
+  await expect(overlay.getByTestId('group-jump-overlay-item')).toHaveCount(firstGroupMembers.length);
+
+  await page.keyboard.press('2');
+  await expectFocusedThreadTitle(firstGroupMembers[1]);
+  await expect(firstGroupRow).toHaveAttribute('data-expanded', 'false');
+  await page.keyboard.press('Escape');
+  await expect(overlay).toHaveCount(0);
+  await page.keyboard.up('ControlOrMeta');
+
+  // Collapsed sidebar: Mod+G shows the transient overlay for group threads,
+  // second G flips to groups, picking group 2 opens it while keeping the rail collapsed.
+  await page.keyboard.press('ControlOrMeta+b');
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+
+  await page.keyboard.down('ControlOrMeta');
+  await page.keyboard.press('g');
+  await expect(overlay).toBeVisible();
+  await expect(overlay).toHaveAttribute('data-jump-mode', 'group-threads');
+
+  await page.keyboard.press('g');
+  await expect(overlay).toHaveAttribute('data-jump-mode', 'groups');
+  await expect(overlay.getByTestId('group-jump-overlay-item')).toHaveCount(2);
+
+  await page.keyboard.press('2');
+  await expect(overlay).toHaveAttribute('data-jump-mode', 'group-threads');
+  await expect(overlay.getByTestId('group-jump-overlay-item')).toHaveCount(secondGroupMembers.length);
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+
+  await page.keyboard.up('ControlOrMeta');
+  await expect(overlay).toHaveCount(0);
+  await expect(page.getByTestId('sidebar-rail')).toBeVisible();
+  // Expand sidebar back to verify we actually landed on secondGroupMembers[0].
+  await page.keyboard.press('ControlOrMeta+b');
+  await expectFocusedThreadTitle(secondGroupMembers[0]);
+});

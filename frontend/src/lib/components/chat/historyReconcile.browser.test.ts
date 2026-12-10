@@ -37,7 +37,7 @@ function visibleRow(scrollEl: HTMLElement, selector: string): Element | null {
 
 for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 'reading', 'unchanged'] as const) {
   it(`places verified history before paint with ${activity} activity`, async () => {
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'collapsed' }));
+    setBindingMock('GetSettings', async () => makeSettings({ activityRunLiveDefault: 'collapsed' }));
     await loadSettings();
     const thread = makeThread({ id: `history-${activity}` });
     const items = Array.from({ length: 40 }, (_, i) => makeItem({

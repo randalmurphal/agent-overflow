@@ -4,6 +4,8 @@
   import type { ThreadGroup } from '../../types/models';
   import { toggleGroup } from '../../stores/sidebar.svelte';
   import { consumePendingGroupRename } from '../../stores/threadGroups.svelte';
+  import { getJumpHintsVisible, jumpLabelForGroup } from '../../stores/keyboardModifiers.svelte';
+  import { chordHintForCommand } from '../../stores/keybindings.svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import Plus from '@lucide/svelte/icons/plus';
   import Folder from '@lucide/svelte/icons/folder';
@@ -74,6 +76,16 @@
   // computer under `threads:operate`. The controls stay and go inert.
   let operateGrant = $derived(projectScopeGrant('threads:operate', group.projectId));
   let operateUngranted = $derived(operateGrant !== 'granted');
+
+  // Modifier-held group-jump pill ("1".."9") when Mod+G targets visible groups.
+  let jumpLabel = $derived.by<string | null>(() => {
+    if (!getJumpHintsVisible()) return null;
+    return jumpLabelForGroup(group.id) ?? null;
+  });
+  let jumpShortcut = $derived.by<string | null>(() => {
+    if (!jumpLabel) return null;
+    return chordHintForCommand(`thread.jump.${jumpLabel}`);
+  });
 
   // ── Inline rename ────────────────────────────────────────────────────────
   let editing = $state(false);
@@ -318,30 +330,40 @@
       >
         {group.name}
       </span>
-      {#if !expanded}
+      {#if jumpShortcut}
         <span
-          class="-ml-0.5 shrink-0 min-w-5 text-right text-[0.625rem] tabular-nums text-fg-hint"
-          data-testid="thread-group-row-count"
+          class="inline-flex h-5 items-center rounded-[var(--radius-field)] border border-border-subtle bg-surface-1/90 px-1.5 font-mono text-[0.625rem] font-medium text-fg shadow-sheet pointer-events-none shrink-0"
+          aria-hidden="true"
+          data-testid="thread-group-row-jump-hint"
         >
-          {memberCount}
+          {jumpShortcut}
         </span>
+      {:else}
+        {#if !expanded}
+          <span
+            class="-ml-0.5 shrink-0 min-w-5 text-right text-[0.625rem] tabular-nums text-fg-hint"
+            data-testid="thread-group-row-count"
+          >
+            {memberCount}
+          </span>
+        {/if}
+        <button
+          type="button"
+          aria-label="New Thread in Group"
+          title={grantBlockedTitle(operateGrant) ?? 'New Thread in Group'}
+          disabled={operateUngranted}
+          data-testid="thread-group-new-thread"
+          onclick={(e) => {
+            e.stopPropagation();
+            void newThreadInGroupAction(group, pane);
+          }}
+          ondblclick={(e) => e.stopPropagation()}
+          class="flex h-5 w-5 compact:h-9 compact:w-9 shrink-0 items-center justify-center rounded-[var(--radius-field)] text-fg-subtle hover:text-fg hover:bg-surface-2/30 opacity-0 group-hover/thread-item:opacity-100 group-focus-within/thread-item:opacity-100 compact:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+        >
+          <Icon icon={Plus} size={12} strokeWidth={2} />
+        </button>
+        <SidebarRowMenuButton label="Group actions" testId="thread-group-row-menu" onOpen={handleContextMenu} />
       {/if}
-      <button
-        type="button"
-        aria-label="New Thread in Group"
-        title={grantBlockedTitle(operateGrant) ?? 'New Thread in Group'}
-        disabled={operateUngranted}
-        data-testid="thread-group-new-thread"
-        onclick={(e) => {
-          e.stopPropagation();
-          void newThreadInGroupAction(group, pane);
-        }}
-        ondblclick={(e) => e.stopPropagation()}
-        class="flex h-5 w-5 compact:h-9 compact:w-9 shrink-0 items-center justify-center rounded-[var(--radius-field)] text-fg-subtle hover:text-fg hover:bg-surface-2/30 opacity-0 group-hover/thread-item:opacity-100 group-focus-within/thread-item:opacity-100 compact:opacity-100 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
-      >
-        <Icon icon={Plus} size={12} strokeWidth={2} />
-      </button>
-      <SidebarRowMenuButton label="Group actions" testId="thread-group-row-menu" onOpen={handleContextMenu} />
     {/if}
   </div>
 </div>

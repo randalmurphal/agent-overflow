@@ -23,8 +23,8 @@ func TestUpdateRejectsInvalidEnumeratedValues(t *testing.T) {
 			patch: map[string]any{"textGenerationProvider": "anthropic"},
 		},
 		{
-			name:  "activityRunDefault",
-			patch: map[string]any{"activityRunDefault": "windowed"},
+			name:  "activityRunLiveDefault",
+			patch: map[string]any{"activityRunLiveDefault": "windowed"},
 		},
 		{
 			name:  "textGenerationReasoningEffort",
@@ -548,16 +548,18 @@ func TestUpdateRequiresAnAbsoluteBrowserChromiumPath(t *testing.T) {
 func TestActivityRunSettingsRoundTrip(t *testing.T) {
 	svc := NewService(t.TempDir())
 
-	got, err := svc.Update(map[string]any{"activityRunDefault": "expanded"})
-	if err != nil {
-		t.Fatalf("activityRunDefault=expanded: %v", err)
-	}
-	if got.ActivityRunDefault != "expanded" {
-		t.Fatalf("ActivityRunDefault = %q, want %q", got.ActivityRunDefault, "expanded")
+	for _, mode := range []string{"collapsed", "expanded"} {
+		got, err := svc.Update(map[string]any{"activityRunLiveDefault": mode})
+		if err != nil {
+			t.Fatalf("activityRunLiveDefault=%s: %v", mode, err)
+		}
+		if got.ActivityRunLiveDefault != mode {
+			t.Fatalf("ActivityRunLiveDefault = %q, want %q", got.ActivityRunLiveDefault, mode)
+		}
 	}
 
 	for _, rows := range []int{MinActivityRunWindowRows, 55, MaxActivityRunWindowRows} {
-		got, err = svc.Update(map[string]any{"activityRunWindowRows": rows})
+		got, err := svc.Update(map[string]any{"activityRunWindowRows": rows})
 		if err != nil {
 			t.Fatalf("activityRunWindowRows=%d: %v", rows, err)
 		}
@@ -599,14 +601,36 @@ func TestActivityRunWindowRowsClampsOnLoad(t *testing.T) {
 	}
 }
 
-func TestActivityRunDefaultSanitizesOnLoad(t *testing.T) {
+func TestActivityRunLiveDefaultSanitizesOnLoad(t *testing.T) {
 	dir := t.TempDir()
-	raw := []byte(`{"activityRunDefault": "windowed"}`)
+	raw := []byte(`{"activityRunLiveDefault": "windowed"}`)
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), raw, 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	if got := NewService(dir).Get(); got.ActivityRunDefault != DefaultSettings.ActivityRunDefault {
-		t.Fatalf("ActivityRunDefault = %q, want %q", got.ActivityRunDefault, DefaultSettings.ActivityRunDefault)
+	if got := NewService(dir).Get(); got.ActivityRunLiveDefault != DefaultSettings.ActivityRunLiveDefault {
+		t.Fatalf("ActivityRunLiveDefault = %q, want %q", got.ActivityRunLiveDefault, DefaultSettings.ActivityRunLiveDefault)
+	}
+}
+
+func TestRetiredActivityRunDefaultIgnoredAndDroppedOnWrite(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(path, []byte(`{"activityRunDefault": "collapsed"}`), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	svc := NewService(dir)
+	if got := svc.Get(); got.ActivityRunLiveDefault != "expanded" {
+		t.Fatalf("ActivityRunLiveDefault = %q with retired activityRunDefault=collapsed, want %q", got.ActivityRunLiveDefault, "expanded")
+	}
+	if _, err := svc.Update(map[string]any{"timestampFormat": "24-hour"}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if strings.Contains(string(raw), "activityRunDefault") {
+		t.Fatalf("retired activityRunDefault republished after sparse write: %s", raw)
 	}
 }
 

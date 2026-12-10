@@ -14,7 +14,7 @@ import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE, type ActivityRunRule
 function identity(): ThreadActivityRuns {
   return createThreadActivityRuns({
     activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-    defaultCollapsed: () => false,
+    openLive: () => true,
     windowRows: () => 30,
     windowVerified: () => true,
     scrollController: () => null,
@@ -672,7 +672,7 @@ describe('a window short of the thread tail', () => {
   it('stamps neither tail nor live, and records no hold', () => {
     const id = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => true,
+      openLive: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
       scrollController: () => null,
@@ -870,7 +870,7 @@ describe('identity migration', () => {
     // would ever fold.
     const id = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => true,
+      openLive: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
       scrollController: () => null,
@@ -899,7 +899,7 @@ describe('identity migration', () => {
     // tail-ness instead: the newest revealed run shows its work.
     const id = createThreadActivityRuns({
       activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
-      defaultCollapsed: () => true,
+      openLive: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
       scrollController: () => null,

@@ -14,6 +14,7 @@
 import type { Locator, Page } from '@playwright/test';
 
 import { expect, type SeedResult } from './fixtures.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import type { HarnessApp } from '../src/harness.js';
 import {
   advanceGate,
@@ -146,8 +147,12 @@ export async function runAsyncQuestionAnsweredBySpawner(
   // it, with no request facts about it.
   const press = (target: Locator) => (layout === 'compact' ? target.tap() : target.click());
   await press(row.getByTestId('agent-tray-row-open'));
-  await expect(page.getByTestId('chat-header-title').filter({ hasText: 'Release worker' })).toBeVisible();
-  const answer = page.locator('[data-testid="agent-message-row"][data-agent-message-kind="message"]');
+  const workerPane = page
+    .locator('[data-ui-surface="chat"]')
+    .filter({ has: page.getByTestId('chat-header-title').filter({ hasText: 'Release worker' }) });
+  await expect(workerPane).toBeVisible();
+  const answer = workerPane.locator('[data-testid="agent-message-row"][data-agent-message-kind="message"]');
+  await expandActivityRunsFor(workerPane, answer, { compact: layout === 'compact' });
   await expect(answer.getByTestId('agent-message-sender')).toHaveText(LEAD);
   await expect(answer.getByTestId('agent-message-first-line')).toHaveText(`Question: ${QUESTION}`);
   await press(answer.getByTestId('agent-message-toggle'));
