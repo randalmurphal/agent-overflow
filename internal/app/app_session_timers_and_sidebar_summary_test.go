@@ -209,6 +209,11 @@ func TestSidebarSummaryCombinesOpenWorkersAndBackgroundTrayItems(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateWorkItem done: %v", err)
 	}
+	// The engine announces a run it starts (WorkflowItemState); these rows
+	// are written directly, so announce the active one the same way, or the
+	// cached count depends on whether the EventScheduledJobs drain counted
+	// before or after the insert.
+	f.app.noteWorkflowRunChanged("wf-active")
 
 	// Bulk listing must discover `thread` even with Open == 0.
 	page, err := f.app.ListThreadWorkerSummaries(t.Context(), "")
