@@ -24,7 +24,8 @@ type Cause struct {
 
 // The causes of an interrupted request.
 const (
-	// CauseRestart: the computer that held the request restarted.
+	// CauseRestart: Agent Overflow on the computer that held the request
+	// restarted: its previous process ended with the request open.
 	CauseRestart = "restart"
 	// CauseSessionEndedUnread: the thread's session ended, by a crash, a
 	// stop, a teardown or a replacement, before the provider took the
@@ -109,7 +110,8 @@ type shownCause struct {
 
 // render is how c reads with text, the request's answer text. This is the
 // one place a cause's words are defined. A restart's wake names the
-// computer that restarted instead (Wake.status, Wake.digest).
+// computer whose Agent Overflow restarted instead (Wake.status,
+// Wake.digest).
 func (c Cause) render(text string) shownCause {
 	sessionEnded := func(how string, written bool) shownCause {
 		shown := shownCause{reason: "The thread's session ended " + how + ".", stoppedBy: "the session ended " + how}
@@ -124,7 +126,7 @@ func (c Cause) render(text string) shownCause {
 	stoppedIn := func(sentence string) shownCause { return shownCause{sentence: sentence} }
 	switch c.Code {
 	case CauseRestart:
-		return shownCause{reason: "This computer restarted before the request finished."}
+		return shownCause{reason: "Agent Overflow restarted before the request finished."}
 	case CauseSessionEndedUnread:
 		return sessionEnded("before it read the request", false)
 	case CauseSessionEndedUnanswered:

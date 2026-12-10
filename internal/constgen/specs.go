@@ -116,12 +116,7 @@ var modules = []module{
 			stringConst("WORKFLOW_TOOLS_SERVER", "The workflow tools server's MCP name.", "internal/workflowtools", "MCPServerName"),
 			stringConst("TRACKER_TOOLS_SERVER", "The tracker tools server's MCP name.", "internal/trackertools", "MCPServerName"),
 			stringConst("READONLY_TOOLS_SERVER", "The read-only tools server's MCP name.", "internal/readonlytools", "MCPServerName"),
-			{
-				name: "THREAD_TOOL_NAMES",
-				doc:  "Every tool the thread tools server lists, in its table's order.",
-				from: []string{"internal/threadtools.toolTable"},
-				ts:   tableField("internal/threadtools", "toolTable", "name"),
-			},
+			stringTuple("THREAD_TOOL_NAMES", "Every tool the thread tools server lists, in its order.", "internal/threadtools", "ToolNames"),
 			{
 				name: "READONLY_TOOL_NAMES",
 				doc:  "Every tool the read-only tools server lists, in its table's order.",

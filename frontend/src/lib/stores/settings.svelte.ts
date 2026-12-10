@@ -77,7 +77,19 @@ function flushMirror(backend: BackendKey): void {
         held.pending = {};
         if (!Object.keys(next).length) continue;
         try { await withBackendTarget(backend, () => UpdateSettings(next)); }
-        catch {
+        catch (err) {
+          // Older releases validate fontSize within 10..20. If a paired
+          // computer rejects a widened fontSize, drop it from this mirror
+          // batch so other device preferences keep syncing.
+          if (
+            !isPassiveConnectionFailure(err)
+            && typeof next.fontSize === 'number'
+            && (next.fontSize < 10 || next.fontSize > 20)
+          ) {
+            const { fontSize: _dropped, ...rest } = next;
+            if (Object.keys(rest).length) held.pending = { ...rest, ...held.pending };
+            continue;
+          }
           // Preserve the newest value for a reconnect or the next change.
           held.pending = { ...next, ...held.pending };
           return;

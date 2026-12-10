@@ -36,8 +36,8 @@ which adds the project's empty state and drop targets.
   only while `catalogTreeListed` says so; until then it shows the loading
   row alone, with no header and no New Thread button. The headers are held
   by `stores/sidebarEntryContinuity.svelte.ts`, which groups only listed
-  computers' rows, and the threads and groups by `treeListed` in
-  `ProjectsSection.svelte`; the loading row reads the gate itself. The rule is in
+  computers' rows, and the threads and groups by `listedSidebarBuckets` in
+  `sidebarListing.ts`; the loading row reads the gate itself. The rule is in
   [stores/AGENTS.md](../../stores/AGENTS.md#computer-owned-and-frontend-owned-state).
 - A sidebar row is one `SidebarEntry` value, built by `buildSidebarEntries`
   in `sidebarEntries.ts` and taken whole by the components. From

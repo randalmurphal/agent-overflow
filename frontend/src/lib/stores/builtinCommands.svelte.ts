@@ -181,10 +181,12 @@ function openWorkspaceReview(pane: ThreadPane): void {
  * — the search input it focuses, or the row order it steps through
  * (`getVisibleSidebarThreadIds` reads the rendered tree).
  *
- * Collapsing the sidebar unmounts all of that. Rather than let eleven
+ * Collapsing the sidebar unmounts all of that. Rather than let these
  * chords become silent no-ops (or worse, act on rows the user cannot
  * see), a sidebar-relative command brings the sidebar back and then
- * runs: the action lands on a row that is on screen. `tick()` is what
+ * runs: the action lands on a row that is on screen. The numbered jumps
+ * are not sidebar-relative: they open a thread and leave the sidebar as
+ * it is (components/sidebar/sidebarListing.ts). `tick()` is what
  * makes that ordering real — the sidebar's search input re-registers
  * its focus callback from an effect, and the row order is a DOM query,
  * so both need the expand to have flushed.
@@ -569,8 +571,8 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
       description: 'Open the numbered front-burner pinned thread in sidebar order.',
       icon: String(i),
       editableReachable: true,
-      // Expand before resolving the numbered pin in the rendered sidebar.
-      run: () => withSidebarVisible(() => requestThreadJump(index)),
+      // No expand: the hook resolves the pin without the rendered sidebar.
+      run: () => requestThreadJump(index),
     });
   }
 

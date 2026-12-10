@@ -273,7 +273,7 @@ export const FRONTEND_SETTING_PATTERNS: Partial<Record<keyof Settings, string>> 
 };
 
 export const FRONTEND_SETTING_RANGES: Partial<Record<keyof Settings, readonly [number, number]>> = {
-  fontSize: [10, 20],
+  fontSize: [8, 26],
   activityRunWindowRows: [10, 200],
   claudeMaxCommandTimeoutHours: [2, 168],
   accountAutoSwitchThreshold: [50, 100],

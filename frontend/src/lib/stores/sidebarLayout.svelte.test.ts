@@ -2,12 +2,15 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   SIDEBAR_MIN_WIDTH,
   getSidebarMaxWidth,
+  getSidebarMinWidth,
+  getSidebarShownWidth,
   getSidebarWidth,
   isSidebarCollapsed,
   persistSidebarWidth,
   readPersistedCollapsed,
   readPersistedWidth,
   setSidebarCollapsed,
+  setSidebarShownWidthLive,
   setSidebarWidth,
   setSidebarWidthLive,
   syncSidebarLayoutFromAppStorage,
@@ -15,6 +18,9 @@ import {
 } from './sidebarLayout.svelte';
 import { appStorageGet, appStorageSet, reinitAppStorageForTest } from './appStorage';
 import { setAppShellWidth } from './layoutMetrics.svelte';
+import { applySettingsSnapshot } from './settings.svelte';
+import { BODY_TEXT_PX, MAX_FONT_SIZE, MIN_FONT_SIZE } from './zoom';
+import { makeSettings } from '../../test/helpers/settings';
 
 const WIDTH_KEY = 'sidebar:width';
 const COLLAPSED_KEY = 'sidebar:collapsed';
@@ -163,17 +169,18 @@ describe('sidebar layout store', () => {
       expect(appStorageGet(WIDTH_KEY)).toBe('360');
     });
 
-    it('expanding re-clamps a width the viewport no longer allows', () => {
+    it('expanding in a shrunk window clamps displayed width without overwriting preferred width', () => {
       setAppShellWidth(1600);
       setSidebarWidth(600);
       expect(getSidebarWidth()).toBe(600);
       setSidebarCollapsed(true);
-      // Window shrinks while nothing is rendering the sidebar's width,
-      // so nothing has re-clamped it.
       setAppShellWidth(900);
       setSidebarCollapsed(false);
-      expect(getSidebarWidth()).toBe(getSidebarMaxWidth());
-      expect(appStorageGet(WIDTH_KEY)).toBe(String(getSidebarMaxWidth()));
+      expect(getSidebarShownWidth()).toBe(getSidebarMaxWidth());
+      expect(getSidebarWidth()).toBe(600);
+      expect(appStorageGet(WIDTH_KEY)).toBe('600');
+      setAppShellWidth(1600);
+      expect(getSidebarShownWidth()).toBe(600);
     });
 
     it('expanding leaves a still-valid width alone', () => {
@@ -228,6 +235,73 @@ describe('sidebar layout store', () => {
       syncSidebarLayoutFromAppStorage();
       expect(getSidebarWidth()).toBe(330);
       expect(isSidebarCollapsed()).toBe(false);
+    });
+
+    it('preserves a wide stored width when reading or hydrating in a narrow window or before zoom loads', () => {
+      setAppShellWidth(900);
+      appStorageSet(WIDTH_KEY, '600');
+      expect(readPersistedWidth()).toBe(600);
+      syncSidebarLayoutFromAppStorage();
+      expect(getSidebarWidth()).toBe(600);
+      expect(getSidebarShownWidth()).toBe(340);
+      setAppShellWidth(1600);
+      expect(getSidebarShownWidth()).toBe(600);
+    });
+  });
+
+  describe('shown width and zoom scaling', () => {
+    it('clamps displayed width non-destructively when the window shrinks and never drops below the minimum', () => {
+      setAppShellWidth(1600);
+      setSidebarWidth(600);
+      setAppShellWidth(1000);
+      expect(getSidebarShownWidth()).toBe(440);
+      expect(getSidebarWidth()).toBe(600);
+      setAppShellWidth(600);
+      expect(getSidebarShownWidth()).toBe(SIDEBAR_MIN_WIDTH);
+      setAppShellWidth(1600);
+      expect(getSidebarShownWidth()).toBe(600);
+    });
+
+    it('scales displayed width with zoom without altering stored preference', () => {
+      setAppShellWidth(1920);
+      setSidebarWidth(280);
+
+      applySettingsSnapshot(makeSettings({ fontSize: 20 }));
+      expect(getSidebarShownWidth()).toBe(Math.round((280 * 20) / BODY_TEXT_PX));
+      expect(getSidebarWidth()).toBe(280);
+
+      applySettingsSnapshot(makeSettings({ fontSize: MAX_FONT_SIZE }));
+      expect(getSidebarShownWidth()).toBe(Math.round((280 * MAX_FONT_SIZE) / BODY_TEXT_PX));
+      expect(getSidebarWidth()).toBe(280);
+
+      applySettingsSnapshot(makeSettings({ fontSize: MIN_FONT_SIZE }));
+      expect(getSidebarShownWidth()).toBe(SIDEBAR_MIN_WIDTH);
+      expect(getSidebarWidth()).toBe(280);
+    });
+
+    it('maps on-screen drags at zoom to 100%-zoom stored width and respects zoomed floor', () => {
+      setAppShellWidth(1920);
+      applySettingsSnapshot(makeSettings({ fontSize: 20 }));
+      setSidebarShownWidthLive(400);
+      expect(getSidebarWidth()).toBe(260);
+      expect(getSidebarShownWidth()).toBe(400);
+
+      // Dragging below the zoomed floor clamps to the 12.5rem scaled floor.
+      const scaledMin = getSidebarMinWidth();
+      expect(scaledMin).toBe(Math.round((SIDEBAR_MIN_WIDTH * 20) / BODY_TEXT_PX));
+      setSidebarShownWidthLive(SIDEBAR_MIN_WIDTH);
+      expect(getSidebarShownWidth()).toBe(scaledMin);
+      expect(getSidebarWidth()).toBe(SIDEBAR_MIN_WIDTH);
+    });
+
+    it('does not overwrite stored preference when a drag hits a narrow-window clamp', () => {
+      setAppShellWidth(1920);
+      setSidebarWidth(280);
+      applySettingsSnapshot(makeSettings({ fontSize: MAX_FONT_SIZE }));
+      setAppShellWidth(800);
+      expect(getSidebarShownWidth()).toBe(240);
+      setSidebarShownWidthLive(240);
+      expect(getSidebarWidth()).toBe(280);
     });
   });
 });

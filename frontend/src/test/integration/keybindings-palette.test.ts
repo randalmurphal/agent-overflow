@@ -21,8 +21,9 @@ import { answerBackPress } from '../../lib/native/lifecycle';
 import { registerCommand } from '../../lib/stores/commandRegistry.svelte';
 import { getCompactScreen, setCompactLayoutForTest, showCompactThread } from '../../lib/stores/layoutMode.svelte';
 import { setThreadFilterQuery } from '../../lib/stores/threadFilter.svelte';
-import { setSidebarCollapsed } from '../../lib/stores/sidebarLayout.svelte';
+import { isSidebarCollapsed, setSidebarCollapsed } from '../../lib/stores/sidebarLayout.svelte';
 import { getSidebarJumpThreadIds } from '../../lib/stores/sidebarThreadOrder';
+import { sidebarJumpThreadIds } from '../../lib/components/sidebar/sidebarListing';
 import { setEntryExpanded } from '../../lib/stores/sidebarEntryContinuity.svelte';
 
 beforeAll(installAnimateShim);
@@ -235,13 +236,16 @@ describe('App integration — keybindings + palette', () => {
 
     const paneMod = await import('../../lib/stores/panes.svelte');
     const pane = paneMod.ensureMainPane();
-    // Jumping from the collapsed sidebar must wait for pin rows to mount.
+    // A jump from the collapsed sidebar opens the thread and keeps the rail.
     setSidebarCollapsed(true);
     await flush();
     await jump('4');
     await waitFor(() => expect(pane.thread?.id).toBe('t-4'));
     await jump('9');
     expect(pane.thread?.id).toBe('t-4');
+    expect(isSidebarCollapsed()).toBe(true);
+    expect(document.querySelector('[data-testid="sidebar-rail"]')).not.toBeNull();
+    setSidebarCollapsed(false);
 
     setEntryExpanded('proj-int', false);
     await waitFor(() => expect(getSidebarJumpThreadIds()).toEqual(['t-4', 't-5']));
@@ -264,6 +268,50 @@ describe('App integration — keybindings + palette', () => {
     expect(getSidebarJumpThreadIds()).toEqual([]);
     await jump('1');
     expect(pane.thread?.id).toBe('t-5');
+  });
+
+  it('a collapsed sidebar numbers the same pins the expanded sidebar renders', async () => {
+    const projects: Project[] = ['proj-int', 'proj-next'].map((id, index) => ({
+      id, name: id, path: `/tmp/project-${index}`, sortPosition: index,
+      createdAt: 0, updatedAt: 0, archived: false,
+    }));
+    const threads: Thread[] = [
+      makeIntegrationThread({ id: 't-1', title: 'Thread One', pinnedAt: 1, updatedAt: 100 }),
+      makeIntegrationThread({ id: 't-2', title: 'Thread Two', pinnedAt: 1, updatedAt: 90 }),
+      makeIntegrationThread({ id: 'back', title: 'Back Burner', pinnedAt: 1, pinGroup: 1 }),
+      makeIntegrationThread({ id: 'unpinned', title: 'Unpinned' }),
+      makeIntegrationThread({ id: 't-4', title: 'Thread Four', pinnedAt: 1, projectId: 'proj-next', updatedAt: 70 }),
+      makeIntegrationThread({ id: 't-5', title: 'Thread Five', pinnedAt: 1, projectId: 'proj-next', updatedAt: 60 }),
+    ];
+    await mountBareApp(threads, projects);
+    await waitForThreadStore(threads.length);
+    await loadKeybindingsFromMock([{ key: 'mod+2', command: 'thread.jump.2' }]);
+    const paneMod = await import('../../lib/stores/panes.svelte');
+    const pane = paneMod.ensureMainPane();
+
+    async function expectCollapsedMatches(expected: string[]) {
+      setSidebarCollapsed(false);
+      await waitFor(() => expect(getSidebarJumpThreadIds()).toEqual(expected));
+      setSidebarCollapsed(true);
+      await flush();
+      expect(getSidebarJumpThreadIds()).toEqual([]);
+      expect(sidebarJumpThreadIds(pane)).toEqual(expected);
+    }
+
+    await expectCollapsedMatches(['t-1', 't-2', 't-4', 't-5']);
+    await fireEvent.keyDown(window, { key: '2', metaKey: true });
+    await fireEvent.keyDown(window, { key: '2', ctrlKey: true });
+    await flush(15);
+    await waitFor(() => expect(pane.thread?.id).toBe('t-2'));
+    expect(isSidebarCollapsed()).toBe(true);
+
+    // A folded project still shows its focused front-burner pin.
+    setEntryExpanded('proj-int', false);
+    await expectCollapsedMatches(['t-2', 't-4', 't-5']);
+
+    // A search opens every project with a matching row.
+    setThreadFilterQuery('Thread One');
+    await expectCollapsedMatches(['t-1']);
   });
 
   it('mod+1..9 jumps while the composer textarea is focused', async () => {

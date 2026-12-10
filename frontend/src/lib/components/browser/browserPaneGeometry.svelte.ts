@@ -4,7 +4,7 @@ import { promotedLayerClip, promotedLayerFrame } from '../../utils/panePromotion
 import { rgbChannels, toConcreteColor } from '../../utils/cssColorProbe';
 import { getPaneLayoutItems } from '../../stores/paneLayout.svelte';
 import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
-import { getSidebarWidth, isSidebarCollapsed } from '../../stores/sidebarLayout.svelte';
+import { getSidebarShownWidth, isSidebarCollapsed } from '../../stores/sidebarLayout.svelte';
 import { getAppliedTheme } from '../../theme/themeApply.svelte';
 import { createLifetime, type Lifetime } from '../../utils/lifetime';
 
@@ -219,7 +219,7 @@ export function createBrowserPaneGeometry(options: BrowserPaneGeometryOptions): 
   // frame of a drag. Over-firing is fine: the store skips an unchanged rect.
   $effect(() => {
     for (const item of getPaneLayoutItems()) void item.widthPx;
-    void getSidebarWidth();
+    void getSidebarShownWidth();
     void isSidebarCollapsed();
     scheduleRect();
   });

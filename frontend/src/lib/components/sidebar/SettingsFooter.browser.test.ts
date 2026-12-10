@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
 import '../../../app.css';
 import SettingsFooter from './SettingsFooter.svelte';
 import { SIDEBAR_MIN_WIDTH } from '../../stores/sidebarLayout.svelte';
 import { getUpdateState } from '../../stores/updates.svelte';
-import { resetToLocalPage } from '../../../test/helpers/scopes';
+import { BODY_TEXT_PX, MAX_FONT_SIZE, applyFontScale } from '../../stores/zoom';
+import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
 
 // The footer is one row that never wraps. With the Update button in it the
 // row is wider than the narrowest sidebar unless Settings gives up its label.
@@ -25,13 +26,15 @@ afterEach(() => {
 // control's content spills out of it.
 function expectRowFits(footer: HTMLElement): void {
   const row = footer.getBoundingClientRect();
-  const controls = Array.from(footer.querySelectorAll<HTMLElement>('button'));
+  const children = Array.from(footer.children) as HTMLElement[];
   let previousRight = row.left;
-  for (const control of controls) {
-    const rect = control.getBoundingClientRect();
+  for (const child of children) {
+    const rect = child.getBoundingClientRect();
     expect(rect.left).toBeGreaterThanOrEqual(previousRight - 0.5);
     expect(rect.right).toBeLessThanOrEqual(row.right + 0.5);
-    expect(control.scrollWidth).toBeLessThanOrEqual(control.clientWidth);
+    if (child.tagName === 'BUTTON') {
+      expect(child.scrollWidth).toBeLessThanOrEqual(child.clientWidth);
+    }
     previousRight = rect.right;
   }
 }
@@ -69,5 +72,37 @@ it('keeps the Settings label on the narrowest sidebar when no update is waiting'
   const view = render(SettingsFooter, { target: host, props: { onOpenSettings() {} } });
   const settings = view.getByTestId('sidebar-settings-button');
   expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBeGreaterThan(30);
+  expectRowFits(settings.parentElement!);
+});
+
+it('fits in a narrow sidebar at max zoom without overflowing', () => {
+  applyFontScale(MAX_FONT_SIZE);
+  onTestFinished(() => applyFontScale(BODY_TEXT_PX));
+  host.style.width = `${SIDEBAR_MIN_WIDTH}px`;
+  const view = render(SettingsFooter, { target: host, props: { onOpenSettings() {} } });
+  const settings = view.getByTestId('sidebar-settings-button');
+  expectRowFits(settings.parentElement!);
+  expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBe(0);
+  expect(settings).toHaveAccessibleName('Settings');
+});
+
+it('fits Settings, View only badge, and sound toggle at 100% and max zoom', async () => {
+  await pairViewOnly();
+  onTestFinished(() => applyFontScale(BODY_TEXT_PX));
+
+  host.style.width = `${SIDEBAR_MIN_WIDTH}px`;
+  const view = render(SettingsFooter, { target: host, props: { onOpenSettings() {} } });
+  const settings = view.getByTestId('sidebar-settings-button');
+  expect(view.getByTestId('view-only-indicator')).toBeTruthy();
+  expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBe(0);
+  expectRowFits(settings.parentElement!);
+
+  host.style.width = '280px';
+  expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBeGreaterThan(30);
+  expectRowFits(settings.parentElement!);
+
+  applyFontScale(MAX_FONT_SIZE);
+  host.style.width = `${SIDEBAR_MIN_WIDTH}px`;
+  expect(view.getByTestId('sidebar-settings-label').getBoundingClientRect().width).toBe(0);
   expectRowFits(settings.parentElement!);
 });

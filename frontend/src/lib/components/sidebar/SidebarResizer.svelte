@@ -7,13 +7,13 @@
    *
    * Width bounds + persistence live in stores/sidebarLayout; during a
    * drag we call the live setter on every pointermove and flush to
-   * localStorage once on pointerup. That keeps the disk from getting
+   * appStorage once on pointerup. That keeps storage from getting
    * hammered at 60-120 Hz while the user drags.
    */
   import { onDestroy } from 'svelte';
   import {
-    SIDEBAR_MIN_WIDTH,
     getSidebarMaxWidth,
+    getSidebarMinWidth,
   } from '../../stores/sidebarLayout.svelte';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { iterPanes } from '../../stores/panes.svelte';
@@ -41,7 +41,7 @@
     axis: 'x',
     cursor: 'col-resize',
     currentSize: width,
-    minSize: SIDEBAR_MIN_WIDTH,
+    minSize: getSidebarMinWidth(),
     // Freeze the maximum at drag-start so a viewport resize mid-drag
     // doesn't yank the handle.
     maxSize: getSidebarMaxWidth(),
@@ -83,7 +83,7 @@
   aria-orientation="vertical"
   aria-label="Resize Sidebar"
   aria-valuenow={width}
-  aria-valuemin={SIDEBAR_MIN_WIDTH}
+  aria-valuemin={getSidebarMinWidth()}
   class={[
     'absolute top-0 bottom-0 right-0 w-1 cursor-col-resize z-20',
     // select-none disables the browser's text-selection anchor on the
