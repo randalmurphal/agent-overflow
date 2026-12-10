@@ -122,28 +122,12 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 	if len(call.Instructions) > MaxSpawnInstructionsBytes {
 		return nil, invalidf("instructions must be at most %d bytes.", MaxSpawnInstructionsBytes)
 	}
-	var profile *AgentProfile
-	if name := trim(args.Profile); name != "" {
-		named, err := c.applyProfile(ctx, &call, name)
-		if err != nil {
-			return nil, err
-		}
-		profile = &named
-		if len(call.Instructions) > MaxSpawnInstructionsBytes {
-			return nil, invalidf("Profile %s's instructions and yours come to %d bytes together; at most %d fit. Shorten instructions.", call.Profile, len(call.Instructions), MaxSpawnInstructionsBytes)
-		}
+	profile, spawner, err := c.chooseSettings(ctx, &call, args.Profile)
+	if err != nil {
+		return nil, err
 	}
-	// The spawner's settings read the call's model and resolve a profile;
-	// a spawn that names neither inherits them where it runs.
-	var spawner SpawnDefaults
-	if profile != nil || call.Model != "" {
-		own, err := c.callerDefaults(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if own != nil {
-			spawner = *own
-		}
+	if profile != nil && len(call.Instructions) > MaxSpawnInstructionsBytes {
+		return nil, invalidf("Profile %s's instructions and yours come to %d bytes together; at most %d fit. Shorten instructions.", call.Profile, len(call.Instructions), MaxSpawnInstructionsBytes)
 	}
 	files, err := homeFiles(args.HomeFiles)
 	if err != nil {
@@ -167,8 +151,8 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 	if call.Mode != "" && !slices.Contains([]string{"chat", "plan"}, call.Mode) {
 		return nil, invalidf("mode must be chat or plan. The permission level is runtime_mode, a separate parameter.")
 	}
-	if call.RuntimeMode != "" && !provider.IsRuntimeMode(provider.RuntimeMode(call.RuntimeMode)) {
-		return nil, invalidf("runtime_mode must be one of %s.", joinNames(runtimeModeEnum()))
+	if err := checkRuntimeMode(call.RuntimeMode); err != nil {
+		return nil, err
 	}
 	// A fork inherits its source's checkout, so a parameter that picks one
 	// is refused here rather than silently ignored by the spawn. This comes
@@ -236,6 +220,42 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 	return c.ack(ack, "spawn"), nil
+}
+
+// chooseSettings applies the profile a call names to it (applyProfile) and
+// reads the caller's own settings when the choice needs them: the
+// spawner's settings read the call's model and resolve a profile, and a
+// call that names neither inherits them where its thread runs. CallChoice
+// then layers the call's provider, model and effort over them. thread_spawn
+// and thread_new_assistant both choose their settings here.
+func (c *session) chooseSettings(ctx context.Context, call *SpawnCall, profileName string) (*AgentProfile, SpawnDefaults, error) {
+	var profile *AgentProfile
+	if name := trim(profileName); name != "" {
+		named, err := c.applyProfile(ctx, call, name)
+		if err != nil {
+			return nil, SpawnDefaults{}, err
+		}
+		profile = &named
+	}
+	var spawner SpawnDefaults
+	if profile != nil || call.Model != "" {
+		own, err := c.callerDefaults(ctx)
+		if err != nil {
+			return nil, SpawnDefaults{}, err
+		}
+		if own != nil {
+			spawner = *own
+		}
+	}
+	return profile, spawner, nil
+}
+
+// checkRuntimeMode refuses a runtime_mode that is not one; empty inherits.
+func checkRuntimeMode(mode string) error {
+	if mode != "" && !provider.IsRuntimeMode(provider.RuntimeMode(mode)) {
+		return invalidf("runtime_mode must be one of %s.", joinNames(runtimeModeEnum()))
+	}
+	return nil
 }
 
 // checkSpawnDestination enforces the one rule the destination cannot

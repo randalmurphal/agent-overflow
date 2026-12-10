@@ -1012,14 +1012,22 @@ Creates an assistant ([standing agents](standing-agents.md#standing-agent),
 rulings 6 and 37): `name`; `role`, the caller's opening role text for
 it; and `projects`, the ids of the projects it serves, each one the
 caller serves, default every project the caller serves (all projects
-for a caller serving all of them). Refused with the reason unless the
+for a caller serving all of them); and the settings its thread runs
+with, `provider`, `model`, `effort`, `runtime_mode` and `profile`,
+named, validated, defaulted and refused as `thread_spawn`'s are, by the
+same resolution, and judged by the same `threads:autonomy` rule on the
+resolved runtime mode. A profile gives the assistant its provider,
+model, effort and runtime mode and never its instructions: an
+assistant's instructions are its home's `instructions.md`. There is no
+`mode` (an assistant's thread is a chat) and no `instructions`.
+Refused with the reason unless the
 caller is an assistant's current thread on this computer, so a worker
 never creates one; never forwarded to another computer. While
 assistants are turned off it is not listed, and a session that started
 before lists it but is refused
 ([standing agents](standing-agents.md#turning-assistants-off)). The assistant
 is created on the caller's computer outside every project, in its
-home, with provider and model as `thread_spawn` defaults them, its home
+home, with those settings, its home
 made and its creator recorded,
 and it is started as a spawn whose prompt is the opening block for a
 created assistant: its creator, that it reports to it, that it has no

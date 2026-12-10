@@ -61,9 +61,6 @@ func spawnSchema(shape Shape) map[string]any {
 	waitProperties(properties, 0, shape.maxWaitSeconds(), "answer")
 	computerIDProperty(shape, properties, "the project")
 	description := "Spawn a worker thread with prompt (returns thread_id and token). Inherits settings. Default is your worker with no sidebar row; pass placement standalone or group only for threads meant for the user."
-	if shape.Paired() {
-		description += " Remote spawns require computer_id and project_id."
-	}
 	return tool("thread_spawn", description, properties, "prompt")
 }
 
