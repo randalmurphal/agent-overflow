@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/cilog"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 var errNotFound = fmt.Errorf("%w: forge GET repos/o/r/actions/jobs/7/logs: HTTP 404 Not Found", gitops.ErrCIJobLogNotFound)
@@ -130,13 +131,7 @@ func TestPRCILogFollowOnANonStreamingForgeWaitsForCompletion(t *testing.T) {
 		t.Fatalf("frame = %+v", frame)
 	}
 	before := f.logFetches.Load()
-	deadline := time.Now().Add(2 * time.Second)
-	for f.logFetches.Load() < before+3 {
-		if time.Now().After(deadline) {
-			t.Fatalf("a running job's log stopped being asked for after %d fetches", f.logFetches.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 2*time.Second, "a running job's log to keep being asked for", func() bool { return f.logFetches.Load() >= before+3 })
 	expectNoLogEvent(t, f.logEvents, "steady unavailable state")
 
 	// Completion: the forge lags before the log exists, past the quick
@@ -152,13 +147,7 @@ func TestPRCILogFollowOnANonStreamingForgeWaitsForCompletion(t *testing.T) {
 		t.Fatalf("frame = %+v", moved)
 	}
 	f.logFetches.Store(0)
-	deadline = time.Now().Add(2 * time.Second)
-	for f.logFetches.Load() < prCILogFinalAttempts+2 {
-		if time.Now().After(deadline) {
-			t.Fatalf("final log was not retried: %d fetches", f.logFetches.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 2*time.Second, "the final log to be retried", func() bool { return f.logFetches.Load() >= prCILogFinalAttempts+2 })
 	expectNoLogEvent(t, f.logEvents, "a lagging final log")
 	f.setLog("7", "2026-10-11T00:00:00.1000000Z boom\n", nil)
 	final := awaitLogEvent(t, f.logEvents, "final log frame")
@@ -192,13 +181,7 @@ func TestPRCILogLiveUnpublishedLogIsAWaitThenFollowsGrowth(t *testing.T) {
 	}
 	// Past the quick tries a completed job gets: a live job's misses are
 	// not final attempts, so they never turn into a shown failure.
-	deadline := time.Now().Add(2 * time.Second)
-	for f.logFetches.Load() < prCILogFinalAttempts+3 {
-		if time.Now().After(deadline) {
-			t.Fatalf("a live unpublished log stopped being asked for after %d fetches", f.logFetches.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 2*time.Second, "a live unpublished log to keep being asked for", func() bool { return f.logFetches.Load() >= prCILogFinalAttempts+3 })
 	expectNoLogEvent(t, f.logEvents, "steady wait on a live job")
 
 	f.setLog("7", "step 1\n", nil)
@@ -294,13 +277,7 @@ func TestPRCILogUnpublishedFinalLogIsAWaitNotAFailure(t *testing.T) {
 	if waiting.Available || waiting.Error != "" || waiting.Version != 1 || waiting.TotalLines != 1 {
 		t.Fatalf("waiting frame = %+v, want unavailable over the held version and no error", waiting)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for f.logFetches.Load() < 1+prCILogFinalAttempts+3 {
-		if time.Now().After(deadline) {
-			t.Fatalf("the wait stopped asking after %d fetches", f.logFetches.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 2*time.Second, "the wait to keep asking", func() bool { return f.logFetches.Load() >= 1+prCILogFinalAttempts+3 })
 	expectNoLogEvent(t, f.logEvents, "a steady wait")
 
 	// The Refresh button lands in the same state, not an error.

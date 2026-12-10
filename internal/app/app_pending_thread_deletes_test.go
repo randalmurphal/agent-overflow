@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // seedPendingDeleteSource creates a 600-row thread of the provider that
@@ -116,11 +117,18 @@ func requireBootCompletesDelete(t *testing.T, path, id string) {
 		app.waitPendingThreadDeletes()
 	})
 	app.startPendingThreadDeletes()
-	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); {
+	// The walk is the one waiter on the first reads here; once it waits,
+	// the thread must still be there.
+	waitfor.Until(t, "the delete walk to wait for the first catalog reads", func() bool {
 		if _, err := app.store.GetThread(id); err != nil {
 			t.Fatalf("the delete ran before the first catalog reads: %v", err)
 		}
-		time.Sleep(5 * time.Millisecond)
+		app.firstReads.mu.Lock()
+		defer app.firstReads.mu.Unlock()
+		return app.firstReads.done != nil && !app.firstReads.settled
+	})
+	if _, err := app.store.GetThread(id); err != nil {
+		t.Fatalf("the delete ran before the first catalog reads: %v", err)
 	}
 	requirePendingDelete(t, app, id, true)
 	// The walk deletes under the thread's action lock: once the first reads
@@ -130,32 +138,26 @@ func requireBootCompletesDelete(t *testing.T, path, id string) {
 	if _, err := app.ListProjects(); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(10 * time.Second); app.threadLocks().Refs(id) < 2; {
+	waitfor.Until(t, "the boot's delete to wait on the thread's action lock", func() bool {
 		if _, err := app.store.GetThread(id); err != nil {
 			t.Fatalf("the delete ran without the thread's action lock: %v", err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the boot's delete never waited on the thread's action lock")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return app.threadLocks().Refs(id) >= 2
+	})
 	if _, err := app.store.GetThread(id); err != nil {
 		t.Fatalf("the delete ran without the thread's action lock: %v", err)
 	}
 	unlock()
-	for deadline := time.Now().Add(10 * time.Second); ; {
+	waitfor.Until(t, "the boot to complete the pending delete", func() bool {
 		_, err := app.store.GetThread(id)
 		if errors.Is(err, store.ErrNotFound) {
-			break
+			return true
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the boot never completed the pending delete")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return false
+	})
 	if queued, err := app.store.ListPendingThreadDeletes(); err != nil || len(queued) != 0 {
 		t.Fatalf("pending after boot = %v, err %v", queued, err)
 	}

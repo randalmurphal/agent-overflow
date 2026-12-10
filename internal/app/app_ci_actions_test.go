@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // ciActionsRepos are a GitHub repository and a GitLab project each with
@@ -81,19 +82,11 @@ func newCIActionsAppWith(t *testing.T, repos []forgefake.Repo, wrap func(http.Ha
 // waitPRCI waits until a PR subscription's pump has read its pipeline.
 func waitPRCI(t *testing.T, app *App, subscriptionID string) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the PR pump to read its pipeline", func() bool {
 		app.prUpdates.mu.Lock()
-		known := app.prUpdates.handles[subscriptionID].pump.ciKnown
-		app.prUpdates.mu.Unlock()
-		if known {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the PR pump never read its pipeline")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		defer app.prUpdates.mu.Unlock()
+		return app.prUpdates.handles[subscriptionID].pump.ciKnown
+	})
 }
 
 // githubPRRunRepos is a GitHub pull whose head checks are run 500 (a
@@ -217,17 +210,10 @@ func TestCIArtifactsGoneClearsTheFlag(t *testing.T) {
 	if _, err := app.SaveCIArtifacts(context.Background(), ciActionsGitHub, gitops.CIArtifactsRequest{RunIDs: []string{"400"}}, "CI"); err == nil {
 		t.Fatal("a download of expired artifacts succeeded")
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the artifacts flag to clear after the download that found none", func() bool {
 		pipeline, _ := pipelineState(app, sub.ID)
-		if pipeline.Actions.Artifacts == "" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the artifacts flag outlived the download that found none: %+v", pipeline.Actions)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return pipeline.Actions.Artifacts == ""
+	})
 }
 
 func subscribeCIPipeline(t *testing.T, app *App, repo gitops.RepoReference, id string) PipelineSubscriptionResult {
@@ -434,33 +420,15 @@ func TestCIActionFromThePRReachesThePipelinePump(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = app.UnsubscribePRUpdates(context.Background(), sub.ID) })
 	pipelineSub := subscribeCIPipeline(t, app, ciActionsGitLab, "81")
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		app.prUpdates.mu.Lock()
-		known := app.prUpdates.handles[sub.ID].pump.ciKnown
-		app.prUpdates.mu.Unlock()
-		if known {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the PR pump never read its pipeline")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitPRCI(t, app, sub.ID)
 	result, err := app.RunPRCIAction(context.Background(), sub.ID, CIActionRequest{Kind: gitops.CIActionRetryJob, JobID: "8101"})
 	if err != nil || result.Seq == 0 {
 		t.Fatalf("RunPRCIAction = %+v, %v", result, err)
 	}
-	for {
+	waitfor.Until(t, "the Pipelines tab's pump to drop the retried job", func() bool {
 		pipeline, _ := pipelineState(app, pipelineSub.ID)
-		if gitops.FindCIJob(pipeline, "8101") == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the Pipelines tab's pump still shows the retried job: %+v", pipeline)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return gitops.FindCIJob(pipeline, "8101") == nil
+	})
 }
 
 // Artifacts download to files under the app data directory: a GitHub
@@ -556,7 +524,8 @@ func TestCIPhaseRetriesAFailedCapabilityRead(t *testing.T) {
 		}
 	}
 	// While the read keeps failing, each backoff step costs one read of
-	// the pipeline, not one per moment.
+	// the pipeline, not one per moment. A rate over real time: the phases'
+	// backoff runs on the wall clock, with no clock to inject.
 	time.Sleep(1500 * time.Millisecond)
 	if n := countRoute(engine, "gh graphql PRTick"); n > 12 {
 		t.Fatalf("PRTick reads while the capability read kept failing = %d, want one per backoff step", n)
@@ -565,19 +534,12 @@ func TestCIPhaseRetriesAFailedCapabilityRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, phaseOf := range phases {
-		deadline := time.Now().Add(10 * time.Second)
-		for {
+		waitfor.Until(t, name+": a retry of the failed capability read", func() bool {
 			app.prUpdates.mu.Lock()
+			defer app.prUpdates.mu.Unlock()
 			pipeline := phaseOf().ci
-			app.prUpdates.mu.Unlock()
-			if pipeline.ActionsUnavailable == "" && pipeline.Actions.Artifacts == gitops.CIActionAllowed {
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: the failed capability read was never retried: %+v", name, pipeline)
-			}
-			time.Sleep(20 * time.Millisecond)
-		}
+			return pipeline.ActionsUnavailable == "" && pipeline.Actions.Artifacts == gitops.CIActionAllowed
+		})
 		if next := app.ciInterval(phaseOf()); next != 0 {
 			t.Fatalf("%s: the phase still polls every %s once the capability read succeeded", name, next)
 		}

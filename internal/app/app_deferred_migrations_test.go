@@ -110,15 +110,10 @@ func TestDeferredMigrationsWaitForTheFirstCatalogReads(t *testing.T) {
 	t.Cleanup(app.stopDeferredMigrations)
 
 	app.startDeferredMigrations()
-	if _, err := app.ListThreads(); err != nil {
-		t.Fatalf("ListThreads: %v", err)
-	}
-	// Only the thread catalog has answered: the run must not touch history.
-	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); {
-		if sealedRowFolded(t, app, "sealed") {
-			t.Fatal("the deferred migration ran before the project catalog answered")
-		}
-		time.Sleep(5 * time.Millisecond)
+	// Only the thread catalog has answered: the run is parked on the gate.
+	awaitParkedOnFirstReads(t, app)
+	if sealedRowFolded(t, app, "sealed") {
+		t.Fatal("the deferred migration ran before the project catalog answered")
 	}
 	if _, err := app.ListProjects(); err != nil {
 		t.Fatalf("ListProjects: %v", err)

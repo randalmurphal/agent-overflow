@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/claudecatalog"
 	"agent-overflow/internal/procutil/procutiltest"
@@ -15,6 +14,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/usermessage"
 
 	"github.com/google/uuid"
@@ -391,9 +391,13 @@ func TestSendMessageSkipsExpansionForInjectedText(t *testing.T) {
 // text of each user envelope in wire order, waiting for `want` of them.
 func readCapturedUserTexts(t *testing.T, capturePath string, want int) []string {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
 	var texts []string
-	for time.Now().Before(deadline) {
+	defer func() {
+		if t.Failed() {
+			t.Logf("captured %d user envelopes, want %d", len(texts), want)
+		}
+	}()
+	waitfor.Until(t, "the captured user envelopes", func() bool {
 		raw, err := os.ReadFile(capturePath)
 		if err != nil {
 			t.Fatalf("read capture: %v", err)
@@ -423,11 +427,7 @@ func readCapturedUserTexts(t *testing.T, capturePath string, want int) []string 
 			}
 			texts = append(texts, strings.Join(parts, ""))
 		}
-		if len(texts) >= want {
-			return texts
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatalf("captured %d user envelopes, want %d", len(texts), want)
-	return nil
+		return len(texts) >= want
+	})
+	return texts
 }

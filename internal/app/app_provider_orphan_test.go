@@ -9,12 +9,12 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/testutil/helperproc"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A provider session ends with the backend on every Unix: its group is
@@ -72,15 +72,14 @@ func TestProviderBackendHelper(t *testing.T) {
 		thread.SessionRef = "thr-fork-source"
 		started <- app.withCodexThreadSessionPreparedBy(thread, nil, func(*codex.Session) error { return nil })
 	}()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	waitfor.Until(t, "the registry to hold the provider's group", func() bool {
 		records, err := app.orphanRegistry.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
 		if len(records) == 1 {
 			fmt.Printf("ready %d\n", records[0].Leader)
-			break
+			return true
 		}
 		select {
 		case err := <-started:
@@ -89,11 +88,11 @@ func TestProviderBackendHelper(t *testing.T) {
 			}
 		default:
 		}
-		if len(records) > 1 || time.Now().After(deadline) {
+		if len(records) > 1 {
 			t.Fatalf("the registry holds %+v, want the provider's group", records)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 	helperproc.Hold()
 }
 

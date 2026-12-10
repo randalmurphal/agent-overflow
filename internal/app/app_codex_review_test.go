@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
@@ -17,6 +16,7 @@ import (
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 
 	"github.com/google/uuid"
@@ -149,17 +149,17 @@ func capturedRequestLines(t *testing.T, capturePath string) string {
 
 func waitForCapturedRequest(t *testing.T, capturePath, needle string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		captured := capturedRequestLines(t, capturePath)
-		if strings.Contains(captured, needle) {
-			return captured
+	var captured string
+	defer func() {
+		if t.Failed() {
+			t.Logf("captured:\n%s", captured)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %q on the wire; captured:\n%s", needle, captured)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	}()
+	waitfor.Until(t, fmt.Sprintf("%q on the wire", needle), func() bool {
+		captured = capturedRequestLines(t, capturePath)
+		return strings.Contains(captured, needle)
+	})
+	return captured
 }
 
 func TestCodexReviewCommandTargetUsesTheComposerGrammar(t *testing.T) {
@@ -269,27 +269,18 @@ func TestComposerReviewUsesOneTurnWithAgentActivityAndSourcedResult(t *testing.T
 	waitForCapturedRequest(t, capturePath, `"method":"review/start"`)
 
 	var items []store.Item
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	waitfor.Until(t, "the review result", func() bool {
 		items, err = app.store.ListItems(thread.ID)
 		if err != nil {
 			t.Fatalf("ListItems: %v", err)
 		}
-		hasResult := false
 		for _, item := range items {
 			if item.Kind == "command_result" {
-				hasResult = true
-				break
+				return true
 			}
 		}
-		if hasResult {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for review result; items=%+v", items)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
 	select {
 	case callbackErr := <-callbackErrors:
 		t.Fatalf("triage callback: %v", callbackErr)

@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A Codex fork whose caller leaves while Codex cuts the child still ends
@@ -65,17 +66,13 @@ done
 		forked, err := app.ForkThread(ctx, source.ID, nil)
 		done <- answer{forked.SessionRef, err}
 	}()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if _, err := os.Stat(started); err == nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the fork never reached Codex")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the fork to reach Codex", func() bool {
+		_, err := os.Stat(started)
+		return err == nil
+	})
 	cancel()
+	// A fork that honoured the cancel would return on its own, which no
+	// signal precedes, so the window before the release is real time.
 	time.Sleep(50 * time.Millisecond)
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)

@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // writeArgvRecordingClaude writes a mock Claude that records its argv at
@@ -27,17 +27,13 @@ func writeArgvRecordingClaude(t *testing.T, argvPath string) string {
 // returns what it was given, one value per line.
 func spawnedClaudeArgv(t *testing.T, argvPath string) []string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		raw, err := os.ReadFile(argvPath)
-		if err == nil {
-			return strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for the spawned argv (%v)", err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	var raw []byte
+	waitfor.Until(t, "the spawned argv", func() bool {
+		var err error
+		raw, err = os.ReadFile(argvPath)
+		return err == nil
+	})
+	return strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
 }
 
 // hasArgPair reports whether flag is followed by value anywhere in argv, for

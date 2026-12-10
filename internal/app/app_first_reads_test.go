@@ -5,12 +5,37 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func firstReadsSettled(g *firstReadsGate) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return g.settled
+}
+
+// firstReadsAwaited reports whether a waiter is parked on the unsettled
+// gate: await creates the done channel before it blocks, and only settling
+// closes it.
+func firstReadsAwaited(g *firstReadsGate) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.done != nil && !g.settled
+}
+
+// awaitParkedOnFirstReads waits until gated work is parked on the gate, then
+// serves the thread catalog alone and checks the gate is still unsettled, so
+// the work cannot have run past its wait.
+func awaitParkedOnFirstReads(t *testing.T, app *App) {
+	t.Helper()
+	waitfor.Until(t, "the gated work to wait on the first reads", func() bool { return firstReadsAwaited(&app.firstReads) })
+	if _, err := app.ListThreads(); err != nil {
+		t.Fatalf("ListThreads: %v", err)
+	}
+	if !firstReadsAwaited(&app.firstReads) {
+		t.Fatal("the gate settled on the thread catalog alone")
+	}
 }
 
 // answerRead serves one catalog read through the gate with the given result.
@@ -119,13 +144,7 @@ func searchIndexBuilding(t *testing.T, app *App) bool {
 
 func awaitSearchIndexBuilt(t *testing.T, app *App, within time.Duration) time.Time {
 	t.Helper()
-	deadline := time.Now().Add(within)
-	for searchIndexBuilding(t, app) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the search index build did not finish within %v", within)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Within(t, within, "the search index build", func() bool { return !searchIndexBuilding(t, app) })
 	return time.Now()
 }
 
@@ -144,15 +163,10 @@ func TestThreadSearchIndexWaitsForTheFirstCatalogReads(t *testing.T) {
 	})
 
 	app.startThreadSearchIndex()
-	if _, err := app.ListThreads(); err != nil {
-		t.Fatalf("ListThreads: %v", err)
-	}
-	// Only the thread catalog has answered: the build must not run.
-	for until := time.Now().Add(300 * time.Millisecond); time.Now().Before(until); {
-		if !searchIndexBuilding(t, app) {
-			t.Fatal("the index build ran before the project catalog answered")
-		}
-		time.Sleep(5 * time.Millisecond)
+	// Only the thread catalog has answered: the build is parked on the gate.
+	awaitParkedOnFirstReads(t, app)
+	if !searchIndexBuilding(t, app) {
+		t.Fatal("the index build ran before the project catalog answered")
 	}
 	if _, err := app.ListProjects(); err != nil {
 		t.Fatalf("ListProjects: %v", err)

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -540,31 +542,25 @@ func emittedQueueFlushed(rec *emitRecorder) []QueueFlushedEvent {
 
 func waitForAtLeastQueueFlushed(t *testing.T, rec *emitRecorder, want int) []QueueFlushedEvent {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		flushed := emittedQueueFlushed(rec)
-		if len(flushed) >= want {
-			return flushed
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("queue_flushed emissions: got %d, want at least %d", len(flushed), want)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	var flushed []QueueFlushedEvent
+	waitfor.Until(t, fmt.Sprintf("at least %d queue_flushed emissions", want), func() bool {
+		flushed = emittedQueueFlushed(rec)
+		return len(flushed) >= want
+	})
+	return flushed
 }
 
 func waitForEmptyQueueState(t *testing.T, rec *emitRecorder, threadID string) QueueStateChangedEvent {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	var empty QueueStateChangedEvent
+	waitfor.Until(t, "an empty queue_state_changed for "+threadID, func() bool {
 		for _, state := range emittedQueueStates(rec) {
 			if state.ThreadID == threadID && len(state.Items) == 0 {
-				return state
+				empty = state
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("empty queue_state_changed for %s not observed", threadID)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return false
+	})
+	return empty
 }

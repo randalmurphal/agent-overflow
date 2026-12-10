@@ -22,6 +22,7 @@ import (
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -2627,29 +2628,28 @@ func TestStartSession_FlushesRequeuedItems(t *testing.T) {
 	// binary never sends — so the observable success is the drained
 	// queue plus the provider:queue_flushed emission (the Zone 1 → Zone
 	// 2 transition for the dispatched message).
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if !app.triageRouter().HasQueuedFlushItems(thread.ID) {
-			for _, c := range rec.snapshot() {
-				if c.Channel != "provider:queue_flushed" {
-					continue
-				}
-				evt, ok := c.Data.(QueueFlushedEvent)
-				if !ok {
-					t.Fatalf("provider:queue_flushed payload is %T, want QueueFlushedEvent", c.Data)
-				}
-				for _, it := range evt.Items {
-					if it.QueueItemID == "queue:idle" {
-						return
-					}
+	// An idle replacement session that never flushes strands requeued
+	// messages.
+	waitfor.Until(t, "the queued item to flush after StartSession", func() bool {
+		if app.triageRouter().HasQueuedFlushItems(thread.ID) {
+			return false
+		}
+		for _, c := range rec.snapshot() {
+			if c.Channel != "provider:queue_flushed" {
+				continue
+			}
+			evt, ok := c.Data.(QueueFlushedEvent)
+			if !ok {
+				t.Fatalf("provider:queue_flushed payload is %T, want QueueFlushedEvent", c.Data)
+			}
+			for _, it := range evt.Items {
+				if it.QueueItemID == "queue:idle" {
+					return true
 				}
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("queued item was not flushed after StartSession — an idle replacement session strands requeued messages")
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return false
+	})
 }
 
 // TestSessionDeathRetriesStaleRowCleanupForQueuedItem pins the

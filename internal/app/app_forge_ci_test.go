@@ -16,6 +16,7 @@ import (
 
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // prCIFixture is a bare App whose pump halves are all stubbed: the snapshot
@@ -249,7 +250,8 @@ func expectNoLogEvent(t *testing.T, events <-chan PRCILogEvent, why string) {
 }
 
 // expectCountHolds fails when the counter moves across several cadences:
-// the pump must be idle.
+// the pump must be idle. The pumps run on real timers with no idle signal,
+// so the settle and the window are real time.
 func expectCountHolds(t *testing.T, counter *atomic.Int32, why string) {
 	t.Helper()
 	time.Sleep(15 * time.Millisecond)
@@ -333,13 +335,7 @@ func TestPRCIPollsWhileLiveAndStopsWhenTerminal(t *testing.T) {
 	f.subscribe(t)
 	awaitCIEvent(t, f.ciEvents, "running pipeline frame")
 
-	deadline := time.Now().Add(2 * time.Second)
-	for f.ciFetches.Load() < 4 {
-		if time.Now().After(deadline) {
-			t.Fatalf("live pipeline polled %d times, want the live cadence", f.ciFetches.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 2*time.Second, "the live pipeline to poll on the live cadence", func() bool { return f.ciFetches.Load() >= 4 })
 	// Identical observations stay quiet.
 	select {
 	case evt := <-f.ciEvents:
@@ -383,13 +379,7 @@ func TestPRCIFetchFailureIsEmittedOnceAndCleared(t *testing.T) {
 	// The failure retries on the live cadence (doubling), and the same
 	// failure is not re-emitted. The pump handles a fetch's result before
 	// it starts the next, so a third fetch means the retry's was handled.
-	deadline := time.Now().Add(10 * time.Second)
-	for f.ciFetches.Load() < 3 {
-		if time.Now().After(deadline) {
-			t.Fatalf("failing CI poll was not retried: %d fetches", f.ciFetches.Load())
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 10*time.Second, "the failing CI poll to be retried", func() bool { return f.ciFetches.Load() >= 3 })
 	select {
 	case again := <-f.ciEvents:
 		t.Fatalf("duplicate failure re-emitted: %+v", again)

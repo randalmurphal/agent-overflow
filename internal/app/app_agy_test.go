@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
@@ -178,26 +180,18 @@ func TestAgyPoolSharesOneACPServerAcrossThreadsAndAppliesLiveConfig(t *testing.T
 	if _, err := app.SendMessageWithOptions(context.Background(), threadA.ID, "hello agy", pageSendOptions(uuid.NewString())); err != nil {
 		t.Fatalf("SendMessage(A): %v", err)
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	var foundAssistant bool
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the Antigravity assistant response on the timeline", func() bool {
 		items, listErr := app.store.ListItems(threadA.ID)
-		if listErr == nil {
-			for _, item := range items {
-				if item.Kind == "assistant_text" && strings.Contains(item.Summary, "Reply from ") {
-					foundAssistant = true
-					break
-				}
+		if listErr != nil {
+			return false
+		}
+		for _, item := range items {
+			if item.Kind == "assistant_text" && strings.Contains(item.Summary, "Reply from ") {
+				return true
 			}
 		}
-		if foundAssistant {
-			break
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if !foundAssistant {
-		t.Fatal("timed out waiting for Antigravity assistant response on timeline")
-	}
+		return false
+	})
 
 	// borrowAgyConnForCurrentAccount must hit the warm pooled connection matching
 	// the live session's full pool key instead of silently falling back to a cold spawn.
@@ -375,24 +369,21 @@ func TestAgyModelPickerReconnectTurnUniquenessAndAskQuestionForkOrdinal(t *testi
 		t.Fatalf("SendMessage(1): %v", err)
 	}
 	waitAssistantCount := func(want int) {
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
+		t.Helper()
+		waitfor.Until(t, fmt.Sprintf("%d completed assistant items with an idle turn", want), func() bool {
 			items, listErr := app.store.ListItems(thread.ID)
 			_, activeTurn, turnErr := app.store.GetActiveTurn(thread.ID)
-			if listErr == nil && turnErr == nil && !activeTurn {
-				count := 0
-				for _, it := range items {
-					if it.Kind == "assistant_text" && it.Status == "completed" {
-						count++
-					}
-				}
-				if count >= want {
-					return
+			if listErr != nil || turnErr != nil || activeTurn {
+				return false
+			}
+			count := 0
+			for _, it := range items {
+				if it.Kind == "assistant_text" && it.Status == "completed" {
+					count++
 				}
 			}
-			time.Sleep(25 * time.Millisecond)
-		}
-		t.Fatalf("timed out waiting for %d completed assistant items with idle turn", want)
+			return count >= want
+		})
 	}
 	waitAssistantCount(1)
 
@@ -609,18 +600,14 @@ for raw in sys.stdin:
 
 	// 1. Wait until the backgrounded run_command enters ListLiveBackgroundTasks.
 	var liveTask store.Item
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the backgrounded agy run_command to enter ListLiveBackgroundTasks", func() bool {
 		rows, listErr := app.store.ListLiveBackgroundTasks(thread.ID, 0)
-		if listErr == nil && len(rows) > 0 {
-			liveTask = rows[0]
-			break
+		if listErr != nil || len(rows) == 0 {
+			return false
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	if liveTask.ID == "" {
-		t.Fatal("timed out waiting for backgrounded agy run_command to enter ListLiveBackgroundTasks")
-	}
+		liveTask = rows[0]
+		return true
+	})
 	if !liveTask.IsBackground || liveTask.Status != "running" {
 		t.Fatalf("unexpected live background task row: %+v", liveTask)
 	}
@@ -655,15 +642,14 @@ for raw in sys.stdin:
 	}
 	completionID := "complete:" + liveTask.ID
 	var comp store.Item
-	deadline = time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "the tool_completion sibling "+completionID, func() bool {
 		item, found, getErr := app.store.GetThreadItem(thread.ID, completionID)
-		if getErr == nil && found {
-			comp = item
-			break
+		if getErr != nil || !found {
+			return false
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
+		comp = item
+		return true
+	})
 	if comp.ID != completionID || comp.Kind != "tool_completion" || comp.CompletionOf != liveTask.ID || comp.Status != "completed" {
 		t.Fatalf("expected completed tool_completion sibling %q, got %+v", completionID, comp)
 	}

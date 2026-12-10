@@ -6,28 +6,32 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
 // Each write to a loop, watch or reminder outside the tray's own actions
 // tells the tray, with the row as it stands after the write.
 
-// awaitWakeChange is the first frame for id that matches, waiting up to a
-// few seconds for one.
+// awaitWakeChange is the first frame for id that matches, waiting for one.
 func awaitWakeChange(t *testing.T, rec *emitRecorder, threadID, id string, match func(ThreadWakeChange) bool) ThreadWakeChange {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var found ThreadWakeChange
+	defer func() {
+		if t.Failed() {
+			t.Logf("thread:wakes_changed frames for %s: %+v", threadID, wakeChanges(rec, threadID))
+		}
+	}()
+	waitfor.Until(t, "a matching thread:wakes_changed frame for "+id, func() bool {
 		for _, change := range wakeChanges(rec, threadID) {
 			if change.ID == id && match(change) {
-				return change
+				found = change
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no thread:wakes_changed frame for %s matched; frames: %+v", id, wakeChanges(rec, threadID))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
+	return found
 }
 
 // A run a quit cut is recorded at boot, and the tray hears the outcome.

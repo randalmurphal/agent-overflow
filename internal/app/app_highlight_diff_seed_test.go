@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/highlight"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const diffSeedTestPatch = "diff --git a/src/app.py b/src/app.py\n--- a/src/app.py\n+++ b/src/app.py\n@@ -1 +1,2 @@\n def f():\n+    pass"
@@ -59,23 +60,18 @@ func TestHighlightDiffCoordinationPersistsSnapshotsSpansAndEvent(t *testing.T) {
 	})
 	app.observeDiffPayloadPersisted(thread.ID, "payload", []string{diffSeedTestPatch}, diffSeedTestPatch)
 
-	deadline := time.Now().Add(10 * time.Second)
-	var persisted PersistedPatchSpans
-	for {
-		blob, err := app.store.GetPayloadSpans(thread.ID, "payload")
+	var blob string
+	waitfor.Until(t, "diff spans", func() bool {
+		var err error
+		blob, err = app.store.GetPayloadSpans(thread.ID, "payload")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if blob != "" {
-			if err := json.Unmarshal([]byte(blob), &persisted); err != nil {
-				t.Fatal(err)
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for diff spans")
-		}
-		time.Sleep(5 * time.Millisecond)
+		return blob != ""
+	})
+	var persisted PersistedPatchSpans
+	if err := json.Unmarshal([]byte(blob), &persisted); err != nil {
+		t.Fatal(err)
 	}
 	if persisted.Version != highlight.SchemaVersion() || len(persisted.Files) != 1 || !persisted.Files[0].Primed {
 		t.Fatalf("persisted = %+v", persisted)
@@ -84,18 +80,11 @@ func TestHighlightDiffCoordinationPersistsSnapshotsSpansAndEvent(t *testing.T) {
 	if err != nil || !found || content != "def f():\n    pass\n" {
 		t.Fatalf("snapshot = %q found=%v err=%v", content, found, err)
 	}
-	for {
+	waitfor.Until(t, "the diff seed event", func() bool {
 		mu.Lock()
-		done := len(events) == 1
-		mu.Unlock()
-		if done {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for diff seed event")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer mu.Unlock()
+		return len(events) == 1
+	})
 	mu.Lock()
 	defer mu.Unlock()
 	if len(events) != 1 || events[0].ThreadID != thread.ID || len(events[0].Files) != 1 {

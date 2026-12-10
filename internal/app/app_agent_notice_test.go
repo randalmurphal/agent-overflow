@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/agentmeta"
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
@@ -117,13 +118,7 @@ func TestAThreadSendIsAcceptedWhileItsSessionStarts(t *testing.T) {
 	thread := noticeTestThread(t, a, "notice-slow-start")
 
 	first := sendWithin(t, a, thread.ID, "deploy 1 is done", 5*time.Second)
-	deadline := time.Now().Add(5 * time.Second)
-	for starts.Load() == 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("no session start began for the first send")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "a session start for the first send", func() bool { return starts.Load() != 0 })
 	// The start is under way and holds the thread's action lock.
 	second := sendWithin(t, a, thread.ID, "deploy 2 is done", 5*time.Second)
 	if !strings.HasPrefix(first, agentSendIDRoot) || !strings.HasPrefix(second, agentSendIDRoot) || first == second {
@@ -786,9 +781,18 @@ func TestCancellingAStoppedThreadsLoopOrWatchWithdrawsItsHeldWake(t *testing.T) 
 func TestARetryForAWakeNoLongerWantedWithdrawsTheHeldWake(t *testing.T) {
 	t.Parallel()
 	a, thread := heldNoticeFixture(t, "notice-retry-refused")
-	a.agentWakes.floorOverride = 2 * time.Second
+	// A floor of an hour keeps the retry gap from passing by itself; moving
+	// the failed start back passes it.
+	a.agentWakes.floorOverride = time.Hour
 	row := holdAgentWake(t, a, thread, store.AgentWakeLoop, "board")
-	time.Sleep(a.agentWakeFloor() / 2)
+	w := &a.agentNoticeWork
+	w.mu.Lock()
+	last, failed := w.failing[thread.ID]
+	w.failing[thread.ID] = last.Add(-a.agentWakeFloor() / 2)
+	w.mu.Unlock()
+	if !failed {
+		t.Fatal("the held wake's start left no failed start to retry")
+	}
 	// The cancel lands after this fire's own check and before its retry,
 	// and the cancel's own withdrawal has not run yet.
 	if _, _, err := a.store.CancelAgentWake(thread.ID, row.Label, "", agentWakeOutcomeCancelled); err != nil {

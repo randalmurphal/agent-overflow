@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
@@ -92,18 +93,25 @@ func (f *requestFixture) mockClaudeRecordingWith(t *testing.T, reply string, ech
 func awaitSent(t *testing.T, stdinLog string, match func(string) bool) string {
 	t.Helper()
 	var sent []string
-	for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+	var found string
+	defer func() {
+		if t.Failed() {
+			t.Logf("the provider was written:\n%s", strings.Join(sent, "\n----\n"))
+		}
+	}()
+	waitfor.Until(t, "a message the provider was written to match", func() bool {
 		sent = sent[:0]
 		for _, envelope := range recordedUserEnvelopes(t, stdinLog) {
 			text, _ := envelopeText(t, envelope)
 			sent = append(sent, text)
 			if match(text) {
-				return text
+				found = text
+				return true
 			}
 		}
-	}
-	t.Fatalf("no message the provider was written matches; it was written:\n%s", strings.Join(sent, "\n----\n"))
-	return ""
+		return false
+	})
+	return found
 }
 
 // appMessageMarks are the marks the provider receives around a message the

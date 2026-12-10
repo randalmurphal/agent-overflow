@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // writeClaudeStdinCaptureBinary is a fake CLI that appends every line AO
@@ -57,7 +59,9 @@ func TestTheFixtureJoinsTheDispatchWorkerAtCleanup(t *testing.T) {
 		app.setStartSessionFn(func(string) error {
 			close(started)
 			// Long enough that an unjoined worker is still here when the
-			// subtest's cleanups have run.
+			// subtest's cleanups have run. Nothing signals that the
+			// teardown is waiting on the worker, so the window is real
+			// time.
 			time.Sleep(300 * time.Millisecond)
 			finished.Store(true)
 			return nil
@@ -89,10 +93,10 @@ func resumeFlushDispatch(app *App) { app.triageRouter().SetFlushDispatcher(app.e
 // returns the order the first line naming each one arrived in.
 func waitForStdinTexts(t *testing.T, capture string, texts ...string) []string {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	var order []string
+	waitfor.Until(t, fmt.Sprintf("the CLI to be sent all of %q", texts), func() bool {
 		raw, _ := os.ReadFile(capture)
-		var order []string
+		order = order[:0]
 		for _, line := range strings.Split(string(raw), "\n") {
 			for _, text := range texts {
 				if strings.Contains(line, text) {
@@ -100,14 +104,9 @@ func waitForStdinTexts(t *testing.T, capture string, texts ...string) []string {
 				}
 			}
 		}
-		if len(order) >= len(texts) {
-			return order
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the CLI was sent %q, want all of %q", order, texts)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return len(order) >= len(texts)
+	})
+	return order
 }
 
 // A message queued while its thread has no session is delivered: the queue

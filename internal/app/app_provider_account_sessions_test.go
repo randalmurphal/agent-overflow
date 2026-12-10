@@ -6,12 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccounts"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -151,6 +153,8 @@ func TestCodexAccountSwitchHandlesQueuedEventsBeforeDeciding(t *testing.T) {
 	// The worker is held on one event; behind it waits the turn whose
 	// command only the router will hold.
 	release := make(chan struct{})
+	releaseOnce := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(releaseOnce)
 	app.providerEvents.enqueue(thread.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) { <-release })
 	app.providerEvents.enqueue(thread.ID, provider.ProviderEvent{}, func(provider.ProviderEvent) {
 		seedSettledCodexUnifiedExecTracker(t, app, thread.ID)
@@ -158,25 +162,15 @@ func TestCodexAccountSwitchHandlesQueuedEventsBeforeDeciding(t *testing.T) {
 
 	result := make(chan error, 1)
 	go func() { result <- app.ensureProviderAccountReadyForSendLocked(thread) }()
-	queue := app.providerEvents.lookup(thread.ID)
-	deadline := time.Now().Add(10 * time.Second)
-	for waiting := false; !waiting; {
+	waitfor.Until(t, "the switch to wait for the queued events", func() bool {
 		select {
 		case err := <-result:
-			close(release)
 			t.Fatalf("the switch decided with events still queued: %v", err)
 		default:
 		}
-		if time.Now().After(deadline) {
-			close(release)
-			t.Fatal("the switch never waited for the queued events")
-		}
-		queue.mu.Lock()
-		waiting = queue.changed != nil
-		queue.mu.Unlock()
-		time.Sleep(time.Millisecond)
-	}
-	close(release)
+		return queueHasWaiter(&app.providerEvents, thread.ID)
+	})
+	releaseOnce()
 
 	if err := <-result; err == nil || !strings.Contains(err.Error(), "background work finishes") {
 		t.Fatalf("error = %v, want background-work pending message", err)
@@ -406,17 +400,19 @@ func TestFlushDispatchBatchSurvivesAccountSwitchReconnect(t *testing.T) {
 	// Verify ALL 3 queued messages were dispatched on the wire (wait briefly
 	// for the mock bash script's read loop to append the final line to logPath).
 	var wire string
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		wireBytes, err := os.ReadFile(logPath)
-		if err == nil {
-			wire = string(wireBytes)
-			if strings.Contains(wire, "queued-one") && strings.Contains(wire, "queued-two") && strings.Contains(wire, "queued-three") {
-				break
-			}
+	defer func() {
+		if t.Failed() {
+			t.Logf("wire log:\n%s", wire)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	}()
+	waitfor.Until(t, "every queued message on the wire", func() bool {
+		wireBytes, err := os.ReadFile(logPath)
+		if err != nil {
+			return false
+		}
+		wire = string(wireBytes)
+		return strings.Contains(wire, "queued-one") && strings.Contains(wire, "queued-two") && strings.Contains(wire, "queued-three")
+	})
 	for _, msg := range []string{"queued-one", "queued-two", "queued-three"} {
 		if !strings.Contains(wire, msg) {
 			t.Errorf("wire log missing dispatched queued message %q:\n%s", msg, wire)

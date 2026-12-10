@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -119,20 +120,13 @@ func startCodexSessionAndWait(t *testing.T, app *App, bus *capturedEventBus, thr
 
 func awaitSessionRef(t *testing.T, app *App, threadID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Until(t, fmt.Sprintf("thread %s session ref %q", threadID, want), func() bool {
 		thread, err := app.store.GetThread(threadID)
 		if err != nil {
 			t.Fatalf("GetThread(%s): %v", threadID, err)
 		}
-		if thread.SessionRef == want {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("thread %s session ref = %q, want %q", threadID, thread.SessionRef, want)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return thread.SessionRef == want
+	})
 }
 
 // A resumed Codex thread never shows a changed developerInstructions to the
@@ -404,10 +398,16 @@ func TestCodexInjectPrecedesASendRacingTheResume(t *testing.T) {
 			t.Logf("racing call: %v", err)
 		}
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		methods := loggedCodexMethods(t, requestLog)
-		inject, turn := -1, -1
+	var methods []string
+	inject, turn := -1, -1
+	defer func() {
+		if t.Failed() {
+			t.Logf("methods = %v", methods)
+		}
+	}()
+	waitfor.Until(t, "both an inject and a turn/start", func() bool {
+		methods = loggedCodexMethods(t, requestLog)
+		inject, turn = -1, -1
 		for i, m := range methods {
 			if m == "MOCK/inject-answered" && inject < 0 {
 				inject = i
@@ -416,16 +416,10 @@ func TestCodexInjectPrecedesASendRacingTheResume(t *testing.T) {
 				turn = i
 			}
 		}
-		if inject >= 0 && turn >= 0 {
-			if turn < inject {
-				t.Fatalf("turn/start (#%d) preceded the injection's answer (#%d): %v", turn, inject, methods)
-			}
-			t.Logf("order ok: %v", methods)
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("methods = %v, want both an inject and a turn/start", methods)
-		}
-		time.Sleep(20 * time.Millisecond)
+		return inject >= 0 && turn >= 0
+	})
+	if turn < inject {
+		t.Fatalf("turn/start (#%d) preceded the injection's answer (#%d): %v", turn, inject, methods)
 	}
+	t.Logf("order ok: %v", methods)
 }

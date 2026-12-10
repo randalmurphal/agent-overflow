@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,12 +11,23 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/engine"
 )
 
-// bootStepsHeldFor is how long a test lets a held port run before asserting
-// it has done nothing.
+// bootStepsHeldFor is how long a test lets held work run before asserting
+// it has done nothing, where the work reports no point to wait on.
 const bootStepsHeldFor = 200 * time.Millisecond
+
+// awaitBootStepWaiters waits until n calls are parked in waitForBootSteps,
+// so ports that run on their own goroutines have reached the gate, or until
+// acted reports that one went past it, which the caller's check then fails.
+func awaitBootStepWaiters(t *testing.T, a *App, n int32, acted func() bool) {
+	t.Helper()
+	waitfor.Until(t, fmt.Sprintf("%d calls held at the boot steps", n), func() bool {
+		return a.activation.bootStepWaiters.Load() == n || acted()
+	})
+}
 
 // holdBootSteps puts a the state Start leaves it in until the boot's steps
 // before clients have run, and returns the call that finishes them.
@@ -53,7 +65,10 @@ func TestWorkflowWakesWaitForTheBootStepsBeforeClients(t *testing.T) {
 
 	h.app.afterWorkflowStateEvent(engine.StateEvent{ItemID: done.ID, ProjectID: done.ProjectID, From: engine.StateRunning, To: engine.StateDone})
 	h.app.afterWorkflowStateEvent(engine.StateEvent{ItemID: question.ID, ProjectID: question.ProjectID, From: engine.StateRunning, To: engine.StateNeedsHuman})
-	time.Sleep(bootStepsHeldFor)
+	awaitBootStepWaiters(t, h.app, 2, func() bool {
+		sends, queued, _, _ := h.snapshot()
+		return len(sends) != 0 || len(queued) != 0
+	})
 	if sends, queued, _, _ := h.snapshot(); len(sends) != 0 || len(queued) != 0 {
 		t.Fatalf("before the boot steps: sends=%d queued=%d, want neither", len(sends), len(queued))
 	}
@@ -88,10 +103,11 @@ func TestWorkflowNotificationsWaitForTheBootStepsBeforeClients(t *testing.T) {
 		ItemID: item.ID, ProjectID: item.ProjectID,
 		From: engine.StateRunning, To: engine.StateNeedsHuman, Reason: engine.ReasonQuestion,
 	}))
+	awaitBootStepWaiters(t, app, 1, func() bool { return len(sender.wake) != 0 })
 	select {
 	case <-sender.wake:
 		t.Fatalf("notified before the boot steps: %+v", sender.snapshot())
-	case <-time.After(bootStepsHeldFor):
+	default:
 	}
 
 	finish()
@@ -110,7 +126,7 @@ func TestPushWaitsForTheBootStepsBeforeClients(t *testing.T) {
 	finish := holdBootSteps(t, app)
 
 	app.pushFanout(turnCompleteSend())
-	time.Sleep(bootStepsHeldFor)
+	awaitBootStepWaiters(t, app, 1, func() bool { return len(sender.messages()) != 0 })
 	if messages := sender.messages(); len(messages) != 0 {
 		t.Fatalf("pushed before the boot steps: %+v", messages)
 	}
@@ -141,12 +157,20 @@ func TestWorkflowDispositionAndDigestWaitForTheBootStepsBeforeClients(t *testing
 		_, err := app.generateWorkflowDigest(store.WorkItem{ID: "missing-run", ProjectID: "missing-project"}, WorkflowDigest{})
 		digested <- err
 	}()
+	awaitBootStepWaiters(t, app, 2, func() bool {
+		select {
+		case <-disposed:
+			return true
+		default:
+			return len(digested) != 0
+		}
+	})
 	select {
 	case <-disposed:
 		t.Fatal("auto-disposition ran before the boot steps")
 	case err := <-digested:
 		t.Fatalf("digest generation ran before the boot steps: %v", err)
-	case <-time.After(bootStepsHeldFor):
+	default:
 	}
 
 	finish()

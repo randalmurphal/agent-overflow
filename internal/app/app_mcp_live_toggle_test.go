@@ -4,6 +4,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"encoding/json"
 	"os"
@@ -344,53 +345,38 @@ done
 func readClaudeMcpToggleCapture(t *testing.T, captureDir string, deadline time.Duration) claudeControlRequestEnvelope {
 	t.Helper()
 	path := filepath.Join(captureDir, "capture.jsonl")
-	end := time.Now().Add(deadline)
-	for time.Now().Before(end) {
-		raw, err := os.ReadFile(path)
-		if err == nil && len(raw) > 0 {
-			var env claudeControlRequestEnvelope
-			if jerr := json.Unmarshal(trimToFirstLine(raw), &env); jerr != nil {
-				t.Fatalf("unmarshal capture %s: %v\n%s", path, jerr, raw)
-			}
-			return env
-		}
-		time.Sleep(20 * time.Millisecond)
+	raw := waitForFirstCapture(t, path, deadline, "an mcp_toggle capture")
+	var env claudeControlRequestEnvelope
+	if jerr := json.Unmarshal(trimToFirstLine(raw), &env); jerr != nil {
+		t.Fatalf("unmarshal capture %s: %v\n%s", path, jerr, raw)
 	}
-	t.Fatalf("no mcp_toggle capture observed at %s within %s", path, deadline)
-	return claudeControlRequestEnvelope{}
-}
-
-func waitForMcpCapture(captureDir string, window time.Duration) bool {
-	path := filepath.Join(captureDir, "capture.jsonl")
-	end := time.Now().Add(window)
-	for time.Now().Before(end) {
-		if info, err := os.Stat(path); err == nil && info.Size() > 0 {
-			return true
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	return false
+	return env
 }
 
 func readCodexReloadCapture(t *testing.T, captureDir string, deadline time.Duration) string {
 	t.Helper()
 	path := filepath.Join(captureDir, "capture.jsonl")
-	end := time.Now().Add(deadline)
-	for time.Now().Before(end) {
-		raw, err := os.ReadFile(path)
-		if err == nil && len(raw) > 0 {
-			var env struct {
-				Method string `json:"method"`
-			}
-			if jerr := json.Unmarshal(trimToFirstLine(raw), &env); jerr != nil {
-				t.Fatalf("unmarshal codex capture %s: %v\n%s", path, jerr, raw)
-			}
-			return env.Method
-		}
-		time.Sleep(20 * time.Millisecond)
+	raw := waitForFirstCapture(t, path, deadline, "a config/mcpServer/reload capture")
+	var env struct {
+		Method string `json:"method"`
 	}
-	t.Fatalf("no config/mcpServer/reload capture observed at %s within %s", path, deadline)
-	return ""
+	if jerr := json.Unmarshal(trimToFirstLine(raw), &env); jerr != nil {
+		t.Fatalf("unmarshal codex capture %s: %v\n%s", path, jerr, raw)
+	}
+	return env.Method
+}
+
+// waitForFirstCapture waits up to deadline for path to hold a captured
+// request and returns its contents.
+func waitForFirstCapture(t *testing.T, path string, deadline time.Duration, what string) []byte {
+	t.Helper()
+	var raw []byte
+	waitfor.Within(t, deadline, what+" at "+path, func() bool {
+		var err error
+		raw, err = os.ReadFile(path)
+		return err == nil && len(raw) > 0
+	})
+	return raw
 }
 
 func trimToFirstLine(raw []byte) []byte {

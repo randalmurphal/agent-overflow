@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -175,13 +176,7 @@ func TestProjectIdentityRetryStopsWithTheApp(t *testing.T) {
 		t.Fatalf("ListThreads: %v", err)
 	}
 	// The boot pass made its call; the loop now waits an hour.
-	deadline := time.Now().Add(30 * time.Second)
-	for calls.Load() < 1 {
-		if time.Now().After(deadline) {
-			t.Fatal("the boot pass made no forge call")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the boot pass's forge call", func() bool { return calls.Load() >= 1 })
 	stopped := make(chan error, 1)
 	go func() { stopped <- app.Shutdown(context.Background()) }()
 	select {

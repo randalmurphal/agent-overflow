@@ -18,6 +18,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/harness/forgefake"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // reviewSubmitCase is a PR on the fake forge with a thread whose drafts,
@@ -29,6 +30,16 @@ type reviewSubmitCase struct {
 	gate   *forgeGate
 	thread store.Thread
 	pr     gitops.PRReference
+}
+
+// waitForSecondReviewSubmit waits until a second submit of c's PR is
+// parked on the PR's lock, or (without the lock) has created a draft note
+// past the first submit's two, for the caller's assertions to report.
+func waitForSecondReviewSubmit(t *testing.T, c *reviewSubmitCase, created func() int) {
+	t.Helper()
+	waitfor.Until(t, "the second submit to wait on the lock or create a draft note", func() bool {
+		return c.app.reviewSubmitLocks().Refs(c.pr.Identity()) >= 2 || created() > 2
+	})
 }
 
 // publishRoute is the route that makes a review visible on each forge.
@@ -375,10 +386,9 @@ func TestSubmitPRReviewOverlappingSubmitsPostOnce(t *testing.T) {
 		}()
 		// The second is waiting on the first, or (without the lock) at the
 		// forge already.
-		deadline := time.Now().Add(10 * time.Second)
-		for c.app.reviewSubmitLocks().Refs(c.pr.Identity()) < 2 && c.published() == 0 && time.Now().Before(deadline) {
-			time.Sleep(5 * time.Millisecond)
-		}
+		waitfor.Until(t, "the second submit to wait on the lock or reach the forge", func() bool {
+			return c.app.reviewSubmitLocks().Refs(c.pr.Identity()) >= 2 || c.published() != 0
+		})
 		release()
 		if err := <-first; err != nil {
 			t.Fatalf("%s: first = %v", forge, err)
@@ -423,10 +433,7 @@ func TestSubmitPRReviewGitLabSubmitsOfOneMergeRequestDoNotInterleave(t *testing.
 		_, err := c.submit(c.request(false, prDraft))
 		second <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for c.app.reviewSubmitLocks().Refs(c.pr.Identity()) < 2 && created() <= 2 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitForSecondReviewSubmit(t, c, created)
 	// The first's summary and comment; the second's wait for its publish.
 	if n := created(); n != 2 {
 		t.Fatalf("%d draft notes created while the first published, want 2", n)
@@ -503,10 +510,7 @@ func TestSubmitPRReviewGitLabSpellingsOfOneMergeRequestDoNotInterleave(t *testin
 			Comments: []gitops.ReviewLineComment{{Path: "main.go", Body: "Shouted.", Line: &line, Side: "right"}}})
 		second <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for c.app.reviewSubmitLocks().Refs(c.pr.Identity()) < 2 && created() <= 2 && time.Now().Before(deadline) {
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitForSecondReviewSubmit(t, c, created)
 	if n := created(); n != 2 {
 		t.Fatalf("%d draft notes created while the first published, want 2", n)
 	}
@@ -555,10 +559,7 @@ func TestSubmitPRReviewGitLabSubmitsOfBothShapesDoNotInterleave(t *testing.T) {
 				_, err := c.submit(second)
 				secondDone <- err
 			}()
-			deadline := time.Now().Add(10 * time.Second)
-			for c.app.reviewSubmitLocks().Refs(c.pr.Identity()) < 2 && created() <= 2 && time.Now().Before(deadline) {
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitForSecondReviewSubmit(t, c, created)
 			if n := c.app.reviewSubmitLocks().Refs(c.pr.Identity()); n != 2 {
 				t.Fatalf("%d submits on the lock while the first published, want 2 (the second waiting)", n)
 			}

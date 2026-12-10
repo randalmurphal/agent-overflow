@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/triage"
 )
@@ -48,19 +49,16 @@ func seedHeldSource(t *testing.T, app *App, forks int) (string, []string) {
 // rows with it.
 func requireHolderGone(t *testing.T, app *App, holder string) {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; {
+	waitfor.Until(t, "the released holder to be deleted", func() bool {
 		_, err := app.store.GetThread(holder)
 		if errors.Is(err, store.ErrNotFound) {
-			break
+			return true
 		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("the released holder was never deleted")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return false
+	})
 	if items, err := app.store.ListItems(holder); err != nil || len(items) != 0 {
 		t.Fatalf("the deleted holder left %d rows, %v", len(items), err)
 	}
@@ -95,19 +93,12 @@ func TestHolderIsDeletedWhenItsLastForkGoes(t *testing.T) {
 	}
 	// The fork's delete released no holder: the walk it started finds
 	// none and ends.
-	for deadline := time.Now().Add(10 * time.Second); ; {
+	waitfor.Until(t, "the walk over released holders to end", func() bool {
 		p := &app.pendingThreadDeletes
 		p.mu.Lock()
-		collecting := p.collecting
-		p.mu.Unlock()
-		if !collecting {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the walk over released holders never ended")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		defer p.mu.Unlock()
+		return !p.collecting
+	})
 	if held, err := app.store.GetThread(holder); err != nil || held.Mode != threadmode.ModeHolder {
 		t.Fatalf("with a fork still reading it the holder = %+v, %v", held, err)
 	}

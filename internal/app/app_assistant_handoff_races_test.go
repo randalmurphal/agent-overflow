@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 
 	"github.com/google/uuid"
@@ -117,24 +118,16 @@ func TestAJobOverAPairedDestinationFollowsTwoHandOffs(t *testing.T) {
 	if err != nil {
 		t.Fatalf("C's cancel = %v", err)
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for !canceled.Load() && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if !canceled.Load() {
-		t.Fatalf("C's cancel did not reach the destination (receipt %s)", got.State)
-	}
+	waitfor.Until(t, "C's cancel (receipt "+got.State+") to reach the destination", canceled.Load)
 	// The watcher delivers the finished job to C once, never to A or B.
-	for i := 0; i < 50; i++ {
+	waitfor.Until(t, "the canceled job to leave running", func() bool {
 		cur, _ := source.store.GetRemoteWatch(attached.ID, job.ID)
 		if cur.Receipt.State != "" && cur.Receipt.State != "running" {
-			break
+			return true
 		}
-		if s, err := source.AgentRemoteStatus(scope(c.ID), attached.ID, job.ID); err == nil && s.State != "running" {
-			break
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		s, err := source.AgentRemoteStatus(scope(c.ID), attached.ID, job.ID)
+		return err == nil && s.State != "running"
+	})
 	for range 2 {
 		cur, _ := source.store.GetRemoteWatch(attached.ID, job.ID)
 		source.checkRemoteWatch(cur)
@@ -388,9 +381,11 @@ func assertDraftMoveFailed(t *testing.T, a *App, oldID, successorID, text string
 }
 
 // A send of the saved draft racing the handoff: the text ends in one place,
-// sent or in a composer. A send between the handoff's commit and its move of
-// the composer goes through, and leaves the move nothing to take. A send that
-// arrives after the move is refused, naming where the text went.
+// sent or in a composer. A send that ends before the handoff begins is sent.
+// A send between the handoff's commit and its move of the composer goes
+// through, and leaves the move nothing to take. A send that arrives after the
+// move is refused, naming where the text went. The other runs start the send
+// with the handoff, or as the handoff makes its successor, and race it.
 func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 	t.Parallel()
 	for run := range 10 {
@@ -402,27 +397,41 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 		}
 		var sendErr error
 		done := make(chan struct{})
-		between, late := run == 4, run >= 5
-		committed := make(chan struct{})
+		before, atSuccessor, between, late := run == 1, run == 3, run == 4, run >= 5
+		committed, successorMade, moved := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		// A handoff that returns without reaching its point, as one that
+		// fails does, lets the send go so the handoff's error is reported.
+		returned := make(chan struct{})
+		at := func(point <-chan struct{}) {
+			select {
+			case <-point:
+			case <-returned:
+			}
+		}
 		go func() {
 			defer close(done)
-			if between {
-				<-committed
-			}
-			if late {
-				// The move records the text it took (MovedDraftOf), which
-				// is what the refusal reads.
-				for {
-					if moved, _, _ := f.app.store.MovedDraftOf(f.caller.ID); moved.Content == "typed note" {
-						break
-					}
-					time.Sleep(50 * time.Microsecond)
-				}
+			switch {
+			case atSuccessor:
+				at(successorMade)
+			case between:
+				at(committed)
+			case late:
+				// The handoff ends once the composer moved and the move
+				// recorded the text it took (MovedDraftOf), which is what
+				// the refusal reads.
+				at(moved)
 			}
 			_, sendErr = f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "typed note", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "typed note"}})
 		}()
-		if run%2 == 1 {
-			time.Sleep(time.Duration(run) * 200 * time.Microsecond)
+		switch {
+		case before:
+			<-done
+		case atSuccessor:
+			made := sync.OnceFunc(func() { close(successorMade) })
+			f.app.handOffSuccessorMadeForTest = func(string, string) { made() }
+		case late:
+			ended := sync.OnceFunc(func() { close(moved) })
+			f.app.assistantHandOffEndedForTest = func(string) { ended() }
 		}
 		if between {
 			// The handoff waits, committed, for the send to end.
@@ -432,6 +441,7 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 			}
 		}
 		successor, err := f.app.handOffNowForTest(t.Context(), f.caller.ID)
+		close(returned)
 		<-done
 		if err != nil {
 			t.Fatalf("run %d: handoff: %v", run, err)
@@ -487,6 +497,11 @@ func TestSendsDuringAFailedReturnAreEachKeptOnce(t *testing.T) {
 		}
 	}
 	third := make(chan error, 1)
+	// The failed handoff's end holds in its write-back until the test has
+	// seen the third send's handoff reach the composer.
+	thirdSent, writeBack := make(chan struct{}), make(chan struct{})
+	releaseWriteBack := sync.OnceFunc(func() { close(writeBack) })
+	t.Cleanup(releaseWriteBack)
 	var once sync.Once
 	f.app.assistantHandOffEndedForTest = func(string) {
 		once.Do(func() {
@@ -494,21 +509,8 @@ func TestSendsDuringAFailedReturnAreEachKeptOnce(t *testing.T) {
 				_, err := f.app.SendMessageWithOptions(t.Context(), threadID, "third message", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "third message"}})
 				third <- err
 			}()
-			// The handoff the third send starts waits on this composer, or,
-			// were the write not under its lock, moves it first.
-			deadline := time.Now().Add(20 * time.Second)
-			for time.Now().Before(deadline) {
-				select {
-				case <-committed:
-					return
-				default:
-				}
-				if handOffRunning(f.app, agentID) && f.app.threadApplication().MutationRefs(threadID) >= 2 {
-					return
-				}
-				time.Sleep(time.Millisecond)
-			}
-			t.Error("the handoff the third send started never reached the composer")
+			close(thirdSent)
+			<-writeBack
 		})
 	}
 	// The failed handoff's end waits on the composer, and the second send
@@ -539,6 +541,18 @@ func TestSendsDuringAFailedReturnAreEachKeptOnce(t *testing.T) {
 		t.Fatal("the second send never returned: another handoff began before the failed one wrote its messages back")
 	}
 	unlock()
+	<-thirdSent
+	// The handoff the third send starts waits on this composer, or, were the
+	// write not under its lock, moves it first.
+	waitfor.Until(t, "the handoff the third send started to reach the composer", func() bool {
+		select {
+		case <-committed:
+			return true
+		default:
+		}
+		return handOffRunning(f.app, agentID) && f.app.threadApplication().MutationRefs(threadID) >= 2
+	})
+	releaseWriteBack()
 	<-ended
 	if err := <-third; !isSessionGone(err) {
 		t.Fatalf("third send = %v, want %s", err, transport.ErrCodeAssistantSessionGone)

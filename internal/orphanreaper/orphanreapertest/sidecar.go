@@ -59,9 +59,18 @@ func Require(t testing.TB, pid, parent int) {
 	if int(ppid) != parent {
 		t.Fatalf("sidecar %d parent = %d, want %d", pid, ppid, parent)
 	}
-	// Immediately after fork+Start, Linux's /proc/<pid>/cmdline can briefly
-	// read empty until execve populates argv. Retry only while empty so a
-	// non-empty mismatched command line still fails immediately.
+	// Between fork and execve, /proc/<pid>/cmdline reads empty or as the
+	// parent's own argv, which the child still holds. Retry only in those
+	// states, so any other command line without the sidecar's name still
+	// fails immediately.
+	parentProc, err := process.NewProcess(int32(parent))
+	if err != nil {
+		t.Fatalf("inspect sidecar parent %d: %v", parent, err)
+	}
+	parentArgs, err := parentProc.CmdlineSlice()
+	if err != nil {
+		t.Fatalf("read sidecar parent %d command line: %v", parent, err)
+	}
 	var args []string
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
@@ -72,7 +81,7 @@ func Require(t testing.TB, pid, parent int) {
 		if err != nil {
 			t.Fatalf("read sidecar %d command line: %v", pid, err)
 		}
-		if len(args) > 0 {
+		if len(args) > 0 && !slices.Equal(args, parentArgs) {
 			break
 		}
 		select {

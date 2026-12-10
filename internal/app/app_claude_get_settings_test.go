@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/claudecatalog"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The structured half of Claude's live-config confirmation
@@ -80,18 +81,11 @@ func seedClaudeGetSettingsThread(
 	return sess, started
 }
 
-// waitForCondition polls cond until it holds. The bound only ends a test
-// whose condition never comes; a loaded shared runner must not reach it.
+// waitForCondition polls cond until it holds, within the shared wait
+// budget.
 func waitForCondition(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
+	waitfor.Until(t, what, cond)
 }
 
 // TestEffortApplyConfirmedByGetSettings pins that the STRUCTURED read-back is

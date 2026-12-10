@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/forgeapi"
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // A merge action's success asks the PR's live pump to poll at once: the
@@ -86,10 +87,7 @@ func TestPRActionRefreshPollsInteractively(t *testing.T) {
 		app.prUpdates.wg.Wait()
 	}()
 	// The subscribe's own fetch is the person's; the ticker's are not.
-	deadline := time.Now().Add(2 * time.Second)
-	for len(recorded()) < 3 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Within(t, 2*time.Second, "three polls", func() bool { return len(recorded()) >= 3 })
 	got := recorded()
 	if len(got) < 3 || !got[0] || slices.Contains(got[1:], true) {
 		t.Fatalf("polls interactive = %v, want the subscribe's alone", got)
@@ -124,14 +122,16 @@ func TestPRActionFailureIsExplained(t *testing.T) {
 		t.Fatalf("hide the pane: %v", err)
 	}
 	// A tick in flight when the pump was parked finishes first.
-	time.Sleep(20 * time.Millisecond)
+	settlePumps(t, app)
 	before := len(script.calls())
 	_, err := app.settlePRAction(context.Background(), testPR, gitops.ActionMerge, errors.New("forge PUT merge: HTTP 418"))
 	var explained *gitops.ForgeActionError
 	if !errors.As(err, &explained) || explained.Kind != gitops.ForgeErrorForge {
 		t.Fatalf("settle = %T %v, want a forge ForgeActionError", err, err)
 	}
-	time.Sleep(20 * time.Millisecond)
+	// A refresh is a pump request, served before settlePRAction returns;
+	// settling the pump also joins one handed over later.
+	settlePumps(t, app)
 	if polls := len(script.calls()) - before; polls != 0 {
 		t.Fatalf("a failure should not poll; got %d", polls)
 	}
@@ -237,7 +237,8 @@ func TestPRActionWhoseRefreshFailedAnswersNoSequence(t *testing.T) {
 			if err := app.SetPRUpdatesActive(sub.ID, false); err != nil {
 				t.Fatalf("hide the pane: %v", err)
 			}
-			time.Sleep(20 * time.Millisecond)
+			// A tick in flight when the pump was parked finishes first.
+			settlePumps(t, app)
 			script.mu.Lock()
 			script.steps = []func() error{fails(failure)}
 			script.at = nil

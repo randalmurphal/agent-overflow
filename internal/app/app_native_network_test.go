@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/nearby"
 	"agent-overflow/internal/network"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -189,19 +190,16 @@ func startNativeScan(t *testing.T, a *App, owner context.Context) (uint64, <-cha
 	t.Helper()
 	done := make(chan []attachedbackends.DiscoveredComputer, 1)
 	go func() { done <- a.discoverNativeComputers(t.Context()) }()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	var scanID uint64
+	waitfor.Until(t, "the native scan to start", func() bool {
 		cfg, err := a.GetNativeNetworkConfig(owner)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.ScanID != 0 {
-			return cfg.ScanID, done
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatal("native scan did not start")
-	return 0, done
+		scanID = cfg.ScanID
+		return scanID != 0
+	})
+	return scanID, done
 }
 
 func TestNativeDiscoveryKeepsResultsWithTheirScanAndRetiresOnOwnerLoss(t *testing.T) {
