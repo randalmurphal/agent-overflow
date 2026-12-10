@@ -504,6 +504,35 @@ const ISSUES_LAZY_MODULES = [
   'lib/utils/ticketBranch.ts',
 ] as const;
 
+// Rule 4b2 — the Review pane's stores load on first review open, not at
+// startup. `ReviewPane.svelte` is a dynamic import in `CompanionPane.svelte`,
+// and `openReviewCompanion` (`stores/threadPaneCompanions.ts`) dynamically
+// imports `stores/reviewPane.svelte.ts`. Startup callers only need
+// `stores/reviewOpenIntent.ts` (subject derivation and pending open state).
+const REVIEW_LAZY_MODULES = [
+  'lib/stores/reviewPane.svelte.ts',
+  'lib/stores/reviewPanePinned.svelte.ts',
+  'lib/stores/reviewPaneLoad.ts',
+  'lib/stores/reviewDiffStream.ts',
+  'lib/stores/reviewDiffFiles.ts',
+  'lib/stores/reviewDiffMedia.svelte.ts',
+  'lib/stores/reviewCommentActions.svelte.ts',
+  'lib/stores/reviewCommentExtras.svelte.ts',
+  'lib/stores/reviewCommentWrites.svelte.ts',
+  'lib/stores/reviewConversationFeed.svelte.ts',
+  'lib/stores/reviewEditorPreview.svelte.ts',
+  'lib/stores/reviewForgeOps.svelte.ts',
+  'lib/stores/reviewHideResolved.svelte.ts',
+  'lib/stores/reviewPRIdentity.svelte.ts',
+  'lib/stores/reviewPRLineIndex.svelte.ts',
+  'lib/stores/reviewRangeComments.ts',
+  'lib/stores/reviewReactions.svelte.ts',
+  'lib/stores/reviewSuggestions.svelte.ts',
+  'lib/stores/prDiffReviewComments.svelte.ts',
+  'lib/stores/prManage.svelte.ts',
+  'lib/utils/reviewRows.ts',
+] as const;
+
 // Rule 4c — the ticket's parts used by few load on first use: planning
 // poker when its section opens, the link form and the Log time form when
 // they open. The ticket is its own chunk (TicketHost.svelte's dynamic
@@ -943,7 +972,10 @@ const EVENTS_ON_CALL = /\bEvents\s*\.\s*On\s*\(/;
 const SET_INTERVAL_CALL = /\bsetInterval\s*\(|\.interval\s*\(/;
 const WEIGHTED_LRU_MODULE = join(SRC_ROOT, 'lib', 'utils', 'weightedLruCache');
 const DRAFT_SOURCE_CACHE_MODULE = join(SRC_ROOT, 'lib', 'stores', 'draftSourceCache');
-const IDLE_CACHE_TRIM_MODULE = join(SRC_ROOT, 'lib', 'stores', 'idleCacheTrim');
+const IDLE_CACHE_TRIM_MODULES = new Set([
+  join(SRC_ROOT, 'lib', 'stores', 'idleCacheTrim'),
+  join(SRC_ROOT, 'lib', 'stores', 'idleCacheTrimRegistry'),
+]);
 
 // Shrink-only: components that intentionally run their own bounded interval
 // (a shared ticker or a modal/section RPC poll). Countdown and relative-time
@@ -1994,6 +2026,16 @@ describe('architecture', () => {
     ).toEqual([]);
   });
 
+  it('keeps the Review stores out of the startup graph', () => {
+    const graph = staticGraph(APP_ENTRY);
+    expect(graph.reached('lib/stores/reviewOpenIntent.ts'), 'the walk reaches the review intent leaf').toBe(true);
+    const offenders = REVIEW_LAZY_MODULES.filter(graph.reached).map(graph.chain);
+    expect(
+      offenders,
+      'A Review store is in the startup graph. Import openReviewCompanion from stores/threadPaneCompanions.ts or reviewSubjectForPane/types from stores/reviewOpenIntent.ts.',
+    ).toEqual([]);
+  });
+
   // A module's registrations into other modules are its `wire…` export
   // (utils/store.svelte.ts `store.wiring`). The startup graph's stores are
   // wired by the composition root, never as they load; a module outside it
@@ -2636,7 +2678,7 @@ describe('architecture', () => {
       const callsTrimmer = source.imports.some(
         (parsed) =>
           !parsed.typeOnly
-          && resolveLocalModule(source.file, parsed.specifier) === IDLE_CACHE_TRIM_MODULE
+          && IDLE_CACHE_TRIM_MODULES.has(resolveLocalModule(source.file, parsed.specifier) ?? '')
           && (parsed.wholeModule || parsed.names.includes('registerIdleCacheTrimmer')),
       ) && text.includes('registerIdleCacheTrimmer(');
       if (!trimmedDirectly && !callsTrimmer) {
@@ -2684,7 +2726,7 @@ describe('architecture', () => {
       const callsTrimmer = source.imports.some(
         (parsed) =>
           !parsed.typeOnly
-          && resolveLocalModule(source.file, parsed.specifier) === IDLE_CACHE_TRIM_MODULE
+          && IDLE_CACHE_TRIM_MODULES.has(resolveLocalModule(source.file, parsed.specifier) ?? '')
           && (parsed.wholeModule || parsed.names.includes('registerIdleCacheTrimmer')),
       ) && text.includes('registerIdleCacheTrimmer(');
       if (!trimmedDirectly && !callsTrimmer) {

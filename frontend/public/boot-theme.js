@@ -8,12 +8,12 @@
   whole point of that policy, and the two ways to keep an inline script under
   it both cost more than the extra request does: a hash has to track bytes the
   frontend build owns, and a nonce means assembling the header per request
-  (spec §14 forbids that outright). As a plain classic script it is
+  (spec section 14 forbids that outright). As a plain classic script it is
   parser-blocking, so it still runs before the deferred module and before
   first paint, and the preload scanner fetches it alongside the render-blocking
   stylesheets rather than after them.
 
-  It lives in public/ so Vite copies it to the bundle root verbatim — no
+  It lives in public/ so Vite copies it to the bundle root verbatim -- no
   transform, no hashed name, no module wrapper. It must NOT become a module:
   a module is deferred, and a deferred theme stamp is a theme stamp that
   paints too late to do anything.
@@ -23,7 +23,7 @@
   end of <head>, so a style block in the head would LOSE the source-order tie
   to app.css's :root and the cached palette would be ignored at exactly the
   moment it matters. A body element wins that tie by document order, with no
-  !important anywhere — and the applier then rewrites this same element by id,
+  !important anywhere, and the applier then rewrites this same element by id,
   so there is still exactly one user-theme style in the document.
 
   The storage key is pinned against lib/theme/themeApply.svelte.ts by
@@ -31,7 +31,7 @@
 
   THE CACHED CSS IS RE-VALIDATED HERE, not trusted. localStorage is
   same-origin writable, so this script is the one place in the app that takes
-  CSS text from an untrusted store and puts it in the document — without a
+  CSS text from an untrusted store and puts it in the document; without a
   check, any same-origin script execution becomes a PERSISTENT injection
   primitive that outlives the page that planted it. The serializer
   (themeResolve.ts#serializeThemeCss) emits exactly one grammar, so this

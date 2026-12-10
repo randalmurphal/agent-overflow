@@ -1,14 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { isPromoteModifier, openReviewForItem } from './reviewTrigger';
 import type { ThreadPane } from '../../stores/thread.svelte';
-import { openReviewCompanion } from '../../stores/reviewPane.svelte';
+import { openReviewCompanion } from '../../stores/threadPaneCompanions';
 import type { Thread } from '../../types/models';
 
 // `reviewSubjectForPane` is the real thing: it IS the derivation under test
 // here — what the trigger hands the companion — so mocking it would assert
 // nothing. Only the companion open is stubbed.
-vi.mock('../../stores/reviewPane.svelte', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../stores/reviewPane.svelte')>()),
+vi.mock('../../stores/threadPaneCompanions', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../stores/threadPaneCompanions')>()),
   openReviewCompanion: vi.fn(async () => null),
 }));
 

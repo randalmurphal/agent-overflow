@@ -73,7 +73,7 @@ import { cycleMode } from '../utils/modeCycle';
 import { isScratchThreadMode } from '../utils/threadModes';
 import { reportNonBenignInterruptError, runInterrupt } from './threadInterrupt.svelte';
 import { getSettings, updateSetting } from './settings.svelte';
-import { openReviewCompanion, reviewSubjectForPane } from './reviewPane.svelte';
+import { openReviewCompanion, reviewSubjectForPane } from './threadPaneCompanions';
 import { requestThreadActionConfirmation } from './threadActionConfirmations.svelte';
 import {
   clearSidebarCursor,

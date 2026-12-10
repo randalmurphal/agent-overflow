@@ -16,12 +16,11 @@ import {
   __setRelocationBudgetForTest,
   disposeReviewStateForPane,
   PROGRESS_PUBLISH_MS,
-  openReviewCompanion,
-  reviewSubjectForPane,
   reviewStateForPane,
   type ConversationFeedItem,
   type ReviewSubject,
 } from './reviewPane.svelte';
+import { openReviewCompanion, reviewSubjectForPane } from './threadPaneCompanions';
 import {
   COLLAPSE_ROW_LIMIT,
   draftAnchorExists,

@@ -3,7 +3,7 @@
 // (ChatHeaderMenu).
 
 import { isCompanionOpen, toggleCompanion } from '../../stores/companionPanes.svelte';
-import { openReviewCompanion, reviewSubjectForPane } from '../../stores/reviewPane.svelte';
+import { openReviewCompanion, reviewSubjectForPane } from '../../stores/threadPaneCompanions';
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { addToast } from '../../stores/toast.svelte';
 import { threadScopeGrant } from '../../transport/entityScopes';

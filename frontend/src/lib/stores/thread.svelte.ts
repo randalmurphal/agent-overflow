@@ -74,7 +74,7 @@ import { createThreadDraftPlaceholder } from './threadDraftPlaceholder.svelte';
 import { createThreadPaneErrors } from './threadPaneErrors.svelte';
 import { createThreadPaneScroll } from './threadPaneScroll.svelte';
 import { createThreadPaneCompanions } from './threadPaneCompanions';
-import { reviewSubjectForPane } from './reviewPane.svelte';
+import { reviewSubjectForPane } from './reviewOpenIntent';
 import { createThreadPaneTurns } from './threadPaneTurns.svelte';
 import {
   normalizeContextWindowForThread,
