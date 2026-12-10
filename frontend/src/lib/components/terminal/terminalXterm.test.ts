@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
   class FakeWebglAddon {
     textureAtlas: HTMLCanvasElement | undefined;
     contextLossListeners: Array<() => void> = [];
+    changeAtlasListeners: Array<(canvas: HTMLCanvasElement) => void> = [];
     addAtlasListeners: Array<(canvas: HTMLCanvasElement) => void> = [];
     removeAtlasListeners: Array<(canvas: HTMLCanvasElement) => void> = [];
     disposed = false;
@@ -61,6 +62,10 @@ const mocks = vi.hoisted(() => {
       this.contextLossListeners.push(listener);
       return { dispose: () => {} };
     }
+    onChangeTextureAtlas(listener: (canvas: HTMLCanvasElement) => void): { dispose(): void } {
+      this.changeAtlasListeners.push(listener);
+      return { dispose: () => {} };
+    }
     onAddTextureAtlasCanvas(listener: (canvas: HTMLCanvasElement) => void): { dispose(): void } {
       this.addAtlasListeners.push(listener);
       return { dispose: () => {} };
@@ -68,6 +73,13 @@ const mocks = vi.hoisted(() => {
     onRemoveTextureAtlasCanvas(listener: (canvas: HTMLCanvasElement) => void): { dispose(): void } {
       this.removeAtlasListeners.push(listener);
       return { dispose: () => {} };
+    }
+    fireChangeTextureAtlas(canvas: HTMLCanvasElement): void {
+      this.textureAtlas = canvas;
+      for (const listener of Array.from(this.changeAtlasListeners)) listener(canvas);
+    }
+    fireAddTextureAtlasCanvas(canvas: HTMLCanvasElement): void {
+      for (const listener of Array.from(this.addAtlasListeners)) listener(canvas);
     }
     fireContextLoss(): void {
       for (const listener of Array.from(this.contextLossListeners)) listener();
@@ -294,25 +306,77 @@ describe('buildTerminal WebGL2 release, restore, atlas refcounting and visibilit
     mount.remove();
   });
 
-  it('only zeroes a shared TextureAtlas canvas after the last terminal using it releases WebGL', () => {
-    const shared = document.createElement('canvas');
-    shared.width = 512;
-    shared.height = 512;
-    mocks.setSharedAtlasCanvas(shared);
+  it('preserves shared multi-page TextureAtlas canvases until the last WebGL terminal releases', () => {
+    const page0 = document.createElement('canvas');
+    page0.width = 512;
+    page0.height = 512;
+    const page1 = document.createElement('canvas');
+    page1.width = 512;
+    page1.height = 512;
+    mocks.setSharedAtlasCanvas(page0);
 
     const a = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    // Page 1 is added while only terminal A is open; xterm never replays
+    // onAddTextureAtlasCanvas(page1) to terminal B when B joins the shared atlas.
+    mocks.webglInstances[0]!.fireAddTextureAtlasCanvas(page1);
     const b = buildTerminal(document.createElement('div'), { onInput: () => {} });
 
     a.releaseWebgl();
-    expect(shared.width).toBe(512);
-    expect(shared.height).toBe(512);
+    expect(page0.width).toBe(512);
+    expect(page0.height).toBe(512);
+    expect(page1.width).toBe(512);
+    expect(page1.height).toBe(512);
 
     b.releaseWebgl();
-    expect(shared.width).toBe(0);
-    expect(shared.height).toBe(0);
+    expect(page0.width).toBe(0);
+    expect(page0.height).toBe(0);
+    expect(page1.width).toBe(0);
+    expect(page1.height).toBe(0);
 
     a.dispose();
     b.dispose();
+  });
+
+  it('tracks onChangeTextureAtlas swaps without zeroing an atlas while another terminal has WebGL', () => {
+    const oldPage0 = document.createElement('canvas');
+    oldPage0.width = 512;
+    oldPage0.height = 512;
+    const oldPage1 = document.createElement('canvas');
+    oldPage1.width = 512;
+    oldPage1.height = 512;
+    const newPage0 = document.createElement('canvas');
+    newPage0.width = 512;
+    newPage0.height = 512;
+    mocks.setSharedAtlasCanvas(oldPage0);
+
+    // Sole terminal: atlas swap immediately zeroes replaced pages.
+    const sole = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    mocks.webglInstances[0]!.fireAddTextureAtlasCanvas(oldPage1);
+    mocks.webglInstances[0]!.fireChangeTextureAtlas(newPage0);
+    expect(oldPage0.width).toBe(0);
+    expect(oldPage1.width).toBe(0);
+    expect(newPage0.width).toBe(512);
+    sole.dispose();
+    expect(newPage0.width).toBe(0);
+
+    // Two live terminals: swapping atlas on A does not corrupt B's old atlas.
+    const sharedOld = document.createElement('canvas');
+    sharedOld.width = 512;
+    sharedOld.height = 512;
+    const nextA = document.createElement('canvas');
+    nextA.width = 512;
+    nextA.height = 512;
+    mocks.setSharedAtlasCanvas(sharedOld);
+    const a = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    const b = buildTerminal(document.createElement('div'), { onInput: () => {} });
+    mocks.webglInstances.at(-2)!.fireChangeTextureAtlas(nextA);
+    expect(sharedOld.width).toBe(512);
+    expect(nextA.width).toBe(512);
+    a.dispose();
+    expect(sharedOld.width).toBe(512);
+    b.dispose();
+    expect(sharedOld.width).toBe(0);
+    expect(nextA.width).toBe(0);
   });
 
   it('releases WebGL2 when the page hides and restores it when the page becomes visible again', () => {

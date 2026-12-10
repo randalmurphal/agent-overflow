@@ -396,13 +396,11 @@
 <LazyOverlay
   load={() => import('./CommitDialog.svelte')}
   active={showCommit}
-  keepMounted
   props={{ pane, open: showCommit, onClose: handleCommitClose }}
 />
 
 <LazyOverlay
   load={() => import('./CreatePRDialog.svelte')}
   active={showCreatePR}
-  keepMounted
   props={{ pane, open: showCreatePR, onClose: handleCreatePRClose }}
 />

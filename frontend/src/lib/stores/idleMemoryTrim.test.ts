@@ -349,7 +349,7 @@ describe('idleMemoryTrim', () => {
       }
     });
 
-    it('enforces LOCAL_TRIM_MAX_WAIT_MS under continuous pointermove input without issuing the forced GC RPC', async () => {
+    it('does not trigger max-wait trim under continuous non-streaming pointermove input', async () => {
       const modes: string[] = [];
       const unregister = registerIdleCacheTrimmer((mode) => {
         modes.push(mode);
@@ -360,14 +360,49 @@ describe('idleMemoryTrim', () => {
         expect(modes).toEqual(['idle']);
         expect(trimCalls()).toBe(1);
 
-        // User continuously moves pointer every check interval past max-wait:
-        // local cold caches still trim on the ceiling, with zero GC RPC stalls.
+        // Continuous pointermove without any streamed frames waits for input quiet.
         for (let elapsed = 0; elapsed < LOCAL_TRIM_MAX_WAIT_MS + 2 * IDLE_TRIM_CHECK_MS; elapsed += IDLE_TRIM_CHECK_MS) {
+          window.dispatchEvent(new Event('pointermove'));
+          await vi.advanceTimersByTimeAsync(IDLE_TRIM_CHECK_MS);
+        }
+        expect(modes).toEqual(['idle']);
+        expect(trimCalls()).toBe(1);
+
+        // Once sustained streaming ALSO runs under continuous pointermove, max-wait trims.
+        for (let elapsed = 0; elapsed < LOCAL_TRIM_MAX_WAIT_MS + 2 * IDLE_TRIM_CHECK_MS; elapsed += IDLE_TRIM_CHECK_MS) {
+          noteCacheActivity();
           window.dispatchEvent(new Event('pointermove'));
           await vi.advanceTimersByTimeAsync(IDLE_TRIM_CHECK_MS);
         }
         expect(modes).toEqual(['idle', 'idle']);
         expect(trimCalls()).toBe(1);
+      } finally {
+        unregister();
+      }
+    });
+
+    it('bypasses LOCAL_TRIM_COOLDOWN_MS so a GC request always releases caches right ahead of it', async () => {
+      const order: string[] = [];
+      setBindingMock('RequestWebviewMemoryTrim', () => {
+        order.push('rpc');
+        return Promise.resolve('requested');
+      });
+      const unregister = registerIdleCacheTrimmer(() => {
+        order.push('trim');
+      });
+      try {
+        stop = startIdleMemoryTrim();
+        await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
+        expect(order).toEqual(['trim', 'rpc']);
+
+        // Stream 275s (t=15s -> 290s): max-wait trims land at t=140s and t=265s.
+        await stream(275_000);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'trim']);
+        // Turn stops at t=290s; 25s later (t=315s), the 300s GC floor is reached
+        // while only 50s (< LOCAL_TRIM_COOLDOWN_MS) have elapsed since the t=265s
+        // max-wait trim. The GC leg still releases cold caches right before the RPC.
+        await vi.advanceTimersByTimeAsync(25_000);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'trim', 'trim', 'rpc']);
       } finally {
         unregister();
       }
@@ -462,29 +497,23 @@ describe('idleMemoryTrim', () => {
         expect(order).toEqual(['trim', 'rpc']);
 
         // A turn streams past the request floor: no GC request mid-stream,
-        // while the max-wait ceiling trims cold caches periodically.
+        // while the max-wait ceiling trims cold caches twice at 120s intervals.
         await stream(IDLE_TRIM_REATTEMPT_MS + IDLE_TRIM_CHECK_MS);
-        expect(order.filter((e) => e === 'rpc')).toHaveLength(1);
-        expect(order.filter((e) => e === 'trim').length).toBeGreaterThanOrEqual(2);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'trim']);
 
         // The turn ends: the request lands in the first window the input
         // threshold calls quiet, well inside the half-minute release gate,
         // with a fresh cache release ahead of it.
-        const trimsBeforeEnd = order.filter((e) => e === 'trim').length;
         await vi.advanceTimersByTimeAsync(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS);
-        expect(order.at(-2)).toBe('trim');
-        expect(order.at(-1)).toBe('rpc');
-        expect(order.filter((e) => e === 'trim')).toHaveLength(trimsBeforeEnd + 1);
-        expect(order.filter((e) => e === 'rpc')).toHaveLength(2);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'trim', 'trim', 'rpc']);
         expect(IDLE_TRIM_THRESHOLD_MS + IDLE_TRIM_CHECK_MS).toBeLessThan(LOCAL_TRIM_ACTIVITY_QUIET_MS);
 
         // The request keeps its five-minute floor while the release, with
         // nothing new to release, stays put.
-        const countAfterSecond = order.length;
         await vi.advanceTimersByTimeAsync(IDLE_TRIM_REATTEMPT_MS - 2 * IDLE_TRIM_CHECK_MS);
-        expect(order).toHaveLength(countAfterSecond);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'trim', 'trim', 'rpc']);
         await vi.advanceTimersByTimeAsync(2 * IDLE_TRIM_CHECK_MS);
-        expect(order.slice(countAfterSecond)).toEqual(['rpc']);
+        expect(order).toEqual(['trim', 'rpc', 'trim', 'trim', 'trim', 'rpc', 'rpc']);
       } finally {
         unregister();
       }

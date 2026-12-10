@@ -550,8 +550,8 @@
         const threadID = handle.tabs.find((t) => t.terminalID === terminalID)?.summary.threadID ?? '';
         const backend = terminalBackend(terminalID) ?? threadMachine(threadID, null);
         activeBuilt.term.clearSelection();
-        // Release WebGL2 BEFORE detaching so WebKit's reshape(0, 0) runs while
-        // the canvas is still attached to the document tree.
+        // Release WebGL2 before detaching the host so canvas zeroing runs
+        // while the GL context is still valid.
         activeBuilt.releaseWebgl();
         activeBuilt.detachMount();
         parkWarmTerminal({ terminalID, handle, paneId, backend, built: activeBuilt });

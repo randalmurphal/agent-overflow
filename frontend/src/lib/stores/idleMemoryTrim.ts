@@ -87,10 +87,10 @@ export const LOCAL_TRIM_COOLDOWN_MS = 60_000;
 export const LOCAL_TRIM_ACTIVITY_QUIET_MS = 30_000;
 
 /** Maximum time cold frontend caches may stay un-trimmed under sustained
- * streaming or continuous pointer/keyboard input. Once this ceiling elapses
- * since the first dirty activity after the last local trim, cold caches trim
- * without waiting for input/frame quiet (and without issuing the forced GC
- * RPC, so active interaction and streaming never see a GC stall). */
+ * streaming. Once this ceiling elapses since the first streamed frame after
+ * the last local trim, cold caches trim without waiting for frame/input quiet
+ * (and without issuing the forced GC RPC, so active streaming never sees a GC
+ * stall). Normal non-streaming interaction still waits for an input-quiet pause. */
 export const LOCAL_TRIM_MAX_WAIT_MS = 120_000;
 
 /** How often idleness is re-evaluated. Must stay below the threshold or
@@ -154,9 +154,9 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
   let lastLocalTrimAt = 0;
   let retryAfterAt = 0;
   let inFlight = false;
-  // When dirty cache activity (boot render, input, or streamed frames) first
-  // occurred since the last local cache trim; 0 when already clean.
-  let dirtySinceAt = lastInputAt;
+  // When streamed frame activity first arrived since the last local cache
+  // trim; 0 when no streamed frames have landed since the last trim.
+  let streamDirtySinceAt = 0;
   // When the backend last ACCEPTED a trim from this page. The input fact
   // sent with each request — "did input land after that" — is this side's
   // half of the backend's activity gate: with no input here and no provider
@@ -171,9 +171,7 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
   let lastActivityAt = 0;
 
   const onInput = () => {
-    const now = Date.now();
-    lastInputAt = now;
-    if (dirtySinceAt === 0) dirtySinceAt = now;
+    lastInputAt = Date.now();
   };
   for (const name of INPUT_EVENTS) {
     life.listen(window, name, onInput, INPUT_LISTENER_OPTIONS);
@@ -181,21 +179,26 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
 
   const activityQuiet = (now: number): boolean =>
     now - lastActivityAt >= LOCAL_TRIM_ACTIVITY_QUIET_MS;
+  // Whether any new input or streamed frame landed since the last local trim
+  // (or no local trim has run yet). Checked without the cooldown when a GC
+  // request is about to fire so Windows GC always has a fresh release ahead of it.
+  const localTrimHasWork = (): boolean =>
+    lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt || lastActivityAt >= lastLocalTrimAt;
   // Local cache trims are gated on input or streamed frames since the last
   // LOCAL trim (not backend acceptance), so long active turns returning
   // skipped-active-turn and overnight idle never repeat cache trimmers
   // with nothing new to release.
   const localTrimPending = (now: number): boolean =>
-    (lastLocalTrimAt === 0 || lastInputAt >= lastLocalTrimAt || lastActivityAt >= lastLocalTrimAt)
-    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
+    localTrimHasWork() && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
   const localTrimDue = (now: number): boolean => localTrimPending(now) && activityQuiet(now);
-  // Sustained streaming or continuous input cannot starve cold-cache eviction
-  // past LOCAL_TRIM_MAX_WAIT_MS.
+  // Sustained streaming cannot starve cold-cache eviction past
+  // LOCAL_TRIM_MAX_WAIT_MS (even if the user is also moving the pointer).
   const localTrimOverdue = (now: number): boolean =>
     gc.state !== 'pending'
-    && localTrimPending(now)
-    && dirtySinceAt > 0
-    && now - dirtySinceAt >= LOCAL_TRIM_MAX_WAIT_MS;
+    && lastActivityAt >= lastLocalTrimAt
+    && streamDirtySinceAt > 0
+    && now - streamDirtySinceAt >= LOCAL_TRIM_MAX_WAIT_MS
+    && now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS;
   // Frames quiet for the input threshold, as input is: the GC lands in the
   // first quiet window after a turn, not half a minute later.
   const requestDue = (now: number): boolean =>
@@ -214,7 +217,7 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
       seenActivity = activity;
       const now = Date.now();
       lastActivityAt = now;
-      if (dirtySinceAt === 0) dirtySinceAt = now;
+      if (streamDirtySinceAt === 0) streamDirtySinceAt = now;
     }
     if (document.hidden || inFlight) return;
     let now = Date.now();
@@ -238,7 +241,7 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
       if (localTrimOverdue(now)) {
         trimColdCaches(draining ? 'busy' : 'idle');
         lastLocalTrimAt = now;
-        dirtySinceAt = 0;
+        streamDirtySinceAt = 0;
       }
       return;
     }
@@ -246,11 +249,14 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
     // the objects are already unreachable when the backend emits webview:trim
     // -> CDP HeapProfiler.collectGarbage (and a late RPC reply can never run
     // cache trimmers after input resumes or the lifetime is disposed).
+    // When `request` is due, bypass `LOCAL_TRIM_COOLDOWN_MS` so Windows GC
+    // always gets a fresh release right ahead of it even if a max-wait trim
+    // ran less than a minute earlier.
     const request = requestDue(now);
-    if (localTrimPending(now) && (request || activityQuiet(now))) {
+    if (localTrimHasWork() && (request || (now - lastLocalTrimAt >= LOCAL_TRIM_COOLDOWN_MS && activityQuiet(now)))) {
       trimColdCaches('idle');
       lastLocalTrimAt = now;
-      dirtySinceAt = 0;
+      streamDirtySinceAt = 0;
     }
     if (!request) return;
     inFlight = true;

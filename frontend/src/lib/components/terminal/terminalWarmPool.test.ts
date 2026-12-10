@@ -74,6 +74,15 @@ describe('terminalWarmPool', () => {
       expect(takeWarmTerminal(handle, 'term-lost')).toBeNull();
       expect(lost.dispose).toHaveBeenCalledOnce();
       expect(vi.getTimerCount()).toBe(0);
+
+      // Parked xterm keeps scrollback across a 60s collapse and evicts at 120s.
+      const aged = fakeBuilt(true);
+      parkWarmTerminal({ terminalID: 'term-aged', handle, paneId: 'main', backend: 'home', built: aged.built });
+      vi.advanceTimersByTime(60_000);
+      expect(aged.dispose).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(60_000);
+      expect(aged.dispose).toHaveBeenCalledOnce();
+      expect(takeWarmTerminal(handle, 'term-aged')).toBeNull();
     } finally {
       vi.useRealTimers();
     }

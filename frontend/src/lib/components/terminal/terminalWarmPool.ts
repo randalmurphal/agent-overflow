@@ -38,7 +38,7 @@ const MAX_WARM_TERMINALS = 2;
  * ring stay alive independently and parked xterms still hold scrollback +
  * MediaQueryList listeners. */
 const IDLE_WARM_TERMINALS = 0;
-const IDLE_EVICT_MS = 30_000;
+const IDLE_EVICT_MS = 120_000;
 
 const store = createStore();
 const pool = store.collection(new Map<string, StoredWarmTerminal>());
