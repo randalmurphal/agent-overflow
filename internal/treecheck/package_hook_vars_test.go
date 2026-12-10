@@ -47,22 +47,24 @@ func packageHookVarsCheck() goFileCheck {
 // packageHookVars collects, per package directory, what decides whether a
 // package-level variable holds a function: the package's top-level
 // functions and function types, the candidate variables of its production
-// files, and assignments to them anywhere in the package, its tests
-// included. The tree is parsed without type information, so a variable
-// initialized from another package's identifier counts when that
-// identifier is a function of a package in this module, or when the
-// package assigns the variable a function.
+// files, and assignments to them anywhere in the tree, tests included: a
+// bare name in its own package, pkg.Name from any other. The tree is
+// parsed without type information, so a variable initialized from another
+// package's identifier counts when that identifier is a function of a
+// package in this module, or when some file assigns the variable a
+// function.
 type packageHookVars struct {
-	funcs     map[string]map[string]bool // dir -> top-level function names
-	funcTypes map[string]map[string]bool // dir -> names of `type T func(...)`
+	funcs     map[string]map[string]bool // scope -> top-level function names
+	funcTypes map[string]map[string]bool // scope -> names of `type T func(...)`
 	vars      []hookVarCandidate
 	assigned  map[string][]hookAssign // dir + " " + name -> what is assigned to it
 }
 
 // hookAssign is one right-hand side assigned to a package-level name, with
-// the imports of the file the assignment is in.
+// the scope (funcs key) and imports of the file the assignment is in.
 type hookAssign struct {
 	rhs     ast.Expr
+	scope   string
 	imports map[string]string
 }
 
@@ -88,10 +90,18 @@ func newPackageHookVars() *packageHookVars {
 }
 
 func (h *packageHookVars) visit(file string, f *ast.File) {
-	if strings.Contains(file, "/testdata/") || strings.HasSuffix(f.Name.Name, "_test") {
+	if strings.Contains(file, "/testdata/") {
 		return
 	}
 	dir := path.Dir(file)
+	// An external test package shares its directory but not its scope: its
+	// functions and bare names are its own, and it reaches the package
+	// under test only through pkg.Name.
+	scope := dir
+	external := strings.HasSuffix(f.Name.Name, "_test")
+	if external {
+		scope = dir + " (external test)"
+	}
 	isTest := strings.HasSuffix(file, "_test.go")
 	imports := map[string]string{}
 	for _, spec := range f.Imports {
@@ -103,17 +113,17 @@ func (h *packageHookVars) visit(file string, f *ast.File) {
 		switch decl := decl.(type) {
 		case *ast.FuncDecl:
 			if decl.Recv == nil {
-				setIn(h.funcs, dir, decl.Name.Name)
+				setIn(h.funcs, scope, decl.Name.Name)
 			}
 		case *ast.GenDecl:
 			for _, spec := range decl.Specs {
 				switch spec := spec.(type) {
 				case *ast.TypeSpec:
 					if _, ok := spec.Type.(*ast.FuncType); ok {
-						setIn(h.funcTypes, dir, spec.Name.Name)
+						setIn(h.funcTypes, scope, spec.Name.Name)
 					}
 				case *ast.ValueSpec:
-					if decl.Tok == token.VAR && !isTest {
+					if decl.Tok == token.VAR && !isTest && !external {
 						h.addVars(file, dir, spec, imports)
 					}
 				}
@@ -126,10 +136,24 @@ func (h *packageHookVars) visit(file string, f *ast.File) {
 			return true
 		}
 		for i, lhs := range assign.Lhs {
-			if id, ok := lhs.(*ast.Ident); ok {
-				key := dir + " " + id.Name
-				h.assigned[key] = append(h.assigned[key], hookAssign{assign.Rhs[i], imports})
+			var key string
+			switch lhs := lhs.(type) {
+			case *ast.Ident:
+				key = scope + " " + lhs.Name
+			case *ast.SelectorExpr:
+				pkg, ok := lhs.X.(*ast.Ident)
+				if !ok {
+					continue
+				}
+				importPath, ok := imports[pkg.Name]
+				if !ok || !strings.HasPrefix(importPath, modulePrefix) {
+					continue
+				}
+				key = strings.TrimPrefix(importPath, modulePrefix) + " " + lhs.Sel.Name
+			default:
+				continue
 			}
+			h.assigned[key] = append(h.assigned[key], hookAssign{assign.Rhs[i], scope, imports})
 		}
 		return true
 	})
@@ -190,7 +214,7 @@ func (h *packageHookVars) isFunc(c hookVarCandidate) bool {
 		case *ast.FuncLit:
 			return true
 		case *ast.Ident, *ast.SelectorExpr:
-			if h.namesFunc(c.dir, rhs, assign.imports) {
+			if h.namesFunc(assign.scope, rhs, assign.imports) {
 				return true
 			}
 		}
@@ -261,6 +285,30 @@ func TestPackageHookVarsClassification(t *testing.T) {
 			"internal/p/p.go":      `package p; import "os"; var hook = os.UserHomeDir`,
 			"internal/p/p_test.go": `package p; func fake() (string, error) { return "", nil }; func f() { hook = fake }`,
 		}, []string{"internal/p/p.go:hook"}},
+		{"outside function another package's test swaps", map[string]string{
+			"internal/nearby/types.go": `package nearby; import "net"; var Interfaces = net.Interfaces`,
+			"internal/app/app_test.go": `package app; import ("net"; "agent-overflow/internal/nearby"); func f() { nearby.Interfaces = func() ([]net.Interface, error) { return nil, nil } }`,
+		}, []string{"internal/nearby/types.go:Interfaces"}},
+		{"outside function another package's test swaps through an alias", map[string]string{
+			"internal/nearby/types.go": `package nearby; import "net"; var Interfaces = net.Interfaces`,
+			"internal/app/app_test.go": `package app; import ("net"; nb "agent-overflow/internal/nearby"); func fake() ([]net.Interface, error) { return nil, nil }; func f() { nb.Interfaces = fake }`,
+		}, []string{"internal/nearby/types.go:Interfaces"}},
+		{"outside function its external test package swaps", map[string]string{
+			"internal/nearby/types.go":      `package nearby; import "net"; var Interfaces = net.Interfaces`,
+			"internal/nearby/types_test.go": `package nearby_test; import ("net"; "agent-overflow/internal/nearby"); func f() { nearby.Interfaces = func() ([]net.Interface, error) { return nil, nil } }`,
+		}, []string{"internal/nearby/types.go:Interfaces"}},
+		{"another package's value swapped", map[string]string{
+			"internal/q/q.go":      `package q; import "time"; var Wait = time.Second`,
+			"internal/p/p_test.go": `package p; import ("time"; "agent-overflow/internal/q"); func f() { q.Wait = time.Millisecond }`,
+		}, nil},
+		{"same name in another package", map[string]string{
+			"internal/nearby/types.go": `package nearby; import "net"; var Interfaces = net.Interfaces`,
+			"internal/app/app_test.go": `package app; func f() { Interfaces = func() {} }`,
+		}, nil},
+		{"external test's own variable of the same name", map[string]string{
+			"internal/p/p.go":      `package p; import "os"; var hook = os.UserHomeDir`,
+			"internal/p/p_test.go": `package p_test; var hook func(); func f() { hook = func() {} }`,
+		}, nil},
 		{"outside value", map[string]string{
 			"internal/p/p.go":      `package p; import "time"; var wait = time.Second`,
 			"internal/p/p_test.go": `package p; import "time"; func f() { wait = time.Millisecond }`,
@@ -348,6 +396,7 @@ var packageHookVarsAllowed = map[string]bool{
 	"internal/harness/instanceinfo/process_unix.go:readStatFile":                   true,
 	"internal/memory/facts.go:openFolder":                                          true,
 	"internal/memory/facts.go:openFolderIn":                                        true,
+	"internal/nearby/types.go:Interfaces":                                          true,
 	"internal/netisolate/tempdir_linux.go:readMemoryLimits":                        true,
 	"internal/netisolate/tempdir_linux.go:reservationsDir":                         true,
 	"internal/network/network.go:InterfaceAddrs":                                   true,
