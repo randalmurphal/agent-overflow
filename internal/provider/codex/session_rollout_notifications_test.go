@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -153,8 +154,7 @@ func TestReadRolloutAppendStartsAfterExistingHistory(t *testing.T) {
 		t.Fatalf("open append: %v", err)
 	}
 	if _, err := file.Write(fresh); err != nil {
-		file.Close()
-		t.Fatalf("append rollout: %v", err)
+		t.Fatalf("append rollout: %v", errors.Join(err, file.Close()))
 	}
 	if err := file.Close(); err != nil {
 		t.Fatalf("close rollout: %v", err)
@@ -547,8 +547,7 @@ func appendRolloutBytes(t *testing.T, path string, data []byte) {
 		t.Fatalf("open rollout for append: %v", err)
 	}
 	if _, err := file.Write(data); err != nil {
-		file.Close()
-		t.Fatalf("append rollout: %v", err)
+		t.Fatalf("append rollout: %v", errors.Join(err, file.Close()))
 	}
 	if err := file.Close(); err != nil {
 		t.Fatalf("close rollout: %v", err)

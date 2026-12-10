@@ -50,7 +50,7 @@ func TestGoalChainRendersRootFirstAndNamesWhoseGoalEachIs(t *testing.T) {
 	root := strings.Index(block, "port the renderer")
 	middle := strings.Index(block, "port the effects layer")
 	lane := strings.Index(block, "port effects/blur.go")
-	if root < 0 || !(root < middle && middle < lane) {
+	if root < 0 || root >= middle || middle >= lane {
 		t.Fatalf("chain is not rendered root-first:\n%s", block)
 	}
 	for _, want := range []string{

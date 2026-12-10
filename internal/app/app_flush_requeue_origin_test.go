@@ -124,7 +124,9 @@ func TestAPreInitDeathRequeuesAnAgentsMessageAsTheAgents(t *testing.T) {
 		t.Fatalf("close store: %v", err)
 	}
 
-	app.teardownDeadPreInitSession(thread.ID, "preinit-tok")
+	if err := app.teardownDeadPreInitSession(thread.ID, "preinit-tok"); err != nil {
+		t.Fatalf("teardownDeadPreInitSession: %v", err)
+	}
 
 	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
 	if len(requeued) != 1 {

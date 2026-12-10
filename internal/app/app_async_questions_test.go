@@ -83,7 +83,7 @@ func TestAsyncAnswerSessionDeathRetainsRecoveryAfterStateWriteFailure(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer closeChecked(t, "sqlite db", db)
 	if _, err := db.Exec(`CREATE TRIGGER reject_question_restore BEFORE UPDATE OF state ON async_questions WHEN NEW.state='restored' BEGIN SELECT RAISE(ABORT,'injected restoration failure'); END`); err != nil {
 		t.Fatal(err)
 	}

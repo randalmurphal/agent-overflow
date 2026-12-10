@@ -837,7 +837,7 @@ func TestReconcileCodexOnStart_IdempotentAcrossRepeatedStarts(t *testing.T) {
 	if idx < 0 {
 		t.Fatalf("final summary missing suffix: %q", final.Summary)
 	}
-	if strings.Index(final.Summary[idx+len(suffix):], suffix) >= 0 {
+	if strings.Contains(final.Summary[idx+len(suffix):], suffix) {
 		t.Fatalf("final summary accumulated duplicate suffix: %q", final.Summary)
 	}
 }

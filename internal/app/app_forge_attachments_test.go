@@ -117,7 +117,7 @@ func TestFetchForgeAttachmentRoundTripsOverHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatalf("download: %v", err)
 	}
-	defer resp.Body.Close()
+	defer closeChecked(t, "download response body", resp.Body)
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, want 200", resp.StatusCode)
 	}

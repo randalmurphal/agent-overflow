@@ -527,9 +527,8 @@ func TestReconcileProjectWorktreesMovesLiveTranscriptAfterTheStop(t *testing.T) 
 		if err != nil {
 			return err
 		}
-		defer file.Close()
 		_, err = file.WriteString("{\"type\":\"cost-state\"}\n")
-		return err
+		return errors.Join(err, file.Close())
 	}
 	var starts []string
 	f.app.setStartSessionFn(func(id string) error { starts = append(starts, id); return nil })

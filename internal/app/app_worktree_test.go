@@ -2666,9 +2666,8 @@ func TestSwitchThreadWorkspaceLeavesLiveSessionTranscriptToTheRestart(t *testing
 		if err != nil {
 			return err
 		}
-		defer file.Close()
 		_, err = file.WriteString("cost-state\n")
-		return err
+		return errors.Join(err, file.Close())
 	}
 	env.app.setStartSessionFn(func(id string) error {
 		row, err := env.app.store.GetThread(id)

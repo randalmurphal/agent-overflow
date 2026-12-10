@@ -150,7 +150,7 @@ func TestCallUnitTargetIsAStaticID(t *testing.T) {
 		workflow := callFanOutWorkflow()
 		workflow.Phases[1].Unit.Call = "missing-child"
 		result := validateCallFanOut(t, workflow)
-		finding := requireFinding(t, result, "call.target", `call target "missing-child" does not resolve`)
+		finding := findingOf(t, result, "call.target", `call target "missing-child" does not resolve`)
 		if !strings.Contains(finding.Element, `fan-out unit "port-section"`) {
 			t.Fatalf("a unit edge's finding must name the unit: %s", finding.Element)
 		}
@@ -252,7 +252,7 @@ func TestCallUnitArgsResolveAgainstUnitDeclarations(t *testing.T) {
 				requireValid(t, result)
 				return
 			}
-			finding := requireFinding(t, result, testCase.code, testCase.contains)
+			finding := findingOf(t, result, testCase.code, testCase.contains)
 			if !strings.Contains(finding.Element, `fan-out unit "port-section"`) {
 				t.Fatalf("a unit argument finding must name the unit: %s", finding.Element)
 			}
@@ -278,7 +278,7 @@ func TestCallUnitCyclesRequireDeclaredMaxDepth(t *testing.T) {
 	}
 	t.Run("unbounded through a unit edge", func(t *testing.T) {
 		result := validateCallFanOut(t, callFanOutWorkflow(), recursiveChild(), callFanOutWorkflow())
-		finding := requireFinding(t, result, "call.unbounded-cycle", "declare max_depth on this call edge")
+		finding := findingOf(t, result, "call.unbounded-cycle", "declare max_depth on this call edge")
 		if !strings.Contains(finding.Message, "port -> child-audit -> port") {
 			t.Fatalf("cycle finding must name the cycle: %s", finding.Message)
 		}
@@ -296,7 +296,7 @@ func TestCallUnitCyclesRequireDeclaredMaxDepth(t *testing.T) {
 		result := Validate(
 			fanOutFixture(t, workflow, callFanOutPrompts()), validBindings(), callsFor(workflow),
 		)
-		finding := requireFinding(t, result, "call.unbounded-cycle", "port -> port")
+		finding := findingOf(t, result, "call.unbounded-cycle", "port -> port")
 		if !strings.Contains(finding.Element, `fan-out unit "port-section"`) {
 			t.Fatalf("the closing edge is the unit: %s", finding.Element)
 		}

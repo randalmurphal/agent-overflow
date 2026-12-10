@@ -86,7 +86,11 @@ func scanOneClaudeSession(
 		report.fail(t, session.Path, fmt.Errorf("load: %w", err))
 		return
 	}
-	defer loaded.Close()
+	defer func() {
+		if err := loaded.Close(); err != nil {
+			report.fail(t, session.Path, fmt.Errorf("close: %w", err))
+		}
+	}()
 
 	report.countWarnings(loaded.Warnings)
 	report.branches += len(loaded.Branches)

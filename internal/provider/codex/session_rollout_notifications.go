@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -238,7 +239,7 @@ func rolloutNotificationFileSize(path string) (int64, error) {
 	return info.Size(), nil
 }
 
-func readRolloutAppend(path string, offset int64) ([]byte, int64, error) {
+func readRolloutAppend(path string, offset int64) (_ []byte, _ int64, err error) {
 	size, err := rolloutNotificationFileSize(path)
 	if err != nil {
 		return nil, offset, err
@@ -247,7 +248,7 @@ func readRolloutAppend(path string, offset int64) ([]byte, int64, error) {
 	if err != nil {
 		return nil, offset, err
 	}
-	defer file.Close()
+	defer func() { err = errors.Join(err, file.Close()) }()
 
 	if size < offset {
 		offset = 0

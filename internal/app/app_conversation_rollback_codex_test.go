@@ -677,7 +677,6 @@ func writeCodexForkAtBinary(t *testing.T, mock codexForkMock) string {
         printf '{"jsonrpc":"2.0","method":"thread/reverted","params":{"threadId":"%s"}}\n'`,
 		mock.resumedThreadID, resumedHistoryMode, mock.resumedThreadID)
 	resumeTurnStarted := ":"
-	revertTurnCompleted := ":"
 	if mock.activeTurnID != "" {
 		resumeTurnStarted = fmt.Sprintf(
 			`printf '{"jsonrpc":"2.0","method":"turn/started","params":{"threadId":"%s","turn":{"id":"%s","status":"inProgress"}}}\n'`,
@@ -691,7 +690,7 @@ func writeCodexForkAtBinary(t *testing.T, mock codexForkMock) string {
 				mock.resumedThreadID, mock.activeTurnID, "completed", `[{"kind":"context","text":"`+mock.sessionStartContext+`"}]`)
 		}
 		status := cmp.Or(mock.activeTurnRevertStatus, "interrupted")
-		revertTurnCompleted = fmt.Sprintf(
+		revertTurnCompleted := fmt.Sprintf(
 			`printf '{"jsonrpc":"2.0","method":"turn/completed","params":{"threadId":"%s","turn":{"id":"%s","status":"%s"}}}\n'`,
 			mock.resumedThreadID, mock.activeTurnID, status)
 		revertReply = revertTurnCompleted + "\n        " + revertReply

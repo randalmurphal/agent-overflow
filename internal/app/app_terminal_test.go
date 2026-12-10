@@ -333,7 +333,7 @@ func execOnStore(t *testing.T, path, statement string, args ...any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeChecked(t, "sqlite db", raw)
 	if _, err := raw.Exec(statement, args...); err != nil {
 		t.Fatal(err)
 	}

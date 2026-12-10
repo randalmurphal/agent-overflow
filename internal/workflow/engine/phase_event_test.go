@@ -4,7 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"io/fs"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -132,24 +132,27 @@ func TestPhaseStateEventsHaveOneConstructionPath(t *testing.T) {
 func requireSingleChannelSite(t *testing.T, channel eventchan.Channel, constant, tokenName, emitter string) {
 	t.Helper()
 	fset := token.NewFileSet()
-	pkgs, err := parser.ParseDir(fset, ".", func(info fs.FileInfo) bool {
-		return !strings.HasSuffix(info.Name(), "_test.go")
-	}, 0)
+	paths, err := filepath.Glob("*.go")
 	if err != nil {
-		t.Fatalf("parse engine package: %v", err)
+		t.Fatalf("list engine package files: %v", err)
 	}
 	channelDeclSites := map[string][]string{}
 	tokenUseSites := map[string][]string{}
-	for _, pkg := range pkgs {
-		for _, file := range pkg.Files {
-			for _, hit := range channelSites(file, channel, constant) {
-				owner := enclosingFunc(file, hit)
-				channelDeclSites[owner] = append(channelDeclSites[owner], fset.Position(hit).String())
-			}
-			for _, hit := range tokenSites(file, tokenName) {
-				owner := enclosingFunc(file, hit)
-				tokenUseSites[owner] = append(tokenUseSites[owner], fset.Position(hit).String())
-			}
+	for _, path := range paths {
+		if strings.HasSuffix(path, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Fatalf("parse engine package: %v", err)
+		}
+		for _, hit := range channelSites(file, channel, constant) {
+			owner := enclosingFunc(file, hit)
+			channelDeclSites[owner] = append(channelDeclSites[owner], fset.Position(hit).String())
+		}
+		for _, hit := range tokenSites(file, tokenName) {
+			owner := enclosingFunc(file, hit)
+			tokenUseSites[owner] = append(tokenUseSites[owner], fset.Position(hit).String())
 		}
 	}
 	if len(channelDeclSites) != 1 || len(channelDeclSites["(package level)"]) != 1 {

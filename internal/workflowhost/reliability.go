@@ -393,7 +393,7 @@ func (r *Runner) threadReclaimed(attempt *workflowAttempt) (string, bool) {
 // engine's close, the last points that could join them.
 func (r *Runner) awaitInFlightSend(attempt *workflowAttempt) {
 	attempt.sendMu.Lock()
-	attempt.sendMu.Unlock()
+	attempt.sendMu.Unlock() //nolint:staticcheck // SA2001: taking the lock is the wait
 }
 
 // runBoundedBySendWait runs work on its own goroutine and waits

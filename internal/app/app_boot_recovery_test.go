@@ -47,7 +47,7 @@ func TestSettlePriorInstanceReportsAFailedSweepOnItsPhase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeChecked(t, "sqlite db", raw)
 	if _, err := raw.Exec(`CREATE TRIGGER keep_turns_open BEFORE UPDATE ON turns BEGIN SELECT RAISE(ABORT, 'injected turn write failure'); END`); err != nil {
 		t.Fatal(err)
 	}

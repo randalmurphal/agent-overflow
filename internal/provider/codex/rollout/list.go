@@ -121,19 +121,28 @@ func List(ctx context.Context, opts ListOptions) ([]SessionInfo, []importir.Warn
 	if err != nil {
 		return nil, nil, fmt.Errorf("rollout: open codex thread index %s: %w", dbPath, err)
 	}
-	defer db.Close()
 	db.SetMaxOpenConns(1)
+	sessions, warnings, err := listThreadIndex(ctx, db, home, dbPath)
+	if closeErr := db.Close(); closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("rollout: close codex thread index %s: %w", dbPath, closeErr))
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	return sessions, warnings, nil
+}
 
+func listThreadIndex(ctx context.Context, db *sql.DB, home, dbPath string) (sessions []SessionInfo, warnings []importir.Warning, err error) {
 	rows, err := db.QueryContext(ctx, listQuery)
 	if err != nil {
 		return nil, nil, fmt.Errorf("rollout: query codex thread index %s (schema may have moved): %w", dbPath, err)
 	}
-	defer rows.Close()
+	defer func() {
+		if closeErr := rows.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("rollout: close codex thread index rows %s: %w", dbPath, closeErr))
+		}
+	}()
 
-	var (
-		sessions []SessionInfo
-		warnings []importir.Warning
-	)
 	for rows.Next() {
 		info, err := scanSessionRow(rows)
 		if err != nil {

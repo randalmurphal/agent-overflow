@@ -26,7 +26,7 @@ func seedPendingHistoryRepair(t *testing.T, app *App, dbPath, threadID string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeChecked(t, "sqlite db", raw)
 	for _, statement := range []string{
 		`INSERT INTO import_history_chunks(id,item_count,min_turn_index,max_turn_index) VALUES('sealed:app',1,0,0)`,
 		`INSERT INTO import_history_payloads(chunk_id,id,kind,meta,data,created_at) VALUES('sealed:app','p1','text','{}',CAST('sealed bytes' AS BLOB),1)`,
@@ -198,7 +198,7 @@ func execOnFile(t *testing.T, dbPath, statement string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeChecked(t, "sqlite db", raw)
 	if _, err := raw.Exec(statement); err != nil {
 		t.Fatalf("%q: %v", statement, err)
 	}

@@ -2,6 +2,8 @@ package app
 
 import (
 	"agent-overflow/internal/provider"
+	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +13,8 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil"
+
+	"github.com/coder/websocket"
 )
 
 // waitOutOtherParties gives app the test's budget (testutil.WaitBudget)
@@ -42,8 +46,26 @@ func stopSessionChecked(t testing.TB, a *App, threadID string) {
 // opened itself.
 func closeSessionChecked(t testing.TB, sess interface{ Close() error }) {
 	t.Helper()
-	if err := sess.Close(); err != nil {
-		t.Errorf("close provider session: %v", err)
+	closeChecked(t, "provider session", sess)
+}
+
+// closeChecked closes c and fails t with the close's error, naming c as
+// what. A test defers it for a resource it opened, so a close that fails
+// is reported rather than dropped.
+func closeChecked(t testing.TB, what string, c interface{ Close() error }) {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Errorf("close %s: %v", what, err)
+	}
+}
+
+// closeWebSocketNow is closeChecked for a test's socket. CloseNow reports
+// net.ErrClosed for a socket that already closed, which a test that saw
+// its peer go away expects.
+func closeWebSocketNow(t testing.TB, conn *websocket.Conn) {
+	t.Helper()
+	if err := conn.CloseNow(); err != nil && !errors.Is(err, net.ErrClosed) {
+		t.Errorf("close websocket: %v", err)
 	}
 }
 

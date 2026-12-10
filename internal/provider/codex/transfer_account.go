@@ -80,7 +80,7 @@ func checkTransferAccountResult(result json.RawMessage) error {
 		return nil
 	}
 	if response.Required == nil {
-		return errors.New("Could not verify this computer's Codex account. Update Codex and retry.")
+		return errors.New("Could not verify this computer's Codex account. Update Codex and retry.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	return errors.New("Sign in to Codex on this computer before receiving the conversation.")
+	return errors.New("Sign in to Codex on this computer before receiving the conversation.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 }

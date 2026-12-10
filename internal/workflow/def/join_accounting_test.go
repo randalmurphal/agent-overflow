@@ -83,7 +83,7 @@ func TestAccountingJoinRequiresTheDeclaredOutputs(t *testing.T) {
 			workflow := accountingWorkflow()
 			testCase.outputs(workflow.Phases[1].Outputs)
 			result := Validate(fanOutFixture(t, workflow, fanOutPrompts()), validBindings(), nil)
-			finding := requireFinding(t, result, "join.accounting", testCase.contains)
+			finding := findingOf(t, result, "join.accounting", testCase.contains)
 			if !strings.Contains(finding.Element, `phase "port"`) {
 				t.Fatalf("the finding must name the phase whose outputs need editing: %s", finding.Element)
 			}

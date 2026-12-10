@@ -24,8 +24,7 @@ import (
 // shapes are exercised without a real codex.
 func turnIdentityScript(t *testing.T, capturePath, steerError string) string {
 	t.Helper()
-	steerBranch := fmt.Sprintf(
-		`        echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"turnId\":\"turn-active\"}}"`)
+	steerBranch := `        echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"turnId\":\"turn-active\"}}"`
 	if steerError != "" {
 		steerBranch = fmt.Sprintf(
 			`        echo "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":%s}"`, bashJSON(steerError))

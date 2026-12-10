@@ -98,7 +98,7 @@ done
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
-	defer s.Close()
+	defer closeTestSession(t, s)
 
 	list, err := s.ListMCPServerStatuses(context.Background())
 	if err != nil {

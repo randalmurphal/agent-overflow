@@ -522,12 +522,14 @@ func collabStatusText(raw json.RawMessage) (label, text string) {
 	if json.Unmarshal(raw, &obj) != nil {
 		return "", ""
 	}
-	for _, key := range slices.Sorted(maps.Keys(obj)) {
-		var body string
-		if err := json.Unmarshal(obj[key], &body); err != nil {
-			body = ""
-		}
-		return key, body
+	if len(obj) == 0 {
+		return "", ""
 	}
-	return "", ""
+	// Codex sends one key; the smallest key keeps a malformed object stable.
+	key := slices.Min(slices.Collect(maps.Keys(obj)))
+	var body string
+	if err := json.Unmarshal(obj[key], &body); err != nil {
+		body = ""
+	}
+	return key, body
 }

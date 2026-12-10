@@ -31,10 +31,10 @@ func alternatePairedListener(t *testing.T, backend *pairedBackend) computerroute
 	}
 	aux, err := backend.srv.ServeAuxiliary(listener, func(err error) { t.Errorf("auxiliary listener failed: %v", err) })
 	if err != nil {
-		listener.Close()
+		closeChecked(t, "alternate listener", listener)
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { aux.Close() })
+	t.Cleanup(func() { closeChecked(t, "auxiliary listener", aux) })
 	return computerroute.Route{Endpoint: "https://" + listener.Addr().String(), CertFingerprint: material.Fingerprint}
 }
 
@@ -86,7 +86,7 @@ func TestPairedProxySwitchesListenersWithoutChangingComputerOrSession(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer conn.CloseNow()
+		defer closeWebSocketNow(t, conn)
 		callOverWS(t, ctx, conn, "ListProjects")
 	}
 	dial()

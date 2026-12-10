@@ -89,15 +89,31 @@ func findingsWithCode(result ValidationResult, code string) []Finding {
 	return matches
 }
 
-func requireFinding(t *testing.T, result ValidationResult, code, contains string) Finding {
+// requireFinding fails the test unless result holds a finding with code whose
+// message contains contains; findingOf also returns that finding.
+func requireFinding(t *testing.T, result ValidationResult, code, contains string) {
 	t.Helper()
+	if _, ok := lookupFinding(result, code, contains); !ok {
+		t.Fatalf("missing %q finding containing %q; findings:\n%s", code, contains, formatFindings(result.Findings))
+	}
+}
+
+func findingOf(t *testing.T, result ValidationResult, code, contains string) Finding {
+	t.Helper()
+	finding, ok := lookupFinding(result, code, contains)
+	if !ok {
+		t.Fatalf("missing %q finding containing %q; findings:\n%s", code, contains, formatFindings(result.Findings))
+	}
+	return finding
+}
+
+func lookupFinding(result ValidationResult, code, contains string) (Finding, bool) {
 	for _, item := range findingsWithCode(result, code) {
 		if contains == "" || strings.Contains(item.Message, contains) {
-			return item
+			return item, true
 		}
 	}
-	t.Fatalf("missing %q finding containing %q; findings:\n%s", code, contains, formatFindings(result.Findings))
-	return Finding{}
+	return Finding{}, false
 }
 
 func requireValid(t *testing.T, result ValidationResult) {
@@ -209,7 +225,7 @@ func TestCallGraphReportsEdgesItCannotValidate(t *testing.T) {
 		child.Phases[0].Gate.Routes = []Route{{To: "nowhere"}}
 		caller := callerOf("child-audit", map[string]string{"subject": "prepare.target"}, nil)
 		result := Validate(resolvedFor(caller), validBindings(), callsFor(child))
-		finding := requireFinding(t, result, "call.child-invalid", `child workflow "child-audit" fails validation`)
+		finding := findingOf(t, result, "call.child-invalid", `child workflow "child-audit" fails validation`)
 		if !strings.Contains(finding.Message, `forward target "nowhere" does not exist`) {
 			t.Fatalf("child finding should quote the child's own diagnostics: %s", finding.Message)
 		}
@@ -234,7 +250,7 @@ func TestCallCyclesRequireDeclaredMaxDepth(t *testing.T) {
 		child := recursiveChild()
 		caller := callerOf("child-audit", map[string]string{"subject": "prepare.target"}, nil)
 		result := Validate(resolvedFor(caller), validBindings(), callsFor(child, caller))
-		finding := requireFinding(t, result, "call.unbounded-cycle", "declare max_depth on this call edge")
+		finding := findingOf(t, result, "call.unbounded-cycle", "declare max_depth on this call edge")
 		if !strings.Contains(finding.Message, "caller -> child-audit -> caller") {
 			t.Fatalf("cycle finding must name the cycle: %s", finding.Message)
 		}
@@ -251,7 +267,7 @@ func TestCallCyclesRequireDeclaredMaxDepth(t *testing.T) {
 	t.Run("self call unbounded", func(t *testing.T) {
 		caller := callerOf("caller", nil, nil)
 		result := Validate(resolvedFor(caller), validBindings(), callsFor(caller))
-		finding := requireFinding(t, result, "call.unbounded-cycle", "caller -> caller")
+		finding := findingOf(t, result, "call.unbounded-cycle", "caller -> caller")
 		if !strings.Contains(finding.Element, `phase "audit"`) {
 			t.Fatalf("self-call finding must name its own phase: %s", finding.Element)
 		}

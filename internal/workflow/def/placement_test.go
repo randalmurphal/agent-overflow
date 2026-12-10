@@ -55,7 +55,7 @@ func TestValidatePlacementRefusesAnythingButAComputerID(t *testing.T) {
 			resolved := validResolved(t)
 			resolved.Workflow.Phases[0].Computer = value
 			result := Validate(resolved, validBindings(), nil)
-			_ = requireFinding(t, result, "placement.computer", "is not a computer ID")
+			requireFinding(t, result, "placement.computer", "is not a computer ID")
 		})
 	}
 	t.Run("valid id", func(t *testing.T) {
@@ -73,8 +73,8 @@ func TestValidatePlacementChecksEveryUnitRole(t *testing.T) {
 		workflow.Phases[1].FanOut[1].Computer = "beta-box"
 		workflow.Phases[1].Join.Computer = "join-box"
 		result := Validate(fanOutFixture(t, workflow, fanOutPrompts()), validBindings(), nil)
-		_ = requireFinding(t, result, "placement.computer", `"beta-box"`)
-		_ = requireFinding(t, result, "placement.computer", `"join-box"`)
+		requireFinding(t, result, "placement.computer", `"beta-box"`)
+		requireFinding(t, result, "placement.computer", `"join-box"`)
 		if got := len(findingsWithCode(result, "placement.computer")); got != 2 {
 			t.Fatalf("placement findings = %d, want 2:\n%s", got, formatFindings(result.Findings))
 		}
@@ -83,7 +83,7 @@ func TestValidatePlacementChecksEveryUnitRole(t *testing.T) {
 		workflow := dynamicFanOutWorkflow()
 		workflow.Phases[1].Unit.Computer = "gpu"
 		result := Validate(fanOutFixture(t, workflow, fanOutPrompts()), validBindings(), nil)
-		finding := requireFinding(t, result, "placement.computer", `"gpu"`)
+		finding := findingOf(t, result, "placement.computer", `"gpu"`)
 		if !strings.Contains(finding.Element, unitRoleTemplate) {
 			t.Fatalf("finding element %q does not name the unit template", finding.Element)
 		}
@@ -102,13 +102,13 @@ func TestValidatePlacementRefusesGrantsOnARemoteElement(t *testing.T) {
 		resolved := validResolved(t)
 		resolved.Workflow.Phases[0].Computer = computerA
 		resolved.Workflow.Phases[0].Grants = []string{string(GrantIntrospect)}
-		_ = requireFinding(t, Validate(resolved, validBindings(), nil), "placement.grants", "scoped to the run on this computer")
+		requireFinding(t, Validate(resolved, validBindings(), nil), "placement.grants", "scoped to the run on this computer")
 	})
 	t.Run("fan-out unit placed by its own declaration", func(t *testing.T) {
 		workflow := dynamicFanOutWorkflow()
 		workflow.Phases[1].Grants = []string{string(GrantIntrospect)}
 		workflow.Phases[1].Unit.Computer = computerB
-		_ = requireFinding(t, Validate(fanOutFixture(t, workflow, fanOutPrompts()), validBindings(), nil), "placement.grants", "")
+		requireFinding(t, Validate(fanOutFixture(t, workflow, fanOutPrompts()), validBindings(), nil), "placement.grants", "")
 	})
 	t.Run("granted phase on this computer", func(t *testing.T) {
 		workflow := dynamicFanOutWorkflow()
@@ -127,7 +127,7 @@ func TestValidatePlacementFollowsTheCallEdge(t *testing.T) {
 	caller := callerOf("child-audit", map[string]string{"subject": "prepare.target"}, nil)
 	caller.Phases[1].Computer = computerA
 	result := Validate(resolvedFor(caller), nil, callsFor(child))
-	finding := requireFinding(t, result, "placement.grants", `phase "inspect" declares grants`)
+	finding := findingOf(t, result, "placement.grants", `phase "inspect" declares grants`)
 	if !strings.Contains(finding.Element, `phase "audit"`) {
 		t.Fatalf("finding names %q, want the call phase", finding.Element)
 	}

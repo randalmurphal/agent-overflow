@@ -170,7 +170,7 @@ func TestSurvivingSocketRepairsRoutesAfterListenerMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.CloseNow()
+	defer closeWebSocketNow(t, conn)
 	var before []computerroute.Route
 	if err := json.Unmarshal(callOverWS(t, ctx, conn, "GetComputerRoutes"), &before); err != nil || len(before) != 1 {
 		t.Fatalf("initial route: %v %v", before, err)
@@ -180,7 +180,9 @@ func TestSurvivingSocketRepairsRoutesAfterListenerMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	port := reservation.Addr().(*net.TCPAddr).Port
-	reservation.Close()
+	if err := reservation.Close(); err != nil {
+		t.Fatalf("release the reserved port: %v", err)
+	}
 	if _, err := app.SetNetworkSettings(atTheMachine(), network.Settings{BindAll: true, ListenPort: port}); err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +192,7 @@ func TestSurvivingSocketRepairsRoutesAfterListenerMoves(t *testing.T) {
 	}
 	unreachable := &http.Client{Transport: client.RoundTripper()}
 	if response, err := unreachable.Do(request); err == nil {
-		response.Body.Close()
+		closeChecked(t, "response body", response.Body)
 		t.Fatal("retired HTTP listener remained reachable")
 	}
 	var after []computerroute.Route
@@ -205,7 +207,7 @@ func TestSurvivingSocketRepairsRoutesAfterListenerMoves(t *testing.T) {
 	if err != nil {
 		t.Fatal("HTTP did not recover after verified address repair", err)
 	}
-	response.Body.Close()
+	closeChecked(t, "response body", response.Body)
 	if response.StatusCode != http.StatusOK || client.Session().SessionID != sessionID {
 		t.Fatal("repair did not preserve the pairing")
 	}

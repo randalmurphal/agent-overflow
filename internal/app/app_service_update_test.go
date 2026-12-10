@@ -1206,16 +1206,23 @@ func TestServiceUpdateFramesLeaveInMutationOrder(t *testing.T) {
 			rig.app.publishServiceUpdate(func(status *ServiceUpdateStatus) { status.Written++ })
 		}
 	}()
+	var checkErr error
 	for i := range 40 {
 		if i%2 == 0 {
 			feed.set(false, "v1.6.0", "v1.5.0")
 		} else {
 			feed.set(false, "v1.5.0")
 		}
-		rig.app.checkServiceUpdate(context.Background(), deps)
+		if err := rig.app.checkServiceUpdate(context.Background(), deps); err != nil {
+			checkErr = fmt.Errorf("check %d: %w", i, err)
+			break
+		}
 	}
 	close(stop)
 	<-flowDone
+	if checkErr != nil {
+		t.Fatal(checkErr)
+	}
 
 	mu.Lock()
 	defer mu.Unlock()

@@ -434,7 +434,7 @@ func awaitTransferPhase(t *testing.T, a *App, id, phase string, recovering ...bo
 		if row.Phase == phase {
 			return row
 		}
-		if row.Error != "" && !(len(recovering) > 0 && recovering[0]) {
+		if row.Error != "" && (len(recovering) == 0 || !recovering[0]) {
 			t.Fatalf("transfer %s (%s): %s", row.Direction, row.Phase, row.Error)
 		}
 		time.Sleep(20 * time.Millisecond)
@@ -560,7 +560,7 @@ func TestPointerForkTransferReadsThroughItsDeletedSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer raw.Close()
+	defer closeChecked(t, "sqlite db", raw)
 	// 600 rows: more than one page of the export.
 	if _, err := raw.Exec(`WITH RECURSIVE n(i) AS (SELECT 0 UNION ALL SELECT i + 1 FROM n WHERE i < 599)
 		INSERT INTO items(thread_id,id,turn_index,item_index,kind,role,status,summary,meta,created_at,updated_at)

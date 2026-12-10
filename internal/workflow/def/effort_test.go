@@ -160,7 +160,7 @@ func TestUnknownEffortTierIsAFinding(t *testing.T) {
 		resolved := validResolved(t)
 		resolved.Workflow.Phases[0].Effort = "hard"
 		result := Validate(resolved, validBindings(), nil)
-		message := requireFinding(t, result, "phase.effort", `unknown effort "hard"`).Message
+		message := findingOf(t, result, "phase.effort", `unknown effort "hard"`).Message
 		// The finding has to list the vocabulary, or the author's only route to
 		// the right spelling is reading our source.
 		for _, tier := range EffortTierNames() {

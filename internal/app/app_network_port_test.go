@@ -183,7 +183,7 @@ func TestSetNetworkSettings_PortRebindFailureRollsBack(t *testing.T) {
 	if err != nil {
 		t.Fatalf("occupy a port: %v", err)
 	}
-	defer squatter.Close()
+	defer closeChecked(t, "port squatter listener", squatter)
 	taken := portFromAddr(squatter.Addr().String())
 
 	var recorded []int

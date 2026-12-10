@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -34,7 +35,7 @@ func TestMain(m *testing.M) {
 	os.Exit(providerpath.Run(m))
 }
 
-func runTransferTestServer() error {
+func runTransferTestServer() (err error) {
 	var paths map[string]string
 	if err := json.Unmarshal([]byte(os.Getenv("AO_TEST_TRANSFER_PATHS")), &paths); err != nil {
 		return err
@@ -43,7 +44,7 @@ func runTransferTestServer() error {
 	if err != nil {
 		return err
 	}
-	defer log.Close()
+	defer func() { err = errors.Join(err, log.Close()) }()
 	decoder, encoder := json.NewDecoder(bufio.NewReader(os.Stdin)), json.NewEncoder(os.Stdout)
 	for {
 		var request struct {
@@ -63,7 +64,7 @@ func runTransferTestServer() error {
 		if err := log.Sync(); err != nil {
 			return err
 		}
-		var result any = map[string]any{}
+		var result any
 		switch request.Method {
 		case "initialize":
 			result = map[string]any{"userAgent": "codex/0.153.4"}
@@ -73,7 +74,7 @@ func runTransferTestServer() error {
 			if request.Params["refreshToken"] != false {
 				return fmt.Errorf("transfer refreshed native credentials")
 			}
-			var account json.RawMessage = json.RawMessage(os.Getenv("AO_TEST_TRANSFER_ACCOUNT"))
+			account := json.RawMessage(os.Getenv("AO_TEST_TRANSFER_ACCOUNT"))
 			if !json.Valid(account) {
 				return fmt.Errorf("unexpected account read")
 			}

@@ -108,7 +108,7 @@ func checkTransferQueue(ctx context.Context, threadID string, request func(conte
 		return errors.New("codex transfer: could not verify the native message queue")
 	}
 	if len(*body.Data) > 0 || (body.NextCursor != nil && strings.TrimSpace(*body.NextCursor) != "") {
-		return errors.New("Finish or remove queued Codex messages before transferring this conversation.")
+		return errors.New("Finish or remove queued Codex messages before transferring this conversation.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
 	return nil
 }

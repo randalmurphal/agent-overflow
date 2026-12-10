@@ -351,9 +351,11 @@ func appendFile(t *testing.T, path, data string) {
 	if err != nil {
 		t.Fatalf("open append: %v", err)
 	}
-	defer f.Close()
 	if _, err := f.WriteString(data); err != nil {
-		t.Fatalf("append: %v", err)
+		t.Fatalf("append: %v", errors.Join(err, f.Close()))
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close append: %v", err)
 	}
 }
 

@@ -21,7 +21,11 @@ func TestOccupiedDeferredConfirmationKeepsFirstEchoPlacementOnRecovery(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(func() { st.Close() })
+			t.Cleanup(func() {
+				if err := st.Close(); err != nil {
+					t.Errorf("close store: %v", err)
+				}
+			})
 			router := NewRouter(RouterConfig{Store: st, Emit: func(eventchan.Event) {}})
 			createTestThread(t, st, "t1")
 			seedOpenTurn(t, router, st, "t1", 1)
@@ -39,7 +43,11 @@ func TestOccupiedDeferredConfirmationKeepsFirstEchoPlacementOnRecovery(t *testin
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer raw.Close()
+			defer func() {
+				if err := raw.Close(); err != nil {
+					t.Errorf("close raw db: %v", err)
+				}
+			}()
 			if _, err := raw.Exec(`CREATE TRIGGER fail_prompt BEFORE INSERT ON items WHEN NEW.id = 'user:1:flush:1' BEGIN SELECT RAISE(ABORT, 'injected prompt write failure'); END`); err != nil {
 				t.Fatal(err)
 			}
@@ -86,7 +94,7 @@ func TestOccupiedDeferredConfirmationKeepsFirstEchoPlacementOnRecovery(t *testin
 			}
 			before := mustGetItem(t, st, "t1", "prefix")
 			after := mustGetItem(t, st, "t1", "response")
-			if !(before.ItemIndex < prompt.ItemIndex && prompt.ItemIndex < after.ItemIndex) {
+			if before.ItemIndex >= prompt.ItemIndex || prompt.ItemIndex >= after.ItemIndex {
 				t.Fatalf("order prefix=%d prompt=%d response=%d", before.ItemIndex, prompt.ItemIndex, after.ItemIndex)
 			}
 			if prompt.CreatedAt != firstEcho.UnixMilli() || prompt.TurnIndex != 1 {

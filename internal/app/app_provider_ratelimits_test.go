@@ -95,7 +95,9 @@ func TestProbeClaudeRateLimits_EmitsOnSuccess(t *testing.T) {
 		captured.mu.Unlock()
 	})
 
-	app.probeClaudeRateLimits(context.Background())
+	if err := app.probeClaudeRateLimits(context.Background()); err != nil {
+		t.Fatalf("probe: %v", err)
+	}
 
 	captured.mu.Lock()
 	defer captured.mu.Unlock()
@@ -135,7 +137,9 @@ func TestProbeClaudeRateLimits_SwallowsMissingCredentials(t *testing.T) {
 		}
 	})
 
-	app.probeClaudeRateLimits(context.Background())
+	if err := app.probeClaudeRateLimits(context.Background()); err != nil {
+		t.Errorf("probe without credentials = %v, want the silent no-op", err)
+	}
 
 	if emitted.Load() != 0 {
 		t.Errorf("expected 0 emits on missing credentials, got %d", emitted.Load())
@@ -214,7 +218,9 @@ func TestProbeClaudeRateLimits_RespectsShuttingDownGate(t *testing.T) {
 		}
 	})
 
-	app.probeClaudeRateLimits(context.Background())
+	if err := app.probeClaudeRateLimits(context.Background()); err != nil {
+		t.Errorf("probe during shutdown = %v, want the silent no-op", err)
+	}
 
 	if hits.Load() != 0 {
 		t.Errorf("expected 0 HTTP hits with shutdown set, got %d", hits.Load())
@@ -259,7 +265,9 @@ func TestProbeClaudeRateLimits_StopsWhenExternalAccountIdentityFails(t *testing.
 		Transport: redirectRoundTripper{target: srvURL, inner: http.DefaultTransport},
 	}
 
-	app.probeClaudeRateLimits(context.Background())
+	if err := app.probeClaudeRateLimits(context.Background()); err == nil {
+		t.Fatal("probe succeeded, want the identity failure surfaced")
+	}
 
 	if hits.Load() != 0 {
 		t.Fatalf("usage endpoint hits = %d, want 0 after identity failure", hits.Load())

@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -549,8 +550,7 @@ func newHarnessWith(t *testing.T, options harnessOptions) *testHarness {
 			ID: projectID, Path: filepath.Join(t.TempDir(), projectID), Name: projectID,
 			SortPosition: index, CreatedAt: 1, UpdatedAt: 1,
 		}); err != nil {
-			database.Close()
-			t.Fatal(err)
+			t.Fatal(errors.Join(err, database.Close()))
 		}
 	}
 	if options.beforeStart != nil {
@@ -577,8 +577,7 @@ func newHarnessWith(t *testing.T, options harnessOptions) *testHarness {
 	}
 	engine, err := New(handle, runner, emitter, definitions, profiles, spend, options.config)
 	if err != nil {
-		database.Close()
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, database.Close()))
 	}
 	engine.now = func() time.Time { return time.UnixMilli(100) }
 	if options.replyBudget > 0 {
@@ -586,8 +585,7 @@ func newHarnessWith(t *testing.T, options harnessOptions) *testHarness {
 	}
 	runner.ack = engine.AckFeedbackRendered
 	if err := engine.Start(context.Background()); err != nil {
-		database.Close()
-		t.Fatal(err)
+		t.Fatal(errors.Join(err, database.Close()))
 	}
 	t.Cleanup(func() {
 		if err := engine.Close(); err != nil {

@@ -3,6 +3,7 @@ package rollout
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -201,6 +202,42 @@ func TestTransferMaterializationPreservesSubagentProjectionBoundary(t *testing.T
 			}
 			if result.Payload.Start != tc.want || result.Payload.Parent != 99 {
 				t.Fatalf("wrong history coordinates: %+v, want start %d, parent 99", result, tc.want)
+			}
+		})
+	}
+}
+
+func TestWalkCloseFailureIsNeverACleanStop(t *testing.T) {
+	closeErr := errors.New("close failed")
+	scanErr := errors.New("record refused")
+	for _, tc := range []struct {
+		name      string
+		err       error
+		closeErr  error
+		wantStop  bool
+		wantIs    []error
+		wantIsNot []error
+	}{
+		{name: "stop, close ok", err: errTransferHistoryBoundary, wantStop: true, wantIs: []error{errTransferHistoryBoundary}},
+		{name: "stop, close failed", err: errTransferHistoryBoundary, closeErr: closeErr, wantIs: []error{closeErr}, wantIsNot: []error{errTransferHistoryBoundary}},
+		{name: "wrapped stop, close failed", err: fmt.Errorf("visit: %w", errTransferHistoryBoundary), closeErr: closeErr, wantIs: []error{closeErr}, wantIsNot: []error{errTransferHistoryBoundary}},
+		{name: "scan error, close failed", err: scanErr, closeErr: closeErr, wantIs: []error{scanErr, closeErr}},
+		{name: "no error, close failed", closeErr: closeErr, wantIs: []error{closeErr}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := joinWalkClose(tc.err, tc.closeErr)
+			if stopped := errors.Is(got, errTransferHistoryBoundary); stopped != tc.wantStop {
+				t.Fatalf("joinWalkClose(%v, %v) = %v; reads as a stop: %v, want %v", tc.err, tc.closeErr, got, stopped, tc.wantStop)
+			}
+			for _, want := range tc.wantIs {
+				if !errors.Is(got, want) {
+					t.Errorf("joinWalkClose(%v, %v) = %v, missing %v", tc.err, tc.closeErr, got, want)
+				}
+			}
+			for _, unwanted := range tc.wantIsNot {
+				if errors.Is(got, unwanted) {
+					t.Errorf("joinWalkClose(%v, %v) = %v, still carries %v", tc.err, tc.closeErr, got, unwanted)
+				}
 			}
 		})
 	}

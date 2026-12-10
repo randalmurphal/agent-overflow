@@ -2,6 +2,8 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -64,34 +66,40 @@ func testLostCommittedRenewal(t *testing.T, switchRoute bool) {
 	var lose atomic.Bool
 	lose.Store(true)
 	var renewals atomic.Int32
+	// The relay's Close does not wait for a handler that hijacked its
+	// connection, so that handler hands its outcome to the test instead of
+	// reporting on t.
+	dropped := make(chan error, 1)
 	relay := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		req, err := http.NewRequestWithContext(r.Context(), r.Method, client.Endpoint()+r.URL.RequestURI(), r.Body)
 		if err != nil {
 			t.Error(err)
-			http.Error(w, "request failed", 502)
+			http.Error(w, "request failed", http.StatusBadGateway)
 			return
 		}
 		req.Header = r.Header.Clone()
 		response, err := upstream.Do(req)
 		if err != nil {
 			t.Error(err)
-			http.Error(w, "upstream failed", 502)
+			http.Error(w, "upstream failed", http.StatusBadGateway)
 			return
 		}
-		defer response.Body.Close()
 		if r.URL.Path == "/auth/token/recover" {
 			renewals.Add(1)
 			if lose.CompareAndSwap(true, false) {
 				if response.StatusCode != 200 {
 					t.Errorf("renewal status before lost reply: %d", response.StatusCode)
 				}
-				io.Copy(io.Discard, response.Body)
+				_, err := io.Copy(io.Discard, response.Body)
+				if err := errors.Join(err, response.Body.Close()); err != nil {
+					t.Errorf("read renewal reply: %v", err)
+				}
 				conn, _, err := w.(http.Hijacker).Hijack()
 				if err != nil {
-					t.Error(err)
+					dropped <- fmt.Errorf("hijack: %w", err)
 					return
 				}
-				conn.Close()
+				dropped <- conn.Close()
 				return
 			}
 		}
@@ -101,7 +109,10 @@ func testLostCommittedRenewal(t *testing.T, switchRoute bool) {
 			}
 		}
 		w.WriteHeader(response.StatusCode)
-		io.Copy(w, response.Body)
+		_, err = io.Copy(w, response.Body)
+		if err := errors.Join(err, response.Body.Close()); err != nil {
+			t.Errorf("relay reply for %s: %v", r.URL.Path, err)
+		}
 	}))
 	defer relay.Close()
 	held := client.Session()
@@ -130,6 +141,14 @@ func testLostCommittedRenewal(t *testing.T, switchRoute bool) {
 	}
 	if _, err := remote.Ticket(ctx); err == nil {
 		t.Fatal("lost response reported success")
+	}
+	select {
+	case err := <-dropped:
+		if err != nil {
+			t.Fatalf("drop the renewal reply: %v", err)
+		}
+	case <-ctx.Done():
+		t.Fatal("the relay never dropped a renewal reply")
 	}
 	pending, err := deviceclient.LoadSession(dir, link.BackendID)
 	if err != nil {

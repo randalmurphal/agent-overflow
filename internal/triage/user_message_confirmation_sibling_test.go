@@ -64,7 +64,7 @@ func TestConfirmationRetryPreservesLaterConfirmedSibling(t *testing.T) {
 	b := mustGetItem(t, st, "t1", second.ID)
 	tailA := mustGetItem(t, st, "t1", "tail-before-first")
 	tailB := mustGetItem(t, st, "t1", "tail-before-second")
-	if !(tailA.ItemIndex < a.ItemIndex && a.ItemIndex < tailB.ItemIndex && tailB.ItemIndex < b.ItemIndex) {
+	if tailA.ItemIndex >= a.ItemIndex || a.ItemIndex >= tailB.ItemIndex || tailB.ItemIndex >= b.ItemIndex {
 		t.Fatalf("confirmation retry changed provider order: tailA=%d A=%d tailB=%d B=%d", tailA.ItemIndex, a.ItemIndex, tailB.ItemIndex, b.ItemIndex)
 	}
 	for _, pair := range [][2]store.Item{{a, tailA}, {b, tailB}} {

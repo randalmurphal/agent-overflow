@@ -38,7 +38,9 @@ func transferRollout(t *testing.T, home, filenameID, nativeID, base, mode string
 			t.Fatal(err)
 		}
 		data = encoder.EncodeAll(data, nil)
-		encoder.Close()
+		if err := encoder.Close(); err != nil {
+			t.Fatal(err)
+		}
 		file += ".zst"
 	}
 	if err := os.WriteFile(file, data, 0o600); err != nil {
@@ -70,7 +72,11 @@ func TestTransferCollectsRevertedHistoryAndCompressedPrefixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer in.Close()
+	defer func() {
+		if err := in.Close(); err != nil {
+			t.Errorf("close archive: %v", err)
+		}
+	}()
 	stage := filepath.Join(t.TempDir(), "stage")
 	if _, err := transferfiles.Extract(context.Background(), in, digest, stage); err != nil {
 		t.Fatal(err)

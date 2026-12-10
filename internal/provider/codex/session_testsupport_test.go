@@ -26,6 +26,14 @@ func newTestCodexSession(t *testing.T) (*Session, <-chan provider.ProviderEvent)
 	return s, eventCh
 }
 
+// closeTestSession reports a Session.Close failure as a test error.
+func closeTestSession(t *testing.T, s *Session) {
+	t.Helper()
+	if err := s.Close(); err != nil {
+		t.Errorf("Session.Close: %v", err)
+	}
+}
+
 func codexWaitEvent(t *testing.T, ch <-chan provider.ProviderEvent) provider.ProviderEvent {
 	t.Helper()
 	select {

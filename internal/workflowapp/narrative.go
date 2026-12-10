@@ -2,6 +2,7 @@ package workflowapp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -93,12 +94,16 @@ func (s *Service) narrativeUnit(itemID, phaseID string, attempt int, unitID stri
 		itemID, phaseID, attempt, unitID, strings.Join(ids, ", "))
 }
 
-func loadNarrativeContent(narrative *Narrative) error {
+func loadNarrativeContent(narrative *Narrative) (err error) {
 	file, err := os.Open(narrative.Path)
 	if err != nil {
 		return fmt.Errorf("read narrative %q: %w", narrative.Path, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			err = errors.Join(err, fmt.Errorf("close narrative %q: %w", narrative.Path, closeErr))
+		}
+	}()
 	info, err := file.Stat()
 	if err != nil {
 		return fmt.Errorf("read narrative %q: %w", narrative.Path, err)

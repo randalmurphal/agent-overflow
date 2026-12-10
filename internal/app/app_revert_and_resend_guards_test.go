@@ -56,10 +56,8 @@ func TestRevertAndResendRefusesDuringShutdown(t *testing.T) {
 	insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")
 	app.shuttingDown.Store(true)
 
-	err := assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "shutting down", 2)
-	if !errors.Is(err, ErrShuttingDown) {
-		t.Fatalf("error = %v, want ErrShuttingDown so callers can tell teardown from a retryable guard", err)
-	}
+	// ErrShuttingDown lets callers tell teardown from a retryable guard.
+	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "shutting down", 2, ErrShuttingDown)
 }
 
 // TestRevertAndResendRejectsActiveTurn guards the defense-in-depth
@@ -82,7 +80,7 @@ func TestRevertAndResendRejectsActiveTurn(t *testing.T) {
 		t.Fatalf("insert active turn: %v", err)
 	}
 
-	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "turn is in progress", 2)
+	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "turn is in progress", 2, nil)
 }
 
 // TestRevertAndResendRejectsNonUserTargets makes the message-only
@@ -103,7 +101,7 @@ func TestRevertAndResendRejectsNonUserTargets(t *testing.T) {
 		{"missing row", "nope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			assertRevertAndResendRejected(t, app, thread.ID, tc.itemID, false, "is not a user message", 3)
+			assertRevertAndResendRejected(t, app, thread.ID, tc.itemID, false, "is not a user message", 3, nil)
 		})
 	}
 }
@@ -119,7 +117,7 @@ func TestRevertAndResendRejectsClaudeTUI(t *testing.T) {
 	insertUserItem(t, app.store, thread.ID, "user:0", 0, "first")
 	insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")
 
-	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "does not support in-place revert", 2)
+	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "does not support in-place revert", 2, nil)
 }
 
 // TestRevertAndResendRejectsWorkflowThread makes the workflow exclusion
@@ -138,7 +136,7 @@ func TestRevertAndResendRejectsWorkflowThread(t *testing.T) {
 	insertUserItem(t, app.store, thread.ID, "user:0", 0, "first")
 	insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")
 
-	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "workflow threads cannot", 2)
+	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "workflow threads cannot", 2, nil)
 }
 
 // TestRevertAndResendRefusesPendingSend covers the echo gap
@@ -168,7 +166,7 @@ func TestRevertAndResendRefusesPendingSend(t *testing.T) {
 			insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")
 			app.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:1", 1, triage.PendingSendExpectation{ProviderItemID: ""})
 
-			assertRevertAndResendRejected(t, app, thread.ID, tc.target, false, "awaiting provider confirmation", 2)
+			assertRevertAndResendRejected(t, app, thread.ID, tc.target, false, "awaiting provider confirmation", 2, nil)
 		})
 	}
 }
@@ -186,7 +184,7 @@ func TestRevertAndResendRefusesUnconfirmedBackgroundKill(t *testing.T) {
 	insertUserItem(t, app.store, thread.ID, "user:1", 1, "second")
 	insertRunningBackgroundToolCall(t, app.store, thread.ID, "bg:0", 0, 1)
 
-	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "running background tasks must be killed", 3)
+	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "running background tasks must be killed", 3, nil)
 }
 
 // TestRevertAndResendRefusesUnconfirmedKillOfANestedLaunch: a background
@@ -207,7 +205,7 @@ func TestRevertAndResendRefusesUnconfirmedKillOfANestedLaunch(t *testing.T) {
 		t.Fatalf("running background tasks = %d (%v), want the nested launch", count, err)
 	}
 
-	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "running background tasks must be killed", 5)
+	assertRevertAndResendRejected(t, app, thread.ID, "user:1", false, "running background tasks must be killed", 5, nil)
 }
 
 // assertRevertAndResendRejected drives a rejected call and asserts the
@@ -215,11 +213,11 @@ func TestRevertAndResendRefusesUnconfirmedKillOfANestedLaunch(t *testing.T) {
 // `user_message:reverted` emission, and a conversation left exactly as
 // it was. It also asserts the draft row was never staged — a guard that
 // let the crash copy land would leave the user's composer holding text
-// they never sent. The rejection is returned so a caller can assert on
-// its identity as well as its text.
+// they never sent. A non-nil wantIs also asserts the rejection's identity
+// with errors.Is.
 func assertRevertAndResendRejected(
-	t *testing.T, app *App, threadID, userItemID string, killBackground bool, wantErr string, wantItems int,
-) error {
+	t *testing.T, app *App, threadID, userItemID string, killBackground bool, wantErr string, wantItems int, wantIs error,
+) {
 	t.Helper()
 	emitted := false
 	app.setTestEmitHook(func(name string, _ any) {
@@ -239,6 +237,9 @@ func assertRevertAndResendRejected(
 	if !strings.Contains(rejection.Error(), wantErr) {
 		t.Fatalf("error = %q, want it to contain %q", rejection, wantErr)
 	}
+	if wantIs != nil && !errors.Is(rejection, wantIs) {
+		t.Fatalf("error = %v, want errors.Is %v", rejection, wantIs)
+	}
 	if emitted {
 		t.Fatal("user_message:reverted fired despite the rejection")
 	}
@@ -254,5 +255,4 @@ func assertRevertAndResendRejected(
 	} else if ok {
 		t.Fatal("a rejected revert staged the edited message into the composer draft")
 	}
-	return rejection
 }

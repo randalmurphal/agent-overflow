@@ -58,7 +58,7 @@ func (r *Router) startCodexExecutionTools(launch store.Item, executionTurnID str
 	}
 	state := r.codexBackgroundForThread(launch.ThreadID)
 	if _, exists := state.tools[launch.ID]; !exists && len(state.tools) >= subagentProgressCap {
-		return fmt.Errorf("Codex execution tool count limit reached for thread %s", launch.ThreadID)
+		return fmt.Errorf("codex execution tool count limit reached for thread %s", launch.ThreadID)
 	}
 	state.tools[launch.ID] = codexExecutionTools{turnIndex: launch.TurnIndex, afterIndex: last, count: count, parentID: launch.ParentID, sessionToken: sessionToken, executionTurnID: executionTurnID}
 	progress := r.state(launch.ThreadID).subagentProgress[launch.ID]
