@@ -599,8 +599,10 @@ Mechanism in
   run withdraws it; it never wakes the agent and adds no retry. The
   assistant instructions say workers implement project changes while the
   assistant may build tools in its home, that a worker's evidence is
-  checked before work is reported done, that a working procedure is saved
-  and reused, and that the opening settles a first task before any
+  checked before work is reported done, that investigations are delegated
+  because the assistant's thread accumulates what it reads (owner ruling
+  2026-12-09, [session block](specs/standing-agents.md#agent-home-contents)),
+  that a working procedure is saved and reused, and that the opening settles a first task before any
   recurring work. An Instructions action on the assistant is declined
   for now (owner ruling 2026-11-17,
   [wake supervisor](specs/standing-agents.md#wake-supervisor)).
