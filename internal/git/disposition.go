@@ -93,7 +93,10 @@ func (c *Core) MergeBranch(cwd, base, head string) (MergeResult, error) {
 	return MergeResult{Mode: mode, SHA: sha}, nil
 }
 
-// HeadSHA returns the full object id of the current HEAD.
+// HeadSHA returns the full object id of the current HEAD. A linked worktree
+// whose `git worktree add` has not finished, or was cut short, holds git's
+// placeholder HEAD, the null object id, which rev-parse prints as is; it
+// names no commit, so it is an error.
 func (c *Core) HeadSHA(cwd string) (string, error) {
 	stdout, _, err := c.Execute(cwd, "rev-parse", "HEAD")
 	if err != nil {
@@ -102,6 +105,9 @@ func (c *Core) HeadSHA(cwd string) (string, error) {
 	sha := strings.TrimSpace(stdout)
 	if !treeOIDPattern.MatchString(sha) {
 		return "", fmt.Errorf("git rev-parse HEAD returned invalid object id %q", sha)
+	}
+	if strings.Trim(sha, "0") == "" {
+		return "", errors.New("git rev-parse HEAD returned the null object id: the worktree's checkout has not finished")
 	}
 	return sha, nil
 }
