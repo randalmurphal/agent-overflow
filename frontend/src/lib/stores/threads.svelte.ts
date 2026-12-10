@@ -405,7 +405,12 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * gets the promise and the rejection is logged here.
  */
 export function markThreadRead(id: string, shownAt: number): Promise<void> {
-  return withLocalReadMarker(id, shownAt, () => MarkThreadReadShown(id, shownAt))
+  // A shown target of 0 is a never-tracked thread's baseline, which patches
+  // nothing locally, so there is no local write for a claim to protect.
+  const write = shownAt > 0
+    ? withLocalReadMarker(id, shownAt, () => MarkThreadReadShown(id, shownAt))
+    : MarkThreadReadShown(id, shownAt);
+  return write
     .catch((err) => {
       console.error('Failed to mark thread read:', err);
     });

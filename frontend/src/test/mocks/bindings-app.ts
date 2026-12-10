@@ -222,6 +222,9 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // ticks, plans, turns, tray tasks, wakes and pending requests are empty
   // (app_paging.go, app_agent_wake_rows.go, app_approval.go).
   AutoResumeThread: async () => undefined,
+  // The focused pane's read: a never-tracked thread's baseline is sent as
+  // the pane opens it (app_thread_bindings.go MarkThreadReadShown).
+  MarkThreadReadShown: async () => undefined,
   GetThreadUserMessageTicks: async () => [],
   ListThreadProposedPlans: async () => [],
   ListRecentTurns: async () => [],

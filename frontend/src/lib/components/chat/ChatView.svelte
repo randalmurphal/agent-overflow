@@ -334,6 +334,11 @@
       ? Math.max(...completions)
       : (forceReadNow ? Date.now() : undefined);
     if (readTarget === undefined) {
+      // A thread never tracked (a NULL marker, which reads as read) with
+      // nothing to read yet gets its baseline from its computer, so the
+      // first news after the person looked shows as unread. Nothing local
+      // changes.
+      if (thread.lastReadAt === undefined) schedulePersistThreadRead(pane.threadId, 0);
       return;
     }
     if (!forceReadNow && thread.lastReadAt !== undefined && thread.lastReadAt >= readTarget) {

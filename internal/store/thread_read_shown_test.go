@@ -143,6 +143,41 @@ func TestMarkThreadReadShownStopsAtWhatTheScreenShowed(t *testing.T) {
 		}
 	})
 
+	// A never-tracked row (NULL marker, which reads as read) gets a
+	// baseline from the screen's read, so the first news after it is
+	// unread. News that landed before the write ran is not news the screen
+	// showed: the marker becomes 0, explicit unread.
+	t.Run("a never-tracked thread with nothing to read gets a baseline", func(t *testing.T) {
+		s := newTestStore(t)
+		newThread(t, s, "shown-baseline")
+		setReadMarker(t, s, "shown-baseline", nil)
+		before := nowMillis()
+		row, changed, _, err := s.MarkThreadReadShown(ctx, "shown-baseline", 0)
+		if err != nil || !changed {
+			t.Fatalf("MarkThreadReadShown = changed %v, err %v; want a baseline", changed, err)
+		}
+		if row.LastReadAt == nil || *row.LastReadAt < before {
+			t.Fatalf("LastReadAt = %v, want a baseline at or after %d", row.LastReadAt, before)
+		}
+		insertCompletedTurn(t, s, "shown-baseline", "turn-1", base-1000, base)
+		if got := read(t, s, "shown-baseline"); got.LastReadAt == nil || *got.LastReadAt >= base {
+			t.Fatalf("LastReadAt = %v, want the first completion %d unread", got.LastReadAt, base)
+		}
+	})
+
+	t.Run("a never-tracked thread whose news landed first is unread", func(t *testing.T) {
+		s := newTestStore(t)
+		newThread(t, s, "shown-baseline-late")
+		setReadMarker(t, s, "shown-baseline-late", nil)
+		insertCompletedTurn(t, s, "shown-baseline-late", "turn-1", base-1000, base)
+		if _, _, _, err := s.MarkThreadReadShown(ctx, "shown-baseline-late", 0); err != nil {
+			t.Fatal(err)
+		}
+		if got := read(t, s, "shown-baseline-late"); got.LastReadAt == nil || *got.LastReadAt != 0 {
+			t.Fatalf("LastReadAt = %v, want 0: the completion landed after the screen looked", got.LastReadAt)
+		}
+	})
+
 	t.Run("a thread this computer may not change is refused", func(t *testing.T) {
 		s := newTestStore(t)
 		newThread(t, s, "shown-holder")

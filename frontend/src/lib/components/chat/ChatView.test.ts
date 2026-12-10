@@ -20,6 +20,7 @@ import '../terminal/TerminalView.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { getThreads } from '../../stores/threads.svelte';
+import { pendingLocalReadMarker } from '../../stores/threadReadWrites';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
   getThreadStatus,
@@ -983,6 +984,25 @@ describe('<ChatView>', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // A never-tracked thread (no marker, which reads as read) with nothing
+  // to read asks its computer for a baseline, so the first news after the
+  // person looked is unread. Nothing local changes and nothing is claimed.
+  it('asks for a baseline for a never-tracked thread with nothing to read', async () => {
+    const thread = { ...seedThread(), lastReadAt: undefined, latestTurnCompletedAt: undefined };
+    setBindingMock('ListThreads', async () => [thread]);
+    await loadSidebarCatalogs();
+    const pane = await buildPane(thread);
+    let claimed: boolean | undefined;
+    const markRead = setBindingMock('MarkThreadReadShown', async () => { claimed = pendingLocalReadMarker('thread-1').held; });
+    render(ChatView, { props: { pane } });
+    await tick();
+
+    expect(markRead).toHaveBeenCalledTimes(1);
+    expect(markRead).toHaveBeenLastCalledWith('thread-1', 0);
+    expect(claimed).toBe(false);
+    expect(pane.thread?.lastReadAt).toBeUndefined();
   });
 
   // A row from a computer that predates the error time can say Failed with
