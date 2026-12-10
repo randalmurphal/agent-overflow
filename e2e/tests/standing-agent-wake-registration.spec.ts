@@ -925,81 +925,76 @@ test.describe('an assistant copied to another computer', () => {
 
 // A wake carries at most 64 KiB and says what it dropped, in the timeline
 // too. A watch run longer than its timeout_seconds is stopped and recorded.
-test(`claude: a wake is capped at 64 KiB and a watch run is stopped at its timeout`, async ({ page }) => {
+test(`claude: a wake is capped at 64 KiB and a watch run is stopped at its timeout`, async ({ harness, page }) => {
   const provider = 'claude';
   test.setTimeout(120_000);
-  const harness = await launchHarness();
-  try {
-    const dataDir = harness.bootstrap.dataDir;
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [{ name: `wake-cap-${provider}`, repo: {}, threads: [{ title: 'Capped agent', provider }] }],
-    });
-    const thread = seed.projects[0].threadIds[0];
-    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-    const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
-    // 1000 lines of 70 bytes: 70,000 bytes, 4,464 over the cap.
-    await writeFile(
-      join(home, 'big.sh'),
-      `[ -f "$AO_AGENT_HOME/big.done" ] && exit 0
+  const dataDir = harness.bootstrap.dataDir;
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: `wake-cap-${provider}`, repo: {}, threads: [{ title: 'Capped agent', provider }] }],
+  });
+  const thread = seed.projects[0].threadIds[0];
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
+  // 1000 lines of 70 bytes: 70,000 bytes, 4,464 over the cap.
+  await writeFile(
+    join(home, 'big.sh'),
+    `[ -f "$AO_AGENT_HOME/big.done" ] && exit 0
 : > "$AO_AGENT_HOME/big.done"
 i=0
 while [ $i -lt 1000 ]; do printf 'line %064d\\n' $i; i=$((i+1)); done
 `,
-    );
-    await setScenario(
-      harness,
-      home,
-      threadToolsScenario({
-        name: `wake-cap-${provider}`,
-        provider,
-        echoUserMessage: true,
-        turns: [
-          {
-            steps: [
-              { call: { tool: 'thread_watch', args: { label: 'big', command: run('big.sh'), every_seconds: 1 } } },
-              {
-                call: {
-                  tool: 'thread_watch',
-                  args: { label: 'stuck', command: 'exec sleep 30', every_seconds: 1, timeout_seconds: 1 },
-                },
+  );
+  await setScenario(
+    harness,
+    home,
+    threadToolsScenario({
+      name: `wake-cap-${provider}`,
+      provider,
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [
+            { call: { tool: 'thread_watch', args: { label: 'big', command: run('big.sh'), every_seconds: 1 } } },
+            {
+              call: {
+                tool: 'thread_watch',
+                args: { label: 'stuck', command: 'exec sleep 30', every_seconds: 1, timeout_seconds: 1 },
               },
-            ],
-            text: 'Watching.',
-          },
-          { text: 'Read the big report.' },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    await harness.send(thread, 'watch both');
-    const bigAck = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
-    expect(bigAck.isError, bigAck.text).toBe(false);
-    const stuckAck = await awaitToolAnswer<WakeRow & { timeout_seconds?: number }>(harness, {
-      tool: 'thread_watch',
-      cwd: home,
-      timeoutMs: 60_000,
-    });
-    expect(stuckAck.isError, stuckAck.text).toBe(false);
-    expect(stuckAck.value!.timeout_seconds).toBe(1);
-    const dropped = '[4464 bytes dropped: a wake carries at most 64 KiB]';
-    const wake = await wakeInput(harness, home, 'Watch "big" reported.');
-    const body = wake.report.input ?? '';
-    expect(body).toContain(dropped);
-    expect(body).toContain(`"line ${'0'.repeat(61)}935"`);
-    expect(body).not.toContain('0936"');
-    await awaitTurnCompleted(harness, thread);
+            },
+          ],
+          text: 'Watching.',
+        },
+        { text: 'Read the big report.' },
+      ],
+      afterTurns: 'silent',
+    }),
+  );
+  await harness.send(thread, 'watch both');
+  const bigAck = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
+  expect(bigAck.isError, bigAck.text).toBe(false);
+  const stuckAck = await awaitToolAnswer<WakeRow & { timeout_seconds?: number }>(harness, {
+    tool: 'thread_watch',
+    cwd: home,
+    timeoutMs: 60_000,
+  });
+  expect(stuckAck.isError, stuckAck.text).toBe(false);
+  expect(stuckAck.value!.timeout_seconds).toBe(1);
+  const dropped = '[4464 bytes dropped: a wake carries at most 64 KiB]';
+  const wake = await wakeInput(harness, home, 'Watch "big" reported.');
+  const body = wake.report.input ?? '';
+  expect(body).toContain(dropped);
+  expect(body).toContain(`"line ${'0'.repeat(61)}935"`);
+  expect(body).not.toContain('0936"');
+  await awaitTurnCompleted(harness, thread);
 
-    await expect.poll(() => dbWake(dataDir, thread, 'stuck')?.last_outcome, { timeout: 30_000 }).toBe(
-      'error: timed out after 1s',
-    );
+  await expect.poll(() => dbWake(dataDir, thread, 'stuck')?.last_outcome, { timeout: 30_000 }).toBe(
+    'error: timed out after 1s',
+  );
 
-    await harness.open(page);
-    const bubble = await wakeBubble(page, 'Capped agent', 'Watch · big', 'line 0000');
-    // The bubble's last line, after the last kept line of output.
-    await shootText(page, `${provider}-capped-wake.png`, bubble, dropped);
-  } finally {
-    await harness.close();
-  }
+  await harness.open(page);
+  const bubble = await wakeBubble(page, 'Capped agent', 'Watch · big', 'line 0000');
+  // The bubble's last line, after the last kept line of output.
+  await shootText(page, `${provider}-capped-wake.png`, bubble, dropped);
 });
 
 // A tick stays quiet unless something needs the person. A tick that fails
@@ -1007,202 +1002,191 @@ while [ $i -lt 1000 ]; do printf 'line %064d\\n' $i; i=$((i+1)); done
 // said once, at its end, as the flag's kind and never with the agent's
 // reason, and its start takes back nothing. A tick that does neither
 // notifies nothing.
-test(`claude: a failed tick notifies, and a tick that flags attention notifies by its kind`, async () => {
+test(`claude: a failed tick notifies, and a tick that flags attention notifies by its kind`, async ({ harness }) => {
   const provider = 'claude';
   test.setTimeout(120_000);
-  const harness = await launchHarness();
-  try {
-    await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [
-        { name: `tick-notify-${provider}`, repo: {}, threads: [{ title: 'Ticker', provider }] },
-        { name: `tick-barrier-${provider}`, repo: {}, threads: [{ title: 'Barrier', provider }] },
+  await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: `tick-notify-${provider}`, repo: {}, threads: [{ title: 'Ticker', provider }] },
+      { name: `tick-barrier-${provider}`, repo: {}, threads: [{ title: 'Barrier', provider }] },
+    ],
+  });
+  const [tickerP, barrierP] = seed.projects;
+  const ticker = tickerP.threadIds[0];
+  const barrier = barrierP.threadIds[0];
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
+  const reason = 'A card on the board needs moving';
+  // Each tick is fired with Wake now on an hourly loop, so no second
+  // fire can land before the tick's turn ends.
+  await setScenario(
+    harness,
+    home,
+    threadToolsScenario({
+      name: `tick-notify-${provider}`,
+      provider,
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
+          text: 'Ticking.',
+        },
+        { fail: 'the board API is down' },
+        { text: 'Ticking again.' },
+        { text: 'Nothing new on the board.' },
+        { steps: [{ call: { tool: 'thread_attention', args: { kind: 'decision', reason } } }], text: 'Flagged.' },
+        { text: 'Still nothing new.' },
       ],
-    });
-    const [tickerP, barrierP] = seed.projects;
-    const ticker = tickerP.threadIds[0];
-    const barrier = barrierP.threadIds[0];
-    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-    const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
-    const reason = 'A card on the board needs moving';
-    // Each tick is fired with Wake now on an hourly loop, so no second
-    // fire can land before the tick's turn ends.
-    await setScenario(
-      harness,
-      home,
-      threadToolsScenario({
-        name: `tick-notify-${provider}`,
-        provider,
-        echoUserMessage: true,
-        turns: [
-          {
-            steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
-            text: 'Ticking.',
-          },
-          { fail: 'the board API is down' },
-          { text: 'Ticking again.' },
-          { text: 'Nothing new on the board.' },
-          { steps: [{ call: { tool: 'thread_attention', args: { kind: 'decision', reason } } }], text: 'Flagged.' },
-          { text: 'Still nothing new.' },
-        ],
-        afterTurns: 'silent',
-      }),
+      afterTurns: 'silent',
+    }),
+  );
+  await setScenario(harness, barrierP.path, threadToolsScenario({ name: `tick-barrier-${provider}`, provider, echoUserMessage: true, turns: [{ text: 'Here.' }] }));
+  const sends = (kind: string) => (data: NotificationSend) =>
+    !data.retract && data.kind === kind && data.target.threadId === ticker;
+  const retractions = (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${ticker}`;
+  const count = (predicate: (data: NotificationSend) => boolean) =>
+    harness.countEvents<NotificationSend>('notification:send', predicate);
+  const ticks = () => countInputs(harness, home, 'Loop "tick" fired.');
+  const tick = () => wakeLoopNow(harness, ticker, 'tick');
+  const settle = async () => {
+    const rest = harness.waitForEvent<NotificationSend>(
+      'notification:send',
+      (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === barrier,
+      60_000,
     );
-    await setScenario(harness, barrierP.path, threadToolsScenario({ name: `tick-barrier-${provider}`, provider, echoUserMessage: true, turns: [{ text: 'Here.' }] }));
-    const sends = (kind: string) => (data: NotificationSend) =>
-      !data.retract && data.kind === kind && data.target.threadId === ticker;
-    const retractions = (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${ticker}`;
-    const count = (predicate: (data: NotificationSend) => boolean) =>
-      harness.countEvents<NotificationSend>('notification:send', predicate);
-    const ticks = () => countInputs(harness, home, 'Loop "tick" fired.');
-    const tick = () => wakeLoopNow(harness, ticker, 'tick');
-    const settle = async () => {
-      const rest = harness.waitForEvent<NotificationSend>(
-        'notification:send',
-        (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === barrier,
-        60_000,
-      );
-      await harness.send(barrier, 'still there?');
-      await rest;
-    };
-    await harness.startSession(barrier);
-    await harness.startSession(ticker);
+    await harness.send(barrier, 'still there?');
+    await rest;
+  };
+  await harness.startSession(barrier);
+  await harness.startSession(ticker);
 
-    // ---- The failed tick raises an error and nothing else.
-    const personRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
-    await harness.send(ticker, 'watch the board');
-    await personRest;
-    await settle();
-    const retractionsBefore = count(retractions);
-    const failed = harness.waitForEvent<NotificationSend>('notification:send', sends('error'), 60_000);
-    await tick();
-    await expect.poll(ticks, { timeout: 30_000 }).toBe(1);
-    await failed;
-    await settle();
-    expect(count(sends('turn-complete'))).toBe(1);
-    expect(count(sends('error'))).toBe(1);
-    expect(count(retractions)).toBe(retractionsBefore);
+  // ---- The failed tick raises an error and nothing else.
+  const personRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
+  await harness.send(ticker, 'watch the board');
+  await personRest;
+  await settle();
+  const retractionsBefore = count(retractions);
+  const failed = harness.waitForEvent<NotificationSend>('notification:send', sends('error'), 60_000);
+  await tick();
+  await expect.poll(ticks, { timeout: 30_000 }).toBe(1);
+  await failed;
+  await settle();
+  expect(count(sends('turn-complete'))).toBe(1);
+  expect(count(sends('error'))).toBe(1);
+  expect(count(retractions)).toBe(retractionsBefore);
 
-    // ---- A tick that finds nothing raises and takes back nothing.
-    const againRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
-    await harness.send(ticker, 'and again');
-    await againRest;
-    await settle();
-    const restsBefore = count(sends('turn-complete'));
-    const retractionsBeforeTicks = count(retractions);
-    const quietEnd = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet === true;
-    await tick();
-    await expect.poll(ticks, { timeout: 30_000 }).toBe(2);
-    await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
-    await settle();
-    expect(count(sends('turn-complete'))).toBe(restsBefore);
-    expect(count(sends('thread-attention'))).toBe(0);
-    expect(count(retractions)).toBe(retractionsBeforeTicks);
+  // ---- A tick that finds nothing raises and takes back nothing.
+  const againRest = harness.waitForEvent<NotificationSend>('notification:send', sends('turn-complete'), 60_000);
+  await harness.send(ticker, 'and again');
+  await againRest;
+  await settle();
+  const restsBefore = count(sends('turn-complete'));
+  const retractionsBeforeTicks = count(retractions);
+  const quietEnd = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet === true;
+  await tick();
+  await expect.poll(ticks, { timeout: 30_000 }).toBe(2);
+  await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
+  await settle();
+  expect(count(sends('turn-complete'))).toBe(restsBefore);
+  expect(count(sends('thread-attention'))).toBe(0);
+  expect(count(retractions)).toBe(retractionsBeforeTicks);
 
-    // ---- A tick that flags a decision is said once, as a decision.
-    const flagged = harness.waitForEvent<NotificationSend>('notification:send', sends('thread-attention'), 60_000);
-    await tick();
-    await expect.poll(ticks, { timeout: 30_000 }).toBe(3);
-    const flag = await flagged;
-    await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
-    await settle();
-    expect(flag.id).toBe(`thread:${ticker}`);
-    expect(flag.body).toBe('Needs your decision');
-    expect(`${flag.title} ${flag.body}`).not.toContain(reason);
-    expect(count(sends('thread-attention'))).toBe(1);
-    expect(count(sends('turn-complete'))).toBe(restsBefore);
-    expect(count(sends('error'))).toBe(1);
-    expect(count(retractions)).toBe(retractionsBeforeTicks);
+  // ---- A tick that flags a decision is said once, as a decision.
+  const flagged = harness.waitForEvent<NotificationSend>('notification:send', sends('thread-attention'), 60_000);
+  await tick();
+  await expect.poll(ticks, { timeout: 30_000 }).toBe(3);
+  const flag = await flagged;
+  await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
+  await settle();
+  expect(flag.id).toBe(`thread:${ticker}`);
+  expect(flag.body).toBe('Needs your decision');
+  expect(`${flag.title} ${flag.body}`).not.toContain(reason);
+  expect(count(sends('thread-attention'))).toBe(1);
+  expect(count(sends('turn-complete'))).toBe(restsBefore);
+  expect(count(sends('error'))).toBe(1);
+  expect(count(retractions)).toBe(retractionsBeforeTicks);
 
-    // ---- A later quiet tick does not say again the flag still pending.
-    await tick();
-    await expect.poll(ticks, { timeout: 30_000 }).toBe(4);
-    await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
-    await settle();
-    expect(count(sends('thread-attention'))).toBe(1);
-    expect(count(sends('turn-complete'))).toBe(restsBefore);
-    expect(count(retractions)).toBe(retractionsBeforeTicks);
-  } finally {
-    await harness.close();
-  }
+  // ---- A later quiet tick does not say again the flag still pending.
+  await tick();
+  await expect.poll(ticks, { timeout: 30_000 }).toBe(4);
+  await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
+  await settle();
+  expect(count(sends('thread-attention'))).toBe(1);
+  expect(count(sends('turn-complete'))).toBe(restsBefore);
+  expect(count(retractions)).toBe(retractionsBeforeTicks);
 });
 
 // Codex opens a turn before it echoes what the turn took in, so at a tick's
 // start nothing has named the turn's intake yet and only the dispatch's mark
 // says it is a tick (noteAgentWakeDispatch). Claude's `started` comes before
 // its turn opens, so the Claude test above never reaches this order.
-test('codex: a tick whose turn opens before its wake is echoed takes back no notification', async () => {
+test('codex: a tick whose turn opens before its wake is echoed takes back no notification', async ({ harness }) => {
   test.setTimeout(120_000);
-  const harness = await launchHarness();
-  try {
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [
-        { name: 'tick-start-codex', repo: {}, threads: [{ title: 'Ticker', provider: 'codex' }] },
-        { name: 'tick-start-barrier', repo: {}, threads: [{ title: 'Barrier', provider: 'codex' }] },
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: 'tick-start-codex', repo: {}, threads: [{ title: 'Ticker', provider: 'codex' }] },
+      { name: 'tick-start-barrier', repo: {}, threads: [{ title: 'Barrier', provider: 'codex' }] },
+    ],
+  });
+  const [tickerP, barrierP] = seed.projects;
+  const ticker = tickerP.threadIds[0];
+  const barrier = barrierP.threadIds[0];
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
+  await setScenario(
+    harness,
+    home,
+    threadToolsScenario({
+      name: 'tick-start-codex',
+      provider: 'codex',
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
+          text: 'Ticking.',
+        },
+        { text: 'Nothing new on the board.' },
       ],
-    });
-    const [tickerP, barrierP] = seed.projects;
-    const ticker = tickerP.threadIds[0];
-    const barrier = barrierP.threadIds[0];
-    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-    const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', ticker);
-    await setScenario(
-      harness,
-      home,
-      threadToolsScenario({
-        name: 'tick-start-codex',
-        provider: 'codex',
-        echoUserMessage: true,
-        turns: [
-          {
-            steps: [{ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look at the board', every_seconds: 3600 } } }],
-            text: 'Ticking.',
-          },
-          { text: 'Nothing new on the board.' },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    await setScenario(harness, barrierP.path, threadToolsScenario({ name: 'tick-start-barrier', provider: 'codex', echoUserMessage: true, turns: [{ text: 'Here.' }] }));
-    const retractions = (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${ticker}`;
-    const settle = async () => {
-      const rest = harness.waitForEvent<NotificationSend>(
-        'notification:send',
-        (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === barrier,
-        60_000,
-      );
-      await harness.send(barrier, 'still there?');
-      await rest;
-    };
-    await harness.startSession(barrier);
-    await harness.startSession(ticker);
-    const personRest = harness.waitForEvent<NotificationSend>(
+      afterTurns: 'silent',
+    }),
+  );
+  await setScenario(harness, barrierP.path, threadToolsScenario({ name: 'tick-start-barrier', provider: 'codex', echoUserMessage: true, turns: [{ text: 'Here.' }] }));
+  const retractions = (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${ticker}`;
+  const settle = async () => {
+    const rest = harness.waitForEvent<NotificationSend>(
       'notification:send',
-      (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === ticker,
+      (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === barrier,
       60_000,
     );
-    await harness.send(ticker, 'watch the board');
-    await personRest;
-    const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions);
-    await wakeLoopNow(harness, ticker, 'tick');
-    await expect.poll(() => countInputs(harness, home, 'Loop "tick" fired.'), { timeout: 30_000 }).toBe(1);
-    await harness.waitForEvent('provider:turn_completed', (data: { threadId?: string; quiet?: boolean }) =>
-      data.threadId === ticker && data.quiet === true, 60_000);
-    await settle();
-    expect(harness.countEvents<NotificationSend>('notification:send', retractions)).toBe(retractionsBefore);
-  } finally {
-    await harness.close();
-  }
+    await harness.send(barrier, 'still there?');
+    await rest;
+  };
+  await harness.startSession(barrier);
+  await harness.startSession(ticker);
+  const personRest = harness.waitForEvent<NotificationSend>(
+    'notification:send',
+    (data) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === ticker,
+    60_000,
+  );
+  await harness.send(ticker, 'watch the board');
+  await personRest;
+  const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions);
+  await wakeLoopNow(harness, ticker, 'tick');
+  await expect.poll(() => countInputs(harness, home, 'Loop "tick" fired.'), { timeout: 30_000 }).toBe(1);
+  await harness.waitForEvent('provider:turn_completed', (data: { threadId?: string; quiet?: boolean }) =>
+    data.threadId === ticker && data.quiet === true, 60_000);
+  await settle();
+  expect(harness.countEvents<NotificationSend>('notification:send', retractions)).toBe(retractionsBefore);
 });
 
 // A skipped fire's news outlives the runs after it that wake nothing: a
 // quiet run records its own `no output` and leaves the skip's outcome and
 // missed count on the row, so the next wake that reaches the thread still
 // says the previous one did not reach it and counts the fire it missed.
-test(`claude: a quiet run leaves a skipped wake for the next wake to report`, async ({ page }) => {
+test(`claude: a quiet run leaves a skipped wake for the next wake to report`, async ({ harness, page }) => {
   const provider = 'claude';
   test.setTimeout(180_000);
-  const harness = await launchHarness();
   let breaker: ReturnType<typeof startBreaker> | undefined;
   try {
     await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -1338,7 +1322,6 @@ test(`claude: a quiet run leaves a skipped wake for the next wake to report`, as
     await shoot(page, `${provider}-quiet-run-keeps-the-skip.png`, bubble);
   } finally {
     await breaker?.cleanup();
-    await harness.close();
   }
 });
 
@@ -1346,57 +1329,52 @@ test(`claude: a quiet run leaves a skipped wake for the next wake to report`, as
 // steers it in, and the turn still notifies. Claude's counterpart, a wake
 // the CLI takes in at its next model call, is the drain case of the Claude
 // mid-turn test below.
-test('codex: a wake steered into a person turn keeps its notification', async () => {
+test('codex: a wake steered into a person turn keeps its notification', async ({ harness }) => {
   test.setTimeout(120_000);
-  const harness = await launchHarness();
-  try {
-    await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [{ name: 'wakes-steer-codex', repo: {}, threads: [{ title: 'Busy agent', provider: 'codex' }] }],
-    });
-    const thread = seed.projects[0].threadIds[0];
-    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-    const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
-    await writeFile(
-      join(home, 'mid.sh'),
-      `[ -f "$AO_AGENT_HOME/mid.done" ] && exit 0
+  await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: 'wakes-steer-codex', repo: {}, threads: [{ title: 'Busy agent', provider: 'codex' }] }],
+  });
+  const thread = seed.projects[0].threadIds[0];
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
+  await writeFile(
+    join(home, 'mid.sh'),
+    `[ -f "$AO_AGENT_HOME/mid.done" ] && exit 0
 while [ ! -f "$AO_AGENT_HOME/mid.release" ]; do sleep 0.1; done
 : > "$AO_AGENT_HOME/mid.done"
 echo "arrived mid-turn"
 `,
-    );
-    await setScenario(
-      harness,
-      home,
-      threadToolsScenario({
-        name: 'wakes-steer-codex',
-        provider: 'codex',
-        echoUserMessage: true,
-        turns: [
-          {
-            steps: [
-              { call: { tool: 'thread_watch', args: { label: 'mid', command: run('mid.sh'), every_seconds: 1 } } },
-              { gate: 'hold' },
-            ],
-            text: 'Finished the work.',
-          },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    const rest = (data: NotificationSend) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === thread;
-    await harness.send(thread, 'do the work');
-    const { mockId } = await awaitGate(harness, 'hold', home);
-    await writeFile(join(home, 'mid.release'), '');
-    const steered = await wakeInput(harness, home, 'Watch "mid" reported.');
-    expect(steered.report.turn).toBe(1);
-    const notified = harness.waitForEvent<NotificationSend>('notification:send', rest, 60_000);
-    await harness.rpc('HarnessMockCommand', mockId, { type: 'advance', name: 'hold' });
-    await awaitTurnCompleted(harness, thread);
-    await notified;
-  } finally {
-    await harness.close();
-  }
+  );
+  await setScenario(
+    harness,
+    home,
+    threadToolsScenario({
+      name: 'wakes-steer-codex',
+      provider: 'codex',
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [
+            { call: { tool: 'thread_watch', args: { label: 'mid', command: run('mid.sh'), every_seconds: 1 } } },
+            { gate: 'hold' },
+          ],
+          text: 'Finished the work.',
+        },
+      ],
+      afterTurns: 'silent',
+    }),
+  );
+  const rest = (data: NotificationSend) => !data.retract && data.kind === 'turn-complete' && data.target.threadId === thread;
+  await harness.send(thread, 'do the work');
+  const { mockId } = await awaitGate(harness, 'hold', home);
+  await writeFile(join(home, 'mid.release'), '');
+  const steered = await wakeInput(harness, home, 'Watch "mid" reported.');
+  expect(steered.report.turn).toBe(1);
+  const notified = harness.waitForEvent<NotificationSend>('notification:send', rest, 60_000);
+  await harness.rpc('HarnessMockCommand', mockId, { type: 'advance', name: 'hold' });
+  await awaitTurnCompleted(harness, thread);
+  await notified;
 });
 
 // A Claude wake that comes due during a person's turn is flushed into the
@@ -1404,98 +1382,93 @@ echo "arrived mid-turn"
 // and the turn stays the person's, or picks it up as a turn of its own once
 // the person's turn ends. That turn is a tick: it raises no notification and
 // its start withdraws none.
-test('claude: a wake flushed mid-turn is a tick only when it runs as its own turn', async () => {
+test('claude: a wake flushed mid-turn is a tick only when it runs as its own turn', async ({ harness }) => {
   test.setTimeout(180_000);
-  const harness = await launchHarness();
-  try {
-    await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [
-        { name: 'tick-pickup', repo: {}, threads: [{ title: 'Pickup agent', provider: 'claude' }] },
-        { name: 'tick-drain', repo: {}, threads: [{ title: 'Drain agent', provider: 'claude' }] },
-        { name: 'tick-barrier', repo: {}, threads: [{ title: 'Barrier', provider: 'claude' }] },
+  await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: 'tick-pickup', repo: {}, threads: [{ title: 'Pickup agent', provider: 'claude' }] },
+      { name: 'tick-drain', repo: {}, threads: [{ title: 'Drain agent', provider: 'claude' }] },
+      { name: 'tick-barrier', repo: {}, threads: [{ title: 'Barrier', provider: 'claude' }] },
+    ],
+  });
+  const [pickupP, drainP, barrierP] = seed.projects;
+  const pickup = pickupP.threadIds[0];
+  const drain = drainP.threadIds[0];
+  const barrier = barrierP.threadIds[0];
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const pickupHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', pickup)).home;
+  const drainHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', drain)).home;
+  const loop = (every: number) => ({ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look again', every_seconds: every } } });
+  const stop = { call: { tool: 'thread_loop', args: { label: 'tick', stop: true } } };
+  await setScenario(harness, pickupHome, {
+    ...threadToolsScenario({
+      name: 'tick-pickup',
+      provider: 'claude',
+      turns: [
+        { steps: [loop(3), { gate: 'hold' }], text: 'Finished the work.' },
+        { steps: [stop], text: 'Tick handled.' },
       ],
-    });
-    const [pickupP, drainP, barrierP] = seed.projects;
-    const pickup = pickupP.threadIds[0];
-    const drain = drainP.threadIds[0];
-    const barrier = barrierP.threadIds[0];
-    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-    const pickupHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', pickup)).home;
-    const drainHome = (await harness.rpc<{ home: string }>('HarnessMakeAssistant', drain)).home;
-    const loop = (every: number) => ({ call: { tool: 'thread_loop', args: { label: 'tick', note: 'look again', every_seconds: every } } });
-    const stop = { call: { tool: 'thread_loop', args: { label: 'tick', stop: true } } };
-    await setScenario(harness, pickupHome, {
-      ...threadToolsScenario({
-        name: 'tick-pickup',
-        provider: 'claude',
-        turns: [
-          { steps: [loop(3), { gate: 'hold' }], text: 'Finished the work.' },
-          { steps: [stop], text: 'Tick handled.' },
-        ],
-        afterTurns: 'silent',
-      }),
-      claude: { holdQueuedInput: true },
-    });
-    await setScenario(harness, drainHome, {
-      ...threadToolsScenario({
-        name: 'tick-drain',
-        provider: 'claude',
-        turns: [
-          { steps: [loop(3), { gate: 'hold' }, { drainQueuedInput: true }, stop], text: 'Finished, the tick folded in.' },
-          { text: 'Done again.' },
-        ],
-        afterTurns: 'silent',
-      }),
-      claude: { holdQueuedInput: true },
-    });
-    await setScenario(harness, barrierP.path, threadToolsScenario({ name: 'tick-barrier', provider: 'claude', turns: [{ text: 'Here.' }] }));
+      afterTurns: 'silent',
+    }),
+    claude: { holdQueuedInput: true },
+  });
+  await setScenario(harness, drainHome, {
+    ...threadToolsScenario({
+      name: 'tick-drain',
+      provider: 'claude',
+      turns: [
+        { steps: [loop(3), { gate: 'hold' }, { drainQueuedInput: true }, stop], text: 'Finished, the tick folded in.' },
+        { text: 'Done again.' },
+      ],
+      afterTurns: 'silent',
+    }),
+    claude: { holdQueuedInput: true },
+  });
+  await setScenario(harness, barrierP.path, threadToolsScenario({ name: 'tick-barrier', provider: 'claude', turns: [{ text: 'Here.' }] }));
 
-    const rests = (thread: string) => (data: NotificationSend) =>
-      !data.retract && data.kind === 'turn-complete' && data.target.threadId === thread;
-    const retractions = (thread: string) => (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${thread}`;
-    const turnsOf = (thread: string) =>
-      harness.countEvents<{ threadId?: string }>('provider:turn_completed', (data) => data.threadId === thread);
-    // Notifications go out in one order, so another thread's rest raised
-    // after an event comes after anything that event raised.
-    const settleNotifications = async () => {
-      const barrierRest = harness.waitForEvent<NotificationSend>('notification:send', rests(barrier), 60_000);
-      await harness.send(barrier, 'still there?');
-      await barrierRest;
-    };
-    await harness.startSession(barrier);
+  const rests = (thread: string) => (data: NotificationSend) =>
+    !data.retract && data.kind === 'turn-complete' && data.target.threadId === thread;
+  const retractions = (thread: string) => (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${thread}`;
+  const turnsOf = (thread: string) =>
+    harness.countEvents<{ threadId?: string }>('provider:turn_completed', (data) => data.threadId === thread);
+  // Notifications go out in one order, so another thread's rest raised
+  // after an event comes after anything that event raised.
+  const settleNotifications = async () => {
+    const barrierRest = harness.waitForEvent<NotificationSend>('notification:send', rests(barrier), 60_000);
+    await harness.send(barrier, 'still there?');
+    await barrierRest;
+  };
+  await harness.startSession(barrier);
 
-    for (const [thread, cwd, turns] of [
-      [pickup, pickupHome, 2],
-      [drain, drainHome, 1],
-    ] as const) {
-      await harness.send(thread, 'do the work');
-      const { mockId } = await awaitGate(harness, 'hold', cwd);
-      // The loop fires while the person's turn is parked, and the app flushes
-      // its wake into the running session.
-      await harness.waitForEvent<{ threadId?: string }>('provider:queue_flushed', (data) => data.threadId === thread, 30_000);
-      await settleNotifications();
-      const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(thread));
-      await advanceGate(harness, mockId, 'hold');
-      await expect.poll(() => turnsOf(thread), { timeout: 60_000 }).toBe(turns);
-      expect(countInputs(harness, cwd, 'Loop "tick" fired.')).toBe(1);
-      await settleNotifications();
-      // The person's turn notifies once; the tick neither notifies nor
-      // withdraws it.
-      expect(harness.countEvents<NotificationSend>('notification:send', rests(thread)), thread).toBe(1);
-      expect(harness.countEvents<NotificationSend>('notification:send', retractions(thread)), thread).toBe(retractionsBefore);
-    }
-
-    // The wake the person's turn took in is not waiting for a turn of its
-    // own: the person's next turn is theirs, and its start withdraws the
-    // last rest.
-    const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(drain));
-    await harness.send(drain, 'one more thing');
-    await expect.poll(() => turnsOf(drain), { timeout: 60_000 }).toBe(2);
+  for (const [thread, cwd, turns] of [
+    [pickup, pickupHome, 2],
+    [drain, drainHome, 1],
+  ] as const) {
+    await harness.send(thread, 'do the work');
+    const { mockId } = await awaitGate(harness, 'hold', cwd);
+    // The loop fires while the person's turn is parked, and the app flushes
+    // its wake into the running session.
+    await harness.waitForEvent<{ threadId?: string }>('provider:queue_flushed', (data) => data.threadId === thread, 30_000);
     await settleNotifications();
-    expect(harness.countEvents<NotificationSend>('notification:send', rests(drain))).toBe(2);
-    expect(harness.countEvents<NotificationSend>('notification:send', retractions(drain))).toBe(retractionsBefore + 1);
-  } finally {
-    await harness.close();
+    const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(thread));
+    await advanceGate(harness, mockId, 'hold');
+    await expect.poll(() => turnsOf(thread), { timeout: 60_000 }).toBe(turns);
+    expect(countInputs(harness, cwd, 'Loop "tick" fired.')).toBe(1);
+    await settleNotifications();
+    // The person's turn notifies once; the tick neither notifies nor
+    // withdraws it.
+    expect(harness.countEvents<NotificationSend>('notification:send', rests(thread)), thread).toBe(1);
+    expect(harness.countEvents<NotificationSend>('notification:send', retractions(thread)), thread).toBe(retractionsBefore);
   }
+
+  // The wake the person's turn took in is not waiting for a turn of its
+  // own: the person's next turn is theirs, and its start withdraws the
+  // last rest.
+  const retractionsBefore = harness.countEvents<NotificationSend>('notification:send', retractions(drain));
+  await harness.send(drain, 'one more thing');
+  await expect.poll(() => turnsOf(drain), { timeout: 60_000 }).toBe(2);
+  await settleNotifications();
+  expect(harness.countEvents<NotificationSend>('notification:send', rests(drain))).toBe(2);
+  expect(harness.countEvents<NotificationSend>('notification:send', retractions(drain))).toBe(retractionsBefore + 1);
 });

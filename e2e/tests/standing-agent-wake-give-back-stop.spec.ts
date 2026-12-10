@@ -55,195 +55,190 @@ import { inputWith } from './standing-agent-wake-give-back-helpers.js';
 // it reaches the agent, then or once the thread is unarchived and started.
 // Codex only: Claude's start ends at the spawn and does not wait on the CLI,
 // so the mock cannot hold it, and the archive never waits behind one.
-test('codex: an answer queued while an archive waits behind a start goes back to its request', async ({ page }) => {
+test('codex: an answer queued while an archive waits behind a start goes back to its request', async ({ harness, page }) => {
   test.setTimeout(180_000);
   const ANSWER = 'The release notes are ready: three fixes and one feature.';
-  const harness = await launchHarness();
-  try {
-    const dataDir = harness.bootstrap.dataDir;
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [
-        { name: 'wakes-archive-answer-caller', repo: {}, threads: [{ title: 'Weekly planner', provider: 'codex' }] },
-        { name: 'wakes-archive-answer-target', repo: {}, threads: [{ title: 'Release notes', provider: 'claude' }] },
+  const dataDir = harness.bootstrap.dataDir;
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      { name: 'wakes-archive-answer-caller', repo: {}, threads: [{ title: 'Weekly planner', provider: 'codex' }] },
+      { name: 'wakes-archive-answer-target', repo: {}, threads: [{ title: 'Release notes', provider: 'claude' }] },
+    ],
+  });
+  const callerPath = seed.projects[0].path;
+  const caller = seed.projects[0].threadIds[0];
+  const targetPath = seed.projects[1].path;
+  const target = seed.projects[1].threadIds[0];
+  await setScenario(
+    harness,
+    targetPath,
+    threadToolsScenario({
+      name: 'wakes-archive-answer-target',
+      provider: 'claude',
+      turns: [
+        {
+          steps: [
+            { capture: { var: 'TOKEN', from: '${USER_INPUT}', pattern: FOOTER_TOKEN_PATTERN } },
+            { gate: 'answer' },
+            { call: { tool: 'thread_reply', args: { token: '${TOKEN}', text: ANSWER } } },
+          ],
+          text: 'Replied.',
+        },
       ],
-    });
-    const callerPath = seed.projects[0].path;
-    const caller = seed.projects[0].threadIds[0];
-    const targetPath = seed.projects[1].path;
-    const target = seed.projects[1].threadIds[0];
-    await setScenario(
-      harness,
-      targetPath,
-      threadToolsScenario({
-        name: 'wakes-archive-answer-target',
-        provider: 'claude',
-        turns: [
-          {
-            steps: [
-              { capture: { var: 'TOKEN', from: '${USER_INPUT}', pattern: FOOTER_TOKEN_PATTERN } },
-              { gate: 'answer' },
-              { call: { tool: 'thread_reply', args: { token: '${TOKEN}', text: ANSWER } } },
-            ],
-            text: 'Replied.',
-          },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    await setScenario(
-      harness,
-      callerPath,
-      threadToolsScenario({
-        name: 'wakes-archive-answer-caller',
-        provider: 'codex',
-        echoUserMessage: true,
-        turns: [
-          {
-            steps: [
-              {
-                call: {
-                  tool: 'thread_send',
-                  args: { thread_id: target, message: 'Draft the release notes.', wait_seconds: 0, notify: true },
-                },
+      afterTurns: 'silent',
+    }),
+  );
+  await setScenario(
+    harness,
+    callerPath,
+    threadToolsScenario({
+      name: 'wakes-archive-answer-caller',
+      provider: 'codex',
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [
+            {
+              call: {
+                tool: 'thread_send',
+                args: { thread_id: target, message: 'Draft the release notes.', wait_seconds: 0, notify: true },
               },
-            ],
-            text: 'Asked for the notes.',
-          },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    await harness.startSession(caller);
-    const first = await harness.waitForEvent<HarnessMockEventData>(
-      'harness:mock',
-      (ev) => ev.report.kind === 'registered' && ev.cwd === callerPath,
-    );
-    await harness.send(caller, 'ask for the release notes');
-    const sent = await awaitToolAnswer<{ token: string; outcome: string; notify: boolean }>(harness, {
-      tool: 'thread_send',
-      cwd: callerPath,
-      timeoutMs: 60_000,
-    });
-    expect(sent.isError, sent.text).toBe(false);
-    expect(sent.value!.outcome).toBe('backgrounded');
-    expect(sent.value!.notify).toBe(true);
-    const token = sent.value!.token;
-    await awaitTurnCompleted(harness, caller);
-    const responder = await awaitGate(harness, 'answer', targetPath);
-    await harness.stopSession(caller);
+            },
+          ],
+          text: 'Asked for the notes.',
+        },
+      ],
+      afterTurns: 'silent',
+    }),
+  );
+  await harness.startSession(caller);
+  const first = await harness.waitForEvent<HarnessMockEventData>(
+    'harness:mock',
+    (ev) => ev.report.kind === 'registered' && ev.cwd === callerPath,
+  );
+  await harness.send(caller, 'ask for the release notes');
+  const sent = await awaitToolAnswer<{ token: string; outcome: string; notify: boolean }>(harness, {
+    tool: 'thread_send',
+    cwd: callerPath,
+    timeoutMs: 60_000,
+  });
+  expect(sent.isError, sent.text).toBe(false);
+  expect(sent.value!.outcome).toBe('backgrounded');
+  expect(sent.value!.notify).toBe(true);
+  const token = sent.value!.token;
+  await awaitTurnCompleted(harness, caller);
+  const responder = await awaitGate(harness, 'answer', targetPath);
+  await harness.stopSession(caller);
 
-    const db = () => new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
-    const queued = () => {
-      const conn = db();
-      try {
-        return (
-          conn.prepare(`SELECT send_id FROM flush_queue_items WHERE thread_id = ? ORDER BY enqueued_at, rowid`).all(caller) as {
-            send_id: string;
-          }[]
-        ).map((row) => row.send_id);
-      } finally {
-        conn.close();
-      }
-    };
-    const request = () => {
-      const conn = db();
-      try {
-        return conn
-          .prepare(`SELECT delivered_at IS NOT NULL AS delivered, delivered_how AS how, notify FROM thread_requests WHERE token = ?`)
-          .get(token) as { delivered: number; how: string; notify: number };
-      } finally {
-        conn.close();
-      }
-    };
-    const archived = () => {
-      const conn = db();
-      try {
-        return (conn.prepare(`SELECT archived FROM threads WHERE id = ?`).get(caller) as { archived: number }).archived;
-      } finally {
-        conn.close();
-      }
-    };
+  const db = () => new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
+  const queued = () => {
+    const conn = db();
+    try {
+      return (
+        conn.prepare(`SELECT send_id FROM flush_queue_items WHERE thread_id = ? ORDER BY enqueued_at, rowid`).all(caller) as {
+          send_id: string;
+        }[]
+      ).map((row) => row.send_id);
+    } finally {
+      conn.close();
+    }
+  };
+  const request = () => {
+    const conn = db();
+    try {
+      return conn
+        .prepare(`SELECT delivered_at IS NOT NULL AS delivered, delivered_how AS how, notify FROM thread_requests WHERE token = ?`)
+        .get(token) as { delivered: number; how: string; notify: number };
+    } finally {
+      conn.close();
+    }
+  };
+  const archived = () => {
+    const conn = db();
+    try {
+      return (conn.prepare(`SELECT archived FROM threads WHERE id = ?`).get(caller) as { archived: number }).archived;
+    } finally {
+      conn.close();
+    }
+  };
 
-    // The person's start is held at the handshake, holding the thread's
-    // action lock, and the person archives the thread while it is.
-    await setScenario(harness, callerPath, {
-      ...threadToolsScenario({
-        name: 'wakes-archive-answer-held',
-        provider: 'codex',
-        echoUserMessage: true,
-        turns: [{ text: 'Started.' }],
-        afterTurns: 'silent',
-      }),
-      startupGate: 'held-start',
-    });
-    let settled = '';
-    const starting = harness.startSession(caller, { timeoutMs: 60_000 }).then(() => (settled ||= 'start'));
-    const held = await awaitGate(harness, 'held-start', callerPath);
-    expect(held.mockId).not.toBe(first.mockId);
-    const archiving = harness.rpcWithin(60_000, 'ArchiveThread', caller).then(() => (settled ||= 'archive'));
+  // The person's start is held at the handshake, holding the thread's
+  // action lock, and the person archives the thread while it is.
+  await setScenario(harness, callerPath, {
+    ...threadToolsScenario({
+      name: 'wakes-archive-answer-held',
+      provider: 'codex',
+      echoUserMessage: true,
+      turns: [{ text: 'Started.' }],
+      afterTurns: 'silent',
+    }),
+    startupGate: 'held-start',
+  });
+  let settled = '';
+  const starting = harness.startSession(caller, { timeoutMs: 60_000 }).then(() => (settled ||= 'start'));
+  const held = await awaitGate(harness, 'held-start', callerPath);
+  expect(held.mockId).not.toBe(first.mockId);
+  const archiving = harness.rpcWithin(60_000, 'ArchiveThread', caller).then(() => (settled ||= 'archive'));
 
-    // The answer arrives: its wake is written while the thread is still
-    // unarchived, before the archive's flip.
-    await advanceGate(harness, responder.mockId, 'answer');
-    await expect.poll(queued, { timeout: 15_000 }).toEqual([`thread-wake:${token}`]);
-    expect(request()).toEqual({ delivered: 1, how: 'queued', notify: 1 });
-    expect(archived()).toBe(0);
-    expect(settled, 'the held start and the archive were both still waiting when the answer was queued').toBe('');
+  // The answer arrives: its wake is written while the thread is still
+  // unarchived, before the archive's flip.
+  await advanceGate(harness, responder.mockId, 'answer');
+  await expect.poll(queued, { timeout: 15_000 }).toEqual([`thread-wake:${token}`]);
+  expect(request()).toEqual({ delivered: 1, how: 'queued', notify: 1 });
+  expect(archived()).toBe(0);
+  expect(settled, 'the held start and the archive were both still waiting when the answer was queued').toBe('');
 
-    await advanceGate(harness, held.mockId, 'held-start');
-    await Promise.all([starting, archiving]);
-    expect({ queued: queued(), request: request(), archived: archived() }).toEqual({
-      queued: [],
-      request: { delivered: 0, how: '', notify: 0 },
-      archived: 1,
-    });
-    expect((await harness.rpc<unknown[] | null>('GetQueueState', caller)) ?? []).toEqual([]);
-    expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
-    // The dispatch the start's flush queued behind the archive already waits
-    // on the thread's action lock, which the unarchive and the start below
-    // take after it: a row it put back would be in the queue they flush, and
-    // the start would deliver it before the person's message.
+  await advanceGate(harness, held.mockId, 'held-start');
+  await Promise.all([starting, archiving]);
+  expect({ queued: queued(), request: request(), archived: archived() }).toEqual({
+    queued: [],
+    request: { delivered: 0, how: '', notify: 0 },
+    archived: 1,
+  });
+  expect((await harness.rpc<unknown[] | null>('GetQueueState', caller)) ?? []).toEqual([]);
+  expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
+  // The dispatch the start's flush queued behind the archive already waits
+  // on the thread's action lock, which the unarchive and the start below
+  // take after it: a row it put back would be in the queue they flush, and
+  // the start would deliver it before the person's message.
 
-    // Unarchived and started, the thread gets nothing it did not ask for; the
-    // agent still reads the answer with thread_status.
-    await setScenario(
-      harness,
-      callerPath,
-      threadToolsScenario({
-        name: 'wakes-archive-answer-unarchived',
-        provider: 'codex',
-        echoUserMessage: true,
-        // The mock numbers tool calls per process, so this one names its own
-        // id rather than take the first process's thread_send row.
-        turns: [
-          {
-            steps: [{ call: { tool: 'thread_status', args: { tokens: [token] }, toolUseId: 'status-after-unarchive' } }],
-            text: 'Read the notes.',
-          },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    await harness.rpc('UnarchiveThread', caller);
-    await harness.send(caller, 'did the notes come back?');
-    const status = await awaitToolAnswer<{ requests?: { token: string; answer?: string; delivered?: string }[] }>(harness, {
-      tool: 'thread_status',
-      cwd: callerPath,
-      timeoutMs: 60_000,
-    });
-    expect(status.isError, status.text).toBe(false);
-    expect(status.value!.requests![0].token).toBe(token);
-    expect(status.value!.requests![0].answer).toContain(ANSWER);
-    await awaitTurnCompleted(harness, caller);
-    expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
-    expect(queued()).toEqual([]);
+  // Unarchived and started, the thread gets nothing it did not ask for; the
+  // agent still reads the answer with thread_status.
+  await setScenario(
+    harness,
+    callerPath,
+    threadToolsScenario({
+      name: 'wakes-archive-answer-unarchived',
+      provider: 'codex',
+      echoUserMessage: true,
+      // The mock numbers tool calls per process, so this one names its own
+      // id rather than take the first process's thread_send row.
+      turns: [
+        {
+          steps: [{ call: { tool: 'thread_status', args: { tokens: [token] }, toolUseId: 'status-after-unarchive' } }],
+          text: 'Read the notes.',
+        },
+      ],
+      afterTurns: 'silent',
+    }),
+  );
+  await harness.rpc('UnarchiveThread', caller);
+  await harness.send(caller, 'did the notes come back?');
+  const status = await awaitToolAnswer<{ requests?: { token: string; answer?: string; delivered?: string }[] }>(harness, {
+    tool: 'thread_status',
+    cwd: callerPath,
+    timeoutMs: 60_000,
+  });
+  expect(status.isError, status.text).toBe(false);
+  expect(status.value!.requests![0].token).toBe(token);
+  expect(status.value!.requests![0].answer).toContain(ANSWER);
+  await awaitTurnCompleted(harness, caller);
+  expect(countInputs(harness, callerPath, ANSWER)).toBe(0);
+  expect(queued()).toEqual([]);
 
-    await harness.open(page);
-    await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();
-    await shoot(page, 'codex-archive-takes-back-a-queued-answer.png', page.getByText('Read the notes.').last());
-  } finally {
-    await harness.close();
-  }
+  await harness.open(page);
+  await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();
+  await shoot(page, 'codex-archive-takes-back-a-queued-answer.png', page.getByText('Read the notes.').last());
 });
 
 // A person's Stop drops the thread's whole queue. An answer it dropped goes
@@ -252,10 +247,9 @@ test('codex: an answer queued while an archive waits behind a start goes back to
 // reaches a running session leaves the queue as it is sent, so the answer
 // is held in the queue behind a start that failed.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a Stop gives a dropped answer back to its request`, async ({ page }) => {
+  test(`${provider}: a Stop gives a dropped answer back to its request`, async ({ harness, page }) => {
     test.setTimeout(150_000);
     const ANSWER = 'The release notes are ready: two fixes and a new export.';
-    const harness = await launchHarness();
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -411,7 +405,6 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await shoot(page, `${provider}-stop-returns-a-dropped-answer.png`, page.getByText('Read the notes.').last());
     } finally {
       await breaker?.cleanup();
-      await harness.close();
     }
   });
 }
@@ -421,14 +414,13 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
 // completion that finishes after the Stop. The completion is held in the
 // queue behind a start that failed.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a Stop gives a dropped remote completion back to its watch, which delivers it again`, async ({ page }) => {
+  test(`${provider}: a Stop gives a dropped remote completion back to its watch, which delivers it again`, async ({ pairedHarness, page }) => {
     test.setTimeout(180_000);
-    const [harness, remote] = await startTogether(launchHarness(), launchHarness());
+    const { home: harness, remote, computer } = pairedHarness;
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
       const dataDir = harness.bootstrap.dataDir;
-      const computer = await pairBuildBox(harness, remote);
       const remoteSeed = await remote.rpc<SeedResult>('HarnessSeed', { projects: [{ name: 'remote-stop-build', repo: {} }] });
       const { projectId: remoteProject, path: remotePath } = remoteSeed.projects[0];
       const seed = await harness.rpc<SeedResult>('HarnessSeed', {
@@ -555,7 +547,6 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await shoot(page, `${provider}-stop-returns-a-dropped-remote-completion.png`, completionRows(page).last());
     } finally {
       await breaker?.cleanup();
-      await Promise.allSettled([harness.close(), remote.close()]);
     }
   });
 }

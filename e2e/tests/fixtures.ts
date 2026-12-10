@@ -1,20 +1,35 @@
 // Shared Playwright fixtures: one harness backend per worker, reset to
-// a blank slate before every test, and the page error and CSP checks. They
-// extend tests/base-test.ts, which carries the gate's rules. Import
-// { test, expect } from here, or from tests/base-test.ts in a spec that
-// launches its own harnesses, never from '@playwright/test'.
+// a blank slate before every test, two paired backends per worker on the
+// same terms, and the page error and CSP checks. They extend
+// tests/base-test.ts, which carries the gate's rules. Import { test, expect }
+// from here, or from tests/base-test.ts in a spec that launches its own
+// harnesses, never from '@playwright/test'.
+import * as path from 'node:path';
 import type { Page } from '@playwright/test';
 import { test as base, expect } from './base-test.js';
 import { launchHarness, type HarnessApp, type HarnessMockEventData } from '../src/harness.js';
 import { webkitKeychainHome } from '../src/webkit-keychain.js';
+import { expectBuildBoxPaired, pairBuildBox, type BuildBoxPair } from './build-box-helpers.js';
+import { startTogether } from './launch-helpers.js';
+
+export type { BuildBoxPair } from './build-box-helpers.js';
 
 interface WorkerFixtures {
   harnessWorker: HarnessApp;
+  pairedHarnessWorker: BuildBoxPair;
 }
 
 interface TestFixtures {
   harness: HarnessApp;
-  harnessFailureDiagnostics: { app?: HarnessApp };
+  /**
+   * Two backends of their own, paired once per worker as pairBuildBox
+   * pairs them: `remote` is `home`'s agent computer Build box. Both are
+   * reset before every test, and a test that leaves the pairing changed
+   * fails, so a spec that unpairs, renames, disables, restarts or stops
+   * either one launches its own (launchHarness).
+   */
+  pairedHarness: BuildBoxPair;
+  harnessFailureDiagnostics: { app?: HarnessApp; pair?: BuildBoxPair };
   /**
    * Every uncaught error thrown by a page in a browser context the test
    * created, the `page` fixture's included, stack first.
@@ -51,6 +66,20 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: 'worker', timeout: HARNESS_WORKER_TIMEOUT_MS },
   ],
+  pairedHarnessWorker: [
+    async ({}, use) => {
+      const [home, remote] = await startTogether(launchHarness(), launchHarness());
+      try {
+        const computer = await pairBuildBox(home, remote);
+        await use({ home, remote, computer });
+      } finally {
+        const closed = await Promise.allSettled([home.close(), remote.close()]);
+        const failures = closed.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+        if (failures.length > 0) throw new AggregateError(failures, 'closing the paired worker backends failed');
+      }
+    },
+    { scope: 'worker', timeout: HARNESS_WORKER_TIMEOUT_MS },
+  ],
   // WebKit launches with a HOME of its own keychain (src/webkit-keychain.ts).
   launchOptions: [
     async ({ launchOptions, browserName }, use) => {
@@ -75,12 +104,20 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
   // worker backend for it.
   harnessFailureDiagnostics: [
     async ({}, use, testInfo) => {
-      const holder: { app?: HarnessApp } = {};
+      const holder: { app?: HarnessApp; pair?: BuildBoxPair } = {};
       await use(holder);
       const failed = testInfo.status !== 'skipped' && testInfo.status !== testInfo.expectedStatus;
-      if (!holder.app || !failed) return;
-      if (process.env.AO_E2E_KEEP_FAILED_ROOT === '1') holder.app.keepDataRoot();
-      await holder.app.writeDiagnostics(testInfo.outputDir);
+      if (!failed) return;
+      const apps: Array<[HarnessApp, string]> = [];
+      if (holder.app) apps.push([holder.app, testInfo.outputDir]);
+      if (holder.pair) {
+        apps.push([holder.pair.home, path.join(testInfo.outputDir, 'paired-home')]);
+        apps.push([holder.pair.remote, path.join(testInfo.outputDir, 'paired-remote')]);
+      }
+      for (const [app, dir] of apps) {
+        if (process.env.AO_E2E_KEEP_FAILED_ROOT === '1') app.keepDataRoot();
+        await app.writeDiagnostics(dir);
+      }
     },
     { auto: true, box: true },
   ],
@@ -97,6 +134,35 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     }
     await use(harnessWorker);
     if (testInfo.status !== testInfo.expectedStatus) await harnessWorker.attachStderr(testInfo);
+  },
+  // The paired backends get the worker backend's reset, and a check
+  // HarnessReset does not make: it keeps pairings and device names, so
+  // after a test that passed the pairing must be as pairBuildBox left it,
+  // or that test fails. A failed test retires the worker and its pair.
+  pairedHarness: async ({ pairedHarnessWorker: pair, harnessFailureDiagnostics }, use, testInfo) => {
+    const sides = [pair.home, pair.remote];
+    harnessFailureDiagnostics.pair = pair;
+    const attachStderr = async () => {
+      for (const app of sides) await app.attachStderr(testInfo);
+    };
+    try {
+      for (const app of sides) await app.awaitNoPages();
+      for (const app of sides) await app.reset();
+    } catch (error) {
+      await attachStderr();
+      throw error;
+    }
+    await use(pair);
+    if (testInfo.status !== testInfo.expectedStatus) {
+      await attachStderr();
+      return;
+    }
+    try {
+      await expectBuildBoxPaired(pair);
+    } catch (error) {
+      await attachStderr();
+      throw new Error(`the test left the paired backends changed: ${(error as Error).message}`, { cause: error });
+    }
   },
   // Every test is also an uncaught-exception check. A component that throws
   // mid-render leaves stale DOM behind, which a functional assertion only

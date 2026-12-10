@@ -43,9 +43,8 @@ import {
 // session is live: a wake and an outside send held behind a failed start do
 // not reach the agent when the person unarchives the thread and starts it.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: archiving a thread whose start failed withdraws its held wake and send`, async ({ page }) => {
+  test(`${provider}: archiving a thread whose start failed withdraws its held wake and send`, async ({ harness, page }) => {
     test.setTimeout(150_000);
-    const harness = await launchHarness();
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -167,7 +166,6 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await shoot(page, `${provider}-archive-withdraws-held-wake-and-send.png`, page.getByText(notice));
     } finally {
       await breaker?.cleanup();
-      await harness.close();
     }
   });
 }
@@ -178,15 +176,15 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
 // thread is archived, and it arrives once after the thread is unarchived.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
   test(`${provider}: archiving a thread whose start failed keeps its held remote completion for the unarchive`, async ({
+    pairedHarness,
     page,
   }) => {
     test.setTimeout(180_000);
-    const [harness, remote] = await startTogether(launchHarness(), launchHarness());
+    const { home: harness, remote, computer } = pairedHarness;
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
       const dataDir = harness.bootstrap.dataDir;
-      const computer = await pairBuildBox(harness, remote);
       const remoteSeed = await remote.rpc<SeedResult>('HarnessSeed', {
         projects: [{ name: `remote-build-${provider}`, repo: {} }],
       });
@@ -315,7 +313,6 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       );
     } finally {
       await breaker?.cleanup();
-      await Promise.allSettled([harness.close(), remote.close()]);
     }
   });
 

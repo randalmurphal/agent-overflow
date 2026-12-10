@@ -46,25 +46,23 @@ import {
 // and the watch's next wake says where that output is. An outside thread
 // send lost the same way leaves a "not delivered" notice in the timeline.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a wake its session died before taking in is recorded and not put in the composer`, async ({ page }) => {
+  test(`${provider}: a wake its session died before taking in is recorded and not put in the composer`, async ({ harness, page }) => {
     test.setTimeout(120_000);
-    const harness = await launchHarness();
-    try {
-      await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
-      const dataDir = harness.bootstrap.dataDir;
-      const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-        projects: [{ name: `wakes-death-${provider}`, repo: {}, threads: [{ title: 'Doomed watcher', provider }] }],
-      });
-      const thread = seed.projects[0].threadIds[0];
-      await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-      const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
-      // Reports once, when released. The next run says it is waiting and
-      // parks until the test asks for a second report, so nothing
-      // overwrites the outcome under test; every run after that parks for
-      // good.
-      await writeFile(
-        join(home, 'once.sh'),
-        `if [ -f "$AO_AGENT_HOME/once.done" ]; then
+    await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
+    const dataDir = harness.bootstrap.dataDir;
+    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+      projects: [{ name: `wakes-death-${provider}`, repo: {}, threads: [{ title: 'Doomed watcher', provider }] }],
+    });
+    const thread = seed.projects[0].threadIds[0];
+    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+    const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
+    // Reports once, when released. The next run says it is waiting and
+    // parks until the test asks for a second report, so nothing
+    // overwrites the outcome under test; every run after that parks for
+    // good.
+    await writeFile(
+      join(home, 'once.sh'),
+      `if [ -f "$AO_AGENT_HOME/once.done" ]; then
   : > "$AO_AGENT_HOME/again.waiting"
   while [ ! -f "$AO_AGENT_HOME/again.release" ]; do sleep 0.1; done
   [ -f "$AO_AGENT_HOME/again.done" ] && exec sleep 3600
@@ -76,186 +74,183 @@ while [ ! -f "$AO_AGENT_HOME/once.release" ]; do sleep 0.1; done
 : > "$AO_AGENT_HOME/once.done"
 echo "the only report"
 `,
-      );
-      const watch = { call: { tool: 'thread_watch', args: { label: 'once', command: run('once.sh'), every_seconds: 1 } } };
-      // Codex: the wake starts turn 2, which parks without echoing it.
-      await setScenario(
-        harness,
-        home,
-        threadToolsScenario({
-          name: `wakes-death-${provider}`,
-          provider,
-          echoUserMessage: true,
-          turns: [
-            { steps: [watch], text: 'Watching once.' },
-            { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },
-          ],
-          afterTurns: 'silent',
-        }),
-      );
-      await harness.send(thread, 'report once');
-      const ack = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
-      expect(ack.isError, ack.text).toBe(false);
-      await awaitTurnCompleted(harness, thread);
+    );
+    const watch = { call: { tool: 'thread_watch', args: { label: 'once', command: run('once.sh'), every_seconds: 1 } } };
+    // Codex: the wake starts turn 2, which parks without echoing it.
+    await setScenario(
+      harness,
+      home,
+      threadToolsScenario({
+        name: `wakes-death-${provider}`,
+        provider,
+        echoUserMessage: true,
+        turns: [
+          { steps: [watch], text: 'Watching once.' },
+          { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },
+        ],
+        afterTurns: 'silent',
+      }),
+    );
+    await harness.send(thread, 'report once');
+    const ack = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
+    expect(ack.isError, ack.text).toBe(false);
+    await awaitTurnCompleted(harness, thread);
 
-      // Claude's mock echoes whatever reaches a running session, so a
-      // message it must not take in goes to a session still starting: it
-      // reads the message, then holds its first frame, and the echo never
-      // comes.
-      const startHeld = async (name: string) => {
-        await harness.stopSession(thread);
-        await setScenario(harness, home, {
-          ...threadToolsScenario({ name, provider, turns: [{ text: 'unreached' }] }),
-          startupGate: 'held-start',
-        });
-      };
-      let mockId: string;
-      if (provider === 'claude') await startHeld(`wakes-death-slow-${provider}`);
-      await writeFile(join(home, 'once.release'), '');
-      const wake = await wakeInput(harness, home, 'Watch "once" reported.');
-      expect(wake.report.input).toContain('"the only report"');
-      mockId = provider === 'claude' ? wake.mockId : (await awaitGate(harness, 'hold', home)).mockId;
-      expect(dbWake(dataDir, thread, 'once')!.last_outcome).toBe('delivered');
-      // The next run starts before the wake is lost, so the row it started
-      // with does not know of the loss yet.
-      await expect.poll(() => existsSync(join(home, 'again.waiting')), { timeout: 30_000 }).toBe(true);
+    // Claude's mock echoes whatever reaches a running session, so a
+    // message it must not take in goes to a session still starting: it
+    // reads the message, then holds its first frame, and the echo never
+    // comes.
+    const startHeld = async (name: string) => {
+      await harness.stopSession(thread);
+      await setScenario(harness, home, {
+        ...threadToolsScenario({ name, provider, turns: [{ text: 'unreached' }] }),
+        startupGate: 'held-start',
+      });
+    };
+    let mockId: string;
+    if (provider === 'claude') await startHeld(`wakes-death-slow-${provider}`);
+    await writeFile(join(home, 'once.release'), '');
+    const wake = await wakeInput(harness, home, 'Watch "once" reported.');
+    expect(wake.report.input).toContain('"the only report"');
+    mockId = provider === 'claude' ? wake.mockId : (await awaitGate(harness, 'hold', home)).mockId;
+    expect(dbWake(dataDir, thread, 'once')!.last_outcome).toBe('delivered');
+    // The next run starts before the wake is lost, so the row it started
+    // with does not know of the loss yet.
+    await expect.poll(() => existsSync(join(home, 'again.waiting')), { timeout: 30_000 }).toBe(true);
 
-      // A provider that dies holding the wake (Claude's still starting) is
-      // a provider exit, and says so.
-      const exited = harness.waitForEvent<NotificationSend>(
-        'notification:send',
-        (data) => !data.retract && data.kind === 'error' && data.id === `thread:${thread}`,
-        30_000,
-      );
-      await harness.rpc('HarnessMockCommand', mockId, { type: 'exit', code: 1 });
-      expect((await exited).body).toBe('The provider stopped. Open the thread to see why.');
-      await expect.poll(() => dbWake(dataDir, thread, 'once')?.last_outcome, { timeout: 30_000 })
-        .toBe('not delivered: the session ended before it took the wake in');
-      const draftOf = () => {
-        const conn = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
-        try {
-          const draft = conn.prepare(`SELECT content FROM thread_drafts WHERE thread_id = ?`).get(thread) as
-            | { content: string }
-            | undefined;
-          return draft?.content ?? '';
-        } finally {
-          conn.close();
-        }
-      };
-      expect(draftOf()).toBe('');
-      {
-        const conn = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
-        try {
-          const kept = conn
-            .prepare(`SELECT last_output FROM agent_wakes WHERE thread_id = ? AND label = 'once'`)
-            .get(thread) as { last_output: string };
-          expect(kept.last_output).toContain('Watch "once" reported.');
-          expect(kept.last_output).toContain('"the only report"');
-        } finally {
-          conn.close();
-        }
+    // A provider that dies holding the wake (Claude's still starting) is
+    // a provider exit, and says so.
+    const exited = harness.waitForEvent<NotificationSend>(
+      'notification:send',
+      (data) => !data.retract && data.kind === 'error' && data.id === `thread:${thread}`,
+      30_000,
+    );
+    await harness.rpc('HarnessMockCommand', mockId, { type: 'exit', code: 1 });
+    expect((await exited).body).toBe('The provider stopped. Open the thread to see why.');
+    await expect.poll(() => dbWake(dataDir, thread, 'once')?.last_outcome, { timeout: 30_000 })
+      .toBe('not delivered: the session ended before it took the wake in');
+    const draftOf = () => {
+      const conn = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
+      try {
+        const draft = conn.prepare(`SELECT content FROM thread_drafts WHERE thread_id = ?`).get(thread) as
+          | { content: string }
+          | undefined;
+        return draft?.content ?? '';
+      } finally {
+        conn.close();
       }
-
-      // ---- The agent reads what it missed at its next turn, and the
-      // watch's next wake says where to look.
-      // The turn the death cut off (Codex's) also reported a completion, so
-      // each turn below waits for one that finished. Otherwise the release
-      // and the outside send race the turn still running and are steered
-      // into it.
-      const turnFinished = () =>
-        harness.waitForEvent<{ threadId?: string; aborted?: boolean }>(
-          'provider:turn_completed',
-          (data) => data.threadId === thread && !data.aborted,
-          120_000,
-        );
-      // Codex: the outside message below starts turn 3, which parks without
-      // echoing it.
-      await setScenario(
-        harness,
-        home,
-        threadToolsScenario({
-          name: `wakes-death-after-${provider}`,
-          provider,
-          echoUserMessage: true,
-          turns: [
-            { steps: [{ call: { tool: 'thread_status', args: {} } }], text: 'Found the missed report.' },
-            { text: 'Got the second report.' },
-            { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },
-          ],
-          afterTurns: 'silent',
-        }),
-      );
-      // The app reconnects by itself after the provider's exit, before the
-      // scenario above is set. This start replaces that session, so the
-      // mock that takes the send registered under the scenario above.
-      await harness.startSession(thread);
-      await harness.send(thread, 'what did you miss?');
-      const status = await awaitToolAnswer<{ wakes?: (WakeRow & { last_output?: string; undelivered?: string })[] }>(
-        harness,
-        {
-          tool: 'thread_status',
-          cwd: home,
-          timeoutMs: 60_000,
-        },
-      );
-      expect(status.isError, status.text).toBe(false);
-      const once = (status.value!.wakes ?? []).find((row) => row.label === 'once')!;
-      expect(once.last_outcome).toBe('not delivered: the session ended before it took the wake in');
-      expect(once.undelivered).toBe('not delivered: the session ended before it took the wake in');
-      expect(once.last_output).toContain('"the only report"');
-      await turnFinished();
-      await writeFile(join(home, 'again.release'), '');
-      const second = await wakeInput(harness, home, 'the second report');
-      expect(second.report.input).toContain(
-        'The previous wake of this watch did not reach you; thread_status shows its output as last_output.',
-      );
-      await turnFinished();
-
-      // ---- An outside script's message the session never took in is
-      // thrown away with a notice, never put in the composer.
-      if (provider === 'claude') await startHeld(`wakes-death-send-${provider}`);
-      const sent = await threadSend(dataDir, [thread, 'deploy 8 is done']);
-      expect(sent.stderr).toBe('');
-      expect(sent.code).toBe(0);
-      const outside = await wakeInput(harness, home, 'Message sent from outside Agent Overflow');
-      expect(outside.report.input).toContain('"deploy 8 is done"');
-      mockId = provider === 'claude' ? outside.mockId : (await awaitGate(harness, 'hold', home)).mockId;
-      const notice =
-        'A message sent with agent-overflow thread send was not delivered: the session ended before the agent took it in. The script that sent it can send it again.';
-      const noticeRows = () => {
-        const conn = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
-        try {
-          return {
-            notices: (
-              conn
-                .prepare(`SELECT COUNT(*) AS n FROM items WHERE thread_id = ? AND kind = 'notification' AND summary = ?`)
-                .get(thread, notice) as { n: number }
-            ).n,
-            sends: (
-              conn
-                .prepare(`SELECT COUNT(*) AS n FROM items WHERE thread_id = ? AND kind = 'user_text' AND summary LIKE '%deploy 8 is done%'`)
-                .get(thread) as { n: number }
-            ).n,
-          };
-        } finally {
-          conn.close();
-        }
-      };
-      expect(noticeRows()).toEqual({ notices: 0, sends: 0 });
-      await harness.rpc('HarnessMockCommand', mockId, { type: 'exit', code: 1 });
-      await expect.poll(noticeRows, { timeout: 30_000 }).toEqual({ notices: 1, sends: 0 });
-      expect(draftOf()).toBe('');
-
-      await harness.open(page);
-      await page.getByTestId('thread-row').getByText('Doomed watcher', { exact: true }).click();
-      await shoot(
-        page,
-        `${provider}-thread-send-not-delivered.png`,
-        page.getByTestId('notification-row').filter({ hasText: notice }),
-      );
-    } finally {
-      await harness.close();
+    };
+    expect(draftOf()).toBe('');
+    {
+      const conn = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
+      try {
+        const kept = conn
+          .prepare(`SELECT last_output FROM agent_wakes WHERE thread_id = ? AND label = 'once'`)
+          .get(thread) as { last_output: string };
+        expect(kept.last_output).toContain('Watch "once" reported.');
+        expect(kept.last_output).toContain('"the only report"');
+      } finally {
+        conn.close();
+      }
     }
+
+    // ---- The agent reads what it missed at its next turn, and the
+    // watch's next wake says where to look.
+    // The turn the death cut off (Codex's) also reported a completion, so
+    // each turn below waits for one that finished. Otherwise the release
+    // and the outside send race the turn still running and are steered
+    // into it.
+    const turnFinished = () =>
+      harness.waitForEvent<{ threadId?: string; aborted?: boolean }>(
+        'provider:turn_completed',
+        (data) => data.threadId === thread && !data.aborted,
+        120_000,
+      );
+    // Codex: the outside message below starts turn 3, which parks without
+    // echoing it.
+    await setScenario(
+      harness,
+      home,
+      threadToolsScenario({
+        name: `wakes-death-after-${provider}`,
+        provider,
+        echoUserMessage: true,
+        turns: [
+          { steps: [{ call: { tool: 'thread_status', args: {} } }], text: 'Found the missed report.' },
+          { text: 'Got the second report.' },
+          { steps: [{ gate: 'hold' }], text: 'unreached', echo: false },
+        ],
+        afterTurns: 'silent',
+      }),
+    );
+    // The app reconnects by itself after the provider's exit, before the
+    // scenario above is set. This start replaces that session, so the
+    // mock that takes the send registered under the scenario above.
+    await harness.startSession(thread);
+    await harness.send(thread, 'what did you miss?');
+    const status = await awaitToolAnswer<{ wakes?: (WakeRow & { last_output?: string; undelivered?: string })[] }>(
+      harness,
+      {
+        tool: 'thread_status',
+        cwd: home,
+        timeoutMs: 60_000,
+      },
+    );
+    expect(status.isError, status.text).toBe(false);
+    const once = (status.value!.wakes ?? []).find((row) => row.label === 'once')!;
+    expect(once.last_outcome).toBe('not delivered: the session ended before it took the wake in');
+    expect(once.undelivered).toBe('not delivered: the session ended before it took the wake in');
+    expect(once.last_output).toContain('"the only report"');
+    await turnFinished();
+    await writeFile(join(home, 'again.release'), '');
+    const second = await wakeInput(harness, home, 'the second report');
+    expect(second.report.input).toContain(
+      'The previous wake of this watch did not reach you; thread_status shows its output as last_output.',
+    );
+    await turnFinished();
+
+    // ---- An outside script's message the session never took in is
+    // thrown away with a notice, never put in the composer.
+    if (provider === 'claude') await startHeld(`wakes-death-send-${provider}`);
+    const sent = await threadSend(dataDir, [thread, 'deploy 8 is done']);
+    expect(sent.stderr).toBe('');
+    expect(sent.code).toBe(0);
+    const outside = await wakeInput(harness, home, 'Message sent from outside Agent Overflow');
+    expect(outside.report.input).toContain('"deploy 8 is done"');
+    mockId = provider === 'claude' ? outside.mockId : (await awaitGate(harness, 'hold', home)).mockId;
+    const notice =
+      'A message sent with agent-overflow thread send was not delivered: the session ended before the agent took it in. The script that sent it can send it again.';
+    const noticeRows = () => {
+      const conn = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
+      try {
+        return {
+          notices: (
+            conn
+              .prepare(`SELECT COUNT(*) AS n FROM items WHERE thread_id = ? AND kind = 'notification' AND summary = ?`)
+              .get(thread, notice) as { n: number }
+          ).n,
+          sends: (
+            conn
+              .prepare(`SELECT COUNT(*) AS n FROM items WHERE thread_id = ? AND kind = 'user_text' AND summary LIKE '%deploy 8 is done%'`)
+              .get(thread) as { n: number }
+          ).n,
+        };
+      } finally {
+        conn.close();
+      }
+    };
+    expect(noticeRows()).toEqual({ notices: 0, sends: 0 });
+    await harness.rpc('HarnessMockCommand', mockId, { type: 'exit', code: 1 });
+    await expect.poll(noticeRows, { timeout: 30_000 }).toEqual({ notices: 1, sends: 0 });
+    expect(draftOf()).toBe('');
+
+    await harness.open(page);
+    await page.getByTestId('thread-row').getByText('Doomed watcher', { exact: true }).click();
+    await shoot(
+      page,
+      `${provider}-thread-send-not-delivered.png`,
+      page.getByTestId('notification-row').filter({ hasText: notice }),
+    );
   });
 }
 
@@ -273,9 +268,8 @@ echo "the only report"
 // person's message are steered into it, so they reach the agent, and the
 // send alone is given back, to its notice; the composer stays empty.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a wake and a send joined to a person's message leave it at session end`, async ({ page }) => {
+  test(`${provider}: a wake and a send joined to a person's message leave it at session end`, async ({ harness, page }) => {
     test.setTimeout(150_000);
-    const harness = await launchHarness();
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -431,7 +425,6 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       }
     } finally {
       await breaker?.cleanup();
-      await harness.close();
     }
   });
 }

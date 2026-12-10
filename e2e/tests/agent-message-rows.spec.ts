@@ -25,8 +25,6 @@
 // kind, sender and first line.
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
-import { launchHarness } from '../src/harness.js';
-import { startTogether } from './launch-helpers.js';
 import { captureAgentMessage, captureAgentMessageInView as keep } from './wake-rows-helpers.js';
 import { timelineOf } from './timeline-follow-helpers.js';
 import {
@@ -385,77 +383,69 @@ test('claude: a waiting request is not listed as the person\'s queued message', 
   await expect(agentRow(page, 'request')).toHaveCount(1);
 });
 
-test('claude: a remote job\'s completion is the app\'s report, not the person\'s message', async ({ page }) => {
+test('claude: a remote job\'s completion is the app\'s report, not the person\'s message', async ({ pairedHarness, page }) => {
   test.setTimeout(240_000);
-  const [harness, remote] = await startTogether(launchHarness(), launchHarness());
-  try {
-    await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-    const queued = await runRemoteCompletion(harness, remote, 'amr-remote');
-    await harness.open(page);
-    await openThread(page, BUILDER);
-    const input = page.getByTestId('composer-root').locator('textarea');
-    await input.fill(OWN_QUEUED);
-    await input.press('Enter');
-    await queued.queueOwn();
-    const preview = page.getByTestId('send-queue-preview-row');
-    // Both wait in the queue; only the person's is listed. The completion
-    // already shows in the timeline as the job's row.
-    await expect(preview.filter({ hasText: OWN_QUEUED })).toHaveCount(1);
-    await expect(preview).toHaveCount(1);
-    const job = agentRow(page, 'job');
-    await expect(job.getByTestId('agent-message-kind')).toHaveText('Job');
-    await expect(job.getByTestId('agent-message-sender')).toHaveText('nightly build on Build box');
-    await expect(job.getByTestId('agent-message-first-line')).toHaveText('succeeded; exit code: 0');
-    await keep(timelineOf(agentRow(page, 'job')), 'claude-remote-completion-queue-preview.png', page.getByTestId('send-queue-preview'));
-    await queued.release();
-    await expect(preview).toHaveCount(0, { timeout: 30_000 });
+  const harness = pairedHarness.home;
+  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
+  const queued = await runRemoteCompletion(pairedHarness, 'amr-remote');
+  await harness.open(page);
+  await openThread(page, BUILDER);
+  const input = page.getByTestId('composer-root').locator('textarea');
+  await input.fill(OWN_QUEUED);
+  await input.press('Enter');
+  await queued.queueOwn();
+  const preview = page.getByTestId('send-queue-preview-row');
+  // Both wait in the queue; only the person's is listed. The completion
+  // already shows in the timeline as the job's row.
+  await expect(preview.filter({ hasText: OWN_QUEUED })).toHaveCount(1);
+  await expect(preview).toHaveCount(1);
+  const job = agentRow(page, 'job');
+  await expect(job.getByTestId('agent-message-kind')).toHaveText('Job');
+  await expect(job.getByTestId('agent-message-sender')).toHaveText('nightly build on Build box');
+  await expect(job.getByTestId('agent-message-first-line')).toHaveText('succeeded; exit code: 0');
+  await keep(timelineOf(agentRow(page, 'job')), 'claude-remote-completion-queue-preview.png', page.getByTestId('send-queue-preview'));
+  await queued.release();
+  await expect(preview).toHaveCount(0, { timeout: 30_000 });
 
-    // The person's two messages are the navigator's ticks; the job's report
-    // between them is not one.
-    await expect(page.getByTestId('user-message-bubble')).toHaveCount(2);
-    await expect(page.getByTestId('user-message-bubble').filter({ hasText: BUILD_ASK })).toHaveCount(1);
-    await expect(job).toHaveCount(1);
-    await expect(ticks(page)).toHaveCount(2);
-    const body = await expand(job);
-    await expect(body.getByTestId('agent-message-text')).toContainText(BUILD_OUTPUT);
-    // The line written for the agent is the header's to say.
-    await expect(body).not.toContainText('Remote job finished on');
-    // The report names the remote workspace, a temporary path no capture shows.
-    await page.evaluate(() => {
-      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const text = node.textContent ?? '';
-        if (text.includes('Workspace: /')) node.textContent = text.replace(/Workspace: \S+/g, 'Workspace: <remote workspace>');
-      }
-    });
-    await keep(timelineOf(job), 'claude-remote-completion-row.png', job);
-  } finally {
-    await Promise.allSettled([harness.close(), remote.close()]);
-  }
+  // The person's two messages are the navigator's ticks; the job's report
+  // between them is not one.
+  await expect(page.getByTestId('user-message-bubble')).toHaveCount(2);
+  await expect(page.getByTestId('user-message-bubble').filter({ hasText: BUILD_ASK })).toHaveCount(1);
+  await expect(job).toHaveCount(1);
+  await expect(ticks(page)).toHaveCount(2);
+  const body = await expand(job);
+  await expect(body.getByTestId('agent-message-text')).toContainText(BUILD_OUTPUT);
+  // The line written for the agent is the header's to say.
+  await expect(body).not.toContainText('Remote job finished on');
+  // The report names the remote workspace, a temporary path no capture shows.
+  await page.evaluate(() => {
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.textContent ?? '';
+      if (text.includes('Workspace: /')) node.textContent = text.replace(/Workspace: \S+/g, 'Workspace: <remote workspace>');
+    }
+  });
+  await keep(timelineOf(job), 'claude-remote-completion-row.png', job);
 });
 
-test("claude: a digest opens a thread it answers for on a paired computer", async ({ page }) => {
+test("claude: a digest opens a thread it answers for on a paired computer", async ({ pairedHarness, page }) => {
   test.setTimeout(240_000);
-  const [harness, remote] = await startTogether(launchHarness(), launchHarness());
-  try {
-    await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-    await seedRemoteDigest(harness, remote, 'amr-digest');
-    await harness.open(page);
-    await openThread(page, DIGEST_INBOX);
-    const digest = agentRow(page, 'reply');
-    await expect(digest.getByTestId('agent-message-sender')).toHaveText('2 threads');
-    const body = await expand(digest);
-    // The text names the remote thread by its computer's display name
-    // alone; the row opens it through the computer's id its facts carry.
-    const remoteThread = body.getByTestId('agent-message-thread-source-sender').nth(1);
-    await expect(remoteThread).toHaveText(`${REMOTE_LEXER} on Build box`);
-    await expect(remoteThread).toHaveJSProperty('tagName', 'BUTTON');
-    await keep(timelineOf(digest), 'claude-remote-digest-member.png', digest);
-    await remoteThread.click();
-    await expect(page.getByTestId('chat-header-title').filter({ hasText: REMOTE_LEXER })).toBeVisible();
-  } finally {
-    await Promise.allSettled([harness.close(), remote.close()]);
-  }
+  const harness = pairedHarness.home;
+  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
+  await seedRemoteDigest(pairedHarness, 'amr-digest');
+  await harness.open(page);
+  await openThread(page, DIGEST_INBOX);
+  const digest = agentRow(page, 'reply');
+  await expect(digest.getByTestId('agent-message-sender')).toHaveText('2 threads');
+  const body = await expand(digest);
+  // The text names the remote thread by its computer's display name
+  // alone; the row opens it through the computer's id its facts carry.
+  const remoteThread = body.getByTestId('agent-message-thread-source-sender').nth(1);
+  await expect(remoteThread).toHaveText(`${REMOTE_LEXER} on Build box`);
+  await expect(remoteThread).toHaveJSProperty('tagName', 'BUTTON');
+  await keep(timelineOf(digest), 'claude-remote-digest-member.png', digest);
+  await remoteThread.click();
+  await expect(page.getByTestId('chat-header-title').filter({ hasText: REMOTE_LEXER })).toBeVisible();
 });
 
 const agentTurn = (n: number) => ({
