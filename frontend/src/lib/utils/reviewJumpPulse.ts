@@ -1,5 +1,6 @@
 import type { Attachment } from 'svelte/attachments';
 import { motionReduced } from './reducedMotion';
+import { releaseAnimation } from './releaseAnimation';
 
 // The review pane's jump emphasis: a jump to a thread (the unresolved
 // stepper, a card's location, a row's "Open in conversation") pulses the
@@ -39,11 +40,7 @@ export function jumpPulse(generation: number): Attachment {
     const release = () => {
       if (released) return;
       released = true;
-      animation.onfinish = null;
-      animation.oncancel = null;
-      animation.cancel();
-      animation.effect = null;
-      animation.timeline = null;
+      releaseAnimation(animation);
     };
     animation.onfinish = release;
     return release;

@@ -323,6 +323,7 @@ describe('svelte patch: waapi-webkit-release', () => {
     expect(created[1].onfinish).toBeNull();
 
     // A queued rAF tick after abort must exit cleanly without reading undefined.playState.
+    expect(rafCb).not.toBeNull();
     expect(() => rafCb?.(16)).not.toThrow();
 
     target.remove();

@@ -117,4 +117,20 @@ describe('jumpPulse', () => {
     await animation.finished;
     expect(ring(el)).toBe('none');
   });
+
+  it('releases cleanly without throwing when Animation.timeline is getter-only', () => {
+    const el = card();
+    const cleanup = jumpPulse(1)(el) as () => void;
+    const [animation] = el.getAnimations();
+    const origTimeline = animation.timeline;
+    Object.defineProperty(animation, 'timeline', {
+      configurable: true,
+      get: () => origTimeline,
+    });
+    expect(() => cleanup()).not.toThrow();
+    expect(animation.effect).toBeNull();
+    expect(animation.onfinish).toBeNull();
+    expect(animation.oncancel).toBeNull();
+    expect(el.getAnimations()).toHaveLength(0);
+  });
 });

@@ -4,8 +4,9 @@
 // streamed frames on every page (idleMemoryTrim.ts), ahead of the forced GC where the desktop webview has
 // one (Windows WebView2: HeapProfiler.collectGarbage then decommits the
 // released Oilpan and V8 pages; elsewhere the engine's own GC collects
-// them), and in `hidden` mode when the page hides (App.svelte
-// visibilitychange).
+// them), and in `hidden` mode both when the page hides (App.svelte
+// visibilitychange) and when hidden streaming caches exceed
+// `LOCAL_TRIM_MAX_WAIT_MS` (idleMemoryTrim.ts).
 //
 // Every trimmer here leaves mounted/retained surfaces untouched so returning
 // to a visible pane never flashes or refetches. The two modes
