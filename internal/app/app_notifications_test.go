@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/notify"
+	"agent-overflow/internal/settings"
 	"agent-overflow/internal/transport"
 )
 
@@ -218,4 +219,104 @@ type unavailableNotificationSender struct {
 
 func (s unavailableNotificationSender) send(notify.Send) error {
 	return &NotificationError{Code: NotificationUnavailable, Cause: s.reason}
+}
+
+// TestEveryGateDecisionLogsOneLineWithoutContent: "my notification settings
+// do not apply" is answered from the log, so every presentation notifyOS
+// judges leaves exactly one line naming the outcome and the settings and
+// presence the gate read, and never the title or body. Serial: it captures
+// the process-global logger.
+func TestEveryGateDecisionLogsOneLineWithoutContent(t *testing.T) {
+	const title, body = "TITLE-MUST-NOT-LOG", "BODY-MUST-NOT-LOG"
+	send := func(hidden bool) notify.Send {
+		s := threadSend()
+		s.Title, s.Body, s.HiddenThread = title, body, hidden
+		return s
+	}
+	prefix := "notifications: decision id=thread:" + mappingThreadID + " kind=turn-complete target=thread thread=" + mappingThreadID
+	cases := []struct {
+		name  string
+		setup func(t *testing.T) *App
+		send  notify.Send
+		want  string
+	}{{
+		name: "sent, focused but the thread is not visible",
+		setup: func(t *testing.T) *App {
+			app, _, subscriber := attendedApp(t)
+			quietWhen(t, app, settings.NotifyQuietWhenFocusedAndThreadVisible)
+			subscriber.SetPresence(true, nil)
+			return app
+		},
+		send: send(false),
+		want: prefix + " hidden=false outcome=sent notifications_on=true kind_allowed=true quiet_when=focusedAndThreadVisible hidden_threads=false presence=read focused=true thread_visible=false",
+	}, {
+		name: "held, the screen is attended",
+		setup: func(t *testing.T) *App {
+			app, _, subscriber := attendedApp(t)
+			quietWhen(t, app, settings.NotifyQuietWhenFocusedAndThreadVisible)
+			subscriber.SetPresence(true, []string{mappingThreadID})
+			return app
+		},
+		send: send(false),
+		want: prefix + " hidden=false outcome=screen_attended notifications_on=true kind_allowed=true quiet_when=focusedAndThreadVisible hidden_threads=false presence=read focused=true thread_visible=true",
+	}, {
+		name: "held, the kind is turned off",
+		setup: func(t *testing.T) *App {
+			app, _, subscriber := attendedApp(t)
+			subscriber.SetPresence(true, []string{mappingThreadID})
+			if _, err := app.settings.BackendScreen().Update(map[string]any{"notifyTurnComplete": false}); err != nil {
+				t.Fatalf("turn the kind off: %v", err)
+			}
+			return app
+		},
+		send: send(false),
+		want: prefix + " hidden=false outcome=suppressed notifications_on=true kind_allowed=false quiet_when=focused hidden_threads=false presence=not_asked",
+	}, {
+		name: "held, a hidden thread without the opt-in",
+		setup: func(t *testing.T) *App {
+			app, _, _ := attendedApp(t)
+			return app
+		},
+		send: send(true),
+		want: prefix + " hidden=true outcome=hidden_thread notifications_on=true kind_allowed=true quiet_when=focused hidden_threads=false presence=not_asked",
+	}, {
+		name: "sent, no event bus",
+		setup: func(t *testing.T) *App {
+			app, _ := newNotificationMappingApp(t)
+			return app
+		},
+		send: send(false),
+		want: prefix + " hidden=false outcome=sent notifications_on=true kind_allowed=true quiet_when=focused hidden_threads=false presence=no_bus",
+	}, {
+		name: "a retraction is not a decision",
+		setup: func(t *testing.T) *App {
+			app, _, _ := attendedApp(t)
+			return app
+		},
+		send: notify.Send{ID: "thread:" + mappingThreadID, Kind: notify.KindTurnComplete, Retract: true},
+	}}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			app := tc.setup(t)
+			read := captureDefaultLog(t)
+			_ = app.notifyOS(tc.send)
+			logged := read()
+			if strings.Contains(logged, title) || strings.Contains(logged, body) {
+				t.Fatalf("log carries the notification's content:\n%s", logged)
+			}
+			var got []string
+			for _, line := range strings.Split(logged, "\n") {
+				if i := strings.Index(line, "notifications: decision "); i >= 0 {
+					got = append(got, line[i:])
+				}
+			}
+			var want []string
+			if tc.want != "" {
+				want = []string{tc.want}
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("decision lines:\n got %q\nwant %q", got, want)
+			}
+		})
+	}
 }
