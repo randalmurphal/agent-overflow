@@ -42,6 +42,16 @@ describe('Sidebar settings', () => {
     expect(getSettings().autoPinNewThreads).toBe(true);
   });
 
+  it('defaults group-aware number jumps off and saves the switch locally', async () => {
+    const view = render(SidebarSettings);
+    const toggle = view.getByRole('switch', { name: 'Toggle Group-Aware Number Jumps' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    expect(getSettings().groupAwareThreadJump).toBe(false);
+    await fireEvent.click(toggle);
+    expect(getSettings().groupAwareThreadJump).toBe(true);
+    expect(readFrontendValue('preferences')).toMatchObject({ groupAwareThreadJump: true });
+  });
+
   it('keeps project order in sync with the sidebar menu in both directions', async () => {
     const view = render(SidebarSettings);
     const menu = render(ProjectSortMenu);

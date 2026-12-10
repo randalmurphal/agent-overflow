@@ -199,6 +199,7 @@ var tierByKey = map[string]Tier{
 	"streamingEnabled":      TierDevice,
 	"diffWordWrap":          TierDevice,
 	"collapseDiffPreviews":  TierDevice,
+	"groupAwareThreadJump":  TierDevice,
 	"timestampFormat":       TierDevice,
 	"usagePeriod":           TierDevice,
 	"recentWorkspaces":      TierDevice,

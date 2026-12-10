@@ -4,7 +4,7 @@
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
-import type { Project, Thread } from '../../lib/types/models';
+import type { Project, Thread, ThreadGroup } from '../../lib/types/models';
 import { setBindingMock } from '../mocks/bindings-app';
 import {
   flush,
@@ -24,6 +24,7 @@ import { setThreadFilterQuery } from '../../lib/stores/threadFilter.svelte';
 import { setSidebarCollapsed } from '../../lib/stores/sidebarLayout.svelte';
 import { getSidebarJumpThreadIds } from '../../lib/stores/sidebarThreadOrder';
 import { setEntryExpanded } from '../../lib/stores/sidebarEntryContinuity.svelte';
+import { updateSetting } from '../../lib/stores/settings.svelte';
 
 beforeAll(installAnimateShim);
 
@@ -39,9 +40,10 @@ async function loadKeybindingsFromMock(rules: Array<{
   await mod.loadKeybindings();
 }
 
-async function mountBareApp(threads: Thread[] = [], projects?: Project[]) {
+async function mountBareApp(threads: Thread[] = [], projects?: Project[], groups: ThreadGroup[] = []) {
   installAppDefaults();
   setBindingMock('ListThreads', async () => threads);
+  setBindingMock('ListThreadGroups', async () => groups);
   // The sidebar is projects-first — each thread must live under a
   // project and its project must be expanded for the row to render.
   if (projects) {
@@ -264,6 +266,56 @@ describe('App integration — keybindings + palette', () => {
     expect(getSidebarJumpThreadIds()).toEqual([]);
     await jump('1');
     expect(pane.thread?.id).toBe('t-5');
+  });
+
+  it('group-aware jumps number the active group only while the setting is on', async () => {
+    const group: ThreadGroup = { id: 'g-old', projectId: 'proj-int', name: 'Old MRs', createdAt: 0, updatedAt: 0 };
+    const threads: Thread[] = [
+      makeIntegrationThread({ id: 'pin-a', title: 'Pinned A', pinnedAt: 1, updatedAt: 500 }),
+      makeIntegrationThread({ id: 'o-1', title: 'Old One', groupId: 'g-old', updatedAt: 300 }),
+      makeIntegrationThread({ id: 'o-2', title: 'Old Two', groupId: 'g-old', updatedAt: 200 }),
+      makeIntegrationThread({ id: 'o-3', title: 'Old Three', groupId: 'g-old', updatedAt: 100 }),
+    ];
+    const rendered = await mountBareApp(threads, undefined, [group]);
+    await waitForThreadStore(threads.length);
+    await loadKeybindingsFromMock([
+      { key: 'mod+1', command: 'thread.jump.1' },
+      { key: 'mod+3', command: 'thread.jump.3' },
+      { key: 'mod+9', command: 'thread.jump.9' },
+    ]);
+    async function jump(key: string) {
+      await fireEvent.keyDown(window, { key, metaKey: true });
+      await fireEvent.keyDown(window, { key, ctrlKey: true });
+      await flush(15);
+    }
+    const paneMod = await import('../../lib/stores/panes.svelte');
+    const pane = paneMod.ensureMainPane();
+    async function showOldTwo() {
+      await fireEvent.click(rendered.getAllByText('Old Two')[0]);
+      await flush(15);
+      await waitFor(() => expect(document.querySelector(
+        '[data-group-member="g-old"] [data-focused] [data-sidebar-thread-id="o-2"]',
+      )).not.toBeNull());
+    }
+
+    // Off: a group member being active changes nothing.
+    await showOldTwo();
+    expect(getSidebarJumpThreadIds(document, false)).toEqual(['pin-a']);
+    await jump('3');
+    expect(pane.thread?.id).toBe('o-2');
+    await jump('1');
+    await waitFor(() => expect(pane.thread?.id).toBe('pin-a'));
+
+    // On: the numbers walk the group in sidebar order; past its end does nothing.
+    await updateSetting('groupAwareThreadJump', true);
+    await showOldTwo();
+    expect(getSidebarJumpThreadIds(document, true)).toEqual(['o-1', 'o-2', 'o-3']);
+    await jump('3');
+    await waitFor(() => expect(pane.thread?.id).toBe('o-3'));
+    await jump('9');
+    expect(pane.thread?.id).toBe('o-3');
+    await jump('1');
+    await waitFor(() => expect(pane.thread?.id).toBe('o-1'));
   });
 
   it('mod+1..9 jumps while the composer textarea is focused', async () => {

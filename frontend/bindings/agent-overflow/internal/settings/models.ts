@@ -681,6 +681,12 @@ export class Settings {
      * capability: cards stay individually expandable either way.
      */
     "collapseDiffPreviews": boolean;
+
+    /**
+     * GroupAwareThreadJump scopes the numbered thread jumps to the group
+     * holding the active thread. Off: they count the top-level pins.
+     */
+    "groupAwareThreadJump": boolean;
     "streamingEnabled": boolean;
 
     /**
@@ -1485,6 +1491,9 @@ export class Settings {
         }
         if (!("collapseDiffPreviews" in $$source)) {
             this["collapseDiffPreviews"] = false;
+        }
+        if (!("groupAwareThreadJump" in $$source)) {
+            this["groupAwareThreadJump"] = false;
         }
         if (!("streamingEnabled" in $$source)) {
             this["streamingEnabled"] = false;

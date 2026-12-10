@@ -12,13 +12,15 @@ import { isMacPlatform } from '../utils/platform';
 import type { Lifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
 import { getSidebarJumpThreadIds } from './sidebarThreadOrder';
+import { getSettings } from './settings.svelte';
 
 const HINT_SHOW_DELAY_MS = 100;
 const ROW_OBSERVE_OPTIONS: MutationObserverInit = {
   subtree: true,
   childList: true,
   attributes: true,
-  attributeFilter: ['data-sidebar-thread-id', 'data-sidebar-jump-target'],
+  // data-focused moves the active thread, and with it a group-aware jump's group.
+  attributeFilter: ['data-sidebar-thread-id', 'data-sidebar-jump-target', 'data-focused'],
 };
 
 const store = createStore();
@@ -41,7 +43,8 @@ function isJumpModifier(event: KeyboardEvent): boolean {
 
 function rebuildJumpLabels(): void {
   const next = new Map<string, string>();
-  for (const [index, id] of getSidebarJumpThreadIds().entries()) {
+  const groupAware = getSettings().groupAwareThreadJump;
+  for (const [index, id] of getSidebarJumpThreadIds(undefined, groupAware).entries()) {
     next.set(id, String(index + 1));
   }
   const current = jumpLabelsByThreadId.current;

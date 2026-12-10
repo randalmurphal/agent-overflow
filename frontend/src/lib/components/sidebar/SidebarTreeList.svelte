@@ -361,7 +361,7 @@
         role="listitem"
         class={node.ownerGroupId ? 'border-l border-border-subtle/60 pb-px -mb-px' : ''}
         style:margin-left={node.ownerGroupId ? `${GROUP_RAIL_LEFT_PX}px` : null}
-        data-group-member={node.ownerGroupId ? '' : null}
+        data-group-member={node.ownerGroupId || null}
         ondragover={(e) => dragOver(e, node.ownerGroupId)}
         ondragleave={(e) => dragLeave(e, node.ownerGroupId)}
         ondrop={(e) => drop(e, node.ownerGroupId)}

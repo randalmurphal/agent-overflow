@@ -48,6 +48,18 @@
     </SettingsField>
 
     <SettingsField
+      id="sidebar.group-jump"
+      label="Number jumps stay in the group"
+      hint="While the open thread is in a group, the numbered thread jumps go to that group's threads."
+    >
+      <ToggleSwitch
+        checked={getSettings().groupAwareThreadJump}
+        ariaLabel="Toggle Group-Aware Number Jumps"
+        onToggle={(value) => updateSetting('groupAwareThreadJump', value)}
+      />
+    </SettingsField>
+
+    <SettingsField
       id="sidebar.project-order"
       label="Project order"
       hint="Order projects by activity, creation time, or manual drag order."

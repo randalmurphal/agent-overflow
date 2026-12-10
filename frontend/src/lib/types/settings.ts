@@ -258,6 +258,8 @@ export interface Settings {
    * individually expandable either way.
    */
   collapseDiffPreviews: boolean;
+  /** Numbered thread jumps count the active thread's group, not the top-level pins. */
+  groupAwareThreadJump: boolean;
   streamingEnabled: boolean;
   /**
    * Minimize rendering work for GPU-constrained environments (weak

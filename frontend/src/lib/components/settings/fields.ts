@@ -273,6 +273,13 @@ const STATIC_FIELDS = [
     keywords: ['pin', 'front burner'],
   },
   {
+    id: 'sidebar.group-jump',
+    section: 'sidebar',
+    label: 'Number jumps stay in the group',
+    hint: "While the open thread is in a group, the numbered thread jumps go to that group's threads.",
+    keywords: ['shortcut', 'keyboard', 'ctrl', 'number', 'jump', 'group'],
+  },
+  {
     id: 'sidebar.project-order',
     section: 'sidebar',
     label: 'Project order',

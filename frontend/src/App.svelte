@@ -287,7 +287,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   }
 
   function requestThreadJump(index: number): void {
-    const ids = getSidebarJumpThreadIds();
+    const ids = getSidebarJumpThreadIds(document, getSettings().groupAwareThreadJump);
     const targetId = ids[index - 1];
     if (!targetId) return;
     const thread = getThreadById(targetId);

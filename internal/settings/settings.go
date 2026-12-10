@@ -96,6 +96,9 @@ type Settings struct {
 	// collapsed (header row only). It controls the default state, not
 	// capability: cards stay individually expandable either way.
 	CollapseDiffPreviews bool `json:"collapseDiffPreviews"`
+	// GroupAwareThreadJump scopes the numbered thread jumps to the group
+	// holding the active thread. Off: they count the top-level pins.
+	GroupAwareThreadJump bool `json:"groupAwareThreadJump"`
 	StreamingEnabled     bool `json:"streamingEnabled"`
 	// LowPowerMode minimizes rendering work for GPU-constrained
 	// environments (weak machines, or a game/GPU-heavy app running

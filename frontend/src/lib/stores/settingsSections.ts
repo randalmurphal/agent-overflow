@@ -51,7 +51,7 @@ export const SETTINGS_SECTIONS = [
     id: 'sidebar',
     label: 'Sidebar',
     group: 'Appearance',
-    description: 'Provider icons, pinning new threads, and project order.',
+    description: 'Provider icons, pinning new threads, number jumps, and project order.',
   },
   {
     id: 'working-indicator',
