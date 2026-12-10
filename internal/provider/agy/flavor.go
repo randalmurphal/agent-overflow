@@ -777,9 +777,11 @@ type trustedAOMCPServer struct {
 }
 
 // trustedAOMCPServers is the one list of auto-approved AO servers: session
-// registration, collision detection and approval all read it.
+// registration, collision detection and approval all read it. A read-only
+// session may call every thread tool, as on Claude and Codex (see
+// threadtools.ToolNames).
 var trustedAOMCPServers = []trustedAOMCPServer{
-	{threadtools.MCPServerName, threadtools.IsKnownTool, threadtools.RunsReadOnly},
+	{threadtools.MCPServerName, threadtools.IsKnownTool, threadtools.IsKnownTool},
 	{workflowtools.MCPServerName, workflowtools.IsKnownTool, workflowtools.RunsReadOnly},
 	{readonlytools.MCPServerName, readonlytools.IsKnownTool, readonlytools.RunsReadOnly},
 }
@@ -892,8 +894,8 @@ func selectAllowOption(options []acp.PermissionOption, allowAlways bool) (string
 
 func (f *Flavor) ClassifyPermission(threadID, turnID, requestID string, req acp.RequestPermissionParams, policy acp.PermissionPolicy) acp.PermissionClassification {
 	// Known AO coordination tools are approved without a prompt; under a
-	// read-only policy only the ones that change nothing are, and every
-	// other tool falls through to the read-only denial.
+	// read-only policy only the ones the server admits read-only are, and
+	// every other tool falls through to the read-only denial.
 	readOnly := policy == acp.PolicyDenyMutating
 	if f.isTrustedAOMCPTool(req.ToolCall.Name, readOnly) {
 		if optionID, ok := selectAllowOption(req.Options, !readOnly); ok {

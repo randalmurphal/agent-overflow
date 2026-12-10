@@ -49,9 +49,9 @@ export const TRACKER_TOOLS_SERVER = 'ao-tracker-tools';
 export const READONLY_TOOLS_SERVER = 'ao-readonly-tools';
 
 /**
- * Every tool the thread tools server lists, in its table's order.
+ * Every tool the thread tools server lists, in its order.
  *
- * From `internal/threadtools.toolTable`.
+ * From `internal/threadtools.ToolNames`.
  */
 export const THREAD_TOOL_NAMES = [
   'thread_search',
