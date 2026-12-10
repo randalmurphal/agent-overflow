@@ -9,10 +9,12 @@ import (
 
 // assetLibraryService returns the configDir-rooted asset libraries: the theme,
 // working-sprite, sound and keybindings services and the directory watchers
-// over the first three. Built on first use so an early RPC still resolves.
+// over the first three. Each library reads configDir when it is first
+// built: Start builds the keybindings service for the browser accelerators
+// before it sets configDir, and the others at their boot, after.
 func (a *App) assetLibraryService() *assetwatch.Libraries {
 	a.assetLibrariesOnce.Do(func() {
-		a.assetLibraries = assetwatch.NewLibraries(a.configDir, a.emitAssetChanged)
+		a.assetLibraries = assetwatch.NewLibraries(func() string { return a.configDir }, a.emitAssetChanged)
 	})
 	return a.assetLibraries
 }

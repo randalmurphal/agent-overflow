@@ -27,7 +27,7 @@ const (
 // Changed is called once per debounced external change and once per
 // successful sound write. The owner projects it onto its event channels.
 type Libraries struct {
-	configDir string
+	configDir func() string
 	changed   func(Kind)
 
 	themes         lazy[*theme.Service]
@@ -43,9 +43,12 @@ type Libraries struct {
 	soundWatcher         *SoundWatcher
 }
 
-// NewLibraries returns libraries rooted at configDir. The services resolve
-// an empty configDir to the default config directory. changed is required.
-func NewLibraries(configDir string, changed func(Kind)) *Libraries {
+// NewLibraries returns libraries rooted at the directory configDir returns.
+// Each service reads it when it is first built, so a library first used
+// before the owner knows its config dir does not fix that answer for the
+// others. A service resolves an empty dir to its default. Both arguments
+// are required.
+func NewLibraries(configDir func() string, changed func(Kind)) *Libraries {
 	return &Libraries{configDir: configDir, changed: changed}
 }
 
@@ -64,22 +67,22 @@ func (l *lazy[T]) get(build func() (T, error)) (T, error) {
 // Themes returns the themes-directory service. The error covers
 // construction only (no writable config path).
 func (l *Libraries) Themes() (*theme.Service, error) {
-	return l.themes.get(func() (*theme.Service, error) { return theme.New(l.configDir) })
+	return l.themes.get(func() (*theme.Service, error) { return theme.New(l.configDir()) })
 }
 
 // WorkingSprites returns the custom working-sprites directory service.
 func (l *Libraries) WorkingSprites() (*workingsprite.Service, error) {
-	return l.workingSprites.get(func() (*workingsprite.Service, error) { return workingsprite.New(l.configDir) })
+	return l.workingSprites.get(func() (*workingsprite.Service, error) { return workingsprite.New(l.configDir()) })
 }
 
 // Sounds returns the custom notification-cue directory service.
 func (l *Libraries) Sounds() (*soundlib.Service, error) {
-	return l.sounds.get(func() (*soundlib.Service, error) { return soundlib.New(l.configDir) })
+	return l.sounds.get(func() (*soundlib.Service, error) { return soundlib.New(l.configDir()) })
 }
 
 // Keybindings returns the persisted keybindings service.
 func (l *Libraries) Keybindings() (*keybindings.Service, error) {
-	return l.keybindings.get(func() (*keybindings.Service, error) { return keybindings.New(l.configDir) })
+	return l.keybindings.get(func() (*keybindings.Service, error) { return keybindings.New(l.configDir()) })
 }
 
 // Boot materializes the themes, spinners and sounds directories with their

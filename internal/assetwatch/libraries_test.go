@@ -52,12 +52,14 @@ func (c *changeLog) await(t *testing.T, want Kind) {
 	}
 }
 
+func fixedDir(dir string) func() string { return func() string { return dir } }
+
 // newBootedLibraries boots libraries over a fresh config dir and closes
 // them at cleanup, failing on a close error.
 func newBootedLibraries(t *testing.T, configDir, legacyThemeMode string) (*Libraries, *changeLog) {
 	t.Helper()
 	changes := newChangeLog()
-	libraries := NewLibraries(configDir, changes.record)
+	libraries := NewLibraries(fixedDir(configDir), changes.record)
 	libraries.Boot(legacyThemeMode)
 	t.Cleanup(func() {
 		if err := libraries.Close(); err != nil {
@@ -122,7 +124,7 @@ func TestLibrariesBootSeedsEveryDirectoryAndArmsItsWatcher(t *testing.T) {
 // Service, and so the same mutex.
 func TestLibrariesBuildEachServiceOnce(t *testing.T) {
 	t.Parallel()
-	libraries := NewLibraries(t.TempDir(), func(Kind) {})
+	libraries := NewLibraries(fixedDir(t.TempDir()), func(Kind) {})
 	first, err := libraries.Keybindings()
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +202,7 @@ func TestLibrariesSuppressTheirOwnWrites(t *testing.T) {
 func TestLibrariesRefusedSoundWriteReportsNoChange(t *testing.T) {
 	t.Parallel()
 	changes := newChangeLog()
-	libraries := NewLibraries(t.TempDir(), changes.record)
+	libraries := NewLibraries(fixedDir(t.TempDir()), changes.record)
 	if err := libraries.PutSound("Desk Bell", base64.StdEncoding.EncodeToString(canonicalCue(4410))); err == nil {
 		t.Fatal("PutSound accepted an id that is not one")
 	}
@@ -215,7 +217,7 @@ func TestLibrariesRefusedSoundWriteReportsNoChange(t *testing.T) {
 // The write paths work before Boot and when a watcher could not start.
 func TestLibrariesWritesWorkWithoutWatchers(t *testing.T) {
 	t.Parallel()
-	libraries := NewLibraries(t.TempDir(), func(Kind) {})
+	libraries := NewLibraries(fixedDir(t.TempDir()), func(Kind) {})
 	if err := libraries.SetAppearance(theme.Appearance{Mode: "dark"}); err != nil {
 		t.Fatalf("SetAppearance before Boot: %v", err)
 	}
@@ -235,7 +237,7 @@ func TestLibrariesCloseStopsEveryWatcher(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
 	changes := newChangeLog()
-	libraries := NewLibraries(configDir, changes.record)
+	libraries := NewLibraries(fixedDir(configDir), changes.record)
 	libraries.Boot("")
 	themeWatcher, spriteWatcher, soundWatcher := libraries.themeWatcher, libraries.workingSpriteWatcher, libraries.soundWatcher
 
@@ -324,5 +326,29 @@ func TestLibrariesSurviveABlockedBoot(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatalf("%s was not seeded after unblocking: %v", path, err)
 		}
+	}
+}
+
+// Each service reads the config dir when it is first built, so one built
+// before the owner set its dir does not decide where the others live.
+func TestLibrariesResolveTheConfigDirPerService(t *testing.T) {
+	t.Parallel()
+	early, late := t.TempDir(), t.TempDir()
+	current := early
+	libraries := NewLibraries(func() string { return current }, func(Kind) {})
+	keys, err := libraries.Keybindings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	current = late
+	themes, err := libraries.Themes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Dir(keys.Path()) != early {
+		t.Fatalf("keybindings path = %q, want it under %q", keys.Path(), early)
+	}
+	if filepath.Dir(themes.Dir()) != late {
+		t.Fatalf("themes dir = %q, want it under %q", themes.Dir(), late)
 	}
 }

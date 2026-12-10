@@ -265,3 +265,39 @@ func TestShutdownClosesBootedAssetLibraryWatchers(t *testing.T) {
 		t.Fatal("an asset watcher is still armed after Shutdown")
 	}
 }
+
+// Start refreshes the browser accelerators, which builds the keybindings
+// service, before it sets configDir. The theme, working-sprite and sound
+// libraries are built later, at their boot, and must resolve under the
+// configDir set by then rather than under whatever an earlier library saw.
+func TestAssetLibrariesResolveConfigDirWhenEachIsBuilt(t *testing.T) {
+	t.Parallel()
+	app := &App{}
+	app.refreshBrowserAccelerators()
+	configDir := t.TempDir()
+	app.configDir = configDir
+	app.bootAssetLibraries()
+	t.Cleanup(func() {
+		if err := app.assetLibraryService().Close(); err != nil {
+			t.Errorf("close asset libraries: %v", err)
+		}
+	})
+
+	themes, err := app.GetThemeFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sprites, err := app.GetSpinnerFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sounds, err := app.GetSoundFiles()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{themes.Dir, sprites.Dir, sounds.Dir} {
+		if filepath.Dir(dir) != configDir {
+			t.Fatalf("library dir %q is not under the config dir %q", dir, configDir)
+		}
+	}
+}
