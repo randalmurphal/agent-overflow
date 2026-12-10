@@ -410,13 +410,20 @@ type gatedDeadlines struct {
 	*httptest.ResponseRecorder
 	entered, release chan struct{}
 	once             sync.Once
+	blockFirstOnly   bool
 	returned, late   atomic.Bool
 }
 
 func (g *gatedDeadlines) SetReadDeadline(d time.Time) error {
 	if !d.IsZero() {
-		g.once.Do(func() { close(g.entered) })
-		<-g.release
+		first := false
+		g.once.Do(func() {
+			first = true
+			close(g.entered)
+		})
+		if !g.blockFirstOnly || first {
+			<-g.release
+		}
 		if g.returned.Load() {
 			g.late.Store(true)
 		}
@@ -485,6 +492,94 @@ func TestCarryTransfer_ACarryReturnsAfterItsLeaveCallback(t *testing.T) {
 	if g.late.Load() {
 		t.Fatal("a deadline was set on the page after the carry returned")
 	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// TestCarryTransfer_LateBodyCloseDoesNotTouchDeadlines verifies that an
+// asynchronous net/http transport body close (e.g. from writeLoop after a
+// canceled full-duplex upload) completes before CarryTransfer returns when it
+// starts before finish, and does not set a deadline on a connection the
+// handler already gave back when it arrives after finish.
+func TestCarryTransfer_LateBodyCloseDoesNotTouchDeadlines(t *testing.T) {
+	t.Run("after return", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		t.Cleanup(upstream.Close)
+		c := carrierFor(t, upstream, time.Minute, time.Minute)
+		var captured io.ReadCloser
+		c.bytes.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			captured = r.Body
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+				Request:    r,
+			}, nil
+		})
+		g := &gatedDeadlines{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: make(chan struct{})}
+		close(g.release)
+		req := httptest.NewRequest(http.MethodPut, "/attachments/upload?ticket=t", strings.NewReader("partial"))
+		c.CarryTransfer(g, req)
+		g.returned.Store(true)
+		if captured == nil {
+			t.Fatal("round trip did not receive request body")
+		}
+		if err := captured.Close(); err != nil {
+			t.Fatalf("close body: %v", err)
+		}
+		if g.late.Load() {
+			t.Fatal("a late pageBody.Close set a deadline on the page after the carry returned")
+		}
+	})
+
+	t.Run("in flight at return", func(t *testing.T) {
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		t.Cleanup(upstream.Close)
+		c := carrierFor(t, upstream, time.Minute, time.Minute)
+		g := &gatedDeadlines{ResponseRecorder: httptest.NewRecorder(), entered: make(chan struct{}), release: make(chan struct{}), blockFirstOnly: true}
+		closeDone := make(chan struct{})
+		c.bytes.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			go func() {
+				defer close(closeDone)
+				_ = r.Body.Close()
+			}()
+			<-g.entered
+			return &http.Response{
+				StatusCode: http.StatusOK,
+				Header:     make(http.Header),
+				Body:       http.NoBody,
+				Request:    r,
+			}, nil
+		})
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			req := httptest.NewRequest(http.MethodPut, "/attachments/upload?ticket=t", strings.NewReader("partial"))
+			c.CarryTransfer(g, req)
+			g.returned.Store(true)
+		}()
+		select {
+		case <-g.entered:
+		case <-time.After(5 * time.Second):
+			close(g.release)
+			t.Fatal("pageBody.Close did not attempt to end the page's read")
+		}
+		select {
+		case <-done:
+			close(g.release)
+			<-closeDone
+			t.Fatal("the carry returned while pageBody.Close was still setting the page's deadline")
+		case <-time.After(300 * time.Millisecond):
+		}
+		close(g.release)
+		<-done
+		<-closeDone
+		if g.late.Load() {
+			t.Fatal("a deadline was set on the page after the carry returned")
+		}
+	})
 }
 
 // TestCarryTransfer_PageBytesDoNotExtendAStalledAnswer — once the upstream's
