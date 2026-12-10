@@ -2,6 +2,7 @@ package threadtools
 
 import (
 	"fmt"
+	"slices"
 
 	"agent-overflow/internal/provider"
 )
@@ -17,79 +18,39 @@ import (
 // limit (SpawnShape.CanSpawn), and thread_watch and thread_new_assistant,
 // the assistants' own tools, while assistants are turned off.
 
-// toolTable is the seventeen tools and what each changes, in the order Tools
-// returns them; a session at the sub-thread limit is listed all but
-// thread_spawn, and one with assistants off all but the last two.
-var toolTable = []struct {
-	name   string
-	effect toolEffect
-}{
-	{"thread_search", effectRead},
-	{"thread_show", effectRead},
-	{"thread_item", effectRead},
-	{"thread_options", effectRead},
-	{"thread_spawn", effectAct},
-	{"thread_send", effectAct},
-	{"thread_ask", effectAct},
-	{"thread_reply", effectAct},
-	{"thread_status", effectRead},
-	{"thread_cancel", effectAct},
-	{"thread_update", effectAct},
-	{"thread_group", effectAct},
-	{"thread_remind", effectAct},
-	{"thread_attention", effectAct},
-	{"thread_loop", effectAct},
-	{"thread_watch", effectAct},
-	{"thread_new_assistant", effectAct},
+// ToolNames is the seventeen tools in the order Tools returns them; a
+// session at the sub-thread limit is listed all but thread_spawn, and one
+// with assistants off all but the last two.
+//
+// No tool is classed by what it changes. Every one runs without a prompt in
+// every runtime mode on every provider, read-only included: read-only
+// governs the session's own shell and files, not what it may delegate
+// (docs/specs/agent-thread-tools.md, Availability and permissions). Claude
+// and Codex admit the whole server; a provider that approves per tool admits
+// what IsKnownTool reports.
+var ToolNames = []string{
+	"thread_search",
+	"thread_show",
+	"thread_item",
+	"thread_options",
+	"thread_spawn",
+	"thread_send",
+	"thread_ask",
+	"thread_reply",
+	"thread_status",
+	"thread_cancel",
+	"thread_update",
+	"thread_group",
+	"thread_remind",
+	"thread_attention",
+	"thread_loop",
+	"thread_watch",
+	"thread_new_assistant",
 }
-
-// toolEffect is what a tool changes. The zero value is unclassified and is
-// treated as acting, so a new tool without one fails closed.
-type toolEffect uint8
-
-const (
-	effectUnset toolEffect = iota
-	// effectRead changes nothing outside AO's own export directory.
-	effectRead
-	// effectAct starts, sends to, replies to, stops, or changes a thread or its
-	// coordination state.
-	effectAct
-)
-
-// ToolNames is the tool names in toolTable order.
-var ToolNames = func() []string {
-	names := make([]string, len(toolTable))
-	for i, row := range toolTable {
-		names[i] = row.name
-	}
-	return names
-}()
 
 // IsKnownTool reports whether name is one of the thread tools.
 func IsKnownTool(name string) bool {
-	_, ok := toolEffectOf(name)
-	return ok
-}
-
-// RunsReadOnly reports whether a session confined to reading may call the
-// named tool without mutating threads or approving routed worker prompts.
-func RunsReadOnly(name string) bool {
-	effect, _ := toolEffectOf(name)
-	switch effect {
-	case effectRead:
-		return true
-	case effectUnset, effectAct:
-	}
-	return false
-}
-
-func toolEffectOf(name string) (toolEffect, bool) {
-	for _, row := range toolTable {
-		if row.name == name {
-			return row.effect, true
-		}
-	}
-	return effectUnset, false
+	return slices.Contains(ToolNames, name)
 }
 
 // Tools returns the schemas for one shape. A session at the sub-thread

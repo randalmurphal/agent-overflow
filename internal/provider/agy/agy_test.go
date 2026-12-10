@@ -657,7 +657,10 @@ func TestClassifyPermissionAutoAllowsAOMCPServers(t *testing.T) {
 // Under a read-only policy an AO coordination tool is approved exactly when
 // its server says it changes nothing, in every spelling agy uses, and only
 // with a one-time grant. Everything else keeps the read-only denial.
-func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
+// TestClassifyPermissionReadOnlyApprovesThreadToolsAndReadingAOTools: a
+// read-only session admits every thread tool, as Claude and Codex do, and of
+// the other AO servers only the tools that change nothing.
+func TestClassifyPermissionReadOnlyApprovesThreadToolsAndReadingAOTools(t *testing.T) {
 	t.Parallel()
 	once := []acp.PermissionOption{
 		{OptionID: "always", Name: "Always", Kind: "allow_always"},
@@ -686,9 +689,10 @@ func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
 			t.Errorf("%s has no tool names in trustedServerTools", server.name)
 		}
 		for _, tool := range tools {
+			admitted := server.name == threadtools.MCPServerName || server.runsReadOnly(tool)
 			for _, name := range spellings(server.name, tool) {
 				cls := classify(f, name, once, acp.PolicyDenyMutating)
-				if server.runsReadOnly(tool) {
+				if admitted {
 					allowed++
 					if cls.Action != acp.PermissionAutoAllow || cls.OptionID != "once" {
 						t.Errorf("%s: got %v/%q, want AutoAllow/once", name, cls.Action, cls.OptionID)
@@ -722,9 +726,12 @@ func TestClassifyPermissionReadOnlyApprovesOnlyReadingAOTools(t *testing.T) {
 		t.Errorf("prompt with only allow_always: got %v/%q, want AutoAllow/always", cls.Action, cls.OptionID)
 	}
 
-	// Other AO servers, other servers' tools of the same name and unknown
-	// tools of an AO server are never approved here.
+	// A tool that writes on another AO server, other servers, other
+	// servers' tools of the same name and unknown tools of an AO server are
+	// never approved here.
 	for _, name := range []string{
+		"mcp_ao-workflow-tools_run_start",
+		"mcp_ao-thread-tools_thread_delete",
 		"mcp_ao-browser-tools_browser_snapshot",
 		"mcp_ao-remote-tools_remote_run",
 		"mcp_ao-tracker-tools_ticket_find",
