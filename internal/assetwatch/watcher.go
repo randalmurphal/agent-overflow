@@ -220,7 +220,13 @@ func (w *watcher) rearm(stop <-chan struct{}) {
 	log.Printf("%s: %s went away and could not be re-watched, live reload is off until restart: %v", w.label, w.dir, err)
 }
 
-func (w *watcher) Close() error { return w.loop.Close() }
+// Close stops the loop and closes the watch; its error names the watcher.
+func (w *watcher) Close() error {
+	if err := w.loop.Close(); err != nil {
+		return fmt.Errorf("%s: close: %w", w.label, err)
+	}
+	return nil
+}
 
 // handle reports whether one event changed content this directory holds.
 func (w *watcher) handle(event fsnotify.Event, stop <-chan struct{}) bool {

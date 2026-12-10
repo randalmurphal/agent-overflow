@@ -27,7 +27,6 @@ import (
 	"agent-overflow/internal/gitwatch"
 	"agent-overflow/internal/highlightapp"
 	"agent-overflow/internal/identity"
-	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/keyedlock"
 	"agent-overflow/internal/localimage"
 	"agent-overflow/internal/logging"
@@ -52,11 +51,9 @@ import (
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/shellenv"
 	"agent-overflow/internal/shellrun"
-	"agent-overflow/internal/soundlib"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/textgen"
-	"agent-overflow/internal/theme"
 	"agent-overflow/internal/threadapp"
 	"agent-overflow/internal/threadtitleapp"
 	"agent-overflow/internal/trackerapp"
@@ -65,7 +62,6 @@ import (
 	"agent-overflow/internal/uitrace"
 	"agent-overflow/internal/workflowapp"
 	"agent-overflow/internal/workgroup"
-	"agent-overflow/internal/workingsprite"
 	"agent-overflow/internal/workspacefiles"
 	"agent-overflow/internal/worktreeapp"
 	"agent-overflow/internal/worktreesetupapp"
@@ -171,24 +167,15 @@ type App struct {
 	// coordination, and the engine/autoresume application runtime.
 	workflowAppOnce sync.Once
 	workflowApp     *workflowapp.Service
-	// themeWatcher watches <configDir>/themes so an agent (or a text
-	// editor) rewriting a theme file reaches the UI without a restart.
-	// Nil when the watcher could not start — live reload is a
-	// convenience on top of GetThemeFiles, never a requirement.
-	themeWatcher *assetwatch.ThemeWatcher
-	// workingSpriteWatcher watches <configDir>/spinners so a sprite dropped
-	// into the directory reaches the working indicator without a restart.
-	// Nil on the same terms as themeWatcher.
-	workingSpriteWatcher *assetwatch.WorkingSpriteWatcher
-	// soundWatcher watches <configDir>/sounds so a custom notification
-	// cue added, replaced or removed reaches every attached screen
-	// without a restart. Nil on the same terms as themeWatcher; unlike
-	// workingSpriteWatcher it also suppresses this process's own cue writes,
-	// which are RPCs rather than hand edits.
-	soundWatcher *assetwatch.SoundWatcher
+	// assetLibraries owns the theme, working-sprite, sound and keybindings
+	// services and the live-reload watchers over their directories
+	// (app_assetwatch_application.go).
+	assetLibrariesOnce sync.Once
+	assetLibraries     *assetwatch.Libraries
 	// promptWatcher watches <configDir>/prompts so a system prompt override
 	// edited as a file reaches attached screens and live Claude sessions
-	// without a save in the app. Nil on the same terms as themeWatcher.
+	// without a save in the app. Nil when the watcher could not start: live
+	// reload is a convenience on top of the settings read.
 	promptWatcher *assetwatch.PromptWatcher
 	// turnObservers fans provider events out to internal App features after
 	// triage handling has been attempted.
@@ -393,31 +380,6 @@ type App struct {
 	frontendErrorsOnce sync.Once
 	frontendErrors     *uitrace.Tracer
 	frontendErrorsErr  error
-	// keybindings is the lazy-init persisted-config service backing the
-	// three Keybindings bindings. Constructed from configDir on first
-	// use; falls back to ~/.agent-overflow when configDir is empty so
-	// early-boot RPCs still resolve to a writable path.
-	keybindingsOnce sync.Once
-	keybindings     *keybindings.Service
-	keybindingsErr  error
-	// theme is the lazy-init themes-directory service backing the theme
-	// bindings. Same construction contract as keybindings above: one
-	// Service per App, configDir-rooted, with the ~/.agent-overflow
-	// fallback for an early-boot RPC.
-	themeOnce sync.Once
-	theme     *theme.Service
-	themeErr  error
-	// workingSprite is the lazy-init custom working-sprites service backing
-	// GetSpinnerFiles. Same construction contract as theme.
-	workingSpriteOnce sync.Once
-	workingSprite     *workingsprite.Service
-	workingSpriteErr  error
-	// sound is the lazy-init sounds-directory service backing the custom
-	// notification-cue bindings. Same construction contract as workingSprite
-	// above.
-	soundOnce sync.Once
-	sound     *soundlib.Service
-	soundErr  error
 	// eventBus is the Phase C transport that owns per-channel seq stamping
 	// and fan-out to connected webview / remote clients. main.go wires it
 	// in via SetEventBus; the atomic.Pointer means SetEventBus and

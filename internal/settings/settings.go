@@ -1377,7 +1377,7 @@ func retiredSettingsFieldNames() map[string]struct{} {
 		// of the client machine, not of a backend (docs/architecture/theme-system.md
 		// §6.2). Listed here so it is not round-tripped through unknownFields
 		// preservation: an upgrading user's value is CONSUMED ONCE at boot
-		// (initThemeDirectory, via RetiredString) and DROPPED by the next
+		// (bootAssetLibraries, via RetiredString) and DROPPED by the next
 		// sparse write. That is the intended lifecycle for a field nobody
 		// should keep writing, and it is why the boot read has to happen
 		// before any Update can reach the file.

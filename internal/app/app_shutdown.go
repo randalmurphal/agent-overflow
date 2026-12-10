@@ -206,14 +206,8 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.deviceNameWatcher != nil {
 		record("close device name watcher", a.deviceNameWatcher.Close())
 	}
-	if a.themeWatcher != nil {
-		record("close theme watcher", a.themeWatcher.Close())
-	}
-	if a.workingSpriteWatcher != nil {
-		record("close working-sprite watcher", a.workingSpriteWatcher.Close())
-	}
-	if a.soundWatcher != nil {
-		record("close sound watcher", a.soundWatcher.Close())
+	if a.assetLibraryService().Watching() {
+		record("close asset library watchers", a.assetLibraryService().Close())
 	}
 	if a.promptWatcher != nil {
 		record("close prompt watcher", a.promptWatcher.Close())

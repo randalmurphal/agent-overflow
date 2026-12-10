@@ -156,13 +156,10 @@ func TestDeleteSoundFileRefusesAnIDThatIsNotOne(t *testing.T) {
 func TestGetSoundFilesWarnsAboutAFileThatIsNotACue(t *testing.T) {
 	t.Parallel()
 	app, configDir := newSoundTestApp(t)
-	app.initSoundDirectory()
-	t.Cleanup(func() {
-		if app.soundWatcher != nil {
-			_ = app.soundWatcher.Close()
-		}
-	})
 	dir := filepath.Join(configDir, soundlib.DirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "bogus.wav"), []byte("not a wav"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -176,72 +173,5 @@ func TestGetSoundFilesWarnsAboutAFileThatIsNotACue(t *testing.T) {
 	}
 	if len(files.Warnings) != 1 || !strings.Contains(files.Warnings[0], "bogus.wav") {
 		t.Fatalf("warnings = %v, want exactly one naming the file", files.Warnings)
-	}
-}
-
-// initSoundDirectory is boot: it materializes the directory, seeds the
-// reference, and arms live reload. None of it may fail boot.
-func TestInitSoundDirectorySeedsTheReferenceAndArmsTheWatcher(t *testing.T) {
-	t.Parallel()
-	app, configDir := newSoundTestApp(t)
-	app.initSoundDirectory()
-	t.Cleanup(func() {
-		if app.soundWatcher != nil {
-			_ = app.soundWatcher.Close()
-		}
-	})
-
-	dir := filepath.Join(configDir, soundlib.DirName)
-	if _, err := os.Stat(filepath.Join(dir, soundlib.ReferenceFileName)); err != nil {
-		t.Fatalf("%s was not seeded: %v", soundlib.ReferenceFileName, err)
-	}
-	if app.soundWatcher == nil {
-		t.Fatal("the sounds watcher did not start")
-	}
-}
-
-// A blocked sounds directory is degraded, not broken: boot logs and moves on,
-// the read RPC still answers, the write RPC reports a real failure, and the
-// seed heals from the next read once the blocker is gone.
-func TestInitSoundDirectorySurvivesABlockedBoot(t *testing.T) {
-	t.Parallel()
-	app, configDir := newSoundTestApp(t)
-	blocker := filepath.Join(configDir, soundlib.DirName)
-	if err := os.WriteFile(blocker, []byte("in the way"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	app.initSoundDirectory()
-	t.Cleanup(func() {
-		if app.soundWatcher != nil {
-			_ = app.soundWatcher.Close()
-		}
-	})
-	if app.soundWatcher != nil {
-		t.Fatal("a watcher armed over a path that is a file")
-	}
-
-	files, err := app.GetSoundFiles()
-	if err != nil {
-		t.Fatalf("GetSoundFiles while blocked: %v", err)
-	}
-	if len(files.Sounds) != 0 {
-		t.Fatalf("blocked listing = %+v, want empty", files.Sounds)
-	}
-	if err := app.PutSoundFile("desk-bell", base64.StdEncoding.EncodeToString(canonicalCue(4410))); err == nil {
-		t.Fatal("PutSoundFile succeeded with a file sitting on the directory path")
-	}
-
-	if err := os.Remove(blocker); err != nil {
-		t.Fatal(err)
-	}
-	if files, err = app.GetSoundFiles(); err != nil {
-		t.Fatalf("GetSoundFiles after unblocking: %v", err)
-	}
-	if len(files.Warnings) != 0 {
-		t.Fatalf("a healed listing still warns: %v", files.Warnings)
-	}
-	if _, err := os.Stat(filepath.Join(blocker, soundlib.ReferenceFileName)); err != nil {
-		t.Fatalf("the reference was not seeded by the retry: %v", err)
 	}
 }

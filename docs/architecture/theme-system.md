@@ -648,14 +648,14 @@ added to the registry.
 
 The field is gone from the Go struct, from `DefaultSettings`, from
 `allowedThemes`, and from the TS `Settings` interface; `"theme"` is in
-`retiredSettingsFieldNames()`. `initThemeDirectory` still seeds
+`retiredSettingsFieldNames()`. `bootAssetLibraries` still seeds
 `appearance.json`'s mode from it on first boot, through
 `Service.RetiredString("theme")`, a raw `map[string]json.RawMessage`
 read of the file, because a retired key is by definition not on the
 struct. Retired keys are DROPPED by the next sparse write, and that is
-safe here only because of boot-path ordering: `initThemeDirectory`
+safe here only because of boot-path ordering: `bootAssetLibraries`
 consumes the value before any `Update` can reach the file.
-`TestInitThemeDirectorySeedsModeFromRetiredSettingsField` pins both
+`TestBootAssetLibrariesSeedsModeFromRetiredSettingsField` pins both
 halves.
 
 ### 9.6 Degradation

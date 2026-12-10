@@ -516,7 +516,7 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	// holds for them seeds this machine's own screen and the reserved
 	// `user:default` scope. Runs before the first Get so nothing reads a
 	// pre-migration snapshot, and writes no settings file — which is what
-	// keeps it clear of initThemeDirectory's one-shot read of the retired
+	// keeps it clear of bootAssetLibraries' one-shot read of the retired
 	// `theme` key further down the boot.
 	a.settings.AttachTierStore(st, "client:"+EnsureClientIDIn(dbDir))
 	a.settingsAttached.Store(true)
@@ -866,82 +866,10 @@ func (a *App) initSubsystems(dbDir string, st *store.Store) error {
 		return err
 	}
 	a.startWorkflowDefinitionsWatcher(dbDir)
-	a.initThemeDirectory()
-	a.initWorkingSpriteDirectory()
-	a.initSoundDirectory()
+	a.bootAssetLibraries()
 	a.initPromptDirectory()
 	a.startDeviceNameWatcher()
 	return nil
-}
-
-// initThemeDirectory materializes <configDir>/themes (dir + generated
-// schema/TOKENS.md reference + a seeded appearance.json) and arms the
-// live-reload watcher over it.
-//
-// The legacy settings.theme value is read here and handed to EnsureBoot
-// so a user upgrading into the theme system keeps the light/dark choice
-// they already made. It is consulted only when appearance.json is
-// absent.
-//
-// The read is RAW (Service.RetiredString) because the field is now
-// retired: it is gone from the Settings struct and listed in
-// retiredSettingsFieldNames, so neither the typed value nor the
-// unknown-field preservation carries it any more. This one-time
-// migration is the only legitimate reader left, which is exactly what
-// that accessor exists for (docs/architecture/theme-system.md §6.2).
-//
-// Neither half fails boot. A themes directory that cannot be created
-// costs live reload and the on-disk reference; GetThemeFiles still
-// answers, and the frontend still renders on built-in themes.
-func (a *App) initThemeDirectory() {
-	service, err := a.themeService()
-	if err != nil {
-		log.Printf("theme directory unavailable: %v", err)
-		return
-	}
-	legacyMode := ""
-	if a.settings != nil {
-		legacyMode = a.settings.RetiredString("theme")
-	}
-	if err := service.EnsureBoot(legacyMode); err != nil {
-		log.Printf("theme directory setup: %v", err)
-	}
-	a.startThemeWatcher(service.Dir())
-}
-
-// initWorkingSpriteDirectory materializes <configDir>/spinners (dir +
-// generated SPINNERS.md reference) and arms the live-reload watcher.
-// Failure logs and moves on; GetSpinnerFiles still answers and bundled
-// sprites still play.
-func (a *App) initWorkingSpriteDirectory() {
-	service, err := a.workingSpriteService()
-	if err != nil {
-		log.Printf("working-sprite directory unavailable: %v", err)
-		return
-	}
-	if err := service.EnsureBoot(); err != nil {
-		log.Printf("working-sprite directory setup: %v", err)
-	}
-	a.startWorkingSpriteWatcher(service.Dir())
-}
-
-// initSoundDirectory materializes <configDir>/sounds (dir + the generated
-// SOUNDS.md reference) and arms the live-reload watcher over it.
-//
-// Nothing fails boot, for the reason spinners does not: a sounds directory
-// that cannot be created costs live reload, the on-disk reference and the
-// ability to add a custom cue, while GetSoundFiles still answers and every
-// notification still plays one of the cues bundled with the frontend.
-func (a *App) initSoundDirectory() {
-	service, err := a.soundService()
-	if err != nil {
-		log.Printf("sound directory unavailable: %v", err)
-		return
-	}
-	if err := service.EnsureBoot(); err != nil {
-		log.Printf("sound directory setup: %v", err)
-	}
-	a.startSoundWatcher(service.Dir())
 }
 
 // initPromptDirectory creates <configDir>/prompts, the home of the system
