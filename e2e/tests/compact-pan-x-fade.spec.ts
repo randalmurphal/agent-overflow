@@ -7,10 +7,12 @@
 import { test, expect } from './fixtures.js';
 import {
   RESULT_LINE,
+  advance,
   claudeScenario,
   emit,
   seedAgentThread,
   startMock,
+  waitForGate,
 } from './agent-visibility-helpers.js';
 
 const j = (value: unknown): string => JSON.stringify(value);
@@ -139,4 +141,72 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
     expect(endState.beforeBg).toContain('linear-gradient');
     expect(endState.beforeWidth).toBe('24px');
   }
+});
+
+test('a short streaming thread widens its scroller past 2048px on WebKit behind overflow-x-clip without widening content', async ({ harness, page }) => {
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeScenario('short-stream-tiling', [
+      emit([
+        j({ type: 'stream_event', event: 'message_start', data: { type: 'message_start', message: { id: 'msg-short', role: 'assistant' } } }),
+        j({ type: 'stream_event', event: 'content_block_start', data: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } } }),
+        j({ type: 'stream_event', event: 'content_block_delta', data: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'Streaming short reply...' } } }),
+      ]),
+      { waitSignal: { name: 'mid-stream' } },
+      emit([
+        j({ type: 'stream_event', event: 'content_block_delta', data: { type: 'content_block_delta', delta: { type: 'text_delta', text: ' done.' } } }),
+        j({ type: 'stream_event', event: 'content_block_stop', data: { type: 'content_block_stop', index: 0 } }),
+        j({ type: 'stream_event', event: 'message_stop', data: { type: 'message_stop' } }),
+        j({ type: 'assistant', message: { id: 'msg-short', role: 'assistant', model: 'claude-mock-1', content: [{ type: 'text', text: 'Streaming short reply... done.' }] } }),
+        RESULT_LINE,
+      ]),
+    ]),
+  });
+
+  const threadId = await seedAgentThread(harness, 'short-stream-tiling-app', 'Short stream');
+  await harness.open(page);
+  await page.getByText('Short stream').click();
+  const mockId = await startMock(harness, threadId);
+
+  const isWebKit = await page.evaluate(
+    () => /AppleWebKit\//.test(navigator.userAgent) && !/(?:Chrome|Chromium|Edg|OPR|HappyDOM)\//.test(navigator.userAgent),
+  );
+
+  await harness.send(threadId, 'hello');
+  await waitForGate(harness, 'mid-stream');
+  await expect(page.getByText('Streaming short reply...')).toBeVisible({ timeout: 15_000 });
+
+  const measure = () =>
+    page.evaluate(() => {
+      const viewport = document.querySelector<HTMLElement>('[data-testid="message-timeline-viewport"]');
+      const scroller = document.querySelector<HTMLElement>('[data-testid="message-timeline-scroll"]');
+      const inner = scroller?.firstElementChild as HTMLElement | null;
+      return {
+        overflowX: viewport ? getComputedStyle(viewport).overflowX : '',
+        viewportWidth: viewport ? viewport.getBoundingClientRect().width : 0,
+        scrollerWidth: scroller ? scroller.getBoundingClientRect().width : 0,
+        scrollerStyleWidth: scroller?.style.width ?? '',
+        innerWidth: inner ? inner.getBoundingClientRect().width : 0,
+      };
+    });
+
+  if (isWebKit) {
+    await expect.poll(async () => (await measure()).scrollerWidth).toBeGreaterThanOrEqual(2049);
+    const during = await measure();
+    expect(during.overflowX).toBe('clip');
+    expect(during.viewportWidth).toBeLessThan(500);
+    expect(Math.abs(during.innerWidth - during.viewportWidth)).toBeLessThanOrEqual(1);
+  } else {
+    const during = await measure();
+    expect(during.overflowX).toBe('clip');
+    expect(during.scrollerStyleWidth).toBe('');
+    expect(Math.abs(during.scrollerWidth - during.viewportWidth)).toBeLessThanOrEqual(1);
+  }
+
+  await advance(harness, mockId, 'mid-stream');
+  await harness.waitForEvent('provider:turn_completed');
+  await expect(page.getByText('Streaming short reply... done.')).toBeVisible({ timeout: 15_000 });
+
+  await expect.poll(async () => (await measure()).scrollerStyleWidth, { timeout: 10_000 }).toBe('');
+  const settled = await measure();
+  expect(Math.abs(settled.scrollerWidth - settled.viewportWidth)).toBeLessThanOrEqual(1);
 });

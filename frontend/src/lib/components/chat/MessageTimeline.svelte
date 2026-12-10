@@ -1,4 +1,6 @@
 <script module lang="ts">
+  let webKitEngineOverride: boolean | null = null;
+
   // Only WebKit (macOS WKWebView, Safari, iOS WebKit, Playwright WebKit) has
   // the 2048px cMaxPixelDimension untiled IOSurface cliff; Blink and Gecko
   // tile scrollers unconditionally and must not widen to 2049px.
@@ -6,6 +8,10 @@
     userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
   ): boolean {
     return /AppleWebKit\//.test(userAgent) && !/(?:Chrome|Chromium|Edg|OPR|HappyDOM)\//.test(userAgent);
+  }
+
+  export function __setWebKitEngineForTest(override: boolean | null): void {
+    webKitEngineOverride = override;
   }
 </script>
 
@@ -256,7 +262,7 @@
   onDestroy(shortStreamTileLife.dispose);
   let shortStreamTilePending = false;
   let shortStreamTileDeadline = 0;
-  const needsWebKitShortStreamTiling = isWebKitEngine();
+  const needsWebKitShortStreamTiling = webKitEngineOverride ?? isWebKitEngine();
   let forceShortStreamTiling = $derived(
     needsWebKitShortStreamTiling && contentUnderTilingCeiling && (activeTurnNow || recentStreamDrain),
   );

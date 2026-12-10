@@ -160,15 +160,25 @@ describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
     expect(scroller.scrollTop).toBeLessThan(beforePage);
 
     // 5. After idle fade-out AND a horizontal layout shift (e.g. sidebar toggle),
-    //    hovering the shifted `-right-3` coordinates refreshes cached bounds and reveals.
+    //    prime cachedRect BEFORE shifting so the 250ms stale-rect refresh is
+    //    actually exercised, then verify hovering the shifted `-right-3` strip reveals.
     await waitFor(
       () => track.dataset.shown === 'false' && getComputedStyle(track).visibility === 'hidden',
       'nested scrollbar must return to visibility: hidden after activity ends',
     );
+    // Prime cachedRect with a pointermove outside the reveal zone before the shift.
+    column.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true,
+      pointerType: 'mouse',
+      clientX: clipRect.left + 10,
+      clientY: stripY,
+    }));
+    expect(track.dataset.shown).toBe('false');
+
     column.style.marginLeft = '80px';
     const shiftedRect = track.getBoundingClientRect();
     expect(shiftedRect.left).toBeGreaterThan(initialTrackRect.left + 60);
-    // Prime cache before TTL expiry, then wait past the 250ms refresh window.
+    // Wait past the 250ms cache TTL so the next pointermove refreshes cachedRect.
     await new Promise((resolve) => setTimeout(resolve, 280));
     column.dispatchEvent(new PointerEvent('pointermove', {
       bubbles: true,
