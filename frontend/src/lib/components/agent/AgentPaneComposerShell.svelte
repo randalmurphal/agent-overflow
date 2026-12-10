@@ -27,7 +27,7 @@
   import { parseJsonObject } from '../../utils/parseJsonObject';
   import { formatTokens } from '../../utils/format';
   import { displayModelLabel } from '../../utils/modelLabels';
-  import { providerLabel } from '../../providers/catalog';
+  import { getProviderDefinition, providerHasFeature, providerLabel } from '../../providers/catalog';
   import { liveSubagentProgress } from '../../stores/subagentProgress.svelte';
   import { resolveSubagentProgress } from '../../utils/subagentProgress';
   import {
@@ -42,6 +42,7 @@
     codexSubagentLaunchInfo,
     isClaudeResumeCarrierItem,
     subagentLaunchInfo,
+    subagentProvider,
     type SubagentLaunchContext,
   } from '../../utils/subagentLaunch';
 
@@ -56,7 +57,7 @@
     hasChildren,
   }: {
     threadId: string;
-    /** Source thread pane — the workspace strip renders ITS facts. */
+    /** Source thread pane; the workspace strip renders ITS facts. */
     pane: ThreadPane | undefined;
     /** The agent the pane shows; its tray lists the rows under it. */
     scopeId: string;
@@ -106,9 +107,8 @@
     threadProvider: pane?.thread?.provider,
   });
   let launchInfo = $derived(identity ? subagentLaunchInfo(identity, launchCtx) : null);
-  let provider = $derived(
-    pane?.thread?.provider === 'agy' ? 'agy' : (launchInfo?.provider ?? 'claude'),
-  );
+  let provider = $derived(subagentProvider(pane?.thread?.provider, launchInfo));
+  let reportsModel = $derived(providerHasFeature(provider, 'subagentsReportModel'));
   let codexInfo = $derived(
     identity && launchInfo?.provider === 'codex' ? codexSubagentLaunchInfo(identity) : null,
   );
@@ -126,14 +126,14 @@
     return deriveClaudeSubagentModel(inputObject, parentMeta, identity?.toolName ?? '')
       || (carrierIdentity?.model ?? '');
   });
-  // The model the child runs: the named one, else (Claude/Antigravity) the live
-  // session model it inherits.
+  // The model the child runs: the named one, else, where the provider does
+  // not report the child's own, the live session model it inherits.
   let model = $derived(
-    namedModel || (provider === 'codex' ? '' : pane?.effectiveModel || pane?.thread?.model || ''),
+    namedModel || (reportsModel ? '' : pane?.effectiveModel || pane?.thread?.model || ''),
   );
   let modelLabel = $derived.by(() => {
     if (model) return displayModelLabel(provider, model);
-    return provider === 'codex' ? 'Codex · Model unavailable' : providerLabel(provider);
+    return reportsModel ? `${providerLabel(provider)} · Model unavailable` : providerLabel(provider);
   });
   // The effort it runs at, labelled as the effort picker labels it. A
   // resumed round runs at its own carrier's effort, which can differ from
@@ -151,8 +151,8 @@
     return claudeThreadSubagentEffortLabel(threadId, pane?.thread?.projectId, model, effort, alternatives);
   });
 
-  // The chip's elapsed timer runs from the LIFECYCLE row — the launch, or
-  // the resume that started the round now running — on the shared 1Hz
+  // The chip's elapsed timer runs from the LIFECYCLE row (the launch, or
+  // the resume that started the round now running) on the shared 1Hz
   // clock (one interval for every running timer in the app). The scope's
   // turn facet (agentScopeView) settles the pane's turn on the same
   // start/end pair, so the chip and the response pill never disagree.
@@ -197,7 +197,7 @@
   let stopTaskId = $derived.by(() => {
     if (!lifecycle || !isRunning) return null;
     if (codexInfo) return lifecycle.id;
-    if (provider !== 'claude') return null;
+    if (getProviderDefinition(provider).backgroundStop !== 'claude-task') return null;
     // Agent/Task launches, a forked Skill, backgrounded Bash, and a
     // SendMessage resume carrier (triage rebinds the fresh task_id onto it)
     // all name a live Claude task. A fork from a CLI that gave it no task
@@ -229,7 +229,7 @@
   }
 
   // Non-interactive twin of `composerTriggerClasses`: same footprint and
-  // type scale as the model/effort triggers, minus hover/focus states —
+  // type scale as the model/effort triggers, minus hover/focus states:
   // these are facts, not pickers.
   const chipClasses =
     'inline-flex items-center gap-1.5 rounded-[var(--radius-field)] px-1.5 py-1 text-[0.6875rem] text-fg-muted';

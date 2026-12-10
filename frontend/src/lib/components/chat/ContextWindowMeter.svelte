@@ -28,15 +28,15 @@
   const popover = useHoverPopover();
   let breakdownOpen = $derived.by(() => (void popover.show, false));
 
-  // Codex reports context as a running token count with no categories, so
-  // there is nothing to expand there.
-  let canReadBreakdown = $derived(thread?.provider === 'claude');
+  // A provider that reports context as a running token count with no
+  // categories (Codex) has nothing to expand.
+  let canReadBreakdown = $derived(providerHasFeature(thread?.provider, 'contextBreakdown'));
 
   let maxTokens = $derived(data.maxTokens ?? 0);
   // Trust the wire `usedPercentage`. The canonical normalizer lives in
   // `stores/threadContextWindow.ts` (provider-aware, clamps NaN/±Infinity
   // / negative); by the time data reaches this component it has been
-  // through that pipeline. Don't recompute `usedTokens / maxTokens` here —
+  // through that pipeline. Don't recompute `usedTokens / maxTokens` here:
   // it would silently undo the Codex baseline correction.
   // The Number.isFinite guard only defends the display against a
   // normalizer bug: without it a non-finite value would render a

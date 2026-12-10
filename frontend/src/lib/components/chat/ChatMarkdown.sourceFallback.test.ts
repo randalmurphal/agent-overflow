@@ -36,7 +36,9 @@ vi.mock('katex', () => ({
 
 import ChatMarkdown from './ChatMarkdown.svelte';
 
-describe('<ChatMarkdown> math source-text fallback', () => {
+// The fallback is drawn only until KaTeX has loaded, which happens once per
+// module graph, so the block-math test runs before any other math render.
+describe('<ChatMarkdown> math source-text fallback', { shuffle: false }, () => {
   it('block math wraps the KaTeX render in a fallback grid carrying the source text', async () => {
     katexCalls.length = 0;
     const source = '$$x_{fallback}^2$$';

@@ -31,4 +31,21 @@ describe('<OwnMemoryBanner>', () => {
     expect(view.container.textContent).not.toContain("Codex's own memory");
     await expect.poll(() => view.queryByTestId('own-memory-banner')).toBeNull();
   });
+
+  // Claude TUI runs the same Claude Code: its banner reads Claude's setting
+  // and Claude's answer. A provider with no own memory has no banner.
+  it("reads Claude's memory for a Claude TUI assistant, and none for Antigravity", async () => {
+    setBindingMock('GetSettings', async () => makeSettings({ claudeOwnMemoryOff: 'never', codexOwnMemoryOff: 'agentOverflowMemory' }));
+    await loadSettings();
+    setBindingMock('GetNativeMemoryStatus', async () => ({ claude: { on: true, error: '' }, codex: { on: true, error: '' } }));
+    const view = render(OwnMemoryBanner, {
+      props: { thread: makeThread({ id: 'tui-assistant', agentId: 'agent-tui', provider: 'claude-tui', projectId: undefined }) },
+    });
+    await expect.poll(() => view.queryByTestId('own-memory-banner')?.textContent ?? '').toContain("Claude's own memory is also on");
+
+    await view.rerender({
+      thread: makeThread({ id: 'agy-assistant', agentId: 'agent-agy', provider: 'agy', projectId: undefined }),
+    });
+    expect(view.queryByTestId('own-memory-banner')).toBeNull();
+  });
 });

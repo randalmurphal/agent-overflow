@@ -6,11 +6,10 @@
   //     carrier, or backgrounded mid-flight). This is the pre-card
   //     background launch row: robot icon, label, model, description, the
   //     `backgrounded` indicator, the launch time. No ticker (the launch
-  //     stays `running` forever) and no text pill (c58f9b55). Two approved
-  //     changes, and no others: the open-in-pane door (user ruling
-  //     2026-08-23), and the indicator in ToolHeaderMeta's status slot
-  //     turning off once, when the launch settles, read from the row's own
-  //     stored liveness bit (utils/chatRowState.ts, ruling 2026-09-25). Its box stays
+  //     stays `running` forever) and no text pill. It adds only the
+  //     open-in-pane door and the indicator in ToolHeaderMeta's status slot,
+  //     which turns off once, when the launch settles, read from the row's
+  //     own stored liveness bit (utils/chatRowState.ts). Its box stays
   //     with the dots hidden, so nothing on the row moves.
   //     Everything the agent does shows on its card at the completion
   //     point (`SubagentGroupNode.anchor`); this row never reads the
@@ -65,6 +64,7 @@
   import { joinLabelParts } from '../../utils/effortLabels';
   import {
     agentScopeRootId,
+    agentToolProvider,
     claudeResumeCarrierIdentity,
     isClaudeResumeCarrierItem,
   } from '../../utils/subagentLaunch';
@@ -140,7 +140,7 @@
   let agentToolName = $derived(effectiveDisplayItem.toolName === 'Task' ? 'Agent' : (effectiveDisplayItem.toolName ?? 'Agent'));
   let agentInputObject = $derived(readClaudeSubagentInput(summaryMeta, displayMeta));
   // A §E6 resume carrier's identity (type / model / description) lives in
-  // its stamped meta, not its SendMessage input — the input only names
+  // its stamped meta, not its SendMessage input: the input only names
   // the recipient agent id, which is noise to a reader.
   let carrierIdentity = $derived(
     isClaudeResumeCarrierItem(effectiveDisplayItem)
@@ -165,9 +165,7 @@
       ? carrierIdentity.effortAlternatives
       : deriveClaudeSubagentEffortAlternatives(agentInputObject, displayMeta, agentToolName),
   );
-  let effectiveProvider = $derived<'claude' | 'agy'>(
-    pane?.thread?.provider === 'agy' || displayMeta?.provider === 'agy' ? 'agy' : 'claude',
-  );
+  let effectiveProvider = $derived(agentToolProvider(pane?.thread?.provider, displayMeta));
   // "Opus 4.7 · xHigh": the model and the effort it runs at, in one affix.
   let modelLabel = $derived(joinLabelParts(
     model ? displayModelLabel(effectiveProvider, model) : '',
@@ -207,7 +205,7 @@
     showTimestamp ? { testId: 'agent-row-time', value: effectiveStatusItem.createdAt, label: time } : undefined,
   );
   // The output-file state triage stamped on this row.
-  // Only the ERROR is rendered — 'loading' and 'loaded' describe payload
+  // Only the ERROR is rendered; 'loading' and 'loaded' describe payload
   // availability the card and pane own now.
   let deferredOutputError = $derived.by(() => {
     const state = itemMeta?.notification_output_state ?? itemMeta?.output_file_state;

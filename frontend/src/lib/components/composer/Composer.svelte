@@ -2,8 +2,8 @@
   import { threadScopeGrant } from '../../transport/entityScopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { composerAccess } from './composerAccess';
-  // Send + prompt shell. The editing core — textarea, completion menus,
-  // attachments, uploads, image placeholders, terminal chips — is
+  // Send + prompt shell. The editing core (textarea, completion menus,
+  // attachments, uploads, image placeholders, terminal chips) is
   // ComposerInputSurface.svelte; everything else (model/provider picker,
   // effort + fast-mode, runtime mode, mode cycle, branch picker, env /
   // worktree picker) lives in the composer toolbar / below-composer bar.
@@ -89,7 +89,7 @@
     isWorktreeIntentApplying,
   } from '../../stores/worktreeIntent.svelte';
   import { prepareThreadWorktreeIntent } from '../../stores/worktreeIntentMaterialize';
-  import { providerSupports } from '../../providers/catalog';
+  import { providerHasFeature, providerSupports } from '../../providers/catalog';
   import { personPendingMessages, registerQueueItem } from '../../stores/sendQueue.svelte';
   import { buildSendOptions } from '../../utils/sendOptions';
   import { registerComposerDraft } from '../../stores/composerDraftRegistry.svelte';
@@ -112,7 +112,7 @@
     pane: ThreadPane;
     draft: ComposerDraftStore;
     /**
-     * Refuse to send while a thread-level operation owns sending — the
+     * Refuse to send while a thread-level operation owns sending: the
      * edit-and-resend saga, which reverts and re-sends under one backend
      * lock. The Send button disables rather than turning into Stop:
      * there is no turn to interrupt, and interrupting would race the
@@ -249,7 +249,7 @@
 
   // ActivityRail host state: background controller, shared clock, and the
   // ONE visibility predicate that the rail mount and the transparent
-  // height-reservation spacer render as exact complements of — the
+  // height-reservation spacer render as exact complements of; the
   // composer's measured height never changes across rail transitions.
   // See activityRailHost.svelte.ts for the full contract.
   const activityRail = createActivityRailHost(() => pane, () => hasUserInputPrompt);
@@ -263,7 +263,7 @@
   // Collapse state for the pending-user-input popup lives on the pane (via
   // liveTodoState), per-thread sticky exactly like the todos/background
   // toggles: it survives thread switches and is inherited by the next input
-  // request in the same thread. Collapse is visual only — the popup stays
+  // request in the same thread. Collapse is visual only; the popup stays
   // mounted so entered answers survive collapse/expand.
   let userInputCollapsed = $derived(pane.activityRailInputCollapsed);
   let sending = $state(false);
@@ -549,21 +549,21 @@
     // delayed re-steal. Scoped to `pane.paneId` so a focused terminal in a
     // different pane never blocks this composer's initial focus.
     // `getTerminalFocused` reads a plain module map, not reactive state, so
-    // this adds no dependency — it's a point-in-time check at the moment focus
+    // this adds no dependency; it's a point-in-time check at the moment focus
     // would otherwise move.
     if (getTerminalFocused(pane.paneId)) return;
     // Only the composer of the pane that holds LOGICAL focus may take DOM
-    // focus on thread entry — startup restore and a global-surface close
+    // focus on thread entry: startup restore and a global-surface close
     // run this pass in EVERY pane, and a background grab scrolls the strip
     // and re-fires focusin into focusPane. Raw focus id on purpose: when a
     // companion pane is focused, focusing its source's composer would fire
     // focusin on the source section and demote the companion. Untracked
-    // point-in-time check like the terminal guard above — the one-shot is
+    // point-in-time check like the terminal guard above; the one-shot is
     // already consumed, so later focus changes must not re-arm it.
     if (untrack(getFocusedPaneId) !== pane.paneId) return;
     // Never on the phone. Focus there raises the keyboard over the
     // transcript the reader just opened the thread to see; the keyboard
-    // comes up when they tap the input (owner ruling 2026-09-13). The
+    // comes up when they tap the input. The
     // one-shot is already consumed, so a later layout flip cannot re-arm
     // it. Untracked for the same reason as the guards above.
     if (untrack(isCompactLayout)) return;
@@ -596,7 +596,7 @@
 
   /**
    * Apply + bind the pane's staged branch/worktree choice. Returns false
-   * when the workspace could not be produced — the send must not continue,
+   * when the workspace could not be produced: the send must not continue,
    * and the draft is still untouched at this point, so the user keeps
    * everything they typed.
    */
@@ -672,7 +672,7 @@
     release: () => void,
   ) {
     // Intercepted commands (`/model`, `/clear`, `/compact`, …) are decided
-    // from the text alone and BEFORE anything else the send path does — they
+    // from the text alone and BEFORE anything else the send path does: they
     // must not materialize a thread, open a queue slot, or leave a persisted
     // draft behind. The composed message is what the backend would have seen,
     // so the classification matches what a send would actually have sent.
@@ -689,7 +689,7 @@
     }
     // Dropping a file and pressing Enter is ONE gesture. Every branch below
     // snapshots `draft.attachments`, and an upload still in the air is not in
-    // it yet — so the message would go without the attachment the user just
+    // it yet, so the message would go without the attachment the user just
     // added. Awaited here, above the branch point, so the queue path and the
     // send path cannot answer this differently. Admission is already held,
     // so repeated clicks cannot resume against the first send's cleared draft.
@@ -784,10 +784,8 @@
     // Mid-round path: backend owns the queue. Both providers go
     // through the same `RegisterQueueItem` RPC; the backend keeps the
     // pending preview alive until the provider echo creates the chat row.
-    // The Composer is intentionally
-    // provider-agnostic here — provider branching previously needed
-    // to choose between Steer and a frontend-side queue, but the
-    // unified backend queue removes that choice.
+    // The Composer is intentionally provider-agnostic here: the unified
+    // backend queue decides between steering and queueing.
     if (routesThroughQueue) {
       const midTurnThreadId = pane.threadId;
       if (!midTurnThreadId) return;
@@ -941,7 +939,7 @@
   /**
    * The composer's first look at a composer-textarea keydown, before the
    * completion menus see it. ArrowUp with a user-input request open walks
-   * into its option list — rendered above the input surface, so only this
+   * into its option list, rendered above the input surface, so only this
    * component can find it.
    */
   function claimKeydown(e: KeyboardEvent): boolean {
@@ -990,8 +988,8 @@
     // The textarea is controlled, so the DOM value lands on Svelte's
     // flush; caret + autosize read the live DOM and must run after it
     // (same microtask idiom as the pending-panel restore below). The
-    // caret parks at the walk's leading edge — offset 0 going up, the
-    // end going down — so repeating the same arrow keeps walking.
+    // caret parks at the walk's leading edge (offset 0 going up, the
+    // end going down), so repeating the same arrow keeps walking.
     queueMicrotask(() => {
       if (caret === 'start') surface?.focusInputAtStart();
       else surface?.focusInputAtEnd();
@@ -1024,7 +1022,7 @@
     if (hasBlockingPrompt) return;
     // Mid-turn Enter routes through send() like a click; send() picks
     // the enqueue path when `routesThroughQueue` is true. No mid-turn
-    // keyboard block — it would diverge from both reference UIs and
+    // keyboard block: it would diverge from both reference UIs and
     // from the click-to-queue affordance below.
     void send();
   }
@@ -1053,16 +1051,16 @@
 
   // If a provider opts out of composer attachments, this fronts the prompt guard
   // so the four add-paths (paste + three drag events) refuse the event before any
-  // upload state machinery runs — which also keeps the drag-active hint from
+  // upload state machinery runs, which also keeps the drag-active hint from
   // appearing, since handleDragEnter bails first. No current provider sets
-  // attachments:false — claude-tui ingests pasted images by injecting the file
-  // path into the real TUI composer — so this only guards a future opt-out.
+  // attachments:false (claude-tui ingests pasted images by injecting the file
+  // path into the real TUI composer), so this only guards a future opt-out.
   let supportsAttachments = $derived(providerSupports(pane.thread?.provider, 'attachments'));
 
   function blockAttachment(event: Event, notify = true): boolean {
     // Uploading rides `attachments:write` on a computer this page can
-    // reach, and a paste or a drop is not a control anybody chose to press
-    // — so this refuses without a toast. Nothing was offered, so nothing
+    // reach, and a paste or a drop is not a control anybody chose to press,
+    // so this refuses without a toast. Nothing was offered, so nothing
     // failed.
     if (access.attach !== 'granted') {
       event.preventDefault();
@@ -1079,8 +1077,8 @@
   }
 
   // Another screen showing this same thread may have answered the prompt
-  // first. That is not a failure to report — the question is closed, just not
-  // by this click — so it resolves quietly and the panel closes on the
+  // first. That is not a failure to report (the question is closed, just not
+  // by this click), so it resolves quietly and the panel closes on the
   // resolution event like any other.
   // A prompt asked again under the same request id is another prompt: its
   // panel starts fresh rather than carry the earlier one's answers.
@@ -1148,12 +1146,12 @@
   {#if !railVisible}
     <!--
       Reserve the ActivityRail's single-row height here, ABOVE the card and
-      transparent, rather than inside it — the card must look identical to
+      transparent, rather than inside it: the card must look identical to
       when a turn is running. Height-twin of ActivityRail.svelte's working
       row: the row + chip classes shared via activityRailClasses.ts, a
       transparent border standing in for the rail's 1px separator, and a
       zero-width space giving the chip its line box, so the reserved height
-      matches by construction. Rendered iff the rail is not — the exact
+      matches by construction. Rendered iff the rail is not: the exact
       complement of the mount below; see railVisible.
     -->
     <div aria-hidden="true" data-testid="composer-activity-reserve" class="border-b border-transparent">
@@ -1183,7 +1181,7 @@
     ondragleave={(event) => surface?.handleDragLeave(event)}
     ondrop={(event) => surface?.handleDrop(event)}
   >
-    {#if pane.threadId && pane.thread?.provider === 'codex'}
+    {#if pane.threadId && providerHasFeature(pane.thread?.provider, 'asyncQuestions')}
       <RenderBoundary label="Agent questions" testId="async-question-error">
       {#key pane.threadId}<AsyncQuestionPicker threadId={pane.threadId} workspacePath={paneWorkspacePath(pane)} />{/key}
       </RenderBoundary>
@@ -1257,8 +1255,8 @@
       ensureUploadThreadId={ensureThreadIdForUpload}
     >
       <!-- The phone puts the mic in the input row, in Send's column; the
-           desktop keeps it in the toolbar beside Send (owner ruling,
-           2026-10-21). One session either way. -->
+           desktop keeps it in the toolbar beside Send. One session either
+           way. -->
       {#snippet trailing()}
         {#if compactLayout && showDictation && dictation}
           <DictationButton session={dictation} />

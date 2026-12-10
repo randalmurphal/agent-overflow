@@ -7,7 +7,7 @@
   // reveal the field. The query is kept after a pick so the user can hop
   // between hits; Esc or the clear button brings the tabs back. Esc with a
   // query stops here so the `settings.close` chord does not also close the
-  // overlay — the first Esc clears, the second closes.
+  // overlay: the first Esc clears, the second closes.
   //
   // A `tablist` only admits `tab` children, so each cluster wraps in a
   // `presentation` div (which drops out of the a11y tree, leaving the tabs as
@@ -19,6 +19,7 @@
   import Icon from '../primitives/Icon.svelte';
   import { hasPendingUpdate } from '../../stores/updates.svelte';
   import { hasProviderUpdate } from '../../stores/providerUpdates.svelte';
+  import { isProviderSettingsPage } from '../../providers/catalog';
   import type { BackendKey } from '../../transport/backendKey';
   import {
     settingsSectionGroups,
@@ -239,7 +240,7 @@
                   class="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent align-middle"
                   aria-label="Update available"
                 ></span>
-              {:else if (section.id === 'claude' || section.id === 'codex' || section.id === 'agy') && hasProviderUpdate(section.id, computer)}
+              {:else if isProviderSettingsPage(section.id) && hasProviderUpdate(section.id, computer)}
                 <span
                   class="ml-1.5 inline-block h-1.5 w-1.5 rounded-full bg-accent align-middle"
                   aria-label="Update available"

@@ -1,57 +1,34 @@
+import { getProviderDefinition, type ProviderDefinition } from '../providers/catalog';
 import type { PromptOverride, Settings } from '../types/settings';
 
 // Prompt-override / disabled-tool lookups for the System prompt and Tools
-// sections of a provider's settings page. Mirrors internal/settings exactly: `claude` and `claude-tui` share
-// the Claude keys (same binary — the interactive TUI honors
+// sections of a provider's settings page. The keys are the catalog's and
+// mirror internal/settings exactly: `claude` and `claude-tui` share the
+// Claude keys (same binary: the interactive TUI honors
 // `--system-prompt-file` and `--disallowedTools` exactly as headless does,
-// spike-verified on 2.1.234, and `claudetui/launch.go` passes both), `codex`
-// has its own, and everything else has none. Same routing shape as
-// hiddenModels.ts. Everything here is pure so the section's components stay
-// render-only and the list edits are unit-testable without a Svelte runtime.
+// spike-verified on 2.1.234, and `claudetui/launch.go` passes both).
+// Everything here is pure so the section's components stay render-only and
+// the list edits are unit-testable without a Svelte runtime.
 
-export type PromptOverridesSettingsKey =
-  | 'claudePromptOverrides'
-  | 'codexPromptOverrides'
-  | 'agyPromptOverrides';
+export type PromptOverridesSettingsKey = NonNullable<ProviderDefinition['settings']['promptOverridesKey']>;
 
-export type DisabledToolsSettingsKey =
-  | 'claudeDisabledTools'
-  | 'codexDisabledTools';
+export type DisabledToolsSettingsKey = NonNullable<ProviderDefinition['settings']['disabledToolsKey']>;
 
 /**
  * Settings key holding a provider's prompt-override list, or null for
- * providers without one. Single owner of the provider→key routing for both
- * the read and the write path.
+ * providers without one, for both the read and the write path.
  */
 export function promptOverridesSettingsKey(
   provider: string,
 ): PromptOverridesSettingsKey | null {
-  switch (provider) {
-    case 'claude':
-    case 'claude-tui':
-      return 'claudePromptOverrides';
-    case 'codex':
-      return 'codexPromptOverrides';
-    case 'agy':
-      return 'agyPromptOverrides';
-    default:
-      return null;
-  }
+  return getProviderDefinition(provider)?.settings.promptOverridesKey ?? null;
 }
 
 /** Settings key holding a provider's disabled-tool list, or null. */
 export function disabledToolsSettingsKey(
   provider: string,
 ): DisabledToolsSettingsKey | null {
-  switch (provider) {
-    case 'claude':
-    case 'claude-tui':
-      return 'claudeDisabledTools';
-    case 'codex':
-      return 'codexDisabledTools';
-    default:
-      return null;
-  }
+  return getProviderDefinition(provider)?.settings.disabledToolsKey ?? null;
 }
 
 /** A provider's prompt overrides in precedence order ([] when unset). */
@@ -78,8 +55,8 @@ export interface PromptPlaceholder {
 }
 
 /**
- * Placeholders the backend substitutes at spawn. The list is closed —
- * anything else in `{{…}}` is left literal — so the legend is the complete
+ * Placeholders the backend substitutes at spawn. The list is closed
+ * (anything else in `{{…}}` is left literal), so the legend is the complete
  * reference, not a sample.
  *
  * Hand-mirrored from the `Token*` constants in
@@ -126,7 +103,7 @@ export interface CodexToolToggle {
 
 /**
  * The curated Codex tool toggles. Codex has no flat disallow list, so each id
- * stands for a set of per-thread config keys the backend writes — the ids are
+ * stands for a set of per-thread config keys the backend writes; the ids are
  * a locked contract with it, not display strings. Shell / unified-exec and
  * apply_patch are deliberately absent (session-lobotomizing and
  * catalog-driven respectively).
@@ -184,7 +161,7 @@ const CODEX_TOOL_TOGGLE_IDS: ReadonlySet<string> = new Set(
  * Stored ids the curated set above does not cover, in stored order. A
  * hand-edited settings file or a list written by a newer AO can hold one;
  * the backend skips it with a log line, so it disables nothing and the
- * switches alone would render it as neither on nor off — invisible, and
+ * switches alone would render it as neither on nor off: invisible, and
  * therefore unremovable through this UI.
  */
 export function unknownCodexToggleIds(disabled: readonly string[]): string[] {
@@ -194,7 +171,7 @@ export function unknownCodexToggleIds(disabled: readonly string[]): string[] {
 /**
  * Common Claude built-ins offered as one-click additions. Claude takes raw
  * names on `--disallowedTools`, so this is a convenience list, never a
- * closed set — the free-form field is the real interface. The todo tools
+ * closed set; the free-form field is the real interface. The todo tools
  * are deliberately absent: they live in CLAUDE_TODO_TOOL_GROUP and get a
  * grouped control instead of individual suggestion chips.
  */
@@ -217,7 +194,7 @@ export const CLAUDE_TOOL_SUGGESTIONS: readonly string[] = [
  *
  * TodoWrite is in the group for old-model coverage: claude ≥2.1.233 only
  * offers the Task* family to modern models (opus ≥4.8, sonnet/fable/
- * mythos ≥5), but older families still get TodoWrite — and the
+ * mythos ≥5), but older families still get TodoWrite, and the
  * CLAUDE_CODE_ENABLE_TODO_TOOLS env default cannot remove it there, so
  * `--disallowedTools` is the only off switch that works everywhere.
  *
@@ -318,7 +295,7 @@ export function entryInertness(entry: PromptOverride): EntryInertness {
 /**
  * Models of entry `index` that an EARLIER entry the backend would actually
  * match already claims. The backend takes the first match, so these slugs
- * never reach this entry — worth saying out loud rather than letting the
+ * never reach this entry. That is worth saying out loud rather than letting the
  * user wonder why a prompt is ignored. An earlier entry Match skips claims
  * nothing, so warning about it would send the user chasing a shadow that
  * isn't there.
@@ -340,7 +317,7 @@ export function shadowedModels(
 
 /**
  * A tool name as it will be persisted: trimmed. Names go to the CLI verbatim
- * otherwise — case included, since Claude's tool names are case-sensitive.
+ * otherwise, case included, since Claude's tool names are case-sensitive.
  */
 export function normalizeToolName(raw: string): string {
   return raw.trim();
@@ -354,14 +331,14 @@ const TOOL_NAME_ENCODER = new TextEncoder();
 // `\p{White_Space}` is Unicode's White_Space property, which is exactly
 // what Go's `unicode.IsSpace` tests, so this is a mirror rather than an
 // approximation. JS's `\s` is not: it omits U+0085 (NEL), which Go counts
-// as whitespace — and a character we allow that Go rejects fails the whole
+// as whitespace, and a character we allow that Go rejects fails the whole
 // save, which is the failure this validator exists to prevent.
 const TOOL_NAME_WHITESPACE = /\p{White_Space}/u;
 
 /**
  * Why `internal/settings.validateDisabledTool` would refuse this name, or
- * null when it would take it. A blank name is not an error here — there is
- * nothing to say about a name that has not been typed — so callers gate on
+ * null when it would take it. A blank name is not an error here (there is
+ * nothing to say about a name that has not been typed), so callers gate on
  * a non-empty normalized draft separately.
  *
  * This exists because UpdateSettings rejects the WHOLE patch on one bad

@@ -15,9 +15,9 @@
 
 <script lang="ts">
   // THE shared agent card (docs/specs/agent-visibility.md Q1/Q2/Q6): one
-  // component renders every launch kind — Claude Agent/Task (awaited or
-  // background), a forked Skill, a SendMessage resume carrier, a Codex
-  // spawn — in the timeline and in the agent pane. Visual structure
+  // component renders every launch kind (Claude Agent/Task, awaited or
+  // background, a forked Skill, a SendMessage resume carrier, a Codex
+  // spawn) in the timeline and in the agent pane. Visual structure
   // mirrors `GenericToolCallRow.svelte` so it reads as part of the
   // timeline rather than a separate floating callout. What is specific
   // to this card:
@@ -25,7 +25,7 @@
   //     launch predicate (`utils/subagentLaunch.ts`);
   //   - no status pills: `data-background` marks a detached node for
   //     tests, and a pending approval shows ONLY in the composer's
-  //     approval UI (user ruling 2026-08-23), never on the card;
+  //     approval UI, never on the card;
   //   - live progress (tool count, activity line, tokens) from
   //     `provider:subagent_progress`, falling back to the final numbers
   //     triage persisted on the launch row at terminal;
@@ -74,8 +74,10 @@
     isCodexAgentLaunchItem,
     launchRunsDetached,
     subagentLaunchInfo,
+    subagentProvider,
     type SubagentLaunchContext,
   } from '../../utils/subagentLaunch';
+  import { providerHasFeature } from '../../providers/catalog';
   import { parkedStopFromItem, parkedStopSentence } from '../../utils/parkedStop';
   import { liveSubagentProgress } from '../../stores/subagentProgress.svelte';
   import {
@@ -100,7 +102,7 @@
     renderNode,
   }: {
     /** Pane for the per-groupKey subagent expansion registry. When omitted,
-     * falls back to local state — expand state then resets on windowing remount.
+     * falls back to local state, and expand state then resets on windowing remount.
      * Real chat surfaces always pass `pane`. */
     pane?: ThreadPane;
     group: SubagentGroupNode;
@@ -108,7 +110,7 @@
      * Nesting depth of THIS group in the timeline tree:
      *   depth=1  first subagent card under a root item
      *   depth=2  a child subagent nested inside the first card
-     *   depth=3  a grandchild — rendered as a marker only (spec cap)
+     *   depth=3  a grandchild, rendered as a marker only (spec cap)
      */
     depth?: number;
     /**
@@ -157,18 +159,17 @@
 
   // ---- Header content derivations ---------------------------------
 
-  // Resolve at the row boundary, exactly like `TimelineLeaf` — the node
+  // Resolve at the row boundary, exactly like `TimelineLeaf`: the node
   // tree is a STRUCTURAL snapshot rebuilt per `timelineRevision`, so
   // everything on this card that moves inside a turn (parent status,
   // descendant count, the latest-action preview) is read from the store here
   // rather than patched into the node upstream. Doing it upstream made
   // every streaming tick of every group descendant rebuild the whole
-  // projection — grouping, run wrapping and the virtualizer's data array
-  // for ~800 rows, at up to 48Hz.
+  // projection (grouping, run wrapping and the virtualizer's data array).
   // A backgrounded launch row stays `running` forever by design (the tray
   // invariant: the launch is immutable and the outcome arrives on a separate
   // `complete:<id>` sibling). The grouping folds that sibling onto the node,
-  // and it — not the launch — is what says whether this agent finished, how
+  // and it, not the launch, is what says whether this agent finished, how
   // it finished, and when. An awaited launch has no sibling and completes in
   // place, so the launch row remains the source there.
   let completionItem = $derived(
@@ -225,9 +226,7 @@
   let identityItem = $derived(parent.toolName === 'collab_agent' && completionItem
     ? { ...parent, meta: completionItem.meta } : parent);
   let launchInfo = $derived(subagentLaunchInfo(identityItem, launchCtx));
-  let effectiveProvider = $derived(
-    pane?.thread?.provider === 'agy' ? 'agy' : (launchInfo?.provider ?? 'claude'),
-  );
+  let effectiveProvider = $derived(subagentProvider(pane?.thread?.provider, launchInfo));
   let kindLabel = $derived(launchInfo?.kind ?? 'agent');
   let agentTitle = $derived(launchInfo?.name ?? (parentToolName || 'Agent'));
   // The model and the effort it runs at ("Opus 4.7 · xHigh"). Codex reports
@@ -243,9 +242,7 @@
     }
     const model = launchInfo?.model
       || deriveClaudeSubagentModel(inputObject, parentMeta, parentToolName)
-      || (effectiveProvider === 'claude' || effectiveProvider === 'agy'
-        ? pane?.effectiveModel || pane?.thread?.model || ''
-        : '');
+      || pane?.effectiveModel || pane?.thread?.model || '';
     if (!model) return '';
     const carrier = isClaudeResumeCarrierItem(parent) ? claudeResumeCarrierIdentity(parent) : null;
     const effort = carrier
@@ -289,7 +286,7 @@
   // The live tick while the agent runs; the persisted final numbers once
   // it settled. `isRunning` (completion-aware) is passed as the liveness
   // override because the launch row of a background agent never leaves
-  // `running` — see resolveSubagentProgress.
+  // `running`; see resolveSubagentProgress.
   let liveTick = $derived(isRunning ? liveSubagentProgress(parent.threadId, parent.id) : undefined);
   let progress = $derived(resolveSubagentProgress(parent, completionItem, liveTick, isRunning));
   let toolCountLabel = $derived(formatToolUses(progress.toolUses));
@@ -297,7 +294,7 @@
     progress.totalTokens !== null ? `${formatTokens(progress.totalTokens)} tokens` : '',
   );
 
-  // "background" pill: the node runs detached from the main turn — stamped
+  // "background" pill: the node runs detached from the main turn, stamped
   // at launch (§E5 async, run_in_background, Codex spawn) or mid-flight
   // (the background button / Ctrl+B, which lands as
   // `meta.subagentBackgroundedAt`).
@@ -309,7 +306,7 @@
   // rides `threads:operate`; a session without it gets no button.
   let canBackground = $derived(
     pane !== undefined
-      && effectiveProvider === 'claude'
+      && providerHasFeature(effectiveProvider, 'taskBackgrounding')
       && isRunning
       && !isBackgroundNode
       && threadScopeGrant('threads:operate', parent.threadId) === 'granted'
@@ -367,14 +364,13 @@
   let rowError = $derived(subagentCardRowError(statusItem, completionStatus, statusMeta));
   let outputBackfillError = $derived(subagentCardOutputError(statusMeta));
 
-  // ---- Expanded-body digest (spec Q2; user ruling 2026-08-23) --------
+  // ---- Expanded-body digest (spec Q2) --------------------------------
   // The allowlist lives in utils/subagentDigest.ts and the body in
   // SubagentDigestBody, shared with the background tray row. What this
   // card decides is whether the agent's latest text is an answer: while
   // it runs (the latest text is its live report) or after a clean
-  // completion. A killed/errored agent's last text is mid-flight prose
-  // (user report 2026-08-22: a stopped agent's prose rendered in the main
-  // chat history), and a forked Skill publishes its synthetic answer as a
+  // completion. A killed/errored agent's last text is mid-flight prose,
+  // and a forked Skill publishes its synthetic answer as a
   // top-level sourced result. The mirrored assistant row stays in the
   // agent pane so the main timeline never duplicates the answer above and
   // below the activity boundary. A parked card shows the run's report above

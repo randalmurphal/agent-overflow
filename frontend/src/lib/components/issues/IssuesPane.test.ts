@@ -4879,7 +4879,11 @@ describe('a ticket in a pane of its own', () => {
     expect(within(shown).getByTestId('tool-pane-header')).toBeTruthy();
     expect(within(shown).getByTestId('ticket-review-number')).toHaveTextContent('#9');
     expect(within(shown).getByTestId('ticket-review-back')).toBeTruthy();
-    // The review is the pane's find, the pane having none of its own.
+    // The review's body loads on the first open in this module
+    // (`TicketHost`'s `loadTicketReview`) and registers its find as it
+    // mounts. Once it is there, the review is the pane's find, the pane
+    // having none of its own.
+    await within(shown).findByTestId('ticket-review-body');
     expect(paneFindTarget(paneId)).toBe(paneFindRegionKey(paneId, 'pull-request'));
     expect(flags()).toMatchObject({ issuesPaneFocused: true, toolDetailOpen: true });
     escape();

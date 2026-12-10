@@ -11,10 +11,10 @@
 // every composer menu on that workspace renders the same rows and heals
 // together.
 //
-// The TOGGLE is scoped differently from the listing — Claude persists
+// The TOGGLE is scoped differently from the listing (Claude persists
 // `disabledMcpServers` on the canonical PROJECT entry (a worktree shares the
 // main checkout's toggles, exactly like the CLI) and Codex's `enabled` flag
-// is global — so a toggle in one workspace changes what a sibling worktree
+// is global), so a toggle in one workspace changes what a sibling worktree
 // should render. That fan-out is not this key's job: the backend invalidates
 // its status cache for (provider, name), the `mcp:status` sentinel lands
 // here, and `invalidateKeysWithServer` re-lists every workspace carrying the
@@ -24,7 +24,7 @@
 // The listing RPC still needs a thread or a workspace to run against, so the
 // attaching pane hands one in as ctx. A key sourced from a draft
 // placeholder's ctx gets the config+cache view even when another pane on the
-// same workspace has a live session that could have answered — the entity
+// same workspace has a live session that could have answered: the entity
 // store hands the source whichever attacher's ctx it has, and that is the
 // price of one shared listing. `mcpRowsSourceThreadId` reports which thread
 // (if any) produced the rows, so a pane cannot offer a session-only action
@@ -53,11 +53,9 @@ import type { BackendKey } from '../transport/backendKey';
 import { composeWorkspaceKey, workspaceKeyBackend } from '../utils/workspaceKey';
 import { wailsEventOn } from './wailsEvents';
 import { addToast } from './toast.svelte';
+import { getProviderDefinition } from '../providers/catalog';
 import { createStore } from '../utils/store.svelte';
 import type { Lifetime } from '../utils/lifetime';
-
-/** The computer-wide Codex configuration entity, before adding its owner. */
-const MCP_CODEX_KEY = 'codex';
 
 /** mcpRowKey identifies one server row. Matches Go's `mcpstatus.Key`. */
 export function mcpRowKey(provider: string, name: string): string {
@@ -66,7 +64,7 @@ export function mcpRowKey(provider: string, name: string): string {
 
 /**
  * What a source needs from whoever is holding the key. Fields may be
- * declared as GETTERS — an attacher holds one entity key across several
+ * declared as GETTERS: an attacher holds one entity key across several
  * thread ids (a thread switch inside one project is the same entity), and a
  * re-list has to run against whichever thread is current when it runs, not
  * the one that happened to be showing at attach time.
@@ -88,16 +86,21 @@ export interface MCPTarget extends MCPCtx {
 // answers every MCP binding for it with ErrMCPProviderUnsupported, and an
 // error the user cannot act on is worse than an empty menu.
 function mcpEntityKey(provider: string, workspacePath: string): string | null {
-  if (provider === 'codex') return MCP_CODEX_KEY;
-  if (provider === 'agy') return 'agy';
-  if (provider !== 'claude') return null;
-  return workspacePath === '' ? null : `claude:${workspacePath}`;
+  const definition = getProviderDefinition(provider);
+  switch (definition?.mcpScope) {
+    case 'computer':
+      return definition.id;
+    case 'workspace':
+      return workspacePath === '' ? null : `${definition.id}:${workspacePath}`;
+    default:
+      return null;
+  }
 }
 
 /**
  * The entity a composer pane's MCP menu is looking at, or null when the pane
  * has no workspace or its provider has no MCP routing. Takes primitives (not
- * the pane) so callers can feed value-stable deriveds — the raw `pane.thread`
+ * the pane) so callers can feed value-stable deriveds; the raw `pane.thread`
  * reference churns on every streaming event.
  */
 export function mcpTargetFor(
@@ -126,14 +129,14 @@ const loadCounts = store.collection(new SvelteMap<string, number>());
 
 function bumpLoad(key: string, delta: number): void {
   // untrack: this runs from source(), which may be reached from an $effect's
-  // attach — a tracked SvelteMap read there would make that effect a
+  // attach, and a tracked SvelteMap read there would make that effect a
   // dependent of its own write.
   const next = untrack(() => loadCounts.get(key) ?? 0) + delta;
   if (next <= 0) loadCounts.delete(key);
   else loadCounts.set(key, next);
 }
 
-// Keys whose menu is open. Only those may chain a provider status fetch —
+// Keys whose menu is open. Only those may chain a provider status fetch:
 // that spawns `claude mcp list` / a codex app-server, and the trigger's
 // badge priming (which runs for every mounted composer) must never do that.
 // Refcounted: two panes on one project can have their menus open at once.
@@ -142,7 +145,7 @@ const statusFetchHolds = store.collection(new Map<string, number>());
 // Which thread id produced the rows currently applied to a key, or '' when
 // they came from the workspace (config + status cache) variant. One key is
 // shared by every pane on the workspace, so "these rows came from a live
-// session" alone does not tell a pane that ITS session is the live one — a
+// session" alone does not tell a pane that ITS session is the live one; a
 // session-only action (Reconnect) has to compare against this.
 const sourceThreadIds = store.collection(new SvelteMap<string, string>());
 
@@ -210,7 +213,7 @@ store.onReset(() => entities.resetForTest());
  * both providers (Claude enumerates plugin manifests and .mcp.json files
  * without spawning), so the fetch is only worth it to resolve enabled rows
  * whose connection status is unknown or stale. Stale rows keep rendering
- * while the chained refresh replaces them — membership never blinks.
+ * while the chained refresh replaces them, so membership never blinks.
  * Session-sourced listings are live truth and never chain.
  */
 export function needsEphemeralRefresh(rows: ThreadMCPServer[]): boolean {
@@ -227,7 +230,7 @@ export function needsEphemeralRefresh(rows: ThreadMCPServer[]): boolean {
 // same fan-out shape its own emissions have.
 //
 // A key with no rows YET is still loading, and its in-flight listing was
-// issued against pre-toggle config — so it is precisely the key that has to
+// issued against pre-toggle config, so it is precisely the key that has to
 // re-run, not one to skip. Membership is unknowable for it (there is nothing
 // to match the server name against), and invalidating aborts the superseded
 // run and re-lists; skipping left a held-but-still-loading workspace showing
@@ -245,7 +248,7 @@ function invalidateKeysWithServer(provider: string, name: string, backend: Backe
 // rows track provider truth without re-listing.
 //
 // status="unknown" is NOT a status to render: the backend emits it when it
-// INVALIDATES a cache entry — a toggle, a reconnect, a completed OAuth — so
+// INVALIDATES a cache entry (a toggle, a reconnect, a completed OAuth), so
 // it is the signal that the authoritative listing moved. Rendering it would
 // downgrade a live row to "Not checked" for one round-trip; discarding it
 // (which this used to do) threw away the one push that says a toggle landed.
@@ -264,7 +267,7 @@ function patchStatus(status: MCPServerStatus, backend: BackendKey): void {
     );
     if (idx < 0) continue;
     // A session row is the thread's own lifecycle truth (the backend
-    // merges retained startup state into it — see codexSessionMCPRows).
+    // merges retained startup state into it; see codexSessionMCPRows).
     // An ephemeral probe is app-global, keyed only (provider, name), and
     // can be fired from any pane; folding it onto a session row would
     // overwrite that merge client-side with the weaker observation.
@@ -383,7 +386,7 @@ export function refreshMcpServers(key: string): void {
 
 /**
  * Allow this entity's listing to chain a provider status fetch while the
- * returned release is outstanding. Held by an OPEN menu only — priming the
+ * returned release is outstanding. Held by an OPEN menu only: priming the
  * trigger badge must never spawn a provider health-check.
  */
 export function permitMcpStatusFetch(key: string): () => void {
@@ -405,7 +408,7 @@ export function permitMcpStatusFetch(key: string): () => void {
  *
  * No local re-list: every backend toggle path invalidates its status cache
  * for (provider, name), which lands here as the `mcp:status` unknown
- * sentinel and re-lists every workspace carrying the server — including this
+ * sentinel and re-lists every workspace carrying the server, including this
  * one. Invalidating here too made the acting pane list twice for one click.
  */
 export async function setMcpServerEnabled(
@@ -424,7 +427,7 @@ export async function setMcpServerEnabled(
 /**
  * Re-run the connection for one server on a thread's live session (Claude
  * mcp_reconnect / Codex config reload). Requires a live session; the backend
- * refuses otherwise, and invalidates on success — so, like the toggle, the
+ * refuses otherwise, and invalidates on success, so, like the toggle, the
  * re-list arrives through the sentinel rather than from here.
  */
 export async function reconnectMcpServer(target: MCPTarget, name: string): Promise<void> {
@@ -456,9 +459,9 @@ export function mcpServersKeys(): string[] {
 /**
  * Transport-gap recovery: re-list every held entity.
  *
- * `mcp:status` is edge-triggered — one frame per (provider, name) status
+ * `mcp:status` is edge-triggered (one frame per (provider, name) status
  * change, including the `unknown` sentinel that says "the authoritative
- * listing moved" — so a dropped frame leaves every key carrying that server
+ * listing moved"), so a dropped frame leaves every key carrying that server
  * showing a superseded connection state with nothing due to correct it. The
  * gap signal carries no server name, and patchStatus's own fan-out is already
  * "every key that shows this server", so a blanket re-list is the same shape
