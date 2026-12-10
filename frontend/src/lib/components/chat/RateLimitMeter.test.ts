@@ -36,15 +36,35 @@ describe('<RateLimitMeter>', () => {
     vi.useRealTimers();
   });
 
-  it('renders the static window label inside the ring (not a percent)', () => {
+  it('shows the used percent inside the ring and a window icon beside it', () => {
     seedProviderEntry('claude', {
-      limitId: 'five_hour', limitName: '5h', usedPercent: 42, windowMins: 300, resetsAt: NOW_SEC + 3600,
+      limitId: 'five_hour', limitName: '5h', usedPercent: 42.4, windowMins: 300, resetsAt: NOW_SEC + 3600,
     });
     const { getByLabelText } = render(RateLimitMeter, {
       props: { windowMins: 300, provider: 'claude' as const },
     });
-    const button = getByLabelText(/5-hour limit/);
-    expect(button.textContent?.trim()).toBe('5h');
+    const button = getByLabelText('5-hour limit: 42% used');
+    expect(button.textContent?.trim()).toBe('42');
+    expect(button.querySelector('.lucide-app-window')).not.toBeNull();
+  });
+
+  it.each([
+    [0, '0'],
+    [99.6, '100'],
+    [100, '100'],
+  ])('rounds a %s%% reading to %s inside the ring', (usedPercent, text) => {
+    seedProviderEntry('claude', {
+      limitId: 'five_hour', limitName: '5h', usedPercent, windowMins: 300, resetsAt: NOW_SEC + 3600,
+    });
+    const { getByRole } = render(RateLimitMeter, { props: { windowMins: 300, provider: 'claude' as const } });
+    expect(getByRole('button').textContent?.trim()).toBe(text);
+  });
+
+  it('labels a window with no icon by its length beside the ring', () => {
+    const { getByLabelText } = render(RateLimitMeter, {
+      props: { windowMins: 60, provider: 'claude' as const },
+    });
+    expect(getByLabelText(/1h limit/).textContent?.replace(/\s+/g, '')).toBe('1h–');
   });
 
   it.each([300, 10080])('keeps a tapped %i-minute meter open through synthetic mouseleave and blur', async (windowMins) => {
@@ -85,12 +105,13 @@ describe('<RateLimitMeter>', () => {
     expect(queryByRole('tooltip')).not.toBeNull();
   });
 
-  it('derives the 7-day label and header from windowMins=10080', () => {
+  it('derives the 7-day icon and label from windowMins=10080, with a dash before any reading', () => {
     const { getByLabelText } = render(RateLimitMeter, {
       props: { windowMins: 10080, provider: 'claude' as const },
     });
-    const button = getByLabelText(/7-day limit/);
-    expect(button.textContent?.trim()).toBe('7d');
+    const button = getByLabelText('7-day limit: awaiting first update');
+    expect(button.textContent?.trim()).toBe('–');
+    expect(button.querySelector('.lucide-calendar-days')).not.toBeNull();
   });
 
   it('shows percent + countdown in the popover when entry is present', async () => {

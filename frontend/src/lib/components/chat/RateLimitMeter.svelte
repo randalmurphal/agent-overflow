@@ -9,14 +9,18 @@
     rateLimitWindowLabel,
   } from '../../stores/rateLimitsInfo.svelte';
   import type { ProviderID } from '../../types/providers';
+  import AppWindow from '@lucide/svelte/icons/app-window';
+  import CalendarDays from '@lucide/svelte/icons/calendar-days';
+  import Icon from '../primitives/Icon.svelte';
   import { useHoverPopover } from './hoverPopover.svelte';
-  import MeterRing, { METER_BUTTON_CLASS } from './MeterRing.svelte';
+  import MeterRing, { METER_BUTTON_CLASS, METER_ICON_SIZE, meterPercentLabel } from './MeterRing.svelte';
   import Popover from '../primitives/Popover.svelte';
 
-  // The ring face shows a static window label ("5h"/"7d"); the
-  // percentage and reset countdown live in the popover. `windowMins`
-  // identifies the window slot to look up — both the label and the
-  // popover header derive from it so the two can never drift.
+  // The ring face shows the used percent; a small icon beside it names
+  // the window (a window for 5h, a calendar for 7d, the short label for
+  // any other length). The reset countdown lives in the popover.
+  // `windowMins` identifies the window slot to look up; the icon, the
+  // popover header and the aria label all derive from it.
   //
   // `provider` keys into the global rate-limits store
   // (`rateLimitsInfo.svelte.ts`). The store is account-scoped, so a
@@ -60,6 +64,7 @@
   });
 
   let label = $derived(rateLimitWindowLabel(windowMins));
+  let windowIcon = $derived(windowMins === 300 ? AppWindow : windowMins === 10080 ? CalendarDays : null);
   let popoverHeader = $derived.by(() => {
     const base = windowMins === 300 ? '5-hour' : windowMins === 10080 ? '7-day' : label;
     return `${base} ${entries.length > 1 ? 'limits' : 'limit'}`;
@@ -105,6 +110,7 @@
   });
 
   let displayPct = $derived(Math.round(percentage));
+  let ringLabel = $derived(meterPercentLabel(entry ? percentage : null));
   let ariaLabel = $derived.by(() => {
     if (!entry) return `${popoverHeader}: awaiting first update`;
     const main = `${popoverHeader}: ${displayPct}% used`;
@@ -143,8 +149,13 @@
   onfocus={popover.open}
   onblur={popover.scheduleClose}
 >
+  {#if windowIcon}
+    <Icon icon={windowIcon} size={METER_ICON_SIZE} />
+  {:else}
+    <span class="text-[0.5625rem] font-semibold tabular-nums" aria-hidden="true">{label}</span>
+  {/if}
   <MeterRing
-    {label}
+    label={ringLabel}
     {percentage}
     strokeClass={strokeColor}
     showArc={!!entry}

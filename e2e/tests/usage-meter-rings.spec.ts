@@ -62,6 +62,11 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
   // Weekly only: no 5h meter, and the 7d meter is today's single ring.
   const weekly = page.getByTestId('composer-rate-limit-7d');
   await expect(weekly.getByRole('button')).toHaveAttribute('aria-label', '7-day limit: 40% used');
+  // The ring shows the percent; a calendar icon left of it names the window.
+  await expect(weekly.locator('svg text')).toHaveText('40');
+  const calendar = weekly.locator('.lucide-calendar-days');
+  await expect(calendar).toBeVisible();
+  expect((await calendar.boundingBox())!.x).toBeLessThan((await weekly.locator('svg').boundingBox())!.x);
   await noFiveHourMeter();
   await expect(weekly.locator('[data-meter-arc="inner"]')).toHaveCount(0);
   await expect(weekly.locator('[data-meter-arc="main"]')).toHaveAttribute('stroke-width', '3.5');

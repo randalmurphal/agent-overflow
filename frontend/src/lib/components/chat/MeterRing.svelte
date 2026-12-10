@@ -1,9 +1,19 @@
 <script module lang="ts">
   // Single definition of the meter button chrome so the side-by-side
   // header meters can't drift apart on size, hover, or focus ring.
-  // The 2rem flex button centers MeterRing's 1.75rem face.
+  // The 2rem flex button holds the small icon naming the meter and
+  // MeterRing's 1.75rem face.
   export const METER_BUTTON_CLASS =
-    'inline-flex h-8 w-8 items-center justify-center bg-transparent border-none p-0 cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-full hover:bg-surface-2/30 transition-colors';
+    'inline-flex h-8 min-w-8 gap-px px-0.5 items-center justify-center bg-transparent border-none cursor-help text-fg-subtle focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-full hover:bg-surface-2/30 transition-colors';
+
+  // Size of the icon beside the ring.
+  export const METER_ICON_SIZE = 10;
+
+  /** The ring's center text: the rounded percent, or a dash before any reading. */
+  export function meterPercentLabel(percentage: number | null | undefined): string {
+    if (percentage == null || !Number.isFinite(percentage)) return '–';
+    return String(Math.round(Math.max(0, Math.min(100, percentage))));
+  }
 </script>
 
 <script lang="ts">
@@ -53,6 +63,9 @@
   // 28px ring at default zoom, and the 28-unit viewBox IS 28px there,
   // so the ratio is the px value.
   const LABEL_FONT_SIZE = 8.5;
+  // Three characters ("100", "MAX") shrink to stay inside the inner ring.
+  const LONG_LABEL_FONT_SIZE = 7;
+  let fontSize = $derived(label.length >= 3 ? LONG_LABEL_FONT_SIZE : LABEL_FONT_SIZE);
 
   function dashFor(radius: number, value: number): { array: number; offset: number } {
     const circumference = 2 * Math.PI * radius;
@@ -123,7 +136,7 @@
     x="14" y="14"
     text-anchor="middle"
     dominant-baseline="central"
-    font-size={LABEL_FONT_SIZE}
+    font-size={fontSize}
     text-rendering="geometricPrecision"
     class="fill-text-secondary font-semibold tabular-nums"
   >{label}</text>

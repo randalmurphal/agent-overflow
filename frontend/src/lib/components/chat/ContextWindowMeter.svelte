@@ -5,10 +5,11 @@
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { providerHasFeature } from '../../providers/catalog';
   import { providerSettingsSection } from '../../stores/settingsSections';
+  import Brain from '@lucide/svelte/icons/brain';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Icon from '../primitives/Icon.svelte';
   import { useHoverPopover } from './hoverPopover.svelte';
-  import MeterRing, { METER_BUTTON_CLASS } from './MeterRing.svelte';
+  import MeterRing, { METER_BUTTON_CLASS, METER_ICON_SIZE, meterPercentLabel } from './MeterRing.svelte';
   import Popover from '../primitives/Popover.svelte';
   import ContextBreakdown from './ContextBreakdown.svelte';
 
@@ -54,7 +55,7 @@
   let displayPct = $derived(Math.round(percentage));
   // Keep the small numeric label readable; the popover spells out
   // "exceeded" so the precise wire signal isn't lost.
-  let displayLabel = $derived(exceeded ? 'MAX' : `${displayPct}`);
+  let displayLabel = $derived(exceeded ? 'MAX' : meterPercentLabel(percentage));
   let ariaLabel = $derived(
     exceeded ? 'Context Window: exceeded (model returned ContextWindowExceeded)' : `Context Window: ${displayPct}% used`,
   );
@@ -80,6 +81,7 @@
   onfocus={popover.open}
   onblur={popover.scheduleClose}
 >
+  <Icon icon={Brain} size={METER_ICON_SIZE} />
   <MeterRing label={displayLabel} {percentage} strokeClass={strokeColor} />
 </button>
 

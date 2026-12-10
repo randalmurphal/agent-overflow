@@ -2,7 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/svelte';
 import type { ComponentProps } from 'svelte';
 
-import MeterRing from './MeterRing.svelte';
+import MeterRing, { meterPercentLabel } from './MeterRing.svelte';
+
+describe('meterPercentLabel', () => {
+  it.each([
+    [0, '0'],
+    [42.4, '42'],
+    [42.5, '43'],
+    [99.5, '100'],
+    [100, '100'],
+    [150, '100'],
+    [-3, '0'],
+  ])('shows %s as %s', (value, text) => {
+    expect(meterPercentLabel(value)).toBe(text);
+  });
+
+  it.each([null, undefined, NaN, Infinity])('shows a dash for a missing reading (%s)', (value) => {
+    expect(meterPercentLabel(value)).toBe('–');
+  });
+});
 
 const CIRCUMFERENCE = 2 * Math.PI * 11.375;
 
@@ -48,6 +66,11 @@ describe('<MeterRing>', () => {
     const { container } = renderRing();
     const text = container.querySelector('svg text')!;
     expect(Number(text.getAttribute('font-size'))).toBe(8.5);
+  });
+
+  it.each(['100', 'MAX'])('shrinks a three-character label (%s) to fit inside the inner ring', (label) => {
+    const { container } = renderRing({ label });
+    expect(Number(container.querySelector('svg text')!.getAttribute('font-size'))).toBe(7);
   });
 
   // The circles rotate -90° so the arc originates at 12 o'clock; the
