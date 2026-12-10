@@ -298,14 +298,15 @@
       thread.attention?.at ?? '',
       thread.hasIncompleteTurn ? 'interrupted' : '',
       thread.hasFailedTurn ? 'failed' : '',
+      thread.newestTurnErrorAt ?? '',
       pane.latestSettledTurn?.turnId ?? '',
       pane.latestSettledTurn?.completedAt ?? '',
     ].join(':');
     if (marker === lastReadMarker) return;
     lastReadMarker = marker;
-    // Interrupted and Failed are unseen read-state with no completion
-    // of their own to read up to (an orphan error has no turn at all),
-    // so they force a stamp at now.
+    // Interrupted and Failed are unseen read-state the marker may already
+    // pass (an interrupted turn's start, an error the row has no time
+    // for), so they always clear locally and always send.
     const forceReadNow = thread.hasIncompleteTurn === true || thread.hasFailedTurn === true;
     // Completion knowledge lives in two places that advance
     // independently: the thread row (turn_completed push / sidebar
@@ -315,11 +316,19 @@
     // user was looking at, so the sidebar "Completed" pill could never
     // clear after the final turn_completed fell into a transport gap.
     // An attention flag its agent raised is read the same way, up to the
-    // time it was raised.
+    // time it was raised, and an error with no turn of its own up to its
+    // time. All of these are the computer's own times: the read carries
+    // the newest of them as what the screen showed, and the computer
+    // stamps through it and no further (MarkThreadReadShown), so news
+    // that lands after the person looked stays unread however late the
+    // write runs. Only a row from a computer that predates the error time
+    // can force a read with none; such a computer stamps through now
+    // whatever the read carries.
     const completions = [
       thread.latestTurnCompletedAt,
       pane.latestSettledTurn?.completedAt,
       thread.attention?.at,
+      thread.newestTurnErrorAt,
     ].filter((value): value is number => value !== undefined);
     const readTarget = completions.length > 0
       ? Math.max(...completions)
@@ -330,7 +339,9 @@
     if (!forceReadNow && thread.lastReadAt !== undefined && thread.lastReadAt >= readTarget) {
       return;
     }
-    const readAt = Math.max(Date.now(), readTarget);
+    // The local marker never moves back: a forced read whose target is
+    // behind it (an error the row has no time for) keeps it.
+    const readAt = Math.max(readTarget, thread.lastReadAt ?? 0);
     const readPatch = forceReadNow
       ? { lastReadAt: readAt, hasIncompleteTurn: false, hasFailedTurn: false }
       : { lastReadAt: readAt };
@@ -345,7 +356,7 @@
       // dot correctly clears.
       pane.replaceThread({ ...thread, ...readPatch });
     });
-    schedulePersistThreadRead(pane.threadId, readAt);
+    schedulePersistThreadRead(pane.threadId, readTarget);
   });
 
   // Error and Interrupted pills are attention state, like Completed. Once

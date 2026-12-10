@@ -116,6 +116,7 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
   // that claim (threadReadWrites.ts) and a caller that made either one
   // directly would produce exactly the row the claim exists to settle.
   MarkThreadRead: owned(THREADS_STORE, 'markThreadRead()'),
+  MarkThreadReadShown: owned(THREADS_STORE, 'markThreadRead()'),
   MarkThreadUnread: owned(THREADS_STORE, 'markThreadUnread()'),
   GetGitStatus: owned(GIT_STATUS_STORE, 'refreshGitStatus()'),
   GitStatusSubscribe: owned(GIT_STATUS_STORE, 'attachGitStatus()'),

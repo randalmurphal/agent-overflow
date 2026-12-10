@@ -1420,6 +1420,7 @@ import {
   ListThreadWakes as ListThreadWakesRaw,
   ListThreadWorkerSummaries as ListThreadWorkerSummariesRaw,
   MarkThreadRead as MarkThreadReadRaw,
+  MarkThreadReadShown as MarkThreadReadShownRaw,
   MarkThreadsRead as MarkThreadsReadRaw,
   ResolveForgeFacts as ResolveForgeFactsRaw,
   WorkflowPauseItemAndEndSessions as WorkflowPauseItemAndEndSessionsRaw,
@@ -1535,6 +1536,16 @@ export function DeleteThreads(threadIds: string[]): Promise<DeleteThreadResult> 
 /** What deleting the threads takes with them; nothing on a computer without the read. */
 export function GetDeleteDependents(threadIds: string[]): Promise<DeleteDependents> {
   return orOlder(() => GetDeleteDependentsRaw(threadIds), () => new DeleteDependents());
+}
+
+/**
+ * MarkThreadReadShown: the read a screen makes, stamped through the read
+ * target it showed. A computer without it marks the thread read with
+ * MarkThreadRead, which stamps through its newest news when the write
+ * runs, as that release always has.
+ */
+export function MarkThreadReadShown(threadID: string, shownAt: number): Promise<void> {
+  return orOlder(() => MarkThreadReadShownRaw(threadID, shownAt), (same) => same(() => MarkThreadReadRaw(threadID)));
 }
 
 /**

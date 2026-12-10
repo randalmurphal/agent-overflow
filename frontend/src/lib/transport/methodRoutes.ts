@@ -328,6 +328,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3609806653: 'selected', // MarkPRDiffReviewCommentsSent
 	404041677: 'selected', // MarkPRReady
 	1480646012: 'thread', // MarkThreadRead
+	2146852481: 'thread', // MarkThreadReadShown
 	236597375: 'thread', // MarkThreadUnread
 	1726279585: 'home', // MarkThreadsRead
 	3922935373: 'selected', // MergePR

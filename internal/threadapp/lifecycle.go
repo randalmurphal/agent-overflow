@@ -111,6 +111,17 @@ func (s *Service) MarkReadMany(ctx context.Context, threadIDs []string) (changed
 	return database.MarkThreadsReadNow(ctx, threadIDs)
 }
 
+// MarkReadShown stamps one thread read through the read target a screen
+// showed (store.MarkThreadReadShown); flagRead is whether that covered a
+// pending attention flag.
+func (s *Service) MarkReadShown(ctx context.Context, threadID string, shownAt int64) (row store.Thread, changed, flagRead bool, err error) {
+	database, err := s.database("mark thread read")
+	if err != nil {
+		return store.Thread{}, false, false, err
+	}
+	return database.MarkThreadReadShown(ctx, threadID, shownAt)
+}
+
 func (s *Service) MarkUnread(threadID string) (store.Thread, bool, error) {
 	database, err := s.database("mark thread unread")
 	if err != nil {

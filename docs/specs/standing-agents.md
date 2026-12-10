@@ -1543,8 +1543,8 @@ Mechanics, as built:
   returns them, withdraws the attention notification of each pending
   flag it covered ([Attention](#attention)), and names the refused ids
   in its error; the client reconciles the rows through `threadReplyRow`.
-  `MarkThreadRead` and a focus stamp are the batch of one, so all three
-  refuse the same threads: a holder, a fork still being prepared, and
+  `MarkThreadRead`, `MarkThreadReadShown` and a focus stamp are the
+  batch of one, so all four refuse the same threads: a holder, a fork still being prepared, and
   one whose transfer state refuses it (`threadTransferReadableExpr`). A
   provider session's native transfer governs execution, not read state,
   and refuses none of them. A refusal is `store.ErrThreadReadRefused`;

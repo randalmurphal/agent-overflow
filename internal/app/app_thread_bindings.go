@@ -408,6 +408,33 @@ func (a *App) MarkThreadRead(id string) error {
 	return err
 }
 
+// MarkThreadReadShown is the read a screen makes while the person can see
+// the thread: it carries the read target that screen showed (shownAt, the
+// newest completion, attention flag or error time on the row it held, all
+// times this computer produced) and stamps through it and no further
+// (store.MarkThreadReadShown). However late the write runs, behind a write
+// in flight, a pending grant, a reconnect or the store's writer, news that
+// landed after the screen showed the thread stays unread, and a flag raised
+// after it keeps its notification. A computer without this method takes
+// MarkThreadRead instead (frontend/src/lib/stores/bindings.ts).
+//
+//ao:scope threads:operate
+func (a *App) MarkThreadReadShown(ctx context.Context, threadID string, shownAt int64) error {
+	ctx, cancel := context.WithTimeout(ctx, markThreadReadTimeout)
+	defer cancel()
+	row, changed, flagRead, err := a.threadApplication().MarkReadShown(ctx, threadID, shownAt)
+	if err != nil {
+		return err
+	}
+	if changed {
+		a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, true)
+	}
+	if flagRead {
+		a.withdrawAttention(threadID)
+	}
+	return nil
+}
+
 // MarkThreadsRead is MarkThreadRead for every thread named, in one call: an
 // agent row's or a group's Mark All Read (docs/specs/standing-agents.md
 // ruling 31). Repeated ids count once, and a call names at most

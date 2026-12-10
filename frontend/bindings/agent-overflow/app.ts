@@ -4141,6 +4141,21 @@ export function MarkThreadRead(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * MarkThreadReadShown is the read a screen makes while the person can see
+ * the thread: it carries the read target that screen showed (shownAt, the
+ * newest completion, attention flag or error time on the row it held, all
+ * times this computer produced) and stamps through it and no further
+ * (store.MarkThreadReadShown). However late the write runs, behind a write
+ * in flight, a pending grant, a reconnect or the store's writer, news that
+ * landed after the screen showed the thread stays unread, and a flag raised
+ * after it keeps its notification. A computer without this method takes
+ * MarkThreadRead instead (frontend/src/lib/stores/bindings.ts).
+ */
+export function MarkThreadReadShown(threadID: string, shownAt: number): $CancellablePromise<void> {
+    return $Call.ByID(2146852481, threadID, shownAt);
+}
+
+/**
  * MarkThreadUnread stamps last_read_at to zero. NULL is reserved for
  * "never tracked" rows that should not flood the sidebar as unread after
  * migration; explicit unread uses a concrete old timestamp.

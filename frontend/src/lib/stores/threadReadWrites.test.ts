@@ -91,7 +91,7 @@ describe('threadReadWrites', () => {
 
   it('holds the claim at the stamp being persisted while mark-read is in flight', async () => {
     let duringRpc: ReturnType<typeof pendingLocalReadMarker> | undefined;
-    setBindingMock('MarkThreadRead', async () => {
+    setBindingMock('MarkThreadReadShown', async () => {
       duringRpc = pendingLocalReadMarker('thread-1');
     });
 
@@ -102,7 +102,7 @@ describe('threadReadWrites', () => {
   });
 
   it('swallows a failed read stamp and still releases the claim', async () => {
-    setBindingMock('MarkThreadRead', async () => {
+    setBindingMock('MarkThreadReadShown', async () => {
       throw new Error('offline');
     });
 

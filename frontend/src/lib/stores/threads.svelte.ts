@@ -14,7 +14,7 @@ import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
-import { ListThreads, MarkThreadRead, MarkThreadsRead, MarkThreadUnread } from './bindings';
+import { ListThreads, MarkThreadReadShown, MarkThreadsRead, MarkThreadUnread } from './bindings';
 import { dropActivityRailUiPrefs, dropLiveTodoUiPrefs } from './liveTodoState.svelte';
 import { threadItemCache } from './threadItemCache';
 import { removeReplicaWindow } from '../replica';
@@ -389,7 +389,10 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
 }
 
 /**
- * Persist the read stamp this client just applied locally.
+ * Persist the read stamp this client just applied locally, at `shownAt`:
+ * the read target the screen showed, which the thread's computer stamps
+ * through and no further (MarkThreadReadShown), so a write that runs late
+ * never reads news the person did not see.
  *
  * The RPC and the claim are one call because they have to be: the claim
  * is what tells `mergeThreadRowWithLocal` that a row arriving mid-flight
@@ -401,8 +404,8 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * that lingers, not something to interrupt anyone over — so the caller
  * gets the promise and the rejection is logged here.
  */
-export function markThreadRead(id: string, lastReadAt: number): Promise<void> {
-  return withLocalReadMarker(id, lastReadAt, () => MarkThreadRead(id))
+export function markThreadRead(id: string, shownAt: number): Promise<void> {
+  return withLocalReadMarker(id, shownAt, () => MarkThreadReadShown(id, shownAt))
     .catch((err) => {
       console.error('Failed to mark thread read:', err);
     });

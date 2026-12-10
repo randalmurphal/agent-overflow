@@ -240,6 +240,28 @@ func TestOpeningAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	})
 }
 
+// A screen's read carries the target it showed: a flag raised after that
+// target keeps its notification, and a read that covers it takes it back.
+func TestAShownReadWithdrawsOnlyAFlagItShowed(t *testing.T) {
+	t.Parallel()
+	h := newTickTurnHarness(t, "flag-shown-read")
+	n := h.expectSends(0, "retract thread:"+h.thread)
+	h.raise(store.AttentionDecision)
+	n = h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread)
+	row, err := h.app.store.GetThread(h.thread)
+	if err != nil || row.Attention == nil {
+		t.Fatalf("GetThread = %+v, %v; want the raised flag", row.Attention, err)
+	}
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, row.Attention.At-1); err != nil {
+		t.Fatal(err)
+	}
+	n = h.expectSends(n)
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, row.Attention.At); err != nil {
+		t.Fatal(err)
+	}
+	h.expectSends(n, "retract attention:"+h.thread)
+}
+
 // thread_attention raises the caller's flag and moves the thread up the
 // sidebar in one write.
 func TestFlagAttentionRaisesTheCallersFlag(t *testing.T) {

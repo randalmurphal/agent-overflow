@@ -924,14 +924,14 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(1_000);
       render(ChatView, { props: { pane } });
       await tick();
 
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(markRead).toHaveBeenLastCalledWith('thread-1');
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
       expect(getThreads()[0]?.lastReadAt).toBe(1_000);
       // The pane attention-dot overlay reads lastReadAt from pane.thread;
       // the sidebar reads it from the global threads registry. Keeping
@@ -951,7 +951,7 @@ describe('<ChatView>', () => {
       await vi.advanceTimersByTimeAsync(100);
 
       expect(markRead).toHaveBeenCalledTimes(2);
-      expect(markRead).toHaveBeenLastCalledWith('thread-1');
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_010);
     } finally {
       vi.useRealTimers();
     }
@@ -969,20 +969,37 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(1_000);
       render(ChatView, { props: { pane } });
       await tick();
 
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(markRead).toHaveBeenLastCalledWith('thread-1');
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
       expect(getThreads()[0]?.lastReadAt).toBe(1_000);
       expect(getThreads()[0]?.[flag]).toBe(false);
       expect(pane.thread?.[flag]).toBe(false);
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  // A row from a computer that predates the error time can say Failed with
+  // nothing newer than the marker to read up to. The read clears the pill
+  // and keeps the marker where it was.
+  it('keeps the local read marker when a forced read has no newer target', async () => {
+    const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500, hasFailedTurn: true };
+    setBindingMock('ListThreads', async () => [thread]);
+    await loadSidebarCatalogs();
+    const pane = await buildPane(thread);
+    const markRead = setBindingMock('MarkThreadReadShown', async () => {});
+    render(ChatView, { props: { pane } });
+    await tick();
+
+    expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
+    expect(pane.thread?.lastReadAt).toBe(1_500);
+    expect(pane.thread?.hasFailedTurn).toBe(false);
   });
 
   it('reads an attention flag raised after the last read when the thread is opened', async () => {
@@ -992,7 +1009,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(1_000);
       render(ChatView, { props: { pane } });
@@ -1014,7 +1031,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      setBindingMock('MarkThreadRead', async () => {});
+      setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(1_000);
       render(ChatView, { props: { pane } });
@@ -1048,7 +1065,7 @@ describe('<ChatView>', () => {
       // markRead spy AFTER buildPane because buildPane installs its own
       // no-op MarkThreadRead mock.
       focusPane('main');
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(1_000);
       render(ChatView, { props: { pane: backgroundPane } });
@@ -1077,7 +1094,7 @@ describe('<ChatView>', () => {
       await tick();
 
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(markRead).toHaveBeenLastCalledWith('thread-background');
+      expect(markRead).toHaveBeenLastCalledWith('thread-background', 2_000);
       expect(backgroundPane.thread?.lastReadAt).toBe(2_000);
     } finally {
       vi.useRealTimers();
@@ -1089,7 +1106,7 @@ describe('<ChatView>', () => {
     setBindingMock('ListThreads', async () => [thread]);
     await loadSidebarCatalogs();
     const pane = await buildPane(thread);
-    const markRead = setBindingMock('MarkThreadRead', async () => {});
+    const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
     render(ChatView, { props: { pane } });
     await tick();
@@ -1105,7 +1122,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(2_000);
       render(ChatView, { props: { pane } });
@@ -1121,9 +1138,9 @@ describe('<ChatView>', () => {
       await tick();
 
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(markRead).toHaveBeenLastCalledWith('thread-1');
-      expect(pane.thread?.lastReadAt).toBe(2_000);
-      expect(getThreads()[0]?.lastReadAt).toBe(2_000);
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
+      expect(pane.thread?.lastReadAt).toBe(1_000);
+      expect(getThreads()[0]?.lastReadAt).toBe(1_000);
     } finally {
       vi.useRealTimers();
     }
@@ -1136,7 +1153,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
 
       vi.setSystemTime(2_500);
       render(ChatView, { props: { pane } });
@@ -1162,9 +1179,9 @@ describe('<ChatView>', () => {
       await tick();
 
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(markRead).toHaveBeenLastCalledWith('thread-1');
-      expect(pane.thread?.lastReadAt).toBe(2_500);
-      expect(getThreads()[0]?.lastReadAt).toBe(2_500);
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 2_000);
+      expect(pane.thread?.lastReadAt).toBe(2_000);
+      expect(getThreads()[0]?.lastReadAt).toBe(2_000);
     } finally {
       vi.useRealTimers();
     }
@@ -1236,7 +1253,7 @@ describe('<ChatView>', () => {
   const news = [
     ['an attention flag', { attention: { kind: 'decision' as const, reason: 'r', at: 2_000 } }],
     ['a completed turn', { latestTurnCompletedAt: 2_000 }],
-    ['a failed turn', { hasFailedTurn: true }],
+    ['a failed turn', { hasFailedTurn: true, newestTurnErrorAt: 2_000 }],
   ] as const;
 
   it.each(away.flatMap(([where, state]) => news.map(([what, patch]) => [where, what, state, patch] as const)))(
@@ -1249,7 +1266,7 @@ describe('<ChatView>', () => {
         setBindingMock('ListThreads', async () => [thread]);
         await loadSidebarCatalogs();
         const pane = await buildPane(thread);
-        const markRead = setBindingMock('MarkThreadRead', async () => {});
+        const markRead = setBindingMock('MarkThreadReadShown', async () => {});
         vi.setSystemTime(1_600);
         render(ChatView, { props: { pane } });
         await tick();
@@ -1269,9 +1286,9 @@ describe('<ChatView>', () => {
         await tick();
 
         expect(markRead).toHaveBeenCalledTimes(1);
-        expect(markRead).toHaveBeenLastCalledWith('thread-1');
-        expect(pane.thread?.lastReadAt).toBe(3_000);
-        expect(getThreads()[0]?.lastReadAt).toBe(3_000);
+        expect(markRead).toHaveBeenLastCalledWith('thread-1', 2_000);
+        expect(pane.thread?.lastReadAt).toBe(2_000);
+        expect(getThreads()[0]?.lastReadAt).toBe(2_000);
         expect(pane.thread?.hasFailedTurn).toBeFalsy();
         expect(pendingAttention(getThreads()[0]!)).toBeNull();
       } finally {
@@ -1312,7 +1329,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       vi.setSystemTime(2_000);
       render(ChatView, { props: { pane } });
       await tick();
@@ -1323,8 +1340,46 @@ describe('<ChatView>', () => {
       screen.set({ hidden: false, focused: true });
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pane.thread?.lastReadAt).toBe(1_200);
       expect(pendingAttention(getThreads()[0]!)).toBeNull();
+    } finally {
+      screen.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  // A read queued behind a write in flight is sent when that write
+  // settles, possibly after the person looked away. It carries the target
+  // the screen showed when the read was earned, so a flag raised after
+  // they looked away is not covered by it.
+  it('sends a read queued behind a write in flight with the target shown when it was earned', async () => {
+    vi.useFakeTimers();
+    const screen = controlScreen();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const settles: Array<() => void> = [];
+      const markRead = setBindingMock('MarkThreadReadShown', () => new Promise<void>((settle) => { settles.push(settle); }));
+      vi.setSystemTime(1_000);
+      render(ChatView, { props: { pane } });
+      await tick();
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
+
+      vi.setSystemTime(1_100);
+      pane.replaceThread({ ...pane.thread!, updatedAt: 1_100, latestTurnCompletedAt: 1_100 });
+      await tick();
+      screen.set({ hidden: true, focused: true });
+      vi.setSystemTime(2_000);
+      pane.replaceThread({ ...pane.thread!, updatedAt: 2_000, attention: { kind: 'decision' as const, reason: 'r', at: 2_000 } });
+      await tick();
+
+      settles.shift()!();
+      await vi.advanceTimersByTimeAsync(200);
+      expect(markRead).toHaveBeenCalledTimes(2);
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_100);
+      expect(pendingAttention(pane.thread!)).not.toBeNull();
     } finally {
       screen.dispose();
       vi.useRealTimers();
@@ -1339,7 +1394,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       render(ChatView, { props: { pane } });
       await tick();
 
@@ -1364,7 +1419,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       render(ChatView, { props: { pane } });
       await tick();
 
@@ -1380,7 +1435,7 @@ describe('<ChatView>', () => {
       pane.replaceThread({ ...pane.thread!, updatedAt: 3_000 });
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pane.thread?.lastReadAt).toBe(2_000);
     } finally {
       screen.dispose();
       vi.useRealTimers();
@@ -1395,7 +1450,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       render(ChatView, { props: { pane } });
       await tick();
 
@@ -1413,7 +1468,7 @@ describe('<ChatView>', () => {
       screen.set({ hidden: false, focused: true });
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pane.thread?.lastReadAt).toBe(2_000);
     } finally {
       screen.dispose();
       vi.useRealTimers();
@@ -1430,7 +1485,7 @@ describe('<ChatView>', () => {
       setBindingMock('ListThreads', async () => [thread]);
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       vi.setSystemTime(2_000);
       render(ChatView, { props: { pane } });
       await tick();
@@ -1440,7 +1495,7 @@ describe('<ChatView>', () => {
       removeLock();
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pane.thread?.lastReadAt).toBe(1_000);
     } finally {
       removeLock();
       localStorage.removeItem(BROWSER_LOCK_KEY);
@@ -1456,7 +1511,7 @@ describe('<ChatView>', () => {
       await loadSidebarCatalogs();
       const pane = await buildPane(thread);
       setCompactLayoutForTest(true);
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       vi.setSystemTime(2_000);
       render(ChatView, { props: { pane } });
       pane.replaceThread({ ...pane.thread!, latestTurnCompletedAt: 2_000, updatedAt: 2_000 });
@@ -1468,7 +1523,7 @@ describe('<ChatView>', () => {
       noteCompactPaneShown('pane');
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pane.thread?.lastReadAt).toBe(2_000);
     } finally {
       setCompactLayoutForTest(false);
       vi.useRealTimers();
@@ -1491,7 +1546,7 @@ describe('<ChatView>', () => {
       showCompactThread();
       noteCompactPaneShown('pane-shown');
       focusPane('pane-shown');
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       render(ChatView, { props: { pane } });
       await tick();
 
@@ -1505,8 +1560,8 @@ describe('<ChatView>', () => {
       noteCompactPaneShown('pane-unread');
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(markRead).toHaveBeenLastCalledWith('thread-unread');
-      expect(pane.thread?.lastReadAt).toBe(4_000);
+      expect(markRead).toHaveBeenLastCalledWith('thread-unread', 2_000);
+      expect(pane.thread?.lastReadAt).toBe(2_000);
     } finally {
       setCompactLayoutForTest(false);
       vi.useRealTimers();
@@ -1530,7 +1585,7 @@ describe('<ChatView>', () => {
       focusPane(focused);
       setCompactLayoutForTest(true);
       showCompactThread();
-      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
       vi.setSystemTime(3_000);
       render(ChatView, { props: { pane } });
       await tick();
@@ -1539,7 +1594,7 @@ describe('<ChatView>', () => {
       noteCompactPaneShown('review');
       await tick();
       expect(markRead).toHaveBeenCalledTimes(1);
-      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pane.thread?.lastReadAt).toBe(2_000);
     } finally {
       setCompactLayoutForTest(false);
       vi.useRealTimers();

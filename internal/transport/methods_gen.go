@@ -380,6 +380,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "MarkPRDiffReviewCommentsSent", ID: 3609806653, Scope: "git:operate", Route: "selected"},                                          // main.App.MarkPRDiffReviewCommentsSent
 	{Name: "MarkPRReady", ID: 404041677, Scope: "git:operate", Route: "selected"},                                                            // main.App.MarkPRReady
 	{Name: "MarkThreadRead", ID: 1480646012, Scope: "threads:operate", Route: "thread"},                                                      // main.App.MarkThreadRead
+	{Name: "MarkThreadReadShown", ID: 2146852481, Scope: "threads:operate", Route: "thread"},                                                 // main.App.MarkThreadReadShown
 	{Name: "MarkThreadUnread", ID: 236597375, Scope: "threads:operate", Route: "thread"},                                                     // main.App.MarkThreadUnread
 	{Name: "MarkThreadsRead", ID: 1726279585, Scope: "threads:operate", Route: "home"},                                                       // main.App.MarkThreadsRead
 	{Name: "MergePR", ID: 3922935373, Scope: "git:operate", Route: "selected"},                                                               // main.App.MergePR

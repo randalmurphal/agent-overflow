@@ -202,6 +202,12 @@ export interface Thread {
    */
   hasFailedTurn?: boolean;
   /**
+   * The time of the thread's newest turn error, the time hasFailedTurn
+   * compares with the read marker for an error with no turn of its own. A
+   * read carries it in the target the screen showed.
+   */
+  newestTurnErrorAt?: number;
+  /**
    * The durable half of the per-project worktree setup run this thread's
    * worktree was cut with: 'running', 'failed', or '' / undefined for
    * nothing to say. The streaming panel state is in-memory and dies with
