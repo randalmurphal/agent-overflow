@@ -8,7 +8,9 @@ import (
 
 	"agent-overflow/internal/devscan"
 	"agent-overflow/internal/previewapp"
+	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/transport"
 )
 
@@ -93,14 +95,23 @@ func TestThePreviewServiceReadsDependenciesInstalledAfterItWasBuilt(t *testing.T
 	}
 }
 
-// GetDevServers goes through the App's owners and the persisted set, and a
-// changed list is announced on its channel.
+// GetDevServers scans with the App's owners and the persisted set, and a
+// changed list is announced on its channel. The owner is a running thread
+// terminal, so an Owners dependency that dropped the App's processes fails.
 func TestGetDevServersScansTheAppsOwnersAndPublishes(t *testing.T) {
 	t.Parallel()
 	scanner := &fakeScanner{servers: []devscan.DevServer{
 		{Port: 5173, ThreadID: "thread-a", Allowed: true, Source: devscan.SourceAttributed, Listening: true},
 	}}
 	app := newPreviewTestApp(t, scanner)
+	app.terminals = terminal.NewManager(nil, nil)
+	t.Cleanup(func() { _ = app.terminals.Shutdown() })
+	term, err := app.terminals.Open("thread-a", terminal.SessionOptions{
+		Reaper: procutiltest.Reaper(), Shell: "/bin/sh", Args: []string{"-c", "sleep 30"}, Cwd: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("open terminal: %v", err)
+	}
 	var emitted []devscan.DevServerList
 	app.setTestEmitHook(func(name string, data any) {
 		if name == "devserver:list" {
@@ -114,9 +125,10 @@ func TestGetDevServersScansTheAppsOwnersAndPublishes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetDevServers: %v", err)
 	}
-	if scanner.calls != 1 || len(scanner.owners) != 0 || len(scanner.allowed) != 0 {
-		t.Fatalf("scan calls = %d owners = %v allowed = %v, want one scan of an idle App",
-			scanner.calls, scanner.owners, scanner.allowed)
+	wantOwners := []devscan.Owner{{ThreadID: "thread-a", PID: term.PID, PGID: term.PID}}
+	if scanner.calls != 1 || !slices.Equal(scanner.owners, wantOwners) || len(scanner.allowed) != 0 {
+		t.Fatalf("scan calls = %d owners = %+v allowed = %v, want one scan with owners %+v and no allowed ports",
+			scanner.calls, scanner.owners, scanner.allowed, wantOwners)
 	}
 	if len(list.Servers) != 1 || list.Servers[0].Port != 5173 {
 		t.Fatalf("servers = %+v", list.Servers)

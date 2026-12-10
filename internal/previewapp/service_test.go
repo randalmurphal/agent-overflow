@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"slices"
 	"sync"
@@ -160,10 +162,46 @@ func TestScopeScanBuildsAScopedScanner(t *testing.T) {
 			if got := svc.ScanScope(); !slices.Equal(got, tc.wantRoots) {
 				t.Fatalf("scan scope = %v, want %v", got, tc.wantRoots)
 			}
-			if _, ok := newScanner(svc.ScanScope(), false).(*devscan.Scanner); !ok {
-				t.Fatalf("an isolated production boot did not get a scoped devscan.Scanner")
-			}
 		})
+	}
+}
+
+// The scanner an isolated boot builds is confined to its scope. A page this
+// process serves on loopback is listed under the scope ScopeScan builds
+// (this process), and an empty scope sees nothing at all. Nothing outside
+// this process is dialled unless scoping is broken. Serial, because a scan
+// scoped to this process probes every listener the package's parallel tests
+// hold, and the probe budget per scan is bounded.
+func TestTheIsolatedScannerSeesOnlyItsScope(t *testing.T) {
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<!doctype html><title>page</title>"))
+	}))
+	t.Cleanup(page.Close)
+	port := page.Listener.Addr().(*net.TCPAddr).Port
+
+	scan := func(scope []int) []devscan.DevServer {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		servers, err := newScanner(scope, false).Scan(ctx, nil, nil)
+		if errors.Is(err, devscan.ErrUnsupported) {
+			t.Skipf("dev-server discovery is unsupported here: %v", err)
+		}
+		if err != nil {
+			t.Fatalf("scan scoped to %v: %v", scope, err)
+		}
+		return servers
+	}
+
+	svc := newTestService(t, nil)
+	svc.ScopeScan(nil)
+	scoped := scan(svc.ScanScope())
+	if !slices.ContainsFunc(scoped, func(row devscan.DevServer) bool { return row.Port == port }) {
+		t.Fatalf("a scan scoped to this process did not list its page on port %d: %+v", port, scoped)
+	}
+	if empty := scan([]int{}); len(empty) != 0 {
+		t.Fatalf("a scan with an empty scope listed %+v, want nothing", empty)
 	}
 }
 
