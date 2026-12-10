@@ -144,7 +144,7 @@ func (e *env) dbPath() (string, error) {
 //
 // Without the flag this command asks a HARNESS instance where its store
 // is, and a harness boot has already refused to run against the OS config
-// root (main_harness.go's refuseRealDataDir). `--file` skips both, so
+// root (internal/boot/harness.go's refuseRealDataDir). `--file` skips both, so
 // `ao-harness db --file ~/.config/agent-overflow/agent-overflow.db
 // 'SELECT * FROM items'` reads the developer's real threads through a
 // tool whose whole contract is "this only ever touches a test instance".

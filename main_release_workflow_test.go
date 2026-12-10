@@ -108,23 +108,8 @@ func TestDarwinReleasePackagingPreservesFrameworkLinks(t *testing.T) {
 // The hello frame advertises the embedded shell build, so a file the parser
 // refuses would silently stop every phone from being offered its APK.
 func TestAndroidShellBuildMeetsBundleFloor(t *testing.T) {
-	build, err := bundle.ParseShellBuild(shellBuildText)
-	if err != nil {
+	if _, err := bundle.ParseShellBuild(shellBuildText); err != nil {
 		t.Fatal(err)
-	}
-	if embeddedShellBuild() != build {
-		t.Fatalf("embeddedShellBuild() = %d, want %d", embeddedShellBuild(), build)
-	}
-}
-
-// The phone's APK updater downloads only from the GitHub releases, so a
-// build fed by a GitLab release project advertises no APK build.
-func TestAdvertisedShellBuildOnlyForTheGitHubFeed(t *testing.T) {
-	if got := advertisedShellBuild(false); got != embeddedShellBuild() || got == 0 {
-		t.Fatalf("advertisedShellBuild(GitHub feed) = %d, want %d", got, embeddedShellBuild())
-	}
-	if got := advertisedShellBuild(true); got != 0 {
-		t.Fatalf("advertisedShellBuild(GitLab feed) = %d, want 0", got)
 	}
 }
 

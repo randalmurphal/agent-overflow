@@ -1,12 +1,16 @@
 # Go packages
 
-All non-main Go packages live under `internal/`. Root `main*.go` and
-`service.go` own executable dispatch, embedded assets and platform bootstrap.
+All non-main Go packages live under `internal/`. The root package holds only
+what must be `package main`: the embedded assets, the `-ldflags -X main.*`
+values and the `main.App` Wails wrapper (`service*.go`). `boot/` owns
+executable dispatch, the boot modes and platform bootstrap; treecheck treats
+it as a process root.
 
 ## Find the owner
 
 | Change | Start here |
 |---|---|
+| Executable dispatch and boot modes: desktop, `serve`, `--harness`, `--soak`, in-app update | `boot/` (package comment) |
 | Wails methods, dependency wiring, application lifecycle | [app/](app/AGENTS.md) |
 | Provider processes and wire parsing | [provider/](provider/AGENTS.md) |
 | Live session admission and retention | [sessionruntime/](sessionruntime/AGENTS.md) |
@@ -71,7 +75,9 @@ routes responsibilities; it is not a duplicate package or symbol catalog.
 ## Tests and references
 
 Put unit and protocol integration tests beside their owner. Tests of app
-composition belong in `app`; executable bootstrap tests stay at the root.
+composition belong in `app`; executable bootstrap tests belong in `boot`. Root
+tests cover the embed, the `main.App` wrapper and the release and packaging
+scripts.
 Store-backed fixtures can use `store/storetest` to clone a migrated fixture. Read [conventions](../docs/architecture/conventions.md#tests) when
 adding asynchronous tests or shared fixtures.
 

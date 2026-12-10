@@ -539,8 +539,8 @@ internal/provider/claudetui/
   *_test.go         reconstruct parity, hook-map, classify, launch-flag tests
 ```
 
-The relay subcommand lives at the repo root alongside the other hidden
-subcommands: `agent-overflow __claude-hook` reads stdin, posts to
+The relay subcommand is dispatched by `internal/boot` alongside the other
+hidden subcommands: `agent-overflow __claude-hook` reads stdin, posts to
 `AO_CLAUDE_HOOK_URL` with `AO_CLAUDE_HOOK_TOKEN`, blocks only for AskUserQuestion.
 
 Registration (the seam already anticipates a third provider:

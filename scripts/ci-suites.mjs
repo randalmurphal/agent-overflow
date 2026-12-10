@@ -104,11 +104,11 @@ const reads = {
 
 // upgradeLineage matches what the upgrade lineage check can break on: the
 // store; the launcher's update commands the check migrates through
-// (main_update*.go, __update-snapshot and __update-trial-run) and the
+// (internal/boot/update*.go, __update-snapshot and __update-trial-run) and the
 // reports they write (internal/supervise); the check, its corpus and its
 // update driver (e2e/tests/update-launcher-helpers.ts); and the version
 // bump.
-const upgradeLineage = /^(internal\/store\/|internal\/supervise\/|main_update[^/]*\.go$|e2e\/tests\/upgrade-corpus|e2e\/tests\/update-launcher-helpers\.ts$|scripts\/release-upgrade-check\.sh$|build\/config\.yml$|frontend\/package\.json$)/;
+const upgradeLineage = /^(internal\/store\/|internal\/supervise\/|internal\/boot\/update[^/]*\.go$|e2e\/tests\/upgrade-corpus|e2e\/tests\/update-launcher-helpers\.ts$|scripts\/release-upgrade-check\.sh$|build\/config\.yml$|frontend\/package\.json$)/;
 
 export function suites(paths, harnessPackages) {
   const classes = new Set(paths.map(path => classify(path, harnessPackages)));

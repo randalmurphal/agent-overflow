@@ -79,7 +79,7 @@ tasks:
 
       Built with `-tags nogui` so the Wails desktop code (runDesktop,
       runClient, the *application.App save-file dialog) is compiled out
-      via the matching //go:build !nogui guards in main_desktop.go and
+      via the matching //go:build !nogui guards in internal/boot/desktop.go and
       app_desktop.go. With Wails excluded, no GTK/WebKit runtime is
       linked — this is what fixes "error while loading shared
       libraries: libwebkit2gtk-4.1.so.0" on fresh Ubuntu installs.

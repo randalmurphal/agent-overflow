@@ -58,11 +58,11 @@ test('a path no class matches runs everything', () => {
 
 test('the upgrade lineage check runs for the store, its corpus, the check and the version', () => {
   for (const path of ['internal/store/migrations.go', 'e2e/tests/upgrade-corpus-config.ts', 'scripts/release-upgrade-check.sh',
-    'build/config.yml', 'frontend/package.json', 'main_update.go', 'main_update_apply.go', 'internal/supervise/events.go',
+    'build/config.yml', 'frontend/package.json', 'internal/boot/update.go', 'internal/boot/update_apply.go', 'internal/supervise/events.go',
     'e2e/tests/update-launcher-helpers.ts']) {
     assert.equal(run([path])['upgrade-lineage'], true, path);
   }
-  for (const path of ['internal/storex/x.go', 'e2e/tests/pane-find.spec.ts', 'frontend/package-lock.json', 'main_updatex/x.go', 'main.go']) {
+  for (const path of ['internal/storex/x.go', 'e2e/tests/pane-find.spec.ts', 'frontend/package-lock.json', 'internal/boot/updatex/x.go', 'internal/boot/boot.go', 'main_update.go', 'main.go']) {
     assert.equal(run([path])['upgrade-lineage'], false, path);
   }
 });
@@ -108,7 +108,7 @@ test('each path that can change the shard plan spec runs it', () => {
 
 test('each path outside frontend/ and the other specs runs the upgrade-corpus specs', () => {
   for (const spec of [recovery, coverage]) {
-    for (const path of [spec, 'internal/store/migrations.go', 'internal/app/app.go', 'main_update.go', 'internal/store/store_test.go', 'go.sum',
+    for (const path of [spec, 'internal/store/migrations.go', 'internal/app/app.go', 'internal/boot/update.go', 'internal/store/store_test.go', 'go.sum',
       'internal/harness/scenario/library/x.json', 'build/config.yml', 'e2e/tests/upgrade-corpus-config.ts', 'e2e/tests/update-launcher-helpers.ts',
       'e2e/tests/fixtures.ts', 'e2e/src/harness.ts', 'e2e/package.json', 'e2e/tests/upgrade-corpus.manual.spec.ts', 'Makefile']) {
       assert.ok(!skipped(['frontend/src/lib/x.ts', path]).includes(spec), `${spec}: ${path}`);

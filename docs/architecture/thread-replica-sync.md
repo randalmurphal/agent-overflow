@@ -751,7 +751,7 @@ from §6.0).
 IndexedDB is origin-scoped, and today the embedded webview's origin
 changes every launch because the transport binds an ephemeral port.
 That is the same churn that already forced `ui_state` server-side and
-resets localStorage (see `ensureClientID`'s comment in `main.go`). Without a
+resets localStorage (see `ensureClientID`'s comment in `internal/boot/boot.go`). Without a
 fix the desktop replica would be empty on every boot, which is the
 exact case this design targets.
 

@@ -61,7 +61,7 @@ const (
 	// "pairing-probe=250ms,watermark=500ms". Test isolation only: honored
 	// solely by a harness boot, which refuses to start on an unknown name,
 	// a duration that is not positive, or one the timer's destination
-	// cannot hold exactly (main_harness.go harnessTimers).
+	// cannot hold exactly (internal/boot/harness.go harnessTimers).
 	HarnessTiming = "AO_HARNESS_TIMING"
 )
 

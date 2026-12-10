@@ -114,7 +114,8 @@ const (
 var ErrNotSupported = errors.New("wsllauncher: only available on Windows")
 
 // Bootstrap is what the WSL backend writes back to the launcher.
-// Mirrors the JSON the Linux main.go emits when --print-url-fd is set.
+// Mirrors the JSON the Linux backend emits when --print-url-fd is set
+// (internal/boot writeBootstrap).
 type Bootstrap struct {
 	Port int `json:"port"`
 	// Token is the backend's session credential, for the launcher's own
@@ -135,7 +136,7 @@ type Bootstrap struct {
 	// backend's transport.PageURLPath route for a fresh one.
 	PageURL string `json:"pageUrl"`
 	// ClientID is the backend installation's durable UI-state client
-	// identity (main.go ensureClientID). It already rides PageURL as
+	// identity (internal/boot ensureClientID). It already rides PageURL as
 	// ?cid=; it stays here for the launcher's diagnostics.
 	ClientID   string `json:"clientId"`
 	PageMarker string `json:"pageMarker"`

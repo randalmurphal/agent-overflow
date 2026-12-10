@@ -1130,7 +1130,7 @@ bug: one spawn defect killed all endpoint advertisement).
 ### Stable endpoint
 
 The pick-random-once-then-persist half already shipped
-(`main_transport_port.go`: `transport-port.json` pin next to
+(`internal/boot/transport_port.go`: `transport-port.json` pin next to
 `client-id.json`, engages only when no explicit `--listen` port is
 given, falls back to ephemeral and re-pins if the pinned port is
 taken, `--reset-transport-port` to clear). What remains is the
@@ -1195,7 +1195,7 @@ cleartext half and `network.Settings.URL` stays `http://`.
 mint (ECDSA P-256, PKCS#8 0600), per-request JWS proofs matching
 `deviceproof.go`, pairing-link decode (URL, `#pair=` fragment, or bare
 payload), redemption + terminal verification-number ceremony
-(`main_connect.go`; the number is in the `/auth/pair` RESPONSE, derived
+(`internal/boot/connect.go`; the number is in the `/auth/pair` RESPONSE, derived
 from the key the device just proved), activation polling via ticket
 mints, rotating session store (single-flight, which for the browser
 client spans browsing contexts through `renewalLease.ts`;
@@ -1783,7 +1783,7 @@ Ordering rules that are the mechanism: preflight
 durable; commit written durably BEFORE the commit frame; the trial
 attempt counted durably BEFORE the spawn (TrialAttemptLimit=2 — an
 unbounded retry would brick an unattended host, an addition over
-t3code, which has no bound). The child half: `main_serve_supervisor.go`
+t3code, which has no bound). The child half: `internal/boot/serve_supervisor.go`
 reads the opening frame synchronously before the App exists, because
 the frame decides whether the App boots with its activation gate
 closed; `finishServeSupervision` runs on its own goroutine so the

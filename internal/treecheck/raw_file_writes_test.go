@@ -23,6 +23,7 @@ var rawFileWriteSites = map[rawFileWriteSite]struct {
 	count  int
 	reason string
 }{
+	{"internal/boot/harness.go", "isolateHarnessHome"}:                        {1, "the harness home's git identity, written once into a temporary home"},
 	{"internal/browser/fake_downloads.go", "fakeProfile.download"}:            {2, "the fake engine's synthetic download bytes"},
 	{"internal/compare/prepare_assets.go", "writeManifest"}:                   {1, "the manifest in a comparison run's scratch capsule"},
 	{"internal/compare/prepare_capture.go", "collectEvents"}:                  {2, "a comparison run's scratch event stream"},

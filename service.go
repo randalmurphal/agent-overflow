@@ -8,7 +8,3 @@ import appservice "agent-overflow/internal/app"
 type App struct {
 	*appservice.App
 }
-
-func NewApp() *App {
-	return &App{App: appservice.NewAppWithVersion(version)}
-}
