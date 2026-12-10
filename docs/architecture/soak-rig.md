@@ -51,7 +51,7 @@ log announces it loudly. Unset it for any run whose numbers matter.
 ### Provider isolation: it is the harness's, not a copy of it
 
 The soak backend boots through **`prepareHarness`** and
-**`newIsolatedProviderApp`** (`main_harness.go:118`), the same
+**`newIsolatedProviderApp`** (`internal/boot/harness.go`), the same
 constructor `--harness` uses. That function is the single place the
 isolation pins are applied:
 
@@ -65,7 +65,7 @@ isolation pins are applied:
 | `isolatedWorkspaceRoot` | no project path or session cwd outside the data root, so a mock scenario cannot write into a real checkout |
 | `scanScope` | dev-server discovery probes only listeners in the backend's own process tree and under any `--scan-scope-pid`; the Windows launcher passes none, so a launcher-hosted instance sees only its own tree |
 
-`TestMockedBootModesShareOneIsolationHelper` (`main_soak_test.go`)
+`TestMockedBootModesShareOneIsolationHelper` (`internal/boot/soak_test.go`)
 scans the repo-root Go sources and fails if any of those pins is
 assigned outside `internal/app/bootstrap.go`. That is the enforcement the
 CLAUDE.md invariant asks for: a future mocked boot mode gets all of them
@@ -73,9 +73,9 @@ or it does not compile past the test. A partial set is the shape that
 burned a real login (2026-07-29, 2026-08-03) and wrote a scenario fixture
 into a real repository (2026-09-17).
 
-`--data-dir` defaults to `~/.agent-overflow-soak` (`main_soak.go:69`)
+`--data-dir` defaults to `~/.agent-overflow-soak` (`internal/boot/soak.go`)
 and is refused if it resolves to the OS config root or the real app data
-dir, or if any of its directories is a symlink (`main_harness.go:215`,
+dir, or if any of its directories is a symlink (`internal/boot/harness.go`,
 `:230`). HOME and `%USERPROFILE%` point at `<dataRoot>/home`, so
 `~/.claude` and `~/.codex` scans are soak-local.
 
@@ -99,7 +99,7 @@ A soak launched from the dev build is `soak`, never `dev`.
 | window placement | `window.json` | `window-soak.json` | `cmd/agent-overflow-windows/windowstate.go:31` |
 | CDP port | dev `9223` | `9224` | `internal/appidentity/profile.go:100` |
 | Wails log level | dev info / prod warn | **debug** | `cmd/agent-overflow-windows/main.go:1527` |
-| backend data dir | real config root | `~/.agent-overflow-soak` | `main_soak.go:69` |
+| backend data dir | real config root | `~/.agent-overflow-soak` | `internal/boot/soak.go` |
 | `wsl.json` writes | persisted | **refused** | `cmd/agent-overflow-windows/main.go:1010` |
 
 Why one axis and not three flags: a soak that shared *any single one* of
@@ -130,7 +130,7 @@ launch it through Windows. The soak leg adds two things:
    `~/.local/share/agent-overflow/soak/bin/`.
    The WSL payload installs the backend beside them as `agent-overflow`
    and `resolveMockProvider` and `resolveMockForge` look *beside the
-   running executable* (`main_harness.go`), so that is where the mocks
+   running executable* (`internal/boot/harness.go`), so that is where the mocks
    have to be. The harness
    and perf profiles use their own corresponding directories; none
    replaces the installed developer binary at `~/.local/bin/agent-overflow`.
@@ -200,7 +200,7 @@ letting each turn end and restart.
 **Tuning without a rebuild**: drop an edited copy of the scenario at
 `~/.agent-overflow-soak/soak-scenario.json` and restart. It replaces the
 embedded one and is validated at boot (`installSoakScenario`,
-`main_soak.go:175`). A bad edit fails in `launcher-soak.log`, not as
+`internal/boot/soak.go`). A bad edit fails in `launcher-soak.log`, not as
 frames that never arrive.
 
 **Tool ids must be unique across boots.** The soak data dir persists,

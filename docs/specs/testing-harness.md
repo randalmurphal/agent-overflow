@@ -14,7 +14,7 @@ changes.
 ## What already exists (do not rebuild)
 
 - **Isolation core**: `prepareHarness` + `newIsolatedProviderApp`
-  (main_harness.go): data-dir refusals, HOME redirect, the four provider
+  (internal/boot/harness.go): data-dir refusals, HOME redirect, the four provider
   pins, settings seed. Enforced by `TestMockedBootModesShareOneIsolationHelper`.
 - **Harness RPC receiver** (app_harness*.go): info, seed, reset,
   scenarios, mock drive, record/replay, thread-row escape hatch.
@@ -539,7 +539,7 @@ backend side. `kill -USR1` (goroutine dump) and the pprof listener
   display); a `windowed.manual.spec` + `make harness-window` cover them
   where a display exists.
 - `AO_HARNESS_OLDER_COMPUTER=1` boots a computer that answers as one on
-  v0.0.19 (`olderComputerSurface` in `main_harness.go`): the App methods
+  v0.0.19 (`olderComputerSurface` in `internal/boot/harness.go`): the App methods
   added since, this build's less those frozen from the tag in
   `internal/olderrelease` (`make older-release TAG=<tag>` writes them),
   answer `method_not_found`, `ArchiveThread` and `DeleteThread`

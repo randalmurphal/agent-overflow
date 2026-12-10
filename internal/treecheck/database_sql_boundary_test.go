@@ -46,8 +46,8 @@ var sqlOwnerPackages = []string{
 // not expose. Their tests may import it but still check not-found errors
 // with store.ErrNotFound.
 var sqlFixturePackages = []string{
-	".",
 	"internal/app",
+	"internal/boot",
 	"internal/codexthread",
 	"internal/identity",
 	"internal/sessionimport",

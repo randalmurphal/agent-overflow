@@ -187,7 +187,7 @@ func TestDBConnectionCannotWrite(t *testing.T) {
 }
 
 // `--file` is the one door around instance resolution, and the harness
-// boot's own refusal (main_harness.go) never sees it. Without this check
+// boot's own refusal (internal/boot/harness.go) never sees it. Without this check
 // `ao-harness db --file ~/.config/agent-overflow/agent-overflow.db` reads
 // the developer's real threads through a tool whose contract is "test
 // instances only".

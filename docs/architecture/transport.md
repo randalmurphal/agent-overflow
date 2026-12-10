@@ -13,7 +13,7 @@ The webview origin includes the port, so changing an ephemeral port discards
 origin-scoped browser storage and changes the page-cookie name. Port stability
 is persistence, not access control.
 
-`main_transport_port.go` owns the per-install pin in
+`internal/boot/transport_port.go` owns the per-install pin in
 `transport-port.json`; transport receives the selected port in `Config.Port`.
 Resolution order is:
 

@@ -20,7 +20,7 @@ API, so the refusal does not depend on a caller.
 | Listeners | `transport.bindListener`, `ListenTCP`, `ServeAuxiliary`, `PreviewLANSource` | The main bind and auxiliary listeners (the local `::1` one included) must be loopback, both as requested and as the kernel reports them; LAN preview listeners are refused |
 | Outbound peer connections | `deviceclient.NewPinnedTransport` | Dials are refused |
 | Settings | `settings.validateNetwork`, `sanitizeNetwork` | Remote network fields are refused on write and ignored on load; the listen port remains |
-| Executable | `refuseRemoteBoot` in `main_buildvariant.go`, `internal/aocli` | `serve`, `--supervise`, `--connect`, `--frontend`, non-loopback `--listen` and the `remote`, `pair` and `service` commands are refused |
+| Executable | `refuseRemoteBoot` in `internal/boot/buildvariant.go`, `internal/aocli` | `serve`, `--supervise`, `--connect`, `--frontend`, non-loopback `--listen` and the `remote`, `pair` and `service` commands are refused |
 | Windows launcher | `nativenetwork.Run` | The LAN bridge never starts |
 | Agent tools | `remoteMCPEnabled` | `ao-remote-tools` is never offered |
 | UI | `<meta name="ao-remote-access" content="off">` in the served entry shell, read by `frontend/src/lib/transport/buildVariant.ts` | Remote settings pages, fields and actions are hidden before first paint, and the remote-only client machinery does not start |

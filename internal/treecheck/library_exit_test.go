@@ -12,6 +12,8 @@ import (
 // libraryExitCheck forbids os.Exit in non-main production packages outside
 // internal/testutil. Calling os.Exit from library code skips defers and
 // App.Shutdown, stranding child processes and unflushed SQLite state.
+// internal/boot is the executable's dispatch and boot modes, run from main,
+// and exits as main does.
 func libraryExitCheck() goFileCheck {
 	var offenders []string
 	var mainExits int
@@ -38,7 +40,7 @@ func libraryExitCheck() goFileCheck {
 				if !ok || ident.Name != osAlias {
 					return true
 				}
-				if file.Name.Name == "main" {
+				if file.Name.Name == "main" || strings.HasPrefix(path, "internal/boot/") {
 					mainExits++
 					return true
 				}

@@ -13,7 +13,8 @@ import (
 // contextRoots are the process entry points, which start the contexts the
 // rest of the tree receives and so may call context.Background freely.
 var contextRoots = []struct{ pattern, why string }{
-	{"main*.go", "the agent-overflow executable's dispatch and boot"},
+	{"main*.go", "the agent-overflow executable's entry point"},
+	{"internal/boot/*.go", "the agent-overflow executable's dispatch and boot modes, run from main"},
 	{"cmd/*/main*.go", "each helper command's entry point"},
 	{"cmd/ao-harness/cmd_*.go", "the harness CLI's subcommands, each run from main"},
 	{"internal/aocli/*.go", "CLI subcommands the executable dispatches to before any App exists"},

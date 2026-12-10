@@ -41,7 +41,7 @@ bin/agent-overflow --harness --data-dir <scratch> [--mock-provider <path>] [--mo
 
 The harness surface exists only on the two isolated boot paths: the
 `Harness` RPC receiver is registered on the transport by `--harness`
-(`main_harness.go`) and by `--soak` (`main_soak.go`), both through
+(`internal/boot/harness.go`) and by `--soak` (`internal/boot/soak.go`), both through
 `bootTransportOptions.HarnessReceiver`, so no other mode has these
 methods on the wire at all.
 
@@ -898,7 +898,7 @@ question is "what is on screen". The bridge answers the second question
 in text.
 
 `/bootstrap.json` carries `harness: true` in `--harness` / `--soak`
-boots (`internal/transport/server.go`, set where `main.go` registers the
+boots (`internal/transport/server.go`, set where `internal/boot/boot.go` registers the
 `Harness` receiver: one flag, two surfaces, no way to have one without
 the other). The SPA reads it in `lib/transport/harnessMode.ts` and
 `lib/stores/harnessBridge.ts` arms on it, LAZILY and in two steps: the flag

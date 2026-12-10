@@ -56,7 +56,7 @@ func ListDistros(ctx context.Context) ([]Distro, error) {
 
 // Launch errors out on non-Windows hosts. The Linux/macOS desktop
 // build never spawns a WSL backend — it runs the Linux binary
-// directly via main.go's existing path.
+// directly through internal/boot's desktop path.
 func Launch(ctx context.Context, opts LaunchOptions) (*Launcher, *Bootstrap, error) {
 	_ = ctx
 	_ = opts

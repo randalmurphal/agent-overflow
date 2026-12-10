@@ -171,7 +171,7 @@ endif
 # binary on the same macOS deployment target, avoiding noisy linker warnings.
 #
 # The second pass compiles the `nogui` half. That tag selects a whole
-# alternative file set (`main_nogui.go`, `internal/app/app_startup.go`'s
+# alternative file set (`internal/boot/nogui.go`, `internal/app/app_startup.go`'s
 # windowless branch, and every `!nogui` desktop file's absence), and TWO
 # shipping artifacts are built with it: the Windows launcher's WSL payload and
 # the headless Linux binary serve mode runs on. Nothing else in the default

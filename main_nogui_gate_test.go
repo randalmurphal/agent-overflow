@@ -9,8 +9,9 @@ import (
 )
 
 // The `nogui` tag selects a whole alternative file set — this package's
-// main_nogui.go instead of main_desktop.go, internal/app's windowless startup
-// branch, and the absence of every !nogui desktop file. Two SHIPPING artifacts
+// service_nogui.go, internal/boot/nogui.go instead of internal/boot/desktop.go,
+// internal/app's windowless startup branch, and the absence of every !nogui
+// desktop file. Two SHIPPING artifacts
 // are built with it: the Windows launcher's WSL payload
 // (build/windows/Taskfile.yml) and the headless Linux binary serve mode runs
 // on (scripts/build-release.sh).

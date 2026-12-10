@@ -875,7 +875,7 @@ func (a *launcherApp) launchAndShow(distro string, transient, retryMigration boo
 
 // resetTransportPortArg is the backend flag that discards this
 // install's pinned listen port before binding (the backend declares the
-// same name from wsllauncher and acts on it in main_transport_port.go).
+// same name from wsllauncher and acts on it in internal/boot/transport_port.go).
 // It rides the child's argv rather than an env var deliberately: WSLENV
 // passthrough is for diagnostics, and anything load-bearing across the
 // WSL boundary belongs in explicit launch args
