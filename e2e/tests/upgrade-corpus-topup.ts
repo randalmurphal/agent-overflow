@@ -158,7 +158,6 @@ export async function topUp(harness: HarnessApp, version: string): Promise<TopUp
     await harness.rpc('SetThreadGroup', [scenarioThreads['codex-basic'], scenarioThreads['codex-approval']], group.id);
     await harness.rpc('ArchiveThread', scenarioThreads['session-death']);
     await harness.rpc('RenameThread', scenarioThreads['usage-limit-claude'], `Top-up v${version}: renamed after its usage limit`);
-    await harness.rpc('SetChatBarFavorite', { kind: 'model', provider: 'claude', value: MODEL.claude, label: 'Opus' }, true);
     // Two assistants made by New Assistant, one serving every project and
     // one moved to a new thread by New Thread, Same Assistant, which leaves
     // a past thread. Each opening and handoff message takes a turn. A new

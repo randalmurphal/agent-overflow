@@ -43,16 +43,20 @@ type Digest struct {
 	WhatItNeeds  string `json:"whatItNeeds"`
 }
 
+// DispositionReceipt records what a disposition did. WorktreesRemoved counts
+// the checkouts the landing's `cleanup: auto` removed; a `cleanup: manual`
+// run removes none, so it stays zero and the receipt claims no cleanup.
 type DispositionReceipt struct {
-	Action        string         `json:"action"`
-	Mode          string         `json:"mode,omitempty"`
-	SHA           string         `json:"sha,omitempty"`
-	PRRef         string         `json:"prRef,omitempty"`
-	Base          string         `json:"base,omitempty"`
-	CleanupFailed bool           `json:"cleanupFailed,omitempty"`
-	Discarded     *DiscardResult `json:"discarded,omitempty"`
-	Policy        string         `json:"policy"`
-	At            int64          `json:"at"`
+	Action           string         `json:"action"`
+	Mode             string         `json:"mode,omitempty"`
+	SHA              string         `json:"sha,omitempty"`
+	PRRef            string         `json:"prRef,omitempty"`
+	Base             string         `json:"base,omitempty"`
+	CleanupFailed    bool           `json:"cleanupFailed,omitempty"`
+	WorktreesRemoved int            `json:"worktreesRemoved,omitempty"`
+	Discarded        *DiscardResult `json:"discarded,omitempty"`
+	Policy           string         `json:"policy"`
+	At               int64          `json:"at"`
 }
 
 type DiscardWorktree struct {

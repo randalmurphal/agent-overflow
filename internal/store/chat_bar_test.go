@@ -4,109 +4,29 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"fmt"
 	"testing"
 )
 
-func TestChatBarFavoritesRoundTripAndDedupe(t *testing.T) {
+func TestListChatBarFavoritesReadsTheLegacyStarsNewestFirst(t *testing.T) {
 	s := newTestStore(t)
-
-	if err := s.AddChatBarFavorite(ChatBarFavorite{
-		Kind:      "model",
-		Provider:  "claude",
-		Value:     "claude-opus-4-7",
-		Label:     "Claude Opus 4.7",
-		CreatedAt: 100,
-	}); err != nil {
-		t.Fatalf("AddChatBarFavorite(model): %v", err)
-	}
-	if err := s.AddChatBarFavorite(ChatBarFavorite{
-		Kind:      "model",
-		Provider:  "codex",
-		Value:     "gpt-5.4",
-		Label:     "GPT-5.4",
-		CreatedAt: 200,
-	}); err != nil {
-		t.Fatalf("AddChatBarFavorite(codex model): %v", err)
-	}
-	if err := s.AddChatBarFavorite(ChatBarFavorite{
-		Kind:      "model",
-		Provider:  "claude",
-		Value:     "claude-opus-4-7",
-		Label:     "Opus",
-		CreatedAt: 300,
-	}); err != nil {
-		t.Fatalf("AddChatBarFavorite(model duplicate): %v", err)
+	for _, fav := range []ChatBarFavorite{
+		{Kind: "model", Provider: "claude", Value: "claude-opus-4-7", Label: "Opus", CreatedAt: 100},
+		{Kind: "model", Provider: "codex", Value: "gpt-5.4", Label: "GPT-5.4", CreatedAt: 200},
+	} {
+		if _, err := s.db.Exec(
+			`INSERT INTO chat_bar_favorites (kind, provider, value, label, created_at) VALUES (?, ?, ?, ?, ?)`,
+			fav.Kind, fav.Provider, fav.Value, fav.Label, fav.CreatedAt,
+		); err != nil {
+			t.Fatalf("seed %s: %v", fav.Value, err)
+		}
 	}
 
 	favorites, err := s.ListChatBarFavorites()
 	if err != nil {
 		t.Fatalf("ListChatBarFavorites: %v", err)
 	}
-	if len(favorites) != 2 {
-		t.Fatalf("favorites len = %d, want 2: %#v", len(favorites), favorites)
-	}
-	if favorites[0].Provider != "codex" || favorites[0].Value != "gpt-5.4" {
-		t.Fatalf("first favorite = %#v, want newest codex model", favorites[0])
-	}
-	if favorites[1].Label != "Opus" {
-		t.Fatalf("duplicate did not refresh label: %#v", favorites[1])
-	}
-	if favorites[1].CreatedAt != 100 {
-		t.Fatalf("duplicate changed createdAt = %d, want 100", favorites[1].CreatedAt)
-	}
-
-	if err := s.RemoveChatBarFavorite("model", "claude", "claude-opus-4-7"); err != nil {
-		t.Fatalf("RemoveChatBarFavorite: %v", err)
-	}
-	favorites, err = s.ListChatBarFavorites()
-	if err != nil {
-		t.Fatalf("ListChatBarFavorites after remove: %v", err)
-	}
-	if len(favorites) != 1 || favorites[0].Value != "gpt-5.4" {
-		t.Fatalf("favorites after remove = %#v, want only the codex model", favorites)
-	}
-}
-
-func TestChatBarFavoritesValidationAndCap(t *testing.T) {
-	s := newTestStore(t)
-
-	if err := s.AddChatBarFavorite(ChatBarFavorite{
-		Kind:  "model",
-		Value: "missing-provider",
-	}); !errors.Is(err, ErrInvalidProvider) {
-		t.Fatalf("AddChatBarFavorite missing provider error = %v, want ErrInvalidProvider", err)
-	}
-	if err := s.AddChatBarFavorite(ChatBarFavorite{
-		Kind:     "skill",
-		Provider: "claude",
-		Value:    "skill-1",
-	}); err == nil {
-		t.Fatal("AddChatBarFavorite accepted a kind other than model")
-	}
-
-	for i := 0; i < maxChatBarFavorites+5; i++ {
-		if err := s.AddChatBarFavorite(ChatBarFavorite{
-			Kind:      "model",
-			Provider:  "codex",
-			Value:     fmt.Sprintf("gpt-%02d", i),
-			Label:     fmt.Sprintf("GPT %02d", i),
-			CreatedAt: int64(1000 + i),
-		}); err != nil {
-			t.Fatalf("AddChatBarFavorite cap row %d: %v", i, err)
-		}
-	}
-	favorites, err := s.ListChatBarFavorites()
-	if err != nil {
-		t.Fatalf("ListChatBarFavorites: %v", err)
-	}
-	if len(favorites) != maxChatBarFavorites {
-		t.Fatalf("favorites len = %d, want cap %d", len(favorites), maxChatBarFavorites)
-	}
-	for _, fav := range favorites {
-		if fav.Value == "gpt-00" {
-			t.Fatalf("oldest favorite survived cap trim: %#v", favorites)
-		}
+	if len(favorites) != 2 || favorites[0].Value != "gpt-5.4" || favorites[1].Label != "Opus" || favorites[1].CreatedAt != 100 {
+		t.Fatalf("favorites = %#v, want the codex star first, then Opus", favorites)
 	}
 }
 

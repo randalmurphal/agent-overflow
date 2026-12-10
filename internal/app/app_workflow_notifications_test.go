@@ -309,7 +309,7 @@ func TestWorkflowDigestAsyncFailureAndStaleResultKeepTemplate(t *testing.T) {
 // taken, and the run's bound thread hears about it without anything parking.
 
 func (h *wakeHarness) notify(event engine.NotifyEvent) {
-	h.app.afterWorkflowEngineEvent(engine.GateNotifyChannel.With(event))
+	h.app.workflowApplication().GateNotified(event)
 	h.drain()
 }
 

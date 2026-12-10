@@ -33,7 +33,6 @@ func TestThreadTicketMethodsCarryTheirScopeAndRoute(t *testing.T) {
 	}{
 		"SetThreadTicket":   {transport.ScopeThreadsOperate, transport.RouteThread},
 		"ClearThreadTicket": {transport.ScopeThreadsOperate, transport.RouteThread},
-		"ThreadsForTicket":  {transport.ScopeThreadsRead, transport.RouteSelected},
 	} {
 		i := slices.IndexFunc(transport.GeneratedMethods, func(m transport.MethodMeta) bool { return m.Name == name })
 		if i < 0 {
@@ -119,12 +118,6 @@ func TestThreadTicketMethodsLinkListAndClear(t *testing.T) {
 	f.threadFrame(t, "t1", "for the link", func(r store.Thread) bool { return r.TicketLink != nil && *r.TicketLink == *link })
 	f.a.threadLinkAnnounces.Wait()
 	f.noThreadFrame(t, "t1", "the link's second announce")
-	if rows, err := f.a.ThreadsForTicket(ctx, ticket); err != nil || len(rows) != 1 || rows[0].ID != "t1" {
-		t.Fatalf("ThreadsForTicket = %+v, %v", rows, err)
-	}
-	if _, err := f.a.ThreadsForTicket(ctx, ThreadTicketRef{Kind: "tempo", Site: "s", IssueID: "1"}); !hasCode(err, "thread_ticket_invalid") {
-		t.Fatalf("ThreadsForTicket of a Tempo ticket = %v", err)
-	}
 
 	missing := ticket
 	missing.IssueID = "99999"

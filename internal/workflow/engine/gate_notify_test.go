@@ -8,15 +8,15 @@ import (
 )
 
 // The engine half of a progress wake (K1): a gate takes a `notify:`-decorated
-// route, the run continues exactly as it would have, and one event says so.
+// route, the run continues exactly as it would have, and one GateNotified
+// call says so.
 
 func (f *fakeEmitter) notifyEvents(itemID string) []NotifyEvent {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var result []NotifyEvent
-	for _, event := range f.events {
-		notify, ok := event.payload.(NotifyEvent)
-		if event.name == "workflow:gate-notify" && ok && notify.ItemID == itemID {
+	for _, notify := range f.notifications {
+		if notify.ItemID == itemID {
 			result = append(result, notify)
 		}
 	}

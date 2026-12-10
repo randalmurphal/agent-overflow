@@ -1146,23 +1146,6 @@ var channelPolicies = []ChannelPolicy{
 			"reloading while both happened.",
 	},
 	{
-		Channel:   eventchan.ChatBarFavorites,
-		Audience:  AudienceAny,
-		Retention: RetentionLatestOnly,
-		Scope:     ScopeSettingsRead,
-		Why: "The whole starred model list, byte-identical to " +
-			"what ListChatBarFavorites answers and what SetChatBarFavorite " +
-			"already returned to the client that wrote it. Scope " +
-			"settings:read because that read is settings:read: the list is " +
-			"a preference, and the push and the pull are refused to the " +
-			"same callers. Audience any — it is app state a second device " +
-			"renders in every model menu it opens, and withholding it only " +
-			"left that device starring into a list it could already read. " +
-			"Latest-only, and the membership rule holds: the channel is " +
-			"unkeyed and each frame REPLACES the list, so N retained " +
-			"frames are N stale copies of one answer.",
-	},
-	{
 		Channel:   eventchan.ChatBarNewThreadDefaults,
 		Audience:  AudienceAny,
 		Retention: RetentionDefault,
@@ -1771,17 +1754,6 @@ var channelPolicies = []ChannelPolicy{
 			"posture that absolute workspace paths already reach remote " +
 			"peers (thread:updated). Every frame is a distinct toast " +
 			"(client dedups over an LRU): never latest-only.",
-	},
-	{
-		Channel:   eventchan.WorkflowGateNotify,
-		Audience:  AudienceAny,
-		Retention: RetentionDefault,
-		Scope:     ScopeThreadsRead,
-		Why: "Workflow-authored ids and enums only; the one surface that " +
-			"reports a gate crossing without a park, so each frame is a " +
-			"distinct crossing and the ring must hold them all — never " +
-			"latest-only. (No frontend subscriber today; workflowapp consumes " +
-			"it after transport emission to schedule progress wakes.)",
 	},
 	{
 		Channel:   eventchan.WorkflowItemState,

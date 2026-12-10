@@ -7,29 +7,9 @@ import (
 	"strings"
 )
 
-const maxChatBarFavorites = 30
-
-func normalizeChatBarFavorite(fav ChatBarFavorite) (ChatBarFavorite, error) {
-	fav.Kind = strings.TrimSpace(fav.Kind)
-	fav.Provider = strings.TrimSpace(fav.Provider)
-	fav.Value = strings.TrimSpace(fav.Value)
-	fav.Label = strings.TrimSpace(fav.Label)
-	if fav.Value == "" {
-		return ChatBarFavorite{}, fmt.Errorf("store: chat bar favorite value cannot be empty")
-	}
-	if fav.Label == "" {
-		fav.Label = fav.Value
-	}
-	if fav.Kind != "model" {
-		return ChatBarFavorite{}, fmt.Errorf("store: invalid chat bar favorite kind %q", fav.Kind)
-	}
-	if _, ok := legalProviders[fav.Provider]; !ok {
-		return ChatBarFavorite{}, fmt.Errorf("%w: %q", ErrInvalidProvider, fav.Provider)
-	}
-	return fav, nil
-}
-
-// ListChatBarFavorites returns starred composer-menu entries newest first.
+// ListChatBarFavorites returns the composer-menu stars an older release
+// wrote, newest first. Stars are frontend preferences now; a frontend reads
+// these once to seed its own list, and nothing writes the table.
 func (s *Store) ListChatBarFavorites() (_ []ChatBarFavorite, err error) {
 	rows, err := s.reader().Query(
 		`SELECT kind, provider, value, label, created_at
@@ -50,73 +30,6 @@ func (s *Store) ListChatBarFavorites() (_ []ChatBarFavorite, err error) {
 		favorites = append(favorites, fav)
 	}
 	return favorites, rows.Err()
-}
-
-// AddChatBarFavorite stars a model. Re-adding an existing
-// favorite refreshes its label but preserves the original created_at so
-// accidental double-clicks do not reshuffle the list.
-func (s *Store) AddChatBarFavorite(fav ChatBarFavorite) (err error) {
-	normalized, err := normalizeChatBarFavorite(fav)
-	if err != nil {
-		return err
-	}
-	if normalized.CreatedAt == 0 {
-		normalized.CreatedAt = nowMillis()
-	}
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return fmt.Errorf("store: begin add chat bar favorite: %w", err)
-	}
-	defer rollbackTx(tx, "store: add chat bar favorite", &err)
-
-	_, err = tx.Exec(
-		`INSERT INTO chat_bar_favorites (kind, provider, value, label, created_at)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(kind, provider, value) DO UPDATE SET label = excluded.label`,
-		normalized.Kind, normalized.Provider, normalized.Value, normalized.Label, normalized.CreatedAt,
-	)
-	if err != nil {
-		return fmt.Errorf("store: add chat bar favorite %s/%s/%s: %w", normalized.Kind, normalized.Provider, normalized.Value, err)
-	}
-	if _, err := tx.Exec(
-		`DELETE FROM chat_bar_favorites
-		  WHERE (kind, provider, value) IN (
-		  	SELECT kind, provider, value
-		  	  FROM chat_bar_favorites
-		  	 ORDER BY created_at DESC
-		  	 LIMIT -1 OFFSET ?
-		  )`,
-		maxChatBarFavorites,
-	); err != nil {
-		return fmt.Errorf("store: trim chat bar favorites: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: commit add chat bar favorite: %w", err)
-	}
-	return nil
-}
-
-// RemoveChatBarFavorite unstars a model. Missing rows are a
-// no-op so stale UI state can reconcile without surfacing an error.
-func (s *Store) RemoveChatBarFavorite(kind, provider, value string) error {
-	fav, err := normalizeChatBarFavorite(ChatBarFavorite{
-		Kind:     kind,
-		Provider: provider,
-		Value:    value,
-		Label:    value,
-	})
-	if err != nil {
-		return err
-	}
-	_, err = s.db.Exec(
-		`DELETE FROM chat_bar_favorites WHERE kind = ? AND provider = ? AND value = ?`,
-		fav.Kind, fav.Provider, fav.Value,
-	)
-	if err != nil {
-		return fmt.Errorf("store: remove chat bar favorite %s/%s/%s: %w", fav.Kind, fav.Provider, fav.Value, err)
-	}
-	return nil
 }
 
 func normalizeChatModelProfile(profile ChatModelProfile) (ChatModelProfile, error) {

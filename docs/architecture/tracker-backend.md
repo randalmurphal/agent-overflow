@@ -2277,10 +2277,10 @@ site and issue ID, so the link means the same ticket on every computer.
   error code `thread_ticket_not_found_since`), so a link through an
   account that lost the site, and a cached link of an issue a later read
   missed, are refused. A refusal leaves the link and the mirror as they
-  were. `ClearThreadTicket` unlinks;
-  `ThreadsForTicket` (`threads:read`, route selected) lists a ticket's
-  threads by the issue index, as search lists threads: an ask's copy and
-  a side chat before Keep, which carry their source's link, are left out.
+  were. `ClearThreadTicket` unlinks. `store.ListThreadsForTicket` lists a
+  ticket's threads by the issue index, as search lists threads: an ask's
+  copy and a side chat before Keep, which carry their source's link, are
+  left out.
 - **Frames.** A method announces its own thread's row. Every other
   thread whose link a write moved (a stored card of its issue, whatever
   of the card changed, a cleared or recorded absence, or a renamed or

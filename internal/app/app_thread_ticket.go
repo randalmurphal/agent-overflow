@@ -88,24 +88,6 @@ func (a *App) announceThreadLink(threadID string, write trackerapp.ThreadLinkWri
 	}
 }
 
-// ThreadsForTicket lists the rows of this computer's threads linked to
-// ticket, newest first, as search lists them: an ask's copy and a side
-// chat before Keep left out. Its cost grows with the ticket's links, not
-// with the threads.
-//
-//ao:scope threads:read
-//ao:route selected
-func (a *App) ThreadsForTicket(ctx context.Context, ticket ThreadTicketRef) ([]store.Thread, error) {
-	if !a.trackersEnabled() {
-		return nil, errTrackersOff
-	}
-	rows, err := a.store.ListThreadsForTicket(ticket.ticket())
-	if errors.Is(err, store.ErrInvalidThreadTicket) {
-		return nil, errorsx.Public("thread_ticket_invalid", "a ticket is named by its tracker (Jira or Linear), its site and its issue ID", err)
-	}
-	return rows, err
-}
-
 // threadTicketError is a link write's error as its caller reads it: the
 // store's refusals of the thread in this feature's words, and otherwise as
 // a tracker call's (trackerRunError), whose refusals include

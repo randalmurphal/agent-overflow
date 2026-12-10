@@ -142,14 +142,6 @@ export interface CILogSection {
   bytes: number;
 }
 
-export interface ChatBarFavorite {
-  kind: string;
-  provider?: string;
-  value: string;
-  label: string;
-  createdAt: number;
-}
-
 export interface CommandLifecycleEvent {
   threadId: string;
   commandUuid: string;
@@ -1204,16 +1196,6 @@ export interface WorkflowErrorEvent {
   wallClockMillis?: number;
 }
 
-export interface WorkflowGateNotifyEvent {
-  itemId: string;
-  projectId?: string;
-  phaseId: string;
-  attempt: number;
-  decision: string;
-  target?: string;
-  routeIndex: number;
-}
-
 export interface WorkflowPhaseStateEvent {
   itemId: string;
   phaseId: string;
@@ -1253,7 +1235,6 @@ export const EVENT_CHANNELS = [
   'backend:set-changed',
   'browser:companion-state',
   'browser:host',
-  'chatbar:favorites',
   'chatbar:new-thread-defaults',
   'ci:pipeline_updated',
   'computer-routes:changed',
@@ -1357,7 +1338,6 @@ export const EVENT_CHANNELS = [
   'workflow:definitions-changed',
   'workflow:engine-state',
   'workflow:error',
-  'workflow:gate-notify',
   'workflow:item-state',
   'workflow:phase-state',
   'workflow:soft-stop',
@@ -1383,7 +1363,6 @@ export const ENTITY_FILTERED_CHANNELS: readonly EventChannel[] = [
 ];
 
 const nullablePayloadEventChannels: ReadonlySet<string> = new Set([
-  'chatbar:favorites',
   'keybindings:updated',
   'provider:account_listing',
   'provider:accounts_changed',
@@ -1413,7 +1392,6 @@ export interface EventPayloadMap {
   'backend:set-changed': BackendSetChangeEvent;
   'browser:companion-state': BrowserCompanionEvent;
   'browser:host': BrowserHostDirective;
-  'chatbar:favorites': ChatBarFavorite[] | null;
   'chatbar:new-thread-defaults': NewThreadDefaultsChangedEvent;
   'ci:pipeline_updated': PipelineUpdatedEvent;
   'computer-routes:changed': Record<string, never>;
@@ -1517,7 +1495,6 @@ export interface EventPayloadMap {
   'workflow:definitions-changed': null;
   'workflow:engine-state': WorkflowEngineStateEvent;
   'workflow:error': WorkflowErrorEvent;
-  'workflow:gate-notify': WorkflowGateNotifyEvent;
   'workflow:item-state': WorkflowItemStateEvent;
   'workflow:phase-state': WorkflowPhaseStateEvent;
   'workflow:soft-stop': WorkflowSoftStopEvent;

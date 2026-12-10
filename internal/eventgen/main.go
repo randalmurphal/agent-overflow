@@ -175,13 +175,16 @@ func generate(root string) (*generateResult, error) {
 		return nil, err
 	}
 
-	bindings, inputs, scopeIfaces, err := scanTypedBindings(root, pkgs, byWire)
+	bindings, emitted, inputs, scopeIfaces, err := scanTypedBindings(root, pkgs, byWire)
 	if err != nil {
 		return nil, err
 	}
 
 	// Validate 1-to-1 bijection with channels.go and scope interface compliance.
 	if err := validateBindings(channels, policies, bindings, scopeIfaces); err != nil {
+		return nil, err
+	}
+	if err := validateEmitters(channels, bindings, emitted); err != nil {
 		return nil, err
 	}
 
@@ -370,7 +373,11 @@ type scopeInterfaces struct {
 	scopeRootProvider *types.Interface
 }
 
-func scanTypedBindings(root string, pkgs []listedPackage, byWire map[string]channelDecl) (map[string]bindingDecl, []string, scopeInterfaces, error) {
+// scanTypedBindings returns every channel's token declaration and the
+// channels whose token production code uses: a token is the only way to
+// build a channel's event, so a channel whose token nothing uses has no
+// emitter.
+func scanTypedBindings(root string, pkgs []listedPackage, byWire map[string]channelDecl) (map[string]bindingDecl, map[string]bool, []string, scopeInterfaces, error) {
 	exports := make(map[string]string, len(pkgs))
 	for _, pkg := range pkgs {
 		exports[pkg.ImportPath] = pkg.Export
@@ -385,6 +392,7 @@ func scanTypedBindings(root string, pkgs []listedPackage, byWire map[string]chan
 	})
 
 	bindings := map[string]bindingDecl{}
+	emitted := map[string]bool{}
 	var inputs []string
 	var ifaces scopeInterfaces
 
@@ -414,7 +422,7 @@ func scanTypedBindings(root string, pkgs []listedPackage, byWire map[string]chan
 			inputs = append(inputs, name)
 			file, err := parser.ParseFile(fset, name, nil, parser.SkipObjectResolution)
 			if err != nil {
-				return nil, nil, ifaces, err
+				return nil, nil, nil, ifaces, err
 			}
 			files = append(files, file)
 		}
@@ -425,16 +433,47 @@ func scanTypedBindings(root string, pkgs []listedPackage, byWire map[string]chan
 		}
 		conf := types.Config{Importer: imp, Sizes: types.SizesFor("gc", runtime.GOARCH)}
 		if _, err := conf.Check(pkg.ImportPath, fset, files, info); err != nil {
-			return nil, nil, ifaces, fmt.Errorf("type-check %s: %w", pkg.ImportPath, err)
+			return nil, nil, nil, ifaces, fmt.Errorf("type-check %s: %w", pkg.ImportPath, err)
 		}
+		recordTokenUses(info, emitted)
 
 		for _, file := range files {
 			if err := inspectFileForBindings(fset, root, pkg.ImportPath, file, info, byWire, bindings); err != nil {
-				return nil, nil, ifaces, err
+				return nil, nil, nil, ifaces, err
 			}
 		}
 	}
-	return bindings, inputs, ifaces, nil
+	return bindings, emitted, inputs, ifaces, nil
+}
+
+// recordTokenUses marks the channel of every token constant info's package
+// uses. Uses exclude a token's own declaration.
+func recordTokenUses(info *types.Info, emitted map[string]bool) {
+	for _, obj := range info.Uses {
+		c, ok := obj.(*types.Const)
+		if !ok || c.Val() == nil || c.Val().Kind() != constant.String {
+			continue
+		}
+		if _, _, matched := classifyTokenType(c.Type()); matched {
+			emitted[constant.StringVal(c.Val())] = true
+		}
+	}
+}
+
+// validateEmitters refuses a channel whose token production code never
+// uses: nothing can emit it, so its registry row, policy and frontend
+// contract describe a channel that never carries a frame.
+func validateEmitters(channels []channelDecl, bindings map[string]bindingDecl, emitted map[string]bool) error {
+	var errs []string
+	for _, ch := range channels {
+		if b, ok := bindings[ch.WireName]; ok && !emitted[ch.WireName] {
+			errs = append(errs, fmt.Sprintf("%s: channel %q (%s) has no emitter: no production code uses its token; delete the channel or emit it", b.DeclPos, ch.WireName, ch.ConstName))
+		}
+	}
+	if len(errs) > 0 {
+		return errors.New(strings.Join(errs, "\n"))
+	}
+	return nil
 }
 
 func inspectFileForBindings(

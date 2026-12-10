@@ -39,7 +39,6 @@ describe('frontend favorites', () => {
   });
 
   it('stars and unstars while offline without writing to a computer', async () => {
-    const write = setBindingMock('SetChatBarFavorite', async () => []);
     __setTransportStatusForTest({ status: 'disconnected', nextAttemptAt: null });
     await setChatBarFavorite(favorite('opus'), true);
     await setChatBarFavorite(favorite('haiku'), true);
@@ -47,7 +46,6 @@ describe('frontend favorites', () => {
     await setChatBarFavorite(favorite('opus'), false);
     rereadStorage();
     expect(peekChatBarFavorites()).toEqual([favorite('haiku')]);
-    expect(write).not.toHaveBeenCalled();
   });
 
   it('a late migration cannot overwrite a choice made on this frontend', async () => {

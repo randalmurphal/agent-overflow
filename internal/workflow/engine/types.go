@@ -523,11 +523,13 @@ type Runner interface {
 	Steer(context.Context, SteerTurn, GuidanceEntry) SteerDelivery
 }
 
-// Emitter is implemented by the later app/channel wiring packet. Emit runs on
-// the engine owner goroutine and must return promptly; it must not call back
-// into Engine synchronously.
+// Emitter receives the engine's events on the engine owner goroutine. Both
+// methods must return promptly and must not call back into Engine
+// synchronously. Emit carries the wire events; GateNotified is the app's
+// own reaction to a `notify:` route, which no client subscribes to.
 type Emitter interface {
 	Emit(evt eventchan.Event)
+	GateNotified(NotifyEvent)
 }
 
 // ResolvedDefinition is one validated workflow plus the two facts only a
@@ -686,7 +688,7 @@ type LogEvent struct {
 	Message  string `json:"message,omitempty"`
 }
 
-// NotifyEvent announces that a gate took a route its author decorated with
+// NotifyEvent says that a gate took a route its author decorated with
 // `notify:` and the run CONTINUED (K1). It is the engine's whole contribution
 // to a progress wake: composing and delivering one is app wiring, exactly as it
 // is for a resting run's wake, and the engine neither waits for it nor learns
@@ -697,13 +699,13 @@ type LogEvent struct {
 // actually decided on rather than whatever the run produced by the time the
 // message is composed.
 type NotifyEvent struct {
-	ItemID     string `json:"itemId"`
-	ProjectID  string `json:"projectId,omitempty"`
-	PhaseID    string `json:"phaseId"`
-	Attempt    int    `json:"attempt"`
-	Decision   string `json:"decision"`
-	Target     string `json:"target,omitempty"`
-	RouteIndex int    `json:"routeIndex"`
+	ItemID     string
+	ProjectID  string
+	PhaseID    string
+	Attempt    int
+	Decision   string
+	Target     string
+	RouteIndex int
 }
 
 // LogSink writes the engine's run-lifecycle log. It is called on the command

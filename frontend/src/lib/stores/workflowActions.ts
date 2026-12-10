@@ -66,7 +66,7 @@ export interface WorkflowActionBindings {
   createPR: (itemId: string) => Promise<{ prRef?: string }>;
   discardItem: (itemId: string) => Promise<{ discarded?: { removedWorktrees?: string[] } | null }>;
   dropUnit: (itemId: string, unitId: string, note: string) => Promise<void>;
-  mergeItem: (itemId: string) => Promise<{ base?: string; mode?: string; sha?: string; cleanupFailed?: boolean }>;
+  mergeItem: (itemId: string) => Promise<{ base?: string; mode?: string; sha?: string; cleanupFailed?: boolean; worktreesRemoved?: number }>;
   pauseItem: (itemId: string) => Promise<void>;
   /** Pause, then end the provider session of every member it paused. */
   pauseItemAndEndSessions: (itemId: string) => Promise<void>;
@@ -157,7 +157,9 @@ export async function dispatchWorkflowAction(
       const landed = await bindings.mergeItem(item.id);
       const mode = landed.mode === 'ff' ? 'fast-forward' : landed.mode === 'merge' ? 'merge commit' : 'merged';
       const suffix = landed.sha ? ` ${landed.sha.slice(0, 8)}` : '';
-      const cleanup = landed.cleanupFailed ? '' : ' · worktree cleaned';
+      // Only `cleanup: auto` removes checkouts, and a partial cleanup is
+      // reported as a failure, not as a cleaned worktree.
+      const cleanup = !landed.cleanupFailed && (landed.worktreesRemoved ?? 0) > 0 ? ' · worktree cleaned' : '';
       return receipt({
         itemId: item.id,
         kind: 'merged',

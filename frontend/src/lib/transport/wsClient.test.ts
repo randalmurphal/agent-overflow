@@ -6589,9 +6589,9 @@ describe('watermark frames', () => {
 // exactly once and disarms its timeout timer.
 describe('pending RPC settlement', () => {
   const RETRY_METHOD = 42;
-  // AgentRemoteFetchArtifact: its budget makes a timeout delay no other
-  // client timer shares, so the RPC's own timer can be told apart.
-  const TIMED_METHOD = 2421300190;
+  // SavePRCIJobLog: its budget makes a timeout delay no other client timer
+  // shares, so the RPC's own timer can be told apart.
+  const TIMED_METHOD = 1537914193;
 
   beforeEach(() => {
     MockWebSocket.reset();

@@ -101,12 +101,10 @@ var methodServerBounds = map[string]time.Duration{
 	// The login shell probe, then each provider's `--version`.
 	"RefreshInstalledTools": shellenv.RefreshTimeout + time.Duration(len(provider.StandaloneProviders()))*provider.VersionTimeout,
 	// withinMethodBudget.
-	"CloneProjects":            transport.MethodBudget("CloneProjects"),
-	"SearchTicketWork":         transport.MethodBudget("SearchTicketWork"),
-	"SaveCIArtifacts":          transport.MethodBudget("SaveCIArtifacts"),
-	"SavePRCIJobLog":           transport.MethodBudget("SavePRCIJobLog"),
-	"AgentRemoteFetchArtifact": transport.MethodBudget("AgentRemoteFetchArtifact"),
-	"AgentRemoteFetchLog":      transport.MethodBudget("AgentRemoteFetchLog"),
+	"CloneProjects":    transport.MethodBudget("CloneProjects"),
+	"SearchTicketWork": transport.MethodBudget("SearchTicketWork"),
+	"SaveCIArtifacts":  transport.MethodBudget("SaveCIArtifacts"),
+	"SavePRCIJobLog":   transport.MethodBudget("SavePRCIJobLog"),
 	// A Claude interrupt's acknowledgement, which a burst of kill frames
 	// delays, then the turn's settling.
 	"InterruptTurn": claude.DefaultControlRequestCeiling + transport.DefaultMethodBudget/2,

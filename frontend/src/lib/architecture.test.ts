@@ -160,7 +160,6 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
     CHAT_BAR_FAVORITES_STORE,
     'ensureChatBarFavorites() + peekChatBarFavorites()',
   ),
-  SetChatBarFavorite: owned(CHAT_BAR_FAVORITES_STORE, 'frontend-local setChatBarFavorite(); backend writes exist only for older clients'),
   WorkflowGetRunMap: owned(WORKFLOW_RUN_MAP_STORE, 'the run-map entity source'),
   WatchBackgroundTaskOutput: owned(BACKGROUND_TASK_OUTPUT_STORE, 'attachBackgroundTaskOutput()'),
   UnwatchBackgroundTaskOutput: owned(BACKGROUND_TASK_OUTPUT_STORE, 'the attachment release()'),

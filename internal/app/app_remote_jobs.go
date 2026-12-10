@@ -259,8 +259,10 @@ func (a *App) remoteAgentScope(ctx context.Context) (transport.CallerScope, erro
 // one's identity/capability over its real connection. Offline peers return an
 // error row, never redirect execution to a different computer.
 //
-//ao:scope terminal:operate
-//ao:route selected
+// The ao-remote-tools MCP server calls it in-process (app_remote_mcp.go);
+// it is no wire method.
+//
+//wails:ignore
 func (a *App) AgentRemoteComputers(ctx context.Context) ([]AgentComputer, error) {
 	if _, err := a.remoteAgentScope(ctx); err != nil {
 		return nil, err
@@ -318,9 +320,13 @@ type AgentRemoteRequest struct {
 	Label      string               `json:"label,omitempty"`
 }
 
-//ao:scope terminal:operate
-//ao:route selected
-//ao:remote
+// AgentRemoteStart starts a command on an enabled paired computer for the
+// calling thread.
+//
+// The ao-remote-tools MCP server calls it in-process (app_remote_mcp.go);
+// it is no wire method.
+//
+//wails:ignore
 func (a *App) AgentRemoteStart(ctx context.Context, input AgentRemoteRequest) (RemoteCommand, error) {
 	scope, err := a.remoteAgentScope(ctx)
 	if err != nil {
@@ -588,14 +594,22 @@ func remoteStartNeverRan(err error) bool {
 	return false
 }
 
-//ao:scope terminal:operate
-//ao:route selected
+// AgentRemoteStatus reads a remote command the calling thread started.
+//
+// The ao-remote-tools MCP server calls it in-process (app_remote_mcp.go);
+// it is no wire method.
+//
+//wails:ignore
 func (a *App) AgentRemoteStatus(ctx context.Context, computerID, id string) (RemoteCommand, error) {
 	return a.agentRemoteResult(ctx, computerID, id, false)
 }
 
-//ao:scope terminal:operate
-//ao:route selected
+// AgentRemoteCancel cancels a remote command the calling thread started.
+//
+// The ao-remote-tools MCP server calls it in-process (app_remote_mcp.go);
+// it is no wire method.
+//
+//wails:ignore
 func (a *App) AgentRemoteCancel(ctx context.Context, computerID, id string) (RemoteCommand, error) {
 	return a.agentRemoteResult(ctx, computerID, id, true)
 }

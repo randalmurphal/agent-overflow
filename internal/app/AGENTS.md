@@ -31,7 +31,9 @@ After changing a bound method, regenerate Wails bindings with
 `$Call.ByID` values remain stable. App-owned generated models live in
 `frontend/bindings/agent-overflow/internal/app/models.ts`; never edit them
 directly. Keep transport-only adapters on separate unexported types because an
-exported method on `*App` becomes a candidate RPC.
+exported method on `*App` becomes a candidate RPC. A bound method needs a wire
+caller (`frontend/src/lib/wireContractCallers.test.ts`); one only Go calls
+in-process, such as an MCP tool server's, is marked `//wails:ignore`.
 
 ## Composition boundary
 

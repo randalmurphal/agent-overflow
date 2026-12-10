@@ -4049,10 +4049,10 @@ its acquire is refused while another holds the keyboard (§7 "Anywhere
 access", the take-control rule). `TestArmingMethodsAreTiedToTheirConnection`
 holds the class: an `App` method whose name arms or releases a
 per-client resource reads `ConnStateFromContext` or says why not.
-Convergence: ten write paths that persisted and answered only their
+Convergence: nine write paths that persisted and answered only their
 caller now emit, under the real-time ruling (§5, §8): worktree cut and
 attach ride the thread-row chokepoint; `terminal:opened` completes
-`terminal:exit`; `keybindings:updated`, `chatbar:favorites`,
+`terminal:exit`; `keybindings:updated`,
 `chatbar:new-thread-defaults`, `provider:accounts_changed` (which also fixes a removal of an inactive
 account announcing nothing) and `review:comments-changed` are new rows;
 `backend:set-changed` is a host-directive row beside `backend:attach`;

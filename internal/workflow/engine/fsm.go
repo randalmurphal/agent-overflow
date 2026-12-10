@@ -516,26 +516,25 @@ func (e *Engine) finishDecision(item *runtimeItem, decision def.RouteDecision, e
 	}
 }
 
-// noteGateNotify announces a `notify:`-decorated route the run just continued
+// noteGateNotify reports a `notify:`-decorated route the run just continued
 // through. It runs AFTER the teardown that persisted the attempt and its gate
 // trace, so the app resolving the message reads a record that already says what
-// the gate decided; a teardown that failed returns before this and announces
+// the gate decided; a teardown that failed returns before this and reports
 // nothing.
 //
-// It is fire-and-forget by construction: `Emit` is the same seam every other
-// engine event crosses, the app hands the work to its own queue, and no result
-// comes back. A progress wake can therefore never park, fail, or delay the run
-// it is reporting on — the run has already moved.
+// It is fire-and-forget by construction: the app hands the work to its own
+// queue and no result comes back. A progress wake can therefore never park,
+// fail, or delay the run it is reporting on: the run has already moved.
 func (e *Engine) noteGateNotify(item *runtimeItem, decision def.RouteDecision, phaseID string, attempt int) {
 	if !decision.Notify {
 		return
 	}
-	e.emitter.Emit(GateNotifyChannel.With(NotifyEvent{
+	e.emitter.GateNotified(NotifyEvent{
 		ItemID: item.item.ID, ProjectID: item.item.ProjectID,
 		PhaseID: phaseID, Attempt: attempt,
 		Decision: string(decision.Kind), Target: decision.Target,
 		RouteIndex: decision.RouteIndex,
-	}))
+	})
 }
 
 func stepModeAutomaticDecision(kind def.DecisionKind) bool {

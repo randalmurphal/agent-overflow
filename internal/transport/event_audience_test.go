@@ -27,7 +27,6 @@ import (
 // lists rather than a row somebody flipped in passing.
 var (
 	audienceAnyStateChannels = []eventchan.Channel{
-		eventchan.ChatBarFavorites,
 		eventchan.ChatBarNewThreadDefaults,
 		eventchan.DraftUpdated,
 		eventchan.GitStatus,

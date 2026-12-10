@@ -19,12 +19,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	790914661: 'home', // AddTrackerComment
 	1508517752: 'selected', // AddTrackerConnection
 	2437411241: 'home', // AddTrackerWorklog
-	1158138718: 'selected', // AgentRemoteCancel
-	925837602: 'selected', // AgentRemoteComputers
-	2421300190: 'selected', // AgentRemoteFetchArtifact
-	2233479686: 'selected', // AgentRemoteFetchLog
-	1273975760: 'selected', // AgentRemoteStart
-	1365876070: 'selected', // AgentRemoteStatus
 	2808669817: 'home', // AgentRosterSeeds
 	4007046465: 'selected', // AllowPreviewPort
 	2190095592: 'thread', // AnswerThreadShellCommand
@@ -503,7 +497,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3167202905: 'home', // SetAppearance
 	2249378563: 'thread', // SetAssistantProjects
 	4291273674: 'thread', // SetAsyncQuestionDismissed
-	2813580982: 'home', // SetChatBarFavorite
 	2755315818: 'home', // SetDeviceName
 	3655340267: 'selected', // SetEditorSettings
 	56544811: 'home', // SetHostNetworkAccess
@@ -581,7 +574,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	4150382574: 'selected', // ThreadToolRequestStatus
 	1018082581: 'selected', // ThreadToolResolve
 	515024442: 'selected', // ThreadToolWatch
-	1230945765: 'selected', // ThreadsForTicket
 	3346989894: 'home', // TrackerAssignableUsers
 	3524633257: 'home', // TrackerBoard
 	1666670763: 'all', // TrackerBoardChoices
@@ -678,7 +670,6 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3138507556: 'home', // WorkflowResumeItem
 	2846965054: 'home', // WorkflowRetryFailedUnits
 	1648002260: 'home', // WorkflowRetryUnit
-	658224978: 'home', // WorkflowScheduleResume
 	1172404443: 'home', // WorkflowSendPRReviewCommentsToThread
 	774492663: 'home', // WorkflowSetGlobalPause
 	1009082601: 'project', // WorkflowStartRun
@@ -697,8 +688,6 @@ export const METHOD_ANSWER_MARGIN_MS = 15000;
 export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 	790914661: 180000, // AddTrackerComment
 	2437411241: 180000, // AddTrackerWorklog
-	2421300190: 1200000, // AgentRemoteFetchArtifact
-	2233479686: 1200000, // AgentRemoteFetchLog
 	2367642633: 720000, // AttachThreadWorktree
 	2347956003: 60000, // CheckForUpdate
 	987486764: 120000, // CheckProviderUpdates
@@ -906,7 +895,6 @@ export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: Id
 	3138507556: 'workflowItem', // WorkflowResumeItem
 	2846965054: 'workflowItem', // WorkflowRetryFailedUnits
 	1648002260: 'workflowItem', // WorkflowRetryUnit
-	658224978: 'workflowItem', // WorkflowScheduleResume
 	1172404443: 'workflowItem', // WorkflowSendPRReviewCommentsToThread
 	1931942299: 'workflowItem', // WorkflowTakeOverUnit
 	2006703348: 'workflowItem', // WorkflowUnbindThread

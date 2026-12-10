@@ -821,6 +821,9 @@ export const coverageAllowlist: CoverageAllowance[] = [
   { table: 'flush_queue_items', reason: 'pending-send rows a turn flushes before it rests; empty once every turn is at rest' },
   { table: 'pending_background_task_terminals', reason: 'a background task whose terminal notification outran its tool row; cleared when the row lands' },
 
+  // Tables an older release wrote that this release only reads.
+  { table: 'chat_bar_favorites', reason: 'stars an older release wrote; stars are frontend preferences now and this release only reads the table to seed a frontend' },
+
   // Identity: browser sign-ins, passkeys and devices other than the one
   // paired computer the top-up pairs with.
   { table: 'auth_audit', columns: ['reason'], values: { outcome: ['refused'] }, reason: "a refused sign-in; the harness page signs in locally and the top-up's paired computer is admitted" },
