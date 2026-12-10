@@ -187,6 +187,7 @@ export function splitGeneratedBindingsModule(
 
   const modules = new Map<string, string>();
   const barrelLines: string[] = [];
+  const siblingEdges = new Map<string, string[]>();
 
   for (const name of symbolOrder) {
     const decl = symbols.get(name)!;
@@ -243,14 +244,17 @@ export function splitGeneratedBindingsModule(
       }
     }
 
+    const deps: string[] = [];
     for (const otherName of symbolOrder) {
       if (otherName === name) continue;
       if (!allIds.has(otherName)) continue;
       const otherDecl = symbols.get(otherName)!;
       if (!otherDecl.hasValue) continue;
+      deps.push(otherName);
       const otherVid = virtualSymbolId(filePath, otherName);
       headerLines.push(`import { ${otherName} } from ${JSON.stringify(otherVid)};`);
     }
+    siblingEdges.set(name, deps);
 
     const modCode = headerLines.length > 0
       ? `${headerLines.join('\n')}\n\n${bodyText}`
@@ -258,11 +262,36 @@ export function splitGeneratedBindingsModule(
     modules.set(vid, modCode);
   }
 
+  // Splitting mutually recursive symbols in one file into separate ES modules
+  // can trigger TDZ ReferenceErrors on top-level `const $$createTypeN = B.createFrom`.
+  // Fall back to the whole file when any sibling cycle exists.
+  if (hasCycle(siblingEdges)) return null;
+
   return {
     barrelCode: `${barrelLines.join('\n')}\n`,
     modules,
     symbolCount: modules.size,
   };
+}
+
+function hasCycle(edges: ReadonlyMap<string, readonly string[]>): boolean {
+  // 0 = unvisited, 1 = visiting (on current stack), 2 = visited (cycle-free)
+  const state = new Map<string, number>();
+  function visit(node: string): boolean {
+    const current = state.get(node) ?? 0;
+    if (current === 1) return true;
+    if (current === 2) return false;
+    state.set(node, 1);
+    for (const next of edges.get(node) ?? []) {
+      if (visit(next)) return true;
+    }
+    state.set(node, 2);
+    return false;
+  }
+  for (const node of edges.keys()) {
+    if ((state.get(node) ?? 0) === 0 && visit(node)) return true;
+  }
+  return false;
 }
 
 function isSplittableBindingFile(filePath: string, bindingsRoot: string): boolean {

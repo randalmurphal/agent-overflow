@@ -8,7 +8,7 @@
 // another client raise no event; this client sees them on its next read.
 
 import { createDraftSourceCache } from './draftSourceCache.svelte';
-import { registerIdleCacheTrimmer } from './idleCacheTrim';
+import { registerIdleCacheTrimmer } from './idleCacheTrimRegistry';
 import {
   CreatePRDiffReviewComment,
   DeletePRDiffReviewComment,

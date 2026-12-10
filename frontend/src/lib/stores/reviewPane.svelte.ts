@@ -975,8 +975,8 @@ export function disposeReviewStateForPane(sourcePaneId: string, state: ReviewPan
 }
 
 /**
- * Lazy body of `openReviewCompanion` (`stores/reviewCompanion.ts`), called once
- * the companion slot is open and this module has loaded.
+ * Lazy body of `openReviewCompanion` (`stores/threadPaneCompanions.ts`), called
+ * once the companion slot is open and this module has loaded.
  */
 export async function applyReviewCompanionOpen(
   sourcePaneId: string,

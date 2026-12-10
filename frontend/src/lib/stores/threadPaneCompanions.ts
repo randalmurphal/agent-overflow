@@ -24,6 +24,7 @@ import {
   openCompanion,
   toggleCompanion,
 } from './companionPanes.svelte';
+import { getPane } from './panes.svelte';
 import {
   claimPendingReviewOpen,
   consumePendingReviewOpen,
@@ -66,8 +67,14 @@ export async function openReviewCompanion(
   }
   // Superseded by a newer open or cleared by a test reset while loading.
   if (!consumePendingReviewOpen(sourcePaneId, token)) return null;
-  // Closed while the lazy review chunk was still loading.
-  if (!companionForSource(sourcePaneId, 'review')) return null;
+  // Closed, replaced (e.g. stashed and reopened for another thread), or the
+  // source pane moved to a different subject while the lazy chunk was loading.
+  if (companionForSource(sourcePaneId, 'review') !== companion) return null;
+  const sourcePane = getPane(sourcePaneId);
+  if (sourcePane) {
+    const currentSubject = reviewSubjectForPane(sourcePane);
+    if (currentSubject && currentSubject.identity !== subject.identity) return null;
+  }
   return mod.applyReviewCompanionOpen(sourcePaneId, subject, opts);
 }
 

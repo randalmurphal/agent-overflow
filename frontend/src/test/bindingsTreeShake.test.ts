@@ -1,13 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import viteConfigSource from '../../vite.config.ts?raw';
-import generatedApp from '../../bindings/agent-overflow/app.ts?raw';
-import generatedAppModels from '../../bindings/agent-overflow/internal/app/models.ts?raw';
-import generatedProviderAccountModels from '../../bindings/agent-overflow/internal/provideraccountapp/models.ts?raw';
 import {
   annotatePureCreateCalls,
   splitGeneratedBindingsModule,
   virtualSymbolId,
 } from '../../scripts/bindingsTreeShake';
+
+const ALL_GENERATED_BINDINGS = import.meta.glob<string>(
+  ['../../bindings/agent-overflow/app.ts', '../../bindings/agent-overflow/**/models.ts'],
+  { query: '?raw', import: 'default', eager: true },
+);
 
 describe('annotatePureCreateCalls', () => {
   it('marks pure $Create factory calls and is idempotent', () => {
@@ -127,28 +129,90 @@ const $$createType1 = $Create.Array($$createType0);
     expect(containerCode).not.toContain('ext$0');
   });
 
+  it('allows self-recursive classes in one virtual module but falls back to null on mutual sibling cycles', () => {
+    const selfRecursive = `import { Create as $Create } from "@wailsio/runtime";
+
+export class TreeNode {
+    "children"?: TreeNode[];
+    constructor($$source: Partial<TreeNode> = {}) {
+        Object.assign(this, $$source);
+    }
+    static createFrom($$source: any = {}): TreeNode {
+        const $$createField0_0 = $$createType1;
+        if ("children" in $$source) {
+            $$source["children"] = $$createField0_0($$source["children"]);
+        }
+        return new TreeNode($$source);
+    }
+}
+
+const $$createType0 = TreeNode.createFrom;
+const $$createType1 = $Create.Array($$createType0);
+`;
+    const selfResult = splitGeneratedBindingsModule(selfRecursive, '/abs/bindings/tree.ts', resolveImport);
+    expect(selfResult).not.toBeNull();
+    expect(selfResult!.symbolCount).toBe(1);
+
+    const mutualCycle = `import { Create as $Create } from "@wailsio/runtime";
+
+export class NodeA {
+    "b"?: NodeB | null;
+    constructor($$source: Partial<NodeA> = {}) {
+        Object.assign(this, $$source);
+    }
+    static createFrom($$source: any = {}): NodeA {
+        const $$createField0_0 = $$createType1;
+        if ("b" in $$source) {
+            $$source["b"] = $$createField0_0($$source["b"]);
+        }
+        return new NodeA($$source);
+    }
+}
+
+export class NodeB {
+    "a"?: NodeA | null;
+    constructor($$source: Partial<NodeB> = {}) {
+        Object.assign(this, $$source);
+    }
+    static createFrom($$source: any = {}): NodeB {
+        const $$createField0_0 = $$createType3;
+        if ("a" in $$source) {
+            $$source["a"] = $$createField0_0($$source["a"]);
+        }
+        return new NodeB($$source);
+    }
+}
+
+const $$createType0 = NodeB.createFrom;
+const $$createType1 = $Create.Nullable($$createType0);
+const $$createType2 = NodeA.createFrom;
+const $$createType3 = $Create.Nullable($$createType2);
+`;
+    expect(splitGeneratedBindingsModule(mutualCycle, '/abs/bindings/cycle.ts', resolveImport)).toBeNull();
+  });
+
   it('falls back safely to null on unrecognized top-level statements', () => {
     const src = 'console.log("side effect");\nexport function Foo() {}\n';
     expect(splitGeneratedBindingsModule(src, '/abs/bindings/app.ts', resolveImport)).toBeNull();
   });
 
-  it('splits real generated app.ts and models.ts without missing symbols or unresolved helpers', () => {
-    for (const [label, source, fakePath] of [
-      ['app.ts', generatedApp, '/abs/bindings/agent-overflow/app.ts'],
-      ['internal/app/models.ts', generatedAppModels, '/abs/bindings/agent-overflow/internal/app/models.ts'],
-      ['internal/provideraccountapp/models.ts', generatedProviderAccountModels, '/abs/bindings/agent-overflow/internal/provideraccountapp/models.ts'],
-    ] as const) {
+  it('splits every real generated bindings file cleanly without missing symbols or unresolved helpers', () => {
+    const entries = Object.entries(ALL_GENERATED_BINDINGS).sort(([a], [b]) => a.localeCompare(b));
+    expect(entries.length).toBeGreaterThanOrEqual(57);
+
+    for (const [relPath, source] of entries) {
+      const fakePath = `/abs/${relPath.replace(/^\.\.\/\.\.\//, '')}`;
       const result = splitGeneratedBindingsModule(source, fakePath, resolveImport);
-      expect(result, `${label} must parse cleanly`).not.toBeNull();
+      expect(result, `${relPath} must split cleanly without falling back`).not.toBeNull();
 
       // Every exported value declaration in the source appears in the barrel.
       const expectedValueSymbols = new Set<string>();
       for (const m of source.matchAll(/^export (?:function|class|enum|const) ([A-Za-z_$][A-Za-z0-9_$]*)\b/gm)) {
         expectedValueSymbols.add(m[1]!);
       }
-      expect(result!.symbolCount, `${label} symbol count`).toBe(expectedValueSymbols.size);
+      expect(result!.symbolCount, `${relPath} symbol count`).toBe(expectedValueSymbols.size);
       for (const sym of expectedValueSymbols) {
-        expect(result!.barrelCode, `${label} barrel exports ${sym}`).toContain(`export { ${sym} }`);
+        expect(result!.barrelCode, `${relPath} barrel exports ${sym}`).toContain(`export { ${sym} }`);
       }
 
       // Every virtual module referencing $Call, $Create or $$createTypeN declares or imports it.

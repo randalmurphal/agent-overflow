@@ -1,7 +1,7 @@
-// Leaf types and pending-open coordination shared between the startup
-// `reviewCompanion.ts` trigger and the lazy `reviewPane.svelte.ts` store.
-// Imports nothing from `stores/` so the review companion boundary stays
-// acyclic across both static and dynamic imports.
+// Leaf types, subject builder, and pending-open coordination shared between
+// `threadPaneCompanions.ts` (`openReviewCompanion`) and the lazy
+// `reviewPane.svelte.ts` store. Only imports `companionSubject.ts` from
+// `stores/` so the review companion boundary stays outside store cycles.
 
 import type { BackendKey } from '../transport/backendKey';
 import type { WorkspaceRef } from '../types/git';

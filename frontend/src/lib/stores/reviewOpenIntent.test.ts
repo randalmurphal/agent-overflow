@@ -7,7 +7,7 @@ import {
   reviewSubjectForPane,
 } from './reviewOpenIntent';
 import { openReviewCompanion } from './threadPaneCompanions';
-import { closeCompanion, companionForSource, isCompanionOpen } from './companionPanes.svelte';
+import { closeCompanion, companionForSource, isCompanionOpen, openCompanion } from './companionPanes.svelte';
 import { setPaneLayoutItemsForTest } from './paneLayout.svelte';
 import { setReviewDiffMock } from '../../test/mocks/bindings-app';
 import type { Thread } from '../types/models';
@@ -94,5 +94,20 @@ describe('reviewOpenIntent', () => {
     const companion = companionForSource('pane-1', 'review')!;
     closeCompanion(companion.paneId);
     expect(await opening).toBeNull();
+  });
+
+  it('bails if the companion slot is replaced (e.g. stashed review reopened for another thread) while loading', async () => {
+    const diffMock = setReviewDiffMock('OpenWorkspaceDiff', async () => '');
+    setPaneLayoutItemsForTest([{ id: 'pane-1', paneId: 'pane-1', kind: 'thread', widthPx: 400 }]);
+    const subject = reviewSubjectForPane({ threadId: 'thread-1', thread: THREAD, workspace: WORKSPACE })!;
+
+    const opening = openReviewCompanion('pane-1', subject, { scope: 'workspace', userInitiated: true });
+    const firstCompanion = companionForSource('pane-1', 'review')!;
+    closeCompanion(firstCompanion.paneId);
+    const replacement = openCompanion('pane-1', 'review');
+    expect(replacement).not.toBe(firstCompanion);
+
+    expect(await opening).toBeNull();
+    expect(diffMock).not.toHaveBeenCalled();
   });
 });
