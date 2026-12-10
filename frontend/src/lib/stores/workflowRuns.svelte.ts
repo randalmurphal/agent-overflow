@@ -602,23 +602,6 @@ function dropWorkflowItems(removed: ReadonlySet<string>, removedProjectIds: read
   if (costsChanged) costs.current = flattenCosts();
 }
 
-addProjectDeletedObserver((_key, projectId) => {
-  const removed = new Set(workflowItemIdsForProject(projectId));
-  for (const item of runs.current) {
-    if (item.projectId === projectId) removed.add(item.id);
-  }
-  for (const [id, detail] of details.current) {
-    if (detail.item?.projectId === projectId) removed.add(id);
-  }
-  dropWorkflowItems(removed, [projectId]);
-  // Always bump listRevision so late post-deadline shares from readComputerRows
-  // cannot revive rows for the deleted project after the last read settles.
-  listRevision.current = {};
-  if (runsReadsInFlight.size > 0) {
-    refreshWorkflowRunsSoon();
-  }
-});
-
 onBackendDetached(({ backendId, projectIds, workflowItemIds }) => {
   dropWorkflowItems(new Set(workflowItemIds), projectIds);
   const nextPaused = new Map(paused.current);
@@ -632,22 +615,45 @@ store.onReset(() => {
   disposeAllDetailSchedulers();
 });
 
-// Release cached workflow catalogs, details, costs and resolved runs (with
-// their live phases and receipts) once the overlay is closed and idle;
-// unresolved runs remain in `runs` for the footer badge and the composer
-// tray, which is what a closed overlay's refresh lists anyway, and
-// reopening the overlay rehydrates full project data on demand.
-registerIdleCacheTrimmer(() => {
-  if (overlayMountedCount.current > 0 || inFlight.current !== null) return;
-  const resolved = new Set<string>();
-  for (const item of runs.current) if (isWorkflowResolved(item)) resolved.add(item.id);
-  if (resolved.size > 0) dropWorkflowItems(resolved, []);
-  projectRevision.current = {};
-  disposeAllDetailSchedulers();
-  detailLoads.clear();
-  if (catalogs.current.size > 0) catalogs.current = new Map();
-  if (details.current.size > 0) details.current = new Map();
-  costsByProject.clear();
-  if (Object.keys(costs.current).length > 0) costs.current = {};
-  overlayLoaded.current = false;
+const wiring = store.wiring((life) => {
+  life.add(addProjectDeletedObserver((_key, projectId) => {
+    const removed = new Set(workflowItemIdsForProject(projectId));
+    for (const item of runs.current) {
+      if (item.projectId === projectId) removed.add(item.id);
+    }
+    for (const [id, detail] of details.current) {
+      if (detail.item?.projectId === projectId) removed.add(id);
+    }
+    dropWorkflowItems(removed, [projectId]);
+    // Always bump listRevision so late post-deadline shares from readComputerRows
+    // cannot revive rows for the deleted project after the last read settles.
+    listRevision.current = {};
+    if (runsReadsInFlight.size > 0) {
+      refreshWorkflowRunsSoon();
+    }
+  }));
+  // Release cached workflow catalogs, details, costs and resolved runs (with
+  // their live phases and receipts) once the overlay is closed and idle;
+  // unresolved runs remain in `runs` for the footer badge and the composer
+  // tray, which is what a closed overlay's refresh lists anyway, and
+  // reopening the overlay rehydrates full project data on demand.
+  life.add(registerIdleCacheTrimmer(() => {
+    if (overlayMountedCount.current > 0 || inFlight.current !== null) return;
+    const resolved = new Set<string>();
+    for (const item of runs.current) if (isWorkflowResolved(item)) resolved.add(item.id);
+    if (resolved.size > 0) dropWorkflowItems(resolved, []);
+    projectRevision.current = {};
+    disposeAllDetailSchedulers();
+    detailLoads.clear();
+    if (catalogs.current.size > 0) catalogs.current = new Map();
+    if (details.current.size > 0) details.current = new Map();
+    costsByProject.clear();
+    if (Object.keys(costs.current).length > 0) costs.current = {};
+    overlayLoaded.current = false;
+  }));
 });
+
+/** Drops a deleted project's runs and trims resolved runs when idle: wired at boot by stores/wireAppStores.ts. */
+export function wireWorkflowRuns(): () => void {
+  return wiring();
+}

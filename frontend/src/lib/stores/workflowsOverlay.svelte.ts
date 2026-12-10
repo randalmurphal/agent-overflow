@@ -149,15 +149,6 @@ export function toggleWorkflowsPane(): void {
   toggleTool('workflows');
 }
 
-// A dialog or an armed confirm belongs to the pane that showed it. Whichever
-// path takes the pane down (its close button, the chord, a thread opened in
-// its place), reopening it must not bring them back.
-addToolPaneClosedObserver((kind) => {
-  if (kind === 'workflows') clearTransient();
-});
-
-registerPaneDetailProbe(toolPaneIdFor('workflows'), isWorkflowsDetailOpen);
-
 export function pushWorkflowRunDetail(itemId: string, options: { sweep?: boolean; sweepIndex?: number } = {}): void {
   if (!itemId) return;
   clearTransient();
@@ -425,6 +416,20 @@ export function syncWorkflowsOverlayFromAppStorage(): void {
   touchRunMapExpansion();
 }
 
-addProjectDeletedObserver((_key, projectId) => {
-  if (projectFilter.current === projectId) setWorkflowProjectFilter('');
+const wiring = store.wiring((life) => {
+  // A dialog or an armed confirm belongs to the pane that showed it. Whichever
+  // path takes the pane down (its close button, the chord, a thread opened in
+  // its place), reopening it must not bring them back.
+  life.add(addToolPaneClosedObserver((kind) => {
+    if (kind === 'workflows') clearTransient();
+  }));
+  life.add(registerPaneDetailProbe(toolPaneIdFor('workflows'), isWorkflowsDetailOpen));
+  life.add(addProjectDeletedObserver((_key, projectId) => {
+    if (projectFilter.current === projectId) setWorkflowProjectFilter('');
+  }));
 });
+
+/** Clears the Workflows pane's transient view with its pane and a deleted project's filter, and reports its detail step: wired at boot by stores/wireAppStores.ts. */
+export function wireWorkflowsOverlay(): () => void {
+  return wiring();
+}

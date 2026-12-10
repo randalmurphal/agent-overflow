@@ -486,8 +486,8 @@ export function getProjectLiveActivityAt(p: ProjectWithCounts): number {
   return Math.max(p.lastActive ?? 0, liveActivityAt.get(p.project.id));
 }
 
-// Filled by other modules at their load, so a reset keeps it.
-let projectDeletedObservers: Array<(key: string, projectId: string) => void> = [];
+// Filled by other modules' wiring.
+const projectDeletedObservers = store.registryCell<readonly ((key: string, projectId: string) => void)[]>(() => []);
 
 /**
  * Run `observer` after every `deleteProjectLocal`, with the sidebar entry key
@@ -496,9 +496,9 @@ let projectDeletedObservers: Array<(key: string, projectId: string) => void> = [
  * key-scoped continuity state.
  */
 export function addProjectDeletedObserver(observer: (key: string, projectId: string) => void): () => void {
-  projectDeletedObservers = [...projectDeletedObservers, observer];
+  projectDeletedObservers.current = [...projectDeletedObservers.current, observer];
   return () => {
-    projectDeletedObservers = projectDeletedObservers.filter((existing) => existing !== observer);
+    projectDeletedObservers.current = projectDeletedObservers.current.filter((existing) => existing !== observer);
   };
 }
 
@@ -512,7 +512,7 @@ export function deleteProjectLocal(id: string): void {
   const key = untrack(() => projectEntryKey(id));
   removeProjectLocal(id);
   clearBranchSelections(id);
-  for (const observer of projectDeletedObservers) observer(key, id);
+  for (const observer of projectDeletedObservers.current) observer(key, id);
   forgetProjectWorkflowItems(id);
   forgetProject(id);
 }
@@ -546,3 +546,11 @@ export function dropProjectsForDetachedBackend(ids: readonly string[]): void {
 
 onBackendDetached(({ projectIds }) => dropProjectsForDetachedBackend(projectIds));
 
+const wiring = store.wiring((life) => {
+  life.add(catalogWriter.installSource());
+});
+
+/** Makes this store where the catalog writer reads the project rows: wired at boot by stores/wireAppStores.ts. */
+export function wireProjects(): () => void {
+  return wiring();
+}

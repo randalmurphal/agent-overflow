@@ -50,9 +50,6 @@ const fetchBySource = store.collection(new Map<string, object>());
 const commentsBySource = createDraftSourceCache(MAX_CACHED_PR_DRAFT_SOURCES, (key) => fetchBySource.delete(key));
 store.onReset(() => commentsBySource.clear());
 
-// Installed once at module load for the page's life, so it stays off the store.
-registerIdleCacheTrimmer(() => commentsBySource.trim());
-
 /** The computer PR key a target's drafts are held under. */
 export function prDraftsKey(target: PRDraftsTarget): string {
   return composeWorkspaceKey(target.backend, prKey(target.pr));
@@ -161,4 +158,13 @@ export async function sendPRDiffReviewComments(
     SendPRDiffReviewComments(wire, threadId, scope, sourceKey, [...commentIds], input));
   await refreshPRDiffReviewComments(target, scope, sourceKey);
   return thread as Thread;
+}
+
+const wiring = store.wiring((life) => {
+  life.add(registerIdleCacheTrimmer(() => commentsBySource.trim()));
+});
+
+/** Trims cold draft sources when idle: wired at boot by stores/wireAppStores.ts. */
+export function wirePrDiffReviewComments(): () => void {
+  return wiring();
 }

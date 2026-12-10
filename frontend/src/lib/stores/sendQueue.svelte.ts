@@ -217,13 +217,14 @@ export function isRegisteringQueueItem(threadId: string | null | undefined): boo
 // the message is queued, with the computer the call went to. It reaches
 // the listeners before the call stops counting as registering, so the
 // thread's status never falls between the two. threadStatuses listens;
-// this module stays a leaf. Outlives a reset: threadStatuses subscribes at
-// its module load.
+// this module stays a leaf. threadStatuses subscribes through its wiring.
 type SendsPendingAnswerListener = (threadId: string, answer: SendsPendingAnswer, backend: BackendKey) => void;
-const sendsPendingAnswerListeners = new Set<SendsPendingAnswerListener>();
+const sendsPendingAnswerListeners = store.registry(new Set<SendsPendingAnswerListener>());
 export function onRegistrationSendsPending(listener: SendsPendingAnswerListener): () => void {
   sendsPendingAnswerListeners.add(listener);
-  return () => sendsPendingAnswerListeners.delete(listener);
+  return () => {
+    sendsPendingAnswerListeners.delete(listener);
+  };
 }
 
 /** Monotonic revision for combined queued/flushed state stale-hydration guards. */

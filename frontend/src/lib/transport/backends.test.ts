@@ -137,7 +137,7 @@ function deliverHome(channel: string, data: unknown, sequence?: number): void {
 
 beforeEach(() => {
   // The home entry registered its clock at module load and keeps it; a
-  // detached entry drops its own (testResets.ts NOT_BETWEEN_TESTS).
+  // detached entry drops its own.
   __attachBackendForTest(HOME_DESCRIPTOR, homeClient as never);
   homeHandlers = new Map();
   for (const fn of Object.values(homeClient)) (fn as { mockReset?: () => void }).mockReset?.();

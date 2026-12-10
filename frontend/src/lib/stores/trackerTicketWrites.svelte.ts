@@ -379,7 +379,6 @@ function takeMoveBases(ticket: string, detail: DetailView): void {
   const long = (open.move.fields ?? []).filter((f) => f.kind === 'rich_text' && f.editable);
   putDraft(writeKey(ticket, 'status'), { ...open, bases: new Map(long.map((f) => [f.id, shownText(detail, f.id)])) });
 }
-onTrackerTicketDetail(takeMoveBases);
 
 /** Fills one field of the open move form. */
 export function setTicketMoveField(ticket: string, field: string, filled: MoveFieldDraft): void {
@@ -397,7 +396,6 @@ function pruneDrafts(): void {
     if (![...draftHolders.values()].some((held) => held.has(draft.ticket))) putDraft(k, null);
   }
 }
-onTicketPanesChanged(pruneDrafts);
 
 /** One Issues pane's hold on its tickets' drafts: `set` names the tickets
  * it holds open or on its Back trail. A ticket pane's tickets are held
@@ -940,23 +938,11 @@ export function readOnFormRefresh(of: () => { readonly backend: BackendKey; read
   });
 }
 
-// A computer that connects again may answer otherwise.
-onBackendStatusChange((backend, status) => {
-  if (status.status !== 'connected') return;
-  for (const key of heldReads.keys()) if (workspaceKeyBackend(key) === backend) heldReads.delete(key);
-});
-
 onBackendDetached(({ backendId }) => {
   for (const key of heldReads.keys()) if (workspaceKeyBackend(key) === backendId) heldReads.delete(key);
   for (const key of formRefreshes.keys()) if (workspaceKeyBackend(key) === backendId) formRefreshes.delete(key);
   for (const key of Array.from(writes.keys())) {
     if (workspaceKeyBackend(key) !== backendId) continue;
-    if (untrack(() => writes.get(key)).size === 0) writes.drop(key);
-  }
-});
-
-registerIdleCacheTrimmer(() => {
-  for (const key of Array.from(writes.keys())) {
     if (untrack(() => writes.get(key)).size === 0) writes.drop(key);
   }
 });
@@ -1054,3 +1040,25 @@ export function sprintChoices(t: TicketWriteContext): Promise<SprintChoiceView[]
 export function ticketMoves(t: TicketWriteContext): Promise<MoveView[]> {
   return withBackendTarget(t.ref.backend, () => TrackerMoves(t.ref.connection, t.ref.issue));
 }
+
+const wiring = store.wiring((life) => {
+  life.add(onTrackerTicketDetail(takeMoveBases));
+  life.add(onTicketPanesChanged(pruneDrafts));
+  // A computer that connects again may answer otherwise.
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status !== 'connected') return;
+    for (const key of heldReads.keys()) if (workspaceKeyBackend(key) === backend) heldReads.delete(key);
+  }));
+  life.add(registerIdleCacheTrimmer(() => {
+    for (const key of Array.from(writes.keys())) {
+      if (untrack(() => writes.get(key)).size === 0) writes.drop(key);
+    }
+  }));
+});
+
+/** Takes move bases from ticket details, prunes drafts with ticket panes, follows connection edges and trims idle drafts. The ticket writes loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerTicketWrites(): () => void {
+  return wiring();
+}
+
+wireTrackerTicketWrites();

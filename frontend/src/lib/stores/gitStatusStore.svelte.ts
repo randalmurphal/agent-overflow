@@ -276,10 +276,8 @@ export function installGitStatusEventListener(): () => void {
 // Reconciliation has to reach the panes, and this module must not import
 // them: `panes → thread → gitStatusStore` already exists, so importing panes
 // from here closes a cycle whose init order decides whether an event handler
-// registers. The pane side arms the bridge when IT loads (same shape as
-// `setToolPaneOpenExclusion`), so there is no registration order to get
-// right. It lives on a store of its own that no test reset runs
-// (testResets.ts, NOT_BETWEEN_TESTS), since nothing arms it again.
+// registers. The pane module's wiring arms the bridge at boot
+// (stores/wireAppStores.ts), so there is no registration order to get right.
 export interface GitStatusPaneBridge {
   /** Push a thread row an RPC started at `mark` returned into the registry
    *  and every pane on it (panes.svelte#syncThreadReply). */
@@ -289,16 +287,19 @@ export interface GitStatusPaneBridge {
   reportWorkspaceError(workspaceKey: string, message: string, err?: unknown): void;
 }
 
-const wiring = createStore();
-const paneBridge = wiring.value<GitStatusPaneBridge | null>(() => null);
+const paneBridge = store.registryCell<GitStatusPaneBridge | null>(() => null);
 
-export function setGitStatusPaneBridge(bridge: GitStatusPaneBridge): void {
+/** Arms the pane bridge; the release disarms it while it is still this one. */
+export function setGitStatusPaneBridge(bridge: GitStatusPaneBridge): () => void {
   paneBridge.current = bridge;
+  return () => {
+    if (paneBridge.current === bridge) paneBridge.current = null;
+  };
 }
 
 function bridge(): GitStatusPaneBridge | null {
   if (paneBridge.current === null) {
-    console.error('gitStatus: no pane bridge installed — import stores/panes.svelte to arm it');
+    console.error('gitStatus: no pane bridge installed: wireAppStores arms it through the pane module\'s wiring');
   }
   return paneBridge.current;
 }

@@ -202,15 +202,15 @@ store.onReset(() => {
 });
 
 type PullsPageDetachedObserver = (paneId: string) => void;
-// pullsPageAgent.svelte.ts observes from its module load, so a reset keeps them.
-let detachedObservers: readonly PullsPageDetachedObserver[] = [];
+// pullsPageAgent.svelte.ts observes through its wiring.
+const detachedObservers = store.registryCell<readonly PullsPageDetachedObserver[]>(() => []);
 
 /** Observes a pane's page detaching, for state kept beside the page that
  * must go with it. Returns the unsubscribe. */
 export function onPullsPageDetached(observer: PullsPageDetachedObserver): () => void {
-  detachedObservers = [...detachedObservers, observer];
+  detachedObservers.current = [...detachedObservers.current, observer];
   return () => {
-    detachedObservers = detachedObservers.filter((existing) => existing !== observer);
+    detachedObservers.current = detachedObservers.current.filter((existing) => existing !== observer);
   };
 }
 const receiverInstalled = store.value(() => false);
@@ -256,7 +256,7 @@ export function detachPullsPage(paneId: string): void {
     if (!entry) return;
     paneEntries.delete(paneId);
     disposePRReviewStates(paneId);
-    for (const observer of detachedObservers) observer(paneId);
+    for (const observer of detachedObservers.current) observer(paneId);
     const page = pages.get(entry.backend);
     if (page) {
       page.panes.delete(paneId);

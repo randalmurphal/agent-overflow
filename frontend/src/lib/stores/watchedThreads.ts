@@ -33,15 +33,17 @@
 // left every pane on an attached machine receiving nothing.
 import { setWatchedThreadsEverywhere } from '../transport/backends';
 import type { WatchScope } from '../transport/frames';
+import { createStore } from '../utils/store.svelte';
 
 type WatchedThreadSource = () => Iterable<string>;
 type WatchedScopeSource = () => Iterable<WatchScope>;
 
-// The sources and listeners are filled by other modules at their load, so
-// none of them is reset between tests.
-const sources = new Set<WatchedThreadSource>();
-const scopeSources = new Set<WatchedScopeSource>();
-const composedListeners = new Set<(threadIds: ReadonlySet<string>) => void>();
+// Filled by the wiring of other modules (stores/wireAppStores.ts) and by
+// surfaces while they exist.
+const store = createStore();
+const sources = store.registry(new Set<WatchedThreadSource>());
+const scopeSources = store.registry(new Set<WatchedScopeSource>());
+const composedListeners = store.registry(new Set<(threadIds: ReadonlySet<string>) => void>());
 
 /**
  * Register a contributor of watched thread ids. Every registered source is

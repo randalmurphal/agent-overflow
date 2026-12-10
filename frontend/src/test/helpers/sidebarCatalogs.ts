@@ -34,10 +34,11 @@ const SIDEBAR_STORES = {
 } as const;
 
 /**
- * Restart the named sidebar stores mid-test, as the reset between tests
- * does, and leave the rest of the client as it is: `catalogLoad` and
- * `sidebarCatalogs` back to a client that has heard from no computer while
- * the project rows stay, say.
+ * Restart the named sidebar stores mid-test and leave the rest of the
+ * client as it is: `catalogLoad` and `sidebarCatalogs` back to a client
+ * that has heard from no computer while the project rows stay, say. A
+ * restart resets each store's own state and keeps its registries and
+ * wiring (`store.restart`), so no registration between modules changes.
  */
 export async function restartSidebarStores(...stores: (keyof typeof SIDEBAR_STORES)[]): Promise<void> {
   const errors = await resetRegistry.resetModules(stores.map((name) => SIDEBAR_STORES[name]));

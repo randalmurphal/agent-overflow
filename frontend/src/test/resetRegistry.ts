@@ -21,7 +21,7 @@
 // file of a worker, or after a file with a context of its own
 // (unit-isolated) ended, has no later check to fail.
 import { afterAll, afterEach, beforeEach } from 'vitest';
-import { FIRST, POSTURE, RESET_REGISTRY_KEY, STORAGE, type Exports, type Step } from './config/testResets';
+import { FIRST, POSTURE, RESET_REGISTRY_KEY, RESTART_SUFFIX, STORAGE, type Exports, type Step } from './config/testResets';
 
 // A module instance, held weakly: through its exported functions, which
 // stay reachable while anything references the instance. An instance
@@ -34,6 +34,8 @@ type Loaded = {
   readonly key: string;
   readonly exports: ReadonlyMap<string, WeakRef<WeakKey>>;
   readonly auto: readonly string[];
+  /** The wiring exports, run as it loads and before every test. */
+  readonly wires: readonly string[];
 };
 
 /** The instance's exports, or null once it has been collected. */
@@ -57,8 +59,9 @@ function weakly(exports: Exports): Map<string, WeakRef<WeakKey>> {
 }
 
 export type ResetRegistry = {
-  /** `owners`: values the module exports, which keep `exports` alive. */
-  loaded(key: string, exports: Exports, auto: readonly string[], owners?: readonly unknown[]): void;
+  /** `owners`: values the module exports, which keep `exports` alive.
+   * `wires`: the exports that install its wiring (testResets.ts). */
+  loaded(key: string, exports: Exports, auto: readonly string[], owners?: readonly unknown[], wires?: readonly string[]): void;
   /** A source module with nothing to register finished loading. */
   settled(): void;
   /** Keys of the modules loaded in this realm, in load order. */
@@ -68,10 +71,12 @@ export type ResetRegistry = {
   /** The unanswered calls recorded since the last check, each with the
    * test it is charged to, and clears them. */
   takeUnansweredBindings(): string[];
-  /** Runs the registered FIRST and auto module resets and returns any errors. */
+  /** Runs the registered FIRST and auto module resets, then installs every
+   * loaded module's wiring again, and returns any errors. */
   reset(): Promise<Error[]>;
-  /** Runs the auto resets of the named loaded modules only, in load order,
-   * and returns any errors: a mid-test restart of part of the client. */
+  /** Restarts the named loaded modules only, in load order, and returns
+   * any errors: a mid-test restart of part of the client, which keeps every
+   * registration between modules and every wiring. */
   resetModules(keys: readonly string[]): Promise<Error[]>;
   /** Registers the between-test hooks of the test file being collected. */
   installFileHooks(): void;
@@ -158,6 +163,9 @@ function createRegistry(): ResetRegistry {
     }
   }
 
+  /** Runs the auto resets, or for `only` the named modules' restarts: a
+   * store's `restart` where it has one (RESTART_SUFFIX), which keeps the
+   * registrations other modules made into it and its own wiring. */
   async function runAuto(errors: unknown[], only?: ReadonlySet<string>): Promise<void> {
     const ran = new Set<unknown>();
     // A copy: a reset may load a module.
@@ -166,11 +174,27 @@ function createRegistry(): ResetRegistry {
       const exports = exportsOf(loaded);
       if (exports === null) continue;
       for (const name of loaded.auto) {
-        const fn = exports[name] as () => unknown;
+        const fn = ((only === undefined ? undefined : exports[`${name}${RESTART_SUFFIX}`]) ?? exports[name]) as () => unknown;
         if (ran.has(fn)) continue;
         ran.add(fn);
         try {
           await fn();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    }
+  }
+
+  /** Installs the wiring of every loaded module, in load order. */
+  function runWires(errors: unknown[]): void {
+    for (const loaded of modules) {
+      if (loaded.wires.length === 0) continue;
+      const exports = exportsOf(loaded);
+      if (exports === null) continue;
+      for (const name of loaded.wires) {
+        try {
+          (exports[name] as () => unknown)();
         } catch (error) {
           errors.push(error);
         }
@@ -190,6 +214,7 @@ function createRegistry(): ResetRegistry {
     await runSteps(FIRST, errors);
     await runAuto(errors);
     modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+    runWires(errors);
     return asErrors(errors);
   }
 
@@ -227,12 +252,13 @@ function createRegistry(): ResetRegistry {
   }
 
   return {
-    loaded(key, exports, auto, owners = []) {
+    loaded(key, exports, auto, owners = [], wires = []) {
       for (const owner of owners) {
         if ((typeof owner === 'object' && owner !== null) || typeof owner === 'function') owned.set(owner, exports);
       }
-      const loaded = { key, exports: weakly(exports), auto };
+      const loaded = { key, exports: weakly(exports), auto, wires };
       modules.push(loaded);
+      for (const name of wires) pending.push({ loaded, step: { module: key, name } });
       for (const step of POSTURE) if (step.module === key) pending.push({ loaded, step });
       runPending();
     },

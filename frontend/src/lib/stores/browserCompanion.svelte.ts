@@ -94,14 +94,6 @@ export interface BrowserCompanionObserver {
   mountEnded?(mount: BrowserMountId): void;
 }
 
-// Outlives a reset: the parts register at their module load, which never runs again.
-const observers: BrowserCompanionObserver[] = [];
-
-/** Registers a part's observer; parts register once, at module setup. */
-export function observeBrowserCompanion(observer: BrowserCompanionObserver): void {
-  observers.push(observer);
-}
-
 // The home connection's generation. The state channel is ephemeral (no
 // replay), so a connection edge loses whatever was pushed while the window
 // was away: an edge starts a new generation, a snapshot is known only in the
@@ -109,6 +101,17 @@ export function observeBrowserCompanion(observer: BrowserCompanionObserver): voi
 // one is not admitted.
 const store = createStore();
 const connectionGeneration = store.value(() => 0);
+
+// The parts' observers, registered by their wiring.
+const observers = store.registry(new Set<BrowserCompanionObserver>());
+
+/** Registers a part's observer, from its wiring; returns the release. */
+export function observeBrowserCompanion(observer: BrowserCompanionObserver): () => void {
+  observers.add(observer);
+  return () => {
+    observers.delete(observer);
+  };
+}
 
 // The brand only this module can write: a stamp is taken here, when a call
 // that admits state starts.
@@ -171,15 +174,6 @@ function observationOf(threadId: string): symbol | null {
   }
   return observation;
 }
-
-onWatchedThreadsComposed((threadIds) => {
-  keptThreads.current = threadIds;
-  const released = new Set<string>();
-  for (const threadId of snapshots.keys()) if (!threadIds.has(threadId)) released.add(threadId);
-  for (const threadId of stateReads.keys()) if (!threadIds.has(threadId)) released.add(threadId);
-  for (const threadId of observations.keys()) if (!threadIds.has(threadId)) released.add(threadId);
-  for (const threadId of released) releaseThreadState(threadId);
-});
 
 function releaseThreadState(threadId: string): void {
   observations.delete(threadId);
@@ -678,9 +672,24 @@ export function reconcileBrowserCompanionForPane(paneId: string, threadId: strin
   if (browserPresentationWanted(threadId)) openBrowserCompanion(paneId, threadId);
 }
 
-addPaneThreadMountedObserver(reconcileBrowserCompanionForPane);
-
 /** Test hook: the threads this window keeps browser state or a read for. */
 export function browserStateThreadsForTest(): string[] {
   return [...new Set([...snapshots.keys(), ...stateReads.keys()])].sort();
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onWatchedThreadsComposed((threadIds) => {
+    keptThreads.current = threadIds;
+    const released = new Set<string>();
+    for (const threadId of snapshots.keys()) if (!threadIds.has(threadId)) released.add(threadId);
+    for (const threadId of stateReads.keys()) if (!threadIds.has(threadId)) released.add(threadId);
+    for (const threadId of observations.keys()) if (!threadIds.has(threadId)) released.add(threadId);
+    for (const threadId of released) releaseThreadState(threadId);
+  }));
+  life.add(addPaneThreadMountedObserver(reconcileBrowserCompanionForPane));
+});
+
+/** Releases browser state of threads no longer watched and reconciles a pane's browser companion as a thread mounts: wired at boot by stores/wireAppStores.ts. */
+export function wireBrowserCompanion(): () => void {
+  return wiring();
 }

@@ -52,7 +52,7 @@ import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import type { ReviewPRIdentity } from './reviewPRIdentity.svelte';
 import type { PRPerson } from '../types/models';
-import { labelChange, peopleChange, PR_STATE_LABEL, wirePerson, type PRManageRow, type PRStateChange } from '../utils/prManage';
+import { labelChange, peopleChange, PR_STATE_LABEL, toWirePerson, type PRManageRow, type PRStateChange } from '../utils/prManage';
 import { prReferenceWire, type PRRef } from '../utils/prReference';
 import { userFacingError } from '../utils/userFacingError';
 
@@ -485,7 +485,7 @@ export function createPRManageState(host: PRManageHost): PRManageView {
     async rerequest(reviewer: PRPerson): Promise<void> {
       const on = currentTarget();
       if (!on) return;
-      const person = wirePerson(reviewer);
+      const person = toWirePerson(reviewer);
       const started = host.prIdentity.epoch;
       const token = claim('reviewers');
       setRowError('reviewers', null);

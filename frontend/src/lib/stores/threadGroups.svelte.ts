@@ -200,3 +200,11 @@ export function consumePendingGroupRename(groupId: string): boolean {
   return true;
 }
 
+const wiring = store.wiring((life) => {
+  life.add(catalogWriter.installSource());
+});
+
+/** Makes this store where the catalog writer reads the group rows: wired at boot by stores/wireAppStores.ts. */
+export function wireThreadGroups(): () => void {
+  return wiring();
+}

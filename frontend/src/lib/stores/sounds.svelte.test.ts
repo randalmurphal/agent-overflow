@@ -223,9 +223,10 @@ describe('custom sounds store', () => {
 
 describe('custom sounds across a reset', () => {
   // Dropping the library is the one moment nothing on screen references the
-  // URLs, so it is the one moment they can be revoked. The listener stays:
-  // its subscriber owns it, and would otherwise hold revoked URLs forever.
-  it('revokes every URL and keeps the listener registered', async () => {
+  // URLs, so it is the one moment they can be revoked. The listeners hear
+  // it, so none holds a revoked URL, and the reset then releases them with
+  // the rest of the store.
+  it('revokes every URL, tells the listeners, then releases them', async () => {
     let changes = 0;
     const cancel = onCustomSoundsChanged(() => { changes += 1; });
     seedListing([
@@ -245,7 +246,7 @@ describe('custom sounds across a reset', () => {
 
     seedListing([{ id: 'chime', wav: wireWav([2]) }]);
     await load();
-    expect(changes).toBe(2);
+    expect(changes).toBe(1);
     cancel();
   });
 });

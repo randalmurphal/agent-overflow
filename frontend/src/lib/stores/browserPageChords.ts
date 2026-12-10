@@ -84,4 +84,11 @@ function replayBrowserAccelerator(event: BrowserCompanionEvent): void {
   }
 }
 
-observeBrowserCompanion({ accelerator: replayBrowserAccelerator });
+const wiring = store.wiring((life) => {
+  life.add(observeBrowserCompanion({ accelerator: replayBrowserAccelerator }));
+});
+
+/** Replays a page's bound chords in the app: wired at boot by stores/wireAppStores.ts. */
+export function wireBrowserPageChords(): () => void {
+  return wiring();
+}

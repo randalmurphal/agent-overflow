@@ -65,19 +65,17 @@ export function initializeSelectedBackend(computers: readonly { id: BackendKey }
 // The focused thread pane's thread, supplied by stores/panes.svelte.
 // A function rather than an import, because `panes → thread →
 // gitStatusStore → transport` already exists and importing panes from a
-// transport-adjacent leaf would close that ring. The pane module arms this
-// when IT loads, the same shape as `setGitStatusPaneBridge`, so there is
-// no registration order to get right. Outlives a reset for the same reason.
-let focusedThread: (() => Pick<Thread, 'id' | 'projectId'> | null) | null = null;
+// transport-adjacent leaf would close that ring. The pane module's wiring
+// arms it at boot (stores/wireAppStores.ts).
+const focusedThread = store.registryCell<(() => Pick<Thread, 'id' | 'projectId'> | null) | null>(() => null);
 
-/** Arm the focused-pane resolver. Called once, by stores/panes.svelte.
- * Returns what puts back the one it replaced, for a test that stands one
- * in: the pane module arms it only when it loads. */
+/** Arm the focused-pane resolver: the pane module's wiring, or a test that
+ * stands one in. Returns what puts back the one it replaced. */
 export function setFocusedThreadResolver(resolve: () => Pick<Thread, 'id' | 'projectId'> | null): () => void {
-  const previous = focusedThread;
-  focusedThread = resolve;
+  const previous = focusedThread.current;
+  focusedThread.current = resolve;
   return () => {
-    focusedThread = previous;
+    focusedThread.current = previous;
   };
 }
 // Per-pane overrides: a draft placeholder staging a thread on another
@@ -92,9 +90,9 @@ const byPane = store.collection(new SvelteMap<string, BackendKey>());
 // the app, so every `setPaneBackend` write was dead and the project
 // picker's machine choice reached routing through nothing at all. A pull
 // cannot be forgotten, which is the same argument `focusedThread` above
-// makes and the same shape `setGitStatusPaneBridge` uses. Armed when the
-// pane module loads, so it outlives a reset.
-let activePaneId: (() => string | null) | null = null;
+// makes and the same shape `setGitStatusPaneBridge` uses. Armed by the
+// pane module's wiring.
+const activePaneId = store.registryCell<(() => string | null) | null>(() => null);
 
 /**
  * The backend a `selected` call goes to. See the order at the top.
@@ -105,14 +103,14 @@ let activePaneId: (() => string | null) | null = null;
  * subscribes that effect to the focused pane.
  */
 export function selectedBackend(): BackendKey {
-  const thread = focusedThread?.() ?? null;
+  const thread = focusedThread.current?.() ?? null;
   if (thread) {
     // A placeholder has no indexed thread yet, but its project already
     // identifies the execution host. Never let an old selection win it.
     const owner = threadBackend(thread.id) ?? (thread.projectId ? projectBackend(thread.projectId) : undefined);
     if (owner !== undefined) return owner;
   }
-  const paneId = activePaneId?.() ?? null;
+  const paneId = activePaneId.current?.() ?? null;
   const override = paneId === null ? undefined : byPane.get(paneId);
   return override ?? selected.current;
 }
@@ -165,14 +163,14 @@ export function setPaneBackend(paneId: string, backendId: BackendKey | null): vo
 }
 
 /**
- * Arm the resolver for "which pane's staged machine counts right now".
- * Called once, by stores/panes.svelte, beside the focused-thread resolver,
- * and restored the same way.
+ * Arm the resolver for "which pane's staged machine counts right now":
+ * the pane module's wiring, beside the focused-thread resolver, and
+ * restored the same way.
  */
 export function setActiveBackendPaneResolver(resolve: () => string | null): () => void {
-  const previous = activePaneId;
-  activePaneId = resolve;
+  const previous = activePaneId.current;
+  activePaneId.current = resolve;
   return () => {
-    activePaneId = previous;
+    activePaneId.current = previous;
   };
 }

@@ -11,7 +11,7 @@ function read(): string | null {
 const store = createStore();
 const saved = store.state(() => read());
 const status = store.state(() => '');
-const listeners = store.collection(new Set<() => void>());
+const listeners = store.registry(new Set<() => void>());
 
 export function clientDeviceName(): string { return saved.current || suggestDeviceLabel(); }
 export function hasClientDeviceName(): boolean { return saved.current !== null; }

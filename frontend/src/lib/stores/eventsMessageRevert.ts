@@ -45,7 +45,7 @@ import { createStore } from '../utils/store.svelte';
 // call that never got that far. The CONNECTION and not the device: two
 // tabs of one browser run independent flows.
 const store = createStore();
-const revertSubscribers = store.collection(new Set<(cut: UserMessageRevertedEvent) => void>());
+const revertSubscribers = store.registry(new Set<(cut: UserMessageRevertedEvent) => void>());
 export function onUserMessageReverted(handler: (cut: UserMessageRevertedEvent) => void): () => void {
   revertSubscribers.add(handler);
   return () => { revertSubscribers.delete(handler); };

@@ -83,12 +83,6 @@ export function invalidateProposedPlansLoaded(
   }
 }
 
-onWatchedThreadsComposed((watched) => {
-  for (const [threadId, entry] of cache) {
-    if (!watched.has(threadId)) entry.loaded = false;
-  }
-});
-
 onThreadHistoryInvalidated((owns) => {
   for (const [threadId, entry] of cache) {
     if (owns(threadId)) entry.loaded = false;
@@ -494,21 +488,33 @@ export function clearProposedPlansForThread(threadId: string): void {
   }
 }
 
-registerIdleCacheTrimmer(() => {
-  const activeThreads = activeListenerThreadIds();
-  for (const threadId of cache.keys()) {
-    if (activeThreads.has(threadId)) continue;
-    cache.delete(threadId);
-  }
-  for (const [threadId, scheduler] of refreshSchedulers) {
-    if (activeThreads.has(threadId)) continue;
-    scheduler.dispose();
-    refreshSchedulers.delete(threadId);
-  }
-  for (const [key, meta] of commentMetaByKey) {
-    if (activeThreads.has(meta.threadId)) continue;
-    commentCache.delete(key);
-    commentMetaByKey.delete(key);
-  }
-  planMarkdownCache.clear();
+const wiring = store.wiring((life) => {
+  life.add(onWatchedThreadsComposed((watched) => {
+    for (const [threadId, entry] of cache) {
+      if (!watched.has(threadId)) entry.loaded = false;
+    }
+  }));
+  life.add(registerIdleCacheTrimmer(() => {
+    const activeThreads = activeListenerThreadIds();
+    for (const threadId of cache.keys()) {
+      if (activeThreads.has(threadId)) continue;
+      cache.delete(threadId);
+    }
+    for (const [threadId, scheduler] of refreshSchedulers) {
+      if (activeThreads.has(threadId)) continue;
+      scheduler.dispose();
+      refreshSchedulers.delete(threadId);
+    }
+    for (const [key, meta] of commentMetaByKey) {
+      if (activeThreads.has(meta.threadId)) continue;
+      commentCache.delete(key);
+      commentMetaByKey.delete(key);
+    }
+    planMarkdownCache.clear();
+  }));
 });
+
+/** Drops plans of threads no longer watched, and trims cold ones when idle: wired at boot by stores/wireAppStores.ts. */
+export function wireProposedPlans(): () => void {
+  return wiring();
+}

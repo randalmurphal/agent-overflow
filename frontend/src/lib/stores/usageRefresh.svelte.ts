@@ -8,8 +8,8 @@ type ThreadListener = (error?: string) => void;
 type GlobalListener = () => void;
 
 const store = createStore();
-const listeners = store.collection(new Map<string, Set<ThreadListener>>());
-const globalListeners = store.collection(new Set<GlobalListener>());
+const listeners = store.registry(new Map<string, Set<ThreadListener>>());
+const globalListeners = store.registry(new Set<GlobalListener>());
 
 export function onThreadUsageRefresh(threadId: string, listener: ThreadListener): () => void {
   let entries = listeners.get(threadId);

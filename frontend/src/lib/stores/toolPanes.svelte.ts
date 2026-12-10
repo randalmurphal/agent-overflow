@@ -127,19 +127,23 @@ export function syncToolPanesFromAppStorage(): void {
 
 /**
  * Settings is a layer over the pane strip, so a tool opened under it would be
- * invisible. Injected by the settings store at its module init, which keeps
- * the import one-way (settings → this module). Outlives a reset, as the
- * settings store sets it only at its load.
+ * invisible. Injected by the settings store's wiring, which keeps the import
+ * one-way (settings → this module).
  */
-let closeSettingsSurface: () => void = () => {};
+const closeSettingsSurface = store.registryCell<() => void>(() => () => {});
 
-export function setToolPaneOpenExclusion(closeSettings: () => void): void {
-  closeSettingsSurface = closeSettings;
+/** Installs what closes settings when a tool opens; the release puts back the one it replaced. */
+export function setToolPaneOpenExclusion(closeSettings: () => void): () => void {
+  const previous = closeSettingsSurface.current;
+  closeSettingsSurface.current = closeSettings;
+  return () => {
+    if (closeSettingsSurface.current === closeSettings) closeSettingsSurface.current = previous;
+  };
 }
 
 type ToolPaneClosedObserver = (kind: ToolPaneKind) => void;
-// Outlives a reset: workflowsOverlay.svelte.ts observes at its load.
-let closedObservers: readonly ToolPaneClosedObserver[] = [];
+// Filled by other modules' wiring (workflowsOverlay.svelte.ts).
+const closedObservers = store.registryCell<readonly ToolPaneClosedObserver[]>(() => []);
 
 /**
  * Observe a tool pane leaving the layout: closed, or replaced in place by a
@@ -147,14 +151,14 @@ let closedObservers: readonly ToolPaneClosedObserver[] = [];
  * (an open dialog, an armed confirm).
  */
 export function addToolPaneClosedObserver(observer: ToolPaneClosedObserver): () => void {
-  closedObservers = [...closedObservers, observer];
+  closedObservers.current = [...closedObservers.current, observer];
   return () => {
-    closedObservers = closedObservers.filter((existing) => existing !== observer);
+    closedObservers.current = closedObservers.current.filter((existing) => existing !== observer);
   };
 }
 
 function notifyToolPaneClosed(kind: ToolPaneKind): void {
-  for (const observe of closedObservers) observe(kind);
+  for (const observe of closedObservers.current) observe(kind);
 }
 
 // Each tool pane and ticket pane reports whether a detail step is open in
@@ -162,9 +166,9 @@ function notifyToolPaneClosed(kind: ToolPaneKind): void {
 // trail), so the `toolDetailOpen` command flag can gate its surface-dismissal
 // command: Escape and the phone's Back step back before they leave the pane.
 // Keyed by layout pane id; a pane with no probe has no detail step.
-// Outlives a reset: workflowsOverlay.svelte.ts registers its probe at its
-// load, and a pane's goes when it unmounts.
-const detailProbes = new Map<string, () => boolean>();
+// workflowsOverlay.svelte.ts registers its probe through its wiring, and a
+// pane's goes when it unmounts.
+const detailProbes = store.registry(new Map<string, () => boolean>());
 
 /** Register a pane's probe. Returns a disposer that restores the previous one. */
 export function registerPaneDetailProbe(paneId: string, isOpen: () => boolean): () => void {
@@ -236,7 +240,7 @@ export function openTool(kind: ToolPaneKind, options: OpenToolOptions = {}): voi
   if (!isToolAvailable(kind)) {
     throw new Error(`openTool: no attached computer grants this window ${TOOL_SCOPES[kind]}, which the ${kind} tool needs`);
   }
-  closeSettingsSurface();
+  closeSettingsSurface.current();
   noteToolUsed(kind);
   const paneId = toolPaneIdFor(kind);
   if (isToolOpen(kind)) {

@@ -10,9 +10,12 @@ an allowlist entry when its exception is fixed.
 
 - Declare a module's own state through `utils/store.svelte.ts#createStore`:
   `state` / `raw` / `value` cells, `collection` for a Map or Set mutated in
-  place, `onReset` for state one of the primitives below holds, and
+  place, `onReset` for state one of the primitives below holds,
   `lifetime` for its timers and listeners, acquired on use or in a startup
-  function (a reset releases them, and module-load code never runs again).
+  function (a reset releases them, and module-load code never runs again),
+  `wiring` for its registrations into other stores, installed at boot by
+  `wireAppStores.ts`, and `registry` / `registryCell` for the
+  registrations other modules make into it.
   It resets itself between tests; write no `reset…ForTest` export.
 - Use `entityStore.svelte.ts` for a resource that must be acquired, released,
   suspended, and reacquired. `backendForKey` is required: a backend key means

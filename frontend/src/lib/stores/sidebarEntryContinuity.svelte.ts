@@ -265,8 +265,6 @@ function commit(next: Continuity = untrack(() => continuity)): void {
 // copy before it clears, so a move still waiting when the project went takes
 // the record to the moved row's new key first.
 const deletedKeys = store.collection(new Set<string>());
-// Permanent wiring: projects tells every deletion here.
-addProjectDeletedObserver((key) => { deletedKeys.add(key); });
 
 function withDeletedKeys(changes: RecordKeyChanges | null): RecordKeyChanges | null {
   if (deletedKeys.size === 0) return changes;
@@ -344,3 +342,12 @@ export function rememberedRowCountForTest(): number {
   return remembered.current.length;
 }
 
+const wiring = store.wiring((life) => {
+  // Projects tells every deletion here.
+  life.add(addProjectDeletedObserver((key) => { deletedKeys.add(key); }));
+});
+
+/** Learns every project deletion: wired at boot by stores/wireAppStores.ts. */
+export function wireSidebarEntryContinuity(): () => void {
+  return wiring();
+}

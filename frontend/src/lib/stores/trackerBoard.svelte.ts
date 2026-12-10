@@ -436,8 +436,6 @@ function resyncTrackerBoardsAfterGap(backend: BackendKey): Promise<void> | undef
   return runs.length === 0 ? undefined : Promise.all(runs).then(() => undefined);
 }
 
-takeTrackerBoardChannel({ event: applyTrackerBoardEvent, gap: resyncTrackerBoardsAfterGap });
-
 function drain(live: Live): Promise<void> {
   if (live.running) return live.running;
   if (!live.id || live.aborted || live.state.ended) return Promise.resolve();
@@ -842,3 +840,13 @@ export function attachTrackerBoard(ref: TrackerBoardRef, shown: boolean): Tracke
   };
 }
 
+const wiring = store.wiring((life) => {
+  life.add(takeTrackerBoardChannel({ event: applyTrackerBoardEvent, gap: resyncTrackerBoardsAfterGap }));
+});
+
+/** Takes the board channel. The board store loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerBoard(): () => void {
+  return wiring();
+}
+
+wireTrackerBoard();

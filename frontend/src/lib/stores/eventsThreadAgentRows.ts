@@ -9,6 +9,8 @@
 // computer to read again. setupEventListeners and the gap router route the
 // channel here.
 
+import { createStore } from '../utils/store.svelte';
+
 /** One frame, as the backend's `ThreadAgentRowChange` sends it. */
 export interface ThreadAgentRowChange {
   /** The thread that made the request, or a thread above it. */
@@ -25,8 +27,9 @@ export interface ThreadAgentRowChange {
  */
 type ThreadAgentRowsHandler = (change: ThreadAgentRowChange | null, backend: string) => void;
 
-// Not reset between tests: threadWorkerSummaries.svelte.ts subscribes at its module load.
-const subscribers = new Set<ThreadAgentRowsHandler>();
+// threadWorkerSummaries.svelte.ts subscribes through its wiring, a surface while it is shown.
+const store = createStore();
+const subscribers = store.registry(new Set<ThreadAgentRowsHandler>());
 
 export function onThreadAgentRowsChanged(handler: ThreadAgentRowsHandler): () => void {
   subscribers.add(handler);

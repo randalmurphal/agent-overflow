@@ -117,9 +117,9 @@ export function notePaneLayoutMutation(): void { mutationRevision.current = {}; 
 // Installed at startup by installPaneLayoutPersistence.
 const persistenceHandlers = store.value<PaneLayoutPersistenceHandlers | null>(() => null);
 
-// Filled by other modules at their load (paneFind, ticketPanes,
-// terminalWarmPool), so a reset keeps it.
-const removalListeners = new Set<(paneIds: readonly string[]) => void>();
+// Filled by the wiring of other modules (paneFind, ticketPanes,
+// terminalWarmPool).
+const removalListeners = store.registry(new Set<(paneIds: readonly string[]) => void>());
 
 /**
  * Observe panes leaving the layout. Per-pane state that outlives a body

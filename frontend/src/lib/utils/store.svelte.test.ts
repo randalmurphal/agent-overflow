@@ -241,7 +241,117 @@ describe('lifetime', () => {
   });
 });
 
+describe('wiring', () => {
+  it('installs once while installed and returns the same release', () => {
+    const store = testStore();
+    const installs = vi.fn();
+    const wire = store.wiring(installs);
+    const release = wire();
+    expect(wire()).toBe(release);
+    expect(installs).toHaveBeenCalledTimes(1);
+  });
+
+  it('uninstalls at reset and installs afresh on the next call', () => {
+    const store = testStore();
+    const registered = new Set<string>();
+    const wire = store.wiring((life) => {
+      registered.add('listener');
+      life.add(() => registered.delete('listener'));
+    });
+    const first = wire();
+    expect([...registered]).toEqual(['listener']);
+    store.reset();
+    expect([...registered]).toEqual([]);
+    const second = wire();
+    expect(second).not.toBe(first);
+    expect([...registered]).toEqual(['listener']);
+    // The release of a wiring a reset already uninstalled leaves the new one.
+    first();
+    expect([...registered]).toEqual(['listener']);
+  });
+
+  it('uninstalls on its release and installs afresh on the next call', () => {
+    const store = testStore();
+    const installs = vi.fn((life: { add(cleanup: () => void): unknown }) => { life.add(cleanup); });
+    const cleanup = vi.fn();
+    const wire = store.wiring(installs);
+    const release = wire();
+    release();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    release();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    wire();
+    expect(installs).toHaveBeenCalledTimes(2);
+  });
+
+  it('releases what a throwing install registered, and installs again on the next call', () => {
+    const store = testStore();
+    const cleanup = vi.fn();
+    const failure = new Error('install failed');
+    let fail = true;
+    const wire = store.wiring((life) => {
+      life.add(cleanup);
+      if (fail) throw failure;
+    });
+    expect(() => wire()).toThrow(failure);
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    fail = false;
+    wire();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    store.reset();
+    expect(cleanup).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the wiring off the store lifetime, so a module-load install trips no lifetime check', () => {
+    const store = testStore();
+    store.wiring((life) => { life.add(() => {}); })();
+    expect(store.lifetime.size).toBe(0);
+  });
+});
+
+describe('restart', () => {
+  it('restarts the module state and keeps the registries, the registry cells and the wiring', () => {
+    const store = testStore();
+    const cell = store.state(() => 0);
+    const owned = store.collection(new Set<string>());
+    const registry = store.registry(new Set<string>());
+    const bridge = store.registryCell<string | null>(() => null);
+    const hook = vi.fn();
+    store.onReset(hook);
+    const disposed = vi.fn();
+    store.lifetime.add(disposed);
+    const unwired = vi.fn();
+    const wire = store.wiring((life) => { life.add(unwired); });
+    const release = wire();
+    cell.current = 3;
+    owned.add('own');
+    registry.add('observer');
+    bridge.current = 'bridge';
+
+    store.restart();
+    expect([cell.current, owned.size, hook.mock.calls.length, disposed.mock.calls.length]).toEqual([0, 0, 1, 1]);
+    expect([...registry]).toEqual(['observer']);
+    expect(bridge.current).toBe('bridge');
+    expect(unwired).not.toHaveBeenCalled();
+    expect(wire()).toBe(release);
+
+    store.reset();
+    expect(registry.size).toBe(0);
+    expect(bridge.current).toBeNull();
+    expect(unwired).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('reset', () => {
+  it('releases the wiring before it disposes the lifetime', () => {
+    const store = testStore();
+    const order: string[] = [];
+    store.lifetime.add(() => order.push('lifetime'));
+    store.wiring((life) => { life.add(() => order.push('wiring')); })();
+    store.reset();
+    expect(order).toEqual(['wiring', 'lifetime']);
+  });
+
   it('disposes the lifetime, then runs hooks in order, then restores cells', () => {
     const store = testStore();
     const order: string[] = [];

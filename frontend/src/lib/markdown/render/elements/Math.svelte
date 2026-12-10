@@ -5,6 +5,7 @@
 	// from the volatile tail Streamdown to the committed prefix Streamdown.
 	// Caching the module and output makes remounts synchronous with zero blank frame.
 	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrim';
+	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
 	type KatexModule = typeof import('katex').default;
@@ -47,13 +48,23 @@
 		_katexHtmlCache.clear();
 	}
 
-	// KaTeX renders synchronously, so a hidden page keeps no rendered HTML;
-	// a visible one keeps a warm floor for remounts.
-	registerIdleCacheTrimmer((mode) =>
-		mode === 'hidden'
-			? _katexHtmlCache.clear()
-			: _katexHtmlCache.trimTo({ maxEntries: _KATEX_IDLE_KEEP, maxWeight: 512 * 1024 })
-	);
+	const store = createStore();
+	const wiring = store.wiring((life) => {
+		// KaTeX renders synchronously, so a hidden page keeps no rendered HTML;
+		// a visible one keeps a warm floor for remounts.
+		life.add(registerIdleCacheTrimmer((mode) =>
+			mode === 'hidden'
+				? _katexHtmlCache.clear()
+				: _katexHtmlCache.trimTo({ maxEntries: _KATEX_IDLE_KEEP, maxWeight: 512 * 1024 })
+		));
+	});
+
+	/** Trims the rendered KaTeX cache when idle. Math loads in a lazy chunk, so this wires itself as it loads. */
+	export function wireKatexCacheTrim(): () => void {
+		return wiring();
+	}
+
+	wireKatexCacheTrim();
 </script>
 
 <script lang="ts">

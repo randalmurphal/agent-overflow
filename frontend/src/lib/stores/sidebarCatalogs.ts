@@ -644,11 +644,6 @@ export function loadSidebarCatalogs(only?: BackendKey): Promise<readonly Thread[
   return result.then(({ rows }) => rows);
 }
 
-// Permanent wiring: the catalog retries read through this reader.
-registerCatalogReader(['projects', 'threads', 'groups'], async (backend) => {
-  await ignoreRejection(() => loadSidebarCatalogs(backend), 'observed-elsewhere');
-});
-
 // Permanent wiring: a detached computer's reads and listing go with it.
 onBackendDetached(({ backendId }) => {
   const read = reads.get(backendId);
@@ -668,3 +663,14 @@ export function listCatalogTreesForTest(backends?: readonly BackendKey[]): void 
   for (const entry of attachedBackends()) if (backends === undefined || backends.includes(entry.id)) listed.set(entry.id, true);
 }
 
+const wiring = store.wiring((life) => {
+  // The catalog retries read through this reader.
+  life.add(registerCatalogReader(['projects', 'threads', 'groups'], async (backend) => {
+    await ignoreRejection(() => loadSidebarCatalogs(backend), 'observed-elsewhere');
+  }));
+});
+
+/** Installs the sidebar tree's reader for the catalog retries: wired at boot by stores/wireAppStores.ts. */
+export function wireSidebarCatalogs(): () => void {
+  return wiring();
+}

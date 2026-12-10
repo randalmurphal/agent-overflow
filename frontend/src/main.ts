@@ -15,6 +15,7 @@ import { installPanXFade } from './lib/utils/panXFade';
 import { installStepUpProof } from './lib/transport/stepUp';
 import { installVersionMismatchWording } from './lib/stores/versionMismatch';
 import { installConnectionErrorNaming } from './lib/stores/attachedBackends.svelte';
+import { wireAppStores } from './lib/stores/wireAppStores';
 import { isFrontendOnly } from './lib/transport/runMode';
 import { admitPairingLink } from './lib/transport/buildVariant';
 import { HOME_BACKEND, attachedBackends, backendById, syncAttachedBackends } from './lib/transport/backends';
@@ -62,6 +63,10 @@ installVersionMismatchWording();
 // "Nexus is offline." rather than an anonymous transport sentence
 // (transport/disconnectWording.ts).
 installConnectionErrorNaming();
+// Every registration one startup store makes into another (listeners,
+// observers, sources, bridges), before anything mounts or connects.
+// Installed for the page's life (lib/stores/wireAppStores.ts).
+wireAppStores();
 // On-demand memory accounting for console / CDP probes. The stub keeps
 // the collector chunk out of the startup graph entirely; the dynamic
 // import resolves from the module cache on every call after the first.

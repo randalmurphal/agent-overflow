@@ -55,8 +55,8 @@ const snapshot = store.raw<TransportStatusSnapshot>(() => statusByBackend.get(HO
 
 type TransportStatusListener = (snapshot: TransportStatusSnapshot) => void;
 
-// Filled by other modules at their load, so a reset keeps it.
-const edgeListeners = new Set<TransportStatusListener>();
+// Filled by other modules' wiring and by surfaces while they listen.
+const edgeListeners = store.registry(new Set<TransportStatusListener>());
 
 function publish(next: TransportStatusSnapshot): void {
   snapshot.current = next;
@@ -87,11 +87,11 @@ type BackendHelloListener = (backendId: BackendKey, hello: TransportHello | null
 // Declared here rather than beside `onBackendHelloChange` below, because
 // the module-load sweep publishes into it: a `const` further down the
 // file would be in its temporal dead zone when the first hello lands. It and
-// the status listeners are filled by other modules at their load, so a reset
-// keeps them.
-const helloEdgeListeners = new Set<BackendHelloListener>();
+// the status listeners are filled by other modules' wiring and by surfaces
+// while they listen.
+const helloEdgeListeners = store.registry(new Set<BackendHelloListener>());
 type BackendStatusListener = (backend: BackendKey, status: TransportStatusSnapshot) => void;
-const backendStatusListeners = new Set<BackendStatusListener>();
+const backendStatusListeners = store.registry(new Set<BackendStatusListener>());
 
 // Whether each attached computer has been in an outage
 // (`isTransportOutage`) for UNREACHABLE_SETTLE_MS without a break. A
@@ -209,6 +209,8 @@ function syncBackendStatusSubscriptions(): void {
   }
 }
 
+// The transport's registry, not another store: followed from module load,
+// as the page's own socket is above.
 onBackendsChanged(syncBackendStatusSubscriptions);
 syncBackendStatusSubscriptions();
 

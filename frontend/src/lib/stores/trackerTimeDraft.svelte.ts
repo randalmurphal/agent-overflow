@@ -145,22 +145,30 @@ function cardsOf(backend: string): Card[] {
   return [...cards.values()].filter((c) => c.ref.backend === backend);
 }
 
-takeTrackerTimeEntriesChannel({
-  event(event, backend) {
-    const threads = new Set(event.threads ?? []);
-    for (const card of cardsOf(backend)) {
-      if (threads.has(card.ref.thread)) changed.add(card);
-    }
-    if (changed.size > 0) rereads.request();
-  },
-  gap(backend) {
-    const reads = cardsOf(backend).map(read);
-    return reads.length > 0 ? Promise.all(reads).then(() => undefined) : undefined;
-  },
+const wiring = store.wiring((life) => {
+  life.add(takeTrackerTimeEntriesChannel({
+    event(event, backend) {
+      const threads = new Set(event.threads ?? []);
+      for (const card of cardsOf(backend)) {
+        if (threads.has(card.ref.thread)) changed.add(card);
+      }
+      if (changed.size > 0) rereads.request();
+    },
+    gap(backend) {
+      const reads = cardsOf(backend).map(read);
+      return reads.length > 0 ? Promise.all(reads).then(() => undefined) : undefined;
+    },
+  }));
+  // The computer connected again: its entries may have changed meanwhile.
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status !== 'connected') return;
+    for (const card of cardsOf(backend)) void read(card);
+  }));
 });
 
-// The computer connected again: its entries may have changed meanwhile.
-onBackendStatusChange((backend, status) => {
-  if (status.status !== 'connected') return;
-  for (const card of cardsOf(backend)) void read(card);
-});
+/** Takes the time entries channel and follows connection edges. The draft cards' store loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerTimeDraft(): () => void {
+  return wiring();
+}
+
+wireTrackerTimeDraft();

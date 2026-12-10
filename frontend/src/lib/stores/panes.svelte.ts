@@ -82,8 +82,6 @@ function syncOpenThreads(): void {
   });
 }
 
-onWatchedThreadsComposed(() => syncOpenThreads());
-
 /** Release the per-thread open/shown signal boxes when a thread is removed. */
 export function dropOpenThreadSignal(id: string): void {
   openThreadIdSet.delete(id);
@@ -92,33 +90,22 @@ export function dropOpenThreadSignal(id: string): void {
 }
 // Installed at startup by installPaneLayoutPersistence.
 const persistenceHandler = store.value<(() => void) | null>(() => null);
-// The observer lists below are filled by other modules, at their load or on
-// their own lifetimes, and each removes its own; a reset keeps them.
+// The observer lists below are filled by other modules' wiring or on their
+// own lifetimes, and each removes its own.
 // Notified with a paneId after that pane (a ThreadPane) is destroyed.
 // Companion stores register here to cascade-close panes paired to a closing
 // source pane. Kept as a registration hook (not direct imports) so
 // panes.svelte.ts never depends on companion stores — the dependency runs one
 // way only (companion stores read the pane registry, never the reverse).
-let paneDestroyedObservers: Array<(paneId: string) => void> = [];
-let paneThreadMountedObservers: Array<(paneId: string, threadId: string) => void> = [];
+const paneDestroyedObservers = store.registryCell<readonly ((paneId: string) => void)[]>(() => []);
+const paneThreadMountedObservers = store.registryCell<readonly ((paneId: string, threadId: string) => void)[]>(() => []);
 // Notified when a thread open replaces a tool pane in place
 // (`focusedOpenTargetPane`, `mountThreadForToolPane`). toolPanes.svelte.ts registers here, for the same
 // one-way dependency reason as the destroyed observers above.
-let toolPaneReplacedObservers: Array<(paneId: string, kind: ToolPaneKind) => void> = [];
+const toolPaneReplacedObservers = store.registryCell<readonly ((paneId: string, kind: ToolPaneKind) => void)[]>(() => []);
 
 onThreadOwnershipChanged((id) => {
   for (const pane of registry.current.values()) if (pane.threadId === id) void pane.refreshOwnership();
-});
-
-// Every open pane's thread is watched, foreground and background alike —
-// the registry is the whole membership question and nothing about where a
-// pane sits on screen enters it (watchedThreads.ts). Registered at module
-// load rather than from a component, so the set is composed by the registry
-// that owns it and no mount order can leave it unregistered.
-registerWatchedThreadSource(function* paneThreadIds() {
-  for (const pane of registry.current.values()) {
-    if (pane.threadId) yield pane.threadId;
-  }
 });
 
 export function setPanePersistenceHandler(handler: (() => void) | null): void {
@@ -126,27 +113,27 @@ export function setPanePersistenceHandler(handler: (() => void) | null): void {
 }
 
 export function addPaneDestroyedObserver(observer: (paneId: string) => void): () => void {
-  paneDestroyedObservers = [...paneDestroyedObservers, observer];
+  paneDestroyedObservers.current = [...paneDestroyedObservers.current, observer];
   return () => {
-    paneDestroyedObservers = paneDestroyedObservers.filter((existing) => existing !== observer);
+    paneDestroyedObservers.current = paneDestroyedObservers.current.filter((existing) => existing !== observer);
   };
 }
 
 export function addToolPaneReplacedObserver(
   observer: (paneId: string, kind: ToolPaneKind) => void,
 ): () => void {
-  toolPaneReplacedObservers = [...toolPaneReplacedObservers, observer];
+  toolPaneReplacedObservers.current = [...toolPaneReplacedObservers.current, observer];
   return () => {
-    toolPaneReplacedObservers = toolPaneReplacedObservers.filter((existing) => existing !== observer);
+    toolPaneReplacedObservers.current = toolPaneReplacedObservers.current.filter((existing) => existing !== observer);
   };
 }
 
 export function addPaneThreadMountedObserver(
   observer: (paneId: string, threadId: string) => void,
 ): () => void {
-  paneThreadMountedObservers = [...paneThreadMountedObservers, observer];
+  paneThreadMountedObservers.current = [...paneThreadMountedObservers.current, observer];
   return () => {
-    paneThreadMountedObservers = paneThreadMountedObservers.filter(
+    paneThreadMountedObservers.current = paneThreadMountedObservers.current.filter(
       (existing) => existing !== observer,
     );
   };
@@ -534,7 +521,7 @@ export function destroyPane(id: string): void {
   // Cascade: paired companion panes close with their source. Fired after the
   // source pane is fully torn down so observers see consistent registry/layout
   // state.
-  for (const observer of paneDestroyedObservers) observer(id);
+  for (const observer of paneDestroyedObservers.current) observer(id);
   // Focus fixup AFTER the cascade: focus may have pointed at this pane OR
   // at one of its just-closed companions — both leave a dangling id.
   if (focused.current && !registry.current.has(focused.current) && !hasLayoutPane(focused.current)) {
@@ -847,7 +834,7 @@ async function replaceThreadInPane(
   // change — wire bytes on a cache-warmer channel, never a missing frame,
   // which is the direction this may fail in.
   refreshWatchedThreads();
-  for (const observer of paneThreadMountedObservers) {
+  for (const observer of paneThreadMountedObservers.current) {
     try {
       observer(target.paneId, thread.id);
     } catch (err) {
@@ -897,7 +884,7 @@ function replaceSurfacePane(surfacePaneId: string | null): ThreadPane | null {
   focused.current = paneId;
   if (isToolKind(surface.kind)) {
     const kind = surface.kind;
-    for (const observer of toolPaneReplacedObservers) observer(surface.paneId, kind);
+    for (const observer of toolPaneReplacedObservers.current) observer(surface.paneId, kind);
   }
   return pane;
 }
@@ -1136,27 +1123,6 @@ export function syncThreadReply(reply: Thread, mark: number): Thread {
   return row;
 }
 
-// Arm the git-status store's pane bridge at module init. The import goes one
-// way — panes → gitStatusStore — because the reverse closed a cycle
-// (gitStatusStore → panes → thread → gitStatusStore) whose init order
-// decided whether a module-level event listener registered. Importing this
-// module is the whole wiring: no registration order, and no test reset that
-// can leave branch reconciliation unable to reach a pane.
-// The `selected` route's first question is which thread the person is
-// looking at (stores/selectedBackend.svelte). Armed here, at this module's
-// load, for the same reason the git-status bridge is: importing panes from
-// that leaf would close the `panes → thread → gitStatusStore → transport`
-// ring, and the failure mode would be an init order that decides whether
-// routing works.
-setFocusedThreadResolver(() => getFocusedPaneOrNull()?.thread ?? null);
-// The second half of the same question: which PANE's staged machine the
-// `selected` route should prefer when the focused pane holds a draft that
-// has no indexed thread yet. A resolver rather than a write on every focus
-// change, for the reason above and one more: the focused pane is assigned
-// in eight places, and a push from each is a rule somebody has to
-// remember. Pulling closes the class instead.
-setActiveBackendPaneResolver(() => getFocusedThreadPaneId());
-
 // A backend that detached takes its panes with it. The alternative is a
 // pane still showing that machine's thread while the entity index has
 // forgotten it, at which point the composer re-enables (nothing is
@@ -1169,16 +1135,49 @@ onBackendDetached(({ threadIds, projectIds }) => {
   closeDraftPlaceholderPanes(projectIds, { computerDetached: true });
 });
 
-setGitStatusPaneBridge({
-  syncThreadReply,
-  reportWorkspaceError(workspaceKey, message, err) {
-    // Only the panes still in that workspace — same backend AND same path,
-    // since the key carries both. A pane that has moved on is not shown an
-    // error about a checkout it left, and a pane on another machine is not
-    // shown one about a directory that merely shares a name.
+const wiring = store.wiring((life) => {
+  life.add(onWatchedThreadsComposed(() => syncOpenThreads()));
+  // Every open pane's thread is watched, foreground and background alike:
+  // the registry is the whole membership question and nothing about where a
+  // pane sits on screen enters it (watchedThreads.ts). Registered by this
+  // module's wiring rather than from a component, so the set is composed by
+  // the registry that owns it and no mount order can leave it unregistered.
+  life.add(registerWatchedThreadSource(function* paneThreadIds() {
     for (const pane of registry.current.values()) {
-      if (workspaceKeyForThread(pane.thread ?? null) !== workspaceKey) continue;
-      pane.setGeneralError(message, err);
+      if (pane.threadId) yield pane.threadId;
     }
-  },
+  }));
+  // The `selected` route's first question is which thread the person is
+  // looking at (stores/selectedBackend.svelte). Armed by this module's wiring
+  // because importing panes from that leaf would close the `panes → thread →
+  // gitStatusStore → transport` ring.
+  life.add(setFocusedThreadResolver(() => getFocusedPaneOrNull()?.thread ?? null));
+  // The second half of the same question: which PANE's staged machine the
+  // `selected` route should prefer when the focused pane holds a draft that
+  // has no indexed thread yet. A resolver rather than a write on every focus
+  // change, for the reason above and one more: the focused pane is assigned
+  // in eight places, and a push from each is a rule somebody has to
+  // remember. Pulling closes the class instead.
+  life.add(setActiveBackendPaneResolver(() => getFocusedThreadPaneId()));
+  // The git-status store reaches the panes through this bridge. The import
+  // goes one way, panes → gitStatusStore, because the reverse closes a cycle
+  // (gitStatusStore → panes → thread → gitStatusStore).
+  life.add(setGitStatusPaneBridge({
+    syncThreadReply,
+    reportWorkspaceError(workspaceKey, message, err) {
+      // Only the panes still in that workspace: same backend AND same path,
+      // since the key carries both. A pane that has moved on is not shown an
+      // error about a checkout it left, and a pane on another machine is not
+      // shown one about a directory that merely shares a name.
+      for (const pane of registry.current.values()) {
+        if (workspaceKeyForThread(pane.thread ?? null) !== workspaceKey) continue;
+        pane.setGeneralError(message, err);
+      }
+    },
+  }));
 });
+
+/** Installs the pane registry into the watched set, selected routing and git status: wired at boot by stores/wireAppStores.ts. */
+export function wirePanes(): () => void {
+  return wiring();
+}

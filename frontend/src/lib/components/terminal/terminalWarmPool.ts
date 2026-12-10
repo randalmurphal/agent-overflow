@@ -51,7 +51,7 @@ store.onReset(() => {
   removingEpoch++;
 });
 
-onPaneLayoutItemsRemoved((paneIds) => {
+function evictRemovedPanes(paneIds: readonly string[]): void {
   for (const paneId of paneIds) {
     removingPanes.add(paneId);
     evictWhere((entry) => entry.paneId === paneId);
@@ -62,7 +62,7 @@ onPaneLayoutItemsRemoved((paneIds) => {
       if (removingEpoch === epoch) removingPanes.clear();
     });
   });
-});
+}
 
 function disposeEntry(entry: StoredWarmTerminal): void {
   entry.parked.dispose();
@@ -132,5 +132,17 @@ function evictOldest(keep: number): void {
   }
 }
 
-setWarmTerminalEvictor(evictWhere);
-registerIdleCacheTrimmer((mode) => evictOldest(mode === 'hidden' ? 0 : IDLE_WARM_TERMINALS));
+const wiring = store.wiring((life) => {
+  life.add(onPaneLayoutItemsRemoved(evictRemovedPanes));
+  life.add(setWarmTerminalEvictor(evictWhere));
+  life.add(registerIdleCacheTrimmer((mode) => evictOldest(mode === 'hidden' ? 0 : IDLE_WARM_TERMINALS)));
+});
+
+/** Installs the pool into the pane layout, the terminal store and the idle
+ * trim. The pool is a lazy chunk the startup graph never loads, so it wires
+ * itself as it loads. */
+export function wireWarmTerminalPool(): () => void {
+  return wiring();
+}
+
+wireWarmTerminalPool();

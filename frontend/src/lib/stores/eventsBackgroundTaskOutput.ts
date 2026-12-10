@@ -9,12 +9,14 @@ import type { BackgroundTaskOutputEvent } from '../types/events';
 import type { BackendKey } from '../transport/backendKey';
 import { backendKeyForOrigin } from '../transport/backends';
 import type { EventOrigin } from '../transport/handle';
+import { createStore } from '../utils/store.svelte';
 
 /** A frame and the computer it came from; undefined when the origin is unknown. */
 type BackgroundTaskOutputHandler = (evt: BackgroundTaskOutputEvent, origin: BackendKey | undefined) => void;
 
-// Not reset between tests: backgroundTaskOutput.svelte.ts subscribes at its module load.
-const subscribers = new Set<BackgroundTaskOutputHandler>();
+// backgroundTaskOutput.svelte.ts subscribes through its wiring.
+const store = createStore();
+const subscribers = store.registry(new Set<BackgroundTaskOutputHandler>());
 
 export function onBackgroundTaskOutputEvent(handler: BackgroundTaskOutputHandler): () => void {
   subscribers.add(handler);

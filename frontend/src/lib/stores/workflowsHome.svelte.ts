@@ -35,20 +35,9 @@ class WorkflowsHomeList {
 const store = createStore();
 const home = store.raw(() => new WorkflowsHomeList());
 
-// Release Svelte's cached `$derived` groups (including displayed workflow
-// definitions) when idle trim clears catalogs while the overlay is closed.
-registerIdleCacheTrimmer(() => {
-  if (isWorkflowOverlayMounted()) return;
-  home.current = new WorkflowsHomeList();
-});
-
 // The projects whose Recent history the reader expanded. Held here, not in
 // the group component, so a group the filter removes and restores keeps it.
 const recentOpen = store.collection(new SvelteSet<string>());
-
-addProjectDeletedObserver((_key, projectId) => {
-  recentOpen.delete(projectId);
-});
 
 /** Reactive: whether the reader expanded the project's Recent history. */
 export function isWorkflowRecentOpen(projectId: string): boolean {
@@ -77,3 +66,22 @@ export function getWorkflowsHomeQuery(): string {
 export function setWorkflowsHomeQuery(query: string): void {
   if (home.current.query !== query) home.current.query = query;
 }
+
+const wiring = store.wiring((life) => {
+  // Release Svelte's cached `$derived` groups (including displayed workflow
+  // definitions) when idle trim clears catalogs while the overlay is closed.
+  life.add(registerIdleCacheTrimmer(() => {
+    if (isWorkflowOverlayMounted()) return;
+    home.current = new WorkflowsHomeList();
+  }));
+  life.add(addProjectDeletedObserver((_key, projectId) => {
+    recentOpen.delete(projectId);
+  }));
+});
+
+/** Trims the home list when idle and forgets a deleted project's expansion. The Workflows pane's chunk is lazy, so this wires itself as it loads. */
+export function wireWorkflowsHome(): () => void {
+  return wiring();
+}
+
+wireWorkflowsHome();

@@ -38,6 +38,14 @@ export function getSystemStats(backend: BackendKey = HOME_BACKEND): SystemStatsE
 }
 
 onBackendDetached(({ backendId }) => stats.drop(backendId));
-onBackendStatusChange((backend, status) => {
-  if (status.status !== 'connected') stats.drop(backend);
+
+const wiring = store.wiring((life) => {
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status !== 'connected') stats.drop(backend);
+  }));
 });
+
+/** Follows connection edges for the system stats: wired at boot by stores/wireAppStores.ts. */
+export function wireSystemStats(): () => void {
+  return wiring();
+}

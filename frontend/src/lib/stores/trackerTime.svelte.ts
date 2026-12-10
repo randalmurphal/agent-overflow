@@ -425,37 +425,44 @@ const draftRereads = createRefreshScheduler({
 });
 store.onReset(() => draftRereads.reset());
 
-takeTrackerTimeEntriesChannel({
-  event(event, backend) {
-    for (const week of weeksOfDays(backend, event.connection, event.author, event.days ?? [])) {
-      if (week.visible) draftChanged.add(week);
-    }
-    if (draftChanged.size > 0) draftRereads.request();
-  },
-  gap(backend) {
-    const reads = [...weeks.values()].filter((w) => w.ref.backend === backend && w.visible).map(oweStoredRead);
-    return reads.length > 0 ? Promise.all(reads).then(() => undefined) : undefined;
-  },
-});
-
-takeWorklogWrites({
-  refresh: (ctx, days) => refreshTrackerWorklogDays(ctx.backend, ctx.connection, ctx.author, days),
-  reread: (ctx, days) => rereadTrackerWorklogDays(ctx.backend, ctx.connection, ctx.author, days),
-  receipt: (ctx, days, sentence) => receiptOnDays(ctx.backend, ctx.connection, ctx.author, days, sentence),
-});
-
 function handleVisibilityChange(): void {
   for (const week of weeks.values()) settle(week);
 }
 
 const watchVisibility = lazyVisibilityWatch(store, handleVisibilityChange);
 
-// The computer connected again: what it holds may have changed meanwhile.
-onBackendStatusChange((backend, status) => {
-  if (status.status !== 'connected') return;
-  for (const week of weeks.values()) {
-    if (week.ref.backend !== backend) continue;
-    if (week.visible) void refreshAfter(week);
-    else week.refreshedAt = 0;
-  }
+const wiring = store.wiring((life) => {
+  life.add(takeTrackerTimeEntriesChannel({
+    event(event, backend) {
+      for (const week of weeksOfDays(backend, event.connection, event.author, event.days ?? [])) {
+        if (week.visible) draftChanged.add(week);
+      }
+      if (draftChanged.size > 0) draftRereads.request();
+    },
+    gap(backend) {
+      const reads = [...weeks.values()].filter((w) => w.ref.backend === backend && w.visible).map(oweStoredRead);
+      return reads.length > 0 ? Promise.all(reads).then(() => undefined) : undefined;
+    },
+  }));
+  life.add(takeWorklogWrites({
+    refresh: (ctx, days) => refreshTrackerWorklogDays(ctx.backend, ctx.connection, ctx.author, days),
+    reread: (ctx, days) => rereadTrackerWorklogDays(ctx.backend, ctx.connection, ctx.author, days),
+    receipt: (ctx, days, sentence) => receiptOnDays(ctx.backend, ctx.connection, ctx.author, days, sentence),
+  }));
+  // The computer connected again: what it holds may have changed meanwhile.
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status !== 'connected') return;
+    for (const week of weeks.values()) {
+      if (week.ref.backend !== backend) continue;
+      if (week.visible) void refreshAfter(week);
+      else week.refreshedAt = 0;
+    }
+  }));
 });
+
+/** Takes the time entries channel and the worklog writes, and follows connection edges. The weeks' store loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerTime(): () => void {
+  return wiring();
+}
+
+wireTrackerTime();

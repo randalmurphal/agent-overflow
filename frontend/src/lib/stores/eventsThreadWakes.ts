@@ -6,6 +6,7 @@
 // about any of its threads, so a gap asks every reader on that computer to
 // read again. setupEventListeners and the gap router route the channel here.
 
+import { createStore } from '../utils/store.svelte';
 import type { ThreadWakeRow } from './bindings';
 
 /** One frame, as the backend's `ThreadWakeChange` sends it. */
@@ -23,8 +24,9 @@ export interface ThreadWakeChange {
  */
 type ThreadWakesHandler = (change: ThreadWakeChange | null, backend: string) => void;
 
-// Not reset between tests: threadWakes.svelte.ts subscribes at its module load.
-const subscribers = new Set<ThreadWakesHandler>();
+// threadWakes.svelte.ts subscribes through its wiring, a surface while it is shown.
+const store = createStore();
+const subscribers = store.registry(new Set<ThreadWakesHandler>());
 
 export function onThreadWakesChanged(handler: ThreadWakesHandler): () => void {
   subscribers.add(handler);

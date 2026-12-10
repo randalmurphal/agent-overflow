@@ -81,6 +81,25 @@ describe('catalog load state', () => {
     expect(catalogLoadState('ghost', 'projects')).toEqual(LOADING);
   });
 
+  // A restart of one sidebar store keeps every registration between the
+  // others: the sidebar's reader stays installed, with its armed retry.
+  it('keeps an armed retry through a restart of the projects store alone, and retries on schedule', async () => {
+    let failing = true;
+    const list = setBindingMock('ListThreads', async () => {
+      if (failing) throw new TransportError('method_error', 'list threads: database disk image is malformed');
+      return [makeThread({ id: 't1' })];
+    });
+    await loadSidebarCatalogs().catch(() => null);
+    expect(__catalogRetryCountForTest()).toBe(1);
+
+    await restartSidebarStores('projects');
+    expect(__catalogRetryCountForTest()).toBe(1);
+    failing = false;
+    await vi.advanceTimersByTimeAsync(CATALOG_RETRY_DELAYS_MS[0]!);
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(catalogLoadState(HOME_BACKEND, 'threads')).toEqual(LOADED);
+  });
+
   it('shows a failed read, keeps retrying on the schedule, and loads with the rows', async () => {
     let failures = 2;
     const list = setBindingMock('ListThreads', async () => {

@@ -14,10 +14,11 @@
 // it calls no backend. It resets its own module only; another module's
 // state is that module's own reset's. Resets are idempotent, so a reset
 // that also calls another module's reset repeats work and changes nothing.
-// An export that cannot keep the contract is listed in NOT_BETWEEN_TESTS with the reason. An
-// export that requires an argument is never called by name; a module opts
-// it in by naming it in POSTURE or FIRST below with a `run` that passes the
-// argument.
+// A registration into another module is wiring (below), which a reset
+// releases and the registry installs again, so every reset keeps the
+// contract. An export that requires an argument is never called by name; a
+// module opts it in by naming it in POSTURE or FIRST below with a `run` that
+// passes the argument.
 //
 // Order after each test: FIRST in its order, then every other reset in
 // module load order (a module's imports load, and reset, before it). FIRST
@@ -25,9 +26,20 @@
 // storage, so a reset that re-arms against the runtime or binding mocks
 // (event listeners, default answers) or reads storage sees the next test's.
 //
+// Wiring by name: each export named `wire…` (lib/utils/store.svelte.ts
+// `store.wiring`) of a loaded module runs as the module loads and again at
+// the end of every reset between tests, in module load order. A mid-test
+// reset of some modules (resetRegistry.resetModules) runs their stores'
+// `restart` instead, which keeps their registries and wiring, so the
+// registrations between modules all stay. It is the module's registration into other
+// modules, which the app installs at boot (src/lib/stores/wireAppStores.ts);
+// a reset releases it, so it must install nothing while installed. It takes
+// no argument. A registration a test makes itself (an install App calls at
+// startup, say) is released by the reset like the module state it lives in.
+//
 // Stores: each top-level `const x = createStore()` (lib/utils/store.svelte.ts)
 // registers `x.reset` under the name `x`, which runs after every test before
-// the module's reset exports. POSTURE, FIRST and NOT_BETWEEN_TESTS may name
+// the module's reset exports. POSTURE and FIRST may name
 // a store binding as they name an export.
 //
 // A module with state and neither a store nor a reset export keeps that
@@ -46,6 +58,30 @@ export const RESET_REGISTRY_KEY = 'agent-overflow.test.resetRegistry';
 
 /** The shape a reset export must have to run by name. */
 export const RESET_NAME = /^(?:__)?(?:reset|clear)\w*ForTest$/;
+
+/** The suffix of the registered name of a store's `restart`, beside its
+ * `reset` under the binding's own name. */
+export const RESTART_SUFFIX = '#restart';
+
+/** The shape of an export that installs a module's wiring after every reset. */
+export const WIRE_NAME = /^wire[A-Z]\w*$/;
+
+/** The wirings `source` exports, as the test transform takes them
+ * (`export function wire…()`), and any other export of a wire-named
+ * binding, which the transform refuses. A source scan reads them here. */
+export function wiringExports(source: string): { declared: string[]; other: string[] } {
+  const declared = [...source.matchAll(/^\s*export\s+(?:async\s+)?function\s+(wire[A-Z]\w*)\s*\(/gm)].map((match) => match[1]!);
+  const other = [...source.matchAll(/^\s*export\s+(?:const|let|var|class)\s+(wire[A-Z]\w*)\b/gm)].map((match) => match[1]!);
+  // An export list of local bindings (a re-export `from` another module is
+  // that module's wiring): each name it exports, after any `as`.
+  for (const [, list] of source.matchAll(/^\s*export\s*\{([^}]*)\}(?!\s*from\b)/gm)) {
+    for (const entry of list!.split(',')) {
+      const name = entry.trim().split(/\s+as\s+/).pop()!;
+      if (WIRE_NAME.test(name)) other.push(name);
+    }
+  }
+  return { declared, other };
+}
 
 /** The between-test step that wipes localStorage and sessionStorage. */
 export const STORAGE = 'storage' as const;
@@ -134,12 +170,6 @@ export const FIRST: readonly (Step | typeof STORAGE)[] = [
   step('src/lib/stores/appStorage.ts', 'memory'),
 ];
 
-/** Reset-named exports that do not run by name, each with its reason. */
-export const NOT_BETWEEN_TESTS: Readonly<Record<string, string>> = {
-  'src/lib/stores/gitStatusStore.svelte.ts#wiring': 'holds the pane bridge panes.svelte.ts installs when it loads, which it does not install again',
-  'src/lib/stores/terminalStore.svelte.ts#wiring': 'holds the warm-terminal evictor terminalWarmPool.ts installs when it loads, which it does not install again',
-};
-
 function byModule(ids: Iterable<readonly [string, string]>): Map<string, Set<string>> {
   const named = new Map<string, Set<string>>();
   for (const [module, name] of ids) {
@@ -153,13 +183,4 @@ function byModule(ids: Iterable<readonly [string, string]>): Map<string, Set<str
 /** Every module POSTURE and FIRST name, with the exports they call. */
 export function stepExports(): Map<string, Set<string>> {
   return byModule([...POSTURE, ...FIRST].flatMap((entry) => (entry === STORAGE ? [] : [[entry.module, entry.name] as const])));
-}
-
-/** Every module this file names, with the exports it names: the step
- * exports and those that do not run between tests. None runs by name. */
-export function namedExports(): Map<string, Set<string>> {
-  return byModule([
-    ...[...stepExports()].flatMap(([module, names]) => [...names].map((name) => [module, name] as const)),
-    ...Object.keys(NOT_BETWEEN_TESTS).map((id) => id.split('#') as [string, string]),
-  ]);
 }

@@ -165,8 +165,14 @@ export function escapeSettingsOverlay(): void {
   closeSettingsOverlay();
 }
 
-// A tool pane opened under settings would be invisible, so opening one closes
-// settings. Armed at module init: importing this module is what wires it, so
-// no registration order and no test's reset can disarm it. The import runs
-// one way (this store → toolPanes) so the pair never forms a cycle.
-setToolPaneOpenExclusion(closeSettingsOverlay);
+const wiring = store.wiring((life) => {
+  // A tool pane opened under settings would be invisible, so opening one closes
+  // settings. The import runs one way (this store → toolPanes) so the pair
+  // never forms a cycle.
+  life.add(setToolPaneOpenExclusion(closeSettingsOverlay));
+});
+
+/** Closes settings when a tool pane opens: wired at boot by stores/wireAppStores.ts. */
+export function wireSettingsOverlay(): () => void {
+  return wiring();
+}

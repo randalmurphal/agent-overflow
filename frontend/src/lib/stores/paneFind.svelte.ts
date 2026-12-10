@@ -262,16 +262,6 @@ export function paneFindReads(paneId: string): PaneFindReads {
   };
 }
 
-onPaneLayoutItemsRemoved((paneIds) => {
-  const removed = new Set(paneIds);
-  for (const key of states.keys()) if (removed.has(paneOfFindKey(key))) states.delete(key);
-  for (const key of readSlots.keys()) if (removed.has(paneOfFindKey(key))) readSlots.delete(key);
-  for (const paneId of removed) {
-    regions.delete(paneId);
-    nestedSurfaces.delete(paneId);
-  }
-});
-
 /** Drops the state and reads of a region under every pane, for a surface
  * that ended before its panes did (a terminal tab whose terminal ended). */
 export function dropPaneFindRegion(region: string): void {
@@ -405,4 +395,21 @@ export function takePaneFindReturnFocus(paneId: string): HTMLElement | null {
   const element = state.returnFocus;
   state.returnFocus = null;
   return element;
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onPaneLayoutItemsRemoved((paneIds) => {
+    const removed = new Set(paneIds);
+    for (const key of states.keys()) if (removed.has(paneOfFindKey(key))) states.delete(key);
+    for (const key of readSlots.keys()) if (removed.has(paneOfFindKey(key))) readSlots.delete(key);
+    for (const paneId of removed) {
+      regions.delete(paneId);
+      nestedSurfaces.delete(paneId);
+    }
+  }));
+});
+
+/** Drops a pane's find state with the pane: wired at boot by stores/wireAppStores.ts. */
+export function wirePaneFind(): () => void {
+  return wiring();
 }

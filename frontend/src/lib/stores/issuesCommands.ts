@@ -13,7 +13,7 @@ import { createStore } from '../utils/store.svelte';
 const store = createStore();
 
 // Each pane's step back, by layout pane id.
-const backHandlers = store.collection(new Map<string, () => void>());
+const backHandlers = store.registry(new Map<string, () => void>());
 
 /**
  * The step back out of the ticket the pane `paneId` shows. The returned

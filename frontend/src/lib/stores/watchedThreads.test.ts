@@ -7,7 +7,9 @@
 // one the code under test calls.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { wsClient } from '../transport/wsClient';
+import { resetRegistry } from '../../test/resetRegistry';
 import {
+  onWatchedThreadsComposed,
   refreshWatchedThreads,
   registerWatchedScopeSource as registerScopeSource,
   registerWatchedThreadSource as registerThreadSource,
@@ -59,6 +61,23 @@ describe('watched-thread composition', () => {
     for (const release of releases.splice(0)) release();
     vi.restoreAllMocks();
   });
+
+  // What a test registers and leaves is no later test's: the reset between
+  // tests clears it, as a restart of this registry alone does not.
+  it('keeps a composition listener through a restart of the registry alone, and drops one a test left at the reset between tests', async () => {
+    const listener = vi.fn();
+    onWatchedThreadsComposed(listener);
+    expect(await resetRegistry.resetModules(['src/lib/stores/watchedThreads.ts'])).toEqual([]);
+    refreshWatchedThreads();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(await resetRegistry.reset()).toEqual([]);
+    // The reset itself may still tell it (a source released before this
+    // registry resets refreshes the set); after it, nothing does.
+    const calls = listener.mock.calls.length;
+    refreshWatchedThreads();
+    expect(listener).toHaveBeenCalledTimes(calls);
+  });
+
 
   it('unions every registered source', () => {
     registerWatchedThreadSource(() => ['pane-thread']);

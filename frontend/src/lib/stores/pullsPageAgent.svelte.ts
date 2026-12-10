@@ -50,8 +50,6 @@ interface ThreadsOnPR {
 // holds, so each menu open reads again and an entry only bridges that read.
 const store = createStore();
 const threadsByPane = store.collection(new SvelteMap<string, ThreadsOnPR>());
-// Installed once at module load for the page's life, so it stays off the store.
-onPullsPageDetached((paneId) => threadsByPane.delete(paneId));
 const EMPTY: readonly AgentThreadChoice[] = Object.freeze([]);
 
 function choice(id: string, title: string, updatedAt: number, backend: BackendKey): AgentThreadChoice {
@@ -213,3 +211,14 @@ export async function sendDrafts(paneId: string, threadId: string): Promise<bool
     return false;
   }
 }
+
+const wiring = store.wiring((life) => {
+  life.add(onPullsPageDetached((paneId) => threadsByPane.delete(paneId)));
+});
+
+/** Drops a detached page's thread list. The Pull requests page loads in a lazy chunk, so this wires itself as it loads. */
+export function wirePullsPageAgent(): () => void {
+  return wiring();
+}
+
+wirePullsPageAgent();
