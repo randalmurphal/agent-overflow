@@ -239,8 +239,10 @@ export function connectedComputersFlow(): void {
       await page.getByRole('button', { name: 'Add Project', exact: true }).click();
       const modal = page.getByRole('dialog', { name: 'Add Project', exact: true });
       await modal.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(remoteId);
-      await page.getByTestId('directory-browser-path').fill(checkout);
       const add = page.getByTestId('add-project-submit');
+      // The remote's first listing replaces the path text, so type after it lands.
+      await expect(add).toBeEnabled();
+      await page.getByTestId('directory-browser-path').fill(checkout);
       await expect(add).toBeEnabled();
       await add.click();
       await expect(modal).not.toBeVisible();
