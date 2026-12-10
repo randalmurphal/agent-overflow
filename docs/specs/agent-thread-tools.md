@@ -830,13 +830,14 @@ wake already in the queue, or already writing to it, still lands and the
 reply says so. The call holds the token from its first read until its
 reply is written, so no wake is queued while the reply is on its way, and
 a reply that never reaches the agent delivers nothing: the wake is still
-owed. A listing or a `to_file` export that delivers an answer holds its
-token the same way. The
+owed. A listing that delivers an answer holds its token the same way.
+The
 answer is returned whole; a long one pages by `cursor` or goes to a
 file with `to_file`, and it stays available for the request's
 lifetime even when the thread that wrote it is gone. `to_file` waits
-like any status call; a request with no answer when the wait ends
-returns its status report instead of a file.
+like any status call and writes the file only for a settlement newer
+than `after_revision`; otherwise it returns the status report it would
+return without `to_file`.
 
 Without `tokens` or `thread_ids` it lists this thread's requests,
 open ones first, newest first, paged by `cursor`, each with its token,

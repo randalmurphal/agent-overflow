@@ -491,7 +491,7 @@ the local side and by the destination app on the peer side:
 
 - reads: `Thread`, `LiveState`, `ResolveThreadRef`, `ResolveWindow`,
   `Transcript`, `ItemPayload`, `SearchThreads`, `ExportTranscript`,
-  `ExportAnswer`, `Catalog` (providers, models, runtime modes, projects);
+  `Catalog` (providers, models, runtime modes, projects);
 - writes: `Spawn` (with `FromThread`), `Send`, `Ask`, `Reply`,
   `RequestStates`, `ListRequests`, `Cancel`, `Remind`, `UpdateThreads`,
   `UpdateGroup`;

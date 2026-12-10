@@ -163,18 +163,12 @@ func (c *session) statusTokens(ctx context.Context, args statusArgs, wait, budge
 	if duplicate, found := dedupe(tokens); found {
 		return nil, invalidf("token %s is listed twice. Each token may appear once per call.", duplicate)
 	}
-	report, err := c.app.RequestStates(ctx, c.caller, StatusCall{Tokens: tokens, WaitSeconds: wait, AfterRevision: args.AfterRevision})
+	report, err := c.app.RequestStates(ctx, c.caller, StatusCall{Tokens: tokens, WaitSeconds: wait, AfterRevision: args.AfterRevision, ToFile: args.ToFile})
 	if err != nil {
 		return nil, err
 	}
-	// to_file waits like any status call; a request with no answer by
-	// then gets its status report.
-	if args.ToFile && report.Requests[0].Answer != "" {
-		file, err := c.app.ExportAnswer(ctx, c.caller, tokens[0])
-		if err != nil {
-			return nil, err
-		}
-		return statusResult{File: &file, Note: "The whole answer was written to that path. Read it with your own file tools."}, nil
+	if report.File != nil {
+		return statusResult{File: report.File, Note: "The whole answer was written to that path. Read it with your own file tools."}, nil
 	}
 	// Clone before stamping and clipping: the rows belong to the app and
 	// a later read of the same request must still see the whole answer.

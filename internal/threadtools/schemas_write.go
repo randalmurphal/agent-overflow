@@ -177,7 +177,7 @@ func statusSchema(shape Shape) map[string]any {
 			"maximum": MaxShowBytes,
 			"default": DefaultShowBytes,
 		},
-		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file once answered (after any wait)."},
+		"to_file": map[string]any{"type": "boolean", "default": false, "description": "Write full answer to file once settled (after any wait)."},
 		"cursor":  map[string]any{"type": "string"},
 	}
 	description := "Check/wait on request tokens or thread_ids until rest, or omit both to list active requests, loops and watches."
