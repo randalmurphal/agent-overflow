@@ -462,7 +462,7 @@ func TestARestartTellsASenderOnceAboutEveryInterruptedRequest(t *testing.T) {
 		t.Fatalf("queued wakes = %+v, want one message for the restart", wakes)
 	}
 	message := wakes[0].Message
-	if !strings.HasPrefix(message, "2 threads were interrupted by a restart of this computer.\n") {
+	if !strings.HasPrefix(message, "2 threads were interrupted by a restart of Agent Overflow on this computer.\n") {
 		t.Fatalf("wake = %q, want the restart said once for both threads", message)
 	}
 	for _, ack := range []threadtools.RequestAck{first, second} {
@@ -478,7 +478,7 @@ func TestARestartTellsASenderOnceAboutEveryInterruptedRequest(t *testing.T) {
 		payload.OriginThread.Kind != agentmeta.OriginKindWake || payload.OriginThread.Token != first.Token {
 		t.Errorf("wake payload = %+v, want an agent's wake attributed to its carrier %s", payload, first.Token)
 	} else if facts := payload.OriginThread.Facts; facts == nil || facts.Outcome != threadtools.WakeInterrupted ||
-		facts.StoppedBy != "a restart of this computer" || len(facts.Threads) != 2 ||
+		facts.StoppedBy != "a restart of Agent Overflow on this computer" || len(facts.Threads) != 2 ||
 		facts.Threads[0].ThreadID != first.ThreadID || !slices.Equal(facts.Threads[0].Tokens, []string{first.Token}) ||
 		facts.Threads[1].ThreadID != second.ThreadID || !slices.Equal(facts.Threads[1].Tokens, []string{second.Token}) {
 		t.Errorf("wake facts = %+v, want both threads with their tokens, stopped by the restart", payload.OriginThread.Facts)

@@ -1059,8 +1059,8 @@ Requests and waits:
 - Responder rests on a pending approval: not settled; the human
   decides; the caller's wait returns `blocked` at once with `notify`
   armed, and the answer arrives when the turn finally rests.
-- Responder's computer restarts mid-turn: `interrupted`, collected by
-  the poller when the computer is back.
+- Agent Overflow on the responder's computer restarts mid-turn:
+  `interrupted`, collected by the poller when it is back.
 - Scratch fork of a thread whose provider session cannot fork (no
   session file yet, provider error): the receipt, already inserted for
   idempotency, is settled `errored` with the fork error and that is the

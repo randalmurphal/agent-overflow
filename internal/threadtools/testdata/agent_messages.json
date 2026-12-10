@@ -673,9 +673,9 @@
   },
   {
     "name": "interrupted by a restart locally",
-    "text": "\"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d] was interrupted by a restart of this computer.",
+    "text": "\"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d] was interrupted by a restart of Agent Overflow on this computer.",
     "members": [
-      109
+      127
     ],
     "legacy": false,
     "origins": [
@@ -686,12 +686,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 109,
+          "bytes": 127,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d"
           ],
-          "stoppedBy": "a restart of this computer"
+          "stoppedBy": "a restart of Agent Overflow on this computer"
         }
       }
     ],
@@ -710,7 +710,7 @@
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d"
           ],
           "agentRole": null,
-          "stoppedBy": "a restart of this computer",
+          "stoppedBy": "a restart of Agent Overflow on this computer",
           "clipped": false,
           "madeIn": "",
           "now": "",
@@ -721,9 +721,9 @@
   },
   {
     "name": "interrupted by a restart on another computer",
-    "text": "\"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d] was interrupted by a restart of \"desk\".",
+    "text": "\"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d] was interrupted by a restart of Agent Overflow on \"desk\".",
     "members": [
-      113
+      131
     ],
     "legacy": false,
     "origins": [
@@ -736,12 +736,12 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 113,
+          "bytes": 131,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d"
           ],
-          "stoppedBy": "a restart of desk"
+          "stoppedBy": "a restart of Agent Overflow on desk"
         }
       }
     ],
@@ -760,7 +760,7 @@
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d"
           ],
           "agentRole": null,
-          "stoppedBy": "a restart of desk",
+          "stoppedBy": "a restart of Agent Overflow on desk",
           "clipped": false,
           "madeIn": "",
           "now": "",
@@ -2859,9 +2859,9 @@
   },
   {
     "name": "digest: interrupted by restarts of several computers",
-    "text": "2 threads were interrupted by a restart of the computer each ran on.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
+    "text": "2 threads were interrupted by a restart of Agent Overflow on the computer each ran on.\n- \"Worker\" (t-work) [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\", answered 3h ago) [tokens tok-2, tok-3]",
     "members": [
-      201
+      219
     ],
     "legacy": false,
     "origins": [
@@ -2872,14 +2872,14 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 201,
+          "bytes": 219,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
             "tok-2",
             "tok-3"
           ],
-          "stoppedBy": "a restart of the computer each ran on",
+          "stoppedBy": "a restart of Agent Overflow on the computer each ran on",
           "threads": [
             {
               "threadId": "t-work",
@@ -2920,7 +2920,7 @@
             "tok-3"
           ],
           "agentRole": null,
-          "stoppedBy": "a restart of the computer each ran on",
+          "stoppedBy": "a restart of Agent Overflow on the computer each ran on",
           "clipped": false,
           "madeIn": "",
           "now": "",
@@ -2955,9 +2955,9 @@
   },
   {
     "name": "digest: interrupted by a restart of one computer",
-    "text": "2 threads were interrupted by a restart of \"desk\".\n- \"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\") [token tok-2]",
+    "text": "2 threads were interrupted by a restart of Agent Overflow on \"desk\".\n- \"Worker\" (t-work, on \"desk\") [token 0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d]\n- \"Lexer\" (t-lex, on \"desk\") [token tok-2]",
     "members": [
-      169
+      187
     ],
     "legacy": false,
     "origins": [
@@ -2970,13 +2970,13 @@
         "kind": "wake",
         "facts": {
           "form": "answer",
-          "bytes": 169,
+          "bytes": 187,
           "outcome": "interrupted",
           "tokens": [
             "0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d",
             "tok-2"
           ],
-          "stoppedBy": "a restart of desk",
+          "stoppedBy": "a restart of Agent Overflow on desk",
           "threads": [
             {
               "threadId": "t-work",
@@ -3016,7 +3016,7 @@
             "tok-2"
           ],
           "agentRole": null,
-          "stoppedBy": "a restart of desk",
+          "stoppedBy": "a restart of Agent Overflow on desk",
           "clipped": false,
           "madeIn": "",
           "now": "",

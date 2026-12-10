@@ -1307,7 +1307,7 @@ the standing-agent sentence when there is one, else on a line of its
 own after the first. A sender on another computer carries its role in the
 forwarded call. A wake starts with one line: reply,
 finished without replying, errored, cancelled, interrupted (by a restart
-of its computer, its session ending, a move to another computer or
+of Agent Overflow on its computer, its session ending, a move to another computer or
 another interrupt, as its settlement recorded), stopped by the user
 (with the turn's last message), or expired,
 with the thread's title and id, the token, its computer and the
@@ -1612,12 +1612,12 @@ What settles a request, in order:
    `thread_cancel` (named, with its computer when it is another one),
    the user stopping it from the Agents tray, the user taking the thread
    over from its workflow, the workflow ending its attempt, a restart of
-   the responder's computer, the thread's session ending (a crash, a
-   stop, a teardown or a replacement; one of three sentences, by how far
-   the request got), or the thread moving to another computer. Every
-   interrupt names who is stopping the turn, recorded before the
-   interrupt is sent; the stopped thread's timeline row names the same
-   stopper. The user's own Stop of the thread settles `interrupted`
+   Agent Overflow on the responder's computer, the thread's session
+   ending (a crash, a stop, a teardown or a replacement; one of three
+   sentences, by how far the request got), or the thread moving to
+   another computer. Every interrupt names who is stopping the turn,
+   recorded before the interrupt is sent; the stopped thread's timeline
+   row names the same stopper. The user's own Stop of the thread settles `interrupted`
    with its cause and what the turn said by then as its `final` answer,
    which is all `thread_status` reports as its text; its wake says the
    user stopped the turn.

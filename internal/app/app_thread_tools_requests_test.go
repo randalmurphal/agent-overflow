@@ -2870,7 +2870,7 @@ func TestBootSweepSettlesWhatTheRestartInterrupted(t *testing.T) {
 		if err != nil || !found || receipt.State != store.ThreadReceiptInterrupted {
 			t.Fatalf("receipt = %+v found=%v err=%v", receipt, found, err)
 		}
-		if body := soloWakeBody(t, after.app, row, false); !strings.Contains(body, "was interrupted by a restart of this computer.") {
+		if body := soloWakeBody(t, after.app, row, false); !strings.Contains(body, "was interrupted by a restart of Agent Overflow on this computer.") {
 			t.Errorf("wake = %q, want the restart as its cause", body)
 		}
 		// A scratch thread is a thread nobody can see; one left by a restart is
