@@ -68,20 +68,31 @@ describe('jumpPulse', () => {
     expect(String(frames[2].boxShadow)).toContain('transparent');
     expect(animation.effect!.getTiming().duration).toBe(REVIEW_JUMP_PULSE_MS);
     expect(animation.effect!.getTiming().fill).toBe('none');
-    // At the end of the pulse the element is exactly as it was.
+    // At the end of the pulse the element is exactly as it was and the WAAPI
+    // Animation is detached from its effect, timeline, and handlers (WebKit leak guard).
     animation.finish();
     await animation.finished;
+    await expect.poll(() => animation.effect).toBeNull();
+    expect(animation.timeline).toBeNull();
+    expect(animation.onfinish).toBeNull();
+    expect(animation.oncancel).toBeNull();
     expect(el.getAnimations()).toHaveLength(0);
     expect(ring(el)).toBe('none');
   });
 
-  it('restarts for a new generation and cancels on cleanup', () => {
+  it('restarts for a new generation and releases animation state on cleanup', () => {
     const el = card();
     const first = jumpPulse(1)(el) as () => void;
     const [a] = el.getAnimations();
     a.currentTime = 900;
     // Svelte tears the old attachment down before running the new one.
     first();
+    expect(a.effect).toBeNull();
+    expect(a.timeline).toBeNull();
+    expect(a.onfinish).toBeNull();
+    expect(a.oncancel).toBeNull();
+    // Repeated cleanup after release is idempotent.
+    expect(() => first()).not.toThrow();
     expect(el.getAnimations()).toHaveLength(0);
     apply(el, 2);
     const [b] = el.getAnimations();

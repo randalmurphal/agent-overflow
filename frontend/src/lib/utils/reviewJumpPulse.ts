@@ -35,6 +35,17 @@ export function jumpPulse(generation: number): Attachment {
       ? [{ boxShadow: ring }, { boxShadow: ring }]
       : [{ boxShadow: ring, offset: 0 }, { boxShadow: ring, offset: 0.3 }, { boxShadow: RING_CLEAR, offset: 1 }];
     const animation = el.animate(keyframes, { duration: REVIEW_JUMP_PULSE_MS, easing: 'ease-out', fill: 'none' });
-    return () => animation.cancel();
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      animation.onfinish = null;
+      animation.oncancel = null;
+      animation.cancel();
+      animation.effect = null;
+      animation.timeline = null;
+    };
+    animation.onfinish = release;
+    return release;
   };
 }

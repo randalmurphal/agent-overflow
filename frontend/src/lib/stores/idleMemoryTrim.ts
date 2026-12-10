@@ -219,7 +219,20 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
       lastActivityAt = now;
       if (streamDirtySinceAt === 0) streamDirtySinceAt = now;
     }
-    if (document.hidden || inFlight) return;
+    if (inFlight) return;
+    if (document.hidden) {
+      // Background/occluded windows keep streaming into mounted panes without
+      // input or visibilitychange events; enforce the max-wait local cache trim
+      // ceiling in hidden mode without probing reveal drains or requesting the
+      // visible-window forced GC RPC.
+      const now = Date.now();
+      if (localTrimOverdue(now)) {
+        trimColdCaches('hidden');
+        lastLocalTrimAt = now;
+        streamDirtySinceAt = 0;
+      }
+      return;
+    }
     let now = Date.now();
     const quietCandidate = now - lastInputAt >= IDLE_TRIM_THRESHOLD_MS && due(now);
     if (!quietCandidate && !localTrimOverdue(now)) return;

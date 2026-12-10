@@ -19,11 +19,14 @@ import { registerIdleCacheTrimmer } from './idleCacheTrim';
 // The drain gate reads the pane registry through revealDrainProbe; tests
 // drive it with a knob instead of mounting panes.
 let drainingPanes = 0;
+let drainProbeCalls = 0;
 let drainAnswered: Promise<void> = Promise.resolve();
 vi.mock('./revealDrainProbe', async (importOriginal) => ({
   ...(await importOriginal<typeof import('./revealDrainProbe')>()),
-  revealDrainStats: () =>
-    drainAnswered.then(() => ({ v: 1 as const, panes: 1, draining: drainingPanes, smoothers: 0, boundaries: 0 })),
+  revealDrainStats: () => {
+    drainProbeCalls += 1;
+    return drainAnswered.then(() => ({ v: 1 as const, panes: 1, draining: drainingPanes, smoothers: 0, boundaries: 0 }));
+  },
 }));
 
 // Drives the detector through fake time. The mocked Date.now advances with
@@ -35,6 +38,7 @@ describe('idleMemoryTrim', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     drainingPanes = 0;
+    drainProbeCalls = 0;
     drainAnswered = Promise.resolve();
     setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('requested'));
   });
@@ -466,16 +470,43 @@ describe('idleMemoryTrim', () => {
       }
     });
 
-    it('a hidden page does not release from the idle detector', async () => {
-      setBindingMock('RequestWebviewMemoryTrim', () => Promise.resolve('unsupported'));
-      const cacheTrimmer = vi.fn();
-      const unregister = registerIdleCacheTrimmer(cacheTrimmer);
+    it('a hidden page does not trim while idle, and enforces LOCAL_TRIM_MAX_WAIT_MS in hidden mode while streaming without reveal probing or GC RPC', async () => {
+      const modes: string[] = [];
+      const unregister = registerIdleCacheTrimmer((mode) => {
+        modes.push(mode);
+      });
       const visibility = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
       try {
         stop = startIdleMemoryTrim();
+
+        // Hidden with no streamed activity: nothing runs (visibilitychange already trimmed).
+        await vi.advanceTimersByTimeAsync(2 * LOCAL_TRIM_MAX_WAIT_MS);
+        expect(modes).toEqual([]);
+        expect(drainProbeCalls).toBe(0);
+        expect(trimCalls()).toBe(0);
+
+        // Stream for less than max-wait: still no trim yet.
         await stream(LOCAL_TRIM_COOLDOWN_MS);
-        await vi.advanceTimersByTimeAsync(2 * LOCAL_TRIM_COOLDOWN_MS);
-        expect(cacheTrimmer).not.toHaveBeenCalled();
+        expect(modes).toEqual([]);
+
+        // Cross LOCAL_TRIM_MAX_WAIT_MS: local hidden trim fires once, resets
+        // streamDirtySinceAt, and never calls revealDrainStats or the GC RPC.
+        await vi.advanceTimersByTimeAsync(LOCAL_TRIM_MAX_WAIT_MS - LOCAL_TRIM_COOLDOWN_MS + IDLE_TRIM_CHECK_MS);
+        expect(modes).toEqual(['hidden']);
+        expect(drainProbeCalls).toBe(0);
+        expect(trimCalls()).toBe(0);
+
+        // Remaining idle while hidden does not re-trim once streamDirtySinceAt cleared.
+        await vi.advanceTimersByTimeAsync(2 * LOCAL_TRIM_MAX_WAIT_MS);
+        expect(modes).toEqual(['hidden']);
+        expect(drainProbeCalls).toBe(0);
+        expect(trimCalls()).toBe(0);
+
+        // Sustained hidden streaming keeps trimming periodically at max-wait intervals.
+        await stream(2 * LOCAL_TRIM_MAX_WAIT_MS + 2 * IDLE_TRIM_CHECK_MS);
+        expect(modes).toEqual(['hidden', 'hidden', 'hidden']);
+        expect(drainProbeCalls).toBe(0);
+        expect(trimCalls()).toBe(0);
       } finally {
         visibility.mockRestore();
         unregister();

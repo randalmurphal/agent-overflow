@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Streamdown from './Streamdown.svelte';
 import { chatMarkdownTheme } from '../../components/chat/markdown/streamdownTheme';
 import { EMBEDDED_HTML_EXTENSIONS } from '../parser/extensions/embeddedHtml';
 import { sanitizeEmbeddedHtmlToken } from './htmlSanitize';
+import { installPanXFade } from '../../utils/panXFade';
 
 // A static Streamdown with compact HTML appends its serialized blocks to its
 // root itself: once when the root mounts, then in place of the previous
@@ -95,6 +96,43 @@ describe('<Streamdown> static compact HTML', () => {
       unmount(app);
       target.remove();
       target = undefined;
+    }
+  });
+
+  it.each([
+    { label: 'static Streamdown', props: { static: true, compactStaticHtml: true } },
+    { label: 'CompactBlocks', props: { static: false, compactStaticHtml: true, parseIncompleteMarkdown: false } },
+  ])('synchronously unobserves pan-x tables on unmount in $label', ({ props }) => {
+    const observed = new Set<Element>();
+    const unobserved = new Set<Element>();
+    vi.spyOn(Object.getPrototypeOf(window.CSS) as { supports(c: string): boolean }, 'supports').mockReturnValue(true);
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe(el: Element): void { observed.add(el); }
+        unobserve(el: Element): void { unobserved.add(el); }
+        disconnect(): void {}
+      },
+    );
+    const release = installPanXFade();
+    try {
+      target = document.body.appendChild(document.createElement('div'));
+      const tableMd = ['| A | B |', '| --- | --- |', '| 1 | 2 |'].join('\n');
+      const app = mount(Streamdown, {
+        target,
+        props: { ...props, content: tableMd, theme: chatMarkdownTheme },
+      });
+      flushSync();
+      expect(observed.size).toBeGreaterThanOrEqual(2);
+      expect(unobserved.size).toBe(0);
+
+      unmount(app);
+      for (const el of observed) {
+        expect(unobserved.has(el)).toBe(true);
+      }
+    } finally {
+      release();
+      vi.restoreAllMocks();
     }
   });
 });
