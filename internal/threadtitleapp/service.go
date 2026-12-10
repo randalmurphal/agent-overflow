@@ -55,6 +55,9 @@ type Config struct {
 	Applied     func(Applied)
 	Completed   func(Completion)
 	Logf        func(format string, args ...any)
+	// IssueKeyTitles reports whether a key repeated in a thread's first user
+	// messages heads its title ("ABC-123 - Subject"). Nil means off.
+	IssueKeyTitles func() bool
 }
 
 // Service owns the one in-flight generation slot per thread and all policy
@@ -64,6 +67,9 @@ type Service struct {
 
 	mu     sync.Mutex
 	active map[string]struct{}
+	// autoTitles holds titles this service applied without an issue key, so
+	// a later send may still add one unless the user renamed the thread.
+	autoTitles map[string]string
 	// runs holds every generation; Close joins them.
 	runs workgroup.Group
 }
@@ -88,8 +94,17 @@ func (s *Service) Auto(thread store.Thread, content string, attachments []store.
 	// A user-selected "New Thread" is indistinguishable from the creation
 	// sentinel until persistence carries a user-named bit. Preserve the existing
 	// behavior: the value of healing failed first-turn generations wins.
-	if strings.TrimSpace(thread.Title) != threadtitle.Default || strings.TrimSpace(content) == "" {
+	if strings.TrimSpace(content) == "" {
 		return
+	}
+	// With issue-key titles on, a title this service set may still gain a key
+	// on a later send.
+	rekey := false
+	if current := strings.TrimSpace(thread.Title); current != threadtitle.Default {
+		if !s.issueKeysOn() || !s.isAutoTitle(thread.ID, current) {
+			return
+		}
+		rekey = true
 	}
 	if !s.claim(thread.ID) {
 		return
@@ -97,7 +112,7 @@ func (s *Service) Auto(thread store.Thread, content string, attachments []store.
 
 	// After Close the run is refused: a send during shutdown gets no title.
 	s.start(thread.ID, func() error {
-		title, err := s.autoTitle(thread, content, attachments, hasPriorItems)
+		title, keyed, err := s.autoTitle(thread, content, attachments, hasPriorItems, rekey)
 		if err != nil {
 			s.config.Logf("send message: generate thread title: %s", textgen.RedactError(err))
 			return err
@@ -105,12 +120,79 @@ func (s *Service) Auto(thread store.Thread, content string, attachments []store.
 		if title == "" || title == threadtitle.Default {
 			return nil
 		}
-		if _, err := s.applyIfCurrent(thread.ID, thread.Title, title); err != nil {
+		applied, err := s.applyIfCurrent(thread.ID, thread.Title, title)
+		if err != nil {
 			s.config.Logf("send message: apply generated thread title: %v", err)
 			return err
 		}
+		if applied && !keyed && s.issueKeysOn() {
+			s.setAutoTitle(thread.ID, title)
+		}
 		return nil
 	})
+}
+
+func (s *Service) issueKeysOn() bool {
+	return s.config.IssueKeyTitles != nil && s.config.IssueKeyTitles()
+}
+
+func (s *Service) isAutoTitle(threadID, title string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return title != "" && s.autoTitles[threadID] == title
+}
+
+// setAutoTitle records title for threadID; "" forgets it.
+func (s *Service) setAutoTitle(threadID, title string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if title == "" {
+		delete(s.autoTitles, threadID)
+		return
+	}
+	if s.autoTitles == nil {
+		s.autoTitles = make(map[string]string)
+	}
+	s.autoTitles[threadID] = title
+}
+
+// issueKey returns the key repeated in the thread's first user messages, or
+// "". It forgets the thread once no later send can add a key.
+func (s *Service) issueKey(threadID, content string) string {
+	texts, complete := s.firstUserTexts(threadID, content)
+	key := threadtitle.RepeatedIssueKey(texts)
+	if key != "" || complete {
+		s.setAutoTitle(threadID, "")
+	}
+	return key
+}
+
+// firstUserTexts returns the thread's first IssueKeyMessages user messages
+// and whether that window is already full. content stands in when the store
+// has none.
+func (s *Service) firstUserTexts(threadID, content string) ([]string, bool) {
+	var texts []string
+	if s.config.Store != nil {
+		items, dropped, err := s.config.Store.ThreadTitleContextItems(threadID, contextItemLimit)
+		if err != nil {
+			s.config.Logf("generate thread title: read issue key context for thread %s: %v", threadID, err)
+		}
+		if dropped {
+			return nil, true
+		}
+		for _, item := range items {
+			if item.Kind == "user_text" {
+				texts = append(texts, item.Summary)
+			}
+		}
+	}
+	if len(texts) == 0 {
+		texts = []string{content}
+	}
+	if len(texts) > threadtitle.IssueKeyMessages {
+		texts = texts[:threadtitle.IssueKeyMessages]
+	}
+	return texts, len(texts) >= threadtitle.IssueKeyMessages
 }
 
 // Regenerate starts a conversation-aware user regeneration and acknowledges
@@ -183,22 +265,46 @@ func (s *Service) runClaimed(threadID string, body func() error) {
 	runErr = body()
 }
 
-func (s *Service) autoTitle(thread store.Thread, content string, attachments []store.Attachment, hasPriorItems bool) (string, error) {
+// autoTitle drafts the title and reports whether it carries an issue key. A
+// rekey run drafts nothing without a repeated key.
+func (s *Service) autoTitle(thread store.Thread, content string, attachments []store.Attachment, hasPriorItems, rekey bool) (string, bool, error) {
+	key := ""
+	if s.issueKeysOn() {
+		key = s.issueKey(thread.ID, content)
+	}
+	if rekey && key == "" {
+		return "", false, nil
+	}
+
 	if hasPriorItems {
 		threadContext, err := s.threadContext(thread.ID)
 		if err != nil {
 			s.config.Logf("generate thread title: build context for thread %s: %v", thread.ID, err)
 		}
 		if threadContext != "" {
-			return s.generate(thread, threadtitle.BuildRegeneratePrompt(strings.TrimSpace(thread.Title), threadContext), nil)
+			title, err := s.generateKeyed(thread, threadtitle.BuildRegeneratePrompt(strings.TrimSpace(thread.Title), threadContext), nil, key)
+			return title, key != "", err
 		}
 	}
 
 	imagePaths, err := s.imagePaths(thread.ID, attachments)
 	if err != nil {
+		return "", false, err
+	}
+	title, err := s.generateKeyed(thread, threadtitle.BuildPrompt(content, attachments), imagePaths, key)
+	return title, key != "", err
+}
+
+// generateKeyed is generate with "<key> - " heading the title when key is set.
+func (s *Service) generateKeyed(thread store.Thread, prompt string, imagePaths []string, key string) (string, error) {
+	if key == "" {
+		return s.generate(thread, prompt, imagePaths)
+	}
+	title, err := s.generate(thread, threadtitle.WithIssueKey(prompt, key), imagePaths)
+	if err != nil {
 		return "", err
 	}
-	return s.generate(thread, threadtitle.BuildPrompt(content, attachments), imagePaths)
+	return threadtitle.IssueKeyTitle(key, title), nil
 }
 
 func (s *Service) runRegeneration(thread store.Thread) error {
@@ -212,7 +318,11 @@ func (s *Service) runRegeneration(thread store.Thread) error {
 		return nil
 	}
 
-	title, err := s.generate(thread, threadtitle.BuildRegeneratePrompt(previousTitle, threadContext), nil)
+	key := ""
+	if s.issueKeysOn() {
+		key = s.issueKey(thread.ID, "")
+	}
+	title, err := s.generateKeyed(thread, threadtitle.BuildRegeneratePrompt(previousTitle, threadContext), nil, key)
 	if err != nil {
 		s.config.Logf("regenerate thread title: %s", textgen.RedactError(err))
 		return err

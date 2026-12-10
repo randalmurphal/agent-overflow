@@ -19,6 +19,7 @@ var portableKeys = []string{
 	"textGenerationProvider",
 	"textGenerationModel",
 	"textGenerationReasoningEffort",
+	"issueKeyThreadTitles",
 	"worktreeBranchPrefix",
 	"claudeAutoCompactStandardPercent",
 	"claudeAutoCompactExtendedPercent",
@@ -119,7 +120,7 @@ func zeroPortableValue(key string) any {
 	switch key {
 	case "claudeOutputStyle":
 		return ""
-	case "claudeTodoRemindersDisabled":
+	case "claudeTodoRemindersDisabled", "issueKeyThreadTitles":
 		return false
 	}
 	return nil

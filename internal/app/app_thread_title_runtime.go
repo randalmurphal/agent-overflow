@@ -29,6 +29,9 @@ func (a *App) threadTitleApplication() *threadtitleapp.Service {
 			Store:       a.store,
 			Attachments: a.attachments,
 			Generate:    generator,
+			IssueKeyTitles: func() bool {
+				return a.currentSettings().IssueKeyThreadTitles
+			},
 			Applied: func(applied threadtitleapp.Applied) {
 				a.announceThreadPatch(applied.ThreadID, triage.ThreadUpdateEvent{Title: &applied.Title})
 				// A live Claude session with the peer inbox open advertises

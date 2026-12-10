@@ -3,6 +3,7 @@
   "textGenerationProvider",
   "textGenerationModel",
   "textGenerationReasoningEffort",
+  "issueKeyThreadTitles",
   "worktreeBranchPrefix",
   "claudeAutoCompactStandardPercent",
   "claudeAutoCompactExtendedPercent",

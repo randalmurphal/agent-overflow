@@ -455,6 +455,8 @@ export interface Settings {
   confirmArchive: boolean;
   confirmDelete: boolean;
   autoPinNewThreads: boolean;
+  /** Head a generated title with an issue key repeated in the first messages. */
+  issueKeyThreadTitles: boolean;
   claudeBinaryPath: string;
   codexBinaryPath: string;
   agyBinaryPath: string;

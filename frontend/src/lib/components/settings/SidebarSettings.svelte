@@ -48,6 +48,18 @@
     </SettingsField>
 
     <SettingsField
+      id="sidebar.issue-key-titles"
+      label="Issue keys in thread titles"
+      hint="When a new thread's first messages name an issue key like ABC-123 twice or more, title it as ABC-123 - Subject."
+    >
+      <ToggleSwitch
+        checked={getSettings().issueKeyThreadTitles}
+        ariaLabel="Toggle Issue Keys In Thread Titles"
+        onToggle={(value) => updateSetting('issueKeyThreadTitles', value)}
+      />
+    </SettingsField>
+
+    <SettingsField
       id="sidebar.project-order"
       label="Project order"
       hint="Order projects by activity, creation time, or manual drag order."

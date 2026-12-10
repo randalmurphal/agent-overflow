@@ -117,6 +117,7 @@ var tierByKey = map[string]Tier{
 	"confirmArchive":                   TierUser,
 	"confirmDelete":                    TierUser,
 	"autoPinNewThreads":                TierUser,
+	"issueKeyThreadTitles":             TierUser,
 	"commitMessageStyle":               TierUser,
 	"commitMessageStyleCustom":         TierUser,
 	"textGenerationProvider":           TierUser,

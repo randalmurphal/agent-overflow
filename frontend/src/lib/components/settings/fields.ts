@@ -273,6 +273,13 @@ const STATIC_FIELDS = [
     keywords: ['pin', 'front burner'],
   },
   {
+    id: 'sidebar.issue-key-titles',
+    section: 'sidebar',
+    label: 'Issue keys in thread titles',
+    hint: "When a new thread's first messages name an issue key like ABC-123 twice or more, title it as ABC-123 - Subject.",
+    keywords: ['ticket', 'issue', 'name', 'rename', 'auto title'],
+  },
+  {
     id: 'sidebar.project-order',
     section: 'sidebar',
     label: 'Project order',

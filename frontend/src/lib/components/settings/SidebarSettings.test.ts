@@ -42,6 +42,14 @@ describe('Sidebar settings', () => {
     expect(getSettings().autoPinNewThreads).toBe(true);
   });
 
+  it('shows issue-key titles off by default and saves the toggle', async () => {
+    const view = render(SidebarSettings);
+    const toggle = view.getByRole('switch', { name: 'Toggle Issue Keys In Thread Titles' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+    await fireEvent.click(toggle);
+    expect(getBindingMock('UpdateSettings')!.mock.calls[0][0]).toEqual({ issueKeyThreadTitles: true });
+  });
+
   it('keeps project order in sync with the sidebar menu in both directions', async () => {
     const view = render(SidebarSettings);
     const menu = render(ProjectSortMenu);

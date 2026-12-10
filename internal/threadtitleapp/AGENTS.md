@@ -9,6 +9,11 @@ compare-and-swap persistence. Image paths are selected on
 a `file` because no provider ingests one, and a pre-v75 row's empty kind
 is an image.
 
+With `IssueKeyTitles` on, a key repeated in the first
+`threadtitle.IssueKeyMessages` user messages heads the title. A later send
+may re-title only a thread whose title this service set in this process, so a
+user rename is never replaced.
+
 `main` injects the provider generator and projects the two callbacks onto
 Wails events and Claude peer-session naming.
 

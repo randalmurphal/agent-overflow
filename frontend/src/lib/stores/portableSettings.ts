@@ -68,6 +68,7 @@ export const PORTABLE_SETTINGS: Readonly<Record<string, PortableSetting>> = {
     label: 'Title and commit message effort',
     text: (value) => effortLabel(String(value)),
   },
+  issueKeyThreadTitles: { label: 'Issue keys in thread titles', text: onOff },
   worktreeBranchPrefix: { label: 'Worktree branch prefix', text: (value) => (value ? String(value) : 'None') },
   claudeAutoCompactStandardPercent: { label: 'Claude auto-compact, standard context', text: percent },
   claudeAutoCompactExtendedPercent: { label: 'Claude auto-compact, extended context', text: percent },

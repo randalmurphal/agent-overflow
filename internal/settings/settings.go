@@ -200,12 +200,18 @@ type Settings struct {
 	ConfirmArchive    bool   `json:"confirmArchive"`
 	ConfirmDelete     bool   `json:"confirmDelete"`
 	AutoPinNewThreads bool   `json:"autoPinNewThreads"`
-	ClaudeBinaryPath  string `json:"claudeBinaryPath"`
-	CodexBinaryPath   string `json:"codexBinaryPath"`
-	AgyBinaryPath     string `json:"agyBinaryPath"`
-	ClaudeEnabled     bool   `json:"claudeEnabled"`
-	CodexEnabled      bool   `json:"codexEnabled"`
-	AgyEnabled        bool   `json:"agyEnabled"`
+
+	// IssueKeyThreadTitles heads a generated thread title with an issue key
+	// (like ABC-123) named twice or more in the thread's first user
+	// messages: "ABC-123 - Subject". Default off.
+	IssueKeyThreadTitles bool `json:"issueKeyThreadTitles,omitempty"`
+
+	ClaudeBinaryPath string `json:"claudeBinaryPath"`
+	CodexBinaryPath  string `json:"codexBinaryPath"`
+	AgyBinaryPath    string `json:"agyBinaryPath"`
+	ClaudeEnabled    bool   `json:"claudeEnabled"`
+	CodexEnabled     bool   `json:"codexEnabled"`
+	AgyEnabled       bool   `json:"agyEnabled"`
 
 	// ClaudeTUIEnabled surfaces the claude-tui provider — the real
 	// interactive Claude TUI driven inside a PTY — in the model/provider
