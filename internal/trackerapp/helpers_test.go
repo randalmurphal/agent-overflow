@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/providerpath"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/tracker"
 	"agent-overflow/internal/tracker/jira/jiratest"
 	"agent-overflow/internal/tracker/linear/lineartest"
@@ -144,6 +145,7 @@ func newFixtureWith(t *testing.T, cad Cadence) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	boundDashboards(t, svc)
 	f.svc = svc
 	t.Cleanup(svc.Stop)
 	return f
@@ -323,3 +325,12 @@ func (l *leakChecker) check(t *testing.T) {
 }
 
 func isNotFound(err error) bool { return errors.Is(err, ErrNotFound) }
+
+// boundDashboards gives svc's dashboard evaluations the run's wait budget in
+// place of the product deadlines, which a race-instrumented or crowded run
+// can outlast for work that is not slow.
+func boundDashboards(t *testing.T, svc *Service) {
+	t.Helper()
+	budget := waitfor.Budget(t)
+	svc.dash.SetDeadlines(budget, budget)
+}

@@ -70,6 +70,15 @@ func NewEvaluator(now func() time.Time) *Evaluator {
 	return &Evaluator{slots: make(chan struct{}, maxEvaluations), now: now, deadline: evaluationDeadline, metric: metricDeadline, reads: map[Kind]map[string]asks{}}
 }
 
+// SetDeadlines replaces how long one evaluation and one metric of it may
+// take. Only a test calls it, before it evaluates anything, with the time
+// its run has left (waitfor.Budget): the product deadlines bound a person's
+// wait on this computer, and a crowded or race-instrumented test run can
+// take longer for the same work.
+func (e *Evaluator) SetDeadlines(evaluation, metric time.Duration) {
+	e.deadline, e.metric = evaluation, metric
+}
+
 func (e *Evaluator) acquire(ctx context.Context) (func(), error) {
 	t := time.NewTimer(busyWait)
 	defer t.Stop()
