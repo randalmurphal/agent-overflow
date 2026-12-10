@@ -38,7 +38,6 @@
   "lib/components/chat/thinkingTailContinuity.browser.test.ts|runScenario|wait(1500)",
   "lib/components/chat/thinkingTailContinuity.browser.test.ts|runScenario|wait(80 + rnd() * 200)",
   "lib/components/chat/thinkingTailContinuity.browser.test.ts|runScenario|wait(Math.max(4, c.length * msPerChar * (0.5 + rnd())))",
-  "lib/components/chat/thinkingTailRecut.browser.test.ts|keeps the rendered text, its retained rows and the line slide continuous|wait(300)",
   "lib/components/chat/thinkingTailRecut.browser.test.ts|keeps the rendered text, its retained rows and the line slide continuous|wait(everyMs)",
   "lib/components/composer/userInputPreviewStability.browser.test.ts|focusOption|setTimeout(…, 50)",
   "lib/components/composer/userInputPreviewStability.browser.test.ts|mountPanel|setTimeout(…, 100)",

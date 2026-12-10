@@ -23,6 +23,11 @@ import { TAIL_WINDOW_KEEP_LINES } from '../../utils/tailWindow';
 setupTimelineHarness();
 
 const QUIET_BOTTOM: QuietBottomOptions = { epsilonPx: 2, stableFrames: 12, frameBudget: 480 };
+// Frames sampled before the first delta and after the reveal catches up, so
+// the recut has sampled frames on both sides however few frames the runner
+// delivers while the reveal runs.
+const LEAD_FRAMES = 12;
+const TAIL_FRAMES = 30;
 const THREAD_ID = 'thread-tail-recut';
 const THINKING_ID = 'think-recut';
 
@@ -41,8 +46,6 @@ type Case = {
   seed?: string;
   /** The deltas after the seed; by default the next 800 characters, 12 at a time every 12ms. */
   feed?: Feed[];
-  /** Frames to sample before the first delta, when the first delta recuts. */
-  leadFrames?: number;
   /** The clamp renders from one start throughout (no measured cut moves it). */
   sameStart: boolean;
 };
@@ -107,8 +110,6 @@ CASES.push({
   name: 'window start overtaking the clamp cut',
   stream: `${OVERTAKE_SEED}${'word '.repeat(160)}`,
   seed: OVERTAKE_SEED,
-  // More than the frames the recut assertion needs before the recut.
-  leadFrames: 12,
   sameStart: false,
 });
 
@@ -210,7 +211,7 @@ type Frame = {
   rows: number;
 };
 
-describe.each(CASES)('streaming thinking tail through a live window recut ($name)', ({ stream, seed: givenSeed, feed, leadFrames, sameStart }) => {
+describe.each(CASES)('streaming thinking tail through a live window recut ($name)', ({ stream, seed: givenSeed, feed, sameStart }) => {
   it('keeps the rendered text, its retained rows and the line slide continuous', async () => {
     const seed = givenSeed ?? seedOf(stream);
     const feeds = feed ?? feedOf(stream, seed);
@@ -257,7 +258,7 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
     })();
 
     try {
-      if (leadFrames) await waitFor(() => frames.length >= leadFrames, 'the lead frames sampled');
+      await waitFor(() => frames.length >= LEAD_FRAMES, 'the lead frames sampled');
       let end = seed.length;
       for (const { text, chunk, everyMs } of feeds) {
         for (const delta of text.match(new RegExp(`[^]{1,${chunk}}`, 'g'))!) {
@@ -270,7 +271,8 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
         const window = pane.liveThinkingWindowForItem(THINKING_ID);
         return window !== null && window.start + window.text.length === end;
       }, 'the reveal to catch up');
-      await wait(300);
+      const caughtUp = frames.length;
+      await waitFor(() => frames.length >= caughtUp + TAIL_FRAMES, 'the tail frames sampled');
     } finally {
       stop = true;
       await sampler;
@@ -279,8 +281,8 @@ describe.each(CASES)('streaming thinking tail through a live window recut ($name
 
     // The window recut while the clamp was sampled, with frames on both sides.
     const recut = frames.findIndex((frame) => frame.windowStart > 0);
-    expect(recut).toBeGreaterThan(10);
-    expect(frames.length - recut).toBeGreaterThan(30);
+    expect(recut).toBeGreaterThanOrEqual(LEAD_FRAMES);
+    expect(frames.length - recut).toBeGreaterThan(TAIL_FRAMES);
     // The recut is above the rendered text: the clamp renders the same start,
     // or its own measured cuts only ever move the start down the stream.
     if (sameStart) expect(new Set(frames.map((frame) => frame.renderedStart)).size).toBe(1);
