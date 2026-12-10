@@ -151,13 +151,38 @@ func TestProviderSmokeCodex(t *testing.T) {
 }
 
 func TestProviderSmokeAgy(t *testing.T) {
-	runProviderSmoke(t, providerSmokeCase{
+	runProviderSmoke(t, providerSmokeAgyCase())
+}
+
+// providerSmokeAgyCase is the agy leg's case, shared with the thread_ask
+// scenario (providersmoke_agy_thread_ask_test.go).
+func providerSmokeAgyCase() providerSmokeCase {
+	return providerSmokeCase{
 		providerName: string(provider.Agy),
 		model:        "gemini-4-hydrogen",
 		installHint:  "install the Antigravity CLI (https://antigravity.google/docs/cli) and put `agy` on PATH",
 		loginHint:    "run `agy login`",
 		probeAccount: probeAgyAccount,
-	})
+	}
+}
+
+// attachProviderSmokeAgyAccounts gives app the person's canonical agy login:
+// agy is single-account, so its sessions run on the home the login is in.
+func attachProviderSmokeAgyAccounts(t *testing.T, app *App) {
+	t.Helper()
+	userHome, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatalf("provider smoke (agy): user home: %v", err)
+	}
+	accounts, err := provideraccounts.NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("provider smoke (agy): account store: %v", err)
+	}
+	credentials, err := provideraccounts.NewCredentials(userHome, providerCredentialPolicy())
+	if err != nil {
+		t.Fatalf("provider smoke (agy): credentials: %v", err)
+	}
+	attachProviderAccountStoresForTest(t, app, accounts, credentials)
 }
 
 // runProviderSmoke drives one trivial workflow through one real provider CLI and
@@ -165,19 +190,7 @@ func TestProviderSmokeAgy(t *testing.T) {
 func runProviderSmoke(t *testing.T, smoke providerSmokeCase) {
 	app, _ := setupE2EApp(t)
 	if smoke.providerName == string(provider.Agy) {
-		userHome, err := os.UserHomeDir()
-		if err != nil {
-			t.Fatalf("provider smoke (agy): user home: %v", err)
-		}
-		accounts, err := provideraccounts.NewStore(t.TempDir())
-		if err != nil {
-			t.Fatalf("provider smoke (agy): account store: %v", err)
-		}
-		credentials, err := provideraccounts.NewCredentials(userHome, providerCredentialPolicy())
-		if err != nil {
-			t.Fatalf("provider smoke (agy): credentials: %v", err)
-		}
-		attachProviderAccountStoresForTest(t, app, accounts, credentials)
+		attachProviderSmokeAgyAccounts(t, app)
 	}
 	collector := &providerSmokeCollector{}
 	// The router hook is the one seam that sees every wire event with its Meta
