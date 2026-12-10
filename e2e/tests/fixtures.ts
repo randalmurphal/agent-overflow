@@ -54,6 +54,18 @@ let currentPageErrors: string[] | undefined;
  */
 export const HARNESS_WORKER_TIMEOUT_MS = 90_000;
 
+/**
+ * A page error as text that is never blank: WebKit can report an empty
+ * `stack`, which `stack ?? message` keeps, dropping the message.
+ */
+function describePageError(error: Error): string {
+  const stack = error.stack?.trim() ?? '';
+  const head = [error.name, error.message].filter(Boolean).join(': ');
+  if (stack && (!error.message || stack.includes(error.message))) return stack;
+  if (stack) return `${head}\n${stack}`;
+  return head || `a page error with no name, message or stack: ${JSON.stringify(String(error))}`;
+}
+
 export const test = base.extend<TestFixtures, WorkerFixtures>({
   harnessWorker: [
     async ({}, use) => {
@@ -198,7 +210,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         const errors = currentPageErrors;
         if (!errors) return;
         context.on('page', (page) => {
-          page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
+          page.on('pageerror', (error) => errors.push(describePageError(error)));
         });
       });
       await use(browser);

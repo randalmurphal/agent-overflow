@@ -35,6 +35,7 @@
   import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
   import { nowMs } from '../../utils/clock';
   import { createLifetime } from '../../utils/lifetime';
+  import { createAnimationFrameBatcher } from '../../utils/animationFrameBatcher';
   import {
     CHAT_MARKDOWN_PRESENCE_CONTEXT,
     CHAT_MARKDOWN_SETTLED_CONTEXT,
@@ -263,9 +264,22 @@
   let shortStreamTilePending = false;
   let shortStreamTileDeadline = 0;
   const needsWebKitShortStreamTiling = webKitEngineOverride ?? isWebKitEngine();
-  let forceShortStreamTiling = $derived(
+  let wantShortStreamTiling = $derived(
     needsWebKitShortStreamTiling && contentUnderTilingCeiling && (activeTurnNow || recentStreamDrain),
   );
+  // The scroller takes the tiling width on the next frame, never inside the
+  // ResizeObserver delivery whose geometry sample decided it: resizing the
+  // scroller there, above the rows just delivered, leaves its own
+  // notification undelivered and the engine reports a ResizeObserver loop.
+  // Frame callbacks run before the next frame's observations are gathered.
+  let forceShortStreamTiling = $state(false);
+  const tilingFrames = createAnimationFrameBatcher('message-timeline-tiling-width');
+  $effect(() => {
+    const want = wantShortStreamTiling;
+    if (want === untrack(() => forceShortStreamTiling)) return;
+    const frame = tilingFrames.request(() => { forceShortStreamTiling = want; });
+    return () => tilingFrames.cancel(frame);
+  });
   function scheduleShortStreamTileRelease(): void {
     if (shortStreamTilePending) return;
     const remaining = Math.max(0, shortStreamTileDeadline - nowMs());
