@@ -10,8 +10,8 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 )
 
@@ -41,15 +41,13 @@ func TestTerminalThreadEndsWhenItsShellExitsLeavingABackgroundJob(t *testing.T) 
 // process when the test ends.
 func backgroundJobPID(t *testing.T, path string) int {
 	t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); ; {
+	var pid int
+	waitfor.Until(t, "the background job pid in "+path, func() bool {
 		raw, err := os.ReadFile(path)
-		if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); err == nil && convErr == nil && pid > 0 {
-			t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
-			return pid
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("background job pid never written to %s", path)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		parsed, convErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+		pid = parsed
+		return err == nil && convErr == nil && pid > 0
+	})
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	return pid
 }

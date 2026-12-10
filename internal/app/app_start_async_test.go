@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // recordingBootProgress records reported phases. A phase named in block
@@ -225,10 +226,18 @@ func TestAsyncStartCanceledMidMigrationStopsWithoutReporting(t *testing.T) {
 	case <-time.After(testutil.WaitBudget(t)):
 		t.Fatal("stopAsyncStart did not cancel Start's context")
 	}
+	waitfor.Until(t, "stopAsyncStart to wait for Start, or return", func() bool {
+		select {
+		case <-stopped:
+			return true
+		default:
+			return a.asyncStart.Load().run.Waiting()
+		}
+	})
 	select {
 	case <-stopped:
 		t.Fatal("stopAsyncStart returned while Start was still inside a migration")
-	case <-time.After(50 * time.Millisecond):
+	default:
 	}
 	release()
 	select {
@@ -434,8 +443,18 @@ func TestShutdownJoinsTheBootsProviderVersionProbes(t *testing.T) {
 	if strings.Count(after, "start") != strings.Count(after, "end") {
 		t.Fatalf("Shutdown returned with a version probe running: %q", after)
 	}
-	// Longer than one probe, so one that starts after Shutdown is seen.
-	time.Sleep(500 * time.Millisecond)
+	// A probe runs on a goroutine inside one of these frames, so with none
+	// left after Shutdown no probe can start later.
+	for _, frame := range []string{
+		"provider.DetectProvider(",
+		"providerdiscoveryapp.(*Service).ProviderStatuses(",
+		"(*App).providerStatuses(",
+		"(*App).startProviderBinaryWatcher.func",
+	} {
+		if goroutineParked("", frame) {
+			t.Fatalf("a goroutine in %s outlived Shutdown, so a version probe can still start", frame)
+		}
+	}
 	if later := read(); later != after {
 		t.Fatalf("a version probe ran after Shutdown returned: %q, then %q", after, later)
 	}

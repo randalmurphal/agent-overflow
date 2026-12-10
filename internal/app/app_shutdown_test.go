@@ -329,10 +329,18 @@ func TestShutdownFinishesWakeWorkQueuedByAWorkflowToolCall(t *testing.T) {
 	if err := app.store.CreateWorkItem(item); err != nil {
 		t.Fatal(err)
 	}
-	var settled atomic.Bool
+	// Once Shutdown runs, the wake work holds until Shutdown waits for it or
+	// has reached the store's close without waiting.
+	var settled, shuttingDown atomic.Bool
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	letWakeFinish := func() { releaseOnce.Do(func() { close(release) }) }
+	t.Cleanup(letWakeFinish)
 	app.setTestEmitHook(func(name string, _ any) {
 		if name == string(eventchan.WorkflowError) {
-			time.Sleep(100 * time.Millisecond)
+			if shuttingDown.Load() {
+				<-release
+			}
 			settled.Store(true)
 		}
 	})
@@ -344,6 +352,7 @@ func TestShutdownFinishesWakeWorkQueuedByAWorkflowToolCall(t *testing.T) {
 		t.Fatal("the rest went to wake the thread while the hold stood")
 	}
 	settledAtStoreClose := make(chan bool, 1)
+	storeClosed := make(chan struct{})
 	app.shutdownStepFn = func(step string, err error) {
 		rec.record(step, err)
 		switch step {
@@ -352,9 +361,22 @@ func TestShutdownFinishesWakeWorkQueuedByAWorkflowToolCall(t *testing.T) {
 			hold.Release(nil)
 		case "close store":
 			settledAtStoreClose <- settled.Load()
+			close(storeClosed)
 		}
 	}
-	if err := app.Shutdown(context.Background()); err != nil {
+	shuttingDown.Store(true)
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- app.Shutdown(context.Background()) }()
+	waitfor.Until(t, "Shutdown to wait for the wake work or close the store", func() bool {
+		select {
+		case <-storeClosed:
+			return true
+		default:
+			return shutdownParkedIn("workflowapp.(*Service).WaitWake")
+		}
+	})
+	letWakeFinish()
+	if err := <-shutdownDone; err != nil {
 		t.Fatalf("Shutdown() error = %v", err)
 	}
 	if !<-settledAtStoreClose {
@@ -372,11 +394,20 @@ func TestShutdownWaitsForTheUnattendedLoops(t *testing.T) {
 
 	shutdown := make(chan error, 1)
 	go func() { shutdown <- app.Shutdown(context.Background()) }()
-	select {
-	case err := <-shutdown:
+	var returned error
+	shutdownReturned := false
+	waitfor.Until(t, "Shutdown to wait for the unattended loop, or return", func() bool {
+		select {
+		case returned = <-shutdown:
+			shutdownReturned = true
+			return true
+		default:
+			return app.unattendedLoops.Waiting()
+		}
+	})
+	if shutdownReturned {
 		close(release)
-		t.Fatalf("Shutdown returned (%v) while an unattended loop was running", err)
-	case <-time.After(100 * time.Millisecond):
+		t.Fatalf("Shutdown returned (%v) while an unattended loop was running", returned)
 	}
 	close(release)
 	select {
@@ -793,10 +824,13 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 	}
 
 	// Start an in-flight flush worker before shutdown and release it ONLY AFTER
-	// drainFlushDispatch has entered (flushDispatch.stopped == true), proving
+	// drainFlushDispatch is parked waiting on flushDispatch.wg, proving
 	// drainFlushDispatch genuinely blocked to join it before store close.
 	workerStarted := make(chan struct{})
 	releaseWorker := make(chan struct{})
+	var releaseOnce sync.Once
+	letWorkerFinish := func() { releaseOnce.Do(func() { close(releaseWorker) }) }
+	t.Cleanup(letWorkerFinish)
 	var workerFinished atomic.Bool
 	if !app.flushDispatch.wg.Go(func() {
 		close(workerStarted)
@@ -806,25 +840,6 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 		t.Fatal("flushDispatch.wg refused pre-shutdown worker")
 	}
 	<-workerStarted
-
-	// Releaser goroutine waits until drainFlushDispatch closes the stop gate,
-	// pauses briefly so drainFlushDispatch is actively parked in wg.Wait(),
-	// then releases the worker.
-	go func() {
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			app.flushDispatch.mu.Lock()
-			stopped := app.flushDispatch.stopped
-			app.flushDispatch.mu.Unlock()
-			if stopped {
-				time.Sleep(30 * time.Millisecond)
-				close(releaseWorker)
-				return
-			}
-			time.Sleep(5 * time.Millisecond)
-		}
-		close(releaseWorker)
-	}()
 
 	var preHandoffCount int
 	var postRefusalCount int
@@ -844,8 +859,25 @@ func TestShutdownRefusesAndJoinsFlushDispatchAcrossSessionClose(t *testing.T) {
 		}
 	}
 
-	if err := app.Shutdown(context.Background()); err != nil {
-		t.Fatalf("Shutdown() error = %v", err)
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- app.Shutdown(context.Background()) }()
+	var shutdownErr error
+	shutdownReturned := false
+	waitfor.Until(t, "drainFlushDispatch to wait on the worker, or Shutdown to return", func() bool {
+		select {
+		case shutdownErr = <-shutdownDone:
+			shutdownReturned = true
+			return true
+		default:
+			return app.flushDispatch.wg.Waiting()
+		}
+	})
+	letWorkerFinish()
+	if !shutdownReturned {
+		shutdownErr = <-shutdownDone
+	}
+	if shutdownErr != nil {
+		t.Fatalf("Shutdown() error = %v", shutdownErr)
 	}
 	if !workerDoneBeforeStoreClose.Load() {
 		t.Fatal("in-flight flush dispatch worker was not joined before store close")
@@ -1626,16 +1658,18 @@ func TestShutdownJoinsActiveRestoreUndeliveredSendPastExpiredCtxBeforeStoreClose
 		shutdownDone <- app.Shutdown(shutdownCtx)
 	}()
 
-	// Wait until joinActiveStoreRestores enters its post-deadline wait AND past
-	// 300ms beyond shutdownCtx expiry (proving no 200ms bounded wait lets
-	// store.Close() run underneath the active restore worker).
+	// Wait until joinWorkGroup enters its post-deadline wait and Shutdown is
+	// parked in its unbounded Group.Wait: no bounded wait can then let
+	// store.Close() run underneath the active restore worker.
 	<-shutdownCtx.Done()
 	select {
 	case <-enteredJoinActiveStore:
 	case <-time.After(3 * time.Second):
 		t.Fatal("drainFlushDispatch did not enter joinActiveStoreRestores post-deadline wait")
 	}
-	time.Sleep(300 * time.Millisecond)
+	waitfor.Until(t, "Shutdown to park in the unbounded join of the restore", func() bool {
+		return goroutineParked("[chan receive", "(*App).Shutdown(", "(*App).joinWorkGroup(", "workgroup.(*Group).Wait(")
+	})
 	if storeClosed.Load() {
 		t.Fatal("store.Close() ran while active restoreUndeliveredSends was still mid-draft-read")
 	}
@@ -1834,7 +1868,11 @@ func TestShutdownJoinsActiveSessionDeathAndStaleHandoffRestoresBeforeStoreClose(
 			case <-time.After(3 * time.Second):
 				t.Fatalf("%s: drainFlushDispatch did not enter joinActiveStoreRestores wait", tc.name)
 			}
-			time.Sleep(300 * time.Millisecond)
+			// Parked in the unbounded Group.Wait, no bounded wait can let the
+			// store close underneath the restore.
+			waitfor.Until(t, "Shutdown to park in the unbounded join of the restore", func() bool {
+				return goroutineParked("[chan receive", "(*App).Shutdown(", "(*App).joinWorkGroup(", "workgroup.(*Group).Wait(")
+			})
 			if storeClosed.Load() {
 				t.Fatalf("%s: store.Close() ran while restore was still mid-draft-read", tc.name)
 			}
@@ -2324,7 +2362,11 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 	case <-time.After(3 * time.Second):
 		t.Fatal("Shutdown did not enter postSendWG wait for accepted post-send settlement")
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Parked in the unbounded Group.Wait, no bounded wait can let the store
+	// close underneath the settlement.
+	waitfor.Until(t, "Shutdown to park in the unbounded join of the settlement", func() bool {
+		return goroutineParked("[chan receive", "(*App).Shutdown(", "(*App).joinWorkGroup(", "workgroup.(*Group).Wait(")
+	})
 	if storeClosed.Load() {
 		t.Fatal("store.Close() ran while accepted flush dispatch settlement was still retiring durable queue row")
 	}
@@ -2879,6 +2921,9 @@ func TestShutdownJoinsBgLoopsAndClearsLazyCaches(t *testing.T) {
 
 		entered := make(chan struct{})
 		release := make(chan struct{})
+		var releaseOnce sync.Once
+		letGo := func() { releaseOnce.Do(func() { close(release) }) }
+		t.Cleanup(letGo)
 		reachedCancelStep := make(chan struct{})
 		reachedStoreClose := make(chan struct{})
 		var exited atomic.Bool
@@ -2978,31 +3023,24 @@ func TestShutdownJoinsBgLoopsAndClearsLazyCaches(t *testing.T) {
 		// were downgraded to Stop(), Shutdown would reach close store and exit
 		// without ever registering a waiter on bgLoops.
 		<-reachedCancelStep
-		waitDeadline := time.Now().Add(3 * time.Second)
-		for !app.bgLoops.Waiting() {
+		waitfor.Until(t, "Shutdown to park in bgLoops.Wait()", func() bool {
 			select {
 			case <-reachedStoreClose:
-				close(release)
 				t.Fatal("Shutdown reached close store before parking in bgLoops.Close()")
 			case err := <-done:
-				close(release)
 				t.Fatalf("Shutdown returned (%v) before parking in bgLoops.Close()", err)
 			default:
 			}
-			if time.Now().After(waitDeadline) {
-				close(release)
-				t.Fatal("Shutdown did not enter bgLoops.Wait()")
-			}
-			time.Sleep(time.Millisecond)
-		}
+			return app.bgLoops.Waiting()
+		})
 		select {
 		case <-reachedStoreClose:
-			close(release)
+			letGo()
 			t.Fatal("Shutdown reached close store while bgLoops was still running")
 		default:
 		}
 
-		close(release)
+		letGo()
 		select {
 		case err := <-done:
 			if err != nil {
@@ -3194,16 +3232,10 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 		// Wait deterministically until the watcher has become startSession
 		// leader and taken the old session inside stopExistingSessionLocked.
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, ok := app.sessionManager().get(threadID); !ok {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		if _, ok := app.sessionManager().get(threadID); ok {
-			t.Fatal("pendingConfigReconnectWatcher did not become startSession leader and take the old session")
-		}
+		waitfor.Until(t, "pendingConfigReconnectWatcher to become startSession leader and take the old session", func() bool {
+			_, ok := app.sessionManager().get(threadID)
+			return !ok
+		})
 		// Prove the leader is actively parked on unlockMut (not already exited
 		// or past restore): the watcher is still running and the undelivered item
 		// is still queued awaiting the mutation lock.
@@ -3324,13 +3356,9 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// leader must exit cleanly without running settlement or flush against
 		// closed SQLite.
 		close(releaseClose)
-		waitDeadline := time.Now().Add(3 * time.Second)
-		for app.configReconnectLoops.Members() != 0 {
-			if time.Now().After(waitDeadline) {
-				t.Fatal("reconnect leader did not exit after provider Close unblocked")
-			}
-			time.Sleep(time.Millisecond)
-		}
+		waitfor.Until(t, "the reconnect leader to exit after provider Close unblocked", func() bool {
+			return app.configReconnectLoops.Members() == 0
+		})
 
 		logged := readLogs()
 		if strings.Contains(logged, "settle background launches") || strings.Contains(logged, "database is closed") {
@@ -3448,13 +3476,9 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// SQLite closed: recoverAssistantSessionLoss must be skipped so it never
 		// calls a.store.GetStandingAgent on a closed database.
 		close(releaseStart)
-		waitDeadline := time.Now().Add(3 * time.Second)
-		for app.configReconnectLoops.Members() != 0 {
-			if time.Now().After(waitDeadline) {
-				t.Fatal("reconnect leader did not exit after startSessionFn unblocked")
-			}
-			time.Sleep(time.Millisecond)
-		}
+		waitfor.Until(t, "the reconnect leader to exit after startSessionFn unblocked", func() bool {
+			return app.configReconnectLoops.Members() == 0
+		})
 
 		logged := readLogs()
 		if strings.Contains(logged, "database is closed") || strings.Contains(logged, "lost its provider session") {
@@ -3526,16 +3550,10 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 		// Wait deterministically until resweepThreadProject has taken the live
 		// session off sessionManager and updated checkout before entering stop().
-		deadline := time.Now().Add(5 * time.Second)
-		for time.Now().Before(deadline) {
-			if _, ok := app.sessionManager().get(threadID); !ok {
-				break
-			}
-			time.Sleep(time.Millisecond)
-		}
-		if _, ok := app.sessionManager().get(threadID); ok {
-			t.Fatal("resweepThreadProject did not detach the thread's session")
-		}
+		waitfor.Until(t, "resweepThreadProject to detach the thread's session", func() bool {
+			_, ok := app.sessionManager().get(threadID)
+			return !ok
+		})
 
 		shutdownDone := make(chan error, 1)
 		go func() {
@@ -3866,6 +3884,15 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		mutLocked := make(chan struct{})
 		var unlockMutOnce sync.Once
 		var releaseMutFn func()
+		// onDurable holds the restore until the test goroutine has seen the
+		// contender register on LockMutations(threadID) (refs >= 2) while the
+		// teardown still holds the lock, proving no release gap exists between
+		// committed restore and requeue.
+		durableEntered := make(chan struct{})
+		contenderSeen := make(chan struct{})
+		var enteredOnce, seenOnce sync.Once
+		markContenderSeen := func() { seenOnce.Do(func() { close(contenderSeen) }) }
+		t.Cleanup(markContenderSeen)
 		if _, err := app.registerQueueItem(threadID, "my own words", SendMessageOptions{
 			SendID: "person-send",
 		}, injectedQueueOptions{
@@ -3875,18 +3902,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 					releaseMutFn = unlock
 					close(mutLocked)
 				}()
-				// Wait until the contender has actually registered on
-				// LockMutations(threadID) (refs >= 2) while this goroutine
-				// still holds the lock, proving no release gap exists between
-				// committed restore and requeue.
-				deadline := time.Now().Add(5 * time.Second)
-				for app.threadApplication().MutationLockRefs(threadID) < 2 {
-					if time.Now().After(deadline) {
-						t.Errorf("contender did not register waiter on LockMutations(%q)", threadID)
-						return
-					}
-					time.Sleep(2 * time.Millisecond)
-				}
+				enteredOnce.Do(func() { close(durableEntered) })
+				<-contenderSeen
 			},
 		}); err != nil {
 			t.Fatalf("registerQueueItem person: %v", err)
@@ -3948,6 +3965,15 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 			teardownDone <- app.teardownAndCloseSessionRestoringQueueCtx(app.lifeCtx(), threadID, taken)
 		}()
 
+		select {
+		case <-durableEntered:
+		case <-time.After(waitfor.Budget(t)):
+			t.Fatal("teardown did not settle the person's message after committing its restore")
+		}
+		waitfor.Until(t, fmt.Sprintf("the contender to wait on LockMutations(%q)", threadID), func() bool {
+			return app.threadApplication().MutationLockRefs(threadID) >= 2
+		})
+		markContenderSeen()
 		select {
 		case <-closeEntered:
 		case <-time.After(3 * time.Second):
@@ -4124,13 +4150,9 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// Wait deterministically until teardown has returned the receipt to
 		// accepted, retargeted it to nextID, and registered on nextID's
 		// mutation lock (refs >= 2).
-		deadline := time.Now().Add(5 * time.Second)
-		for app.threadApplication().MutationLockRefs(nextID) < 2 {
-			if time.Now().After(deadline) {
-				t.Fatal("teardown did not retarget and queue on successor mutation lock")
-			}
-			time.Sleep(2 * time.Millisecond)
-		}
+		waitfor.Until(t, "teardown to retarget and queue on the successor's mutation lock", func() bool {
+			return app.threadApplication().MutationLockRefs(nextID) >= 2
+		})
 
 		shutdownDone := make(chan error, 1)
 		go func() {

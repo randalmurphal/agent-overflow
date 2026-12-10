@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/textgen"
 	"agent-overflow/internal/threadtitle"
 )
@@ -151,10 +152,13 @@ func TestATitleRequestedBeforeClaudeReportsRunsTheNewestReportedHaiku(t *testing
 		title, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil)
 		done <- answer{title, err}
 	}()
+	waitfor.Until(t, "the title to wait for Claude's models", func() bool {
+		return goroutineParked("[select", "(*App).awaitClaudeModels(", "(*App).generateThreadTitlePrompt(")
+	})
 	select {
 	case got := <-done:
 		t.Fatalf("the title ran before Claude reported its models: %+v, runs %v", got, ran())
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 	capture := claudecatalog.ModelCapture{}
 	capture.Capture([]claude.WireModel{{Value: "haiku", ResolvedModel: "claude-haiku-5-5"}, {Value: "claude-haiku-6", ResolvedModel: "claude-haiku-6"}}, nil)
@@ -194,10 +198,13 @@ func TestATitleAfterAnAccountSwitchWaitsForThatAccountsReport(t *testing.T) {
 		title, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil)
 		done <- answer{title, err}
 	}()
+	waitfor.Until(t, "the title to wait for this account's models", func() bool {
+		return goroutineParked("[select", "(*App).awaitClaudeModels(", "(*App).generateThreadTitlePrompt(")
+	})
 	select {
 	case got := <-done:
 		t.Fatalf("the title ran on the other account's list: %+v, runs %v", got, ran())
-	case <-time.After(200 * time.Millisecond):
+	default:
 	}
 	own := claudecatalog.ModelCapture{}
 	own.Capture([]claude.WireModel{{Value: "haiku", ResolvedModel: "claude-haiku-6"}}, nil)
@@ -245,7 +252,9 @@ func TestTheWaitForClaudesModelsEndsWithShutdownAndTheCaller(t *testing.T) {
 		})
 		called <- err
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waitfor.Until(t, "the caller to wait for Claude's models", func() bool {
+		return goroutineParked("[select", "(*App).awaitClaudeModels(")
+	})
 	cancel()
 	select {
 	case err := <-called:
@@ -263,7 +272,9 @@ func TestTheWaitForClaudesModelsEndsWithShutdownAndTheCaller(t *testing.T) {
 		_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix the report wait.", nil), nil)
 		shut <- err
 	}()
-	time.Sleep(100 * time.Millisecond)
+	waitfor.Until(t, "the title to wait for Claude's models", func() bool {
+		return goroutineParked("[select", "(*App).awaitClaudeModels(", "(*App).generateThreadTitlePrompt(")
+	})
 	start := time.Now()
 	app.appCancel()
 	select {

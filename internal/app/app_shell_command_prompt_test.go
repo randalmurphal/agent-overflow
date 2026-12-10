@@ -12,9 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/shellrun"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -56,20 +56,13 @@ func TestAnAnswerToACommandsPromptReachesOnlyTheCommand(t *testing.T) {
 	}
 
 	// The prompt is in the snapshot a client reads and on the stream.
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	waitfor.Until(t, "the prompt to reach the snapshot", func() bool {
 		runs, err := app.GetThreadShellCommands(thread.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(runs) == 1 && runs[0].Terminal == "Password: " && runs[0].TerminalSeq > 0 && runs[0].Output == "" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the prompt never reached the snapshot: %+v", runs)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(runs) == 1 && runs[0].Terminal == "Password: " && runs[0].TerminalSeq > 0 && runs[0].Output == ""
+	})
 	prompted := false
 	for _, frame := range shellFrames(rec, runID) {
 		prompted = prompted || frame.Phase == shellrun.PhaseTerminal && frame.Terminal == "Password: " && frame.TerminalSeq > 0

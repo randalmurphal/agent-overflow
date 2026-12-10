@@ -175,9 +175,14 @@ func TestAWorkerRowsRuntimeIsItsTurnsTime(t *testing.T) {
 	f := newRequestFixture(t)
 	f.watchAgentRows()
 	worker := f.settledSpawn(t, "runtime-spawn", f.caller.ID)
-	started := time.Now()
-	workerEvent(t, f.app, worker.ID, provider.ProviderEvent{Kind: provider.EventTurnStart, TurnID: worker.ID + ":t1"}, nil)
-	time.Sleep(300 * time.Millisecond)
+	// The turn is dated 300ms back, so its time so far is at least that
+	// without the test waiting it out.
+	started := time.Now().Add(-300 * time.Millisecond)
+	if err := f.app.triageRouter().Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnStart, ThreadID: worker.ID, TurnID: worker.ID + ":t1", Timestamp: started,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	running := f.awaitWorker(t, f.caller.ID, "runtime-spawn", workerRunning)
 	if !running.TurnOpen || running.RuntimeMs < 300 || running.RuntimeMs > time.Since(started).Milliseconds()+50 {
 		t.Fatalf("running row %+v; want its open turn's time so far", running)
@@ -216,7 +221,9 @@ func TestAWorkerRowsRuntimeIsItsTurnsTime(t *testing.T) {
 	if row := past(); row.TurnOpen || row.TurnStartedAt != 0 || row.RuntimeMs != ran || ran < running.RuntimeMs {
 		t.Fatalf("rested row %+v; want exactly its turn's %dms, at least the %dms read while it ran", row, ran, running.RuntimeMs)
 	}
-	// Idle time is not runtime.
+	// Idle time is not runtime. The row reads the open turn's time against
+	// time.Now (ThreadTallies) and the turn's end must follow the read above,
+	// so the idle time has to pass on the real clock; nothing can stand in.
 	time.Sleep(300 * time.Millisecond)
 	if row := past(); row.RuntimeMs != ran {
 		t.Fatalf("row after idling %+v; want still %dms", row, ran)

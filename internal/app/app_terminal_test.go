@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/terminal"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/triage"
 )
@@ -217,8 +218,7 @@ func TestGetTerminalReplayReturnsBase64(t *testing.T) {
 		t.Fatalf("WriteTerminal: %v", err)
 	}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "HELLO in the terminal replay", func() bool {
 		replay, err := app.GetTerminalReplay(handle.TerminalID)
 		if err != nil {
 			t.Fatalf("GetTerminalReplay: %v", err)
@@ -227,15 +227,14 @@ func TestGetTerminalReplayReturnsBase64(t *testing.T) {
 		if decodeErr != nil {
 			t.Fatalf("bad base64 from GetTerminalReplay: %v", decodeErr)
 		}
-		if strings.Contains(string(raw), "HELLO") {
-			if replay.ThroughSequence == 0 {
-				t.Fatalf("expected replay sequence watermark to advance")
-			}
-			return
+		if !strings.Contains(string(raw), "HELLO") {
+			return false
 		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	t.Fatal("did not observe HELLO in replay within timeout")
+		if replay.ThroughSequence == 0 {
+			t.Fatalf("expected replay sequence watermark to advance")
+		}
+		return true
+	})
 }
 
 func TestWriteTerminalMissingBindingFails(t *testing.T) {

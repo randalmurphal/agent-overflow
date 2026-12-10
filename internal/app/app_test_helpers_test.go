@@ -3,9 +3,11 @@ package app
 import (
 	"agent-overflow/internal/provider"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/coder/websocket"
 )
@@ -154,17 +157,41 @@ func projectPathForThread(t *testing.T, a *App, thread store.Thread) string {
 // action lock without depending on scheduler sleeps.
 func waitForThreadLockRefs(t *testing.T, locks interface{ Refs(string) int }, threadID string, want int) {
 	t.Helper()
-	// The bound only ends a wait that will never be met. A caller reaches
-	// its lock after store reads whose statements compile on first use,
-	// which takes seconds in a full parallel run.
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		if locks.Refs(threadID) == want {
-			return
+	waitfor.Until(t, fmt.Sprintf("%d lock refs on %s", want, threadID), func() bool {
+		return locks.Refs(threadID) == want
+	})
+}
+
+// goroutineParked reports whether some goroutine is in state (as a stack
+// dump's header names it, such as "[select" or "[IO wait") with every one
+// of frames in its stack.
+func goroutineParked(state string, frames ...string) bool {
+	buf := make([]byte, 1<<20)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
 		}
-		time.Sleep(time.Millisecond)
+		buf = make([]byte, 2*len(buf))
 	}
-	t.Fatalf("lock refs for %s = %d, want %d", threadID, locks.Refs(threadID), want)
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if !strings.Contains(header, state) {
+			continue
+		}
+		matched := true
+		for _, frame := range frames {
+			if !strings.Contains(g, frame) {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			return true
+		}
+	}
+	return false
 }
 
 // mockScript returns the script a mockexec.Write mock runs. The mock's own

@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -141,7 +142,10 @@ func TestForgetThreadAgentActivityCancelsPendingThrottleTimer(t *testing.T) {
 	app.frameThreadAgentProgressLocked(threadID)
 
 	e.mu.Lock()
-	time.Sleep(35 * time.Millisecond) // callback is now blocked on e.mu
+	const progressCallback = "(*App).frameThreadAgentProgressLocked.func1("
+	waitfor.Until(t, "the progress timer's callback to block on e.mu", func() bool {
+		return goroutineParked("", progressCallback, "sync.(*Mutex).Lock")
+	})
 	if timer := e.activityTimers[threadID]; timer != nil {
 		timer.Stop()
 		delete(e.activityTimers, threadID)
@@ -151,8 +155,9 @@ func TestForgetThreadAgentActivityCancelsPendingThrottleTimer(t *testing.T) {
 	delete(e.lastCall, threadID)
 	e.mu.Unlock()
 
-	// Let the blocked callback acquire e.mu and exit cleanly.
-	time.Sleep(25 * time.Millisecond)
+	waitfor.Until(t, "the blocked callback to take e.mu and return", func() bool {
+		return !goroutineParked("", progressCallback)
+	})
 
 	e.mu.Lock()
 	if _, leaked := e.lastActivity[threadID]; leaked {

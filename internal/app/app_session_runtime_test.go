@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // TestPreInitTeardownTokenGuard: a DOA teardown fired for a stale
@@ -234,21 +235,15 @@ func TestRunSessionStartJoinerRefusesDeadContext(t *testing.T) {
 func waitForStartStateRegistered(t *testing.T, app *App, threadID string) {
 	t.Helper()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, ok := app.sessionManager().startState(threadID); ok {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
-	t.Fatalf("no in-flight start registered for %s", threadID)
+	waitfor.Until(t, "an in-flight start registered for "+threadID, func() bool {
+		_, ok := app.sessionManager().startState(threadID)
+		return ok
+	})
 }
 
-// waitForStartJoiners waits until at least one goroutine is parked on the
-// thread's start-state. There is no counter to read, so this settles on the
-// goroutine having reached the select — good enough because the alternative
-// (proceeding early) only ever makes the test's assertions weaker, never
-// flaky-green: every assertion that follows also has its own timeout.
+// waitForStartJoiners waits until a goroutine the test started is parked in
+// the joiner's select on the thread's start-state. The start-state counts no
+// joiners, so the stack is what shows one committed to the wait.
 func waitForStartJoiners(t *testing.T, app *App, threadID string) {
 	t.Helper()
 
@@ -256,11 +251,14 @@ func waitForStartJoiners(t *testing.T, app *App, threadID string) {
 	if !ok {
 		t.Fatalf("no in-flight start registered for %s", threadID)
 	}
-	select {
-	case <-startState.Done:
-		t.Fatalf("start for %s finished before a joiner could park", threadID)
-	case <-time.After(20 * time.Millisecond):
-	}
+	waitfor.Until(t, "a joiner parked on the start of "+threadID, func() bool {
+		select {
+		case <-startState.Done:
+			t.Fatalf("start for %s finished before a joiner could park", threadID)
+		default:
+		}
+		return goroutineParked("[select", "(*App).runRegisteredSessionStart(", "app."+t.Name()+".func")
+	})
 }
 
 // TestThreadHasUnresolvedCodexSubagents pins the store question behind

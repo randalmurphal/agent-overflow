@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -47,17 +48,17 @@ func shellFrames(rec *emitRecorder, runID string) []ShellCommandEvent {
 
 func waitShellFinished(t *testing.T, rec *emitRecorder, runID string) ShellCommandEvent {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
+	var finished ShellCommandEvent
+	waitfor.Until(t, "run "+runID+" to finish", func() bool {
 		for _, frame := range shellFrames(rec, runID) {
 			if frame.Phase == shellrun.PhaseFinished {
-				return frame
+				finished = frame
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for run %s to finish; frames: %+v", runID, shellFrames(rec, runID))
-	return ShellCommandEvent{}
+		return false
+	})
+	return finished
 }
 
 func userItems(t *testing.T, app *App, threadID string) []store.Item {
@@ -130,7 +131,12 @@ func TestRunThreadShellCommandSendsTheOutputAsAUserMessage(t *testing.T) {
 	if err != nil || again.State != shellrun.StateSent {
 		t.Fatalf("repeated request: %+v %v", again, err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	// A send happens only in a run's Finish, before its finished frame, and
+	// places its user row before it writes to the provider; the repeat
+	// answered from the record without registering a run.
+	if rows := userItems(t, app, thread.ID); len(rows) != 1 {
+		t.Fatalf("repeated request placed another row: %+v", rows)
+	}
 	if texts := capturedUserMessageTexts(t, capturePath); len(texts) != 1 {
 		t.Fatalf("repeated request sent again: %q", texts)
 	}
@@ -234,20 +240,13 @@ func TestStopThreadShellCommandSendsNothing(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Until(t, "the command to report its output", func() bool {
 		runs, err := app.GetThreadShellCommands(thread.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(runs) == 1 && strings.Contains(runs[0].Output, "started") && runs[0].OutputSeq > 0 {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("command never reported output: %+v", runs)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(runs) == 1 && strings.Contains(runs[0].Output, "started") && runs[0].OutputSeq > 0
+	})
 	if _, err := app.RunThreadShellCommand(context.Background(), thread.ID, ShellCommandRequest{
 		RunID: uuid.NewString(), Command: "echo second",
 	}); !errors.Is(err, shellrun.ErrBusy) {
@@ -267,7 +266,8 @@ func TestStopThreadShellCommandSendsNothing(t *testing.T) {
 	if live, err := app.GetThreadLiveState(thread.ID); err != nil || live.ShellCommandRunID != "" {
 		t.Fatalf("live state after the stop: %q %v", live.ShellCommandRunID, err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	// A run sends only from its Finish, which comes before its finished
+	// frame and places the user row first, so the frame bounds any send.
 	if texts := capturedUserMessageTexts(t, capturePath); len(texts) != 0 {
 		t.Fatalf("a stopped command was sent: %q", texts)
 	}
@@ -395,20 +395,13 @@ func TestAStartRepeatedAfterARestartIsRefusedWithTheReason(t *testing.T) {
 	if _, err := app.RunThreadShellCommand(context.Background(), thread.ID, request); err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Until(t, "the command to report its output", func() bool {
 		runs, err := app.GetThreadShellCommands(thread.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(runs) == 1 && strings.Contains(runs[0].Output, "started") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("command never reported output: %+v", runs)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(runs) == 1 && strings.Contains(runs[0].Output, "started")
+	})
 	// The restart: the service stops its runs and a new one is built over
 	// the same data directory.
 	app.stopShellCommands()

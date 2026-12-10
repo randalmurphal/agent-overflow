@@ -36,20 +36,17 @@ func (f *workflowResumeFixture) queueForTheStart() {
 }
 
 // letTheReaperRunFirst holds the start, after it registered the session and
-// before its proof, until the event worker's reaper has unregistered the
-// session or a second has passed: the order in which a reaper that does not
-// wait for the lock wins.
+// before its proof, until the event worker's reaper has either unregistered
+// the session or parked on the thread action lock the start holds: the order
+// in which a reaper that does not wait for the lock wins.
 func (f *workflowResumeFixture) letTheReaperRunFirst() {
 	var once sync.Once
 	f.app.flushHandoffForTest = func(threadID string) {
 		once.Do(func() {
-			deadline := time.Now().Add(time.Second)
-			for time.Now().Before(deadline) {
-				if _, ok := f.app.sessionManager().get(threadID); !ok {
-					return
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitfor.Until(f.t, "the reaper to unregister the session or wait for its lock", func() bool {
+				_, ok := f.app.sessionManager().get(threadID)
+				return !ok || f.app.threadLocks().Refs(threadID) >= 2
+			})
 		})
 	}
 }

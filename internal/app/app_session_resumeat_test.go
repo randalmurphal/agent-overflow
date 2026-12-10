@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // Transcript tails a branch-aware scan would turn into a resume cursor.
@@ -157,13 +157,9 @@ func TestMidTurnForkAfterResumedRowsCutsAtTheLiveLeaf(t *testing.T) {
 		"'\ncat >/dev/null\n"
 	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "claude-live-row.sh"), script)
 	app, source, sess := coldResumedMidTurnSource(t, binary)
-	deadline := time.Now().Add(5 * time.Second)
-	for sess.CanonicalLeafUUID() != "a-live" {
-		if time.Now().After(deadline) {
-			t.Fatalf("live leaf = %q, want a-live from the emitted row", sess.CanonicalLeafUUID())
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the live leaf to reach a-live from the emitted row", func() bool {
+		return sess.CanonicalLeafUUID() == "a-live"
+	})
 	forked, err := app.ForkThread(t.Context(), source.ID, nil)
 	if err != nil {
 		t.Fatalf("ForkThread: %v", err)

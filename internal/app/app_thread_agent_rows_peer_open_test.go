@@ -15,7 +15,7 @@ import (
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -226,15 +226,19 @@ func TestARemoteChainPastTheDepthBoundStaysOpenAndIsNotListedPastIt(t *testing.T
 	}
 	await := func(what string, done func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(testutil.WaitBudget(t)); ; time.Sleep(10 * time.Millisecond) {
+		// A failed wait ends the goroutine through its defers, so this
+		// reports the listing it last read.
+		met := false
+		defer func() {
+			if !met {
+				t.Logf("%s: %s", what, seen())
+			}
+		}()
+		waitfor.Until(t, what, func() bool {
 			listing = read()
-			if done() {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatalf("%s: %s", what, seen())
-			}
-		}
+			return done()
+		})
+		met = true
 	}
 	await("the chain never read open", func() bool {
 		at, _ := c.entryAt(0, c.spawns[0])
