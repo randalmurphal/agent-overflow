@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/attachment"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -70,17 +71,12 @@ func capturedUserEnvelopeBlocks(t *testing.T, capturePath string) [][][2]string 
 
 func waitForCapturedUserEnvelopes(t *testing.T, capturePath string, want int) [][][2]string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		envelopes := capturedUserEnvelopeBlocks(t, capturePath)
-		if len(envelopes) >= want {
-			return envelopes
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %d outbound user messages; got %d", want, len(envelopes))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	var envelopes [][][2]string
+	waitfor.Until(t, fmt.Sprintf("%d outbound user messages", want), func() bool {
+		envelopes = capturedUserEnvelopeBlocks(t, capturePath)
+		return len(envelopes) >= want
+	})
+	return envelopes
 }
 
 // mixedTurnFixture seeds an image, a file, and a second image on one

@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/uitrace"
 )
 
@@ -515,16 +516,10 @@ func TestStartRetentionCleanupWaitsForTheSettledGate(t *testing.T) {
 	app.startRetentionCleanup()
 	defer app.stopRetentionCleanup()
 
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := app.store.GetThread("stale"); err != nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the first sweep never ran after the settle gate opened")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitfor.Until(t, "the first sweep to run after the settle gate opened", func() bool {
+		_, err := app.store.GetThread("stale")
+		return err != nil
+	})
 }
 
 // TestRunRetentionSweepReclaimsFreeSpaceWithRetentionDisabled pins the

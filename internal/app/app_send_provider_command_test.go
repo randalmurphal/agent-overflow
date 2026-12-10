@@ -3,7 +3,9 @@ package app
 import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,17 +91,12 @@ func capturedUserMessageTexts(t *testing.T, capturePath string) []string {
 
 func waitForCapturedUserMessages(t *testing.T, capturePath string, want int) []string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		texts := capturedUserMessageTexts(t, capturePath)
-		if len(texts) >= want {
-			return texts
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %d outbound user messages; got %d: %q", want, len(texts), texts)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	var texts []string
+	waitfor.Until(t, fmt.Sprintf("%d outbound user messages", want), func() bool {
+		texts = capturedUserMessageTexts(t, capturePath)
+		return len(texts) >= want
+	})
+	return texts
 }
 
 // installCapturingClaudeSession registers a live Claude session on the App

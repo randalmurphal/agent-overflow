@@ -3,6 +3,7 @@ package app
 import (
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"encoding/json"
 	"errors"
@@ -267,20 +268,13 @@ func TestRemoteWatchPairedCompletionStartsIdleAgentAndRespectsThreadOwnership(t 
 			// Wait on the fixture's job before reading it over the paired
 			// transport. Millisecond RPC polling spends an auth ticket each
 			// time and can exhaust the shared peer's rate limit across cases.
-			deadline := time.Now().Add(5 * time.Second)
-			for {
+			waitfor.Until(t, "the job to finish", func() bool {
 				receipt, err := destination.app.store.GetRemoteJob(id)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if receipt.State != "running" {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("job did not finish")
-				}
-				time.Sleep(time.Millisecond)
-			}
+				return receipt.State != "running"
+			})
 			receipt, err := source.AgentRemoteStatus(caller, peer.ID, id)
 			if err != nil || receipt.State != "succeeded" || receipt.Output != "remote integration passed" {
 				t.Fatalf("paired completion receipt=%+v err=%v", receipt, err)
@@ -997,20 +991,13 @@ func TestArchiveKeepsAJobThatFinishedBeforeTheNextCheck(t *testing.T) {
 		}
 		source.waitAgentNoticeWork()
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Until(t, "the build to finish on the destination", func() bool {
 		receipt, err := destination.app.store.GetRemoteJob(done)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if receipt.State == "succeeded" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the build did not finish on the destination: %q", receipt.State)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return receipt.State == "succeeded"
+	})
 	if state := saved(done).Receipt.State; state != "running" {
 		t.Fatalf("the source already saw the finish (%q); the case needs a finish it has not checked", state)
 	}

@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // The source watcher is deliberately never started: a successful direct RPC
@@ -47,20 +48,13 @@ func TestRemoteCommandRepliesImmediatelyUpdateSourceWatch(t *testing.T) {
 				t.Fatalf("start: %+v %v", started, err)
 			}
 			close(finish)
-			deadline := time.Now().Add(3 * time.Second)
-			for {
+			waitfor.Until(t, "the destination to settle", func() bool {
 				destination, err := receiver.store.GetRemoteJob(input.Request.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if destination.State != "running" {
-					break
-				}
-				if time.Now().After(deadline) {
-					t.Fatal("destination did not settle")
-				}
-				time.Sleep(time.Millisecond)
-			}
+				return destination.State != "running"
+			})
 			watch, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID)
 			if err != nil || watch.Receipt.State != "running" {
 				t.Fatalf("source already observed completion: %+v %v", watch, err)

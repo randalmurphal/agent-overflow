@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"github.com/google/uuid"
 )
@@ -292,20 +293,13 @@ func TestRemoteCompletionRecoversSavedLogTailAfterDirectStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	waitfor.Until(t, "the destination to settle", func() bool {
 		result, err := source.AgentRemoteStatus(ctx, input.ComputerID, input.Request.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.State != "running" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("destination did not settle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return result.State != "running"
+	})
 	watch, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID)
 	if err != nil || watch.Receipt.State != "succeeded" || watch.Receipt.Output != "" {
 		t.Fatalf("direct status should settle the receipt without output: %+v %v", watch, err)
@@ -364,20 +358,16 @@ func TestConversationLifecycleCancelsItsRemoteCommands(t *testing.T) {
 			}
 			// Cancellation is acknowledged before the process group exits;
 			// the receipt settles once it has.
-			deadline := time.Now().Add(30 * time.Second)
-			for {
+			waitfor.Until(t, "the destination job to cancel", func() bool {
 				destination, err := receiver.store.GetRemoteJob(input.Request.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if destination.State == "canceled" {
-					break
-				}
-				if destination.State != "running" || time.Now().After(deadline) {
+				if destination.State != "canceled" && destination.State != "running" {
 					t.Fatalf("destination job after %s: %+v", action, destination)
 				}
-				time.Sleep(time.Millisecond)
-			}
+				return destination.State == "canceled"
+			})
 			watch, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID)
 			if action == "delete" {
 				// The watch goes with its thread.

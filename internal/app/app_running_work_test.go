@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/providerupdate/updatefake"
 	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/terminal"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -43,13 +44,7 @@ func startTestShellCommand(t *testing.T, app *App, threadID, dir string) string 
 func stopTestShellCommand(t *testing.T, app *App, threadID string) {
 	t.Helper()
 	app.shellCommands.CancelThread(threadID)
-	deadline := time.Now().Add(10 * time.Second)
-	for app.shellCommands.ActiveRunID(threadID) != "" {
-		if time.Now().After(deadline) {
-			t.Fatal("the stopped command is still registered")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the stopped command to unregister", func() bool { return app.shellCommands.ActiveRunID(threadID) == "" })
 }
 
 // The unattended merged-PR cleanup waits while a composer shell command runs
@@ -217,21 +212,13 @@ func TestAnUpdateWaitsForAProviderCLIUpdate(t *testing.T) {
 		t.Fatalf("reason while the update runs: %q %v", wait.reason, err)
 	}
 	release()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	waitfor.Until(t, "the provider CLI update to leave the wait reason", func() bool {
 		wait, err := app.updateWork()
-		reason := wait.reason
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(reason, "provider CLI update") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("reason after the update ended: %q", reason)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return !strings.Contains(wait.reason, "provider CLI update")
+	})
 
 	// Admission closed by an idle check: a new update waits for it.
 	if reason, err := app.workAdmission.quiesce(func() (string, error) { return "", nil }); err != nil || reason != "" {

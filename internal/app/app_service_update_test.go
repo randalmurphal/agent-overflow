@@ -24,6 +24,7 @@ import (
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/supervise"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -266,25 +267,22 @@ func (r *serviceUpdateRig) fakePreflight(_ context.Context, binary string) (supe
 // phase alone does not mean the flow has finished.
 func (r *serviceUpdateRig) settled() ServiceUpdateStatus {
 	r.t.Helper()
-	deadline := time.Now().Add(serviceUpdateWait)
-	for time.Now().Before(deadline) {
-		status, err := r.app.GetServiceUpdateStatus()
+	var status ServiceUpdateStatus
+	waitfor.Within(r.t, serviceUpdateWait, "the update flow to reach a terminal phase", func() bool {
+		var err error
+		status, err = r.app.GetServiceUpdateStatus()
 		if err != nil {
 			r.t.Fatalf("GetServiceUpdateStatus: %v", err)
 		}
 		switch status.Phase {
 		case serviceUpdatePhaseRequested, serviceUpdatePhaseError, serviceUpdatePhaseCanceled:
 			r.app.serviceUpdate.mu.Lock()
-			running := r.app.serviceUpdate.busy
-			r.app.serviceUpdate.mu.Unlock()
-			if !running {
-				return status
-			}
+			defer r.app.serviceUpdate.mu.Unlock()
+			return !r.app.serviceUpdate.busy
 		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	r.t.Fatal("the update flow never reached a terminal phase")
-	return ServiceUpdateStatus{}
+		return false
+	})
+	return status
 }
 
 func (r *serviceUpdateRig) phases() []string {
@@ -669,20 +667,13 @@ func TestRequestServiceUpdateRefusesASecondFlow(t *testing.T) {
 	if err := rig.app.RequestServiceUpdate(context.Background(), "v1.5.0"); err != nil {
 		t.Fatalf("RequestServiceUpdate: %v", err)
 	}
-	deadline := time.Now().Add(serviceUpdateWait)
-	for {
+	waitfor.Within(t, serviceUpdateWait, "the flow to reach verifying", func() bool {
 		status, err := rig.app.GetServiceUpdateStatus()
 		if err != nil {
 			t.Fatalf("GetServiceUpdateStatus: %v", err)
 		}
-		if status.Phase == serviceUpdatePhaseVerifying {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the flow never reached verifying (phase %s, %s)", status.Phase, status.Error)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return status.Phase == serviceUpdatePhaseVerifying
+	})
 
 	if err := rig.app.RequestServiceUpdate(context.Background(), "v1.5.0"); !errors.Is(err, ErrServiceUpdateBusy) {
 		t.Fatalf("the second RequestServiceUpdate = %v, want ErrServiceUpdateBusy", err)
@@ -869,22 +860,17 @@ func TestTheReleaseListAndThePassiveCheckReportWhatIsPublished(t *testing.T) {
 
 	// ConfigureServiceUpdates started the passive check on its own goroutine,
 	// so wait for the boot check's answer rather than assuming it landed.
-	deadline := time.Now().Add(serviceUpdateWait)
-	for {
-		status, err := rig.app.GetServiceUpdateStatus()
+	var status ServiceUpdateStatus
+	waitfor.Within(t, serviceUpdateWait, "the passive check to record a newer release", func() bool {
+		var err error
+		status, err = rig.app.GetServiceUpdateStatus()
 		if err != nil {
 			t.Fatalf("GetServiceUpdateStatus: %v", err)
 		}
-		if status.LatestVersion != "" {
-			if status.LatestVersion != "1.6.0" || status.LatestTag != "v1.6.0" {
-				t.Fatalf("the passive check found %+v, want 1.6.0", status)
-			}
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the passive check never recorded a newer release")
-		}
-		time.Sleep(5 * time.Millisecond)
+		return status.LatestVersion != ""
+	})
+	if status.LatestVersion != "1.6.0" || status.LatestTag != "v1.6.0" {
+		t.Fatalf("the passive check found %+v, want 1.6.0", status)
 	}
 }
 
@@ -901,20 +887,13 @@ func TestThePassiveCheckRunsDuringATrial(t *testing.T) {
 		Source: rig.source, Layout: rig.layout, Preflight: rig.fakePreflight,
 	})
 
-	deadline := time.Now().Add(serviceUpdateWait)
-	for {
+	waitfor.Within(t, serviceUpdateWait, "a parked backend to run its release check", func() bool {
 		status, err := rig.app.GetServiceUpdateStatus()
 		if err != nil {
 			t.Fatalf("GetServiceUpdateStatus: %v", err)
 		}
-		if status.LatestVersion == "1.5.0" {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("a parked backend never ran its release check (%+v)", status)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return status.LatestVersion == "1.5.0"
+	})
 }
 
 func newServiceUpdateCheckRig(t *testing.T, tags ...string) (*serviceUpdateRig, *serviceUpdateFeedControl) {
@@ -1186,6 +1165,10 @@ func TestServiceUpdateFramesLeaveInMutationOrder(t *testing.T) {
 		lastLatest = status.LatestVersion
 		mu.Unlock()
 		if changed {
+			// A real-time delay: under a correct publish lock no other frame
+			// can arrive meanwhile, so there is no event to wait for; a stale
+			// frame emitted outside the lock shows only if newer frames pass
+			// it during this delay.
 			time.Sleep(200 * time.Microsecond)
 		}
 		mu.Lock()

@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -203,12 +204,7 @@ func TestTeardownRemovesTheOwnersRecords(t *testing.T) {
 		t.Fatalf("%d records after the owner left", n)
 	}
 	// Closing a held diff's snapshot is asynchronous on teardown.
-	for deadline := time.Now().Add(10 * time.Second); snapshotDirs(t, app) != 0; {
-		if time.Now().After(deadline) {
-			t.Fatalf("%d snapshots after the owner left", snapshotDirs(t, app))
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the snapshots to close after the owner left", func() bool { return snapshotDirs(t, app) == 0 })
 	if app.reviewDiffFiles.bindings != 0 || app.reviewDiffFiles.pathBytes != 0 {
 		t.Fatalf("bounds not freed: %d bindings, %d path bytes", app.reviewDiffFiles.bindings, app.reviewDiffFiles.pathBytes)
 	}
