@@ -10,6 +10,7 @@ import {
   NAV_RAIL_ROW_RIGHT_PADDING_PX,
   NAV_RAIL_TEXT_GAP_PX,
   NAV_RAIL_TICK_LEFT_PX,
+  rowShellStyle,
   deriveNavTicks,
   itemWindowBounds,
   mergeNavTicks,
@@ -209,6 +210,21 @@ describe('rail geometry', () => {
       - NAV_RAIL_ROW_RIGHT_PADDING_PX,
     ).toBe(NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX);
     expect(NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX).toBe(920);
+  });
+
+  it('caps the row column at the reading width by default', () => {
+    expect(rowShellStyle(false, false))
+      .toBe('max-width: 992px; padding-left: 40px; padding-right: 32px');
+    expect(rowShellStyle(true, false))
+      .toBe('max-width: 992px; padding-left: 32px; padding-right: 32px');
+  });
+
+  it('lets the full-width row column fill the pane with 16px margins', () => {
+    // The rail gutter stays on desktop so the text never sits under the rail.
+    expect(rowShellStyle(false, true))
+      .toBe('max-width: none; padding-left: 40px; padding-right: 16px');
+    expect(rowShellStyle(true, true))
+      .toBe('max-width: none; padding-left: 16px; padding-right: 16px');
   });
 
   it('grows by the spacing constant until the column caps the window', () => {

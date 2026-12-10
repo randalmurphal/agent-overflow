@@ -6,6 +6,11 @@
     type PaneDensityMode,
   } from '../../stores/paneDensity.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
+  import SettingsField from './SettingsField.svelte';
+  import ToggleSwitch from '../shared/ToggleSwitch.svelte';
+  import { settingsComputer } from './settingsComputer';
+
+  const { getSettings, updateSetting } = settingsComputer();
 
   const OPTIONS: Array<{
     mode: PaneDensityMode;
@@ -80,4 +85,15 @@
       </label>
     {/each}
   </div>
+  <SettingsField
+    id="chat.full-width"
+    label="Full-width chat"
+    hint="Let the transcript fill the pane with 16px margins instead of capping it at the reading width."
+  >
+    <ToggleSwitch
+      checked={getSettings().chatFullWidth}
+      ariaLabel="Toggle Full-Width Chat"
+      onToggle={(value) => updateSetting('chatFullWidth', value)}
+    />
+  </SettingsField>
 </section>

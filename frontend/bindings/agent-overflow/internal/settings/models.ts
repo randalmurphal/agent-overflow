@@ -1060,6 +1060,12 @@ export class Settings {
     "paneDensity": string;
 
     /**
+     * ChatFullWidth lets the transcript column fill the pane with slim side
+     * margins instead of capping it at the reading width.
+     */
+    "chatFullWidth": boolean;
+
+    /**
      * ActivityRunDefault is the starting state for a run of consecutive
      * tool/thinking rows in the transcript. One of {"expanded",
      * "collapsed"}. Applies to every run the user has not explicitly
@@ -1578,6 +1584,9 @@ export class Settings {
         }
         if (!("paneDensity" in $$source)) {
             this["paneDensity"] = "";
+        }
+        if (!("chatFullWidth" in $$source)) {
+            this["chatFullWidth"] = false;
         }
         if (!("activityRunDefault" in $$source)) {
             this["activityRunDefault"] = "";

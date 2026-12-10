@@ -83,7 +83,12 @@
   import { startIdleMemoryTrim } from './lib/stores/idleMemoryTrim';
   import { snapAllTimelinesToReceived } from './lib/stores/eventsItemStream';
   import { trimColdCaches } from './lib/stores/idleCacheTrim';
-  import { applyFontScale, installZoomKeybindings } from './lib/stores/zoom';
+  import {
+    applyFontScale,
+    installSectionZoomWheel,
+    installZoomKeybindings,
+    syncSectionZoomFromAppStorage,
+  } from './lib/stores/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
   import PaneHost from './lib/components/panes/PaneHost.svelte';
   import StartupScreen from './lib/components/shared/StartupScreen.svelte';
@@ -519,6 +524,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
         await appStorageReady;
         if (disposed) return;
         syncSidebarLayoutFromAppStorage();
+        syncSectionZoomFromAppStorage();
         syncSidebarFromAppStorage();
         syncSidebarEntryDisclosureFromAppStorage();
         // The workflows stack/filter/sweep cursor and the last-used tool are
@@ -602,6 +608,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     setStepBackTerminalToggle(runTerminalToggle);
     const cleanupCompactHistoryBack = installCompactHistoryBack();
     const cleanupZoomKeys = installZoomKeybindings();
+    const cleanupSectionZoom = installSectionZoomWheel();
     const cleanupScreenPresence = installScreenPresence();
     const cleanupActivityRecorder = installActivityRecorder();
     const cleanupDictationSources = installDictationSourcesRefresh();
@@ -683,6 +690,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       cleanupLongPress();
       cleanupCompactHistoryBack();
       cleanupZoomKeys();
+      cleanupSectionZoom();
       cleanupScreenPresence();
       cleanupActivityRecorder();
       cleanupDictationSources();

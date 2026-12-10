@@ -84,6 +84,18 @@ export const NAV_RAIL_ROW_MAX_WIDTH_PX =
   NAV_RAIL_ROW_LEFT_PADDING_PX
   + NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX
   + NAV_RAIL_ROW_RIGHT_PADDING_PX;
+/** Side margin of the full-width row column; the rail gutter still applies on the left. */
+export const FULL_WIDTH_ROW_SIDE_PADDING_PX = 16;
+
+/** Inline style of the row column shell. */
+export function rowShellStyle(compact: boolean, fullWidth: boolean): string {
+  const side = fullWidth ? FULL_WIDTH_ROW_SIDE_PADDING_PX : NAV_RAIL_ROW_RIGHT_PADDING_PX;
+  return [
+    fullWidth ? 'max-width: none' : `max-width: ${NAV_RAIL_ROW_MAX_WIDTH_PX}px`,
+    `padding-left: ${compact ? side : NAV_RAIL_ROW_LEFT_PADDING_PX}px`,
+    `padding-right: ${side}px`,
+  ].join('; ');
+}
 
 /**
  * User messages are always TOP-LEVEL leaves: the projection never wraps

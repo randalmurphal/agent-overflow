@@ -241,6 +241,14 @@ const STATIC_FIELDS = [
     keywords: ['pane width', 'compact', 'comfortable', 'columns', 'layout'],
   },
   {
+    id: 'chat.full-width',
+    section: 'chat',
+    heading: 'Pane density',
+    label: 'Full-width chat',
+    hint: 'Let the transcript fill the pane with 16px margins instead of capping it at the reading width.',
+    keywords: ['content width', 'stretch', 'wide', 'margins', 'max width'],
+  },
+  {
     id: 'chat.activity-run-default',
     section: 'chat',
     heading: 'Activity runs',

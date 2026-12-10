@@ -59,6 +59,7 @@ export const SETTINGS_DEFAULTS = {
   defaultThreadEnvMode: "local",
   worktreeBranchPrefix: "ao-",
   paneDensity: "compact",
+  chatFullWidth: false,
   activityRunDefault: "collapsed",
   activityRunWindowRows: 30,
   textGenerationProvider: "codex",
@@ -128,6 +129,7 @@ export const FRONTEND_SETTINGS_KEYS = [
   "activityRunWindowRows",
   "agyHiddenModels",
   "autoPinNewThreads",
+  "chatFullWidth",
   "claudeHiddenModels",
   "codexHiddenModels",
   "collapseDiffPreviews",
@@ -174,6 +176,7 @@ export const FRONTEND_SETTINGS_KEYS = [
 export const FRONTEND_DEVICE_SETTINGS_KEYS = [
   "activityRunDefault",
   "activityRunWindowRows",
+  "chatFullWidth",
   "collapseDiffPreviews",
   "diffWordWrap",
   "fontSize",

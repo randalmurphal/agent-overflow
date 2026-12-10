@@ -576,6 +576,8 @@ export interface Settings {
   worktreeBranchPrefix: string;
   /** Minimum pane width preset used by the workspace pane host. */
   paneDensity: PaneDensityMode;
+  /** Transcript column fills the pane instead of capping at the reading width. */
+  chatFullWidth: boolean;
   activityRunDefault: ActivityRunDefaultMode;
   activityRunWindowRows: number;
   /**

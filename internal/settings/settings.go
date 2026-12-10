@@ -384,6 +384,10 @@ type Settings struct {
 	// "spacious"}.
 	PaneDensity string `json:"paneDensity"`
 
+	// ChatFullWidth lets the transcript column fill the pane with slim side
+	// margins instead of capping it at the reading width.
+	ChatFullWidth bool `json:"chatFullWidth"`
+
 	// ActivityRunDefault is the starting state for a run of consecutive
 	// tool/thinking rows in the transcript. One of {"expanded",
 	// "collapsed"}. Applies to every run the user has not explicitly

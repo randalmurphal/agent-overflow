@@ -194,6 +194,7 @@ var tierByKey = map[string]Tier{
 	"monoFont":              TierDevice,
 	"fontSize":              TierDevice,
 	"paneDensity":           TierDevice,
+	"chatFullWidth":         TierDevice,
 	"activityRunWindowRows": TierDevice,
 	"activityRunDefault":    TierDevice,
 	"streamingEnabled":      TierDevice,

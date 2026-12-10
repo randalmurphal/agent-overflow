@@ -54,11 +54,7 @@
   import { getActiveTurn } from '../../stores/threadStatuses.svelte';
   import Button from '../primitives/Button.svelte';
   import MessageNavRail from './MessageNavRail.svelte';
-  import {
-    NAV_RAIL_ROW_LEFT_PADDING_PX,
-    NAV_RAIL_ROW_MAX_WIDTH_PX,
-    NAV_RAIL_ROW_RIGHT_PADDING_PX,
-  } from './messageNavRail';
+  import { rowShellStyle as buildRowShellStyle } from './messageNavRail';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -593,13 +589,10 @@
   // clearance on each side. One style definition keeps every copy aligned.
   // Compact has no rail (a desktop affordance, per the phone design), so
   // the left gutter it reserves goes too and the row is symmetric.
+  // The chatFullWidth setting lifts the cap and slims the side margins.
   const ROW_SHELL_CLASSES = 'mx-auto w-full';
   let compact = $derived(isCompactLayout());
-  let rowShellStyle = $derived([
-    `max-width: ${NAV_RAIL_ROW_MAX_WIDTH_PX}px`,
-    `padding-left: ${compact ? NAV_RAIL_ROW_RIGHT_PADDING_PX : NAV_RAIL_ROW_LEFT_PADDING_PX}px`,
-    `padding-right: ${NAV_RAIL_ROW_RIGHT_PADDING_PX}px`,
-  ].join('; '));
+  let rowShellStyle = $derived(buildRowShellStyle(compact, getSettings().chatFullWidth));
 
   const jump = createTimelineJump({
     getPane: () => pane,

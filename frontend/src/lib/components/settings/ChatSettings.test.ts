@@ -58,6 +58,16 @@ describe('<ChatSettings> — Pane density', () => {
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ paneDensity: 'spacious' });
   });
+
+  it('dispatches chatFullWidth patch from the full-width toggle, off by default', async () => {
+    const { getByRole } = render(ChatSettings);
+    const toggle = getByRole('switch', { name: 'Toggle Full-Width Chat' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    await fireEvent.click(toggle);
+
+    expect(getBindingMock('UpdateSettings')!.mock.calls[0][0]).toEqual({ chatFullWidth: true });
+  });
 });
 
 describe('<ChatSettings> — Activity runs', () => {
