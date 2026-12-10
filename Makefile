@@ -623,7 +623,7 @@ test-race: netns-tool gocache-trim-tool
 # the imported-branch scenario, 6m for the merge scenario, 6m per revert leg,
 # 3m per queue leg, 8m per fork leg, 5m for the worktree follow scenario,
 # 6m per external-removal leg, 8m for the forked skill scenario, 11m for the
-# agy thread_ask scenario, plus auth
+# agy thread_ask scenario, 6m for the agy tool-guide check, plus auth
 # probes) with headroom, so a wedged turn fails through the gate's own
 # diagnostics rather than as a bare test-binary timeout panic.
 provider-smoke-compile:
