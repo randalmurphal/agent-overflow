@@ -67,6 +67,21 @@ describe('reviewOpenIntent', () => {
     expect(peekPendingReviewOpen('pane-1', 'id-b')).toBeNull();
   });
 
+  it('uses distinct object tokens so a stale token can never collide across claims', () => {
+    const first = claimPendingReviewOpen('pane-1', 'id-a', {
+      deferInitialLoad: true,
+      userInitiated: true,
+    });
+    expect(consumePendingReviewOpen('pane-1', first)).toBe(true);
+    const second = claimPendingReviewOpen('pane-1', 'id-a', {
+      deferInitialLoad: true,
+      userInitiated: true,
+    });
+    expect(first).not.toBe(second);
+    expect(consumePendingReviewOpen('pane-1', first)).toBe(false);
+    expect(consumePendingReviewOpen('pane-1', second)).toBe(true);
+  });
+
   it('opens the companion slot synchronously and bails if closed before load settles', async () => {
     setReviewDiffMock('OpenWorkspaceDiff', async () => '');
     setPaneLayoutItemsForTest([{ id: 'pane-1', paneId: 'pane-1', kind: 'thread', widthPx: 400 }]);

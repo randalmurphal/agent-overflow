@@ -59,35 +59,38 @@ export interface PendingReviewOpen {
   readonly userInitiated: boolean;
 }
 
+export type PendingReviewOpenToken = object;
+
 interface PendingOpenEntry extends PendingReviewOpen {
-  readonly token: number;
+  readonly token: PendingReviewOpenToken;
   readonly identity: string;
 }
 
 const store = createStore();
 const pendingOpens = store.collection(new Map<string, PendingOpenEntry>());
-const nextOpenToken = store.value(() => 0);
 
-/** Record an in-flight `openReviewCompanion` intent and return its token. */
+/** Record an in-flight `openReviewCompanion` intent and return its unique token.
+ *  Tokens compare by object identity so an open that outlives a store reset can
+ *  never collide with one begun after it. */
 export function claimPendingReviewOpen(
   sourcePaneId: string,
   identity: string,
   intent: PendingReviewOpen,
-): number {
-  const token = ++nextOpenToken.current;
+): PendingReviewOpenToken {
+  const token: PendingReviewOpenToken = {};
   pendingOpens.set(sourcePaneId, { token, identity, ...intent });
   return token;
 }
 
 /** Consume the pending open only if `token` is still the latest entry. */
-export function consumePendingReviewOpen(sourcePaneId: string, token: number): boolean {
+export function consumePendingReviewOpen(sourcePaneId: string, token: PendingReviewOpenToken): boolean {
   if (pendingOpens.get(sourcePaneId)?.token !== token) return false;
   pendingOpens.delete(sourcePaneId);
   return true;
 }
 
 /** Clear `token` on failure if it is still current. */
-export function releasePendingReviewOpen(sourcePaneId: string, token: number): void {
+export function releasePendingReviewOpen(sourcePaneId: string, token: PendingReviewOpenToken): void {
   if (pendingOpens.get(sourcePaneId)?.token === token) pendingOpens.delete(sourcePaneId);
 }
 

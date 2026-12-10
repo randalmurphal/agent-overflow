@@ -169,6 +169,7 @@ describe('<ChatHeaderActions> badge gating', () => {
     expect(pane.showReviewPane).toBe(false);
     await fireEvent.click(getByTestId('review-toggle'));
     expect(pane.showReviewPane).toBe(true);
+    await vi.waitFor(() => expect(getBindingMock('OpenWorkspaceDiff')).toHaveBeenCalled());
   });
 
   // A person's click on the badge may ask for git credentials on the PR's
