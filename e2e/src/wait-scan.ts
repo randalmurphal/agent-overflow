@@ -6,7 +6,7 @@
 //
 //   - sleep: `waitForTimeout`, a promise a timer resolves, or a
 //     `timers/promises` sleep. A product timer the spec crosses gets a knob
-//     (main_harness.go harnessTimers, set by `harnessTiming`) or the page
+//     (internal/boot/harness.go harnessTimers, set by `harnessTiming`) or the page
 //     clock (`page.clock`); a settle waits on its condition (`expect.poll`);
 //     an absence ends at a barrier (`HarnessApp.watchEvents`).
 //   - turn a wait's failure into a value: `.then(onDone, () => false)` or

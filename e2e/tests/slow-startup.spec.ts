@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { type Page } from '@playwright/test';
 import { test, expect } from './base-test.js';
+import { COMPUTER_READ_DEADLINE_MS } from '../../frontend/src/lib/pageTiming.ts';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import type { SeedResult } from './fixtures.js';
 
@@ -98,7 +99,8 @@ test('a held boot shows its phase, never an empty sidebar, and loads once ready'
 
 test('a catalog answering after the startup deadline shows loading, then its rows, never empty', async ({ page }) => {
   test.setTimeout(60_000);
-  const delayMs = 3000;
+  // Half a second past the page's startup read deadline for the catalog.
+  const delayMs = COMPUTER_READ_DEADLINE_MS + 500;
   const harness = await launchHarness();
   const problems = consoleProblems(page);
   try {

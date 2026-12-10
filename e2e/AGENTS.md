@@ -15,7 +15,7 @@ states its own coverage; do not maintain a duplicate spec catalog here.
   descendant of it. Every launch passes `HARNESS_TIMING`
   (`diagenv.HarnessTiming`): product intervals no spec is about, shortened.
   Every knob, Go or frontend, is one row of `harnessTimers`
-  (`main_harness.go`), which the parser, the App's isolation and the
+  (`internal/boot/harness.go`), which the parser, the App's isolation and the
   bootstrap manifest all read; a frontend timer reaches the page through
   `harnessInterval` (`frontend/src/lib/transport/harnessMode.ts`). A spec
   that needs another value passes `env: harnessTiming({ name: '500ms' })`,
