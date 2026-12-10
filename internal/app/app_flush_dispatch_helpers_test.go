@@ -2,26 +2,24 @@ package app
 
 import (
 	"slices"
-	"time"
+	"testing"
 
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
 // dispatchThroughWorker hands items to threadID's dispatch worker, as
 // triage's flush does (enqueueFlushDispatch), and returns once the worker
 // has finished every batch it holds for the thread.
-func dispatchThroughWorker(a *App, threadID string, items []triage.QueuedFlushItem) {
+func dispatchThroughWorker(t *testing.T, a *App, threadID string, items []triage.QueuedFlushItem) {
+	t.Helper()
 	items = handedOut(a, threadID, items)
 	a.enqueueFlushDispatch(threadID, items)
-	for {
+	waitfor.Until(t, "the thread's dispatch worker to finish its batches", func() bool {
 		a.flushDispatch.mu.Lock()
-		busy := a.flushDispatch.running[threadID]
-		a.flushDispatch.mu.Unlock()
-		if !busy {
-			return
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer a.flushDispatch.mu.Unlock()
+		return !a.flushDispatch.running[threadID]
+	})
 }
 
 // handedOut is items as triage's flush hands them out: stamped with the

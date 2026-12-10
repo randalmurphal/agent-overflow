@@ -179,7 +179,7 @@ func TestFlushDispatchHoldsTurnAllocationThroughRegistration(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:alloc", Message: "queued", Payload: json.RawMessage(`{}`)}})
+		dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:alloc", Message: "queued", Payload: json.RawMessage(`{}`)}})
 	}()
 	time.Sleep(100 * time.Millisecond)
 	if app.triageRouter().HasPendingSendForThread(thread.ID) {

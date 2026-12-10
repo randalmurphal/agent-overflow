@@ -143,7 +143,7 @@ func TestDispatchSettlesARequeuedMessageWhoseRowIsHistory(t *testing.T) {
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:history", Message: "shown as sent", Payload: json.RawMessage(`{}`), EnqueuedAt: 10, StaleUserItemID: "user:0:flush:1"},
 		{ID: "queue:next", Message: "next message", Payload: json.RawMessage(`{}`), EnqueuedAt: 11},
 	})
@@ -265,7 +265,7 @@ func TestARefusedClaudeTUISendIsRetriedAfterATerminalTurn(t *testing.T) {
 		t.Fatalf("take control: %v", err)
 	}
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:held", Message: "queued prompt", Payload: json.RawMessage(`{}`), EnqueuedAt: 10},
 	})
 	requeued := app.triageRouter().QueuedFlushItems(thread.ID)
@@ -296,7 +296,7 @@ func TestARefusedClaudeTUISendIsRetriedAfterATerminalTurn(t *testing.T) {
 	if !ok {
 		t.Fatal("the requeued message is not on the queue")
 	}
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{retry})
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{retry})
 
 	if queued := app.triageRouter().QueuedFlushItems(thread.ID); len(queued) != 0 {
 		t.Fatalf("queued after the retry = %+v, want none", queued)

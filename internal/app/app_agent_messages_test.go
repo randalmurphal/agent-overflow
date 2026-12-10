@@ -297,7 +297,7 @@ func TestFlushAcknowledgementClassifiesTheJoinedRow(t *testing.T) {
 					Payload: flushQueuePayloadJSON(t, payload), EnqueuedAt: now + int64(1+i),
 				})
 			}
-			dispatchThroughWorker(app, thread.ID, items)
+			dispatchThroughWorker(t, app, thread.ID, items)
 
 			var acks []QueueFlushedItem
 			for _, call := range rec.snapshot() {

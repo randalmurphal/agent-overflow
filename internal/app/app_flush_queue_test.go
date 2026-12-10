@@ -60,7 +60,7 @@ func TestDispatchFlush_Codex_DefersUserItemUntilWireEcho(t *testing.T) {
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{
 			ID:      "queue:abc",
 			Message: "drained",
@@ -168,7 +168,7 @@ func TestDispatchFlush_EchoLandsAfterRowsThatArrivedFirst(t *testing.T) {
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{
 			ID:      "queue:abc",
 			Message: "queued before assistant output",
@@ -259,10 +259,10 @@ func TestDispatchFlush_SecondBatchBeforeEchoAllocatesNextFlushID(t *testing.T) {
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:first", Message: "first"},
 	})
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:second", Message: "second"},
 	})
 
@@ -317,7 +317,7 @@ func TestDispatchFlush_EmitsQueueFlushedBeforeQueueDrainedSnapshot(t *testing.T)
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:started", Message: "started"},
 	})
 
@@ -382,7 +382,7 @@ func TestDispatchFlush_Codex_NoActiveTurnFallsBackToSend(t *testing.T) {
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:fallback", Message: "race"},
 	})
 	flushed := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
@@ -491,7 +491,7 @@ func TestDispatchFlush_NoSession_DoesNotPersistUserRow(t *testing.T) {
 	// No app.sessions entry — this simulates the torn-down case, whose
 	// replacement session fails to start.
 	app.setStartSessionFn(func(string) error { return errors.New("the session cannot start") })
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:0", Message: "x"},
 	})
 
@@ -551,7 +551,7 @@ func TestDispatchFlush_PerItemFailure_AbortsBatch(t *testing.T) {
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:0", Message: "first"},
 		{ID: "queue:1", Message: "second"},
 		{ID: "queue:2", Message: "third"},
@@ -639,7 +639,7 @@ func TestDispatchFlush_CodexSteerTimeoutKeepsPendingConfirmation(t *testing.T) {
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:timeout", Message: "eventually accepted"},
 	})
 
@@ -1122,7 +1122,7 @@ func TestDispatchFlush_Claude_EagerPersistAtActiveTurn(t *testing.T) {
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:msg1", Message: "queued follow-up", Payload: json.RawMessage(`{}`)},
 	})
 
@@ -1292,7 +1292,7 @@ func TestDispatchFlush_Claude_EagerPersist_RepositionsAfterContentBeforeEcho(t *
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:msg1", Message: "feel free to update", Payload: json.RawMessage(`{}`)},
 	})
 
@@ -1436,10 +1436,10 @@ func TestDispatchFlush_Claude_InterruptPromotesAfterStoppedByUser(t *testing.T) 
 	// drain so each keeps its own row: a single drain of both would join
 	// them into one outbound Claude message (see dispatchFlushGroup), and
 	// promotion has to order MULTIPLE quiet rows.
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:m1", Message: "test message 1", Payload: json.RawMessage(`{}`)},
 	})
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:m2", Message: "test message 2", Payload: json.RawMessage(`{}`)},
 	})
 
@@ -1563,7 +1563,7 @@ func TestDispatchFlush_Claude_NoActiveTurn_DefersLikeCodex(t *testing.T) {
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:def", Message: "follow-up after turn", Payload: json.RawMessage(`{}`)},
 	})
 
@@ -2119,7 +2119,7 @@ func TestDispatchFlush_StaleRowCleanupBeforePersist(t *testing.T) {
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 		ID: "queue:retry", Message: "retry me", Payload: json.RawMessage(`{}`),
 		StaleUserItemID: "user:0:flush:1",
 	}})
@@ -2175,7 +2175,7 @@ func TestDispatchFlush_FailedDispatchKeepsStaleRow(t *testing.T) {
 
 	// An attachment that no longer resolves fails the dispatch before the
 	// stale row's cleanup.
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 		ID: "queue:keep", Message: "keep me", Payload: json.RawMessage(`{"attachmentIds":["gone"]}`),
 		StaleUserItemID: "user:0:flush:1",
 	}})
@@ -2249,7 +2249,7 @@ func TestDispatchFlush_PostPersistFailureRequeuesWithFreshRowMarker(t *testing.T
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 		ID: "queue:retry", Message: "retry me", Payload: json.RawMessage(`{}`),
 		StaleUserItemID: "user:0:flush:1",
 	}})
@@ -2322,7 +2322,7 @@ func TestDispatchFlush_RequeueAfterQueueFlushedRepublishesTheQueueID(t *testing.
 		Liveness: newSessionLiveness(time.Now()),
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 		ID: "queue:republish", Message: "write this", Payload: json.RawMessage(`{}`),
 	}})
 
@@ -3271,7 +3271,7 @@ func TestDispatchFlush_CodexTurnStartTimeoutKeepsPendingConfirmation(t *testing.
 		Codex:    sess,
 	})
 
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:start-timeout", Message: "eventually accepted"},
 	})
 
@@ -3455,7 +3455,7 @@ func TestDispatchFlush_SettlesOnlyAfterTheProviderWrite(t *testing.T) {
 		})
 
 		fired := 0
-		dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+		dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 			ID: "queue:ok", Message: "wake", Payload: json.RawMessage(`{}`),
 			Settlement: triage.NewFlushSettlement(func(string) { fired++ }),
 		}})
@@ -3482,7 +3482,7 @@ func TestDispatchFlush_SettlesOnlyAfterTheProviderWrite(t *testing.T) {
 		app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "flush-token", Codex: sess})
 
 		fired := 0
-		dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+		dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 			ID: "queue:fail", Message: "wake", Payload: json.RawMessage(`{}`),
 			Settlement: triage.NewFlushSettlement(func(string) { fired++ }),
 		}})
@@ -3802,7 +3802,7 @@ func TestDispatchFlush_QuietRowDoesNotDeliverItsReviewDrafts(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:review", Message: "see the notes", Payload: payload}})
+			dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:review", Message: "see the notes", Payload: payload}})
 
 			owner := store.ThreadReviewOwner(thread.ID)
 			var quiet store.Item

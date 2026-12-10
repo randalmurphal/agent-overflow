@@ -164,7 +164,7 @@ func TestDispatchFlush_Claude_JoinsDrainIntoOneMessage(t *testing.T) {
 			EnqueuedAt: now + int64(2+i),
 		})
 	}
-	dispatchThroughWorker(app, thread.ID, items)
+	dispatchThroughWorker(t, app, thread.ID, items)
 
 	wantJoined := strings.Join(messages, joinedFlushSeparator)
 
@@ -385,7 +385,7 @@ func TestDispatchFlush_Claude_JoinFailureBeforeWriteRequeuesEveryMember(t *testi
 
 	// The third member references an attachment that no longer exists, so
 	// its envelope cannot be resolved.
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{ID: "queue:0", Message: "first queued", Payload: flushQueuePayloadJSON(t, flushQueuePayload{SendID: "send-a"})},
 		{ID: "queue:1", Message: "second queued", Payload: flushQueuePayloadJSON(t, flushQueuePayload{SendID: "send-b"})},
 		{ID: "queue:2", Message: "third queued", Payload: flushQueuePayloadJSON(t, flushQueuePayload{
@@ -475,7 +475,7 @@ func TestDispatchFlush_Claude_RedispatchKeepsInheritedSendIDs(t *testing.T) {
 
 	restored := "first queued" + joinedFlushSeparator + "second queued"
 	sendIDs := []string{"send-a", "send-b"}
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 		ID:      "queue:restored",
 		Message: restored,
 		Payload: flushQueuePayloadJSON(t, flushQueuePayload{
@@ -604,7 +604,7 @@ func TestDispatchFlush_Claude_JoinRenumbersImageMarkers(t *testing.T) {
 
 	const firstMessage = "look at [Image #1] first"
 	const secondMessage = "then [Image #1] second"
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{
 		{
 			ID: "queue:0", Message: firstMessage,
 			Payload: flushQueuePayloadJSON(t, flushQueuePayload{
@@ -656,7 +656,7 @@ func TestDispatchFlush_Claude_JoinRenumbersImageMarkers(t *testing.T) {
 	// re-dispatch resolves the summary's markers against the same attachment
 	// list, so the wire must come out identical.
 	_, restored := queuePayloadFromUserItem(row, nil, nil)
-	dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{
+	dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{
 		ID:              "queue:restored",
 		Message:         row.Summary,
 		Payload:         restored,
@@ -800,7 +800,7 @@ func startReviewDispatchOf(t *testing.T, name string, messages ...reviewMessage)
 	}
 	t.Cleanup(func() { closeSessionChecked(t, sess) })
 	app.sessionManager().put(d.thread.ID, session{Provider: string(provider.Claude), Token: "tok", Claude: sess, Liveness: newSessionLiveness(time.Now())})
-	dispatchThroughWorker(app, d.thread.ID, items)
+	dispatchThroughWorker(t, app, d.thread.ID, items)
 	d.row = d.messageRow(t)
 	d.wantEnvelope(t, 1)
 	return d
@@ -861,7 +861,7 @@ func (d reviewDispatch) resend(t *testing.T) {
 	if !ok {
 		t.Fatal("the restore did not put the message back on the queue")
 	}
-	dispatchThroughWorker(d.app, d.thread.ID, []triage.QueuedFlushItem{item})
+	dispatchThroughWorker(t, d.app, d.thread.ID, []triage.QueuedFlushItem{item})
 }
 
 // wantStatus fails unless every review comment has status.
@@ -1301,7 +1301,7 @@ func TestMessagesAwaitingTheirEchoCountAgainstTheQueueBound(t *testing.T) {
 		for _, item := range queued {
 			f.app.triageRouter().RemoveQueuedFlushItem(h.thread.ID, item.ID)
 		}
-		dispatchThroughWorker(f.app, h.thread.ID, queued)
+		dispatchThroughWorker(t, f.app, h.thread.ID, queued)
 	}
 	pending := f.app.triageRouter().PendingSendsForTest(h.thread.ID)
 	if len(pending) != triage.MaxOutstandingFlushSends || slices.ContainsFunc(pending, func(p triage.PendingSendSnapshot) bool { return p.HasDeferred }) {

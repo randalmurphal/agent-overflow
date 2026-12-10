@@ -138,7 +138,7 @@ func TestStopBeforeACodexTurnOpensEndsInOneOutcome(t *testing.T) {
 			// echo confirms that row.
 			var queuedRowID string
 			if tc.queued {
-				dispatchThroughWorker(app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:stop-before", Message: message}})
+				dispatchThroughWorker(t, app, thread.ID, []triage.QueuedFlushItem{{ID: "queue:stop-before", Message: message}})
 				flushed := app.triageRouter().LiveStateSnapshotForThread(thread.ID).FlushedItems
 				if len(flushed) != 1 {
 					t.Fatalf("pending flushed items = %+v, want the fallback send", flushed)

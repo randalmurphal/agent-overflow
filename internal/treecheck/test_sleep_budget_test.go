@@ -20,7 +20,6 @@ func testSleepBudgetCheck() goFileCheck {
 		"internal/app/app_boot_trial_test.go":                        1,
 		"internal/app/app_ci_actions_test.go":                        1,
 		"internal/app/app_fixture_teardown_unix_test.go":             1,
-		"internal/app/app_flush_dispatch_helpers_test.go":            1,
 		"internal/app/app_flush_queue_no_session_test.go":            1,
 		"internal/app/app_forge_ci_test.go":                          2,
 		"internal/app/app_forge_facts_test.go":                       1,
