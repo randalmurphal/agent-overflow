@@ -122,7 +122,7 @@ const wantsRetry = store.collection(new Set<string>());
 // Each catalog's provenance, by catalogKey; absent is `none`.
 const provenances = store.collection(new Map<string, HeldProvenance>());
 // The catalog writer observes trees through its wiring.
-const treeObservers = store.collection(new Set<(backend: BackendKey) => void>());
+const treeObservers = store.registry(new Set<(backend: BackendKey) => void>());
 
 type CatalogReader = (backend: BackendKey) => Promise<void>;
 interface RegisteredReader {
@@ -130,7 +130,7 @@ interface RegisteredReader {
   read: CatalogReader;
 }
 // Each catalog store registers its reader through its wiring.
-const readers = store.collection(new Set<RegisteredReader>());
+const readers = store.registry(new Set<RegisteredReader>());
 
 interface CatalogRetry {
   /** Consecutive retries; picks the next delay. */

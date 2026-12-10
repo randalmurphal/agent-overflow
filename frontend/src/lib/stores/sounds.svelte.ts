@@ -60,7 +60,7 @@ const current = store.value<CustomSounds | null>(() => null);
 
 // Each subscriber removes itself through the function onCustomSoundsChanged
 // returns.
-const listeners = store.collection(new Set<() => void>());
+const listeners = store.registry(new Set<() => void>());
 
 function revokeSounds(listing: CustomSounds): void {
   for (const sound of listing.sounds) URL.revokeObjectURL(sound.url);

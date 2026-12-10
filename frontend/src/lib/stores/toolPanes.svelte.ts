@@ -130,7 +130,7 @@ export function syncToolPanesFromAppStorage(): void {
  * invisible. Injected by the settings store's wiring, which keeps the import
  * one-way (settings → this module).
  */
-const closeSettingsSurface = store.value<() => void>(() => () => {});
+const closeSettingsSurface = store.registryCell<() => void>(() => () => {});
 
 /** Installs what closes settings when a tool opens; the release puts back the one it replaced. */
 export function setToolPaneOpenExclusion(closeSettings: () => void): () => void {
@@ -143,7 +143,7 @@ export function setToolPaneOpenExclusion(closeSettings: () => void): () => void 
 
 type ToolPaneClosedObserver = (kind: ToolPaneKind) => void;
 // Filled by other modules' wiring (workflowsOverlay.svelte.ts).
-const closedObservers = store.value<readonly ToolPaneClosedObserver[]>(() => []);
+const closedObservers = store.registryCell<readonly ToolPaneClosedObserver[]>(() => []);
 
 /**
  * Observe a tool pane leaving the layout: closed, or replaced in place by a
@@ -168,7 +168,7 @@ function notifyToolPaneClosed(kind: ToolPaneKind): void {
 // Keyed by layout pane id; a pane with no probe has no detail step.
 // workflowsOverlay.svelte.ts registers its probe through its wiring, and a
 // pane's goes when it unmounts.
-const detailProbes = store.collection(new Map<string, () => boolean>());
+const detailProbes = store.registry(new Map<string, () => boolean>());
 
 /** Register a pane's probe. Returns a disposer that restores the previous one. */
 export function registerPaneDetailProbe(paneId: string, isOpen: () => boolean): () => void {

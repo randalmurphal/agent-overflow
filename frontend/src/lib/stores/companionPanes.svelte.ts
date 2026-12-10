@@ -201,7 +201,7 @@ export function hideCompanion(paneId: string): void {
 
 // Subscribers add themselves on first use, never at module load, so a reset
 // may drop them.
-const companionClosedObservers = store.value<readonly CompanionClosedObserver[]>(() => []);
+const companionClosedObservers = store.registryCell<readonly CompanionClosedObserver[]>(() => []);
 
 /** Observes a companion closed for good (`closeCompanion`, the source
  * pane's destroy cascade), never one hidden for a thread switch. `threadId`

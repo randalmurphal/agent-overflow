@@ -103,7 +103,7 @@ const store = createStore();
 const connectionGeneration = store.value(() => 0);
 
 // The parts' observers, registered by their wiring.
-const observers = store.collection(new Set<BrowserCompanionObserver>());
+const observers = store.registry(new Set<BrowserCompanionObserver>());
 
 /** Registers a part's observer, from its wiring; returns the release. */
 export function observeBrowserCompanion(observer: BrowserCompanionObserver): () => void {

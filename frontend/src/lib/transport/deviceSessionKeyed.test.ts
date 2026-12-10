@@ -23,8 +23,6 @@ import {
   type PairingPayload,
 } from './deviceSession';
 
-installFakeIndexedDB();
-
 const PAYLOAD: PairingPayload = {
   v: 1,
   backendId: 'backend-1',
@@ -79,7 +77,9 @@ async function pairFirst(): Promise<void> {
   await redeemPairing(PAYLOAD, 'My phone', fetcher as unknown as typeof fetch);
 }
 
+// Per test: a test that stubs a global unstubs them all, IndexedDB's too.
 beforeEach(async () => {
+  installFakeIndexedDB();
   localStorage.clear();
   await clearDeviceKey();
 });

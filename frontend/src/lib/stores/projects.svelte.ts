@@ -487,7 +487,7 @@ export function getProjectLiveActivityAt(p: ProjectWithCounts): number {
 }
 
 // Filled by other modules' wiring.
-const projectDeletedObservers = store.value<readonly ((key: string, projectId: string) => void)[]>(() => []);
+const projectDeletedObservers = store.registryCell<readonly ((key: string, projectId: string) => void)[]>(() => []);
 
 /**
  * Run `observer` after every `deleteProjectLocal`, with the sidebar entry key

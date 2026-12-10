@@ -20,7 +20,7 @@ const CHANGE_KEY = 'agent-overflow:frontend-assets-changed';
 // Owns the other tabs' change listener, on from the first subscription.
 const store = createStore();
 // workingSprites.svelte.ts subscribes through its wiring, appearance while installed.
-const listeners = store.collection(new Set<(kind: AssetKind) => void>());
+const listeners = store.registry(new Set<(kind: AssetKind) => void>());
 const watchingTabs = store.value(() => false);
 
 function notify(kind: AssetKind): void {

@@ -1,5 +1,4 @@
 [
-  "lib/stores/threads.svelte.ts|binding|threadRemovedObservers",
   "lib/stores/transportRecovery.ts|collection|subscriptions",
   "lib/stores/transportStatus.svelte.ts|collection|backendStatusSubscriptions"
 ]

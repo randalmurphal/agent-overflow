@@ -80,7 +80,7 @@ const computers = store.collection(new Map<BackendKey, ComputerWrites>());
 // How many stamps this window has come to hold, per computer.
 const stampsObserved = store.collection(new Map<BackendKey, number>());
 // Each catalog store installs its writer's source through its wiring.
-const sources = store.collection(new Map<CatalogKind, CatalogSource<CatalogKind>>());
+const sources = store.registry(new Map<CatalogKind, CatalogSource<CatalogKind>>());
 const queued = store.value(() => false);
 // Replaced at reset, so a drain or write begun before it lands nothing.
 const epoch = store.value(() => ({}));

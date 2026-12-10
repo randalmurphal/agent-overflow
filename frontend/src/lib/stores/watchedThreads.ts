@@ -41,9 +41,9 @@ type WatchedScopeSource = () => Iterable<WatchScope>;
 // Filled by the wiring of other modules (stores/wireAppStores.ts) and by
 // surfaces while they exist.
 const store = createStore();
-const sources = store.collection(new Set<WatchedThreadSource>());
-const scopeSources = store.collection(new Set<WatchedScopeSource>());
-const composedListeners = store.collection(new Set<(threadIds: ReadonlySet<string>) => void>());
+const sources = store.registry(new Set<WatchedThreadSource>());
+const scopeSources = store.registry(new Set<WatchedScopeSource>());
+const composedListeners = store.registry(new Set<(threadIds: ReadonlySet<string>) => void>());
 
 /**
  * Register a contributor of watched thread ids. Every registered source is

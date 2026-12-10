@@ -16,7 +16,7 @@ type BackgroundTaskOutputHandler = (evt: BackgroundTaskOutputEvent, origin: Back
 
 // backgroundTaskOutput.svelte.ts subscribes through its wiring.
 const store = createStore();
-const subscribers = store.collection(new Set<BackgroundTaskOutputHandler>());
+const subscribers = store.registry(new Set<BackgroundTaskOutputHandler>());
 
 export function onBackgroundTaskOutputEvent(handler: BackgroundTaskOutputHandler): () => void {
   subscribers.add(handler);

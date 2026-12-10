@@ -27,6 +27,7 @@ import {
 } from './eventsHighlight';
 import { refreshWatchedThreads, registerWatchedThreadSource } from './watchedThreads';
 import { __resetClientLeaseForTest, setClientLease } from '../transport/lease';
+import { resetRegistry } from '../../test/resetRegistry';
 
 const SOURCE = 'def f():\n    pass';
 
@@ -187,6 +188,24 @@ describe('setupHighlightLiveEvents', () => {
     } finally {
       off();
       __resetClientLeaseForTest();
+    }
+  });
+
+  // The observer is the events setup's, which lives on: a restart of the
+  // watched-thread registry alone keeps it.
+  it('drops the rows of threads that leave the watched set after a restart of the watched-thread registry alone', async () => {
+    const off = setupHighlightLiveEvents();
+    const unregister = registerWatchedThreadSource(() => ['t2']);
+    try {
+      expect(await resetRegistry.resetModules(['src/lib/stores/watchedThreads.ts'])).toEqual([]);
+      openRow('t1');
+      openRow('t2');
+      refreshWatchedThreads();
+      expect(liveCodeRow('t1', 'i1')).toBeUndefined();
+      expect(liveCodeRow('t2', 'i1')).toBeDefined();
+    } finally {
+      unregister();
+      off();
     }
   });
 

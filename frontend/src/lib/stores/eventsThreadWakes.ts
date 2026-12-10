@@ -26,7 +26,7 @@ type ThreadWakesHandler = (change: ThreadWakeChange | null, backend: string) => 
 
 // threadWakes.svelte.ts subscribes through its wiring, a surface while it is shown.
 const store = createStore();
-const subscribers = store.collection(new Set<ThreadWakesHandler>());
+const subscribers = store.registry(new Set<ThreadWakesHandler>());
 
 export function onThreadWakesChanged(handler: ThreadWakesHandler): () => void {
   subscribers.add(handler);

@@ -67,7 +67,7 @@ export function initializeSelectedBackend(computers: readonly { id: BackendKey }
 // gitStatusStore → transport` already exists and importing panes from a
 // transport-adjacent leaf would close that ring. The pane module's wiring
 // arms it at boot (stores/wireAppStores.ts).
-const focusedThread = store.value<(() => Pick<Thread, 'id' | 'projectId'> | null) | null>(() => null);
+const focusedThread = store.registryCell<(() => Pick<Thread, 'id' | 'projectId'> | null) | null>(() => null);
 
 /** Arm the focused-pane resolver: the pane module's wiring, or a test that
  * stands one in. Returns what puts back the one it replaced. */
@@ -92,7 +92,7 @@ const byPane = store.collection(new SvelteMap<string, BackendKey>());
 // cannot be forgotten, which is the same argument `focusedThread` above
 // makes and the same shape `setGitStatusPaneBridge` uses. Armed by the
 // pane module's wiring.
-const activePaneId = store.value<(() => string | null) | null>(() => null);
+const activePaneId = store.registryCell<(() => string | null) | null>(() => null);
 
 /**
  * The backend a `selected` call goes to. See the order at the top.

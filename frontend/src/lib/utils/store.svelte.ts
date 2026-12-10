@@ -18,8 +18,10 @@
 // again, so acquire on it on first use or in a startup function, never at
 // module load. A registration into another module (a listener, an observer,
 // a source) is `store.wiring`, which the app installs at boot
-// (stores/wireAppStores.ts) and the test registry installs again before
-// every test.
+// (stores/wireAppStores.ts) and the test registry installs again after
+// every reset. The module that takes registrations holds them in
+// `store.registry` / `store.registryCell`: a `restart` (one store reset
+// alone, mid-test) keeps them and the wiring, as their owners live on.
 
 import { createLifetime, type Lifetime } from './lifetime';
 
@@ -52,6 +54,15 @@ export interface Store {
   value<T>(init: () => T): Cell<T>;
   /** Returns `collection` itself, cleared at reset. */
   collection<C extends { clear(): void }>(collection: C): C;
+  /**
+   * Returns `collection` itself, for the registrations other modules make
+   * here (listeners, observers, sources), each removed by its owner. A
+   * reset clears it; a `restart` keeps it, since its owners live on.
+   */
+  registry<C extends { clear(): void }>(collection: C): C;
+  /** Not reactive: one registration another module makes here (a bridge,
+   * a resolver), restored to `init()` at reset and kept by a `restart`. */
+  registryCell<T>(init: () => T): Cell<T>;
   /** Runs `fn` at reset, for state another primitive holds. */
   onReset(fn: () => void): void;
   readonly lifetime: StoreLifetime;
@@ -67,13 +78,19 @@ export interface Store {
   /**
    * Releases the wiring, disposes the lifetime, runs the `onReset` hooks
    * in order, then restores every cell and clears every collection in
-   * declaration order. The
+   * declaration order, and the registries last. The
    * lifetime stays disposed until the reset returns, so a hook or cleanup
    * that acquires a timer or listener gets nothing. A failing
    * step does not stop the rest; its error is rethrown afterwards (several
    * as an `AggregateError`). A reset from inside a reset does nothing.
    */
   readonly reset: () => void;
+  /**
+   * A reset of this store alone, while the rest of the app runs on: what
+   * `reset` does except that the registries and the wiring stay, as the
+   * registrations other modules made here and this module made elsewhere.
+   */
+  readonly restart: () => void;
 }
 
 // The store's lifetime, allocated on first use. From `dispose()` until
@@ -118,6 +135,8 @@ class LazyLifetime implements StoreLifetime {
 class StoreImpl implements Store {
   // Restorers in declaration order, one per cell or collection.
   readonly #restore: Array<() => void> = [];
+  // Restorers of the registries, which only a full reset runs.
+  readonly #registries: Array<() => void> = [];
   readonly #hooks: Array<() => void> = [];
   // One release per wiring, run at reset.
   readonly #wirings: Array<() => void> = [];
@@ -173,6 +192,19 @@ class StoreImpl implements Store {
     return collection;
   }
 
+  registry<C extends { clear(): void }>(collection: C): C {
+    this.#registries.push(() => collection.clear());
+    return collection;
+  }
+
+  registryCell<T>(init: () => T): Cell<T> {
+    const cell = { current: init() };
+    this.#registries.push(() => {
+      cell.current = init();
+    });
+    return cell;
+  }
+
   onReset(fn: () => void): void {
     this.#hooks.push(fn);
   }
@@ -199,6 +231,14 @@ class StoreImpl implements Store {
   }
 
   readonly reset = (): void => {
+    this.#run(true);
+  };
+
+  readonly restart = (): void => {
+    this.#run(false);
+  };
+
+  #run(full: boolean): void {
     if (this.#resetting) return;
     this.#resetting = true;
     const errors: unknown[] = [];
@@ -210,17 +250,18 @@ class StoreImpl implements Store {
       }
     };
     try {
-      for (const release of this.#wirings) attempt(release);
+      if (full) for (const release of this.#wirings) attempt(release);
       attempt(() => this.#lifetime.dispose());
       for (const hook of this.#hooks) attempt(hook);
       for (const restore of this.#restore) attempt(restore);
+      if (full) for (const restore of this.#registries) attempt(restore);
     } finally {
       this.#lifetime.release();
       this.#resetting = false;
     }
     if (errors.length === 1) throw errors[0];
     if (errors.length > 1) throw new AggregateError(errors, 'store reset failed');
-  };
+  }
 }
 
 export function createStore(): Store {

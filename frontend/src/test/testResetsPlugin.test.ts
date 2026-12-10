@@ -101,6 +101,18 @@ describe('registration', () => {
     );
   });
 
+  it('refuses a wiring exported other than as a function declaration under its own name', () => {
+    for (const source of [
+      'export const wireExample = () => wiring();',
+      'function install() {}\nexport { install as wireExample };',
+      'export let wireExample = function () {};',
+    ]) {
+      expect(() => registration(STORE, source), source).toThrow(
+        `${STORE} exports wireExample, a wiring, other than as \`export function wireExample()\``,
+      );
+    }
+  });
+
   it('has a source module without resets say when it has loaded, and leaves a package alone', () => {
     const line = registration(STORE, 'export function count() {}');
     let settled = 0;
@@ -127,12 +139,14 @@ describe('store registration', () => {
       'function factory() { const local = createStore(); return local; }',
     ].join('\n'));
     const seen: unknown[] = [];
-    evaluate(line!, { store: { reset }, resetOtherForTest: other, getCount: 1, getMinuteNow: 2, deep: 3, first: 5, rest: 6, helper: 4 }, {
+    const restart = () => {};
+    evaluate(line!, { store: { reset, restart }, resetOtherForTest: other, getCount: 1, getMinuteNow: 2, deep: 3, first: 5, rest: 6, helper: 4 }, {
       loaded: (...args: unknown[]) => seen.push(args),
     });
     // The function-local store is not registered; the imported helper does
-    // not own this module.
-    expect(seen).toEqual([[STORE, { store: reset, resetOtherForTest: other }, ['store', 'resetOtherForTest'], [1, 2, 3, 5, 6, other]]]);
+    // not own this module. The restart a mid-test reset runs sits beside
+    // the reset.
+    expect(seen).toStrictEqual([[STORE, { store: reset, 'store#restart': restart, resetOtherForTest: other }, ['store', 'resetOtherForTest'], [1, 2, 3, 5, 6, other]]]);
   });
 
   it('finds createStore imported under another name or through a namespace', () => {

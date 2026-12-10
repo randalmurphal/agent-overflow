@@ -22,7 +22,7 @@ interface Recovery {
 const store = createStore();
 const active = store.collection(new Map<BackendKey, Recovery>());
 // Filled by surfaces and event routes while they listen.
-const listeners = store.collection(new Set<Listener>());
+const listeners = store.registry(new Set<Listener>());
 // Mirrors the attached backends through the onBackendsChanged wiring below,
 // which outlives a reset: clearing it would orphan a live client's
 // subscription that nothing makes again.

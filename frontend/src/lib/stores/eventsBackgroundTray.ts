@@ -11,7 +11,7 @@ import { createStore } from '../utils/store.svelte';
 type BackgroundTrayHandler = (evt: BackgroundTrayEvent) => void;
 
 const store = createStore();
-const subscribers = store.collection(new Set<BackgroundTrayHandler>());
+const subscribers = store.registry(new Set<BackgroundTrayHandler>());
 
 export function onBackgroundTrayEvent(handler: BackgroundTrayHandler): () => void {
   subscribers.add(handler);

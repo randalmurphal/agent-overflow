@@ -29,7 +29,7 @@ type ThreadAgentRowsHandler = (change: ThreadAgentRowChange | null, backend: str
 
 // threadWorkerSummaries.svelte.ts subscribes through its wiring, a surface while it is shown.
 const store = createStore();
-const subscribers = store.collection(new Set<ThreadAgentRowsHandler>());
+const subscribers = store.registry(new Set<ThreadAgentRowsHandler>());
 
 export function onThreadAgentRowsChanged(handler: ThreadAgentRowsHandler): () => void {
   subscribers.add(handler);

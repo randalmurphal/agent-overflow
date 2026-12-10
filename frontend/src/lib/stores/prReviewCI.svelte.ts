@@ -169,7 +169,7 @@ export function applyPRCIUpdated(key: string, event: CIFrame): void {
 export type CIPipelineObserver = (key: string, pipeline: CIPipeline) => void;
 
 // Held by the CI subjects showing a log, which a reset outlives.
-const pipelineObservers = store.collection(new Set<CIPipelineObserver>());
+const pipelineObservers = store.registry(new Set<CIPipelineObserver>());
 
 /**
  * Observes every pipeline applied under a key: the subscribe result's

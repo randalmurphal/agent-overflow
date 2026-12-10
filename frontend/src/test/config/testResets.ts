@@ -28,8 +28,10 @@
 //
 // Wiring by name: each export named `wire…` (lib/utils/store.svelte.ts
 // `store.wiring`) of a loaded module runs as the module loads and again at
-// the end of every reset, the one between tests and a mid-test one of some
-// modules, in module load order. It is the module's registration into other
+// the end of every reset between tests, in module load order. A mid-test
+// reset of some modules (resetRegistry.resetModules) runs their stores'
+// `restart` instead, which keeps their registries and wiring, so the
+// registrations between modules all stay. It is the module's registration into other
 // modules, which the app installs at boot (src/lib/stores/wireAppStores.ts);
 // a reset releases it, so it must install nothing while installed. It takes
 // no argument. A registration a test makes itself (an install App calls at
@@ -57,8 +59,29 @@ export const RESET_REGISTRY_KEY = 'agent-overflow.test.resetRegistry';
 /** The shape a reset export must have to run by name. */
 export const RESET_NAME = /^(?:__)?(?:reset|clear)\w*ForTest$/;
 
-/** The shape of an export that installs a module's wiring before every test. */
+/** The suffix of the registered name of a store's `restart`, beside its
+ * `reset` under the binding's own name. */
+export const RESTART_SUFFIX = '#restart';
+
+/** The shape of an export that installs a module's wiring after every reset. */
 export const WIRE_NAME = /^wire[A-Z]\w*$/;
+
+/** The wirings `source` exports, as the test transform takes them
+ * (`export function wire…()`), and any other export of a wire-named
+ * binding, which the transform refuses. A source scan reads them here. */
+export function wiringExports(source: string): { declared: string[]; other: string[] } {
+  const declared = [...source.matchAll(/^\s*export\s+(?:async\s+)?function\s+(wire[A-Z]\w*)\s*\(/gm)].map((match) => match[1]!);
+  const other = [...source.matchAll(/^\s*export\s+(?:const|let|var|class)\s+(wire[A-Z]\w*)\b/gm)].map((match) => match[1]!);
+  // An export list of local bindings (a re-export `from` another module is
+  // that module's wiring): each name it exports, after any `as`.
+  for (const [, list] of source.matchAll(/^\s*export\s*\{([^}]*)\}(?!\s*from\b)/gm)) {
+    for (const entry of list!.split(',')) {
+      const name = entry.trim().split(/\s+as\s+/).pop()!;
+      if (WIRE_NAME.test(name)) other.push(name);
+    }
+  }
+  return { declared, other };
+}
 
 /** The between-test step that wipes localStorage and sessionStorage. */
 export const STORAGE = 'storage' as const;

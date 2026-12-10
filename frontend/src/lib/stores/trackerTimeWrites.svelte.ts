@@ -113,7 +113,7 @@ export interface WorklogWeeks {
 
 const store = createStore();
 // trackerTime.svelte.ts sets it through its wiring.
-const weeks = store.value<WorklogWeeks | null>(() => null);
+const weeks = store.registryCell<WorklogWeeks | null>(() => null);
 
 /** The weeks' store takes the writes through its wiring; the release clears them while they are still `w`. */
 export function takeWorklogWrites(w: WorklogWeeks): () => void {

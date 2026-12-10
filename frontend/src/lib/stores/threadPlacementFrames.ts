@@ -12,7 +12,7 @@ import { createStore } from '../utils/store.svelte';
 type Listener = (threadId: string, placement: string, backend: BackendKey) => void;
 
 const store = createStore();
-const listeners = store.collection(new Set<Listener>());
+const listeners = store.registry(new Set<Listener>());
 
 /** Calls `listener` with each placement a thread's computer announces; returns a disposer. */
 export function onThreadPlacementFrame(listener: Listener): () => void {

@@ -309,6 +309,39 @@ describe('wiring', () => {
   });
 });
 
+describe('restart', () => {
+  it('restarts the module state and keeps the registries, the registry cells and the wiring', () => {
+    const store = testStore();
+    const cell = store.state(() => 0);
+    const owned = store.collection(new Set<string>());
+    const registry = store.registry(new Set<string>());
+    const bridge = store.registryCell<string | null>(() => null);
+    const hook = vi.fn();
+    store.onReset(hook);
+    const disposed = vi.fn();
+    store.lifetime.add(disposed);
+    const unwired = vi.fn();
+    const wire = store.wiring((life) => { life.add(unwired); });
+    const release = wire();
+    cell.current = 3;
+    owned.add('own');
+    registry.add('observer');
+    bridge.current = 'bridge';
+
+    store.restart();
+    expect([cell.current, owned.size, hook.mock.calls.length, disposed.mock.calls.length]).toEqual([0, 0, 1, 1]);
+    expect([...registry]).toEqual(['observer']);
+    expect(bridge.current).toBe('bridge');
+    expect(unwired).not.toHaveBeenCalled();
+    expect(wire()).toBe(release);
+
+    store.reset();
+    expect(registry.size).toBe(0);
+    expect(bridge.current).toBeNull();
+    expect(unwired).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('reset', () => {
   it('releases the wiring before it disposes the lifetime', () => {
     const store = testStore();

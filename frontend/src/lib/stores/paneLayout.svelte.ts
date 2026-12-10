@@ -119,7 +119,7 @@ const persistenceHandlers = store.value<PaneLayoutPersistenceHandlers | null>(()
 
 // Filled by the wiring of other modules (paneFind, ticketPanes,
 // terminalWarmPool).
-const removalListeners = store.collection(new Set<(paneIds: readonly string[]) => void>());
+const removalListeners = store.registry(new Set<(paneIds: readonly string[]) => void>());
 
 /**
  * Observe panes leaving the layout. Per-pane state that outlives a body

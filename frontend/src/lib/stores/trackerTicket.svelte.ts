@@ -240,8 +240,8 @@ const trackers = store.collection(new SvelteMap<string, TicketTracker>());
 const pageWork = store.collection(new Map<string, Promise<void>>());
 // ticketWork, trackerAttachments and trackerTicketWrites listen through
 // their wiring.
-const closedListeners = store.collection(new Set<(key: string) => void>());
-const detailListeners = store.collection(new Set<(key: string, detail: DetailView) => void>());
+const closedListeners = store.registry(new Set<(key: string) => void>());
+const detailListeners = store.registry(new Set<(key: string, detail: DetailView) => void>());
 
 /** Tells the listeners the ticket's view landed with its detail. */
 function noteDetail(live: Live): void {

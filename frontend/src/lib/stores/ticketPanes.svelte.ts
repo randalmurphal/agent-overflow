@@ -95,7 +95,7 @@ const records = store.collection(new SvelteMap<string, TicketPaneRecord>());
 // state: nothing draws it.
 const handoffs = store.collection(new Map<string, () => void>());
 // trackerTicketWrites.svelte.ts subscribes through its wiring.
-const changeListeners = store.collection(new Set<() => void>());
+const changeListeners = store.registry(new Set<() => void>());
 store.onReset(() => {
   for (const record of records.values()) record.focus.end();
   for (const release of handoffs.values()) release();

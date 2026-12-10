@@ -203,7 +203,7 @@ store.onReset(() => {
 
 type PullsPageDetachedObserver = (paneId: string) => void;
 // pullsPageAgent.svelte.ts observes through its wiring.
-const detachedObservers = store.value<readonly PullsPageDetachedObserver[]>(() => []);
+const detachedObservers = store.registryCell<readonly PullsPageDetachedObserver[]>(() => []);
 
 /** Observes a pane's page detaching, for state kept beside the page that
  * must go with it. Returns the unsubscribe. */

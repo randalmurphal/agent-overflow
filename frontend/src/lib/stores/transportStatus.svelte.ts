@@ -56,7 +56,7 @@ const snapshot = store.raw<TransportStatusSnapshot>(() => statusByBackend.get(HO
 type TransportStatusListener = (snapshot: TransportStatusSnapshot) => void;
 
 // Filled by other modules' wiring and by surfaces while they listen.
-const edgeListeners = store.collection(new Set<TransportStatusListener>());
+const edgeListeners = store.registry(new Set<TransportStatusListener>());
 
 function publish(next: TransportStatusSnapshot): void {
   snapshot.current = next;
@@ -89,9 +89,9 @@ type BackendHelloListener = (backendId: BackendKey, hello: TransportHello | null
 // file would be in its temporal dead zone when the first hello lands. It and
 // the status listeners are filled by other modules' wiring and by surfaces
 // while they listen.
-const helloEdgeListeners = store.collection(new Set<BackendHelloListener>());
+const helloEdgeListeners = store.registry(new Set<BackendHelloListener>());
 type BackendStatusListener = (backend: BackendKey, status: TransportStatusSnapshot) => void;
-const backendStatusListeners = store.collection(new Set<BackendStatusListener>());
+const backendStatusListeners = store.registry(new Set<BackendStatusListener>());
 
 // Whether each attached computer has been in an outage
 // (`isTransportOutage`) for UNREACHABLE_SETTLE_MS without a break. A

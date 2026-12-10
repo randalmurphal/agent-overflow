@@ -66,12 +66,12 @@ interface TrackerChannel<E> {
 // Each is filled by a store's wiring, which its lazy chunk installs as it
 // loads.
 const store = createStore();
-const boards = store.value<TrackerChannel<TrackerBoardEvent> | null>(() => null);
-const tickets = store.value<TrackerChannel<TrackerIssueEvent> | null>(() => null);
+const boards = store.registryCell<TrackerChannel<TrackerBoardEvent> | null>(() => null);
+const tickets = store.registryCell<TrackerChannel<TrackerIssueEvent> | null>(() => null);
 // The weeks' store and the draft cards' store, each once it loads.
-const timeEntries = store.collection(new Set<TrackerChannel<TrackerTimeEntriesEvent>>());
-const listsChanged = store.collection(new Set<(backend: BackendKey) => void>());
-const setupUpdated = store.collection(new Set<(backend: BackendKey) => void>());
+const timeEntries = store.registry(new Set<TrackerChannel<TrackerTimeEntriesEvent>>());
+const listsChanged = store.registry(new Set<(backend: BackendKey) => void>());
+const setupUpdated = store.registry(new Set<(backend: BackendKey) => void>());
 
 /** Makes `channel` the one `cell` sends to; the release clears it while it is still `channel`. */
 function take<E>(cell: { current: TrackerChannel<E> | null }, channel: TrackerChannel<E>): () => void {

@@ -21,7 +21,7 @@
 // file of a worker, or after a file with a context of its own
 // (unit-isolated) ended, has no later check to fail.
 import { afterAll, afterEach, beforeEach } from 'vitest';
-import { FIRST, POSTURE, RESET_REGISTRY_KEY, STORAGE, type Exports, type Step } from './config/testResets';
+import { FIRST, POSTURE, RESET_REGISTRY_KEY, RESTART_SUFFIX, STORAGE, type Exports, type Step } from './config/testResets';
 
 // A module instance, held weakly: through its exported functions, which
 // stay reachable while anything references the instance. An instance
@@ -74,9 +74,9 @@ export type ResetRegistry = {
   /** Runs the registered FIRST and auto module resets, then installs every
    * loaded module's wiring again, and returns any errors. */
   reset(): Promise<Error[]>;
-  /** Runs the auto resets of the named loaded modules only, in load order,
-   * then installs every loaded module's wiring again, and returns any
-   * errors: a mid-test restart of part of the client. */
+  /** Restarts the named loaded modules only, in load order, and returns
+   * any errors: a mid-test restart of part of the client, which keeps every
+   * registration between modules and every wiring. */
   resetModules(keys: readonly string[]): Promise<Error[]>;
   /** Registers the between-test hooks of the test file being collected. */
   installFileHooks(): void;
@@ -163,6 +163,9 @@ function createRegistry(): ResetRegistry {
     }
   }
 
+  /** Runs the auto resets, or for `only` the named modules' restarts: a
+   * store's `restart` where it has one (RESTART_SUFFIX), which keeps the
+   * registrations other modules made into it and its own wiring. */
   async function runAuto(errors: unknown[], only?: ReadonlySet<string>): Promise<void> {
     const ran = new Set<unknown>();
     // A copy: a reset may load a module.
@@ -171,7 +174,7 @@ function createRegistry(): ResetRegistry {
       const exports = exportsOf(loaded);
       if (exports === null) continue;
       for (const name of loaded.auto) {
-        const fn = exports[name] as () => unknown;
+        const fn = ((only === undefined ? undefined : exports[`${name}${RESTART_SUFFIX}`]) ?? exports[name]) as () => unknown;
         if (ran.has(fn)) continue;
         ran.add(fn);
         try {
@@ -183,20 +186,15 @@ function createRegistry(): ResetRegistry {
     }
   }
 
-  /** Installs the wiring of every loaded module, in load order. `afresh`
-   * releases each first: after some modules alone reset, another module's
-   * wiring still counts as installed though the registrations it made into
-   * them are gone. */
-  function runWires(errors: unknown[], afresh = false): void {
+  /** Installs the wiring of every loaded module, in load order. */
+  function runWires(errors: unknown[]): void {
     for (const loaded of modules) {
       if (loaded.wires.length === 0) continue;
       const exports = exportsOf(loaded);
       if (exports === null) continue;
       for (const name of loaded.wires) {
-        const wire = exports[name] as () => () => void;
         try {
-          if (afresh) wire()();
-          wire();
+          (exports[name] as () => unknown)();
         } catch (error) {
           errors.push(error);
         }
@@ -224,7 +222,6 @@ function createRegistry(): ResetRegistry {
     const loadedKeys = new Set(modules.map((loaded) => loaded.key));
     const errors: unknown[] = keys.filter((key) => !loadedKeys.has(key)).map((key) => new Error(`${key} is not loaded: nothing to reset`));
     await runAuto(errors, new Set(keys));
-    runWires(errors, true);
     return asErrors(errors);
   }
 

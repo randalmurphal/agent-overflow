@@ -43,7 +43,7 @@ type CacheTrimmer = (mode: CacheTrimMode) => void;
 
 // Filled by other modules' wiring, and by a lazy chunk's as it loads.
 const store = createStore();
-const extraTrimmers = store.collection(new Set<CacheTrimmer>());
+const extraTrimmers = store.registry(new Set<CacheTrimmer>());
 
 /** Register a module's cold-cache trimmer without pulling that module into
  *  the startup graph (e.g. Mermaid.svelte, Math.svelte). */

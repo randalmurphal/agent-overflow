@@ -22,7 +22,7 @@
 import { posix, relative, sep } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
 import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './sharedWorkerKeys.ts';
-import { RESET_NAME, RESET_REGISTRY_KEY, stepExports, WIRE_NAME } from './testResets.ts';
+import { RESET_NAME, RESET_REGISTRY_KEY, RESTART_SUFFIX, stepExports, WIRE_NAME } from './testResets.ts';
 
 type Node = { type: string; [key: string]: unknown };
 
@@ -238,7 +238,11 @@ export function calledByName(key: string, code: string): CalledByName {
   const auto = [...storeBindings.filter((name) => !named?.has(name)), ...autoResets];
   const wires = packaged ? [] : [...exported.keys()].filter((name) => WIRE_NAME.test(name) && !named?.has(name));
   for (const name of wires) {
-    if (requiresArgument(functionOf(declared.get(exported.get(name)!), declared, name))) {
+    const local = exported.get(name)!;
+    if (local !== name || declared.get(local)?.type !== 'FunctionDeclaration') {
+      throw new Error(`${key} exports ${name}, a wiring, other than as \`export function ${name}()\`: declare it so, as lib/architecture.test.ts reads wirings (testResets.ts wiringExports)`);
+    }
+    if (requiresArgument(functionOf(declared.get(local), declared, name))) {
       throw new Error(`${key} exports ${name}, a wiring the test reset registry installs before every test with no argument: take none`);
     }
   }
@@ -263,7 +267,8 @@ export function registration(key: string, code: string): string | null {
     : `\n;globalThis[Symbol.for(${JSON.stringify(RESET_REGISTRY_KEY)})]?.settled();\n`;
   const { auto, passed, stores, owners, wires } = calledByName(key, code);
   if (passed.size === 0 && stores.size === 0) return settled;
-  const members = [...stores, ...passed].map(([name, local]) => `${JSON.stringify(name)}: ${local}`).join(', ');
+  const restarts = [...stores.keys()].map((name) => [`${name}${RESTART_SUFFIX}`, `${name}.restart`] as const);
+  const members = [...stores, ...restarts, ...passed].map(([name, local]) => `${JSON.stringify(name)}: ${local}`).join(', ');
   const owning = owners.length === 0 && wires.length === 0 ? '' : `, [${owners.join(', ')}]`;
   const wiring = wires.length === 0 ? '' : `, ${JSON.stringify(wires)}`;
   const lifetimeError = JSON.stringify(`${key} uses a store's lifetime at module load; the first reset releases what it holds and module code never runs again. Acquire on first use or in a startup function, and keep permanent load-time wiring off store.lifetime`);

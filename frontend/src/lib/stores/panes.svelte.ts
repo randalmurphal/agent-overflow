@@ -97,12 +97,12 @@ const persistenceHandler = store.value<(() => void) | null>(() => null);
 // source pane. Kept as a registration hook (not direct imports) so
 // panes.svelte.ts never depends on companion stores — the dependency runs one
 // way only (companion stores read the pane registry, never the reverse).
-const paneDestroyedObservers = store.value<readonly ((paneId: string) => void)[]>(() => []);
-const paneThreadMountedObservers = store.value<readonly ((paneId: string, threadId: string) => void)[]>(() => []);
+const paneDestroyedObservers = store.registryCell<readonly ((paneId: string) => void)[]>(() => []);
+const paneThreadMountedObservers = store.registryCell<readonly ((paneId: string, threadId: string) => void)[]>(() => []);
 // Notified when a thread open replaces a tool pane in place
 // (`focusedOpenTargetPane`, `mountThreadForToolPane`). toolPanes.svelte.ts registers here, for the same
 // one-way dependency reason as the destroyed observers above.
-const toolPaneReplacedObservers = store.value<readonly ((paneId: string, kind: ToolPaneKind) => void)[]>(() => []);
+const toolPaneReplacedObservers = store.registryCell<readonly ((paneId: string, kind: ToolPaneKind) => void)[]>(() => []);
 
 onThreadOwnershipChanged((id) => {
   for (const pane of registry.current.values()) if (pane.threadId === id) void pane.refreshOwnership();

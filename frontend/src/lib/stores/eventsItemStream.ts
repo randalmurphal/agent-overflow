@@ -51,7 +51,7 @@ export function snapAllTimelinesToReceived(): void {
 
 // Owns the event queue, the revert cuts, the flush timers and their handles.
 const store = createStore();
-const itemUpsertSubscribers = store.collection(new Set<(item: Item) => void>());
+const itemUpsertSubscribers = store.registry(new Set<(item: Item) => void>());
 const ITEM_EVENT_FLUSH_MAX_DELAY_MS = 50;
 export const ITEM_EVENT_FLUSH_MAX_EVENTS = 500;
 const ITEM_EVENT_QUEUE_FORCE_FLUSH_EVENTS = 2_000;

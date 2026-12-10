@@ -220,9 +220,13 @@ unowned state. A registration one module makes into another (a listener,
 observer, source or bridge) is its `wire…` export over `store.wiring`:
 `stores/wireAppStores.ts` installs every startup store's at boot, and a
 module outside the startup graph (a lazy chunk, or a component module the
-stores layer cannot import) installs its own as it loads. A reset releases it and the test registry installs it again, so a
-test sees the app's boot wiring; `src/lib/architecture.test.ts` checks
-which modules go where. A legacy export named `reset…ForTest` or `clear…ForTest` that
+stores layer cannot import) installs its own as it loads. A module that
+takes registrations holds them in `store.registry` / `store.registryCell`,
+each released by its owner. The reset between tests releases the wiring,
+clears the registries and installs the wiring again, so a test sees the
+app's boot wiring; a mid-test restart of some modules (`store.restart`,
+`resetRegistry.resetModules`) keeps both. `src/lib/architecture.test.ts`
+checks which modules go where. A legacy export named `reset…ForTest` or `clear…ForTest` that
 takes no argument still runs by name; `src/test/config/testResets.ts` owns
 the order and the steps that take arguments. Tests read
 repository files through imports (`?raw`, JSON, `import.meta.glob`), never

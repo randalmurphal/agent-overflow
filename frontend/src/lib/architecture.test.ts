@@ -26,6 +26,7 @@ import browserCompanionActions from '../../../internal/app/app_browser_companion
 import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
 import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
+import { wiringExports } from '../test/config/testResets';
 import { NUMBERED_KINDS } from './stores/browserActionWire';
 
 // What this suite scans (test/sourceScan.ts).
@@ -1864,9 +1865,11 @@ describe('architecture', () => {
   const staticGraphs = new Map<string, StaticGraph>();
 
   /** The modules `entryFile`'s static, non-type imports reach, each with
-   * the chain that reached it first, and the packages they import. */
-  function staticGraph(entryFile: string): StaticGraph {
-    const known = staticGraphs.get(entryFile);
+   * the chain that reached it first, and the packages they import. The
+   * module `without` names is not entered. */
+  function staticGraph(entryFile: string, without?: string): StaticGraph {
+    const cacheKey = `${entryFile}\u0000${without ?? ''}`;
+    const known = staticGraphs.get(cacheKey);
     if (known) return known;
     const entry = sources.find((source) => source.file === entryFile);
     expect(entry, `${entryFile} is where the walk starts`).toBeDefined();
@@ -1884,7 +1887,7 @@ describe('architecture', () => {
           continue;
         }
         for (const target of sourcesByModule.get(local) ?? []) {
-          if (reachedFrom.has(target.path)) continue;
+          if (reachedFrom.has(target.path) || target.path === without) continue;
           reachedFrom.set(target.path, source.path);
           queue.push(target);
         }
@@ -1899,7 +1902,7 @@ describe('architecture', () => {
       },
       packages,
     };
-    staticGraphs.set(entryFile, graph);
+    staticGraphs.set(cacheKey, graph);
     return graph;
   }
 
@@ -1996,10 +1999,12 @@ describe('architecture', () => {
   // (utils/store.svelte.ts `store.wiring`). The startup graph's stores are
   // wired by the composition root, never as they load; a module outside it
   // (a lazy chunk), or one the stores layer cannot import, wires itself as it
-  // loads, and the root never names it.
+  // loads, and the root never names it. The startup graph is read without
+  // the root, whose imports would otherwise make any store it names eager.
   it('wires every startup store through wireAppStores, and lets only the rest wire themselves', () => {
-    const graph = staticGraph(APP_ENTRY);
     const ROOT = 'lib/stores/wireAppStores.ts';
+    expect(staticGraph(APP_ENTRY).reached(ROOT), 'main.ts reaches the root').toBe(true);
+    const graph = staticGraph(APP_ENTRY, ROOT);
     const root = SCANNED.text(sources.find((source) => source.path === ROOT)!.file);
     const wiredByRoot = new Set([...root.matchAll(/^ {2}(wire[A-Z]\w*),$/gm)].map((match) => match[1]!));
     const offenders: string[] = [];
@@ -2007,7 +2012,9 @@ describe('architecture', () => {
     for (const source of sources) {
       if (source.path === ROOT) continue;
       const text = SCANNED.text(source.file);
-      for (const [, name] of text.matchAll(/^\s*export function (wire[A-Z]\w*)\(/gm)) {
+      const { declared, other } = wiringExports(text);
+      for (const name of other) offenders.push(`${source.path}: ${name} is exported other than as \`export function ${name}()\`, which the test transform refuses`);
+      for (const name of declared) {
         wirings += 1;
         const selfWired = new RegExp(`^\\s*${name}\\(\\);$`, 'm').test(text);
         const startupStore = source.inStores && graph.reached(source.path);
@@ -2020,8 +2027,21 @@ describe('architecture', () => {
     // Without these the rule would pass over a scan that found nothing.
     expect(wirings, 'the scan finds the wirings').toBeGreaterThan(40);
     expect(wiredByRoot.size, 'the scan reads the root').toBeGreaterThan(30);
-    expect(graph.reached(ROOT), 'main.ts reaches the root').toBe(true);
     expect(offenders).toEqual([]);
+  });
+
+  it('reads a wiring in every export form', () => {
+    expect(wiringExports([
+      'export function wireA(): () => void { return wiring(); }',
+      '\texport async function wireB() {}',
+      'export const wireC = () => wiring();',
+      'export let wireD = wiring;',
+      'function wireE() {}',
+      'export { wireE, other as wireF, wireG as renamed };',
+      "export { wireH } from './elsewhere';",
+      'export function wirePerson(person) {}',
+      'export function wireless() {}',
+    ].join('\n'))).toEqual({ declared: ['wireA', 'wireB', 'wirePerson'], other: ['wireC', 'wireD', 'wireE', 'wireF'] });
   });
 
   // The Workflows pane is the dynamic import in ToolPane.svelte. Surfaces

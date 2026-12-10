@@ -12,9 +12,9 @@ export type GitDialogKind = 'commit' | 'createPR';
 type Unsubscribe = () => void;
 
 const store = createStore();
-const pickerToggleListeners = store.collection(new Set<() => void>());
-const gitDialogListeners = store.collection(new Set<(paneId: string, dialog: GitDialogKind) => void>());
-const paneRevealListeners = store.collection(new Set<(paneId: string) => void>());
+const pickerToggleListeners = store.registry(new Set<() => void>());
+const gitDialogListeners = store.registry(new Set<(paneId: string, dialog: GitDialogKind) => void>());
+const paneRevealListeners = store.registry(new Set<(paneId: string) => void>());
 
 function listen<L>(listeners: Set<L>, listener: L): Unsubscribe {
   listeners.add(listener);

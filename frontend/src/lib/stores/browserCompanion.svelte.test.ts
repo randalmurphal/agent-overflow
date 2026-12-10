@@ -32,6 +32,7 @@ import { browserCompanionState, browserStateThreadsForTest } from './browserComp
 import { refreshWatchedThreads, registerWatchedThreadSource } from './watchedThreads';
 import { installDiagnosticsCapture } from '../../test/helpers/diagnostics';
 import { DisconnectedError } from '../transport/wsClient';
+import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
 
 const page = (url: string, title: string) => ({ id: 'page-1', url, title, canGoBack: false, canGoForward: false });
 
@@ -177,6 +178,22 @@ describe('browser companion state routing', () => {
       applyBrowserCompanionState({ kind: 'state', threadId: 'thread-browser', pages: [] });
       expect(companionForSource('main', 'browser')).toBeNull();
     });
+  });
+
+  // The pane still shows the thread, so the watched set never loses it: a
+  // restart of a sidebar store alone keeps the pane registry's wiring.
+  it('keeps a shown thread\'s state through a restart of the projects store alone', async () => {
+    applyBrowserCompanionState({
+      kind: 'state',
+      threadId: 'thread-browser',
+      activePageId: 'page-1',
+      visible: true,
+      pages: [page('file:///repo/demo.html', 'Demo')],
+    });
+    expect(browserStateThreadsForTest()).toEqual(['thread-browser']);
+    await restartSidebarStores('projects');
+    expect(browserStateThreadsForTest()).toEqual(['thread-browser']);
+    expect(browserThreadState('thread-browser')?.activePageId).toBe('page-1');
   });
 
   it('ignores pages owned by an unmounted thread', () => {

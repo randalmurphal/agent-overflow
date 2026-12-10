@@ -7,7 +7,7 @@ import { createStore } from '../utils/store.svelte';
 
 // threadWakes.svelte.ts subscribes through its wiring.
 const store = createStore();
-const observers = store.value<readonly ((threadId: string) => void)[]>(() => []);
+const observers = store.registryCell<readonly ((threadId: string) => void)[]>(() => []);
 
 /** Run `observer` with the thread id each time a standing agent ends. */
 export function onStandingAgentEnded(observer: (threadId: string) => void): () => void {

@@ -11,7 +11,7 @@ import { focusedToolKind, toggleTool } from './toolPanes.svelte';
 import { createStore } from '../utils/store.svelte';
 
 const store = createStore();
-const backHandler = store.value<(() => boolean) | null>(() => null);
+const backHandler = store.registryCell<(() => boolean) | null>(() => null);
 
 /**
  * The pane's "step back to the list". Returns whether it stepped. The

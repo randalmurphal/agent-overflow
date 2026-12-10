@@ -18,7 +18,7 @@ export type WarmTerminalPredicate = (warm: WarmTerminalMatch) => boolean;
 // The warm pool (components/terminal/terminalWarmPool.ts) parks detached
 // xterms and installs its evictor when its lazy chunk loads; before then
 // nothing is parked, so an eviction has nothing to do.
-const warmEvictor = store.value<((match: WarmTerminalPredicate) => void) | null>(() => null);
+const warmEvictor = store.registryCell<((match: WarmTerminalPredicate) => void) | null>(() => null);
 
 /** Installed by the warm pool's wiring; the release uninstalls it while it is still this one. */
 export function setWarmTerminalEvictor(evict: (match: WarmTerminalPredicate) => void): () => void {

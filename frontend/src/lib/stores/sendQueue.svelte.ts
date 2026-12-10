@@ -219,7 +219,7 @@ export function isRegisteringQueueItem(threadId: string | null | undefined): boo
 // thread's status never falls between the two. threadStatuses listens;
 // this module stays a leaf. threadStatuses subscribes through its wiring.
 type SendsPendingAnswerListener = (threadId: string, answer: SendsPendingAnswer, backend: BackendKey) => void;
-const sendsPendingAnswerListeners = store.collection(new Set<SendsPendingAnswerListener>());
+const sendsPendingAnswerListeners = store.registry(new Set<SendsPendingAnswerListener>());
 export function onRegistrationSendsPending(listener: SendsPendingAnswerListener): () => void {
   sendsPendingAnswerListeners.add(listener);
   return () => {

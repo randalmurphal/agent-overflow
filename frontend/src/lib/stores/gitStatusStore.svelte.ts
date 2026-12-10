@@ -287,7 +287,7 @@ export interface GitStatusPaneBridge {
   reportWorkspaceError(workspaceKey: string, message: string, err?: unknown): void;
 }
 
-const paneBridge = store.value<GitStatusPaneBridge | null>(() => null);
+const paneBridge = store.registryCell<GitStatusPaneBridge | null>(() => null);
 
 /** Arms the pane bridge; the release disarms it while it is still this one. */
 export function setGitStatusPaneBridge(bridge: GitStatusPaneBridge): () => void {
