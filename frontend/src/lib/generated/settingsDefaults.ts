@@ -61,7 +61,7 @@ export const SETTINGS_DEFAULTS = {
   paneDensity: "compact",
   chatFullWidth: false,
   separateSidebarZoom: false,
-  activityRunDefault: "collapsed",
+  activityRunLiveDefault: "expanded",
   activityRunWindowRows: 30,
   textGenerationProvider: "codex",
   textGenerationModel: "",
@@ -126,7 +126,7 @@ export const SETTINGS_DEFAULTS = {
 
 // Frontend-owned preferences. Backend persistence remains a migration/notification mirror.
 export const FRONTEND_SETTINGS_KEYS = [
-  "activityRunDefault",
+  "activityRunLiveDefault",
   "activityRunWindowRows",
   "agyHiddenModels",
   "autoPinNewThreads",
@@ -176,7 +176,7 @@ export const FRONTEND_SETTINGS_KEYS = [
 
 // Keys mirrored to each connection's device-scoped backend bucket.
 export const FRONTEND_DEVICE_SETTINGS_KEYS = [
-  "activityRunDefault",
+  "activityRunLiveDefault",
   "activityRunWindowRows",
   "chatFullWidth",
   "collapseDiffPreviews",
@@ -257,7 +257,7 @@ export const TEXT_GENERATION_DEFAULT_FAMILIES: Readonly<Record<string, string>> 
 
 export const FRONTEND_SETTING_OPTIONS: Partial<Record<keyof Settings, readonly string[]>> = {
   "accountAutoSwitchStrategy": ["account-order","soonest-reset"],
-  "activityRunDefault": ["collapsed","expanded"],
+  "activityRunLiveDefault": ["collapsed","expanded"],
   "claudeOwnMemoryOff": ["agentOverflowMemory","always","never"],
   "codexOwnMemoryOff": ["agentOverflowMemory","always","never"],
   "defaultThreadEnvMode": ["local","worktree"],

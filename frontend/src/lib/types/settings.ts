@@ -580,7 +580,7 @@ export interface Settings {
   chatFullWidth: boolean;
   /** Ctrl+wheel zooms the sidebar and the panes apart; off, one zoom drives both. */
   separateSidebarZoom: boolean;
-  activityRunDefault: ActivityRunDefaultMode;
+  activityRunLiveDefault: ActivityRunDefaultMode;
   activityRunWindowRows: number;
   /**
    * Text generation: which CLI writes commit messages / PR bodies /

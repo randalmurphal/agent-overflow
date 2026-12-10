@@ -33,6 +33,7 @@ import * as path from 'node:path';
 import type { Locator, Page } from '@playwright/test';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import { test, expect } from './fixtures.js';
+import { expandActivityRunsUntil } from './activity-run-helpers.js';
 import {
   RESULT_LINE,
   advance,
@@ -228,7 +229,6 @@ test('every stop of a background agent is a card at its own position, and a resu
   let harness: HarnessApp | undefined;
   try {
     harness = await launchHarness({ dataDir });
-    await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
     await harness.rpc('HarnessSetScenario', { scenario });
     const threadId = await seedAgentThread(harness, 'parked-reports-app', 'Parked reports');
     await harness.open(page);
@@ -369,7 +369,10 @@ test('every stop of a background agent is a card at its own position, and a resu
     expect(rows(await listItems(harness, threadId))).toEqual(before);
     await harness.open(page);
     await page.getByTestId('thread-row').filter({ hasText: 'Parked reports' }).click();
-    await expect.poll(() => cardAnchors(mainTimeline(page))).toEqual(anchors);
+    await expandActivityRunsUntil(
+      mainTimeline(page),
+      async () => { expect(await cardAnchors(mainTimeline(page))).toEqual(anchors); },
+    );
     await expect(mainTimeline(page).getByTestId('subagent-group').nth(1).getByTestId('subagent-group-parked-status'))
       .toHaveText('Reported again, waiting on 1 background command');
   } finally {

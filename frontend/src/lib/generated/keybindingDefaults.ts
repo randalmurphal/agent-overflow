@@ -318,6 +318,13 @@ export const KEYBINDING_DEFAULTS: readonly KeybindingRule[] = [
     "defaultKey": "mod+9"
   },
   {
+    "key": "mod+g",
+    "command": "thread.jump.group",
+    "when": "!terminalFocus \u0026\u0026 !paletteOpen \u0026\u0026 !anyModalOpen",
+    "defaultId": "thread.jump.group",
+    "defaultKey": "mod+g"
+  },
+  {
     "key": "mod+shift+?",
     "command": "help.keybindings",
     "defaultId": "help.keybindings",

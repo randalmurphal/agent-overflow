@@ -77,6 +77,26 @@ describe('settings store', () => {
       expect(getSettings().claudeEnabled).toBe(true);
     });
 
+    it('drops retired activityRunDefault from pre-upgrade storage and seeds activityRunLiveDefault as expanded', async () => {
+      localStorage.setItem(
+        'agent-overflow:frontend:preferences',
+        JSON.stringify({ activityRunDefault: 'collapsed', fontSize: 15 }),
+      );
+      window.dispatchEvent(
+        new StorageEvent('storage', { key: 'agent-overflow:frontend:preferences', storageArea: localStorage }),
+      );
+      setBindingMock('GetSettings', async () => ({
+        ...FULL_SETTINGS,
+        activityRunDefault: 'collapsed',
+      } as Partial<Settings>));
+      await loadSettings();
+      expect(getSettings().activityRunLiveDefault).toBe('expanded');
+      expect(getSettings().fontSize).toBe(15);
+      const stored = JSON.parse(localStorage.getItem('agent-overflow:frontend:preferences') ?? '{}');
+      expect(stored).not.toHaveProperty('activityRunDefault');
+      expect(stored.activityRunLiveDefault).toBe('expanded');
+    });
+
     it('does nothing when GetSettings returns null', async () => {
       setBindingMock('GetSettings', async () => null);
       const before = getSettings();

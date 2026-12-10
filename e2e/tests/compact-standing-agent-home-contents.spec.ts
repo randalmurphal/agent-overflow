@@ -22,9 +22,6 @@ import { openRunsFor } from './standing-agent-wake-helpers.js';
 
 test('compact: the agent session and the worker first message fit the phone', async ({ harness, page }) => {
   test.setTimeout(240_000);
-  // Settings outlive a test in the worker. Collapsed runs keep the agent's
-  // earlier prose inside the timeline's window on the phone.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'collapsed' });
   const run = await runHomeContents(harness, 'claude', 'compact-home-contents');
 
   await harness.open(page);

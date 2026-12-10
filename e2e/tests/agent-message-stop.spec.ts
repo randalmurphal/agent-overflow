@@ -12,14 +12,10 @@ import { DatabaseSync } from 'node:sqlite';
 import type { Locator, Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 import type { HarnessApp } from '../src/harness.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { captureAgentMessageInView } from './wake-rows-helpers.js';
 import { timelineOf } from './timeline-follow-helpers.js';
 import { awaitGate, awaitToolAnswer, setScenario, threadToolsScenario, type TurnStep } from './thread-tools-helpers.js';
-
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
 
 const openThread = async (page: Page, title: string) => {
   await page.getByTestId('thread-row-title').filter({ hasText: title }).first().click();
@@ -105,6 +101,7 @@ for (const provider of ['claude', 'codex'] as const) {
     await harness.open(page);
     await openThread(page, 'Stop target');
     const request = agentRow(page, 'request');
+    await expandActivityRunsFor(page, request);
     await expect(request).toHaveCount(1);
     await stopButton(page).click();
     await expect(stopButton(page)).toHaveCount(0, { timeout: 30_000 });
@@ -116,6 +113,7 @@ for (const provider of ['claude', 'codex'] as const) {
 
     await openThread(page, 'Stop sender');
     const wake = agentRow(page, 'interrupted');
+    await expandActivityRunsFor(page, wake, { timeout: 60_000 });
     await expect(wake).toHaveCount(1, { timeout: 60_000 });
     await expect(wake.getByTestId('agent-message-sender')).toHaveText('Stop target');
     const body = await expand(wake);

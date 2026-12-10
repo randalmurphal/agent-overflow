@@ -258,7 +258,7 @@ func emitFrontendConstraints(b *strings.Builder) {
 	options := map[string]map[string]struct{}{
 		"timestampFormat": allowedTimestampFormats, "sansFont": allowedFonts,
 		"monoFont": allowedFonts, "defaultThreadEnvMode": allowedThreadEnvModes,
-		"paneDensity": allowedPaneDensities, "activityRunDefault": allowedActivityRunDefaults,
+		"paneDensity": allowedPaneDensities, "activityRunLiveDefault": allowedActivityRunLiveDefaults,
 		"notifyQuietWhen": allowedNotifyQuietWhen, "projectSortMode": allowedProjectSortModes,
 		"usagePeriod":               allowedUsagePeriods,
 		"accountAutoSwitchStrategy": allowedAccountAutoSwitchStrategies,

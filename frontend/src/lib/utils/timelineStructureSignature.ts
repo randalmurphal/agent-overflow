@@ -84,7 +84,7 @@ const signatureByNode = new WeakMap<TimelineNode, string>();
  * run that was captured OPEN (the tail run at the switch-away after a
  * turn, held open by `openedLive`) resolve exactly on the reopen that
  * renders it closed: the registry's hold dies with the mount, the run
- * comes back at the thread default, and the key any earlier closed run in
+ * comes back collapsed, and the key any earlier closed run in
  * the same bucket measured under answers for it.
  */
 export const CLOSED_ACTIVITY_RUN_SIGNATURE = 'A:c';

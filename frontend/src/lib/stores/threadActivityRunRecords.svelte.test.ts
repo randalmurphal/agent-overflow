@@ -33,7 +33,7 @@ function fixture(initial: Item[] = [], bounds = { oldest: null, newest: null } a
   const runs = createThreadActivityRuns({
     activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
     selection: () => selection ?? {},
-    defaultCollapsed: () => false,
+    openLive: () => true,
     windowRows: () => 30,
     windowVerified: () => true,
     scrollController: () => null,

@@ -39,7 +39,33 @@ the row. Collapsed, it carries its members' bubbled dot.
   loses its pin; leaving does not restore a pin it held before it
   joined. Auto-pin on first send never fires for a thread that is
   already in a group. A member's pin is never a numbered jump target;
-  jumps count top-level front-burner threads only.
+  plain `Mod+1..9` jumps count top-level front-burner threads only.
+- **Hold-`Mod` + `G` group jumping.** While holding `Mod`, tapping `G`
+  (`thread.jump.group`, `editableReachable`, gated on
+  `!terminalFocus && !paletteOpen && !anyModalOpen`) temporarily flips
+  the active `Mod`-hold `1..9` targets without changing plain
+  `Mod+1..9`:
+  - From a grouped thread, `1..9` pills target that group's threads in
+    sidebar order (up to 9). Tapping `G` again while still holding `Mod`
+    flips `1..9` to all visible non-empty groups (when another visible
+    group exists), and tapping `G` once more returns to top-level
+    front-burner pins.
+  - From an ungrouped thread, `1..9` pills target visible non-empty
+    groups. Pressing `1..9` opens that group's top thread in sidebar
+    order and switches the active pills to that group's threads so
+    another digit jumps straight to a specific member.
+  - Releasing `Mod`, pressing `Esc`, or losing window focus resets back
+    to top-level front-burner pins immediately; `Esc` cancels group-jump
+    mode without triggering `thread.interrupt`.
+  - When no jumpable groups exist, `Mod+G` is a no-op.
+  - When the sidebar is collapsed, a group is collapsed with hidden
+    members, a group's members are truncated behind "Show N More", the
+    group's project is collapsed, or compact layout is on the thread
+    screen, a transient overlay (`GroupJumpOverlay.svelte`) shows the
+    full `1..9` target list from `sidebarListing.ts` so pills and jump
+    targets always match 1:1. Target visibility checks DOM presence
+    rather than scroll viewport clipping, matching plain `Mod+1..9` pin
+    pills.
 - **Collapsed group.** Shows a member count and one status dot: the
   bubbled status of its members, so an unread member lights it and it
   goes dark once every member is read and idle (ruling 2026-10-16,
@@ -315,6 +341,14 @@ Names are trimmed and non-empty; a blank rename is rejected.
   inside a group (which inherits the group) starts unpinned; the
   first-send pre-check inherits the same guard. No backend path
   auto-pins.
+- Group jumping lives in `stores/keyboardModifiers.svelte.ts` (hold
+  lifecycle, mode cycle, label maps, `Esc` dismissal) fed by
+  `components/sidebar/sidebarListing.ts#readSidebarGroupJumpSnapshot`
+  (single store projection shared with the sidebar). `ThreadRow` and
+  `ThreadGroupRow` render inline pills when targets are visible in the
+  sidebar DOM; `components/sidebar/GroupJumpOverlay.svelte` renders the
+  transient HUD when any target is hidden by a collapsed sidebar,
+  collapsed group, preview cut, or collapsed project.
 
 ## Verification
 

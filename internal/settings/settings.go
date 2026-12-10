@@ -392,12 +392,13 @@ type Settings struct {
 	// apart. Off, one zoom value drives both.
 	SeparateSidebarZoom bool `json:"separateSidebarZoom"`
 
-	// ActivityRunDefault is the starting state for a run of consecutive
-	// tool/thinking rows in the transcript. One of {"expanded",
-	// "collapsed"}. Applies to every run the user has not explicitly
-	// toggled, including the live one -- with "collapsed" a streaming run
-	// shows as a chip with counts ticking until opened.
-	ActivityRunDefault string `json:"activityRunDefault"`
+	// ActivityRunLiveDefault controls whether live/tail activity runs (tool calls,
+	// thinking, agent messages, notifications) open automatically while working.
+	// One of {"expanded", "collapsed"}. "expanded" (default) opens the live/tail
+	// run while working and auto-collapses it once scrolled off, while historical
+	// runs start collapsed. "collapsed" keeps every run collapsed by default,
+	// including live/streaming runs, until the user opens it.
+	ActivityRunLiveDefault string `json:"activityRunLiveDefault"`
 
 	// ActivityRunWindowRows is how many of a run's newest rows stay mounted.
 	// Sized to overfill the run's height cap so its tail always has content
@@ -741,10 +742,10 @@ var DefaultSettings = Settings{
 	DefaultThreadEnvMode:   "local",
 	WorktreeBranchPrefix:   "ao-",
 	PaneDensity:            "compact",
-	// Collapsed keeps long tool/thinking runs out of the way until the
-	// user opens them.
-	ActivityRunDefault:    "collapsed",
-	ActivityRunWindowRows: DefaultActivityRunWindowRows,
+	// Expanded opens the live activity run while working and auto-collapses
+	// it once scrolled off, while historical runs start collapsed.
+	ActivityRunLiveDefault: "expanded",
+	ActivityRunWindowRows:  DefaultActivityRunWindowRows,
 	// Not zero-valued: AO always exports a ceiling (claudesession.go), so
 	// an absent key has to read as the default rather than as "none".
 	ClaudeMaxCommandTimeoutHours: DefaultClaudeMaxCommandTimeoutHours,
@@ -1398,6 +1399,11 @@ func retiredSettingsFieldNames() map[string]struct{} {
 		"notifyMuteWhenThreadVisible": {},
 		// Replaced by automatic CLI-config host discovery (gh/glab).
 		"gitlabSelfHostedHosts": {},
+		// Replaced by `activityRunLiveDefault`: the old key's "collapsed" value
+		// meant what the new key calls "expanded" (live open, history collapsed),
+		// so retiring it keeps upgrading installs and older paired computers on
+		// their expected defaults.
+		"activityRunDefault": {},
 	}
 }
 

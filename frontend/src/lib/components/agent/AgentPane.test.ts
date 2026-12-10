@@ -32,6 +32,7 @@ import {
 import { makePanelContext, type PanelContext } from '../../stores/panelContext.svelte';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
+import { updateSetting } from '../../stores/settings.svelte';
 import type { Item } from '../../types/models';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 
@@ -106,10 +107,6 @@ describe('<AgentPane>', () => {
   });
 
   it('renders only the scoped subtree, thinking and intermediate text included', async () => {
-    // The tool row's text is inside an activity run, which the shipped
-    // default collapses — this case is about what the scope RENDERS.
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
-    await loadSettings();
     const { ctx } = await setup([
       launchItem(),
       makeItem({ id: 'top-text', itemIndex: 1, threadId: THREAD_ID, summary: 'main thread prose' }),
@@ -123,6 +120,7 @@ describe('<AgentPane>', () => {
 
     const timeline = getByTestId('agent-pane-timeline');
     expect(timeline.textContent).toContain('intermediate note');
+    await fireEvent.click(getByTestId('activity-run-header'));
     expect(timeline.textContent).toContain('ls');
     // The main thread's own rows never leak into the scope.
     expect(queryByText('main thread prose')).toBeNull();
@@ -132,6 +130,32 @@ describe('<AgentPane>', () => {
     expect(getByTestId('agent-pane-model').textContent?.trim()).toBe('Sonnet 4.6');
     // The header carries the launch's own one-line task.
     expect(getByTestId('agent-pane-description').textContent?.trim()).toBe('Explore the parser');
+  });
+
+  it('reactively toggles live runs in the scoped timeline when activityRunLiveDefault changes', async () => {
+    setBindingMock('UpdateSettings', async (patch: unknown) => makeSettings(patch as Parameters<typeof makeSettings>[0]));
+    const { ctx } = await setup([
+      launchItem(),
+      makeItem({ id: 'child-tool', itemIndex: 2, threadId: THREAD_ID, parentId: 'launch-1', kind: 'tool_call', toolName: 'Bash', status: 'running', summary: 'ls' }),
+    ]);
+    openAgentCompanion('main', THREAD_ID, 'launch-1', 'Explore');
+
+    const { getByTestId, queryByTestId } = await renderAgent({ props: { ctx } });
+
+    expect(getByTestId('activity-run').dataset.collapsed).toBe('false');
+    expect(getByTestId('activity-run-clip')).toBeInTheDocument();
+
+    await updateSetting('activityRunLiveDefault', 'collapsed');
+    await tick();
+
+    expect(getByTestId('activity-run').dataset.collapsed).toBe('true');
+    expect(queryByTestId('activity-run-clip')).toBeNull();
+
+    await updateSetting('activityRunLiveDefault', 'expanded');
+    await tick();
+
+    expect(getByTestId('activity-run').dataset.collapsed).toBe('false');
+    expect(getByTestId('activity-run-clip')).toBeInTheDocument();
   });
 
   it('hides the root breadcrumb entry at depth one (closing the pane is "back to main")', async () => {
@@ -433,8 +457,6 @@ describe('<AgentPane>', () => {
   });
 
   it('renders the resumed round’s rows, which are parented to the root', async () => {
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
-    await loadSettings();
     const { ctx } = await setup([
       launchItem({ status: 'running', isBackground: true }),
       makeItem({ id: 'child-1', itemIndex: 1, threadId: THREAD_ID, parentId: 'launch-1', summary: 'round one work' }),

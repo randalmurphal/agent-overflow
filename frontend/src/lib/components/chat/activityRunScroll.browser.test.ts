@@ -19,6 +19,7 @@ import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
+  expandActivityRuns,
   mountTimeline,
   setupTimelineHarness,
   userScrollTo,
@@ -107,6 +108,7 @@ describe('activity run — prepend compensation', () => {
   // fit under the cap, which never scrolls and shows its boundary outright.
   it('holds the reading position when an earlier chunk mounts', async () => {
     const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
     const runs = scrollEl.querySelectorAll('[data-testid="activity-run"]');
     expect(runs).toHaveLength(2);
     const clip = runs[0].querySelector('[data-testid="activity-run-clip"]') as HTMLElement;
@@ -160,6 +162,7 @@ describe('activity run — prepend compensation', () => {
 
   it('reopens a collapsed run on its newest row', async () => {
     const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
     const run = scrollEl.querySelectorAll('[data-testid="activity-run"]')[0] as HTMLElement;
     const clip = run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement;
 
@@ -187,33 +190,6 @@ describe('activity run — prepend compensation', () => {
       .toBeLessThanOrEqual(DRIFT_PX);
   });
 
-  it('reopens on its newest row after the header collapses every run', async () => {
-    // The header's bulk control, not the rail: it flips the THREAD's default
-    // rather than one run's override, and every mounted run reopens at once
-    // from a single flush. That is the path the reader actually uses.
-    const { pane, scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
-    const run = scrollEl.querySelectorAll('[data-testid="activity-run"]')[0] as HTMLElement;
-    expect((run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement).scrollHeight)
-      .toBeGreaterThan(
-        (run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement).clientHeight,
-      );
-
-    pane.activityRuns.setAllCollapsed(true);
-    await tick();
-    await raf();
-    expect(run.querySelector('[data-testid="activity-run-clip"]')).toBeNull();
-
-    pane.activityRuns.setAllCollapsed(false);
-    await tick();
-    await raf();
-    await raf();
-
-    const reopened = run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement;
-    expect(reopened.scrollHeight).toBeGreaterThan(reopened.clientHeight);
-    expect(reopened.scrollHeight - reopened.scrollTop - reopened.clientHeight)
-      .toBeLessThanOrEqual(DRIFT_PX);
-  });
-
   it('stays on the newest row as the run grows under it', async () => {
     // The position write happens once, when the clip mounts — but the rows
     // inside are not done then: payload bodies resolve, spans land, a leased
@@ -221,6 +197,7 @@ describe('activity run — prepend compensation', () => {
     // offset it was given and every one of those leaves the reader partway up
     // a run they just opened, which is what expanding several at once showed.
     const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
     const run = scrollEl.querySelectorAll('[data-testid="activity-run"]')[0] as HTMLElement;
     const clip = run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement;
     const content = clip.firstElementChild as HTMLElement;
@@ -676,6 +653,7 @@ describe('activity run — a toggle opens upward', () => {
 
   it('holds the rows below a run still across collapse and expand', async () => {
     const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
     const run = scrollEl.querySelector('[data-testid="activity-run"]') as HTMLElement;
 
     // Put the run at the top of the viewport, so the prose after it fills the
@@ -712,26 +690,24 @@ describe('activity run — a toggle opens upward', () => {
     expect(Math.abs(rowTop(scrollEl, 't0') - proseBefore)).toBeLessThanOrEqual(DRIFT_PX);
   });
 
-  it('stays pinned to the bottom through a bulk toggle, without a spring', async () => {
+  it('stays pinned to the bottom through a run toggle, without a spring', async () => {
     // Mounting settles at the bottom, which is where the spring would otherwise
     // engage: the growth reaches the controller as "content grew while sticky"
     // and it animates across the whole delta. Two frames is far inside any
     // spring — reaching the bottom that fast IS the assertion.
-    const { pane, scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
+    const run = scrollEl.querySelector('[data-testid="activity-run"]') as HTMLElement;
     const bottomGap = () => scrollEl.scrollHeight - scrollEl.scrollTop - scrollEl.clientHeight;
     expect(bottomGap()).toBeLessThanOrEqual(2);
     const heightBefore = scrollEl.scrollHeight;
 
-    pane.activityRuns.setAllCollapsed(true);
-    await tick();
-    await raf();
+    await toggleHeader(run);
     await raf();
     expect(scrollEl.scrollHeight).toBeLessThan(heightBefore);
     expect(bottomGap()).toBeLessThanOrEqual(2);
 
-    pane.activityRuns.setAllCollapsed(false);
-    await tick();
-    await raf();
+    await toggleHeader(run);
     await raf();
     expect(scrollEl.scrollHeight).toBeCloseTo(heightBefore, 0);
     expect(bottomGap()).toBeLessThanOrEqual(2);
@@ -809,11 +785,13 @@ describe('activity run — a clamped mount restore is re-applied as content meas
     // The run sits at the head of a long thread; the mount lands at the
     // bottom, far below it. It must be OUT of the rendered window for the
     // return leg to be a real remount.
-    await waitFor(() => clipOf(scrollEl) === null, 'run unmounted at the bottom');
+    await waitFor(() => scrollEl.querySelector('[data-testid="activity-run"]') === null, 'run unmounted at the bottom');
 
-    // Up to the run.
+    // Up to the run, then open it the way a reader does.
     await userScrollTo(scrollEl, 0);
-    await waitFor(() => clipOf(scrollEl) !== null, 'run mounts on the way up');
+    await waitFor(() => scrollEl.querySelector('[data-testid="activity-run"]') !== null, 'run mounts on the way up');
+    await expandActivityRuns(scrollEl);
+    await waitFor(() => clipOf(scrollEl) !== null, 'run opens on the way up');
     const clip = clipOf(scrollEl)!;
     await waitFor(() => clip.scrollHeight > clip.clientHeight, 'clip scrollable');
 
@@ -940,7 +918,9 @@ describe('activity run — the top fade covers the clip\'s sub-pixel top edge', 
     }
     const { scrollEl } = await mountTimeline(THREAD_ID, built, QUIET_BOTTOM);
     await userScrollTo(scrollEl, 0);
-    await waitFor(() => scrollEl.querySelector('[data-testid="activity-run-clip"]') !== null, 'run mounts at the top');
+    await waitFor(() => scrollEl.querySelector('[data-testid="activity-run"]') !== null, 'run mounts at the top');
+    await expandActivityRuns(scrollEl);
+    await waitFor(() => scrollEl.querySelector('[data-testid="activity-run-clip"]') !== null, 'run opens at the top');
     const clip = clipOf(scrollEl);
     const fade = fadeOf(scrollEl);
     expect(clip.querySelectorAll('[data-run-child]')).toHaveLength(1);
@@ -1144,6 +1124,7 @@ describe('activity run — a body toggle inside the clip paints once', () => {
       return { data: PAYLOAD };
     });
     const { scrollEl } = await mountTimeline(THREAD_ID, items(tailRun), QUIET_BOTTOM);
+    if (!tailRun) await expandActivityRuns(scrollEl);
     const runs = scrollEl.querySelectorAll('[data-testid="activity-run"]');
     const run = runs[runs.length - 1] as HTMLElement;
     const clip = run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement;

@@ -433,15 +433,6 @@ async function mountHeldRunFixture(
     bash('race-run-c', 103, threadId),
   );
   const { pane, scrollEl } = await mountTimeline(threadId, items, QUIET_BOTTOM);
-
-  // Bulk-collapse (the header bar's thread-level toggle). The setting's
-  // default is 'expanded', so without this a released hold resolves right
-  // back to open and the release has no fold. The retire inside
-  // setAllCollapsed does not stick on the tail run: it is still live, so
-  // it re-records its hold on the next resolve pass.
-  pane.activityRuns.setAllCollapsed(true);
-  await tick();
-  await raf();
   const held = pane.activityRuns.openedLiveRunIds();
   expect(held, 'the live run must hold itself open').toHaveLength(1);
   const heldRunId = held[0];

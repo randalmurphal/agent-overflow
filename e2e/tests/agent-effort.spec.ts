@@ -81,7 +81,6 @@ function effortReplyLine(messageId: string, text: string): string {
 const SWEEP_TASK = { task_id: 'task-bg', task_type: 'local_agent', description: 'background sweep' };
 
 test('a Claude subagent shows the effort it runs at next to its model', async ({ harness, page }, testInfo) => {
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
   await harness.rpc('HarnessSetScenario', {
     scenario: claudeTurnsScenario('claude-effort', [
       [

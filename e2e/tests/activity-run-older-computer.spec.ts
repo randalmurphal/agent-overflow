@@ -28,6 +28,7 @@ import { launchHarness, type HarnessApp } from '../src/harness.js';
 import { pairOwnDevice } from './headless-pairing-helpers.js';
 import { startTogether } from './launch-helpers.js';
 import { instrument, methodNameById, type Surfaced } from './offhost-helpers.js';
+import { expandActivityRuns, expandActivityRunsUntil } from './activity-run-helpers.js';
 import { awaitTurnCompleted, setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 import { chooseRowMenuItem } from './sidebar-sections-helpers.js';
 
@@ -46,8 +47,6 @@ test.beforeAll(async () => {
   );
   pairedIds.push([older, await pairOwnDevice(home, older, 'Old computer')]);
   pairedIds.push([current, await pairOwnDevice(home, current, 'New computer')]);
-  // Expanded, so every member of a run is a row on screen.
-  for (const app of [home, older, current]) await app.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
 });
 
 test.afterAll(async () => {
@@ -297,8 +296,13 @@ async function expectSettledShape(
   id: string,
   shape: string,
   expected: Expected,
+  layout: Layout = 'desktop',
 ): Promise<void> {
-  await expect.poll(() => timelineShape(view, id), { timeout: 30_000 }).toBe(shape);
+  await expandActivityRunsUntil(
+    chatShowing(view, id),
+    async () => { expect(await timelineShape(view, id)).toBe(shape); },
+    { compact: layout === 'compact', timeout: 30_000 },
+  );
   const seen = await historySettles(wire, id);
   // Each open reads one page, and these runs ship whole, so no members
   // read is due; one more of each allows the bounded recovery of a refused
@@ -306,6 +310,7 @@ async function expectSettledShape(
   expect(seen.pages, JSON.stringify(seen)).toBeLessThanOrEqual(2);
   expect(seen.members, JSON.stringify(seen)).toBeLessThanOrEqual(1);
   expect(seen.withField, JSON.stringify(seen)).toBe(expected.field ? seen.pages + seen.members : 0);
+  await expandActivityRuns(chatShowing(view, id), { compact: layout === 'compact' });
   expect(await timelineShape(view, id)).toBe(shape);
 }
 
@@ -334,11 +339,11 @@ for (const layout of ['desktop', 'compact'] as const) {
         const [proseMessageTool, toolProseMessage] = threads.seeded.threadIds;
         for (const [id, shape] of [[proseMessageTool, expected.proseMessageTool], [toolProseMessage, expected.toolProseMessage]] as const) {
           await openThread(view, layout, id);
-          await expectSettledShape(view, wire, id, shape, expected);
+          await expectSettledShape(view, wire, id, shape, expected, layout);
           wire.clear();
           await view.reload();
           await openThread(view, layout, id);
-          await expectSettledShape(view, wire, id, shape, expected);
+          await expectSettledShape(view, wire, id, shape, expected, layout);
           await expectNoErrorToast(view, surfaced);
         }
 
@@ -352,11 +357,11 @@ for (const layout of ['desktop', 'compact'] as const) {
           const done = awaitTurnCompleted(app, id);
           await app.send(sender, `send to ${id}`);
           await done;
-          await expectSettledShape(view, wire, id, shape, expected);
+          await expectSettledShape(view, wire, id, shape, expected, layout);
           wire.clear();
           await view.reload();
           await openThread(view, layout, id);
-          await expectSettledShape(view, wire, id, shape, expected);
+          await expectSettledShape(view, wire, id, shape, expected, layout);
           await expectNoErrorToast(view, surfaced);
         }
       } finally {
@@ -375,7 +380,6 @@ test('desktop: a computer restarted across the capability regroups the open thre
   const context = await browser.newContext({ viewport: { width: 1400, height: 1000 } });
   try {
     pairedId = await pairOwnDevice(home, restarted, 'Restarted computer');
-    await restarted.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
     const threads = await seedThreads(restarted, 'restart');
     const id = threads.seeded.threadIds[0];
     const view = await context.newPage();
@@ -394,7 +398,11 @@ test('desktop: a computer restarted across the capability regroups the open thre
       wire.clear();
       restarted = await launchHarness({ dataDir, env: expected === older ? { AO_HARNESS_OLDER_COMPUTER: '1' } : {} });
       await home.rpc('RepairBackendAddress', pairedId, `https://127.0.0.1:${restarted.bootstrap.port}`);
-      await expect.poll(() => timelineShape(view, id), { timeout: 60_000 }).toBe(expected.proseMessageTool);
+      await expandActivityRunsUntil(
+        chatShowing(view, id),
+        async () => { expect(await timelineShape(view, id)).toBe(expected.proseMessageTool); },
+        { timeout: 60_000 },
+      );
       await expectSettledShape(view, wire, id, expected.proseMessageTool, expected);
     }
     await expectNoErrorToast(view, surfaced);
