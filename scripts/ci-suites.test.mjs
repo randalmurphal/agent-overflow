@@ -242,7 +242,7 @@ test('each path that can change the affected-test selection check runs it', () =
   // inputs every file or every file of a project reads.
   const named = [...READERS.flatMap(({ changed, reader }) => [changed, reader]), ...PROJECT_INPUTS.map(({ changed }) => changed),
     ...TRIGGERS.filter(({ all }) => all).map(({ changed }) => changed)];
-  assert.ok(named.includes('../internal/stringsx/findfold_table.go'));
+  assert.ok(named.includes('../internal/notify/testdata/gate_cases.json'));
   for (const path of [...named.map(path => path.startsWith('../') ? path.slice(3) : `frontend/${path}`),
     'frontend/scripts/vitest-changed.mjs', 'frontend/scripts/vitest-changed.check.mjs', 'frontend/tsconfig.json', 'frontend/tsconfig.node.json',
     'frontend/src/test/config/rawImportsPlugin.ts', 'frontend/scripts/bundleId.ts', 'frontend/src/test/stalledPageWatchdog.ts',

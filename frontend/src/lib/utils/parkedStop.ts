@@ -1,20 +1,27 @@
 import type { Item } from '../types/models';
 import { parseJsonObject } from './parseJsonObject';
+import {
+  ITEM_STATUS_PARKED,
+  META_KEY_PARKED_COMMANDS,
+  META_KEY_PARKED_REPORT_ITEM_ID,
+  META_KEY_RUN_STARTED_AT,
+  META_KEY_RUN_WOKE,
+} from '../generated/storeConstants';
 
 // A background agent's parked stop (claude-wire.md §E6b): the
 // completion-shaped sibling, status `parked`, that a run writes when it
 // reports and stops while background commands it started still run. Its
 // card renders at the sibling like any other stop's. Stored history,
-// written once. Keep these values mirrored with internal/store/agent_stops.go;
-// mirror_pins_test.go enforces the cross-language contract. The card reads
-// no run start: its duration runs from the launch (subagentCardStatus.ts).
-export const PARKED_STOP_STATUS = 'parked';
+// written once, under internal/store/agent_stops.go's status and keys. The
+// card reads no run start: its duration runs from the launch
+// (subagentCardStatus.ts).
+export const PARKED_STOP_STATUS = ITEM_STATUS_PARKED;
 
 export const PARKED_STOP_META = {
-  commands: 'parked_commands',
-  reportItemId: 'parked_report_item_id',
-  runStartedAt: 'run_started_at',
-  runWoke: 'run_woke',
+  commands: META_KEY_PARKED_COMMANDS,
+  reportItemId: META_KEY_PARKED_REPORT_ITEM_ID,
+  runStartedAt: META_KEY_RUN_STARTED_AT,
+  runWoke: META_KEY_RUN_WOKE,
 } as const;
 
 /**

@@ -1,5 +1,7 @@
 import { getProviderDefinition, type ProviderDefinition } from '../providers/catalog';
 import type { PromptOverride, Settings } from '../types/settings';
+import type { CODEX_DISABLED_TOOL_TOGGLE_IDS } from '../generated/promptOverrideConstants';
+import { PROMPT_PLACEHOLDERS as GENERATED_PROMPT_PLACEHOLDERS } from '../generated/promptOverrideConstants';
 
 // Prompt-override / disabled-tool lookups for the System prompt and Tools
 // sections of a provider's settings page. The keys are the catalog's and
@@ -52,51 +54,33 @@ export function disabledToolsFor(
 export interface PromptPlaceholder {
   token: string;
   meaning: string;
+  /** The providers whose prompts render it. */
+  providers: readonly string[];
 }
 
 /**
  * Placeholders the backend substitutes at spawn. The list is closed
  * (anything else in `{{…}}` is left literal), so the legend is the complete
- * reference, not a sample.
- *
- * Hand-mirrored from the `Token*` constants in
- * `internal/promptoverride/promptoverride.go`, which is the authority: a
- * token added there and not here is simply unadvertised, but a token here
- * and not there renders literally into the prompt. A Go test parses this
- * array to pin the two sets together, so keep the `token: '{{X}}'`
- * literals exactly as written.
+ * reference, not a sample. Generated from `Placeholders` in
+ * `internal/promptoverride/promptoverride.go`, which is the authority.
  */
-export const PROMPT_PLACEHOLDERS: readonly PromptPlaceholder[] = [
-  { token: '{{WORKDIR}}', meaning: "The session's working directory." },
-  { token: '{{IS_GIT_REPO}}', meaning: 'Whether that directory is a git repository.' },
-  {
-    token: '{{GIT_BLOCK}}',
-    meaning: 'Branch, status and recent commits. Empty outside a repository.',
-  },
-  { token: '{{PLATFORM}}', meaning: 'Host operating system.' },
-  { token: '{{OS_VERSION}}', meaning: 'Host operating system version.' },
-  { token: '{{MODEL_NAME}}', meaning: "The session model's display name." },
-  { token: '{{MODEL_ID}}', meaning: "The session model's wire id." },
-  {
-    token: '{{MEMORY_DIR}}',
-    meaning: "Claude's per-project memory directory, created when this is used.",
-  },
-] as const;
+export const PROMPT_PLACEHOLDERS: readonly PromptPlaceholder[] = GENERATED_PROMPT_PLACEHOLDERS;
 
-// {{MEMORY_DIR}} resolves inside the Claude home, so it means nothing in a
-// Codex prompt: the renderer would substitute a path Codex has no notion of.
-// The legend advertises per provider rather than showing every token
+// {{MEMORY_DIR}} resolves inside the Claude home, so Codex does not render
+// it: the renderer would substitute a path Codex has no notion of. The
+// legend advertises per provider rather than showing every token
 // everywhere.
-const CLAUDE_ONLY_PLACEHOLDERS: ReadonlySet<string> = new Set(['{{MEMORY_DIR}}']);
-
 export function placeholdersFor(provider: string): PromptPlaceholder[] {
   const key = promptOverridesSettingsKey(provider);
   if (key === 'claudePromptOverrides') return [...PROMPT_PLACEHOLDERS];
-  return PROMPT_PLACEHOLDERS.filter((p) => !CLAUDE_ONLY_PLACEHOLDERS.has(p.token));
+  return PROMPT_PLACEHOLDERS.filter((p) => p.providers.includes('codex'));
 }
 
+/** A Codex tool toggle id the backend maps to config keys. */
+export type CodexToolToggleId = (typeof CODEX_DISABLED_TOOL_TOGGLE_IDS)[number];
+
 export interface CodexToolToggle {
-  id: string;
+  id: CodexToolToggleId;
   label: string;
   description: string;
 }
@@ -108,12 +92,10 @@ export interface CodexToolToggle {
  * apply_patch are deliberately absent (session-lobotomizing and
  * catalog-driven respectively).
  *
- * Hand-mirrored from `disabledToolConfigKeys` in
- * `internal/provider/codex/disabled_tools.go`, which is the authority: an
- * id it does not know is skipped with a log line at spawn, so a typo here
- * renders a switch that silently does nothing. A Go test parses this array
- * to pin the two id sets together, so keep the `id: 'x'` literals exactly
- * as written.
+ * The ids are `disabledToolConfigKeys` in
+ * `internal/provider/codex/disabled_tools.go`, generated as
+ * CodexToolToggleId, so an id it does not know fails the type check; the
+ * tests hold this list to every id it knows.
  */
 export const CODEX_TOOL_TOGGLES: readonly CodexToolToggle[] = [
   {

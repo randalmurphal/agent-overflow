@@ -45,8 +45,8 @@ import (
 const accessAuditLimit = 50
 
 // pairingFragmentPrefix is what the redeeming page looks for in the URL
-// fragment. Named rather than spelled twice: the frontend reads the same
-// prefix, and a mismatch is a link that silently does nothing.
+// fragment. internal/constgen generates it for the frontend, since a
+// mismatch is a link that silently does nothing.
 const pairingFragmentPrefix = "#pair="
 
 // GetAccessOverview returns the device, pairing, and audit lists in one

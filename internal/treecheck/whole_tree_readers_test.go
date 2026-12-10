@@ -29,6 +29,8 @@ var wholeTreeReaders = map[string]string{
 		"a ci.yml comment names the package",
 	"internal/eventgen/main_test.go": "a generator child reads the tree and the result is compared with the " +
 		"package's own committed output",
+	"internal/constgen/main_test.go": "a generator child reads the tree and the result is compared with the " +
+		"package's own committed output",
 	"internal/wsllauncher/build_contract_test.go": "a generator child reads the tree and the result is compared with the " +
 		"package's own committed output",
 }

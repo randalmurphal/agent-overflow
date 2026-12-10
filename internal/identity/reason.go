@@ -11,7 +11,7 @@ package identity
 // code path emits is a case the client-side presentation would carry
 // forever without ever showing it. `reason_gate_test.go` fails on a
 // constant with no code, a code with no constant, and a non-contiguous
-// ordinal.
+// ordinal. internal/constgen generates the codes for the frontend.
 //
 // ReasonNone is the zero value and means "not refused". A caller that
 // checks `if reason != ReasonNone` therefore gets the right answer from an

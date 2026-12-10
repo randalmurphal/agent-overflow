@@ -21,21 +21,19 @@
 // field that went missing; the alternative buys nothing, because a
 // backend cannot stop being a harness without restarting.
 
+import { HARNESS_FRONTEND_TIMERS, MAX_FRONTEND_TIMING_MS } from '../generated/transportConstants';
+
 let harness = false;
 let pageMarker = '';
 
 /**
  * The frontend timers a harness boot may shorten, by their
- * AO_HARNESS_TIMING names: the page rows of main_harness.go `harnessTimers`,
- * which TestFrontendTimersMatchThePage holds to this set. Each one's product
- * constant stays the default; its owner reads it through `harnessInterval`
- * when it arms.
+ * AO_HARNESS_TIMING names: the page rows of internal/boot's `harnessTimers`,
+ * generated. Each one's product constant stays the default; its owner reads
+ * it through `harnessInterval` when it arms.
  */
-export type HarnessFrontendTimer = 'unreachable-settle' | 'agent-row-linger';
-const FRONTEND_TIMERS: ReadonlySet<string> = new Set<HarnessFrontendTimer>([
-  'unreachable-settle',
-  'agent-row-linger',
-]);
+export type HarnessFrontendTimer = (typeof HARNESS_FRONTEND_TIMERS)[number];
+const FRONTEND_TIMERS: ReadonlySet<string> = new Set<HarnessFrontendTimer>(HARNESS_FRONTEND_TIMERS);
 /** A manifest's frontend timer overrides, read by `readHarnessTimingFromBootstrap`. */
 export type HarnessTiming = ReadonlyMap<HarnessFrontendTimer, number>;
 let timing: HarnessTiming = new Map();
@@ -78,7 +76,7 @@ export function harnessInterval(timer: HarnessFrontendTimer, productMs: number):
  * count of milliseconds, and a longer one wraps and fires at once
  * (transport.MaxFrontendTimingMs on the backend).
  */
-const MAX_TIMER_MS = 2 ** 31 - 1;
+const MAX_TIMER_MS = MAX_FRONTEND_TIMING_MS;
 
 /**
  * A manifest's frontend timer overrides, validated and not yet published.

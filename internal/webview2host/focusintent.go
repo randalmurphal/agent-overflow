@@ -20,7 +20,8 @@ import (
 // internal/browser/focus_intent.go.
 
 // FocusMessagePrefix starts every focus intent message the SPA posts.
-// Mirrored by frontend/src/lib/native/paneGeometryBridge.ts.
+// internal/constgen generates it for
+// frontend/src/lib/native/paneGeometryBridge.ts.
 const FocusMessagePrefix = "ao:pane-focus:"
 
 // FocusCapabilityGlobal is the window property the launcher sets in the SPA

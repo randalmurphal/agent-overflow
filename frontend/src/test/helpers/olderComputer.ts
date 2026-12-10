@@ -8,6 +8,7 @@
 import generated from '../../../bindings/agent-overflow/app.ts?raw';
 import released from '../../../../internal/olderrelease/methods.txt?raw';
 import { setBindingMock } from '../mocks/bindings-app';
+import { OLDER_COMPUTER_RESULTLESS, OLDER_COMPUTER_SETTINGS_AFTER } from '../../lib/generated/harnessConstants';
 import { TransportError } from '../../lib/transport/wsClient';
 import type { Settings } from '../../lib/types/settings';
 import { makeSettings } from './settings';
@@ -33,15 +34,14 @@ export const SCOPES_AT_V0_0_19 = [
   'settings:write', 'access:admin',
 ] as const;
 
-/** The App methods that answer a value in this build and `null` on v0.0.19. */
-export const RESULTLESS_AT_V0_0_19 = ['ArchiveThread', 'DeleteThread'] as const;
+/**
+ * The App methods that answer a value in this build and `null` on v0.0.19,
+ * as the harness's older computer answers them (internal/boot).
+ */
+export const RESULTLESS_AT_V0_0_19 = OLDER_COMPUTER_RESULTLESS;
 
-/** The non-omitempty settings keys this build has and v0.0.19's Settings does not. */
-export const SETTINGS_AFTER_V0_0_19 = [
-  'accountAutoSwitchWeeklyThreshold', 'agentNotes', 'agentProfiles', 'agyBinaryPath', 'agyEnabled',
-  'assistantsEnabled', 'claudeOwnMemoryOff',
-  'codexOwnMemoryOff', 'issueTrackersEnabled', 'notifyThreadAttention', 'sharedMemoryEnabled', 'subThreadLevels',
-] as const;
+/** The non-omitempty settings keys this build has and v0.0.19's Settings does not (internal/boot). */
+export const SETTINGS_AFTER_V0_0_19 = OLDER_COMPUTER_SETTINGS_AFTER;
 
 /** A settings answer shaped like v0.0.19's: this build's, less the keys it added. */
 export function settingsAsV0019(overrides: Partial<Settings> = {}): Partial<Settings> {

@@ -1,0 +1,5 @@
+{
+  "comment": "The Claude tool memory limit grammar: internal/settings claudeToolMemoryLimitSize and the CLAUDE_TOOL_MEMORY_SIZE internal/constgen generates from it must agree on each value. Read by internal/settings TestClaudeToolMemorySizeVectors and utils/claudeSessionAxes.test.ts.",
+  "accepted": ["4G", "4 G", "4\tG", "4  gb", "4 GiB", "1.5t", "512", "4k", "4K", "4K"],
+  "rejected": ["4 G", "4 G", "4\u000BG", "4 G", "4　G", "G", "4 X", "4G\n", "", "4.G", "4 G B"]
+}

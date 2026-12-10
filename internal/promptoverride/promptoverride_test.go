@@ -4,10 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"path/filepath"
-	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -243,59 +240,26 @@ func TestClaudeMemoryDirErrorsOnAMissingWorkspace(t *testing.T) {
 	}
 }
 
-// The settings editor's placeholder legend is a hand-mirrored copy of
-// Placeholders, and the two have to be identical in both directions: a
-// token only the legend knows renders literally into the prompt the model
-// reads, a token only Go knows is a substitution the user is never told
-// exists, and a meaning or provider set that differs tells the user one
-// thing in Settings and another in the prompts directory README. The test
-// parses the mirror the way internal/highlight pins its JS hash parity.
-func TestPlaceholdersMatchTheFrontendMirror(t *testing.T) {
-	const mirror = "frontend/src/lib/utils/promptOverrides.ts"
-	source := readRepoFile(t, mirror)
-	pairs := exportedArrayPairs(t, source, mirror, "PROMPT_PLACEHOLDERS",
-		`\btoken:\s*'([^']*)',\s*meaning:\s*(?:'([^']*)'|"([^"]*)")`)
-	advertised := make(map[string]string, len(pairs))
-	for _, pair := range pairs {
-		advertised[pair[0]] = pair[1]
-	}
-	claudeOnly := setOf(constSetLiterals(t, source, mirror, "CLAUDE_ONLY_PLACEHOLDERS"))
-
-	// Read the constants out of the source rather than listing them here:
-	// a third hand-written copy would drift exactly the way this test
-	// exists to catch, and a token added to Go alone would go unnoticed.
+// Placeholders describes exactly the tokens Render substitutes: a Token*
+// constant it does not describe is a substitution the settings legend and
+// the prompts directory README never mention (internal/constgen generates
+// the legend from Placeholders).
+func TestPlaceholdersDescribeEveryToken(t *testing.T) {
 	owned := goTokenConstants(t)
-	described := make(map[string]Placeholder, len(Placeholders))
+	described := make(map[string]bool, len(Placeholders))
 	for _, placeholder := range Placeholders {
-		described[placeholder.Token] = placeholder
+		described[placeholder.Token] = true
+		if len(placeholder.Providers) == 0 || placeholder.Meaning == "" {
+			t.Errorf("%s names no meaning or provider", placeholder.Token)
+		}
 	}
 	for name, token := range owned {
-		placeholder, ok := described[token]
-		if !ok {
+		if !described[token] {
 			t.Errorf("%s = %q is substituted but Placeholders does not describe it", name, token)
-			continue
-		}
-		meaning, ok := advertised[token]
-		if !ok {
-			t.Errorf("%s = %q is substituted but %s does not advertise it", name, token, mirror)
-			continue
-		}
-		if meaning != placeholder.Meaning {
-			t.Errorf("%s meaning: %s says %q, Placeholders says %q", token, mirror, meaning, placeholder.Meaning)
-		}
-		_, onlyClaude := claudeOnly[token]
-		codex := slices.Contains(placeholder.Providers, "codex")
-		if onlyClaude == codex {
-			t.Errorf("%s: %s Claude-only = %v, but Placeholders providers are %v", token, mirror, onlyClaude, placeholder.Providers)
 		}
 	}
 	if len(described) != len(owned) {
 		t.Errorf("Placeholders describes %d tokens, %d Token* constants exist", len(described), len(owned))
-	}
-	for token := range advertised {
-		if _, ok := described[token]; !ok {
-			t.Errorf("%s advertises %q but Render substitutes no such token; it would reach the model verbatim", mirror, token)
-		}
 	}
 }
 
@@ -370,79 +334,4 @@ func goTokenConstants(t *testing.T) map[string]string {
 		t.Fatalf("%s: no Token* constants found — the pin would assert nothing", path)
 	}
 	return tokens
-}
-
-func setOf(values []string) map[string]struct{} {
-	set := make(map[string]struct{}, len(values))
-	for _, value := range values {
-		set[value] = struct{}{}
-	}
-	return set
-}
-
-// readRepoFile reads a file by its repository-relative path.
-func readRepoFile(t *testing.T, rel string) string {
-	t.Helper()
-	data, err := os.ReadFile(reporoot.Path(t, rel))
-	if err != nil {
-		t.Fatalf("read %s: %v", rel, err)
-	}
-	return string(data)
-}
-
-// exportedArrayPairs pulls (first, second) captures of pattern out of the
-// `export const <name> = [ ... ]` block of a TypeScript source; the second
-// value may come from either of two alternative groups (a string in single
-// or double quotes). Anchoring on the const name and on the flush-left `]`
-// that closes it keeps comments, blank lines and reformatting inside the
-// array harmless. Extracting nothing is a hard failure: a silently empty
-// set would pin nothing while looking green.
-func exportedArrayPairs(t *testing.T, source, path, name, pattern string) [][2]string {
-	t.Helper()
-
-	start := strings.Index(source, "export const "+name)
-	if start < 0 {
-		t.Fatalf("%s: no `export const %s`; this pin cannot find its mirror", path, name)
-	}
-	block := source[start:]
-	open := strings.Index(block, "[")
-	end := strings.Index(block, "\n]")
-	if open < 0 || end < open {
-		t.Fatalf("%s: `export const %s` is not a bracketed array literal", path, name)
-	}
-	matches := regexp.MustCompile(pattern).FindAllStringSubmatch(block[open:end], -1)
-	if len(matches) == 0 {
-		t.Fatalf("%s: %s matched no %s literals; the entry syntax the pin parses changed", path, name, pattern)
-	}
-	pairs := make([][2]string, 0, len(matches))
-	for _, match := range matches {
-		pairs = append(pairs, [2]string{match[1], match[2] + match[3]})
-	}
-	return pairs
-}
-
-// constSetLiterals answers the single-quoted strings of a
-// `const <name> ... = new Set([ ... ])` declaration.
-func constSetLiterals(t *testing.T, source, path, name string) []string {
-	t.Helper()
-
-	start := strings.Index(source, "const "+name)
-	if start < 0 {
-		t.Fatalf("%s: no `const %s`; this pin cannot find it", path, name)
-	}
-	block := source[start:]
-	open := strings.Index(block, "new Set([")
-	end := strings.Index(block, "])")
-	if open < 0 || end < open {
-		t.Fatalf("%s: `const %s` is not a `new Set([...])` literal", path, name)
-	}
-	matches := regexp.MustCompile(`'([^']*)'`).FindAllStringSubmatch(block[open:end], -1)
-	if len(matches) == 0 {
-		t.Fatalf("%s: %s holds no string literals", path, name)
-	}
-	values := make([]string, 0, len(matches))
-	for _, match := range matches {
-		values = append(values, match[1])
-	}
-	return values
 }

@@ -20,6 +20,7 @@ import {
 import { errString } from '../utils/errors';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { createStore } from '../utils/store.svelte';
+import { BROWSER_COMPANION_NUMBERED_KINDS } from '../generated/toolConstants';
 
 // The user's actions on a thread's browser as values, and the one function
 // that sends them (sendFromPane, sendForThread). Every BrowserCompanionDo
@@ -124,37 +125,12 @@ export type WireKind = BrowserAction['kind'] | PageFocusRequest['kind'];
  * Whether each kind takes a number in its pane mount's order: every kind
  * whose result depends on, or changes, the tab strip's selection, order or
  * membership (a selection, a step, an opening, a close, a move), so none
- * overtakes the pane's earlier one. The backend's companionSpecs agree
- * (internal/app/app_browser_companion_action.go), and architecture.test.ts
- * says why each kind is or is not numbered.
+ * overtakes the pane's earlier one. Generated from the backend's
+ * companionSpecs (internal/app/app_browser_companion_action.go), so the
+ * type check fails when the backend has no spec for a kind the window
+ * sends; architecture.test.ts says why each kind is or is not numbered.
  */
-export const NUMBERED_KINDS: { readonly [K in WireKind]: boolean } = {
-  activate: true,
-  step: true,
-  new: true,
-  reopen: true,
-  duplicate: true,
-  'download-open': true,
-  'show-browser': true,
-  close: true,
-  'close-others': true,
-  'close-right': true,
-  move: true,
-  back: false,
-  forward: false,
-  reload: false,
-  stop: false,
-  restore: false,
-  devtools: false,
-  navigate: false,
-  hide: false,
-  jar: false,
-  'download-cancel': false,
-  'download-reveal': false,
-  'downloads-clear': false,
-  'focus-page': false,
-  'focus-page-withdraw': false,
-};
+export const NUMBERED_KINDS: { readonly [K in WireKind]: boolean } = BROWSER_COMPANION_NUMBERED_KINDS;
 
 function unhandled(action: never): never {
   throw new Error(`browser action ${JSON.stringify(action)} has no wire form`);

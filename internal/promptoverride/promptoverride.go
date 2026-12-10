@@ -40,9 +40,9 @@ var (
 )
 
 // Placeholders is the vocabulary as the user reads it: the Settings legend
-// (frontend/src/lib/utils/promptOverrides.ts PROMPT_PLACEHOLDERS, pinned by
-// TestPlaceholdersMatchTheFrontendMirror) and the prompts directory README
-// (ReadmeMarkdown). One entry per Token* constant.
+// (frontend/src/lib/utils/promptOverrides.ts PROMPT_PLACEHOLDERS, which
+// internal/constgen generates from this table) and the prompts directory
+// README (ReadmeMarkdown). One entry per Token* constant.
 var Placeholders = []Placeholder{
 	{TokenWorkDir, "The session's working directory.", allPromptProviders},
 	{TokenIsGitRepo, "Whether that directory is a git repository.", allPromptProviders},

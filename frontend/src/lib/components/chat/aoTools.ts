@@ -34,21 +34,16 @@
 import type { ToolKindIcon } from './toolCardHeader';
 import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatCalendarDate, formatTimeOfDay } from '../../utils/format';
+import {
+  READONLY_TOOLS_SERVER,
+  REMOTE_TOOLS_SERVER,
+  THREAD_TOOLS_SERVER,
+  TRACKER_TOOLS_SERVER,
+  WORKFLOW_TOOLS_SERVER,
+} from '../../generated/toolConstants';
 
-/** Mirrors `internal/app/app_remote_mcp.go#remoteMCPName`. */
-export const REMOTE_TOOLS_SERVER = 'ao-remote-tools';
-
-/** Mirrors `internal/app/app_thread_tools_mcp.go#threadMCPName`. */
-export const THREAD_TOOLS_SERVER = 'ao-thread-tools';
-
-/** Mirrors `internal/workflowtools/server.go#MCPServerName`. */
-export const WORKFLOW_TOOLS_SERVER = 'ao-workflow-tools';
-
-/** Mirrors `internal/trackertools/server.go#MCPServerName`. */
-export const TRACKER_TOOLS_SERVER = 'ao-tracker-tools';
-
-/** Mirrors `internal/readonlytools/tools.go#MCPServerName`. */
-export const READONLY_TOOLS_SERVER = 'ao-readonly-tools';
+/** The built-in MCP servers' names, generated from their Go packages. */
+export { READONLY_TOOLS_SERVER, REMOTE_TOOLS_SERVER, THREAD_TOOLS_SERVER, TRACKER_TOOLS_SERVER, WORKFLOW_TOOLS_SERVER };
 
 /** Names for the ids a tool input carries; '' when the name is unknown. */
 export interface AoToolNames {

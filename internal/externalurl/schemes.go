@@ -7,16 +7,19 @@ import "strings"
 // handlers with remote-code-execution history. Every other registered scheme
 // (mailto, tel, vscode, obsidian, slack, ...) is the user's to open.
 //
-// The frontend renders links from the same list,
-// frontend/src/lib/markdown/render/elements/urlSchemes.ts, and
-// TestDeniedSchemesMatchFrontend keeps the two identical.
+// The frontend renders links from the same list, which internal/constgen
+// generates into frontend/src/lib/generated/linkConstants.ts.
 var deniedSchemes = map[string]struct{}{
-	"javascript":      {},
-	"vbscript":        {},
-	"data":            {},
-	"blob":            {},
-	"about":           {},
-	"jar":             {},
+	// Script and document URLs the webview would evaluate itself.
+	"javascript": {},
+	"vbscript":   {},
+	"data":       {},
+	"blob":       {},
+	"about":      {},
+	// Java archive protocol handler.
+	"jar": {},
+	// Windows protocol handlers with remote-code-execution history
+	// (Follina, App Installer, Office URI handlers, HTML Help / MHTML chains).
 	"ms-msdt":         {},
 	"search-ms":       {},
 	"ms-officecmd":    {},
@@ -37,7 +40,9 @@ var deniedSchemes = map[string]struct{}{
 	"ms-its":          {},
 	"its":             {},
 	"mk":              {},
-	// The app's own scheme: real path links never leave the webview.
+	// The app's own scheme: real path links never leave the webview. They
+	// carry a per-page nonce and are admitted by explicit prefix; a bare one
+	// in model text is a forgery.
 	"agent-overflow": {},
 }
 

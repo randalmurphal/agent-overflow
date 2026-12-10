@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen constgen older-release forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -20,7 +20,7 @@ help:
 		'Release: make release-upgrade-check [PREVIOUS_RELEASE=vX.Y.Z] [RELEASE_UPGRADE_BOOTSTRAP=1 RELEASE_UPGRADE_SCALE=0.02] [RELEASE_UPGRADE_ARCHIVE_OUT=FILE] [RELEASE_UPGRADE_CORPUS=/data-root]' \
 		'Import:  make import-corpus-smoke AO_IMPORT_CORPUS_CLAUDE=/copy AO_IMPORT_CORPUS_CODEX=/copy' \
 		'Docs:    make ao-harness-docs' \
-		'Codegen: make methodgen | make eventgen | make older-release TAG=<tag> | make forge-schemas | make linear-schema'
+		'Codegen: make methodgen | make eventgen | make constgen | make older-release TAG=<tag> | make forge-schemas | make linear-schema'
 
 ao-harness-docs:
 	go generate ./cmd/ao-harness
@@ -39,6 +39,13 @@ methodgen:
 # `make go-test`'s TestEventGen_InSync fails on either being stale.
 eventgen:
 	go run ./internal/eventgen
+
+# Regenerate the TypeScript modules that restate Go constants and literal
+# tables the frontend must agree with (internal/constgen/specs.go lists
+# them): frontend/src/lib/generated/*Constants.ts and findFoldTable.ts.
+# `make go-test`'s TestConstGen_InSync fails on any being stale.
+constgen:
+	go run ./internal/constgen
 
 # Write internal/olderrelease/methods.txt, the bound App methods of the
 # release a paired computer may still run, from that release's tag.
@@ -425,15 +432,21 @@ GOVULNCHECK_VERSION := latest
 go-vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
 
-# bindings-check regenerates the Wails bindings and the methodgen tables the
-# way the release build does and fails when the committed copies differ.
+# bindings-check regenerates the Wails bindings and the methodgen, eventgen
+# and constgen outputs the way the release build does and fails when the
+# committed copies differ, or when generation leaves a file git does not
+# track (a module new in internal/constgen/specs.go); constgen removes a
+# module specs.go no longer lists, which the diff then shows.
 # Generation writes into the tree, so run it on a clean checkout or after
 # committing: an unrelated local edit to the generated files fails it.
 bindings-check:
 	$(WAILS3) generate bindings -f '-tags production' -clean=true -ts
 	$(MAKE) methodgen
 	$(MAKE) eventgen
-	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts internal/eventchan/all_gen.go frontend/src/lib/generated/eventContracts.ts
+	$(MAKE) constgen
+	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts internal/eventchan/all_gen.go frontend/src/lib/generated
+	@untracked=$$(git ls-files --others --exclude-standard -- frontend/bindings frontend/src/lib/generated); \
+	if [ -n "$$untracked" ]; then echo "bindings-check: generation left files git does not track:"; echo "$$untracked"; exit 1; fi
 
 # The frontend build follows the lockfile. pnpm records the lockfile it
 # installed at node_modules/.pnpm/lock.yaml; when the checked-in lockfile is

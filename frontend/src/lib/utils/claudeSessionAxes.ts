@@ -21,6 +21,13 @@ import type {
   ClaudeThinkingDisplay,
   ClaudeThinkingMode,
 } from '../types/settings';
+import {
+  CLAUDE_SUBAGENT_LIMIT_MAX,
+  CLAUDE_THINKING_BUDGET_MAX,
+  CLAUDE_THINKING_BUDGET_MIN,
+  CLAUDE_TOOL_MEMORY_LIMIT_MAX_LEN,
+  CLAUDE_TOOL_MEMORY_SIZE,
+} from '../generated/claudeSessionConstants';
 
 /** One selectable value plus the single line that explains it. */
 export type AxisOption<T extends string> = {
@@ -66,14 +73,14 @@ export const CLAUDE_OUTPUT_STYLE_OPTIONS: AxisOption<ClaudeOutputStyle>[] = [
   },
 ];
 
-/** Mirrors MaxClaudeSubagentLimit. Zero is "unset", never "none allowed". */
-export const CLAUDE_SUBAGENT_LIMIT_MAX = 512;
-
-/** Mirrors MaxClaudeToolMemoryLimitLen. */
-export const CLAUDE_TOOL_MEMORY_LIMIT_MAX_LEN = 32;
-
-// Mirrors the CLI's own parser, /^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$/i.
-const TOOL_MEMORY_SIZE = /^\d+(\.\d+)?\s*[kmgt]?(i?b)?$/i;
+// The bounds and the tool memory grammar are internal/settings/claudesession.go's,
+// generated: MaxClaudeSubagentLimit (zero is "unset", never "none allowed"),
+// MaxClaudeToolMemoryLimitLen, MinClaudeThinkingBudgetTokens (the Anthropic
+// API's own floor), MaxClaudeThinkingBudgetTokens, and
+// claudeToolMemoryLimitSize, which mirrors the CLI's own parser,
+// /^(\d+(?:\.\d+)?)\s*([kmgt]?)(?:i?b)?$/i.
+export { CLAUDE_SUBAGENT_LIMIT_MAX, CLAUDE_THINKING_BUDGET_MAX, CLAUDE_THINKING_BUDGET_MIN, CLAUDE_TOOL_MEMORY_LIMIT_MAX_LEN };
+const TOOL_MEMORY_SIZE = CLAUDE_TOOL_MEMORY_SIZE;
 
 // The CLI's falsy set, plus "none" — the word a user reaches for first.
 const TOOL_MEMORY_DISABLE_WORDS = new Set(['0', 'false', 'no', 'off', 'none']);
@@ -122,11 +129,6 @@ export function normalizeToolMemoryLimit(draft: string): string {
 // binds on models with an explicit budget, and that going BACK to Claude
 // Code's own choice is the one change that waits for the session to be idle.
 
-/** Mirrors MinClaudeThinkingBudgetTokens — the Anthropic API's own floor. */
-export const CLAUDE_THINKING_BUDGET_MIN = 1024;
-
-/** Mirrors MaxClaudeThinkingBudgetTokens. */
-export const CLAUDE_THINKING_BUDGET_MAX = 128000;
 
 /**
  * What the budget field starts at when the user first picks "Fixed budget".

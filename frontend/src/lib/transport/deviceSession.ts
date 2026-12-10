@@ -74,18 +74,21 @@ import { answerChallenge, type PasskeyChallenge } from './passkey';
 import { notifyPairedSessionChanged, onPairedSessionChanged, SESSION_STORE_KEY } from './pairedSessionEvents';
 import { renewalLeaseKey, withRenewalLease } from './renewalLease';
 import { readStorageValue, removeStorageValue, writeStorageValue } from '../utils/webStorage';
-
-// Mirrors internal/transport/authroutes.go. Names, not policy: the
-// backend decides what they mean.
-const AUTH_PAIR_PATH = '/auth/pair';
-const AUTH_TOKEN_PATH = '/auth/token';
-const AUTH_TOKEN_RECOVER_PATH = '/auth/token/recover';
-const REFRESH_RECOVERY_HEADER = 'X-AO-Refresh-Recovery';
-const AUTH_TICKET_PATH = '/auth/ticket';
-const AUTH_PASSKEY_BEGIN_PATH = '/auth/passkey/begin';
-const AUTH_PASSKEY_FINISH_PATH = '/auth/passkey/finish';
-const SESSION_CREDENTIAL_HEADER = 'X-AO-Session';
-const DEVICE_KEY_HEADER = 'X-AO-Device-Key';
+// The route and header names internal/transport/authroutes.go and the
+// pairing fragment internal/app mints. Names, not policy: the backend
+// decides what they mean.
+import {
+  AUTH_PAIR_PATH,
+  AUTH_PASSKEY_BEGIN_PATH,
+  AUTH_PASSKEY_FINISH_PATH,
+  AUTH_TICKET_PATH,
+  AUTH_TOKEN_PATH,
+  AUTH_TOKEN_RECOVER_PATH,
+  DEVICE_KEY_HEADER,
+  PAIRING_FRAGMENT_PREFIX,
+  REFRESH_RECOVERY_HEADER,
+  SESSION_CREDENTIAL_HEADER,
+} from '../generated/transportConstants';
 
 const DEVICE_KEY_STORE_KEY = 'agent-overflow:deviceKey';
 
@@ -240,8 +243,8 @@ export function deviceKeyThumbprint(): string {
  * that, because silently booting the normal app would eat the link.
  */
 export function parsePairingFragment(hash: string): PairingPayload | null {
-  if (!hash.startsWith('#pair=')) return null;
-  const encoded = hash.slice('#pair='.length);
+  if (!hash.startsWith(PAIRING_FRAGMENT_PREFIX)) return null;
+  const encoded = hash.slice(PAIRING_FRAGMENT_PREFIX.length);
   let payload: PairingPayload;
   try {
     if (!/^[A-Za-z0-9_-]+$/.test(encoded)) throw new Error('not base64url');

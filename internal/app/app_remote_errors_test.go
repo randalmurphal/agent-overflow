@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -167,17 +166,11 @@ type forwardingReceiver struct{ err error }
 func (r *forwardingReceiver) ReadThreadRemoteLog() error { return r.err }
 
 // A job's label goes first in a person's error, and a page shows only the
-// first 256 characters of it (frontend/src/lib/transport/frames.ts): the
+// first pageMessageLimit characters of it (frontend/src/lib/transport/
+// frames.ts clamps at the value internal/constgen generates from it): the
 // label is shortened so what to do is never cut.
 func TestARemoteErrorKeepsItsRemedyWithinWhatAPageShows(t *testing.T) {
 	t.Parallel()
-	frames, err := os.ReadFile(reporoot.Path(t, "frontend/src/lib/transport/frames.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(frames), fmt.Sprintf("const LOG_STRING_MAX = %d;", pageMessageLimit)) {
-		t.Fatalf("frames.ts no longer clamps at %d", pageMessageLimit)
-	}
 	for _, label := range []string{strings.Repeat("x", 300), strings.Repeat("\U0001F600", 120), strings.Repeat(`"`, 120), "build"} {
 		message := remoteUserMessage("read the log of", label, strings.Repeat("n", 80), dispatchrefusal.ForwardedUnreadable)
 		if utf16Len(message) > pageMessageLimit || !strings.HasSuffix(message, ": "+dispatchrefusal.ForwardedUnreadable) {

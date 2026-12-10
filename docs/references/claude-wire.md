@@ -2782,9 +2782,8 @@ sibling carries the report head as its payload's `preview`, the stop's
 usage, and in `meta` the run it closes: `parked_commands` (N),
 `parked_report_item_id` (the newest direct `assistant_text` under the
 root written since the run began, when there is one), `run_started_at`
-and `run_woke`. The keys are mirrored in
-`frontend/src/lib/utils/parkedStop.ts` and pinned by
-`TestStoreMetaKeysMatchFrontendMirrors`. A parked sibling settles
+and `run_woke`. `internal/constgen` generates the keys for
+`frontend/src/lib/utils/parkedStop.ts`. A parked sibling settles
 nothing and ends nothing: the settle triggers pass over it and the
 agent end (`agent_end.go`) fires only for the ending sibling.
 

@@ -42,8 +42,8 @@ paths, Windows drive paths and unclaimed `file:` URLs render as an
 untagged reference. A click on any anchor goes through the click
 delegate (`stores/externalLinks.ts`, `openableExternalURL`) to the
 backend opener, which re-validates against the same list
-(`internal/externalurl`, `TestDeniedSchemesMatchFrontend` keeps the
-copies identical) and refuses `file:` separately because the Windows
+(`internal/externalurl`, whose list `internal/constgen` generates for
+the frontend) and refuses `file:` separately because the Windows
 shell opener executes a file URL's target. The webview itself never
 navigates: the delegate calls `preventDefault` on every openable anchor.
 Images accept `http(s)` off the app's own origin (an authored image

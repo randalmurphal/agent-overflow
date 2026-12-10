@@ -4,14 +4,21 @@
 // (chrome.webview.postMessage, which Wails hands to its raw message handler)
 // and moves the view on its own UI thread, while the same report still goes
 // to the backend over the transport. The Go half is
-// internal/webview2host/geometry.go; the names below mirror it.
+// internal/webview2host/geometry.go; the names below are generated from it.
+
+import {
+  PANE_FOCUS_CAPABILITY_GLOBAL,
+  PANE_FOCUS_MESSAGE_PREFIX,
+  PANE_GEOMETRY_CAPABILITY_GLOBAL,
+  PANE_GEOMETRY_MESSAGE_PREFIX,
+} from '../generated/paneBridgeConstants';
 
 // GeometryMessagePrefix: the launcher reads only messages starting with it.
-const MESSAGE_PREFIX = 'ao:pane-geometry:';
+const MESSAGE_PREFIX = PANE_GEOMETRY_MESSAGE_PREFIX;
 
 // GeometryCapabilityGlobal: set by a launcher that takes these messages. An
 // older launcher sets nothing and is never posted to.
-const CAPABILITY_GLOBAL = '__aoPaneGeometryBridge';
+const CAPABILITY_GLOBAL = PANE_GEOMETRY_CAPABILITY_GLOBAL;
 
 /** One report, in the SPA's CSS pixels; `seq` counts per mount from 1. */
 export interface PaneGeometryReport {
@@ -61,8 +68,8 @@ export function postPaneGeometry(report: PaneGeometryReport): boolean {
 // user chose elsewhere meanwhile.
 
 // FocusMessagePrefix and FocusCapabilityGlobal.
-const FOCUS_MESSAGE_PREFIX = 'ao:pane-focus:';
-const FOCUS_CAPABILITY_GLOBAL = '__aoPaneFocusBridge';
+const FOCUS_MESSAGE_PREFIX = PANE_FOCUS_MESSAGE_PREFIX;
+const FOCUS_CAPABILITY_GLOBAL = PANE_FOCUS_CAPABILITY_GLOBAL;
 
 /** One focus intent's arm, or with `withdrawn` its withdrawal; `intent` counts per mount from 1. */
 export interface PaneFocusIntentMessage {

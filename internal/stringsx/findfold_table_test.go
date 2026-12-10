@@ -11,31 +11,22 @@ import (
 // updateFindFoldTable rewrites the tables instead of checking them.
 var updateFindFoldTable = os.Getenv("FIND_FOLD_TABLE_UPDATE") == "1"
 
-// The find fold tables, Go's and the frontend's, are generated from
-// package unicode's simple lower case and checked in, so the find rule
-// does not follow a runtime's or a browser's own case tables. Go's
-// Unicode version moving makes this fail until the tables are rewritten
-// with FIND_FOLD_TABLE_UPDATE=1.
+// The find fold table is generated from package unicode's simple lower
+// case and checked in, so the find rule does not follow a runtime's or a
+// browser's own case tables; internal/constgen restates it for the
+// frontend. Go's Unicode version moving makes this fail until the table is
+// rewritten with FIND_FOLD_TABLE_UPDATE=1 (and `make constgen` run after).
 func TestFindFoldTablesAreCurrent(t *testing.T) {
-	ranges := findFoldRangesFromUnicode(t)
-	files := map[string][]byte{
-		"findfold_table.go":                             renderGoFindFoldTable(ranges),
-		"../../frontend/src/lib/utils/findFoldTable.ts": renderTSFindFoldTable(ranges),
-	}
-	for path, want := range files {
-		if updateFindFoldTable {
-			if err := os.WriteFile(path, want, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		got, err := os.ReadFile(path)
-		if err != nil {
+	const path = "findfold_table.go"
+	want := renderGoFindFoldTable(findFoldRangesFromUnicode(t))
+	if updateFindFoldTable {
+		if err := os.WriteFile(path, want, 0o644); err != nil {
 			t.Fatal(err)
 		}
-		if !bytes.Equal(got, want) {
-			t.Errorf("%s is not the table package unicode %s gives; rerun with FIND_FOLD_TABLE_UPDATE=1", path, unicode.Version)
-		}
+	} else if got, err := os.ReadFile(path); err != nil {
+		t.Fatal(err)
+	} else if !bytes.Equal(got, want) {
+		t.Errorf("%s is not the table package unicode %s gives; rerun with FIND_FOLD_TABLE_UPDATE=1", path, unicode.Version)
 	}
 	if FindFoldUnicodeVersion != unicode.Version {
 		t.Errorf("table is Unicode %s, package unicode is %s", FindFoldUnicodeVersion, unicode.Version)
@@ -90,18 +81,5 @@ func renderGoFindFoldTable(ranges []foldRange) []byte {
 		fmt.Fprintf(&b, "\t{0x%04X, 0x%04X, %d, %d},\n", r.lo, r.hi, r.delta, r.stride)
 	}
 	b.WriteString("}\n")
-	return b.Bytes()
-}
-
-func renderTSFindFoldTable(ranges []foldRange) []byte {
-	var b bytes.Buffer
-	b.WriteString("// Generated from Go's package unicode by internal/stringsx\n// TestFindFoldTablesAreCurrent; do not edit.\n\n")
-	fmt.Fprintf(&b, "/** The Unicode version of the find fold table. */\nexport const FIND_FOLD_UNICODE_VERSION = '%s';\n\n", unicode.Version)
-	b.WriteString("/** Every code point the find rule folds, as (lo, hi, delta, stride)\n * runs in code point order: lo..hi at stride, each to itself plus delta. */\n")
-	b.WriteString("export const FIND_FOLD_RANGES = new Int32Array([\n")
-	for _, r := range ranges {
-		fmt.Fprintf(&b, "  0x%04x, 0x%04x, %d, %d,\n", r.lo, r.hi, r.delta, r.stride)
-	}
-	b.WriteString("]);\n")
 	return b.Bytes()
 }

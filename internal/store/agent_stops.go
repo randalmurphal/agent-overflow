@@ -22,8 +22,8 @@ const ItemStatusParked = "parked"
 
 // A parked sibling's own meta records its run: triage writes it
 // (writeParkedStop), the tray serves it (serveAgentRunStates) and the
-// frontend mirrors the keys in frontend/src/lib/utils/parkedStop.ts
-// (triage mirror_pins_test.go).
+// frontend reads the keys, which internal/constgen generates, in
+// frontend/src/lib/utils/parkedStop.ts.
 const (
 	// MetaKeyParkedCommands is the number of background commands the
 	// agent waits on.

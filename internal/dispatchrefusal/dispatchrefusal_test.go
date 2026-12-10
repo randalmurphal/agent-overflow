@@ -35,20 +35,6 @@ func TestTheSentencesArePinned(t *testing.T) {
 	}
 }
 
-// The frontend words the same refusals with the same two sentences when
-// it has no name for the computer.
-func TestTheFrontendSaysTheSameSentences(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "lib", "transport", "dispatchRefusal.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, sentence := range map[string]string{"UNSUPPORTED_SENTENCE": unsupported, "UNREADABLE_SENTENCE": unreadable} {
-		if !strings.Contains(string(source), name+" =\n  '"+sentence+"'") {
-			t.Fatalf("frontend/src/lib/transport/dispatchRefusal.ts %s is not %q", name, sentence)
-		}
-	}
-}
-
 // The frames below are what the releases named sent, before any method ran
 // (internal/transport/dispatcher.go at each tag), and what a method sent
 // under the same codes.
@@ -122,20 +108,6 @@ type echoing struct{}
 
 func (*echoing) UnmarshalJSON(raw []byte) error {
 	return fmt.Errorf("not a valid thing: %s", raw)
-}
-
-// The frontend reads frames without the field from the same table.
-func TestTheFrontendHasTheSameLegacyTable(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "frontend", "src", "lib", "transport", "dispatchRefusal.ts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range legacy {
-		want := fmt.Sprintf("{ code: '%s', kind: '%s', text: /%s/ }", entry.code, entry.kind, entry.text.String())
-		if !strings.Contains(string(source), want) {
-			t.Fatalf("frontend/src/lib/transport/dispatchRefusal.ts lacks %s", want)
-		}
-	}
 }
 
 // Both sides read every frame shape to the same refusal, or to none: the

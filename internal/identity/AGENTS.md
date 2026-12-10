@@ -17,8 +17,9 @@ are valid, and `internal/app` enforces authorities that depend on RPC arguments.
 Scope names are persistence and audit vocabulary here and transport policy in
 `internal/transport/scopes.go`. Keep both sets aligned through
 `TestScopeVocabularyMatchesIdentity` and the schema value-set tests. A shipped
-`Reason.Code()` is stable wire vocabulary; update the frontend mirror and its
-cross-language test when adding one.
+`Reason.Code()` is stable wire vocabulary; run `make constgen` when adding
+one, and give it a hint in `frontend/src/lib/transport/authReason.ts`, whose
+type check fails until it has one.
 
 ## Session validity
 

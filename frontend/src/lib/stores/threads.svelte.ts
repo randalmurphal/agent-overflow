@@ -35,6 +35,7 @@ import { claimLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
 import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 import { settleCatalogAnswers } from './catalogLoad.svelte';
 import { createStore } from '../utils/store.svelte';
+import { MARK_THREADS_READ_LIMIT } from '../generated/storeConstants';
 
 type ThreadReadStatePatch = Partial<Pick<Thread, 'lastReadAt' | 'hasIncompleteTurn' | 'hasFailedTurn'>>;
 
@@ -408,7 +409,7 @@ export function markThreadRead(id: string, lastReadAt: number): Promise<void> {
 }
 
 /** The most threads one MarkThreadsRead call takes (store.MarkThreadsReadLimit). */
-export const MARK_THREADS_READ_LIMIT = 500;
+export { MARK_THREADS_READ_LIMIT };
 
 /**
  * Mark All Read on an agent row or a group (docs/specs/standing-agents.md

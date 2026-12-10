@@ -1,8 +1,8 @@
 // The match rule of every find and row filter: the query trimmed, matched
 // literally as a substring, with each code point folded on its own to its
 // simple lower case and matches counted left to right without overlap.
-// The lower case is the checked-in table findFoldTable.ts (generated from
-// Go's package unicode, the table the Go side reads), never an engine's
+// The lower case is the table generated/findFoldTable.ts (Go's package
+// unicode, restated from the table the Go side reads), never an engine's
 // own case tables, which differ by browser and ICU version.
 // Folding keeps every code point and its UTF-16 length, so an offset in
 // folded text is an offset in the original (findHighlights.ts paints from
@@ -12,7 +12,7 @@
 // src/test/fixtures/findVectors.json, read by both sides' tests, hold them
 // to it.
 
-import { FIND_FOLD_RANGES } from './findFoldTable';
+import { FIND_FOLD_RANGES } from '../generated/findFoldTable';
 
 // What may fold: ASCII capitals and every non-ASCII code point.
 const FOLDABLE = /[A-Z]|[^\0-\x7f]/gu;

@@ -13,6 +13,8 @@ import {
   thinkingPatch,
   toolMemoryLimitError,
 } from './claudeSessionAxes';
+import { CLAUDE_TOOL_MEMORY_SIZE } from '../generated/claudeSessionConstants';
+import toolMemoryVectors from '../../test/fixtures/claudeToolMemorySizeVectors.json';
 
 describe('claude session axis options', () => {
   it('offers the CLI default first, and does not call it "off"', () => {
@@ -124,5 +126,18 @@ describe('thinking axis', () => {
     ['budget', '', true],
   ] as const)('defers %s -> %s: %s', (from, to, want) => {
     expect(thinkingChangeDefersRestart(from, to)).toBe(want);
+  });
+});
+
+// The generated grammar matches what internal/settings' claudeToolMemoryLimitSize
+// matches: internal/settings TestClaudeToolMemorySizeVectors reads the same
+// vectors against the Go side.
+describe('CLAUDE_TOOL_MEMORY_SIZE', () => {
+  it.each(toolMemoryVectors.accepted)('accepts %j as the Go grammar does', (value) => {
+    expect(CLAUDE_TOOL_MEMORY_SIZE.test(value)).toBe(true);
+  });
+
+  it.each(toolMemoryVectors.rejected)('refuses %j as the Go grammar does', (value) => {
+    expect(CLAUDE_TOOL_MEMORY_SIZE.test(value)).toBe(false);
   });
 });

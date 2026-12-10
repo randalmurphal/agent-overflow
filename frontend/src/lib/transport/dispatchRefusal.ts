@@ -25,18 +25,21 @@ import { errString } from '../utils/errors';
 // The two sentences here are complete on their own, so an entry point,
 // worker or test that never installs a wording still says what happened.
 // They are the Go side's sentences, which a current computer sends as the
-// refusal's message, and the legacy table is the Go side's, both pinned by
-// internal/dispatchrefusal's tests. The app installs a wording
+// refusal's message, and the legacy table is the Go side's, both generated
+// from internal/dispatchrefusal. The app installs a wording
 // (stores/versionMismatch.ts) that names the computer and says what the
 // page knows about the versions.
 
 import type { BackendKey } from './backendKey';
 import { createStore } from '../utils/store.svelte';
+import {
+  DISPATCH_REFUSAL_UNREADABLE,
+  DISPATCH_REFUSAL_UNSUPPORTED,
+  LEGACY_DISPATCH_REFUSALS as GENERATED_LEGACY_DISPATCH_REFUSALS,
+} from '../generated/dispatchRefusalConstants';
 
-export const UNSUPPORTED_SENTENCE =
-  'The computer this reached does not support this action. It may run a different version of Agent Overflow. If so, update the older one, or reload a page left open during an update.';
-export const UNREADABLE_SENTENCE =
-  'The computer this reached could not read this request. It may run a different version of Agent Overflow. If so, update the older one, or reload a page left open during an update.';
+export const UNSUPPORTED_SENTENCE = DISPATCH_REFUSAL_UNSUPPORTED;
+export const UNREADABLE_SENTENCE = DISPATCH_REFUSAL_UNREADABLE;
 
 /** `unsupported`: no such call there. `unreadable`: its arguments did not fit. */
 export type DispatchRefusalKind = 'unsupported' | 'unreadable';
@@ -79,18 +82,12 @@ export function dispatchDiagnostic(mark: DispatchMark): string {
 /**
  * Every text a dispatcher of v0.0.14 to v0.0.19 sent before a method ran,
  * each the whole message; no method of those releases sent one as its own.
- * The same table as internal/dispatchrefusal's `legacy`, pinned there.
+ * internal/dispatchrefusal's `legacy` table. Not exported: everything else
+ * reads the transport's verdict (lib/architecture.test.ts), and the
+ * annotation holds the generated kinds to DispatchRefusalKind.
  */
-export const LEGACY_DISPATCH_REFUSALS: readonly { code: string; kind: DispatchRefusalKind; text: RegExp }[] = [
-  // The dispatcher's missing or hidden method, and scopedtoken.go's
-  // unlisted method, in every release from v0.0.14 to v0.0.19.
-  { code: 'method_not_found', kind: 'unsupported', text: /^method not registered$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^too many parameters$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+: expected \d+ params, got \d+$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+: variadic expects at least \d+ params, got \d+$/ },
-  // v0.0.14 to v0.0.16 with no detail, v0.0.17 to v0.0.19 with detail.
-  { code: 'bad_params', kind: 'unreadable', text: /^bad parameter \d+$/ },
-];
+const LEGACY_DISPATCH_REFUSALS: readonly { code: string; kind: DispatchRefusalKind; text: RegExp }[] =
+  GENERATED_LEGACY_DISPATCH_REFUSALS;
 
 /**
  * Which dispatcher refusal a wire error is: its `dispatch` mark, else an

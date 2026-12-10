@@ -10,6 +10,7 @@
 // rather than letting a turn discover it by failing.
 
 import { SvelteMap } from 'svelte/reactivity';
+import { BROWSER_TOOLS_SERVER } from '../generated/toolConstants';
 import { getTransportHelloFor } from './transportStatus.svelte';
 import type { BackendKey } from '../transport/backendKey';
 import { createStore } from '../utils/store.svelte';
@@ -20,8 +21,8 @@ const store = createStore();
 // refresh answered for. A restart sends a new hello and clears the claim.
 const foundAfterHello = store.collection(new SvelteMap<BackendKey, string>());
 
-/** Mirrors `internal/browser/types.go#ServerName`. */
-export const BROWSER_TOOLS_SERVER = 'ao-browser-tools';
+/** `internal/browser/types.go#ServerName`, generated. */
+export { BROWSER_TOOLS_SERVER };
 
 /** The hello capability a machine with browser tools advertises. */
 export const BROWSER_CAPABILITY = 'browser';

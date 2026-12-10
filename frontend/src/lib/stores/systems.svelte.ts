@@ -56,6 +56,7 @@ import {
   manifestBackendDescriptors,
 } from '../transport/manifestBackends';
 import { createStore } from '../utils/store.svelte';
+import type { BACKEND_REMOVAL_REASONS, BACKEND_SET_ACTIONS } from '../generated/storeConstants';
 
 /** What the `backend:attach` channel carries (internal/app BackendAttachOutcome). */
 export interface BackendAttachEvent {
@@ -68,11 +69,11 @@ export interface BackendAttachEvent {
  * What the `backend:set-changed` channel carries
  * (internal/attachedbackends SetChange, emitted by both the desktop with
  * a backend and the frontend-only one): every mutation of the set that is
- * not a pairing ceremony ending. The action union is pinned against the
- * Go constants by internal/app's backend_set_change_vocabulary_test.go.
+ * not a pairing ceremony ending. The action and reason unions are
+ * generated from the Go SetAction and RemovalReason constants.
  */
 export interface BackendSetChangeEvent {
-  action: 'removed' | 'renamed' | 'device-name-sync' | 'membership' | 'reachable';
+  action: (typeof BACKEND_SET_ACTIONS)[number];
   id: string;
   nickname?: string;
   /**
@@ -82,7 +83,7 @@ export interface BackendSetChangeEvent {
    * with a verdict that ends the session, which is the one removal nobody
    * here asked for and the one that gets a toast.
    */
-  reason?: 'ended-by-computer';
+  reason?: (typeof BACKEND_REMOVAL_REASONS)[number];
 }
 
 /** A pairing this page started and is waiting on. */

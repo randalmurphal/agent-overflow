@@ -31,7 +31,7 @@ const FRONTEND = resolve(import.meta.dirname, '..');
 export const READERS = [
   { kind: 'raw import of a file that is not a module', changed: 'index.html', reader: 'src/indexHtmlNoInlineScript.test.ts' },
   { kind: 'glob', changed: 'src/styles/syntax.css', reader: 'src/lib/styleInvalidation.test.ts' },
-  { kind: 'file outside frontend/', changed: '../internal/stringsx/findfold_table.go', reader: 'src/lib/utils/findMatch.test.ts' },
+  { kind: 'file outside frontend/', changed: '../internal/notify/testdata/gate_cases.json', reader: 'src/lib/notifications/gate.test.ts' },
   // `via` is the file between the reader and what it reads: a change to it
   // can end the selection this row checks (scripts/ci-suites.mjs).
   {

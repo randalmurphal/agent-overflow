@@ -47,6 +47,8 @@ type PageChords struct {
 // NewPageChords returns a window's chord routing, not routing.
 func NewPageChords() *PageChords { return &PageChords{} }
 
+// The names below are the SPA's too: internal/constgen generates them for
+// frontend/src/lib/native/shellChords.svelte.ts.
 const (
 	// MessagePrefix starts every message the SPA posts for PageChords.
 	MessagePrefix = "ao:shell:"

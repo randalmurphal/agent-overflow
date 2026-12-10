@@ -17,7 +17,8 @@
 // refusal (rpcclient, the Windows launcher's client, the harness client)
 // reads it through Read and Message. The frontend has the same sentences
 // and the same legacy table (frontend/src/lib/transport/dispatchRefusal.ts),
-// pinned to these by this package's tests.
+// generated from these by internal/constgen, so the table's patterns stay
+// in the syntax Go and JavaScript read alike.
 //
 // Leaf package: it imports only the standard library, so a client that
 // must not link the transport server can still use it.

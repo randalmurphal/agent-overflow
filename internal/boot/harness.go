@@ -292,8 +292,9 @@ type harnessTiming struct {
 
 // harnessTimer is one diagenv.HarnessTiming entry: its name and the field
 // its value replaces, or for a page timer none, since the page reads it by
-// name from the manifest (frontend/src/lib/transport/harnessMode.ts
-// FRONTEND_TIMERS names the same set; TestFrontendTimersMatchThePage).
+// name from the manifest (frontend/src/lib/transport/harnessMode.ts reads
+// the set internal/constgen generates from this table: the entries with no
+// field).
 type harnessTimer struct {
 	name  string
 	field func(*harnessTiming) *time.Duration
@@ -422,7 +423,7 @@ type isolationOptions struct {
 // olderComputerSurface is how v0.0.19 answers this build's window: the
 // App methods this build binds and the release does not
 // (olderrelease.Frozen) are absent, so a call answers method_not_found;
-// ArchiveThread and DeleteThread, which returned only an error then,
+// the methods in resultlessAtV0019, which returned only an error then,
 // answer a success with null; and a settings snapshot names none of the
 // keys added since (internal/settings at the tag and at head). It
 // reproduces the answers, not the release's write path: a save of a key
@@ -436,14 +437,19 @@ func olderComputerSurface() (absent map[string]bool, reshape map[string]func(jso
 		}
 	}
 	answerNull := func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`null`), nil }
-	reshape = map[string]func(json.RawMessage) (json.RawMessage, error){
-		"ArchiveThread": answerNull, "DeleteThread": answerNull,
+	reshape = map[string]func(json.RawMessage) (json.RawMessage, error){}
+	for _, name := range resultlessAtV0019 {
+		reshape[name] = answerNull
 	}
 	for _, name := range []string{"GetSettings", "UpdateSettings", "SetProviderCustomEnvVar", "DeleteProviderCustomEnvVar"} {
 		reshape[name] = settingsWithoutNewerKeys
 	}
 	return absent, reshape
 }
+
+// resultlessAtV0019 are the methods v0.0.19 bound that returned only an
+// error, so its answer to each is a success with null.
+var resultlessAtV0019 = []string{"ArchiveThread", "DeleteThread"}
 
 // settingsAfterV0019 are the non-omitempty Settings keys v0.0.19's Settings does not have.
 var settingsAfterV0019 = []string{

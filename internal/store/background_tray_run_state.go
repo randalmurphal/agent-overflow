@@ -12,9 +12,8 @@ import (
 // The run state of a Claude background agent launch (claude-wire.md
 // §E6b), served on the tray's rows and never stored: the launch row is
 // immutable history (docs/specs/agent-visibility.md), and a park or a
-// wake must not move its revision. The frontend mirrors the keys and the
-// states in frontend/src/lib/utils/subagentRunState.ts
-// (internal/triage/mirror_pins_test.go).
+// wake must not move its revision. internal/constgen generates the keys and
+// the states for frontend/src/lib/utils/subagentRunState.ts.
 const (
 	MetaKeySubagentRunState            = "subagentRunState"
 	MetaKeySubagentParkedCommands      = "subagentParkedCommands"
