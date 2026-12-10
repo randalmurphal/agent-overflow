@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ShellCommandEvent } from '../types/events';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { DisconnectedError } from '../transport/wsClient';
 import {
   OUTPUT_TAIL_CHARS,
@@ -230,20 +231,15 @@ describe('snapshot reconciliation', () => {
     expect(getShellRun(THREAD)).toMatchObject({ state: 'running', output: 'a\n' });
   });
 
-  // The two tests below run in order: the first leaves a read in flight,
-  // the second answers it after the between-test reset.
-  const parked: { pending?: ReturnType<typeof deferred<ReturnType<typeof snapshot>>>; hydration?: Promise<void> } = {};
-
-  it('leaves a read in flight', () => {
-    parked.pending = deferred<ReturnType<typeof snapshot>>();
-    GetThreadShellCommands.mockReturnValue(parked.pending.promise);
-    parked.hydration = hydrateShellRun(THREAD);
-    expect(GetThreadShellCommands).toHaveBeenCalledWith(THREAD);
-  });
-
   it('forgets a read in flight on reset', async () => {
-    parked.pending!.resolve(snapshot('run-1', 'stale\n', 1));
-    await parked.hydration;
+    const pending = deferred<ReturnType<typeof snapshot>>();
+    GetThreadShellCommands.mockReturnValue(pending.promise);
+    const hydration = hydrateShellRun(THREAD);
+    expect(GetThreadShellCommands).toHaveBeenCalledWith(THREAD);
+
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    pending.resolve(snapshot('run-1', 'stale\n', 1));
+    await hydration;
     expect(getShellRun(THREAD)).toBeNull();
   });
 

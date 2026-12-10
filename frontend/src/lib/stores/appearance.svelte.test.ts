@@ -19,6 +19,8 @@ import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { methodNotFound } from '../../test/helpers/olderComputer';
+import { resetRegistry } from '../../test/resetRegistry';
+import { resetToLocalPage } from '../../test/helpers/scopes';
 
 // Spelled literally: the store no longer exports the key, because nothing
 // outside it reads the selection cache — the boot script reads the APPLIED
@@ -550,21 +552,19 @@ describe('syncWindowBackground', () => {
   });
 });
 
-// The two tests below run in order: the first leaves a selection write and
-// a window paint out, the second answers them after the between-test reset.
-describe('appearance across the reset after a test', () => {
-  let refuseLeaked: (err: unknown) => void = () => {};
-  let paintLeaked: () => void = () => {};
-
-  it('leaves a selection write and a window paint out', () => {
+describe('appearance across a reset', () => {
+  it('takes neither answer of a selection write and a window paint the reset left out', async () => {
+    let refuseLeaked: (err: unknown) => void = () => {};
+    let paintLeaked: () => void = () => {};
     setBindingMock('SetAppearance', () => new Promise((_resolve, reject) => { refuseLeaked = reject; }));
     void setAppearance({ mode: 'dark' });
     setBindingMock('SetWindowBackgroundColor', () => new Promise<void>((resolve) => { paintLeaked = resolve; }));
     void syncWindowBackground('#101010');
     expect(getAppearance().mode).toBe('dark');
-  });
 
-  it('takes neither answer', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    resetToLocalPage();
+    setBindingMock('SetAppearance', async () => undefined);
     const persist = getBindingMock('SetAppearance');
     refuseLeaked(methodNotFound());
     paintLeaked();

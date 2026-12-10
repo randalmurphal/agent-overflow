@@ -4,7 +4,7 @@ import { fenceRevertedItemEvents } from './eventsItemStream';
 // user_message:reverted (the edit-and-resend saga). Fan-in target of
 // events.ts's setupEventListeners.
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
-import { iterPanes } from './panes.svelte';
+import { ingestPanes } from './panes.svelte';
 import { projectSendStarted, projectThreadReverted } from './threadStatuses.svelte';
 
 import { threadItemCache } from './threadItemCache';
@@ -13,15 +13,7 @@ import { compositeKey } from '../utils/compositeKey';
 import { getConnectionId } from '../transport/clientIdentity';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { invalidateProposedPlansLoaded } from './proposedPlans.svelte';
-import type { ThreadPaneIngest } from './threadPaneRoles';
 import { createStore } from '../utils/store.svelte';
-
-// The registry hands out whole ThreadPanes; this module narrows them to
-// the ingest surface at the one acquisition point, so a new pane member
-// use here fails to compile until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
 
 // `user_message:reverted` fires after the edit-and-resend saga's committed
 // revert. The backend has truncated SQLite; this handler mirrors that cut

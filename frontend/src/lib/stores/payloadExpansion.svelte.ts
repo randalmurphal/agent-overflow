@@ -653,9 +653,3 @@ function payloadTextFromBindingData(data: unknown, operation: string): string {
   const kind = Array.isArray(data) ? 'array' : data === null ? 'null' : typeof data;
   throw new Error(`${operation} returned non-string payload data (${kind})`);
 }
-
-export function formatPayloadSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}

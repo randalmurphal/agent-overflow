@@ -13,6 +13,7 @@
   import { onDestroy } from 'svelte';
   import type { NetworkSettings } from '../../stores/bindings';
   import { createLifetime } from '../../utils/lifetime';
+  import { createCopyNote } from '../../utils/copyNote.svelte';
   import SettingsCallout from './SettingsCallout.svelte';
   import SettingsField from './SettingsField.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
@@ -67,21 +68,11 @@
   const life = createLifetime();
   onDestroy(life.dispose);
 
-  let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
-  let endCopy: (() => void) | undefined;
+  const copyNote = createCopyNote(life);
 
   async function copy(value: string): Promise<void> {
     if (!value) return;
-    try {
-      await navigator.clipboard.writeText(value);
-      copyState = 'copied';
-    } catch {
-      copyState = 'failed';
-    }
-    endCopy?.();
-    endCopy = life.timeout(() => {
-      copyState = 'idle';
-    }, 1500);
+    await copyNote.copy(value);
   }
 
   // Two-step forget, the same shape the device revocations use: the first
@@ -163,9 +154,9 @@
           class={SECONDARY_BUTTON_CLASS}
           onclick={() => void copy(tailnet.authUrl)}
         >
-          {#if copyState === 'copied'}
+          {#if copyNote.state === 'copied'}
             Copied
-          {:else if copyState === 'failed'}
+          {:else if copyNote.state === 'failed'}
             Copy failed
           {:else}
             Copy
@@ -188,9 +179,9 @@
         class={SECONDARY_BUTTON_CLASS}
         onclick={() => void copy(tailnet.url)}
       >
-        {#if copyState === 'copied'}
+        {#if copyNote.state === 'copied'}
           Copied
-        {:else if copyState === 'failed'}
+        {:else if copyNote.state === 'failed'}
           Copy failed
         {:else}
           Copy

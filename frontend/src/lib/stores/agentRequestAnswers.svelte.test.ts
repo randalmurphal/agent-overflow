@@ -1,6 +1,7 @@
 import { flushSync } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { requestAnswered, watchRequestAnswer } from './agentRequestAnswers.svelte';
 import { applyThreadAgentRowsChanged } from './eventsThreadAgentRows';
 import { __setBackendStatusForTest } from './transportStatus.svelte';
@@ -173,26 +174,21 @@ describe('agent request answers', () => {
   });
 });
 
-// The two tests below run in order: the first leaves a read out, the second
-// answers it after the between-test reset, with the same token asked again.
-describe('agent request answers across the reset after a test', () => {
-  let reply: (() => void) | null = null;
-
-  it('leaves a read out', async () => {
+describe('agent request answers across a reset', () => {
+  it('applies nothing from a read the reset left out', async () => {
+    let reply: (() => void) | null = null;
     setBindingMock('GetThreadRequestStates', vi.fn((_thread: string, asked: string[]) => new Promise((resolve) => {
       reply = () => resolve(asked.map((token) => ({ token, state: 'finished', wakeItemId: '', answered: true })));
     })));
     requestAnswered('lead', undefined, 'tok');
     await settle();
     expect(reply).not.toBeNull();
-  });
 
-  it('applies nothing from that read', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     setBindingMock('GetThreadRequestStates', vi.fn(() => new Promise(() => {})));
     expect(requestAnswered('lead', undefined, 'tok')).toBe(false);
     await settle();
-    if (!reply) throw new Error('the first test left no read out');
-    reply();
+    reply!();
     await settle();
     expect(requestAnswered('lead', undefined, 'tok')).toBe(false);
   });

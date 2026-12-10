@@ -43,7 +43,14 @@ function push(item: Item) { applyItemStreamEvent({ action: 'upsert', threadId, i
 beforeEach(() => {
   installTimelineScopeCapability();
 });
-afterEach(() => { for (const view of views.splice(0)) view.dispose(); });
+afterEach(() => { for (const view of views.splice(0)) view.dispose(); vi.useRealTimers(); });
+
+// A scoped view re-reads through a refresh scheduler (`setTimeout` against
+// `Date.now()`). A test that says no re-read follows fakes both and runs
+// out every armed refresh.
+function fakeRefreshTimers(): void {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+}
 
 describe('live subagent children', () => {
   it('reach the agent pane and an expanded card while the thread window keeps no state for them', async () => {
@@ -282,6 +289,7 @@ describe('independent agent timeline', () => {
     });
 
     it('takes a read past a delta held across a gap and places it with no second read', async () => {
+      fakeRefreshTimers();
       // 'w2 ' reaches the live row during the read; 'w3 ' never arrives.
       let view!: AgentScopeView;
       const read = await readWith([page([streaming('w1 w2 w3 ')])], () => {
@@ -290,7 +298,7 @@ describe('independent agent timeline', () => {
       const reads = read.reads;
       view.pane.__flushItemSmoothersForTest();
       expect(view.pane.getItemById('stream')?.summary).toBe('w1 w2 w3 w4 ');
-      await new Promise(done => setTimeout(done, 300));
+      await vi.runAllTimersAsync();
       expect(reads()).toBe(1);
     });
 
@@ -304,11 +312,12 @@ describe('independent agent timeline', () => {
     });
 
     it('takes a settled read over a row whose settle ended past its text', async () => {
+      fakeRefreshTimers();
       const settled = row('stream', 1, { kind: 'assistant_text', status: 'completed', summary: 'w1 w2 w3 ', rev: 7 });
       const { view, reads } = await readWith([page([settled])], () => applyTimelineMutation(threadId, {
         kind: 'patch', event: { threadId, itemId: 'stream', kind: 'assistant_text', patch: { status: 'completed', streamEnd: 9, rev: 7, updatedAt: 4 } } }));
       expect(view.pane.getItemById('stream')).toMatchObject({ status: 'completed', summary: 'w1 w2 w3 ', rev: 7 });
-      await new Promise(done => setTimeout(done, 300));
+      await vi.runAllTimersAsync();
       expect(reads()).toBe(1);
     });
   });
@@ -328,6 +337,7 @@ describe('independent agent timeline', () => {
   });
 
   it('rechecks only the run touched during a scoped snapshot', async () => {
+    fakeRefreshTimers();
     const pane = await setup([root]);
     const first = row('first-tool', 1, { kind: 'tool_call', toolName: 'Bash' });
     const separator = row('prose', 2, { kind: 'assistant_text' });
@@ -355,7 +365,7 @@ describe('independent agent timeline', () => {
     finish!({ status: 'stale', page: snapshot });
     await unrelatedRead;
     expect(view.pane.getItemById(separator.id)?.summary).toBe('updated prose');
-    await new Promise(resolve => setTimeout(resolve, 300));
+    await vi.runAllTimersAsync();
     expect(fetch).not.toHaveBeenCalled();
 
     finish = undefined;

@@ -23,6 +23,7 @@
   import { addErrorToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
   import { createLifetime } from '../../utils/lifetime';
+  import { createCopyNote } from '../../utils/copyNote.svelte';
   import { tokenizeCommandLine } from '../../utils/shellArgv';
 
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
@@ -79,10 +80,9 @@
   // Which switch's write is in flight, for its spinner. A Tailscale write
   // can wait on a step-up confirmation; the row says it is working.
   let pending = $state<'lan' | 'tailnet' | null>(null);
-  let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
   const copyLife = createLifetime();
   onDestroy(copyLife.dispose);
-  let endCopy: (() => void) | undefined;
+  const copyNote = createCopyNote(copyLife);
 
   // How often the screen re-reads while the backend says it is working
   // on a certificate or tracks the Windows LAN listener. There is no push channel for this: a DNS-01
@@ -246,16 +246,7 @@
 
   async function copyURL(): Promise<void> {
     if (!settings?.url) return;
-    try {
-      await navigator.clipboard.writeText(settings.url);
-      copyState = 'copied';
-    } catch {
-      copyState = 'failed';
-    }
-    endCopy?.();
-    endCopy = copyLife.timeout(() => {
-      copyState = 'idle';
-    }, 1500);
+    await copyNote.copy(settings.url);
   }
 
   // Derived, not read off `settings` inside the poll effect: a re-read
@@ -411,9 +402,9 @@
             disabled={!settings.url}
             class={SECONDARY_BUTTON_CLASS}
           >
-            {#if copyState === 'copied'}
+            {#if copyNote.state === 'copied'}
               Copied
-            {:else if copyState === 'failed'}
+            {:else if copyNote.state === 'failed'}
               Copy failed
             {:else}
               Copy

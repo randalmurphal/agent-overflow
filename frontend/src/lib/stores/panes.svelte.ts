@@ -2,6 +2,7 @@ import { untrack } from 'svelte';
 import { compactShownPaneId, getCompactScreen, isCompactLayout, showCompactList, showCompactThread } from './layoutMode.svelte';
 import type { Thread } from '../types/models';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
+import type { ThreadPaneIngest } from './threadPaneRoles';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import {
   addPaneLayoutItem,
@@ -442,6 +443,15 @@ export function listPanes(): ThreadPane[] {
 }
 
 export function iterPanes(): IterableIterator<ThreadPane> {
+  return registry.current.values();
+}
+
+/**
+ * Every registered pane, narrowed to the ingest surface. The event and
+ * recovery modules acquire panes only here, so a new pane member they use
+ * fails to compile until threadPaneRoles.ts lists it.
+ */
+export function ingestPanes(): Iterable<ThreadPaneIngest> {
   return registry.current.values();
 }
 

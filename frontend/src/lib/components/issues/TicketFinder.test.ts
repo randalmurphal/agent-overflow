@@ -9,6 +9,7 @@ import TicketFinder, { isKeyShaped, type FinderSource, type FoundTicket } from '
 import { getPinnedBackend } from '../../transport/backends';
 import { TransportError } from '../../transport/wsClient';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 const ONE: FinderSource[] = [{ backend: 'peer-1', connection: 'c1', name: 'Work Jira' }];
 const card = (id: string, key: string, title: string) => ({ id, key, title }) as CardView;
@@ -76,7 +77,7 @@ describe('TicketFinder', () => {
     answers.get('login page')!({ cards: [card('1', 'WEB-1', 'Login page')] } as SearchPageView);
     await waitFor(() => expect(rows()).toEqual(['WEB-1 Login page']));
     answers.get('login')!({ cards: [card('2', 'WEB-2', 'Login API')] } as SearchPageView);
-    await new Promise((r) => setTimeout(r, 50));
+    await flushMicrotasks();
     expect(rows()).toEqual(['WEB-1 Login page']);
   });
 

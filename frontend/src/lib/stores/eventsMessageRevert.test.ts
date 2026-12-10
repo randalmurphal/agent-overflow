@@ -26,6 +26,7 @@ import {
   projectSendStarted,
 } from './threadStatuses.svelte';
 import { buildPane, makeItem, makeThread } from '../../test/helpers/chat';
+import { resetRegistry } from '../../test/resetRegistry';
 import { getConnectionId } from '../transport/clientIdentity';
 
 import { threadItemCache } from './threadItemCache';
@@ -392,10 +393,15 @@ it('drops resend markers and revert revision tracking on permanent delete, while
 });
 
 // The thread-removed observer is acquired on the first fence and released by
-// the between-test reset, so the second run proves the next fence installs it again.
-it.each([1, 2])('drops a removed thread\'s fence (run %i)', () => {
-  fenceConversationSnapshot('thread-cut', 10, { turnStartedSequence: 8 });
-  expect(survivesRevertedTurnEvent('thread-cut', 'turnStartedSequence', 5)).toBe(false);
-  removeThread('thread-cut');
-  expect(survivesRevertedTurnEvent('thread-cut', 'turnStartedSequence', 5)).toBe(true);
+// the reset, so the run after it proves the next fence installs it again.
+it('drops a removed thread\'s fence, before and after a reset', async () => {
+  const run = () => {
+    fenceConversationSnapshot('thread-cut', 10, { turnStartedSequence: 8 });
+    expect(survivesRevertedTurnEvent('thread-cut', 'turnStartedSequence', 5)).toBe(false);
+    removeThread('thread-cut');
+    expect(survivesRevertedTurnEvent('thread-cut', 'turnStartedSequence', 5)).toBe(true);
+  };
+  run();
+  expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+  run();
 });

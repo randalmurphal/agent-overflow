@@ -68,7 +68,7 @@
   import { resolveImportKeyAction } from './sessionImportKeyboard';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
-  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import { randomId } from '../../utils/randomId';
 
   // Instance-scoped so two mounted surfaces could never mint the same row id.
@@ -148,7 +148,7 @@
       selection.size > 0
         ? `${summary.count} of ${rows.length} selected`
         : `${filtered.length} of ${rows.length} shown`;
-    return `${lead} · ${formatPayloadSize(summary.bytes)}`;
+    return `${lead} · ${formatAttachmentSize(summary.bytes)}`;
   });
 
   // Re-scan on every open; a catalogue that already loaded is reused (the

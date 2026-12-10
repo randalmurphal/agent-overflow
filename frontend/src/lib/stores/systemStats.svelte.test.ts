@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
+import { resetRegistry } from '../../test/resetRegistry';
 import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';
 
@@ -52,14 +53,11 @@ describe('systemStats store', () => {
     });
   });
 
-  // The two tests below run in order: the first leaves a snapshot, the
-  // second sees the between-test reset clear it.
-  it('leaves a snapshot set', () => {
+  it('the reset after a test clears the snapshot it left', async () => {
     setSystemStats({ isWsl: false, cpuPercent: 1, memUsedBytes: 2, memTotalBytes: 3 });
     expect(getSystemStats()).not.toBeNull();
-  });
 
-  it('starts the next test with no snapshot', () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     expect(getSystemStats()).toBeNull();
   });
 

@@ -3,6 +3,7 @@ import { CATALOG_WRITE_SPACING_MS, computerCatalogWriter, persistCatalogTree } f
 import * as replicaSession from '../replica/session';
 import type { CatalogWriteOutcome } from '../replica/session';
 import { stageBackend } from '../../test/helpers/backends';
+import { resetRegistry } from '../../test/resetRegistry';
 import { detachBackend } from '../transport/backends';
 import { invalidateCatalogStamp, observeCatalogStamp } from '../replica/catalogStamp';
 import {
@@ -352,20 +353,22 @@ it('hands every write of a values writer the same row cache', async () => {
   expect(replica.tree.mock.calls[0]![1].projects.cache).toBeUndefined();
 });
 
-// An ordered pair: the first test ends with a write running and a request
-// waiting behind it, the second checks what the reset after it leaves.
-let heldWrite: ((outcome: CatalogWriteOutcome) => void) | null = null;
-it('ends with a write running and a request waiting behind it', async () => {
+it('drops the running write and its requests at the reset after a test, and writes the next change', async () => {
+  let heldWrite: ((outcome: CatalogWriteOutcome) => void) | null = null;
   attach('gpu');
-  const { groups } = stores();
+  const before = stores();
   answerTree('gpu');
   replica.tree.mockImplementation(() => new Promise((resolve) => { heldWrite = resolve; }));
-  groups.changed('gpu');
+  before.groups.changed('gpu');
   await vi.waitFor(() => expect(replica.tree).toHaveBeenCalledTimes(1));
-  groups.changed('gpu');
-});
+  before.groups.changed('gpu');
 
-it('drops the running write and its requests at the reset after a test, and writes the next change', async () => {
+  // As between two tests: this file's afterEach and beforeEach, around the reset.
+  for (const restore of restoreSources.splice(0).reverse()) restore();
+  replica.tree.mockReset();
+  expect(await resetRegistry.reset()).toEqual([]);
+  replica.tree.mockResolvedValue('written');
+
   vi.useFakeTimers();
   attach('gpu');
   const { groups } = stores();
@@ -373,9 +376,8 @@ it('drops the running write and its requests at the reset after a test, and writ
   groups.changed('gpu');
   await vi.advanceTimersByTimeAsync(0);
   expect(replica.tree).toHaveBeenCalledTimes(1);
-  // The write the last test left lands now, into nothing.
-  heldWrite?.('written');
-  heldWrite = null;
+  // The write held before the reset lands now, into nothing.
+  heldWrite!('written');
   await vi.advanceTimersByTimeAsync(CATALOG_WRITE_SPACING_MS);
   expect(replica.tree).toHaveBeenCalledTimes(1);
 });

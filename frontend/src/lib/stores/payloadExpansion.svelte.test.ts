@@ -3,7 +3,6 @@ import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { writePayloadCache } from '../utils/payloadDataCache';
 import {
   createPayloadExpansion,
-  formatPayloadSize,
   type LiveRevealStream,
   type PayloadExpansionHandle,
 } from './payloadExpansion.svelte';
@@ -104,12 +103,6 @@ describe('payloadExpansion', () => {
       256 * 1024,
     );
     expect(expansion.fullData).toBe('éé tail');
-  });
-
-  it('formats byte sizes for preview footer labels', () => {
-    expect(formatPayloadSize(512)).toBe('512 B');
-    expect(formatPayloadSize(2_048)).toBe('2.0 KB');
-    expect(formatPayloadSize(2_097_152)).toBe('2.0 MB');
   });
 
   it('can load the full payload on expand', async () => {

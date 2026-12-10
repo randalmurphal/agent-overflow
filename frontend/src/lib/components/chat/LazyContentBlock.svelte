@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { MAX_INLINE_BYTES, shouldLazyLoad, truncateForPreview } from '../../utils/inlineThreshold';
+  import { MAX_INLINE_BYTES, shouldLazyLoad } from '../../utils/inlineThreshold';
+  import { truncateEnd } from '../../utils/truncate';
   import type {
     PaneSession,
     RowUiRegistry,
@@ -8,9 +9,9 @@
   import {
     createPayloadExpansion,
     compactPayloadVersion,
-    formatPayloadSize,
     keepExpandedPayloadFresh,
   } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import AnsiText from './AnsiText.svelte';
   import { chatRowDomId } from '../../utils/chatDomIds';
   import { preservePaneScrollAnchor } from './preserveScrollAnchor';
@@ -69,7 +70,7 @@
   const previewIsLarge = $derived(shouldLazyLoad(preview));
   const canExpand = $derived((fullText !== undefined || Boolean(payloadId))
     && (previewIsLarge || expanded || (fullText !== undefined && fullText !== preview)));
-  const displayPreview = $derived(truncateForPreview(preview, MAX_INLINE_BYTES));
+  const displayPreview = $derived(truncateEnd(preview, MAX_INLINE_BYTES));
 
   // One derived id for both halves of the disclosure (utils/chatDomIds.ts):
   // the toggle's `aria-controls` and the body's `id` must be one string.
@@ -110,7 +111,7 @@
           class="mt-2 text-xs text-accent hover:underline cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded"
           data-testid="lazy-content-show-full"
         >
-          Show more output ({formatPayloadSize(expansion.totalSize)}) ↓
+          Show more output ({formatAttachmentSize(expansion.totalSize)}) ↓
         </button>
       {/if}
     {/if}

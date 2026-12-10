@@ -16,6 +16,7 @@ import { reloadReadAloudPreferencesForTest, setReadAloudPreference } from './rea
 import { frontendErrorCaptureStateForTest, resetFrontendErrorCaptureForTest } from '../utils/frontendErrorCapture';
 import * as toast from './toast.svelte';
 import { fakeSpeechEngine } from '../../test/helpers/speech';
+import { resetRegistry } from '../../test/resetRegistry';
 
 interface FakePlayback {
   pieces: string[];
@@ -289,23 +290,18 @@ describe('read-aloud', () => {
   });
 });
 
-// The two tests below run in order: the first leaves a watch and a reading
-// running, the second sees what the between-test reset left of them.
 describe('read-aloud across the reset after a test', () => {
-  let leaked: ReturnType<typeof fakeEngine>;
-  let unsubscribed = 0;
-
-  it('leaves a watch and a reading running', async () => {
+  it('ends the watch, stops the reading and drops the voices a test left running', async () => {
+    let unsubscribed = 0;
     reloadReadAloudPreferencesForTest();
     setReadAloudPreference('enabled', true);
-    leaked = fakeEngine();
+    const leaked = fakeEngine();
     watchReadAloudVoices({ ...leaked.engine, onVoicesChanged: () => () => { unsubscribed += 1; } });
     await settle();
     readAloud('a', REPLY, THREAD);
     expect(readAloudPhase('a')).toBe('playing');
-  });
 
-  it('starts with the watch ended, the reading stopped and the voices gone', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     expect(unsubscribed).toBe(1);
     expect(leaked.playbacks[0].stopped).toBe(true);
     expect(readAloudPhase('a')).toBe('idle');

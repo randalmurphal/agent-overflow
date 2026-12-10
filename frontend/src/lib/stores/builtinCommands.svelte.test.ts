@@ -95,6 +95,7 @@ import { applyTerminalExit } from './eventsTerminal';
 import { carryCaretIntoPane, isEditingFocusedIn } from '../components/panes/paneComposerFocus';
 import { navigateToAdjacentPane } from '../components/panes/paneNavigation';
 import { runTerminalToggle } from '../components/terminal/terminalToggle';
+import { flushMicrotasks } from '../../test/helpers/threadPane';
 
 // builtinCommands imports openTerminalThread directly (like runTerminalToggle);
 // stub it so terminal.newPane's wiring can be asserted without standing up the
@@ -1815,7 +1816,7 @@ describe('mode.cycle command', () => {
     });
     registerFixtureCommands(pane);
     runCommand('mode.cycle', makeCommandContext(pane, {}) as CommandContext);
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await flushMicrotasks();
     expect(update).not.toHaveBeenCalled();
     answer();
     await cleanup;

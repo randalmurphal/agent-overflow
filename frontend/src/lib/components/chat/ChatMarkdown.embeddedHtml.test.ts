@@ -90,7 +90,8 @@ describe('<ChatMarkdown> embedded HTML', () => {
       props: { source: FORGE_BODY },
     });
 
-    await new Promise((resolve) => setTimeout(resolve, 16));
+    // The markdown between the html blocks renders; the html around it does not.
+    await waitFor(() => expect(container.querySelector('p strong')?.textContent).toBe('markdown'));
 
     expect(container.querySelector('details')).toBeNull();
     expect(container.querySelector('table')).toBeNull();

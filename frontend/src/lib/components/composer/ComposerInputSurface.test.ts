@@ -14,6 +14,7 @@ import {
   type ComposerDraftStore,
 } from '../../stores/composerDraft.svelte';
 import { buildPane } from '../../../test/helpers/chat';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 import { setAttachmentThumbnailMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { mockAttachmentUpload, mockAttachmentDownload } from '../../../test/mocks/attachmentTransfer';
 import { setMainPaneLayoutForTest } from '../../stores/paneLayout.svelte';
@@ -694,9 +695,10 @@ describe('<ComposerInputSurface>', () => {
     expect(document.activeElement).not.toBe(textarea);
   });
 
-  // recreateInput schedules its swap into an idle slot (setTimeout fallback
-  // where requestIdleCallback is missing, as in jsdom); this waits for it.
-  const flushIdleSwap = () => new Promise((resolve) => setTimeout(resolve, 1));
+  // recreateInput schedules its swap into an idle slot (a zero-delay timer
+  // where requestIdleCallback is missing, as in jsdom); a timer queued after
+  // it runs after it.
+  const flushIdleSwap = flushMicrotasks;
 
   it('recreateInput swaps the textarea element and restores focus only if it was held', async () => {
     // The swap is the release mechanism for Blink's per-character edit-command
@@ -759,7 +761,7 @@ describe('<ComposerInputSurface>', () => {
     // Let the debounced writes the earlier tests' PERSISTING stores queued
     // land first, so the spies below can assert "never called at all"
     // rather than something weaker.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     const save = setBindingMock('SaveDraft', async () => {});
     const get = setBindingMock('GetDraft', async () => ({
       threadId: 'thread-1',
@@ -781,7 +783,7 @@ describe('<ComposerInputSurface>', () => {
     expect(textarea.value).toBe('the message being edited');
 
     await typeInto('the message, edited again');
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
 
     expect(local.content).toBe('the message, edited again');
     expect(local.hasPendingSave).toBe(false);

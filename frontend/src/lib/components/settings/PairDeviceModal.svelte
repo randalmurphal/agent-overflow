@@ -46,6 +46,7 @@
   import { addErrorToast } from '../../stores/toast.svelte';
   import { errString } from '../../utils/errors';
   import { createLifetime } from '../../utils/lifetime';
+  import { createCopyNote } from '../../utils/copyNote.svelte';
   import SettingsCallout from './SettingsCallout.svelte';
   import ComputerPairingWindow from './ComputerPairingWindow.svelte';
   import { INPUT_CLASS } from './styles';
@@ -169,7 +170,6 @@
   const ownEnroll = $derived(ownDevices && canEnrollOwnDevice !== false);
   const cannotMint = $derived(!hello || minting !== null || (explicitNetworks && (loadingNetworks || networkOptions.length === 0)));
   let deciding = $state(false);
-  let copyState = $state<'idle' | 'copied' | 'failed'>('idle');
   const clock = createSharedNowClock(() => open && link !== null && screen === 'share');
 
   const POLL_INTERVAL_MS = 2_000;
@@ -177,7 +177,7 @@
   const life = createLifetime();
   onDestroy(life.dispose);
   let stopPoll: (() => void) | undefined;
-  let endCopy: (() => void) | undefined;
+  const copyNote = createCopyNote(life);
 
   // The QR carries the same URL the copy row shows. uqr paints its own
   // full-bleed white rect plus this quiet-zone border, which is what keeps
@@ -202,7 +202,7 @@
     minting = null;
     mintingPasskeyHost = null;
     deciding = false;
-    copyState = 'idle';
+    copyNote.clear();
     networkOptions = [];
     networkError = '';
   }
@@ -401,16 +401,7 @@
 
   async function copyLink(): Promise<void> {
     if (!link || screen !== 'share') return;
-    try {
-      await navigator.clipboard.writeText(link.invite.url);
-      copyState = 'copied';
-    } catch {
-      copyState = 'failed';
-    }
-    endCopy?.();
-    endCopy = life.timeout(() => {
-      copyState = 'idle';
-    }, 1500);
+    await copyNote.copy(link.invite.url);
   }
 </script>
 
@@ -578,7 +569,7 @@
           onfocus={(e) => (e.currentTarget as HTMLInputElement).select()}
         />
         <Button size="sm" onclick={() => void copyLink()}>
-          {copyState === 'copied' ? 'Copied' : copyState === 'failed' ? 'Copy failed' : 'Copy'}
+          {copyNote.state === 'copied' ? 'Copied' : copyNote.state === 'failed' ? 'Copy failed' : 'Copy'}
         </Button>
       </div>
       <p class="text-[0.71875rem] text-fg-muted" role="status">

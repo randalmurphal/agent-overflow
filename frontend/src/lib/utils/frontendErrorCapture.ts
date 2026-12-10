@@ -6,6 +6,7 @@ import { setClipboardDiagnosticsSink } from './clipboard';
 import { setDispatchRefusalDiagnosticsSink } from '../transport/dispatchRefusal';
 import { DisconnectedError } from '../transport/wsClient';
 import { createLifetime, type Lifetime } from './lifetime';
+import { truncateEnd } from './truncate';
 
 /*
  * Always-on global error capture. Window `error` and `unhandledrejection`
@@ -122,7 +123,7 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
         kind: 'error',
         message: errorEventMessage(event),
         stack: stackOf(event.error),
-        source: redact(truncate(event.filename ?? '', MAX_SOURCE_CHARS)),
+        source: redact(truncateEnd(event.filename ?? '', MAX_SOURCE_CHARS)),
         line: event.lineno ?? 0,
         col: event.colno ?? 0,
       });
@@ -160,10 +161,10 @@ export function installFrontendErrorCapture(persistTo: FrontendErrorSink): void 
       capture({
         kind: 'csp',
         message: `${event.effectiveDirective || event.violatedDirective} refused ${redact(
-          truncate(event.blockedURI || '(inline)', MAX_SOURCE_CHARS),
+          truncateEnd(event.blockedURI || '(inline)', MAX_SOURCE_CHARS),
         )}`,
         stack: '',
-        source: redact(truncate(event.sourceFile ?? '', MAX_SOURCE_CHARS)),
+        source: redact(truncateEnd(event.sourceFile ?? '', MAX_SOURCE_CHARS)),
         line: event.lineNumber ?? 0,
         col: event.columnNumber ?? 0,
       });
@@ -198,11 +199,11 @@ export function reportFrontendDiagnostic(message: string, detail = ''): void {
   try {
     capture({
       kind: 'diagnostic',
-      message: redact(truncate(message, MAX_MESSAGE_CHARS)),
+      message: redact(truncateEnd(message, MAX_MESSAGE_CHARS)),
       // Rides in the record's `stack` field, its free-form slot. A
       // diagnostic's signature never reads it (`capture`), which is
       // exactly the property the constant-message rule needs.
-      stack: redact(truncate(detail, MAX_STACK_CHARS)),
+      stack: redact(truncateEnd(detail, MAX_STACK_CHARS)),
       source: '',
       line: 0,
       col: 0,
@@ -242,28 +243,28 @@ function capture(record: Omit<CapturedErrorRecord, 'at' | 'seen'>): void {
 // records of message:"null" exactly that way).
 function errorEventMessage(event: ErrorEvent): string {
   if (event.error instanceof Error) {
-    return messageOf(event.error) || redact(truncate(event.message ?? '', MAX_MESSAGE_CHARS));
+    return messageOf(event.error) || redact(truncateEnd(event.message ?? '', MAX_MESSAGE_CHARS));
   }
-  return redact(truncate(event.message ?? '', MAX_MESSAGE_CHARS)) || messageOf(event.error);
+  return redact(truncateEnd(event.message ?? '', MAX_MESSAGE_CHARS)) || messageOf(event.error);
 }
 
 function messageOf(value: unknown): string {
   // A connection failure's message is the sentence naming its computer; the
   // close code and cause it was raised for are its diagnostic.
   if (value instanceof DisconnectedError && value.diagnostic !== value.message) {
-    return redact(truncate(`${value.message} Cause: ${value.diagnostic}`, MAX_MESSAGE_CHARS));
+    return redact(truncateEnd(`${value.message} Cause: ${value.diagnostic}`, MAX_MESSAGE_CHARS));
   }
-  if (value instanceof Error) return redact(truncate(value.message || value.name, MAX_MESSAGE_CHARS));
-  if (typeof value === 'string') return redact(truncate(value, MAX_MESSAGE_CHARS));
+  if (value instanceof Error) return redact(truncateEnd(value.message || value.name, MAX_MESSAGE_CHARS));
+  if (typeof value === 'string') return redact(truncateEnd(value, MAX_MESSAGE_CHARS));
   try {
-    return redact(truncate(JSON.stringify(value) ?? String(value), MAX_MESSAGE_CHARS));
+    return redact(truncateEnd(JSON.stringify(value) ?? String(value), MAX_MESSAGE_CHARS));
   } catch {
-    return redact(truncate(String(value), MAX_MESSAGE_CHARS));
+    return redact(truncateEnd(String(value), MAX_MESSAGE_CHARS));
   }
 }
 
 function stackOf(value: unknown): string {
-  if (value instanceof Error && value.stack) return redact(truncate(value.stack, MAX_STACK_CHARS));
+  if (value instanceof Error && value.stack) return redact(truncateEnd(value.stack, MAX_STACK_CHARS));
   return '';
 }
 
@@ -284,10 +285,6 @@ function firstStackFrame(stack: string): string {
   return '';
 }
 
-function truncate(value: string, max: number): string {
-  return value.length <= max ? value : `${value.slice(0, max)}…`;
-}
-
 function lineBytes(line: string): number {
   return utf8.encode(line).length;
 }
@@ -301,9 +298,9 @@ function serializeRecord(record: CapturedErrorRecord): string | null {
     // up). Keep the dedupe-relevant core and drop the bulk.
     const stripped = JSON.stringify({
       ...record,
-      message: truncate(record.message, 512),
+      message: truncateEnd(record.message, 512),
       stack: '',
-      source: truncate(record.source, 256),
+      source: truncateEnd(record.source, 256),
     });
     if (lineBytes(stripped) <= UI_TRACE_MAX_LINE_BYTES) return stripped;
     console.warn('[frontendErrorCapture] dropped oversized error record');

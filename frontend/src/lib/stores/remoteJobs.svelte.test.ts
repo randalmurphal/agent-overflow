@@ -1,7 +1,8 @@
-import { describe, expect, it, beforeEach, vi } from 'vitest';
+import { afterEach, describe, expect, it, beforeEach, vi } from 'vitest';
 import { waitFor } from '@testing-library/svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
+import { flushMicrotasks } from '../../test/helpers/threadPane';
 import { noteThread } from '../transport/entityIndex';
 import { HOME_BACKEND } from '../transport/backendKey';
 import {
@@ -13,6 +14,15 @@ import {
 // The transcript names jobs and computers from the thread's listing: one
 // listing per thread, held while a row needs it, re-read when the thread's
 // background tasks change, and gone once the last row lets go.
+// The re-read on a task change runs on a refresh scheduler (`setTimeout`
+// against `Date.now()`); a test that crosses it fakes both and runs it out.
+function fakeRefreshTimers(): void {
+  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+}
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe('remoteJobs store', () => {
   const THREAD = 'thread-remote';
   const OTHER = 'thread-other';
@@ -48,13 +58,15 @@ describe('remoteJobs store', () => {
     await waitFor(() => expect(remoteJobRecord(THREAD, REQUEST)?.receipt.state).toBe('running'));
 
     const settled = setBindingMock('ListThreadRemoteCommands', vi.fn(async () => [record('succeeded', { receipt: { id: REQUEST, sourceThreadId: THREAD, state: 'succeeded', startedAt: 1000, finishedAt: 4000, exitCode: 0 } })]));
+    fakeRefreshTimers();
     emitWailsEvent('provider:background_tasks_changed', { threadId: OTHER });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await vi.runAllTimersAsync();
     expect(settled).not.toHaveBeenCalled();
     expect(remoteJobRecord(THREAD, REQUEST)?.receipt.state).toBe('running');
 
     emitWailsEvent('provider:background_tasks_changed', { threadId: THREAD });
-    await waitFor(() => expect(remoteJobRecord(THREAD, REQUEST)?.receipt.state).toBe('succeeded'));
+    await vi.runAllTimersAsync();
+    expect(remoteJobRecord(THREAD, REQUEST)?.receipt.state).toBe('succeeded');
     expect(settled).toHaveBeenCalledTimes(1);
     held.release();
   });
@@ -70,15 +82,17 @@ describe('remoteJobs store', () => {
     second.release();
     expect(remoteJobRecord(THREAD, REQUEST)).toBeNull();
     // A released thread's events read nothing.
+    fakeRefreshTimers();
     emitWailsEvent('provider:background_tasks_changed', { threadId: THREAD });
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await vi.runAllTimersAsync();
     expect(list).toHaveBeenCalledTimes(1);
   });
 
   it('keeps a listing that fails to read as unknown names', async () => {
-    setBindingMock('ListThreadRemoteCommands', vi.fn(async () => { throw new Error('offline'); }));
+    const list = setBindingMock('ListThreadRemoteCommands', vi.fn(async () => { throw new Error('offline'); }));
     const held = attachRemoteJobs(THREAD);
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    await flushMicrotasks();
     expect(remoteJobRecord(THREAD, REQUEST)).toBeNull();
     expect(remoteJobComputerName(THREAD, 'far')).toBe('');
     held.release();

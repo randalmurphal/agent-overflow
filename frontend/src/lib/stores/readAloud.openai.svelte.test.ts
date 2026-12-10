@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { fakeClipEngines, fakeSpeechEngine } from '../../test/helpers/speech';
 import { hasScope } from '../transport/scopes';
 import { __attachBackendForTest, detachBackend, getPinnedBackend } from '../transport/backends';
@@ -445,22 +446,15 @@ describe('read-aloud in OpenAI voices', () => {
     });
   });
 
-  describe('an unwatched reading across the reset after a test', () => {
-    // The two tests below run in order: the first leaves a reading with no
-    // watch playing, the second sees that the between-test reset stopped it.
-    let unwatched: ReturnType<typeof fakeClipEngines>;
+  it('the reset after a test stops an OpenAI reading it left playing with no watch', async () => {
+    stopWatch?.();
+    stopWatch = null;
+    const unwatched = clips;
+    readAloud('a', REPLY, LAPTOP, 'openai:marin');
+    expect(readAloudPhase('a')).toBe('playing');
 
-    it('leaves an OpenAI reading with no watch playing', () => {
-      stopWatch?.();
-      stopWatch = null;
-      unwatched = clips;
-      readAloud('a', REPLY, LAPTOP, 'openai:marin');
-      expect(readAloudPhase('a')).toBe('playing');
-    });
-
-    it('starts with the unwatched reading stopped', () => {
-      expect(unwatched.playbacks[0].stopped).toBe(true);
-    });
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    expect(unwatched.playbacks[0].stopped).toBe(true);
   });
 
   it('stops OpenAI playback when disabled even when the device has no speech engine', async () => {

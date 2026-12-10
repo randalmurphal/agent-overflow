@@ -9,6 +9,7 @@ import { __setSmoothingClockForTest, createThreadPane } from '../../stores/threa
 import { FakeSmoothingClock } from '../../../test/helpers/smoothingClock';
 import { applyThreadUpdated } from '../../stores/eventsThreadRows';
 import { buildPane, makeItem, makeThread as makeTestThread } from '../../../test/helpers/chat';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 import { setAttachmentThumbnailMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { mockAttachmentUpload, mockAttachmentDownload } from '../../../test/mocks/attachmentTransfer';
@@ -927,7 +928,7 @@ describe('<Composer>', () => {
     ]));
     // The upload waits for the delete: until it answers, the thread it
     // would attach to may be the one being deleted.
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     expect(upload).not.toHaveBeenCalled();
     deleteGate.resolve(true);
 
@@ -1248,7 +1249,7 @@ describe('<Composer>', () => {
       await waitFor(() => expect(deleteEmpty).toHaveBeenCalledWith(first.id));
 
       await fireEvent.input(textarea, { target: { value: 'typed again' } });
-      if (when === 'while the delete is in flight') await new Promise((resolve) => setTimeout(resolve, 10));
+      if (when === 'while the delete is in flight') await flushMicrotasks();
       deleteGate.resolve();
 
       // The pane is back on a placeholder while the replacement is created,
@@ -1315,7 +1316,7 @@ describe('<Composer>', () => {
     setBindingMock('PinThread', async () => run.replacement);
     await fireEvent.input(run.textarea, { target: { value: 'send me' } });
     await fireEvent.click(run.view.getByTestId('composer-send'));
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     expect(send).not.toHaveBeenCalled();
     run.deleteGate.resolve();
 
@@ -1330,7 +1331,7 @@ describe('<Composer>', () => {
   it('keeps the thread and saves the typed text there when the backend refuses the delete', async () => {
     const run = await startEmptyDraftCleanup('cleanup-refused', async () => false);
     await fireEvent.input(run.textarea, { target: { value: 'typed again' } });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     expect(run.savedAfterDecision()).toEqual([]);
     run.deleteGate.resolve();
 
@@ -1374,7 +1375,7 @@ describe('<Composer>', () => {
       updatedAt: 1,
     }));
     await fireEvent.input(run.textarea, { target: { value: 'my text' } });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     run.deleteGate.resolve();
 
     await waitFor(() => expect(run.pane.threadId).toBe(run.replacement.id));
@@ -1401,7 +1402,7 @@ describe('<Composer>', () => {
       });
     }
     await fireEvent.input(run.textarea, { target: { value: 'my text' } });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     run.deleteGate.resolve();
 
     await waitFor(() => expect(run.pane.threadId).toBe(run.replacement.id));
@@ -1421,7 +1422,7 @@ describe('<Composer>', () => {
       throw new Error('close browser pages failed');
     });
     await fireEvent.input(run.textarea, { target: { value: 'my text' } });
-    await new Promise((resolve) => setTimeout(resolve, 10));
+    await flushMicrotasks();
     run.deleteGate.resolve();
 
     await waitFor(() => expect(run.pane.threadId).toBe(run.replacement.id));
@@ -4282,7 +4283,7 @@ describe('<Composer>', () => {
       await fireEvent.keyDown(textarea, { key: 'ArrowUp' });
       await waitFor(() => expect(textarea.value).toBe('second message'));
       // Give any stray debounce every chance to fire — previews queue none.
-      await new Promise((r) => setTimeout(r, 10));
+      await flushMicrotasks();
       expect(saveMock).not.toHaveBeenCalled();
     });
 
@@ -4553,7 +4554,7 @@ describe('<Composer>', () => {
         expect(draft.content).toBe('');
       } else {
         await waitFor(() => expect(pane.thread?.worktreePath).toBe('/tmp/wt-feature'));
-        await new Promise((resolve) => setTimeout(resolve, 20));
+        await flushMicrotasks();
         expect(run).not.toHaveBeenCalled();
         expect(draft.content).toBe(edited);
       }
@@ -4617,12 +4618,12 @@ describe('<Composer>', () => {
       await waitFor(() => expect(run).toHaveBeenCalled());
       // Running the command emptied the composer of a thread with no messages.
       expect(draft.content).toBe('');
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flushMicrotasks();
       expect(remove).not.toHaveBeenCalled();
 
       const runId = getShellRun(row.id)!.runId;
       applyShellCommandEvent({ phase: 'finished', threadId: row.id, runId, state: 'failed', error: 'no shell' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flushMicrotasks();
       expect(remove).not.toHaveBeenCalled();
 
       // Nothing was sent and the notice was read: the draft is empty again.
@@ -4651,7 +4652,7 @@ describe('<Composer>', () => {
       await fireEvent.input(textarea, { target: { value: '!git show @src' } });
       textarea.setSelectionRange(14, 14);
       await fireEvent.keyUp(textarea, { key: 'c' });
-      await new Promise((resolve) => setTimeout(resolve, 20));
+      await flushMicrotasks();
       expect(queryByTestId('mention-popover')).toBeNull();
       expect(search.mock.calls.length).toBe(searches);
     });

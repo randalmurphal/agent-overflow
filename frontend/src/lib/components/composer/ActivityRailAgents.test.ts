@@ -3,6 +3,7 @@ import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import ActivityRailHost from '../../../test/mocks/ActivityRailTestHost.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
 import { setupEventListeners } from '../../stores/events';
@@ -309,12 +310,12 @@ describe('the Agents segment', () => {
       const cleanup = withEmptyDraftCleanup(pane.threadId!, async () => { await answered; return deleted; }, async () => {});
       await fireEvent.click((await view.findAllByTestId('agent-tray-row-stop'))[0]);
       await fireEvent.click(view.getByTestId('activity-rail-agents-stop-all'));
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await flushMicrotasks();
       expect(stop).not.toHaveBeenCalled();
       expect(stopAll).not.toHaveBeenCalled();
       answer();
       await cleanup;
-      await new Promise((resolve) => setTimeout(resolve, 5));
+      await flushMicrotasks();
       expect([deleted, stop.mock.calls.length, stopAll.mock.calls.length]).toEqual([deleted, deleted ? 0 : 1, deleted ? 0 : 1]);
     }
   });

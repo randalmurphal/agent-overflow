@@ -29,16 +29,6 @@ export function shouldLazyLoad(preview: string): boolean {
 }
 
 /**
- * Returns `text` unchanged when it fits under `max`, otherwise slices it and
- * appends an ellipsis marker. Exported so renderers that need a visual
- * preview (not a full "Show all" flow) can stay consistent.
- */
-export function truncateForPreview(text: string, max = MAX_INLINE_BYTES): string {
-  if (text.length <= max) return text;
-  return text.slice(0, max) + '…';
-}
-
-/**
  * Maximum number of display rows rendered for a diff file inside chat.
  * Files over this cap render the same number of rows plus a side-panel CTA.
  */

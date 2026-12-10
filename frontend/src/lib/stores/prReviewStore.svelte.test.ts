@@ -33,6 +33,7 @@ import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { prKey, type PRRef } from '../utils/prReference';
 import type { PRDetail, ReviewThread } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import type { WorkspaceRef } from '../types/git';
 
 // The checkout merge-tree runs in. A pr-anchor thread would pass the zero
@@ -205,19 +206,17 @@ describe('prReviewStore — one entity, many holders', () => {
   });
 });
 
-// The two tests run in order: the first leaves a PR held, and the reset
-// between them runs after the binding mocks are gone, so a call it made
-// would fail as unanswered.
+// The reset resets the binding mocks before the stores, so a call a store's
+// reset made would fail as unanswered.
 describe('prReviewStore — the test reset', () => {
-  it('leaves a held PR for the reset after it', async () => {
+  it('leaves no subscription id, CI handle or vote after a test that held a PR, having called no backend', async () => {
     installSubscribeMock();
     attachPR(KEY, { ref: REF });
     await flush();
     expect(prSubscriptionId(KEY)).toBe('sub-1');
     expect(ciHandle(KEY)).not.toBeNull();
-  });
 
-  it("starts the next test with no subscription id, CI handle or vote, having called no backend", async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     const setActive = setBindingMock('SetPRUpdatesActive', async () => undefined);
     await flush();
     expect(prReviewKeys()).toEqual([]);
@@ -227,19 +226,18 @@ describe('prReviewStore — the test reset', () => {
     expect(setActive).not.toHaveBeenCalled();
   });
 
-  // A subscribe the reset outlived lands during the next test's join: its
-  // end must not close the join window the next test opened.
-  let landStale: (() => void) | null = null;
-  it('leaves a subscribe in flight for the reset after it', async () => {
+  // A subscribe the reset outlived lands during the next join: its end must
+  // not close the join window the next test opened.
+  it('keeps the next join buffering after a subscribe the reset outlived ends', async () => {
+    let landStale: (() => void) | undefined;
     setBindingMock('SubscribePRUpdates', () => new Promise((resolve) => {
       landStale = () => resolve({ id: 'sub-stale', prKey: KEY, detail: detailStub(), threads: [], headSHA: 'sha-stale', seq: 1 });
     }));
     attachPR(KEY, { ref: REF });
     await flush();
-    expect(landStale).not.toBeNull();
-  });
+    expect(landStale).toBeDefined();
 
-  it('keeps the next join buffering after the stale subscribe ends', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     let land!: () => void;
     setBindingMock('SubscribePRUpdates', () => new Promise((resolve) => {
       land = () => resolve({ id: 'sub-1', prKey: KEY, detail: detailStub(), threads: [], headSHA: 'sha-a', seq: 7 });

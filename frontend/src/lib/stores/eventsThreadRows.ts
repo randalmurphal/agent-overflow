@@ -21,7 +21,7 @@ export type {
   ThreadErrorNoticeEvent,
   ThreadUpdateEvent,
 };
-import { closePanesShowingThread, findPaneShowingThread, followDeletedThread, iterPanes, moveAssistantPanes, syncThread } from './panes.svelte';
+import { closePanesShowingThread, findPaneShowingThread, followDeletedThread, ingestPanes, moveAssistantPanes, syncThread } from './panes.svelte';
 import { touchProjectActivity } from './projects.svelte';
 import { loadSidebarCatalogs } from './sidebarCatalogs';
 import { refreshAgentWakes } from './threadWakes.svelte';
@@ -42,13 +42,7 @@ import { threadHasScope } from '../transport/entityScopes';
 import { TransportError } from '../transport/wsClient';
 import { createStore } from '../utils/store.svelte';
 
-// The registry hands out whole ThreadPanes; this module narrows them to
-// the ingest surface at its two acquisition points, so a new pane member
-// use here fails to compile until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
-
+// Narrowed to the ingest surface, as `ingestPanes` is.
 function ingestPaneShowingThread(threadId: string): ThreadPaneIngest | null {
   return findPaneShowingThread(threadId);
 }

@@ -18,6 +18,7 @@
 import { BROWSER_TOOLS_SERVER } from '../../stores/browserTools';
 import { formatDurationMs, formatTimeOfDay, formatCalendarDate } from '../../utils/format';
 import { formatAmount, unitWord, type DashboardUnit } from '../../utils/dashboardAmount';
+import { formatAttachmentSize } from '../../types/attachment';
 import {
   FACT_MAX,
   INSTRUCTIONS_FACT_MAX,
@@ -128,12 +129,6 @@ function clipText(text: string, max: number): string {
 
 function plural(count: number, noun: string, nouns = `${noun}s`): string {
   return `${count} ${count === 1 ? noun : nouns}`;
-}
-
-function bytesText(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 function words(text: string): string {
@@ -435,14 +430,14 @@ function threadShowView(reply: Input, names: AoToolNames): AoResultView {
   const view = emptyView();
   const items = num(reply, 'items') ?? 0;
   const bytes = num(reply, 'bytes') ?? 0;
-  view.outcome = join(words(str(reply, 'window')), plural(items, 'item'), bytesText(bytes), reply.done === false ? 'more' : '');
+  view.outcome = join(words(str(reply, 'window')), plural(items, 'item'), formatAttachmentSize(bytes), reply.done === false ? 'more' : '');
   const id = str(reply, 'thread_id');
   view.link = threadLink(id, threadName(id, names, str(reply, 'title')), str(reply, 'computer_id'), str(reply, 'computer'));
   fact(view.facts, 'state', words(str(reply, 'state')));
   fact(view.facts, 'kind', reply.standing_agent === true ? 'standing agent' : '');
   if (str(reply, 'spawned_by')) fact(view.facts, 'spawned by', threadName(str(reply, 'spawned_by'), names));
   const file = obj(reply.file);
-  if (file) fact(view.facts, 'file', join(str(file, 'path'), bytesText(num(file, 'bytes') ?? num(file, 'size') ?? 0)));
+  if (file) fact(view.facts, 'file', join(str(file, 'path'), formatAttachmentSize(num(file, 'bytes') ?? num(file, 'size') ?? 0)));
   const transcript = typeof reply.transcript === 'string' ? reply.transcript : '';
   if (transcript) view.preview = { label: 'transcript', text: transcript };
   return view;
@@ -456,7 +451,7 @@ function threadItemView(reply: Input, names: AoToolNames): AoResultView {
   const query = str(reply, 'query');
   view.outcome = query
     ? join(plural(num(reply, 'match_count') ?? matches.length, 'match', 'matches'), reply.more === true ? 'more' : '')
-    : join(`${bytesText(read)} of ${bytesText(size)}`, words(str(reply, 'kind')), reply.eof === true ? 'to the end' : '');
+    : join(`${formatAttachmentSize(read)} of ${formatAttachmentSize(size)}`, words(str(reply, 'kind')), reply.eof === true ? 'to the end' : '');
   const id = str(reply, 'thread_id');
   view.link = threadLink(id, threadName(id, names), str(reply, 'computer_id'), str(reply, 'computer'));
   const first = num(reply, 'first_line');
@@ -716,7 +711,7 @@ function runNarrativeView(reply: Input, names: AoToolNames): AoResultView {
   const attempt = num(reply, 'attempt');
   view.outcome = reply.present === false
     ? 'no account written'
-    : join(bytesText(num(reply, 'bytes') ?? 0), reply.truncated === true ? 'clipped' : '');
+    : join(formatAttachmentSize(num(reply, 'bytes') ?? 0), reply.truncated === true ? 'clipped' : '');
   view.link = runLink(id, runName(id, names));
   fact(view.facts, 'phase', join(str(reply, 'phaseId'), attempt ? `attempt ${attempt}` : ''));
   fact(view.facts, 'unit', join(str(reply, 'unitId'), num(reply, 'unitAttempt') ? `attempt ${num(reply, 'unitAttempt')}` : ''));

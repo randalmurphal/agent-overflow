@@ -35,7 +35,7 @@ import { isKnownEventChannel } from '../generated/eventContracts';
 // `EventChannel` from `generated/eventContracts.ts`. Adding a Go event channel
 // without classifying its gap behavior fails `svelte-check`.
 import type { Thread } from '../types/models';
-import { iterPanes } from './panes.svelte';
+import { ingestPanes } from './panes.svelte';
 import { GetQueueState, GetThread } from './bindings';
 import { applyQueueStateChanged } from './eventsQueue';
 import { getQueueRevisionForThread } from './sendQueue.svelte';
@@ -107,12 +107,6 @@ import { reconcileSettledFlushes } from './flushSettlement';
 import { recoverThreadWindows } from './threadWindowRecovery';
 import { resyncLiveCodeRows } from './liveCodeSpans.svelte';
 import { flushPendingHighlightLive } from './eventsHighlight';
-
-// Narrow ThreadPanes to the ingest surface at the single acquisition point so
-// any new pane member use here fails compilation until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
 
 /**
  * Whether a cached thread entry should be invalidated for a gap on `backend`.

@@ -9,6 +9,7 @@ import { setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { HOST_TIER_REASON } from './settingsComputer';
 import { pairViewOnly, pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 const BASE_SETTINGS: Settings = makeSettings();
 
@@ -134,7 +135,7 @@ describe('<ObservabilitySettings>', () => {
         expect(getToasts().some((t) => t.message.includes('backend unreachable'))).toBe(true),
       );
       await fireEvent.click(getAllByRole('switch')[0]);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await flushMicrotasks();
       expect(queryByText(NOTICE)).toBeNull();
     } finally {
       for (const toast of getToasts()) removeToast(toast.id);
@@ -169,7 +170,7 @@ describe('<ObservabilitySettings>', () => {
     it('asks nothing', async () => {
       await pairWithScopes(['threads:read']);
       render(ObservabilitySettings);
-      await new Promise((resolve) => setTimeout(resolve, 10));
+      await flushMicrotasks();
       expect(getBindingMock('GetObservabilityTracing')).not.toHaveBeenCalled();
     });
   });

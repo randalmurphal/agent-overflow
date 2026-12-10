@@ -8,7 +8,7 @@
 
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAttachedBackends } from '../../stores/attachedBackends.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -63,6 +63,7 @@ import { installPRDraftsFake } from '../../../test/helpers/prDraftsFake';
 import { commitList } from '../../../test/helpers/commitList';
 import { prKey } from '../../utils/prReference';
 import { getMinuteNow } from '../../stores/minuteClock.svelte';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 import { getToasts } from '../../stores/toast.svelte';
 import { trackerTicketKey } from '../../stores/trackerTicket.svelte';
 import { refreshFormReads, ticketDraft } from '../../stores/trackerTicketWrites.svelte';
@@ -201,6 +202,21 @@ function columns(view: ReturnType<typeof mount>): Array<{ name: string; count: s
     count: within(col).queryByTestId('issues-column-count')?.textContent?.trim() ?? '',
     cards: within(col).queryAllByTestId('issues-card').map((c) => c.dataset.issue!),
   }));
+}
+
+// Runs the timers `act` starts, so a search its debounce would send has been
+// sent.
+// A test that times out never reaches its own restore.
+afterEach(() => { vi.useRealTimers(); });
+
+async function runTimersOf(act: () => Promise<unknown>): Promise<void> {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+  try {
+    await act();
+    await vi.runOnlyPendingTimersAsync();
+  } finally {
+    vi.useRealTimers();
+  }
 }
 
 function menu(): HTMLElement {
@@ -2369,7 +2385,7 @@ describe('the ticket in the pane', () => {
     answers.get('Rel')!({ choices: [{ id: 'r1', name: 'Release 1' }, { id: 'r9', name: 'Release 9' }] });
     await waitFor(() => expect(items()).toEqual(['Release 1', 'Release 9']));
     answers.get('Re')!({ choices: [{ id: 'r1', name: 'Release 1' }, { id: 'r2', name: 'Reopened' }] });
-    await new Promise((r) => setTimeout(r, 50));
+    await flushMicrotasks();
     expect(items()).toEqual(['Release 1', 'Release 9']);
     expect(choices.mock.calls.map((c) => c[3])).toEqual(['', 'Re', 'Rel']);
   });
@@ -2383,8 +2399,7 @@ describe('the ticket in the pane', () => {
     const priority = within(screen).getAllByTestId('ticket-field').find((f) => f.dataset.field === 'priority')!;
     await fireEvent.click(within(priority).getByTestId('ticket-field-value'));
     await waitFor(() => expect(within(menu()).getAllByTestId('ticket-picker-item')).toHaveLength(3));
-    await fireEvent.input(within(document.body).getByTestId('ticket-picker-find'), { target: { value: 'low' } });
-    await new Promise((r) => setTimeout(r, 400));
+    await runTimersOf(() => fireEvent.input(within(document.body).getByTestId('ticket-picker-find'), { target: { value: 'low' } }));
     expect(within(menu()).getAllByTestId('ticket-picker-item').map((i) => i.textContent?.trim())).toEqual(['Low', 'Lowest']);
     expect(choices).toHaveBeenCalledTimes(1);
   });
@@ -2523,8 +2538,7 @@ describe('the ticket in the pane', () => {
     // Resolution: the move's values, filtered here as the person types.
     await fireEvent.click(within(formField('resolution')).getByTestId('ticket-field-value'));
     await waitFor(() => expect(within(menu()).getAllByTestId('ticket-picker-item')).toHaveLength(2));
-    await fireEvent.input(within(document.body).getByTestId('ticket-picker-find'), { target: { value: 'fix' } });
-    await new Promise((r) => setTimeout(r, 400));
+    await runTimersOf(() => fireEvent.input(within(document.body).getByTestId('ticket-picker-find'), { target: { value: 'fix' } }));
     expect(within(menu()).getAllByTestId('ticket-picker-item').map((i) => i.textContent?.trim())).toEqual(['Fixed']);
     await fireEvent.click(within(menu()).getByTestId('ticket-picker-item'));
     expect(choices.mock.calls).toEqual([['c1', { issue: '1', move: '31' }, 'resolution', '']]);
@@ -2941,7 +2955,7 @@ describe('the ticket in the pane', () => {
     await fireEvent.input(find, { target: { value: 'Rel' } });
     searches.get('Re')!.reject(new Error('The tracker did not answer'));
     searches.get('Re')!.resolve({ choices: [] });
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(within(document.body).queryByTestId('ticket-picker-error')).toBeNull();
     await waitFor(() => expect(searches.has('Rel')).toBe(true));
     searches.get('Rel')!.resolve({ choices: [{ id: 'r1', name: 'Release 1' }] });

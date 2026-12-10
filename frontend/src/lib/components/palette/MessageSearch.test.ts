@@ -11,6 +11,7 @@ import { requestPickerToggleInput } from '../../stores/uiChannels';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 beforeAll(installAnimateShim);
 
@@ -197,7 +198,7 @@ describe('<MessageSearch> — search behavior', () => {
     await findByTestId('message-search-hit-t-new-title');
     // Now release the slow first response. It should NOT replace what we see.
     releaseFirst([hit({ threadId: 't-old', threadTitle: 'Older', matchType: 'title', itemId: '' })]);
-    await new Promise((r) => setTimeout(r, 20));
+    await flushMicrotasks();
     expect(queryByTestId('message-search-hit-t-old-title')).toBeNull();
     expect(getByTestId('message-search-hit-t-new-title')).toBeInTheDocument();
   });

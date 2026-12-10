@@ -1,6 +1,7 @@
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { answerAsV0019 } from '../../test/helpers/olderComputer';
 import {
   ensureAgentWakes,
@@ -602,12 +603,9 @@ describe('thread wakes store', () => {
   });
 });
 
-// The two tests below run in order: the first leaves a tray's read out, the
-// second answers it after the between-test reset released the tray.
 describe('thread wakes across the reset after a test', () => {
-  let answer: (wakes: ThreadWakes) => void = () => {};
-
-  it('leaves a tray read out', async () => {
+  it('drops the answer of a tray read a test left out', async () => {
+    let answer: (wakes: ThreadWakes) => void = () => {};
     replaceAllThreads([thread('plain')]);
     vi.useFakeTimers();
     try {
@@ -618,9 +616,8 @@ describe('thread wakes across the reset after a test', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
 
-  it('drops that read\'s answer', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     answer({ rows: [row('l1')], moreReminders: 0 });
     await flush();
     expect(getAgentWakeRows('plain')).toEqual([]);

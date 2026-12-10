@@ -1,4 +1,5 @@
 import { errString } from '../utils/errors';
+import { truncateEnd } from '../utils/truncate';
 /** Credential-free alternatives to one paired computer. Mirror
  * internal/computerroute; a valid origin still needs identity verification. */
 export interface ComputerRoute { endpoint: string; certFingerprint?: string }
@@ -137,5 +138,5 @@ export function computerRouteCheckOutcome(error: unknown, route: ComputerRoute):
   const message = errString(error);
   if (route.certFingerprint && /certificate/i.test(message)) return { outcome: 'pin-mismatch', detail: '' };
   if (/did not respond in time/i.test(message)) return { outcome: 'timeout', detail: '' };
-  return { outcome: 'unreachable', detail: message.length > MAX_ROUTE_DETAIL ? `${message.slice(0, MAX_ROUTE_DETAIL)}…` : message };
+  return { outcome: 'unreachable', detail: truncateEnd(message, MAX_ROUTE_DETAIL) };
 }

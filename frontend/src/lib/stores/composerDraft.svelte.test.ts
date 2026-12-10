@@ -41,7 +41,14 @@ function createStore(options?: DraftStoreOptions): ComposerDraftStore {
 }
 afterEach(() => {
   for (const store of stores.splice(0)) store.clearLocalForSend();
+  vi.useRealTimers();
 });
+
+// The save debounce runs on `setTimeout`; a test that crosses it fakes only
+// that timer and advances past the debounce it configured.
+function fakeDebounceTimers(): void {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+}
 
 function sampleAttachment(id: string): Attachment {
   return {
@@ -107,14 +114,15 @@ describe('composerDraft store', () => {
     const saveMock = setBindingMock('SaveDraft', async () => {});
     const store = createStore({ debounceMs: 5 });
     await store.setThread('thread-1');
+    fakeDebounceTimers();
 
     store.setContent('a');
     store.setContent('ab');
     store.setContent('abc');
 
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.advanceTimersByTimeAsync(5);
     // With debouncing, only the final value should persist.
-    expect(saveMock).toHaveBeenCalled();
+    expect(saveMock).toHaveBeenCalledTimes(1);
     const last = saveMock.mock.calls[saveMock.mock.calls.length - 1];
     expect(last[1]).toBe('abc');
   });
@@ -129,15 +137,16 @@ describe('composerDraft store', () => {
     store.setContent('typed');
     await store.flush();
     saveMock.mockClear();
+    fakeDebounceTimers();
 
     store.applyHistoryPreview('a past message');
     expect(store.content).toBe('a past message');
-    await new Promise((r) => setTimeout(r, 25));
+    await vi.advanceTimersByTimeAsync(5);
     expect(saveMock).not.toHaveBeenCalled();
 
     // The next real edit persists as usual — the takeover semantics.
     store.setContent('a past message, edited');
-    await new Promise((r) => setTimeout(r, 25));
+    await vi.advanceTimersByTimeAsync(5);
     const last = saveMock.mock.calls[saveMock.mock.calls.length - 1];
     expect(last[1]).toBe('a past message, edited');
   });
@@ -151,11 +160,12 @@ describe('composerDraft store', () => {
     // text. Painting a preview here would let the switch-flush persist
     // the PREVIEW, so the paint is refused and the queued save lands
     // with what the user typed.
+    fakeDebounceTimers();
     store.setContent('typed');
     store.applyHistoryPreview('a past message');
     expect(store.content).toBe('typed');
 
-    await new Promise((r) => setTimeout(r, 25));
+    await vi.advanceTimersByTimeAsync(5);
     const last = saveMock.mock.calls[saveMock.mock.calls.length - 1];
     expect(last[1]).toBe('typed');
   });
@@ -164,8 +174,9 @@ describe('composerDraft store', () => {
     const saveMock = setBindingMock('SaveDraft', async () => {});
     const store = createStore({ debounceMs: 0 });
     await store.setThread('thread-1');
+    fakeDebounceTimers();
     store.setContentAndAttachments('[Image #1]', [sampleAttachment('att-new')]);
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(0);
     const last = saveMock.mock.calls[saveMock.mock.calls.length - 1];
     expect(last[1]).toBe('[Image #1]');
     expect(last[2]).toContain('att-new');
@@ -244,13 +255,12 @@ describe('composerDraft store', () => {
     await store.setThread('thread-A');
     store.setContent('A-typed');
 
-    const switchResult = await Promise.race([
-      store.setThread('thread-B').then(() => 'switched'),
-      new Promise<'blocked'>((resolve) => setTimeout(() => resolve('blocked'), 50)),
-    ]);
+    // The save never answers, so a switch that waited for it never ends.
+    let switched = false;
+    void store.setThread('thread-B').then(() => { switched = true; });
     await saveStarted;
+    await vi.waitFor(() => expect(switched).toBe(true));
 
-    expect(switchResult).toBe('switched');
     expect(store.threadId).toBe('thread-B');
     expect(store.content).toBe('');
 
@@ -323,19 +333,21 @@ describe('composerDraft store', () => {
     const activeFlush = store.flush();
     await saveStarted;
 
+    fakeDebounceTimers();
     store.setContent('queued stale');
     const prepared = store.prepareForExternalDraftReplace('thread-A').then(() => 'done');
     await Promise.resolve();
 
-    await expect(Promise.race([
-      prepared,
-      new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), 0)),
-    ])).resolves.toBe('waiting');
+    let settled = false;
+    void prepared.then(() => { settled = true; });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(false);
 
     resolveSave?.();
     await activeFlush;
     await expect(prepared).resolves.toBe('done');
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    // The cancelled save's debounce would have run by now.
+    await vi.runAllTimersAsync();
 
     expect(saveCalls).toEqual(['in flight']);
     expect(store.hasPendingSave).toBe(false);
@@ -447,27 +459,28 @@ describe('composerDraft store', () => {
     await store.setThread('thread-1');
     const preexisting = new Set(getToasts().map((t) => t.id));
     const fresh = () => getToasts().filter((t) => !preexisting.has(t.id));
+    fakeDebounceTimers();
 
     store.setContent('boom');
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(0);
     expect(fresh()).toHaveLength(1);
     expect(fresh()[0].type).toBe('error');
     expect(fresh()[0].message).toMatch(/Failed to save draft.*offline/);
 
     // Retries while the backend stays down are quiet…
     store.setContent('boom again');
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(0);
     expect(fresh()).toHaveLength(1);
 
     // …and a successful save re-arms the next failure.
     setBindingMock('SaveDraft', async () => {});
     store.setContent('recovered');
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(0);
     setBindingMock('SaveDraft', async () => {
       throw new Error('offline again');
     });
     store.setContent('down again');
-    await new Promise((r) => setTimeout(r, 10));
+    await vi.advanceTimersByTimeAsync(0);
     expect(fresh()).toHaveLength(2);
     expect(fresh()[1].message).toMatch(/offline again/);
   });
@@ -962,11 +975,13 @@ describe('empty-draft cleanup of a thread another screen may hold', () => {
     });
 
     it('drops an erasing save its debounce has not admitted yet', async () => {
+      fakeDebounceTimers();
       const run = await cleanupWithTyping({ erase: true, debounceMs: 5, flush: false });
       storedDraftIs('other screen text');
       run.answer(false);
       await expect(run.cleanup).resolves.toEqual({ outcome: 'yielded' });
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      // Past the debounce: the erasing save would have been sent by now.
+      await vi.runAllTimersAsync();
 
       expect(stored[THREAD]).toBe('other screen text');
     });

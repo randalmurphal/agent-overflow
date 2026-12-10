@@ -9,7 +9,7 @@
   import ReviewToolbarMenu from './ReviewToolbarMenu.svelte';
   import type { ReviewPaneState, ReviewScope } from '../../stores/reviewPane.svelte';
   import type { GitBranch, GitStatus, WorkspaceRef } from '../../types/git';
-  import { truncateMiddle } from '../../utils/format';
+  import { truncateMiddle } from '../../utils/truncate';
   import type { PopoverCloseReason } from '../../utils/popoverOwnership';
   import Icon from '../primitives/Icon.svelte';
   import Menu from '../primitives/Menu.svelte';

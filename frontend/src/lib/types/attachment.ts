@@ -69,7 +69,12 @@ export function imageAttachments<T extends { kind: AttachmentKind }>(attachments
   return attachments.filter((attachment) => attachment.kind !== 'file');
 }
 
-/** Mirrors `attachment.FormatSize`, so the size the user saw is the size the agent is told. */
+/**
+ * A byte count in binary units with one decimal from KB up: `812 B`,
+ * `4.2 KB`, `1.5 MB`. The one formatter for attachment, payload and tool
+ * reply sizes. Mirrors `attachment.FormatSize`, so the size the user saw is
+ * the size the agent is told.
+ */
 export function formatAttachmentSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;

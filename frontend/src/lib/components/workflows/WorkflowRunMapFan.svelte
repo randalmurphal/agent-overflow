@@ -27,7 +27,7 @@
   import WorkflowRunMapFold from './WorkflowRunMapFold.svelte';
   import WorkflowRunMapLaneHeader from './WorkflowRunMapLaneHeader.svelte';
   import WorkflowRunMapUnitChip from './WorkflowRunMapUnitChip.svelte';
-  import { truncateMiddle } from '../../utils/format';
+  import { truncateMiddle } from '../../utils/truncate';
   import { motionReduced } from '../../utils/reducedMotion';
   import type { RunMapCompositionNode, RunMapFan } from '../../utils/workflowRunMap';
   import {

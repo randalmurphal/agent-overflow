@@ -15,6 +15,7 @@
 import type { Item } from '../../types/models';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import { isReaderAuthoredUserText, stripAttachmentImages } from '../../utils/userMessageMeta';
+import { truncateEnd } from '../../utils/truncate';
 
 /**
  * One rail tick: a reader-authored user message. The rail covers the
@@ -431,7 +432,7 @@ function compactPreview(text: string): string {
   // Attachment-image scrub (shared with UserMessage's rendering), then
   // whitespace collapse — the card renders a phrase, not markdown.
   const compact = stripAttachmentImages(text).replace(/\s+/g, ' ').trim();
-  return compact.length > PREVIEW_MAX_CHARS ? `${compact.slice(0, PREVIEW_MAX_CHARS)}…` : compact;
+  return truncateEnd(compact, PREVIEW_MAX_CHARS);
 }
 
 /**

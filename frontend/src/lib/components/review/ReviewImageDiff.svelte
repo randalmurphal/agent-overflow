@@ -4,7 +4,7 @@
   import type { DiffFileSizes } from '../../stores/reviewDiffFiles';
   import type { ReviewFile } from '../../utils/patchParser';
   import {
-    formatBytes,
+    formatImageSize,
     imageSides,
     REVIEW_IMAGE_AREA_PX,
     REVIEW_IMAGE_CAPTION_PX,
@@ -74,8 +74,8 @@
   function sizesText(sizes: DiffFileSizes | null): string {
     if (!sizes) return '';
     const parts: string[] = [];
-    if (sizes.old.exists) parts.push(`old ${formatBytes(sizes.old.size)}`);
-    if (sizes.new.exists) parts.push(`new ${formatBytes(sizes.new.size)}`);
+    if (sizes.old.exists) parts.push(`old ${formatImageSize(sizes.old.size)}`);
+    if (sizes.new.exists) parts.push(`new ${formatImageSize(sizes.new.size)}`);
     return parts.join(' · ');
   }
 
@@ -84,7 +84,7 @@
     const parts = [
       sides.length > 1 ? (side === 'old' ? 'Old' : 'New') : '',
       pixels ? `${pixels.width} × ${pixels.height} px` : '',
-      size === null ? '' : formatBytes(size),
+      size === null ? '' : formatImageSize(size),
     ];
     return parts.filter(Boolean).join(' · ');
   }
@@ -148,7 +148,7 @@
                 onload={measure(side)}
               />
             {:else if view?.overCap}
-              <span class="px-3 text-center text-[0.6875rem] text-fg-muted" data-testid="review-image-over-cap">Too large to show here (over {formatBytes(imageState?.maxBytes ?? 0)})</span>
+              <span class="px-3 text-center text-[0.6875rem] text-fg-muted" data-testid="review-image-over-cap">Too large to show here (over {formatImageSize(imageState?.maxBytes ?? 0)})</span>
             {/if}
           </div>
           <figcaption

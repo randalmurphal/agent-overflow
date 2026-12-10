@@ -13,7 +13,7 @@ import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 // proposedPlans. Fan-in target of events.ts's setupEventListeners.
 import type { ItemDeltaEvent, ItemStreamEvent } from '../types/events';
 import type { Item } from '../types/models';
-import { iterPanes } from './panes.svelte';
+import { ingestPanes } from './panes.svelte';
 import { confirmFlushedByUserItemId, markQueuedItemConsumed } from './sendQueue.svelte';
 import { itemsRenderEqual } from './threadItems';
 import { threadItemCache } from './threadItemCache';
@@ -25,18 +25,10 @@ import { compositeKey } from '../utils/compositeKey';
 import { isPendingFlushRow } from '../utils/userMessageMeta';
 import { createAnimationFrameBatcher } from '../utils/animationFrameBatcher';
 import { createStore } from '../utils/store.svelte';
-import type { ThreadPaneIngest } from './threadPaneRoles';
 import { itemEventQueued, itemEventsSettled, resetItemEventSettlement } from './itemEventSettlement';
 import { flushPendingHighlightLive } from './eventsHighlight';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-
-// The registry hands out whole ThreadPanes; this module narrows them to
-// the ingest surface at the one acquisition point, so a new pane member
-// use here fails to compile until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
 
 /**
  * Reveal every timeline's received streaming text at once: the root panes

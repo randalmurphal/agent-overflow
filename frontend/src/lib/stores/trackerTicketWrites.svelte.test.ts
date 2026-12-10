@@ -14,6 +14,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { FORM_READ_AGE_MS } from '../pageTiming';
 import { trimColdCaches } from './idleCacheTrim';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { stageBackend } from '../../test/helpers/backends';
 import { detachBackend } from '../transport/backends';
 import { getToasts } from './toast.svelte';
@@ -97,26 +98,23 @@ describe('trackerTicketWrites lifecycle', () => {
   });
 });
 
-// The two tests below run in order: the first leaves a write pending, the
-// second sees what the between-test reset left of it, then lets the first
-// write's send fail and a second leaked write's wait end.
+// A test leaves a write pending; after the reset its send fails and a
+// second leaked write's wait ends.
 describe('trackerTicketWrites across the reset after a test', () => {
-  const ctx = ticketCtx('reset-1');
-  const target = fieldTarget('priority');
-  const edit = [{ field: 'priority', value: { kind: 'option', id: 'p1' } }] as never;
-  let failLeaked: (err: Error) => void = () => {};
-  let endWait: () => void = () => {};
-
-  it('leaves a write pending', () => {
+  it('holds no write after the reset, and the leaked writes settle into nothing', async () => {
+    const ctx = ticketCtx('reset-1');
+    const target = fieldTarget('priority');
+    const edit = [{ field: 'priority', value: { kind: 'option', id: 'p1' } }] as never;
+    let failLeaked: (err: Error) => void = () => {};
+    let endWait: () => void = () => {};
     setBindingMock('EditTrackerIssue', () => new Promise<WriteView>((_resolve, reject) => { failLeaked = reject; }));
     void editTicketFields(ctx, target, edit);
     expect(ticketWrite(ctx.key, target)?.pending).toBe(true);
     const waiting = fieldTarget('assignee');
     void editTicketFields(ctx, waiting, [{ field: 'assignee', value: { kind: 'user', id: 'u1' } }] as never, new Promise((resolve) => { endWait = resolve; }));
     expect(ticketWrite(ctx.key, waiting)?.pending).toBe(true);
-  });
 
-  it('starts with no write held, and the leaked write settles into nothing', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
     expect(ticketWrite(ctx.key, target)).toBeNull();
     const sent = setBindingMock('EditTrackerIssue', () => new Promise<WriteView>(() => {}));
     void editTicketFields(ctx, target, edit);

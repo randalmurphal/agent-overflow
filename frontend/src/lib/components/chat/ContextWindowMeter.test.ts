@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fireEvent, render, screen } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 
 import ContextWindowMeter from './ContextWindowMeter.svelte';
 import type { Thread } from '../../types/models';
@@ -216,8 +216,7 @@ describe('<ContextWindowMeter>', () => {
       expect(mock).toHaveBeenCalledWith('thread-claude');
 
       await fireEvent.mouseLeave(button);
-      await new Promise((resolve) => setTimeout(resolve, 200));
-      expect(screen.queryByText('System prompt')).toBeNull();
+      await waitFor(() => expect(screen.queryByText('System prompt')).toBeNull());
 
       await fireEvent.mouseEnter(button);
       expect(await screen.findByText('Show exact breakdown')).toBeTruthy();

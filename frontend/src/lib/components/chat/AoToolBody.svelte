@@ -17,7 +17,7 @@
     ScrollHost,
   } from '../../stores/threadPaneRoles';
   import type { BackendKey } from '../../transport/backendKey';
-  import { formatPayloadSize } from '../../stores/payloadExpansion.svelte';
+  import { formatAttachmentSize } from '../../types/attachment';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import AnsiText from './AnsiText.svelte';
   import AoFoldedText from './AoFoldedText.svelte';
@@ -176,10 +176,10 @@
         {#if partial}
           <p class="mb-1 flex flex-wrap items-baseline gap-x-1.5 text-fg-hint" data-testid="tool-call-card-ao-undecoded">
             {#if tooLarge}
-              <span>Reply of {formatPayloadSize(expansion.totalSize)}, too large to read here.</span>
+              <span>Reply of {formatAttachmentSize(expansion.totalSize)}, too large to read here.</span>
               {@render rawToggle()}
             {:else}
-              <span role="status">Reading the whole reply ({formatPayloadSize(expansion.totalSize)})…</span>
+              <span role="status">Reading the whole reply ({formatAttachmentSize(expansion.totalSize)})…</span>
             {/if}
           </p>
           {#if rawShown}
@@ -289,7 +289,7 @@
         {:else}
           <!-- Text no decoder reads: said, not painted, until asked for. -->
           <p class="mb-1 flex flex-wrap items-baseline gap-x-1.5 text-fg-hint" data-testid="tool-call-card-ao-undecoded">
-            <span>Reply not decoded, {formatPayloadSize(new TextEncoder().encode(shown).length)}.</span>
+            <span>Reply not decoded, {formatAttachmentSize(new TextEncoder().encode(shown).length)}.</span>
             {@render rawToggle()}
           </p>
           {#if rawShown}

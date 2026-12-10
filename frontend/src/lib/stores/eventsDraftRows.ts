@@ -8,16 +8,8 @@ import type { BackendKey } from '../transport/backendKey';
 // screen that wrote it. It never carries the text; receivers re-read.
 import { getComposerDraftForPane } from './composerDraftRegistry.svelte';
 import { hasRememberedDraftSnapshot } from './composerDraftSnapshots';
-import { iterPanes } from './panes.svelte';
-import type { ThreadPaneIngest } from './threadPaneRoles';
+import { ingestPanes } from './panes.svelte';
 import { getConnectionId } from '../transport/clientIdentity';
-
-// The registry hands out whole ThreadPanes; this module narrows them to
-// the ingest surface at the one acquisition point, so a new pane member
-// use here fails to compile until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
 
 /**
  * `draft:updated` — the thread's draft row moved, and this is who moved it.

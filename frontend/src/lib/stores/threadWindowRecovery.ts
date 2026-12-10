@@ -1,16 +1,8 @@
 import { refreshTimelineSurfaces } from './timelineSurfaces';
 import { threadItemCache } from './threadItemCache';
-import { iterPanes } from './panes.svelte';
-import type { ThreadPaneIngest } from './threadPaneRoles';
+import { ingestPanes } from './panes.svelte';
 import { holdBackendRecovery } from './transportRecovery';
 import { threadMachine } from './attachedBackends.svelte';
-
-// The registry hands out whole ThreadPanes; this module narrows them to
-// the ingest surface at the one acquisition point, so a new pane member
-// use here fails to compile until threadPaneRoles.ts lists it.
-function ingestPanes(): Iterable<ThreadPaneIngest> {
-  return iterPanes();
-}
 
 /**
  * Re-read what this client shows of `threads` from the backend: every

@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import PlanSidebar from './PlanSidebar.svelte';
@@ -9,6 +9,7 @@ import { setupEventListeners } from '../../stores/events';
 import { makePanelContext } from '../../stores/panelContext.svelte';
 import { installAnimateShim } from '../../../test/integration/_helpers';
 import { pairViewOnly, resetToLocalPage } from '../../../test/helpers/scopes';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 beforeAll(installAnimateShim);
 
@@ -27,6 +28,7 @@ describe('<PlanSidebar>', () => {
   afterEach(() => {
     cleanup();
     cleanupEvents?.();
+    vi.useRealTimers();
   });
 
   async function renderSidebar(pane: Awaited<ReturnType<typeof buildPane>>) {
@@ -485,6 +487,9 @@ describe('<PlanSidebar>', () => {
     await renderSidebar(pane);
     expect(fetchCount).toBe(1);
 
+    // Plan refreshes coalesce on a scheduler (`setTimeout` against
+    // `Date.now()`): faked, every refresh the upserts arm runs below.
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
     emitItemEventUpsert({
       rev: 0,
       id: 'x',
@@ -514,9 +519,8 @@ describe('<PlanSidebar>', () => {
       updatedAt: 0,
     });
 
-    await new Promise((r) => setTimeout(r, 150));
+    await vi.runAllTimersAsync();
     expect(fetchCount).toBe(1);
-    await waitFor(() => expect(fetchCount).toBe(1));
   });
 
   it('discards a stale refresh whose promise resolves after a newer one', async () => {
@@ -579,7 +583,7 @@ describe('<PlanSidebar>', () => {
         }),
       }),
     ]);
-    await new Promise((r) => setTimeout(r, 50));
+    await flushMicrotasks();
 
     await findByText('Fresh plan');
     expect(queryByText('Stale plan')).toBeNull();

@@ -4,6 +4,7 @@
 // unpack them via Create.* factories on the caller's side, not here.
 
 import type { BootFailure } from './bootFailures';
+import { truncateEnd } from '../utils/truncate';
 
 export interface ServerRPCFrame {
   type: 'rpc';
@@ -287,8 +288,7 @@ const LOG_STRING_MAX = 256;
 // console or toast surfaces. The `…` suffix preserves the visual signal
 // that the value was abbreviated.
 export function clampString(value: string, max = LOG_STRING_MAX): string {
-  if (value.length <= max) return value;
-  return `${value.slice(0, max)}…`;
+  return truncateEnd(value, max);
 }
 
 // extractRpcIdFromOversizedFrame pulls the `id` out of the leading

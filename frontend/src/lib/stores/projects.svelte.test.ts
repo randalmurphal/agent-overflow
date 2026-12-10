@@ -26,6 +26,7 @@ import { __resetEntityIndexForTest, noteProject, projectBackend } from '../trans
 import { HOME_BACKEND } from '../transport/backendKey';
 import type { Project, ProjectWithCounts } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { resetRegistry } from '../../test/resetRegistry';
 import { applyProjectUpdated } from './eventsProjectRows';
 
 function makeProject(id: string, overrides: Partial<Project> = {}): Project {
@@ -311,11 +312,12 @@ describe('reorderProjects', () => {
   const shown = (): number[] => ['a', 'b', 'c'].map((id) => projectOrderPosition(getProject(id)!));
   const stored = (): number[] => ['a', 'b', 'c'].map((id) => getProject(id)!.project.sortPosition);
 
-  beforeEach(() => {
+  function seedProjects(): void {
     for (const [index, id] of ['a', 'b', 'c'].entries()) {
       addProjectLocal(makeProject(id, { name: id.toUpperCase(), sortPosition: index }));
     }
-  });
+  }
+  beforeEach(seedProjects);
 
   it('shows the order still out, and the rows keep the last one accepted', async () => {
     const writes = writeQueue();
@@ -362,11 +364,9 @@ describe('reorderProjects', () => {
     expect(stored()).toEqual([1, 0, 2]);
   });
 
-  // An ordered pair: the first test ends with a write out and an order
-  // waiting behind it; the second settles that write after the reset.
-  let settleAbandoned: (() => void) | null = null;
-  it('ends with a write out and an order waiting behind it', () => {
+  it('sends nothing more for a write the reset abandoned, and leaves a later write alone', async () => {
     const sent: string[][] = [];
+    let settleAbandoned: (() => void) | undefined;
     setBindingMock('UpdateProjectSortPositions', (ids: string[]) => {
       sent.push([...ids]);
       return new Promise<Project[]>((resolve) => { settleAbandoned = () => resolve([]); });
@@ -374,13 +374,14 @@ describe('reorderProjects', () => {
     void reorderProjects(['b', 'a', 'c']);
     void reorderProjects(['c', 'b', 'a']);
     expect(sent).toEqual([['b', 'a', 'c']]);
-  });
 
-  it('sends nothing more for a write the reset abandoned, and leaves a later write alone', async () => {
+    expect(await resetRegistry.reset()).toEqual([]); // as between two tests
+    seedProjects();
     const writes = writeQueue();
     const current = reorderProjects(['b', 'a', 'c']);
+    // Sent at once: the reset dropped the write that was out.
+    expect(writes.sent).toEqual([['b', 'a', 'c']]);
     settleAbandoned?.();
-    settleAbandoned = null;
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     const waiting = reorderProjects(['b', 'c', 'a']);
     // The abandoned order is not sent, and the new one waits behind the

@@ -6,6 +6,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import AssistantMessage from './AssistantMessage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { forgetBackendEntities, noteThread } from '../../transport/entityIndex';
+import { flushMicrotasks } from '../../../test/helpers/threadPane';
 
 const codeSource = (host: Element | null | undefined): string =>
   host?.querySelector('code')?.textContent ?? '';
@@ -1294,7 +1295,7 @@ describe('<AssistantMessage> path links per machine', () => {
       await waitFor(() => {
         expect(container.textContent).toContain('src/foo.ts');
       });
-      await new Promise((resolve) => setTimeout(resolve, 16));
+      await flushMicrotasks();
       expect(container.querySelector('a[href^="agent-overflow:open"]')).toBeNull();
     } finally {
       forgetBackendEntities('remote');
