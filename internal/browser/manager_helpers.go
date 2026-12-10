@@ -317,7 +317,7 @@ func firstComponent(path string) (name, rest string) {
 
 // errFileOutsideWorkspace refuses a file outside every root a caller may
 // open files in.
-var errFileOutsideWorkspace = errors.New("browser: file is outside the workspace; enable outside-workspace file access to open it")
+var errFileOutsideWorkspace = errors.New("browser: file is outside the workspace; copy it into the workspace, or the user can turn on Files outside workspace in Browser settings")
 
 func (m *Manager) authorizeFile(access Caller, path string) (string, error) {
 	resolved, _, err := m.authorizeFileGrant(access, path)
