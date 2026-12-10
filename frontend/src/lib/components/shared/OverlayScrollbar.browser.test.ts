@@ -1,0 +1,184 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mount, unmount } from 'svelte';
+import '../../../app.css';
+import OverlayScrollbar from './OverlayScrollbar.svelte';
+import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
+import { waitFor } from '../../../test/helpers/browserFrames';
+
+const cleanups: Array<() => void> = [];
+
+afterEach(() => {
+  while (cleanups.length > 0) cleanups.pop()?.();
+  document.body.innerHTML = '';
+});
+
+function mountOutsidePlacementScrollbar(): {
+  column: HTMLDivElement;
+  clipHost: HTMLDivElement;
+  scroller: HTMLDivElement;
+  track: HTMLElement;
+} {
+  // Mirrors ActivityRun / SubagentBodyClip geometry: an outer padded column
+  // encloses the relative clip host, and <OverlayScrollbar> uses its default
+  // `inset-y-0 -right-3 w-1.5` placement hanging 12px outside `clipHost`.
+  const column = document.createElement('div');
+  column.style.width = '300px';
+  column.style.padding = '16px 24px 16px 16px';
+  column.style.boxSizing = 'border-box';
+  document.body.appendChild(column);
+
+  const clipHost = document.createElement('div');
+  clipHost.className = 'relative';
+  clipHost.style.width = '240px';
+  clipHost.style.height = '160px';
+  column.appendChild(clipHost);
+
+  const scroller = document.createElement('div');
+  scroller.style.width = '100%';
+  scroller.style.height = '100%';
+  scroller.style.overflowY = 'auto';
+  const filler = document.createElement('div');
+  filler.style.height = '800px';
+  scroller.appendChild(filler);
+  clipHost.appendChild(scroller);
+
+  const contentGeometry = createContentGeometryNotifier();
+  const app = mount(OverlayScrollbar, {
+    target: clipHost,
+    props: {
+      target: scroller,
+      contentGeometry,
+      ariaLabel: 'Scroll nested clip',
+    },
+  });
+  cleanups.push(() => unmount(app));
+
+  contentGeometry.notify(true, {
+    scrollTop: 0,
+    scrollHeight: scroller.scrollHeight,
+    clientHeight: scroller.clientHeight,
+  });
+
+  const track = clipHost.querySelector<HTMLElement>('[data-testid="overlay-scrollbar"]');
+  if (!track) throw new Error('expected overlay-scrollbar to mount');
+  return { column, clipHost, scroller, track };
+}
+
+describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
+  it('hover-reveals, intercepts wheel, drags thumb, pages track, and refreshes bounds after layout shift', async () => {
+    const { column, clipHost, scroller, track } = mountOutsidePlacementScrollbar();
+
+    await waitFor(
+      () => track.dataset.visible === 'true',
+      'nested scrollbar must mark itself visible when scrollable',
+    );
+    // Track hangs strictly outside its immediate parent (`clipHost`).
+    const clipRect = clipHost.getBoundingClientRect();
+    const initialTrackRect = track.getBoundingClientRect();
+    expect(initialTrackRect.left).toBeGreaterThan(clipRect.right);
+
+    // Wait for idle fade-out so the track drops to visibility: hidden.
+    await waitFor(
+      () => track.dataset.shown === 'false' && getComputedStyle(track).visibility === 'hidden',
+      'nested scrollbar must fade to visibility: hidden while idle',
+    );
+
+    // 1. Hover-reveal over the `-right-3` strip outside `clipHost` via pointermove
+    //    on the enclosing padded column.
+    const stripX = initialTrackRect.left + initialTrackRect.width / 2;
+    const stripY = initialTrackRect.top + initialTrackRect.height / 2;
+    column.dispatchEvent(new PointerEvent('pointerenter', { bubbles: true, pointerType: 'mouse', clientX: stripX, clientY: stripY }));
+    column.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse', clientX: stripX, clientY: stripY }));
+
+    await waitFor(
+      () => track.dataset.shown === 'true' && getComputedStyle(track).visibility === 'visible',
+      'moving pointer over -right-3 strip must reveal the scrollbar',
+    );
+
+    // 2. Wheel over the revealed `-right-3` strip scrolls the nested scroller
+    //    and stops propagation so the outer column never receives it.
+    let leakedWheel = false;
+    column.addEventListener('wheel', () => {
+      leakedWheel = true;
+    });
+    const wheel = new WheelEvent('wheel', {
+      bubbles: true,
+      cancelable: true,
+      deltaY: 120,
+      deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+    });
+    track.dispatchEvent(wheel);
+    expect(wheel.defaultPrevented).toBe(true);
+    expect(leakedWheel).toBe(false);
+    expect(scroller.scrollTop).toBeGreaterThan(0);
+
+    // 3. Pointer drag on the thumb moves the scroller. Wait a frame so the
+    //    thumb transform reflects the post-wheel scrollTop, and stub pointer
+    //    capture for synthetic PointerEvents in real Chromium.
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    let capturedId: number | null = null;
+    track.setPointerCapture = (id: number) => { capturedId = id; };
+    track.hasPointerCapture = (id: number) => capturedId === id;
+    track.releasePointerCapture = (id: number) => { if (capturedId === id) capturedId = null; };
+    const thumb = track.querySelector<HTMLElement>('[data-testid="overlay-scrollbar-thumb"]');
+    if (!thumb) throw new Error('expected overlay-scrollbar-thumb');
+    const thumbRect = thumb.getBoundingClientRect();
+    const startTop = scroller.scrollTop;
+    const dragStartY = thumbRect.top + thumbRect.height / 2;
+    track.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      pointerId: 1,
+      clientX: stripX,
+      clientY: dragStartY,
+    }));
+    track.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true,
+      pointerId: 1,
+      clientX: stripX,
+      clientY: dragStartY + 40,
+    }));
+    track.dispatchEvent(new PointerEvent('pointerup', {
+      bubbles: true,
+      pointerId: 1,
+      clientX: stripX,
+      clientY: dragStartY + 40,
+    }));
+    expect(scroller.scrollTop).toBeGreaterThan(startTop);
+
+    // 4. Track click away from the thumb pages back toward the top.
+    const beforePage = scroller.scrollTop;
+    track.dispatchEvent(new PointerEvent('pointerdown', {
+      bubbles: true,
+      cancelable: true,
+      button: 0,
+      pointerId: 2,
+      clientX: stripX,
+      clientY: initialTrackRect.top + 2,
+    }));
+    expect(scroller.scrollTop).toBeLessThan(beforePage);
+
+    // 5. After idle fade-out AND a horizontal layout shift (e.g. sidebar toggle),
+    //    hovering the shifted `-right-3` coordinates refreshes cached bounds and reveals.
+    await waitFor(
+      () => track.dataset.shown === 'false' && getComputedStyle(track).visibility === 'hidden',
+      'nested scrollbar must return to visibility: hidden after activity ends',
+    );
+    column.style.marginLeft = '80px';
+    const shiftedRect = track.getBoundingClientRect();
+    expect(shiftedRect.left).toBeGreaterThan(initialTrackRect.left + 60);
+    // Prime cache before TTL expiry, then wait past the 250ms refresh window.
+    await new Promise((resolve) => setTimeout(resolve, 280));
+    column.dispatchEvent(new PointerEvent('pointermove', {
+      bubbles: true,
+      pointerType: 'mouse',
+      clientX: shiftedRect.left + shiftedRect.width / 2,
+      clientY: shiftedRect.top + shiftedRect.height / 2,
+    }));
+    await waitFor(
+      () => track.dataset.shown === 'true' && getComputedStyle(track).visibility === 'visible',
+      'shifted -right-3 strip must reveal after cached rect refreshes',
+    );
+  });
+});

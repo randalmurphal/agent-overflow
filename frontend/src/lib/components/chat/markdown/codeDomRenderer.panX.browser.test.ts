@@ -38,9 +38,10 @@ function unwrappedCode(): { frame: HTMLElement; pre: HTMLElement; code: HTMLElem
 }
 
 function fade(el: HTMLElement): { start: string; end: string; attr: boolean } {
+  const frame = el.parentElement;
   return {
-    start: el.style.getPropertyValue(PAN_X_FADE_START),
-    end: el.style.getPropertyValue(PAN_X_FADE_END),
+    start: frame?.style.getPropertyValue(PAN_X_FADE_START) ?? '',
+    end: frame?.style.getPropertyValue(PAN_X_FADE_END) ?? '',
     attr: el.hasAttribute(PAN_X_FADE_ATTR),
   };
 }

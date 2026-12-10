@@ -1,3 +1,14 @@
+<script module lang="ts">
+  // Only WebKit (macOS WKWebView, Safari, iOS WebKit, Playwright WebKit) has
+  // the 2048px cMaxPixelDimension untiled IOSurface cliff; Blink and Gecko
+  // tile scrollers unconditionally and must not widen to 2049px.
+  export function isWebKitEngine(
+    userAgent = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  ): boolean {
+    return /AppleWebKit\//.test(userAgent) && !/(?:Chrome|Chromium|Edg|OPR|HappyDOM)\//.test(userAgent);
+  }
+</script>
+
 <script lang="ts">
   import { onDestroy, setContext, untrack } from 'svelte';
   import type {
@@ -245,8 +256,9 @@
   onDestroy(shortStreamTileLife.dispose);
   let shortStreamTilePending = false;
   let shortStreamTileDeadline = 0;
+  const needsWebKitShortStreamTiling = isWebKitEngine();
   let forceShortStreamTiling = $derived(
-    contentUnderTilingCeiling && (activeTurnNow || recentStreamDrain),
+    needsWebKitShortStreamTiling && contentUnderTilingCeiling && (activeTurnNow || recentStreamDrain),
   );
   function scheduleShortStreamTileRelease(): void {
     if (shortStreamTilePending) return;
@@ -580,6 +592,7 @@
     getPane: () => pane,
     stick,
     getScrollEl: () => scrollEl,
+    getViewportEl: () => viewportEl,
     getContentEl: () => contentEl,
     getListRef: () => listRef,
     getRevealedNodes: () => revealedNodes,
@@ -1046,6 +1059,7 @@
   bind:this={viewportEl}
   {@attach holdViewportSurface}
   class="timeline-viewport relative flex h-full flex-col overflow-x-clip [container-type:inline-size]"
+  data-testid="message-timeline-viewport"
 >
   <div
     bind:this={scrollEl}
@@ -1358,15 +1372,12 @@
 </div>
 
 <style>
-  /* Draw the keyboard focus ring on the clipped viewport wrapper rather than
-     the scroller itself so its right edge never clips when the scroller widens
-     to 2049px during short-thread streaming. */
-  .timeline-viewport:has(> .pane-scroll-surface:focus-visible)::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--accent) 25%, transparent);
+  /* Draw the keyboard focus ring as an inset outline on the clipped viewport
+     wrapper rather than an overlapping pseudo-element or the widened scroller,
+     so it never clips on WebKit and never creates an Overlap layer. */
+  .timeline-viewport:has(> .pane-scroll-surface:focus-visible) {
+    outline: 1px solid color-mix(in oklab, var(--accent) 25%, transparent);
+    outline-offset: -1px;
   }
 
   /* Honest pending state for a revert that is actually running: the rows

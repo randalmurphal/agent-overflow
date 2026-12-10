@@ -141,12 +141,12 @@ export const chatMarkdownTheme: Theme = {
     important: '[&>[data-alert-title]]:text-accent stroke-accent border-accent/45',
   },
   table: {
-    // No outer border / rounded shell — definition comes from the header bg
+    // No outer border / rounded shell: definition comes from the header bg
     // plus the per-row separators below. `border-border-subtle` for the same
-    // width-vs-color reason as `code.base`. `overflow-x-auto` agrees with the
-    // app.css pan-x rule that owns the wrapper: a table whose columns cannot
-    // fit pans inside it instead of being clipped by the pane.
+    // width-vs-color reason as `code.base`. `base` wraps the outer `.pan-x-frame`
+    // block and `scroller` carries `overflow-x-auto` on `[data-streamdown-table]`.
     base: 'md-blk max-w-full my-(--markdown-block-gap) border-0 border-border-subtle rounded-none',
+    scroller: 'overflow-x-auto max-w-full group',
     // table-auto (not fixed): app.css `.markdown-body … table` already forces
     // table-layout:auto via higher specificity, so `table-fixed` here was a
     // silently-overridden no-op. Keep them in agreement — columns size to

@@ -21,9 +21,10 @@ function frames(count = 2): Promise<void> {
 }
 
 function fade(el: HTMLElement): { start: string; end: string; attr: boolean } {
+  const frame = el.parentElement;
   return {
-    start: el.style.getPropertyValue(PAN_X_FADE_START),
-    end: el.style.getPropertyValue(PAN_X_FADE_END),
+    start: frame?.style.getPropertyValue(PAN_X_FADE_START) ?? '',
+    end: frame?.style.getPropertyValue(PAN_X_FADE_END) ?? '',
     attr: el.hasAttribute(PAN_X_FADE_ATTR),
   };
 }
@@ -65,6 +66,7 @@ afterEach(() => {
  * under `zoom` (how Chromium applies page zoom). */
 function zoomedBox(zoom: string, width: number, overflow: number): HTMLElement {
   const host = document.body.appendChild(document.createElement('div'));
+  host.className = 'pan-x-frame';
   host.style.zoom = zoom;
   const box = host.appendChild(document.createElement('div'));
   box.className = 'pan-x';
@@ -111,6 +113,9 @@ describe('pan-x fade', () => {
     observePanXIn([frame]);
 
     await expect.poll(() => fade(wrapper)).toEqual({ start: '', end: '1', attr: true });
+    // Dead scroller writes are dropped: custom properties live only on .pan-x-frame.
+    expect(wrapper.style.getPropertyValue(PAN_X_FADE_START)).toBe('');
+    expect(wrapper.style.getPropertyValue(PAN_X_FADE_END)).toBe('');
     expect(getComputedStyle(wrapper).maskImage).toBe('none');
     expect(getComputedStyle(frame, '::after').backgroundImage).toContain('linear-gradient');
     expect(getComputedStyle(frame, '::after').width).toBe('24px');
@@ -231,7 +236,8 @@ describe('pan-x fade', () => {
     wrapper.scrollLeft = max() * 0.3;
     await expect.poll(() => fade(wrapper)).toEqual({ start: '1', end: '1', attr: true });
 
-    const writes = vi.spyOn(wrapper.style, 'setProperty');
+    const writes = vi.spyOn(frame.style, 'setProperty');
+    const scrollerWrites = vi.spyOn(wrapper.style, 'setProperty');
     const setAttr = vi.spyOn(wrapper, 'setAttribute');
     const removeAttr = vi.spyOn(wrapper, 'removeAttribute');
     const toggleAttr = vi.spyOn(wrapper, 'toggleAttribute');
@@ -240,9 +246,61 @@ describe('pan-x fade', () => {
       await frames(1);
     }
     expect(writes).not.toHaveBeenCalled();
+    expect(scrollerWrites).not.toHaveBeenCalled();
     expect(setAttr).not.toHaveBeenCalled();
     expect(removeAttr).not.toHaveBeenCalled();
     expect(toggleAttr).not.toHaveBeenCalled();
+  });
+
+  it('matches the nearest surface ground (--pan-x-fade-bg) on bg-surface-1 hosts and insets only bordered code blocks', async () => {
+    const surface0Host = column();
+    surface0Host.classList.add('bg-surface-0');
+    const surface1Host = column();
+    surface1Host.classList.add('bg-surface-1');
+
+    const { frame: f0, wrapper: w0 } = wideTable(COLUMN_PX * 3);
+    const { frame: f1, wrapper: w1 } = wideTable(COLUMN_PX * 3);
+    surface0Host.appendChild(f0);
+    surface1Host.appendChild(f1);
+
+    // Bordered code block and borderless numbered code block inside bg-surface-1.
+    const borderedCode = document.createElement('div');
+    borderedCode.className = 'streamdown-code-host';
+    borderedCode.setAttribute('data-code-unwrapped', '');
+    borderedCode.innerHTML = `<div class="pan-x-frame pan-x-frame-code"><pre><code>${'x'.repeat(200)}</code></pre></div>`;
+    surface1Host.appendChild(borderedCode);
+
+    const numberedCode = document.createElement('div');
+    numberedCode.className = 'streamdown-code-host';
+    numberedCode.setAttribute('data-code-unwrapped', '');
+    numberedCode.innerHTML = `<div class="md-code-numbered"><div class="md-code-line-numbers">1</div><div class="pan-x-frame pan-x-frame-code"><pre><code>${'y'.repeat(200)}</code></pre></div></div>`;
+    surface1Host.appendChild(numberedCode);
+
+    observePanXIn([surface0Host, surface1Host]);
+    await expect.poll(() => fade(w0).end).toBe('1');
+    await expect.poll(() => fade(w1).end).toBe('1');
+    const borderedFrame = borderedCode.querySelector<HTMLElement>('.pan-x-frame-code')!;
+    const numberedFrame = numberedCode.querySelector<HTMLElement>('.pan-x-frame-code')!;
+    await expect.poll(() => borderedFrame.hasAttribute('data-pan-x-fade-end')).toBe(true);
+    await expect.poll(() => numberedFrame.hasAttribute('data-pan-x-fade-end')).toBe(true);
+
+    const bg0 = getComputedStyle(surface0Host).backgroundColor;
+    const bg1 = getComputedStyle(surface1Host).backgroundColor;
+    expect(bg0).not.toBe(bg1);
+    expect(getComputedStyle(f0, '::after').backgroundImage).toContain(bg0);
+    expect(getComputedStyle(f1, '::after').backgroundImage).toContain(bg1);
+
+    // Code blocks inside bg-surface-1 still fade into --code-block and inset
+    // 1px only when the pre carries its 1px border (0px on numbered excerpts).
+    const codeProbe = document.createElement('div');
+    codeProbe.style.backgroundColor = 'var(--code-block)';
+    document.body.appendChild(codeProbe);
+    const codeBg = getComputedStyle(codeProbe).backgroundColor;
+    expect(getComputedStyle(borderedFrame, '::after').backgroundImage).toContain(codeBg);
+    expect(getComputedStyle(borderedFrame, '::after').top).toBe('1px');
+    expect(getComputedStyle(borderedFrame, '::after').right).toBe('1px');
+    expect(getComputedStyle(numberedFrame, '::after').top).toBe('0px');
+    expect(getComputedStyle(numberedFrame, '::after').right).toBe('0px');
   });
 
   it('clears what an attachment wrote when it is detached', async () => {

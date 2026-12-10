@@ -80,15 +80,17 @@ describe('pan-x fade styles', () => {
       pos += 1;
     }
     const block = css.slice(openBrace + 1, pos - 1);
+    expect(css).toMatch(/@property\s+--pan-x-fade-start\s*\{[^}]*inherits:\s*false;/s);
+    expect(css).toMatch(/@property\s+--pan-x-fade-end\s*\{[^}]*inherits:\s*false;/s);
     expect(block).toMatch(
       new RegExp(String.raw`:is\([^)]+\)\[${PAN_X_FADE_ATTR}\]\s*\{[^}]*overscroll-behavior-x:\s*contain;`, 's'),
     );
     expect(block).not.toMatch(/mask-image:/);
     expect(block).toMatch(
-      new RegExp(String.raw`\.pan-x-frame\[${PAN_X_FADE_START_ATTR}\]::before\s*\{[^}]*linear-gradient\(to right,`, 's'),
+      new RegExp(String.raw`\.pan-x-frame\[${PAN_X_FADE_START_ATTR}\]::before\s*\{[^}]*--pan-x-fade-start:\s*inherit;[^}]*linear-gradient\(to right,`, 's'),
     );
     expect(block).toMatch(
-      new RegExp(String.raw`\.pan-x-frame\[${PAN_X_FADE_END_ATTR}\]::after\s*\{[^}]*linear-gradient\(to left,`, 's'),
+      new RegExp(String.raw`\.pan-x-frame\[${PAN_X_FADE_END_ATTR}\]::after\s*\{[^}]*--pan-x-fade-end:\s*inherit;[^}]*linear-gradient\(to left,`, 's'),
     );
   });
 });

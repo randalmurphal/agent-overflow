@@ -960,12 +960,13 @@
           contentGeometryTrigger++;
         }
         // Sibling width observer: MessageTimeline's
-        // observeScrollSurfaceContentWidth watches this same scroller for
-        // the size-priors validity key. It must outlive the `{#key}`
-        // remount that recreates this component (and report before this
-        // component mounts), so the two observations stay separate. Both
-        // are async RO content-box reads; neither may become a sync
-        // layout read (width-oscillation incident 2026-06-26).
+        // observeScrollSurfaceContentWidth watches the clipped viewport
+        // (widthRef, defaulting to this scroller) for the size-priors validity
+        // key. It must outlive the `{#key}` remount that recreates this
+        // component (and report before this component mounts), so the two
+        // observations stay separate. Both are async RO content-box reads;
+        // neither may become a sync layout read (width-oscillation incident
+        // 2026-06-26).
         if (observedWidthRef === observedScroller) {
           const width = entry.contentRect.width;
           if (width !== scrollerContentWidth) {

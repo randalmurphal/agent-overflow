@@ -240,7 +240,7 @@
 				<div class={`${streamdown.theme.table.base} pan-x-frame`}>
 					<div
 						data-streamdown-table={id}
-						class="overflow-x-auto max-w-full group"
+						class={streamdown.theme.table.scroller}
 						{@attach panXFade}
 					>
 						<table class={streamdown.theme.table.table}>

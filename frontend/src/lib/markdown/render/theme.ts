@@ -81,6 +81,7 @@ export interface Theme {
     };
     table: {
         base: string;
+        scroller: string;
         table: string;
     };
     thead: {

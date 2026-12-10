@@ -637,18 +637,29 @@ pre, code, kbd, samp, .ansi-body {
  */
 @property --pan-x-fade-start {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
 }
 @property --pan-x-fade-end {
   syntax: "<number>";
-  inherits: true;
+  inherits: false;
   initial-value: 0;
+}
+/* Match `.pan-x-frame` edge fade strips to the nearest opaque surface ground
+   automatically so overflowing tables inside modals, popovers, review cards,
+   and companion panes fade into their actual background. `.pan-x-frame-code`
+   comes after so code blocks always fade into `--code-block`. */
+.bg-surface-0 {
+  --pan-x-fade-bg: var(--surface-0);
+}
+.bg-surface-1 {
+  --pan-x-fade-bg: var(--surface-1);
+}
+.bg-surface-2 {
+  --pan-x-fade-bg: var(--surface-2);
 }
 .pan-x-frame {
   position: relative;
-  --pan-x-fade-start: 0;
-  --pan-x-fade-end: 0;
 }
 .pan-x-frame-code {
   --pan-x-fade-bg: var(--code-block);
@@ -673,11 +684,13 @@ pre, code, kbd, samp, .ansi-body {
     z-index: 1;
   }
   .pan-x-frame[data-pan-x-fade-start]::before {
+    --pan-x-fade-start: inherit;
     left: 0;
     width: calc(var(--pan-x-fade-start) * 1.5rem);
     background: linear-gradient(to right, var(--pan-x-fade-bg, var(--surface-0)), transparent);
   }
   .pan-x-frame[data-pan-x-fade-end]::after {
+    --pan-x-fade-end: inherit;
     right: 0;
     width: calc(var(--pan-x-fade-end) * 1.5rem);
     background: linear-gradient(to left, var(--pan-x-fade-bg, var(--surface-0)), transparent);
@@ -692,6 +705,19 @@ pre, code, kbd, samp, .ansi-body {
   }
   .pan-x-frame-code[data-pan-x-fade-end]::after {
     right: 1px;
+  }
+  /* Numbered code excerpts remove the inner pre's 1px border (below), so
+     their edge strips run flush to the pre edges instead of insetting 1px. */
+  .markdown-body .md-code-numbered > .pan-x-frame-code[data-pan-x-fade-start]::before,
+  .markdown-body .md-code-numbered > .pan-x-frame-code[data-pan-x-fade-end]::after {
+    top: 0;
+    bottom: 0;
+  }
+  .markdown-body .md-code-numbered > .pan-x-frame-code[data-pan-x-fade-start]::before {
+    left: 0;
+  }
+  .markdown-body .md-code-numbered > .pan-x-frame-code[data-pan-x-fade-end]::after {
+    right: 0;
   }
 }
 @supports not (animation-timeline: scroll(self x)) {

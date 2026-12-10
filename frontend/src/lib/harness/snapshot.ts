@@ -278,8 +278,9 @@ function readRow(rowEl: Element, viewport: HarnessRect | null, textCap: number):
 function readPane(paneEl: Element, textCap: number): HarnessPane {
   const chat = paneEl.querySelector('[data-ui-surface="chat"]');
   const scroller = paneEl.querySelector('[data-testid="message-timeline-scroll"]');
+  const viewportEl = paneEl.querySelector('[data-testid="message-timeline-viewport"]') ?? scroller;
   const scroll = scroller ? readScroll(scroller as HTMLElement) : null;
-  const viewport = scroller ? rectOf(scroller) : null;
+  const viewport = viewportEl ? rectOf(viewportEl) : null;
   const rowEls = paneEl.querySelectorAll('[data-row-index]');
   const rows: HarnessRow[] = [];
   for (const rowEl of rowEls) {

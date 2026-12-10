@@ -14,7 +14,7 @@
 // within the last 1% of the scroll range on the side that has none left. A
 // block that does not overflow has no fade, as an inactive timeline had,
 // and a pixel from an edge counts as at it (EDGE_SLOP_PX). Nothing runs on
-// an engine without the mask's @supports condition.
+// an engine without the fade's @supports condition.
 //
 // One ResizeObserver sees every observed block appear, resize, grow and
 // leave the document (a detached target reports once more and is then
@@ -41,8 +41,8 @@ export const PAN_X_FADE_START_ATTR = 'data-pan-x-fade-start';
 export const PAN_X_FADE_END_ATTR = 'data-pan-x-fade-end';
 const PAN_X_FRAME_CLASS = 'pan-x-frame';
 
-/** The app.css `@supports` condition of the fade's mask. Where it fails the
- * mask is not applied, so the factors are not written either. */
+/** The app.css `@supports` condition for the pan-x edge fade. Where it fails
+ * the fade strips are not applied, so the factors are not written either. */
 export const PAN_X_FADE_SUPPORTS = 'animation-timeline: scroll(self x)';
 
 /** Share of the scroll range over which a fade ramps out at either end. */
@@ -112,8 +112,6 @@ function apply(el: HTMLElement): void {
   const [start, end] = el.matches(PAN_X_SELECTOR)
     ? panXFadeAt(Math.abs(el.scrollLeft), el.scrollWidth - el.clientWidth)
     : [0, 0];
-  write(el, PAN_X_FADE_START, start);
-  write(el, PAN_X_FADE_END, end);
   const active = start > 0 || end > 0;
   if (active !== el.hasAttribute(PAN_X_FADE_ATTR)) el.toggleAttribute(PAN_X_FADE_ATTR, active);
   applyFrame(el, start, end);
@@ -156,7 +154,7 @@ function install(doc: Document): Fader {
 }
 
 /**
- * Start the fade for the page, on an engine that applies its mask.
+ * Start the fade for the page, on an engine that supports its fade rules.
  * Idempotent and reference-counted; the returned function releases this
  * caller's hold.
  */
@@ -196,8 +194,6 @@ export function unobservePanX(el: HTMLElement): void {
   const state = fader;
   if (!state || !state.blocks.has(el)) return;
   release(state, el);
-  el.style.removeProperty(PAN_X_FADE_START);
-  el.style.removeProperty(PAN_X_FADE_END);
   el.removeAttribute(PAN_X_FADE_ATTR);
   const frame = frameOf(el);
   if (frame) {

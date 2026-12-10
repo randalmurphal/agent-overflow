@@ -198,7 +198,9 @@ export function renderStaticTokenHtml(
 					output.push(
 						'<div' +
 						attribute('class', `${streamdown.theme.table.base} pan-x-frame`) +
-						`><div data-streamdown-table="${dataId}" class="overflow-x-auto max-w-full group"><table` +
+						`><div data-streamdown-table="${dataId}"` +
+						attribute('class', streamdown.theme.table.scroller) +
+						'><table' +
 						attribute('class', streamdown.theme.table.table) +
 						'>',
 					);

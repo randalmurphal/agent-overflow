@@ -43,12 +43,29 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
   await harness.rpc('HarnessSetScenario', {
     scenario: claudeScenario('pan-x-fade', [emit([...textLines('msg-wide', CHUNKS), RESULT_LINE])]),
   });
-  const threadId = await seedAgentThread(harness, 'pan-x-fade-app', 'Wide table');
+  const threadId = await seedAgentThread(
+    harness,
+    'pan-x-fade-app',
+    'Wide table with an intentionally very long compact header title that overflows',
+  );
   await harness.open(page);
-  await page.getByText('Wide table').click();
+  await page.getByText('Wide table with an intentionally very long compact header title that overflows').click();
   await startMock(harness, threadId);
   await harness.send(threadId, 'show a wide table');
   await harness.waitForEvent('provider:turn_completed');
+
+  // Verify fade-mode compact header title detects overflow under `overflow: clip`,
+  // flips on `data-title-fade`, and scrolls horizontally on both Chromium and WebKit.
+  const titleScroller = page.locator('.pane-title-fade').first();
+  await expect(titleScroller).toHaveAttribute('data-title-fade', '');
+  const titlePan = await titleScroller.evaluate((el) => {
+    const style = getComputedStyle(el);
+    el.scrollLeft = 40;
+    return { overflowX: style.overflowX, scrollLeft: el.scrollLeft, max: el.scrollWidth - el.clientWidth };
+  });
+  expect(titlePan.overflowX).toBe('auto');
+  expect(titlePan.max).toBeGreaterThan(0);
+  expect(titlePan.scrollLeft).toBeGreaterThan(0);
 
   const timeline = page.getByTestId('message-timeline-scroll');
   await expect(timeline.getByText('After the table.')).toBeVisible({ timeout: 30_000 });
@@ -57,11 +74,14 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
   await expect(table.getByRole('cell', { name: `cell value ${COLUMNS}` }).first()).toBeAttached();
 
   const fade = () =>
-    table.evaluate((el) => ({
-      start: el.style.getPropertyValue('--pan-x-fade-start'),
-      end: el.style.getPropertyValue('--pan-x-fade-end'),
-      attr: el.hasAttribute('data-pan-x-fade'),
-    }));
+    table.evaluate((el) => {
+      const frame = el.parentElement;
+      return {
+        start: frame?.style.getPropertyValue('--pan-x-fade-start') ?? '',
+        end: frame?.style.getPropertyValue('--pan-x-fade-end') ?? '',
+        attr: el.hasAttribute('data-pan-x-fade'),
+      };
+    });
   const engineFades = await table.evaluate(() =>
     // The app.css @supports condition of the mask (utils/panXFade.ts).
     CSS.supports('animation-timeline: scroll(self x)'),
@@ -83,6 +103,8 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
         frameEnd: frame?.hasAttribute('data-pan-x-fade-end') ?? false,
         beforeBg: before?.backgroundImage ?? 'none',
         afterBg: after?.backgroundImage ?? 'none',
+        beforeWidth: before?.width ?? '0px',
+        afterWidth: after?.width ?? '0px',
       };
     });
   const wideState = await overlayOf(table);
@@ -91,6 +113,7 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
     expect(wideState.frameStart).toBe(false);
     expect(wideState.frameEnd).toBe(true);
     expect(wideState.afterBg).toContain('linear-gradient');
+    expect(wideState.afterWidth).toBe('24px');
   } else {
     expect(wideState.frameStart).toBe(false);
     expect(wideState.frameEnd).toBe(false);
@@ -114,5 +137,6 @@ test('a wide streamed table fades the edge that has more to reveal', async ({ ha
     expect(endState.frameStart).toBe(true);
     expect(endState.frameEnd).toBe(false);
     expect(endState.beforeBg).toContain('linear-gradient');
+    expect(endState.beforeWidth).toBe('24px');
   }
 });

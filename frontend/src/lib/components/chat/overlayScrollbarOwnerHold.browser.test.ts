@@ -182,15 +182,16 @@ describe('overlay scrollbar owner-hold attribution', () => {
     );
   });
 
-  it('keeps long and idle timelines at pane width and widens only short streaming timelines behind overflow-x-clip', async () => {
+  it('keeps Chromium timelines at pane width behind overflow-x-clip and draws focus via viewport outline without ::after', async () => {
     const { pane, scrollEl } = await mountTimeline(THREAD_ID, transcript(), QUIET);
     const viewport = scrollEl.parentElement!;
     const paneWidth = viewport.getBoundingClientRect().width;
+    expect(viewport.dataset.testid).toBe('message-timeline-viewport');
     expect(getComputedStyle(viewport).overflowX).toBe('clip');
     expect(getComputedStyle(viewport).containerType).toBe('inline-size');
+    expect(getComputedStyle(viewport, '::after').content).toBe('none');
 
-    // Tall timeline (> 2200px) with active turn: stays at pane width because
-    // WebKit already tiles vertically past 2048px.
+    // Tall timeline (> 2200px) with active turn stays at pane width.
     expect(scrollEl.style.width).toBe('');
     projectTurnStarted(THREAD_ID, 'turn-tall', 99, Date.now());
     try {
@@ -201,7 +202,8 @@ describe('overlay scrollbar owner-hold attribution', () => {
       projectTurnCompleted(THREAD_ID, 'turn-tall');
     }
 
-    // Switch the same pane to a short 2-item thread (< 2200px).
+    // Short 2-item thread (< 2200px): on Chromium, Blink tiles unconditionally
+    // so even an active turn must NOT widen the scroller to 2049px.
     const shortThreadId = 'short-stream-tile';
     const shortThread = makeThread({ id: shortThreadId });
     installPaneMocks([
@@ -230,30 +232,17 @@ describe('overlay scrollbar owner-hold attribution', () => {
     await pane.switchThread(shortThread);
     await waitFor(() => scrollEl.scrollHeight < 2048, 'timeline shrunk below 2048px');
 
-    // Idle short thread: stays at pane width (no horizontal tile bloat).
-    expect(scrollEl.style.width).toBe('');
-    expect(scrollEl.getBoundingClientRect().width).toBeCloseTo(paneWidth, 0);
-
-    // Active turn on short thread: widens scroller box to >= 2049px while
-    // keeping inner 100cqw content at exact pane width and zero horizontal scroll.
     projectTurnStarted(shortThreadId, 'turn-short', 1, Date.now());
     try {
-      await waitFor(
-        () => scrollEl.getBoundingClientRect().width >= 2049,
-        'short streaming timeline scroller must widen past WebKit 2048px tiling threshold',
-      );
+      await raf();
+      await raf();
+      expect(scrollEl.style.width).toBe('');
+      expect(scrollEl.getBoundingClientRect().width).toBeCloseTo(paneWidth, 0);
       const inner = scrollEl.firstElementChild as HTMLElement;
       expect(inner.getBoundingClientRect().width).toBeCloseTo(paneWidth, 0);
-      expect(scrollEl.scrollWidth).toBeLessThanOrEqual(scrollEl.clientWidth + 1);
     } finally {
       projectTurnCompleted(shortThreadId, 'turn-short');
     }
-
-    // Settled after turn ends: returns to pane width.
-    await waitFor(
-      () => scrollEl.style.width === '',
-      'short timeline must return to pane width after streaming completes',
-    );
   });
 
   it('switching from a scrollable thread at scrollTop=0 to placeholder makes the scrollbar inert and blocks false escape', async () => {

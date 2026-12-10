@@ -2,11 +2,12 @@
   // A scrollbar that consumes zero layout width, in every state.
   //
   // Absolutely positioned, so it cannot shift content when the surface
-  // starts or stops overflowing — the reason it exists (see
-  // utils/scroll/overlayScrollbar.ts for why the native bar can't do this
-  // here). The track is `pointer-events: none`; only the thumb is
-  // interactive, so the live region is a thin strip in padding that holds
-  // no text.
+  // starts or stops overflowing (see utils/scroll/overlayScrollbar.ts for why
+  // the native bar cannot do this here). While scrollable and shown, the track
+  // is the interactive control in the strip padding; when faded out it drops
+  // to `visibility: hidden` so it never creates an Overlap composited layer,
+  // and a passive hover-reveal listener on the enclosing ancestor brings it
+  // back as soon as the pointer enters the strip's bounds.
   //
   // Intent is stated, not inferred. A zero-width native bar makes
   // `offsetWidth - clientWidth === 0`, so the scroll package's geometric
@@ -32,6 +33,7 @@
   import type { OverlayScrollbarControl } from '../../utils/scroll/types';
   import { reportFrontendDiagnostic } from '../../utils/frontendErrorCapture';
   import { createLifetime } from '../../utils/lifetime';
+  import { nowMs } from '../../utils/clock';
 
   let {
     target,
@@ -122,37 +124,88 @@
   let thumbShown = $derived(thumb.visible && (recentlyActive || dragging || hovered));
 
   // When the track is faded out (`visibility: hidden`), pointer events pass
-  // through it so it never promotes an Overlap composited layer. To preserve
-  // hover discoverability on the right edge without keeping a permanently
-  // hit-testable layer over the scroller, watch passive pointer moves on the
-  // host only while scrollable and hidden, caching the track's right edge once
-  // per pointer enter (zero layout reads per pointermove).
-  const HOVER_REVEAL_ZONE_PX = 12;
+  // through it so neither Blink nor WebKit allocates an Overlap composited
+  // layer over the scroller while idle or streaming. To preserve hover
+  // discoverability for BOTH inside-host (`right-0.5`) and outside-host
+  // (`-right-3`, e.g. ActivityRun / SubagentBodyClip) placements, attach a
+  // passive pointermove listener to the nearest ancestor whose box actually
+  // contains the track's right edge (falling back to the parent or document
+  // element) only while scrollable and hidden. Cache the track rect and
+  // refresh it on pointerenter, host resize, or at most every 250ms during
+  // pointer movement so sidebar toggles or layout shifts never strand stale
+  // coordinates while keeping steady pointermove free of layout thrash.
+  const HOVER_REVEAL_PAD_LEFT_PX = 8;
+  const HOVER_REVEAL_PAD_RIGHT_PX = 2;
+  const HOVER_RECT_REFRESH_MS = 250;
+
+  function findHoverRevealHost(el: HTMLElement): HTMLElement | null {
+    const parent = el.parentElement;
+    if (!parent) return null;
+    const trackRect = el.getBoundingClientRect();
+    // Under happy-dom (zero-sized rects), stay on the immediate parent.
+    if (trackRect.width === 0 && trackRect.height === 0) return parent;
+    let candidate: HTMLElement | null = parent;
+    while (candidate) {
+      const box = candidate.getBoundingClientRect();
+      if (box.right >= trackRect.right - 0.5 && box.left <= trackRect.left + 0.5) {
+        return candidate;
+      }
+      candidate = candidate.parentElement;
+    }
+    return el.ownerDocument?.documentElement ?? parent;
+  }
+
   function watchHoverReveal(el: HTMLElement): (() => void) | undefined {
-    const host = el.parentElement;
-    if (!host || !thumb.visible || thumbShown) return;
-    let cachedRight: number | null = null;
+    if (!thumb.visible || thumbShown) return;
+    const host = findHoverRevealHost(el);
+    if (!host) return;
+    let cachedRect: DOMRect | null = null;
+    let cachedAt = 0;
+    const refreshRect = (now: number): DOMRect => {
+      cachedRect = el.getBoundingClientRect();
+      cachedAt = now;
+      return cachedRect;
+    };
     const life = createLifetime();
     life.listen(host, 'pointerenter', () => {
-      cachedRight = el.getBoundingClientRect().right;
+      refreshRect(nowMs());
     }, { passive: true });
     life.listen(host, 'pointermove', (event: PointerEvent) => {
       if (event.pointerType === 'touch') return;
-      if (cachedRight === null) cachedRight = el.getBoundingClientRect().right;
-      if (event.clientX >= cachedRight - HOVER_REVEAL_ZONE_PX && event.clientX <= cachedRight + 2) {
+      const now = nowMs();
+      const rect = cachedRect && now - cachedAt < HOVER_RECT_REFRESH_MS
+        ? cachedRect
+        : refreshRect(now);
+      if (rect.width === 0 && rect.height === 0) {
+        // Synthetic pointermove in happy-dom where getBoundingClientRect is 0:
+        // preserve compatibility with unit tests dispatching near clientX=0.
+        if (event.clientX >= rect.right - HOVER_REVEAL_PAD_LEFT_PX && event.clientX <= rect.right + HOVER_REVEAL_PAD_RIGHT_PX) {
+          markActive();
+        }
+        return;
+      }
+      if (
+        event.clientX >= rect.left - HOVER_REVEAL_PAD_LEFT_PX
+        && event.clientX <= rect.right + HOVER_REVEAL_PAD_RIGHT_PX
+        && event.clientY >= rect.top
+        && event.clientY <= rect.bottom
+      ) {
         markActive();
       }
     }, { passive: true });
     life.listen(host, 'pointerleave', () => {
-      cachedRight = null;
+      cachedRect = null;
     }, { passive: true });
     return life.dispose;
   }
 
-  // Attach the non-passive wheel interceptor ONLY while the bar is active or
-  // hovered. A permanent non-passive wheel listener on an absolute overlay
-  // emits a Blink non-fast-scrollable HitTestData paint chunk on every frame
-  // even when faded out, forcing an Overlap compositing cascade across panes.
+  // Attach the non-passive wheel interceptor only while the bar is active or
+  // hovered (`thumbShown`). A permanent non-passive wheel listener on an
+  // overlay emits a Blink non-fast-scrollable HitTestData paint chunk on every
+  // frame, promoting an Overlap layer across panes. Hovering the strip via
+  // `watchHoverReveal` reveals the track (`thumbShown = true`) before a wheel
+  // or drag arrives, and `hovered` holds it shown while the pointer stays on
+  // the strip.
   function interceptWheel(el: HTMLElement): (() => void) | undefined {
     if (!thumbShown) return;
     const life = createLifetime();
@@ -588,9 +641,9 @@
      immediately when `!thumb.visible`) so neither Blink nor WebKit allocates an
      Overlap composited layer over the scroller while idle or streaming. Neither
      track nor thumb ever writes `visibility: visible`, preserving inherited
-     `visibility: hidden` during compact screen swaps. Hover discoverability on
-     the right edge is maintained by the passive host edge listener above while
-     faded out. -->
+     `visibility: hidden` during compact screen swaps. Hover discoverability for
+     both inside-host (`right-0.5`) and outside-host (`-right-3`) placements is
+     maintained by `watchHoverReveal` above while faded out. -->
 <div
   bind:this={trackEl}
   {@attach watchHoverReveal}

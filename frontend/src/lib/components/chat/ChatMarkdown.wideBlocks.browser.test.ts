@@ -39,7 +39,7 @@ function mount(source: string) {
 }
 
 function fadeWidths(el: Element): { start: string; end: string } {
-  const cs = getComputedStyle(el);
+  const cs = getComputedStyle(el.parentElement ?? el);
   return {
     start: cs.getPropertyValue('--pan-x-fade-start').trim(),
     end: cs.getPropertyValue('--pan-x-fade-end').trim(),
