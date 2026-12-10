@@ -13,7 +13,7 @@ describe('searchSettings', () => {
     const autoPin = searchSettings('auto-pin').find((hit) => hit.kind === 'field');
     expect(autoPin?.page.id).toBe('sidebar');
   });
-  it("lists each provider's accounts under its own page and keeps multi-account controls off single-account providers", () => {
+  it("lists each provider's accounts under its own page and keeps the switching controls off single-account providers", () => {
     const pages = searchSettings('accounts').flatMap((hit) =>
       hit.kind === 'field' && (hit.field.label === 'Accounts' || hit.field.label === 'Account')
         ? [{ page: hit.page.id, label: hit.field.label }]
@@ -29,7 +29,7 @@ describe('searchSettings', () => {
     const allIds = SETTINGS_FIELDS.map((field) => field.id);
     expect(allIds).not.toContain('agy.auto-switch-strategy');
     expect(allIds).not.toContain('agy.auto-switch-threshold');
-    expect(allIds).not.toContain('agy.auto-continue');
+    expect(allIds).toContain('agy.auto-continue');
   });
 
   it('returns nothing for an empty or whitespace query', () => {
