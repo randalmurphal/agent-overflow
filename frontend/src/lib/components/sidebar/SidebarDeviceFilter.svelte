@@ -31,10 +31,10 @@
     aria-haspopup="menu"
     aria-expanded={open}
     onclick={() => { open = !open; }}
-    class="min-w-0 flex items-center gap-1 text-[0.6875rem] font-medium uppercase tracking-[0.18em] select-none compact:min-h-9 hover:text-fg focus-visible:outline-accent {filtered ? 'text-accent' : 'text-fg-subtle'}"
+    class="min-w-0 max-w-full flex items-center gap-1 text-[0.6875rem] font-medium uppercase tracking-[0.18em] select-none compact:min-h-9 hover:text-fg focus-visible:outline-accent {filtered ? 'text-accent' : 'text-fg-subtle'}"
   >
-    Projects
-    <Icon icon={ChevronDown} size={12} />
+    <span class="truncate">Projects</span>
+    <Icon icon={ChevronDown} size={12} class="shrink-0" />
   </button>
   <Popover {anchor} {open} onClose={() => { open = false; }} placement="bottom-start" role="none">
     <Menu ariaLabel="Computers shown in sidebar" onClose={() => { open = false; }}>
@@ -59,7 +59,7 @@
     </Menu>
   </Popover>
 {:else}
-  <span class="min-w-0 flex items-center gap-1 text-[0.6875rem] font-medium uppercase tracking-[0.18em] select-none compact:min-h-9 text-fg-subtle">
-    Projects
+  <span class="min-w-0 max-w-full flex items-center gap-1 text-[0.6875rem] font-medium uppercase tracking-[0.18em] select-none compact:min-h-9 text-fg-subtle">
+    <span class="truncate">Projects</span>
   </span>
 {/if}

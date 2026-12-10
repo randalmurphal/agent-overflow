@@ -89,6 +89,28 @@ describe('a computer on v0.0.19, by its settings answer', () => {
     expect(sentTo('laptop')).toHaveLength(1);
     expect(sentTo(HOME_BACKEND).at(-1)).toEqual({ notifyThreadAttention: false });
   });
+
+  it('drops a widened fontSize rejected by an older computer so other mirrored preferences still land', async () => {
+    await loadSettings('laptop');
+    setBindingMock('UpdateSettings', async (patch: unknown) => {
+      const p = patch as Partial<Settings>;
+      sent.push({ backend: getPinnedBackend() ?? HOME_BACKEND, patch: p });
+      if (getPinnedBackend() === 'laptop' && typeof p.fontSize === 'number' && (p.fontSize < 10 || p.fontSize > 20)) {
+        throw new Error('fontSize must be between 10 and 20');
+      }
+      return getPinnedBackend() === 'laptop' ? settingsAsV0019() : makeSettings(p);
+    });
+    sent = [];
+
+    await updateSettingsPatch({ fontSize: 24, paneDensity: 'spacious' });
+    await settle();
+
+    expect(sentTo('laptop')).toEqual([
+      { fontSize: 24, paneDensity: 'spacious' },
+      { paneDensity: 'spacious' },
+    ]);
+    expect(sentTo(HOME_BACKEND)).toEqual([{ fontSize: 24, paneDensity: 'spacious' }]);
+  });
 });
 
 // The Android app runs its own installed frontend, so its home computer can

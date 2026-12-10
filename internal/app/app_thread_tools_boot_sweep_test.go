@@ -123,7 +123,7 @@ func TestAParkedTrialSettlesTheLastRunsRequestsButActsOnlyAfterItsCommit(t *test
 	})
 	// The wake renders the restart cause (threadtools.CauseRestart) as
 	// the computer that restarted.
-	const restartCause = "was interrupted by a restart of this computer"
+	const restartCause = "was interrupted by a restart of Agent Overflow on this computer"
 	rows, err := a.store.ListFlushQueueItems(caller)
 	if err != nil || len(rows) != 1 || rows[0].SendID != threadWakeSendID(token) || !strings.Contains(rows[0].Message, restartCause) {
 		t.Fatalf("caller queue after the commit = %+v, %v; want the wake with the restart as its cause", rows, err)

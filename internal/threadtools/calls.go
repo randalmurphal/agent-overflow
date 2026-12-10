@@ -127,6 +127,10 @@ type StatusCall struct {
 	WaitSeconds int      `json:"wait_seconds"`
 	// AfterRevision makes a wait skip what the caller has already seen.
 	AfterRevision int64 `json:"after_revision,omitempty"`
+	// ToFile writes the answer of the one token to a file when the call
+	// ends on a settlement newer than AfterRevision; otherwise the call
+	// reports as it would without it.
+	ToFile bool `json:"to_file,omitempty"`
 }
 
 // ListCall lists the caller's own requests.
@@ -284,6 +288,8 @@ type StatusReport struct {
 	WokeOn string `json:"woke_on,omitempty"`
 	// TimedOut is true when the wait ended on its own clock.
 	TimedOut bool `json:"timed_out,omitempty"`
+	// File is set, and nothing else, when a ToFile call wrote the answer.
+	File *ExportFile `json:"file,omitempty"`
 }
 
 // RequestState is one request's state in a status report.

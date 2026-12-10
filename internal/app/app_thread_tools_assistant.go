@@ -16,7 +16,8 @@ import (
 // (docs/specs/agent-thread-tools.md#thread_new_assistant). The new
 // assistant is created as the user's New Assistant creates one, outside
 // every project, serving projects its creator serves, with the settings a
-// spawn inherits, and is started as the caller's spawn whose prompt is its
+// spawn with the call's provider, model, effort and runtime mode resolves
+// to, and is started as the caller's spawn whose prompt is its
 // opening block, so it answers its creator and its questions and approvals
 // route there.
 func (t threadToolsApp) NewAssistant(ctx context.Context, caller threadtools.Caller, call threadtools.NewAssistantCall) (threadtools.NewAssistantAck, error) {
@@ -40,7 +41,9 @@ func (t threadToolsApp) NewAssistant(ctx context.Context, caller threadtools.Cal
 	if err != nil {
 		return threadtools.NewAssistantAck{}, err
 	}
-	settings, err := t.spawnSettings(ctx, origin, threadtools.SpawnCall{})
+	settings, err := t.spawnSettings(ctx, origin, threadtools.SpawnCall{
+		Provider: call.Provider, Model: call.Model, Effort: call.Effort, RuntimeMode: call.RuntimeMode, Profile: call.Profile,
+	})
 	if err != nil {
 		return threadtools.NewAssistantAck{}, err
 	}

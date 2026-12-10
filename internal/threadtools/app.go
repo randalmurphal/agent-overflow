@@ -67,10 +67,6 @@ type App interface {
 	// The file is retained until it is explicitly removed.
 	ExportTranscript(ctx context.Context, q ExportQuery) (ExportFile, error)
 
-	// ExportAnswer writes one request's whole settled answer to the same
-	// directory. thread_status with to_file uses it.
-	ExportAnswer(ctx context.Context, caller Caller, token string) (ExportFile, error)
-
 	// Catalog returns what a spawn can choose from on this computer.
 	Catalog(ctx context.Context, q CatalogQuery) (Catalog, error)
 

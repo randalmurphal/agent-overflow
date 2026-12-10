@@ -442,7 +442,10 @@ refused unless the caller is an assistant's current thread on this
 computer, so a worker can never call it. It creates the assistant as
 above, serving the projects its `projects` argument names (the
 caller's own projects when omitted; never one the caller does not
-serve), with the caller's provider, model, effort and runtime mode and
+serve), with the provider, model, effort and runtime mode the call or
+its `profile` names, resolved as a `thread_spawn`'s (the caller's for
+each it omits; never a profile's instructions, which `instructions.md`
+holds), and
 `creator_agent_id` the caller's assistant, and starts it as a `thread_spawn` with the
 opening block for a created assistant as its prompt: who created it and
 that it reports to that assistant, that it has no grants and asks its
@@ -1362,7 +1365,9 @@ repeated Stop finds the thread at rest.
 The sidebar has two sections, Assistants above Projects, in one scroll
 area, each under a header that collapses the whole section (persisted
 per client in `sidebar:collapsedSections`). A search shows its matches
-in a collapsed section. The Assistants header carries New Assistant.
+in a collapsed section. The Assistants header carries New Assistant;
+collapsed, it also shows the assistants' top status as one dot, ranked as
+a collapsed project's.
 
 **Assistant row.** Each assistant on every attached computer is one
 row in the Assistants section (ruling 4), ordered by the top-level
@@ -1950,8 +1955,9 @@ does for new activity; kind `none` clears them (`ClearThreadAttention`).
 The flag is pending while `attention_at` is past the read marker, or
 while the thread has no read marker. Reading the thread clears it
 because `attention_at` is one of the read targets
-(`threadReadTargetColumns`); the columns stay as the thread's last flag,
-so Mark Unread shows it again.
+(`threadReadTargetColumns`); what marks a thread read is in
+[Sidebar, threads, drafts](../decisions.md#sidebar-threads-drafts). The
+columns stay as the thread's last flag, so Mark Unread shows it again.
 
 A pending flag reads as unread: the title is bold, the status dot and
 ring take the kind's colour (decision info, review accent, problem

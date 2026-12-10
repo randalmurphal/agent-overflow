@@ -20,7 +20,8 @@ const layout = vi.hoisted(() => ({
 }));
 const panes = vi.hoisted(() => ({
   open: [] as string[],
-  focused: null as string | null,
+  // The thread of the pane the compact strip shows.
+  shown: null as string | null,
 }));
 
 vi.mock('./layoutMode.svelte', () => ({
@@ -29,7 +30,8 @@ vi.mock('./layoutMode.svelte', () => ({
 }));
 vi.mock('./panes.svelte', () => ({
   openThreadIds: () => new Set(panes.open),
-  getFocusedPaneOrNull: () => (panes.focused ? { threadId: panes.focused } : null),
+  paneCommandTarget: () => (layout.screen === 'thread' ? panes.shown : null),
+  getThreadPaneOf: (id: string | null) => (id ? { threadId: id } : null),
 }));
 
 interface Stated {
@@ -58,7 +60,7 @@ describe('screen presence composition', () => {
     layout.compact = false;
     layout.screen = 'list';
     panes.open = [];
-    panes.focused = null;
+    panes.shown = null;
     vi.spyOn(wsClient, 'setPresence').mockImplementation((focused, threads) => {
       stated.push({ focused, threads: [...threads] });
     });
@@ -74,10 +76,10 @@ describe('screen presence composition', () => {
     // The second rule is exactly this case: not focused, still on screen.
     ['states focus false while another app is in front, and keeps the panes', {}, { open: ['t-a'] }, { focused: false }, { focused: false, threads: ['t-a'] }],
     ['states nothing on screen while the document is hidden', {}, { open: ['t-a'] }, { hidden: true }, { focused: false, threads: [] }],
-    // The strip is one pane wide there, so the focused pane is the answer —
+    // The strip is one pane wide there, so the pane it shows is the answer —
     // never the whole registry, which is what the desktop reads.
-    ['states only the revealed thread under the compact layout', { compact: true, screen: 'thread' }, { open: ['t-a', 't-b'], focused: 't-b' }, {}, { focused: true, threads: ['t-b'] }],
-    ['states no thread while the compact layout is showing its list', { compact: true, screen: 'list' }, { open: ['t-a'], focused: 't-a' }, {}, { focused: true, threads: [] }],
+    ['states only the shown thread under the compact layout', { compact: true, screen: 'thread' }, { open: ['t-a', 't-b'], shown: 't-b' }, {}, { focused: true, threads: ['t-b'] }],
+    ['states no thread while the compact layout is showing its list', { compact: true, screen: 'list' }, { open: ['t-a'], shown: 't-a' }, {}, { focused: true, threads: [] }],
   ])('%s', (_name, shownLayout, shownPanes, documentState, expected) => {
     Object.assign(layout, shownLayout);
     Object.assign(panes, shownPanes);

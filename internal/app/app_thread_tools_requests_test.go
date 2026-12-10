@@ -178,6 +178,16 @@ func (f *requestFixture) request(t *testing.T, token string) store.ThreadRequest
 	return row
 }
 
+// exportAnswer is thread_status to_file on one settled request.
+func (f *requestFixture) exportAnswer(t *testing.T, ctx context.Context, token string) threadtools.ExportFile {
+	t.Helper()
+	report, err := f.adapter().RequestStates(ctx, f.callerIdentity(), threadtools.StatusCall{Tokens: []string{token}, ToFile: true})
+	if err != nil || report.File == nil {
+		t.Fatalf("thread_status to_file: %+v %v", report, err)
+	}
+	return *report.File
+}
+
 func (f *requestFixture) receipt(t *testing.T, token string) store.ThreadRequestReceipt {
 	t.Helper()
 	row, found, err := f.app.store.GetThreadRequestReceipt(token)
@@ -1531,8 +1541,8 @@ func TestThreadLateReplyIsRefusedOnceTheHoldHasRunOut(t *testing.T) {
 	if code := publicCode(t, err); code != threadtools.CodeInvalidRequest {
 		t.Fatalf("stale late reply code = %q, err = %v", code, err)
 	}
-	if !strings.Contains(err.Error(), "thread_send") {
-		t.Errorf("refusal does not point at thread_send: %v", err)
+	if _, message, _ := errorsx.PublicDetails(err); message != "That request finished more than a day ago and its sender has stopped listening for a reply. Use thread_send to reach it." {
+		t.Errorf("refusal = %q", message)
 	}
 	if row := f.receipt(t, ack.Token); len(row.LateReply) != 0 {
 		t.Errorf("a refused late reply was stored: %+v", row)
@@ -2870,7 +2880,7 @@ func TestBootSweepSettlesWhatTheRestartInterrupted(t *testing.T) {
 		if err != nil || !found || receipt.State != store.ThreadReceiptInterrupted {
 			t.Fatalf("receipt = %+v found=%v err=%v", receipt, found, err)
 		}
-		if body := soloWakeBody(t, after.app, row, false); !strings.Contains(body, "was interrupted by a restart of this computer.") {
+		if body := soloWakeBody(t, after.app, row, false); !strings.Contains(body, "was interrupted by a restart of Agent Overflow on this computer.") {
 			t.Errorf("wake = %q, want the restart as its cause", body)
 		}
 		// A scratch thread is a thread nobody can see; one left by a restart is
@@ -3095,10 +3105,7 @@ func TestAnInterruptedAnswerIsWrittenOutInItsWords(t *testing.T) {
 		t.Fatal(err)
 	}
 	const words = "The thread's session ended while it was still working on the request. What it had written by then:\n\nHalf done."
-	export, err := f.adapter().ExportAnswer(t.Context(), f.callerIdentity(), token)
-	if err != nil {
-		t.Fatalf("ExportAnswer: %v", err)
-	}
+	export := f.exportAnswer(t, t.Context(), token)
 	if body, err := os.ReadFile(export.Path); err != nil || string(body) != words || export.Size != int64(len(words)) {
 		t.Fatalf("export = %q (%d bytes), %v; want %q", body, export.Size, err, words)
 	}
@@ -3137,10 +3144,7 @@ func TestThreadRequestsListAndExport(t *testing.T) {
 		t.Errorf("list order = %q first, want the open request", list.Requests[0].Token)
 	}
 
-	export, err := f.adapter().ExportAnswer(t.Context(), f.callerIdentity(), settled.Token)
-	if err != nil {
-		t.Fatalf("ExportAnswer: %v", err)
-	}
+	export := f.exportAnswer(t, t.Context(), settled.Token)
 	body, err := os.ReadFile(export.Path)
 	if err != nil {
 		t.Fatalf("read export: %v", err)
@@ -3154,6 +3158,97 @@ func TestThreadRequestsListAndExport(t *testing.T) {
 	if !strings.HasPrefix(export.Path, f.app.configDir) {
 		t.Errorf("export path %q is outside the data directory", export.Path)
 	}
+}
+
+// thread_status with to_file writes the file only for an answer the call
+// waited for: a request still open, or one with nothing newer than
+// after_revision, gets the status report it would get without to_file.
+func TestThreadStatusToFileWritesOnlyTheAnswerItWaitedFor(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.mockClaudeHoldingTheTurn(t, "thinking")
+	ack := f.runningRequest(t, "who won?")
+	status := func(token, args string) map[string]any {
+		answer, err := f.app.threadToolsServer().Call(context.Background(), f.callerIdentity(), "thread_status",
+			json.RawMessage(`{"tokens":["`+token+`"],"to_file":true`+args+`}`))
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		encoded, err := json.Marshal(answer)
+		if err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		var reply map[string]any
+		if err := json.Unmarshal(encoded, &reply); err != nil {
+			return map[string]any{"error": err.Error()}
+		}
+		return reply
+	}
+	wantReport := func(t *testing.T, reply map[string]any, state string, timedOut bool) {
+		t.Helper()
+		requests, _ := reply["requests"].([]any)
+		if len(requests) != 1 || reply["file"] != nil || (reply["timed_out"] == true) != timedOut {
+			t.Fatalf("reply = %v, want the status report (timed_out %v) and no file", reply, timedOut)
+		}
+		if got := requests[0].(map[string]any)["state"]; got != state {
+			t.Fatalf("state = %v, want %s", got, state)
+		}
+	}
+
+	wantReport(t, status(ack.Token, ``), threadtools.RequestRunning, false)
+	wantReport(t, status(ack.Token, `,"wait_seconds":1`), threadtools.RequestRunning, true)
+
+	// A reminder holds its note from the moment it is armed; it has not
+	// fired, so a wait on it ends with no answer.
+	reminder, err := f.adapter().Remind(t.Context(), f.callerIdentity(), threadtools.RemindCall{
+		DueAtUnixMs: time.Now().Add(time.Hour).UnixMilli(), Note: "check the deploy",
+	})
+	if err != nil {
+		t.Fatalf("Remind: %v", err)
+	}
+	wantReport(t, status(reminder.Token, `,"wait_seconds":1`), threadtools.RequestAccepted, true)
+	if _, err := f.adapter().RequestStates(t.Context(), f.callerIdentity(), threadtools.StatusCall{
+		Tokens: []string{ack.Token, reminder.Token}, ToFile: true,
+	}); !isThreadToolCode(err, threadtools.CodeInvalidRequest) {
+		t.Fatalf("to_file on two tokens = %v, want a refusal", err)
+	}
+
+	done := make(chan map[string]any, 1)
+	go func() { done <- status(ack.Token, `,"wait_seconds":30`) }()
+	waitUntil(t, 10*time.Second, func() bool { return f.waitersOn(ack.Token) == 1 })
+	if _, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, ack.ThreadID), threadtools.ReplyCall{
+		Token: ack.Token, Text: "the cache did",
+	}); err != nil {
+		t.Fatalf("Reply: %v", err)
+	}
+	var reply map[string]any
+	select {
+	case reply = <-done:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the parked to_file call never returned")
+	}
+	file, _ := reply["file"].(map[string]any)
+	path, _ := file["path"].(string)
+	if path == "" || reply["requests"] != nil {
+		t.Fatalf("reply = %v, want only the answer written to a file", reply)
+	}
+	if body, err := os.ReadFile(path); err != nil || !strings.Contains(string(body), "the cache did") {
+		t.Fatalf("file = %q, %v; want the reply", body, err)
+	}
+	// The file is the delivery: the export records it, and no message is
+	// owed on top of it.
+	row := f.request(t, ack.Token)
+	if row.DeliveredHow != store.ThreadWakeInline || row.DeliveredAt == 0 {
+		t.Fatalf("delivery = %q at %d, want the file to have delivered the answer", row.DeliveredHow, row.DeliveredAt)
+	}
+	if rows := durableQueueRows(t, f.app, f.caller.ID); len(rows) != 0 {
+		t.Fatalf("a wake was queued for an answer the file delivered: %+v", rows)
+	}
+
+	// Nothing newer than the revision the caller has seen: the wait runs
+	// out and says so, and the answer already read is not written again.
+	reply = status(ack.Token, fmt.Sprintf(`,"wait_seconds":1,"after_revision":%d`, row.Revision))
+	wantReport(t, reply, threadtools.RequestReplied, true)
 }
 
 // waitersOn counts the calls parked on one key, which is how a test knows
@@ -3535,7 +3630,7 @@ func TestAReplyDuringAWakesQueueWriteLeavesTheDeliveryToTheWake(t *testing.T) {
 		},
 	}
 	for source, wake := range wakes {
-		for _, tool := range []string{"thread_status", "thread_status list", "thread_show to_file"} {
+		for _, tool := range []string{"thread_status", "thread_status list", "thread_status to_file"} {
 			t.Run(tool+" from the "+source, func(t *testing.T) {
 				t.Parallel()
 				testAReplyDuringAWakesQueueWrite(t, tool, wake)
@@ -3618,14 +3713,14 @@ func TestARetryThatBacksOffForACallBooksNoAttempt(t *testing.T) {
 
 func TestAWakeDecidedBeforeAReplyBacksOffWhileTheReplyHoldsTheAnswer(t *testing.T) {
 	t.Parallel()
-	for _, tool := range []string{"thread_status", "thread_status list", "thread_show to_file"} {
+	for _, tool := range []string{"thread_status", "thread_status list", "thread_status to_file"} {
 		t.Run(tool, func(t *testing.T) {
 			t.Parallel()
 			f := newRequestFixture(t)
 			token := f.settledAnswerOwingAWake(t)
 
 			pending, state := f.renderOwedAnswer(t, tool, token)
-			if tool != "thread_show to_file" && state.Delivered != store.ThreadWakeInline {
+			if tool != "thread_status to_file" && state.Delivered != store.ThreadWakeInline {
 				t.Fatalf("state = %+v, want the reply to deliver the answer", state)
 			}
 			f.app.deliverThreadWake(token, false)
@@ -3671,10 +3766,8 @@ func (f *requestFixture) renderOwedAnswer(t *testing.T, tool, token string) (*th
 			}
 		}
 		t.Fatalf("the listing has no %s: %+v", token, listing)
-	case "thread_show to_file":
-		if _, err := f.adapter().ExportAnswer(ctx, f.callerIdentity(), token); err != nil {
-			t.Fatalf("ExportAnswer: %v", err)
-		}
+	case "thread_status to_file":
+		f.exportAnswer(t, ctx, token)
 		return pending, threadtools.RequestState{}
 	}
 	t.Fatalf("no tool %q", tool)
@@ -3710,14 +3803,14 @@ func testAReplyDuringAWakesQueueWrite(t *testing.T, tool string, wake func(f *re
 	})
 
 	pending, state := f.renderOwedAnswer(t, tool, token)
-	if tool != "thread_show to_file" {
+	if tool != "thread_status to_file" {
 		if state.Delivered != store.ThreadWakeQueued || !state.WakeQueued || !strings.Contains(state.Answer, "nine minutes") {
 			t.Fatalf("a reply rendered while the wake was writing its message: %+v", state)
 		}
 	}
-	// A status call holds what it waited on until its reply is
-	// written; a listing or an export holds only what it claims.
-	if tool != "thread_status" && f.app.requestWaitActive(token) {
+	// A status call, to_file included, holds what it waited on until its
+	// reply is written; a listing holds only what it claims.
+	if tool == "thread_status list" && f.app.requestWaitActive(token) {
 		t.Fatal("a reply that did not deliver the answer holds its token")
 	}
 
@@ -3769,7 +3862,7 @@ func TestASpawnPastTheFloorIsUnknownButKeepsItsLineage(t *testing.T) {
 	}
 	_, err := adapter.RequestStates(t.Context(), caller, threadtools.StatusCall{Tokens: []string{token}})
 	unknown("thread_status", err)
-	_, err = adapter.ExportAnswer(t.Context(), caller, token)
+	_, err = adapter.RequestStates(t.Context(), caller, threadtools.StatusCall{Tokens: []string{token}, ToFile: true})
 	unknown("export", err)
 	_, err = adapter.Cancel(t.Context(), caller, threadtools.CancelCall{Token: token})
 	unknown("thread_cancel", err)

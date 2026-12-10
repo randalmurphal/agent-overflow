@@ -598,7 +598,7 @@ it without relying on an optional skill.
 
 | Tool | Purpose |
 |---|---|
-| `browser_open` | Create a background page for an HTTP(S) `url` or an existing regular local `path` (HTML, PDF, image, text, or other browser-renderable file), or intentionally navigate an existing `page_id`. |
+| `browser_open` | Create a background page for an HTTP(S) `url` or an existing regular local `path` inside the [local-file boundary](#local-file-boundary) (HTML, PDF, image, text, or other browser-renderable file), or intentionally navigate an existing `page_id`. |
 | `browser_page` | Manage thread-owned tabs and history: `list`, `new`, `select` (pin as companion tab without showing), `label` (short case-insensitively unique coordination label), `close`, `back`, `forward`, `reload`, `stop`. AO never inspects another system browser. |
 | `browser_pane` | Session and companion pane controls: `session` (name session and report cookie jar), `visibility` (show a `page_id` or hide the companion without closing pages), `viewport_get` / `viewport_set` / `viewport_reset` (follow pane by default, or pin a bounded size). Hidden companions present nothing and cost nothing. |
 | `browser_snapshot` | Return URL/title, bounded visible text, and bounded interactive-element records with CSS selectors and reusable DOM node IDs. |

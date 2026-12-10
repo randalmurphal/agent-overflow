@@ -234,13 +234,16 @@ func (t threadToolsApp) settledOrBlocked(token string, afterRevision int64) (str
 	if !found {
 		return "", true, nil
 	}
-	if threadRequestSettled(row) && row.Revision > afterRevision {
-		return token, true, nil
-	}
-	if t.app.threadRequestBlocked(row) {
+	if settledAfter(row, afterRevision) || t.app.threadRequestBlocked(row) {
 		return token, true, nil
 	}
 	return "", false, nil
+}
+
+// settledAfter reports a settlement newer than the revision the caller has
+// seen.
+func settledAfter(row store.ThreadRequest, afterRevision int64) bool {
+	return threadRequestSettled(row) && row.Revision > afterRevision
 }
 
 // RequestStates reads, and optionally waits on, the caller's requests by
@@ -251,6 +254,10 @@ func (t threadToolsApp) RequestStates(ctx context.Context, caller threadtools.Ca
 	}
 	if err := refuseForeignLedgerRead(ctx, "a token"); err != nil {
 		return threadtools.StatusReport{}, err
+	}
+	if call.ToFile && len(call.Tokens) != 1 {
+		return threadtools.StatusReport{}, errorsx.Public(threadtools.CodeInvalidRequest,
+			"to_file writes one request's whole answer, so it needs exactly one token.", nil)
 	}
 	rows, err := t.ownRequests(caller, call.Tokens)
 	if err != nil {
@@ -282,6 +289,17 @@ func (t threadToolsApp) RequestStates(ctx context.Context, caller threadtools.Ca
 		}
 		if !found {
 			row = rows[index]
+		}
+		// The file is written from the row the wait read, and only for a
+		// settlement the caller has not seen.
+		if call.ToFile && settledAfter(row, call.AfterRevision) {
+			file, written, err := t.exportAnswer(ctx, row)
+			if err != nil {
+				return threadtools.StatusReport{}, err
+			}
+			if written {
+				return threadtools.StatusReport{File: &file}, nil
+			}
 		}
 		state, err := t.requestState(ctx, row)
 		if err != nil {
@@ -713,43 +731,36 @@ func (t threadToolsApp) ListRequests(ctx context.Context, caller threadtools.Cal
 	return listing, nil
 }
 
-// ExportAnswer writes one request's whole answer to this computer's export
-// directory. The answer outlives the thread that wrote it, so this works
-// after an ask's scratch fork is long gone.
-func (t threadToolsApp) ExportAnswer(ctx context.Context, caller threadtools.Caller, token string) (threadtools.ExportFile, error) {
-	if err := refuseForeignLedgerRead(ctx, "a token"); err != nil {
-		return threadtools.ExportFile{}, err
-	}
-	row, err := t.ownRequest(caller, token)
-	if err != nil {
-		return threadtools.ExportFile{}, err
-	}
+// exportAnswer writes the whole answer of one request row to this computer's
+// export directory, for thread_status to_file. The answer outlives the
+// thread that wrote it, so this works after an ask's scratch fork is long
+// gone. A row with no answer writes nothing and reports false.
+func (t threadToolsApp) exportAnswer(ctx context.Context, row store.ThreadRequest) (threadtools.ExportFile, bool, error) {
 	late := len(row.LateReply) > 0
 	answer := row.LateReply
 	if !late {
 		answer = []byte(requestAnswerWords(row, row.Answer))
 	}
 	if len(answer) == 0 {
-		return threadtools.ExportFile{}, errorsx.Public(threadtools.CodeInvalidRequest,
-			fmt.Sprintf("Request %s has no answer to write: it is %s.", token, row.State), nil)
+		return threadtools.ExportFile{}, false, nil
 	}
 	if t.app.configDir == "" {
-		return threadtools.ExportFile{}, errorsx.Public(threadtools.CodeInvalidRequest,
+		return threadtools.ExportFile{}, false, errorsx.Public(threadtools.CodeInvalidRequest,
 			"This computer has no data directory configured, so an answer cannot be written to a file.", nil)
 	}
-	path := filepath.Join(t.app.configDir, threadExportDirName, "answer-"+token+".txt")
+	path := filepath.Join(t.app.configDir, threadExportDirName, "answer-"+row.Token+".txt")
 	if err := atomicfile.Write(path, answer); err != nil {
-		return threadtools.ExportFile{}, fmt.Errorf("thread tools: write answer file: %w", err)
+		return threadtools.ExportFile{}, false, fmt.Errorf("thread tools: write answer file: %w", err)
 	}
 	digest := sha256.Sum256(answer)
 	if !threadRequestDelivered(row, late) {
 		// The file is the delivery unless a wake is already carrying the
 		// answer; either way the agent asked for the file and gets it.
 		if _, err := t.claimInlineDelivery(ctx, row, late); err != nil {
-			return threadtools.ExportFile{}, err
+			return threadtools.ExportFile{}, false, err
 		}
 	}
-	return threadtools.ExportFile{Path: path, Size: int64(len(answer)), SHA256: hex.EncodeToString(digest[:])}, nil
+	return threadtools.ExportFile{Path: path, Size: int64(len(answer)), SHA256: hex.EncodeToString(digest[:])}, true, nil
 }
 
 // Cancel stops one request the caller made, or interrupts a thread it

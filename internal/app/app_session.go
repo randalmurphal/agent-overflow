@@ -753,7 +753,7 @@ func (a *App) spawnProviderSession(
 		// sent when the tools are on, and a live switch reaches the text at
 		// the next start or resume: a resumed thread whose text changed
 		// gets it injected (codexDeveloperInstructionsDelivery).
-		cfg.DeveloperInstructions = prompts.codexDeveloper
+		cfg.DeveloperInstructions = prompts.withServerGuides
 		cfg.SessionStartHook = mem.Hook
 		cfg.SessionStartForget = mem.Forget
 		cfg.WritableRoots = mem.Dirs
@@ -932,7 +932,7 @@ func (a *App) spawnProviderSession(
 			InteractionMode:       opts.Mode,
 			RuntimeMode:           opts.RuntimeMode,
 			SystemPrompt:          opts.SystemPrompt,
-			AppendSystemPrompt:    joinPromptParts(prompts.claudeAppend, memoryPromptText(mem)),
+			AppendSystemPrompt:    joinPromptParts(prompts.withServerGuides, memoryPromptText(mem)),
 			AdditionalDirectories: mem.Dirs,
 			DisabledTools:         opts.DisabledTools,
 			MCPServers:            agy.TranslateMCPServers(mcpServers),

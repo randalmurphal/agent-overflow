@@ -196,7 +196,7 @@ func TestForwardedCallCannotReadThisComputersRequestLedger(t *testing.T) {
 	if _, err := adapter.ListRequests(forwarded, caller, threadtools.ListCall{}); !isThreadToolCode(err, threadtools.CodeInvalidRequest) {
 		t.Fatalf("forwarded listing = %v, want a refusal", err)
 	}
-	if _, err := adapter.ExportAnswer(forwarded, caller, uuid.NewString()); !isThreadToolCode(err, threadtools.CodeInvalidRequest) {
+	if _, err := adapter.RequestStates(forwarded, caller, threadtools.StatusCall{Tokens: []string{uuid.NewString()}, ToFile: true}); !isThreadToolCode(err, threadtools.CodeInvalidRequest) {
 		t.Fatalf("forwarded export = %v, want a refusal", err)
 	}
 	// The thread_ids branch is the one that is legitimately forwarded: it

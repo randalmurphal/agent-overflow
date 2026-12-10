@@ -14,17 +14,20 @@
   import type { Thread, ThreadGroup } from '../../types/models';
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { reorderProjects } from '../../stores/projects.svelte';
-  import { buildSidebarEntries, rankOf, sidebarBucketOf, type SidebarEntry } from './sidebarEntries';
+  import { buildSidebarEntries, type SidebarEntry } from './sidebarEntries';
+  import {
+    entryHasRows,
+    listedSidebarBuckets,
+    searchListsEntry,
+    sidebarSearchQuery,
+    sortSidebarEntries,
+  } from './sidebarListing';
   import { revealProject, setEntryExpanded } from '../../stores/sidebarEntryContinuity.svelte';
   import {
     isSidebarSectionShown,
     getProjectSortMode,
     setSidebarSectionExpanded,
-    type ProjectSortMode,
   } from '../../stores/sidebar.svelte';
-  import { getThreadFilterQuery } from '../../stores/threadFilter.svelte';
-  import { getThreads } from '../../stores/threads.svelte';
-  import { getThreadGroups } from '../../stores/threadGroups.svelte';
   import { addErrorToast } from '../../stores/toast.svelte';
   import { userFacingError } from '../../utils/userFacingError';
   import { reuseUnchangedBuckets } from '../../utils/stableBuckets';
@@ -41,21 +44,18 @@
   import IconButton from '../primitives/IconButton.svelte';
   import Icon from '../primitives/Icon.svelte';
   import SidebarDeviceFilter from './SidebarDeviceFilter.svelte';
-  import { sidebarBackendVisible, sidebarDeviceFilterActive, sidebarThreadVisible } from '../../stores/sidebarDevices.svelte';
-  import { threadGroupBackend } from '../../transport/entityIndex';
-  import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
+  import { sidebarBackendVisible, sidebarDeviceFilterActive } from '../../stores/sidebarDevices.svelte';
+  import { HOME_BACKEND } from '../../transport/backendKey';
   import {
     backendDisplayName,
     getAttachedBackends,
     hasMultipleBackends,
-    threadMachine,
   } from '../../stores/attachedBackends.svelte';
-  import { catalogTreeListed, computerCatalogPending, loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
+  import { computerCatalogPending, loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
   import { backendUnreachableSettled, getTransportStatusFor } from '../../stores/transportStatus.svelte';
   import { isTerminalConnectionStatus } from '../../transport/connectionRefusal';
   import CatalogStatusRow from './CatalogStatusRow.svelte';
   import ProjectList from './ProjectList.svelte';
-  import { bucketSidebarThreads } from './sidebarBuckets';
   import type {
     ProjectNewThreadHandler,
     ProjectNewTerminalHandler,
@@ -63,7 +63,7 @@
   import ProjectSortMenu from './ProjectSortMenu.svelte';
   import AddProjectModal from './AddProjectModal.svelte';
   import AssistantsSection from './AssistantsSection.svelte';
-  import { anyAssistantsOn, hiddenAssistantThread } from '../../stores/assistants.svelte';
+  import { anyAssistantsOn } from '../../stores/assistants.svelte';
   import SidebarSectionToggle from './SidebarSectionToggle.svelte';
 
   interface Props {
@@ -80,7 +80,7 @@
 
   // Normalise the search query once per derivation so every filter path
   // uses the same lowercase form.
-  let query = $derived(getThreadFilterQuery().trim().toLowerCase());
+  let query = $derived(sidebarSearchQuery());
 
   // Threads and groups bucketed by sidebar ENTRY (a repo checked out on
   // two attached machines is one entry, and both machines' rows sit under
@@ -95,24 +95,8 @@
   // rows keep their array the same way, so a project thread's change does
   // not rebuild the Assistants section's tree.
   //
-  // Every row of a computer's tree is held until the tree lists
-  // (catalogTreeListed): its project headers by the entry continuity store,
-  // which groups only listed computers' rows, and its project threads and
-  // its groups here. An assistant's row belongs to no project and is not
-  // held.
-  //
-  // `treeListed` is what holds the threads and groups, so what a computer
-  // shows of them before its first complete round is one decision. Its memo
-  // is per derivation: each derivation reads the gate once per computer and
-  // nothing may cache a reactive read across derivations.
-  function treeListed(): (backend: BackendKey) => boolean {
-    const seen = new Map<BackendKey, boolean>();
-    return (backend) => {
-      let value = seen.get(backend);
-      if (value === undefined) seen.set(backend, value = catalogTreeListed(backend));
-      return value;
-    };
-  }
+  // What a computer shows of its threads and groups before its first
+  // complete round is one decision, in listedSidebarBuckets.
 
   // One derivation of every entry the sidebar renders and of everything a
   // header shows or the list sorts by (./sidebarEntries.ts, which carries
@@ -128,20 +112,7 @@
   let previousGroupBuckets: ReadonlyMap<string, ThreadGroup[]> = new Map();
   let previousAssistantLists: ReadonlyMap<'assistants', Thread[]> = new Map();
   let searchBuckets = $derived.by(() => {
-    const filterDevices = sidebarDeviceFilterActive();
-    const listedOn = treeListed();
-    const buckets = bucketSidebarThreads({
-      threads: getThreads(),
-      groups: getThreadGroups(),
-      query,
-      // The rowKey of the project's entry, which neither the filter nor its
-      // key moving changes.
-      entryOf: sidebarBucketOf,
-      threadVisible: (thread) => sidebarThreadVisible(thread) && !hiddenAssistantThread(thread)
-        && (!!thread.agentId || listedOn(threadMachine(thread.id, thread.projectId))),
-      groupVisible: (group) => listedOn(threadGroupBackend(group.id) ?? HOME_BACKEND),
-      filterDevices,
-    });
+    const buckets = listedSidebarBuckets(query);
     previousThreadBuckets = reuseUnchangedBuckets(previousThreadBuckets, buckets.threadsByProject);
     previousGroupBuckets = reuseUnchangedBuckets(previousGroupBuckets, buckets.groupsByProject);
     previousAssistantLists = reuseUnchangedBuckets(previousAssistantLists, new Map([['assistants', buckets.assistants] as const]));
@@ -183,10 +154,7 @@
   let awaitingCatalogs = $derived(pendingCatalogs.some((pending) => !backendUnreachableSettled(pending.backend)));
 
   // Visible projects: respect search (name match OR thread match) and
-  // the current sort mode. Three modes:
-  //   - lastActivity: most-recently-touched thread first (sidebar default).
-  //   - createdAt: project creation time, newest first.
-  //   - manual: user-defined via DnD; persisted in Project.sortPosition.
+  // the current sort mode (sortSidebarEntries).
   // Identity cutoff: streaming beats bump the per-project activity box
   // (getProjectLiveActivityAt), which wakes this derived on every flush
   // while a turn runs. The rows themselves are stable references, so
@@ -199,16 +167,8 @@
   let prevVisibleProjects: readonly SidebarEntry[] = [];
   let visibleProjects = $derived.by(() => {
     const mode = getProjectSortMode();
-    const entries = sidebarEntries.filter((entry) => {
-      if (!query) return true;
-      if (entry.name.toLowerCase().includes(query)) return true;
-      if ((threadsByProject.get(entry.rowKey)?.length ?? 0) > 0) return true;
-      // A group whose name matched but whose members are all archived
-      // still makes its project visible — the row the user searched for
-      // is in it.
-      return (groupsByProject.get(entry.rowKey)?.length ?? 0) > 0;
-    });
-    const next = sortEntries(entries, mode);
+    const entries = sidebarEntries.filter((entry) => searchListsEntry(entry, searchBuckets, query));
+    const next = sortSidebarEntries(entries, mode);
     if (
       next.length === prevVisibleProjects.length
       && next.every((entry, i) => entry === prevVisibleProjects[i])
@@ -218,22 +178,6 @@
     prevVisibleProjects = next;
     return next;
   });
-
-  // The three orders. Last activity ranks each entry once per sort: a rank
-  // scans the members and reads their live activity, which the comparator
-  // would otherwise repeat for every pair it compares.
-  function sortEntries(entries: readonly SidebarEntry[], mode: ProjectSortMode): SidebarEntry[] {
-    switch (mode) {
-      case 'manual':
-        return [...entries].sort((a, b) => (a.position - b.position) || (a.createdAt - b.createdAt));
-      case 'createdAt':
-        return [...entries].sort((a, b) => b.createdAt - a.createdAt);
-      case 'lastActivity': {
-        const rank = new Map(entries.map((entry) => [entry, rankOf(entry)]));
-        return [...entries].sort((a, b) => (rank.get(b)! - rank.get(a)!) || a.name.localeCompare(b.name));
-      }
-    }
-  }
 
   // A search opens every row whose threads or groups matched, so its results
   // show without a chevron click. The opening is this section's view of the
@@ -250,9 +194,7 @@
     if (!query) return NO_ROWS;
     const matched = new Set<string>();
     for (const entry of sidebarEntries) {
-      if ((threadsByProject.get(entry.rowKey)?.length ?? 0) > 0 || (groupsByProject.get(entry.rowKey)?.length ?? 0) > 0) {
-        matched.add(entry.rowKey);
-      }
+      if (entryHasRows(entry, searchBuckets)) matched.add(entry.rowKey);
     }
     return matched;
   });

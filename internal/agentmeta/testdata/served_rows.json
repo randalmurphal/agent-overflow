@@ -66,11 +66,11 @@
   },
   {
     "name": "interrupted by a restart locally",
-    "meta": "{\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"origin\":\"agent-thread\",\"originThread\":{\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":109,\"outcome\":\"interrupted\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"],\"stoppedBy\":\"a restart of this computer\"}}}"
+    "meta": "{\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"origin\":\"agent-thread\",\"originThread\":{\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":127,\"outcome\":\"interrupted\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"],\"stoppedBy\":\"a restart of Agent Overflow on this computer\"}}}"
   },
   {
     "name": "interrupted by a restart on another computer",
-    "meta": "{\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"origin\":\"agent-thread\",\"originThread\":{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":113,\"outcome\":\"interrupted\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"],\"stoppedBy\":\"a restart of desk\"}}}"
+    "meta": "{\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"origin\":\"agent-thread\",\"originThread\":{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":131,\"outcome\":\"interrupted\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"],\"stoppedBy\":\"a restart of Agent Overflow on desk\"}}}"
   },
   {
     "name": "interrupted by its session ending before it read the request",
@@ -219,11 +219,11 @@
   },
   {
     "name": "digest: interrupted by restarts of several computers",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"bytes\":201,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"outcome\":\"interrupted\",\"stoppedBy\":\"a restart of the computer each ran on\",\"threads\":[{\"threadId\":\"t-work\",\"title\":\"Worker\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"]},{\"age\":\"3h\",\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-lex\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"},\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"}"
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"facts\":{\"bytes\":219,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"outcome\":\"interrupted\",\"stoppedBy\":\"a restart of Agent Overflow on the computer each ran on\",\"threads\":[{\"threadId\":\"t-work\",\"title\":\"Worker\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"]},{\"age\":\"3h\",\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-lex\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\",\"tok-3\"]}],\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"tok-2\",\"tok-3\"]},\"kind\":\"wake\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"},\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"}"
   },
   {
     "name": "digest: interrupted by a restart of one computer",
-    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"facts\":{\"bytes\":169,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"outcome\":\"interrupted\",\"stoppedBy\":\"a restart of desk\",\"threads\":[{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"]},{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-lex\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\"]}],\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"tok-2\"]},\"kind\":\"wake\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"},\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"}"
+    "meta": "{\"origin\":\"agent-thread\",\"originThread\":{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"facts\":{\"bytes\":187,\"form\":\"answer\",\"headline\":\"Worker, Lexer\",\"outcome\":\"interrupted\",\"stoppedBy\":\"a restart of Agent Overflow on desk\",\"threads\":[{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"]},{\"computerId\":\"computer-desk\",\"computerName\":\"desk\",\"threadId\":\"t-lex\",\"title\":\"Lexer\",\"tokens\":[\"tok-2\"]}],\"tokens\":[\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\",\"tok-2\"]},\"kind\":\"wake\",\"threadId\":\"t-work\",\"title\":\"Worker\",\"token\":\"0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"},\"sendId\":\"thread-wake:0b5c7f2e-1111-4a2b-9c3d-5e6f7a8b9c0d\"}"
   },
   {
     "name": "digest: interrupted by their sessions ending",
