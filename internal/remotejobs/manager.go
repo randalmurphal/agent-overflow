@@ -52,6 +52,9 @@ type liveJob struct {
 	finished    bool
 	lastContact time.Time
 	abandoned   bool
+	// done closes when execute returns: the job's process is gone and its
+	// receipt is settled, or the destination stopped retrying it.
+	done chan struct{}
 }
 
 type Manager struct {
@@ -242,7 +245,7 @@ func (m *Manager) Start(ownerID, projectID, workspace string, request Request) (
 	} else {
 		ctx, cancel = context.WithTimeout(m.ctx, time.Duration(request.TimeoutSeconds)*time.Second)
 	}
-	job := &liveJob{receipt: receipt, tail: procutil.NewTailBuffer(store.RemoteJobOutputLimit), output: output, cancel: cancel, lastContact: m.now()}
+	job := &liveJob{receipt: receipt, tail: procutil.NewTailBuffer(store.RemoteJobOutputLimit), output: output, cancel: cancel, lastContact: m.now(), done: make(chan struct{})}
 	m.jobs[request.ID] = job
 	m.work.GoEntered(leave, func() { m.execute(ctx, job, request) })
 	launched = true
@@ -309,6 +312,7 @@ func jobEnding(ctxErr error, hostStopped, abandoned bool, outcome Outcome, err e
 }
 
 func (m *Manager) execute(ctx context.Context, job *liveJob, request Request) {
+	defer close(job.done)
 	defer job.cancel()
 	argv, cleanup, err := m.command(request)
 	outcome := Outcome{ExitCode: -1}
@@ -403,6 +407,39 @@ func (m *Manager) Cancel(ownerID, id string) (store.RemoteJob, error) {
 		live.cancel()
 	}
 	return m.snapshotLocked(receipt), nil
+}
+
+// Reset cancels every live command, waits up to `wait` for each to settle,
+// then forgets every receipt and log, so the destination answers as if it
+// had never run anything. It is the harness reset's (internal/harnessrpc),
+// never production's: an accepted ID is otherwise kept forever. A command
+// that does not settle in time, or one that starts meanwhile, fails it.
+func (m *Manager) Reset(wait time.Duration) error {
+	m.mu.Lock()
+	pending := make([]*liveJob, 0, len(m.jobs))
+	for _, job := range m.jobs {
+		job.cancel()
+		pending = append(pending, job)
+	}
+	m.mu.Unlock()
+	deadline := time.NewTimer(wait)
+	defer deadline.Stop()
+	for _, job := range pending {
+		select {
+		case <-job.done:
+		case <-deadline.C:
+			return fmt.Errorf("remote command: %s did not settle within %s of its cancel", job.receipt.ID, wait)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.jobs) != 0 {
+		return fmt.Errorf("remote command: %d command(s) started during the reset", len(m.jobs))
+	}
+	if err := m.store.DeleteRemoteJobs(); err != nil {
+		return fmt.Errorf("remote command: forget receipts: %w", err)
+	}
+	return m.logs.clear()
 }
 
 func (m *Manager) HasActive() bool { m.mu.Lock(); defer m.mu.Unlock(); return len(m.jobs) != 0 }

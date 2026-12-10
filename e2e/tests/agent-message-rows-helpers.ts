@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { HarnessApp } from '../src/harness.js';
-import { pairBuildBox } from './build-box-helpers.js';
+import { BUILD_BOX, type BuildBoxPair } from './build-box-helpers.js';
 import { expect, type SeedResult } from './fixtures.js';
 import {
   FOOTER_TOKEN_PATTERN,
@@ -404,20 +404,19 @@ export const DIGEST_INBOX = 'Digest inbox';
 export const REMOTE_LEXER = 'Remote lexer';
 
 /**
- * Pairs Build box and seeds a thread there, and a thread here whose one
+ * Seeds a thread on Build box, and a thread here whose one
  * agent row is a digest answering for a thread here and that one, with the
  * facts its writer stores: each thread it lists, the remote one with the
  * id of the computer it is on.
  */
-export async function seedRemoteDigest(harness: HarnessApp, remote: HarnessApp, tag: string): Promise<void> {
-  const computer = await pairBuildBox(harness, remote);
+export async function seedRemoteDigest({ home: harness, remote, computer }: BuildBoxPair, tag: string): Promise<void> {
   const remoteSeed = await remote.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: `${tag}-remote`, repo: {}, threads: [{ title: REMOTE_LEXER, provider: 'claude' }] }],
   });
   const lexer = remoteSeed.projects[0].threadIds[0];
   const { text, facts } = await goMessage('digest: the same reply, a standing agent and an age');
   const [worker, far] = facts.threads as Record<string, unknown>[];
-  const threads = [worker, { ...far, threadId: lexer, title: REMOTE_LEXER, computerId: computer, computerName: 'Build box' }];
+  const threads = [worker, { ...far, threadId: lexer, title: REMOTE_LEXER, computerId: computer, computerName: BUILD_BOX }];
   await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [{
       name: `${tag}-local`, repo: {}, threads: [{
@@ -613,16 +612,15 @@ export const BUILD_OUTPUT = 'build 812 finished: green';
 /**
  * Leaves a finished remote job's completion waiting in a Claude thread's
  * send queue, as runQueuedRequest leaves a request: the thread starts the
- * job on a paired Build box and holds its turn, the job finishes, and the
+ * job on Build box and holds its turn, the job finishes, and the
  * CLI holds the completion the app wrote into it. queueOwn waits for the
  * person's composer message to be written in behind it; release ends the
  * held turn.
  */
-export async function runRemoteCompletion(harness: HarnessApp, remote: HarnessApp, tag: string): Promise<{
+export async function runRemoteCompletion({ home: harness, remote, computer }: BuildBoxPair, tag: string): Promise<{
   queueOwn: () => Promise<void>;
   release: () => Promise<void>;
 }> {
-  const computer = await pairBuildBox(harness, remote);
   const remoteSeed = await remote.rpc<SeedResult>('HarnessSeed', { projects: [{ name: `${tag}-build`, repo: {} }] });
   const { projectId: remoteProject, path: remotePath } = remoteSeed.projects[0];
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {

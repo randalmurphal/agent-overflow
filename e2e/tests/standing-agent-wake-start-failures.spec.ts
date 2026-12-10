@@ -50,112 +50,107 @@ import {
 // than the ten seconds a delivery once waited for the thread lock; both still
 // arrive, and the send returns at once with its id. Claude's start does not
 // wait on the CLI, so the mock cannot make one slow.
-test('codex: a wake and an outside send are accepted while the session they need is slow to start', async ({ page }) => {
+test('codex: a wake and an outside send are accepted while the session they need is slow to start', async ({ harness, page }) => {
   test.setTimeout(150_000);
   const provider = 'codex';
-  const harness = await launchHarness();
-  try {
-    const dataDir = harness.bootstrap.dataDir;
-    const seed = await harness.rpc<SeedResult>('HarnessSeed', {
-      projects: [{ name: `wakes-slow-start-${provider}`, repo: {}, threads: [{ title: 'Slow starter', provider }] }],
-    });
-    const thread = seed.projects[0].threadIds[0];
-    await harness.rpc('UpdateSettings', { assistantsEnabled: true });
-    const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
-    await writeFile(
-      join(home, 'once.sh'),
-      `[ -f "$AO_AGENT_HOME/once.done" ] && exec sleep 3600
+  const dataDir = harness.bootstrap.dataDir;
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: `wakes-slow-start-${provider}`, repo: {}, threads: [{ title: 'Slow starter', provider }] }],
+  });
+  const thread = seed.projects[0].threadIds[0];
+  await harness.rpc('UpdateSettings', { assistantsEnabled: true });
+  const { home } = await harness.rpc<{ home: string }>('HarnessMakeAssistant', thread);
+  await writeFile(
+    join(home, 'once.sh'),
+    `[ -f "$AO_AGENT_HOME/once.done" ] && exec sleep 3600
 while [ ! -f "$AO_AGENT_HOME/once.release" ]; do sleep 0.1; done
 : > "$AO_AGENT_HOME/once.done"
 echo "the report while the start was held"
 `,
-    );
-    await setScenario(
-      harness,
-      home,
-      threadToolsScenario({
-        name: `wakes-slow-start-${provider}`,
-        provider,
-        echoUserMessage: true,
-        turns: [
-          {
-            steps: [{ call: { tool: 'thread_watch', args: { label: 'once', command: run('once.sh'), every_seconds: 1 } } }],
-            text: 'Watching once.',
-          },
-        ],
-        afterTurns: 'silent',
-      }),
-    );
-    await harness.send(thread, 'report once');
-    const ack = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
-    expect(ack.isError, ack.text).toBe(false);
-    await awaitTurnCompleted(harness, thread);
-    await harness.stopSession(thread);
+  );
+  await setScenario(
+    harness,
+    home,
+    threadToolsScenario({
+      name: `wakes-slow-start-${provider}`,
+      provider,
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [{ call: { tool: 'thread_watch', args: { label: 'once', command: run('once.sh'), every_seconds: 1 } } }],
+          text: 'Watching once.',
+        },
+      ],
+      afterTurns: 'silent',
+    }),
+  );
+  await harness.send(thread, 'report once');
+  const ack = await awaitToolAnswer(harness, { tool: 'thread_watch', cwd: home, timeoutMs: 60_000 });
+  expect(ack.isError, ack.text).toBe(false);
+  await awaitTurnCompleted(harness, thread);
+  await harness.stopSession(thread);
 
-    // The next start is held at the handshake. The send may join the
-    // wake's turn or take one of its own, so every reply reads the same.
-    await setScenario(harness, home, {
-      ...threadToolsScenario({
-        name: `wakes-slow-start-held-${provider}`,
-        provider,
-        echoUserMessage: true,
-        turns: [{ text: 'Noted.' }, { text: 'Noted.' }, { text: 'Noted.' }],
-        afterTurns: 'silent',
-      }),
-      startupGate: 'held-start',
-    });
-    const queued = () => {
-      const db = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
-      try {
-        return (
-          db.prepare(`SELECT send_id FROM flush_queue_items WHERE thread_id = ? ORDER BY enqueued_at, rowid`).all(thread) as {
-            send_id: string;
-          }[]
-        ).map((row) => row.send_id);
-      } finally {
-        db.close();
-      }
-    };
-    await writeFile(join(home, 'once.release'), '');
-    // The wake is recorded delivered when it is queued, while its start is
-    // still held.
-    await expect.poll(() => dbWake(dataDir, thread, 'once')?.last_outcome, { timeout: 15_000 }).toBe('delivered');
-    // The send goes in while the start is held at its handshake.
-    const held = await awaitGate(harness, 'held-start', home);
+  // The next start is held at the handshake. The send may join the
+  // wake's turn or take one of its own, so every reply reads the same.
+  await setScenario(harness, home, {
+    ...threadToolsScenario({
+      name: `wakes-slow-start-held-${provider}`,
+      provider,
+      echoUserMessage: true,
+      turns: [{ text: 'Noted.' }, { text: 'Noted.' }, { text: 'Noted.' }],
+      afterTurns: 'silent',
+    }),
+    startupGate: 'held-start',
+  });
+  const queued = () => {
+    const db = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
+    try {
+      return (
+        db.prepare(`SELECT send_id FROM flush_queue_items WHERE thread_id = ? ORDER BY enqueued_at, rowid`).all(thread) as {
+          send_id: string;
+        }[]
+      ).map((row) => row.send_id);
+    } finally {
+      db.close();
+    }
+  };
+  await writeFile(join(home, 'once.release'), '');
+  // The wake is recorded delivered when it is queued, while its start is
+  // still held.
+  await expect.poll(() => dbWake(dataDir, thread, 'once')?.last_outcome, { timeout: 15_000 }).toBe('delivered');
+  // The send goes in while the start is held at its handshake.
+  const held = await awaitGate(harness, 'held-start', home);
 
-    const sending = Date.now();
-    const sent = await threadSend(dataDir, [thread, 'deploy 10 is done']);
-    const sendMs = Date.now() - sending;
-    expect(sent.stderr).toBe('');
-    expect(sent.code).toBe(0);
-    const sendID = /^Queued for thread \S+ as (agent-send:\S+)\.\n$/.exec(sent.stdout)?.[1];
-    expect(sendID, sent.stdout).toBeTruthy();
-    expect(sendMs).toBeLessThan(8_000);
-    // Both are queued and neither has reached the provider: the start is
-    // still held.
-    const rows = queued();
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatch(/^agent-wake:/);
-    expect(rows[1]).toBe(sendID);
-    expect(countInputs(harness, home, 'Watch "once" reported.')).toBe(0);
-    expect(countInputs(harness, home, 'Message sent from outside Agent Overflow')).toBe(0);
+  const sending = Date.now();
+  const sent = await threadSend(dataDir, [thread, 'deploy 10 is done']);
+  const sendMs = Date.now() - sending;
+  expect(sent.stderr).toBe('');
+  expect(sent.code).toBe(0);
+  const sendID = /^Queued for thread \S+ as (agent-send:\S+)\.\n$/.exec(sent.stdout)?.[1];
+  expect(sendID, sent.stdout).toBeTruthy();
+  expect(sendMs).toBeLessThan(8_000);
+  // Both are queued and neither has reached the provider: the start is
+  // still held.
+  const rows = queued();
+  expect(rows).toHaveLength(2);
+  expect(rows[0]).toMatch(/^agent-wake:/);
+  expect(rows[1]).toBe(sendID);
+  expect(countInputs(harness, home, 'Watch "once" reported.')).toBe(0);
+  expect(countInputs(harness, home, 'Message sent from outside Agent Overflow')).toBe(0);
 
-    // The start goes on; both reach the session.
-    await advanceGate(harness, held.mockId, 'held-start');
-    const wake = await wakeInput(harness, home, 'Watch "once" reported.', 90_000);
-    expect(wake.report.input).toContain('"the report while the start was held"');
-    const outside = await wakeInput(harness, home, 'Message sent from outside Agent Overflow', 90_000);
-    expect(outside.report.input).toContain('"deploy 10 is done"');
-    await expect.poll(queued, { timeout: 30_000 }).toEqual([]);
-    expect(dbWake(dataDir, thread, 'once')!.last_outcome).toBe('delivered');
+  // The start goes on; both reach the session.
+  await advanceGate(harness, held.mockId, 'held-start');
+  const wake = await wakeInput(harness, home, 'Watch "once" reported.', 90_000);
+  expect(wake.report.input).toContain('"the report while the start was held"');
+  const outside = await wakeInput(harness, home, 'Message sent from outside Agent Overflow', 90_000);
+  expect(outside.report.input).toContain('"deploy 10 is done"');
+  await expect.poll(queued, { timeout: 30_000 }).toEqual([]);
+  expect(dbWake(dataDir, thread, 'once')!.last_outcome).toBe('delivered');
 
-    await harness.open(page);
-    const report = await wakeBubble(page, 'Slow starter', 'Watch · once', 'the report while the start was held');
-    const send = await wakeBubble(page, 'Slow starter', 'Sent by a script', 'deploy 10 is done');
-    await shoot(page, `${provider}-slow-start-wake-and-send.png`, report, send);
-  } finally {
-    await harness.close();
-  }
+  await harness.open(page);
+  const report = await wakeBubble(page, 'Slow starter', 'Watch · once', 'the report while the start was held');
+  const send = await wakeBubble(page, 'Slow starter', 'Sent by a script', 'deploy 10 is done');
+  await shoot(page, `${provider}-slow-start-wake-and-send.png`, report, send);
 });
 
 // A wake whose session will not start leaves an error row nobody is looking
@@ -166,9 +161,8 @@ echo "the report while the start was held"
 // which the row names and nothing else in the start reports. The watch runs
 // outside the home, so it still reports.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a wake whose session will not start notifies until the thread starts`, async ({ page }) => {
+  test(`${provider}: a wake whose session will not start notifies until the thread starts`, async ({ harness, page }) => {
     test.setTimeout(150_000);
-    const harness = await launchHarness();
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -296,7 +290,6 @@ echo "the report nobody could read"
       await shoot(page, `${provider}-start-failure-notifies.png`, row, report);
     } finally {
       await breaker?.cleanup();
-      await harness.close();
     }
   });
 }
@@ -315,9 +308,8 @@ test('a watch whose script keeps failing notifies once until it is fixed', async
 // the second run here is ended by a run with nothing to say. A held run
 // (SAY_SCRIPT) makes the mend land between two runs.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a later fire retries a start that failed`, async ({ page }) => {
+  test(`${provider}: a later fire retries a start that failed`, async ({ harness, page }) => {
     test.setTimeout(180_000);
-    const harness = await launchHarness();
     let breaker: ReturnType<typeof startBreaker> | undefined;
     try {
       await harness.rpc('UpdateSettings', { notifyQuietWhen: 'never' });
@@ -509,7 +501,6 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
       await shoot(page, `${provider}-start-retried-by-a-later-fire.png`, held, own);
     } finally {
       await breaker?.cleanup();
-      await harness.close();
     }
   });
 }

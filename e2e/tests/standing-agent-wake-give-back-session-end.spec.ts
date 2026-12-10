@@ -14,6 +14,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { test, expect } from './fixtures.js';
 import { harnessTiming, launchHarness, type HarnessMockEventData } from '../src/harness.js';
 import { startTogether } from './launch-helpers.js';
+import { pairBuildBox } from './build-box-helpers.js';
 import {
   advanceGate,
   awaitTurnCompleted,
@@ -55,7 +56,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     const ANSWER = 'The release notes are ready: five fixes.';
     const [harness, remote] = await startTogether(launchHarness(SHORT_WAKE_RETRY), launchHarness());
     try {
-      const g = await giveBackCaller(() => harness, remote, provider, 'give-back-death', ANSWER);
+      const computer = await pairBuildBox(harness, remote);
+      const g = await giveBackCaller(() => harness, remote, computer, provider, 'give-back-death', ANSWER);
 
       // ---- The answer.
       await g.holdNextSession(`give-back-death-answer-held-${provider}`);
@@ -135,62 +137,58 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
 // is due at once: the watcher delivers it at its next poll once the thread
 // is unarchived, well inside the half minute a session end would book.
 for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderName[]) {
-  test(`${provider}: a Stop or an archive gives back an answer and a completion the session never confirmed`, async ({ page }) => {
+  test(`${provider}: a Stop or an archive gives back an answer and a completion the session never confirmed`, async ({ pairedHarness, page }) => {
     test.setTimeout(240_000);
     const ANSWER = 'The release notes are ready: six fixes.';
-    const [harness, remote] = await startTogether(launchHarness(), launchHarness());
-    try {
-      const g = await giveBackCaller(() => harness, remote, provider, 'give-back-stop', ANSWER);
+    const { home: harness, remote, computer } = pairedHarness;
+    const g = await giveBackCaller(() => harness, remote, computer, provider, 'give-back-stop', ANSWER);
 
-      // ---- The answer, and a Stop.
-      await g.holdNextSession(`give-back-stop-answer-held-${provider}`);
-      await advanceGate(harness, g.responder.mockId, 'answer');
-      await g.heldMock(await wakeInput(harness, g.callerPath, ANSWER, 60_000));
-      await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 0 });
-      expect(g.marks().answer).toBe(0);
-      const answerAgain = harness.watchEvents('harness:mock', inputWith(g.callerPath, ANSWER));
-      await harness.stopSession(g.caller);
-      expect(g.state()).toMatchObject({ request: { delivered: 0, how: '', notify: 0 }, draft: '', rows: 0 });
+    // ---- The answer, and a Stop.
+    await g.holdNextSession(`give-back-stop-answer-held-${provider}`);
+    await advanceGate(harness, g.responder.mockId, 'answer');
+    await g.heldMock(await wakeInput(harness, g.callerPath, ANSWER, 60_000));
+    await expect.poll(() => g.state()).toMatchObject({ request: { delivered: 1, how: 'queued', notify: 1 }, rows: 0 });
+    expect(g.marks().answer).toBe(0);
+    const answerAgain = harness.watchEvents('harness:mock', inputWith(g.callerPath, ANSWER));
+    await harness.stopSession(g.caller);
+    expect(g.state()).toMatchObject({ request: { delivered: 0, how: '', notify: 0 }, draft: '', rows: 0 });
 
-      // ---- The completion, and an archive. Its delivery is the answer's
-      // barrier: an answer queued again would reach the next session first.
-      let completionInput!: HarnessMockEventData;
-      await answerAgain.expectNoneThrough(async () => {
-        await g.holdNextSession(`give-back-stop-completion-held-${provider}`);
-        await writeFile(g.release, '');
-        completionInput = await wakeInput(harness, g.callerPath, g.completion, 60_000);
-      }, 'the answer the Stop gave back was delivered again');
-      expect(g.state().draft).toBe('');
-      await g.heldMock(completionInput);
-      await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 0 });
-      expect(g.marks().completion).toBe(0);
-      await g.healthy(`give-back-stop-completion-after-${provider}`);
-      await harness.rpc('ArchiveThread', g.caller);
-      // Due at once, not booked on the ladder; the watcher's due query
-      // (internal/store remoteWatchCheckable) skips an archived thread's
-      // watches, so it waits for the unarchive.
-      expect(g.state()).toMatchObject({ watch: 'pending', draft: '', rows: 0 });
-      expect(g.marks().attempts).toBe(0);
+    // ---- The completion, and an archive. Its delivery is the answer's
+    // barrier: an answer queued again would reach the next session first.
+    let completionInput!: HarnessMockEventData;
+    await answerAgain.expectNoneThrough(async () => {
+      await g.holdNextSession(`give-back-stop-completion-held-${provider}`);
+      await writeFile(g.release, '');
+      completionInput = await wakeInput(harness, g.callerPath, g.completion, 60_000);
+    }, 'the answer the Stop gave back was delivered again');
+    expect(g.state().draft).toBe('');
+    await g.heldMock(completionInput);
+    await expect.poll(() => g.state()).toMatchObject({ watch: 'queued', rows: 0 });
+    expect(g.marks().completion).toBe(0);
+    await g.healthy(`give-back-stop-completion-after-${provider}`);
+    await harness.rpc('ArchiveThread', g.caller);
+    // Due at once, not booked on the ladder; the watcher's due query
+    // (internal/store remoteWatchCheckable) skips an archived thread's
+    // watches, so it waits for the unarchive.
+    expect(g.state()).toMatchObject({ watch: 'pending', draft: '', rows: 0 });
+    expect(g.marks().attempts).toBe(0);
 
-      await harness.rpc('UnarchiveThread', g.caller);
-      await expect.poll(() => countInputs(harness, g.callerPath, g.completion), { timeout: 20_000 }).toBe(2);
-      const third = harness.watchEvents('harness:mock', inputWith(g.callerPath, g.completion));
-      await awaitTurnCompleted(harness, g.caller);
-      expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0 });
-      expect(g.marks()).toMatchObject({ completion: 1, attempts: 0 });
-      await third.expectNoneThrough(() => laterMessage(harness, g.caller, g.callerPath), 'the completion was delivered a third time');
+    await harness.rpc('UnarchiveThread', g.caller);
+    await expect.poll(() => countInputs(harness, g.callerPath, g.completion), { timeout: 20_000 }).toBe(2);
+    const third = harness.watchEvents('harness:mock', inputWith(g.callerPath, g.completion));
+    await awaitTurnCompleted(harness, g.caller);
+    expect(g.state()).toEqual({ request: { delivered: 0, how: '', notify: 0 }, watch: 'queued', draft: '', rows: 0 });
+    expect(g.marks()).toMatchObject({ completion: 1, attempts: 0 });
+    await third.expectNoneThrough(() => laterMessage(harness, g.caller, g.callerPath), 'the completion was delivered a third time');
 
-      await harness.open(page);
-      await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();
-      await openRunsFor(page, completionRows(page).last());
-      await shoot(
-        page,
-        `${provider}-archive-returns-an-unconfirmed-completion-to-its-watch.png`,
-        completionRows(page).last(),
-      );
-    } finally {
-      await Promise.allSettled([harness.close(), remote.close()]);
-    }
+    await harness.open(page);
+    await page.getByTestId('thread-row').getByText('Weekly planner', { exact: true }).click();
+    await openRunsFor(page, completionRows(page).last());
+    await shoot(
+      page,
+      `${provider}-archive-returns-an-unconfirmed-completion-to-its-watch.png`,
+      completionRows(page).last(),
+    );
   });
 }
 
@@ -206,7 +204,8 @@ test('codex: a completion the provider took in before its session died reaches t
   const provider = 'codex';
   const [harness, remote] = await startTogether(launchHarness(SHORT_WAKE_RETRY), launchHarness());
   try {
-    const g = await giveBackCaller(() => harness, remote, provider, 'give-back-duplicate', 'Unused.');
+    const computer = await pairBuildBox(harness, remote);
+    const g = await giveBackCaller(() => harness, remote, computer, provider, 'give-back-duplicate', 'Unused.');
     // A session that records each message in its thread as it takes it in,
     // as Codex writes the user message to the rollout, then holds the turn
     // without echoing it.

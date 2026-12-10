@@ -1,9 +1,11 @@
 package harnessrpc
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"math"
 	"os"
@@ -14,7 +16,11 @@ import (
 	"time"
 
 	"agent-overflow/internal/harness"
+	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
+
+	"github.com/google/uuid"
 )
 
 func TestHarnessSeedRefusesTraversalProjectNames(t *testing.T) {
@@ -569,5 +575,35 @@ func TestHarnessSeedRecordsASpawner(t *testing.T) {
 	}}})
 	if err == nil || !strings.Contains(err.Error(), "names no thread seeded earlier") {
 		t.Fatalf("seed with an unknown spawner: %v", err)
+	}
+}
+
+// A command another computer ran here is no project's or thread's, so the
+// delete cascade keeps it; the reset forgets its receipt, or the next test
+// on a reused backend finds the previous test's job.
+func TestHarnessResetForgetsTheRemoteJobsThisComputerRan(t *testing.T) {
+	h, host := newHarnessTestHost(t)
+	jobs, err := remotejobs.New(t.Context(), host.store, func(context.Context, string, []string, io.Writer) (remotejobs.Outcome, error) {
+		return remotejobs.Outcome{ExitCode: 0}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(jobs.Close)
+	host.remoteJobs = jobs
+	request := remotejobs.Request{ID: uuid.NewString(), SourceThreadID: uuid.NewString(), Argv: []string{"build"}}
+	if _, err := jobs.Start("owner", uuid.NewString(), t.TempDir(), request); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Within(t, 5*time.Second, "the job to settle", func() bool { return !jobs.HasActive() })
+	if _, err := host.store.GetRemoteJob(request.ID); err != nil {
+		t.Fatalf("receipt before the reset: %v", err)
+	}
+
+	if err := h.HarnessReset(); err != nil {
+		t.Fatalf("HarnessReset: %v", err)
+	}
+	if _, err := host.store.GetRemoteJob(request.ID); !errors.Is(err, store.ErrRemoteJobNotFound) {
+		t.Fatalf("the remote job's receipt survived the reset: %v", err)
 	}
 }

@@ -284,6 +284,26 @@ func (l *jobLog) Write(p []byte) (int, error) {
 	return count, nil
 }
 
+// clear removes every file in the log directory. The caller has settled
+// every job, so no writer is open.
+func (s *logStore) clear() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.active) != 0 {
+		return fmt.Errorf("remote logs: %d log(s) still being written", len(s.active))
+	}
+	entries, err := os.ReadDir(s.options.LogDir)
+	if err != nil {
+		return fmt.Errorf("remote logs: list: %w", err)
+	}
+	for _, entry := range entries {
+		if err := os.RemoveAll(filepath.Join(s.options.LogDir, entry.Name())); err != nil {
+			return fmt.Errorf("remote logs: remove %s: %w", entry.Name(), err)
+		}
+	}
+	return nil
+}
+
 func (s *logStore) finish(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

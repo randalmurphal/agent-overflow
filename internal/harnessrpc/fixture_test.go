@@ -16,6 +16,7 @@ import (
 	replaylog "agent-overflow/internal/observability/replay"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/providerupdate/updatefake"
+	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/providerpath"
@@ -55,8 +56,10 @@ type testHost struct {
 	onUpdateRecheck     func()
 	droppedRetained     int
 	droppedImages       int
-	broadcastRows       []string
-	highlightCache      HighlightCacheStats
+	// remoteJobs, when set, is the destination runner ResetRemoteJobs resets.
+	remoteJobs     *remotejobs.Manager
+	broadcastRows  []string
+	highlightCache HighlightCacheStats
 	// stopped is every StopSession call, in order. liveAfterStop is what
 	// each AwaitSessionEndWork returns in turn: the sessions the stops'
 	// work started. Exhausted, it reports none.
@@ -243,6 +246,12 @@ func (h *testHost) ClearUIState() error {
 }
 func (h *testHost) ResetSessionImporter() {}
 func (h *testHost) DropReviewDiffImages() { h.droppedImages++ }
+func (h *testHost) ResetRemoteJobs() error {
+	if h.remoteJobs == nil {
+		return nil
+	}
+	return h.remoteJobs.Reset(time.Second)
+}
 
 func (h *testHost) ResetForgeCaches() { h.forgeCachesReset++ }
 func (h *testHost) AddForgeHosts(hosts map[string]string) {

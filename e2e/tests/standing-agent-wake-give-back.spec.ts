@@ -353,7 +353,8 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     let away: ReturnType<typeof workspaceAway> | undefined;
     try {
       [harness, remote] = await startTogether(launchHarness({ dataDir: root }), launchHarness());
-      const g = await giveBackCaller(() => harness!, remote, provider, 'give-back-crash', ANSWER);
+      const computer = await pairBuildBox(harness, remote);
+      const g = await giveBackCaller(() => harness!, remote, computer, provider, 'give-back-crash', ANSWER);
       away = workspaceAway(g.callerPath);
       // The scenario rules go with the crashed process, so the caller stays
       // away until its own is set again; the caller restores it.

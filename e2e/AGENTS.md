@@ -37,6 +37,11 @@ states its own coverage; do not maintain a duplicate spec catalog here.
   `tests/fixtures.ts` extends it with the worker backend, per-test reset, and
   the page error and CSP checks. Before reset, wait until the previous
   context's page registration is gone; a leaked page is a test failure.
+  Its `pairedHarness` is two more backends, paired once per worker as
+  `pairBuildBox` pairs them and reset before every test. HarnessReset
+  keeps pairings and device names, so a test that leaves the pair changed
+  fails (`expectBuildBoxPaired`). A test that restarts, stops, unpairs or
+  renames either side, or needs launch options, launches its own.
 - `frontend-client-helpers.ts` owns production frontend-controller fixtures.
   Execution hosts remain separate harness processes, and cold-start cases reuse
   only the intended disposable device profile.
@@ -107,7 +112,8 @@ A test that fails while holding the worker backend, including in the
 per-test reset, gets `backend.log` (the backend's stdout and stderr since
 launch), `backend-launch.json` (binary, args, roots, `AO_HARNESS_TIMING` and
 the whole environment the backend started with) and `backend-logs/` (the
-backend's own log files) beside its trace in `test-results`. The worker
+backend's own log files) beside its trace in `test-results`, and the same
+under `paired-home/` and `paired-remote/` for the paired backends. The worker
 data root is still deleted at teardown unless `AO_E2E_KEEP_FAILED_ROOT=1`,
 which creates worker data roots in the host's temp directory rather than
 the namespace's, and leaves a failed test's at the `dataRoot` the launch

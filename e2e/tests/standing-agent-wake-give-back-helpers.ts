@@ -6,7 +6,6 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { expect, type SeedResult } from './fixtures.js';
 import type { HarnessApp, HarnessMockEventData } from '../src/harness.js';
-import { pairBuildBox } from './build-box-helpers.js';
 import {
   awaitGate,
   awaitToolAnswer,
@@ -23,15 +22,21 @@ export const inputWith = (cwd: string, text: string) => (ev: HarnessMockEventDat
 
 // giveBackCaller sets up the round the give-back cases share: a caller
 // thread on `provider` asks a Claude thread for release notes and starts a
-// nightly build on a paired Build box, then rests with both outstanding.
+// nightly build on `computer`, a paired Build box, then rests with both outstanding.
 // The target holds its reply at the `answer` gate, and the build runs until
 // `release` exists. Each helper acts on app(), the running process, which a
 // relaunch replaces. state() reads the request, the watch, the composer and
 // the caller's queue rows from the database.
-export async function giveBackCaller(app: () => HarnessApp, remote: HarnessApp, provider: ProviderName, name: string, answer: string) {
+export async function giveBackCaller(
+  app: () => HarnessApp,
+  remote: HarnessApp,
+  computer: string,
+  provider: ProviderName,
+  name: string,
+  answer: string,
+) {
   await app().rpc('UpdateSettings', { notifyQuietWhen: 'never' });
   const dataDir = app().bootstrap.dataDir;
-  const computer = await pairBuildBox(app(), remote);
   const remoteSeed = await remote.rpc<SeedResult>('HarnessSeed', {
     projects: [{ name: `${name}-build-${provider}`, repo: {} }],
   });
