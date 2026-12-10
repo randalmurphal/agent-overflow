@@ -74,7 +74,7 @@ export const HARNESS_TIMING = 'pairing-probe=500ms,thread-poll=250ms,transfer-re
 /**
  * The AO_HARNESS_TIMING launch environment with `overrides` over
  * HARNESS_TIMING, as Go durations by entry name: an override replaces the
- * default of its name. main_harness.go harnessTimers is the one list of
+ * default of its name. internal/boot/harness.go harnessTimers is the one list of
  * names, and the launch fails on a name it does not hold.
  */
 export function harnessTiming(overrides: Record<string, string>): { AO_HARNESS_TIMING: string } {

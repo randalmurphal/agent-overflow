@@ -15,6 +15,12 @@ interface FakeSession {
   failResume(): void;
   /** Make every `Debugger.getScriptSource` reject. */
   failSources(): void;
+  /**
+   * Land the next `Debugger.pause` with `payload`: its `Debugger.paused`
+   * event fires inside the command, before the reply, as a blocked thread
+   * can deliver it the instant the interrupt lands.
+   */
+  pauseLands(payload: unknown): void;
 }
 
 function fakeSession(): FakeSession {
@@ -22,12 +28,14 @@ function fakeSession(): FakeSession {
   const calls: string[] = [];
   let resumeFails = false;
   let sourcesFail = false;
+  const landings: unknown[] = [];
   const session = {
     on: (event: string, fn: (payload: unknown) => void) => events.on(event, fn),
     once: (event: string, fn: (payload: unknown) => void) => events.once(event, fn),
     off: (event: string, fn: (payload: unknown) => void) => events.off(event, fn),
     send: async (method: string) => {
       calls.push(method);
+      if (method === 'Debugger.pause' && landings.length > 0) events.emit('Debugger.paused', landings.shift());
       if (method === 'Debugger.getScriptSource') {
         if (sourcesFail) throw new Error('No script for id');
         return { scriptSource: SCRIPT };
@@ -45,6 +53,7 @@ function fakeSession(): FakeSession {
     emit: (event, payload) => events.emit(event, payload),
     failResume: () => (resumeFails = true),
     failSources: () => (sourcesFail = true),
+    pauseLands: (payload) => landings.push(payload),
   };
 }
 
@@ -62,8 +71,8 @@ test('a pause that timed out does not resume the next sample before it reads its
   expect(first.paused).toBe(false);
 
   fake.calls.length = 0;
+  fake.pauseLands(PAUSED);
   const second = pauseAndReadStack(armed, OPTIONS);
-  setTimeout(() => fake.emit('Debugger.paused', PAUSED), 5);
   const stack = await second;
   expect(stack.paused).toBe(true);
   expect(fake.calls).toEqual(['Debugger.pause', 'Debugger.getScriptSource', 'Debugger.resume']);
@@ -79,8 +88,8 @@ test('a pause that lands after its sample gave up is resumed, and a failed resum
   fake.emit('Debugger.paused', PAUSED);
   await expect.poll(() => fake.calls.filter((call) => call === 'Debugger.resume')).toHaveLength(1);
 
+  fake.pauseLands(PAUSED);
   const next = pauseAndReadStack(armed, OPTIONS);
-  setTimeout(() => fake.emit('Debugger.paused', PAUSED), 5);
   const stack = await next;
   expect(stack.earlierResumeErrors).toEqual([expect.stringContaining('Target closed')]);
 });
@@ -107,8 +116,8 @@ test('a script is fetched once however many frames point into it, within the sou
     location: { scriptId, lineNumber, columnNumber: 0 },
   });
   const options = { ...OPTIONS, sourceBudget: { remainingChars: 8 * 2 ** 20 } };
+  fake.pauseLands({ callFrames: [frame('7', 0), frame('7', 1), frame('8', 0), frame('7', 2)] });
   const stack = pauseAndReadStack(armed, options);
-  setTimeout(() => fake.emit('Debugger.paused', { callFrames: [frame('7', 0), frame('7', 1), frame('8', 0), frame('7', 2)] }), 5);
   const result = await stack;
   expect(result.paused).toBe(true);
   expect(fake.calls.filter((call) => call === 'Debugger.getScriptSource')).toHaveLength(1);
@@ -134,8 +143,8 @@ test('arming a session twice keeps one owner of its pauses', async () => {
   expect(await armDebugger(fake.session)).toBe(armed);
   fake.emit('Debugger.scriptParsed', { scriptId: '7', url: 'http://app/main.js', length: SCRIPT.length });
   fake.calls.length = 0;
+  fake.pauseLands(PAUSED);
   const stack = pauseAndReadStack(armed, OPTIONS);
-  setTimeout(() => fake.emit('Debugger.paused', PAUSED), 5);
   expect((await stack).paused).toBe(true);
   expect(fake.calls).toEqual(['Debugger.pause', 'Debugger.getScriptSource', 'Debugger.resume']);
 });
@@ -170,8 +179,8 @@ test('a script whose size is not reported is not fetched', async () => {
   fake.emit('Debugger.scriptParsed', { scriptId: '7', url: 'http://app/main.js' });
   fake.calls.length = 0;
   const options = { ...OPTIONS, sourceBudget: { remainingChars: 32 } };
+  fake.pauseLands({ callFrames: [frameIn('7', 0)] });
   const stack = pauseAndReadStack(armed, options);
-  setTimeout(() => fake.emit('Debugger.paused', { callFrames: [frameIn('7', 0)] }), 5);
   const result = await stack;
   expect(fake.calls).not.toContain('Debugger.getScriptSource');
   if (!result.paused) throw new Error(result.error);
@@ -186,8 +195,8 @@ test('a script whose fetch failed is not fetched again for later frames', async 
   fake.failSources();
   fake.calls.length = 0;
   const options = { ...OPTIONS, sourceBudget: { remainingChars: 1_000 } };
+  fake.pauseLands({ callFrames: [frameIn('7', 0), frameIn('7', 1), frameIn('7', 2)] });
   const stack = pauseAndReadStack(armed, options);
-  setTimeout(() => fake.emit('Debugger.paused', { callFrames: [frameIn('7', 0), frameIn('7', 1), frameIn('7', 2)] }), 5);
   const result = await stack;
   expect(fake.calls.filter((call) => call === 'Debugger.getScriptSource')).toHaveLength(1);
   if (!result.paused) throw new Error(result.error);
@@ -205,8 +214,8 @@ test('a fetched script is charged the characters read, not the size it reported'
   const armed = await armDebugger(fake.session);
   fake.emit('Debugger.scriptParsed', { scriptId: '7', url: 'http://app/main.js', length: 10 });
   const options = { ...OPTIONS, sourceBudget: { remainingChars: 1_000 } };
+  fake.pauseLands({ callFrames: [frameIn('7', 0)] });
   const stack = pauseAndReadStack(armed, options);
-  setTimeout(() => fake.emit('Debugger.paused', { callFrames: [frameIn('7', 0)] }), 5);
   expect((await stack).paused).toBe(true);
   expect(options.sourceBudget.remainingChars).toBe(1_000 - SCRIPT.length);
 });

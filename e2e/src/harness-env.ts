@@ -18,7 +18,7 @@ const INHERITED_NAMES = [
 ];
 const INHERITED_PREFIXES = ['LC_', 'AO_HARNESS_', 'AO_E2E_', 'AO_MOCK'];
 // Matched by a prefix above but never inherited: AO_HARNESS_KEEP_HOME makes
-// the backend keep the real HOME instead of its temp home (main_harness.go,
+// the backend keep the real HOME instead of its temp home (internal/boot/harness.go,
 // isolateHarnessHome).
 const EXCLUDED_NAMES = ['AO_HARNESS_KEEP_HOME'];
 // What a Windows process needs to start at all (Winsock fails without

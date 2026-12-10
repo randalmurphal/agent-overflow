@@ -21,7 +21,7 @@ if (problems.length > 0) {
   console.error(problems.join('\n'));
   console.error(
     `\n${problems.length} wait rule finding(s). A spec does not sleep or wait for a timeout to pass: give the product ` +
-      'timer a knob (harnessTiming over main_harness.go harnessTimers), advance the page clock, poll the condition, or end an absence at a barrier ' +
+      'timer a knob (harnessTiming over internal/boot/harness.go harnessTimers), advance the page clock, poll the condition, or end an absence at a barrier ' +
       '(HarnessApp.watchEvents). It takes `test` from tests/base-test.ts or tests/fixtures.ts. See e2e/AGENTS.md "Writing specs".',
   );
   process.exit(1);

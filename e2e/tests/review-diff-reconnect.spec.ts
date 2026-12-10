@@ -9,10 +9,11 @@
 // - A workspace diff (the working tree): after the reconnect, with an
 //   image changed on disk, the image row nothing read before offers
 //   `Reload diff`; no image read is made and the diff is not reopened.
-// - A slow read: the image read's answer is held for 5 seconds (the
-//   server's pin wait; the backend's pin hook is not on the harness wire,
-//   so the hold is the answer's), and the row keeps the height reserved
-//   for it while it waits and once its sides arrive.
+// - A slow read: the image read's answer is held until the waiting row is
+//   measured (as by the server's pin wait, which can last seconds; the
+//   backend's pin hook is not on the harness wire, so the hold is the
+//   answer's), and the row keeps the height reserved for it while it
+//   waits and once its sides arrive.
 // - A diff larger than one read (2 MiB): its image row, published before
 //   the rest of the patch is read, shows its image while the later reads
 //   are held.
@@ -56,17 +57,20 @@ function parse(message: string | Buffer): RPCFrame | null {
 
 /** The page's socket, proxied: every diff open's handle and every file
  * read's handle and refusal code, in order, and the current connection.
- * `holdImageMs` delays each image read's answer; `holdReads` holds every
- * ReadReviewDiff answer until `releaseReads` runs. */
-async function watchSocket(page: Page, opts: { holdImageMs?: number; holdReads?: boolean } = {}) {
+ * `holdImages` holds every image read's answer until `releaseImages` runs;
+ * `holdReads` holds every ReadReviewDiff answer until `releaseReads` runs. */
+async function watchSocket(page: Page, opts: { holdImages?: boolean; holdReads?: boolean } = {}) {
   let releaseReads!: () => void;
   const readsHeld = new Promise<void>((resolve) => { releaseReads = resolve; });
+  let releaseImages!: () => void;
+  const imagesHeld = new Promise<void>((resolve) => { releaseImages = resolve; });
   const seen = {
     socket: null as { page: WebSocketRoute; server: WebSocketRoute } | null,
     handles: [] as string[],
     reads: [] as FileRead[],
     patchReads: 0,
     releaseReads,
+    releaseImages,
   };
   await page.routeWebSocket(/\/ws(?:\?|$)/, (route) => {
     const server = route.connectToServer();
@@ -97,8 +101,8 @@ async function watchSocket(page: Page, opts: { holdImageMs?: number; holdReads?:
       if (frame?.type === 'rpc' && opens.has(frame.id)) seen.handles.push(String(frame.result?.filesHandle ?? ''));
       const read = frame?.type === 'rpc' ? reads.get(frame.id) : undefined;
       if (read && frame?.error) read.error = String(frame.error.code);
-      if (opts.holdImageMs && frame?.type === 'rpc' && images.has(frame.id)) {
-        setTimeout(() => route.send(message), opts.holdImageMs);
+      if (opts.holdImages && frame?.type === 'rpc' && images.has(frame.id)) {
+        void imagesHeld.then(() => route.send(message));
         return;
       }
       if (opts.holdReads && frame?.type === 'rpc' && patches.has(frame.id)) {
@@ -219,19 +223,22 @@ test('after a reconnect a workspace diff\'s unread image offers Reload diff and 
   await expect(reloaded.getByTestId('review-image')).toHaveCount(1, { timeout: 30_000 });
 });
 
-test('an image row keeps its reserved height through a 5 second read', async ({ harness, page }) => {
+test('an image row keeps its reserved height through a held image read', async ({ harness, page }) => {
   test.setTimeout(120_000);
   await page.emulateMedia({ colorScheme: 'dark' });
-  await watchSocket(page, { holdImageMs: 5_000 });
+  const seen = await watchSocket(page, { holdImages: true });
   await seed(harness, 'github');
   await harness.open(page);
   const review = await openReview(page, 'github', false);
   const row = await reach(review, 'logo.png', review.locator('[data-testid="review-image-diff"][data-path="logo.png"]'), false);
   const next = review.getByTestId('review-scroll').locator('[data-testid="review-file-header"][data-path="notes.txt"]');
+  // The row is measured while its image read is out, not before it starts.
+  await expect.poll(() => seen.reads.filter((read) => read.method === 'image').length).toBeGreaterThan(0);
   const waiting = (await row.boundingBox())!;
   expect(waiting.height).toBeGreaterThan(0);
   await expect(row.getByTestId('review-image')).toHaveCount(0);
   const nextWaiting = (await next.boundingBox())?.y;
+  seen.releaseImages();
   await expect(row.getByTestId('review-image')).toHaveCount(2, { timeout: 30_000 });
   const shown = (await row.boundingBox())!;
   expect(shown.height).toBe(waiting.height);

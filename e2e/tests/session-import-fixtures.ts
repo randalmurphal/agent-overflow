@@ -1,7 +1,7 @@
 // Hand-written provider homes for the session-import spec.
 //
 // The harness already isolates HOME: boot points `$HOME`/`%USERPROFILE%` AND
-// `App.credentialHomeOverride` at `<dataRoot>/home` (main_harness.go
+// `App.credentialHomeOverride` at `<dataRoot>/home` (internal/boot/harness.go
 // `isolateHarnessHome`), and session import resolves its provider homes
 // through exactly that override (`app_session_import.go#sessionImportDeps`).
 // So "seed a provider home" is nothing more than writing files under
