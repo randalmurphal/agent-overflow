@@ -450,7 +450,7 @@ func toolDefinitions() []map[string]any {
 		"timeout_ms":   map[string]any{"type": "integer", "minimum": 0, "maximum": 30000},
 	})
 	return []map[string]any{
-		{"name": "browser_open", "description": "Open an HTTP(S) url or local file (workspace/project/download; others if user allows).", "inputSchema": object(map[string]any{"url": stringProp, "path": stringProp, "page_id": stringProp})},
+		{"name": "browser_open", "description": "Open an HTTP(S) url or file (workspace/project/its downloads; others if user allows).", "inputSchema": object(map[string]any{"url": stringProp, "path": stringProp, "page_id": stringProp})},
 		{"name": "browser_page", "description": "Manage or navigate pages: list, new, select (pin tab without showing), label, close, back, forward, reload, stop.", "inputSchema": object(map[string]any{"action": enumProp("list", "new", "select", "label", "close", "back", "forward", "reload", "stop"), "page_id": stringProp, "label": stringProp}, "action")},
 		{"name": "browser_pane", "description": "Session/pane controls: session (name + return cookie jar), visibility (get/hide/present; page_id required with multiple pages), viewport_get, viewport_set, viewport_reset.", "inputSchema": object(map[string]any{"action": enumProp("session", "visibility", "viewport_get", "viewport_set", "viewport_reset"), "name": stringProp, "visible": boolProp, "page_id": stringProp, "width": integerProp, "height": integerProp}, "action")},
 		{"name": "browser_snapshot", "description": "Read visible text and interactive elements with node IDs and CSS selectors.", "inputSchema": object(page)},
