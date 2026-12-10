@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -86,6 +87,8 @@ func TestRunSessionStartPanicReleasesJoinersAndEntry(t *testing.T) {
 	app := newStartStateApp()
 
 	joinerParked := make(chan struct{})
+	openJoiner := sync.OnceFunc(func() { close(joinerParked) })
+	t.Cleanup(openJoiner) // a failed wait still lets the leader unwind
 	joined := make(chan error, 1)
 	panicked := make(chan any, 1)
 
@@ -108,7 +111,7 @@ func TestRunSessionStartPanicReleasesJoinersAndEntry(t *testing.T) {
 		})
 	}()
 	waitForStartJoiners(t, app, "thread-1")
-	close(joinerParked)
+	openJoiner()
 
 	select {
 	case r := <-panicked:
@@ -152,6 +155,8 @@ func TestRunSessionStartJoinerHonorsContextCancel(t *testing.T) {
 	app := newStartStateApp()
 
 	releaseLeader := make(chan struct{})
+	openLeader := sync.OnceFunc(func() { close(releaseLeader) })
+	t.Cleanup(openLeader) // a failed wait still lets the leader return
 	leaderDone := make(chan error, 1)
 	go func() {
 		leaderDone <- app.runSessionStart(context.Background(), "thread-1", func() error {
@@ -162,6 +167,7 @@ func TestRunSessionStartJoinerHonorsContextCancel(t *testing.T) {
 	waitForStartStateRegistered(t, app, "thread-1")
 
 	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
 	joined := make(chan error, 1)
 	go func() {
 		joined <- app.runSessionStart(ctx, "thread-1", func() error {
@@ -188,7 +194,7 @@ func TestRunSessionStartJoinerHonorsContextCancel(t *testing.T) {
 	if _, ok := app.sessionManager().startState("thread-1"); !ok {
 		t.Fatal("leader's start state disappeared when the joiner gave up")
 	}
-	close(releaseLeader)
+	openLeader()
 	select {
 	case err := <-leaderDone:
 		if err != nil {
@@ -208,6 +214,8 @@ func TestRunSessionStartJoinerRefusesDeadContext(t *testing.T) {
 	app := newStartStateApp()
 
 	releaseLeader := make(chan struct{})
+	openLeader := sync.OnceFunc(func() { close(releaseLeader) })
+	t.Cleanup(openLeader) // a failed check still lets the leader return
 	leaderDone := make(chan error, 1)
 	go func() {
 		leaderDone <- app.runSessionStart(context.Background(), "thread-1", func() error {
@@ -226,7 +234,7 @@ func TestRunSessionStartJoinerRefusesDeadContext(t *testing.T) {
 		t.Fatalf("joiner err = %v, want context.Canceled", err)
 	}
 
-	close(releaseLeader)
+	openLeader()
 	if err := <-leaderDone; err != nil {
 		t.Fatalf("leader err = %v, want nil", err)
 	}

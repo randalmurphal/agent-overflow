@@ -481,13 +481,17 @@ func TestWorkflowAgentInspectAndNarrativeAreRowConfined(t *testing.T) {
 // ring through the SAME listener a wake does (`afterWorkflowEngineEvent`), so
 // what these drive is the wiring, not a private test entry point.
 
-type watchHarness struct{ app *App }
+type watchHarness struct {
+	app        *App
+	goroutines testGoroutines
+}
 
 func newWatchHarness(t *testing.T) *watchHarness {
 	t.Helper()
+	goroutines := ownGoroutines(t)
 	app, _ := setupE2EApp(t)
 	app.configDir = t.TempDir()
-	return &watchHarness{app: app}
+	return &watchHarness{app: app, goroutines: goroutines}
 }
 
 // scope is a phase session holding `introspect`, which is what a supervising
@@ -598,7 +602,7 @@ func TestWorkflowAgentWatchRunBlocksUntilTheRunMoves(t *testing.T) {
 			t.Fatalf("watch answered before anything happened: %#v", result)
 		default:
 		}
-		return watchesParked() > 0
+		return h.watchesParked(t) > 0
 	})
 	h.move(t, item.ID, "survey", 2, engine.StateRunning, engine.StateNeedsHuman, engine.ReasonStuck)
 
@@ -901,7 +905,7 @@ func TestWorkflowAgentWatchRunReturnsWhenTheCallerHangsUp(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	waitfor.Until(t, "the watch to park", func() bool { return watchesParked() > 0 })
+	waitfor.Until(t, "the watch to park", func() bool { return h.watchesParked(t) > 0 })
 	cancel()
 	select {
 	case <-done:
@@ -910,10 +914,11 @@ func TestWorkflowAgentWatchRunReturnsWhenTheCallerHangsUp(t *testing.T) {
 	}
 }
 
-// watchesParked counts the workflow watches parked in their wait for a
-// transition, a parallel test's included.
-func watchesParked() int {
-	return goroutinesIn("(*Service).WatchRun", "[select")
+// watchesParked counts this test's workflow watches parked in their wait
+// for a transition.
+func (h *watchHarness) watchesParked(t *testing.T) int {
+	t.Helper()
+	return h.goroutines.in(t, "workflowapp.(*Service).WatchRun", "runtime.selectgo")
 }
 
 // The same row-level rule every read verb takes: a phase session with no read

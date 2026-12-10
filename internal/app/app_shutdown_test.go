@@ -3892,6 +3892,22 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		contenderSeen := make(chan struct{})
 		var enteredOnce, seenOnce sync.Once
 		markContenderSeen := func() { seenOnce.Do(func() { close(contenderSeen) }) }
+		// Runs after the gates the cleanups below open: once the teardown
+		// returns, a contender onDurable started takes LockMutations, and a
+		// test that failed early releases it here.
+		t.Cleanup(func() {
+			select {
+			case <-durableEntered:
+			default:
+				return // onDurable never ran, so no contender was started
+			}
+			select {
+			case <-mutLocked:
+				unlockMutOnce.Do(releaseMutFn)
+			case <-time.After(waitfor.Budget(t)):
+				t.Error("the contender never took LockMutations after the teardown returned")
+			}
+		})
 		t.Cleanup(markContenderSeen)
 		if _, err := app.registerQueueItem(threadID, "my own words", SendMessageOptions{
 			SendID: "person-send",
@@ -3944,6 +3960,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 		closeEntered := make(chan struct{})
 		releaseClose := make(chan struct{})
+		openClose := sync.OnceFunc(func() { close(releaseClose) })
+		t.Cleanup(openClose) // a failed wait still lets the teardown return
 		sess := session{
 			Provider: string(provider.Claude),
 			Token:    "tok-oblig",
@@ -3994,12 +4012,12 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		select {
 		case err := <-shutdownDone:
 			if err != nil {
-				close(releaseClose)
+				openClose()
 				t.Fatalf("Shutdown error: %v", err)
 			}
 		case <-time.After(3 * time.Second):
 			unlockMutOnce.Do(releaseMutFn)
-			close(releaseClose)
+			openClose()
 			t.Fatal("Shutdown hung while target thread mutation lock and provider Close() were held")
 		}
 
@@ -4007,49 +4025,49 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 		// committed restore obligations were durably written before Shutdown closed SQLite.
 		reopened, err := store.New(dbPath)
 		if err != nil {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("reopen store: %v", err)
 		}
 		defer func() { _ = reopened.Close() }()
 
 		savedWake, found, err := reopened.GetAgentWake(wake.ID)
 		if err != nil || !found {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("GetAgentWake after Shutdown: found=%v err=%v", found, err)
 		}
 		if savedWake.Undelivered != agentWakeOutcomeSessionEnded {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("wake Undelivered = %q, want %q", savedWake.Undelivered, agentWakeOutcomeSessionEnded)
 		}
 		draft, _, err := reopened.GetThreadDraft(threadID)
 		if err != nil {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("GetThreadDraft: %v", err)
 		}
 		if draft.Content != "my own words" {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("composer draft = %q, want %q", draft.Content, "my own words")
 		}
 		rows, err := reopened.ListFlushQueueItems(threadID)
 		if err != nil {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("ListFlushQueueItems: %v", err)
 		}
 		if len(rows) != 1 || rows[0].SendID != threadRequestSendID(reqToken) {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("flush queue after Shutdown = %+v, want only requeued request %q", rows, threadRequestSendID(reqToken))
 		}
 		receipt, found, err := reopened.GetThreadRequestReceipt(reqToken)
 		if err != nil || !found {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("GetThreadRequestReceipt: found=%v err=%v", found, err)
 		}
 		if receipt.State != store.ThreadReceiptAccepted {
-			close(releaseClose)
+			openClose()
 			t.Fatalf("receipt State = %q, want %q", receipt.State, store.ThreadReceiptAccepted)
 		}
 
-		close(releaseClose)
+		openClose()
 		<-teardownDone
 	})
 

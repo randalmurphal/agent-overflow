@@ -127,11 +127,12 @@ func (f *workflowResumeFixture) waitsForThread() bool {
 	return f.app.threadLocks().Refs(f.thread.ID) >= 2
 }
 
-// awaitsTheProof reports whether a proof waits on its session's start
-// outcome, the step that sends a continuation's prompt once it returns. A
-// parallel test's proof counts too.
-func awaitsTheProof() bool {
-	return goroutinesIn("(*App).ensureProvenSession", "AwaitStart") > 0
+// awaitsTheProof reports whether one of the fixture's proofs waits on its
+// session's start outcome, the step that sends a continuation's prompt once
+// it returns.
+func (f *workflowResumeFixture) awaitsTheProof() bool {
+	f.t.Helper()
+	return f.goroutines.in(f.t, "(*App).ensureProvenSession", "AwaitStart") > 0
 }
 
 func (f *workflowResumeFixture) startAsync(ctx context.Context) <-chan error {
@@ -252,7 +253,7 @@ func TestWorkflowContinuationProvesARegisteredClaudeSession(t *testing.T) {
 
 		errs := f.startAsync(t.Context())
 		f.waitStdin(`"subtype":"mcp_status"`)
-		f.requireHeldOffTheCLI(`"type":"user"`, "the continuation prompt", awaitsTheProof)
+		f.requireHeldOffTheCLI(`"type":"user"`, "the continuation prompt", f.awaitsTheProof)
 		requirePending(t, errs, "the registered session had not loaded")
 		f.openGate()
 		if err := awaitStart(t, errs); err != nil {

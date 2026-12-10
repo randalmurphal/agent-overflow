@@ -216,6 +216,7 @@ func storeAutoVacuum(t *testing.T, app *App) store.AutoVacuumMode {
 // on the activation gate, and converts once the gate opens.
 func TestDeferredConversionWaitsForActivation(t *testing.T) {
 	t.Parallel()
+	goroutines := ownGoroutines(t)
 	app := retentionTestApp(t)
 	useLegacyStore(t, app)
 	app.maintenance.chunkPause = time.Millisecond
@@ -228,7 +229,7 @@ func TestDeferredConversionWaitsForActivation(t *testing.T) {
 	// The conversion either parks at the activation gate or, without one,
 	// converts or finishes the phase.
 	waitfor.Until(t, "the conversion to park at the activation gate", func() bool {
-		return goroutineParked("[select", "app.WaitForActivation(", "(*App).storeFileSwapWait.func") ||
+		return goroutines.in(t, "WaitForActivation", "(*App).storeFileSwapWait.func", "runtime.selectgo") > 0 ||
 			storeAutoVacuum(t, app) != store.AutoVacuumNone || !deferredMigrationsPending(t, app)
 	})
 	if mode := storeAutoVacuum(t, app); mode != store.AutoVacuumNone {

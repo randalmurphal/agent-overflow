@@ -167,6 +167,7 @@ func startTwoTurnClaudeThread(t *testing.T) (*App, *capturedEventBus, store.Thre
 // for it and then finds the registered send.
 func TestFlushDispatchHoldsTurnAllocationThroughRegistration(t *testing.T) {
 	t.Parallel()
+	goroutines := ownGoroutines(t)
 	app, _ := newAppForFlushQueueRPC(t)
 	thread := testThread("flush-turn-allocation")
 	thread.Provider = string(provider.Codex)
@@ -184,7 +185,7 @@ func TestFlushDispatchHoldsTurnAllocationThroughRegistration(t *testing.T) {
 	// The worker waits on the held lock, so a send registered before the
 	// lock would already show.
 	waitfor.Until(t, "the dispatch to wait on the turn allocation lock", func() bool {
-		return goroutinesIn("(*App).runFlushDispatchWorker", "(*Router).LockTurnAllocation") > 0
+		return goroutines.in(t, "(*App).runFlushDispatchWorker", "(*Router).LockTurnAllocation") > 0
 	})
 	if app.triageRouter().HasPendingSendForThread(thread.ID) {
 		t.Fatal("dispatch registered its send while the turn allocation lock was held")

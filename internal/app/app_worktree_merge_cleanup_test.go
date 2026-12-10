@@ -951,6 +951,7 @@ func TestMergedPRWatchedReadRunsWithTheSettingOff(t *testing.T) {
 // callback and leave the older PR persisted.
 func TestMergedPRObserverPreservesAcceptanceOrder(t *testing.T) {
 	t.Parallel()
+	goroutines := ownGoroutines(t)
 	m := newMergeCase(t, "feature/pr-order")
 	m.app.mergedPRs.interval = 20 * time.Millisecond
 	m.app.maintenance.firstReadsFallback = time.Millisecond
@@ -1019,7 +1020,7 @@ func TestMergedPRObserverPreservesAcceptanceOrder(t *testing.T) {
 			t.Fatal("the second refresh returned while #10's delivery was in flight")
 		default:
 		}
-		return goroutinesIn("(*Core).flushOpenPRObservations", "[sync.Mutex.Lock") > 0
+		return goroutines.in(t, "(*Core).flushOpenPRObservations", "sync.runtime_SemacquireMutex") > 0
 	})
 	release()
 	<-firstDone

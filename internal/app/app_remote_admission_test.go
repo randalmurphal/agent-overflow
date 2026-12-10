@@ -30,8 +30,10 @@ type remoteAdmissionReceiver struct {
 	// cancelRefusal, when set, refuses every RemoteCommandCancel.
 	cancelRefusal atomic.Pointer[error]
 	// cancelHold, when set, holds every RemoteCommandCancel until it is
-	// closed or the call's context ends.
-	cancelHold atomic.Pointer[chan struct{}]
+	// closed or the call's context ends; cancelsHeld counts the cancels that
+	// entered it.
+	cancelHold  atomic.Pointer[chan struct{}]
+	cancelsHeld atomic.Int32
 	// lostReply, when set, starts the command and then fails the call, as a
 	// reply lost on the way back does.
 	lostReply atomic.Bool
@@ -42,6 +44,7 @@ type remoteAdmissionReceiver struct {
 
 func (r *remoteAdmissionReceiver) RemoteCommandCancel(ctx context.Context, id string) (RemoteCommand, error) {
 	if hold := r.cancelHold.Load(); hold != nil {
+		r.cancelsHeld.Add(1)
 		select {
 		case <-*hold:
 		case <-ctx.Done():

@@ -33,6 +33,8 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	// the per-thread action lock before taking/closing the session.
 	startEntered := make(chan struct{})
 	releaseStart := make(chan struct{})
+	openStart := sync.OnceFunc(func() { close(releaseStart) })
+	t.Cleanup(openStart) // a failed wait still releases the start
 	closeEntered := make(chan struct{}, 1)
 
 	app.setStartSessionFn(func(id string) error {
@@ -64,7 +66,7 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	default:
 	}
 
-	close(releaseStart)
+	openStart()
 	if err := <-startDone; err != nil {
 		t.Fatalf("startSessionTakingLock: %v", err)
 	}
@@ -85,6 +87,8 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "tok-2"})
 	stopEntered := make(chan struct{})
 	releaseStop := make(chan struct{})
+	openStop := sync.OnceFunc(func() { close(releaseStop) })
+	t.Cleanup(openStop) // a failed wait still releases the stop
 	secondStartEntered := make(chan struct{}, 1)
 
 	app.closeProviderSessionFn = func(string) error {
@@ -114,7 +118,7 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	default:
 	}
 
-	close(releaseStop)
+	openStop()
 	if err := <-stopDone; err != nil {
 		t.Fatalf("second StopSession: %v", err)
 	}
@@ -184,6 +188,8 @@ func TestWorkflowTakeoverRestartHoldsActionLockAcrossStopAndStart(t *testing.T) 
 		rivalEntered   = make(chan struct{}, 1)
 		restartApplied = false
 	)
+	openStop := sync.OnceFunc(func() { close(releaseStop) })
+	t.Cleanup(openStop) // a failed wait still releases the takeover
 	record := func(event string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -229,7 +235,7 @@ func TestWorkflowTakeoverRestartHoldsActionLockAcrossStopAndStart(t *testing.T) 
 	default:
 	}
 
-	close(releaseStop)
+	openStop()
 	if err := <-takeoverDone; err != nil {
 		t.Fatalf("RegisterTakeover: %v", err)
 	}
@@ -409,7 +415,8 @@ exit 0
 	// Hold the thread action lock with NO active Send until StopSession
 	// waits on it: by then it has decided, with no send to cancel, not to
 	// close anything before it holds the lock.
-	unlock := app.threadLocks().Lock(thread.ID)
+	unlock := sync.OnceFunc(app.threadLocks().Lock(thread.ID))
+	t.Cleanup(unlock) // a failed wait still lets StopSession and the fixture finish
 	stopDone := make(chan error, 1)
 	go func() {
 		stopDone <- app.StopSession(thread.ID)
