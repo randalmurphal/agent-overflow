@@ -1364,10 +1364,10 @@ export class Settings {
     "notifyAppUpdate": boolean;
 
     /**
-     * NotifyThreadAttention covers notify.KindThreadAttention: a turn that
-     * ended with its agent's attention flag up, a decision, a review or a
-     * problem. It is how a loop or watch turn reaches the user, the one
-     * rest a tick raises.
+     * NotifyThreadAttention covers notify.KindThreadAttention: an agent
+     * raising its thread's attention flag, a decision, a review or a
+     * problem. It is how a loop or watch turn that ends cleanly reaches the
+     * user.
      */
     "notifyThreadAttention": boolean;
 

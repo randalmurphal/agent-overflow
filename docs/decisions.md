@@ -589,8 +589,8 @@ Mechanism in
   place and notifies nothing; there is no per-assistant switch to make
   ticks notify. An agent reaches the user from such a turn only with
   `thread_attention`: its kind and one-line reason show on the row until
-  the user reads the thread, and the turn's notification says the kind,
-  never the agent's reason. Any thread may flag itself (ruling
+  the user reads the thread, and the raise notifies once, saying the
+  kind, never the agent's reason. Any thread may flag itself (ruling
   2026-10-22, [standing agents](specs/standing-agents.md) rulings 9 and
   41, [attention](specs/standing-agents.md#attention)).
 - A watch that keeps failing notifies the person once per failure

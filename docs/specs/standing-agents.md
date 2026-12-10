@@ -314,9 +314,10 @@ Rulings of 2026-10-22 (attention):
     marks the calling thread with a kind, a decision to make, work to
     review or a problem, and a one-line reason. The row shows both in
     the sidebar's status colours and reads as unread until the user
-    reads the thread, which clears the flag as it clears Completed. A
-    turn that ends with the flag up notifies once, as its kind. Turns
-    the user started behave as before. Any thread may flag itself.
+    reads the thread, which clears the flag as it clears Completed.
+    Raising the flag notifies once, as its kind, and only a read that
+    covers the flag or the agent lowering it withdraws that
+    notification ([Attention](#attention)). Any thread may flag itself.
 
 ## Non-goals
 
@@ -818,9 +819,9 @@ Ruling 36, as built:
   lists: the thread catalog, the project thread counts and the archived
   threads list leave hidden-mode and owned threads out. Search,
   `thread_search` and retention do not use it.
-- An owned thread's turn rest raises no notification
-  (`notify.MapTurnRest` on `ThreadRef.Owned`) unless an attention flag
-  is up; prompts still notify.
+- An owned thread's turn rest, finished or failed, raises no
+  notification (`notify.MapTurnRest` on `ThreadRef.Owned`); a flag it
+  raises and its prompts still notify.
 - The sidebar row is the only thing that changes whose a spawned thread
   is. An owned worker is its spawner's sub-agent in every run:
   - A message the person or any thread but its spawner sends it while no
@@ -1529,12 +1530,14 @@ Mechanics, as built:
 - `MarkThreadsRead(ids)` (`threads:operate`, route home, sent to the
   agent's or group's computer) stamps up to 500 distinct threads
   (`store.MarkThreadsReadLimit`; the client splits a larger set) with
-  `MarkThreadRead`'s clamp in one transaction of three statements
-  (`Store.MarkThreadsReadNow`): one conditional `UPDATE` over the ids,
-  which skips a thread this computer may not change, the changed rows
-  read back, and the ids it refused. It takes no thread lock, announces
-  each changed row and returns them, and names the refused ids in its
-  error; the client reconciles the rows through `threadReplyRow`.
+  `MarkThreadRead`'s clamp in one transaction of four statements
+  (`Store.MarkThreadsReadNow`): the ids whose attention flag is
+  pending, one conditional `UPDATE` over the ids, which skips a thread
+  this computer may not change, the changed rows read back, and the ids
+  it refused. It takes no thread lock, announces each changed row and
+  returns them, withdraws the attention notification of each pending
+  flag it covered ([Attention](#attention)), and names the refused ids
+  in its error; the client reconciles the rows through `threadReplyRow`.
   `MarkThreadRead` and a focus stamp are the batch of one, so all three
   refuse the same threads: a holder, a fork still being prepared, and
   one whose transfer state refuses it (`threadTransferReadableExpr`). A
@@ -1710,7 +1713,7 @@ as a turn of its own keeps its row in the turn it was queued during.
 Each delivered message names its members, so a person's text Claude
 joined to a wake makes the turn the user's. A turn that took no message
 in is not a tick. A reminder, a request, an answer and a remote job's
-completion are not wakes: a turn they start is the user's. A tick that
+completion are not wakes: a turn they start is not a tick. A tick that
 ends cleanly is quiet ([Attention](#attention)).
 
 A wake that never reaches the agent is not put in the person's
@@ -1979,16 +1982,29 @@ and is never quiet: nothing says a wake started the work it reports,
 even when wakes were waiting as it started and a later turn takes them
 in. A tick's start withdraws no notification.
 
-A top-level turn that ends with the flag pending, a tick or not,
-notifies as `thread-attention` in place of Completed, with the kind's
-phrase as its body (`Needs your decision`, `Ready for your review`,
-`Hit a problem that needs you`); the reason is the agent's own text and
-never reaches a notification. A failed turn still notifies as an error.
-The notification has the thread's rest identifier, so a flag and a
-completion are one moment, said once, and lowering a pending flag
-withdraws it. A quiet turn with no flag notifies nothing. Its toggle is
-`notifyThreadAttention`, on by default, and it plays the input-needed
-cue.
+Raising the flag notifies once, at the raise, as `thread-attention`
+with the kind's phrase as its body (`Needs your decision`, `Ready for
+your review`, `Hit a problem that needs you`); the reason is the
+agent's own text and never reaches a notification. Each raise is said,
+the same kind and reason again included, and replaces the one before.
+The notification has an identifier of its own, `attention:<thread>`,
+beside the thread's rest notification, and two things withdraw it: the
+agent lowering the flag, and a read that covers the flag (opening the
+thread, `MarkThreadRead` or `MarkThreadsRead`, from any device), each on
+every presenter that can withdraw a delivered notification. A
+withdrawal never takes the card while a flag is pending, which a raise
+after the lower or the read put there. No turn's start or end touches
+it. While the flag is pending, a turn that ends cleanly, a tick or not,
+notifies nothing, since the flag already asks for the user; a failed
+turn of a thread that is not an owned worker still notifies as an
+error, under the rest identifier, beside the flag's notification. A
+quiet turn notifies nothing. The raise passes the same gates as any
+notification when it is raised: its toggle, `notifyThreadAttention`,
+on by default, the hidden-thread opt-in, and the screen's
+`notifyQuietWhen` reading. Under the default reading, a person working
+in a focused window, in any thread, gets the sidebar line and no
+desktop alert; a paired phone registered for push still gets the push
+when its own preferences allow the kind. It plays the input-needed cue.
 
 A watch that keeps failing notifies the person as an error of its own,
 not as the thread's flag or rest notification, and wakes no turn

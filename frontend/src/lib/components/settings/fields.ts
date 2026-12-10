@@ -1032,7 +1032,7 @@ const STATIC_FIELDS = [
     section: 'notifications',
     heading: 'Notifications',
     label: 'Thread needs attention',
-    hint: 'When a turn ends with its agent asking for you: a decision, something to review or a problem. The only way a loop or watch turn notifies.',
+    hint: 'When an agent flags its thread as needing you: a decision, something to review or a problem. Sent once, as the agent raises it. A loop or watch turn that ends cleanly reaches you only this way.',
     keywords: ['attention', 'flag', 'decision', 'review', 'problem', 'assistant', 'loop', 'watch', 'wake'],
     conditional: true,
   },

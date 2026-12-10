@@ -2,9 +2,12 @@ package store
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"agent-overflow/internal/threadmode"
 )
 
 // readMarker is the read marker of threadID, -1 for NULL.
@@ -191,7 +194,7 @@ func TestThreadAttentionClearsLikeUnread(t *testing.T) {
 	}
 
 	// The flag is a read target: opening the thread reads it.
-	read, changed, err := s.MarkThreadReadNow(context.Background(), thr.ID)
+	read, changed, _, err := s.MarkThreadReadNow(context.Background(), thr.ID)
 	if err != nil || !changed {
 		t.Fatalf("MarkThreadReadNow = %v, %v; want the flag to be owed a read", changed, err)
 	}
@@ -241,7 +244,7 @@ func TestCheckAttentionReason(t *testing.T) {
 }
 
 // The notification facts carry a flag only while it is pending, by the
-// same rule as Thread.AttentionPending, with when it was raised.
+// same rule as Thread.AttentionPending.
 func TestNotificationFactsCarryAPendingFlag(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -277,7 +280,7 @@ func TestNotificationFactsCarryAPendingFlag(t *testing.T) {
 			}
 			want := ThreadNotificationFacts{Title: row.Title, Mode: row.Mode, Exists: true}
 			if tc.pending {
-				want.Attention, want.AttentionAt = AttentionReview, 200
+				want.Attention = AttentionReview
 			}
 			if facts != want {
 				t.Fatalf("facts = %+v, want %+v", facts, want)
@@ -289,8 +292,56 @@ func TestNotificationFactsCarryAPendingFlag(t *testing.T) {
 	if err := s.CreateThread(thr); err != nil {
 		t.Fatal(err)
 	}
-	if facts, err := s.GetThreadNotificationFacts(thr.ID); err != nil || facts.Attention != "" || facts.AttentionAt != 0 {
+	if facts, err := s.GetThreadNotificationFacts(thr.ID); err != nil || facts.Attention != "" {
 		t.Fatalf("facts with no flag = %+v, %v", facts, err)
+	}
+}
+
+// A read stamp reports the threads whose pending flag it covered, and only
+// those: not a flag already read, not a thread with no flag, not a thread
+// whose marker was already current, and not a thread with a pending flag it
+// may not stamp (a holder).
+func TestMarkThreadsReadNowReportsTheFlagsItCovered(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"flag-pending", "flag-read", "no-flag", "flag-never-tracked", "flag-holder"} {
+		thr := makeThread(id, "claude")
+		if err := s.CreateThread(thr); err != nil {
+			t.Fatal(err)
+		}
+		setReadMarker(t, s, id, int64Ptr(100))
+	}
+	for id, at := range map[string]int64{"flag-pending": 200, "flag-read": 50, "flag-never-tracked": 200, "flag-holder": 200} {
+		if _, _, err := s.SetThreadAttention(id, AttentionReview, "PR ready", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setReadMarker(t, s, "flag-never-tracked", nil)
+	if _, err := s.db.Exec(`UPDATE threads SET mode = ? WHERE id = ?`, threadmode.ModeHolder, "flag-holder"); err != nil {
+		t.Fatalf("make holder: %v", err)
+	}
+	changed, flagsRead, refused, err := s.MarkThreadsReadNow(ctx, []string{"flag-pending", "flag-read", "no-flag", "flag-never-tracked", "flag-holder", "gone"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"flag-never-tracked", "flag-pending"}; !slices.Equal(flagsRead, want) {
+		t.Fatalf("flagsRead = %v, want %v", flagsRead, want)
+	}
+	// The thread whose only read target is a flag already read is current.
+	if len(changed) != 3 || !slices.Equal(refused, []string{"flag-holder", "gone"}) {
+		t.Fatalf("changed %d rows, refused %v", len(changed), refused)
+	}
+	// Read again with nothing new, the stamp changes nothing and covers no
+	// flag a second time.
+	_, flagsRead, _, err = s.MarkThreadsReadNow(ctx, []string{"flag-pending"})
+	if err != nil || len(flagsRead) != 0 {
+		t.Fatalf("a second read reported %v, %v", flagsRead, err)
+	}
+	if _, _, err := s.SetThreadAttention("flag-pending", AttentionDecision, "Pick one", nowMillis()+60_000); err != nil {
+		t.Fatal(err)
+	}
+	if _, flagsRead, _, err := s.MarkThreadsReadNow(ctx, []string{"flag-pending"}); err != nil || !slices.Equal(flagsRead, []string{"flag-pending"}) {
+		t.Fatalf("a read over a new flag reported %v, %v", flagsRead, err)
 	}
 }
 
@@ -319,7 +370,7 @@ func TestMarkThreadReadThroughLeavesAPendingFlag(t *testing.T) {
 		t.Fatalf("attention = %+v, read %v; want the flag still pending", row.Attention, row.LastReadAt)
 	}
 	// With the flag read, the answer's read mark applies again.
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
 		t.Fatal(err)
 	}
 	insertTurnAt(t, s, thr.ID, "turn-3", 3, time.Now().UnixMilli()+60_000, time.Now().UnixMilli()+61_000)

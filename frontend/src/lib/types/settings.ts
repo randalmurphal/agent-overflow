@@ -384,7 +384,7 @@ export interface Settings {
   notifyWorkflowAttention: boolean;
   /** OS notification when an app update did not apply. Default on. */
   notifyAppUpdate: boolean;
-  /** OS notification when a turn ends with its agent's attention flag up. Default on. */
+  /** OS notification when an agent raises its thread's attention flag. Default on. */
   notifyThreadAttention: boolean;
   /**
    * Let threads the sidebar does not list (workflow-owned modes, or a thread

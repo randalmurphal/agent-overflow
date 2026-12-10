@@ -99,21 +99,14 @@ func (s *Service) Rename(threadID, title string) error {
 	return database.UpdateTitle(threadID, title)
 }
 
-func (s *Service) MarkRead(ctx context.Context, threadID string) (store.Thread, bool, error) {
-	database, err := s.database("mark thread read")
-	if err != nil {
-		return store.Thread{}, false, err
-	}
-	return database.MarkThreadReadNow(ctx, threadID)
-}
-
-// MarkReadMany is MarkRead for up to store.MarkThreadsReadLimit threads in
-// one transaction; refused names the threads that are gone or that this
+// MarkReadMany stamps up to store.MarkThreadsReadLimit threads read in one
+// transaction; flagsRead names the threads whose pending attention flag the
+// stamp covered, and refused the threads that are gone or that this
 // computer may not change.
-func (s *Service) MarkReadMany(ctx context.Context, threadIDs []string) (changed []store.Thread, refused []string, err error) {
+func (s *Service) MarkReadMany(ctx context.Context, threadIDs []string) (changed []store.Thread, flagsRead, refused []string, err error) {
 	database, err := s.database("mark threads read")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	return database.MarkThreadsReadNow(ctx, threadIDs)
 }

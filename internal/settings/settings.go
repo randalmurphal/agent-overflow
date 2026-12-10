@@ -617,10 +617,10 @@ type Settings struct {
 	// unfinished deferred store migration. Same reasoning as
 	// NotifyWorkflowAttention.
 	NotifyAppUpdate bool `json:"notifyAppUpdate"`
-	// NotifyThreadAttention covers notify.KindThreadAttention: a turn that
-	// ended with its agent's attention flag up, a decision, a review or a
-	// problem. It is how a loop or watch turn reaches the user, the one
-	// rest a tick raises.
+	// NotifyThreadAttention covers notify.KindThreadAttention: an agent
+	// raising its thread's attention flag, a decision, a review or a
+	// problem. It is how a loop or watch turn that ends cleanly reaches the
+	// user.
 	NotifyThreadAttention bool `json:"notifyThreadAttention"`
 	// NotifyHiddenThreads lets a thread the sidebar does not list (a
 	// workflow-owned mode, or a thread with no row) interrupt this screen.

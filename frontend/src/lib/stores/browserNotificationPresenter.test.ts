@@ -302,6 +302,31 @@ describe('the remote browser notification presenter', () => {
     stop();
   });
 
+  it('keeps a thread’s flag beside its rest notification, each replaced and retracted by its own id', async () => {
+    const stop = startPresenter();
+    const flag = (body: string) => send({ id: 'attention:t1', kind: 'thread-attention', body });
+    const tags = () => raised.map((entry) => entry.options.tag);
+    const closed = () => raised.map((entry) => entry.closed);
+    emit(send());
+    emit(flag('Ready for your review'));
+    // A re-raise and a failure each reuse their own tag, which is how the
+    // engine replaces a notification in place.
+    emit(flag('Needs your decision'));
+    emit(send({ kind: 'error', body: 'Failed. Open the thread to see why.' }));
+    expect(new Set(tags()).size).toBe(2);
+    expect(tags()[0]).toBe(tags()[3]);
+    expect(tags()[1]).toBe(tags()[2]);
+
+    // Withdrawing the flag leaves the failure; resuming the thread leaves
+    // the flag.
+    emit({ id: 'attention:t1', kind: 'thread-attention', retract: true });
+    expect(closed()).toEqual([false, false, true, false]);
+    emit(flag('Hit a problem that needs you'));
+    emit({ id: 'thread:t1', kind: 'turn-complete', retract: true });
+    expect(closed()).toEqual([false, false, true, true, false]);
+    stop();
+  });
+
   it('leaves another backend’s notification alone when one is retracted', async () => {
     const stop = startPresenter();
     emitWailsEvent('notification:send', send(), 'backend-a');

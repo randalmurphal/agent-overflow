@@ -268,7 +268,7 @@ func (a *App) markThreadFocused(threadID string) {
 		// app context, and the write is bounded by its own timeout.
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifeCtx()), markThreadReadTimeout)
 		defer cancel()
-		row, changed, err := a.store.MarkThreadReadNow(ctx, threadID)
+		row, changed, flagRead, err := a.store.MarkThreadReadNow(ctx, threadID)
 		if errors.Is(err, store.ErrThreadReadRefused) {
 			// Focus on a thread this computer may not change (a holder, one
 			// mid-transfer or moved away) leaves its read state alone.
@@ -291,6 +291,9 @@ func (a *App) markThreadFocused(threadID string) {
 		// cancels the life context before joining the stamps, drops it.
 		if changed {
 			a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, row.ID)
+		}
+		if flagRead {
+			a.withdrawAttention(threadID)
 		}
 	})
 }

@@ -54,6 +54,9 @@ func newNotificationMappingApp(t *testing.T) (*App, *recordingNotificationSender
 
 	thread := testThread(mappingThreadID)
 	thread.Title = mappingTitle
+	// Created, and so read, before anything a test does: a flag raised in
+	// the creation's millisecond would not be pending.
+	thread.CreatedAt -= 1_000
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}

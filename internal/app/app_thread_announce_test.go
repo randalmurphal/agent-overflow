@@ -76,7 +76,7 @@ func millis(v *int64) any {
 // stampRead writes a read stamp past a completed turn, as MarkThreadRead
 // does, and fails when the stamp changes nothing.
 func stampRead(app *App, threadID string) error {
-	_, changed, err := app.store.MarkThreadReadNow(context.Background(), threadID)
+	_, changed, _, err := app.store.MarkThreadReadNow(context.Background(), threadID)
 	if err == nil && !changed {
 		err = errors.New("the read stamp changed nothing")
 	}
