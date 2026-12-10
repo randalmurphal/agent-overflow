@@ -90,9 +90,9 @@ var methodServerBounds = map[string]time.Duration{
 	// pre-push hook, then the open-PR lookup.
 	"GitCreatePR": hooked + transport.DefaultMethodBudget,
 	// The Codex fork's cut, then the store and checkout steps.
-	"ForkThread":            codexForkTimeout + transport.DefaultMethodBudget,
-	"ForkThreadFromMessage": codexForkTimeout + transport.DefaultMethodBudget,
-	"ForkSideChat":          codexForkTimeout + transport.DefaultMethodBudget,
+	"ForkThread":            defaultCodexForkTimeout + transport.DefaultMethodBudget,
+	"ForkThreadFromMessage": defaultCodexForkTimeout + transport.DefaultMethodBudget,
+	"ForkSideChat":          defaultCodexForkTimeout + transport.DefaultMethodBudget,
 	// The provider's OAuth round trip waits on a person in a browser.
 	"TriggerMcpAuth":          mcpapp.AuthRoundTripTimeout + transport.DefaultMethodBudget/2,
 	"TriggerWorkspaceMcpAuth": mcpapp.AuthRoundTripTimeout + transport.DefaultMethodBudget/2,
@@ -114,7 +114,7 @@ var methodServerBounds = map[string]time.Duration{
 	"ThreadToolWatch":    time.Duration(threadtools.MaxForwardedWaitSeconds)*time.Second + 5*time.Second,
 	// A spawn may fork (the Codex cut), resolve its worktree's name against
 	// origin and add the worktree.
-	"ThreadToolCall": codexForkTimeout + hooked + 2*transport.DefaultMethodBudget,
+	"ThreadToolCall": defaultCodexForkTimeout + hooked + 2*transport.DefaultMethodBudget,
 	// withinMethodBudgetFinishing: the run starts no forge request
 	// reviewSubmitFinish before its budget.
 	"SubmitPRReview":           transport.MethodBudget("SubmitPRReview"),

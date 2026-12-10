@@ -169,7 +169,7 @@ func TestInstalledProviderVersionRequiresTheProbedBinary(t *testing.T) {
 	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
 		t.Fatalf("set claude binary: %v", err)
 	}
-	stubProviderBinaryDetect(t, func(string) string { return "2.1.284 (Claude Code)" })
+	stubProviderBinaryDetect(app, func(string) string { return "2.1.284 (Claude Code)" })
 	app.sweepProviderBinaries()
 	if got := app.installedProviderVersion(string(provider.Claude)); got != "2.1.284" {
 		t.Fatalf("version after the baseline tick = %q, want 2.1.284", got)

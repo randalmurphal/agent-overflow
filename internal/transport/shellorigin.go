@@ -2,31 +2,31 @@ package transport
 
 import (
 	"net/http"
-	"os"
 	"strings"
+
+	"agent-overflow/internal/diagenv"
 )
 
 // The one page origin that is not this backend's own, and the CORS answer
 // that admits it (docs/specs/remote-access.md § "The phone client", and
 // §10 "One seam, two realizations").
 //
-// Every client before wave 6f-c was served its bundle by the backend it
-// then talked to, so "the origin this request was addressed to" was the
-// whole allow-list and `OriginAllowed` needed nothing else. The phone
-// shell serves the SAME bundle from a fixed origin of its own and reaches
-// the backend across the tailnet, so its requests are cross-origin by
-// construction — not by configuration, and not per install.
+// A client served its bundle by the backend it talks to needs no more than
+// "the origin this request was addressed to", which `OriginAllowed` checks.
+// The phone shell serves the SAME bundle from a fixed origin of its own and
+// reaches the backend across the tailnet, so its requests are cross-origin
+// by construction: not by configuration, and not per install.
 //
 // **Why one constant beats a pattern.** `shell.agent-overflow.invalid` is
 // under the reserved `.invalid` TLD (RFC 6761 §6.4), which no resolver
 // answers and no registry sells, so no page anywhere on a network can
-// ever hold this origin — the shell has it because Capacitor assigns the
+// ever hold this origin: the shell has it because Capacitor assigns the
 // WebView's document that authority locally. A pattern, a per-install
 // setting, or a "any https origin the owner adds" knob would each be a
 // wider door than the exact string that cannot be reached.
 //
 // **What admitting it does and does not mean.** It admits the origin, and
-// nothing else: every route behind it still demands its own credential —
+// nothing else: every route behind it still demands its own credential;
 // the session credential plus a device-key proof for the auth exchanges
 // and the manifest, a single-use ticket for the attachment bytes, a
 // ticket or the page credential for the socket. What the CORS answer adds
@@ -49,9 +49,9 @@ const ShellOrigin = "https://shell.agent-overflow.invalid"
 //
 // It is deliberately an env var rather than a config field: a config
 // field is a knob somebody can turn on in a running install, while an env
-// var is set by whoever spawns the process — which for this backend is
+// var is set by whoever spawns the process, which for this backend is
 // either the user's own shell or the harness launcher.
-const ShellOriginExtraEnv = "AO_SHELL_ORIGIN_EXTRA"
+const ShellOriginExtraEnv = diagenv.ShellOriginExtra
 
 // shellOriginAllowed reports whether raw is a page origin this backend
 // serves cross-origin, and is the ONE place that answers it: both
@@ -65,7 +65,7 @@ func shellOriginAllowed(raw string) bool {
 	if strings.EqualFold(raw, ShellOrigin) {
 		return true
 	}
-	extra := os.Getenv(ShellOriginExtraEnv)
+	extra := diagenv.Value(ShellOriginExtraEnv)
 	return extra != "" && strings.EqualFold(raw, extra)
 }
 
@@ -161,7 +161,7 @@ func withShellCORS(methods string, next http.HandlerFunc) http.HandlerFunc {
 // shellPreflightHandler answers OPTIONS for a route the mux registered
 // method-qualified (the attachment pair). Such a pattern makes the mux
 // itself answer 405 to an OPTIONS request, which a browser reads as "this
-// route refuses the preflight" and the whole transfer never starts — so
+// route refuses the preflight" and the whole transfer never starts: so
 // each of them registers its own OPTIONS pattern pointing here.
 //
 // A preflight for an origin this backend does not serve gets the same 404

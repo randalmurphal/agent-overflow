@@ -243,7 +243,7 @@ func armBlockingProviderUpdate(t *testing.T, app *App) (release func()) {
 	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": binary}); err != nil {
 		t.Fatal(err)
 	}
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Claude) {
 			return "0.149.0"
 		}

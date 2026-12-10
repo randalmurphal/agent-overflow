@@ -237,7 +237,7 @@ and the fixtures give each App its own provider home through
 `credentialHomeOverride`; resolve test provider paths with `testProviderHome`
 or `testProviderProjectsDir`, not the environment. A test stays serial only
 when it sets the environment, replaces a package-level variable such as a
-`network` or WSL seam, resets or inspects a process-wide cache
+`network` seam, resets or inspects a process-wide cache
 (`claudecatalog`, editor detection, the default discovery caches), captures
 the global logger, counts process-wide goroutines or memory, or must act
 inside a fixed real-time window such as a triage flush timer.

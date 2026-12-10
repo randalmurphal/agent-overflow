@@ -59,13 +59,13 @@ type ProviderPaths struct {
 // blanked husk >= 2.1.219 writes on invalid_grant) rather than a usable
 // credential. A true verdict refuses every durable write of those bytes and
 // surfaces the account as needing login, so the predicate must never misfire
-// on a real credential — a false positive drops a rotation at the write
+// on a real credential: a false positive drops a rotation at the write
 // layer, which is itself a bricked login.
 type SignedOutDetector func(providerName string, data []byte) bool
 
 // ChainPosition reports where provider-authored credential bytes sit in one
 // account's rotation chain, as a value that only increases as the chain
-// advances (for Claude, the OAuth access token's expiry — fixed TTL, refreshed
+// advances (for Claude, the OAuth access token's expiry: fixed TTL, refreshed
 // only near expiry, so every mint lands strictly further out). ok=false means
 // these bytes carry no ordering signal, which permits any write.
 //
@@ -77,14 +77,14 @@ type SignedOutDetector func(providerName string, data []byte) bool
 type ChainPosition func(providerName string, data []byte) (int64, bool)
 
 // LoginExpiry reports when the provider's own OAuth session for these
-// credential bytes ends, in epoch milliseconds — for Claude, the refresh
+// credential bytes ends, in epoch milliseconds: for Claude, the refresh
 // token's `refreshTokenExpiresAt`. ok=false means the bytes name no deadline,
 // which is UNKNOWN and never "expired".
 //
 // Past that moment the credential is not yet a husk: the file still holds
 // tokens and the provider still reports them, right up until something
 // attempts the refresh that turns it into one. So unlike SignedOutDetector
-// this gates USE, not writes — what may be activated, probed, or refreshed.
+// this gates USE, not writes: what may be activated, probed, or refreshed.
 // Expired bytes must still be preserved into their slot and rolled back
 // correctly, because destroying an account's last credential over a condition
 // a sign-in repairs is the worse failure.
@@ -100,7 +100,7 @@ type TokenFingerprint func(providerName string, data []byte) (string, bool)
 // cannot implement itself without importing a provider package. They are
 // supplied at construction rather than through setters, so a store that
 // silently accepts production-refused bytes cannot be built by forgetting a
-// wiring call — the zero value is that choice made explicit, acceptable only
+// wiring call: the zero value is that choice made explicit, acceptable only
 // for focused tests exercising something other than these rules.
 type Policy struct {
 	SignedOut      SignedOutDetector
@@ -125,6 +125,10 @@ type Credentials struct {
 	// provider package; activation, slot writes, and ephemeral seeding all
 	// consult them through credentialSignedOut and supersededSlotWrite.
 	policy Policy
+	// beforeEphemeralClaimForTest, when a test sets it, runs between a
+	// sweep's read of the entry at entryPath and its claim of the entry's
+	// lease.
+	beforeEphemeralClaimForTest func(entryPath string)
 }
 
 // CredentialSnapshot is one stable read from a provider-native credential
@@ -174,7 +178,7 @@ func NewCredentials(userHome string, policy Policy) (*Credentials, error) {
 // backends are file-backed stand-ins instead of security(1).
 // The agent harness needs this: it boots the real app binary
 // (testing.Testing() is false) against a redirected $HOME, which
-// isolates every file store but NOT the Keychain — active slots'
+// isolates every file store but NOT the Keychain; active slots'
 // service names ignore the home entirely, so a security(1)-backed
 // harness run would read and write the developer's real logins.
 // Harness runs use mock providers only, so no real credential
@@ -384,7 +388,7 @@ func (c *Credentials) ensureAccountDirectory(providerName, accountID string) (st
 // activated from is readable: the canonical native store when active is
 // true, that account's saved slot otherwise.
 //
-// Metadata can outlive its credential — an interrupted registration, a
+// Metadata can outlive its credential: an interrupted registration, a
 // slot lost to an older storage layout, a file removed by hand. Such an
 // account can never be selected, so callers surface it as needing a
 // fresh login rather than letting a switch fail with a raw filesystem
@@ -415,7 +419,7 @@ func (c *Credentials) CredentialPresent(ctx context.Context, providerName, accou
 // login stops being renewable.
 //
 // They travel together because they come from the same bytes and the listing
-// needs both — and on macOS each credential access is a security(1)
+// needs both: and on macOS each credential access is a security(1)
 // subprocess, so asking twice would double the cost of opening the account
 // picker for no extra information.
 type CredentialState struct {
@@ -425,7 +429,7 @@ type CredentialState struct {
 	Usable bool
 	// LoginExpiresAt is when that login stops working, in epoch milliseconds,
 	// or 0 when the bytes name no deadline. It is reported whether or
-	// not the account is usable — an expired account's card exists to say WHEN
+	// not the account is usable: an expired account's card exists to say WHEN
 	// it expired.
 	LoginExpiresAt int64
 }
@@ -488,7 +492,7 @@ func (c *Credentials) ReadCredentialSnapshot(
 }
 
 // ReadCredentialAtHome reads the credential a provider process would
-// authenticate with when its config home is pinned to home — the ephemeral
+// authenticate with when its config home is pinned to home: the ephemeral
 // homes used for logins and for probing a saved account.
 //
 // Read-only, and it is the read half of the rotation watch: a probe has to be
@@ -534,7 +538,7 @@ func (c *Credentials) credentialLocation(
 }
 
 // writeCredentialAt is the ONE place opaque credential bytes become durable,
-// and therefore the one place the sign-out refusal lives — and the one place
+// and therefore the one place the sign-out refusal lives: and the one place
 // that can see a slot being moved backwards along its rotation chain.
 func (c *Credentials) writeCredentialAt(
 	providerName string,
@@ -555,14 +559,14 @@ func (c *Credentials) writeCredentialAt(
 }
 
 // noteSupersededSlotWrite records that home already holds a credential from
-// FURTHER ALONG this account's rotation chain than data — a caller that
+// FURTHER ALONG this account's rotation chain than data: a caller that
 // believed it held newer bytes than it did, which is either a rotation being
 // resurrected or a credential landing in the wrong slot.
 //
 // It OBSERVES; it does not refuse. Refusing was tried and is worse than the
 // disease. A slot is only ever written from a path that has just read the
 // live credential, so a genuine resurrection has no remaining source once
-// rollback stopped rewinding bytes (see rollback.go) — while a wrong verdict
+// rollback stopped rewinding bytes (see rollback.go): while a wrong verdict
 // here is unrecoverable in both directions. It would drop a real rotation,
 // and because the refusal cannot lower a slot's position either, one bad
 // value (a credential minted under a skewed clock, a foreign shape with a

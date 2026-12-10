@@ -7,5 +7,5 @@ Prime CPU sampling once before periodic reads because the library keeps
 process-global delta state. Preserve the selected memory-used convention on the
 wire. Return sampling errors instead of partial silent values.
 
-Tests replace the package read functions; do not depend on the developer
+Tests pass fake reads to `sample`; do not depend on the developer
 machine's load or memory.

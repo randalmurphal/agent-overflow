@@ -12,13 +12,13 @@ func (c Channel) String() string { return string(c) }
 //
 // ChatBarNewThreadDefaults carries the seed a "+ New" composer shows
 // before any thread row exists, together with the project whose draft
-// placeholders adopt it — which is the same set the writing client
+// placeholders adopt it: which is the same set the writing client
 // applies it to, so its own echo is a repeat of what it already did.
 const (
 	ChatBarNewThreadDefaults Channel = "chatbar:new-thread-defaults"
 )
 
-// devserver:* — this backend's dev-server list: which loopback ports are
+// devserver:* carries this backend's dev-server list: which loopback ports are
 // serving pages, which thread owns each, and which of them a preview URL
 // can be minted for. Per-backend and whole-state, so the newest frame is
 // the only one worth having.
@@ -26,7 +26,7 @@ const (
 	DevServerList Channel = "devserver:list"
 )
 
-// draft:* — one frame per persisted composer-draft write, naming the thread
+// draft:* carries one frame per persisted composer-draft write, naming the thread
 // and the screen that wrote it. Carries no draft TEXT: receivers re-read
 // through GetDraft, which takes `threads:operate` for the disclosure reason
 // (in-progress user-typed work) and is the same grant the registry gates
@@ -35,13 +35,13 @@ const (
 	DraftUpdated Channel = "draft:updated"
 )
 
-// git:* — per-workspace git status streams, keyed by canonical absolute
+// git:* carries per-workspace git status streams, keyed by canonical absolute
 // workspace path.
 const (
 	GitStatus Channel = "git:status"
 )
 
-// harness:* — the agent test harness's own progress channels. Note the
+// harness:* carries the agent test harness's own progress channels. Note the
 // harness ALSO publishes onto arbitrary caller-named channels through an
 // explicit Channel(...) conversion at the call site; a name that matches
 // a registered channel inherits that row's audience (the harness is the
@@ -55,14 +55,14 @@ const (
 	HarnessUIQuery Channel = "harness:ui-query"
 )
 
-// highlight:* — syntax spans pushed for streaming code blocks and
+// highlight:* carries syntax spans pushed for streaming code blocks and
 // persisted diffs.
 const (
 	HighlightDiffSeed Channel = "highlight:diff_seed"
 	HighlightLive     Channel = "highlight:live"
 )
 
-// keybindings:* — a payload-less refetch nudge fired after the user
+// keybindings:* carries a payload-less refetch nudge fired after the user
 // keybindings file is rewritten or reset. No bindings ride it: every
 // receiver re-reads through GetKeybindings, which is also where the
 // user-file read error the result carries comes from.
@@ -70,13 +70,13 @@ const (
 	KeybindingsUpdated Channel = "keybindings:updated"
 )
 
-// mcp:* — MCP server status and OAuth completion.
+// mcp:* carries MCP server status and OAuth completion.
 const (
 	MCPOAuthCompleted Channel = "mcp:oauth-completed"
 	MCPStatus         Channel = "mcp:status"
 )
 
-// notification:* — the OS-notification pipe between this backend and a
+// notification:* carries the OS-notification pipe between this backend and a
 // host-side presenter (the Windows launcher). Both spellings are also
 // exported from internal/notify as plain strings, defined AS these
 // constants, because the launcher subscribes by string.
@@ -84,15 +84,15 @@ const (
 	NotificationActivated Channel = "notification:activated"
 	NotificationSend      Channel = "notification:send"
 	// NotificationSound is the cue that accompanies a notification the host
-	// already decided to raise. It carries no thread, title or text — only
-	// which cue to play — and it exists because the desktop presenter is
+	// already decided to raise. It carries no thread, title or text (only
+	// which cue to play) and it exists because the desktop presenter is
 	// in-process on macOS and Linux, so `notification:send` does not reach a
 	// client there. Emitting it after the gate is what keeps the sound
 	// decision from becoming a second one.
 	NotificationSound Channel = "notification:sound"
 )
 
-// power:* — host power-management directives. Like updater:install and
+// power:* carries host power-management directives. Like updater:install and
 // webview:trim these are imperative commands the Windows launcher acts
 // on, not notifications. PowerKeepAwake carries the LEVEL the OS sleep
 // inhibitor should sit at ("off" | "system" | "display"), not an edge:
@@ -102,7 +102,7 @@ const (
 	PowerKeepAwake Channel = "power:keepawake"
 )
 
-// pr:* — pull-request detail and review-thread pushes, the head
+// pr:* carries pull-request detail and review-thread pushes, the head
 // pipeline's job rows, and followed job logs.
 const (
 	PRUpdated   Channel = "pr:updated"
@@ -110,26 +110,26 @@ const (
 	PRCILog     Channel = "pr:ci_log"
 )
 
-// pulls:* — the Pull requests page's list of every forge project's open
+// pulls:* carries the Pull requests page's list of every forge project's open
 // PRs, one frame per change of the list pump's snapshot.
 const (
 	PullsUpdated Channel = "pulls:updated"
 )
 
-// ci:* — a pipeline pump's pipeline, keyed by repository and pipeline id
+// ci:* carries a pipeline pump's pipeline, keyed by repository and pipeline id
 // (the Pipelines tab); its followed logs ride pr:ci_log.
 const (
 	PipelineUpdated Channel = "ci:pipeline_updated"
 )
 
-// project:* — one frame per project row a persisted write moved, carrying
+// project:* carries one frame per project row a persisted write moved, carrying
 // the row and what the receiver must do with it. Same vocabulary and same
 // rules as thread:updated (triage.ProjectUpdateEvent).
 const (
 	ProjectUpdated Channel = "project:updated"
 )
 
-// provider:* — everything a provider session produces: the transcript
+// provider:* carries everything a provider session produces: the transcript
 // stream, turn lifecycle, approvals, queue state, account identity.
 const (
 	ProviderAccount                Channel = "provider:account"
@@ -168,7 +168,7 @@ const (
 	ProviderUserInput              Channel = "provider:user_input"
 )
 
-// browser:* — managed browser artifact install progress, the live in-app
+// browser:* carries managed browser artifact install progress, the live in-app
 // companion surface, and the embedded-pane host directive.
 //
 // BrowserHost is the odd one out: like updater:install and webview:trim it
@@ -182,21 +182,21 @@ const (
 	BrowserHost           Channel = "browser:host"
 )
 
-// backend:* — the set of OTHER machines this installation drives.
+// backend:* carries the set of OTHER machines this installation drives.
 //
 // BackendAttach is how one attach ended. The RPC that starts a pairing
 // returns the verification number immediately and cannot wait for the
 // owner of the far machine to match it: that window is ten minutes. This
 // channel is the other half, and carries at most one frame per attach.
 //
-// BackendSetChanged is every OTHER mutation of that set — a removal (by
+// BackendSetChanged is every OTHER mutation of that set (a removal (by
 // this installation or by the far side ending the session), a rename, a
-// name synchronization, an own-device membership edge — so two pages open
+// name synchronization, an own-device membership edge) so two pages open
 // on this host do not diverge. Its own channel rather than a second
 // meaning on backend:attach: one says how a pairing ceremony ended, the
 // other says the list changed. The frame is
 // internal/attachedbackends.SetChange, whichever desktop emits it, and
-// internal/app's backend_set_change_vocabulary_test.go pins its action and
+// internal/treecheck's backend_set_change_vocabulary_test.go pins its action and
 // reason sets against the frontend mirror. A removal names who ended it:
 // no reason for one this installation made, "ended-by-computer" for the
 // far owner's revocation, which is the one the page explains.
@@ -212,29 +212,29 @@ const (
 	ThreadTransfer Channel = "thread:transfer"
 )
 
-// review:* — a payload-less-per-set refetch nudge for the inline review
+// review:* carries a payload-less-per-set refetch nudge for the inline review
 // comments a thread holds: the proposed-plan set (keyed by plan item) and
 // the diff-review set (keyed by scope + source). No comment bodies ride
-// it — a delete is a DELETE-OR-RESOLVE depending on whether the comment
+// it: a delete is a DELETE-OR-RESOLVE depending on whether the comment
 // was sent, so only a re-read can say what the set now holds.
 const (
 	ReviewCommentsChanged Channel = "review:comments-changed"
 )
 
-// session-import:* — one frame per session an import run finishes, plus
+// session-import:* carries one frame per session an import run finishes, plus
 // exactly one terminal frame. The frames name provider-home file paths,
-// which is why the registry gates the channel on `threads:operate` — the
+// which is why the registry gates the channel on `threads:operate`; the
 // grant ListImportableSessions and ImportSessions already carry.
 const (
 	SessionImportProgress Channel = "session-import:progress"
 )
 
-// service:* — what a supervised serve host says about updating itself.
+// service:* carries what a supervised serve host says about updating itself.
 //
 // update-outcome is the launch half: one frame per boot at most,
 // published the moment the activation gate opens, naming the update this
 // boot is the outcome of. It is what makes "the update succeeded" mean
-// the NEW version answered rather than that the old one stopped — the
+// the NEW version answered rather than that the old one stopped: the
 // client that asked holds the update id and waits for it to come back.
 //
 // update-status is the half BEFORE that: the whole ServiceUpdateStatus
@@ -248,7 +248,7 @@ const (
 	ServiceUpdateStatus  Channel = "service:update-status"
 )
 
-// settings:* — one frame per tier a persisted settings write moved,
+// settings:* carries one frame per tier a persisted settings write moved,
 // carrying the tier and the changed KEY NAMES only. No values ride it:
 // GetSettings projects values per caller (sensitive environment values for
 // everyone, admin-only values for a caller without access:admin), and a
@@ -268,12 +268,12 @@ const (
 	WorkingSpritesChanged Channel = "spinner:changed"
 )
 
-// system:* — host CPU/memory samples for the sidebar footer.
+// system:* carries host CPU/memory samples for the sidebar footer.
 const (
 	SystemStats Channel = "system:stats"
 )
 
-// tracker:* — this computer's issue tracker connections.
+// tracker:* carries this computer's issue tracker connections.
 //
 // TrackerConnectionsUpdated is a payload-less refetch nudge sent after
 // every change the connection list shows: a row, a key file the app made
@@ -306,7 +306,7 @@ const (
 	TrackerTimeEntriesUpdated Channel = "tracker:time_entries_updated"
 )
 
-// activity:* — this computer's activity recorder (internal/activity).
+// activity:* carries this computer's activity recorder (internal/activity).
 //
 // ActivityRecording is activity.Status, the recorder's whole state, sent
 // when its writes start failing and when they write again: since when
@@ -316,13 +316,13 @@ const (
 	ActivityRecording Channel = "activity:recording"
 )
 
-// terminal:* — local PTY session bytes and lifecycle.
+// terminal:* carries local PTY session bytes and lifecycle.
 //
 // TerminalOpened is the other half of TerminalExit: one frame per PTY
 // this backend starts, carrying the same terminal.SessionSummary
 // ListTerminals answers with, so a second client learns a terminal
 // exists rather than dropping its output for an id it never saw. Close
-// needs no channel of its own — closing a session kills the process, so
+// needs no channel of its own: closing a session kills the process, so
 // TerminalExit already carries it.
 //
 // TerminalEndFailed reports that a terminal thread whose last shell
@@ -335,14 +335,14 @@ const (
 	TerminalOutput    Channel = "terminal:output"
 )
 
-// thread-group:* — the sidebar thread group (migration v76). Its own
+// thread-group:* carries the sidebar thread group (migration v76). Its own
 // family rather than a thread:* member because a group is NOT a thread:
 // the frame carries a store.ThreadGroup and an action, and no thread id.
 const (
 	ThreadGroupUpdated Channel = "thread-group:updated"
 )
 
-// thread:* — thread-row state every viewer renders.
+// thread:* carries thread-row state every viewer renders.
 const (
 	ThreadErrorNotice        Channel = "thread:error_notice"
 	ThreadModeChanged        Channel = "thread:mode_changed"
@@ -359,7 +359,7 @@ const (
 	ThreadAgentRowsChanged Channel = "thread:agent_rows_changed"
 )
 
-// updater:* — the self-update lifecycle. Six of these are bridged from
+// updater:* carries the self-update lifecycle. Six of these are bridged from
 // Wails updater event names by internal/appupdate's updaterEventBridge;
 // UpdaterInstall is the imperative directive the Windows launcher acts
 // on, and internal/selfupdate re-exports its spelling as a string.
@@ -376,18 +376,18 @@ const (
 	UpdaterVerifying       Channel = "updater:verifying"
 )
 
-// webview:* — directives to the process that owns the webview. Like
+// webview:* carries directives to the process that owns the webview. Like
 // updater:install these are imperative commands the Windows launcher acts
 // on, not notifications; WebviewTrim asks it to run a memory-reducing GC
 // in the renderer (CDP HeapProfiler.collectGarbage) while the window
-// stays visible — the trigger Blink otherwise only gets from a hidden
+// stays visible; the trigger Blink otherwise only gets from a hidden
 // window or OS memory pressure, neither of which ever fires for an
 // always-visible desktop app.
 const (
 	WebviewTrim Channel = "webview:trim"
 )
 
-// usage:* — per-thread cost refetch nudge fired after a provider figure
+// usage:* carries per-thread cost refetch nudge fired after a provider figure
 // lands. It carries only the thread id: every usage surface refetches
 // through GetUsageStats rather than trusting a pushed number, the same
 // rule provider:turn_completed's refresh bump follows.
@@ -395,12 +395,12 @@ const (
 	UsageThreadCost Channel = "usage:thread_cost"
 )
 
-// user_message:* — timeline truncation directive for fork-and-revert.
+// user_message:* carries timeline truncation directive for fork-and-revert.
 const (
 	UserMessageReverted Channel = "user_message:reverted"
 )
 
-// workflow:* — the workflows engine's run/phase/unit state, plus its
+// workflow:* carries the workflows engine's run/phase/unit state, plus its
 // error toasts.
 const (
 	WorkflowDefinitionsChanged Channel = "workflow:definitions-changed"

@@ -1,7 +1,7 @@
 // harnessMode carries one bit out of the bootstrap manifest: whether the
 // backend on the other end of this WebSocket was booted as the agent test
 // harness or the soak rig (internal/transport/server.go
-// `Bootstrap.Harness`, set by main.go exactly where it registers the
+// `Bootstrap.Harness`, set by internal/boot exactly where it registers the
 // `Harness` RPC receiver).
 //
 // It exists so the frontend harness bridge (stores/harnessBridge.ts) can
@@ -117,7 +117,7 @@ export function setHarnessPageMarkerFromBootstrap(value: unknown): void {
 }
 
 /**
- * Runs `arm` as soon as the session is known to be a harness session —
+ * Runs `arm` as soon as the session is known to be a harness session:
  * immediately when the manifest already resolved, otherwise on the
  * manifest that says so. Returns a canceller for the not-yet-armed case;
  * once armed, the caller owns whatever `arm` installed.

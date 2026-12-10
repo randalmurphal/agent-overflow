@@ -186,8 +186,8 @@ func releaseEphemeralLease(lease *os.File, leasePath string) error {
 
 // sweepableEphemeralHome is the structural guard on recorded paths: the
 // sweep only ever acts on absolute paths whose directory name carries
-// the provider's ephemeral MkdirTemp prefix, so no registry content —
-// corrupt, stale, or hostile — can point the removal or the
+// the provider's ephemeral MkdirTemp prefix, so no registry content
+// (corrupt, stale, or hostile) can point the removal or the
 // Keychain-service hash at the canonical home, a slot, or any other real
 // location.
 func sweepableEphemeralHome(providerName, configHome string) bool {
@@ -220,10 +220,6 @@ func (c *Credentials) SweepEphemeralCredentials(now time.Time, selected map[stri
 	}
 	return results, errors.Join(sweepErrs...)
 }
-
-// beforeEphemeralClaimForTest, when a test sets it, runs between a sweep's
-// read of the entry at entryPath and its claim of the entry's lease.
-var beforeEphemeralClaimForTest func(entryPath string)
 
 func (c *Credentials) sweepEphemeralHomes(providerName string, now time.Time, selectedAccountID string) ([]EphemeralSweepResult, error) {
 	dir, err := c.ephemeralRegistryDir(providerName)
@@ -271,8 +267,8 @@ func (c *Credentials) sweepEphemeralHomes(providerName string, now time.Time, se
 			Action:     "skipped",
 		}
 		leasePath := filepath.Join(dir, ephemeralLeaseFileName(entry.ConfigHome))
-		if beforeEphemeralClaimForTest != nil {
-			beforeEphemeralClaimForTest(entryPath)
+		if c.beforeEphemeralClaimForTest != nil {
+			c.beforeEphemeralClaimForTest(entryPath)
 		}
 		lease, claim, claimErr := claimEphemeralEntry(entryPath, leasePath, entry, now)
 		if claimErr != nil {

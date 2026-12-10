@@ -1312,8 +1312,8 @@ func TestSweepCleansEntriesWithNothingLeftBehind(t *testing.T) {
 }
 
 // The sweep acts only on paths it can prove are ephemeral homes: a
-// registry entry pointing anywhere else — corrupt state, a foreign
-// write — is dropped without touching the target.
+// registry entry pointing anywhere else (corrupt state, a foreign
+// write) is dropped without touching the target.
 func TestSweepRefusesToTouchNonEphemeralPaths(t *testing.T) {
 	credentials := sweepFixture(t)
 	dir, err := credentials.ephemeralRegistryDir("claude")
@@ -1379,14 +1379,13 @@ func TestOverlappingSweepsReportAKeptEntryOnce(t *testing.T) {
 	crashRotatedHomeOf(t, credentials, "codex", []byte("pos:10"), []byte("pos:20"), EphemeralOwner{AccountID: "acct-1"})
 
 	var inner []EphemeralSweepResult
-	beforeEphemeralClaimForTest = func(string) {
-		beforeEphemeralClaimForTest = nil
+	credentials.beforeEphemeralClaimForTest = func(string) {
+		credentials.beforeEphemeralClaimForTest = nil
 		var err error
 		if inner, err = credentials.SweepEphemeralCredentials(time.Now(), nil); err != nil {
 			t.Error(err)
 		}
 	}
-	t.Cleanup(func() { beforeEphemeralClaimForTest = nil })
 	outer, err := credentials.SweepEphemeralCredentials(time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -1437,18 +1436,17 @@ func TestASweepActsOnlyOnTheHomeWhoseLeaseItTook(t *testing.T) {
 		t.Fatal(err)
 	}
 	entryPath := filepath.Join(dir, ephemeralRegistryFileName(crashedPath))
-	beforeEphemeralClaimForTest = func(claimed string) {
+	credentials.beforeEphemeralClaimForTest = func(claimed string) {
 		if claimed != entryPath {
 			return
 		}
-		beforeEphemeralClaimForTest = nil
+		credentials.beforeEphemeralClaimForTest = nil
 		entry := readRegistryEntry(t, dir, crashedPath)
 		entry.ConfigHome = live.Path
 		if err := atomicfile.WriteJSON(entryPath, entry); err != nil {
 			t.Error(err)
 		}
 	}
-	t.Cleanup(func() { beforeEphemeralClaimForTest = nil })
 
 	results, err := credentials.SweepEphemeralCredentials(time.Now(), nil)
 	if err == nil {

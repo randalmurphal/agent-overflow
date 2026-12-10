@@ -50,7 +50,7 @@ const DefaultAddr = "[::1]:6363"
 // value means the operator asked for profiling and isn't getting it,
 // so the caller must surface it.
 func StartIfEnabled() (addr string, stop func(), err error) {
-	return start(os.Getenv(EnvVar), func(network, addr string) (net.Listener, error) {
+	return start(diagenv.Value(EnvVar), func(network, addr string) (net.Listener, error) {
 		return net.Listen(network, addr)
 	})
 }

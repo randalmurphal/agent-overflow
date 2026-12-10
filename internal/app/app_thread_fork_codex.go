@@ -18,15 +18,15 @@ import (
 // to atTurnIndex (or the tail when atTurnIndex == nil). One
 // `thread/fork` with the resolved lastTurnId anchor does the whole cut
 // (Codex >= 0.143); the source thread is untouched. Returns "" (no
-// error) when the kept prefix has no provider-backed turns at all —
+// error) when the kept prefix has no provider-backed turns at all:
 // the fork then starts a fresh provider thread on its first send, the
 // same contract as resolveMessageForkResumeState's turn-0 branch.
 //
 // atTurnIndex == nil mid-turn is the tail fork's mid-turn shape and
 // needs no special case: `thread/fork` with no lastTurnId is what codex
 // documents for "snapshot as if interrupted" (0.147.0). An ANCHORED
-// mid-turn fork must stay strictly below the in-flight turn — codex
-// REJECTS a lastTurnId naming an in-progress turn — which both callers'
+// mid-turn fork must stay strictly below the in-flight turn (codex
+// REJECTS a lastTurnId naming an in-progress turn) which both callers'
 // cuts already guarantee (ForkThread normalizes such an anchor to a tail
 // fork; the message path anchors at `anchor.TurnIndex - 1`). The
 // assertion below is what catches a future caller that stops doing it:
@@ -78,12 +78,12 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, atTurnIn
 // that keeps turns <= lastKeptTurnIndex: the provider turn id of the
 // LATEST provider-backed turn at or before that index. Walking down
 // (instead of taking lastKeptTurnIndex verbatim) skips AO turn indexes
-// that never became provider turns — failed sends that errored before
+// that never became provider turns: failed sends that errored before
 // the wire, and any turn whose row predates provider-id stamping.
 //
 // (found=false, err=nil) means the kept prefix holds no provider-backed
 // turns at all; the caller starts a fresh provider thread. That answer
-// is only trusted when the ITEMS agree — a prefix that carries
+// is only trusted when the ITEMS agree: a prefix that carries
 // provider-confirmed user messages but no provider turn ids is a
 // legacy-data hole (a fork made before forks carried turn rows), and
 // silently discarding its provider history would be worse than failing.
@@ -95,15 +95,22 @@ func (a *App) resolveCodexForkAnchor(ctx context.Context, threadID string, lastK
 	)
 }
 
-// codexForkTimeout bounds one `thread/fork`: the app-server spawn, its
+// defaultCodexForkTimeout bounds one `thread/fork`: the app-server spawn, its
 // initialize, the cut and the anchored cut's tail read. The whole fork runs
 // under the SOURCE thread's action lock, so an app-server that accepts the
 // connection and never answers would otherwise wedge that thread for as
 // long as the process lives. It sits well above a cold spawn and well below
-// any wait a person would accept on a thread they can no longer use. A var
-// so tests can drive the timeout path without sleeping; never reassigned in
-// production code.
-var codexForkTimeout = 60 * time.Second
+// any wait a person would accept on a thread they can no longer use.
+const defaultCodexForkTimeout = 60 * time.Second
+
+// codexForkTimeout is defaultCodexForkTimeout unless a test set
+// codexForkTimeoutForTest to drive the timeout path without sleeping.
+func (a *App) codexForkTimeout() time.Duration {
+	if a.codexForkTimeoutForTest > 0 {
+		return a.codexForkTimeoutForTest
+	}
+	return defaultCodexForkTimeout
+}
 
 // forkCodexThreadAt issues `thread/fork` (cut at lastTurnID, or full
 // history when "") over a throwaway app-server that loads no thread. Never
@@ -125,7 +132,7 @@ func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, lastTu
 	if err != nil {
 		return "", err
 	}
-	cut, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexForkTimeout)
+	cut, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.codexForkTimeout())
 	defer cancel()
 	return codex.ForkThread(cut, codex.ForkSpec{
 		Binary:          a.providerBinaryPath(source.Provider),
@@ -153,8 +160,8 @@ func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, lastTu
 // The distinction only exists on the throwaway branch, and it is the whole
 // point of the hook: `thread/resume` LOADS the thread, and a loaded thread's
 // idle hook drains its provider-side queue. Work that must happen before a
-// queued row can dispatch — the rollback's purge of rows the user just removed
-// — has to run on this side of the resume, not as fn's first statement. On the
+// queued row can dispatch (the rollback's purge of rows the user just removed)
+// has to run on this side of the resume, not as fn's first statement. On the
 // LIVE branch there is no resume to be ahead of, so prepare simply runs first;
 // the thread has been loaded for as long as the session has existed and the
 // purge is racing the idle hook either way.

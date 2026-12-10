@@ -2,10 +2,10 @@
 // certificate and proxy variables, and merges the result into the running
 // process's environment.
 //
-// Why: when this binary is launched outside an interactive terminal —
-// e.g. the WSL-side backend spawned by `wsl.exe -d <distro> -- <bin>`,
-// a macOS .app double-clicked from Finder, or a Linux desktop entry —
-// the inherited PATH is the minimal default the OS hands out, not the
+// Why: when this binary is launched outside an interactive terminal
+// (the WSL-side backend spawned by `wsl.exe -d <distro> -- <bin>`, a
+// macOS .app double-clicked from Finder, or a Linux desktop entry), the
+// inherited PATH is the minimal default the OS hands out, not the
 // PATH the user's shell builds via .profile / .bashrc / .zshrc. As a
 // result, exec.LookPath misses everything installed via nvm, asdf,
 // volta, ~/.local/bin, ~/.npm-global/bin, and so on.
@@ -29,9 +29,20 @@ package shellenv
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
 	"sync"
 	"time"
 )
+
+// UserShell is the shell a terminal or a composer command runs under: the
+// person's $SHELL, or /bin/sh when the environment names none.
+func UserShell() string {
+	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+		return shell
+	}
+	return "/bin/sh"
+}
 
 // probeTimeout caps the shell probe. Bash startup with nvm / asdf
 // sourced is typically 100-300 ms; 5 s leaves room for slow disks and
@@ -51,7 +62,7 @@ const RefreshTimeout = 3 * (probeTimeout + probeDrainGrace)
 // os.Getenv("PATH"), imports the certificate and proxy variables the
 // process lacks, and adds loopback to NO_PROXY when a proxy is set. It is a no-op on Windows (the Windows .exe
 // launcher in cmd/agent-overflow-windows never spawns provider
-// children — providers run inside the WSL Linux backend, where this
+// children: providers run inside the WSL Linux backend, where this
 // package is doSync()'d on startup).
 //
 // Best-effort: any failure (no shell, shell exited non-zero, sentinel

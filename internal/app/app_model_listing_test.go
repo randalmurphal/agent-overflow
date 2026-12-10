@@ -225,14 +225,11 @@ func TestGetModelsForProviderBeforeAnyAnswerListsTheShippedCatalog(t *testing.T)
 
 // A startup Claude probe that fails is retried until one succeeds, and the
 // model list that success reports reaches the served catalog. Not parallel:
-// it shortens a package-level backoff and resets process-wide caches.
+// it resets process-wide caches.
 func TestStartupClaudeProbeRetriesUntilTheModelListArrives(t *testing.T) {
 	resetClaudeProbeCacheForTest(t)
-	previous := claudeStartupProbeBackoff
-	claudeStartupProbeBackoff = []time.Duration{10 * time.Millisecond}
-	t.Cleanup(func() { claudeStartupProbeBackoff = previous })
-
 	app := newTestAppWithStore(t)
+	app.claudeStartupProbeBackoffForTest = []time.Duration{10 * time.Millisecond}
 	// A failed attempt must not emit provider:status: the frontend drops its
 	// cached model list on every provider-wide status frame, so a retry
 	// that emitted would blank the picker on each tick.
@@ -280,11 +277,8 @@ func TestStartupClaudeProbeRetriesUntilTheModelListArrives(t *testing.T) {
 // With no binary installed the loop spawns nothing and still exits on cancel.
 func TestStartupClaudeProbeRetryWaitsForAnInstalledBinary(t *testing.T) {
 	resetClaudeProbeCacheForTest(t)
-	previous := claudeStartupProbeBackoff
-	claudeStartupProbeBackoff = []time.Duration{5 * time.Millisecond}
-	t.Cleanup(func() { claudeStartupProbeBackoff = previous })
-
 	app := newTestAppWithStore(t)
+	app.claudeStartupProbeBackoffForTest = []time.Duration{5 * time.Millisecond}
 	if _, err := app.settings.Update(map[string]any{"claudeBinaryPath": filepath.Join(t.TempDir(), "missing")}); err != nil {
 		t.Fatalf("set claude binary: %v", err)
 	}

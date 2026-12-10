@@ -37,7 +37,7 @@ type QueuedItem = flushqueue.QueuedItem
 // QueueStateChangedEvent is the payload of `provider:queue_state_changed`,
 // emitted whenever the per-thread queue mutates (register / drained /
 // dropped via session teardown). Carrying the full
-// post-mutation snapshot — rather than a delta — lets the frontend
+// post-mutation snapshot (rather than a delta) lets the frontend
 // reconcile state without keeping its own ordering log; the SvelteMap
 // store assigns the `Items` slice to its per-thread entry and the
 // reactive bindings update.
@@ -957,7 +957,7 @@ type flushQueuePayload = flushqueue.Payload
 // noteFlushDispatchItemSettled drops one item from the in-flight remainder.
 // Called once its `queue_flushed` is about to be emitted (Zone 2 takes over)
 // or once a failure has put it back on the triage queue (Zone 1 takes it
-// back) — never in between, so no snapshot can miss it and none can show it
+// back): never in between, so no snapshot can miss it and none can show it
 // twice.
 func (a *App) noteFlushDispatchItemSettled(threadID, itemID string) {
 	if itemID == "" {
@@ -998,7 +998,7 @@ func (a *App) noteFlushDispatchGroupSettled(threadID string, group []triage.Queu
 
 // pendingFlushDispatchItemsLocked lists every queued message the App layer is
 // holding for a thread: the remainder of the batch being dispatched, then
-// the batches still waiting for the worker. Current generation only — a
+// the batches still waiting for the worker. Current generation only: a
 // rollback's discarded batches are not queued for anyone.
 func (a *App) pendingFlushDispatchItemsLocked(threadID string) []triage.QueuedFlushItem {
 	generation := a.currentFlushDispatchGeneration(threadID)
@@ -1023,8 +1023,8 @@ func (a *App) pendingFlushDispatchItems(threadID string) []triage.QueuedFlushIte
 
 // queueSnapshotForThread is the ONE queue snapshot every wire surface
 // publishes. A queued message is somewhere in the handoff chain at all
-// times — triage queue → triage claim → App dispatch batch → in-flight
-// item — and this reads the whole chain, oldest first, so no point in the
+// times (triage queue → triage claim → App dispatch batch → in-flight
+// item) and this reads the whole chain, oldest first, so no point in the
 // chain can publish a snapshot that omits a message the user is still
 // waiting on. The overlap between the App's batch and triage's claim (the
 // instant the dispatcher is invoked, when both hold it) dedupes by id.
@@ -1080,7 +1080,7 @@ func (a *App) queueSnapshotForThreadLocked(threadID string) []QueuedItem {
 // exactly one provider message. Codex and claude-tui take one group per item;
 // headless Claude takes the whole drain as one group, because its own command
 // queue merges a multi-message boundary drain into one transcript entry under
-// the LAST uuid — see flushDispatchJoinsMessages and claude-wire.md
+// the LAST uuid: see flushDispatchJoinsMessages and claude-wire.md
 // §Queued-message consumption.
 //
 // Per-group flow:
@@ -1093,7 +1093,7 @@ func (a *App) queueSnapshotForThreadLocked(threadID string) []QueuedItem {
 //     attachment list, one meta carrying every member's send id
 //     (joinFlushMembers). A single-member group joins to itself.
 //  3. Allocate a stable AO identity independently of its turn placement.
-//  4. Register the pending-send marker — provider-specific:
+//  4. Register the pending-send marker; provider-specific:
 //     - Claude with active turn: EAGER persist. The user_text row is
 //     persisted immediately at the active turn's index so it appears
 //     in the timeline at the point it was dispatched (before any
@@ -1190,8 +1190,8 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 				return
 			}
 			// The FAILING group requeues too, ahead of the unattempted
-			// tail — dropping it would leave the message in no state at
-			// all (round-13, CT13-1/C13-2). Its StaleUserItemID reflects
+			// tail: dropping it would leave the message in no state at
+			// all. Its StaleUserItemID reflects
 			// how far dispatch got: the original marker when cleanup
 			// never ran or failed, cleared once cleanup succeeded, the
 			// fresh row id once a quiet persist landed.
@@ -1533,9 +1533,9 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 }
 
 // dispatchFlushGroup dispatches one group as a single provider message. On
-// error the returned requeue value is the group to re-register in order
-// (round-13, CT13-1): copies of the input whose StaleUserItemID tracks the
-// durable state left behind — unchanged until the stale-row cleanup runs,
+// error the returned requeue value is the group to re-register in order:
+// copies of the input whose StaleUserItemID tracks the
+// durable state left behind; unchanged until the stale-row cleanup runs,
 // cleared once cleanup succeeds, and, on the FIRST member only, pointing at
 // the fresh quiet row once an eager persist lands (the group persists one row,
 // so one member owns the obligation to clean it up before persisting again).
@@ -1690,8 +1690,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	// Mint the queued message's wire id for Claude-family sessions, like
 	// app_send.go does for direct sends: Claude honors a client-supplied
 	// top-level uuid on QUEUED stdin messages too and echoes it verbatim
-	// at turn pickup (verified 2.1.202, spike 2026-07-09 — claude-wire.md
-	// §Outbound user message), and claudetui.Send uses a supplied
+	// at turn pickup (verified on 2.1.202; claude-wire.md §Outbound user
+	// message), and claudetui.Send uses a supplied
 	// UserMessageUUID for its reconstructed echo. Registering the pending
 	// send with this id makes the echo match identity-keyed, closing the
 	// injected-envelope-during-queue-wait mispair (the entry waits in the
@@ -1704,11 +1704,11 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	// Codex assigns its own item ids, so it names the message the other way
 	// round: AO passes the row id as `clientUserMessageId` on `turn/steer`
 	// (and on the fresh-turn fallback below), and the dispatched
-	// `userMessage` echoes it back as `clientId`. Both halves — the stamp on
-	// the wire and the ByClientID registration — are one decision: an entry
+	// `userMessage` echoes it back as `clientId`. Both halves (the stamp on
+	// the wire and the ByClientID registration) are one decision: an entry
 	// registered by client id is invisible to an id-less echo, so a codex
-	// send that stamps but registers FIFO (or the reverse) reintroduces the
-	// 2026-08-24 mispop.
+	// send that stamps but registers FIFO (or the reverse) pops the wrong
+	// pending entry.
 	var sendUUID string
 	if sess.Codex == nil {
 		sendUUID = uuid.NewString()
@@ -1717,14 +1717,14 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if len(staleRows) > 0 {
 		// A previous dispatch of this message left a quiet row whose
 		// session-death cleanup failed (see QueuedFlushItem doc). Retry
-		// it here — AFTER every failure-prone resolution step above, so
+		// it here (AFTER every failure-prone resolution step above, so
 		// an envelope/thread/session/placement error aborts the group
 		// while the stale row (the message's only durable copy) is
-		// still intact for the next retry (round-12, D12-1) — and
+		// still intact for the next retry) and
 		// BEFORE nextFlushUserItemID, which allocates against the
 		// turn's persisted rows. On cleanup failure, abort the group:
 		// persisting a fresh row over the stale one would show the
-		// message twice (round-11, R11-1). The remaining loss windows
+		// message twice. The remaining loss windows
 		// (allocation, persist, send) are the same ones a first
 		// dispatch of any message already has.
 		//
@@ -1739,8 +1739,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			// If this retry has no durable flush_queue_items row (e.g. a
 			// cancelled direct send requeued after a refused draft write),
 			// atomically retire StaleUserItemID and insert the replacement
-			// flush_queue_items row in one SQLite transaction — for BOTH
-			// deferred and eagerPersist dispatches — so neither a failed eager
+			// flush_queue_items row in one SQLite transaction (for BOTH
+			// deferred and eagerPersist dispatches) so neither a failed eager
 			// quiet-row insert nor a pre-write shutdown can leave zero durable
 			// copies (and settleFlushGroup retires the queue row on delivery).
 			var (
@@ -1833,7 +1833,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 		})
 	}
 
-	// The identity this dispatch will be recognised by — wire stamp and
+	// The identity this dispatch will be recognised by: wire stamp and
 	// registry expectation derived together (providerSendIdentity), so
 	// the two cannot drift.
 	clientUserMessageID, sendExpect := providerSendIdentity(sess, userItem.ID, userItem.Meta, sendUUID)
@@ -1879,8 +1879,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 
 	if eagerPersist {
 		// Emit queue_flushed so the frontend creates the Zone 2 entry
-		// (queued marker above the composer). Persist the row quietly —
-		// no provider:item_event — so the item reserves its timeline
+		// (queued marker above the composer). Persist the row quietly
+		// (no provider:item_event) so the item reserves its timeline
 		// position in SQLite but stays as a queued marker in the UI
 		// until the provider echo confirms it entered context.
 		if persistErr := a.triageRouter().PersistAndRegisterPendingQuietFlushSendWithExpectation(
@@ -1935,7 +1935,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 			return flushedItems, eagerPersist, nil, sess.Token, nil
 		}
-		// A turn IS running and simply cannot take input — Codex is running a
+		// A turn IS running and simply cannot take input: Codex is running a
 		// review or a compaction (codex.ErrTurnNotSteerable). Nothing is sent:
 		// re-dispatching as a fresh `turn/start` would interleave the user's
 		// message with the running review, and `thread/queue/add` is not an
@@ -2008,8 +2008,8 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 				if sess.Codex != nil && codex.IsAmbiguousTurnStart(sendErr) {
 					// Same ambiguity as the steer timeout above: the
 					// turn/start was written and the echo may already be
-					// coming. A requeue would double-send (round-14,
-					// D14-2) — leave the pending entry for the echo.
+					// coming. A requeue would double-send: leave the
+					// pending entry for the echo.
 					log.Printf("flush dispatch: thread=%s items=[%s]: codex turn/start ACK wait ended after write (%v); leaving pending confirmation for provider echo", threadID, flushGroupIDs(group), sendErr)
 					a.applyJoinedPlanAcceptance(threadID, userItem, members, claims)
 					return retargetFlushedItems(flushedItems, userItem.ID), eagerPersist, nil, sess.Token, nil
@@ -2091,7 +2091,7 @@ func (a *App) cleanupStaleFlushRows(threadID string, userItemIDs []string) error
 // `thread/queue/*`: that queue dispatches on ITS clock, which means AO's
 // queue and the provider's would both own the same message. Claude needs no
 // second call: sess.Send writes the user envelope to stdin, which IS the
-// steer — the CLI's queue processor drains it into the running turn at
+// steer; the CLI's queue processor drains it into the running turn at
 // the next API iteration (query.ts:1547) whenever that turn still has
 // tool iterations left, and otherwise runs it as the next turn. The
 // message is never dropped in either case. See app_steer.go's doc for
@@ -2102,7 +2102,7 @@ func (a *App) cleanupStaleFlushRows(threadID string, userItemIDs []string) error
 //
 //  1. **Local-side race**: codex.Session's local activeTurnID is
 //     empty when Steer enters. Returns the typed sentinel
-//     codex.ErrNoActiveTurn — caught by errors.Is.
+//     codex.ErrNoActiveTurn: caught by errors.Is.
 //  2. **Wire-side race**: the local activeTurnID was non-empty (so
 //     Steer dispatched), but the upstream app-server had already
 //     ended the turn. The wire reply carries the upstream's
@@ -2195,7 +2195,7 @@ type injectedQueueOptions struct {
 	// App-injected wake text is prose even when its first word starts with `/`.
 	expandComposerCommands bool
 	// preserveDraft keeps the thread's durable composer draft. Clearing it
-	// would destroy text the user typed and has not sent — a silent data loss
+	// would destroy text the user typed and has not sent: a silent data loss
 	// the user could not have anticipated from a run finishing in the
 	// background.
 	preserveDraft bool
@@ -2248,8 +2248,8 @@ type injectedQueueOptions struct {
 }
 
 // dropDurableFlushQueue deletes every durable queue row of a thread. Its
-// callers are the WHOLESALE DROPS — a teardown whose triage cleanup discards
-// the in-memory queue without restoring it, and the Codex rollback purge —
+// callers are the WHOLESALE DROPS (a teardown whose triage cleanup discards
+// the in-memory queue without restoring it, and the Codex rollback purge)
 // where a surviving row would resurrect at the next boot the very messages
 // the user's Stop or revert threw away.
 //
@@ -2296,7 +2296,7 @@ func (a *App) registerQueueItem(
 		return QueuedItem{}, fmt.Errorf("register queue item: empty thread id")
 	}
 	// Resource caps. The queue lives in router memory until it is
-	// handed to the dispatch worker or the session is torn down —
+	// handed to the dispatch worker or the session is torn down:
 	// without a length cap a misbehaving client (or a bug that
 	// registers in a loop) wedges the backend by appending forever.
 	// The per-message byte cap protects against an unbounded payload
@@ -2328,7 +2328,7 @@ func (a *App) registerQueueItem(
 		var cancelLock context.CancelFunc
 		if injected.allowDuringShutdown {
 			if a.shuttingDown.Load() {
-				lockCtx, cancelLock = context.WithTimeout(lockCtx, sessionShutdownTimeout)
+				lockCtx, cancelLock = context.WithTimeout(lockCtx, a.sessionShutdownTimeout())
 			} else {
 				lockCtx = a.flushDispatchCancelContext()
 			}
@@ -2455,7 +2455,7 @@ func (a *App) registerQueueItem(
 
 	// DURABLE FIRST, then memory. The composer clears the moment this
 	// returns, so between the register and the provider write the queue row
-	// is the message's only copy — and it lived in process memory, which a
+	// is the message's only copy: and it lived in process memory, which a
 	// crash or an ungraceful restart threw away with no trace on screen that
 	// a message had ever existed. Writing it first means the failure mode is
 	// a visible refusal to queue rather than a message that quietly is not
@@ -2522,7 +2522,7 @@ func (a *App) registerQueueItem(
 
 // removeQueuedItem takes one still-queued message back out of a thread's
 // queue by its send id, durable row and in-memory entry together. It is the
-// withdrawal path for a message the app itself queued on someone's behalf —
+// withdrawal path for a message the app itself queued on someone's behalf:
 // an agent request cancelled before the target's turn boundary drained it.
 //
 // The message's durable row is the authority: deleting it withdraws the
@@ -2635,7 +2635,7 @@ func (a *App) GetQueueState(threadID string) ([]QueuedItem, error) {
 // emitQueueStateChanged emits the post-mutation queue snapshot on
 // `provider:queue_state_changed`. Always re-reads the whole handoff
 // chain (`queueSnapshotForThread`) so the wire payload is
-// authoritative — observers don't have to combine deltas to get
+// authoritative: observers don't have to combine deltas to get
 // state, and a snapshot raised while another message is mid-dispatch
 // cannot tell them to drop it.
 func (a *App) emitQueueStateChanged(threadID string) {

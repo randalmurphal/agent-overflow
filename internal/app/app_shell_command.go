@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/shellenv"
 	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
@@ -211,7 +212,7 @@ func (a *App) RunThreadShellCommand(ctx context.Context, threadID string, reques
 	}
 	state, err := a.shellCommands.Start(shellrun.Request{
 		ThreadID: threadID, RunID: request.RunID, Command: request.Command,
-		Dir: thread.WorkspacePath, Shell: userShell(), Env: userShellEnvironment(),
+		Dir: thread.WorkspacePath, Shell: shellenv.UserShell(), Env: userShellEnvironment(),
 	})
 	if err != nil {
 		return ShellCommandRun{}, err
@@ -368,15 +369,6 @@ func userShellPromptBlock(providerName string, record store.Attachment, absolute
 		return codex.FormatUserShellCommand(command), nil
 	}
 	return claude.FormatUserShellCommand(command), nil
-}
-
-// userShell is the shell a composer command runs under: the person's login
-// shell, or /bin/sh when the environment names none.
-func userShell() string {
-	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
-		return shell
-	}
-	return "/bin/sh"
 }
 
 // userShellEnvironment is the app's own environment, which already carries the

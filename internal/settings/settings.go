@@ -734,7 +734,7 @@ var DefaultSettings = Settings{
 	WorktreeBranchPrefix:   "ao-",
 	PaneDensity:            "compact",
 	// Collapsed keeps long tool/thinking runs out of the way until the
-	// user opens them (default flipped 2026-08-30).
+	// user opens them.
 	ActivityRunDefault:    "collapsed",
 	ActivityRunWindowRows: DefaultActivityRunWindowRows,
 	// Not zero-valued: AO always exports a ceiling (claudesession.go), so
@@ -748,7 +748,7 @@ var DefaultSettings = Settings{
 	TextGenerationModel:           "",
 	TextGenerationReasoningEffort: "low",
 	CommitMessageStyle:            "conventional",
-	// Both providers ship a 90% default — aggressive enough that the
+	// Both providers ship a 90% default: aggressive enough that the
 	// user notices auto-compact when it triggers, conservative enough
 	// to leave headroom for the final response. The percent applies to
 	// whichever tier matches the live context window.
@@ -905,7 +905,7 @@ func (s Settings) AutoCompactPercents(provider string) (standard, extended int) 
 }
 
 // Service manages reading and writing settings across their three homes:
-// settings.json for the host tier, and — once AttachTierStore has wired one —
+// settings.json for the host tier, and (once AttachTierStore has wired one)
 // the `ui_state` table for the user and device tiers. See residency.go.
 type Service struct {
 	path string
@@ -929,8 +929,8 @@ type Service struct {
 	promptLoad promptLoad
 	// store and backendBucket are the user/device residency, nil and empty
 	// until AttachTierStore runs. A store-less service keeps every tier in
-	// the file — the pre-phase-4 behaviour the pre-database boot readers in
-	// main.go and main_desktop.go depend on.
+	// the file: the pre-phase-4 behaviour the pre-database boot readers in
+	// internal/boot depend on.
 	store         TierStore
 	backendBucket string
 	// retieredBuckets and retieredSettled bound the one-shot promotion of a
@@ -982,14 +982,14 @@ func (s *Service) Path() string {
 // gone from the struct, so unmarshalling drops it, and it is listed in
 // retiredSettingsFieldNames so unknownFields does not republish it
 // either. That is the right posture for a field nobody should keep
-// writing — and it leaves exactly one legitimate reader, the ONE-TIME
+// writing; and it leaves exactly one legitimate reader, the ONE-TIME
 // migration that moves the old value to wherever it now lives (today:
 // "theme" → <configDir>/themes/appearance.json, per
 // docs/architecture/theme-system.md §6.2).
 //
 // Reads the file rather than the cache on purpose: the cache is typed,
-// so it cannot hold a field the type no longer has. Every failure —
-// absent file, unparseable JSON, absent key, non-string value — answers
+// so it cannot hold a field the type no longer has. Every failure
+// (absent file, unparseable JSON, absent key, non-string value) answers
 // "" and the caller falls through to its own default.
 func (s *Service) RetiredString(field string) string {
 	data, err := os.ReadFile(s.path)
@@ -1058,8 +1058,8 @@ func (s *Service) cacheFreshLocked(settingsState fileState) bool {
 // doing `GetSettings -> mutate one field -> Update(full struct)` would
 // persist the redaction GetSettings returned and destroy every sensitive
 // value. They are mutated through the dedicated helpers instead. This
-// guard keeps a future caller — including a refactor or remote loopback
-// path — from regressing the contract.
+// guard keeps a future caller (including a refactor or remote loopback
+// path) from regressing the contract.
 func (s *Service) Update(patch map[string]any) (Settings, error) {
 	return s.update("", DeviceDesktop, patch)
 }
@@ -1142,7 +1142,7 @@ func (s *Service) SetWorkflowPaused(paused bool) (Settings, error) {
 // AddRecentWorkspace pushes a workspace path to the front of the BACKEND's
 // own recent list, deduplicating and capping at 10 entries. The list is
 // device tier, so an RPC-driven caller should reach it through
-// `For(bucket, class).AddRecentWorkspace` instead — this spelling is the one
+// `For(bucket, class).AddRecentWorkspace` instead: this spelling is the one
 // for a call with no connection behind it.
 func (s *Service) AddRecentWorkspace(path string) {
 	s.addRecentWorkspace("", DeviceDesktop, path)
@@ -1224,14 +1224,14 @@ func (s *Service) addRecentWorkspace(bucket string, class DeviceClass, path stri
 // `settings.json.corrupt-<unix>` BEFORE returning defaults, so a
 // subsequent writeSparse can't silently overwrite the original. The
 // corrupt file is left on disk for the user to inspect or copy fields
-// out of — losing remote-endpoint tokens or recent workspaces because
+// out of: losing remote-endpoint tokens or recent workspaces because
 // of one bad write would erase work the user expects to be durable.
 // The rename is best-effort; if it fails we still return defaults so
 // the app can boot, but we log loudly.
 func (s *Service) loadFromFile() Settings {
 	data, err := os.ReadFile(s.path)
 	if err != nil {
-		// Missing file is normal on first run — and it stays missing far
+		// Missing file is normal on first run; and it stays missing far
 		// longer than that: mutate rewrites settings.json only for a write
 		// that moved a key still resident in it, so an install whose owner
 		// has only ever changed preferences has no file at all.
@@ -1275,8 +1275,8 @@ func (s *Service) finishLoad(fileValues Settings) Settings {
 //
 // Every one of loadFromFile's three exits goes through it, which is the fix
 // and not tidiness: the two fallback exits returned bare defaults, so an
-// install with no settings.json — or one whose file had just been preserved
-// as corrupt — silently ignored every user-tier ROW in the store. The user
+// install with no settings.json (or one whose file had just been preserved
+// as corrupt) silently ignored every user-tier ROW in the store. The user
 // tier does not live in that file; a file that cannot be read says nothing
 // about it.
 //
@@ -1288,7 +1288,7 @@ func (s *Service) overlayUserTier(current Settings) Settings {
 	}
 	// Non-host keys no longer persist in the file. Whatever it still holds
 	// for them is a pre-migration leftover that seedTiers already consumed,
-	// so it is reset to the default and then overlaid from the user scope —
+	// so it is reset to the default and then overlaid from the user scope:
 	// otherwise a stale file value would outrank the row the user's last
 	// save actually wrote.
 	resetTieredFields(&current)
@@ -1333,7 +1333,7 @@ func captureUnknownFields(raw []byte) map[string]json.RawMessage {
 
 // knownSettingsFieldNames returns the set of JSON field names the
 // Settings struct serializes. Computed by reflecting on the struct's
-// fields rather than marshalling DefaultSettings — `omitempty` fields
+// fields rather than marshalling DefaultSettings: `omitempty` fields
 // with zero defaults would be missing from the
 // marshalled view, which would mis-classify a user-written value as
 // "unknown" and double-publish it through unknownFields preservation.
@@ -1349,7 +1349,7 @@ func knownSettingsFieldNames() map[string]struct{} {
 		if tag == "" || tag == "-" {
 			continue
 		}
-		// JSON tag may be "name,omitempty" — split and keep just the name.
+		// JSON tag may be "name,omitempty": split and keep just the name.
 		name := tag
 		if idx := strings.Index(tag, ","); idx >= 0 {
 			name = tag[:idx]
@@ -1373,7 +1373,7 @@ func retiredSettingsFieldNames() map[string]struct{} {
 		"defaultReasoningEffort": {},
 		"defaultFastMode":        {},
 		"defaultContextWindow":   {},
-		// Moved to <configDir>/themes/appearance.json — theme is a property
+		// Moved to <configDir>/themes/appearance.json: theme is a property
 		// of the client machine, not of a backend (docs/architecture/theme-system.md
 		// §6.2). Listed here so it is not round-tripped through unknownFields
 		// preservation: an upgrading user's value is CONSUMED ONCE at boot
@@ -1420,7 +1420,7 @@ func (s *Service) writeSparse(current Settings) error {
 	}
 
 	// Merge unknown fields under the sparse known fields. Known keys win
-	// if the unknown-fields map somehow contains a clashing key — this
+	// if the unknown-fields map somehow contains a clashing key: this
 	// can happen only if Settings gained a field since loadFromFile was
 	// called, and the new field is a known one now.
 	merged := make(map[string]any, max(len(sparse), len(s.unknownFields)))
@@ -1439,7 +1439,7 @@ func (s *Service) writeSparse(current Settings) error {
 	// provider environment values the user marked sensitive; even though
 	// the renamed temp file lands at 0600 itself, a 0755 parent would let
 	// other local accounts list the dir contents. MkdirAll is a no-op
-	// when dir already exists with looser perms — that's acceptable
+	// when dir already exists with looser perms: that's acceptable
 	// because the file's own 0600 still gates the contents.
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {

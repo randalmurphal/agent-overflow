@@ -11,19 +11,19 @@ import (
 	"agent-overflow/internal/testutil/mockexec"
 )
 
-// TestListDistros_NoWSLShortCircuits pins the !isWSL() branch: on
+// TestListDistros_NoWSLShortCircuits pins the off-WSL branch: on
 // macOS / native Linux the package's ListDistros returns (nil, nil)
 // without ever shelling out. The picker UI's empty-list branch
 // triggers install guidance, so a regression that started erroring on
 // non-WSL hosts would change observable product behavior.
 func TestListDistros_NoWSLShortCircuits(t *testing.T) {
-	withFakeIsWSL(t, false)
-	got, err := ListDistros(context.Background())
+	t.Parallel()
+	got, err := listDistros(context.Background(), false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if len(got) != 0 {
-		t.Fatalf("want empty slice when !isWSL, got %d distros", len(got))
+		t.Fatalf("want empty slice off WSL, got %d distros", len(got))
 	}
 }
 
@@ -32,10 +32,9 @@ func TestListDistros_NoWSLShortCircuits(t *testing.T) {
 // reachable through interop, return (nil, nil) rather than an error.
 // Settings hides the switcher in that case.
 func TestListDistros_WSLButWslExeMissing(t *testing.T) {
-	withFakeIsWSL(t, true)
 	t.Setenv("PATH", "")
 
-	got, err := ListDistros(context.Background())
+	got, err := listDistros(context.Background(), true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -44,11 +43,10 @@ func TestListDistros_WSLButWslExeMissing(t *testing.T) {
 	}
 }
 
-// TestListDistros_WSLWithFakeWslExe walks the full path: isWSL=true,
+// TestListDistros_WSLWithFakeWslExe walks the full path: inside WSL,
 // wsl.exe resolvable, output parsed. PATH points at a tempdir that
 // holds a shim emitting the standard one-distro UTF-16 LE fixture.
 func TestListDistros_WSLWithFakeWslExe(t *testing.T) {
-	withFakeIsWSL(t, true)
 
 	dir := t.TempDir()
 	// Write the fixture bytes (UTF-16 LE w/ BOM) into a sibling file
@@ -64,9 +62,9 @@ func TestListDistros_WSLWithFakeWslExe(t *testing.T) {
 	mockexec.WriteFile(t, shim, []byte(shimBody), 0o755)
 	t.Setenv("PATH", dir)
 
-	got, err := ListDistros(context.Background())
+	got, err := listDistros(context.Background(), true)
 	if err != nil {
-		t.Fatalf("ListDistros: %v", err)
+		t.Fatalf("listDistros: %v", err)
 	}
 	if len(got) != 1 {
 		t.Fatalf("want 1 distro from fake shim, got %d (%+v)", len(got), got)
@@ -93,14 +91,4 @@ func buildWSLListFixture() []byte {
 		out = append(out, byte(r), byte(r>>8))
 	}
 	return out
-}
-
-// withFakeIsWSL replaces the package-level isWSL seam for the lifetime
-// of t and restores it on Cleanup. The seam exists only on the
-// non-Windows build, hence this helper's build tag.
-func withFakeIsWSL(t *testing.T, value bool) {
-	t.Helper()
-	prev := isWSL
-	isWSL = func() bool { return value }
-	t.Cleanup(func() { isWSL = prev })
 }

@@ -13,7 +13,7 @@ import (
 // Code runs as every registered hook. It reads the hook payload on stdin,
 // forwards it to the session's loopback relay, and writes the relay's response
 // to stdout (empty for observe-mode events; the hookSpecificOutput answer for
-// AskUserQuestion). main.go short-circuits to RunHookChild before any other
+// AskUserQuestion). internal/boot short-circuits to RunHookChild before any other
 // startup.
 
 // HookSubcommand is the argv[1] sentinel that routes to RunHookChild.
@@ -36,7 +36,7 @@ const hookClientTimeout = answerTimeout + time.Minute
 // RunHookChild is the entry point for the __claude-hook subcommand. It is
 // fail-open by design: any error (missing env, unreachable relay, bad status)
 // exits 0 with no stdout, which Claude Code reads as "observe, don't
-// interfere" — a relay problem must never wedge the user's agent.
+// interfere"; a relay problem must never wedge the user's agent.
 func RunHookChild() {
 	url := os.Getenv(envHookURL)
 	token := os.Getenv(envHookToken)

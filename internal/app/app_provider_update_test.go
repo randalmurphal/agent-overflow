@@ -131,7 +131,7 @@ func TestProviderUpdateInstalledVersionGoesThroughTheBinaryWatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	probes := 0
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName == string(provider.Claude) {
 			probes++
 		}
@@ -163,7 +163,7 @@ func TestProviderUpdateRunSweepsTheUpdatedBinary(t *testing.T) {
 	}
 	var mu sync.Mutex
 	version := updatefake.Baseline
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Claude) {
 			return "0.149.0"
 		}
@@ -326,7 +326,7 @@ func TestIsolatedBootAnswersTheReleaseHostsInProcess(t *testing.T) {
 // which no installer owns, has no updater to ask.
 func TestFixtureIsolationAnswersChecksInProcess(t *testing.T) {
 	app := newTestAppWithStore(t)
-	stubProviderBinaryDetect(t, func(providerName string) string { return updatefake.Baseline })
+	stubProviderBinaryDetect(app, func(providerName string) string { return updatefake.Baseline })
 	statuses, err := app.CheckProviderUpdates()
 	if err != nil {
 		t.Fatal(err)
@@ -358,7 +358,7 @@ func TestProviderUpdateRunReconcilesStaleSessions(t *testing.T) {
 			mu.Unlock()
 		}
 	})
-	stubProviderBinaryDetect(t, func(string) string { return "0.149.0" })
+	stubProviderBinaryDetect(app, func(string) string { return "0.149.0" })
 
 	thread, err := createTestThread(t, app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", "chat")
 	if err != nil {
@@ -428,7 +428,7 @@ func TestProviderUpdateCheckRunsNoDoctorOnAnExpiredClaudeLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	attachProviderAccountStoresForTest(t, app, accounts, newTestProviderCredentials(t, t.TempDir()))
-	stubProviderBinaryDetect(t, func(string) string { return updatefake.Baseline })
+	stubProviderBinaryDetect(app, func(string) string { return updatefake.Baseline })
 	canonical, err := providerCredentialsForTest(t, app).ActiveCredentialPath(string(provider.Claude))
 	if err != nil {
 		t.Fatal(err)

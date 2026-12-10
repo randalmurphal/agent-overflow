@@ -22,7 +22,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/appupdate"
-	"agent-overflow/internal/closer"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/forgeattach"
 	gitops "agent-overflow/internal/git"
@@ -51,40 +50,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
-
-// TestRunParallelClosersRunsEveryCloserConcurrently pins that shutdown
-// closers run at once rather than one after another: each closer finishes
-// only after every closer has started, which a serial loop never reaches.
-// The closer package covers errors, timeouts and the empty set.
-func TestRunParallelClosersRunsEveryCloserConcurrently(t *testing.T) {
-	t.Parallel()
-	const count = 10
-	var started sync.WaitGroup
-	started.Add(count)
-	allStarted := make(chan struct{})
-	go func() {
-		started.Wait()
-		close(allStarted)
-	}()
-	closers := make([]closer.Task, 0, count)
-	for i := 0; i < count; i++ {
-		closers = append(closers, closer.Task{
-			Label: fmt.Sprintf("slow-%d", i),
-			Close: func() error {
-				started.Done()
-				select {
-				case <-allStarted:
-					return nil
-				case <-time.After(2 * time.Second):
-					return errors.New("closer ran before the others started")
-				}
-			},
-		})
-	}
-	if errs := closer.RunParallel(closers, 5*time.Second); len(errs) != 0 {
-		t.Fatalf("closers did not run concurrently: %v", errs)
-	}
-}
 
 // newFullyWiredTestApp builds an App where every subsystem that Shutdown
 // walks is real. Each subsystem uses t.TempDir() or a noop provider so
@@ -115,7 +80,7 @@ func newFullyWiredTestApp(t *testing.T) (*App, *shutdownRecorder) {
 			return gitops.GitStatus{}, nil
 		},
 	})
-	// Force logger on so every step in Shutdown fires — the debug env
+	// Force logger on so every step in Shutdown fires: the debug env
 	// gate makes it nil by default which would hide the "close logger"
 	// step from the ordering assertion.
 	t.Setenv("AGENT_OVERFLOW_DEBUG", "provider")
@@ -133,7 +98,7 @@ func newFullyWiredTestApp(t *testing.T) (*App, *shutdownRecorder) {
 // shutdownRecorder captures the step sequence for Shutdown tests. The
 // slice is guarded by a mutex because session closers run on goroutines
 // and their "close provider sessions" step is recorded from the main
-// shutdown goroutine only — but other tests may plug concurrent hooks.
+// shutdown goroutine only: but other tests may plug concurrent hooks.
 type shutdownRecorder struct {
 	mu    sync.Mutex
 	steps []string
@@ -161,7 +126,7 @@ func (r *shutdownRecorder) snapshot() []string {
 }
 
 // TestShutdownWalksDocumentedOrder is the anchor test for Task A. The
-// numbered comments in Shutdown(ctx) are a contract — this test fails if
+// numbered comments in Shutdown(ctx) are a contract: this test fails if
 // the order ever drifts. Keep the expected slice in sync with the
 // in-code comments.
 func TestShutdownWalksDocumentedOrder(t *testing.T) {
@@ -173,7 +138,7 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 	}
 
 	want := []string{
-		// "cancel app context" MUST appear before "drain triage" —
+		// "cancel app context" MUST appear before "drain triage":
 		// fire-and-forget goroutines bound to appCtx need to observe
 		// ctx.Done() and stop filing triage.Handle calls BEFORE the
 		// drain barrier runs. Cancelling after the drain would let
@@ -191,24 +156,24 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// reach a runner that has stopped.
 		"join hosted workflow element starts",
 		"drain triage",
-		// "drain notifications" MUST appear before "close store" — a queued
+		// "drain notifications" MUST appear before "close store": a queued
 		// notification reads the thread's title out of SQLite to name it,
 		// and it joins the other reactor drains because the events it
 		// reacts to stop arriving once triage has drained.
 		"drain notifications",
-		// "drain worker prompts" MUST appear before "close store" — triage
+		// "drain worker prompts" MUST appear before "close store": triage
 		// feeds it the same way, and a delivery or settle reads and writes
 		// the agent's queue rows in SQLite.
 		"drain worker prompts",
 		// "drain push" MUST follow "drain notifications" and precede
-		// "close store" — the notification queue is what FEEDS it, and a
+		// "close store": the notification queue is what FEEDS it, and a
 		// fan-out job reads the live registrations out of SQLite.
 		"drain push",
 		"close replay manager",
 		"shutdown telemetry",
 		"stop idle session reaper",
 		// "stop retention cleanup" MUST appear between
-		// "stop idle session reaper" and "close provider sessions" —
+		// "stop idle session reaper" and "close provider sessions":
 		// the sweep deletes threads, which mutates
 		// a.sessions via stopSession; running it concurrently with
 		// Step 4's snapshotAndClear would race the session map.
@@ -223,32 +188,32 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// sessions": the PTYs that step closes must end no terminal thread
 		// (the next boot does), and an end deletes through the same path.
 		"stop terminal thread ends",
-		// "stop deferred migrations" MUST appear before "close store" —
+		// "stop deferred migrations" MUST appear before "close store":
 		// the run writes SQLite rows and its auto_vacuum conversion
 		// replaces the database file under both pools.
 		"stop deferred migrations",
-		// "stop background git fetch" MUST appear before "close store" —
+		// "stop background git fetch" MUST appear before "close store":
 		// every pass reads the project list out of SQLite. It sits here,
 		// with the other timer-driven loops, so teardown has exactly one
 		// place where background cadences are joined.
 		"stop background git fetch",
-		// "stop worktree setups" MUST appear before "close store" — settling
+		// "stop worktree setups" MUST appear before "close store": settling
 		// a run writes the thread's durable worktree_setup_state. It joins
 		// alongside the other background cadences for the same reason.
 		"stop worktree setups",
 		// "stop composer shell commands" MUST appear before "close provider
-		// sessions" and "close store" — a run that settles saves an
+		// sessions" and "close store": a run that settles saves an
 		// attachment and sends a message; a stopped one sends nothing.
 		"stop composer shell commands",
-		// "stop session imports" MUST appear before "close store" — an
+		// "stop session imports" MUST appear before "close store": an
 		// import run writes threads, items and turns straight into SQLite.
 		// Same slot as the other background work for the same reason.
 		"stop session imports",
-		// "stop thread read stamps" MUST appear before "close store" —
+		// "stop thread read stamps" MUST appear before "close store":
 		// SwitchThread's read-state stamp runs off the RPC path, so an
 		// in-flight one is a SQLite write with nobody holding it open.
 		"stop thread read stamps",
-		// "stop provider logins" MUST appear before "close store" — a
+		// "stop provider logins" MUST appear before "close store": a
 		// sign-in that completes writes the account's metadata row, and
 		// joining here is also what removes its temporary credential home
 		// instead of leaving it for the next boot's sweep.
@@ -258,7 +223,7 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// events it handles, and precedes "close store".
 		"drain provider events",
 		// "drain flush dispatch" MUST follow "close provider sessions" and
-		// "drain provider events", and precede "close store" — final
+		// "drain provider events", and precede "close store": final
 		// turn-boundary events from closing sessions must not spawn flush
 		// workers after the drain or race SQLite close.
 		"drain flush dispatch",
@@ -275,7 +240,7 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		"drain thread link announces",
 		"close terminal sessions",
 		"close remote MCP server",
-		// "stop thread search index" MUST appear before "close store" —
+		// "stop thread search index" MUST appear before "close store":
 		// the boot-time FTS build writes straight into SQLite.
 		"stop thread search index",
 		"close thread MCP server",
@@ -453,7 +418,7 @@ func TestShutdownContinuesAfterSubsystemError(t *testing.T) {
 	app, rec := newFullyWiredTestApp(t)
 
 	// Inject a failure on the replay manager close (step 3). Every
-	// step after it — provider sessions, terminals, logger, store —
+	// step after it (provider sessions, terminals, logger, store)
 	// must still execute.
 	injected := errors.New("replay closed sideways")
 	app.shutdownInjectErrFn = func(step string, err error) error {
@@ -572,8 +537,8 @@ func TestServiceShutdownDelegatesToShutdown(t *testing.T) {
 	}
 }
 
-// Shared use of the store subsystem during shutdown is single-threaded
-// — the session closers release their hold on a.store via closeProviderSession
+// Shared use of the store subsystem during shutdown is single-threaded:
+// the session closers release their hold on a.store via closeProviderSession
 // before Shutdown touches it. This test keeps that invariant honest by
 // closing a real Claude session during shutdown and asserting no panic
 // or deadlock. It complements the existing
@@ -977,8 +942,8 @@ func TestShutdownCancelsRestoreUndeliveredSendsBlockedOnThreadLock(t *testing.T)
 // TestShutdownRestoresCancelledDirectSendToComposerDraft verifies that a
 // cancelled direct send (which has no durable flush-queue row and lives only in
 // triage's undeliveredSends plus its unconfirmed user_text row) emitted during
-// Shutdown Steps 4..4a — after shuttingDown=true and appCtx is already
-// cancelled — is NOT dropped: restoreUndeliveredSends acquires the uncontended
+// Shutdown Steps 4..4a (after shuttingDown=true and appCtx is already
+// cancelled) is NOT dropped: restoreUndeliveredSends acquires the uncontended
 // thread lock, deletes the unrun user_text row, and persists the text to the
 // composer draft before Step 9 closes SQLite.
 func TestShutdownRestoresCancelledDirectSendToComposerDraft(t *testing.T) {
@@ -2311,7 +2276,7 @@ func TestShutdownJoinsAcceptedFlushDispatchSettlementBeforeStoreClose(t *testing
 			sendFn: func(context.Context, string, provider.SendOptions) error {
 				// Provider accepted the write, then delays returning to
 				// dispatchFlushGroup/settleFlushGroup until after Shutdown's
-				// context expires — proving postSendWG was reserved BEFORE the
+				// context expires: proving postSendWG was reserved BEFORE the
 				// provider write and keeps SQLite open through row retirement.
 				sendAccepted.Store(true)
 				close(enteredAfterAccept)
@@ -2864,7 +2829,7 @@ func TestPromotedEmptySendIDFailedThenSucceededQuietInsertCrashBeforeSettleResto
 	execOnStore(t, dbPath, `DROP TRIGGER refuse_quiet_insert_once`)
 
 	// Attempt 2: quiet-row insert succeeds, then provider Send blocks until
-	// Shutdown cancels it before settleFlushGroup — leaving BOTH the durable
+	// Shutdown cancels it before settleFlushGroup; leaving BOTH the durable
 	// flush_queue_items row and the fresh quiet user_text row in SQLite.
 	if !app.triageRouter().FlushQueuedItems(thread.ID) {
 		t.Fatal("attempt 2 FlushQueuedItems did not start")
@@ -3134,7 +3099,6 @@ func captureDefaultLog(t *testing.T) func() string {
 
 func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	t.Run("waiting_on_thread_action_lock", func(t *testing.T) {
-		// Not parallel: mutates package-level pendingConfigReconnectLockHook.
 		app := newTestAppWithStore(t)
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
@@ -3144,13 +3108,11 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 
 		reachedLock := make(chan struct{})
 		var reachedOnce sync.Once
-		prevHook := pendingConfigReconnectLockHook
-		pendingConfigReconnectLockHook = func(id string) {
+		app.pendingConfigReconnectLockForTest = func(id string) {
 			if id == threadID {
 				reachedOnce.Do(func() { close(reachedLock) })
 			}
 		}
-		t.Cleanup(func() { pendingConfigReconnectLockHook = prevHook })
 
 		unlock := app.threadLocks().Lock(threadID)
 		defer func() {
@@ -3293,13 +3255,10 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	})
 
 	t.Run("leader_timed_out_in_provider_close_reports_timeout_and_never_touches_closed_sqlite", func(t *testing.T) {
-		// Not parallel: temporarily shortens package-level sessionShutdownTimeout
-		// and inspects log output to verify zero closed-database settlement errors.
-		prevTimeout := sessionShutdownTimeout
-		sessionShutdownTimeout = 25 * time.Millisecond
-		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
-
+		// Not parallel: inspects log output to verify zero closed-database
+		// settlement errors.
 		app, _ := newFullyWiredTestApp(t)
+		app.sessionShutdownTimeoutForTest = 25 * time.Millisecond
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
 
@@ -3413,11 +3372,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	})
 
 	t.Run("late_startup_assistant_session_loss_after_shutdown_does_not_touch_closed_sqlite", func(t *testing.T) {
-		prevTimeout := sessionShutdownTimeout
-		sessionShutdownTimeout = 25 * time.Millisecond
-		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
-
 		app, _ := newFullyWiredTestApp(t)
+		app.sessionShutdownTimeoutForTest = 25 * time.Millisecond
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.sessionManager().runtime.SetConfigReconnectOverrides(time.Millisecond, time.Millisecond)
 
@@ -3754,11 +3710,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	})
 
 	t.Run("worktree_watcher_callback_hung_in_provider_close_does_not_hang_shutdown", func(t *testing.T) {
-		prevTimeout := sessionShutdownTimeout
-		sessionShutdownTimeout = 40 * time.Millisecond
-		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
-
 		app, _ := newFullyWiredTestApp(t)
+		app.sessionShutdownTimeoutForTest = 40 * time.Millisecond
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.startWorktreeWatch()
 
@@ -3848,11 +3801,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	})
 
 	t.Run("hung_provider_close_during_shutdown_flushes_committed_queue_restore_obligations", func(t *testing.T) {
-		prevTimeout := sessionShutdownTimeout
-		sessionShutdownTimeout = 40 * time.Millisecond
-		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
-
 		app, dbPath := newTestAppWithStorePath(t)
+		app.sessionShutdownTimeoutForTest = 40 * time.Millisecond
 		app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 
@@ -4072,11 +4022,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	})
 
 	t.Run("shutdown_settles_retargeted_unread_request_when_successor_mutation_lock_held", func(t *testing.T) {
-		prevTimeout := sessionShutdownTimeout
-		sessionShutdownTimeout = 80 * time.Millisecond
-		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
-
 		app, dbPath := newTestAppWithStorePath(t)
+		app.sessionShutdownTimeoutForTest = 80 * time.Millisecond
 		app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: func(eventchan.Event) {}}))
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 		app.setStartSessionFn(func(string) error { return nil })
@@ -4326,11 +4273,8 @@ func TestShutdownDoesNotHangWhenPendingConfigReconnectBlocks(t *testing.T) {
 	})
 
 	t.Run("armWorktreeWatch_blocked_first_snapshot_does_not_hang_shutdown", func(t *testing.T) {
-		prevTimeout := sessionShutdownTimeout
-		sessionShutdownTimeout = 40 * time.Millisecond
-		t.Cleanup(func() { sessionShutdownTimeout = prevTimeout })
-
 		app, _ := newFullyWiredTestApp(t)
+		app.sessionShutdownTimeoutForTest = 40 * time.Millisecond
 		app.appCtx, app.appCancel = context.WithCancel(context.Background())
 
 		repo := initMainGitRepo(t)

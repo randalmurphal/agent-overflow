@@ -256,11 +256,9 @@ func TestForkThreadCodexCutsOutsideTheLiveSession(t *testing.T) {
 // used again. The fork row does not survive the failure: the saga's cleanup
 // stack removes the half-built thread.
 func TestForkThreadCodexBoundsAHangingAppServer(t *testing.T) {
-	restore := codexForkTimeout
-	codexForkTimeout = 500 * time.Millisecond
-	t.Cleanup(func() { codexForkTimeout = restore })
-
+	t.Parallel()
 	app := newTestAppWithStore(t)
+	app.codexForkTimeoutForTest = 500 * time.Millisecond
 	app.settings = settings.NewService(t.TempDir())
 	if _, err := app.settings.Update(map[string]any{
 		"codexBinaryPath": writeHangingCodexForkBinary(t),
@@ -410,7 +408,7 @@ func TestForkThreadClaudeAtTurnSlicesSessionJSONL(t *testing.T) {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 
-	// Insert items at turn_index 0, 1, 2 — matching the JSONL prompts.
+	// Insert items at turn_index 0, 1, 2: matching the JSONL prompts.
 	now := time.Now().UnixMilli()
 	for i := 0; i < 3; i++ {
 		items := []store.Item{
@@ -424,7 +422,7 @@ func TestForkThreadClaudeAtTurnSlicesSessionJSONL(t *testing.T) {
 		}
 	}
 
-	// Fork at turn 1 — should clone items from turns 0 and 1, slice the
+	// Fork at turn 1: should clone items from turns 0 and 1, slice the
 	// JSONL up through u1's UUID, set fork.SessionRef to a fresh ID.
 	atTurn := 1
 	forked, err := app.ForkThread(t.Context(), source.ID, &atTurn)
@@ -486,7 +484,7 @@ func TestForkThreadDuringActiveTurnSnapshotsInsteadOfRefusing(t *testing.T) {
 	}
 	insertForkTestItems(t, app.store, source.ID)
 
-	// Open a turn record without setting completed_at — that's what
+	// Open a turn record without setting completed_at: that's what
 	// GetActiveTurn checks.
 	now := time.Now().UnixMilli()
 	if err := app.store.InsertTurn(store.Turn{
@@ -595,7 +593,7 @@ func TestForkThreadFromMessageFirstMessageCreatesEmptyFork(t *testing.T) {
 }
 
 // A user row without a persisted at-send anchor (record error, legacy
-// row) synthesizes one from the item itself — fork-from-message must
+// row) synthesizes one from the item itself: fork-from-message must
 // succeed instead of stranding the message.
 func TestForkThreadFromMessageSynthesizesMissingAnchor(t *testing.T) {
 	t.Parallel()
@@ -927,7 +925,7 @@ func TestForkThreadRollsBackOnResumeFailure(t *testing.T) {
 
 	source := testThread("thread-broken-source")
 	source.Provider = string(provider.Claude)
-	// SessionRef intentionally empty — resolveForkResumeState will fail.
+	// SessionRef intentionally empty: resolveForkResumeState will fail.
 	if err := app.store.CreateThread(source); err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
@@ -1025,7 +1023,7 @@ func containsText(haystack, needle string) bool {
 
 // TestForkThread_ExcludesBackgroundRunningRows pins Phase-4's fork
 // exclusion contract. The forked thread must NOT carry over any
-// `is_background=true AND status='running'` rows from the parent —
+// `is_background=true AND status='running'` rows from the parent:
 // those point at PTYs / subagents owned by the parent's provider
 // subprocess, and the fork gets its own subprocess that can never
 // reach them. The parent thread is untouched; its backgrounded
@@ -1033,7 +1031,7 @@ func containsText(haystack, needle string) bool {
 //
 // Everything else copies normally: user text, assistant text,
 // completed backgrounded rows, and non-background running rows (those
-// DO copy — the reconciler's force-close will settle any that don't
+// DO copy; the reconciler's force-close will settle any that don't
 // naturally complete, and they're valid to carry into the fork since
 // the fork's own session inherits the conversational state anyway).
 func TestForkThread_ExcludesBackgroundRunningRows(t *testing.T) {
@@ -1118,7 +1116,7 @@ func TestForkThread_ExcludesBackgroundRunningRows(t *testing.T) {
 		}
 	}
 
-	// Parent thread is untouched — the bg-running row is still present.
+	// Parent thread is untouched: the bg-running row is still present.
 	parentItems, err := app.store.ListItems(source.ID)
 	if err != nil {
 		t.Fatalf("ListItems(parent): %v", err)

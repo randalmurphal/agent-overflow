@@ -25,8 +25,8 @@ import (
 // of AGENTS.md: internal/provider's two tables are duplicated here, and
 // internal/workingsprite's id grammar with them), while internal/identity sits on
 // internal/store. Importing identity would put a database package underneath
-// every pre-database settings reader — main.go and main_desktop.go build a
-// Service before the store exists — to gain five string constants.
+// every pre-database settings reader (internal/boot builds a Service
+// before the store exists) to gain five string constants.
 //
 // So the CALLER converts. internal/app already holds both packages, and
 // TestSettingsDeviceClassesMirrorTheIdentityVocabulary there fails in both
@@ -60,8 +60,8 @@ func (c DeviceClass) Valid() bool { return slices.Contains(DeviceClasses, c) }
 // differs from DefaultSettings for that kind of screen.
 //
 // TOTAL over DeviceClasses, and the empty rows are the point. A class with no
-// overrides is a decision somebody made — "a browser is a screen like any
-// other" — not a class nobody got round to, and
+// overrides is a decision somebody made ("a browser is a screen like any
+// other") not a class nobody got round to, and
 // TestClassDefaultsCoverEveryDeclaredClass fails when a new class arrives
 // without one.
 //
@@ -84,7 +84,7 @@ var classDefaults = map[DeviceClass]map[string]any{
 
 // classRows is classDefaults under the same per-key JSON projection the
 // `ui_state` rows use, computed once. Sharing the encoding is what lets
-// applyRows apply a class row and a bucket's rows through one code path — the
+// applyRows apply a class row and a bucket's rows through one code path: the
 // overlay order is then just the call order, with no second decoder to keep
 // in step.
 var classRows = sync.OnceValue(func() map[DeviceClass]map[string]string {
@@ -111,8 +111,8 @@ var classRows = sync.OnceValue(func() map[DeviceClass]map[string]string {
 
 // classOverrides answers one class's encoded rows.
 //
-// An UNDECLARED class — including the empty string a zero-valued device row
-// carries — answers nothing, which is exactly the behaviour every device had
+// An UNDECLARED class (including the empty string a zero-valued device row
+// carries) answers nothing, which is exactly the behaviour every device had
 // before this table existed. Callers that can name a class pass one;
 // internal/app's conversion resolves an unreadable class to DeviceDesktop
 // rather than to nothing, and says why there.

@@ -343,7 +343,7 @@ func TestProviderUpdateClaudeCommandsCarryTheRetentionWindow(t *testing.T) {
 	}
 	var mu sync.Mutex
 	version := updatefake.Baseline
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Claude) {
 			return "0.149.0"
 		}

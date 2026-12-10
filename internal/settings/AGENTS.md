@@ -12,7 +12,7 @@ Remote-access behavior and residency are specified in [remote access](../../docs
 - Sparse JSON omission is part of forward-compatible defaults. Do not serialize resolved defaults into the host file.
 - `tier.go` is a total routing table. Every new key needs a host, user, or device tier and completeness coverage.
 - Device-class defaults apply only to device-tier keys in this order: global defaults, class defaults, bucket rows. Resolve class defaults at read time; never persist them.
-- Moving a key between tiers is a storage migration. Add it to `retieredKeys` and preserve existing destination values.
+- Moving a key between tiers is a storage migration. Add it to `retieredKeys` with an `//ao:compat-expire` annotation and preserve existing destination values.
 - `BackendScreen` is only for settings applied by the backend machine's own desktop surface. Ordinary reads use the calling connection's bucket and class.
 
 ## Validation

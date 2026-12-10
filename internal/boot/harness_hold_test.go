@@ -90,7 +90,7 @@ func TestHarnessHoldStartupOnlyInHarnessBoot(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		uses := strings.Contains(readSource(t, name), "os.Getenv(diagenv.HarnessHoldStartup)")
+		uses := strings.Contains(readSource(t, name), "diagenv.Value(diagenv.HarnessHoldStartup)")
 		if uses != (name == "harness.go") {
 			t.Errorf("%s reads diagenv.HarnessHoldStartup: %v", name, uses)
 		}

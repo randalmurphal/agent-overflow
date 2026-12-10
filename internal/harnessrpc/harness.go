@@ -1,6 +1,6 @@
-// harness.go declares the Harness RPC receiver — the agent test
+// harness.go declares the Harness RPC receiver: the agent test
 // harness's control surface. It is registered on the transport only by
-// runHarness (main_harness.go); every other boot mode never constructs
+// runHarness (internal/boot/harness.go); every other boot mode never constructs
 // it, so none of these methods exist on the wire outside --harness.
 // Registration marks the whole receiver LocalOnly, so even a LAN-bound
 // harness refuses these methods for non-loopback peers.
@@ -35,7 +35,7 @@ import (
 )
 
 // Harness is the RPC receiver for the agent test harness. Its Host wraps the
-// live App rather than duplicating its state — harness operations run
+// live App rather than duplicating its state: harness operations run
 // through the same production code paths (thread CRUD, session
 // lifecycle, event bus) the real UI exercises, per the repo principle
 // that the harness must behave like the real app in every way except
@@ -100,7 +100,7 @@ type Harness struct {
 	// setWireMethods.
 	wireMethods []string
 
-	// mutate serializes the three RPCs that rewrite the harness's WORLD —
+	// mutate serializes the three RPCs that rewrite the harness's WORLD:
 	// HarnessSeed, HarnessReset, and HarnessReplayBundle's restore. It is a
 	// separate lock from `mu` above, which guards this struct's own fields
 	// for microseconds; these operations run for seconds, spawn git, stop
@@ -113,8 +113,8 @@ type Harness struct {
 	// second DeleteProject fails on rows the first already cascaded, and a
 	// bundle restore swapping the SQLite file under a running seed leaves
 	// the seed's remaining inserts in a database nobody will read. Nothing
-	// in the wire layer serializes RPCs — the transport dispatches each
-	// frame on its own goroutine — so the guard has to live here.
+	// in the wire layer serializes RPCs (the transport dispatches each
+	// frame on its own goroutine) so the guard has to live here.
 	//
 	// Deliberately NOT extended to the read RPCs or the scenario/mock
 	// setters: those are short, independently locked, and blocking them
@@ -137,7 +137,7 @@ func (h *Harness) setInstanceRemoval(remove func()) {
 
 // New wires the receiver. Engines that need App subsystems
 // (seeder, replayer, mock control) attach lazily as their features are
-// invoked — App.Start hasn't run yet when this is constructed.
+// invoked: App.Start hasn't run yet when this is constructed.
 func New(config Config) *Harness {
 	if config.Now == nil {
 		config.Now = time.Now
@@ -188,7 +188,7 @@ func SetInstanceRemoval(h *Harness, remove func()) {
 
 // HarnessInfoResult is the self-description agents start from: where
 // everything lives on disk, and how to reach the app. Fields are stable
-// API for e2e helpers — extend, don't rename.
+// API for e2e helpers: extend, don't rename.
 type HarnessInfoResult struct {
 	Version      string `json:"version"`
 	PID          int    `json:"pid"`
@@ -201,7 +201,7 @@ type HarnessInfoResult struct {
 	MockForge string `json:"mockForge"`
 	DBPath    string `json:"dbPath"`
 	// EventLogDir holds the per-thread NDJSON event logs
-	// (internal/observability/replay) — always enabled in harness mode,
+	// (internal/observability/replay): always enabled in harness mode,
 	// and the raw material for wire-level replay recordings.
 	EventLogDir string `json:"eventLogDir"`
 	// UITracePath / FrontendErrorsPath are the frontend diagnostic
@@ -215,14 +215,14 @@ type HarnessInfoResult struct {
 	// itself is still in flight), "armed", or "failed: <reason>".
 	//
 	// It exists because the arming runs on a goroutine that starts AFTER
-	// publishInstance has already stamped the instance as a soak — so a
+	// publishInstance has already stamped the instance as a soak: so a
 	// failure used to be a single log line in launcher-soak.log and the
 	// instance looked identical to a working one to every tool. Anything
 	// deciding whether the soak is actually producing load reads this.
 	SoakAutopilot string `json:"soakAutopilot"`
 	// AssetsFreshness is the embedded-frontend-bundle verdict from boot:
 	// "match" (embed equals the adjacent frontend/dist), "stale" (they
-	// differ — rebuild the binary before trusting any measurement),
+	// differ; rebuild the binary before trusting any measurement),
 	// "unknown" (no on-disk dist to compare against), or "dev-server"
 	// (FRONTEND_DEVSERVER_URL assets are being served instead of the
 	// embed). `ao-harness health` flags "stale".
@@ -252,7 +252,7 @@ const (
 
 // setSoakAutopilot latches the arming outcome. Called from the boot
 // goroutine and from the arming goroutine, read by HarnessInfo on a
-// transport goroutine — hence the lock.
+// transport goroutine: hence the lock.
 func (h *Harness) setSoakAutopilot(state string) {
 	h.mu.Lock()
 	h.soakAutopilot = state
@@ -299,7 +299,7 @@ func (h *Harness) HarnessInfo() (HarnessInfoResult, error) {
 //
 // The list is pushed rather than pulled deliberately: the Harness holds
 // an *App, not a *transport.Dispatcher, and giving it one would hand the
-// harness surface a way to reach the wire layer directly — the exact
+// harness surface a way to reach the wire layer directly; the exact
 // back-channel the transport-boundary invariant forbids.
 func (h *Harness) setWireMethods(names []string) {
 	sorted := slices.Clone(names)
@@ -342,7 +342,7 @@ func SetSoakAutopilot(h *Harness, state string) {
 }
 
 // HarnessListMethods reports every method name reachable on the wire,
-// sorted — the App's bindings and the Harness surface in one list.
+// sorted: the App's bindings and the Harness surface in one list.
 //
 // It is the harness's self-description for callers that cannot read the
 // Go source: a CLI can check whether the instance it just attached to
@@ -375,7 +375,7 @@ func (h *Harness) HarnessMakeAssistant(threadID string) (store.StandingAgent, er
 }
 
 // HarnessListThreadRows returns every non-archived thread ROW, drafts
-// included — the read `App.ListThreads` deliberately cannot serve.
+// included: the read `App.ListThreads` deliberately cannot serve.
 //
 // The sidebar's list hides a thread until it has an item or a
 // content-carrying draft, so a row that was created and never written to is
@@ -400,7 +400,7 @@ func (h *Harness) HarnessListThreadRows() ([]store.Thread, error) {
 	return slicesx.OrEmpty(rows), nil
 }
 
-// HarnessEmit publishes a raw event onto the transport bus — the
+// HarnessEmit publishes a raw event onto the transport bus: the
 // escape-hatch injection primitive for quick experiments that don't
 // warrant a scenario. The payload is forwarded verbatim; the frontend
 // treats it exactly like a backend-originated event on that channel,
@@ -417,13 +417,12 @@ func (h *Harness) HarnessEmit(channel string, payload json.RawMessage) error {
 		return err
 	}
 	// Deliberate escape hatch. NOT unregistrable: a caller that spells a
-	// REGISTERED name inherits that row's audience, AudienceAny included —
+	// REGISTERED name inherits that row's audience, AudienceAny included;
 	// only unrecognized names land on the fail-closed loopback-only
 	// default. The real gate is reachability: this method exists only
 	// under --harness/--soak, on a LocalOnly receiver, so only a loopback
 	// caller holding the bootstrap token can reach it, and forging frames
-	// is the harness's intended capability (2026-08-25 security review,
-	// finding 3).
+	// is the harness's intended capability.
 	if h.config.Host == nil {
 		return fmt.Errorf("harness host unavailable")
 	}

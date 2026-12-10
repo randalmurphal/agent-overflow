@@ -25,17 +25,17 @@ func initWSLUpdaterIn(a *App, currentVersion, markerDir string, failure appupdat
 		log.Printf("updater: disabled for dev build (version=%q)", currentVersion)
 		return
 	}
-	configDir, ok := wslConfigDir()
+	configDir, ok := a.wslConfigDir()
 	if !ok {
-		log.Printf("updater: WSL self-update unavailable — %s is not set, so this backend was not started by the Windows launcher", wsldistro.AppDataEnv)
+		log.Printf("updater: WSL self-update unavailable: %s is not set, so this backend was not started by the Windows launcher", wsldistro.AppDataEnv)
 		return
 	}
 	if markerDir == "" {
-		log.Printf("updater: WSL self-update disabled — no app data dir resolves for the install marker")
+		log.Printf("updater: WSL self-update disabled: no app data dir resolves for the install marker")
 		return
 	}
 	if a.updater == nil {
-		log.Printf("updater: WSL self-update disabled — updater service is unavailable")
+		log.Printf("updater: WSL self-update disabled: updater service is unavailable")
 		return
 	}
 
@@ -47,7 +47,7 @@ func initWSLUpdaterIn(a *App, currentVersion, markerDir string, failure appupdat
 		LauncherFailure: failure,
 		Provider:        appupdate.Config{GitLab: a.gitlabReleaseClient},
 	}); err != nil {
-		log.Printf("updater: init failed: %v — in-app updates disabled", err)
+		log.Printf("updater: init failed: %v; in-app updates disabled", err)
 		return
 	}
 	log.Printf("updater: configured (current version %s, staging root %s)", currentVersion, configDir)
