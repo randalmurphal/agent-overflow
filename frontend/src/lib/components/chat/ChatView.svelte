@@ -35,6 +35,7 @@
   import { createEditResendFlow } from './editResendFlow.svelte';
   import UserMessageEditor from './UserMessageEditor.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { isFocusedPaneAttended } from '../../stores/screenPresence';
   import { providerSupports } from '../../providers/catalog';
   import {
     UI_TRACE_BUILD_GATE,
@@ -282,8 +283,10 @@
     // thread pane — working in a review pane means viewing the thread).
     // Reading getFocusedThreadPaneId() here registers a reactive dep, so
     // the effect re-runs (and can fire the read-mark) the moment the
-    // user focuses this pane.
-    if (getFocusedThreadPaneId() !== pane.paneId) return;
+    // user focuses this pane. Nor while nobody can see it (page hidden,
+    // window behind another app, compact strip on the list or another
+    // pane); the attended read re-runs this when they come back.
+    if (getFocusedThreadPaneId() !== pane.paneId || !isFocusedPaneAttended()) return;
     // `lastReadAt` belongs in the marker: a wholesale thread replace
     // (transport-gap resync, stale backend snapshot) can move it
     // BACKWARD, and that revert must re-enter the effect body instead
@@ -362,7 +365,7 @@
     if (!threadId) return;
     // Same focus gate as the read-mark effect — background panes
     // should not silently clear error/interrupted attention either.
-    if (getFocusedThreadPaneId() !== pane.paneId) return;
+    if (getFocusedThreadPaneId() !== pane.paneId || !isFocusedPaneAttended()) return;
     // Dependency read: rerun when attention status changes while this thread
     // is already active. projectThreadViewed owns the exact clear policy so
     // masked flags still clear without duplicating priority rules here.

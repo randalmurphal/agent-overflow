@@ -34,9 +34,13 @@ import type { Item, Thread } from '../../types/models';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { modelCatalog } from '../../../test/helpers/modelCatalog';
 import { installPaneMocks, installThreadSwitchMocks, makeItem } from '../../../test/helpers/chat';
-import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
+import { noteCompactPaneShown, setCompactLayoutForTest, showCompactThread } from '../../stores/layoutMode.svelte';
+import { installScreenPresence } from '../../stores/screenPresence';
+import { browserLock, installBrowserLock } from '../../stores/browserLock.svelte';
+import { BROWSER_LOCK_KEY } from '../../utils/browserLock';
 import {
   setMainPaneLayoutForTest,
+  setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
 import { resetEditResendExecutionForTest } from './editResendFlow.svelte';
 import appCss from '../../../app.css?raw';
@@ -1191,6 +1195,355 @@ describe('<ChatView>', () => {
     await tick();
 
     expect(getThreadStatus('thread-1')).toBe('idle');
+  });
+
+  // The read mark needs the person to see the focused pane: the page
+  // visible and its window in front. App.svelte installs the listeners
+  // that track both (installScreenPresence); this drives them as the
+  // browser does, through document.hidden, hasFocus and their events. Each
+  // change raises only its own event: a focus change `focus` or `blur` on
+  // the window, a visibility change `visibilitychange` on the document, so
+  // a test fails when any one listener is missing. `missEdge` changes the
+  // document without its event, as a platform that drops one would.
+  function controlScreen(initial = { hidden: false, focused: true }): {
+    set(next: { hidden: boolean; focused: boolean }, options?: { missEdge?: boolean }): void;
+    dispose(): void;
+  } {
+    const screen = { ...initial };
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockImplementation(() => screen.hidden);
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockImplementation(() => screen.focused);
+    const uninstall = installScreenPresence();
+    return {
+      set(next, options) {
+        const previous = { ...screen };
+        Object.assign(screen, next);
+        if (options?.missEdge) return;
+        if (next.focused !== previous.focused) window.dispatchEvent(new Event(next.focused ? 'focus' : 'blur'));
+        if (next.hidden !== previous.hidden) document.dispatchEvent(new Event('visibilitychange'));
+      },
+      dispose() {
+        uninstall();
+        hidden.mockRestore();
+        hasFocus.mockRestore();
+      },
+    };
+  }
+
+  const away = [
+    ['the window is behind another app', { hidden: false, focused: false }],
+    ['the page is hidden', { hidden: true, focused: true }],
+  ] as const;
+  const news = [
+    ['an attention flag', { attention: { kind: 'decision' as const, reason: 'r', at: 2_000 } }],
+    ['a completed turn', { latestTurnCompletedAt: 2_000 }],
+    ['a failed turn', { hasFailedTurn: true }],
+  ] as const;
+
+  it.each(away.flatMap(([where, state]) => news.map(([what, patch]) => [where, what, state, patch] as const)))(
+    'while %s, leaves %s on the focused pane unread until the person comes back',
+    async (_where, _what, state, patch) => {
+      vi.useFakeTimers();
+      const screen = controlScreen();
+      try {
+        const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+        setBindingMock('ListThreads', async () => [thread]);
+        await loadSidebarCatalogs();
+        const pane = await buildPane(thread);
+        const markRead = setBindingMock('MarkThreadRead', async () => {});
+        vi.setSystemTime(1_600);
+        render(ChatView, { props: { pane } });
+        await tick();
+        expect(markRead).not.toHaveBeenCalled();
+
+        screen.set(state);
+        vi.setSystemTime(2_000);
+        pane.replaceThread({ ...pane.thread!, ...patch, updatedAt: 2_000 });
+        await tick();
+        await vi.advanceTimersByTimeAsync(1_000);
+
+        expect(markRead).not.toHaveBeenCalled();
+        expect(pane.thread?.lastReadAt).toBe(1_500);
+        expect(getThreads()[0]?.lastReadAt).toBe(1_500);
+
+        screen.set({ hidden: false, focused: true });
+        await tick();
+
+        expect(markRead).toHaveBeenCalledTimes(1);
+        expect(markRead).toHaveBeenLastCalledWith('thread-1');
+        expect(pane.thread?.lastReadAt).toBe(3_000);
+        expect(getThreads()[0]?.lastReadAt).toBe(3_000);
+        expect(pane.thread?.hasFailedTurn).toBeFalsy();
+        expect(pendingAttention(getThreads()[0]!)).toBeNull();
+      } finally {
+        screen.dispose();
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it.each(away)('while %s, keeps a live error status until the person comes back', async (_where, state) => {
+    const screen = controlScreen();
+    try {
+      const thread = seedThread();
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      render(ChatView, { props: { pane } });
+      await tick();
+
+      screen.set(state);
+      projectThreadError('thread-1');
+      await tick();
+      expect(getThreadStatus('thread-1')).toBe('error');
+
+      screen.set({ hidden: false, focused: true });
+      await tick();
+      expect(getThreadStatus('thread-1')).toBe('idle');
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it('does not mark a thread mounted in the focused pane read while nobody is looking, and reads it on return', async () => {
+    vi.useFakeTimers();
+    const screen = controlScreen({ hidden: true, focused: false });
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 500, attention: { kind: 'review' as const, reason: 'r', at: 1_200 } };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      vi.setSystemTime(2_000);
+      render(ChatView, { props: { pane } });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+      expect(pendingAttention(getThreads()[0]!)).not.toBeNull();
+
+      vi.setSystemTime(3_000);
+      screen.set({ hidden: false, focused: true });
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+      expect(pendingAttention(getThreads()[0]!)).toBeNull();
+    } finally {
+      screen.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not read news while away when the platform missed the blur', async () => {
+    vi.useFakeTimers();
+    const screen = controlScreen();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      render(ChatView, { props: { pane } });
+      await tick();
+
+      screen.set({ hidden: false, focused: false }, { missEdge: true });
+      vi.setSystemTime(2_000);
+      pane.replaceThread({ ...pane.thread!, latestTurnCompletedAt: 2_000, updatedAt: 2_000 });
+      await tick();
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(markRead).not.toHaveBeenCalled();
+      expect(pane.thread?.lastReadAt).toBe(1_500);
+    } finally {
+      screen.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads on return even when the platform missed the focus', async () => {
+    vi.useFakeTimers();
+    const screen = controlScreen();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      render(ChatView, { props: { pane } });
+      await tick();
+
+      screen.set({ hidden: false, focused: false });
+      vi.setSystemTime(2_000);
+      pane.replaceThread({ ...pane.thread!, latestTurnCompletedAt: 2_000, updatedAt: 2_000 });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+
+      // Back in front with no focus event: the next row change reads it.
+      screen.set({ hidden: false, focused: true }, { missEdge: true });
+      vi.setSystemTime(3_000);
+      pane.replaceThread({ ...pane.thread!, updatedAt: 3_000 });
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+    } finally {
+      screen.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('reads on a lone focus event after a missed blur, because a reader repaired the stale edge', async () => {
+    vi.useFakeTimers();
+    const screen = controlScreen();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      render(ChatView, { props: { pane } });
+      await tick();
+
+      // The blur never arrives; the unread row's read samples the document,
+      // finds it unfocused, and corrects the stale record of it.
+      screen.set({ hidden: false, focused: false }, { missEdge: true });
+      vi.setSystemTime(2_000);
+      pane.replaceThread({ ...pane.thread!, latestTurnCompletedAt: 2_000, updatedAt: 2_000 });
+      await tick();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(markRead).not.toHaveBeenCalled();
+
+      // Only the window's focus event follows, and no row changes.
+      vi.setSystemTime(3_000);
+      screen.set({ hidden: false, focused: true });
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+    } finally {
+      screen.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves news unread while the browser lock covers the page, and reads it when the cover comes down', async () => {
+    vi.useFakeTimers();
+    localStorage.setItem(BROWSER_LOCK_KEY, 'enabled');
+    const removeLock = installBrowserLock(() => {});
+    try {
+      expect(browserLock.locked).toBe(true);
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      vi.setSystemTime(2_000);
+      render(ChatView, { props: { pane } });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+
+      vi.setSystemTime(3_000);
+      removeLock();
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+    } finally {
+      removeLock();
+      localStorage.removeItem(BROWSER_LOCK_KEY);
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves a completed turn unread while the compact layout shows its list', async () => {
+    vi.useFakeTimers();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      setCompactLayoutForTest(true);
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      vi.setSystemTime(2_000);
+      render(ChatView, { props: { pane } });
+      pane.replaceThread({ ...pane.thread!, latestTurnCompletedAt: 2_000, updatedAt: 2_000 });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+
+      vi.setSystemTime(3_000);
+      showCompactThread();
+      noteCompactPaneShown('pane');
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+    } finally {
+      setCompactLayoutForTest(false);
+      vi.useRealTimers();
+    }
+  });
+
+  // Compact: selecting a pane that is already mounted moves focus at once,
+  // and the strip glides to it afterwards. The thread is read once the
+  // strip shows its pane, not when focus moves.
+  it('leaves the newly focused compact pane unread until the strip shows it', async () => {
+    vi.useFakeTimers();
+    try {
+      const shown = { ...seedThread(), id: 'thread-shown', latestTurnCompletedAt: 1_000, lastReadAt: 1_500 };
+      const unread = { ...seedThread(), id: 'thread-unread', latestTurnCompletedAt: 2_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [shown, unread]);
+      await loadSidebarCatalogs();
+      await buildPane(shown, [], 'pane-shown');
+      const pane = await buildPane(unread, [], 'pane-unread');
+      setCompactLayoutForTest(true);
+      showCompactThread();
+      noteCompactPaneShown('pane-shown');
+      focusPane('pane-shown');
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      render(ChatView, { props: { pane } });
+      await tick();
+
+      vi.setSystemTime(3_000);
+      focusPane('pane-unread');
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+      expect(pane.thread?.lastReadAt).toBe(500);
+
+      vi.setSystemTime(4_000);
+      noteCompactPaneShown('pane-unread');
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(markRead).toHaveBeenLastCalledWith('thread-unread');
+      expect(pane.thread?.lastReadAt).toBe(4_000);
+    } finally {
+      setCompactLayoutForTest(false);
+      vi.useRealTimers();
+    }
+  });
+
+  // A companion that is not a thread of its own counts as viewing its
+  // source thread, on compact too: the strip showing the source's review
+  // pane reads the source, wherever focus sits between the two.
+  it.each(['pane', 'review'])('reads the source thread while the compact strip shows its review companion, focus on %s', async (focused) => {
+    vi.useFakeTimers();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 2_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      setPaneLayoutItemsForTest([
+        { id: 'pane', paneId: 'pane', kind: 'thread', widthPx: 600 },
+        { id: 'review', paneId: 'review', kind: 'review', sourcePaneId: 'pane', widthPx: 400 },
+      ]);
+      focusPane(focused);
+      setCompactLayoutForTest(true);
+      showCompactThread();
+      const markRead = setBindingMock('MarkThreadRead', async () => {});
+      vi.setSystemTime(3_000);
+      render(ChatView, { props: { pane } });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+
+      noteCompactPaneShown('review');
+      await tick();
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(pane.thread?.lastReadAt).toBe(3_000);
+    } finally {
+      setCompactLayoutForTest(false);
+      vi.useRealTimers();
+    }
   });
 
   it('flushes a pending composer draft when the chat view unmounts', async () => {
