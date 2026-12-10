@@ -302,8 +302,10 @@ func (a *App) requireWorkflowEngine() (*engine.Engine, error) {
 // It returns the armed moment in RFC 3339 so the caller prints the time the app
 // holds rather than re-deriving one from a duration it sent.
 //
-//ao:scope threads:autonomy
-//ao:route home
+// The ao-workflow-tools MCP server calls it in-process
+// (app_workflow_tools_mcp.go); it is no wire method.
+//
+//wails:ignore
 func (a *App) WorkflowScheduleResume(ctx context.Context, itemID, at string) (string, error) {
 	// The engine is required even though nothing resumes now: what this arms is
 	// a `WorkflowResumeItem`, and an app with no engine would take the schedule,

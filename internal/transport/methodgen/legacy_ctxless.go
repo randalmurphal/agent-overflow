@@ -251,7 +251,6 @@ var legacyCtxlessMethods = []string{
 	"SearchWorkspaceFiles",
 	"SetAppearance",
 	"SetAssistantProjects",
-	"SetChatBarFavorite",
 	"SetDeviceName",
 	"SetEditorSettings",
 	"SetPRUpdatesActive",

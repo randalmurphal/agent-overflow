@@ -88,7 +88,6 @@ var preferredTSNames = map[string]string{
 	"agent-overflow/internal/trackerapp.Scope":                "TrackerScope",
 	"agent-overflow/internal/workflow/engine.EngineState":     "WorkflowEngineStateEvent",
 	"agent-overflow/internal/workflow/engine.ErrorEvent":      "WorkflowErrorEvent",
-	"agent-overflow/internal/workflow/engine.NotifyEvent":     "WorkflowGateNotifyEvent",
 	"agent-overflow/internal/workflow/engine.PhaseEvent":      "WorkflowPhaseStateEvent",
 	"agent-overflow/internal/workflow/engine.SoftStopEvent":   "WorkflowSoftStopEvent",
 	"agent-overflow/internal/workflow/engine.Spend":           "WorkflowSpend",

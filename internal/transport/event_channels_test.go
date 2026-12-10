@@ -146,7 +146,6 @@ var (
 		// 2026-09-03 (the convergence wave): each an UNKEYED whole-answer or
 		// payload-less refetch nudge, so N retained frames would be N
 		// identical refetches — the same membership as spinner:changed.
-		"chatbar:favorites",
 		"keybindings:updated",
 		"provider:accounts_changed",
 		// A payload-less refetch nudge, the same membership as

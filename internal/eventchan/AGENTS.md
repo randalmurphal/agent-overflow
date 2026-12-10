@@ -14,7 +14,11 @@ A registered channel requires:
 4. running `make eventgen` to regenerate `internal/eventchan/all_gen.go` and
    `frontend/src/lib/generated/eventContracts.ts`; and
 5. classifying the channel's gap recovery in
-   `frontend/src/lib/stores/eventsTransportGap.ts`.
+   `frontend/src/lib/stores/eventsTransportGap.ts`; and
+6. an emitter (production code that uses the token; `make eventgen` refuses
+   a channel without one) and a subscriber in a wire client
+   (`frontend/src/lib/wireContractCallers.test.ts`). A reaction only Go code
+   has to an event is a Go callback, not a channel.
 
 `internal/eventgen` and `internal/treecheck` enforce every channel binding,
 reject `Typed[any]`, raw map payloads, ad hoc token construction, and

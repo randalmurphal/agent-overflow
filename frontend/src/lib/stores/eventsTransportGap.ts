@@ -227,9 +227,7 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
       applyWorkflowDefinitionsChanged();
       return;
     case 'workflow:error':
-    case 'workflow:gate-notify':
-      // workflow:error frames are transient toasts; workflow:gate-notify has no
-      // frontend consumer (consumed server-side by workflowapp).
+      // workflow:error frames are transient toasts.
       return;
 
     // --- Thread coordination, wakes, transfers, and async questions ---
@@ -556,7 +554,6 @@ function applySettledTransportGap(gap: TransportGap, origin?: EventOrigin): void
     case 'access:devices-changed':
     case 'backend:name-changed':
     case 'activity:recording':
-    case 'chatbar:favorites':
     case 'theme:changed':
     case 'sound:changed':
     case 'spinner:changed':

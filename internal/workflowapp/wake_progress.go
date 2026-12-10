@@ -7,7 +7,8 @@ import (
 )
 
 // The progress wake (K1): a gate took a `notify:`-decorated route and the run
-// continued. The engine announces it and forgets it; everything below is the
+// continued. The engine reports it through Emitter.GateNotified and forgets
+// it; everything below is the
 // app resolving the run record into a message, exactly as it does for a resting
 // run.
 //
@@ -24,12 +25,11 @@ import (
 //   - An UNBOUND root is inert. There is no thread to wake, and progress is not
 //     an interruption: the OS notification and the overlay badge exist for runs
 //     that need a human, and a run that is merely getting on with it must not
-//     ring anybody's desktop. The event is still emitted on the wire, so a
-//     future overlay surface has it without this path inventing one.
+//     ring anybody's desktop.
 
-// afterWorkflowGateNotify is the app-side handler for engine notify events. It
-// runs on the emitting goroutine, so it does nothing but hand the work over.
-func (s *Service) afterWorkflowGateNotify(event engine.NotifyEvent) {
+// GateNotified is the app-side handler for the engine's notify reports. It
+// runs on the engine goroutine, so it does nothing but hand the work over.
+func (s *Service) GateNotified(event engine.NotifyEvent) {
 	s.wake.Go(func() { s.surfaceWorkflowGateNotify(event) })
 }
 

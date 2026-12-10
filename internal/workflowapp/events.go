@@ -62,13 +62,6 @@ func (s *Service) afterEngineEvent(evt eventchan.Event) {
 			return
 		}
 		s.afterWorkflowStateEvent(event)
-	case eventchan.WorkflowGateNotify:
-		// A gate took a `notify:` route and the run continued (K1). It is the
-		// one surface that reports without a park, so it is decided from its own
-		// event rather than from a transition that never happens.
-		if event, ok := evt.Data().(engine.NotifyEvent); ok {
-			s.afterWorkflowGateNotify(event)
-		}
 	}
 }
 

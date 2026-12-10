@@ -8,20 +8,13 @@ type Channel string
 // String returns the wire spelling.
 func (c Channel) String() string { return string(c) }
 
-// chatbar:* — the composer chat bar's app-wide state, both halves
-// persisted in internal/store's chat_bar.go and both written from the
-// same toolbar.
-//
-// ChatBarFavorites carries the whole starred list, exactly as
-// ListChatBarFavorites answers it: the list is short, unkeyed and
-// replaced wholesale, so the newest frame is the entire answer.
+// chatbar:* is the composer chat bar's app-wide state.
 //
 // ChatBarNewThreadDefaults carries the seed a "+ New" composer shows
 // before any thread row exists, together with the project whose draft
 // placeholders adopt it — which is the same set the writing client
 // applies it to, so its own echo is a repeat of what it already did.
 const (
-	ChatBarFavorites         Channel = "chatbar:favorites"
 	ChatBarNewThreadDefaults Channel = "chatbar:new-thread-defaults"
 )
 
@@ -408,12 +401,11 @@ const (
 )
 
 // workflow:* — the workflows engine's run/phase/unit state, plus its
-// error toasts and gate notifications.
+// error toasts.
 const (
 	WorkflowDefinitionsChanged Channel = "workflow:definitions-changed"
 	WorkflowEngineState        Channel = "workflow:engine-state"
 	WorkflowError              Channel = "workflow:error"
-	WorkflowGateNotify         Channel = "workflow:gate-notify"
 	WorkflowItemState          Channel = "workflow:item-state"
 	WorkflowPhaseState         Channel = "workflow:phase-state"
 	WorkflowSoftStop           Channel = "workflow:soft-stop"

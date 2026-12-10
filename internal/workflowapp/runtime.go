@@ -35,6 +35,10 @@ func (e runtimeEmitter) Emit(evt eventchan.Event) {
 	e.service.HandleEngineEvent(evt, e.emit)
 }
 
+func (e runtimeEmitter) GateNotified(event engine.NotifyEvent) {
+	e.service.GateNotified(event)
+}
+
 // StartEngine creates, publishes, and starts the one workflow engine. Publishing
 // before Start matches the engine's recovery contract: callbacks emitted during
 // the synchronous rebuild must see the same runtime that owns them. A failed

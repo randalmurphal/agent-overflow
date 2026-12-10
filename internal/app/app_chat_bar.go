@@ -208,34 +208,6 @@ func (a *App) ListChatBarFavorites() ([]store.ChatBarFavorite, error) {
 	return a.store.ListChatBarFavorites()
 }
 
-//ao:scope settings:write
-//ao:route home
-func (a *App) SetChatBarFavorite(fav store.ChatBarFavorite, starred bool) ([]store.ChatBarFavorite, error) {
-	if a.store == nil {
-		return nil, fmt.Errorf("set chat bar favorite: store unavailable")
-	}
-	var err error
-	if starred {
-		err = a.store.AddChatBarFavorite(fav)
-	} else {
-		err = a.store.RemoveChatBarFavorite(fav.Kind, fav.Provider, fav.Value)
-	}
-	if err != nil {
-		return nil, err
-	}
-	favorites, err := a.store.ListChatBarFavorites()
-	if err != nil {
-		return nil, err
-	}
-	// The list is app state every open model menu renders, on every client.
-	// Answering the writer alone left a second device starring into a list it
-	// had already read and could no longer see change. The frame is the same
-	// slice this call returns, so the writer's own echo is a repeat of the
-	// answer it applied.
-	a.emit(chatBarFavoritesChannel.With(favorites))
-	return favorites, nil
-}
-
 // Composer slash commands (spec §5.2, D31). A composer message containing the
 // word `/name` — at any word position — is expanded at SEND TIME, on this side
 // of the wire:

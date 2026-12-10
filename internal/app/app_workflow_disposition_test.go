@@ -226,8 +226,8 @@ func TestWorkflowAutoCleanupRemovesALandedCheckoutWithUnpushedCommits(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt.CleanupFailed {
-		t.Fatalf("receipt = %+v, want the cleanup to succeed", receipt)
+	if receipt.CleanupFailed || receipt.WorktreesRemoved != 1 {
+		t.Fatalf("receipt = %+v, want the cleanup to succeed and count the removed worktree", receipt)
 	}
 	if _, err := os.Stat(item.WorktreePath); !os.IsNotExist(err) {
 		t.Fatalf("worktree stat error = %v, want not-exist", err)

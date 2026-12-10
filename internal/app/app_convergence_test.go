@@ -222,33 +222,6 @@ func TestUpdateKeybindingsAnnouncesTheRewrite(t *testing.T) {
 	}
 }
 
-// Starring a model answered the clicking client with the whole new list and
-// told nobody, so every other open model menu kept the old stars.
-func TestSetChatBarFavoriteAnnouncesTheWholeList(t *testing.T) {
-	t.Parallel()
-	app := newTestAppWithStore(t)
-	snapshot := captureOrderedEmissions(app, string(eventchan.ChatBarFavorites))
-
-	favorite := store.ChatBarFavorite{Kind: "model", Provider: "codex", Value: "gpt-5.4"}
-	returned, err := app.SetChatBarFavorite(favorite, true)
-	if err != nil {
-		t.Fatalf("SetChatBarFavorite() error = %v", err)
-	}
-
-	frame, ok := firstEmission(t, snapshot(), string(eventchan.ChatBarFavorites)).([]store.ChatBarFavorite)
-	if !ok {
-		t.Fatalf("chatbar:favorites payload type = %T, want []store.ChatBarFavorite", snapshot()[0].data)
-	}
-	if len(frame) != len(returned) {
-		t.Fatalf("frame length = %d, want the RPC's %d", len(frame), len(returned))
-	}
-	for i := range frame {
-		if frame[i] != returned[i] {
-			t.Fatalf("frame[%d] = %+v, want the RPC's %+v", i, frame[i], returned[i])
-		}
-	}
-}
-
 // The new-thread defaults reached only the client that picked them, so every
 // other "+ New" composer on the project was about to create a thread with the
 // superseded model, effort and runtime mode.

@@ -71,12 +71,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "AddTrackerComment", ID: 790914661, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                             // main.App.AddTrackerComment
 	{Name: "AddTrackerConnection", ID: 1508517752, Scope: "tracker:operate", Route: "selected"},                                              // main.App.AddTrackerConnection
 	{Name: "AddTrackerWorklog", ID: 2437411241, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                            // main.App.AddTrackerWorklog
-	{Name: "AgentRemoteCancel", ID: 1158138718, Scope: "terminal:operate", Route: "selected"},                                                // main.App.AgentRemoteCancel
-	{Name: "AgentRemoteComputers", ID: 925837602, Scope: "terminal:operate", Route: "selected"},                                              // main.App.AgentRemoteComputers
-	{Name: "AgentRemoteFetchArtifact", ID: 2421300190, Scope: "terminal:operate", Route: "selected", Budget: 20 * time.Minute},               // main.App.AgentRemoteFetchArtifact
-	{Name: "AgentRemoteFetchLog", ID: 2233479686, Scope: "terminal:operate", Route: "selected", Budget: 20 * time.Minute},                    // main.App.AgentRemoteFetchLog
-	{Name: "AgentRemoteStart", ID: 1273975760, Scope: "terminal:operate", Route: "selected", Remote: true},                                   // main.App.AgentRemoteStart
-	{Name: "AgentRemoteStatus", ID: 1365876070, Scope: "terminal:operate", Route: "selected"},                                                // main.App.AgentRemoteStatus
 	{Name: "AgentRosterSeeds", ID: 2808669817, Scope: "settings:read", Route: "home"},                                                        // main.App.AgentRosterSeeds
 	{Name: "AllowPreviewPort", ID: 4007046465, Scope: "access:admin", Route: "selected", Remote: true},                                       // main.App.AllowPreviewPort
 	{Name: "AnswerThreadShellCommand", ID: 2190095592, Scope: "terminal:operate", Route: "thread"},                                           // main.App.AnswerThreadShellCommand
@@ -555,7 +549,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetAppearance", ID: 3167202905, Scope: "host", Route: "home"},                                                                    // main.App.SetAppearance
 	{Name: "SetAssistantProjects", ID: 2249378563, Scope: "threads:autonomy", Route: "thread"},                                               // main.App.SetAssistantProjects
 	{Name: "SetAsyncQuestionDismissed", ID: 4291273674, Scope: "threads:operate", Route: "thread"},                                           // main.App.SetAsyncQuestionDismissed
-	{Name: "SetChatBarFavorite", ID: 2813580982, Scope: "settings:write", Route: "home"},                                                     // main.App.SetChatBarFavorite
 	{Name: "SetDeviceName", ID: 2755315818, Scope: "access:admin", Route: "home"},                                                            // main.App.SetDeviceName
 	{Name: "SetEditorSettings", ID: 3655340267, Scope: "settings:write", Route: "selected"},                                                  // main.App.SetEditorSettings
 	{Name: "SetHostNetworkAccess", ID: 56544811, Scope: "host", Route: "home", Remote: true},                                                 // main.App.SetHostNetworkAccess
@@ -633,7 +626,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ThreadToolRequestStatus", ID: 4150382574, Scope: "threads:read", Route: "selected"},                                              // main.App.ThreadToolRequestStatus
 	{Name: "ThreadToolResolve", ID: 1018082581, Scope: "threads:read", Route: "selected", CallerBound: true},                                 // main.App.ThreadToolResolve
 	{Name: "ThreadToolWatch", ID: 515024442, Scope: "threads:read", Route: "selected", CallerBound: true, Budget: 1 * time.Minute},           // main.App.ThreadToolWatch
-	{Name: "ThreadsForTicket", ID: 1230945765, Scope: "threads:read", Route: "selected"},                                                     // main.App.ThreadsForTicket
 	{Name: "TrackerAssignableUsers", ID: 3346989894, Scope: "tracker:read", Route: "home"},                                                   // main.App.TrackerAssignableUsers
 	{Name: "TrackerBoard", ID: 3524633257, Scope: "tracker:read", Route: "home"},                                                             // main.App.TrackerBoard
 	{Name: "TrackerBoardChoices", ID: 1666670763, Scope: "tracker:read", Route: "all"},                                                       // main.App.TrackerBoardChoices
@@ -730,7 +722,6 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "WorkflowResumeItem", ID: 3138507556, Scope: "threads:autonomy", Route: "home"},                                                   // main.App.WorkflowResumeItem
 	{Name: "WorkflowRetryFailedUnits", ID: 2846965054, Scope: "threads:autonomy", Route: "home"},                                             // main.App.WorkflowRetryFailedUnits
 	{Name: "WorkflowRetryUnit", ID: 1648002260, Scope: "threads:autonomy", Route: "home"},                                                    // main.App.WorkflowRetryUnit
-	{Name: "WorkflowScheduleResume", ID: 658224978, Scope: "threads:autonomy", Route: "home"},                                                // main.App.WorkflowScheduleResume
 	{Name: "WorkflowSendPRReviewCommentsToThread", ID: 1172404443, Scope: "threads:autonomy", Route: "home"},                                 // main.App.WorkflowSendPRReviewCommentsToThread
 	{Name: "WorkflowSetGlobalPause", ID: 774492663, Scope: "threads:autonomy", Route: "home"},                                                // main.App.WorkflowSetGlobalPause
 	{Name: "WorkflowStartRun", ID: 1009082601, Scope: "threads:autonomy", Route: "project"},                                                  // main.App.WorkflowStartRun

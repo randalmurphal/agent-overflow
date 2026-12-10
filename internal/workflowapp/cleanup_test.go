@@ -25,6 +25,7 @@ import (
 type cleanupFixture struct {
 	t       *testing.T
 	store   *store.Store
+	path    string
 	service *Service
 	project store.Project
 	core    *gitops.Core
@@ -39,9 +40,9 @@ type cleanupFixture struct {
 
 func newCleanupFixture(t *testing.T) *cleanupFixture {
 	t.Helper()
-	database := storetest.Clone(t)
+	database, path := storetest.CloneFile(t)
 	f := &cleanupFixture{
-		t: t, store: database, core: gitops.NewCore(),
+		t: t, store: database, path: path, core: gitops.NewCore(),
 		project: testutil.EnsureProject(t, database, testutil.InitGitRepo(t)),
 	}
 	f.service = New(Deps{
@@ -379,6 +380,78 @@ func TestAutoCleanupAfterLandingKeepsAnUncommittedUnitCheckout(t *testing.T) {
 	}
 	if len(f.errors) != 1 || f.errors[0].ItemID != "root" {
 		t.Fatalf("errors = %+v, want one report of the failed cleanup", f.errors)
+	}
+}
+
+// The merge receipt says which checkouts the landing removed: `cleanup: auto`
+// counts the run's removed worktree, durably as well as in the answer, and
+// `cleanup: manual` keeps the worktree and counts none.
+func TestMergeReceiptCountsOnlyTheWorktreesCleanupRemoved(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		cleanup def.CleanupPolicy
+		removed int
+	}{
+		{name: "auto", cleanup: def.CleanupAuto, removed: 1},
+		{name: "manual", cleanup: def.CleanupManual, removed: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newCleanupFixture(t)
+			rootPath, rootBranch := f.checkout("root")
+			snapshot, err := json.Marshal(engine.Snapshot{Workflow: def.Workflow{ID: "campaign", Cleanup: tc.cleanup}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.run(store.WorkItem{ID: "root", State: string(engine.StateDone), WorktreePath: rootPath, Branch: rootBranch, Snapshot: snapshot})
+
+			receipt, err := f.service.MergeItem(t.Context(), "root")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if receipt.Action != string(dispositionMerge) || receipt.CleanupFailed || receipt.WorktreesRemoved != tc.removed {
+				t.Fatalf("receipt = %+v, want %d worktrees removed", receipt, tc.removed)
+			}
+			if stored := f.receipt("root"); stored.WorktreesRemoved != tc.removed {
+				t.Fatalf("stored receipt = %+v, want %d worktrees removed", stored, tc.removed)
+			}
+			if present(rootPath) != (tc.removed == 0) {
+				t.Fatalf("worktree present = %v after %s cleanup", present(rootPath), tc.name)
+			}
+		})
+	}
+}
+
+// A cleanup whose receipt cannot be saved still answers what it removed, and
+// the failed save is reported, since the stored receipt then says less.
+func TestMergeReceiptReportsACleanupItCouldNotRecord(t *testing.T) {
+	t.Parallel()
+	f := newCleanupFixture(t)
+	rootPath, rootBranch := f.checkout("root")
+	snapshot, err := json.Marshal(engine.Snapshot{Workflow: def.Workflow{ID: "campaign", Cleanup: def.CleanupAuto}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.run(store.WorkItem{ID: "root", State: string(engine.StateDone), WorktreePath: rootPath, Branch: rootBranch, Snapshot: snapshot})
+	// The landing's own receipt saves; the one that records the cleanup does not.
+	storetest.ExecSQL(t, f.path, `CREATE TRIGGER refuse_cleanup_receipt BEFORE UPDATE OF disposition ON work_items
+		WHEN NEW.disposition LIKE '%worktreesRemoved%' BEGIN SELECT RAISE(ABORT, 'receipt refused'); END`)
+
+	receipt, err := f.service.MergeItem(t.Context(), "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt.Action != string(dispositionMerge) || receipt.CleanupFailed || receipt.WorktreesRemoved != 1 || present(rootPath) {
+		t.Fatalf("receipt = %+v, worktree present = %v; want the removal answered", receipt, present(rootPath))
+	}
+	if stored := f.receipt("root"); stored.Action != string(dispositionMerge) || stored.WorktreesRemoved != 0 {
+		t.Fatalf("stored receipt = %+v, want the landing's receipt without the count", stored)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.errors) != 1 || f.errors[0].ItemID != "root" || !strings.Contains(f.errors[0].Error, "could not record the cleanup") {
+		t.Fatalf("errors = %+v, want one report that the cleanup went unrecorded", f.errors)
 	}
 }
 

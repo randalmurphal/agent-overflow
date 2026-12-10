@@ -1340,7 +1340,7 @@ describe('transport gap — targeted surface recovery', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       for (const channel of [
-        'workflow:gate-notify',
+        'workflow:error',
         'provider:background_tray',
         'computer-routes:changed',
         'provider:terminal_output',

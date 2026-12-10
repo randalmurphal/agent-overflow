@@ -21,7 +21,7 @@ function bindings(): WorkflowActionBindings {
     createPR: vi.fn(async () => ({ prRef: '#12' })),
     discardItem: vi.fn(async () => ({ discarded: { removedWorktrees: ['a', 'b', 'c'] } })),
     dropUnit: vi.fn(async () => undefined),
-    mergeItem: vi.fn(async () => ({ base: 'release', mode: 'ff', sha: '1234567890' })),
+    mergeItem: vi.fn(async () => ({ base: 'release', mode: 'ff', sha: '1234567890', worktreesRemoved: 1 })),
     pauseItem: vi.fn(async () => undefined),
     pauseItemAndEndSessions: vi.fn(async () => undefined),
     requestSoftStop: vi.fn(async () => undefined),
@@ -72,11 +72,21 @@ describe('workflow action dispatch', () => {
     expect(receiptOf(receipt).message).toBe('Merged to release — fast-forward 12345678 · worktree cleaned');
   });
 
-  it('omits worktree cleanup from a merge receipt when cleanup failed', async () => {
+  it('omits worktree cleanup from a merge receipt unless the cleanup removed every worktree', async () => {
     const deps = bindings();
     deps.mergeItem = vi.fn(async () => ({ base: 'main', mode: 'ff', sha: 'abc', cleanupFailed: true }));
-    const receipt = await dispatchWorkflowAction({ id: 'run' } as WorkItem, { kind: 'merge' }, 1, deps);
-    expect(receiptOf(receipt).message).toBe('Merged to main — fast-forward abc');
+    const failed = await dispatchWorkflowAction({ id: 'run' } as WorkItem, { kind: 'merge' }, 1, deps);
+    expect(receiptOf(failed).message).toBe('Merged to main — fast-forward abc');
+
+    // A partial cleanup removed a checkout and kept another.
+    deps.mergeItem = vi.fn(async () => ({ base: 'main', mode: 'ff', sha: 'abc', cleanupFailed: true, worktreesRemoved: 1 }));
+    const partial = await dispatchWorkflowAction({ id: 'run' } as WorkItem, { kind: 'merge' }, 1, deps);
+    expect(receiptOf(partial).message).toBe('Merged to main — fast-forward abc');
+
+    // `cleanup: manual` neither removes the worktree nor marks a failure.
+    deps.mergeItem = vi.fn(async () => ({ base: 'main', mode: 'ff', sha: 'abc' }));
+    const manual = await dispatchWorkflowAction({ id: 'run' } as WorkItem, { kind: 'merge' }, 1, deps);
+    expect(receiptOf(manual).message).toBe('Merged to main — fast-forward abc');
   });
 
   it('accounts for the worktrees a discard actually removed', async () => {

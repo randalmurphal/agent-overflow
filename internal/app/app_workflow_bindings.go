@@ -467,6 +467,9 @@ type WorkflowDispositionReceipt struct {
 	PRRef         string `json:"prRef,omitempty"`
 	Base          string `json:"base,omitempty"`
 	CleanupFailed bool   `json:"cleanupFailed,omitempty"`
+	// WorktreesRemoved counts the checkouts a landing's `cleanup: auto`
+	// removed; a `cleanup: manual` run keeps its worktree and counts none.
+	WorktreesRemoved int `json:"worktreesRemoved,omitempty"`
 	// Discarded is set for a discard and records the tree it covered and the
 	// checkouts and branches it destroyed (D23). Merge and PR leave the work
 	// reachable; discard does not, so its receipt is the only account of it.
@@ -547,7 +550,8 @@ func (a *App) WorkflowCleanupItem(ctx context.Context, itemID string) (WorkflowC
 func projectWorkflowDispositionReceipt(value workflowapp.DispositionReceipt) WorkflowDispositionReceipt {
 	receipt := WorkflowDispositionReceipt{
 		Action: value.Action, Mode: value.Mode, SHA: value.SHA, PRRef: value.PRRef,
-		Base: value.Base, CleanupFailed: value.CleanupFailed, Policy: value.Policy, At: value.At,
+		Base: value.Base, CleanupFailed: value.CleanupFailed, WorktreesRemoved: value.WorktreesRemoved,
+		Policy: value.Policy, At: value.At,
 	}
 	if value.Discarded != nil {
 		discarded := projectWorkflowDiscardResult(*value.Discarded)

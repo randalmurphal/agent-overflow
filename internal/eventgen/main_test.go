@@ -310,6 +310,64 @@ var fn = (*transport.EventBus).Emit`,
 	}
 }
 
+// A channel's token is the only way to build its event, so a channel whose
+// token no production code uses has no emitter and the generator refuses it.
+func TestValidateEmittersRefusesAChannelNothingEmits(t *testing.T) {
+	t.Parallel()
+	ecPkg := checkSyntheticPkg(t, eventchanPkgPath, "eventchan.go", `package eventchan
+type Channel string
+const ProviderUsage Channel = "provider:usage"
+type Typed[P any] string
+type Event struct{}
+func (c Typed[P]) With(p P) Event { return Event{} }
+`, nil)
+	channels := []channelDecl{{ConstName: "ProviderUsage", WireName: "provider:usage"}}
+	bindings := map[string]bindingDecl{"provider:usage": {WireName: "provider:usage", Kind: tokenTyped, DeclPos: "sample.go:3"}}
+
+	for _, tc := range []struct {
+		name    string
+		src     string
+		wantErr bool
+	}{
+		{
+			name: "a used token emits",
+			src: `package sample
+import "agent-overflow/internal/eventchan"
+const usageChan = eventchan.Typed[int](eventchan.ProviderUsage)
+func f() eventchan.Event { return usageChan.With(1) }`,
+		},
+		{
+			name: "a declared token nothing uses",
+			src: `package sample
+import "agent-overflow/internal/eventchan"
+const usageChan = eventchan.Typed[int](eventchan.ProviderUsage)`,
+			wantErr: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, "sample.go", tc.src, parser.SkipObjectResolution)
+			if err != nil {
+				t.Fatalf("parse sample: %v", err)
+			}
+			info := &types.Info{Uses: map[*ast.Ident]types.Object{}}
+			if _, err := (&types.Config{Importer: fakePkgImporter{eventchanPkgPath: ecPkg}}).Check("agent-overflow/internal/sample", fset, []*ast.File{file}, info); err != nil {
+				t.Fatalf("typecheck sample: %v", err)
+			}
+			emitted := map[string]bool{}
+			recordTokenUses(info, emitted)
+			err = validateEmitters(channels, bindings, emitted)
+			if tc.wantErr != (err != nil) {
+				t.Fatalf("validateEmitters = %v, want error %v", err, tc.wantErr)
+			}
+			if err != nil && !strings.Contains(err.Error(), `channel "provider:usage" (ProviderUsage) has no emitter`) {
+				t.Fatalf("validateEmitters = %v, want it to name the channel", err)
+			}
+		})
+	}
+}
+
 // TestCrossLanguageWireAndTSTypeContracts verifies the subtle Go-to-TS wire
 // invariants that encoding/json and generated contracts must agree on:
 // pointer-bool omission, nullable slice fields, empty initial workflow states,

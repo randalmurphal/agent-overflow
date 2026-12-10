@@ -47,9 +47,6 @@ func TestIssueTrackersDefaultOffRefusesRPCsAndSkipsMCPAndPRTickets(t *testing.T)
 	if _, err := a.GetActivityRecording(); !errors.Is(err, errTrackersOff) {
 		t.Fatalf("GetActivityRecording while off = %v, want errTrackersOff", err)
 	}
-	if _, err := a.ThreadsForTicket(ctx, ThreadTicketRef{Kind: store.TrackerKindJira, Site: "https://example.atlassian.net", IssueID: "1"}); !errors.Is(err, errTrackersOff) {
-		t.Fatalf("ThreadsForTicket while off = %v, want errTrackersOff", err)
-	}
 
 	// Even if a Jira connection already exists in SQLite, MCP tools are not
 	// offered and PR rows receive no ticket annotations while the flag is off.

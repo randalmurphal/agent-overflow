@@ -157,27 +157,35 @@ func (s *Service) applyDisposition(ctx context.Context, item store.WorkItem, act
 // cleanupAfterLanding is `cleanup: auto`: the landed run's tree gives up its
 // checkouts. The landing stands whatever happens here, so a checkout left on
 // disk marks the receipt and is reported instead of failing the disposition.
+// The receipt records how many checkouts went; a failure to save that record
+// is reported too, since the stored receipt then says less than the answer.
 func (s *Service) cleanupAfterLanding(receipt *DispositionReceipt, item store.WorkItem, project store.Project) {
 	members, err := s.RunTree(item.ID)
 	var result CleanupResult
 	if err == nil {
 		result, err = s.cleanupTreeLocked(project, members)
 	}
-	if err == nil && len(result.Retained) == 0 {
-		return
-	}
 	for _, kept := range result.Retained {
 		err = errors.Join(err, fmt.Errorf("kept %s: %s", kept.Path, kept.Reason))
 	}
-	receipt.CleanupFailed = true
-	if persistErr := s.persistReceipt(item.ID, *receipt); persistErr != nil {
-		err = errors.Join(err, fmt.Errorf("persist cleanup failure receipt: %w", persistErr))
+	receipt.WorktreesRemoved = len(result.Removed)
+	receipt.CleanupFailed = err != nil
+	if !receipt.CleanupFailed && receipt.WorktreesRemoved == 0 {
+		return
 	}
-	s.deps.Logf("workflow disposition %s landed but automatic cleanup failed: %v", item.ID, err)
+	report := "workflow disposition landed but automatic worktree cleanup failed"
+	if persistErr := s.persistReceipt(item.ID, *receipt); persistErr != nil {
+		err = errors.Join(err, fmt.Errorf("persist cleanup receipt: %w", persistErr))
+		if !receipt.CleanupFailed {
+			report = "workflow disposition landed and its worktrees were removed, but the run's receipt could not record the cleanup"
+		}
+	}
+	if err == nil {
+		return
+	}
+	s.deps.Logf("workflow disposition %s landed; automatic cleanup: %v", item.ID, err)
 	if s.deps.EmitError != nil {
-		s.deps.EmitError(engine.ErrorEvent{
-			ItemID: item.ID, Error: "workflow disposition landed but automatic worktree cleanup failed",
-		})
+		s.deps.EmitError(engine.ErrorEvent{ItemID: item.ID, Error: report})
 	}
 }
 

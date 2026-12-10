@@ -43,7 +43,6 @@ async function buildPane(thread: Thread, items: Item[] = []) {
 describe('<ModelProviderMenu>', () => {
   beforeEach(() => {
     setBindingMock('ListChatBarFavorites', async () => []);
-    setBindingMock('SetChatBarFavorite', async () => []);
   });
 
   it('renders the active Claude model as a provider-free display label', async () => {

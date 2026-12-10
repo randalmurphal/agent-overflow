@@ -21,6 +21,10 @@ import (
 const remoteArtifactMaxBytes int64 = 1 << 30
 const remoteArtifactChunkBytes = 256 << 10
 
+// agentRemoteFetchBudget bounds a whole artifact or log fetch: up to
+// remoteArtifactMaxBytes copied in remoteArtifactChunkBytes calls.
+const agentRemoteFetchBudget = 20 * time.Minute
+
 type RemoteArtifactRequest struct {
 	Path   string `json:"path"`
 	Offset int64  `json:"offset"`
@@ -169,13 +173,14 @@ func (r *remoteArtifactReader) Read(p []byte) (int, error) {
 // AgentRemoteFetchArtifact copies one destination artifact into this computer's
 // private artifact directory. Only the final verified path reaches the agent.
 //
-//ao:scope terminal:operate
-//ao:route selected
-//ao:budget 20m
+// The ao-remote-tools MCP server calls it in-process (app_remote_mcp.go);
+// it is no wire method.
+//
+//wails:ignore
 func (a *App) AgentRemoteFetchArtifact(ctx context.Context, computerID, id, path string) (RemoteArtifact, error) {
 	// One call per chunk on one held connection, so the fetch as a whole runs
 	// within its budget.
-	ctx, cancel := withinMethodBudget(ctx, "AgentRemoteFetchArtifact", "Fetching the artifact")
+	ctx, cancel := withinBudget(ctx, budgetExceeded{doing: "Fetching the artifact", budget: agentRemoteFetchBudget})
 	defer cancel()
 	job, err := a.AgentRemoteStatus(ctx, computerID, id)
 	if err != nil {
@@ -385,13 +390,14 @@ type RemoteLogArtifact struct {
 // AgentRemoteFetchLog copies a finished command's whole retained log into this
 // computer's private artifact directory, for inspection with local tools.
 //
-//ao:scope terminal:operate
-//ao:route selected
-//ao:budget 20m
+// The ao-remote-tools MCP server calls it in-process (app_remote_mcp.go);
+// it is no wire method.
+//
+//wails:ignore
 func (a *App) AgentRemoteFetchLog(ctx context.Context, computerID, id string) (RemoteLogArtifact, error) {
 	// One call per chunk on one held connection, so the fetch as a whole runs
 	// within its budget.
-	ctx, cancel := withinMethodBudget(ctx, "AgentRemoteFetchLog", "Fetching the log")
+	ctx, cancel := withinBudget(ctx, budgetExceeded{doing: "Fetching the log", budget: agentRemoteFetchBudget})
 	defer cancel()
 	job, err := a.AgentRemoteStatus(ctx, computerID, id)
 	if err != nil {

@@ -440,8 +440,15 @@ type emittedEvent struct {
 }
 
 type fakeEmitter struct {
-	mu     sync.Mutex
-	events []emittedEvent
+	mu            sync.Mutex
+	events        []emittedEvent
+	notifications []NotifyEvent
+}
+
+func (f *fakeEmitter) GateNotified(event NotifyEvent) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.notifications = append(f.notifications, event)
 }
 
 func (f *fakeEmitter) Emit(evt eventchan.Event) {

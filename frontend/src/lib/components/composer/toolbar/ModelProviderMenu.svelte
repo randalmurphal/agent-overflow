@@ -121,7 +121,7 @@
     try {
       await setChatBarFavorite(fav, starred);
     } catch (err) {
-      console.error('SetChatBarFavorite failed:', err);
+      console.error('setChatBarFavorite failed:', err);
       addErrorToast(`Failed to update favorites: ${errString(err)}`, err);
     }
   }

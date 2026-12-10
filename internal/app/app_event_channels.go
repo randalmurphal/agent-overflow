@@ -24,7 +24,6 @@ const (
 	activityRecordingChannel            = eventchan.Typed[activity.Status](eventchan.ActivityRecording)
 	browserCompanionStateChannel        = eventchan.Typed[appbrowser.CompanionEvent](eventchan.BrowserCompanionState)
 	browserHostChannel                  = eventchan.Typed[webview2host.Directive](eventchan.BrowserHost)
-	chatBarFavoritesChannel             = eventchan.Typed[[]store.ChatBarFavorite](eventchan.ChatBarFavorites)
 	chatBarNewThreadDefaultsChannel     = eventchan.Typed[NewThreadDefaultsChangedEvent](eventchan.ChatBarNewThreadDefaults)
 	devServerListChannel                = eventchan.Typed[devscan.DevServerList](eventchan.DevServerList)
 	draftUpdatedChannel                 = eventchan.Typed[DraftUpdatedEvent](eventchan.DraftUpdated)
