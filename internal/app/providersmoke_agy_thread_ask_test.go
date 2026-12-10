@@ -4,6 +4,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -72,8 +73,14 @@ func TestProviderSmokeAgyThreadAsk(t *testing.T) {
 	if row.State != store.ThreadRequestReplied || !strings.Contains(strings.ToUpper(string(row.Answer)), codeword) {
 		t.Fatalf("ask settled %s with %q; want a thread_reply carrying %s", row.State, row.Answer, codeword)
 	}
+	if ack.ThreadID == "" {
+		t.Fatalf("ack names no fork: %+v", ack)
+	}
 	waitfor.Within(t, 30*time.Second, "the ask's fork to be deleted", func() bool {
 		_, err := app.store.GetThread(ack.ThreadID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			t.Fatalf("read the fork: %v", err)
+		}
 		return err != nil
 	})
 	t.Logf("fork deleted %s after the answer settled", time.Since(settled).Round(time.Millisecond))
