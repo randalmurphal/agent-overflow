@@ -4,7 +4,7 @@
 // cold initial load, the spinner-flash gate over the two, and the size-prior
 // capture a switch has to take BEFORE the incoming thread lands.
 
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import { __setSmoothingClockForTest, createThreadPane } from './thread.svelte';
 import { setBindingMock } from '../../test/mocks/bindings-app';
@@ -241,8 +241,11 @@ describe('threadSwitchLoad', () => {
       }
 
       it('places the held delta after a read that reaches it, with no second read', async () => {
+        // A re-read waits on the refresh scheduler's timer and Date deadline.
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+        onTestFinished(() => { vi.useRealTimers(); });
         const { pane, reads } = await loadWithGap(streamRow('w1 w2 w3 w4 ', 12), streamRow('unused', 0));
-        await new Promise((resolve) => setTimeout(resolve, 800));
+        await vi.runOnlyPendingTimersAsync();
         pane.__flushItemSmoothersForTest();
         expect(pane.getItemById('think')?.summary).toBe('w1 w2 w3 w4 w5 ');
         expect(reads).toHaveBeenCalledOnce();

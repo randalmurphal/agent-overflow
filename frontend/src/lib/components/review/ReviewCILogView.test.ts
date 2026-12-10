@@ -54,8 +54,10 @@ function props(fake: FakeCILog, overrides: Record<string, unknown> = {}) {
 
 async function settle(): Promise<void> {
   for (let i = 0; i < 6; i += 1) await tick();
-  // The intent machine classifies a scroll event 1ms later.
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  // The scroll controller classifies a scroll event synchronously; a frame
+  // it requested meanwhile (a follow glide) runs before this one.
+  await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  await tick();
 }
 
 const BOTTOM = 800;

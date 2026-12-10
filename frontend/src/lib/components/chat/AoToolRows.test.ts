@@ -5,6 +5,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import GenericToolCallRow from './GenericToolCallRow.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeItem, makeThread } from '../../../test/helpers/chat';
@@ -458,8 +459,10 @@ describe('AO tool replies past the payload preview, and replies nothing decodes'
     await fireEvent.click(getByTestId('tool-call-card-toggle'));
     await findByTestId('tool-call-card-retry');
     expect(getByTestId('tool-call-card-body').textContent).toContain('Failed to load: chunk read failed');
-    // Give a retry loop the time it would need to show itself.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // A retry would start from the effect that sees the published error, in
+    // the flush after it: drain that flush and the tasks it queued.
+    await tick();
+    await new Promise((resolve) => setTimeout(resolve));
     expect(chunk).toHaveBeenCalledTimes(1);
     expect(getByTestId('tool-call-card-retry')).toBeTruthy();
   });

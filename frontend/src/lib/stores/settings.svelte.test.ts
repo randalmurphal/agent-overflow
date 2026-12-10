@@ -238,11 +238,12 @@ describe('settings store', () => {
 
       let server: Record<string, unknown> = { ...base };
       let call = 0;
+      let answerFirst!: () => void;
+      const firstAnswered = new Promise<void>((resolve) => { answerFirst = resolve; });
       setBindingMock('UpdateSettings', async (patch: unknown) => {
         server = { ...server, ...(patch as Record<string, unknown>) };
         const snapshot = { ...server };
-        const delay = call++ === 0 ? 20 : 0;
-        if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+        if (call++ === 0) await firstAnswered;
         return snapshot as Partial<Settings>;
       });
 
@@ -252,6 +253,10 @@ describe('settings store', () => {
       expect(getSettings().claudeBinaryPath).toBe('/new/claude');
       expect(getSettings().codexEnabled).toBe(true);
 
+      // The first answer arrives after a second RPC dispatched beside it
+      // would have answered.
+      await new Promise((resolve) => setTimeout(resolve));
+      answerFirst();
       await Promise.all([first, second]);
 
       expect(getSettings().claudeBinaryPath).toBe('/new/claude');
@@ -261,15 +266,17 @@ describe('settings store', () => {
 
     it('does not start the second RPC until the first has answered', async () => {
       const trace: string[] = [];
+      let answerOne!: () => void;
+      const oneAnswered = new Promise<void>((resolve) => { answerOne = resolve; });
       setBindingMock('UpdateSettings', async (patch: unknown) => {
         const label = (patch as Settings).claudePromptOverrides?.[0].id ?? '?';
         trace.push(`start:${label}`);
-        await new Promise((resolve) => setTimeout(resolve, label === 'one' ? 15 : 0));
+        if (label === 'one') await oneAnswered;
         trace.push(`end:${label}`);
         return null;
       });
 
-      await Promise.all([
+      const writes = Promise.all([
         updateSetting('claudePromptOverrides', [
           { id: 'one', enabled: true, models: ['m'] },
         ]),
@@ -277,6 +284,10 @@ describe('settings store', () => {
           { id: 'two', enabled: true, models: ['m'] },
         ]),
       ]);
+      // 'one' answers after a second RPC started beside it would have ended.
+      await new Promise((resolve) => setTimeout(resolve));
+      answerOne();
+      await writes;
 
       expect(trace).toEqual(['start:one', 'end:one', 'start:two', 'end:two']);
     });

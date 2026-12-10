@@ -31,7 +31,7 @@
 // The file turns on --expose-gc itself, so it runs in the unit project.
 import { setFlagsFromString } from 'node:v8';
 import { runInNewContext } from 'node:vm';
-import { describe, expect, it, beforeAll, beforeEach } from 'vitest';
+import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { flushSync, mount, unmount, tick } from 'svelte';
 import ChatView from '../../lib/components/chat/ChatView.svelte';
 import ReviewPane from '../../lib/components/review/ReviewPane.svelte';
@@ -106,7 +106,9 @@ async function buildPane(thread: Thread, paneId: string, items: Item[] = []) {
   return pane;
 }
 
-const settle = () => new Promise((r) => setTimeout(r, 25));
+// The next animation frame: the frame work a mount or teardown queued has
+// run, and the WeakRef targets the previous task touched are released.
+const settle = () => new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()); });
 
 async function collectHard(): Promise<void> {
   for (let i = 0; i < 5; i += 1) {
@@ -214,9 +216,9 @@ describe('closed review companion DOM is collectable', () => {
       const app = mount(ReviewPane, { target, props: { ctx } });
       flushSync();
       await tick();
-      for (let i = 0; i < 20 && !target.querySelector('[data-testid="review-line-block"]'); i += 1) {
-        await settle();
-      }
+      await vi.waitFor(() => {
+        expect(target.querySelector('[data-testid="review-line-block"]')).not.toBeNull();
+      });
       const section = target.querySelector('[data-testid="review-pane"]');
       const lineBlock = target.querySelector('[data-testid="review-line-block"]');
       expect(section, 'probe precondition: review pane mounted').not.toBeNull();
@@ -325,10 +327,11 @@ describe('closed pane after the rate-limit popover was re-hovered post session-c
         expect(tip!.textContent, 'probe precondition: popover reads the session account email').toContain('ring@example.test');
       }
       ring!.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
-      // useHoverPopover closes 140ms after leave.
-      await new Promise((r) => setTimeout(r, 200));
-      flushSync();
-      expect(document.querySelector('[role="tooltip"]'), 'probe precondition: ring popover closed').toBeNull();
+      // useHoverPopover closes on a timer after leave.
+      await vi.waitFor(() => {
+        flushSync();
+        expect(document.querySelector('[role="tooltip"]'), 'probe precondition: ring popover closed').toBeNull();
+      });
     }
 
     async function mountHoverAndClose(): Promise<WeakRef<Element>[]> {

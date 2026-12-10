@@ -4,7 +4,7 @@
 // the structural-append and warm-gate arms, and the live-content stamp the
 // scroll animation latches its instant-vs-spring choice on.
 
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { __setSmoothingClockForTest, createThreadPane } from './thread.svelte';
 import { type Item } from '../types/models';
 import { setBindingMock } from '../../test/mocks/bindings-app';
@@ -363,6 +363,10 @@ describe('threadPaneScroll', () => {
         makeItem({ id: 'seed', threadId: threadA.id, turnIndex: 0, itemIndex: 0 }),
       ]);
       const { observe } = attachMockScrollController(pane);
+      // The nudge waits on a frame, with a timer fallback for hidden
+      // WebViews; the fake clock holds both until the switch has run.
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+      onTestFinished(() => { vi.useRealTimers(); });
 
       pane.applyProviderItemUpserts([
         makeItem({
@@ -391,7 +395,8 @@ describe('threadPaneScroll', () => {
       }));
       await pane.switchThread(threadB);
 
-      await new Promise((resolve) => setTimeout(resolve, 60));
+      // Fire the frame and the fallback timer the nudge armed.
+      await vi.runOnlyPendingTimersAsync();
       expect(observe).not.toHaveBeenCalled();
     });
 

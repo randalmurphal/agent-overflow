@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
 import '../../../app.css';
@@ -144,7 +144,9 @@ it('usage footer paints nothing before the reply when the last reply had no usag
   const watch = new MutationObserver(() => { mounted ||= view.queryByTestId('sidebar-usage-footer') !== null; });
   watch.observe(view.container, { childList: true, subtree: true });
   resolve([]);
-  await new Promise((done) => setTimeout(done, 50));
+  // The reply reaches the footer through microtasks and the flush, and the
+  // observer's records follow them: a task later all of it has run.
+  await new Promise((done) => setTimeout(done));
   watch.disconnect();
   expect(mounted).toBe(false);
   expect(view.queryByTestId('sidebar-usage-footer')).toBeNull();
@@ -164,12 +166,15 @@ it('a reply that differs from the recorded shape updates the record', async () =
 
 it('a selected computer whose first connect fails keeps the usage footer mounted', async () => {
   const remote = stageBackend({ id: 'remote', name: 'Remote computer', status: 'disconnected' });
-  setBindingMock('GetUsageStats', async () => []);
+  const usage = setBindingMock('GetUsageStats', async () => []);
   const view = render(UsageFooter);
   const removal = watchFooterRemoval(view.container);
   await waitFor(() => expect(view.getByTestId('usage-footer-empty').textContent).toContain('Loading usage'));
-  // Home's empty reply has landed; the remote computer is still pending.
-  await new Promise((done) => setTimeout(done, 50));
+  // Home's empty reply lands and the flush after it paints; the remote
+  // computer is still pending.
+  await waitFor(() => expect(usage).toHaveBeenCalledOnce());
+  await usage.mock.results[0]!.value;
+  await new Promise((done) => setTimeout(done));
   expect(view.queryByTestId('sidebar-usage-footer')).not.toBeNull();
   remote.setStatus('reconnecting');
   await waitFor(() => expect(view.getByTestId('sidebar-usage-footer').textContent).toContain('Usage unavailable'));
@@ -294,7 +299,9 @@ it('usage footer keeps a pending selection visible when the last answer was empt
   const view = render(UsageFooter);
   await waitFor(() => expect(view.getAllByTestId('usage-footer-row')).toHaveLength(1));
   expect(view.queryByTestId('sidebar-usage-footer')).not.toBeNull();
-  await new Promise((done) => setTimeout(done, 50));
+  // A record would run in the flush that painted the row, or one it queued.
+  await tick();
+  await new Promise((done) => setTimeout(done));
   // Home has answered; the remote computer is still pending.
   expect(getTelemetryFooterShape(usageKey)?.lines).toBe(0);
 });
@@ -318,6 +325,16 @@ it('both footers settle together without re-recording each other', async () => {
   window.addEventListener('unhandledrejection', onRejection);
   const replies: Array<(rows: UsageBucket[]) => void> = [];
   setBindingMock('GetUsageStats', () => new Promise<UsageBucket[]>((done) => { replies.push(done); }));
+  // The usage refresh scheduler's cooldown and coalescing timers, which read
+  // Date.now(). Each settle runs whatever is pending, whatever its delay.
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const settleTimers = async (): Promise<void> => {
+    await vi.runOnlyPendingTimersAsync();
+    await tick();
+  };
   const writes = countShapeWrites();
   try {
     const usage = render(UsageFooter);
@@ -337,17 +354,17 @@ it('both footers settle together without re-recording each other', async () => {
       setSystemStats(sample);
       setSystemStats(sample, 'remote');
     });
-    await waitFor(() => expect(usage.queryAllByTestId('usage-footer-row').length).toBeGreaterThan(0));
-    await new Promise((done) => setTimeout(done, 300));
+    await vi.waitFor(() => expect(usage.queryAllByTestId('usage-footer-row').length).toBeGreaterThan(0));
+    await settleTimers();
     for (const done of replies.splice(0)) done([claudeBucket('claude'), claudeBucket('codex')]);
-    await new Promise((done) => setTimeout(done, 300));
+    await settleTimers();
     const before = writes.count();
     for (let i = 0; i < 10; i += 1) {
       setSystemStats({ ...sample, cpuPercent: i });
       setSystemStats({ ...sample, cpuPercent: i }, 'remote');
       await tick();
     }
-    await new Promise((done) => setTimeout(done, 100));
+    await settleTimers();
     expect(writes.count() - before).toBeLessThanOrEqual(1);
     expect(errors).toEqual([]);
     expect(stats.getByTestId('sidebar-system-stats').textContent).toContain('CPU');
