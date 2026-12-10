@@ -10,7 +10,6 @@ import { test as base, expect } from './base-test.js';
 import { launchHarness, type HarnessApp, type HarnessMockEventData } from '../src/harness.js';
 import { webkitKeychainHome } from '../src/webkit-keychain.js';
 import { expectBuildBoxPaired, pairBuildBox, type BuildBoxPair } from './build-box-helpers.js';
-import { startTogether } from './launch-helpers.js';
 
 export type { BuildBoxPair } from './build-box-helpers.js';
 
@@ -66,15 +65,42 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     },
     { scope: 'worker', timeout: HARNESS_WORKER_TIMEOUT_MS },
   ],
+  // A launch or pairing that fails leaves each backend that started its
+  // diagnostics, and its root under AO_E2E_KEEP_FAILED_ROOT=1, before it
+  // is closed; the failing test's error names where.
   pairedHarnessWorker: [
-    async ({}, use) => {
-      const [home, remote] = await startTogether(launchHarness(), launchHarness());
+    async ({}, use, workerInfo) => {
+      const names = ['home', 'remote'] as const;
+      const launches = await Promise.allSettled([launchHarness(), launchHarness()]);
+      const started = launches.flatMap((launch, index) =>
+        launch.status === 'fulfilled' ? [[names[index], launch.value] as const] : [],
+      );
+      let pair: BuildBoxPair;
       try {
-        const computer = await pairBuildBox(home, remote);
-        await use({ home, remote, computer });
+        const failed = launches.flatMap((launch) => (launch.status === 'rejected' ? [launch.reason] : []));
+        if (failed.length > 0) throw failed.length === 1 ? failed[0] : new AggregateError(failed, 'both launches failed');
+        const [[, home], [, remote]] = started;
+        pair = { home, remote, computer: await pairBuildBox(home, remote) };
+      } catch (error) {
+        const dir = path.join(workerInfo.project.outputDir, `paired-setup-worker-${workerInfo.workerIndex}`);
+        const more: unknown[] = [];
+        try {
+          await captureDiagnostics(started.map(([name, app]) => [app, path.join(dir, name)]));
+        } catch (captureError) {
+          more.push(captureError);
+        }
+        more.push(...(await closeAll(started.map(([, app]) => app))));
+        const where = started.length > 0 ? `; diagnostics of ${started.map(([name]) => name).join(' and ')} in ${dir}` : '';
+        const also = more.map((cause) => `; ${(cause as Error).message}`).join('');
+        throw new AggregateError(
+          [error, ...more],
+          `setting up the paired worker backends failed: ${(error as Error).message}${where}${also}`,
+        );
+      }
+      try {
+        await use(pair);
       } finally {
-        const closed = await Promise.allSettled([home.close(), remote.close()]);
-        const failures = closed.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+        const failures = await closeAll([pair.home, pair.remote]);
         if (failures.length > 0) throw new AggregateError(failures, 'closing the paired worker backends failed');
       }
     },
@@ -108,16 +134,13 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
       await use(holder);
       const failed = testInfo.status !== 'skipped' && testInfo.status !== testInfo.expectedStatus;
       if (!failed) return;
-      const apps: Array<[HarnessApp, string]> = [];
-      if (holder.app) apps.push([holder.app, testInfo.outputDir]);
+      const sides: Array<[HarnessApp, string]> = [];
+      if (holder.app) sides.push([holder.app, testInfo.outputDir]);
       if (holder.pair) {
-        apps.push([holder.pair.home, path.join(testInfo.outputDir, 'paired-home')]);
-        apps.push([holder.pair.remote, path.join(testInfo.outputDir, 'paired-remote')]);
+        sides.push([holder.pair.home, path.join(testInfo.outputDir, 'paired-home')]);
+        sides.push([holder.pair.remote, path.join(testInfo.outputDir, 'paired-remote')]);
       }
-      for (const [app, dir] of apps) {
-        if (process.env.AO_E2E_KEEP_FAILED_ROOT === '1') app.keepDataRoot();
-        await app.writeDiagnostics(dir);
-      }
+      await captureDiagnostics(sides);
     },
     { auto: true, box: true },
   ],
@@ -224,6 +247,32 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
     expectNoCspViolations();
   },
 });
+
+/**
+ * Keeps each backend's data root under AO_E2E_KEEP_FAILED_ROOT=1 and writes
+ * its diagnostics into its directory. Each is captured on its own, so one
+ * that fails never skips another; every failure is thrown together after.
+ */
+async function captureDiagnostics(sides: ReadonlyArray<readonly [HarnessApp, string]>): Promise<void> {
+  const failures: Error[] = [];
+  for (const [app, dir] of sides) {
+    if (process.env.AO_E2E_KEEP_FAILED_ROOT === '1') app.keepDataRoot();
+    try {
+      await app.writeDiagnostics(dir);
+    } catch (error) {
+      failures.push(error as Error);
+    }
+  }
+  if (failures.length > 0) {
+    throw new AggregateError(failures, `backend diagnostics failed: ${failures.map((error) => error.message).join('; ')}`);
+  }
+}
+
+/** Closes every backend, each on its own, and answers the errors of those that failed. */
+async function closeAll(apps: readonly HarnessApp[]): Promise<unknown[]> {
+  const closed = await Promise.allSettled(apps.map((app) => app.close()));
+  return closed.flatMap((result) => (result.status === 'rejected' ? [result.reason] : []));
+}
 
 /**
  * Collects the Content-Security-Policy violations `page` reports from here

@@ -144,6 +144,14 @@ func (s *Store) FinishRemoteJob(job RemoteJob) (err error) {
 	return tx.Commit()
 }
 
+// DeleteRemoteJobs forgets every receipt. Only the harness reset calls it,
+// through remotejobs.Manager.Reset once no command is running: in
+// production an accepted ID is never forgotten.
+func (s *Store) DeleteRemoteJobs() error {
+	_, err := s.db.Exec(`DELETE FROM remote_jobs`)
+	return err
+}
+
 // RecoverRemoteJobs runs once before admission. An accepted command may have
 // run before the previous process died, so recovery NEVER launches it again.
 func (s *Store) RecoverRemoteJobs() error {

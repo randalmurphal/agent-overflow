@@ -753,6 +753,12 @@ func (h *Harness) HarnessReset() (err error) {
 	if err := h.config.Host.RecoverCrashedTurns(); err != nil {
 		return fmt.Errorf("settle in-flight turns: %w", err)
 	}
+	// A command another computer started here is no project's or thread's,
+	// so the cascade below keeps its receipt, its log and, while it runs,
+	// its process. The next test must find none of them.
+	if err := h.config.Host.ResetRemoteJobs(); err != nil {
+		return fmt.Errorf("reset remote jobs: %w", err)
+	}
 	// StopSession made every persisted running background launch an orphan.
 	// Production deletion correctly refuses those rows, so settle them through
 	// the same idempotent path startup uses before applying the delete cascade.

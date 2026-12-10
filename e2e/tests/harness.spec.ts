@@ -6,8 +6,13 @@
 // threads (created but no items yet). A seeded thread without turns
 // only appears in the sidebar after its first message lands, so live
 // tests send first, then open the thread in the UI.
+import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import type { Page } from '@playwright/test';
 import { test, expect, type HarnessMockEvent, type SeedResult } from './fixtures.js';
+import { setScenario, threadToolsScenario } from './thread-tools-helpers.js';
 
 test('boots headless, serves the real SPA, answers harness RPCs', async ({ harness, page }) => {
   const info = await harness.rpc<{
@@ -169,6 +174,67 @@ test('reset returns the harness to a blank slate', async ({ harness, page }) => 
   await seedThrowaway();
   await page.reload();
   await expect(page.getByText('Doomed thread')).toBeVisible();
+});
+
+// A command another computer ran here belongs to no project or thread, so
+// the delete cascade keeps it; the reset forgets its receipt and its log,
+// or the next test on a reused backend finds the previous test's job.
+test('reset forgets the remote jobs another computer ran here', async ({ pairedHarness }) => {
+  const { home, remote, computer } = pairedHarness;
+  const remoteSeed = await remote.rpc<SeedResult>('HarnessSeed', { projects: [{ name: 'reset-remote-build', repo: {} }] });
+  const seed = await home.rpc<SeedResult>('HarnessSeed', {
+    projects: [{ name: 'reset-remote-caller', repo: {}, threads: [{ title: 'Builder', provider: 'claude' }] }],
+  });
+  const { path: cwd, threadIds } = seed.projects[0];
+  await setScenario(
+    home,
+    cwd,
+    threadToolsScenario({
+      name: 'reset-remote-job',
+      provider: 'claude',
+      echoUserMessage: true,
+      turns: [
+        {
+          steps: [
+            {
+              call: {
+                server: 'ao-remote-tools',
+                tool: 'remote_run',
+                args: {
+                  computer_id: computer,
+                  project_id: remoteSeed.projects[0].projectId,
+                  request_id: randomUUID(),
+                  label: 'build',
+                  argv: ['sh', '-c', 'echo built'],
+                  wait_seconds: 0,
+                },
+              },
+            },
+          ],
+          text: 'Started.',
+        },
+      ],
+      afterTurns: 'silent',
+    }),
+  );
+  await home.send(threadIds[0], 'run the build there');
+  const started = await home.awaitMcpResult({ server: 'ao-remote-tools', tool: 'remote_run', cwd, timeoutMs: 60_000 });
+  expect(started.report.isError, started.report.result).toBeFalsy();
+  const receipts = () => {
+    const conn = new DatabaseSync(join(remote.bootstrap.dataDir, 'agent-overflow.db'), { readOnly: true });
+    try {
+      return conn.prepare('SELECT state FROM remote_jobs').all().map((row) => row.state);
+    } finally {
+      conn.close();
+    }
+  };
+  await expect.poll(receipts).toEqual(['succeeded']);
+  const logs = join(remote.bootstrap.dataDir, 'remote-jobs');
+  expect(await readdir(logs)).not.toEqual([]);
+
+  await remote.reset();
+  expect(receipts(), 'remote job receipts after the reset').toEqual([]);
+  expect(await readdir(logs), 'remote job logs after the reset').toEqual([]);
 });
 
 test('a session-scoped scenario rule binds only after the session resumes', async ({

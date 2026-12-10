@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/notify"
 	replaylog "agent-overflow/internal/observability/replay"
+	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/providerupdate/updatefake"
@@ -480,6 +481,16 @@ func (h *harnessHost) ForgetGitFetches() { h.app.gitCore().ForgetFetches() }
 
 func (h *harnessHost) ResetSessionImporter() {
 	h.app.sessionImporter().Reset()
+}
+
+// ResetRemoteJobs forgets every command this computer ran for another, with
+// its receipt and log, once each running one is canceled and settled: the
+// terminate grace, then the kill and the pipe drain.
+func (h *harnessHost) ResetRemoteJobs() error {
+	if h.app.remoteJobs == nil {
+		return nil
+	}
+	return h.app.remoteJobs.Reset(procutil.DefaultTerminateGrace + 5*time.Second)
 }
 
 func (h *harnessHost) DropReviewDiffImages() {

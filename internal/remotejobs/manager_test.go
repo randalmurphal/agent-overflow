@@ -332,3 +332,79 @@ func TestAbandonedJobsStopAfterOwnerGraceWhilePolledJobsContinue(t *testing.T) {
 		t.Fatalf("explicit cancel: %+v", got)
 	}
 }
+
+// The harness reset leaves a destination as if it had never run anything:
+// a running command is canceled and settled, then every receipt and log is
+// gone, and a request ID it held starts afresh.
+func TestResetForgetsEveryReceiptAndLogAfterStoppingRunningCommands(t *testing.T) {
+	st := storetest.Clone(t)
+	logDir := t.TempDir()
+	var executions atomic.Int32
+	m, err := New(context.Background(), st, func(ctx context.Context, _ string, argv []string, out io.Writer) (Outcome, error) {
+		executions.Add(1)
+		_, _ = io.WriteString(out, "output")
+		if argv[0] == "wait" {
+			<-ctx.Done()
+			return Outcome{ExitCode: -1}, ctx.Err()
+		}
+		return Outcome{ExitCode: 0}, nil
+	}, Options{LogDir: logDir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(m.Close)
+	project, dir := uuid.NewString(), t.TempDir()
+	finished := request()
+	if _, err := m.Start("owner", project, dir, finished); err != nil {
+		t.Fatal(err)
+	}
+	settled(t, m, finished.ID)
+	running := request()
+	running.Argv = []string{"wait"}
+	if _, err := m.Start("owner", project, dir, running); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Reset(procutil.DefaultTerminateGrace); err != nil {
+		t.Fatalf("Reset: %v", err)
+	}
+	if m.HasActive() {
+		t.Fatal("a command is still active after the reset")
+	}
+	for _, id := range []string{finished.ID, running.ID} {
+		if _, err := st.GetRemoteJob(id); !errors.Is(err, store.ErrRemoteJobNotFound) {
+			t.Fatalf("receipt %s survived the reset: %v", id, err)
+		}
+	}
+	if entries, err := os.ReadDir(logDir); err != nil || len(entries) != 0 {
+		t.Fatalf("log directory after the reset: %d entries, %v", len(entries), err)
+	}
+	if again, err := m.Start("owner", project, dir, finished); err != nil || settled(t, m, again.ID).State != "succeeded" {
+		t.Fatalf("a forgotten request ID did not start afresh: %#v %v", again, err)
+	}
+	if got := executions.Load(); got != 3 {
+		t.Fatalf("executions = %d, want 3", got)
+	}
+}
+
+// A command that does not settle inside the wait fails the reset and keeps
+// its receipt: nothing is forgotten while a process may still run.
+func TestResetRefusesWhileACommandDoesNotSettle(t *testing.T) {
+	release := make(chan struct{})
+	m, st := manager(t, func(context.Context, string, []string, io.Writer) (Outcome, error) {
+		<-release
+		return Outcome{ExitCode: 0}, nil
+	})
+	r := request()
+	if _, err := m.Start("owner", uuid.NewString(), t.TempDir(), r); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Reset(50 * time.Millisecond); err == nil || !strings.Contains(err.Error(), "did not settle") {
+		t.Fatalf("Reset with an unsettled command = %v, want a refusal", err)
+	}
+	if _, err := st.GetRemoteJob(r.ID); err != nil {
+		t.Fatalf("the refused reset forgot the receipt: %v", err)
+	}
+	close(release)
+	settled(t, m, r.ID)
+}

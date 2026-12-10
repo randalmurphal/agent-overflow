@@ -42,10 +42,11 @@ export async function pairBuildBox(harness: HarnessApp, remote: HarnessApp): Pro
 
 /**
  * Fails unless `pair` is still as pairBuildBox left it: both names, Build
- * box the one enabled agent computer on `home`, `home` the one unrevoked
- * device paired with `remote`, and `remote` answering `home`'s
- * authenticated agent probe. HarnessReset keeps pairings and device names,
- * so a reused pair checks them after every test.
+ * box the one enabled agent computer on `home` and `remote` paired to no
+ * computer, `home` the one unrevoked device paired with `remote` and no
+ * device paired with `home`, and `remote` answering `home`'s authenticated
+ * agent probe. HarnessReset keeps pairings and device names, so a reused
+ * pair checks them after every test.
  */
 export async function expectBuildBoxPaired({ home, remote, computer }: BuildBoxPair): Promise<void> {
   expect(await home.rpc<string>('GetDeviceName'), 'home device name').toBe(HOME_NAME);
@@ -55,10 +56,19 @@ export async function expectBuildBoxPaired({ home, remote, computer }: BuildBoxP
     computers.map(({ id, name, enabled }) => ({ id, name, enabled })),
     'home pairs Build box alone, as an enabled agent computer',
   ).toEqual([{ id: computer, name: BUILD_BOX, enabled: true }]);
-  const overview = await remote.rpc<{ devices: Array<{ channel?: string; revokedAtMs?: number }> }>('GetAccessOverview');
-  const devices = overview.devices.filter((device) => device.channel !== 'local');
+  expect(await remote.rpc<unknown[]>('ListBackends'), 'remote is paired to no computer').toEqual([]);
+  const devices = await pairedDevices(remote);
   expect(devices.map((device) => device.revokedAtMs ?? 0), 'remote pairs home alone, unrevoked').toEqual([0]);
+  expect(await pairedDevices(home), 'no device is paired with home').toEqual([]);
   // The call pairBuildBox ends on: it probes the remote over the pairing's
   // credential and leaves the enabled flag as it is.
   await home.rpc('SetAgentComputerEnabled', computer, true);
+}
+
+/** The devices paired with `app`, its own screen left out. */
+async function pairedDevices(app: HarnessApp): Promise<Array<{ label: string; revokedAtMs?: number }>> {
+  const overview = await app.rpc<{ devices: Array<{ label: string; channel?: string; revokedAtMs?: number }> }>(
+    'GetAccessOverview',
+  );
+  return overview.devices.filter((device) => device.channel !== 'local');
 }

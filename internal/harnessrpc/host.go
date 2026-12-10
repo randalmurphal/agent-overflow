@@ -125,6 +125,10 @@ type Host interface {
 	// MergedPRPolled is when the merged pull request poll's last pass
 	// that ran to its end began; zero before one has.
 	MergedPRPolled() time.Time
+	// ResetRemoteJobs cancels and settles the commands this computer runs
+	// for another, then forgets every receipt and log. The pairing that
+	// sent them survives.
+	ResetRemoteJobs() error
 	// DropReviewDiffImages forgets the image bytes review diffs read and
 	// what their opens pinned, so a spec's URLs and file handles do not
 	// resolve in the next.
