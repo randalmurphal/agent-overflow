@@ -16,8 +16,9 @@
 // provider CLI. It spends real model tokens — one trivial turn per provider
 // here, plus the four the Claude imported-branch scenario costs
 // (providersmoke_importbranch_test.go) and the three Haiku turns the Claude
-// queue-boundary merge scenario costs (providersmoke_merge_test.go) — which
-// is the price of the only assertions a mock cannot make.
+// queue-boundary merge scenario costs (providersmoke_merge_test.go) and the
+// one agy turn the tool-guide check costs (providersmoke_agy_guides_test.go)
+// — which is the price of the only assertions a mock cannot make.
 //
 // This file's workflow gate measures three things, in the order a failure
 // should be read:
@@ -155,7 +156,8 @@ func TestProviderSmokeAgy(t *testing.T) {
 }
 
 // providerSmokeAgyCase is the agy leg's case, shared with the thread_ask
-// scenario (providersmoke_agy_thread_ask_test.go).
+// scenario (providersmoke_agy_thread_ask_test.go) and the tool-guide check
+// (providersmoke_agy_guides_test.go).
 func providerSmokeAgyCase() providerSmokeCase {
 	return providerSmokeCase{
 		providerName: string(provider.Agy),

@@ -212,13 +212,13 @@ func TestALateSpawnFromAThreadAtTheLimitIsRefused(t *testing.T) {
 }
 
 // What a session appends keeps one order on every provider: the app guide,
-// a standing agent's block, on Codex the server guides, and last the
-// spawn's instructions, which replace nothing.
+// a standing agent's block, on Codex and agy the server guides, and last
+// the spawn's instructions, which replace nothing.
 func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
 	registered := map[string]any{threadMCPName: map[string]any{}}
-	for _, providerName := range []string{string(provider.Claude), string(provider.ClaudeTUI), string(provider.Codex)} {
+	for _, providerName := range []string{string(provider.Claude), string(provider.ClaudeTUI), string(provider.Codex), string(provider.Agy)} {
 		thread := store.Thread{ID: "t-" + providerName, Provider: providerName, Mode: "chat", SpawnInstructions: "ROLE"}
 		prompts, err := app.sessionPromptsFor(thread, registered, "BLOCK", subThreadPlace{})
 		if err != nil {
@@ -228,12 +228,15 @@ func TestSpawnInstructionsAreAppendedLastOnEveryProvider(t *testing.T) {
 		if want := guide + "\n\nBLOCK\n\nROLE"; prompts.claudeAppend != want {
 			t.Errorf("%s: append = %q, want the guide, the block, then the instructions", providerName, prompts.claudeAppend)
 		}
-		if providerName != string(provider.Codex) {
+		if providerName != string(provider.Codex) && providerName != string(provider.Agy) {
+			if prompts.withServerGuides != "" {
+				t.Errorf("%s reads the server guides from the handshake, yet composed %q", providerName, prompts.withServerGuides)
+			}
 			continue
 		}
-		if !strings.HasPrefix(prompts.codexDeveloper, guide+"\n\nBLOCK\n\n") || !strings.HasSuffix(prompts.codexDeveloper, "\n\nROLE") ||
-			!strings.Contains(prompts.codexDeveloper, "Starting.") {
-			t.Errorf("codex developer instructions = %q", prompts.codexDeveloper)
+		if !strings.HasPrefix(prompts.withServerGuides, guide+"\n\nBLOCK\n\n") || !strings.HasSuffix(prompts.withServerGuides, "\n\nROLE") ||
+			!strings.Contains(prompts.withServerGuides, "Starting.") {
+			t.Errorf("%s: with server guides = %q", providerName, prompts.withServerGuides)
 		}
 	}
 	if _, err := app.settings.Update(map[string]any{"agentGuideEnabled": false}); err != nil {

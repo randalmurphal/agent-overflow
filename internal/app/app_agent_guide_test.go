@@ -1,11 +1,16 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/readonlytools"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 )
@@ -185,7 +190,7 @@ func TestCodexDeveloperInstructionsComposeTheGuides(t *testing.T) {
 		threadMCPName:         map[string]any{"url": "http://127.0.0.1/threads/" + token},
 	}
 
-	got := app.codexDeveloperInstructions(thread.ID, "APP GUIDE", registered, subThreadPlace{})
+	got := app.serverGuidesPrompt(thread.ID, "APP GUIDE", registered, subThreadPlace{})
 	want := strings.Join([]string{
 		"APP GUIDE",
 		appbrowser.Instructions(),
@@ -196,15 +201,104 @@ func TestCodexDeveloperInstructionsComposeTheGuides(t *testing.T) {
 	}
 
 	app.browser.mcp.SetThreadEnabled(thread.ID, false)
-	if got := app.codexDeveloperInstructions(thread.ID, "APP GUIDE", registered, subThreadPlace{}); strings.Contains(got, appbrowser.Instructions()) {
+	if got := app.serverGuidesPrompt(thread.ID, "APP GUIDE", registered, subThreadPlace{}); strings.Contains(got, appbrowser.Instructions()) {
 		t.Error("browser guide composed while the thread's browser switch is off")
 	}
 
-	if got := app.codexDeveloperInstructions(thread.ID, "", nil, subThreadPlace{}); got != "" {
+	if got := app.serverGuidesPrompt(thread.ID, "", nil, subThreadPlace{}); got != "" {
 		t.Fatalf("nothing on and no app guide, yet developer instructions = %q", got)
 	}
 	app.browser.mcp.SetThreadEnabled(thread.ID, true)
-	if got := app.codexDeveloperInstructions(thread.ID, "", registered, subThreadPlace{}); !strings.HasPrefix(got, appbrowser.Instructions()) {
+	if got := app.serverGuidesPrompt(thread.ID, "", registered, subThreadPlace{}); !strings.HasPrefix(got, appbrowser.Instructions()) {
 		t.Fatalf("with the app guide off the server guides must still ride alone; got %q", got)
 	}
+}
+
+// agy writes a server's MCP `instructions` to a file and never shows them
+// to the model, so an agy session's appended system prompt carries the
+// guide of each server registered for it, the same text Codex receives,
+// and nothing of a server it was not given. A resume with the same
+// servers sends the same bytes.
+func TestAgySessionAppendCarriesTheRegisteredServersGuides(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	attachFileAccountStoresForTest(t, app)
+	t.Cleanup(func() { _ = app.readonlyMCPServer().Close() })
+	logPath := filepath.Join(t.TempDir(), "wire.log")
+	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": writeSharedPoolAgyBinary(t, logPath)}); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := createTestThread(t, app, string(provider.Agy), t.TempDir(), "gemini-3.1-pro-high", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.UpdateRuntimeMode(thread.ID, string(provider.RuntimeReadOnly)); err != nil {
+		t.Fatal(err)
+	}
+	open := func(wantMethod string) string {
+		t.Helper()
+		if err := app.startSessionTakingLock(context.Background(), thread.ID); err != nil {
+			t.Fatalf("start session: %v", err)
+		}
+		method, appended := lastAgySessionAppend(t, logPath)
+		if method != wantMethod {
+			t.Fatalf("session opened with %s, want %s", method, wantMethod)
+		}
+		if err := app.StopSession(thread.ID); err != nil {
+			t.Fatal(err)
+		}
+		return appended
+	}
+	threadGuide := app.threadToolsServer().Instructions(app.threadToolsShape(thread.ID, subThreadPlace{}))
+	workflowGuide := app.workflowToolsInstructions(thread.ID)
+	if threadGuide == "" || workflowGuide == "" {
+		t.Fatal("test app composes no thread or workflow tools guide")
+	}
+
+	first := open("session/new")
+	for name, guide := range map[string]string{threadMCPName: threadGuide, workflowMCPName: workflowGuide, readonlyMCPName: readonlytools.Instructions} {
+		if !strings.Contains(first, guide) {
+			t.Errorf("append lacks the %s guide:\n%s", name, first)
+		}
+	}
+	if resumed := open("session/resume"); resumed != first {
+		t.Fatalf("resume with the same servers changed the append:\n%s\nwant:\n%s", resumed, first)
+	}
+
+	app.threadMCPServer().SetThreadEnabled(thread.ID, false)
+	if off := open("session/resume"); strings.Contains(off, threadGuide) || !strings.Contains(off, workflowGuide) {
+		t.Fatalf("with the thread tools off the append must drop only their guide:\n%s", off)
+	}
+}
+
+// lastAgySessionAppend is the method and `_meta.antigravity.systemPrompt.append`
+// of the last session open the fake agy logged.
+func lastAgySessionAppend(t *testing.T, logPath string) (string, string) {
+	t.Helper()
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var last string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.Contains(line, `"method":"session/new"`) || strings.Contains(line, `"method":"session/resume"`) {
+			last = line
+		}
+	}
+	var frame struct {
+		Method string `json:"method"`
+		Params struct {
+			Meta struct {
+				Antigravity struct {
+					SystemPrompt struct {
+						Append string `json:"append"`
+					} `json:"systemPrompt"`
+				} `json:"antigravity"`
+			} `json:"_meta"`
+		} `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(last), &frame); err != nil {
+		t.Fatalf("session open frame %q: %v", last, err)
+	}
+	return frame.Method, frame.Params.Meta.Antigravity.SystemPrompt.Append
 }
