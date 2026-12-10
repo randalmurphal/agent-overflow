@@ -1531,8 +1531,8 @@ func TestThreadLateReplyIsRefusedOnceTheHoldHasRunOut(t *testing.T) {
 	if code := publicCode(t, err); code != threadtools.CodeInvalidRequest {
 		t.Fatalf("stale late reply code = %q, err = %v", code, err)
 	}
-	if !strings.Contains(err.Error(), "thread_send") {
-		t.Errorf("refusal does not point at thread_send: %v", err)
+	if _, message, _ := errorsx.PublicDetails(err); message != "That request finished more than a day ago and its sender has stopped listening for a reply. Use thread_send to reach it." {
+		t.Errorf("refusal = %q", message)
 	}
 	if row := f.receipt(t, ack.Token); len(row.LateReply) != 0 {
 		t.Errorf("a refused late reply was stored: %+v", row)

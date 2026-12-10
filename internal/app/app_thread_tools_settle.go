@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/usermessage"
@@ -975,12 +976,12 @@ func (t threadToolsApp) replyLocked(caller threadtools.Caller, call threadtools.
 		return threadtools.ReplyAck{}, work, err
 	}
 	if !found {
-		return threadtools.ReplyAck{}, work, errorsx.Public(threadtools.CodeRequestUnknown,
-			"No request carries that token on this computer. Take the token from the \"Agent request\" footer of the message you are answering.", nil)
+		return threadtools.ReplyAck{}, work, t.notAskedRefusal(caller, call.Token, threadtools.CodeRequestUnknown,
+			"No request carries that token on this computer. Take the token from the \"Agent request\" footer of the message you are answering.")
 	}
 	if receipt.TargetThreadID != caller.ThreadID {
-		return threadtools.ReplyAck{}, work, errorsx.Public(threadtools.CodeRequestNotYours,
-			"That token belongs to a request addressed to another thread. Reply only to the requests this thread was asked.", nil)
+		return threadtools.ReplyAck{}, work, t.notAskedRefusal(caller, call.Token, threadtools.CodeRequestNotYours,
+			"That token belongs to a request addressed to another thread. Reply only to the requests this thread was asked.")
 	}
 	ack := threadtools.ReplyAck{
 		Token:            call.Token,
@@ -1040,7 +1041,7 @@ func (t threadToolsApp) replyLocked(caller threadtools.Caller, call threadtools.
 		now := time.Now().UnixMilli()
 		if receipt.ExpiresAt != 0 && now >= receipt.ExpiresAt {
 			return threadtools.ReplyAck{}, work, errorsx.Public(threadtools.CodeInvalidRequest,
-				"That request finished more than a day ago and its sender has stopped listening for a reply. Use thread_send to reach it.", nil)
+				"That request finished more than a day ago and its sender has stopped listening for a reply. "+useThreadSend("", "", "to reach it"), nil)
 		}
 		stored, collected, err := t.app.storeThreadReceiptLateReply(call.Token, text, now, t.answerAgent(call.Token, receipt.TargetThreadID))
 		if err != nil {
@@ -1055,14 +1056,87 @@ func (t threadToolsApp) replyLocked(caller threadtools.Caller, call threadtools.
 		ack.Accepted, ack.State = true, threadtools.RequestFinished
 
 	default:
-		return threadtools.ReplyAck{}, work, errorsx.Public(threadtools.CodeInvalidRequest,
-			fmt.Sprintf("That request is %s and no longer takes a reply.", receipt.State), nil)
+		refusal := fmt.Sprintf("That request is %s and no longer takes a reply.", receipt.State)
+		if receipt.State == store.ThreadReceiptErrored || receipt.State == store.ThreadReceiptInterrupted {
+			// The thread may have done the work after all, in a later turn.
+			if threadID, computerID, ok := t.requesterAddress(caller, receipt); ok {
+				refusal += " " + useThreadSend(threadID, computerID, "to send your answer to its sender")
+			}
+		}
+		return threadtools.ReplyAck{}, work, errorsx.Public(threadtools.CodeInvalidRequest, refusal, nil)
 	}
 
 	if updated, found, err := t.app.store.GetThreadRequestReceipt(call.Token); err == nil && found {
 		ack.Revision = updated.Revision
 	}
 	return ack, work, nil
+}
+
+// useThreadSend is the sentence a thread_reply refusal ends with when
+// thread_send still reaches the thread the reply was meant for: the address
+// in the form thread_send takes, when the caller can use one.
+func useThreadSend(threadID, computerID, purpose string) string {
+	address := ""
+	if threadID != "" {
+		address = fmt.Sprintf(" with thread_id %q", threadID)
+		if computerID != "" {
+			address += fmt.Sprintf(" and computer_id %q", computerID)
+		}
+	}
+	return "Use thread_send" + address + " " + purpose + "."
+}
+
+// notAskedRefusal is the refusal of a reply with a token this thread was
+// not asked. A token for a request the caller made itself is usually a
+// reply's token read back from its wake: the refusal says so and, for a
+// send or a spawn, how to answer that thread. Any other token gets text.
+func (t threadToolsApp) notAskedRefusal(caller threadtools.Caller, token, code, text string) error {
+	row, found, err := t.app.store.GetThreadRequest(token)
+	if err != nil {
+		log.Printf("thread tools: read request %s for a refused reply: %v", token, err)
+	}
+	if !found || row.LineageOnly || row.CallerThreadID != caller.ThreadID {
+		return errorsx.Public(code, text, nil)
+	}
+	text = "That token is for a request this thread made, not one it was asked; thread_reply answers only the requests this thread was asked."
+	if (row.Kind == store.ThreadRequestSpawn || row.Kind == store.ThreadRequestSend) && row.TargetThreadID != "" {
+		text += " " + useThreadSend(row.TargetThreadID, row.TargetComputerID, "to answer that thread")
+	}
+	return errorsx.Public(code, text, nil)
+}
+
+// requesterAddress is where the thread that made receipt's request can be
+// reached with thread_send from caller, the thread the request asked.
+// ok is false where that cannot be done: from a hidden thread (an ask's
+// read-only copy), or to a requester on a computer this one holds no
+// pairing with.
+func (t threadToolsApp) requesterAddress(caller threadtools.Caller, receipt store.ThreadRequestReceipt) (threadID, computerID string, ok bool) {
+	self, err := t.app.store.GetThread(caller.ThreadID)
+	if err != nil {
+		log.Printf("thread tools: read replying thread %s: %v", caller.ThreadID, err)
+		return "", "", false
+	}
+	if threadmode.IsHidden(self.Mode) {
+		return "", "", false
+	}
+	row, local, err := t.app.localThreadRequest(receipt.Token)
+	if err != nil {
+		log.Printf("thread tools: read request %s for a refused reply: %v", receipt.Token, err)
+		return "", "", false
+	}
+	if local {
+		// A deleted requester takes its request rows with it, and its
+		// receipt then reads as no computer's this one can reach.
+		return row.CallerThreadID, "", true
+	}
+	if receipt.SourceThreadID == "" {
+		return "", "", false
+	}
+	pairing, paired := t.threadToolsPairing(receipt.SourceComputerID)
+	if !paired {
+		return "", "", false
+	}
+	return receipt.SourceThreadID, pairing.ID, true
 }
 
 // dropScratchThreadForRequest deletes the hidden thread an ask was answered
