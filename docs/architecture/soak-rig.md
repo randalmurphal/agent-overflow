@@ -4,8 +4,8 @@ A **soak** is a second, fully isolated copy of the real desktop app
 (real Windows launcher, real WebView2 window, real SPA, real Go backend
 inside WSL) left visible and untouched for hours while background
 activity streams over the WebSocket. It exists to reproduce the WebView2
-renderer hang: the host-side watchdog reported *"renderer ran no script
-for 20s"* on a window that was **visible on the main monitor, not
+renderer hang: the host-side watchdog reported that WebView2 ran no
+script for 20s on a window that was **visible on the main monitor, not
 minimised, with no user input for ~9 minutes**, showing one idle thread
 plus one thread with three Claude background subagents streaming.
 
@@ -114,10 +114,10 @@ differs across all three, and an unknown profile string is a hard error
 rather than a silent fall back to the default instance
 (`appidentity.NormalizeProfile`).
 
-Debug is the soak's Wails log level because half the watchdog narrative
-(*"render watchdog armed"*, *"standing down"*, *"render recovery
-re-navigating"*) is logged at debug by the pinned wails fork. At the
-default level an episode has a start line and no story.
+Debug is the soak's Wails log level because part of the watchdog
+narrative (*"render watchdog armed"*, *"standing down"*) is logged at
+debug by the pinned wails fork. At the default level an episode has no
+record of when the watchdog started watching or stopped.
 
 ## How the two halves meet
 
@@ -256,10 +256,9 @@ reports:
   WSL-side via argv, since `--soak` alone would also match a harness-wsl
   instance, which is not a soak);
 - start time and uptime;
-- counts of `renderer ran no script`, `render recovery episode N
+- counts of `WebView2 ran no script`, `render recovery episode N
   started` / `closed`, `rebuilding controller`, plus an explicit warning
-  when an episode is open with no close, i.e. the renderer has not come
-  back;
+  when an episode is open with no close, i.e. recovery has not finished;
 - the last dozen watchdog lines, plus the full-history grep one-liner
   (`make soak` prints the same one-liner up front).
 

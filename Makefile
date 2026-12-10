@@ -829,7 +829,7 @@ launch-wsl:
 		SOAK_LOG=$$(scripts/soak-check.sh --print-log-path); \
 		echo ""; \
 		echo "Soak launcher log: $$SOAK_LOG"; \
-		echo "Watchdog one-liner: grep -nE 'render(er ran no script| recovery)|rebuilding controller' \"$$SOAK_LOG\""; \
+		echo "Watchdog one-liner: grep -nE 'WebView2 ran no script|render recovery|rebuilding controller' \"$$SOAK_LOG\""; \
 		echo "Summary:            make soak-check"; \
 		echo ""; \
 	elif [ "$(LAUNCH_PROFILE)" = "harness" ]; then \

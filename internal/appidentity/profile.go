@@ -145,8 +145,8 @@ func WebviewProfileDir(mode string) string {
 
 // RenderDiagnosticsDir names the directory (relative to the app's
 // %APPDATA% directory) where the WebView2 host writes render-hang
-// evidence — renderer minidumps and the breadcrumb JSONL the wails
-// fork's render watchdog captures at the moment it declares a hang.
+// evidence — the WebView2 process minidumps and the breadcrumb JSONL the
+// wails fork's render watchdog writes when a page stalls or hangs.
 // Split per mode for the same reason as WebviewProfileDir: a dump is
 // evidence, and evidence must be attributable to the instance that
 // produced it (a soak-rig hang and a real one are different findings).

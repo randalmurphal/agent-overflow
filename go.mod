@@ -303,8 +303,8 @@ require (
 
 tool github.com/wailsapp/wails/v3/cmd/wails3
 
-// Fork pin: branch ao-v3.1.0, 16 commits on top of upstream v3.1.0
-// (4b454e443) through fb68bef6a. Rebased from v3.0.0-beta.4; retired upstreamed
+// Fork pin: branch ao-v3.1.0, 17 commits on top of upstream v3.1.0
+// (4b454e443) through da3ad80a9. Rebased from v3.0.0-beta.4; retired upstreamed
 // patches: Linux notification dismiss-vs-click (#6367), w32.GetStockObject
 // (#5875), base WebView2 ProcessFailed recovery + async rebuild + DComp target
 // release (#6002), and COM runtime error survival (#6302).
@@ -355,7 +355,19 @@ tool github.com/wailsapp/wails/v3/cmd/wails3
 //     (showIfNotHiddenOnUIThread across Windows and macOS cgo/purego), GTK4
 //     main-thread pre-activation window deferral, and Windows WebView2
 //     ProcessFailed rebuild-upgrade and budget-exhaustion recovery.
-replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261202161859-fb68bef6a102
+//
+// 10. Render-hang forensics and browser termination (da3ad80a9): a declared
+//     hang ("WebView2 ran no script ...", about 20s of unanswered pings)
+//     dumps the browser, renderer and GPU processes (renderer-hang-*, dumps
+//     of the 3 newest hangs kept) and appends to
+//     render-hang-breadcrumbs.jsonl; 10s of silence writes one early
+//     browser dump (renderer-stall-*, 3 kept). If the recovery
+//     re-navigation does not commit within 5s, a timer goroutine terminates
+//     the WebView2 browser process through a handle taken at controller
+//     setup, before the first navigation, and the controller is rebuilt
+//     once after the exit. At most 2 terminations per window per 10 minutes;
+//     past that the page is left alone.
+replace github.com/wailsapp/wails/v3 => github.com/randalmurphal/wails/v3 v3.0.0-beta.4.0.20261210090728-da3ad80a9c66
 
 // Local patch on top of modernc.org/memory v1.12.1
 // (https://gitlab.com/cznic/memory/-/work_items/6): Darwin uses
