@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"agent-overflow/internal/closer"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
@@ -123,21 +122,21 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 
 	// Forking DURING an active turn is supported: the fork is a snapshot
 	// "as if interrupted right now". The SOURCE is never interrupted and
-	// never mutated — it keeps streaming under its own session — and the
+	// never mutated (it keeps streaming under its own session) and the
 	// fork's copy of its running rows settles through the standard
 	// interrupted treatment (same row shapes as the crash sweep / user
 	// interrupt; store.CreatePointerFork). The
 	// provider halves differ: Codex issues `thread/fork` with NO
 	// lastTurnId (codex then appends the same turn-aborted marker a real
 	// interrupt writes, onto the fork's copy only), and Claude PINS the
-	// lazy `--fork-session` cut at the live session's canonical leaf —
+	// lazy `--fork-session` cut at the live session's canonical leaf;
 	// the fork's first start passes `--resume-session-at <leaf>` so the
 	// CLI's own fork cuts where the timeline was cut rather than at
 	// a nondeterministic later time.
 	//
 	// The turn read runs BEFORE the thread row read, deliberately. Claude
-	// session init (triage's handleInit) writes UpdateSessionRef — which
-	// also clears pending_fork_session_ref — and only THEN inserts the
+	// session init (triage's handleInit) writes UpdateSessionRef (which
+	// also clears pending_fork_session_ref) and only THEN inserts the
 	// turn row, holding no thread action lock. Reading the row first
 	// could therefore observe active=true alongside a SessionRef from
 	// before the session started; worst case a never-started lazy fork
@@ -154,12 +153,12 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	}
 	// "Live" is deliberately WIDER than "has an open turn row". The
 	// Claude CLI closes a turn (end_turn) and then self-re-invokes when a
-	// background task completes — for hours, with no user send and no new
-	// turn row — so the transcript can grow whenever the session process
+	// background task completes (for hours, with no user send and no new
+	// turn row) so the transcript can grow whenever the session process
 	// is registered, open turn row or not. Keying the snapshot decision on
-	// the turn row alone shipped a fork whose transcript was cut 44s after
-	// its timeline (incident 2026-08-22: turn row closed 2.6h earlier
-	// while the session streamed on). A registered live session is the
+	// the turn row alone cuts a fork's transcript short of its timeline
+	// when the turn row closed while the session streamed on. A registered
+	// live session is the
 	// truth about whether the file can still move.
 	live := active
 	if !live {
@@ -176,7 +175,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 		//
 		// ONLY the exact index normalizes. An anchor ABOVE the active
 		// turn is out of range and must be refused exactly as it is on an
-		// idle thread — mapping it to a tail fork would make the same
+		// idle thread: mapping it to a tail fork would make the same
 		// bad argument succeed or fail depending on whether a turn
 		// happened to be running. `LastTurnIndex` is MAX over items ∪
 		// turns, so the range check below sees the active turn's index
@@ -192,7 +191,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	// normalized HERE, not inside forkClaudeThread where it historically
 	// lived: the mid-turn capture below keys on atTurnIndex == nil, and a
 	// live source whose anchored-at-tail fork skipped capture would fall
-	// through to the lazy `--fork-session` path — the exact
+	// through to the lazy `--fork-session` path; the exact
 	// snapshot-at-first-send bug the capture exists to prevent. Only ==
 	// is reachable (ensureThreadCanFork already refused anything above).
 	// Codex keeps its anchor: it has no lazy path, and the anchored call
@@ -207,16 +206,16 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 		}
 	}
 
-	// The Claude mid-turn cut — the source path and the leaf the fork
-	// will PIN its lazy `--fork-session` start at — is resolved HERE,
+	// The Claude mid-turn cut (the source path and the leaf the fork
+	// will PIN its lazy `--fork-session` start at) is resolved HERE,
 	// before the fork's cut. Reading the leaf after the cut instead
 	// would let a turn complete in between and hand the fork a transcript
 	// holding the COMPLETE assistant answer while its timeline shows that
-	// answer truncated and flagged " — interrupted": the flag would be a
+	// answer truncated and flagged "; interrupted": the flag would be a
 	// lie about content the fork actually has.
 	//
-	// Capturing first inverts the skew — the timeline may hold a partial
-	// block the transcript lacks — and that is the honest real-interrupt
+	// Capturing first inverts the skew (the timeline may hold a partial
+	// block the transcript lacks) and that is the honest real-interrupt
 	// shape. A row flagged interrupted makes no promise that its content
 	// reached the provider's transcript; that is exactly what a genuine
 	// interrupt leaves behind.
@@ -299,12 +298,12 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	// The source lock alone leaves the FORK startable mid-build: a
 	// client listing threads right after CreateThread commits can start
 	// a session on the half-built fork, which the final UpdateThread
-	// below would then clobber (round-7, R7-8). The id is freshly
+	// below would then clobber. The id is freshly
 	// minted, so taking its lock before the row exists is uncontended.
 	unlockFork := a.threadLocks().Lock(fork.ID)
 	defer unlockFork()
 
-	var cleanups closer.Stack
+	var cleanups cleanupStack
 
 	timing.next("create")
 	if err := a.threadApplication().CreatePointerFork(fork, source.ID, store.ForkCut{ThroughTurn: atTurnIndex}); err != nil {
@@ -332,7 +331,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	fork.PendingForkResumeAt = resume.PinnedResumeAt
 
 	// The pin is one-shot state no whole-row UpdateThread may carry (see
-	// SetThreadForkResume) — and the rest of the fork row was already
+	// SetThreadForkResume): and the rest of the fork row was already
 	// written by CreateThread above, so the resume wiring is all that is
 	// left to persist.
 	if err := a.store.SetThreadForkResume(
@@ -384,7 +383,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	// snapshot semantics as ForkThread. The anchor is a real message, so
 	// the cut is always strictly below the in-flight turn on the Codex
 	// side (`anchor.TurnIndex - 1`) and lands on rows already on disk on
-	// the Claude side — but the anchor turn's inherited PREFIX can still
+	// the Claude side: but the anchor turn's inherited PREFIX can still
 	// hold running rows (a message queued mid-turn), which the fork
 	// settles through the same interrupted treatment.
 	//
@@ -409,7 +408,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	}
 	timing.next("flush")
 	if live && a.triageRouter() != nil {
-		// Streaming text is durable only every 250ms/4KB — flush so the
+		// Streaming text is durable only every 250ms/4KB: flush so the
 		// fork carries the freshest tail (mirrors ForkThread).
 		if err := a.triageRouter().FlushThread(sourceThreadID); err != nil {
 			return store.Thread{}, fmt.Errorf("fork thread from message: flush source stream buffers: %w", err)
@@ -441,11 +440,11 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	}
 	promptDraftUpdatedAt := time.Now().UnixMilli()
 
-	// Same mid-build startability guard as ForkThread (round-7, R7-8).
+	// Same mid-build startability guard as ForkThread.
 	unlockFork := a.threadLocks().Lock(fork.ID)
 	defer unlockFork()
 
-	var cleanups closer.Stack
+	var cleanups cleanupStack
 
 	// The fork's cut granularity must match the provider's fork cut
 	// (mirrors rollbackConversationLocked): Codex thread/fork cuts at a turn
@@ -521,7 +520,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 // lineage tables handles the fork's own rows; DeleteThreadDir clears any
 // attachment bytes already written for the fork. Returns nil on success OR when the row was already gone (ErrNoRows is
 // treated as idempotent). Any other error is returned so the caller can
-// errors.Join it with the primary fork error — swallowing cleanup failures
+// errors.Join it with the primary fork error: swallowing cleanup failures
 // lets orphan fork rows accumulate silently.
 func (a *App) cleanupForkThread(threadID string) error {
 	if threadID == "" {

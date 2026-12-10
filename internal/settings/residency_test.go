@@ -103,7 +103,7 @@ func TestUpdateRoutesEachTierToItsOwnStorage(t *testing.T) {
 }
 
 // The device tier is resolved per caller. Two screens, one backend, two font
-// sizes — and one shared answer for everything else.
+// sizes: and one shared answer for everything else.
 func TestDeviceTierResolvesPerCaller(t *testing.T) {
 	svc, _ := tieredService(t)
 
@@ -205,7 +205,7 @@ func TestSeedingMovesFileValuesIntoTheirScopes(t *testing.T) {
 
 // Seeding never overwrites. A row that exists is a key already migrated, and
 // re-seeding one would resurrect the stale file value over whatever the user
-// has since chosen — which is also what makes a second boot a no-op.
+// has since chosen: which is also what makes a second boot a no-op.
 func TestSeedingNeverOverwritesAnExistingRow(t *testing.T) {
 	dir := t.TempDir()
 	writeSettingsFile(t, dir, `{"confirmDelete": false, "fontSize": 17}`)
@@ -229,7 +229,7 @@ func TestSeedingNeverOverwritesAnExistingRow(t *testing.T) {
 	}
 }
 
-// A file value at its default is not seeded — there is nothing to carry over,
+// A file value at its default is not seeded: there is nothing to carry over,
 // and a row holding the default would pin a key the user never touched.
 func TestSeedingSkipsValuesThatOnlyRestateADefault(t *testing.T) {
 	dir := t.TempDir()
@@ -342,8 +342,8 @@ func TestBackendScreenReadsTheBackendMachinesOwnBucket(t *testing.T) {
 	}
 }
 
-// A service with no backend bucket — one built before AttachTierStore, which
-// main.go and main_desktop.go both do — answers defaults rather than failing.
+// A service with no backend bucket (one built before AttachTierStore, which
+// main.go and main_desktop.go both do) answers defaults rather than failing.
 func TestBackendScreenWithoutAStoreAnswersDefaults(t *testing.T) {
 	svc := NewService(t.TempDir())
 	if got := svc.BackendScreen().Get(); !got.NotificationsEnabled || !got.NotifyError {
@@ -379,7 +379,7 @@ func TestNotificationPreferencesDefaultOnExceptTheHiddenThreadOptIn(t *testing.T
 	}
 	// The attended-screen picker defaults to "quiet while this window is
 	// focused": a toast on the window being typed in says nothing new. Same
-	// tier, same reason — it describes a screen.
+	// tier, same reason: it describes a screen.
 	if DefaultSettings.NotifyQuietWhen != NotifyQuietWhenFocused {
 		t.Errorf("notifyQuietWhen defaults to %q, want %q", DefaultSettings.NotifyQuietWhen, NotifyQuietWhenFocused)
 	}
@@ -484,6 +484,10 @@ func TestInvalidateTierCacheRereadsTheUserTier(t *testing.T) {
 	}
 }
 
+// sortModeLeftTheDevice is a retiered-keys table for a move of
+// projectSortMode from the device tier to the user tier, where it lives.
+var sortModeLeftTheDevice = map[string]Tier{"projectSortMode": TierDevice}
+
 // A key that CHANGED tier is a key whose value is sitting in the wrong home.
 // Without the promotion the read below answers the default, which the user
 // reads as the app having forgotten what they chose.
@@ -494,6 +498,7 @@ func TestARetieredKeyIsPromotedOutOfTheScreenThatWroteIt(t *testing.T) {
 		t.Fatalf("seed the old device row: %v", err)
 	}
 
+	svc.promoteKeys(screen, sortModeLeftTheDevice)
 	got := svc.For(screen, DeviceDesktop).Get()
 	if got.ProjectSortMode != "manual" {
 		t.Fatalf("ProjectSortMode = %q, want the value the screen still held", got.ProjectSortMode)
@@ -520,6 +525,7 @@ func TestPromotingARetieredKeyNeverOverwritesItsNewHome(t *testing.T) {
 		t.Fatalf("seed the user row: %v", err)
 	}
 
+	svc.promoteKeys(screen, sortModeLeftTheDevice)
 	got := svc.For(screen, DeviceDesktop).Get()
 	if got.ProjectSortMode != "createdAt" {
 		t.Fatalf("ProjectSortMode = %q, want the value already in its new home", got.ProjectSortMode)
@@ -530,7 +536,7 @@ func TestPromotingARetieredKeyNeverOverwritesItsNewHome(t *testing.T) {
 }
 
 // The point of the move: once promoted, the value follows the person to a
-// screen that never wrote it — which is exactly what the device tier could
+// screen that never wrote it, which is exactly what the device tier could
 // not do.
 func TestAPromotedKeyReachesEveryOtherScreen(t *testing.T) {
 	svc, store := tieredService(t)
@@ -538,6 +544,7 @@ func TestAPromotedKeyReachesEveryOtherScreen(t *testing.T) {
 	if err := store.SetUIState(first, map[string]string{"projectSortMode": `"manual"`}); err != nil {
 		t.Fatalf("seed the old device row: %v", err)
 	}
+	svc.promoteKeys(first, sortModeLeftTheDevice)
 	if got := svc.For(first, DeviceDesktop).Get(); got.ProjectSortMode != "manual" {
 		t.Fatalf("first screen read %q", got.ProjectSortMode)
 	}
@@ -553,6 +560,7 @@ func TestAnUnreadableBucketPromotesNothing(t *testing.T) {
 	svc, store := tieredService(t)
 	store.readErr = fmt.Errorf("bucket unreadable")
 
+	svc.promoteKeys("client:unreadable", sortModeLeftTheDevice)
 	got := svc.For("client:unreadable", DeviceDesktop).Get()
 	if got.ProjectSortMode != DefaultSettings.ProjectSortMode {
 		t.Fatalf("ProjectSortMode = %q, want the default", got.ProjectSortMode)
@@ -585,7 +593,7 @@ func TestEveryRetieredKeyActuallyLeftTheTierItNames(t *testing.T) {
 }
 
 // settings.json is absent for the whole life of an install whose owner has
-// only ever changed preferences — mutate does not rewrite the file for a
+// only ever changed preferences: mutate does not rewrite the file for a
 // write that moved nothing resident in it. The user tier lives in the store,
 // so an unreadable file must say nothing about it.
 func TestTheUserTierIsReadWithNoSettingsFile(t *testing.T) {

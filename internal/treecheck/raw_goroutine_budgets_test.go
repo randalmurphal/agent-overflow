@@ -7,6 +7,7 @@ package treecheck
 // moves its sites' budget to the files that now hold them.
 var rawGoroutineBudgets = map[string]int{
 	"internal/aocli/pair.go":                    1,
+	"internal/app/app_closer.go":                1,
 	"internal/app/app_notifications_desktop.go": 1,
 	"internal/app/app_provider_event_queue.go":  1,
 	"internal/app/app_retention_cleanup.go":     1,
@@ -23,7 +24,6 @@ var rawGoroutineBudgets = map[string]int{
 	"internal/boot/soak.go":                     1,
 	"internal/boot/update.go":                   2,
 	"internal/boot/update_apply_desktop.go":     1,
-	"internal/closer/parallel.go":               1,
 	"internal/editor/spawn.go":                  1,
 	"internal/externalurl/externalurl.go":       1,
 	"internal/harnessrpc/lifecycle.go":          1,

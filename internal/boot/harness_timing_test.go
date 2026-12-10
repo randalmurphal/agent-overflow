@@ -114,7 +114,7 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			continue
 		}
 		for _, variable := range []string{"diagenv.HarnessTiming", "diagenv.HarnessOlderComputer"} {
-			uses := strings.Contains(readSource(t, name), "os.Getenv("+variable+")")
+			uses := strings.Contains(readSource(t, name), "diagenv.Value("+variable+")")
 			if uses != (name == "harness.go") {
 				t.Errorf("%s reads %s: %v", name, variable, uses)
 			}
@@ -143,7 +143,7 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`config := opts\.Timing\.Isolation`,
 			`config\.OmitOwnerOps = opts\.OlderComputer`,
 			`config\.OmitRunMembersOnSight = opts\.OlderComputer`,
-			`isolation\.OlderComputer = envTruthy\(os\.Getenv\(diagenv\.HarnessOlderComputer\)\)`,
+			`isolation\.OlderComputer = envTruthy\(diagenv\.Value\(diagenv\.HarnessOlderComputer\)\)`,
 			`HarnessOlderComputer:\s+isolation\.OlderComputer,`,
 		},
 		"soak.go": {

@@ -254,7 +254,7 @@ func TestProviderStatusesNameTheNativeBinaryAndItsWrapper(t *testing.T) {
 // setting, a status read or a different PATH.
 func TestDefaultCodexBinaryWalksPathOncePerInvalidation(t *testing.T) {
 	app := newTestAppWithStore(t)
-	stubProviderBinaryDetect(t, func(string) string { return "0.162.1" })
+	stubProviderBinaryDetect(app, func(string) string { return "0.162.1" })
 	// Serial: no codex on PATH at all, so the status read's own probe of the
 	// bare default finds nothing either.
 	t.Setenv("PATH", t.TempDir())

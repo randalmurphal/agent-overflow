@@ -21,15 +21,12 @@ import (
 	"github.com/google/uuid"
 )
 
-// stubProviderBinaryDetect installs the watcher's version-probe seam for the
-// rest of the test. EVERY watcher test needs it: sweepProviderBinaries reads
-// both providers, and the un-stubbed seam is provider.DetectProvider, which
-// would spawn the fixture's poisoned binary and trip the guard.
-func stubProviderBinaryDetect(t *testing.T, versions func(providerName string) string) {
-	t.Helper()
-
-	previous := providerBinaryDetectFn
-	providerBinaryDetectFn = func(providerName, binaryPath string) provider.ProviderStatus {
+// stubProviderBinaryDetect installs app's watcher version probe. EVERY
+// watcher test needs it: sweepProviderBinaries reads both providers, and the
+// un-stubbed probe is provider.DetectProvider, which would spawn the
+// fixture's poisoned binary and trip the guard.
+func stubProviderBinaryDetect(app *App, versions func(providerName string) string) {
+	app.providerBinaryDetectFn = func(providerName, binaryPath string) provider.ProviderStatus {
 		return provider.ProviderStatus{
 			Provider:   providerName,
 			Installed:  true,
@@ -38,7 +35,6 @@ func stubProviderBinaryDetect(t *testing.T, versions func(providerName string) s
 			Version:    versions(providerName),
 		}
 	}
-	t.Cleanup(func() { providerBinaryDetectFn = previous })
 }
 
 func writeProviderBinaryFile(t *testing.T, path, body string) {
@@ -53,7 +49,7 @@ func writeProviderBinaryFile(t *testing.T, path, body string) {
 	}
 }
 
-// A quiet tick must cost two stats and nothing else — the whole reason the
+// A quiet tick must cost two stats and nothing else: the whole reason the
 // watcher can run every minute is that an unchanged binary is never spawned.
 func TestProviderBinaryWatchProbesOnlyWhenTheBinaryChanges(t *testing.T) {
 	app := newTestAppWithStore(t)
@@ -63,7 +59,7 @@ func TestProviderBinaryWatchProbesOnlyWhenTheBinaryChanges(t *testing.T) {
 		t.Fatalf("set claude binary: %v", err)
 	}
 	claudeProbes := 0
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName == string(provider.Claude) {
 			claudeProbes++
 		}
@@ -102,7 +98,7 @@ func TestProviderBinaryWatchRetriesAnUnreadableVersion(t *testing.T) {
 	}
 	reported := ""
 	probes := 0
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Claude) {
 			return "0.149.0"
 		}
@@ -127,7 +123,7 @@ func TestProviderBinaryWatchRetriesAnUnreadableVersion(t *testing.T) {
 // writeClaudeProbeMockAt writes a Claude probe mock (the initialize
 // handshake writeProbeMockBinary answers) at a caller-chosen path, with a
 // comment that lets a test change the file's BYTES without changing what it
-// answers — which is exactly the shape of an in-place CLI upgrade.
+// answers: which is exactly the shape of an in-place CLI upgrade.
 func writeClaudeProbeMockAt(t *testing.T, path, noise string) {
 	t.Helper()
 	response := `{"type":"control_response","response":{"subtype":"success","request_id":"ao-probe-init",` +
@@ -138,7 +134,7 @@ func writeClaudeProbeMockAt(t *testing.T, path, noise string) {
 
 // The upgrade path: a changed binary reporting a different version refreshes
 // the account/model catalog, and only a SUCCESSFUL refresh commits the new
-// version — otherwise the picker is left describing a binary that is gone
+// version; otherwise the picker is left describing a binary that is gone
 // and nothing ever retries.
 func TestProviderBinaryUpgradeRefreshesTheCatalogBeforeCommitting(t *testing.T) {
 	resetClaudeProbeCacheForTest(t)
@@ -153,7 +149,7 @@ func TestProviderBinaryUpgradeRefreshesTheCatalogBeforeCommitting(t *testing.T) 
 	}
 	version := "2.1.100"
 	probes := 0
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Claude) {
 			return "0.149.0"
 		}
@@ -208,7 +204,7 @@ func TestProviderBinaryUpgradeDropsLearnedClaudeModels(t *testing.T) {
 		t.Fatalf("set claude binary: %v", err)
 	}
 	version := "2.1.100"
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Claude) {
 			return "0.149.0"
 		}
@@ -289,7 +285,7 @@ func TestProviderBinaryUpgradeRefreshesTheCodexCatalogBeforeCommitting(t *testin
 
 	version := "0.149.0"
 	probes := 0
-	stubProviderBinaryDetect(t, func(providerName string) string {
+	stubProviderBinaryDetect(app, func(providerName string) string {
 		if providerName != string(provider.Codex) {
 			return "2.1.100"
 		}
@@ -404,7 +400,7 @@ func TestStaleBinaryFlagsTheLiveThreadAndHydrates(t *testing.T) {
 	}
 
 	// The codex leg of every sweep still reaches the seam.
-	stubProviderBinaryDetect(t, func(string) string { return "0.149.0" })
+	stubProviderBinaryDetect(app, func(string) string { return "0.149.0" })
 
 	workspace := t.TempDir()
 	thread, err := createTestThread(t, app, string(provider.Claude), workspace, "claude-opus-4-7", "chat")
@@ -479,7 +475,7 @@ func TestStaleBinaryFlagsTheLiveThreadAndHydrates(t *testing.T) {
 	// a pane switch right after "Restart session" cannot resurrect the
 	// banner on the replacement session. No clear event is owed here (the
 	// disconnect is the frontend's clear), and the tick that follows must
-	// not emit one either — the thread already left the flagged set.
+	// not emit one either: the thread already left the flagged set.
 	if err := app.StopSession(thread.ID); err != nil {
 		t.Fatalf("StopSession: %v", err)
 	}
@@ -539,7 +535,7 @@ func TestStaleBinaryFlagsTheLiveThreadAndHydrates(t *testing.T) {
 // would tell users to restart healthy sessions on every provider upgrade.
 func TestUnknownSessionVersionIsNeverStale(t *testing.T) {
 	app := newTestAppWithStore(t)
-	stubProviderBinaryDetect(t, func(string) string { return "2.1.200" })
+	stubProviderBinaryDetect(app, func(string) string { return "2.1.200" })
 	app.providerBinaries.storeInstalled(string(provider.Claude), providerBinaryVersion{version: "2.1.200"})
 
 	var mu sync.Mutex
@@ -580,8 +576,7 @@ func TestProviderBinaryWatchFollowsTheNpmWrappersNativeBinary(t *testing.T) {
 
 	version := "0.161.0"
 	var probed []string
-	previous := providerBinaryDetectFn
-	providerBinaryDetectFn = func(providerName, binaryPath string) provider.ProviderStatus {
+	app.providerBinaryDetectFn = func(providerName, binaryPath string) provider.ProviderStatus {
 		reported := "2.1.100"
 		if providerName == string(provider.Codex) {
 			probed = append(probed, binaryPath)
@@ -589,7 +584,6 @@ func TestProviderBinaryWatchFollowsTheNpmWrappersNativeBinary(t *testing.T) {
 		}
 		return provider.ProviderStatus{Provider: providerName, Installed: true, BinaryPath: binaryPath, Status: "ready", Version: reported}
 	}
-	t.Cleanup(func() { providerBinaryDetectFn = previous })
 	installedCodex := func() providerBinaryVersion {
 		t.Helper()
 		installed, ok := app.providerBinaries.lookupInstalled(string(provider.Codex))

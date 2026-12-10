@@ -13,11 +13,10 @@ import (
 // TestEmitSystemStats_HappyPath confirms a successful sample lands on
 // the `system:stats` channel with the sampler's reading copied across.
 func TestEmitSystemStats_HappyPath(t *testing.T) {
+	t.Parallel()
 	app := newTestAppWithStore(t)
 
-	origSample := systemStatsSampleFn
-	t.Cleanup(func() { systemStatsSampleFn = origSample })
-	systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
+	app.systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
 		return sysstat.Reading{
 			CPUPercent:    42.5,
 			MemUsedBytes:  4 << 30,
@@ -59,8 +58,7 @@ func TestEmitSystemStats_HappyPath(t *testing.T) {
 // skips the emit: gopsutil errors are rare but recoverable, and a zero-valued
 // payload would push a misleading "0% / 0 GB" reading to the sidebar.
 func TestEmitSystemStats_SkipsOnShutdownOrSampleError(t *testing.T) {
-	origSample := systemStatsSampleFn
-	t.Cleanup(func() { systemStatsSampleFn = origSample })
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		shuttingDown bool
@@ -71,10 +69,11 @@ func TestEmitSystemStats_SkipsOnShutdownOrSampleError(t *testing.T) {
 		{name: "sample error", sampleErr: errors.New("gopsutil boom"), wantSampled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			app := newTestAppWithStore(t)
 			app.shuttingDown.Store(tc.shuttingDown)
 			sampled := false
-			systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
+			app.systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
 				sampled = true
 				return sysstat.Reading{}, tc.sampleErr
 			}
@@ -99,24 +98,18 @@ func TestEmitSystemStats_SkipsOnShutdownOrSampleError(t *testing.T) {
 // keep the goroutine alive after Shutdown returned. Mirrors
 // TestStartRateLimitProbeLoop_ExitsOnAppCtxCancel.
 func TestStartSystemStatsSampler_ExitsOnAppCtxCancel(t *testing.T) {
+	t.Parallel()
 	app := newTestAppWithStore(t)
 
-	origSample := systemStatsSampleFn
-	origPrime := systemStatsPrimeFn
-	t.Cleanup(func() {
-		systemStatsSampleFn = origSample
-		systemStatsPrimeFn = origPrime
-	})
-
 	primed := make(chan struct{}, 1)
-	systemStatsPrimeFn = func(context.Context) {
+	app.systemStatsPrimeFn = func(context.Context) {
 		select {
 		case primed <- struct{}{}:
 		default:
 		}
 	}
 	sampled := make(chan struct{}, 4)
-	systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
+	app.systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
 		select {
 		case sampled <- struct{}{}:
 		default:
@@ -145,21 +138,16 @@ func TestStartSystemStatsSampler_ExitsOnAppCtxCancel(t *testing.T) {
 }
 
 func TestTickSystemStats_GatesOnConnectedClient(t *testing.T) {
+	t.Parallel()
 	app := newTestAppWithStore(t)
 	bus := transport.NewEventBus(8)
 	t.Cleanup(bus.Close)
 	app.SetEventBus(bus)
 
-	origSample := systemStatsSampleFn
-	origPrime := systemStatsPrimeFn
-	t.Cleanup(func() {
-		systemStatsSampleFn = origSample
-		systemStatsPrimeFn = origPrime
-	})
 	primes := 0
-	systemStatsPrimeFn = func(context.Context) { primes++ }
+	app.systemStatsPrimeFn = func(context.Context) { primes++ }
 	samples := 0
-	systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
+	app.systemStatsSampleFn = func(context.Context) (sysstat.Reading, error) {
 		samples++
 		return sysstat.Reading{CPUPercent: 12.5, MemUsedBytes: 2 << 30, MemTotalBytes: 8 << 30}, nil
 	}

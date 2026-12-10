@@ -20,8 +20,8 @@ import (
 
 // paneHostOptions builds the hosted engine's wiring, or nil when this
 // deployment has no launcher to host a pane. The CDP relay is created at
-// boot (main.go) only inside WSL, so its presence IS the deployment test —
-// no second runtime guess that could disagree with it.
+// boot (internal/boot) only inside WSL, so its presence IS the deployment
+// test: no second runtime guess that could disagree with it.
 func (a *App) paneHostOptions() *appbrowser.PaneHostOptions {
 	relay := a.browser.cdpRelay
 	if relay == nil {

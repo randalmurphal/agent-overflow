@@ -33,8 +33,8 @@ type PairedUpstream = backendproxy.PairedUpstream
 
 // Config configures the local stub server. WSURL is the upstream
 // transport endpoint (ws:// or wss://) this stub carries the SPA's
-// WebSocket to; what authenticates the hop is either Token — that
-// backend's launch credential, for a same-host attach — or Paired, a
+// WebSocket to; what authenticates the hop is either Token (that
+// backend's launch credential, for a same-host attach) or Paired, a
 // device session for a backend across a network. Neither is ever served
 // to the page.
 type Config struct {
@@ -59,7 +59,7 @@ type Config struct {
 	// Paired is the device session for a backend on another machine.
 	// When set, the upstream is reached with that session's credential,
 	// a fresh proof per request, and a fresh socket ticket per carried
-	// upgrade — all over the pinned transport it supplies.
+	// upgrade: all over the pinned transport it supplies.
 	Paired PairedUpstream
 
 	// BackendID is the selected paired computer, available without a network
@@ -69,7 +69,7 @@ type Config struct {
 	// ClientID is this installation's durable UI-state client
 	// identity, threaded onto the page URL as ?cid= (the same parameter
 	// the native shells stamp) so the remote backend's per-client
-	// ui_state bucket stays stable across launches — the stub's
+	// ui_state bucket stays stable across launches: the stub's
 	// ephemeral port changes the webview origin, and its localStorage,
 	// every run. Optional: when empty the SPA falls back to a
 	// best-effort browser-cached identity.
@@ -80,12 +80,12 @@ type Config struct {
 	Assets fs.FS
 
 	// BindAddr is the loopback bind for the stub server. Defaults to
-	// "127.0.0.1" — clientmode never binds publicly because the SPA is
+	// "127.0.0.1": clientmode never binds publicly because the SPA is
 	// the entire surface, and a remote client tab loaded over HTTP from
 	// some other machine would defeat the point.
 	BindAddr string
 
-	// Port is the listen port. Zero asks the OS for an ephemeral port —
+	// Port is the listen port. Zero asks the OS for an ephemeral port:
 	// the resolved port is available via Server.AppURL after Serve.
 	Port int
 
@@ -102,8 +102,8 @@ type Config struct {
 // upstream backend.
 //
 // The upstream credential never leaves this process. The page is served
-// this stub's OWN credential — a one-time ticket on the URL, exchanged
-// for an HttpOnly cookie — and the stub attaches the upstream token
+// this stub's OWN credential (a one-time ticket on the URL, exchanged
+// for an HttpOnly cookie) and the stub attaches the upstream token
 // itself when it carries the upgrade. That is what makes the SPA
 // identical in both modes: one origin, one cookie, one same-origin
 // wsUrl, whether the backend is in this process or across a network.
@@ -168,12 +168,12 @@ func ParseConnectURL(raw string) (Config, error) {
 		return Config{}, errors.New("clientmode: --connect URL missing host")
 	}
 	if parsed.User != nil {
-		// HTTP basic-auth-style userinfo is not part of the auth model
-		// — the server only honours `?token=<value>`. Accepting it
+		// HTTP basic-auth-style userinfo is not part of the auth model:
+		// the server only honours `?token=<value>`. Accepting it
 		// silently would let an operator paste a user:pass URL and get
 		// an opaque "missing token" failure later; rejecting up front
 		// points at the right fix. Don't echo the userinfo in the
-		// error message — even a partial is more sensitive than the
+		// error message: even a partial is more sensitive than the
 		// rest of the URL.
 		return Config{}, errors.New("clientmode: --connect URL userinfo not supported; use ?token=<value>")
 	}
@@ -199,12 +199,12 @@ func ParseConnectURL(raw string) (Config, error) {
 }
 
 // Serve starts the stub HTTP server. Returns when the listener is
-// bound — caller can read AppURL() to discover the resolved address
+// bound: caller can read AppURL() to discover the resolved address
 // and hand it to the Wails webview.
 //
 // Four routes, all on one origin: the SPA bundle, /bootstrap.json (which
 // exchanges this stub's one-time page ticket for its HttpOnly cookie and
-// reports the upstream's verdict on the configured token — see
+// reports the upstream's verdict on the configured token; see
 // handleBootstrap), /ws, which carries the SPA's WebSocket to the upstream
 // with the upstream credential attached here rather than in the page (see
 // handleWS), and /attachments/, which carries attachment and forge-media
@@ -274,8 +274,8 @@ func Serve(cfg Config) (*Server, error) {
 
 	mux := http.NewServeMux()
 	// "/{$}" is the exact root and nothing else, so every other path
-	// reaches the file server. The bundle's root-level files —
-	// boot-theme.js, favicon.svg — live beside /assets/ in dist and are
+	// reaches the file server. The bundle's root-level files
+	// (boot-theme.js, favicon.svg) live beside /assets/ in dist and are
 	// unreachable if the shell answers for them: served as text/html
 	// under X-Content-Type-Options: nosniff, the boot script would be
 	// refused and the first-paint theme stamp would silently stop
@@ -291,7 +291,7 @@ func Serve(cfg Config) (*Server, error) {
 	// whose DNS resolves to 127.0.0.1 cannot navigate the user's browser
 	// to http://someone-elses-name:<our-port>/ and have the SPA run under
 	// that name. Browsers do not apply same-origin to a cross-origin Host
-	// header alone — the check has to live in the response.
+	// header alone: the check has to live in the response.
 
 	s.httpSrv = &http.Server{
 		Handler:           loopbackOnly(mux),
@@ -315,9 +315,9 @@ func Serve(cfg Config) (*Server, error) {
 // It carries NO credential. This stub's page is only ever loaded by the
 // window the same process owns, so its one-time ticket is injected into
 // each document instead of written into the URL that loaded it
-// (MintPageTicket, internal/uiwindow.DeliverPageTicket) — which keeps it
+// (MintPageTicket, internal/uiwindow.DeliverPageTicket): which keeps it
 // out of window diagnostics, shell history and error reports entirely.
-// The URL is stable enough that the reload keybinding (main_desktop.go
+// The URL is stable enough that the reload keybinding (internal/boot/desktop.go
 // hands this method itself to uikeys.BrowserWithReload) can reuse it,
 // and the reloaded document is re-ticketed on its own.
 //
@@ -332,7 +332,7 @@ func Serve(cfg Config) (*Server, error) {
 //     the manifest because the SPA reads it once at module load, before
 //     any fetch resolves.
 //   - cid=<client id> is this installation's durable ui_state identity,
-//     the same parameter the native shells stamp (main.go
+//     the same parameter the native shells stamp (internal/boot
 //     appURLWithClientID); the stub's ephemeral port changes the page
 //     origin, and with it browser storage, on every launch.
 func (s *Server) AppURL() string {
@@ -356,7 +356,7 @@ func (s *Server) AppURL() string {
 
 // MintPageTicket hands the window host one one-time page ticket for the
 // document it has just loaded. The same ticket book AppURL used to draw
-// from — only the delivery channel moved.
+// from: only the delivery channel moved.
 func (s *Server) MintPageTicket() (string, error) { return s.cred.MintPageTicket() }
 
 // Addr returns the resolved listen address (e.g. "127.0.0.1:54321").
@@ -380,8 +380,8 @@ func (s *Server) Shutdown(ctx context.Context) error {
 }
 
 // handleIndex serves index.html for the exact root and nothing else.
-// The SPA has no client-side router — it is loaded once, at "/", and
-// only ever rewrites its own query string — so every other path is a
+// The SPA has no client-side router (it is loaded once, at "/", and
+// only ever rewrites its own query string) so every other path is a
 // bundle file or a 404, and answering one with the shell would just
 // mislabel it as HTML.
 //
@@ -432,7 +432,7 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 // A PAIRED upstream needs one more thing before the carry, and it has to
 // be minted here rather than baked into the proxy: the socket ticket that
 // names this device's session. It is single-use and lives seconds, so one
-// ticket serves one handshake — a ticket configured once into the proxy's
+// ticket serves one handshake: a ticket configured once into the proxy's
 // target would be spent by the first upgrade and refused by every one
 // after it.
 func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
@@ -450,8 +450,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 //
 // A literal rather than a slice of the transport's own constants, because
 // the surfaces gate reads registrations out of the source and a selector
-// expression tells it nothing. What keeps the two in step is a test —
-// TestAttachmentPrefixCoversTheTransportRoutes — rather than a shared
+// expression tells it nothing. What keeps the two in step is a test
+// (TestAttachmentPrefixCoversTheTransportRoutes) rather than a shared
 // symbol the gate cannot follow.
 const attachmentPrefix = "/attachments/"
 
@@ -465,7 +465,7 @@ const attachmentPrefix = "/attachments/"
 // stub that relayed for anyone would be worth more to a caller than the
 // stub's own surface is. The UPSTREAM's admission is the single-use
 // TICKET already on the query, which the page obtained through a carried
-// RPC — this hop attaches no credential of its own, unlike /ws, because
+// RPC: this hop attaches no credential of its own, unlike /ws, because
 // the byte routes deliberately accept none.
 //
 // The URL passes through untouched. The path names the attachment and the
@@ -491,15 +491,15 @@ func (s *Server) handleAttachmentTransfer(w http.ResponseWriter, r *http.Request
 // process can, which is what turns "backend restarted, token dead" from
 // an indefinite reconnect loop into the SPA's terminal unauthorized
 // state. The upstream still answers a wrong token with its
-// unfingerprintable 404, and only this loopback stub — which already
-// holds the token — observes it.
+// unfingerprintable 404, and only this loopback stub (which already
+// holds the token) observes it.
 //
 // The response body is the stub's OWN manifest, not the upstream's: the
 // wsUrl must name THIS origin, since that is where the page's socket
 // goes and the only wsUrl the SPA accepts. Status mapping mirrors the
 // upstream transport's semantics (transport/AGENTS.md § "Credentials and
-// refusal shapes"): refusal maps to 404, everything transient — network
-// failure included — to 503 so the SPA keeps its ladder.
+// refusal shapes"): refusal maps to 404, everything transient (network
+// failure included) to 503 so the SPA keeps its ladder.
 //
 // The ticket exchange runs BEFORE the probe, so a page load during an
 // upstream outage still lands its cookie and its retry costs no ticket.
@@ -525,7 +525,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 		// that could not be reached: indistinguishable from a mid-outage
 		// backend here, and the SPA's ladder owns retrying. Transient in
 		// shape (503) because the SPA's terminal state is reserved for a
-		// verdict the BACKEND gave — and the run that started this stub
+		// verdict the BACKEND gave: and the run that started this stub
 		// already told the person, in the terminal, what to do.
 		log.Printf("clientmode: bootstrap probe: %v", err)
 		http.Error(w, "backend unreachable", http.StatusServiceUnavailable)
@@ -594,8 +594,8 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 // bind address alone does not establish. The stub binds 127.0.0.1, but a
 // DNS name that resolves to 127.0.0.1 reaches it just as well: a page
 // navigated to http://that.name:<our-port>/ arrives here over the
-// loopback interface, and the document it gets back — including the
-// boot script that fetches the WS URL — would run under that name's
+// loopback interface, and the document it gets back (including the
+// boot script that fetches the WS URL) would run under that name's
 // origin rather than ours. Browsers send the requested Host verbatim,
 // so refusing a non-loopback one refuses the whole shape.
 // loopback.HostHeader is the strict predicate that does it, and it
@@ -621,7 +621,7 @@ func loopbackOnly(next http.Handler) http.Handler {
 // no-store for the same reason the transport server uses it for
 // loopback peers (see transport.withAssetHeaders): this stub only ever
 // serves the local embedded webview, which loads the SPA once per
-// process — caching can't pay off, but cacheable scripts pin their
+// process; caching can't pay off, but cacheable scripts pin their
 // decoded text in the renderer's in-memory HTTP cache for the page's
 // lifetime.
 func withSecurityHeaders(next http.Handler) http.Handler {
@@ -635,7 +635,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 
 // manifestJSON marshals the manifest this stub answers /bootstrap.json
 // with. Built per request rather than once at Serve time, because wsUrl
-// is derived from the request's own Host header — the same rule the
+// is derived from the request's own Host header: the same rule the
 // transport uses (transport.DeriveWSURL), and the reason the SPA can
 // require a same-origin wsUrl on every path with no exemptions.
 //
@@ -650,7 +650,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 // doing the work is this machine's, which is exactly what a browser
 // attached straight to that backend would have been told.
 //
-// KNOWN LIMITATION — the manifest carries no `harness` bit. The
+// KNOWN LIMITATION: the manifest carries no `harness` bit. The
 // transport bootstrap has one (transport.Bootstrap.Harness) and the SPA
 // keys its harness bridge on it, so `agent-overflow --connect` pointed
 // at a harness or soak instance gets a page whose bridge never arms:

@@ -20,7 +20,7 @@ import (
 //   - USER tier lives in `ui_state` under the reserved scope `user:default`.
 //     Real user identities land in phase 8; until then the scope string is the
 //     contract, and nothing else may name it.
-//   - DEVICE tier lives in the CALLING connection's own `ui_state` bucket —
+//   - DEVICE tier lives in the CALLING connection's own `ui_state` bucket;
 //     `device:<id>` for a paired device, `client:<id>` for a screen on the
 //     local page channel. internal/app derives that string from the
 //     connection and hands it here; this package never guesses one.
@@ -46,8 +46,8 @@ import (
 // names to collide, which is what the tier map's review makes visible.
 //
 // A store-less Service keeps every tier in the file, which is the pre-phase-4
-// behaviour. That is not a fallback nobody meant: main.go and main_desktop.go
-// construct one before the database exists to read the bind and window
+// behaviour. That is not a fallback nobody meant: internal/boot (boot.go,
+// desktop.go) constructs one before the database exists to read the bind and window
 // settings at boot, and a settings file is a complete answer for host keys.
 
 // UserScope is the reserved `ui_state` scope holding the user tier until
@@ -70,7 +70,7 @@ type TierStore interface {
 // backendBucket is the `ui_state` bucket of the BACKEND MACHINE's own screen
 // (`client:<EnsureClientIDIn dbDir>`). It is where the file's device-tier
 // values are seeded, and where a device-tier write with no caller behind it
-// lands — a write nobody can attribute is still a write somebody made, and
+// lands: a write nobody can attribute is still a write somebody made, and
 // dropping it would be worse than putting it on this machine's own screen.
 //
 // Called once, at boot, before anything reads settings. Seeding failures log
@@ -94,8 +94,8 @@ func (s *Service) AttachTierStore(store TierStore, backendBucket string) {
 // InvalidateTierCache drops the cached snapshot, so the next read rebuilds the
 // user tier from the store.
 //
-// The FILE half of that cache invalidates itself — Get compares the file's
-// size and modification time on every read — but a `ui_state` row can move
+// The FILE half of that cache invalidates itself (Get compares the file's
+// size and modification time on every read) but a `ui_state` row can move
 // without the file moving at all. So a writer that reaches the table AROUND
 // this service owes the service this call. There is exactly one: the harness
 // reset, which drops every scope wholesale (Store.ClearUIState).
@@ -111,7 +111,7 @@ func (s *Service) InvalidateTierCache() {
 // the device tier resolved out of THAT caller's bucket, over THAT caller's
 // device-class defaults (classdefaults.go).
 //
-// The bucket is empty for a caller with no device of its own — an in-process
+// The bucket is empty for a caller with no device of its own: an in-process
 // saga, a test, a tool holding the launch credential. Such a caller reads the
 // class defaults, because it has no screen whose preferences it could be
 // asking for, and its writes land in the backend machine's own bucket.
@@ -127,7 +127,7 @@ type Caller struct {
 //
 // The class is a parameter rather than a second method because a bucket and a
 // class are two halves of one answer to "which screen is this?", and the bug
-// this wave exists to prevent is exactly the two travelling apart — a paired
+// this wave exists to prevent is exactly the two travelling apart: a paired
 // phone read through a call that named its bucket and forgot its class would
 // silently answer desktop defaults. Every caller therefore states one; a
 // caller that genuinely cannot name the screen passes DeviceDesktop, which is
@@ -136,13 +136,13 @@ func (s *Service) For(bucket string, class DeviceClass) Caller {
 	return Caller{svc: s, bucket: bucket, class: class}
 }
 
-// BackendScreen binds the service to the BACKEND MACHINE's own screen — the
+// BackendScreen binds the service to the BACKEND MACHINE's own screen: the
 // bucket AttachTierStore was given.
 //
 // It is for backend code that acts on that screen and no other: today, the
 // host-side OS-notification sender, which presents on the machine this
 // process runs on (in-process on macOS and Linux, bridged to the Windows
-// launcher on WSL — one machine either way). `For("")` would answer device
+// launcher on WSL; one machine either way). `For("")` would answer device
 // DEFAULTS there, silently ignoring the preferences the user set on the very
 // screen being interrupted.
 //
@@ -196,14 +196,14 @@ func (c Caller) AddRecentWorkspace(path string) {
 // Deliberately NOT cached per bucket. The rows a bucket holds are written by
 // this package AND by internal/app (the settings.json migration, device
 // revocation, the harness reset), so a cache here would need an invalidation edge from
-// code that knows nothing about settings — a staleness bug in exchange for saving one indexed SELECT
+// code that knows nothing about settings; a staleness bug in exchange for saving one indexed SELECT
 // on a table with a handful of rows, on an RPC the UI issues at page load and
 // on `settings:updated`. Backend logic never takes this path at all: it reads
 // Get(), which touches no database and belongs to no screen.
 //
 // A STORE-LESS service applies neither layer. That is the pre-database boot
-// reader (main.go, main_desktop.go), where the device tier still lives in
-// settings.json — so the file's own value is the screen's write, and a class
+// reader (internal/boot boot.go, desktop.go), where the device tier still
+// lives in settings.json, so the file's own value is the screen's write, and a class
 // row applied over the top would outrank it. No store, no residency, no
 // class.
 func (s *Service) getFor(bucket string, class DeviceClass) Settings {
@@ -236,14 +236,11 @@ func (s *Service) getFor(bucket string, class DeviceClass) Settings {
 // so a scope → scope move needs its own one-shot.
 //
 // An empty table is the ordinary state. Add a row in the same change that
-// moves the key, and delete it once no install that predates the move can
-// still be running — the value has been promoted by then, and the row costs
-// one store read per process.
-var retieredKeys = map[string]Tier{
-	// Moved device -> user 2026-09-03. Its value is sitting in whichever
-	// SCREEN's bucket last wrote it.
-	"projectSortMode": TierDevice,
-}
+// moves the key, annotated `//ao:compat-expire <version>` two releases past
+// the first release that ships the move, and delete it when that version is
+// reached: the value has been promoted by then, and the row costs one store
+// read per process (docs/architecture/conventions.md, Compatibility shims).
+var retieredKeys = map[string]Tier{}
 
 // scopeForTier answers the `ui_state` scope a tier's values live in, seen
 // from one caller. TierHost has none: it persists in settings.json, and
@@ -262,7 +259,7 @@ func scopeForTier(tier Tier, bucket string) string {
 // promoteRetieredKeys moves the value a retiered key still holds under its
 // OLD residency into its new one, at most once per bucket per process.
 //
-// It runs from getFor — a READ — rather than from boot, and that placement
+// It runs from getFor, a READ, rather than from boot, and that placement
 // is forced by where a device-tier value actually is. A device row lives in
 // the CALLING SCREEN's bucket, and the desktop webview's bucket is keyed on
 // the browser profile's own durable id (internal/app's uiStateScope), which
@@ -281,7 +278,13 @@ func scopeForTier(tier Tier, bucket string) string {
 // that is now one person's answer: whichever reads first supplies it. That is
 // the move being real rather than a bug in it.
 func (s *Service) promoteRetieredKeys(bucket string) {
-	if len(retieredKeys) == 0 || bucket == "" {
+	s.promoteKeys(bucket, retieredKeys)
+}
+
+// promoteKeys is promoteRetieredKeys for the given table, so tests can drive
+// a move while retieredKeys is empty.
+func (s *Service) promoteKeys(bucket string, retiered map[string]Tier) {
+	if len(retiered) == 0 || bucket == "" {
 		return
 	}
 	s.mu.Lock()
@@ -315,7 +318,7 @@ func (s *Service) promoteRetieredKeys(bucket string) {
 
 	writes := map[string]map[string]string{}
 	settled := true
-	for key, was := range retieredKeys {
+	for key, was := range retiered {
 		now, ok := TierForKey(key)
 		if !ok {
 			// An unclassified key has no destination. tier.go's totality
@@ -499,8 +502,8 @@ func (s *Service) persistScope(store TierStore, scope string, keys []string, cur
 // Other devices start from the defaults, exactly as §6 says.
 //
 // The pattern migrateUIStateFromSettings set: never overwrite an existing
-// row, log and continue on every failure. Idempotent by that rule alone — a
-// key with a row is a key already migrated — so no marker is needed and a
+// row, log and continue on every failure. Idempotent by that rule alone (a
+// key with a row is a key already migrated) so no marker is needed and a
 // re-seed cannot resurrect a value the user has since changed.
 //
 // The file's copies are deliberately left where they are. loadFromFile

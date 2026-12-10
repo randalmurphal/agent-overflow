@@ -15,21 +15,25 @@ import (
 // binaries. 60s is a background housekeeping cadence, not a live signal:
 // the thing it detects (`npm i -g`, `brew upgrade`, a CLI self-update)
 // takes longer than that to run, and the user's next act is a send, not a
-// stopwatch. A quiet tick is two stats and nothing else — the version
+// stopwatch. A quiet tick is two stats and nothing else: the version
 // subprocess runs only when the bytes on disk actually changed.
 const providerBinaryWatchInterval = 60 * time.Second
 
-// providerBinaryDetectFn is the version-probe seam. Production leaves it at
-// provider.DetectProvider, which spawns `<binary> --version`; watcher tests
-// install a fake so a test binary can never resolve a real provider CLI
-// (root AGENTS.md §Permanent invariants).
-var providerBinaryDetectFn = provider.DetectProvider
+// detectProviderBinary is the watcher's version probe: provider.DetectProvider,
+// which spawns `<binary> --version`, unless a test set providerBinaryDetectFn
+// so a test binary can never resolve a real provider CLI.
+func (a *App) detectProviderBinary(providerName, binaryPath string) provider.ProviderStatus {
+	if a.providerBinaryDetectFn != nil {
+		return a.providerBinaryDetectFn(providerName, binaryPath)
+	}
+	return provider.DetectProvider(providerName, binaryPath)
+}
 
 // appProviderBinaryWatchState is the watcher's whole memory: what each
 // provider binary looked like the last time its version was successfully
 // read, and which live threads are currently flagged stale because of it.
 //
-// It is process-local by nature — a stale session is a fact about a running
+// It is process-local by nature: a stale session is a fact about a running
 // subprocess, so it dies with the process and is never persisted.
 type appProviderBinaryWatchState struct {
 	// emitMu serializes the stale reconcile with a dismissal, each from its
@@ -60,7 +64,7 @@ type providerBinaryVersion struct {
 
 // staleProviderBinary is one flagged thread's two versions, in the wire
 // spelling the banner and GetThreadLiveState both use, plus the provider
-// that owns them — the clear event needs it after the session is gone.
+// that owns them: the clear event needs it after the session is gone.
 type staleProviderBinary struct {
 	provider  string
 	session   string
@@ -87,8 +91,8 @@ func (s staleProviderBinary) sameFlag(other staleProviderBinary) bool {
 // startProviderBinaryWatcher runs the provider-binary upgrade watcher.
 // Starts at app boot, exits when lifeCtx is cancelled (Shutdown step 1b),
 // and Shutdown joins it through unattendedLoops before the stores close.
-// It never mutates the session map — it only reads a snapshot of it and
-// emits — so unlike the idle reaper it needs no stop channel of its own.
+// It never mutates the session map (it only reads a snapshot of it and
+// emits) so unlike the idle reaper it needs no stop channel of its own.
 //
 // The first tick is at t = providerBinaryWatchInterval, not t=0: nothing can
 // have been upgraded in the first minute of a process that just resolved
@@ -131,8 +135,8 @@ func (a *App) sweepProviderBinaries() {
 // the path alone.
 //
 // Every failure leaves the previous entry untouched, so the next tick sees
-// a mismatched identity and retries. That is what makes a torn read — a
-// half-written binary caught mid-upgrade — self-healing instead of a
+// a mismatched identity and retries. That is what makes a torn read (a
+// half-written binary caught mid-upgrade) self-healing instead of a
 // permanently wrong "installed version".
 func (a *App) refreshInstalledProviderVersion(providerName string) {
 	identity, ok := a.resolveProviderBinaryIdentity(providerName)
@@ -144,7 +148,7 @@ func (a *App) refreshInstalledProviderVersion(providerName string) {
 		return
 	}
 
-	status := providerBinaryDetectFn(providerName, a.providerBinaryPath(providerName))
+	status := a.detectProviderBinary(providerName, a.providerBinaryPath(providerName))
 	a.recordProbedProviderVersion(providerName, identity, status)
 }
 
@@ -214,21 +218,21 @@ func (a *App) recordProbedProviderVersion(providerName string, identity provider
 
 // refreshProviderCatalogAfterUpgrade re-reads everything the app cached
 // about the old binary. Recheck invalidates the probe cache first, so the
-// re-probe is a cache miss and `provider:account` re-emits — which is what
+// re-probe is a cache miss and `provider:account` re-emits; which is what
 // makes the model picker refresh. A bare probe would be a cache hit and
 // emit nothing.
 func (a *App) refreshProviderCatalogAfterUpgrade(providerName string) error {
 	switch providerName {
 	case string(provider.Codex):
 		// The Codex model cache is keyed by binary path, and an in-place
-		// upgrade does not change the path — so the entry must be dropped
+		// upgrade does not change the path: so the entry must be dropped
 		// explicitly or `model/list` answers for the previous build.
 		a.refreshCodexModelCatalog()
 		_, err := a.providerDiscoveryService().RecheckCodexAccount()
 		return err
 	case string(provider.Claude):
 		// Learned models and flags are claims about the binary that reported
-		// them, and claudemodels retains them across probes of one binary —
+		// them, and claudemodels retains them across probes of one binary:
 		// so they must be dropped BEFORE the recheck, or the re-probe's
 		// store would carry the old binary's models into the new one's
 		// answer. A version change is the one legitimate subtraction event.
@@ -323,8 +327,8 @@ func (a *App) dismissBinaryStale(threadID string) {
 }
 
 // liveSessionCLIVersion asks a live session what build its own process
-// reported. claude-tui has no such accessor — the TUI never states a version
-// on a channel AO reads — so it is permanently unknown rather than
+// reported. claude-tui has no such accessor (the TUI never states a version
+// on a channel AO reads) so it is permanently unknown rather than
 // permanently stale.
 func liveSessionCLIVersion(entry session) string {
 	switch {

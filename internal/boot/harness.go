@@ -53,7 +53,7 @@ const harnessKeepHomeEnv = "AO_HARNESS_KEEP_HOME"
 type harnessPaths struct {
 	// DataRoot is the absolute --data-dir value.
 	DataRoot string
-	// DataDir is <DataRoot>/agent-overflow — where the DB, settings,
+	// DataDir is <DataRoot>/agent-overflow: where the DB, settings,
 	// replay logs, and attachments actually live (initStores appends
 	// the app subdirectory to the root override).
 	DataDir string
@@ -62,7 +62,7 @@ type harnessPaths struct {
 	// seeded under it.
 	HomeDir string
 	// CredentialHome is the home the credential surface is pinned under
-	// (App.credentialHomeOverride). Always <dataRoot>/home — identical to
+	// (App.credentialHomeOverride). Always <dataRoot>/home: identical to
 	// HomeDir on a normal run, and still harness-owned when
 	// AO_HARNESS_KEEP_HOME leaves $HOME real.
 	CredentialHome string
@@ -83,7 +83,7 @@ type harnessPaths struct {
 }
 
 // runHarness boots the agent test harness. The shape mirrors
-// runHeadless — transport first, then App.Start, then MarkReady — with
+// runHeadless (transport first, then App.Start, then MarkReady) with
 // three harness-specific steps around it: environment preparation
 // (prepareHarness), Harness receiver registration (via
 // bootTransportOptions.HarnessReceiver), and the harness bootstrap line
@@ -101,7 +101,7 @@ func runHarness(flags cliFlags) {
 		// error message for the same mistake.
 		requireWindowedBuild()
 	}
-	timing, err := parseHarnessTiming(os.Getenv(diagenv.HarnessTiming))
+	timing, err := parseHarnessTiming(diagenv.Value(diagenv.HarnessTiming))
 	if err != nil {
 		fatalf("harness: %v", err)
 	}
@@ -122,7 +122,7 @@ func runHarness(flags cliFlags) {
 
 	isolation := isolationOptionsFor(flags)
 	isolation.Timing = timing
-	isolation.OlderComputer = envTruthy(os.Getenv(diagenv.HarnessOlderComputer))
+	isolation.OlderComputer = envTruthy(diagenv.Value(diagenv.HarnessOlderComputer))
 	// The fake trackers, served once a spec seeds them; closed after the
 	// App has shut down.
 	trackers := harnessrpc.NewTrackerFake()
@@ -173,7 +173,7 @@ func runHarness(flags cliFlags) {
 	defer bootCancel()
 	identity := instanceIdentityFor(paths, instanceinfo.ModeHarness, flags.window, 0, "", "", "", "")
 	bootstrapWritten := false
-	if release := os.Getenv(diagenv.HarnessHoldStartup); release != "" {
+	if release := diagenv.Value(diagenv.HarnessHoldStartup); release != "" {
 		// A held boot is driven while it reports starting, so its address
 		// is published before readiness instead of after.
 		if err := writeHarnessBootstrap(bootstrapOut, srv, paths, nil, identity); err != nil {
@@ -516,7 +516,7 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	// Default-ON, and lifted only by the manual gate below. A mocked boot
 	// is normally headless and unattended, so the fake engine is what
 	// keeps the companion pane's chrome, tab strip and host rect
-	// renderable (spec §10) with no browser behind them — and what keeps
+	// renderable (spec §10) with no browser behind them: and what keeps
 	// `make go-test` / `make e2e` display-free.
 	config.MockBrowserEngine = !opts.RealBrowserEngine
 	// Workspace boundary; see internal/app/app_isolated_workspace.go.
@@ -538,15 +538,15 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 }
 
 // realBrowserEngineRequested answers whether this isolated boot may host a
-// REAL browser engine instead of the fake one — the manual gate spec §10
+// REAL browser engine instead of the fake one: the manual gate spec §10
 // promised (`AO_HARNESS_REAL_BROWSER=1 make harness-window`, or the same
 // variable forwarded across the WSL boundary for `make harness-wsl`).
 //
 // Two conditions, both required:
 //
 //   - The opt-in is truthy. DEFAULT-OFF is the entire safety story: every
-//     unattended run — `make go-test`, `make e2e`, a Playwright leg, a CI
-//     boot — keeps the fake engine and opens no browser anybody has to
+//     unattended run (`make go-test`, `make e2e`, a Playwright leg, a CI
+//     boot) keeps the fake engine and opens no browser anybody has to
 //     notice or close.
 //   - The soak autopilot is NOT armed. `--autopilot` is exactly what makes
 //     an isolated instance a SOAK rather than a harness (soak.go): a
@@ -559,7 +559,7 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 // Every other pin ConfigureIsolation applies stays unconditional in both
 // modes; this is the only liftable one, and this is the only place it lifts.
 func realBrowserEngineRequested(flags cliFlags) bool {
-	if !envTruthy(os.Getenv(diagenv.HarnessRealBrowser)) {
+	if !envTruthy(diagenv.Value(diagenv.HarnessRealBrowser)) {
 		return false
 	}
 	if flags.autopilot {
@@ -576,7 +576,7 @@ func realBrowserEngineRequested(flags cliFlags) bool {
 // It exists because an isolated boot inverts the desktop boot's order: the
 // backend is started and marked ready BEFORE any window is created, while
 // SetBrowserNativeWindow must be called before Start. That works only
-// because the two facts are needed at different times — engine SELECTION
+// because the two facts are needed at different times: engine SELECTION
 // reads whether a getter exists (webkit_engine_linux.go / the darwin twin
 // check `opts.NativeWindow == nil`), and the window POINTER is resolved
 // lazily, when the first browser tool call starts the engine. So the
@@ -603,8 +603,8 @@ func (w *isolatedNativeWindow) publish(
 	w.command = command
 }
 
-// pointer is the getter the App holds. nil means "no window" — a headless
-// isolated boot, or a windowed one whose window has not materialized yet —
+// pointer is the getter the App holds. nil means "no window" (a headless
+// isolated boot, or a windowed one whose window has not materialized yet)
 // which the engine reports as a bounded refusal, never a crash.
 func (w *isolatedNativeWindow) pointer() unsafe.Pointer {
 	w.mu.Lock()
@@ -659,7 +659,7 @@ func newHarness(app *appservice.App, paths harnessPaths, window harnessrpc.Windo
 // prepareHarness makes every filesystem decision the harness boot
 // needs, in dependency order: validate + create the data root, redirect
 // HOME under it, resolve the mock provider binary, and seed the
-// harness settings. Fails loudly on the first problem — a harness that
+// harness settings. Fails loudly on the first problem: a harness that
 // half-boots against ambiguous state is worse than no harness.
 //
 // The soak rig (soak.go) runs the same preparation: same data-dir
@@ -686,11 +686,11 @@ func prepareHarness(flags cliFlags) (harnessPaths, error) {
 	// No harness-owned path may be a symlink: these directories are
 	// seeded and wiped wholesale, and a planted link would aim those
 	// operations at whatever it points to. That covers the root itself
-	// (`make harness` derives a predictable /tmp path from the checkout —
+	// (`make harness` derives a predictable /tmp path from the checkout:
 	// a link there routes EVERY child path elsewhere; the real-data check
 	// above only catches links aimed at the config root specifically),
 	// the app data dir, and the redirected home below. Parent components
-	// (e.g. macOS's /tmp -> /private/tmp) are deliberately not resolved —
+	// (e.g. macOS's /tmp -> /private/tmp) are deliberately not resolved:
 	// only the leaves the harness owns are checked.
 	if err := refuseSymlink(dataRoot); err != nil {
 		return harnessPaths{}, err
@@ -781,7 +781,7 @@ func ensureHarnessPrivateDir(path string) error {
 }
 
 // refuseRealDataDir rejects a --data-dir that resolves to the OS
-// default config root — the one place the user's real app data lives.
+// default config root: the one place the user's real app data lives.
 // The harness seeds, wipes, and restores its data dir wholesale; one
 // mistyped flag must not point that at real threads.
 func refuseRealDataDir(dataRoot string) error {
@@ -818,8 +818,8 @@ func refuseSymlink(path string) error {
 
 // isolateHarnessHome redirects $HOME (and %USERPROFILE% on Windows) to
 // <dataRoot>/home so everything the backend resolves through the home
-// directory — ~/.claude session scans, ~/.codex rollout tails, git's
-// global config — is harness-local and seedable. A minimal .gitconfig
+// directory (~/.claude session scans, ~/.codex rollout tails, git's
+// global config) is harness-local and seedable. A minimal .gitconfig
 // is written so git commits made by checkpoint/test flows don't fail
 // identity detection under the empty home.
 //
@@ -828,7 +828,7 @@ func refuseSymlink(path string) error {
 // keep-home run pins the credential surface (provideraccounts slots,
 // canonical credential, orphan prune) under it via
 // App.credentialHomeOverride, so the flag only ever widens what the
-// harness can READ (~/.claude session files, ~/.codex rollouts) — never
+// harness can READ (~/.claude session files, ~/.codex rollouts); never
 // what it can destroy: a keep-home run whose reused data dir lists a mock
 // account still prunes only the harness home, never the real ~/.claude.
 func isolateHarnessHome(dataRoot string) (string, error) {
@@ -884,7 +884,7 @@ func isolateHarnessHome(dataRoot string) (string, error) {
 // resolveMockProvider locates the ao-mockprovider binary: the explicit
 // --mock-provider flag wins, otherwise it must sit next to the running
 // executable (where `make harness` puts it). The path is validated
-// eagerly — a missing mock provider would otherwise only surface as a
+// eagerly: a missing mock provider would otherwise only surface as a
 // session-start failure deep into a test run.
 func resolveMockProvider(flagPath string) (string, error) {
 	candidate := flagPath
@@ -944,7 +944,7 @@ func resolveMockForge(flagPath string) (string, error) {
 // seedHarnessSettings points both provider binary settings at the mock
 // provider and switches on the NDJSON event log so every harness
 // session is recordable for wire-level replay. Runs through the real
-// settings service (validation included) and re-applies on every boot —
+// settings service (validation included) and re-applies on every boot:
 // the mock provider path can move between runs (rebuilds, different
 // checkouts) and a stale path would fail only at session start.
 func seedHarnessSettings(dataDir, mockProvider string) error {
@@ -966,7 +966,7 @@ func seedHarnessSettings(dataDir, mockProvider string) error {
 // clients, and the data paths where evidence (DB, traces, event logs)
 // accumulates.
 //
-// The page URL opens ONE browser session — its ticket is spent by the
+// The page URL opens ONE browser session: its ticket is spent by the
 // first page load, and the cookie that load receives carries every later
 // request from that browser. A caller that opens a second, cookie-less
 // browser context (the e2e rig does, once per test) asks the running
@@ -986,8 +986,8 @@ type harnessBootstrap struct {
 	// ClientID is this instance's durable UI-state identity
 	// (ensureClientID), already threaded onto URL as `&cid=`. It is
 	// reported separately as well because a caller that builds its own
-	// page URL — the Windows launcher opening a WebView2 window on a
-	// --soak backend, an e2e run pointing Playwright at the instance —
+	// page URL (the Windows launcher opening a WebView2 window on a
+	// --soak backend, an e2e run pointing Playwright at the instance)
 	// must attach the SAME id, or the frontend's per-client ui_state
 	// bucket changes identity on every launch and every persisted UI
 	// preference reads as unset.
@@ -1006,7 +1006,7 @@ type harnessBootstrap struct {
 
 // newHarnessBootstrap assembles the payload. Split from the write so
 // the same fields reach the stdout line and <dataDir>/harness-instance.json
-// (harness_instance.go) — a tool that attaches to a running
+// (harness_instance.go): a tool that attaches to a running
 // instance must not be reading a second, drifting description of it.
 func newHarnessBootstrap(srv *transport.Server, paths harnessPaths, startupErr error) harnessBootstrap {
 	clientID := ensureClientID()

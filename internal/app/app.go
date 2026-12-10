@@ -37,6 +37,7 @@ import (
 	"agent-overflow/internal/orphanreaper"
 	"agent-overflow/internal/power"
 	"agent-overflow/internal/projectapp"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude/claudefake"
 	"agent-overflow/internal/provideraccountapp"
 	"agent-overflow/internal/providerdiscoveryapp"
@@ -52,6 +53,7 @@ import (
 	"agent-overflow/internal/shellenv"
 	"agent-overflow/internal/shellrun"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/sysstat"
 	"agent-overflow/internal/terminal"
 	"agent-overflow/internal/textgen"
 	"agent-overflow/internal/threadapp"
@@ -69,7 +71,7 @@ import (
 )
 
 // ErrShuttingDown is returned from binding entry points once Shutdown has
-// started. Callers should surface this as a terminal state — no retry will
+// started. Callers should surface this as a terminal state: no retry will
 // succeed because the app is tearing down.
 var ErrShuttingDown = errors.New("app: shutting down")
 
@@ -189,8 +191,8 @@ type App struct {
 	// backends is the set of OTHER machines this installation has
 	// attached, carried on this backend's own listener
 	// (internal/attachedbackends). Nil in every boot that has no device
-	// profile directory to keep pairings in — a test fixture, and the
-	// harness — and every attached-backend method is a plain refusal
+	// profile directory to keep pairings in (a test fixture, and the
+	// harness) and every attached-backend method is a plain refusal
 	// then, never a panic.
 	backends   *attachedbackends.Manager
 	sshSetup   appSSHSetup
@@ -290,7 +292,7 @@ type App struct {
 	// reconcile sweeps, the get_settings read-backs of a live apply, the
 	// teardown of a session that died before it initialized and the follow
 	// of a provider's workspace change. Shutdown joins them before Step 4
-	// snapshots provider sessions (bounded by sessionShutdownTimeout).
+	// snapshots provider sessions (bounded by defaultSessionShutdownTimeout).
 	configReconnectLoops workgroup.Group
 	// permissionModeFollowWG joins the goroutines that move a thread onto
 	// the permission mode Claude moved to (followClaudePermissionMode). They
@@ -381,7 +383,7 @@ type App struct {
 	frontendErrors     *uitrace.Tracer
 	frontendErrorsErr  error
 	// eventBus is the Phase C transport that owns per-channel seq stamping
-	// and fan-out to connected webview / remote clients. main.go wires it
+	// and fan-out to connected webview / remote clients. internal/boot wires it
 	// in via SetEventBus; the atomic.Pointer means SetEventBus and
 	// concurrent a.emit readers don't race even if wiring lands after
 	// background goroutines have started. Production leaves this set;
@@ -455,10 +457,10 @@ type App struct {
 	// (app_read_aloud.go), created on first use.
 	readAloudOnce sync.Once
 	readAloud     *readaloud.Sentences
-	// transportServer is the Phase C HTTP+WS transport. Set by main.go
+	// transportServer is the Phase C HTTP+WS transport. Set by internal/boot
 	// via SetTransportServer before app.Run() so Shutdown can drain
 	// in-flight RPCs BEFORE App subsystems (store, telemetry, sessions)
-	// close. atomic.Pointer matches eventBus — wiring can land any time
+	// close. atomic.Pointer matches eventBus: wiring can land any time
 	// without racing Shutdown's reader.
 	transportServer atomic.Pointer[transport.Server]
 	// storeIdentity is the store's backend id + replica generation
@@ -514,7 +516,7 @@ type App struct {
 	// means power.Apply, which is what production always uses; fixtures
 	// install a recorder so no test binary can move the developer's
 	// machine's power state. internal/power refuses inside a test binary
-	// on its own too — this seam is what lets a test ASSERT the mode
+	// on its own too: this seam is what lets a test ASSERT the mode
 	// instead of just being protected from it.
 	keepAwakeApply func(power.Mode) error
 	// shuttingDown is flipped to true once Shutdown begins. Binding entry
@@ -700,7 +702,7 @@ type App struct {
 	generateThreadTitleFn   func(store.Thread, string, []store.Attachment) (string, error)
 	regenerateThreadTitleFn func(store.Thread, string) (string, error)
 	// textGenerationExecutor stubs the provider-CLI invocation used by short
-	// text-generation helpers. Production leaves it nil — call sites use
+	// text-generation helpers. Production leaves it nil: call sites use
 	// textgen.ExecCLI directly. Tests install a fake that returns a
 	// canned stdout/stderr/exitCode triple so the test suite runs without
 	// `codex` / `claude` binaries on PATH.
@@ -728,7 +730,7 @@ type App struct {
 	// no test reads a login shell.
 	refreshShellPathFn func(context.Context) (shellenv.PathRefresh, error)
 	// emitEventFn is a test-only override for a.emitEvent. It takes the
-	// channel in its WIRE spelling rather than as an eventchan.Channel —
+	// channel in its WIRE spelling rather than as an eventchan.Channel:
 	// it is an observation seam, not an emit site, so it has nothing to
 	// keep honest and typing it would churn every test that installs one.
 	// Same reasoning as testEmitHook below.
@@ -744,12 +746,34 @@ type App struct {
 	// shutdown error-aggregation tests install it to force controlled
 	// failures across specific steps.
 	shutdownInjectErrFn func(step string, err error) error
+	// wsl is the WSL host the launcher-preference methods use (app_wsl.go).
+	// Production leaves every field nil.
+	wsl wslHost
+	// systemStatsSampleFn and systemStatsPrimeFn replace sysstat.Sample and
+	// sysstat.Prime in the sidebar sampler. Production leaves them nil.
+	systemStatsSampleFn func(context.Context) (sysstat.Reading, error)
+	systemStatsPrimeFn  func(context.Context)
+	// providerBinaryDetectFn replaces provider.DetectProvider in the binary
+	// watcher (detectProviderBinary). Production leaves it nil.
+	providerBinaryDetectFn func(providerName, binaryPath string) provider.ProviderStatus
+	// sessionShutdownTimeoutForTest, codexForkTimeoutForTest and
+	// claudeStartupProbeBackoffForTest shorten their defaults so tests reach
+	// a timeout or retry without waiting it out. Production leaves them zero.
+	sessionShutdownTimeoutForTest    time.Duration
+	codexForkTimeoutForTest          time.Duration
+	claudeStartupProbeBackoffForTest []time.Duration
+	// runtimeModeLockAttemptedForTest, when set, runs as a direct
+	// runtime-mode update reaches the per-thread action lock.
+	runtimeModeLockAttemptedForTest func(threadID string)
+	// pendingConfigReconnectLockForTest, when set, runs as the pending-config
+	// reconnect watcher is about to block on the thread's action lock.
+	pendingConfigReconnectLockForTest func(threadID string)
 	// testEmitHook is a test-only observer for a.emit. Production
 	// leaves it nil and a.emit forwards to the loaded eventBus pointer.
 	// Tests that want to observe emissions without wiring up a real
 	// transport bus install a hook here; when set, a.emit ALSO calls
 	// the hook with the (name, data) pair it would have published. data
-	// is the raw payload — the transport bus assigns its own per-channel
+	// is the raw payload: the transport bus assigns its own per-channel
 	// seq when it emits, so test observers see the same shape the
 	// downstream code emitted. name is the channel's WIRE spelling, for
 	// the reason given on emitEventFn above.
@@ -1035,7 +1059,7 @@ type App struct {
 	// otherwise resolves via os.UserConfigDir(). The app's data lives in
 	// <root>/agent-overflow. Set by the --data-dir CLI flag (harness mode
 	// requires it) and by tests, which use a t.TempDir() so the path is
-	// deterministic across OSes — os.UserConfigDir() ignores XDG on macOS
+	// deterministic across OSes: os.UserConfigDir() ignores XDG on macOS
 	// (it returns $HOME/Library/Application Support), which env overrides
 	// can't redirect.
 	dataDirOverride string
@@ -1106,7 +1130,7 @@ type App struct {
 	// executable (D30, app_cli_path.go). sessionProcessEnv prepends it to
 	// every provider session's PATH so an agent can type `agent-overflow`.
 	// Empty means boot could not publish the link and sessions run without
-	// the command — the `/workflow` composer block says so. Written once by
+	// the command: the `/workflow` composer block says so. Written once by
 	// Start, read-only afterwards.
 	cliBinDir string
 	// forgeCLIs is the isolated boot's forge CLI pin: every git.Core this
@@ -1149,7 +1173,7 @@ type App struct {
 	// providerBinaryOverride, when non-empty, wins over the settings-
 	// backed provider binary paths in providerBinaryPath. Harness mode
 	// points it at ao-mockprovider so the "providers are always mocked"
-	// guarantee holds structurally — a settings update (RPC or UI) can
+	// guarantee holds structurally: a settings update (RPC or UI) can
 	// no longer repoint a spawn at a real claude/codex binary. Set once
 	// before Start; never mutated afterwards.
 	providerBinaryOverride string
@@ -1163,14 +1187,14 @@ type App struct {
 	// fileKeychainOverride makes initStores build Credentials with the
 	// file-backed Keychain stand-in instead of security(1). Harness mode
 	// sets it because a redirected $HOME isolates every file store but
-	// NOT the macOS Keychain — the active Claude slot's service name
+	// NOT the macOS Keychain: the active Claude slot's service name
 	// ignores the home, so a security(1)-backed harness run would touch
 	// the developer's real Claude Code login. Set once before Start;
 	// never mutated afterwards.
 	fileKeychainOverride bool
 	// activation is the ONE gate every subsystem that can take an action of
-	// its own waits behind, so a supervisor trial can boot fully — store,
-	// migrations, transport bind, RPCs answered — without doing anything a
+	// its own waits behind, so a supervisor trial can boot fully (store,
+	// migrations, transport bind, RPCs answered) without doing anything a
 	// rollback could not undo. The zero value is OPEN: every boot except a
 	// supervisor trial never touches it. See app_activation.go.
 	activation activation
@@ -1192,7 +1216,7 @@ type App struct {
 	// updateIdleWake wakes either update flow's wait for running work.
 	updateIdleWake updateIdleWake
 	// credentialHomeOverride, when non-empty, replaces os.UserHomeDir()
-	// as the home that provideraccounts.Credentials operates under —
+	// as the home that provideraccounts.Credentials operates under:
 	// slot storage, canonical credential, ephemeral probe homes, and the
 	// orphan prune all resolve beneath it. Harness mode always sets it
 	// to the harness-owned home so that even AO_HARNESS_KEEP_HOME (which
@@ -1204,7 +1228,7 @@ type App struct {
 	// cadence entirely. Harness mode sets it: e2e runs must be
 	// deterministic and offline, and the harness's fixture repositories
 	// exist to be asserted against, not fetched over. Unit tests never
-	// reach it — they build *App directly and never call Start. Set once
+	// reach it: they build *App directly and never call Start. Set once
 	// before Start; never mutated afterwards.
 	backgroundFetchDisabled bool
 	// retentionSweepDisabled keeps the retention sweep from starting
@@ -1279,7 +1303,7 @@ func NewAppWithVersion(buildVersion string) *App {
 
 // SetEventBus wires the Phase C transport event bus into the App so
 // a.emit forwards every event through it. The atomic.Pointer storage
-// means SetEventBus and concurrent a.emit readers do not race — boot
+// means SetEventBus and concurrent a.emit readers do not race: boot
 // ordering is no longer load-bearing, so callers may wire the bus at
 // any point in startup. Tests that don't exercise the wire path leave
 // the bus nil and rely on testEmitHook for observation.
@@ -1291,7 +1315,7 @@ func (a *App) SetEventBus(b *transport.EventBus) {
 
 // SetTransportServer hands the Phase C HTTP+WS server to the App so
 // Shutdown can drain in-flight RPCs before tearing down subsystems.
-// main.go calls this once after constructing the server and before
+// internal/boot calls this once after constructing the server and before
 // app.Run(). The atomic.Pointer means SetTransportServer and the
 // Shutdown reader cannot race even if a Wails-driven shutdown beats
 // the wiring goroutine.

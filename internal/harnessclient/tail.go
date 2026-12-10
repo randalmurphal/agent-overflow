@@ -75,12 +75,9 @@ func readLines(r io.Reader) ([]string, error) {
 	return lines, scanner.Err()
 }
 
-// followPollInterval is how often FollowFile looks for new bytes. A
-// package var rather than a const so a test can shrink it: at 200ms every
-// case would otherwise be built out of real sub-second sleeps, which is
-// both slow and the kind of timing the repo's test discipline bans.
-// Production never writes it.
-var followPollInterval = 200 * time.Millisecond
+// followPollInterval is how often FollowFile looks for new bytes. Tests
+// call followFile with a shorter interval.
+const followPollInterval = 200 * time.Millisecond
 
 // followReadCap bounds ONE poll's read. A backend mid-burst can append
 // megabytes between two polls, and an uncapped read would pull all of it
@@ -93,12 +90,6 @@ const followReadCap = 1 << 20
 // log line; it is emitted as one rather than buffered without limit.
 const followMaxFragment = maxTailBytes
 
-// followStartedHook fires once FollowFile has taken its starting offset.
-// Nil in production. A test installs one so it can append AFTER the
-// follower has decided where the file ends — the alternative is sleeping
-// and hoping the goroutine got there first.
-var followStartedHook func()
-
 // FollowFile streams appended lines to emit until ctx ends, starting
 // from the current end of the file. A file that does not exist yet is
 // waited for rather than refused: `logs -f` on a fresh instance should
@@ -108,17 +99,24 @@ var followStartedHook func()
 // case. SIZE catches the file that SHRANK (an in-place truncate).
 // IDENTITY (device+inode, empty where the platform has no cheap answer)
 // catches the file that was REPLACED and then grew back past the old
-// offset — to the size check that is indistinguishable from ordinary
+// offset; to the size check that is indistinguishable from ordinary
 // growth, so the follow would resume mid-record in a file it has never
 // read and silently skip everything before it. Either signal restarts
 // from the new beginning, so a rotation costs at most a repeated line.
 //
 // The read offset advances past everything READ, complete or not, and the
 // trailing fragment is carried in memory until its newline arrives. The
-// naive alternative — leave the offset before the fragment — re-reads and
+// naive alternative (leave the offset before the fragment) re-reads and
 // re-scans it on every poll until the writer finishes the line, which for
 // a slow writer of a long line is the same bytes over and over.
 func FollowFile(ctx context.Context, path string, emit func(string)) error {
+	return followFile(ctx, path, followPollInterval, nil, emit)
+}
+
+// followFile is FollowFile polling every interval. started, when non-nil,
+// runs once the starting offset is taken, so a test can append after the
+// follower has decided where the file ends instead of sleeping.
+func followFile(ctx context.Context, path string, interval time.Duration, started func(), emit func(string)) error {
 	var offset int64
 	var fragment []byte
 	var ident string
@@ -128,15 +126,15 @@ func FollowFile(ctx context.Context, path string, emit func(string)) error {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("stat %s: %w", path, err)
 	}
-	if followStartedHook != nil {
-		followStartedHook()
+	if started != nil {
+		started()
 	}
 
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(followPollInterval):
+		case <-time.After(interval):
 		}
 
 		info, err := os.Stat(path)

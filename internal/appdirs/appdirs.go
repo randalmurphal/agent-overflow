@@ -1,9 +1,9 @@
 // Package appdirs owns the one fallback chain that locates Agent
-// Overflow's app-managed directory root. main.go's boot-time settings
+// Overflow's app-managed directory root. internal/boot's boot-time settings
 // reads and the offline `ao` CLI must resolve the SAME directory the
 // App later reads and writes, so the chain lives here instead of being
 // mirrored per caller. Note os.UserConfigDir() deliberately ignores XDG
-// on macOS — keep that quirk in one place.
+// on macOS: keep that quirk in one place.
 package appdirs
 
 import (
@@ -38,7 +38,7 @@ func Root() (string, error) {
 const (
 	// PrivateDirPerm is owner-only for a directory the app manages.
 	PrivateDirPerm os.FileMode = 0o700
-	// SensitiveFilePerm is owner-only for a file whose contents are the user's
-	// — provider prose, run narratives, captured artifacts, credentials.
+	// SensitiveFilePerm is owner-only for a file whose contents are the user's:
+	// provider prose, run narratives, captured artifacts, credentials.
 	SensitiveFilePerm os.FileMode = 0o600
 )

@@ -60,7 +60,7 @@ func emissionsFor(m *sync.Map, name string) []any {
 // semantics: a session with no live-update surface gets a deferred restart,
 // the binding returns success immediately (the persisted mode is
 // authoritative), the mode-changed event fires, and a restart failure does
-// NOT roll the row back — the next lazy start converges on it.
+// NOT roll the row back; the next lazy start converges on it.
 func TestUpdateThreadRuntimeModeKeepsModeOnRestartFailure(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
@@ -103,17 +103,15 @@ func TestUpdateThreadRuntimeModeKeepsModeOnRestartFailure(t *testing.T) {
 }
 
 func TestUpdateThreadRuntimeModeWaitsForThreadSendLock(t *testing.T) {
+	t.Parallel()
 	app := newTestAppWithStore(t)
 	id := createRuntimeTestThread(t, app, provider.RuntimeApprovalRequired)
 	attempted := make(chan struct{}, 1)
-	runtimeModeLockAttemptedForTest = func(threadID string) {
+	app.runtimeModeLockAttemptedForTest = func(threadID string) {
 		if threadID == id {
 			attempted <- struct{}{}
 		}
 	}
-	t.Cleanup(func() {
-		runtimeModeLockAttemptedForTest = nil
-	})
 
 	unlock := app.threadLocks().Lock(id)
 	done := make(chan error, 1)
@@ -239,7 +237,7 @@ func TestSendRuntimeModeChangeReconnectsAfterInflightStart(t *testing.T) {
 }
 
 // TestUpdateThreadRuntimeModePersistsEveryMode ensures the stored row holds
-// exactly the mode UpdateThreadRuntimeMode was given — normalization doesn't
+// exactly the mode UpdateThreadRuntimeMode was given: normalization doesn't
 // clobber a valid mode.
 func TestUpdateThreadRuntimeModePersistsEveryMode(t *testing.T) {
 	t.Parallel()

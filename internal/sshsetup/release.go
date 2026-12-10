@@ -12,7 +12,7 @@ import (
 )
 
 // headlessLinuxArtifact is the platform token of the headless Linux binary
-// (main_serve_artifact_nogui.go names it for the host that runs it).
+// (internal/boot/serve_artifact_nogui.go names it for the host that runs it).
 const headlessLinuxArtifact = "headless-linux"
 
 // feedRelease installs the initiating computer's own version on an SSH host,

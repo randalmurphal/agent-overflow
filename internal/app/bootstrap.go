@@ -342,7 +342,7 @@ func fakeTranscriptionResponse(req *http.Request, status int, body string) *http
 // the Secret Service lives in the desktop session's D-Bus, and on macOS
 // the login keychain is unlocked by a person logging in. A backend started
 // by systemd at boot, or by launchd before anyone signs in, would either
-// block on a prompt nobody can answer or silently fall back — and "the
+// block on a prompt nobody can answer or silently fall back: and "the
 // operator's provider logins disappeared after a reboot" is the shape that
 // second outcome takes. Files under a root this process already owns are
 // the honest posture for a machine nobody is sitting at
@@ -359,7 +359,7 @@ func UseFileKeychain(a *App) { a.fileKeychainOverride = true }
 // and its engine is chosen once, for the life of the process.
 //
 // It is a separate function from ConfigureIsolation for the same reason
-// UseFileKeychain is — serve is not an isolated boot — and it is a REQUEST
+// UseFileKeychain is (serve is not an isolated boot) and it is a REQUEST
 // rather than an inference for a much sharper reason. Every other windowless
 // deployment (a `--connect` backend, the harness, `go test` itself) also has
 // no window, and inferring "no window, therefore launch a browser" would make
@@ -369,7 +369,7 @@ func UseFileKeychain(a *App) { a.fileKeychainOverride = true }
 //
 // Asking does not guarantee an engine: the browser has to already be on the
 // machine, because nothing is ever downloaded. A serve host without one keeps
-// the windowless answer — no engine, no MCP server, one line in the log.
+// the windowless answer: no engine, no MCP server, one line in the log.
 func UseHeadlessBrowserEngine(a *App) { a.browser.headlessChromium = true }
 
 // BrowserToolsAvailable reports whether this backend has a browser engine
@@ -394,7 +394,7 @@ func BrowserToolsAvailable(a *App) bool {
 // console. The LOCAL PAGE CHANNEL is not a paired device: it is this
 // backend's own row, resolved on every boot for the window this mode never
 // opens, so counting it would mean a serve host was never fresh. A REVOKED
-// row is not access either — the owner ended it deliberately — and an
+// row is not access either (the owner ended it deliberately) and an
 // owner who revoked their last device on a machine with no screen has no
 // remaining way in, which is the one moment the console most needs to
 // offer enrollment.
@@ -408,8 +408,8 @@ func HasEnrolledDevice(a *App) (bool, error) { return a.hasEnrolledDevice() }
 // the person who started it: the share URL, this launch's token, whether
 // that URL is cleartext, and the tailnet URL when the node is up.
 //
-// It is GetNetworkSettings' own composition — the persisted preferences
-// through network.FromServer — so the address printed on a serve console
+// It is GetNetworkSettings' own composition (the persisted preferences
+// through network.FromServer) so the address printed on a serve console
 // and the address shown in Settings → Devices → Access & network are produced by one
 // formatter and cannot drift.
 //
@@ -427,7 +427,7 @@ func ServeEndpoints(a *App, srv *transport.Server) network.Settings {
 // transport serves.
 //
 // A callback rather than a path, because the cache's format, location and
-// failure policy are the executable's (main_transport_port.go) and this
+// failure policy are the executable's (internal/boot/transport_port.go) and this
 // package has no business restating any of them.
 func SetBoundPortRecorder(a *App, record func(port int)) { a.boundPortRecorder = record }
 

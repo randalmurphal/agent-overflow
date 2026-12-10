@@ -53,7 +53,7 @@ type Bootstrap struct {
 	LaunchID string `json:"launchId,omitempty"`
 	Remote   bool   `json:"remote,omitempty"`
 	// Harness marks a backend booted as the agent test harness or the
-	// soak rig (Config.Harness). The SPA keys its harness bridge on it —
+	// soak rig (Config.Harness). The SPA keys its harness bridge on it:
 	// the bridge module ships in every bundle but is only imported when
 	// this is true, so an ordinary boot pays nothing and a production
 	// binary can serve a harness without a frontend rebuild. Never a
@@ -76,7 +76,7 @@ type Bootstrap struct {
 	// (docs/architecture/thread-replica-sync.md §3.3): the first keys the
 	// client's replica database per backend, the second invalidates it
 	// wholesale when the backend's history counters lose continuity (a
-	// database restore). Both are empty when the store is not open yet —
+	// database restore). Both are empty when the store is not open yet:
 	// the client refetches this manifest on every connect, so an early
 	// connection simply gets them on its next one, and MUST treat empty
 	// as "no replica keying available" rather than as a generation.
@@ -85,7 +85,7 @@ type Bootstrap struct {
 	// BackendName is the display name of the machine this backend runs
 	// on, the same string the hello frame carries and the pairing payload
 	// shows. Here as well as on the socket because a page decides what to
-	// label a backend before it has opened one — the manifest is the only
+	// label a backend before it has opened one: the manifest is the only
 	// thing a page holding no credential can read.
 	//
 	// Display only: no client keys anything on it, and BackendID stays
@@ -95,7 +95,7 @@ type Bootstrap struct {
 	// manifest. Clients verify the backend ID over each candidate's TLS
 	// connection before sending credentials there.
 	Routes []computerroute.Route `json:"routes,omitempty"`
-	// PasskeysAvailable says a passkey sign-in can be started right now —
+	// PasskeysAvailable says a passkey sign-in can be started right now:
 	// this backend has a canonical domain to be a relying party for, and
 	// the identity seam is wired. The pairing screen offers the
 	// no-code-to-type path only when it is true.
@@ -103,7 +103,7 @@ type Bootstrap struct {
 	// Here rather than in the hello frame's capability list because it is
 	// CONFIGURATION, not a dialect fact: it changes when the owner edits a
 	// setting, and it has to reach a page that holds no credential and has
-	// not opened a socket. The capability list answers the other half —
+	// not opened a socket. The capability list answers the other half:
 	// whether this backend speaks the ceremonies at all
 	// (CapabilityPasskeys).
 	//
@@ -115,7 +115,7 @@ type Bootstrap struct {
 	// the same-origin URLs this listener carries it on
 	// (docs/specs/remote-access.md §10, and attachedroutes.go). Absent
 	// when there are none, which reads as "this page talks to one
-	// backend" — the shape every client had before attaching existed.
+	// backend": the shape every client had before attaching existed.
 	//
 	// Reachability is deliberately NOT here. Probing every attached
 	// machine to answer one page load would make a boot as slow as the
@@ -128,7 +128,7 @@ type Bootstrap struct {
 // around for in-flight WS draining. Beyond this we force-Close the
 // oldest so a pathological rebind loop (e.g. a UI that toggles BindAll
 // rapidly) can't accumulate http.Server instances indefinitely. Real
-// users hit zero retained servers at steady state — graceful shutdown
+// users hit zero retained servers at steady state: graceful shutdown
 // drains the slice naturally on its 5s timeout.
 const MaxRetainedFormerSrvs = 4
 
@@ -137,7 +137,7 @@ const MaxRetainedFormerSrvs = 4
 // down" from "client disconnected" via context.Cause. Internal only.
 var errServerShutdown = errors.New("transport: server shut down")
 
-// Config configures Server. Zero values default to safe choices —
+// Config configures Server. Zero values default to safe choices:
 // loopback bind, ephemeral port, freshly-generated token.
 type Config struct {
 	// BindAddr is the listen interface. Defaults to "127.0.0.1" so the
@@ -145,15 +145,15 @@ type Config struct {
 	// to "0.0.0.0" (or a specific interface IP) to expose.
 	BindAddr string
 
-	// Port is the listen port. Zero asks the OS for an ephemeral port —
+	// Port is the listen port. Zero asks the OS for an ephemeral port:
 	// the resolved port is available via Server.Addr() after Start.
 	Port int
 
 	// EphemeralPortFallback lets Start retry once on an ephemeral port
 	// when the requested Port is unavailable (in use, or privileged).
 	// Only meaningful alongside a non-zero Port, and only for callers
-	// that treat the port as a preference rather than a requirement —
-	// main.go's persisted per-install port (a stable page origin for
+	// that treat the port as a preference rather than a requirement;
+	// internal/boot's persisted per-install port (a stable page origin for
 	// origin-scoped browser storage) sets it; an operator's explicit
 	// --listen host:port does not, because silently landing somewhere
 	// else would be a lie.
@@ -164,8 +164,8 @@ type Config struct {
 	EphemeralPortFallback bool
 
 	// Token is this launch's session credential. Empty asks Server.New
-	// to generate one (recommended). Browsers never see it — they hold
-	// the page cookie Server.AppURL's one-time ticket buys them — so it
+	// to generate one (recommended). Browsers never see it (they hold
+	// the page cookie Server.AppURL's one-time ticket buys them) so it
 	// is the credential for clients that are not browsers: the WSL
 	// launcher's probe and notification socket, the `ao-harness` CLI,
 	// the `--connect` stub dialling this server. See credential.go.
@@ -176,8 +176,8 @@ type Config struct {
 	// package built. Served by the PageURLPath route.
 	//
 	// A decorator supplied by the boot, not a whole assembler: the ticket
-	// half differs per consumer — a browser's rides `?t=`, a webview
-	// host's is delivered by injection and the URL is bare — and only
+	// half differs per consumer (a browser's rides `?t=`, a webview
+	// host's is delivered by injection and the URL is bare) and only
 	// this package can mint one either way. The boot's extra parameters
 	// are the same in both cases, so it contributes those and nothing
 	// else. Optional; nil leaves the base untouched.
@@ -196,8 +196,8 @@ type Config struct {
 	// inventing a number.
 	Version string
 
-	// AssetHandler serves the SPA assets. Optional — when nil, the
-	// HTTP server returns 404 for non-RPC paths. main.go wires this
+	// AssetHandler serves the SPA assets. Optional: when nil, the
+	// HTTP server returns 404 for non-RPC paths. internal/boot wires this
 	// to http.FileServer(http.FS(embeddedAssets)) so the same process
 	// hosts the bundle. Pass http.FS-backed handlers only; http.Dir
 	// would expose path traversal of the local filesystem.
@@ -205,11 +205,11 @@ type Config struct {
 
 	// BackendIdentity reports the history store's backend id and replica
 	// generation for the bootstrap manifest. A getter, not a value, because
-	// the store opens during the App's startup, which runs AFTER New() — a
+	// the store opens during the App's startup, which runs AFTER New(): a
 	// snapshot taken at config time would always be empty. This package never
 	// learns what a store is; app wiring supplies the two strings.
 	//
-	// Optional — when nil, the manifest carries no identity and the
+	// Optional: when nil, the manifest carries no identity and the
 	// client keeps its replica disabled.
 	BackendIdentity func() (backendID, replicaGeneration string)
 	// ComputerRoutes observes the current listeners; never mints page tickets.
@@ -234,8 +234,8 @@ type Config struct {
 	// inside a method.
 	//
 	// The session id comes from the CONNECTION, never from the frame, so a
-	// token minted for one session cannot be presented on another's socket
-	// — which is what makes "bound to the session that asked" enforceable
+	// token minted for one session cannot be presented on another's socket:
+	// which is what makes "bound to the session that asked" enforceable
 	// at all.
 	//
 	// Optional. Nil leaves host presence as the only step-up proof, which
@@ -247,7 +247,7 @@ type Config struct {
 	// reason BackendIdentity is one: the Manager chooses its engine during
 	// the App's startup, after New().
 	//
-	// Optional — nil means the same as false, which is the answer for every
+	// Optional: nil means the same as false, which is the answer for every
 	// boot that has no browser and every test that does not wire one.
 	BrowserAvailable func() bool
 
@@ -261,14 +261,14 @@ type Config struct {
 	// approaching its expiry without this package knowing a window
 	// exists.
 	//
-	// Optional — when nil, no session cookie is written and local clients
+	// Optional: when nil, no session cookie is written and local clients
 	// name no session, exactly as before.
 	PageSessionCredential func() string
 
 	// AuthEndpoints backs the device-facing credential routes (pairing
 	// redemption and token rotation). The app satisfies it with an
 	// adapter over internal/identity.
-	// Optional — when nil, neither route is registered.
+	// Optional: when nil, neither route is registered.
 	AuthEndpoints AuthEndpoints
 
 	// AttachmentTransfer backs the two attachment byte routes: it opens a
@@ -276,7 +276,7 @@ type Config struct {
 	// upload. The app satisfies it with an adapter over its attachment
 	// store.
 	//
-	// Optional — when nil, neither route answers anything but the 404 a
+	// Optional: when nil, neither route answers anything but the 404 a
 	// spent ticket gets, and the mint methods have nothing to hand out.
 	// That is every boot before the App's startup wires it, and every test
 	// that does not ask for byte transfer.
@@ -302,7 +302,7 @@ type Config struct {
 	// Bundle is the SPA this backend serves, as the two bundle routes and
 	// the hello frame publish it (bundleroutes.go, internal/bundle).
 	//
-	// Optional — when nil the routes answer the same 404 an unpaired
+	// Optional: when nil the routes answer the same 404 an unpaired
 	// caller gets and the hello frame omits its bundle fields,
 	// which a shell reads as "this backend does not supply bundles" and
 	// keeps running what it has. That is every test fixture and every
@@ -317,7 +317,7 @@ type Config struct {
 	ShellBuild int
 
 	// CDPTunnel consumes the Windows launcher's CDP relay connection on
-	// CDPTunnelPath. Optional — when nil the route is not
+	// CDPTunnelPath. Optional: when nil the route is not
 	// registered at all, which is the right answer everywhere the pane
 	// host cannot exist (native desktop builds, remote clients).
 	//
@@ -327,7 +327,7 @@ type Config struct {
 	CDPTunnel CDPTunnelEndpoint
 
 	// AttachedBackends is the set of other machines this installation has
-	// attached, carried same-origin on this listener. Optional — when nil
+	// attached, carried same-origin on this listener. Optional: when nil
 	// the three attached-backend routes are not registered and the
 	// manifest carries no backends array. See attachedroutes.go.
 	AttachedBackends AttachedBackends
@@ -343,7 +343,7 @@ type Config struct {
 
 	// KeepaliveInterval overrides the per-connection heartbeat cadence.
 	// Zero defaults to defaultKeepaliveInterval (10s). The frontend's
-	// stale-socket watchdog threshold is sized as 3× the default —
+	// stale-socket watchdog threshold is sized as 3× the default:
 	// production code should not change this; it exists so tests can
 	// exercise the keepalive loop without multi-second sleeps.
 	KeepaliveInterval time.Duration
@@ -372,7 +372,7 @@ type Config struct {
 	//
 	// It is a floor on how long a connection can outlive its credential
 	// by a route nothing else covers: revocation force-closes sockets
-	// synchronously, so this catches the two cases revocation does not —
+	// synchronously, so this catches the two cases revocation does not;
 	// a session that simply EXPIRED, and a revocation this process did
 	// not perform (another replica, a direct database edit).
 	SessionRecheckInterval time.Duration
@@ -393,8 +393,8 @@ type Config struct {
 	// on the SAME port it serves cleartext on: an accepted connection
 	// that opens with a TLS handshake record is handed to crypto/tls, and
 	// anything else is the plain HTTP this server always spoke
-	// (tlssniff.go). Uniform on every bind — loopback and LAN, boot and
-	// rebind alike — so there is no mode in which a client that pinned
+	// (tlssniff.go). Uniform on every bind (loopback and LAN, boot and
+	// rebind alike) so there is no mode in which a client that pinned
 	// this backend's certificate finds it missing.
 	//
 	// Nil (the default, and what every caller that terminates no TLS
@@ -407,19 +407,19 @@ type Config struct {
 	// The source decides which certificate answers a given handshake
 	// (certsource.go): the self-signed one a paired client pinned, or the
 	// canonical domain's, by SNI. Nothing here mints, renews or persists
-	// either — internal/servercert and internal/acmecert do, and
+	// either: internal/servercert and internal/acmecert do, and
 	// internal/app installs what they produce.
 	Certificates *CertificateSource
 
 	// OriginPatterns is the WS origin allow-list. Empty (default) uses
-	// InsecureSkipVerify — appropriate for loopback. Phase E (LAN bind
+	// InsecureSkipVerify: appropriate for loopback. Phase E (LAN bind
 	// toggle) populates this with the configured remote origins.
 	OriginPatterns []string
 
 	// CanonicalHost is the one DNS name this backend answers to besides
 	// the loopback spellings: the user's configured canonical domain
 	// (docs/specs/remote-access.md §7). Empty is the default and means
-	// "loopback names only" — see loopbackHostGuard for what accepting a
+	// "loopback names only": see loopbackHostGuard for what accepting a
 	// name costs and why exactly one is accepted rather than all of them.
 	CanonicalHost string
 
@@ -442,7 +442,7 @@ type Config struct {
 	WaitForActivation func(context.Context) error
 
 	// Harness announces harness/soak mode in the bootstrap manifest.
-	// main.go sets it exactly where it registers the Harness RPC
+	// internal/boot sets it exactly where it registers the Harness RPC
 	// receiver, so "the manifest says harness" and "the harness methods
 	// exist on this wire" can never disagree. It is a mode announcement,
 	// not an authorization: the receiver stays LocalOnly regardless.
@@ -455,35 +455,35 @@ type Config struct {
 	// (CapabilityThreadTools or a later one), drops it and every later
 	// generation from the hello frame so this backend stands in for a build
 	// that predates it. Empty advertises them all. Test isolation only:
-	// main.go sets CapabilityThreadTools from diagenv.HarnessOldPeer and
+	// internal/boot sets CapabilityThreadTools from diagenv.HarnessOldPeer and
 	// only on a harness boot, which is what an end-to-end test needs to
 	// reach the thread_unsupported refusal.
 	ThreadToolsOlderThan string
 
 	// OmitRunMembersOnSight leaves CapabilityRunMembersOnSight
 	// out of the hello frame, so this backend stands in for a build that
-	// predates it. Test isolation only: main.go sets it on a harness boot
+	// predates it. Test isolation only: internal/boot sets it on a harness boot
 	// standing in for v0.0.19 (diagenv.HarnessOlderComputer), whose App
 	// also groups by the absorbed rule (app.IsolationConfig).
 	OmitRunMembersOnSight bool
 
 	// OmitWorkflowRemote leaves CapabilityWorkflowRemote out of the hello
 	// frame, so this backend stands in for a build that predates remote
-	// workflow execution. Test isolation only: main.go sets it on the same
+	// workflow execution. Test isolation only: internal/boot sets it on the same
 	// harness boot as OmitRunMembersOnSight.
 	OmitWorkflowRemote bool
 
 	// CrossOriginIsolate makes every asset response carry
 	// cross-origin isolation headers (COOP/COEP/CORP) so the SPA runs
 	// crossOriginIsolated and measureUserAgentSpecificMemory works.
-	// Diagnostic opt-in (AGENT_OVERFLOW_RENDERER_DIAG) — COEP blocks
+	// Diagnostic opt-in (AGENT_OVERFLOW_RENDERER_DIAG): COEP blocks
 	// remote subresources while on. See WriteCrossOriginIsolationHeaders.
 	CrossOriginIsolate bool
 
 	// DevAssetProxy marks a boot whose AssetHandler forwards to a live
 	// Vite dev server instead of serving the embedded bundle. It picks
-	// CSPDevServer over CSPProduction, once, in New — the strict/relaxed
-	// split is a boot-mode decision, never a per-request one. main.go
+	// CSPDevServer over CSPProduction, once, in New: the strict/relaxed
+	// split is a boot-mode decision, never a per-request one. internal/boot
 	// sets it from the same condition that built the proxy handler, so
 	// the two can never disagree about which bundle is being served.
 	DevAssetProxy bool
@@ -520,7 +520,7 @@ type Server struct {
 	// originPatterns is the live WS origin allow-list, mirroring
 	// Config.OriginPatterns at boot and updated atomically by Rebind so
 	// a LAN-bind toggle can flip the allow-list at the same moment as
-	// the listener swap. Empty means "InsecureSkipVerify" — appropriate
+	// the listener swap. Empty means "InsecureSkipVerify": appropriate
 	// for loopback (no browser origin to compare against). Guarded by mu.
 	originPatterns []string
 
@@ -531,7 +531,7 @@ type Server struct {
 	canonicalHost string
 
 	// auxHosts are the extra Host header names the guard admits because
-	// an AUXILIARY LISTENER is addressed by them — the tailnet node's
+	// an AUXILIARY LISTENER is addressed by them: the tailnet node's
 	// MagicDNS name and its tailnet addresses. Rotated by
 	// SetAuxiliaryHosts, cleared when that listener goes away. Guarded by
 	// mu for the same reason as the two names above it.
@@ -553,7 +553,7 @@ type Server struct {
 	//    force-Close the oldest entry and remove it. Hard cap.
 	//  - the deferred Shutdown goroutine that retires an old server
 	//    naturally drops it from the slice when the graceful shutdown
-	//    completes — so a healthy app drains the slice without ever
+	//    completes: so a healthy app drains the slice without ever
 	//    hitting the cap.
 	formerSrvs []*http.Server
 
@@ -576,7 +576,7 @@ type Server struct {
 	// tlsConfig is what an accepted TLS connection is served with, built
 	// once in New from Config.Certificates and nil when there is no
 	// source at all. The struct is immutable afterwards and shared by
-	// every bind — a Rebind changes which address answers — but the
+	// every bind (a Rebind changes which address answers) but the
 	// certificate it resolves is read per handshake out of the source, so
 	// a renewal or a first issuance takes effect WITHOUT a rebind.
 	tlsConfig *tls.Config
@@ -592,7 +592,7 @@ type Server struct {
 	// server. Shutdown cancels rootCtx so live readLoops exit
 	// promptly even when the WS itself is idle. Rebind deliberately
 	// reuses this context so a re-bind doesn't kill existing WS
-	// connections — only Shutdown should terminate them.
+	// connections: only Shutdown should terminate them.
 	rootCtx    context.Context
 	rootCancel context.CancelCauseFunc
 
@@ -637,7 +637,7 @@ type Server struct {
 	// and never replaced: a Rebind changes which address the server
 	// answers on, not how much work one peer may ask for, and rebuilding
 	// them would hand every peer a fresh burst on a LAN-bind toggle.
-	// Deliberately absent for /healthz and the SPA assets — see
+	// Deliberately absent for /healthz and the SPA assets: see
 	// ratelimit.go.
 	bootstrapLimit *rateLimiter
 	pageURLLimit   *rateLimiter
@@ -695,7 +695,7 @@ type Server struct {
 const MaxFrontendTimingMs = 1<<31 - 1
 
 // New constructs a Server. Generates a token if one wasn't provided.
-// Does not start listening — caller invokes Start.
+// Does not start listening: caller invokes Start.
 func New(cfg Config) (*Server, error) {
 	if cfg.Dispatcher == nil {
 		return nil, fmt.Errorf("transport: Config.Dispatcher is required")
@@ -794,7 +794,7 @@ func New(cfg Config) (*Server, error) {
 	return s, nil
 }
 
-// Start begins listening. Returns when the listener is bound — caller
+// Start begins listening. Returns when the listener is bound: caller
 // can then read Addr() to discover the resolved address. The HTTP
 // server itself is served on a goroutine; async listener errors are
 // surfaced via ServeErr().
@@ -847,8 +847,8 @@ func (s *Server) start() error {
 // the host refuses that port specifically, it retries exactly once on
 // an ephemeral port and says so in the log. There is no loop: the
 // second bind either succeeds or the whole Start fails carrying both
-// errors. The caller learns where it actually landed from Addr() —
-// main.go uses that to re-persist the pinned port.
+// errors. The caller learns where it actually landed from Addr():
+// internal/boot uses that to re-persist the pinned port.
 func (s *Server) listen(ctx context.Context) (main, loopback *endpoint, err error) {
 	addr := net.JoinHostPort(s.cfg.BindAddr, strconv.Itoa(s.cfg.Port))
 	main, loopback, _, err = s.bindAt(ctx, addr, nil)
@@ -900,8 +900,8 @@ func listenerPort(ep *endpoint) string {
 
 // bindListener is the ONE place this server acquires a listener: the
 // bind plus the same-port TLS wrap when a certificate is configured
-// (tlssniff.go). Every path that binds goes through it — boot, the
-// ephemeral fallback and a rebind — so a listener that terminated TLS
+// (tlssniff.go). Every path that binds goes through it (boot, the
+// ephemeral fallback and a rebind) so a listener that terminated TLS
 // cannot be replaced by one that quietly does not. A client pinning the
 // certificate would read that as the backend disappearing, and only on
 // the paths a user reaches by toggling LAN access.
@@ -1048,7 +1048,7 @@ func listenTCPPort(network, addr string, wsl bool, listen func(network, addr str
 // portUnavailable reports whether a bind error is attributable to the
 // port rather than the bind address: the port is held by someone else
 // (EADDRINUSE) or reserved to a privileged process (EACCES). Every
-// other failure — an address this host does not own, a malformed one —
+// other failure (an address this host does not own, a malformed one)
 // would fail the same way on port 0, so retrying it would only bury
 // the real cause. The errno set is per-GOOS (porterr_unix.go /
 // porterr_windows.go): Windows surfaces WSAEADDRINUSE/WSAEACCES, which
@@ -1058,7 +1058,7 @@ func portUnavailable(err error) bool {
 }
 
 // addrInUse reports whether a bind error is "somebody already holds this
-// address" (EADDRINUSE / WSAEADDRINUSE) — the strictly narrower half of
+// address" (EADDRINUSE / WSAEADDRINUSE): the strictly narrower half of
 // portUnavailable. listenTCP re-probes only on it, because a probed
 // port someone else took is the one failure a new probe can cure.
 func addrInUse(err error) bool {
@@ -1089,7 +1089,7 @@ func matchesErrno(err error, errnos []syscall.Errno) bool {
 // (loopback.HostHeader, which refuses names precisely for this) makes
 // the guard about who is asking rather than about which interface the
 // packets crossed. The one exception is the configured canonical
-// domain. On LAN bind it is a pass-through — origin validation already
+// domain. On LAN bind it is a pass-through: origin validation already
 // covers the WS handshake, and HTTP callers from the LAN reach the
 // server by its LAN host. See loopbackHostGuard.
 func (s *Server) buildHTTPServer() *http.Server {
@@ -1098,7 +1098,7 @@ func (s *Server) buildHTTPServer() *http.Server {
 	// surfaces, so a peer over budget is refused before any other work is
 	// done for it. /ws is not limited here: a WebSocket is one upgrade per
 	// long-lived connection, and the request that carries the credential
-	// is the same one that starts the connection — the budget that matters
+	// is the same one that starts the connection; the budget that matters
 	// for it is the ticket exchange that precedes it. /healthz and the
 	// assets are never limited (ratelimit.go says why).
 	// The routes a shell page fetches cross-origin carry the CORS answer
@@ -1106,7 +1106,7 @@ func (s *Server) buildHTTPServer() *http.Server {
 	// rate limiter on purpose: a preflight carries no credential and does
 	// no work, and a shell whose preflights were being throttled would
 	// fail in a way nothing on the page could explain. The /ws upgrade is
-	// deliberately absent — a WebSocket handshake is not subject to CORS,
+	// deliberately absent: a WebSocket handshake is not subject to CORS,
 	// and `OriginAllowed` is what admits the shell there.
 	mux.HandleFunc(BootstrapPath, timedRoute(stepBootstrap, withShellCORS(http.MethodGet,
 		rateLimited(s.bootstrapLimit, s.loopbackHostGuard(s.handleBootstrap)))))
@@ -1145,14 +1145,14 @@ func (s *Server) buildHTTPServer() *http.Server {
 	// would mean a boot whose routes depended on when the mux happened to
 	// be built. With no seam they answer the same 404 a spent ticket gets.
 	//
-	// No rate limiter, deliberately — the ticket is minted by an
+	// No rate limiter, deliberately: the ticket is minted by an
 	// authorized RPC and spent once, so there is no request a peer can
 	// repeat for free. No Origin allow-list either; both decisions are
 	// argued at the top of attachmentroutes.go and recorded in the
 	// internal/surfaces rows.
 	//
 	// Both patterns are METHOD-QUALIFIED, so the mux itself answers 405 to
-	// an OPTIONS request and a browser reads that as a refused preflight —
+	// an OPTIONS request and a browser reads that as a refused preflight:
 	// the transfer then never starts. Each therefore registers its own
 	// OPTIONS pattern, which answers the preflight for an admitted origin
 	// and the listener's ordinary 404 for anything else.
@@ -1208,8 +1208,8 @@ func (s *Server) buildHTTPServer() *http.Server {
 	mux.HandleFunc(BundleArchivePath, withShellCORS(http.MethodGet,
 		s.loopbackHostGuard(s.handleBundleArchive)))
 	mux.HandleFunc(BundleArchivePreflightPath, shellPreflightHandler(http.MethodGet))
-	// The ticket route needs no AuthEndpoints — it mints from the session
-	// the caller already holds — so it is registered whenever a session
+	// The ticket route needs no AuthEndpoints (it mints from the session
+	// the caller already holds) so it is registered whenever a session
 	// can be resolved at all.
 	if s.cfg.Sessions != nil {
 		mux.HandleFunc(AuthTicketPath, timedRoute(stepTicketRoute, withShellCORS(http.MethodPost,
@@ -1221,7 +1221,7 @@ func (s *Server) buildHTTPServer() *http.Server {
 	// The attached-backend hops, registered only when this installation
 	// attaches to anything. Subtree patterns: the backend id is a path
 	// component the handlers read, and each is refused by the same three
-	// checks (attachedroutes.go). No rate limiter — every one of them
+	// checks (attachedroutes.go). No rate limiter: every one of them
 	// demands the page credential this listener minted, so there is no
 	// request an unadmitted caller can repeat for free.
 	if s.cfg.AttachedBackends != nil {
@@ -1333,9 +1333,9 @@ func (s *Server) trialGuard(next http.Handler) http.Handler {
 // A CONFIGURED CANONICAL DOMAIN adds exactly ONE accepted name, and
 // stays inside the guard rather than switching it off. That is the whole
 // point of naming it: a backend the user has named must answer to that
-// name — including through a proxy on this machine that terminates TLS
+// name (including through a proxy on this machine that terminates TLS
 // and forwards to the loopback bind, which sends the domain in the Host
-// header and was refused before there was a name to compare it against —
+// header and was refused before there was a name to compare it against)
 // while every OTHER DNS name is still refused, which is the rebinding
 // defence above. See SetCanonicalHost.
 func (s *Server) loopbackHostGuard(next http.HandlerFunc) http.HandlerFunc {
@@ -1406,7 +1406,7 @@ func hostLabel(host string) string {
 }
 
 // SetAuxiliaryHosts rotates the Host header names admitted because an
-// auxiliary listener answers to them — for the tailnet node, its MagicDNS
+// auxiliary listener answers to them: for the tailnet node, its MagicDNS
 // name and its tailnet addresses. Passing nil or an empty slice removes
 // them, which is what a node going away must do: a name that stays
 // admitted after the listener behind it is gone is an admission nobody
@@ -1440,7 +1440,7 @@ func (s *Server) AuxiliaryHosts() []string {
 }
 
 // SetCanonicalHost rotates the one DNS name this backend answers to
-// besides the loopback spellings, without binding a new listener — the
+// besides the loopback spellings, without binding a new listener: the
 // same shape as SetOriginPatterns, and normally called with it. Empty
 // clears the name, which returns the Host guard to loopback-only.
 //
@@ -1526,7 +1526,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		}
 		shutdownErr = errors.Join(errs...)
 		// Former servers are already mid-Shutdown from Rebind, but
-		// hijacked WS connections on them ignore Shutdown — Close()
+		// hijacked WS connections on them ignore Shutdown: Close()
 		// is what severs those underlying TCP connections so the
 		// process can exit. The error is logged but not aggregated;
 		// the active server's Shutdown error is what callers care about.
@@ -1536,7 +1536,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			}
 		}
 		// Auxiliary listeners run on http.Servers neither list holds, so
-		// they are detached here — before the wait below, which would
+		// they are detached here: before the wait below, which would
 		// otherwise sit on serve goroutines nothing had told to stop.
 		s.closeAuxListeners()
 		if s.cfg.EventBus != nil {
@@ -1574,7 +1574,7 @@ func (s *Server) trackHandler() (leave func()) {
 // new listener. Useful when a frontend lifecycle event (e.g. user
 // changes the trusted-origins setting) needs to update the policy
 // without disrupting the listener. Pass an empty slice to clear the
-// allow-list — equivalent to "loopback / InsecureSkipVerify" mode.
+// allow-list: equivalent to "loopback / InsecureSkipVerify" mode.
 //
 // Already-upgraded WebSockets are unaffected; origin is a handshake-
 // time check, so the new policy applies to subsequent upgrades.
@@ -1590,7 +1590,7 @@ func (s *Server) SetOriginPatterns(patterns []string) {
 
 // currentOriginPatterns returns a snapshot of the live allow-list
 // under mu. The returned slice is safe for the caller to read but must
-// not be mutated — the in-server slice is shared.
+// not be mutated: the in-server slice is shared.
 func (s *Server) currentOriginPatterns() []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1607,7 +1607,7 @@ func (s *Server) Addr() string {
 	return s.addr
 }
 
-// Token returns this launch's session credential — the carrier for
+// Token returns this launch's session credential: the carrier for
 // clients that are not browsers. A browser never receives it: it holds
 // the page cookie instead (see credential.go).
 func (s *Server) Token() string { return s.cred.Token() }
@@ -1708,7 +1708,7 @@ func (s *Server) Origin() string {
 // AppURL returns the HTTP URL a browser should load, carrying a FRESHLY
 // MINTED one-time page ticket. Every call mints its own, so a caller
 // that hands out two URLs has handed out two independently usable ones,
-// and the reload path (main_desktop.go's Ctrl+R getter) always produces
+// and the reload path (internal/boot/desktop.go's Ctrl+R getter) always produces
 // a URL that works even if the page it replaces already spent its
 // ticket.
 //
@@ -1717,7 +1717,7 @@ func (s *Server) Origin() string {
 // it from the URL. See credential.go.
 //
 // Pre-Start (no listener bound yet) returns "" so callers can detect
-// the not-ready state. main.go's `runDesktop` asserts non-empty before
+// the not-ready state. internal/boot's `runDesktop` asserts non-empty before
 // passing the URL to Wails, turning that case into a loud boot error
 // rather than letting Wails fall through to its built-in scheme.
 func (s *Server) AppURL() string {
@@ -1755,8 +1755,8 @@ func (s *Server) WebviewPageURL() string {
 }
 
 // MintPageTicket hands out a one-time page ticket for a URL this package
-// does not build itself — the LAN share URL, which names a discovered
-// interface address rather than the listener's own host — and for a
+// does not build itself (the LAN share URL, which names a discovered
+// interface address rather than the listener's own host) and for a
 // window host re-ticketing a document it did not navigate (uiwindow's
 // per-load delivery).
 func (s *Server) MintPageTicket() (string, error) { return s.cred.MintPageTicket() }
@@ -1789,14 +1789,14 @@ func (s *Server) hostPort() (string, string, bool) {
 	if addr == "" {
 		// Pre-Start: no listener exists yet, so there is no port we
 		// could plausibly point a webview at. Report not-ready and let
-		// the caller (typically main.go) decide that's a fatal boot
-		// condition — better than silently emitting a port-less URL
+		// the caller (typically internal/boot) decide that's a fatal boot
+		// condition: better than silently emitting a port-less URL
 		// that hits port 80 on first navigation.
 		return "", "", false
 	}
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
-		// Cached addr is malformed — should be impossible because we
+		// Cached addr is malformed: should be impossible because we
 		// only ever store listener.Addr() into it, which net/http
 		// guarantees parseable. Fall back to the live listener Addr()
 		// directly so we keep a real port and don't accidentally produce
@@ -1813,7 +1813,7 @@ func (s *Server) hostPort() (string, string, bool) {
 		}
 		host, port, err = net.SplitHostPort(live)
 		if err != nil {
-			// Both addr forms unparseable — report not-ready rather than
+			// Both addr forms unparseable: report not-ready rather than
 			// emit a port-less URL.
 			log.Printf("transport: page URL: live addr %q also unparseable: %v", live, err)
 			return "", "", false
@@ -1841,14 +1841,14 @@ func (s *Server) hostPort() (string, string, bool) {
 // only channel a browser has. A caller that owns the WINDOW it is about
 // to navigate asks with `?host=webview` and gets a bare URL and the
 // ticket as separate JSON fields, so nothing credential-shaped reaches
-// the URL at all — see WebviewPageURL and internal/pagehost.
+// the URL at all: see WebviewPageURL and internal/pagehost.
 const PageURLPath = "/pageurl"
 
 // BootstrapPath and WSPath are the two routes every client of this wire
 // reaches, and the two that were restated the most.
 //
 // Named for the reason PageURLPath already is: four
-// packages spell these paths without linking this server —
+// packages spell these paths without linking this server;
 // `internal/relaysession` derives one from the other, `internal/clientmode`
 // proxies onto both, `internal/deviceclient` dials both, and the Windows
 // launcher links neither this package nor a copy of its mux. A rename here
@@ -1971,7 +1971,7 @@ func (s *Server) handleBootstrap(w http.ResponseWriter, r *http.Request) {
 	if hasExplicitSessionHeader(r) {
 		// An explicit paired session header (even empty) must never fall back
 		// to ambient page cookie authority or receive a local page cookie,
-		// attachments, or host-window privileges — even when proxied over
+		// attachments, or host-window privileges: even when proxied over
 		// loopback. Resolve once so single-use device-proof replay protection
 		// is not spent twice.
 		res := s.resolveSession(r)
@@ -2077,7 +2077,7 @@ bootstrapAuthed:
 	// hand that device the one session this surface refuses to revoke.
 	// The PEER: that credential is `loopback-only` by class, so handing it
 	// to an off-host page would mint a credential its own class does not
-	// let it present — the share URL loads the page (deliberately, so the
+	// let it present; the share URL loads the page (deliberately, so the
 	// person holding it sees the pairing prompt) and gets no local
 	// channel with it. The presentation side refuses such a credential
 	// anyway (internal/app bindingAdmitsPeer); not planting it is the
@@ -2162,8 +2162,8 @@ func (s *Server) pairedSessionBlocksHostHTTP(r *http.Request) (blocked, unavaila
 }
 
 // HealthPath is the one route on this listener that consults no
-// credential. Its two consumers — the SPA's pre-WS compatibility check
-// and the update watchdog — run precisely when no valid credential is
+// credential. Its two consumers (the SPA's pre-WS compatibility check
+// and the update watchdog) run precisely when no valid credential is
 // held, so gating it would answer 404 for a restarted backend, which is
 // indistinguishable from down and is the exact condition it exists to
 // detect. Reasoning and posture: internal/surfaces.
@@ -2184,7 +2184,7 @@ type Health struct {
 	// time. Empty on an unstamped build, which reads as unknown.
 	Version string `json:"version"`
 	// BackendID identifies this backend. Empty until the history store
-	// opens — the same "unknown, never a wildcard" rule the bootstrap
+	// opens: the same "unknown, never a wildcard" rule the bootstrap
 	// manifest carries.
 	BackendID string `json:"backendId,omitempty"`
 	// PasskeysAvailable reports whether this backend has a passkey relying
@@ -2362,13 +2362,13 @@ func withAssetHeaders(next http.Handler, csp ContentSecurityPolicy) http.Handler
 			if loopback.PeerAddress(r.RemoteAddr) {
 				// The only loopback consumer is the embedded webview,
 				// which loads the SPA once per process and never
-				// renavigates — a cached asset can never be reused.
+				// renavigates: a cached asset can never be reused.
 				// Images it remounts (the per-turn working sprite)
 				// stay loaded in the page instead: see
 				// frontend/src/lib/workingIndicator/retain.ts.
 				// Cacheable scripts DO cost: Blink's in-memory HTTP
 				// cache retains their decoded text for the page's
-				// lifetime (~6 MB measured 2026-07-21, renderer
+				// lifetime (megabytes in the renderer's
 				// web_cache/Script_resources). no-store keeps assets
 				// out of that cache; the rare manual reload refetches
 				// embedded bytes over loopback.
@@ -2376,7 +2376,7 @@ func withAssetHeaders(next http.Handler, csp ContentSecurityPolicy) http.Handler
 				break
 			}
 			// Vite emits hashed filenames under /assets/, so the response
-			// is content-addressable forever — a content change ships a
+			// is content-addressable forever: a content change ships a
 			// new path, never overwrites this one. Remote clients reload
 			// across sessions, so the cache genuinely pays off there.
 			h.Set("Cache-Control", "public, max-age=31536000, immutable")
@@ -2405,7 +2405,7 @@ func withCrossOriginIsolation(next http.Handler) http.Handler {
 //
 // Exported for internal/clientmode, whose stub answers a manifest for
 // the page it serves and must name its own /ws the same way this server
-// names its own — the SPA requires a same-origin wsUrl on every path.
+// names its own: the SPA requires a same-origin wsUrl on every path.
 func DeriveWSURL(r *http.Request) string { return deriveWSURL(r) }
 
 func deriveWSURL(r *http.Request) string {
@@ -2427,7 +2427,7 @@ func deriveWSURL(r *http.Request) string {
 const ForwardedProtoHeader = "X-Forwarded-Proto"
 
 // requestIsHTTPS reports whether the page that will use this manifest
-// was served over TLS — by this server, or by a proxy that terminated it
+// was served over TLS: by this server, or by a proxy that terminated it
 // (docs/specs/remote-access.md §7, "Termination by someone else's
 // proxy").
 //
@@ -2445,8 +2445,8 @@ const ForwardedProtoHeader = "X-Forwarded-Proto"
 //
 // Only the declared spelling `https` promotes the scheme. `http` is the
 // other value a proxy is allowed to send and means what this server
-// already assumed; everything else — the comma-joined list a chain of
-// proxies produces, a scheme nobody declared — is ignored rather than
+// already assumed; everything else (the comma-joined list a chain of
+// proxies produces, a scheme nobody declared) is ignored rather than
 // guessed at, and lands on that same cleartext answer.
 func requestIsHTTPS(r *http.Request) bool {
 	if r.TLS != nil {
@@ -2469,7 +2469,7 @@ type CDPTunnelEndpoint interface {
 // token, and nothing ever crosses the WSL boundary inbound. The peer is
 // another process on this host, never a browser, so the connection is
 // refused outright for a non-loopback peer instead of leaning on the
-// origin allow-list — a LAN client that reached this route would be
+// origin allow-list: a LAN client that reached this route would be
 // handed a byte pipe to whatever the launcher relays.
 func (s *Server) handleCDPTunnel(w http.ResponseWriter, r *http.Request) {
 	// Track BEFORE upgrade so a slow handshake also blocks Shutdown.
@@ -2485,7 +2485,7 @@ func (s *Server) handleCDPTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	// No origin patterns: the peer is a Go process with no browser origin
 	// to present, and OriginAllowed passes a request that carries none.
-	// Compression off — CDP payloads are already the bulk traffic on a
+	// Compression off: CDP payloads are already the bulk traffic on a
 	// local pipe, and the launcher's writes are frame-sized. Explicit launch
 	// token authentication already ran above (sessionProven=true avoids
 	// re-checking ambient cookies inside upgrade).
@@ -2509,7 +2509,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		logging.LogSlowStep(slowStepComponent, stepWSAccept, acceptStarted, logging.StatusOutcome(http.StatusNotFound))
 	}
 
-	// Capture the peer's loopback-ness BEFORE upgrade — the WebSocket
+	// Capture the peer's loopback-ness BEFORE upgrade: the WebSocket
 	// connection wraps the underlying net.Conn and websocket.Conn doesn't
 	// re-expose the original RemoteAddr. r.RemoteAddr is the kernel-
 	// reported peer address; we only mark a connection loopback when
@@ -2533,11 +2533,11 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// dead credential.
 	//
 	// Nil hook means no client presents a session yet, and every request
-	// proceeds naming none — which the peer rule below then admits only
+	// proceeds naming none: which the peer rule below then admits only
 	// from this machine.
 	//
 	// A ticket on the URL takes precedence, and is spent whether or not
-	// the upgrade goes on to succeed — that is what single use means. It
+	// the upgrade goes on to succeed: that is what single use means. It
 	// names the session; it does not authorize the connection, so the
 	// session it names is re-checked for liveness before it is believed.
 	// A ticket for a session revoked during the seconds it was in flight
@@ -2574,8 +2574,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		// The spent ticket authenticates this connection: it was minted
 		// moments ago by a request presenting the session's credential,
 		// and a paired device holds no page credential after a backend
-		// restart. The ambient-cookie arm below does NOT get this waiver
-		// — a cookie is the browser's default behavior, not a deliberate
+		// restart. The ambient-cookie arm below does NOT get this waiver:
+		// a cookie is the browser's default behavior, not a deliberate
 		// per-connection proof.
 		ticketProven = true
 	} else {
@@ -2596,7 +2596,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	// "Local clients"). The launch credential says which BACKEND LAUNCH a
 	// client belongs to and nothing about WHICH client it is, so a
 	// connection carrying only that credential is unattributable and
-	// unrevocable — CloseSession has no id to reach it by, and the
+	// unrevocable: CloseSession has no id to reach it by, and the
 	// per-RPC gate has no grant set to read. That is tolerable exactly
 	// while the peer is one of this host's own processes (the embedded
 	// webview, ao-harness, the e2e rig, the WSL launcher's notification
@@ -2647,7 +2647,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 
 	// The bundle this backend serves, for the one client that has to
 	// compare it against something it already holds. Read per accept
-	// because the manifest is cached behind a sync.Once — the first
+	// because the manifest is cached behind a sync.Once: the first
 	// connection of a process pays the walk on this goroutine, and every
 	// later one is a struct copy. A backend whose manifest cannot be
 	// built omits all four fields rather than advertising a partial

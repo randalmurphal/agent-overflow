@@ -14,6 +14,7 @@ import (
 // TailFile returns a file's last n lines, or the whole file when it has
 // fewer.
 func TestTailFileReturnsTheLastLines(t *testing.T) {
+	t.Parallel()
 	var long strings.Builder
 	for i := 0; i < 500; i++ {
 		fmt.Fprintf(&long, "line %d\n", i)
@@ -43,6 +44,7 @@ func TestTailFileReturnsTheLastLines(t *testing.T) {
 }
 
 func TestTailFileAcrossTheChunkBoundaryDropsNoLineAndInventsNone(t *testing.T) {
+	t.Parallel()
 	// The window doubles until it holds enough lines, and every window
 	// past the first starts mid-line. Dropping that fragment is what
 	// keeps a tail from printing half a log line as if it were whole.
@@ -68,6 +70,7 @@ func TestTailFileAcrossTheChunkBoundaryDropsNoLineAndInventsNone(t *testing.T) {
 }
 
 func TestTailFileReportsAMissingFile(t *testing.T) {
+	t.Parallel()
 	if _, err := TailFile(filepath.Join(t.TempDir(), "absent.log"), 5); err == nil {
 		t.Fatal("a missing evidence file tailed cleanly; that is a finding, not an empty result")
 	}
@@ -83,21 +86,17 @@ type follower struct {
 	done  chan error
 }
 
+// testFollowPollInterval keeps each case's polls well under a second.
+const testFollowPollInterval = 2 * time.Millisecond
+
 func startFollowing(t *testing.T, path string) *follower {
 	t.Helper()
-	prevInterval := followPollInterval
-	followPollInterval = 2 * time.Millisecond
 	started := make(chan struct{})
-	followStartedHook = func() { close(started) }
-	t.Cleanup(func() {
-		followPollInterval = prevInterval
-		followStartedHook = nil
-	})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	f := &follower{path: path, lines: make(chan string, 64), done: make(chan error, 1)}
 	go func() {
-		f.done <- FollowFile(ctx, path, func(line string) { f.lines <- line })
+		f.done <- followFile(ctx, path, testFollowPollInterval, func() { close(started) }, func(line string) { f.lines <- line })
 	}()
 	<-started
 	t.Cleanup(func() {
@@ -143,11 +142,12 @@ func (f *follower) quiet(t *testing.T) {
 	select {
 	case line := <-f.lines:
 		t.Fatalf("follower emitted %q, want nothing yet", line)
-	case <-time.After(50 * followPollInterval):
+	case <-time.After(50 * testFollowPollInterval):
 	}
 }
 
 func TestFollowFileEmitsOnlyCompleteAppendedLines(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "follow.log")
 	if err := os.WriteFile(path, []byte("before\n"), 0o600); err != nil {
 		t.Fatalf("write: %v", err)
@@ -174,6 +174,7 @@ func TestFollowFileEmitsOnlyCompleteAppendedLines(t *testing.T) {
 // re-read-from-the-fragment loop paid for over and over. It must still
 // arrive exactly once, whole, and only after its newline.
 func TestFollowFileCarriesALongPartialLineAcrossPolls(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "follow.log")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatalf("write: %v", err)
@@ -205,6 +206,7 @@ func TestFollowFileCarriesALongPartialLineAcrossPolls(t *testing.T) {
 // is never coming, and carrying it would prepend the dead file's tail to
 // the new file's first line.
 func TestFollowFileDropsTheFragmentOnRotation(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "follow.log")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatalf("write: %v", err)
@@ -227,6 +229,7 @@ func TestFollowFileDropsTheFragmentOnRotation(t *testing.T) {
 // resumes mid-record inside a file it has never read and silently skips
 // everything before that point. Identity is what catches it.
 func TestFollowFileFollowsAReplacedFileThatIsAlreadyLonger(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "follow.log")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {

@@ -24,7 +24,7 @@ import (
 // owner's path to the same outcome from any client: pick a release, and the
 // backend resolves it, downloads it verified, preflights it, stages it into
 // the supervisor's layout, and asks the supervisor to run it. From there W8h1
-// owns the rest — trial boot, commit or roll back — and the version that comes
+// owns the rest (trial boot, commit or roll back) and the version that comes
 // back publishes `service:update-outcome`.
 //
 // The ORDER is the safety property, and it is the same order the local command
@@ -88,8 +88,8 @@ type supervisedServiceUpdates struct{ a *App }
 // a release feed or an executable of its own.
 type ServiceUpdateDeps struct {
 	// Source resolves and downloads releases for THIS host's artifact. nil
-	// means this host cannot fetch releases at all — no release artifact it
-	// could install — which the status RPC says in words.
+	// means this host cannot fetch releases at all (no release artifact it
+	// could install) which the status RPC says in words.
 	Source *appupdate.ReleaseSource
 	// Layout is the supervisor's directory tree: where a version is staged,
 	// and the filesystem the download must land on so the stage is a local
@@ -293,7 +293,7 @@ type ServiceUpdateStatus struct {
 // release feed of its choosing over the wire is not a thing to ship.
 //
 // Called only from a supervised `serve` boot whose host has an artifact it can
-// install (main_serve.go). Every other boot leaves this unconfigured, and the
+// install (internal/boot/serve.go). Every other boot leaves this unconfigured, and the
 // RPCs below answer accordingly.
 func ConfigureServiceUpdates(a *App, deps ServiceUpdateDeps) {
 	if deps.Log == nil {
@@ -602,7 +602,7 @@ func (a *App) RequestServiceUpdate(ctx context.Context, tag string) error {
 		return fmt.Errorf("%w: %q", ErrInvalidReleaseTag, tag)
 	}
 	// The version already running is refused HERE rather than by the
-	// supervisor, which would refuse it too — one stop, one snapshot and one
+	// supervisor, which would refuse it too: one stop, one snapshot and one
 	// trial later. Compared on the tag's version half because that is all the
 	// caller has before the resolve.
 	if running := strings.TrimPrefix(tag, "v"); running != "" && running == a.version {
@@ -764,7 +764,7 @@ func (a *App) serviceUpdateFlow(ctx context.Context, deps ServiceUpdateDeps, tag
 
 	// Verify: the checksum was already compared inside Fetch, so what this
 	// phase adds is the question only the file itself can answer. Running it
-	// BEFORE the stage is the ordering rule — an artifact that is not an Agent
+	// BEFORE the stage is the ordering rule: an artifact that is not an Agent
 	// Overflow binary this host can run, or one that speaks an update protocol
 	// the installed supervisor does not, is refused while it is still a temp
 	// file rather than after a version directory exists for it.

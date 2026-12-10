@@ -22,7 +22,7 @@ import (
 // tier in the `ui_state` scope `user:default`, device tier in the calling
 // connection's own `ui_state` bucket. Moving a key between tiers therefore
 // moves where its value lives, and a key with no tier at all is not
-// persistable — which is what `TestEverySettingsKeyHasATier` is guarding.
+// persistable: which is what `TestEverySettingsKeyHasATier` is guarding.
 type Tier string
 
 const (
@@ -32,7 +32,7 @@ const (
 	// configures the backend before identity or the DB matter, and must be
 	// hand-editable when the UI is unreachable."
 	TierHost Tier = "host"
-	// TierUser is the person's working preference — it should follow them to
+	// TierUser is the person's working preference; it should follow them to
 	// whatever machine they are driving: confirmations, commit-message style,
 	// text-generation routing, hidden models, agent behaviour axes.
 	TierUser Tier = "user"
@@ -45,7 +45,7 @@ const (
 // schemaVersionKey is file bookkeeping, not a setting. writeSparse stamps
 // CurrentSchemaVersion on every save, so a file written before versioning
 // existed would report `$schemaVersion` as a changed key on the next
-// unrelated save — a change no consumer can act on. It is excluded from the
+// unrelated save: a change no consumer can act on. It is excluded from the
 // change set and deliberately carries no tier.
 const schemaVersionKey = "$schemaVersion"
 
@@ -110,8 +110,7 @@ var tierByKey = map[string]Tier{
 	// Window geometry is THIS machine's own window. It is written by the
 	// geometry tracker, which has no RPC and no connection to derive a
 	// device from, and the Windows launcher already keeps its own
-	// per-installation file. Retiered from device 2026-08-31 (phase-4
-	// design, docs/specs/remote-access.md §6).
+	// per-installation file (docs/specs/remote-access.md §6).
 	"window": TierHost,
 
 	// ---- user: the person's working preferences -------------------------
@@ -132,7 +131,7 @@ var tierByKey = map[string]Tier{
 	"claudeAutoCompactExtendedPercent": TierUser,
 	"codexAutoCompactStandardPercent":  TierUser,
 	"codexAutoCompactExtendedPercent":  TierUser,
-	// How the person wants an agent to behave — prompt and tool overrides,
+	// How the person wants an agent to behave: prompt and tool overrides,
 	// thinking budget, cross-session recall, subagent and memory caps. These
 	// travel with the person, not with the machine that happens to spawn the
 	// process.
@@ -171,7 +170,7 @@ var tierByKey = map[string]Tier{
 	"accountAutoSwitchWeeklyThreshold": TierUser,
 	"accountAutoContinue":              TierUser,
 
-	// Retiered from device 2026-08-31: both are read by BACKEND behaviour
+	// Both are read by BACKEND behaviour
 	// rather than rendered by a client, and one backend behaviour cannot
 	// be driven by a per-screen value.
 	//
@@ -184,14 +183,9 @@ var tierByKey = map[string]Tier{
 	//     like.
 	"backgroundGitFetch": TierUser,
 	"editor":             TierUser,
-	// Retiered from device 2026-09-03: how a person likes their project
-	// list ordered is a preference about their own work, not about the
-	// screen showing it. The sidebar store has always said so in prose
-	// ("a user preference, not view state"), and the two halves
-	// disagreeing meant a phone and a laptop sorted differently with
-	// nothing in the UI to explain why. Its value on installs that
-	// predate this move is promoted out of the screen bucket it was
-	// written into; see retieredKeys in residency.go.
+	// How a person likes their project list ordered is a preference about
+	// their own work, not about the screen showing it, so a phone and a
+	// laptop sort alike.
 	"projectSortMode": TierUser,
 
 	// ---- device: this screen and this installation ----------------------
@@ -214,7 +208,7 @@ var tierByKey = map[string]Tier{
 	// states the tier ("per event type × per backend").
 	//
 	// These are read by backend code, which the retiering note above says
-	// is the mark of a user-tier key — and the distinction is real, not a
+	// is the mark of a user-tier key: and the distinction is real, not a
 	// carve-out. backgroundGitFetch and editor drive ONE backend behaviour
 	// with no screen attached to it, so a per-screen value has no caller to
 	// resolve against. A notification has one: it is presented ON a screen,
@@ -325,7 +319,7 @@ func rowValue(current Settings, key string) (string, error) {
 }
 
 // changedKeys reports the keys whose value differs between two projections,
-// sorted. A key present on one side only counts as changed — that is a field
+// sorted. A key present on one side only counts as changed: that is a field
 // crossing its omitempty boundary, which is a real change.
 func changedKeys(before, after map[string]string) []string {
 	var keys []string

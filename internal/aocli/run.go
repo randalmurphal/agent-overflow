@@ -19,13 +19,13 @@ const (
 
 	// EnvInSession is set to "1" in every provider session's process
 	// environment so the app binary refuses to boot a second instance from
-	// inside a session (main_entry.go).
+	// inside a session (internal/boot/entry.go).
 	EnvInSession = "AO_IN_SESSION"
 )
 
 // topLevelCommand is one row of the root dispatch table. Every top-level verb
 // carries the same signature whether or not it uses every argument, so the
-// table — not a switch — is what Run walks.
+// table (not a switch) is what Run walks.
 type topLevelCommand struct {
 	name string
 	run  func(args []string, configRoot string, lookupEnv func(string) (string, bool), stdout, stderr io.Writer) int
@@ -36,16 +36,16 @@ type topLevelCommand struct {
 
 // topLevelCommands is the single source of truth for what a top-level command
 // is. Run dispatches through it and Commands reports it, so the app binary's
-// verb dispatch (main.go, D30) cannot drift from the set this package handles:
+// verb dispatch (internal/boot/entry.go, D30) cannot drift from the set this package handles:
 // adding a row here is what makes `agent-overflow <verb>` reach it.
 //
 // One verb the root usage documents is deliberately NOT a row: `serve`, which
 // boots the windowless backend. It is a BOOT, and a boot needs the embedded
 // asset filesystem and the whole transport/App graph, both of which live in
 // package main by construction. A row here would mean injecting a boot
-// callback into this package, which inverts the dependency to gain nothing —
+// callback into this package, which inverts the dependency to gain nothing:
 // the verb set this package owns still would not own that one. The argument
-// lives beside the code that routes it, at serveVerb in main_entry.go.
+// lives beside the code that routes it, at serveVerb in internal/boot/entry.go.
 var topLevelCommands = []topLevelCommand{
 	{name: "pair", run: func(args []string, root string, _ func(string) (string, bool), stdout, stderr io.Writer) int {
 		return pairCommand(args, root, os.Stdin, stdout, stderr)

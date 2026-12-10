@@ -20,8 +20,8 @@
 // desktop's selection, clobbered the client's own choice, and re-armed a write
 // path that could only fail. So the two are tracked apart:
 //
-//   readAvailable — did `GetThemeFiles` answer? (themes, dir, file warnings)
-//   writesRefused — is `SetAppearance` known refused, or was this session
+//   readAvailable; did `GetThemeFiles` answer? (themes, dir, file warnings)
+//   writesRefused: is `SetAppearance` known refused, or was this session
 //                   not on the host (`hasScope('host')`)? Both writes are
 //                   host-scoped: the file is the desktop's own.
 //
@@ -30,20 +30,20 @@
 // explicit import. Nothing clears writesRefused: a refusal is structural.
 //
 // LOCALSTORAGE IS THIS CLIENT'S DURABLE COPY of the selection, written on
-// every change even where the RPCs work — it is what a browser session
+// every change even where the RPCs work: it is what a browser session
 // re-reads next launch. It is NOT what the first-paint boot script reads:
 // that is `theme/themeApply.svelte.ts`'s own `agent-overflow:theme:boot`
-// stamp, written from the APPLIED cascade. Two keys on purpose — one records
+// stamp, written from the APPLIED cascade. Two keys on purpose: one records
 // what was chosen, the other what it looked like.
 //
 // GENERATIONS. Two tokens, a fresh object each time, keep concurrent answers
 // from lying:
 //
-//   loadGeneration  — replaced when a `GetThemeFiles` is issued. A landing
+//   loadGeneration; replaced when a `GetThemeFiles` is issued. A landing
 //                     answer whose token is not the newest is DROPPED, so two
 //                     overlapping `theme:changed` refetches cannot land out of
 //                     order and leave the older file content on screen.
-//   writeGeneration — replaced by every local selection write. An in-flight
+//   writeGeneration: replaced by every local selection write. An in-flight
 //                     refetch that was issued before it still contributes its
 //                     FILES, but no longer adopts the wire's SELECTION: it
 //                     read the file before the user's pick was persisted, and
@@ -73,7 +73,7 @@ export type AppearanceMode = 'system' | 'light' | 'dark';
 
 /**
  * Defaults mirror `internal/theme`'s DefaultAppearance, and they are the
- * built-in ids themselves rather than a second spelling of them — a rename in
+ * built-in ids themselves rather than a second spelling of them: a rename in
  * `theme/builtins.ts` that this file did not follow would resolve to a theme
  * that does not exist and fall back with a warning.
  */
@@ -90,7 +90,7 @@ export interface AppearanceSelection {
   readonly codeTheme: string;
   /**
    * Cached native-window ground, `#rrggbb`. Maintained by the applier, never
-   * user-edited — see `internal/theme`'s Appearance doc comment.
+   * user-edited: see `internal/theme`'s Appearance doc comment.
    */
   readonly windowBackground: string;
 }
@@ -126,7 +126,7 @@ const selection = store.raw<AppearanceSelection>(readLocalSelection);
  * Deliberately not derived from `selection` at the read site: `themeMode`'s
  * `getResolvedTheme()` is read by every palette consumer in the app, and
  * reading the whole selection box there made the applier's `windowBackground`
- * cache write — a value no consumer of the MODE can observe — wake every one
+ * cache write (a value no consumer of the MODE can observe) wake every one
  * of them for a full re-resolve plus a `CSS.supports` pass that settled
  * identical. One narrow box costs one assignment per mode change.
  */
@@ -157,7 +157,7 @@ export function getAppearance(): AppearanceSelection {
 
 /**
  * The selected mode alone. `themeMode.svelte.ts` reads this rather than
- * `getAppearance().mode` — see `selectionMode`'s comment.
+ * `getAppearance().mode`: see `selectionMode`'s comment.
  */
 export function getAppearanceMode(): AppearanceMode {
   return selectionMode.current;
@@ -189,7 +189,7 @@ export function getThemeDirectory(): string {
 /**
  * False when this session has no themes directory to read: the theme files
  * RPC answered `method_not_found`, so only the built-ins are selectable.
- * Says nothing about whether the selection can be PERSISTED — that is
+ * Says nothing about whether the selection can be PERSISTED: that is
  * {@link isAppearanceWritable}.
  */
 export function isThemeDirectoryAvailable(): boolean {
@@ -211,7 +211,7 @@ export function getAppearanceLoadError(): string | null {
 }
 
 /**
- * Whether the first load attempt has completed — successfully, refused, or
+ * Whether the first load attempt has completed: successfully, refused, or
  * failed. The applier gates its FIRST write on this: until the answer is in,
  * a selected user theme resolves to the built-in fallback, and writing that
  * would overwrite the boot script's cached first-paint CSS with the very
@@ -319,7 +319,7 @@ function applyFiles(files: ThemeFiles, adoptSelection: boolean): void {
   for (const file of files.themes ?? []) {
     if (!file || typeof file.id !== 'string' || typeof file.raw !== 'string') continue;
     // The id becomes a selection value, a catalog key and a CSS-adjacent
-    // lookup, and the store is the last line before all three — the same
+    // lookup, and the store is the last line before all three: the same
     // doctrine `normalizeSelection` applies to the selection itself.
     if (!ID_PATTERN.test(file.id)) {
       rejected.push(
@@ -345,7 +345,7 @@ function applyFiles(files: ThemeFiles, adoptSelection: boolean): void {
 
 /**
  * The read was REFUSED: this session has no themes directory at all. Latching
- * is correct here — `GetThemeFiles` is the LAN-allowed half of the pair, so a
+ * is correct here: `GetThemeFiles` is the LAN-allowed half of the pair, so a
  * session refused the read is refused both writes too.
  */
 function degradeRefused(): void {
@@ -360,7 +360,7 @@ function degradeRefused(): void {
 }
 
 /**
- * The read FAILED — a dropped socket, a timeout, a backend error.
+ * The read FAILED: a dropped socket, a timeout, a backend error.
  *
  * Nothing latches. A WebSocket blip during boot is not a reason to stop
  * persisting for the rest of the session, and it is not evidence that the
@@ -376,7 +376,7 @@ function degradeFailed(err: unknown): void {
 /**
  * Loads the theme files and the selection. Never rejects: an unavailable RPC
  * degrades to built-ins, and any other failure is reported as state and
- * retried later — a theme system that cannot load must not stop the app from
+ * retried later; a theme system that cannot load must not stop the app from
  * rendering.
  */
 export async function loadAppearance(): Promise<void> {
@@ -387,7 +387,7 @@ export async function loadAppearance(): Promise<void> {
     const files = await readAppearanceFiles();
     if (generation !== loadGeneration.current) return;
     // The FILES always land; the SELECTION only when this answer is still the
-    // newest word on it — not when the session cannot persist a selection at
+    // newest word on it: not when the session cannot persist a selection at
     // all (the wire's copy is then another machine's), and not when a local
     // pick was made after this request went out (the answer predates it).
     applyFiles(files, !writesBlocked() && writeGeneration.current === writesAtIssue);
@@ -408,7 +408,7 @@ export async function loadAppearance(): Promise<void> {
  *
  * Every watcher fire refetches, which is the agent-edit loop: write the file,
  * see the app repaint. The reconnect leg is what makes that loop survive an
- * outage — a `theme:changed` emitted while the socket was down is simply gone,
+ * outage; a `theme:changed` emitted while the socket was down is simply gone,
  * so the app would otherwise render a stale palette until something else
  * happened to reload.
  */
@@ -459,7 +459,7 @@ function replacedKeys(
 /**
  * Applies a partial selection optimistically and persists it.
  *
- * The optimistic write is what makes a theme swap feel instant — the applier
+ * The optimistic write is what makes a theme swap feel instant: the applier
  * re-resolves from this state, not from the RPC's answer. A refused or failed
  * write restores the keys this call replaced and no write has changed since,
  * OVER LIVE STATE, in the shape `settings.svelte.ts` established:
@@ -521,9 +521,9 @@ function toWire(value: AppearanceSelection): ThemeAppearance {
  *
  * Both halves are deliberate and deliberately separate (see
  * `app_appearance.go#SetWindowBackgroundColor`): the RPC is the live repaint, the
- * persisted value is what `main_desktop.go` reads before a webview exists.
+ * persisted value is what `internal/boot/desktop.go` reads before a webview exists.
  * The change guard is what keeps this off the write path entirely for the
- * overwhelmingly common case of a theme that did not move the ground —
+ * overwhelmingly common case of a theme that did not move the ground:
  * without it, every re-resolve would be an RPC and a file write.
  */
 export async function syncWindowBackground(hex: string): Promise<void> {
@@ -541,7 +541,7 @@ export async function syncWindowBackground(hex: string): Promise<void> {
     }
     // A refused paint does not stop the cache from being useful next launch,
     // but a refused paint in a remote session means the write below is
-    // refused too — setAppearance latches on that answer.
+    // refused too: setAppearance latches on that answer.
   }
   if (signal.aborted) return;
   await setAppearance({ windowBackground: hex });
@@ -555,7 +555,7 @@ export async function syncWindowBackground(hex: string): Promise<void> {
  * Every parse warning the loaded files produced, whether or not the file is
  * selected. Settings → Theme renders these grouped per file, which is
  * what answers the "my theme does nothing" case for a file that is not the
- * one applied — the applier only ever sees the two selected.
+ * one applied: the applier only ever sees the two selected.
  */
 export function getThemeParseWarnings(): readonly ThemeWarning[] {
   const out: ThemeWarning[] = [];

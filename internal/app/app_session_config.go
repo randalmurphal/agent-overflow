@@ -19,13 +19,13 @@ import (
 // provider process", which aborted in-flight turns and reaped backgrounded
 // tasks. The current policy:
 //
-//  1. Live-apply when the provider supports it — Claude via the set_model /
+//  1. Live-apply when the provider supports it: Claude via the set_model /
 //     set_permission_mode control_requests (verified on claude 2.1.205) plus
 //     the /effort and /fast provider-executed commands (verified 2.1.219;
 //     confirmed asynchronously, see app_claude_live_config.go), Codex via
 //     the per-turn turn/start overrides it re-reads every Send. No process
 //     restart, in-flight work untouched.
-//  2. Otherwise restart — but never while the thread is busy. A restart
+//  2. Otherwise restart: but never while the thread is busy. A restart
 //     kills the working turn AND any live backgrounded tasks, so it is
 //     deferred until the thread is fully quiet (no active turn, no queued
 //     or in-flight sends, no running background tasks) and then fired by
@@ -67,7 +67,7 @@ func (a *App) configReconnectQuietWindow() time.Duration {
 // reconcileSessionConfig converges the thread's live session (if any) onto
 // the thread row's current config: live-apply when possible, deferred
 // restart otherwise. Safe to call with or without the per-thread action
-// lock held — it never takes it; restarts happen on the watcher goroutine,
+// lock held: it never takes it; restarts happen on the watcher goroutine,
 // which does. reassertModel is used when the user retries the same selected
 // model after a provider fallback; launch options alone cannot see that delta.
 func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
@@ -79,7 +79,7 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 
 // liveApplySessionConfig attempts to bring the live session in line with
 // the thread row without a restart. Returns true when the session now
-// matches the row (or there is no session to reconcile — the next lazy
+// matches the row (or there is no session to reconcile: the next lazy
 // start reads the row directly); false when only a restart can converge.
 // A change can apply live and still return false: agy keeps the MCP
 // servers it started with, so a runtime mode the session's read-only tools
@@ -90,8 +90,8 @@ func (a *App) reconcileSessionConfig(threadID string, reassertModel bool) {
 //
 // One apply at a time per thread (configApplyLocks): the body is a
 // read-modify-write over session.LaunchOptions, and two concurrent reconciles
-// would both plan against the same snapshot and both send the same change
-// — a duplicate zero-cost command at best, an out-of-order launchOpts
+// would both plan against the same snapshot and both send the same change;
+// a duplicate zero-cost command at best, an out-of-order launchOpts
 // commit at worst. Serialization also fixes the commit order: whoever
 // sends last also commits last.
 func (a *App) liveApplySessionConfig(threadID string, reassertModel bool) bool {
@@ -156,7 +156,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 		}
 		// A session that already answered a live-config command with
 		// something other than the expected state change is not asked
-		// again — the watcher would otherwise re-send the same command
+		// again: the watcher would otherwise re-send the same command
 		// on every poll. See app_claude_live_config.go.
 		if a.claudeLiveApplyIsDegraded(sess.Token, update) {
 			return false
@@ -165,7 +165,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 		// asynchronously via their EventCommandResult. The preSend hook
 		// fires after validation and before any wire write: registration
 		// and the optimistic launchOpts write must both precede the send,
-		// or a fast confirmation could arrive unmatched — and a fast
+		// or a fast confirmation could arrive unmatched; and a fast
 		// REJECTION's revert could then be clobbered by the optimistic
 		// write, leaving launchOpts claiming a config the session refused
 		// (which would also make the restart fallback see "already
@@ -197,7 +197,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 			// enable without the spawn opt-in, /effort or /fast not
 			// advertised, transcript pending the resume-at repair);
 			// anything else is a wire failure. Either way the restart path
-			// is the convergence fallback — surface unexpected failures
+			// is the convergence fallback: surface unexpected failures
 			// first.
 			if err != claude.ErrLiveUpdateRequiresRestart && !a.shuttingDown.Load() && a.lifeCtx().Err() == nil {
 				log.Printf("thread %s: claude live config update failed: %v", threadID, err)
@@ -213,7 +213,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 			// state the model the CLI resolved, and a family alias can step
 			// down to a different concrete model and still answer ok.
 			// get_settings is the only channel that does. Read it back off
-			// the reconciler's goroutine — the round-trip is out of band and
+			// the reconciler's goroutine: the round-trip is out of band and
 			// nothing here waits on it.
 			token := sess.Token
 			a.configReconnectLoops.Go(func() { a.readBackClaudeAppliedModel(threadID, token, update.Model) })
@@ -265,7 +265,7 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 // liveClaudeReconcileConcurrency bounds one settings-driven sweep. Each
 // per-thread reconcile can block for the full ApplyLiveUpdate control-request
 // timeout (10s) against a wedged process, so a sequential sweep over N live
-// threads is N × that — long enough for a second save to stack behind the
+// threads is N × that: long enough for a second save to stack behind the
 // first. The bound exists because the opposite extreme is just as bad:
 // unbounded fan-out would put one goroutine and one in-flight control request
 // on every live Claude process at once.
@@ -274,7 +274,7 @@ const liveClaudeReconcileConcurrency = 8
 // scheduleLiveClaudeReconcile runs the settings fan-out off the caller's
 // goroutine, coalescing saves: while a sweep is in flight, further requests
 // set a dirty flag and the running sweep re-runs ONCE when it lands. Two
-// properties matter, and coalescing has both — every request is followed by a
+// properties matter, and coalescing has both: every request is followed by a
 // sweep that starts after it (so no save is lost), and N rapid saves cost at
 // most 2 sweeps rather than N.
 //
@@ -304,7 +304,7 @@ func (a *App) runLiveClaudeReconcileSweeps() {
 // onto the current settings + thread row. The fan-out behind a settings save
 // that owns a LIVE session axis (see liveClaudeSettingsAxes).
 //
-// Per-thread and independent by construction — reconcileSessionConfig takes
+// Per-thread and independent by construction: reconcileSessionConfig takes
 // the per-thread config-apply lock itself, so one wedged process delays only
 // its own thread. That independence is what lets the sweep run threads
 // CONCURRENTLY (bounded by liveClaudeReconcileConcurrency): sequentially, one
@@ -320,7 +320,7 @@ func (a *App) runLiveClaudeReconcileSweeps() {
 //
 // A session still STARTING is swept too (threadIDsForProviderOrStarting).
 // Its spawn snapshotted Settings before this save landed, and it is not in
-// the session map yet — so a sweep over live sessions alone would miss it
+// the session map yet: so a sweep over live sessions alone would miss it
 // and nothing would reconcile it again for the life of the session. The
 // per-thread reconcile waits the start out (waitForStartingSession) and then
 // diffs the session that actually registered.
@@ -384,7 +384,7 @@ func (a *App) threadTurnInFlight(threadID string) bool {
 }
 
 // schedulePendingConfigReconnect arms the per-thread deferred-restart
-// watcher. Idempotent — a second config change while one is pending folds
+// watcher. Idempotent: a second config change while one is pending folds
 // into the same watcher, which reconciles against the latest thread row
 // when it fires.
 func (a *App) schedulePendingConfigReconnect(threadID string) {
@@ -408,9 +408,6 @@ func (a *App) clearPendingConfigReconnect(threadID string) {
 // the live-apply check right before restarting: if the session died and a
 // fresh one spawned from the new row (or a newer change became
 // live-appliable), the restart is skipped.
-// pendingConfigReconnectLockHook, set only in tests, lets shutdown tests
-// observe deterministically when the watcher is about to block on threadLocks.
-var pendingConfigReconnectLockHook func(threadID string)
 
 func (a *App) pendingConfigReconnectWatcher(threadID string) {
 	defer a.clearPendingConfigReconnect(threadID)
@@ -427,8 +424,8 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 			return
 		}
 		if !a.threadConfigBusy(threadID) {
-			if pendingConfigReconnectLockHook != nil {
-				pendingConfigReconnectLockHook(threadID)
+			if a.pendingConfigReconnectLockForTest != nil {
+				a.pendingConfigReconnectLockForTest(threadID)
 			}
 			unlock, err := a.threadLocks().LockCtx(ctx, threadID)
 			if err != nil {
@@ -451,7 +448,7 @@ func (a *App) pendingConfigReconnectWatcher(threadID string) {
 // fireDeferredConfigReconnectLocked performs the deferred restart under the
 // per-thread action lock (serializing against sends, steers, and other
 // thread mutations). Returns false when the thread turned busy again
-// between the watcher's check and lock acquisition — the watcher keeps
+// between the watcher's check and lock acquisition: the watcher keeps
 // waiting.
 func (a *App) fireDeferredConfigReconnectLocked(threadID string) bool {
 	return a.fireDeferredConfigReconnectLockedCtx(a.lifeCtx(), threadID)
@@ -522,7 +519,7 @@ func (a *App) threadConfigBusy(threadID string) bool {
 
 	running, err := a.hasRunningBackgroundTasks(threadID)
 	if err != nil {
-		// Can't verify — err on the side of not killing anything.
+		// Can't verify: err on the side of not killing anything.
 		log.Printf("thread %s: config reconcile busy check: %v", threadID, err)
 		return true
 	}

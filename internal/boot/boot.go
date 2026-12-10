@@ -115,7 +115,7 @@ var nativeMode = "prod"
 // dataDirRoot mirrors the --data-dir flag for the boot-time readers that
 // run before App.Start (bootSettingsDir, ensureClientID). Set once in
 // Main right after parseFlags, read-only afterwards. Empty means "use
-// the OS default config dir" — the pre-flag behaviour.
+// the OS default config dir": the pre-flag behaviour.
 var dataDirRoot string
 
 // resetTransportPortPin mirrors the --reset-transport-port flag for
@@ -235,7 +235,7 @@ func Main(cfg Config) {
 		// The same refusals, for the same reason one layer up: every flag
 		// checkBackendVerbFlags rejects names a different mode, and the
 		// supervisor passes its flags straight through to a `serve` child
-		// that would reject them anyway — after the unit had already started.
+		// that would reject them anyway; after the unit had already started.
 		if err := checkBackendVerbFlags(superviseVerb, flags); err != nil {
 			fatalf("%v", err)
 		}
@@ -255,7 +255,7 @@ func Main(cfg Config) {
 
 	// Move off any Windows drive mount the launcher left us on (the
 	// translated /mnt/c install dir) before any subsystem spawns a child
-	// that would inherit the slow 9p cwd — the shell-env probe just below,
+	// that would inherit the slow 9p cwd: the shell-env probe just below,
 	// provider MCP-status probes later. See relocateOffWindowsDriveMount.
 	relocateOffWindowsDriveMount()
 
@@ -264,7 +264,7 @@ func Main(cfg Config) {
 	}
 
 	// Opt-in loopback pprof listener (AGENT_OVERFLOW_PPROF=1). Started
-	// for every backend mode — headless, embedded webview, client —
+	// for every backend mode (headless, embedded webview, client)
 	// because memory questions don't care which shell the process wears.
 	// Isolated boots first give up the fixed default port; see
 	// unpinIsolatedPprofPort.
@@ -317,7 +317,7 @@ func shouldSyncShellEnv(flags cliFlags) bool {
 	// --connect has no local backend, so no subprocess ever resolves a
 	// binary. Harness and soak modes spawn only the mock provider (an
 	// absolute path) and git (system PATH); skipping the probe keeps boot
-	// fast and deterministic — and keeps a login-shell probe out of a
+	// fast and deterministic: and keeps a login-shell probe out of a
 	// mode whose whole promise is that it resolves no real tooling.
 	return !flags.frontend && flags.connect == "" && !flags.harness && !flags.soak
 }
@@ -326,7 +326,7 @@ func syncShellEnvForBoot() {
 	// Sync PATH and TLS/proxy settings from the user's login shell before
 	// any subsystem resolves a binary. Without this, the WSL backend (spawned by
 	// `wsl.exe -d <distro> -- <bin>`, no shell init) and a Finder-
-	// launched .app on macOS both see only the OS's default PATH —
+	// launched .app on macOS both see only the OS's default PATH:
 	// missing nvm / asdf / ~/.local/bin / ~/.npm-global/bin and
 	// everything else the user's rc files put on PATH. The probe is
 	// best-effort: a failure here just leaves PATH untouched and the
@@ -346,7 +346,7 @@ func syncShellEnvForBoot() {
 // failure the function calls fatalf and does not return.
 //
 // Why this is shared: desktop and headless differ only in the UI shell
-// they wrap around the transport — Wails window vs signal-driven loop.
+// they wrap around the transport; Wails window vs signal-driven loop.
 // The transport boot is identical; duplicating it would mean keeping
 // two copies in sync as the registration call evolves (allow lists,
 // bus capacity, asset handler choices).
@@ -375,7 +375,7 @@ type bootTransportOptions struct {
 	UpdatingTo string
 	// HarnessReceiver, when non-nil, is registered on the dispatcher as
 	// a second RPC receiver under "main.Harness.<Method>". Only harness
-	// mode sets this — in every other boot the harness surface does not
+	// mode sets this: in every other boot the harness surface does not
 	// exist on the wire at all.
 	HarnessReceiver    any
 	HarnessNonActivity map[string]bool
@@ -402,7 +402,7 @@ type bootTransportOptions struct {
 // A failure here is not fatal: the app is fully usable without a browser
 // pane, and a backend that refuses to boot because one loopback port was
 // unavailable would be a far worse trade. The Manager then keeps its
-// managed-Chrome engine, which still works — it is the pane that is lost,
+// managed-Chrome engine, which still works: it is the pane that is lost,
 // and the log line is what says so.
 func bootBrowserCDPRelay() *cdprelay.Endpoint {
 	if !platform.IsWSL() {
@@ -521,7 +521,7 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 	//
 	// A boot with no resolvable config root attaches to nothing. That is
 	// a real state (a relocation mid-flight, a locked-down profile) and
-	// not a failure to abort on — the four admin methods answer it, the
+	// not a failure to abort on: the four admin methods answer it, the
 	// routes are absent, and the local backend still works.
 	appservice.SetDeviceNameIdentity(appService, appidentity.NewDeviceName(bootSettingsDir()))
 	attached := bootAttachedBackends(opts.HarnessTiming.PairingProbe)
@@ -603,14 +603,14 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		// The SPA a paired phone shell downloads from this backend
 		// (internal/bundle, docs/specs/remote-access.md §9). Nil on a
 		// dev-server boot, which leaves the two routes answering 404 and
-		// the hello frame silent about bundles — the answer that keeps a
+		// the hello frame silent about bundles: the answer that keeps a
 		// shell running what it has.
 		Bundle:     spaBundle,
 		ShellBuild: advertisedShellBuild(appupdate.ReleaseProjectLinked()),
 		// Diagnostic cross-origin isolation so the renderer exposes
 		// measureUserAgentSpecificMemory. Opt-in: COEP breaks remote
 		// subresources such as chat-markdown images.
-		CrossOriginIsolate: envTruthy(os.Getenv(diagenv.RendererDiag)),
+		CrossOriginIsolate: envTruthy(diagenv.Value(diagenv.RendererDiag)),
 		// Nil when this boot keeps no pairings, which is what leaves the
 		// three carried route families unregistered rather than serving
 		// 404s from an empty set.
@@ -637,7 +637,7 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 	}
 
 	// Resolve the listen port: --listen, else the saved network.listenPort,
-	// else the pin. Applies to every bind host — a stable port also
+	// else the pin. Applies to every bind host: a stable port also
 	// stabilises the LAN share URL. --reset-transport-port drops the
 	// existing pin first, which is how the Windows launcher escapes a
 	// pinned port the host cannot reach.
@@ -703,7 +703,7 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 	portPin.adopt(srv.Addr())
 	// The WS origin allow-list, installed now that the listener has a
 	// port. Every pattern names it exactly (internal/network.OriginPatterns
-	// argues why), so it can only be built once the bind has happened —
+	// argues why), so it can only be built once the bind has happened:
 	// --listen, the saved port and the pin all feed the same answer, and
 	// an ephemeral bind has no answer at all until Start returns. Nothing
 	// has been accepted yet, so there is no window where a connection is
@@ -735,7 +735,7 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 //
 // Best-effort, also deliberately. With no resolvable config directory
 // there is nowhere to keep a certificate that survives a restart, and one
-// re-minted every boot would un-pin every paired device each time — worse
+// re-minted every boot would un-pin every paired device each time: worse
 // than not offering TLS at all. Boot continues on the cleartext half,
 // which is what every browser uses regardless.
 func applyServerCertificate(cfg *transport.Config, appService *appservice.App) {
@@ -807,7 +807,7 @@ func initWSLUpdaterForBoot(appService *appservice.App, root string, failure appu
 // when the Windows-side WebView2 is the actual UI surface. Instead
 // we drive the App's lifecycle hooks directly:
 //
-//   - App.ServiceStartup boots stores, observability, subsystems —
+//   - App.ServiceStartup boots stores, observability, subsystems;
 //     identical to the Wails-managed path.
 //   - App.Shutdown drains the transport server + flushes subsystems.
 //
@@ -880,7 +880,7 @@ func runHeadless(listenAddr string, printURLFD int, updatingTo string, updateFai
 	routeStdoutToStderr()
 
 	// Boot the App's subsystems directly. Wails normally calls
-	// ServiceStartup with a context that lives until shutdown — we
+	// ServiceStartup with a context that lives until shutdown: we
 	// mirror that with a process-scoped context cancelled on signal.
 	// We call App.Start, not ServiceStartup: the latter is the Wails-
 	// shaped adapter in app_desktop.go which only adds desktop-only
@@ -1043,7 +1043,7 @@ func shutdownHeadless(appService *appservice.App, srv *transport.Server) {
 // Why two channels: the spec asks for fd 3 because it gives the
 // launcher a clean separation from any startup chatter the backend
 // prints to stdout/stderr. In practice, propagating a real fd 3
-// through `wsl.exe` is unreliable on Windows — the wsl.exe process
+// through `wsl.exe` is unreliable on Windows: the wsl.exe process
 // only forwards stdout (1) and stderr (2). So positive fd values try
 // the clean channel first (Linux-side test rigs and direct invocations
 // can pass fd=3), while fd=0 goes directly to the sentinel-prefixed
@@ -1054,7 +1054,7 @@ func writeBootstrap(fd int, srv *transport.Server) error {
 		Token string `json:"token"`
 		PID   int    `json:"pid"`
 		// PageURL is the fully assembled URL the launcher's WebView2
-		// navigates to. Bare — the launcher's ticket arrives by
+		// navigates to. Bare: the launcher's ticket arrives by
 		// injection (webviewPageURL).
 		PageURL string `json:"pageUrl,omitempty"`
 		// ClientID is this installation's durable UI-state identity
@@ -1102,7 +1102,7 @@ func writeBootstrap(fd int, srv *transport.Server) error {
 }
 
 // portFromAddr extracts the numeric port from a "host:port" address.
-// Returns 0 if the addr can't be split — the launcher detects that
+// Returns 0 if the addr can't be split: the launcher detects that
 // and surfaces an error.
 func portFromAddr(addr string) int {
 	return appservice.PortFromAddr(addr)
@@ -1113,13 +1113,13 @@ func portFromAddr(addr string) int {
 const defaultListenHost = "127.0.0.1"
 
 // splitListenAddr parses "host:port" or ":port" into a (host, port)
-// pair. Port 0 keeps its meaning — "let the transport choose", which is
+// pair. Port 0 keeps its meaning; "let the transport choose", which is
 // what explicit `--listen 127.0.0.1:0` and `:0` ask
 // for, and what pinTransportPort then resolves against the pinned port.
 //
 // Malformed input is an error, never a silent default. A value the
 // operator typed wrong ("8080", "0.0.0.0", "host:nan") used to collapse
-// to ("127.0.0.1", 0) — and since the port pin landed, that resolves to
+// to ("127.0.0.1", 0); and since the port pin landed, that resolves to
 // the PINNED port: a bind neither the operator nor the log would
 // explain. The caller turns this into a fatal boot error naming the
 // expected form.
@@ -1161,7 +1161,7 @@ func harnessThreadToolsOlderThan(opts bootTransportOptions) string {
 	switch {
 	case opts.HarnessReceiver == nil:
 		return ""
-	case envTruthy(os.Getenv(diagenv.HarnessOldPeer)):
+	case envTruthy(diagenv.Value(diagenv.HarnessOldPeer)):
 		return transport.CapabilityThreadTools
 	case opts.HarnessOlderComputer:
 		return transport.CapabilityThreadToolsV2
@@ -1188,7 +1188,7 @@ func fatalf(format string, args ...any) {
 // boot-time reads that run before App.ServiceStartup constructs the settings
 // service (the App service hasn't initialised yet when boot.go builds the
 // transport / window, so we can't reach through it for the path). It shares
-// initStores' resolution — --data-dir override, else the appdirs chain — so
+// initStores' resolution (--data-dir override, else the appdirs chain) so
 // every pre-Start reader resolves the same file the App later writes.
 // Returns "" when no base dir is resolvable; callers treat that as "no
 // persisted preference".
@@ -1203,8 +1203,8 @@ func bootSettingsDir() string {
 	return root
 }
 
-// bootLogsDir resolves the directory the App's loggers write into — the
-// one holding engine-YYYY-MM-DD.ndjson — for the boot-time diagnostics
+// bootLogsDir resolves the directory the App's loggers write into (the
+// one holding engine-YYYY-MM-DD.ndjson) for the boot-time diagnostics
 // that arm before App.ServiceStartup runs. It composes bootSettingsDir
 // (which resolves the same root initStores does) with logging.Dir, so a
 // dump always lands beside the logs rather than beside a copy of the
@@ -1228,7 +1228,7 @@ func newApp() *appservice.App {
 }
 
 // ensureClientID loads (or mints and persists) this installation's
-// opaque UI-state client ID — the durable identity behind the
+// opaque UI-state client ID: the durable identity behind the
 // per-client ui_state buckets. It lives in a small JSON file next to
 // settings.json because the webview's own storage cannot be trusted to
 // hold it: the origin is host+port, and while the port is now pinned
@@ -1244,7 +1244,7 @@ func ensureClientID() string {
 // decoratePageURL threads the two parameters a shell has to add onto a
 // page URL the transport built: the harness page marker and the durable
 // client id. One expression, because the stdout bootstrap line, the
-// Windows launcher and `ao-harness` must all open the SAME page — a URL
+// Windows launcher and `ao-harness` must all open the SAME page: a URL
 // missing the client id silently changes which ui_state bucket the
 // frontend reads.
 //
@@ -1275,7 +1275,7 @@ func fullPageURL(srv *transport.Server) string {
 // should load: the same page with no credential on it at all, because
 // that host delivers the ticket by injection instead
 // (internal/pagehost, internal/uiwindow.DeliverPageTicket). The ticket
-// minted alongside is deliberately discarded here — the caller of this
+// minted alongside is deliberately discarded here: the caller of this
 // function is publishing a URL for another process to navigate, and that
 // process asks PageURLPath for its own ticket once its document is live.
 func webviewPageURL(srv *transport.Server) string {
@@ -1292,7 +1292,7 @@ func webviewPageURL(srv *transport.Server) string {
 // One helper because every window-opening boot needs the same rule and
 // they are spread across three files (runDesktop, runWindowedShell, the
 // harness bootstrap the Windows launcher reads). An empty id or URL
-// passes through untouched — the frontend then falls back to its
+// passes through untouched: the frontend then falls back to its
 // browser-cached identity, which is a degraded bucket rather than a
 // broken page.
 func appURLWithClientID(pageURL, clientID string) string {
@@ -1319,7 +1319,7 @@ func appURLWithPageMarker(pageURL, marker string) string {
 // loadPersistedNetworkSettings reads the user's settings.json without
 // involving App.ServiceStartup so the boot-time transport bind can
 // honor the persisted Phase E LAN-bind preference. Returns the zero
-// value (BindAll=false) on any failure — a corrupt or missing file
+// value (BindAll=false) on any failure: a corrupt or missing file
 // must not block startup.
 func loadPersistedNetworkSettings() settings.NetworkSettings {
 	dir := bootSettingsDir()
@@ -1347,8 +1347,8 @@ func bootLANIP(bindAll bool) string {
 // on an isolated boot, because a bare enable expresses "profile this
 // process", not "own port 6363". pprofserve's DefaultAddr is a fixed
 // singleton, and isolated boots are the one shape that is deliberately
-// run N-at-a-time — a soak beside the developer's own app, a harness per
-// checkout, an e2e run beside both — so the second instance's listener
+// run N-at-a-time (a soak beside the developer's own app, a harness per
+// checkout, an e2e run beside both) so the second instance's listener
 // fails to bind and logs an error for a resource nobody asked it to
 // claim. An EXPLICIT host:port is honored verbatim: the operator naming
 // a port is choosing one, and silently moving it would break the
@@ -1370,7 +1370,7 @@ func isolatedPprofEphemeralAddr(raw string) string {
 // variable rather than passing an address keeps pprofserve's single
 // entry point (and its loopback refusal) as the only binder.
 func unpinIsolatedPprofPort() {
-	addr := isolatedPprofEphemeralAddr(os.Getenv(pprofserve.EnvVar))
+	addr := isolatedPprofEphemeralAddr(diagenv.Value(pprofserve.EnvVar))
 	if addr == "" {
 		return
 	}
@@ -1421,8 +1421,8 @@ func deviceProfileDir() (string, error) {
 
 // deviceLabel is what this installation asks to be called in the owner's
 // device list on every backend it pairs with. The hostname is what the
-// person confirming the pairing recognises — the same string this backend
-// publishes as its OWN name — and a machine that will not tell us its name
+// person confirming the pairing recognises (the same string this backend
+// publishes as its OWN name) and a machine that will not tell us its name
 // gets a generic label rather than an empty row.
 func deviceLabel() string {
 	if host, err := appidentity.NewDeviceName(bootSettingsDir()).Get(); err == nil && host != "" {
@@ -1454,7 +1454,7 @@ func bootAttachedBackends(activationProbe time.Duration) *attachedbackends.Manag
 
 // attachedBackendsSeam hands the manager to the transport as an
 // interface. A typed nil in an interface is not nil, and the transport
-// registers its carried routes on exactly that test — so the conversion
+// registers its carried routes on exactly that test: so the conversion
 // has to happen where the nil is still visible as one.
 func attachedBackendsSeam(manager *attachedbackends.Manager) transport.AttachedBackends {
 	if manager == nil {
@@ -1475,11 +1475,11 @@ func attachedBackendsSeam(manager *attachedbackends.Manager) transport.AttachedB
 //     assets.
 //   - Otherwise: production / `wails3 build` path.
 //     Serve the embedded frontend/dist bundle. http.FS over fs.Sub is
-//     the safe pairing — http.Dir would expose path traversal of the
+//     the safe pairing: http.Dir would expose path traversal of the
 //     developer's local filesystem.
 //
 // The devProxy return says which case was taken. It is the transport's
-// Config.DevAssetProxy — the one input that picks the relaxed CSP — so
+// Config.DevAssetProxy (the one input that picks the relaxed CSP) so
 // the policy is decided by the same condition that decided the handler,
 // rather than by a second reading of the environment that could drift
 // from it.
@@ -1489,7 +1489,7 @@ func attachedBackendsSeam(manager *attachedbackends.Manager) transport.AttachedB
 // from here for the same reason devProxy does: whether this boot has a
 // bundle to publish is exactly the question "are the assets embedded",
 // and answering it anywhere else would be a second reading of the
-// environment. A dev-server boot answers nil — a bundle that changes on
+// environment. A dev-server boot answers nil: a bundle that changes on
 // every save is not something a phone should stage, and there is no
 // file tree to hash.
 // advertisedShellBuild answers the shell build the hello advertises: none

@@ -10,19 +10,13 @@ import (
 	"agent-overflow/internal/editor"
 )
 
-// isWSL is a package-level seam so tests can inject WSL membership
-// without depending on the host's /proc/sys/kernel/osrelease (which
-// editor.IsWSL caches via sync.Once and so cannot be reset between
-// test cases).
-var isWSL = editor.IsWSL
-
 // ListDistros returns the user's WSL distros when called from inside a
 // WSL distribution (the agent-overflow Linux backend the Windows
 // launcher just spawned), and an empty slice + nil error otherwise.
 //
 // Detection reads /proc/sys/kernel/osrelease through editor.IsWSL.
 // That's the same source the Settings UI uses to decide whether to
-// render the WSL distro switcher — keeping the two in sync prevents a
+// render the WSL distro switcher; keeping the two in sync prevents a
 // drift where the UI is visible but the binding returns nothing
 // because of a divergent detection signal.
 //
@@ -32,13 +26,19 @@ var isWSL = editor.IsWSL
 // off-platform keeps integration tests and the Windows binary's
 // fallback path on the same code branch.
 func ListDistros(ctx context.Context) ([]Distro, error) {
-	if !isWSL() {
+	return listDistros(ctx, editor.IsWSL())
+}
+
+// listDistros is ListDistros with WSL membership given, since editor.IsWSL
+// caches the host's answer and tests need both branches.
+func listDistros(ctx context.Context, inWSL bool) ([]Distro, error) {
+	if !inWSL {
 		return nil, nil
 	}
 	if _, err := exec.LookPath("wsl.exe"); err != nil {
 		// Inside WSL but wsl.exe interop isn't on PATH (some users
 		// disable interop in /etc/wsl.conf). Treat as "no distros to
-		// list" rather than erroring — the Settings UI hides the
+		// list" rather than erroring; the Settings UI hides the
 		// switcher in that case.
 		return nil, nil
 	}
@@ -47,7 +47,7 @@ func ListDistros(ctx context.Context) ([]Distro, error) {
 	defer cancel()
 
 	cmd := exec.CommandContext(listCtx, "wsl.exe", "-l", "-v")
-	// No SysProcAttr.HideWindow here — that's a Windows-only field
+	// No SysProcAttr.HideWindow here: that's a Windows-only field
 	// for hiding console flashes when wsl.exe is spawned from a GUI
 	// process. The WSL-side caller is a backend Linux process; there
 	// is no Windows console to flash.
@@ -55,7 +55,7 @@ func ListDistros(ctx context.Context) ([]Distro, error) {
 }
 
 // Launch errors out on non-Windows hosts. The Linux/macOS desktop
-// build never spawns a WSL backend — it runs the Linux binary
+// build never spawns a WSL backend; it runs the Linux binary
 // directly through internal/boot's desktop path.
 func Launch(ctx context.Context, opts LaunchOptions) (*Launcher, *Bootstrap, error) {
 	_ = ctx

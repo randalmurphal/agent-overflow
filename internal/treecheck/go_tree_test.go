@@ -59,10 +59,13 @@ func TestEveryGoFile(t *testing.T) {
 		contextBackgroundBudgetCheck(),
 		racePkgsCoverageCheck(),
 		providerKindComparisonCheck(),
+		packageHookVarsCheck(),
+		rawEnvReadsCheck(),
+		compatExpireCheck(appVersion(t)),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {
-		file, err := reporoot.ParseGoFile(t, fset, path, parser.SkipObjectResolution)
+		file, err := reporoot.ParseGoFile(t, fset, path, parser.SkipObjectResolution|parser.ParseComments)
 		if err != nil {
 			t.Fatalf("parse %s: %v", path, err)
 		}

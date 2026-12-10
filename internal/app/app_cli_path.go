@@ -14,11 +14,11 @@ import (
 
 // Publishing the app binary as a command agent sessions can run (D30).
 //
-// The CLI is this executable, dispatched by verb (main_entry.go), so what a
+// The CLI is this executable, dispatched by verb (internal/boot/entry.go), so what a
 // session needs is a PATH entry that resolves the name `agent-overflow` to
 // whatever this process happens to be. That name cannot be assumed: a dev build
 // is `bin/agent-overflow`, a Wails dev run is a temp binary, and a macOS bundle
-// is `Agent Overflow.app/Contents/MacOS/Agent Overflow` — spaces and all. So
+// is `Agent Overflow.app/Contents/MacOS/Agent Overflow`; spaces and all. So
 // boot writes one symlink under the app's own config directory, and
 // sessionProcessEnv puts that directory at the front of the session's PATH.
 
@@ -59,8 +59,8 @@ func (a *App) ensureCLIBinDir(configDir string) string {
 // no provider children, so the sessions that would use the command live on the
 // Linux side and get it from the Linux backend's own boot.
 //
-// The replacement is atomic — symlink to a temp name in the same directory,
-// then rename over whatever is there — so a session resolving the command
+// The replacement is atomic (symlink to a temp name in the same directory,
+// then rename over whatever is there) so a session resolving the command
 // during an app restart sees either the old target or the new one, never a
 // missing file. A target that already matches is left alone.
 func ensureCLISymlink(configDir, executable string) (string, error) {

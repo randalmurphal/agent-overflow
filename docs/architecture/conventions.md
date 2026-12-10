@@ -21,6 +21,33 @@ leaves one out, so a new constant is decided at every dispatch. Code that
 picks a few constants out and treats the rest alike uses `if`.
 `.golangci.yml` lists the exempt types.
 
+A function a test replaces is injected, never a package-level variable the
+test assigns: such a swap keeps every test that makes it serial and leaks
+into the rest of the package. Put it on the owning struct as a field that
+falls back to the production implementation when nil, or pass it to an
+unexported function the exported one calls with the production value.
+`internal/treecheck`'s `PackageHookVarsDoNotGrow` freezes the package-level
+function variables that remain.
+
+A diagnostic or harness switch read from the environment is named in
+`internal/diagenv` and read through `diagenv.Value`. Any other variable a
+package needs comes from its caller or an injected lookup. Outside the boot
+modes, `internal/shellenv` and `diagenv`, `RawEnvReadsDoNotGrow` budgets the
+remaining `os.Getenv` and `os.LookupEnv` references per file.
+
+### Compatibility shims
+
+Code kept only so an older install or client keeps working, such as a
+settings key promoted out of its old tier, carries
+`//ao:compat-expire vX.Y.Z` on the line that holds it: the release two
+past the first release that ships the change, by which the shim is
+deleted. `CompatShimsHaveNotExpired` (Go) and
+`TestFrontendCompatShimsHaveNotExpired` (frontend sources) fail once
+`build/config.yml`'s version reaches it, a prerelease of that version
+included. Decoders for history persisted on disk and the wire and
+connection compatibility older peers rely on are not shims and carry no
+expiry.
+
 ## Errors and resource ownership
 
 Return errors with enough operation context for the caller to handle them.

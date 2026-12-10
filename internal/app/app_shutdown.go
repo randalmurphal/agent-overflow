@@ -13,14 +13,22 @@ import (
 
 // Shutdown timeouts. Each subsystem gets its own budget so a slow telemetry
 // flush can't eat the replay writer's window. The top-level ServiceShutdown
-// wrapper does NOT sum these — it calls Shutdown(context.Background()) and
+// wrapper does NOT sum these: it calls Shutdown(context.Background()) and
 // lets each subsystem enforce its own deadline below. Callers (tests) that
 // want a ceiling on total shutdown latency can pass their own ctx.
-// sessionShutdownTimeout caps how long Shutdown will wait for every provider
-// session and deferred reconnect watcher to close before giving up and moving
-// on to the rest of teardown. A var so tests can drive timeout paths without
-// sleeping; never reassigned in production code.
-var sessionShutdownTimeout = 5 * time.Second
+// defaultSessionShutdownTimeout caps how long Shutdown will wait for every
+// provider session and deferred reconnect watcher to close before giving up
+// and moving on to the rest of teardown.
+const defaultSessionShutdownTimeout = 5 * time.Second
+
+// sessionShutdownTimeout is defaultSessionShutdownTimeout unless a test set
+// sessionShutdownTimeoutForTest to drive a timeout path without sleeping.
+func (a *App) sessionShutdownTimeout() time.Duration {
+	if a.sessionShutdownTimeoutForTest > 0 {
+		return a.sessionShutdownTimeoutForTest
+	}
+	return defaultSessionShutdownTimeout
+}
 
 const (
 	// reactorDrainTimeout caps how long we wait for in-flight triage
@@ -39,7 +47,7 @@ const (
 
 	// transportShutdownDrainTimeout caps how long Shutdown waits for the
 	// embedded HTTP+WS server to drain in-flight RPCs before continuing
-	// with subsystem teardown. Short by design — once subsystems start
+	// with subsystem teardown. Short by design: once subsystems start
 	// closing, any RPC still running would observe closed-store errors
 	// anyway, so we pay a bounded delay to let the polite ones finish.
 	transportShutdownDrainTimeout = 3 * time.Second
@@ -48,7 +56,7 @@ const (
 	// runs. Pausing interrupts each in-flight turn and parks its run
 	// `needs-human(paused)`; it deliberately does NOT wait for turns to finish,
 	// so the budget only has to cover interrupt + park + SQLite writes. A run
-	// that misses the window is not lost — its session dies with the process
+	// that misses the window is not lost: its session dies with the process
 	// and the next startup sweep parks it `needs-human(interrupted)`, which
 	// resume treats identically. Quit latency is the thing worth protecting.
 	workflowPauseAllTimeout = 3 * time.Second
@@ -59,7 +67,7 @@ const (
 // zero-value App: every guard is nil-safe so tests can wire a subset of
 // subsystems without threading nil-checks through the call sites.
 //
-// Errors from individual subsystems are collected and joined — Shutdown
+// Errors from individual subsystems are collected and joined: Shutdown
 // never aborts on the first failure because every caller is mid-quit and
 // we want every subsystem to flush before the process exits.
 //
@@ -94,9 +102,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// subsystem is still alive. Without this, a webview WS client that
 	// fires an RPC during the window between the App's subsystem-close
 	// (Step 9 closes SQLite, Step 6 closes terminals, etc) and the
-	// post-Run main.go call to srv.Shutdown would hit closed subsystems
+	// post-Run internal/boot call to srv.Shutdown would hit closed subsystems
 	// and race teardown. transport.Server.Shutdown is idempotent (stopOnce),
-	// so a later main.go call lands as a no-op.
+	// so a later boot call lands as a no-op.
 	if srv := a.transportServer.Load(); srv != nil {
 		drainCtx, cancel := context.WithTimeout(ctx, transportShutdownDrainTimeout)
 		// Note: we call this BEFORE flipping shuttingDown so any RPCs
@@ -143,7 +151,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// sessions, the engine's ctx, and SQLite are all still alive, because
 	// pausing is real work: it interrupts each in-flight turn, releases the
 	// run's resource locks, writes the partial envelope, and parks the run
-	// `needs-human(paused)` — a state the next launch resumes from on the same
+	// `needs-human(paused)`; a state the next launch resumes from on the same
 	// provider session. Doing it after Step 1b (or after Step 4) would leave
 	// every active run to the crash sweep instead.
 	if a.workflowApplication().Engine() != nil {
@@ -157,7 +165,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// goroutines issue triage.Handle calls past the barrier; cancelling
 	// here lets them observe ctx.Done() and return without filing more
 	// work. Routed through record() so the existing
-	// shutdownStepFn/shutdownInjectErrFn hooks observe it — the order
+	// shutdownStepFn/shutdownInjectErrFn hooks observe it: the order
 	// test (TestShutdownWalksDocumentedOrder) pins the BEFORE-drainTriage
 	// placement. CancelFunc itself can't fail, so the recorded error is
 	// always nil in production; shutdownInjectErrFn could synthesise one
@@ -218,7 +226,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// wait by sessionShutdownTimeout so a sweep stuck inside a hung provider
 	// Close() cannot hang Shutdown indefinitely.
 	if a.worktreeWatch != nil {
-		watchCtx, cancelWatch := context.WithTimeout(ctx, sessionShutdownTimeout)
+		watchCtx, cancelWatch := context.WithTimeout(ctx, a.sessionShutdownTimeout())
 		record("close worktree registry watcher", a.closeWorktreeWatch(watchCtx))
 		cancelWatch()
 	}
@@ -263,7 +271,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// the next boot routes the open questions again.
 	record("drain worker prompts", a.closeWorkerPrompts(ctx, notificationDrainTimeout))
 	// The push fan-out reads registrations out of the same database, so it
-	// drains here too — and after the notification queue, because that is
+	// drains here too: and after the notification queue, because that is
 	// what feeds it.
 	record("drain push", a.drainPush(ctx, pushDrainTimeout))
 
@@ -287,8 +295,8 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// Step 3b: stop the idle-session reaper before snapshotting
 	// sessions for Step 4. Otherwise the reaper could fire between the
 	// snapshot and the close, see entries the snapshot already moved
-	// out, and either close nothing (harmless) or — if a fresh entry
-	// is racing in — close a session the Shutdown closer doesn't know
+	// out, and either close nothing (harmless) or (if a fresh entry
+	// is racing in) close a session the Shutdown closer doesn't know
 	// about. stopIdleSessionReaper is idempotent and blocks until the
 	// goroutine returns.
 	a.remoteWatchWG.Close()
@@ -330,7 +338,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 
 	// Step 3c: stop the retention TTL sweep. The sweep writes to
 	// SQLite (cascading thread deletes) and deletes threads (deleteThreadPaced),
-	// which mutates a.sessions via stopSession — running it concurrently
+	// which mutates a.sessions via stopSession: running it concurrently
 	// with Step 4's snapshotAndClear would race the session map, and
 	// running it past Step 9's store close would write to a torn-down
 	// store. stopRetentionCleanup is idempotent and blocks until the
@@ -371,7 +379,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	record("stop background git fetch", nil)
 
 	// Step 3e: stop in-flight chat-thread worktree setup runs. Same two
-	// reasons as 3d — each run owns a subprocess group whose output stops
+	// reasons as 3d: each run owns a subprocess group whose output stops
 	// meaning anything past this point, and settling one writes the thread's
 	// durable setup state, so it must join before Step 9's store close.
 	// Deliberately leaves those threads' rows at 'running': the recipe was
@@ -390,7 +398,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// Step 3f: stop an in-flight session import. It writes threads, items and
 	// turns straight into SQLite, so it must join before Step 9's store close.
 	// Cancelling mid-session is safe: ImportOne rolls the whole session back,
-	// so an interrupted run leaves only the sessions it fully finished — and
+	// so an interrupted run leaves only the sessions it fully finished; and
 	// the dedup set keys on the source session id, so the next scan offers the
 	// rest again. Idempotent and blocks until the goroutine returns.
 	a.stopSessionImports()
@@ -407,7 +415,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 
 	// Step 3h: end any provider sign-in still waiting on a person. It holds a
 	// provider CLI open and a temporary credential home on disk, and joining
-	// here is what removes the home — a login abandoned by process exit leaves
+	// here is what removes the home: a login abandoned by process exit leaves
 	// one for the next boot's sweep instead. Bounded by the cancelled app
 	// context above, which is what each run is already unblocking from.
 	if a.providerAccounts != nil {
@@ -423,15 +431,15 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.configReconnectLoops.Stop()
 	// Detached from ctx: these watchers get their whole budget whatever
 	// is left of the caller's.
-	reconnectCtx, cancelReconnect := context.WithTimeout(context.WithoutCancel(ctx), sessionShutdownTimeout)
+	reconnectCtx, cancelReconnect := context.WithTimeout(context.WithoutCancel(ctx), a.sessionShutdownTimeout())
 	if a.configReconnectLoops.WaitContext(reconnectCtx) != nil {
-		sessionErrs = append(sessionErrs, fmt.Errorf("config reconnect watchers did not finish within %s", sessionShutdownTimeout))
+		sessionErrs = append(sessionErrs, fmt.Errorf("config reconnect watchers did not finish within %s", a.sessionShutdownTimeout()))
 	}
 	cancelReconnect()
 	sessions := a.sessionManager().closeAndSnapshot()
-	sessionErrs = append(sessionErrs, closeSessionsParallel(a, sessions, sessionShutdownTimeout)...)
+	sessionErrs = append(sessionErrs, closeSessionsParallel(a, sessions, a.sessionShutdownTimeout())...)
 	if a.sessionRuntime != nil {
-		if poolErr := a.sessionRuntime.Connections().CloseAllWithTimeout(sessionShutdownTimeout); poolErr != nil {
+		if poolErr := a.sessionRuntime.Connections().CloseAllWithTimeout(a.sessionShutdownTimeout()); poolErr != nil {
 			sessionErrs = append(sessionErrs, poolErr)
 		}
 	}
@@ -455,7 +463,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// Step 4b: stop the orphan-reaper sidecar. Sessions whose process exited
 	// above each released their group; any whose Close was abandoned
 	// on the parallel timeout stay watched and get reaped as we close the
-	// control pipe here — exactly what we want for a still-alive straggler.
+	// control pipe here: exactly what we want for a still-alive straggler.
 	// Placed after Step 4 so the sidecar stays armed for the whole
 	// session-teardown window. No-op when inactive.
 	a.stopOrphanReaper()
@@ -465,7 +473,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// already drained at Step 0 (transport drain runs ConnState
 	// cleanups via runConnHandler's defer, which call our internal
 	// unsubscribeGitWatch). Manager.Close tears down any leftover
-	// watchers — primarily the case when shutdown is initiated
+	// watchers: primarily the case when shutdown is initiated
 	// without an open WS client (tests, headless quit). Pump
 	// goroutines exit when their Subscription channels close
 	// (Manager.Close blocks on watcher run-loops exiting, which fires
@@ -556,7 +564,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	}
 
 	// Step 8: close the provider event logger. After providers are
-	// gone, nothing else writes to it — close it before SQLite so its
+	// gone, nothing else writes to it: close it before SQLite so its
 	// final flush isn't racing any other persistence sink.
 	if a.logger != nil {
 		record("close logger", a.logger.Close())
@@ -627,7 +635,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 // drainTriage blocks until every in-flight triage Handle() call returns
 // or the timeout fires. Shutdown runs this before flushing observability
 // + SQLite so no event is persisted after the store is closed. The
-// timeout caps Quit latency — a stuck goroutine can delay the rest of
+// timeout caps Quit latency: a stuck goroutine can delay the rest of
 // teardown by at most `timeout`.
 //
 // A DeadlineExceeded error is returned rather than swallowed so the
@@ -730,7 +738,7 @@ func (a *App) cancelLifeCtx() {
 // lifeCtx returns the App-lifetime ctx fire-and-forget goroutines should
 // derive from. Returns context.Background when appCtx is unset, which
 // happens for tests that build *App as a struct literal without calling
-// ServiceStartup — they get a never-cancelled ctx (matching the
+// ServiceStartup: they get a never-cancelled ctx (matching the
 // pre-appCtx behaviour) instead of a nil-parent panic.
 func (a *App) lifeCtx() context.Context {
 	a.appCtxMu.RLock()

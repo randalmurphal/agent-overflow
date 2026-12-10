@@ -9,7 +9,7 @@ import (
 )
 
 // systemStatsInterval is how often the sampler emits a fresh
-// system:stats event. 2s feels alive without burning cycles — the
+// system:stats event. 2s feels alive without burning cycles: the
 // sidebar panel is glanceable, not a live profiler.
 const systemStatsInterval = 2 * time.Second
 
@@ -35,16 +35,24 @@ type SystemStats struct {
 	MemTotalBytes uint64  `json:"memTotalBytes"`
 }
 
-// Test seams — production code never reassigns these. Lets app-level
-// tests fake the sampler without spinning up real gopsutil reads.
-var (
-	systemStatsSampleFn = sysstat.Sample
-	systemStatsPrimeFn  = sysstat.Prime
-)
+func (a *App) primeSystemStats(ctx context.Context) {
+	if a.systemStatsPrimeFn != nil {
+		a.systemStatsPrimeFn(ctx)
+		return
+	}
+	sysstat.Prime(ctx)
+}
+
+func (a *App) sampleSystemStats(ctx context.Context) (sysstat.Reading, error) {
+	if a.systemStatsSampleFn != nil {
+		return a.systemStatsSampleFn(ctx)
+	}
+	return sysstat.Sample(ctx)
+}
 
 // startSystemStatsSampler runs the sidebar's CPU+memory sampler.
 // Starts at app boot, exits when the lifeCtx is cancelled (Shutdown
-// step 1b). Read-only — no FS writes, no subprocesses, no settings
+// step 1b). Read-only: no FS writes, no subprocesses, no settings
 // mutation. Mirrors the loop shape of `providerlifecycleapp.StartProbeLoop`.
 //
 // The first emit is deliberately at t = systemStatsInterval, not t=0:
@@ -68,7 +76,7 @@ func (a *App) startSystemStatsSampler() {
 	a.bgLoops.Go(func() {
 		// Prime seeds gopsutil's per-process delta state so the first
 		// ticker emit has a meaningful window to compute against.
-		systemStatsPrimeFn(ctx)
+		a.primeSystemStats(ctx)
 		primed := true
 
 		ticker := time.NewTicker(systemStatsInterval)
@@ -92,7 +100,7 @@ func (a *App) tickSystemStats(ctx context.Context, primed bool) bool {
 		if a.shuttingDown.Load() {
 			return false
 		}
-		systemStatsPrimeFn(ctx)
+		a.primeSystemStats(ctx)
 		return true
 	}
 	a.emitSystemStats(ctx)
@@ -103,7 +111,7 @@ func (a *App) emitSystemStats(ctx context.Context) {
 	if a.shuttingDown.Load() {
 		return
 	}
-	reading, err := systemStatsSampleFn(ctx)
+	reading, err := a.sampleSystemStats(ctx)
 	if err != nil {
 		// Sampler errors are rare in practice; gopsutil typically only
 		// fails on exotic platforms or kernel/library mismatches. Log
@@ -114,7 +122,7 @@ func (a *App) emitSystemStats(ctx context.Context) {
 		return
 	}
 	a.emit(systemStatsChannel.With(SystemStats{
-		IsWSL:         wslIsWSL(),
+		IsWSL:         a.wslIsWSL(),
 		CPUPercent:    reading.CPUPercent,
 		MemUsedBytes:  reading.MemUsedBytes,
 		MemTotalBytes: reading.MemTotalBytes,

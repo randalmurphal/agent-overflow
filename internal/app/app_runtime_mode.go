@@ -6,11 +6,6 @@ import (
 	"agent-overflow/internal/provider"
 )
 
-// runtimeModeLockAttemptedForTest lets the lock-order regression test observe
-// that a direct runtime-mode update reached the per-thread action lock without
-// relying on sleeps. Production leaves it nil.
-var runtimeModeLockAttemptedForTest func(threadID string)
-
 // ThreadRuntimeModeChangedEvent is the payload emitted after the runtime
 // mode for a thread is updated. Runtime-mode changes apply live (Claude
 // set_permission_mode, Codex per-turn approval/sandbox overrides) or via a
@@ -30,8 +25,8 @@ func (a *App) emitRuntimeModeChanged(threadID string, mode provider.RuntimeMode)
 }
 
 func (a *App) applyRuntimeMode(threadID string, mode provider.RuntimeMode) error {
-	if runtimeModeLockAttemptedForTest != nil {
-		runtimeModeLockAttemptedForTest(threadID)
+	if a.runtimeModeLockAttemptedForTest != nil {
+		a.runtimeModeLockAttemptedForTest(threadID)
 	}
 	unlock := a.threadLocks().Lock(threadID)
 	defer unlock()
@@ -59,7 +54,7 @@ func (a *App) applyRuntimeModeLocked(threadID string, mode provider.RuntimeMode)
 	// access (the CLI refuses bypassPermissions on a process spawned
 	// without --allow-dangerously-skip-permissions); that case restarts,
 	// deferred while the thread is busy. The reconciler never takes the
-	// per-thread action lock this caller holds — its deferred restarts run
+	// per-thread action lock this caller holds: its deferred restarts run
 	// on a watcher goroutine that acquires the lock itself.
 	a.reconcileSessionConfig(threadID, false)
 	a.emitRuntimeModeChanged(threadID, mode)

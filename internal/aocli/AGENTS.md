@@ -23,7 +23,7 @@ the binary.
 ## Session marker
 
 `EnvInSession` (`AO_IN_SESSION`) is set to `"1"` in every provider session's
-environment so `main_entry.go` refuses to boot a second app instance from inside
+environment so `internal/boot/entry.go` refuses to boot a second app instance from inside
 a session.
 
 ## Output and parsing

@@ -3,18 +3,19 @@ package logging
 import (
 	"encoding/json"
 	"fmt"
-	"os"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/diagenv"
 )
 
 // ProviderEventEntry is the raw provider I/O log schema. Data is the
 // provider event embedded as a raw JSON value, not a string: provider
 // frames ARE JSON, and re-escaping every byte of a streaming turn into
-// a quoted string was ~24% of the backend's allocation while turns ran
-// (measured 2026-08-24, 242MB over one 16-minute window). The encoder
+// a quoted string was about a quarter of the backend's allocation while
+// turns ran. The encoder
 // compacts the raw value, so multi-line input cannot break NDJSON
-// framing. A non-JSON payload still logs — LogProviderEvent falls back
+// framing. A non-JSON payload still logs: LogProviderEvent falls back
 // to the old quoted-string form for it.
 type ProviderEventEntry struct {
 	Timestamp string          `json:"ts"`
@@ -26,7 +27,7 @@ type ProviderEventEntry struct {
 
 // LogProviderEvent writes a raw provider stdin/stdout event as one NDJSON line.
 // Timestamps use RFC3339Nano so events arriving in the same second can still
-// be ordered — provider streams burst hundreds of frames in a few milliseconds
+// be ordered: provider streams burst hundreds of frames in a few milliseconds
 // during a turn, and ordering is what this log is for.
 func (l *Logger) LogProviderEvent(entry ProviderEventEntry) error {
 	if entry.Timestamp == "" {
@@ -47,7 +48,7 @@ func (l *Logger) LogProviderEvent(entry ProviderEventEntry) error {
 // (nil, nil) when logging is disabled. The log lands under
 // <baseDir>/logs/provider-events-YYYY-MM-DD.ndjson with default rotation.
 func NewProviderEventLogger(baseDir string) (*Logger, error) {
-	if !providerEventLoggingEnabled(os.Getenv("AGENT_OVERFLOW_DEBUG")) {
+	if !providerEventLoggingEnabled(diagenv.Value(diagenv.Debug)) {
 		return nil, nil
 	}
 

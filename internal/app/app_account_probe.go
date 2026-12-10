@@ -13,7 +13,7 @@ import (
 // (success or "succeeded but unauthenticated"). The frontend
 // accountInfoStore hydrates from this event.
 //
-// On probe failure (binary missing, RPC error) we DO NOT emit — the
+// On probe failure (binary missing, RPC error) we DO NOT emit; the
 // existing `provider:status` channel already carries that diagnostic
 // via probeStartupProviderStatuses and we don't want two banners
 // fighting for the same condition.
@@ -57,10 +57,19 @@ func (a *App) probeStartupAccountInfo() {
 	})
 }
 
-// claudeStartupProbeBackoff is the wait before each retry of a failed
-// startup Claude probe; the last delay repeats. Tests shorten it.
-var claudeStartupProbeBackoff = []time.Duration{
+// defaultClaudeStartupProbeBackoff is the wait before each retry of a
+// failed startup Claude probe; the last delay repeats.
+var defaultClaudeStartupProbeBackoff = [...]time.Duration{
 	15 * time.Second, 30 * time.Second, time.Minute, 2 * time.Minute, 5 * time.Minute,
+}
+
+// claudeStartupProbeBackoff is defaultClaudeStartupProbeBackoff unless a test
+// set claudeStartupProbeBackoffForTest to shorten it.
+func (a *App) claudeStartupProbeBackoff() []time.Duration {
+	if len(a.claudeStartupProbeBackoffForTest) > 0 {
+		return a.claudeStartupProbeBackoffForTest
+	}
+	return defaultClaudeStartupProbeBackoff[:]
 }
 
 // retryClaudeStartupProbe runs the Claude account probe until it succeeds or
@@ -74,8 +83,9 @@ var claudeStartupProbeBackoff = []time.Duration{
 func (a *App) retryClaudeStartupProbe(ctx context.Context) bool {
 	lookPath := a.resolveLookPath()
 	lastLogged := ""
+	backoff := a.claudeStartupProbeBackoff()
 	for attempt := 0; ; attempt++ {
-		delay := claudeStartupProbeBackoff[min(attempt, len(claudeStartupProbeBackoff)-1)]
+		delay := backoff[min(attempt, len(backoff)-1)]
 		if binary := a.providerBinaryPath(string(provider.Claude)); binary != "" && lookPath(binary) == nil {
 			_, err := a.providerDiscoveryService().ProbeClaudeAccount()
 			if err == nil {

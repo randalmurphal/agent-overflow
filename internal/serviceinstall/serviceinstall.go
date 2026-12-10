@@ -23,7 +23,7 @@ const LaunchdLabel = "com.agentoverflow.serve"
 // A non-zero exit is DATA, not an error: `systemctl is-active` answers
 // "inactive" with exit 3, and a status command that treated that as a failure
 // would report nothing where the manager gave a clear answer. err is reserved
-// for "the command could not be run at all" — no such binary, no permission,
+// for "the command could not be run at all": no such binary, no permission,
 // a cancelled context.
 type Runner interface {
 	Run(ctx context.Context, name string, args ...string) (output string, exitCode int, err error)
@@ -175,11 +175,11 @@ func (c Config) validate() error {
 // be the stable one, because it is what decides which version runs and what
 // happens when a new one does not work. It spawns `serve` itself
 // (`internal/supervise`). A unit still naming `serve` would be an install
-// whose backend cannot be updated over the wire at all — which is why install
+// whose backend cannot be updated over the wire at all: which is why install
 // always rewrites the unit rather than leaving an existing one alone.
 //
 // Spelled here rather than imported from package main, which no package may
-// import; `main_entry.go`'s superviseVerb is pinned to this constant by a
+// import; `internal/boot/entry.go`'s superviseVerb is pinned to this constant by a
 // drift test.
 const SuperviseVerb = "supervise"
 

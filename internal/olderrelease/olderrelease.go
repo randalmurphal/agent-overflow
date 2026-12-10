@@ -3,7 +3,7 @@
 // methods that release has, frozen in methods.txt from the tag's
 // generated method table. What this build binds and the release does not
 // is derived from it on both sides: the harness's older computer
-// (olderComputerSurface in main_harness.go) and the frontend's
+// (olderComputerSurface in internal/boot/harness.go) and the frontend's
 // (frontend/src/test/helpers/olderComputer.ts). A new bound method needs
 // no edit to either.
 //

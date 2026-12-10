@@ -1,13 +1,21 @@
 // Package diagenv names the opt-in diagnostic and isolated-boot
-// environment variables, and the passthrough list the WSL-boundary
-// launchers forward. It exists so the Windows launcher can reference the
-// full set without importing the packages that implement each one.
+// environment variables, reads them for the packages that implement each
+// one, and lists the passthrough the WSL-boundary launchers forward. It
+// exists so the Windows launcher can reference the full set without
+// importing those packages, and so every diagnostic switch the process
+// reads is found through Value.
 package diagenv
+
+import "os"
 
 const (
 	// Pprof enables the loopback pprof listener
 	// (internal/observability/pprofserve).
 	Pprof = "AGENT_OVERFLOW_PPROF"
+
+	// Debug enables provider-event debug logging: comma-separated topics,
+	// "provider" or "all" (internal/logging NewProviderEventLogger).
+	Debug = "AGENT_OVERFLOW_DEBUG"
 
 	// RendererDiag makes the transport server send cross-origin
 	// isolation headers (COOP/COEP/CORP) so the SPA runs
@@ -19,7 +27,7 @@ const (
 
 	// HarnessRealBrowser lifts an isolated boot's fake-browser-engine pin
 	// so the instance selects the real engine its deployment has
-	// (docs/specs/embedded-browser.md §10 — the manual real-engine gate).
+	// (docs/specs/embedded-browser.md §10: the manual real-engine gate).
 	// Read only by the mocked boot modes, and refused there whenever the
 	// soak autopilot is armed; every other boot ignores it entirely. It
 	// crosses the WSL boundary because the Windows harness's backend runs
@@ -63,7 +71,19 @@ const (
 	// a duration that is not positive, or one the timer's destination
 	// cannot hold exactly (internal/boot/harness.go harnessTimers).
 	HarnessTiming = "AO_HARNESS_TIMING"
+
+	// ShellOriginExtra names one additional page origin the transport
+	// admits as the shell's, so an end-to-end test can serve the bundle
+	// from an ephemeral port (internal/transport ShellOriginExtraEnv).
+	// Test isolation only: nothing in a shipped build sets it.
+	ShellOriginExtra = "AO_SHELL_ORIGIN_EXTRA"
 )
+
+// Value returns the process environment's value of name, one of the
+// variables named here, or "" when it is unset.
+func Value(name string) string {
+	return os.Getenv(name)
+}
 
 // Passthrough lists every variable the launchers forward across the WSL
 // boundary via WSLENV.

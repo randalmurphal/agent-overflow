@@ -48,7 +48,7 @@ var longSteps = []longStep{
 	{"internal/appupdate", "UpdaterCheckTimeout", appupdate.UpdaterCheckTimeout},
 	{"internal/mcpapp", "AuthRoundTripTimeout", mcpapp.AuthRoundTripTimeout},
 	{"internal/app", "commitmsg.Timeout", commitmsg.Timeout},
-	{"internal/app", "codexForkTimeout", codexForkTimeout},
+	{"internal/app", "codexForkTimeout", defaultCodexForkTimeout},
 	{"internal/provider/claude", "DefaultControlRequestCeiling", claude.DefaultControlRequestCeiling},
 	{"internal/threadtools", "MaxForwardedWaitSeconds", time.Duration(threadtools.MaxForwardedWaitSeconds) * time.Second},
 }

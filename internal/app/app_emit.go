@@ -6,7 +6,6 @@ import (
 	"log"
 	"time"
 
-	"agent-overflow/internal/closer"
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/eventscope"
 	"agent-overflow/internal/observability/replay"
@@ -227,16 +226,16 @@ func closeSessionsParallel(a *App, sessions map[string]session, timeout time.Dur
 	if len(sessions) == 0 {
 		return nil
 	}
-	tasks := make([]closer.Task, 0, len(sessions))
+	tasks := make([]closeTask, 0, len(sessions))
 	for threadID, s := range sessions {
 		tasks = append(tasks, sessionCloseTask(a, threadID, s))
 	}
-	return closer.RunParallel(tasks, timeout)
+	return runCloseTasks(tasks, timeout)
 }
 
-// sessionCloseTask bundles provider Close for one thread into a closer.Task.
-func sessionCloseTask(a *App, threadID string, s session) closer.Task {
-	return closer.Task{
+// sessionCloseTask bundles provider Close for one thread into a closeTask.
+func sessionCloseTask(a *App, threadID string, s session) closeTask {
+	return closeTask{
 		Label: fmt.Sprintf("session for thread %s", threadID),
 		Close: func() error {
 			// Routes through closeProviderSession, the teardown every

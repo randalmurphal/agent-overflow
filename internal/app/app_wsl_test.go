@@ -11,38 +11,20 @@ import (
 	"agent-overflow/internal/wsllauncher"
 )
 
-// withWSLSeams swaps the package-level seams for the lifetime of the
-// test and restores them on Cleanup. Keeps each test self-contained
-// without bleeding fakes into other app_*_test.go files.
-func withWSLSeams(
-	t *testing.T,
+// wslTestHost is a WSL host with the given probes and the real wsl.json
+// load and save, for an App a test builds.
+func wslTestHost(
 	isWSL func() bool,
 	listDistros func(context.Context) ([]wsllauncher.Distro, error),
 	configDir func() (string, bool),
-) {
-	t.Helper()
-	prevIs := wslIsWSL
-	prevList := wslListDistros
-	prevDir := wslConfigDir
-	prevLoad := wslLoadConfig
-	prevSave := wslSaveConfig
-	wslIsWSL = isWSL
-	wslListDistros = listDistros
-	wslConfigDir = configDir
-	wslLoadConfig = wsldistro.Load
-	wslSaveConfig = wsldistro.Save
-	t.Cleanup(func() {
-		wslIsWSL = prevIs
-		wslListDistros = prevList
-		wslConfigDir = prevDir
-		wslLoadConfig = prevLoad
-		wslSaveConfig = prevSave
-	})
+) wslHost {
+	return wslHost{isWSL: isWSL, listDistros: listDistros, configDir: configDir}
 }
 
 func TestIsWSL_RoutesThroughSeam(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		nil,
 		func() (string, bool) { return "", false },
@@ -55,7 +37,7 @@ func TestIsWSL_RoutesThroughSeam(t *testing.T) {
 		t.Errorf("IsWSL = false, want true")
 	}
 
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return false },
 		nil,
 		func() (string, bool) { return "", false },
@@ -70,8 +52,9 @@ func TestIsWSL_RoutesThroughSeam(t *testing.T) {
 }
 
 func TestListWSLDistros_NotWSLReturnsNilNil(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return false },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			t.Fatal("ListDistros should not be called when IsWSL=false")
@@ -89,12 +72,13 @@ func TestListWSLDistros_NotWSLReturnsNilNil(t *testing.T) {
 }
 
 func TestListWSLDistros_WSLReturnsLiveList(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	want := []wsllauncher.Distro{
 		{Name: "Ubuntu-24.04", Default: true, Version: 2, State: "Running"},
 		{Name: "Debian", Version: 2, State: "Stopped"},
 	}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) { return want, nil },
 		func() (string, bool) { return "", false },
@@ -109,8 +93,9 @@ func TestListWSLDistros_WSLReturnsLiveList(t *testing.T) {
 }
 
 func TestListWSLDistros_WrapsListError(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			return nil, errors.New("wsl.exe vanished")
@@ -127,8 +112,9 @@ func TestListWSLDistros_WrapsListError(t *testing.T) {
 }
 
 func TestGetWSLDistroPreference_NotWSLReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return false },
 		nil,
 		func() (string, bool) {
@@ -146,8 +132,9 @@ func TestGetWSLDistroPreference_NotWSLReturnsEmpty(t *testing.T) {
 }
 
 func TestGetWSLDistroPreference_NoConfigDirReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		nil,
 		func() (string, bool) { return "", false },
@@ -162,9 +149,10 @@ func TestGetWSLDistroPreference_NoConfigDirReturnsEmpty(t *testing.T) {
 }
 
 func TestGetWSLDistroPreference_MissingFileReturnsEmpty(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	dir := t.TempDir()
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		nil,
 		func() (string, bool) { return dir, true },
@@ -179,12 +167,13 @@ func TestGetWSLDistroPreference_MissingFileReturnsEmpty(t *testing.T) {
 }
 
 func TestGetWSLDistroPreference_RoundTripsSavedValue(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	dir := t.TempDir()
 	if err := wsldistro.Save(dir, &wsldistro.Config{Distro: "Ubuntu-24.04"}); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		nil,
 		func() (string, bool) { return dir, true },
@@ -199,8 +188,9 @@ func TestGetWSLDistroPreference_RoundTripsSavedValue(t *testing.T) {
 }
 
 func TestSetWSLDistroPreference_RejectsWhenNotWSL(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return false },
 		nil,
 		func() (string, bool) { return "", false },
@@ -211,8 +201,9 @@ func TestSetWSLDistroPreference_RejectsWhenNotWSL(t *testing.T) {
 }
 
 func TestSetWSLDistroPreference_RejectsEmptyName(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		nil,
 		func() (string, bool) { return "", false },
@@ -225,8 +216,9 @@ func TestSetWSLDistroPreference_RejectsEmptyName(t *testing.T) {
 }
 
 func TestSetWSLDistroPreference_RejectsUnknownDistro(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			return []wsllauncher.Distro{{Name: "Ubuntu-24.04"}}, nil
@@ -243,8 +235,9 @@ func TestSetWSLDistroPreference_RejectsUnknownDistro(t *testing.T) {
 }
 
 func TestSetWSLDistroPreference_RejectsWhenConfigDirUnavailable(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			return []wsllauncher.Distro{{Name: "Ubuntu-24.04"}}, nil
@@ -261,11 +254,12 @@ func TestSetWSLDistroPreference_RejectsWhenConfigDirUnavailable(t *testing.T) {
 }
 
 func TestSetWSLDistroPreference_PersistsAndPreservesInstallFields(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	dir := t.TempDir()
 	// Seed a config with launcher-owned fields populated; the setter
 	// must update only Distro and leave all install metadata
-	// alone — those track what the launcher last installed and where.
+	// alone: those track what the launcher last installed and where.
 	if err := wsldistro.Save(dir, &wsldistro.Config{
 		Distro:           "Ubuntu-24.04",
 		InstalledVer:     "v0.1.0",
@@ -276,7 +270,7 @@ func TestSetWSLDistroPreference_PersistsAndPreservesInstallFields(t *testing.T) 
 		t.Fatalf("seed config: %v", err)
 	}
 
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			return []wsllauncher.Distro{
@@ -321,9 +315,10 @@ func TestSetWSLDistroPreference_PersistsAndPreservesInstallFields(t *testing.T) 
 }
 
 func TestSetWSLDistroPreference_TrimsName(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	dir := t.TempDir()
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			return []wsllauncher.Distro{{Name: "Ubuntu-24.04"}}, nil
@@ -348,9 +343,10 @@ func TestSetWSLDistroPreference_TrimsName(t *testing.T) {
 }
 
 func TestSetWSLDistroPreference_CreatesConfigOnFirstWrite(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	dir := filepath.Join(t.TempDir(), "agent-overflow") // not yet created
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return true },
 		func(context.Context) ([]wsllauncher.Distro, error) {
 			return []wsllauncher.Distro{{Name: "Ubuntu-24.04"}}, nil
@@ -370,8 +366,9 @@ func TestSetWSLDistroPreference_CreatesConfigOnFirstWrite(t *testing.T) {
 }
 
 func TestGetWebviewGPUVsyncDisabled_UnreadableIsFalse(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t,
+	app.wsl = wslTestHost(
 		func() bool { return false },
 		nil,
 		func() (string, bool) {
@@ -383,24 +380,25 @@ func TestGetWebviewGPUVsyncDisabled_UnreadableIsFalse(t *testing.T) {
 		t.Fatalf("not WSL: got (%+v, %v), want ({}, nil)", got, err)
 	}
 
-	withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return "", false })
+	app.wsl = wslTestHost(func() bool { return true }, nil, func() (string, bool) { return "", false })
 	if got, err := app.GetWebviewGPUVsyncDisabled(); err != nil || got != (LaunchSetting{}) {
 		t.Fatalf("no config dir: got (%+v, %v), want ({}, nil)", got, err)
 	}
 
-	withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return t.TempDir(), true })
+	app.wsl = wslTestHost(func() bool { return true }, nil, func() (string, bool) { return t.TempDir(), true })
 	if got, err := app.GetWebviewGPUVsyncDisabled(); err != nil || got != (LaunchSetting{}) {
 		t.Fatalf("missing file: got (%+v, %v), want ({}, nil)", got, err)
 	}
 }
 
 func TestSetWebviewGPUVsyncDisabled_RejectsOutsideLauncher(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t, func() bool { return false }, nil, func() (string, bool) { return "", false })
+	app.wsl = wslTestHost(func() bool { return false }, nil, func() (string, bool) { return "", false })
 	if _, err := app.SetWebviewGPUVsyncDisabled(true); err == nil {
 		t.Fatal("expected error when not on WSL")
 	}
-	withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return "", false })
+	app.wsl = wslTestHost(func() bool { return true }, nil, func() (string, bool) { return "", false })
 	_, err := app.SetWebviewGPUVsyncDisabled(true)
 	if err == nil || !strings.Contains(err.Error(), "launcher config directory") {
 		t.Fatalf("expected config-dir error, got %v", err)
@@ -408,6 +406,7 @@ func TestSetWebviewGPUVsyncDisabled_RejectsOutsideLauncher(t *testing.T) {
 }
 
 func TestSetWebviewGPUVsyncDisabled_RoundTripsAndPreservesOtherFields(t *testing.T) {
+	t.Parallel()
 	app := &App{}
 	dir := t.TempDir()
 	if err := wsldistro.Save(dir, &wsldistro.Config{
@@ -418,7 +417,7 @@ func TestSetWebviewGPUVsyncDisabled_RoundTripsAndPreservesOtherFields(t *testing
 	}); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
-	withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return dir, true })
+	app.wsl = wslTestHost(func() bool { return true }, nil, func() (string, bool) { return dir, true })
 
 	// off -> on
 	got, err := app.SetWebviewGPUVsyncDisabled(true)
@@ -447,8 +446,8 @@ func TestSetWebviewGPUVsyncDisabled_RoundTripsAndPreservesOtherFields(t *testing
 
 	// A file with no distro yet still takes the preference.
 	empty := t.TempDir()
-	withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return empty, true })
-	if got, err := (&App{}).SetWebviewGPUVsyncDisabled(true); err != nil || !got.Value {
+	fresh := &App{wsl: wslTestHost(func() bool { return true }, nil, func() (string, bool) { return empty, true })}
+	if got, err := fresh.SetWebviewGPUVsyncDisabled(true); err != nil || !got.Value {
 		t.Fatalf("set on fresh: got (%+v, %v)", got, err)
 	}
 	cfg, err = wsldistro.Load(empty)
@@ -461,14 +460,16 @@ func TestSetWebviewGPUVsyncDisabled_RoundTripsAndPreservesOtherFields(t *testing
 // this backend's own, so every later read and write still reports it: a
 // Settings page opened after a save still sees the change waiting.
 func TestWebviewGPUVsync_ReportsTheLaunchValueAcrossWrites(t *testing.T) {
+	t.Parallel()
 	for _, first := range []string{"read", "write"} {
 		t.Run("first "+first, func(t *testing.T) {
+			t.Parallel()
 			app := &App{}
 			dir := t.TempDir()
 			if err := wsldistro.Save(dir, &wsldistro.Config{DisableGPUVsync: true}); err != nil {
 				t.Fatalf("seed config: %v", err)
 			}
-			withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return dir, true })
+			app.wsl = wslTestHost(func() bool { return true }, nil, func() (string, bool) { return dir, true })
 			want := LaunchSetting{Value: true, Launched: true}
 			if first == "read" {
 				if got, err := app.GetWebviewGPUVsyncDisabled(); err != nil || got != want {
@@ -493,16 +494,17 @@ func TestWebviewGPUVsync_ReportsTheLaunchValueAcrossWrites(t *testing.T) {
 // A read that fails records nothing: the next one that succeeds is the
 // launcher's value.
 func TestWebviewGPUVsync_FailedReadRecordsNoLaunchValue(t *testing.T) {
+	t.Parallel()
 	app := &App{}
-	withWSLSeams(t, func() bool { return true }, nil, func() (string, bool) { return t.TempDir(), true })
-	wslLoadConfig = func(string) (*wsldistro.Config, error) { return nil, errors.New("decode wsl.json") }
+	app.wsl = wslTestHost(func() bool { return true }, nil, func() (string, bool) { return t.TempDir(), true })
+	app.wsl.loadConfig = func(string) (*wsldistro.Config, error) { return nil, errors.New("decode wsl.json") }
 	if _, err := app.GetWebviewGPUVsyncDisabled(); err == nil {
 		t.Fatal("expected the read error")
 	}
 	if _, err := app.SetWebviewGPUVsyncDisabled(false); err == nil {
 		t.Fatal("expected the read error")
 	}
-	wslLoadConfig = func(string) (*wsldistro.Config, error) { return &wsldistro.Config{DisableGPUVsync: true}, nil }
+	app.wsl.loadConfig = func(string) (*wsldistro.Config, error) { return &wsldistro.Config{DisableGPUVsync: true}, nil }
 	want := LaunchSetting{Value: true, Launched: true}
 	if got, err := app.GetWebviewGPUVsyncDisabled(); err != nil || got != want {
 		t.Fatalf("read: got (%+v, %v), want %+v", got, err, want)

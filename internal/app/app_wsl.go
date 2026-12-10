@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"strings"
 
@@ -9,15 +10,51 @@ import (
 	"agent-overflow/internal/wsllauncher"
 )
 
-// Test seams. editor.IsWSL caches its /proc read via sync.Once, so
-// tests must inject through these vars rather than mutate the cache.
-var (
-	wslIsWSL       = editor.IsWSL
-	wslListDistros = wsllauncher.ListDistros
-	wslConfigDir   = wsldistro.WSLConfigDir
-	wslLoadConfig  = wsldistro.Load
-	wslSaveConfig  = wsldistro.Save
-)
+// wslHost is the WSL host the launcher-preference methods read and write.
+// A nil field uses the production implementation. editor.IsWSL caches its
+// /proc read, so tests set these fields on the App they build instead.
+type wslHost struct {
+	isWSL       func() bool
+	listDistros func(context.Context) ([]wsllauncher.Distro, error)
+	configDir   func() (string, bool)
+	loadConfig  func(string) (*wsldistro.Config, error)
+	saveConfig  func(string, *wsldistro.Config) error
+}
+
+func (a *App) wslIsWSL() bool {
+	if a.wsl.isWSL != nil {
+		return a.wsl.isWSL()
+	}
+	return editor.IsWSL()
+}
+
+func (a *App) wslListDistros(ctx context.Context) ([]wsllauncher.Distro, error) {
+	if a.wsl.listDistros != nil {
+		return a.wsl.listDistros(ctx)
+	}
+	return wsllauncher.ListDistros(ctx)
+}
+
+func (a *App) wslConfigDir() (string, bool) {
+	if a.wsl.configDir != nil {
+		return a.wsl.configDir()
+	}
+	return wsldistro.WSLConfigDir()
+}
+
+func (a *App) wslLoadConfig(dir string) (*wsldistro.Config, error) {
+	if a.wsl.loadConfig != nil {
+		return a.wsl.loadConfig(dir)
+	}
+	return wsldistro.Load(dir)
+}
+
+func (a *App) wslSaveConfig(dir string, cfg *wsldistro.Config) error {
+	if a.wsl.saveConfig != nil {
+		return a.wsl.saveConfig(dir, cfg)
+	}
+	return wsldistro.Save(dir, cfg)
+}
 
 // IsWSL reports whether the backend is running inside a WSL
 // distribution.
@@ -25,7 +62,7 @@ var (
 //ao:scope threads:read
 //ao:route home
 func (a *App) IsWSL() (bool, error) {
-	return wslIsWSL(), nil
+	return a.wslIsWSL(), nil
 }
 
 // ListWSLDistros returns the WSL distros reported by `wsl.exe -l -v`
@@ -35,10 +72,10 @@ func (a *App) IsWSL() (bool, error) {
 //ao:scope host
 //ao:route home
 func (a *App) ListWSLDistros() ([]wsllauncher.Distro, error) {
-	if !wslIsWSL() {
+	if !a.wslIsWSL() {
 		return nil, nil
 	}
-	distros, err := wslListDistros(a.lifeCtx())
+	distros, err := a.wslListDistros(a.lifeCtx())
 	if err != nil {
 		return nil, fmt.Errorf("list WSL distros: %w", err)
 	}
@@ -53,14 +90,14 @@ func (a *App) ListWSLDistros() ([]wsllauncher.Distro, error) {
 //ao:scope host
 //ao:route home
 func (a *App) GetWSLDistroPreference() (string, error) {
-	if !wslIsWSL() {
+	if !a.wslIsWSL() {
 		return "", nil
 	}
-	dir, ok := wslConfigDir()
+	dir, ok := a.wslConfigDir()
 	if !ok {
 		return "", nil
 	}
-	cfg, err := wslLoadConfig(dir)
+	cfg, err := a.wslLoadConfig(dir)
 	if err != nil {
 		return "", fmt.Errorf("read launcher config: %w", err)
 	}
@@ -83,14 +120,14 @@ func (a *App) GetWSLDistroPreference() (string, error) {
 //ao:route home
 //ao:stepup
 func (a *App) SetWSLDistroPreference(name string) (string, error) {
-	if !wslIsWSL() {
+	if !a.wslIsWSL() {
 		return "", fmt.Errorf("WSL distro preference is only writable from a WSL backend")
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", fmt.Errorf("distro name is required")
 	}
-	distros, err := wslListDistros(a.lifeCtx())
+	distros, err := a.wslListDistros(a.lifeCtx())
 	if err != nil {
 		return "", fmt.Errorf("list WSL distros: %w", err)
 	}
@@ -104,11 +141,11 @@ func (a *App) SetWSLDistroPreference(name string) (string, error) {
 	if !found {
 		return "", fmt.Errorf("distro %q not found among installed distros", name)
 	}
-	dir, ok := wslConfigDir()
+	dir, ok := a.wslConfigDir()
 	if !ok {
 		return "", fmt.Errorf("launcher config directory unavailable; was this backend started via the Windows launcher?")
 	}
-	cfg, err := wslLoadConfig(dir)
+	cfg, err := a.wslLoadConfig(dir)
 	if err != nil {
 		return "", fmt.Errorf("read launcher config: %w", err)
 	}
@@ -116,7 +153,7 @@ func (a *App) SetWSLDistroPreference(name string) (string, error) {
 		cfg = &wsldistro.Config{}
 	}
 	cfg.Distro = name
-	if err := wslSaveConfig(dir, cfg); err != nil {
+	if err := a.wslSaveConfig(dir, cfg); err != nil {
 		return "", fmt.Errorf("write launcher config: %w", err)
 	}
 	return name, nil
@@ -134,14 +171,14 @@ func (a *App) SetWSLDistroPreference(name string) (string, error) {
 //ao:scope host
 //ao:route home
 func (a *App) GetWebviewGPUVsyncDisabled() (LaunchSetting, error) {
-	if !wslIsWSL() {
+	if !a.wslIsWSL() {
 		return LaunchSetting{}, nil
 	}
-	dir, ok := wslConfigDir()
+	dir, ok := a.wslConfigDir()
 	if !ok {
 		return LaunchSetting{}, nil
 	}
-	cfg, err := wslLoadConfig(dir)
+	cfg, err := a.wslLoadConfig(dir)
 	if err != nil {
 		return LaunchSetting{}, fmt.Errorf("read launcher config: %w", err)
 	}
@@ -159,14 +196,14 @@ func (a *App) GetWebviewGPUVsyncDisabled() (LaunchSetting, error) {
 //ao:route home
 //ao:stepup
 func (a *App) SetWebviewGPUVsyncDisabled(disabled bool) (LaunchSetting, error) {
-	if !wslIsWSL() {
+	if !a.wslIsWSL() {
 		return LaunchSetting{}, fmt.Errorf("the GPU vsync preference is only writable from a WSL backend")
 	}
-	dir, ok := wslConfigDir()
+	dir, ok := a.wslConfigDir()
 	if !ok {
 		return LaunchSetting{}, fmt.Errorf("launcher config directory unavailable; was this backend started via the Windows launcher?")
 	}
-	cfg, err := wslLoadConfig(dir)
+	cfg, err := a.wslLoadConfig(dir)
 	if err != nil {
 		return LaunchSetting{}, fmt.Errorf("read launcher config: %w", err)
 	}
@@ -175,7 +212,7 @@ func (a *App) SetWebviewGPUVsyncDisabled(disabled bool) (LaunchSetting, error) {
 	}
 	launched := a.launchGPUVsync.record(cfg.DisableGPUVsync)
 	cfg.DisableGPUVsync = disabled
-	if err := wslSaveConfig(dir, cfg); err != nil {
+	if err := a.wslSaveConfig(dir, cfg); err != nil {
 		return LaunchSetting{}, fmt.Errorf("write launcher config: %w", err)
 	}
 	return LaunchSetting{Value: disabled, Launched: launched}, nil
