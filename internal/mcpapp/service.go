@@ -41,6 +41,17 @@ type ClaudeLiveSession struct {
 	Session  *claude.Session
 }
 
+// Sessions is the live provider sessions the service reads and starts.
+type Sessions interface {
+	// Ensure starts the thread's session when none is live.
+	Ensure(threadID string) error
+	Get(threadID string) (Session, bool)
+	// Codex lists the live Codex sessions.
+	Codex() []CodexLiveSession
+	// Claude lists the live Claude sessions running in workspacePath.
+	Claude(workspacePath string) []ClaudeLiveSession
+}
+
 // Deps supplies root-owned lifecycle, session, credential, and event seams.
 type Deps struct {
 	// Context is the owner's lifetime, required. The owner cancels it
@@ -48,13 +59,9 @@ type Deps struct {
 	Context func() context.Context
 	// Reaper ends the provider processes this service starts if the
 	// backend dies first.
-	Reaper         procutil.Reaper
-	IsShuttingDown func() bool
-	// EnsureSession starts the thread's session when none is live.
-	EnsureSession     func(threadID string) error
-	Session           func(threadID string) (Session, bool)
-	CodexSessions     func() []CodexLiveSession
-	ClaudeSessions    func(workspacePath string) []ClaudeLiveSession
+	Reaper            procutil.Reaper
+	IsShuttingDown    func() bool
+	Sessions          Sessions
 	ProviderBinary    func(providerName string) string
 	SessionProcessEnv func(providerName string) provider.EnvInput
 	// AgyCanonicalHome decides the home and login store of a canonical agy
@@ -180,10 +187,10 @@ func (a *Service) shutdownError() error {
 }
 
 func (a *Service) session(threadID string) (Session, bool) {
-	if a == nil || a.deps.Session == nil {
+	if a == nil || a.deps.Sessions == nil {
 		return Session{}, false
 	}
-	return a.deps.Session(threadID)
+	return a.deps.Sessions.Get(threadID)
 }
 
 func (a *Service) isShuttingDown() bool {
@@ -191,10 +198,10 @@ func (a *Service) isShuttingDown() bool {
 }
 
 func (a *Service) ensureSession(threadID string) error {
-	if a == nil || a.deps.EnsureSession == nil {
+	if a == nil || a.deps.Sessions == nil {
 		return ErrMCPSessionUnavailable
 	}
-	return a.deps.EnsureSession(threadID)
+	return a.deps.Sessions.Ensure(threadID)
 }
 
 func (a *Service) emitErrorToThread(threadID, message string) {

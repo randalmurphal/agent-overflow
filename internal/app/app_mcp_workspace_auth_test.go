@@ -158,7 +158,7 @@ func TestMCPEnsureSessionTakesTheThreadLock(t *testing.T) {
 	app := newTestAppWithStore(t)
 	var starts atomic.Int32
 	app.setStartSessionFn(func(string) error { starts.Add(1); return nil })
-	ensure := app.mcpDeps().EnsureSession
+	ensure := app.mcpDeps().Sessions.Ensure
 
 	unlock := app.threadLocks().Lock("thread")
 	done := make(chan error, 1)
