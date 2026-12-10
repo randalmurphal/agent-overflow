@@ -238,7 +238,7 @@ const STATIC_FIELDS = [
     heading: 'Pane density',
     label: 'Pane density',
     hint: 'Choose the minimum width each workspace pane keeps before horizontal scrolling starts.',
-    keywords: ['pane width', 'compact', 'comfortable', 'columns', 'layout'],
+    keywords: ['pane width', 'min width', 'custom', 'compact', 'comfortable', 'columns', 'layout'],
   },
   {
     id: 'chat.activity-run-default',

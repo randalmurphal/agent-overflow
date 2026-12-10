@@ -16,6 +16,15 @@ export const PANE_DENSITY_MIN_WIDTHS: Record<PaneDensityMode, number> = {
   spacious: 1400,
 };
 
+export const CUSTOM_MIN_PANE_WIDTH_MIN_PX = 360;
+export const CUSTOM_MIN_PANE_WIDTH_MAX_PX = 2400;
+export const DEFAULT_CUSTOM_MIN_PANE_WIDTH_PX = 540;
+
+export function clampCustomMinPaneWidth(widthPx: number): number {
+  if (!Number.isFinite(widthPx)) return DEFAULT_CUSTOM_MIN_PANE_WIDTH_PX;
+  return clamp(Math.round(widthPx), CUSTOM_MIN_PANE_WIDTH_MIN_PX, CUSTOM_MIN_PANE_WIDTH_MAX_PX);
+}
+
 export const MAX_PANE_WIDTH_PX = 10_000;
 // The compact density minimum: a garbage width degrades to the
 // smallest legitimate pane rather than something invisible or enormous.

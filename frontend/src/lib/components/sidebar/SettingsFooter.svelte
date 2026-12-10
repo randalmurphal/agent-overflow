@@ -59,15 +59,15 @@
       testId="sidebar-settings-button"
       title="Settings"
       ariaLabel="Settings"
-      class="flex-1 min-w-0 justify-start"
+      class="flex-1 min-w-0 justify-start @max-[10rem]:justify-center @max-[10rem]:px-1.5"
     >
       {#snippet leading()}
         <Icon icon={Settings} size={13} strokeWidth={2} class="opacity-80 shrink-0" />
       {/snippet}
       {#snippet children()}
-        <!-- The row cannot hold both labels on a narrow sidebar, so Settings
-             keeps its icon and gives its label up to the Update button. -->
-        <span data-testid="sidebar-settings-label" class={updatePending ? '@max-[15rem]:hidden' : ''}>Settings</span>
+        <!-- The row cannot hold every label on a narrow or zoomed sidebar, so
+             Settings keeps its icon and gives its label up first. -->
+        <span data-testid="sidebar-settings-label" class="min-w-0 truncate {updatePending || viewOnly ? '@max-[15rem]:hidden' : '@max-[10rem]:hidden'}">Settings</span>
       {/snippet}
     </Button>
     {#if updatePending}
@@ -86,7 +86,7 @@
     {/if}
     {#if viewOnly}
       <span
-        class="shrink-0 rounded-[var(--radius-field)] border border-border-subtle px-1.5 py-0.5 text-[0.625rem] font-medium uppercase tracking-[0.12em] text-fg-subtle"
+        class="min-w-0 truncate rounded-[var(--radius-field)] border border-border-subtle px-1.5 py-0.5 text-[0.625rem] font-medium uppercase tracking-[0.12em] text-fg-subtle"
         data-testid="view-only-indicator"
         title="This device was paired with read-only access."
       >View only</span>

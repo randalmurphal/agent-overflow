@@ -70,9 +70,9 @@
         <button
           type="button"
           onclick={() => toggleSidebarSection('assistants')}
-          class="flex items-center text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-fg-subtle select-none hover:text-fg compact:min-h-9 focus-visible:outline-accent"
+          class="min-w-0 max-w-full flex items-center text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-fg-subtle select-none hover:text-fg compact:min-h-9 focus-visible:outline-accent"
         >
-          Assistants
+          <span class="truncate">Assistants</span>
         </button>
       </h2>
       {#if rollup}

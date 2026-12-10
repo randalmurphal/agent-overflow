@@ -19,7 +19,9 @@ import { wireDiffReviewComments } from './diffReviewComments.svelte';
 import { wireEditors } from './editors.svelte';
 import { wireForgeFacts } from './forgeFacts.svelte';
 import { wireLiveCodeSpans } from './liveCodeSpans.svelte';
+import { wirePaneDensity } from './paneDensity.svelte';
 import { wirePaneFind } from './paneFind.svelte';
+import { wirePaneLayout } from './paneLayout.svelte';
 import { wirePanes } from './panes.svelte';
 import { wireProjects } from './projects.svelte';
 import { wireProposedPlans } from './proposedPlans.svelte';
@@ -57,7 +59,9 @@ const APP_STORE_WIRING: readonly (() => () => void)[] = [
   wireEditors,
   wireForgeFacts,
   wireLiveCodeSpans,
+  wirePaneDensity,
   wirePaneFind,
+  wirePaneLayout,
   wirePanes,
   wireProjects,
   wireProposedPlans,

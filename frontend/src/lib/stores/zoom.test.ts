@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { applyFontScale, installZoomKeybindings } from './zoom';
+import {
+  BODY_TEXT_PX,
+  MAX_FONT_SIZE,
+  MIN_FONT_SIZE,
+  applyFontScale,
+  installZoomKeybindings,
+} from './zoom';
 import { getSettings, updateSetting } from './settings.svelte';
 
 vi.mock('./settings.svelte', () => ({
@@ -81,7 +87,25 @@ describe('installZoomKeybindings', () => {
     const reset = new KeyboardEvent('keydown', { key: '0', ctrlKey: true, cancelable: true });
     window.dispatchEvent(reset);
     expect(reset.defaultPrevented).toBe(true);
-    expect(updateSetting).toHaveBeenNthCalledWith(3, 'fontSize', 13);
+    expect(updateSetting).toHaveBeenNthCalledWith(3, 'fontSize', BODY_TEXT_PX);
     expect(updateSetting).toHaveBeenCalledTimes(3);
+  });
+
+  it('steps down to MIN_FONT_SIZE and up to MAX_FONT_SIZE without crossing the bounds', () => {
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MIN_FONT_SIZE + 1 } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenNthCalledWith(1, 'fontSize', MIN_FONT_SIZE);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MIN_FONT_SIZE } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '-', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenCalledTimes(1);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MAX_FONT_SIZE - 1 } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenNthCalledWith(2, 'fontSize', MAX_FONT_SIZE);
+
+    vi.mocked(getSettings).mockReturnValue({ fontSize: MAX_FONT_SIZE } as ReturnType<typeof getSettings>);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: '=', ctrlKey: true, cancelable: true }));
+    expect(updateSetting).toHaveBeenCalledTimes(2);
   });
 });

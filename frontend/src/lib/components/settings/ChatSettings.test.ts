@@ -3,6 +3,11 @@ import { render, fireEvent } from '@testing-library/svelte';
 import ChatSettings from './ChatSettings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
+import {
+  CUSTOM_MIN_PANE_WIDTH_MIN_PX,
+  getMinPaneWidth,
+  isCustomMinPaneWidthActive,
+} from '../../stores/paneDensity.svelte';
 import type { Settings } from '../../types/settings';
 import { makeSettings } from '../../../test/helpers/settings';
 
@@ -57,6 +62,32 @@ describe('<ChatSettings> — Pane density', () => {
     const mock = getBindingMock('UpdateSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ paneDensity: 'spacious' });
+  });
+
+  it('activates custom min-width in frontend storage, clamps invalid input, and exits cleanly back to a preset', async () => {
+    const { getByTestId, queryByTestId } = render(ChatSettings);
+    expect(queryByTestId('pane-density-custom-width')).toBeNull();
+
+    const customRadio = getByTestId('pane-density-option-custom').querySelector('input[type="radio"]') as HTMLInputElement;
+    await fireEvent.click(customRadio);
+    expect(isCustomMinPaneWidthActive()).toBe(true);
+    expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
+
+    const widthInput = getByTestId('pane-density-custom-width') as HTMLInputElement;
+    widthInput.value = '480';
+    await fireEvent.change(widthInput);
+    expect(getMinPaneWidth()).toBe(480);
+
+    // Out-of-range values snap both the store and the rendered field.
+    widthInput.value = '100';
+    await fireEvent.change(widthInput);
+    expect(getMinPaneWidth()).toBe(CUSTOM_MIN_PANE_WIDTH_MIN_PX);
+    expect(widthInput.value).toBe(String(CUSTOM_MIN_PANE_WIDTH_MIN_PX));
+
+    const compactRadio = getByTestId('pane-density-option-compact').querySelector('input[type="radio"]') as HTMLInputElement;
+    await fireEvent.click(compactRadio);
+    expect(isCustomMinPaneWidthActive()).toBe(false);
+    expect(getMinPaneWidth()).toBe(560);
   });
 });
 
