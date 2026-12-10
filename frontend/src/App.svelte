@@ -428,9 +428,10 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   // nothing. The document's own focus and visibility edges are the module's
   // (installScreenPresence below), not this effect's.
   //
-  // Read for ONE decision on the backend: whether an OS notification is
-  // RAISED. It changes nothing about what this client is sent or renders, and
-  // nothing else in the app may read it.
+  // The frame is read for ONE decision on the backend: whether an OS
+  // notification is RAISED. It changes nothing about what this client is sent
+  // or renders. The read mark asks the module (isFocusedPaneAttended), never
+  // the frame.
   $effect(() => {
     refreshScreenPresence();
   });

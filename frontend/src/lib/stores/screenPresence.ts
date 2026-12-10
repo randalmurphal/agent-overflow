@@ -1,18 +1,21 @@
 // Tells every attached backend whether THIS screen is being looked at, and
 // which threads it is showing (transport/frames.ts ClientPresenceFrame).
 //
-// ONE DECISION, TWO READERS OF IT. The facts exist for exactly one question —
-// whether to RAISE an OS notification that was about to be raised, "no toast
-// about a turn you watched finish". The BACKEND asks it of the machine's own
-// screen (internal/app/app_notifications.go screenIsAlreadyLooking), which is
-// what the frame reports; a remote browser asks the same question of ITSELF,
+// TWO DECISIONS, AND NOTHING ELSE. The first is whether to RAISE an OS
+// notification that was about to be raised, "no toast about a turn you
+// watched finish". The BACKEND asks it of the machine's own screen
+// (internal/app/app_notifications.go screenIsAlreadyLooking), which is what
+// the frame reports; a remote browser asks the same question of ITSELF,
 // because the host cannot answer for a screen in another room
 // (./browserNotificationPresenter.svelte.ts, through currentScreenPresence
-// below). Neither ever changes what this client is sent, what any surface
-// renders, or what work the backend does. Off-view work shedding is a
-// rejected design in this codebase; the alternative to a toast is no toast,
-// not a stale pane. Nothing else in the app may read this module, and nothing
-// here may be wired into rendering, subscription, or fetching.
+// below). The second is whether the focused pane's thread is READ
+// (isFocusedPaneAttended, which components/chat/ChatView.svelte gates on):
+// news is seen only while somebody is looking. Neither changes what this
+// client is sent, what any surface renders, or what work the backend does.
+// Off-view work shedding is a rejected design in this codebase; the
+// alternative to a toast is no toast, not a stale pane. Nothing else in the
+// app may read this module, and nothing here may be wired into rendering,
+// subscription, or fetching.
 //
 // THE OPPOSITE RULE TO ./watchedThreads.ts, deliberately, and they must not
 // be confused. That one is EXISTENCE and never visibility, because a pane
@@ -27,13 +30,31 @@
 // trade in both directions. Compact is exact, because the strip is one pane
 // wide there: the revealed pane is the focused one.
 //
-// Rune-free and a leaf, like ./watchedThreads.ts: it reads the pane and
-// layout accessors and hands the answer to transport/backends.ts, which owns
-// "every attached backend, and every one attached afterwards".
+// A leaf, like ./watchedThreads.ts: it reads the pane and layout accessors
+// and hands the answer to transport/backends.ts, which owns "every attached
+// backend, and every one attached afterwards". Its one rune is the attended
+// cell below, which the read mark tracks.
 import { setPresenceEverywhere } from '../transport/backends';
 import { getCompactScreen, isCompactLayout } from './layoutMode.svelte';
 import { getFocusedPaneOrNull, openThreadIds } from './panes.svelte';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
+import { browserLock } from './browserLock.svelte';
+
+const store = createStore();
+
+// The page is visible and its window is in front. A hidden document is
+// another tab or a minimized window; `hasFocus` answers false for a visible
+// window behind another app.
+function documentAttended(): boolean {
+  return typeof document !== 'undefined' && !document.hidden && document.hasFocus();
+}
+// The last sample, written on every focus, blur and visibility edge. Readers
+// answer from a fresh sample; this cell is what wakes them on an edge.
+const attended = store.raw(documentAttended);
+function resampleAttended(): void {
+  attended.current = documentAttended();
+}
 
 export interface ScreenPresence {
   focused: boolean;
@@ -66,9 +87,29 @@ function composePresence(): ScreenPresence {
   // keep claiming its panes are on screen.
   if (document.hidden) return { focused: false, threads: [] };
   // Focus is the app being in front, which is what "quiet while I am already
-  // looking" means. `hasFocus` answers false for a visible window sitting
-  // behind another app, which is exactly the case the second rule is for.
-  return { focused: document.hasFocus(), threads };
+  // looking" means. A visible window sitting behind another app keeps its
+  // panes but is not focused, which is exactly the case the second rule is for.
+  return { focused: documentAttended(), threads };
+}
+
+/**
+ * Whether the person can see this screen's focused pane right now: the page
+ * is visible, its window is in front, the browser lock's cover is down, and
+ * under the compact layout the thread screen is showing rather than the
+ * list. The read mark (components/chat/ChatView.svelte) gates on it, so a
+ * thread's completion, flag, failure or interruption stays unread while
+ * nobody is looking, and is read when they come back. Reactive.
+ *
+ * The document is sampled on every call, so a platform that misses a blur
+ * cannot mark a thread read while the person is away. A sample that
+ * disagrees with the cell means an edge was missed; correcting the cell
+ * wakes the readers as the edge would have.
+ */
+export function isFocusedPaneAttended(): boolean {
+  const now = documentAttended();
+  if (attended.current !== now) queueMicrotask(resampleAttended);
+  if (!now || browserLock.locked) return false;
+  return !isCompactLayout() || getCompactScreen() === 'thread';
 }
 
 /**
@@ -117,10 +158,13 @@ export function installScreenPresence(): () => void {
     return () => {};
   }
   const life = createLifetime();
-  const onChange = (): void => refreshScreenPresence();
+  const onChange = (): void => {
+    resampleAttended();
+    refreshScreenPresence();
+  };
   life.listen(window, 'focus', onChange);
   life.listen(window, 'blur', onChange);
   life.listen(document, 'visibilitychange', onChange);
-  refreshScreenPresence();
+  onChange();
   return life.dispose;
 }

@@ -1952,8 +1952,9 @@ does for new activity; kind `none` clears them (`ClearThreadAttention`).
 The flag is pending while `attention_at` is past the read marker, or
 while the thread has no read marker. Reading the thread clears it
 because `attention_at` is one of the read targets
-(`threadReadTargetColumns`); the columns stay as the thread's last flag,
-so Mark Unread shows it again.
+(`threadReadTargetColumns`); what marks a thread read is in
+[Sidebar, threads, drafts](../decisions.md#sidebar-threads-drafts). The
+columns stay as the thread's last flag, so Mark Unread shows it again.
 
 A pending flag reads as unread: the title is bold, the status dot and
 ring take the kind's colour (decision info, review accent, problem

@@ -228,8 +228,10 @@ thread or a surface's scopes change.
 `screenPresence.ts` reports focus and visible panes only so the backend can
 suppress redundant OS notifications, and `currentScreenPresence` answers the
 same two facts to `browserNotificationPresenter.svelte.ts`, which runs that
-decision locally for a screen the host cannot judge. Do not use presence to
-govern subscriptions, delivery, fetching, rendering, or other work.
+decision locally for a screen the host cannot judge. The pane's read mark
+gates on its `isFocusedPaneAttended`, so it marks a thread read only while
+the person can see it. Do not use presence to govern subscriptions, delivery, fetching,
+rendering, or other work.
 
 Every screen presents its own notifications. A page that is not loopback-served
 and not the native shell runs `notifications/gate.ts` against its own settings
