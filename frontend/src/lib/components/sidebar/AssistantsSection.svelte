@@ -65,25 +65,27 @@
 <section aria-label="Assistants" data-testid="sidebar-assistants-section" class="flex flex-col">
   <header class="flex items-center gap-1 px-3 pt-2 pb-1.5">
     <SidebarSectionToggle section="assistants" label="Assistants" {shown} />
-    {#if rollup}
-      <span
-        class="w-1.5 h-1.5 rounded-full shrink-0 {rollup.pill.dotClass} {rollup.pill.pulse ? 'animate-pulse' : ''}"
-        role="status"
-        aria-label={rollup.pill.label}
-        title={rollup.pill.label}
-        data-testid="sidebar-assistants-status-dot"
-        data-status={rollup.liveStatus}
-      ></span>
-    {/if}
-    <h2 class="min-w-0 flex-1">
-      <button
-        type="button"
-        onclick={() => toggleSidebarSection('assistants')}
-        class="flex items-center text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-fg-subtle select-none hover:text-fg compact:min-h-9 focus-visible:outline-accent"
-      >
-        Assistants
-      </button>
-    </h2>
+    <div class="flex min-w-0 flex-1 items-center gap-1.5">
+      <h2 class="min-w-0">
+        <button
+          type="button"
+          onclick={() => toggleSidebarSection('assistants')}
+          class="flex items-center text-[0.6875rem] font-medium uppercase tracking-[0.18em] text-fg-subtle select-none hover:text-fg compact:min-h-9 focus-visible:outline-accent"
+        >
+          Assistants
+        </button>
+      </h2>
+      {#if rollup}
+        <span
+          class="w-1.5 h-1.5 rounded-full shrink-0 {rollup.pill.dotClass} {rollup.pill.pulse ? 'animate-pulse' : ''}"
+          role="status"
+          aria-label={rollup.pill.label}
+          title={rollup.pill.label}
+          data-testid="sidebar-assistants-status-dot"
+          data-status={rollup.liveStatus}
+        ></span>
+      {/if}
+    </div>
     <IconButton
       label="New Assistant"
       title={grantBlockedTitle(createGrant) ?? (createOff ? assistantsOffOn(selectedBackend()) : undefined)}

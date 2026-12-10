@@ -255,6 +255,8 @@ describe('ProjectsSection assistants and projects', () => {
     await tick();
     expect(dot()).toHaveAttribute('aria-label', 'Needs your decision: Pick a release');
     expect(dot()).toHaveClass('bg-info');
+    // The status is announced on its own, not as part of the heading.
+    expect(view.getByRole('heading', { name: 'Assistants' })).not.toContainElement(dot());
 
     projectTurnStarted('agent', 'turn:agent', 0, 0);
     await tick();
