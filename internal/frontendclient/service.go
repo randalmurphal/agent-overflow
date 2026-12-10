@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"time"
 
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/appupdate"
@@ -41,6 +42,7 @@ type service struct {
 	highlight     *highlightapp.Service
 	updater       *appupdate.Service
 	errors        *uitrace.Tracer
+	uiTrace       *uitrace.Tracer
 	ssh           *sshsetup.Manager
 	// forge is the forge API transport the SSH install's GitLab release
 	// feed reads through, as the desktop's does. Nothing dials until a
@@ -79,6 +81,14 @@ func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, comp
 	}
 	if s.errors, err = uitrace.NewErrors(cfg.ConfigDir); err != nil {
 		return nil, err
+	}
+	if s.uiTrace, err = uitrace.New(cfg.ConfigDir); err != nil {
+		return nil, err
+	}
+	// The controller has no host retention setting, so prune stale bookmarks
+	// once at boot using the product default (30 days).
+	if _, err := uitrace.PruneBookmarksOlderThan(cfg.ConfigDir, time.Now().AddDate(0, 0, -30)); err != nil {
+		log.Printf("frontend client: prune ui trace bookmarks: %v", err)
 	}
 	// Failed seeding is retained by the services and returned with their file
 	// warnings; a read-only configuration does not prevent opening the frontend.
@@ -263,9 +273,15 @@ func (s *service) CancelSSHConnection(_ context.Context, id string) error {
 func (s *service) StartSSHComputer(ctx context.Context, request sshsetup.Request) error {
 	return s.ssh.Start(ctx, request)
 }
+func (s *service) ListSSHConfigHosts(ctx context.Context) ([]string, error) {
+	return sshsetup.ConfigHostsFor(ctx, s.cfg.SSHConfigIsolated, s.cfg.SSHConfigHome)
+}
 
 func (s *service) Version() string { return s.cfg.Version }
 
+func (s *service) GetUpdaterStatus() (appupdate.UpdaterStatus, error) {
+	return s.updater.Status(), nil
+}
 func (s *service) CheckForUpdate() (appupdate.UpdateAvailability, error) {
 	return s.updater.CheckForUpdate()
 }
@@ -276,8 +292,10 @@ func (s *service) ListReleases() ([]appupdate.ReleaseSummary, error) {
 	}
 	return rows, err
 }
-func (s *service) DownloadUpdate(tag string) error { return s.updater.DownloadUpdate(tag) }
-func (s *service) RestartToUpdate() error          { return s.updater.RestartToUpdate(nil) }
+func (s *service) DownloadUpdate(tag string) error                 { return s.updater.DownloadUpdate(tag) }
+func (s *service) RestartToUpdate() error                          { return s.updater.RestartToUpdate(nil) }
+func (s *service) CancelRestartToUpdate() error                    { return nil }
+func (s *service) RequestWebviewMemoryTrim(_ bool) (string, error) { return "unsupported", nil }
 
 // No backend layout exists to migrate. Subsequent layout writes stay in this
 // frontend's storage, just as they do in the ordinary desktop and phone.
@@ -357,6 +375,12 @@ func (s *service) HighlightCode(req highlightapp.CodeRequest) (highlightapp.Resu
 }
 func (s *service) HighlightPatch(req highlightapp.PatchRequest) (highlightapp.Result, error) {
 	return s.highlight.Patch(req.Path, req.Patch)
+}
+func (s *service) AppendUIRenderTraceBatch(lines []string) (string, error) {
+	return s.uiTrace.Append(lines)
+}
+func (s *service) BookmarkUIRenderTrace() (string, error) {
+	return s.uiTrace.Bookmark(time.Now())
 }
 func (s *service) ReportFrontendErrorBatch(lines []string) (string, error) {
 	return s.errors.Append(lines)

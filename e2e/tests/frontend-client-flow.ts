@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { launchHarness, type HarnessApp } from '../src/harness.js';
 import { headlessPairing } from './headless-pairing-helpers.js';
-import { launchFrontendClient } from './frontend-client-helpers.js';
+import { launchFrontendClient, watchControllerSocket } from './frontend-client-helpers.js';
 import { screenshot } from '../src/screenshot.js';
+
+const LIST_SSH_CONFIG_HOSTS_METHOD_ID = 3545362942;
 
 export function frontendClientFlow(): void {
   test('a new standalone frontend opens its local settings before any computer is paired', async ({ page }) => {
@@ -17,6 +19,7 @@ export function frontendClientFlow(): void {
     page.on('pageerror', (error) => errors.push(error.message));
     try {
       frontend = await launchFrontendClient(join(root, 'profiles'), join(root, 'frontend'), '');
+      const controller = watchControllerSocket(page, frontend.origin);
       await frontend.open(page);
       await page.getByRole('button', { name: 'Settings', exact: true }).click();
       await page.getByRole('tab', { name: 'Theme', exact: true }).click();
@@ -28,6 +31,16 @@ export function frontendClientFlow(): void {
       await expect(page.getByTestId('attached-system')).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ })).toBeVisible();
       await expect(page.getByTestId('transport-status-banner')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Add computer', exact: true }).click();
+      const sshHostsReply = controller.waitForReply('ListSSHConfigHosts', LIST_SSH_CONFIG_HOSTS_METHOD_ID);
+      await page.getByRole('button', { name: /Server over SSH/i }).click();
+      const sshDialog = page.getByRole('dialog', { name: 'Connect over SSH' });
+      await expect(sshDialog).toBeVisible();
+      expect(await sshHostsReply).toEqual({ result: [], error: undefined });
+      await expect(sshDialog.getByTestId('ssh-config-hosts-error')).toHaveCount(0);
+      await sshDialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(sshDialog).toHaveCount(0);
+      expect(controller.methodNotFound).toEqual([]);
       expect(errors).toEqual([]);
     } finally {
       try { await page.close(); await frontend?.close(); }
@@ -70,6 +83,7 @@ export function frontendClientFlow(): void {
         await desktop.close(); desktop = undefined;
         const config = join(root, 'frontend');
         frontend = await launchFrontendClient(profiles, config, firstID);
+        const controller = watchControllerSocket(page, frontend.origin);
         await frontend.open(page);
         // A representative can change while the same repository's two
         // memberships hydrate. Let the outgoing sidebar row finish its exit.
@@ -122,6 +136,7 @@ export function frontendClientFlow(): void {
         await expect(page.getByTestId('thread-row-title').filter({ hasText: 'Second computer conversation' })).toHaveCount(1);
         await page.getByTestId('thread-row-title').filter({ hasText: 'Second computer conversation' }).click();
         await expect(page.getByText('Second host is ready.', { exact: true })).toBeVisible();
+        expect(controller.methodNotFound).toEqual([]);
         expect(errors).toEqual([]);
       } finally {
         try { await page.close(); await frontend?.close(); await second?.close(); await first?.close(); await desktop?.close(); }
