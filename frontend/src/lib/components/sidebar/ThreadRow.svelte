@@ -17,6 +17,7 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { getThreadById, getThreadLiveActivityAt } from '../../stores/threads.svelte';
   import {
+    hasMultipleBackends,
     threadMachineUnreachableSettled,
     unreachableThreadMachineName,
   } from '../../stores/attachedBackends.svelte';
@@ -195,6 +196,29 @@
   let rowEl: HTMLDivElement | undefined = $state(undefined);
   let ctxOpen = $state(false);
   let ctxMounted = $state(false);
+  // Tracks whether focus inside `.group/thread-row` is keyboard `:focus-visible`,
+  // driving `data-row-focus-visible` so hover/keyboard action reveal never needs
+  // relational `:has(:focus-visible)` selectors in global CSS.
+  let rowFocusVisible = $state(false);
+
+  function isElementFocusVisible(target: EventTarget | null): boolean {
+    if (!(target instanceof Element)) return false;
+    try {
+      return target.matches(':focus-visible');
+    } catch {
+      return false;
+    }
+  }
+
+  function handleRowFocusIn(e: FocusEvent): void {
+    rowFocusVisible = isElementFocusVisible(e.target);
+  }
+
+  function handleRowFocusOut(e: FocusEvent): void {
+    if (!rowEl?.contains(e.relatedTarget as Node | null)) {
+      rowFocusVisible = false;
+    }
+  }
 
   /**
    * The row's one activation, from a click or from Enter or Space: the
@@ -410,6 +434,13 @@
   );
   const WORKTREE_META_OFFSET_PX = 14;
   let worktreeIndentPx = $derived(rowPaddingLeftPx + WORKTREE_META_OFFSET_PX);
+  let hasWorkerBadges = $derived(workers.needYou > 0 || workers.open + workers.background > 0);
+  let hasSublabel = $derived(
+    Boolean(thread.worktreePath) || hasMultipleBackends() || Boolean(thread.ticketLink),
+  );
+  let hasBottomLines = $derived(
+    Boolean(editing && renameError) || (!editing && (Boolean(attention) || isAgent || hasSublabel)),
+  );
 </script>
 
 <!--
@@ -462,6 +493,8 @@
     onkeydown={handleRowKeydown}
     onkeyup={(e) => { if (!editing) rowKeys.keyup(e); }}
     onblur={rowKeys.blur}
+    onfocusin={handleRowFocusIn}
+    onfocusout={handleRowFocusOut}
     role="button"
     tabindex={0}
     aria-pressed={selected}
@@ -475,6 +508,7 @@
     data-sidebar-agent={isAgent ? '' : undefined}
     data-effective-status={liveStatus}
     data-machine-unreachable={machineUnreachable || undefined}
+    data-row-focus-visible={rowFocusVisible ? '' : undefined}
   >
   <!--
     Leading pin slot. Absolutely positioned inside the row's reserved
@@ -483,8 +517,8 @@
     contributing a flex gap of its own. The wrapper is non-interactive;
     the button inside opts back in to pointer events when visible.
   -->
-  {#if isAgent}
-    <div class="absolute inset-y-0 flex items-center justify-center w-6 pointer-events-none" style="left: {pinSlotLeftPx}px">
+  <div class="absolute inset-y-0 flex items-center justify-center w-6 pointer-events-none" style="left: {pinSlotLeftPx}px">
+    {#if isAgent}
       <span
         class="inline-flex items-center text-accent"
         aria-label="Standing agent"
@@ -494,9 +528,7 @@
       >
         <Icon icon={UserRound} size={11} strokeWidth={1.75} />
       </span>
-    </div>
-  {:else}
-    <div class="absolute inset-y-0 flex items-center justify-center w-6 pointer-events-none" style="left: {pinSlotLeftPx}px">
+    {:else}
       <ThreadRowPinButton
         {isPinned}
         pinGroup={thread.pinGroup}
@@ -507,8 +539,8 @@
           thread.pinGroup === PIN_GROUP_BACK ? PIN_GROUP_FRONT : PIN_GROUP_BACK,
         )}
       />
-    </div>
-  {/if}
+    {/if}
+  </div>
 
   {#if pill}
     <span
@@ -575,46 +607,52 @@
     >
       {rowTitle}
     </span>
-    <CountBadge
-      count={workers.needYou}
-      tone="warning"
-      title={`${countNoun(workers.needYou, 'worker')} waiting on you`}
-      testId="thread-row-workers-need-you"
-    />
-    {#if workers.open + workers.background > 0}
-      {@const totalActivity = workers.open + workers.background}
-      {@const activityTitle = workers.open > 0 && workers.background > 0
-        ? `${countNoun(workers.open, 'open worker')} · ${countNoun(workers.background, 'background item')}`
-        : workers.open > 0
-          ? countNoun(workers.open, 'open worker')
-          : countNoun(workers.background, 'background item')}
-      <span
-        class="-ml-0.5 mr-1 shrink-0 min-w-5 text-right text-[0.625rem] tabular-nums text-fg-hint"
-        title={activityTitle}
-        data-testid="thread-row-workers"
-      >
-        {totalActivity}
-      </span>
+    {#if hasWorkerBadges}
+      {#if workers.needYou > 0}
+        <CountBadge
+          count={workers.needYou}
+          tone="warning"
+          title={`${countNoun(workers.needYou, 'worker')} waiting on you`}
+          testId="thread-row-workers-need-you"
+        />
+      {/if}
+      {#if workers.open + workers.background > 0}
+        {@const totalActivity = workers.open + workers.background}
+        {@const activityTitle = workers.open > 0 && workers.background > 0
+          ? `${countNoun(workers.open, 'open worker')} · ${countNoun(workers.background, 'background item')}`
+          : workers.open > 0
+            ? countNoun(workers.open, 'open worker')
+            : countNoun(workers.background, 'background item')}
+        <span
+          class="-ml-0.5 mr-1 shrink-0 min-w-5 text-right text-[0.625rem] tabular-nums text-fg-hint"
+          title={activityTitle}
+          data-testid="thread-row-workers"
+        >
+          {totalActivity}
+        </span>
+      {/if}
     {/if}
 
     <div class="flex items-center gap-1 shrink-0 -ml-0.5" data-testid="thread-row-trailing">
-      {#if isAgent}
-        <!-- New Thread, Same Assistant: on hover, and at rest under the
-             compact layout, which has no hover. -->
-        <button
-          type="button"
-          onclick={(e) => { e.stopPropagation(); void nextAssistantThreadAction(ctx()); }}
-          disabled={nextThreadGrant !== 'granted'}
-          aria-label="New Thread, Same Assistant"
-          title={grantBlockedTitle(nextThreadGrant) ?? 'New Thread, Same Assistant'}
-          data-testid="thread-row-next-thread"
-          class="flex items-center justify-center h-5 w-5 compact:h-9 compact:w-9 rounded-[var(--radius-field)] shrink-0 cursor-pointer text-fg-subtle hover:text-fg hover:bg-surface-2/40 opacity-0 pointer-events-none transition-opacity duration-150 group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto compact:opacity-100 compact:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
-        >
-          <Icon icon={SquarePen} size={12} strokeWidth={2} class="opacity-90" />
-        </button>
-      {/if}
-      {#if thread.forkedFromThreadId}
-        <ThreadRowForkAffordance {forkParent} onJumpToParent={handleJumpToParent} />
+      {#if isAgent || thread.forkedFromThreadId}
+        {#if isAgent}
+          <!-- New Thread, Same Assistant: on hover, and at rest under the
+               compact layout, which has no hover. -->
+          <button
+            type="button"
+            onclick={(e) => { e.stopPropagation(); void nextAssistantThreadAction(ctx()); }}
+            disabled={nextThreadGrant !== 'granted'}
+            aria-label="New Thread, Same Assistant"
+            title={grantBlockedTitle(nextThreadGrant) ?? 'New Thread, Same Assistant'}
+            data-testid="thread-row-next-thread"
+            class="flex items-center justify-center h-5 w-5 compact:h-9 compact:w-9 rounded-[var(--radius-field)] shrink-0 cursor-pointer text-fg-subtle hover:text-fg hover:bg-surface-2/40 opacity-0 pointer-events-none transition-opacity duration-150 group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-data-[row-focus-visible]/thread-row:opacity-100 group-data-[row-focus-visible]/thread-row:pointer-events-auto compact:opacity-100 compact:pointer-events-auto focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40"
+          >
+            <Icon icon={SquarePen} size={12} strokeWidth={2} class="opacity-90" />
+          </button>
+        {/if}
+        {#if thread.forkedFromThreadId}
+          <ThreadRowForkAffordance {forkParent} onJumpToParent={handleJumpToParent} />
+        {/if}
       {/if}
       {#if showProviderIcon}
         <span
@@ -632,9 +670,10 @@
         time label fades out and the action button (archive or delete)
         fades in on hover / keyboard focus. Both live in `relative` so the
         button can absolute-position over the time without pushing layout.
-        The keyboard reveal keys off `group-has-[:focus-visible]/thread-row`
-        (a focus-VISIBLE descendant) rather than `:focus-within`, so a mouse
-        click on the tabindex=0 row doesn't leave the action stuck visible.
+        The keyboard reveal keys off `group-data-[row-focus-visible]/thread-row`
+        (stamped from `:focus-visible` on focusin) rather than `:focus-within`
+        or `:has()`, so a mouse click on the tabindex=0 row doesn't leave the
+        action stuck visible and Blink registers no relational `:has()` rule.
       -->
       <div class="relative shrink-0 flex items-center justify-end min-w-5">
         {#if jumpShortcut}
@@ -652,7 +691,7 @@
           </span>
         {:else}
           <span
-            class="text-[0.625rem] tabular-nums text-fg-hint transition-opacity duration-150 pointer-events-none group-hover/thread-item:opacity-0 group-has-[:focus-visible]/thread-row:opacity-0"
+            class="text-[0.625rem] tabular-nums text-fg-hint transition-opacity duration-150 pointer-events-none group-hover/thread-item:opacity-0 group-data-[row-focus-visible]/thread-row:opacity-0"
             data-testid="thread-row-time"
           >
             {timeLabel}
@@ -663,7 +702,7 @@
             over the ctrl+# pill on the hovered row.
           -->
           <div
-            class="absolute inset-y-0 right-0 flex items-center opacity-0 pointer-events-none transition-opacity duration-150 group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto"
+            class="absolute inset-y-0 right-0 flex items-center opacity-0 pointer-events-none transition-opacity duration-150 group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-data-[row-focus-visible]/thread-row:opacity-100 group-data-[row-focus-visible]/thread-row:pointer-events-auto"
           >
             <ThreadRowActions
               onArchive={isTerminal ? undefined : handleArchive}
@@ -674,75 +713,81 @@
         {/if}
       </div>
     </div>
-    <SidebarRowMenuButton label="Thread actions" testId="thread-row-menu" onOpen={handleContextMenu} />
+    {#if compact}
+      <SidebarRowMenuButton label="Thread actions" testId="thread-row-menu" onOpen={handleContextMenu} />
+    {/if}
   {/if}
   </div>
 
-  {#if editing && renameError}
-    <p role="alert" class="px-2 pb-1 text-[0.625rem] text-error" style="padding-left: {worktreeIndentPx}px" data-testid="thread-row-rename-error">{renameError}</p>
-  {:else}
-    <!-- The lines under the row: the first tucks under the row's own
-         bottom padding, and each later one under the line above it, so
-         any of them may be absent. -->
-    <div class="thread-row-lines" data-testid="thread-row-lines">
-      {#if attention && !editing}
-        <ThreadAttentionLine {attention} indentPx={worktreeIndentPx} />
-      {/if}
-      {#if isAgent}
-        <!-- An assistant's lines start under its title: its glyph sits in
-             the pin column, so nothing stands before the title to clear. -->
-        <AgentStateLine threadId={thread.id} indentPx={rowPaddingLeftPx} />
-        {#if agentProjects != null}
-          <div
-            class="thread-row-line relative flex h-3.5 items-center pr-1 text-[0.625rem] leading-none text-fg-hint"
-            style="padding-left: {rowPaddingLeftPx}px"
-            title={agentProjects}
-            data-testid="thread-row-agent-projects"
-          >
-            <span class="min-w-0 truncate">{agentProjects}</span>
-          </div>
+  {#if hasBottomLines}
+    {#if editing && renameError}
+      <p role="alert" class="px-2 pb-1 text-[0.625rem] text-error" style="padding-left: {worktreeIndentPx}px" data-testid="thread-row-rename-error">{renameError}</p>
+    {:else}
+      <!-- The lines under the row: the first tucks under the row's own
+           bottom padding, and each later one under the line above it, so
+           any of them may be absent. -->
+      <div class="thread-row-lines" data-testid="thread-row-lines">
+        {#if attention && !editing}
+          <ThreadAttentionLine {attention} indentPx={worktreeIndentPx} />
         {/if}
-      {:else if !editing}
-        <ThreadRowSublabel {thread} indentPx={worktreeIndentPx} />
-      {/if}
-    </div>
+        {#if isAgent}
+          <!-- An assistant's lines start under its title: its glyph sits in
+               the pin column, so nothing stands before the title to clear. -->
+          <AgentStateLine threadId={thread.id} indentPx={rowPaddingLeftPx} />
+          {#if agentProjects != null}
+            <div
+              class="thread-row-line relative flex h-3.5 items-center pr-1 text-[0.625rem] leading-none text-fg-hint"
+              style="padding-left: {rowPaddingLeftPx}px"
+              title={agentProjects}
+              data-testid="thread-row-agent-projects"
+            >
+              <span class="min-w-0 truncate">{agentProjects}</span>
+            </div>
+          {/if}
+        {:else if !editing && hasSublabel}
+          <ThreadRowSublabel {thread} indentPx={worktreeIndentPx} />
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>
 
-{#if ctxMounted}
-  <ThreadContextMenu
-    {thread}
-    {pane}
-    anchor={rowEl}
-    open={ctxOpen}
-    onClose={closeCtxMenu}
-    onRename={startRename}
-    {isActive}
-    {agentBound}
-  />
-{/if}
+{#if ctxMounted || showArchiveConfirm || showDeleteConfirm}
+  {#if ctxMounted}
+    <ThreadContextMenu
+      {thread}
+      {pane}
+      anchor={rowEl}
+      open={ctxOpen}
+      onClose={closeCtxMenu}
+      onRename={startRename}
+      {isActive}
+      {agentBound}
+    />
+  {/if}
 
-{#if showArchiveConfirm}
-  <ConfirmDialog
-    open={true}
-    title="Archive Thread"
-    description="This will hide the thread from the sidebar. Open Settings → Storage to find it later."
-    confirmLabel="Archive"
-    onConfirm={() => { showArchiveConfirm = false; void archiveThreadAction(ctx()); }}
-    onCancel={() => { showArchiveConfirm = false; }}
-  />
-{/if}
+  {#if showArchiveConfirm}
+    <ConfirmDialog
+      open={true}
+      title="Archive Thread"
+      description="This will hide the thread from the sidebar. Open Settings → Storage to find it later."
+      confirmLabel="Archive"
+      onConfirm={() => { showArchiveConfirm = false; void archiveThreadAction(ctx()); }}
+      onCancel={() => { showArchiveConfirm = false; }}
+    />
+  {/if}
 
-{#if showDeleteConfirm}
-  <ConfirmDialog
-    open={true}
-    title="Delete Terminal"
-    description="This will remove the terminal from the sidebar and close its shell. This cannot be undone."
-    confirmLabel="Delete"
-    destructive={true}
-    onConfirm={() => { showDeleteConfirm = false; void deleteThreadAction(ctx()); }}
-    onCancel={() => { showDeleteConfirm = false; }}
-  />
+  {#if showDeleteConfirm}
+    <ConfirmDialog
+      open={true}
+      title="Delete Terminal"
+      description="This will remove the terminal from the sidebar and close its shell. This cannot be undone."
+      confirmLabel="Delete"
+      destructive={true}
+      onConfirm={() => { showDeleteConfirm = false; void deleteThreadAction(ctx()); }}
+      onCancel={() => { showDeleteConfirm = false; }}
+    />
+  {/if}
 {/if}
 
 {/if}

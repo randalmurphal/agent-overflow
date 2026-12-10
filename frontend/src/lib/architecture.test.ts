@@ -438,6 +438,7 @@ const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'lib/components/primitives/OverlayShell.svelte|backdrop filter': { count: 1, reason: 'the open overlay scrim' },
   'lib/components/primitives/brand/ClaudeIcon.svelte|mask image': { count: 2, reason: 'the brand glyph mask, prefixed and unprefixed' },
   'lib/components/primitives/brand/OpenAIIcon.svelte|mask image': { count: 2, reason: 'the brand glyph mask, prefixed and unprefixed' },
+  'lib/components/primitives/lucideIconMask.ts|mask image': { count: 3, reason: 'the 10-16px sprite glyph mask builder (prefixed/unprefixed) and single-shot probe parser replacing 3-deep lucide component wrappers' },
   'lib/components/pulls/PullsListBody.svelte|sticky position': { count: 1, reason: 'the zero-height list header anchor' },
   'lib/components/shared/ToastItem.svelte|backdrop filter': { count: 1, reason: 'a shown toast, unmounted on dismiss' },
   'lib/components/workflows/WorkflowActionRow.svelte|sticky position': { count: 1, reason: 'the workflow action footer' },

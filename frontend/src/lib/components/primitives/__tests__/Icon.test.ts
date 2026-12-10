@@ -77,4 +77,20 @@ describe('<Icon>', () => {
     rerender({ icon: X });
     expect(container.querySelector('span.lucide-x')).not.toBeNull();
   });
+
+  it('probes each lucide component once and renders subsequent mounts directly without re-instantiating it', () => {
+    let calls = 0;
+    const SpyIcon = ((anchor: unknown, props: Record<string, unknown>) => {
+      calls += 1;
+      return (Search as unknown as (a: unknown, p: Record<string, unknown>) => unknown)(anchor, props);
+    }) as typeof Search;
+
+    for (let i = 0; i < 10; i += 1) {
+      const view = render(Icon, { props: { icon: SpyIcon, size: 12 + i } });
+      const span = view.container.querySelector('span.lucide-icon');
+      expect(span).not.toBeNull();
+      expect(span!.classList.contains('lucide-search')).toBe(true);
+    }
+    expect(calls).toBe(1);
+  });
 });

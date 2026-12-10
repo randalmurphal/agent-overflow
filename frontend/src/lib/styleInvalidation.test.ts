@@ -31,6 +31,9 @@
 
 import { describe, expect, it } from 'vitest';
 
+import threadRowSource from './components/sidebar/ThreadRow.svelte?raw';
+import threadRowPinButtonSource from './components/sidebar/ThreadRowPinButton.svelte?raw';
+
 const SHEETS = ['app.css', 'styles/tokens.css', 'styles/syntax.css'];
 const SHEET_SOURCES = import.meta.glob<string>(['../app.css', '../styles/tokens.css', '../styles/syntax.css'], { query: '?raw', import: 'default', eager: true });
 
@@ -208,5 +211,16 @@ describe('global stylesheets avoid universal invalidation sets', () => {
     expect(css).toContain('li.md-task-list-item');
     expect(css).toContain('.sd-paragraph-gap');
     expect(css).toContain('.run-map-node + .run-map-node');
+  });
+
+  it('avoids relational :has() utilities in high-frequency sidebar ThreadRow components', () => {
+    const stripComments = (src: string) =>
+      src.replace(/<!--[\s\S]*?-->/g, '').replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '');
+    const rowCode = stripComments(threadRowSource);
+    const pinCode = stripComments(threadRowPinButtonSource);
+    expect(rowCode).not.toContain('group-has-[');
+    expect(rowCode).not.toContain(':has(');
+    expect(pinCode).not.toContain('group-has-[');
+    expect(pinCode).not.toContain(':has(');
   });
 });

@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import {
   AMBIENT_SLOT_MS,
   glowTAt,
+  registerAmbientGlowExcludedRoot,
   startAmbientTicker,
 } from './ambientTicker';
 
@@ -275,6 +276,106 @@ describe('startAmbientTicker', () => {
       stop();
     } finally {
       delete (document as { hidden?: boolean }).hidden;
+    }
+  });
+
+  it('skips observing excluded high-churn subtrees while still waking for siblings and new subtrees', async () => {
+    const app = addFixture('<div id="app"><aside id="sidebar"></aside><main id="pane"><div id="timeline"></div></main></div>');
+    const sidebar = app.querySelector('#sidebar') as HTMLElement;
+    const timeline = app.querySelector('#timeline') as HTMLElement;
+
+    // Spy on MutationObserver construction to prove callbacks do not fire for
+    // mutations inside the excluded timeline root.
+    const OriginalObserver = globalThis.MutationObserver;
+    let observerCallbackCalls = 0;
+    class CountingObserver extends OriginalObserver {
+      constructor(cb: MutationCallback) {
+        super((records, obs) => {
+          observerCallbackCalls += 1;
+          cb(records, obs);
+        });
+      }
+    }
+    vi.stubGlobal('MutationObserver', CountingObserver);
+
+    const unregister = registerAmbientGlowExcludedRoot(timeline);
+    try {
+      start();
+      vi.advanceTimersByTime(AMBIENT_SLOT_MS * 12);
+      expect(vi.getTimerCount()).toBe(0);
+      observerCallbackCalls = 0;
+
+      // Stream 50 DOM + class mutations inside the excluded timeline root.
+      for (let i = 0; i < 50; i += 1) {
+        const p = document.createElement('p');
+        p.className = `stream-row-${i}`;
+        p.textContent = `chunk ${i}`;
+        timeline.appendChild(p);
+        await Promise.resolve();
+      }
+      expect(observerCallbackCalls, 'excluded root streaming must not invoke MutationObserver callback').toBe(0);
+      expect(vi.getTimerCount()).toBe(0);
+
+      // A glow added to a dynamically inserted sibling subtree on the ancestor path must still wake.
+      const overlay = document.createElement('section');
+      app.appendChild(overlay);
+      await Promise.resolve();
+      const dynamicGlow = document.createElement('div');
+      overlay.appendChild(dynamicGlow);
+      await Promise.resolve();
+      dynamicGlow.className = 'status-glow-info';
+      await Promise.resolve();
+      expect(glowVar(dynamicGlow)).toBe(String(glowTAt(Date.now())));
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Remove glow, let ticker re-suspend, then wake from the sidebar sibling.
+      overlay.remove();
+      vi.advanceTimersByTime(AMBIENT_SLOT_MS * 12);
+      expect(vi.getTimerCount()).toBe(0);
+
+      const sidebarRow = document.createElement('div');
+      sidebarRow.className = 'status-glow-warning';
+      sidebar.appendChild(sidebarRow);
+      await Promise.resolve();
+      expect(glowVar(sidebarRow)).toBe(String(glowTAt(Date.now())));
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      unregister();
+    }
+  });
+
+  it('re-arms split observation when an excluded root registers while already suspended', async () => {
+    const app = addFixture('<div><div id="pane-a"></div><div id="pane-b"></div></div>');
+    const paneB = app.querySelector('#pane-b') as HTMLElement;
+
+    const OriginalObserver = globalThis.MutationObserver;
+    let observerCallbackCalls = 0;
+    class CountingObserver extends OriginalObserver {
+      constructor(cb: MutationCallback) {
+        super((records, obs) => {
+          observerCallbackCalls += 1;
+          cb(records, obs);
+        });
+      }
+    }
+    vi.stubGlobal('MutationObserver', CountingObserver);
+
+    start();
+    vi.advanceTimersByTime(AMBIENT_SLOT_MS * 12);
+    expect(vi.getTimerCount()).toBe(0);
+
+    const unregister = registerAmbientGlowExcludedRoot(paneB);
+    try {
+      observerCallbackCalls = 0;
+      for (let i = 0; i < 20; i += 1) {
+        const span = document.createElement('span');
+        span.className = `delta-${i}`;
+        paneB.appendChild(span);
+        await Promise.resolve();
+      }
+      expect(observerCallbackCalls).toBe(0);
+    } finally {
+      unregister();
     }
   });
 });

@@ -998,19 +998,17 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
   // plain mouse click focuses it and `:focus-within` left both affordances
   // stuck visible on the active row after the pointer left (reported on
   // terminal rows — which, unlike chat, don't hand focus off to a composer on
-  // open, so the row keeps focus). The correct trigger is
-  // `group-has-[:focus-visible]/thread-row`: a focus-VISIBLE descendant
-  // (keyboard Tab into an action), which a mouse click on the row never
-  // produces. happy-dom doesn't compute `:has()`/`:focus-visible` against
-  // Tailwind CSS (the stylesheet isn't loaded in unit tests), so this asserts
-  // the class contract — the same proxy the pin-placement tests above use.
+  // open, so the row keeps focus). The trigger is
+  // `group-data-[row-focus-visible]/thread-row`, stamped by ThreadRow from
+  // `:focus-visible` on focusin (avoiding relational `:has()` invalidation in
+  // global CSS while keeping mouse clicks from sticking the actions visible).
   beforeEach(async () => {
     await primeSettings();
     setBindingMock('ListThreads', async () => []);
     await loadSidebarCatalogs();
   });
 
-  it('reveals the unpinned pin on hover and keyboard focus-visible, never on focus-within', () => {
+  it('reveals the unpinned pin on hover and keyboard focus-visible, never on focus-within or :has()', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, { props: { thread: makeFixtureThread(), pane } });
     const pin = getByTestId('thread-row-pin');
@@ -1018,12 +1016,13 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
     expect(pin.getAttribute('aria-label')).toBe('Pin Thread');
     expect(pin.className).toContain('opacity-0');
     expect(pin.className).toContain('group-hover/thread-item:opacity-100');
-    expect(pin.className).toContain('group-has-[:focus-visible]/thread-row:opacity-100');
+    expect(pin.className).toContain('group-data-[row-focus-visible]/thread-row:opacity-100');
     // The mouse-click-sticks bug: focus-within must never be a reveal trigger.
     expect(pin.className).not.toContain('focus-within');
+    expect(pin.className).not.toContain('group-has-[');
   });
 
-  it('reveals the terminal delete action on hover and keyboard focus-visible, never on focus-within', () => {
+  it('reveals the terminal delete action on hover and keyboard focus-visible, never on focus-within or :has()', () => {
     const pane = createThreadPane();
     const { getByTestId } = render(ThreadRow, {
       props: { thread: makeFixtureThread({ mode: 'terminal' }), pane },
@@ -1035,8 +1034,9 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
 
     expect(wrapper.className).toContain('opacity-0');
     expect(wrapper.className).toContain('group-hover/thread-item:opacity-100');
-    expect(wrapper.className).toContain('group-has-[:focus-visible]/thread-row:opacity-100');
+    expect(wrapper.className).toContain('group-data-[row-focus-visible]/thread-row:opacity-100');
     expect(wrapper.className).not.toContain('focus-within');
+    expect(wrapper.className).not.toContain('group-has-[');
   });
 
   it('cross-fades the timestamp out on the same hover / keyboard-focus trigger', () => {
@@ -1045,11 +1045,27 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
     const time = getByTestId('thread-row-time');
 
     expect(time.className).toContain('group-hover/thread-item:opacity-0');
-    expect(time.className).toContain('group-has-[:focus-visible]/thread-row:opacity-0');
+    expect(time.className).toContain('group-data-[row-focus-visible]/thread-row:opacity-0');
     expect(time.className).not.toContain('focus-within');
+    expect(time.className).not.toContain('group-has-[');
     // Visible at rest: only the hover/focus-scoped fades carry opacity-0;
     // no standalone opacity-0 token that would hide the stamp by default.
     expect(time.className.split(/\s+/)).not.toContain('opacity-0');
+  });
+
+  it('omits the compact row menu button on desktop and mounts it in compact mode', async () => {
+    const pane = createThreadPane();
+    setCompactLayoutForTest(false);
+    const view = render(ThreadRow, { props: { thread: makeFixtureThread(), pane } });
+    expect(view.queryByTestId('thread-row-menu')).toBeNull();
+
+    setCompactLayoutForTest(true);
+    await tick();
+    expect(view.queryByTestId('thread-row-menu')).not.toBeNull();
+
+    setCompactLayoutForTest(false);
+    await tick();
+    expect(view.queryByTestId('thread-row-menu')).toBeNull();
   });
 });
 

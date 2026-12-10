@@ -81,13 +81,16 @@ function hasGlowClass(el: Element): boolean {
 
 // High-churn subtrees that can never host sidebar/workflow status glows (e.g.
 // virtualized message timelines) register here so the suspended wake observer
-// skips their streaming mutations without traversing added DOM subtrees.
+// splits observation around them: Blink never records or delivers MutationRecords
+// for streaming DOM traffic inside excluded roots.
 const excludedWakeRoots = new Set<Element>();
+let onExcludedRootsChanged: (() => void) | null = null;
 
 export function registerAmbientGlowExcludedRoot(root: Element): () => void {
   excludedWakeRoots.add(root);
+  onExcludedRootsChanged?.();
   return () => {
-    excludedWakeRoots.delete(root);
+    if (excludedWakeRoots.delete(root)) onExcludedRootsChanged?.();
   };
 }
 
@@ -160,49 +163,110 @@ function install(): () => void {
     cancelTick = life.timeout(tick, AMBIENT_SLOT_MS - (now % AMBIENT_SLOT_MS) || AMBIENT_SLOT_MS);
   }
 
+  const DEEP_WAKE_OPTS: MutationObserverInit = {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ['class'],
+  };
+  const SHALLOW_WAKE_OPTS: MutationObserverInit = {
+    childList: true,
+    subtree: false,
+    attributes: true,
+    attributeFilter: ['class'],
+  };
+
   /**
    * Suspend the timer until the DOM changes. An indicator cannot appear
    * without either being inserted or having its class list rewritten, so
    * those two mutations are the complete wake set — the timer resumes in
    * the same microtask checkpoint as the change that needs it, with no
-   * visible delay before the first write. Only inspect changed classes and
-   * inserted subtrees: unrelated streaming must not restart eight full-document
-   * scans a second. Disconnect once an actual consumer wakes the timer.
+   * visible delay before the first write.
+   *
+   * When high-churn excluded roots are registered (e.g. virtualized message
+   * timelines), observe each ancestor along the path to those roots shallowly
+   * (`subtree: false`) and observe only the non-excluded sibling subtrees with
+   * `subtree: true`. Blink then never allocates MutationRecords or schedules
+   * microtasks for streaming DOM mutations inside excluded roots.
    */
   function armWake(): void {
     if (typeof MutationObserver !== 'function' || document.body === null) {
       arm();
       return;
     }
+    wake?.dispose();
     wake = life.child();
-    wake.observe(new MutationObserver((records) => {
-      for (const record of records) {
-        const target = record.target;
-        if (excludedWakeRoots.size > 0 && isInsideExcludedRoot(target)) continue;
-        if (record.type === 'attributes') {
-          if (target instanceof Element && target.isConnected && hasGlowClass(target)) {
-            syncNow();
-            return;
-          }
-        } else {
-          for (const node of record.addedNodes) {
-            if (
-              node instanceof Element
-              && node.isConnected
-              && (hasGlowClass(node) || (node.childElementCount > 0 && node.querySelector(GLOW_SELECTOR) !== null))
-            ) {
+    const body = document.body;
+
+    // Collect top-level connected excluded roots inside document.body and their
+    // ancestor chains so we can split observation around them.
+    const activeExcluded = new Set<Element>();
+    for (const root of excludedWakeRoots) {
+      if (root === body || !root.isConnected || !body.contains(root)) continue;
+      let nested = false;
+      for (const other of excludedWakeRoots) {
+        if (other !== root && other !== body && other.isConnected && other.contains(root)) {
+          nested = true;
+          break;
+        }
+      }
+      if (!nested) activeExcluded.add(root);
+    }
+    const ancestorPath = new Set<Element>();
+    for (const root of activeExcluded) {
+      let cur: Element | null = root.parentElement;
+      while (cur !== null && cur !== body.parentElement) {
+        ancestorPath.add(cur);
+        if (cur === body) break;
+        cur = cur.parentElement;
+      }
+    }
+
+    const observer = wake.observe(
+      new MutationObserver((records) => {
+        for (const record of records) {
+          const target = record.target;
+          if (excludedWakeRoots.size > 0 && isInsideExcludedRoot(target)) continue;
+          if (record.type === 'attributes') {
+            if (target instanceof Element && target.isConnected && hasGlowClass(target)) {
               syncNow();
               return;
             }
+          } else {
+            const targetOnSplitPath = target instanceof Element && ancestorPath.has(target);
+            for (const node of record.addedNodes) {
+              if (!(node instanceof Element) || !node.isConnected) continue;
+              if (activeExcluded.has(node)) continue;
+              if (
+                hasGlowClass(node)
+                || (node.childElementCount > 0 && node.querySelector(GLOW_SELECTOR) !== null)
+              ) {
+                syncNow();
+                return;
+              }
+              // A newly inserted sibling along the shallow-observed ancestor path
+              // (e.g. a modal, workflow pane, or test fixture) must also be
+              // watched deeply so a later class toggle inside it wakes the timer.
+              if (targetOnSplitPath && !ancestorPath.has(node) && !isInsideExcludedRoot(node)) {
+                observer.observe(node, DEEP_WAKE_OPTS);
+              }
+            }
           }
         }
+      }),
+      body,
+      activeExcluded.size === 0 ? DEEP_WAKE_OPTS : SHALLOW_WAKE_OPTS,
+    );
+
+    if (activeExcluded.size === 0) return;
+
+    for (const ancestor of ancestorPath) {
+      if (ancestor !== body) observer.observe(ancestor, SHALLOW_WAKE_OPTS);
+      for (const child of ancestor.children) {
+        if (ancestorPath.has(child) || activeExcluded.has(child)) continue;
+        observer.observe(child, DEEP_WAKE_OPTS);
       }
-    }), document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ['class'],
-    });
+    }
   }
 
   function tick(): void {
@@ -232,6 +296,12 @@ function install(): () => void {
     tick();
   }
 
+  onExcludedRootsChanged = () => {
+    if (wake !== null) armWake();
+  };
+  life.add(() => {
+    onExcludedRootsChanged = null;
+  });
   life.add(clearAllStyles);
   life.add(startAmbientPhase());
   life.listen(reducedMotionQuery(), 'change', syncNow);

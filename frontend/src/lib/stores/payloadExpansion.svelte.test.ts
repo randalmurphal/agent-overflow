@@ -503,15 +503,23 @@ describe('payloadExpansion', () => {
 
   it('keeps copies of appended live text, not the reveal slices', async () => {
     // A reveal delta can be a slice of the smoother's whole received text;
-    // appendCopied keeps only the appended characters alive
-    // (liveTextRetention.test.ts). The test setup has loaded this module, so
-    // the recording appendCopied binds to a fresh module graph.
+    // LiveTextBuffer detaches each delta so only the appended characters stay
+    // alive (liveTextRetention.test.ts). The test setup has loaded this module,
+    // so the recording LiveTextBuffer binds to a fresh module graph.
     vi.resetModules();
-    const appendCopied = vi.fn();
+    const appended: string[] = [];
+    let appendSpy: ReturnType<typeof vi.spyOn> | null = null;
     vi.doMock('../utils/liveText', async (importOriginal) => {
       const original = await importOriginal<typeof import('../utils/liveText')>();
-      appendCopied.mockImplementation(original.appendCopied);
-      return { ...original, appendCopied };
+      const origAppend = original.LiveTextBuffer.prototype.append;
+      appendSpy = vi.spyOn(original.LiveTextBuffer.prototype, 'append').mockImplementation(function (
+        this: InstanceType<typeof original.LiveTextBuffer>,
+        delta: string,
+      ) {
+        appended.push(delta);
+        return origAppend.call(this, delta);
+      });
+      return original;
     });
     try {
       const bindings = await import('../../test/mocks/bindings-app');
@@ -527,8 +535,9 @@ describe('payloadExpansion', () => {
       reveal(expansion, stream, stream.text.length);
 
       expect(expansion.displayData).toBe('seed one two');
-      expect(appendCopied.mock.calls).toEqual([['', 'one'], ['one', ' two']]);
+      expect(appended).toEqual(['one', ' two']);
     } finally {
+      appendSpy?.mockRestore();
       vi.doUnmock('../utils/liveText');
     }
   });

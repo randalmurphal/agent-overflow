@@ -3,8 +3,10 @@ import { TAIL_WINDOW_KEEP_LINES } from './tailWindow';
 import {
   LIVE_WINDOW_KEEP_CHARS,
   LIVE_WINDOW_RECUT_CHARS,
+  LiveTextBuffer,
   LiveTextWindow,
   appendCopied,
+  copyDetached,
   type TextWindow,
 } from './liveText';
 
@@ -201,5 +203,37 @@ describe('appendCopied', () => {
   it('concatenates', () => {
     expect(appendCopied('', 'b')).toBe('b');
     expect(appendCopied('a', 'b')).toBe('ab');
+  });
+});
+
+describe('LiveTextBuffer', () => {
+  it('accumulates across multiple 4 KB block compactions with exact text and length', () => {
+    const buf = new LiveTextBuffer();
+    expect(buf.length).toBe(0);
+    expect(buf.toString()).toBe('');
+
+    const parts: string[] = [];
+    for (let i = 0; i < 400; i += 1) {
+      const chunk = `step-${i}: ${'x'.repeat(30)}\n`;
+      parts.push(chunk);
+      const out = buf.append(chunk);
+      if (i % 50 === 0 || i === 399) {
+        expect(out).toBe(parts.join(''));
+      }
+    }
+    const expected = parts.join('');
+    expect(buf.length).toBe(expected.length);
+    expect(buf.toString()).toBe(expected);
+
+    buf.clear();
+    expect(buf.length).toBe(0);
+    expect(buf.toString()).toBe('');
+  });
+
+  it('copyDetached preserves short and long strings identically', () => {
+    expect(copyDetached('')).toBe('');
+    expect(copyDetached('short')).toBe('short');
+    const long = '0123456789abcdef'.repeat(4);
+    expect(copyDetached(long)).toBe(long);
   });
 });

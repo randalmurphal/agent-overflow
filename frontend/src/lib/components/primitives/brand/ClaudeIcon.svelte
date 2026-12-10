@@ -17,7 +17,7 @@
 
   // Registered at first mount, not module eval, so the sprite root never
   // races document.body availability.
-  const maskRef = () => maskSpriteRef('brand:claude', 256, 257, 'fill="black"', `<path d="${PATH}"/>`);
+  export const claudeMaskRef = () => maskSpriteRef('brand:claude', 256, 257, 'fill="black"', `<path d="${PATH}"/>`);
 </script>
 
 <script lang="ts">
@@ -38,5 +38,5 @@
 <span
   aria-hidden="true"
   class="mask-icon lucide-claude shrink-0 {className}"
-  style="width:{size}px;height:{size}px;-webkit-mask-image:{maskRef()};mask-image:{maskRef()}"
+  style="width:{size}px;height:{size}px;-webkit-mask-image:{claudeMaskRef()};mask-image:{claudeMaskRef()}"
 ></span>

@@ -1,7 +1,8 @@
 <script lang="ts">
-  import AntigravityIcon from '../primitives/brand/AntigravityIcon.svelte';
-  import ClaudeIcon from '../primitives/brand/ClaudeIcon.svelte';
-  import OpenAIIcon from '../primitives/brand/OpenAIIcon.svelte';
+  import antigravityIconUrl from '../primitives/brand/antigravity.png';
+  import { maskIconStyle } from '../primitives/lucideIconMask';
+  import { claudeMaskRef } from '../primitives/brand/ClaudeIcon.svelte';
+  import { openaiMaskRef } from '../primitives/brand/OpenAIIcon.svelte';
   import { asProviderID } from '../../types/providers';
 
   let {
@@ -15,20 +16,41 @@
   } = $props();
 
   let providerID = $derived(asProviderID(provider));
+  // Render mask-backed brand glyphs directly as one <span> instead of nesting
+  // a second brand-icon component per sidebar row or picker entry.
+  // claude-tui shares Claude's glyph in terminal green, marking the live-TUI
+  // provider at a glance.
+  let maskIcon = $derived.by(() => {
+    if (providerID === 'codex') {
+      return { ref: openaiMaskRef(), brandClass: 'lucide-openai' };
+    }
+    if (providerID === 'claude-tui') {
+      return { ref: claudeMaskRef(), brandClass: 'lucide-claude text-provider-claude-tui' };
+    }
+    if (providerID === 'claude') {
+      return { ref: claudeMaskRef(), brandClass: 'lucide-claude text-provider-claude' };
+    }
+    return null;
+  });
 </script>
 
-{#if providerID === 'codex'}
-  <OpenAIIcon {size} class="opacity-95 {className}" />
-{:else if providerID === 'claude-tui'}
-  <!-- claude-tui shares Claude's glyph but in terminal green, marking it as the
-       live-TUI provider at a glance. No square chip: on the app's black terminal
-       surface a boxed/outlined glyph reads as a muddy hollow shape at icon sizes,
-       so the solid green starburst is cleaner and unmistakably Claude. -->
-  <ClaudeIcon {size} class="text-provider-claude-tui opacity-95 {className}" />
-{:else if providerID === 'claude'}
-  <ClaudeIcon {size} class="text-provider-claude opacity-95 {className}" />
+{#if maskIcon}
+  <span
+    aria-hidden="true"
+    class="mask-icon {maskIcon?.brandClass ?? ''} shrink-0 opacity-95 {className}"
+    style={maskIconStyle(size, maskIcon?.ref ?? '')}
+  ></span>
 {:else if providerID === 'agy'}
-  <AntigravityIcon {size} class="opacity-95 {className}" />
+  <img
+    src={antigravityIconUrl}
+    alt=""
+    aria-hidden="true"
+    width={size}
+    height={size}
+    draggable="false"
+    class="lucide-antigravity inline-block shrink-0 select-none object-contain opacity-95 {className}"
+    style="width:{size}px;height:{size}px"
+  />
 {:else}
   <span
     class="inline-flex items-center justify-center rounded-sm bg-surface-2 text-[0.625rem] font-semibold uppercase text-fg-muted {className}"

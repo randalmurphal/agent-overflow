@@ -5,7 +5,7 @@
   // renders the matching button, so the row stays a thin shell.
   import Archive from '@lucide/svelte/icons/archive';
   import X from '@lucide/svelte/icons/x';
-  import Icon from '../primitives/Icon.svelte';
+  import { maskIconStyle, resolveLucideMask } from '../primitives/lucideIconMask';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { EntityScopeGrant } from '../../transport/scopes';
 
@@ -21,6 +21,10 @@
   } = $props();
 
   let disabled = $derived(grant !== 'granted');
+  let isDelete = $derived(Boolean(onDelete));
+  let handler = $derived(onDelete ?? onArchive);
+  let label = $derived(isDelete ? 'Delete Terminal' : 'Archive Thread');
+  let iconMask = $derived(resolveLucideMask(isDelete ? X : Archive, 2));
 
   const btnClass =
     'flex items-center justify-center h-5 w-5 rounded-[var(--radius-field)] shrink-0 ' +
@@ -28,28 +32,20 @@
     'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent/40';
 </script>
 
-{#if onDelete}
+{#if handler}
   <button
     type="button"
-    onclick={onDelete}
+    onclick={handler}
     {disabled}
-    data-testid="thread-row-delete"
+    data-testid={isDelete ? 'thread-row-delete' : 'thread-row-archive'}
     class={btnClass}
-    aria-label="Delete Terminal"
-    title={grantBlockedTitle(grant) ?? 'Delete Terminal'}
+    aria-label={label}
+    title={grantBlockedTitle(grant) ?? label}
   >
-    <Icon icon={X} size={12} strokeWidth={2} class="opacity-90" />
-  </button>
-{:else if onArchive}
-  <button
-    type="button"
-    onclick={onArchive}
-    {disabled}
-    data-testid="thread-row-archive"
-    class={btnClass}
-    aria-label="Archive Thread"
-    title={grantBlockedTitle(grant) ?? 'Archive Thread'}
-  >
-    <Icon icon={Archive} size={12} strokeWidth={2} class="opacity-90" />
+    <span
+      aria-hidden="true"
+      style={maskIconStyle(12, iconMask?.maskRef ?? '')}
+      class="lucide-icon lucide {iconMask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
+    ></span>
   </button>
 {/if}
