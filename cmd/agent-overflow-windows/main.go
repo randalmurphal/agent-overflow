@@ -1860,7 +1860,7 @@ func webviewBrowserOptions(mode, userDataDir, diagnosticsDir string, devTools, d
 		// timestamped exe name. A stable path also pins WebView2 diagnostics.
 		// Empty (unresolvable %APPDATA%) intentionally takes the Wails default.
 		WebviewUserDataPath: userDataDir,
-		// Renderer minidumps and breadcrumbs. Empty disables capture.
+		// Render-hang minidumps and breadcrumbs. Empty disables capture.
 		// Field name is the wails fork's, not ours — do not rename it.
 		RenderForensicsDir: diagnosticsDir,
 	}
@@ -1926,10 +1926,10 @@ func rotateChromeDebugLog(dataDir string) {
 // actionable problems.
 //
 // Both isolated profiles take debug because they are where a render hang
-// is reproduced, and half the watchdog narrative — "render watchdog
-// armed", "standing down", "render recovery re-navigating" — is logged at
-// debug by the pinned wails fork. Losing those leaves an episode with a
-// start line and no story. The cost lands only on their own
+// is reproduced, and part of the watchdog narrative — "render watchdog
+// armed", "standing down" — is logged at debug by the pinned wails fork.
+// Losing those leaves no record of when the watchdog started watching or
+// stopped. The cost lands only on their own
 // launcher-<profile>.log, never on the developer's.
 func wailsLogLevel(mode string) slog.Level {
 	switch mode {
@@ -1969,15 +1969,18 @@ func launcherWebviewDataDir(mode string, applier bool) string {
 	return dir + "-update"
 }
 
-// renderDiagnosticsDir is where the wails fork's render watchdog drops a
-// renderer minidump and breadcrumb the moment it declares a hang, before
-// recovery reaps the wedged process tree, which is the only instant the
-// evidence exists: Crashpad writes nothing for a hang. Always on, in every
-// mode: a production user's hang report is only fixable if the dump was
-// already taken when they hit it. The fork caps the directory at three
-// dumps, so it never needs tending. Empty (unresolvable %APPDATA%)
-// disables capture rather than failing the launch, matching
-// webviewDataDir.
+// renderDiagnosticsDir is where the wails fork's render watchdog writes its
+// evidence: one early minidump of the WebView2 browser process after about
+// 10s without a liveness answer, minidumps of the browser, renderer and GPU
+// processes when it declares a hang, and a breadcrumb JSONL. The hang dumps
+// are taken before recovery terminates the browser process, which is the
+// only instant the evidence exists: Crashpad writes nothing for a hang.
+// Always on, in every mode: a production user's hang report is only fixable
+// if the dump was already taken when they hit it. The fork keeps the dumps
+// of the 3 newest hangs and the 3 newest early dumps and caps the
+// breadcrumb file, so the directory never needs tending. Empty
+// (unresolvable %APPDATA%) disables capture rather than failing the launch,
+// matching webviewDataDir.
 func renderDiagnosticsDir(mode string) string {
 	dir, ok := wsldistro.WSLConfigDir()
 	if !ok {

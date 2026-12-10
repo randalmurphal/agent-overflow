@@ -599,10 +599,10 @@ func TestAnUpdateApplierDoesNotOwnTheWindowPlacement(t *testing.T) {
 	}
 }
 
-// TestWailsLogLevelIsolatedProfilesAreDebug: the fork logs half the
-// render-watchdog narrative ("armed", "standing down", "re-navigating")
-// at debug. An isolated instance that drops those has episode starts with
-// no story, and the noise lands only in its own launcher-<profile>.log.
+// TestWailsLogLevelIsolatedProfilesAreDebug: the fork logs part of the
+// render-watchdog narrative ("armed", "standing down") at debug. An
+// isolated instance that drops those has no record of when the watchdog
+// watched, and the noise lands only in its own launcher-<profile>.log.
 func TestWailsLogLevelIsolatedProfilesAreDebug(t *testing.T) {
 	for _, mode := range []string{appidentity.ModeSoak, appidentity.ModeHarness, appidentity.ModePerf} {
 		if got := wailsLogLevel(mode); got != slog.LevelDebug {

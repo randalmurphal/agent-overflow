@@ -25,7 +25,7 @@ set -eu
 # Watchdog vocabulary from the pinned wails fork
 # (webview_window_windows_renderwatch.go). Kept in one place so the
 # summary and the printed grep one-liner cannot drift apart.
-STALL_PAT='renderer ran no script'
+STALL_PAT='WebView2 ran no script'
 EPISODE_START_PAT='render recovery episode .* started'
 EPISODE_CLOSE_PAT='render recovery episode closed'
 REBUILD_PAT='rebuilding controller'
@@ -112,13 +112,13 @@ printf '  recovery episodes opened: %s\n' "$STARTED"
 printf '  recovery episodes closed: %s\n' "$CLOSED"
 printf '  controller rebuilds:      %s\n' "$REBUILDS"
 if [ "$STARTED" -gt "$CLOSED" ]; then
-	printf '  >> an episode is OPEN right now — the renderer has not come back\n'
+	printf '  >> an episode is OPEN right now — recovery has not finished\n'
 fi
 
 if [ "$STALLS" -gt 0 ] || [ "$STARTED" -gt 0 ]; then
 	printf '\nmost recent watchdog lines:\n'
 	printf '%s\n' "$RUN" | grep -E "$STALL_PAT|render recovery|$REBUILD_PAT" | tail -12 | sed 's/^/  /'
-	printf '\nfull history: grep -nE '\''render(er ran no script| recovery)|rebuilding controller'\'' "%s"\n' "$LOG"
+	printf '\nfull history: grep -nE '\''WebView2 ran no script|render recovery|rebuilding controller'\'' "%s"\n' "$LOG"
 else
 	printf '\nno watchdog events yet in this run.\n'
 fi
