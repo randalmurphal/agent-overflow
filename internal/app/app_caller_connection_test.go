@@ -210,7 +210,8 @@ func computerPairingCreated(a *App) bool {
 }
 
 func reviewDiffCreated(a *App) bool {
-	return a.reviewDiffs.diffs != nil || a.reviewDiffFiles.len() != 0
+	holds := a.reviewDiffService().Holds()
+	return holds.Diffs != 0 || holds.Records != 0
 }
 
 // Every method that arms a resource for its connection refuses a call that

@@ -232,10 +232,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 		cancelWatch()
 	}
 	// Review diff pins run git in the background; stop and join them.
-	a.closeReviewDiffRecords()
+	a.reviewDiffService().ClosePins()
 	record("stop review diff pins", nil)
 	// An open review diff holds a git process and a snapshot directory.
-	record("close review diffs", a.closeReviewDiffs())
+	record("close review diffs", a.reviewDiffService().CloseDiffs())
 	// A tool command is stopped with SIGTERM first, so its reaper is joined
 	// here: before the engine it reports to closes, and so the process does
 	// not outlive the app inside the grace.
@@ -612,9 +612,7 @@ func (a *App) Shutdown(ctx context.Context) error {
 	if a.workspaceFiles != nil {
 		a.workspaceFiles.Close()
 	}
-	if store := a.reviewDiffImageStore.Load(); store != nil {
-		store.Close()
-	}
+	a.reviewDiffService().CloseImages()
 	if cache := a.forgeAttachCache.Load(); cache != nil {
 		cache.Close()
 	}

@@ -42,7 +42,7 @@ func (a *App) OpenPRDiff(ctx context.Context, ws WorkspaceRef, pr gitops.PRRefer
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	return a.openReviewDiff(ctx, conn, action, transport.ScopeGitOperate, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
+	return a.reviewDiffService().Open(ctx, conn, action, transport.ScopeGitOperate, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
 		return gitdiff.MergeBaseSides(ctx, workspace, rev.BaseSHA, rev.HeadSHA)
 	})
 }
@@ -82,7 +82,7 @@ func (a *App) OpenPRCommitDiff(ctx context.Context, ws WorkspaceRef, pr gitops.P
 	if err != nil {
 		return ReviewDiffOpened{}, err
 	}
-	return a.openReviewDiff(ctx, conn, action, transport.ScopeGitOperate, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
+	return a.reviewDiffService().Open(ctx, conn, action, transport.ScopeGitOperate, gitdiff.Options{IgnoreWhitespace: ignoreWhitespace}, func(string) (*gitdiff.Sides, error) {
 		return gitdiff.CommitRangeSides(ctx, workspace, rev.BaseSHA, rev.HeadSHA, firstSHA, lastSHA)
 	})
 }

@@ -64,7 +64,7 @@ func (a *App) commitSelection(selection CommitSelection) (gitops.CommitSelection
 	if selection.All {
 		return gitops.CommitSelection{All: true}, nil
 	}
-	tempRoot, err := a.reviewDiffSnapshotRoot()
+	tempRoot, err := a.reviewDiffService().SnapshotRoot()
 	if err != nil {
 		return gitops.CommitSelection{}, err
 	}
@@ -107,7 +107,7 @@ func (a *App) ListCommitFiles(ctx context.Context, ws WorkspaceRef) (CommitFiles
 	if !isRepo {
 		return CommitFiles{Files: []CommitFile{}}, nil
 	}
-	tempRoot, err := a.reviewDiffSnapshotRoot()
+	tempRoot, err := a.reviewDiffService().SnapshotRoot()
 	if err != nil {
 		return CommitFiles{}, fmt.Errorf("%s: %w", action, err)
 	}
@@ -150,7 +150,7 @@ func (a *App) OpenCommitFileDiff(ctx context.Context, ws WorkspaceRef, paths []s
 	if !isRepo {
 		return ReviewDiffOpened{}, fmt.Errorf("%s: workspace is not a git repository", action)
 	}
-	return a.openReviewDiff(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{}, func(tempRoot string) (*gitdiff.Sides, error) {
+	return a.reviewDiffService().Open(ctx, conn, action, transport.ScopeFilesRead, gitdiff.Options{}, func(tempRoot string) (*gitdiff.Sides, error) {
 		return gitdiff.WorktreeFilesSides(ctx, workspace, tempRoot, paths)
 	})
 }
@@ -168,7 +168,7 @@ func (a *App) commitContext(ctx context.Context, workspace string, selection Com
 	if err := selection.validate(); err != nil {
 		return "", "", err
 	}
-	tempRoot, err := a.reviewDiffSnapshotRoot()
+	tempRoot, err := a.reviewDiffService().SnapshotRoot()
 	if err != nil {
 		return "", "", err
 	}

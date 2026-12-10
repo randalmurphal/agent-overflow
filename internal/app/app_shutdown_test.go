@@ -3067,7 +3067,7 @@ func TestShutdownJoinsBgLoopsAndClearsLazyCaches(t *testing.T) {
 		if err := app.Shutdown(context.Background()); err != nil {
 			t.Fatalf("Shutdown error: %v", err)
 		}
-		if app.reviewDiffImageStore.Load() != nil || app.forgeAttachCache.Load() != nil || app.localImageService.Load() != nil {
+		if app.reviewDiffService().Holds().ImageStore || app.forgeAttachCache.Load() != nil || app.localImageService.Load() != nil {
 			t.Fatal("Shutdown initialized unused lazy caches")
 		}
 	})

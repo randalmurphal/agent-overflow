@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/testutil"
 )
 
@@ -139,10 +140,10 @@ func TestReviewDiffPinEndsWithTheApp(t *testing.T) {
 	ref := testWorkspaceRef(t, app, repo)
 	ctx, _ := reviewDiffConn(t)
 	pinCtx := make(chan context.Context, 1)
-	app.reviewDiffPinHook = func(ctx context.Context) {
+	app.reviewDiffService().SetHooks(reviewdiffapp.Hooks{Pin: func(ctx context.Context) {
 		pinCtx <- ctx
 		<-ctx.Done()
-	}
+	}})
 
 	opened, err := app.OpenWorkspaceDiff(ctx, ref, false)
 	filesHandle(t, opened, err)

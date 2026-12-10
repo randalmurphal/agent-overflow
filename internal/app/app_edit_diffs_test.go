@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/gitdiff"
 	"agent-overflow/internal/highlight"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/store"
 )
 
@@ -324,7 +325,7 @@ func TestEditsDiffReadsALargeTurnInChunks(t *testing.T) {
 	}
 	threadID := seedEditPayloads(t, app, 4, bodies...)
 	want := generatedPatch("a.go", 3) + big + generatedPatch("c.go", 2) + generatedPatch("d.go", 20000)
-	if len(want) < 3*reviewDiffFirstChunkBytes {
+	if len(want) < 3*reviewdiffapp.FirstChunkBytes {
 		t.Fatalf("fixture is %d bytes, want several chunks", len(want))
 	}
 	ctx, _ := reviewDiffConn(t)

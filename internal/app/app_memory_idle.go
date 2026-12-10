@@ -156,9 +156,7 @@ func (a *App) releaseOwnersIdleMemory() {
 	if c := a.forgeAttachCache.Load(); c != nil {
 		c.TrimToBytes(forgeattach.IdleCacheBytes)
 	}
-	if s := a.reviewDiffImageStore.Load(); s != nil {
-		s.ReleaseIdleMemory()
-	}
+	a.reviewDiffService().ReleaseIdleMemory()
 	if s := a.localImageService.Load(); s != nil {
 		s.ReleaseIdleMemory()
 	}

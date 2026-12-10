@@ -521,7 +521,7 @@ func checkConnectionTie(t *testing.T, tie connectionTie) {
 }
 
 // awaitHeld waits for held to come to want: a release that removes files
-// runs in the background (holdReviewDiff).
+// runs in the background (reviewdiffapp's hold).
 func awaitHeld(t *testing.T, tie connectionTie, want int, when string) {
 	t.Helper()
 	waitfor.Until(t, fmt.Sprintf("%d held %s", want, when), func() bool { return tie.held() == want })

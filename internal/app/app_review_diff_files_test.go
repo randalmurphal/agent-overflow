@@ -19,10 +19,33 @@ import (
 	"agent-overflow/internal/errorsx"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/gitdiff"
+	"agent-overflow/internal/reviewdiffapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/transport"
 )
+
+// The file reads' refusal codes, as a client receives them
+// (internal/reviewdiffapp).
+const (
+	reviewDiffFilesGoneCode       = "review_diff_files_gone"
+	reviewDiffFilesUnreadableCode = "review_diff_files_unreadable"
+	reviewDiffFilesChangedCode    = "review_diff_files_changed"
+	reviewDiffFileRefusedCode     = "review_diff_file_refused"
+)
+
+// The unavailable sentences of git-backed sides, as a client receives them.
+const (
+	unavailableLFS    = "Stored with Git LFS; the image is not in the repository."
+	unavailableFilter = "This file passes through a git filter, so its image is not shown."
+)
+
+// isFilesGone reports whether err is the refusal of a files handle the
+// caller does not hold.
+func isFilesGone(err error) bool {
+	code, _, _ := errorsx.PublicDetails(err)
+	return code == reviewDiffFilesGoneCode
+}
 
 // reviewDiffFilesApp is a store-backed app serving the byte routes.
 func reviewDiffFilesApp(t *testing.T) (*App, string) {
@@ -180,7 +203,7 @@ func TestGetReviewDiffImageServesBothSidesOfEachImmutableScope(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s %s: %v", scope, tc.path, err)
 			}
-			if got.MaxBytes != reviewDiffImageMaxBytes {
+			if got.MaxBytes != reviewdiffapp.ImageMaxBytes {
 				t.Fatalf("MaxBytes = %d", got.MaxBytes)
 			}
 			expectSide(t, base, scope+" "+tc.path+" old", got.Old, tc.old, tc.mime)
@@ -388,8 +411,8 @@ func TestGetReviewDiffImageRefusesWhatTheOpenedDiffDoesNotChange(t *testing.T) {
 			t.Errorf("%s: code = %q, want %q", tc.name, code, wantCodeOf)
 		}
 	}
-	if _, err := app.GetReviewDiffImage(ctx, ref, "no-such-handle", ReviewDiffFile{Path: "fresh.png"}); !errors.Is(err, errReviewDiffFilesGone) {
-		t.Fatalf("an unknown handle = %v, want errReviewDiffFilesGone", err)
+	if _, err := app.GetReviewDiffImage(ctx, ref, "no-such-handle", ReviewDiffFile{Path: "fresh.png"}); !isFilesGone(err) {
+		t.Fatalf("an unknown handle = %v, want the files gone refusal", err)
 	}
 }
 
@@ -424,7 +447,7 @@ func TestGetReviewDiffImageReadsNothingOverTheCap(t *testing.T) {
 	t.Parallel()
 	app, _ := reviewDiffFilesApp(t)
 	repo := testutil.InitGitRepo(t)
-	big := append(sizedPNG(t, 1, 1), make([]byte, reviewDiffImageMaxBytes)...)
+	big := append(sizedPNG(t, 1, 1), make([]byte, reviewdiffapp.ImageMaxBytes)...)
 	writeRepoBytes(t, repo, "big.png", big)
 	testutil.RunGit(t, repo, "add", "big.png")
 	testutil.RunGit(t, repo, "commit", "-qm", "big")
@@ -575,6 +598,7 @@ func TestReviewDiffShowsALocalLFSObject(t *testing.T) {
 			reads.Add(1)
 		}
 	}
+	app.reviewDiffService().SetHooks(reviewdiffapp.Hooks{LFSRead: func(context.Context) { reads.Add(1) }})
 
 	// Prose first, then the diff: the object is read once.
 	if _, err := app.GetGitBlobImage(context.Background(), ref, revParseIn(t, repo, "HEAD:both.png"), 0); err != nil {
@@ -680,13 +704,13 @@ func TestGetReviewDiffFileSizesAnswersEachFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []ReviewDiffFileSizes{
-		{Path: "changed.png", Old: ReviewDiffFileSide{true, size("old:changed.png")}, New: ReviewDiffFileSide{true, size("changed.png")}},
-		{Path: "fake.png", New: ReviewDiffFileSide{true, size("fake.png")}},
+		{Path: "changed.png", Old: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("old:changed.png")}, New: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("changed.png")}},
+		{Path: "fake.png", New: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("fake.png")}},
 		{Path: "README.txt", Error: "README.txt is not a file this diff changes", Code: reviewDiffFileRefusedCode},
 		{Path: "moved", Error: "moved is not a file", Code: reviewDiffFileRefusedCode},
 		{Path: "a/../b", Error: `invalid path "a/../b": ".." segment`, Code: reviewDiffFileRefusedCode},
-		{Path: "moved/to.png", OldPath: "moved.png", Old: ReviewDiffFileSide{true, size("old:moved.png")}, New: ReviewDiffFileSide{true, size("moved/to.png")}},
-		{Path: "deleted.png", Old: ReviewDiffFileSide{true, size("old:deleted.png")}},
+		{Path: "moved/to.png", OldPath: "moved.png", Old: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("old:moved.png")}, New: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("moved/to.png")}},
+		{Path: "deleted.png", Old: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("old:deleted.png")}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %+v", got)
@@ -696,7 +720,7 @@ func TestGetReviewDiffFileSizesAnswersEachFile(t *testing.T) {
 			t.Errorf("file %d = %+v, want %+v", i, got[i], want[i])
 		}
 	}
-	if _, err := app.GetReviewDiffFileSizes(ctx, ref, handle, make([]ReviewDiffFile, maxReviewDiffFiles+1)); err == nil {
+	if _, err := app.GetReviewDiffFileSizes(ctx, ref, handle, make([]ReviewDiffFile, gitdiff.MaxEntryPaths/2+1)); err == nil {
 		t.Fatal("an over-long batch was accepted")
 	}
 
@@ -718,9 +742,9 @@ func TestGetReviewDiffFileSizesAnswersEachFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	want = []ReviewDiffFileSizes{
-		{Path: "fresh.png", New: ReviewDiffFileSide{true, int64(len(fresh))}},
+		{Path: "fresh.png", New: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: int64(len(fresh))}},
 		{Path: "README.txt", Error: "README.txt is not a file this diff changes", Code: reviewDiffFileRefusedCode},
-		{Path: "added.png", Old: ReviewDiffFileSide{true, size("added.png")}},
+		{Path: "added.png", Old: reviewdiffapp.ReviewDiffFileSide{Exists: true, Size: size("added.png")}},
 		{Path: "dir//x", Error: `invalid path "dir//x": empty segment`, Code: reviewDiffFileRefusedCode},
 	}
 	for i := range want {
@@ -751,8 +775,8 @@ func TestDropReviewDiffImagesForgetsImagesAndRecords(t *testing.T) {
 	if held := app.reviewDiffImages().Held(); held != 0 {
 		t.Fatalf("the store holds %d bytes after the reset", held)
 	}
-	if _, err := app.GetReviewDiffImage(ctx, ref, handle, ReviewDiffFile{Path: "added.png"}); !errors.Is(err, errReviewDiffFilesGone) {
-		t.Fatalf("a handle from before the reset = %v, want errReviewDiffFilesGone", err)
+	if _, err := app.GetReviewDiffImage(ctx, ref, handle, ReviewDiffFile{Path: "added.png"}); !isFilesGone(err) {
+		t.Fatalf("a handle from before the reset = %v, want the files gone refusal", err)
 	}
 }
 
@@ -916,6 +940,11 @@ func TestReviewDiffFileRefusalsReachARemoteCallerByCode(t *testing.T) {
 	_, changed := app.GetReviewDiffImage(ctx, ref, handle, ReviewDiffFile{Path: "fresh.png"})
 	_, refused := app.GetReviewDiffImage(ctx, ref, handle, ReviewDiffFile{Path: "README.txt"})
 	_, gone := app.GetReviewDiffImage(ctx, ref, "no-such-handle", ReviewDiffFile{Path: "fresh.png"})
+	// A pin that cannot settle in time makes every read of its handle
+	// unreadable.
+	app.reviewDiffService().SetHooks(reviewdiffapp.Hooks{PinTimeout: time.Millisecond, Pin: func(ctx context.Context) { <-ctx.Done() }})
+	opened, err = app.OpenWorkspaceDiff(ctx, ref, false)
+	_, unreadable := app.GetReviewDiffImage(ctx, ref, filesHandle(t, opened, err), ReviewDiffFile{Path: "fresh.png"})
 	for _, tc := range []struct {
 		err           error
 		code, message string
@@ -923,7 +952,7 @@ func TestReviewDiffFileRefusalsReachARemoteCallerByCode(t *testing.T) {
 		{changed, reviewDiffFilesChangedCode, "This file changed since the diff was read; reload the diff."},
 		{refused, reviewDiffFileRefusedCode, "README.txt is not a file this diff changes"},
 		{gone, reviewDiffFilesGoneCode, "This diff's files are no longer held; reload the diff."},
-		{reviewDiffFilesUnreadable("git could not list them"), reviewDiffFilesUnreadableCode, "This diff's files cannot be read: git could not list them."},
+		{unreadable, reviewDiffFilesUnreadableCode, "This diff's files cannot be read: listing them took longer than 1ms."},
 	} {
 		d := transport.NewDispatcher()
 		if _, err := d.Register(&refusalReceiver{fmt.Errorf("read review diff image: %w", tc.err)}, transport.RegisterOptions{Package: "main", TypeName: "App"}); err != nil {

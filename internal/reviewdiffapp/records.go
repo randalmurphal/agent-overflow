@@ -1,4 +1,4 @@
-package app
+package reviewdiffapp
 
 import (
 	"container/list"
@@ -45,31 +45,31 @@ const (
 // not one it changes), which neither a retry nor a reload changes. Any other
 // failure is the read's own and may pass on a retry.
 const (
-	reviewDiffFilesGoneCode       = "review_diff_files_gone"
-	reviewDiffFilesUnreadableCode = "review_diff_files_unreadable"
-	reviewDiffFilesChangedCode    = "review_diff_files_changed"
-	reviewDiffFileRefusedCode     = "review_diff_file_refused"
+	filesGoneCode       = "review_diff_files_gone"
+	filesUnreadableCode = "review_diff_files_unreadable"
+	filesChangedCode    = "review_diff_files_changed"
+	fileRefusedCode     = "review_diff_file_refused"
 )
 
-var errReviewDiffFilesGone = errorsx.Public(reviewDiffFilesGoneCode, "This diff's files are no longer held; reload the diff.", nil)
+var errFilesGone = errorsx.Public(filesGoneCode, "This diff's files are no longer held; reload the diff.", nil)
 
-func reviewDiffFilesUnreadable(why string) error {
-	return errorsx.Public(reviewDiffFilesUnreadableCode, "This diff's files cannot be read: "+why+".", nil)
+func filesUnreadable(why string) error {
+	return errorsx.Public(filesUnreadableCode, "This diff's files cannot be read: "+why+".", nil)
 }
 
-// reviewDiffFilesChanged is the refusal of a working-tree file that is no
+// filesChanged is the refusal of a working-tree file that is no
 // longer the blob the diff recorded (gitdiff.ErrChangedSinceRead, its cause).
-func reviewDiffFilesChanged(cause error) error {
-	return errorsx.Public(reviewDiffFilesChangedCode, "This file changed since the diff was read; reload the diff.", cause)
+func filesChanged(cause error) error {
+	return errorsx.Public(filesChangedCode, "This file changed since the diff was read; reload the diff.", cause)
 }
 
-// reviewDiffFileRefused is the refusal of a file the diff cannot answer
+// fileRefused is the refusal of a file the diff cannot answer
 // for; why is the reason, which names only the caller's own path.
-func reviewDiffFileRefused(why string) error {
-	return errorsx.Public(reviewDiffFileRefusedCode, why, nil)
+func fileRefused(why string) error {
+	return errorsx.Public(fileRefusedCode, why, nil)
 }
 
-type reviewDiffRecord struct {
+type filesRecord struct {
 	id        string
 	workspace string
 	// tie binds the record's removal to the connection that opened it;
@@ -93,10 +93,10 @@ type reviewDiffRecord struct {
 	elem      *list.Element
 }
 
-type reviewDiffRecords struct {
+type records struct {
 	mu        sync.Mutex
-	lru       *list.List // front is most recently used; values are *reviewDiffRecord
-	byID      map[string]*reviewDiffRecord
+	lru       *list.List // front is most recently used; values are *filesRecord
+	byID      map[string]*filesRecord
 	bindings  int
 	pathBytes int
 	// pins counts pin goroutines, which start from any request while
@@ -104,35 +104,36 @@ type reviewDiffRecords struct {
 	// is never closed (closed refuses the records), so Go always starts its
 	// member.
 	pins workgroup.Group
-	// closed refuses new records once shutdown has removed them all
-	// (close).
-	closed bool
+	// closed refuses new records, with closedErr, once shutdown has
+	// removed them all (close).
+	closed    bool
+	closedErr error
 }
 
 // reserve makes a pending record for owner, tied to owner's connection as
 // it is published, so the connection's end removes it however soon it
 // comes; the caller starts its pin, which must close done. evicted are the
 // records it pushed out, still to be stopped outside the lock. It refuses
-// with ErrShuttingDown once the records are closed, and with the tie's
+// with closedErr once the records are closed, and with the tie's
 // refusal when owner is closing; either way nothing is reserved.
-func (r *reviewDiffRecords) reserve(workspace string, owner *transport.ConnState, scope transport.Scope, cancel context.CancelFunc) (record *reviewDiffRecord, evicted []*reviewDiffRecord, err error) {
+func (r *records) reserve(workspace string, owner *transport.ConnState, scope transport.Scope, cancel context.CancelFunc) (record *filesRecord, evicted []*filesRecord, err error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
-		return nil, nil, ErrShuttingDown
+		return nil, nil, r.closedErr
 	}
 	id := uuid.NewString()
-	tie, err := owner.Bind(reviewDiffFilesCleanupKey(id), func() { stopReviewDiffRecords(r.remove(id)) })
+	tie, err := owner.Bind(filesCleanupKey(id), func() { stopRecords(r.remove(id)) })
 	if err != nil {
 		return nil, nil, err
 	}
-	record = &reviewDiffRecord{id: id, workspace: workspace, tie: tie, scope: scope, cancel: cancel, done: make(chan struct{})}
+	record = &filesRecord{id: id, workspace: workspace, tie: tie, scope: scope, cancel: cancel, done: make(chan struct{})}
 	if r.byID == nil {
-		r.byID = map[string]*reviewDiffRecord{}
+		r.byID = map[string]*filesRecord{}
 		r.lru = list.New()
 	}
 	for r.lru.Len() >= maxReviewDiffRecords {
-		evicted = append(evicted, r.removeLocked(r.lru.Back().Value.(*reviewDiffRecord)))
+		evicted = append(evicted, r.removeLocked(r.lru.Back().Value.(*filesRecord)))
 	}
 	record.elem = r.lru.PushFront(record)
 	r.byID[record.id] = record
@@ -145,7 +146,7 @@ func (r *reviewDiffRecords) reserve(workspace string, owner *transport.ConnState
 // records, as the count bound does; evicted are those records, still to
 // be stopped outside the lock. Only a record past a per-record bound on
 // its own fails.
-func (r *reviewDiffRecords) settle(record *reviewDiffRecord, pin gitdiff.Pin, blobs []gitdiff.WorktreeBlob, truncated bool, failure string) (evicted []*reviewDiffRecord) {
+func (r *records) settle(record *filesRecord, pin gitdiff.Pin, blobs []gitdiff.WorktreeBlob, truncated bool, failure string) (evicted []*filesRecord) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.byID[record.id] != record {
@@ -169,7 +170,7 @@ func (r *reviewDiffRecords) settle(record *reviewDiffRecord, pin gitdiff.Pin, bl
 	for element := r.lru.Back(); element != nil &&
 		(r.bindings+len(blobs) > maxReviewDiffRecordBindings || r.pathBytes+pathBytes > maxReviewDiffRecordPathBytes); {
 		previous := element.Prev()
-		if victim := element.Value.(*reviewDiffRecord); victim != record {
+		if victim := element.Value.(*filesRecord); victim != record {
 			evicted = append(evicted, r.removeLocked(victim))
 		}
 		element = previous
@@ -190,26 +191,26 @@ func (r *reviewDiffRecords) settle(record *reviewDiffRecord, pin gitdiff.Pin, bl
 // get answers the record under id when owner holds it and it was opened
 // in workspace; any other answer is the same refusal, so a caller learns
 // nothing of another connection's handles.
-func (r *reviewDiffRecords) get(id, workspace string, owner *transport.ConnState) (*reviewDiffRecord, error) {
+func (r *records) get(id, workspace string, owner *transport.ConnState) (*filesRecord, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	record, ok := r.byID[id]
 	if !ok || !record.tie.HeldBy(owner) || record.workspace != workspace {
-		return nil, errReviewDiffFilesGone
+		return nil, errFilesGone
 	}
 	r.lru.MoveToFront(record.elem)
 	return record, nil
 }
 
 // holds reports whether record is still held.
-func (r *reviewDiffRecords) holds(record *reviewDiffRecord) bool {
+func (r *records) holds(record *filesRecord) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.byID[record.id] == record
 }
 
 // remove takes the record under id out, when held; the caller stops it.
-func (r *reviewDiffRecords) remove(id string) *reviewDiffRecord {
+func (r *records) remove(id string) *filesRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	record, ok := r.byID[id]
@@ -220,7 +221,7 @@ func (r *reviewDiffRecords) remove(id string) *reviewDiffRecord {
 }
 
 // close is removeAll that refuses new records from then on.
-func (r *reviewDiffRecords) close() []*reviewDiffRecord {
+func (r *records) close() []*filesRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
@@ -228,21 +229,21 @@ func (r *reviewDiffRecords) close() []*reviewDiffRecord {
 }
 
 // removeAll takes every record out; the caller stops them.
-func (r *reviewDiffRecords) removeAll() []*reviewDiffRecord {
+func (r *records) removeAll() []*filesRecord {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.removeAllLocked()
 }
 
-func (r *reviewDiffRecords) removeAllLocked() []*reviewDiffRecord {
-	var removed []*reviewDiffRecord
+func (r *records) removeAllLocked() []*filesRecord {
+	var removed []*filesRecord
 	for r.lru != nil && r.lru.Len() > 0 {
-		removed = append(removed, r.removeLocked(r.lru.Back().Value.(*reviewDiffRecord)))
+		removed = append(removed, r.removeLocked(r.lru.Back().Value.(*filesRecord)))
 	}
 	return removed
 }
 
-func (r *reviewDiffRecords) removeLocked(record *reviewDiffRecord) *reviewDiffRecord {
+func (r *records) removeLocked(record *filesRecord) *filesRecord {
 	r.lru.Remove(record.elem)
 	delete(r.byID, record.id)
 	r.bindings -= len(record.blobs)
@@ -250,11 +251,11 @@ func (r *reviewDiffRecords) removeLocked(record *reviewDiffRecord) *reviewDiffRe
 	return record
 }
 
-// stopReviewDiffRecords cancels and joins the pins of removed records and
+// stopRecords cancels and joins the pins of removed records and
 // unties their owners' connections, so nothing of theirs outlives the
 // call. It is the one stop of a removed record, however it was removed.
-func stopReviewDiffRecords(records ...*reviewDiffRecord) {
-	for _, record := range records {
+func stopRecords(removed ...*filesRecord) {
+	for _, record := range removed {
 		if record == nil {
 			continue
 		}
@@ -264,23 +265,11 @@ func stopReviewDiffRecords(records ...*reviewDiffRecord) {
 	}
 }
 
-func reviewDiffFilesCleanupKey(id string) string { return "review-diff-files:" + id }
+// filesCleanupKey is the connection cleanup key of files record id.
+func filesCleanupKey(id string) string { return "review-diff-files:" + id }
 
-// dropReviewDiffRecord removes and stops one record.
-func (a *App) dropReviewDiffRecord(id string) {
-	stopReviewDiffRecords(a.reviewDiffFiles.remove(id))
-}
-
-// dropReviewDiffRecords removes and stops every record: the harness reset.
-func (a *App) dropReviewDiffRecords() {
-	stopReviewDiffRecords(a.reviewDiffFiles.removeAll()...)
-	a.reviewDiffFiles.pins.Wait()
-}
-
-// closeReviewDiffRecords removes and stops every record and refuses new
-// ones: shutdown. A removed record's pin has started by the time its stop
-// returns, and none is reserved afterwards, so the wait covers every pin.
-func (a *App) closeReviewDiffRecords() {
-	stopReviewDiffRecords(a.reviewDiffFiles.close()...)
-	a.reviewDiffFiles.pins.Wait()
+func (r *records) len() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.byID)
 }

@@ -110,7 +110,7 @@ func (a *App) localImages() *localimage.Service {
 }
 
 // OpenLocalImage satisfies transport.AttachmentTransfer. The route serves
-// the images review diffs read (app_review_diff_files.go) too: content ids
+// the images review diffs read (internal/reviewdiffapp) too: content ids
 // are random, so one id names an entry in one of the two.
 func (t attachmentTransfer) OpenLocalImage(contentID string) (transport.LocalImageContent, error) {
 	if content, ok := t.app.reviewDiffImages().Open(contentID); ok {

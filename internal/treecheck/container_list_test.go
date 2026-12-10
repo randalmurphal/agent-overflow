@@ -12,14 +12,14 @@ import (
 // container/list directly. New in-memory bounded LRU caches belong on
 // internal/boundedcache rather than hand-rolling another list + map pair.
 var containerListAllowlist = map[string]string{
-	"internal/app/app_review_diff_records.go": "connection-tied diff pins with three-dimensional bounds and background cancellation",
-	"internal/boundedcache/lru.go":            "shared bounded LRU cache primitive",
-	"internal/cilog/store.go":                 "on-disk CI log cache with pin refcounts and versioned files",
-	"internal/contentcache/cache.go":          "dual-key ticketed byte cache with lazy TTL sweep timer",
-	"internal/localimage/diskstore.go":        "on-disk image derivative store with block-rounded sizes and mtime scan",
-	"internal/reviewimage/store.go":           "shared byte budget across cached entries, in-flight loads and active readers",
-	"internal/store/stmt_cache.go":            "SQLite prepared statement cache with busy flags and stmt.Close lifecycle",
-	"internal/transport/connstate.go":         "LIFO connection teardown registration list, not a cache",
+	"internal/boundedcache/lru.go":      "shared bounded LRU cache primitive",
+	"internal/cilog/store.go":           "on-disk CI log cache with pin refcounts and versioned files",
+	"internal/contentcache/cache.go":    "dual-key ticketed byte cache with lazy TTL sweep timer",
+	"internal/localimage/diskstore.go":  "on-disk image derivative store with block-rounded sizes and mtime scan",
+	"internal/reviewdiffapp/records.go": "connection-tied diff pins with three-dimensional bounds and background cancellation",
+	"internal/reviewimage/store.go":     "shared byte budget across cached entries, in-flight loads and active readers",
+	"internal/store/stmt_cache.go":      "SQLite prepared statement cache with busy flags and stmt.Close lifecycle",
+	"internal/transport/connstate.go":   "LIFO connection teardown registration list, not a cache",
 }
 
 func containerListCheck() goFileCheck {
