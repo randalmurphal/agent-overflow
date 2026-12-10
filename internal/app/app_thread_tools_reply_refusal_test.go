@@ -2,8 +2,9 @@ package app
 
 import (
 	"fmt"
-	"strings"
+	"regexp"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -27,6 +28,23 @@ func replyRefusal(t *testing.T, f *requestFixture, threadID, token string) (stri
 	return code, message
 }
 
+// advisedAddress is the thread_id a refusal tells the caller to use.
+var advisedAddress = regexp.MustCompile(`Use thread_send with thread_id "([^"]+)"`)
+
+// sendAsAdvised performs the thread_send a refusal advised, as from, and
+// fails unless it is accepted.
+func sendAsAdvised(t *testing.T, f *requestFixture, from, refusal string) {
+	t.Helper()
+	match := advisedAddress.FindStringSubmatch(refusal)
+	if match == nil {
+		t.Fatalf("refusal %q advises no thread_send", refusal)
+	}
+	ack, err := f.adapter().Send(t.Context(), f.targetIdentity(t, from), threadtools.SendCall{ThreadID: match[1], Message: "the answer"})
+	if err != nil || ack.Token == "" {
+		t.Fatalf("the advised thread_send to %s: %+v, %v", match[1], ack, err)
+	}
+}
+
 // settleReceipt settles token's receipt, and its request when it was made
 // here, in state with no cause.
 func settleReceipt(t *testing.T, a *App, token, state string) {
@@ -46,6 +64,7 @@ func settleReceipt(t *testing.T, a *App, token, state string) {
 func TestARefusedReplyToAnEndedRequestNamesTheRequester(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
+	f.mockClaude(t, "noted", "noted")
 	worker, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
 	if err != nil {
 		t.Fatal(err)
@@ -59,10 +78,43 @@ func TestARefusedReplyToAnEndedRequestNamesTheRequester(t *testing.T) {
 		token := uuid.NewString()
 		acceptRequest(t, f.app, token, f.caller.ID, store.ThreadRequestSend, worker.ID)
 		settleReceipt(t, f.app, token, state)
-		if code, message := replyRefusal(t, f, worker.ID, token); code != threadtools.CodeInvalidRequest || message != want {
+		code, message := replyRefusal(t, f, worker.ID, token)
+		if code != threadtools.CodeInvalidRequest || message != want {
 			t.Errorf("%s: refusal = %s %q, want %q", state, code, message, want)
 		}
+		if state == store.ThreadReceiptErrored {
+			sendAsAdvised(t, f, worker.ID, message)
+		}
 	}
+}
+
+// An assistant that moved to a new thread after asking is named by the
+// thread it is now, which is where thread_send delivers to it.
+func TestARefusedReplyNamesTheRequestingAssistantsCurrentThread(t *testing.T) {
+	t.Parallel()
+	f := newAssistantFixture(t)
+	f.mockClaude(t, "noted")
+	f.assistantCaller(t)
+	worker, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := uuid.NewString()
+	acceptRequest(t, f.app, token, f.caller.ID, store.ThreadRequestSend, worker.ID)
+	settleReceipt(t, f.app, token, store.ThreadReceiptErrored)
+	successor, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	placeInAssistantHome(t, f.app, successor.ID, f.caller.ID)
+	if _, err := f.app.store.HandOffAssistant(f.caller.ID, successor.ID, time.Now().UnixMilli()); err != nil {
+		t.Fatalf("HandOffAssistant: %v", err)
+	}
+	_, message := replyRefusal(t, f, worker.ID, token)
+	if want := fmt.Sprintf("thread_id %q", successor.ID); !regexp.MustCompile(regexp.QuoteMeta(want)).MatchString(message) {
+		t.Fatalf("refusal = %q, want it to name %s", message, want)
+	}
+	sendAsAdvised(t, f, worker.ID, message)
 }
 
 // A paired computer's request names the requester with the computer_id
@@ -125,6 +177,7 @@ func TestARefusedReplyNamesAPairedRequesterOnlyWhereItCanBeReached(t *testing.T)
 func TestAReplyWithTheCallersOwnTokenSaysToUseThreadSend(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
+	f.mockClaude(t, "noted")
 	worker, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
 	if err != nil {
 		t.Fatal(err)
@@ -139,6 +192,22 @@ func TestAReplyWithTheCallersOwnTokenSaysToUseThreadSend(t *testing.T) {
 	if code != threadtools.CodeRequestNotYours || message != want {
 		t.Errorf("own token refusal = %s %q, want %q", code, message, want)
 	}
+	sendAsAdvised(t, f, f.caller.ID, message)
+
+	// A thread thread_send would no longer find is not named.
+	gone, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	goneToken := uuid.NewString()
+	acceptRequest(t, f.app, goneToken, f.caller.ID, store.ThreadRequestSend, gone.ID)
+	settleTaken(t, f.app, goneToken)
+	if err := f.app.deleteThread(gone.ID); err != nil {
+		t.Fatalf("delete %s: %v", gone.ID, err)
+	}
+	if _, message := replyRefusal(t, f, f.caller.ID, goneToken); message != "That token is for a request this thread made, not one it was asked; thread_reply answers only the requests this thread was asked." {
+		t.Errorf("own token for a deleted thread = %q", message)
+	}
 
 	stranger, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
 	if err != nil {
@@ -150,16 +219,30 @@ func TestAReplyWithTheCallersOwnTokenSaysToUseThreadSend(t *testing.T) {
 	}
 
 	// The same for a request this thread made of a paired computer, whose
-	// receipt is on that computer.
-	remote := uuid.NewString()
-	computer := uuid.NewString()
-	if err := f.app.store.InsertThreadRequest(store.ThreadRequest{Token: remote, CallerThreadID: f.caller.ID, Kind: store.ThreadRequestSpawn,
-		TargetThreadID: "far-worker", TargetComputerID: computer, State: store.ThreadRequestRunning, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+	// receipt is on that computer: named with its computer_id while this
+	// computer holds the pairing, and with no address once it does not.
+	backends := t.TempDir()
+	if f.app.backends, err = newTestBackends(t, backends, "lead", "test"); err != nil {
 		t.Fatal(err)
 	}
-	code, message = replyRefusal(t, f, f.caller.ID, remote)
-	if !strings.HasSuffix(message, fmt.Sprintf("Use thread_send with thread_id %q and computer_id %q to answer that thread.", "far-worker", computer)) ||
-		code != threadtools.CodeRequestUnknown {
-		t.Errorf("own remote token refusal = %s %q", code, message)
+	paired := uuid.NewString()
+	if err := deviceclient.SaveSession(backends, deviceclient.Session{
+		BackendID: paired, SessionID: "test", Credential: "test", Endpoint: "https://127.0.0.1:1",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	own := "That token is for a request this thread made, not one it was asked; thread_reply answers only the requests this thread was asked."
+	for computer, want := range map[string]string{
+		paired:           own + fmt.Sprintf(" Use thread_send with thread_id %q and computer_id %q to answer that thread.", "far-worker", paired),
+		uuid.NewString(): own,
+	} {
+		remote := uuid.NewString()
+		if err := f.app.store.InsertThreadRequest(store.ThreadRequest{Token: remote, CallerThreadID: f.caller.ID, Kind: store.ThreadRequestSpawn,
+			TargetThreadID: "far-worker", TargetComputerID: computer, State: store.ThreadRequestRunning, CreatedAt: 1, UpdatedAt: 1}); err != nil {
+			t.Fatal(err)
+		}
+		if code, message := replyRefusal(t, f, f.caller.ID, remote); code != threadtools.CodeRequestNotYours || message != want {
+			t.Errorf("own remote token refusal = %s %q, want %q", code, message, want)
+		}
 	}
 }

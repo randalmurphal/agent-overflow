@@ -706,11 +706,13 @@ marker, and the guide says the same to the responder. A `token` resolves to
 one pending request on the responder's own computer; one reply per
 token. A retry with the same token and the same text returns the
 existing acceptance; a different second reply is refused with the
-reason. Unknown token: loud error. A refusal points at `thread_send` with
-the thread to reach: for a request that settled `errored` or
-`interrupted`, the requester (with its computer when this one holds a
-pairing with it; never from an ask's hidden copy), and for a token the
-calling thread got from its own request's answer, that request's thread. A
+reason. Unknown token: loud error. A token for a request the calling
+thread made itself is refused as `thread_request_not_yours`, wherever its
+receipt is. A refusal points at `thread_send` with the thread to reach,
+resolved as `thread_send` resolves it and with its computer only when this
+one holds a pairing with it: for a request that settled `errored` or
+`interrupted`, the requester (never from an ask's hidden copy), and for
+the caller's own token, that request's thread. A
 reply is stored where the responder runs, so it succeeds even when the
 caller's computer is unreachable at that moment; the caller receives it
 when the connection is back. A reply reaches the sender as a message
