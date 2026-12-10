@@ -272,10 +272,35 @@ function returned(statement: ts.Statement | undefined): ts.Expression | undefine
   return undefined;
 }
 
+const ESTREE_EXPRESSION = /Expression$|^Identifier$|^Literal$|^TemplateLiteral$/;
+
+/** The source text of every outermost expression in a Svelte file's markup: tags, attributes, directives, blocks. */
+function templateExpressions(source: string): string[] {
+  const texts: string[] = [];
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object') return;
+    if (Array.isArray(value)) {
+      for (const child of value) visit(child);
+      return;
+    }
+    const node = value as Record<string, unknown>;
+    if (typeof node.type === 'string' && ESTREE_EXPRESSION.test(node.type) && typeof node.start === 'number' && typeof node.end === 'number') {
+      texts.push(source.slice(node.start, node.end));
+      return;
+    }
+    for (const child of Object.values(node)) visit(child);
+  };
+  visit(parse(source, { modern: true }).fragment);
+  return texts;
+}
+
 function findHelperDuplicates(file: string, source: string): HelperDuplicate[] {
   if (!/1024|…|\\u2026|writeText|iterPanes|ingestPanes/.test(source)) return [];
   const found: HelperDuplicate[] = [];
-  for (const block of scriptBlocksOf(file, source)) {
+  const blocks = scriptBlocksOf(file, source);
+  // A Svelte file's markup: each expression in it, parenthesized so it parses alone.
+  if (file.endsWith('.svelte')) blocks.push(...templateExpressions(source).map((text) => `(${text});`));
+  for (const block of blocks) {
     const sf = ts.createSourceFile(file, block, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
     const visit = (node: ts.Node): void => {
       if (functionLike(node) && node.body) {
@@ -339,6 +364,22 @@ describe('consolidated helpers', () => {
     ['ingest pane narrowing', 'const panes = (): Iterable<ThreadPaneIngest> => iterPanes();'],
   ])('recognizes a hand-rolled %s: %s', (kind, source) => {
     expect(findHelperDuplicates('sample.ts', source)).toContain(kind);
+  });
+
+  it.each<[HelperDuplicate, string]>([
+    ['end truncation', "<script lang=\"ts\">let { name } = $props();</script>\n<span>{name.length <= 40 ? name : name.slice(0, 40) + '…'}</span>"],
+    ['end truncation', '<p title={label.length > 20 ? `${label.slice(0, 20)}…` : label}>x</p>'],
+    ['end truncation', "{#if open}<p>{(text.length > 9 ? `${text.slice(0, 9)}…` : text)}</p>{/if}"],
+    ['clipboard write', '<button onclick={() => navigator.clipboard.writeText(url)}>Copy</button>'],
+    ['clipboard write', '<button onclick={async () => { await navigator.clipboard.writeText(url); }}>Copy</button>'],
+    ['byte formatter', '<span>{((n) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(1)} KB`))(size)}</span>'],
+  ])('recognizes a hand-rolled %s in Svelte markup: %s', (kind, source) => {
+    expect(findHelperDuplicates('sample.svelte', source)).toContain(kind);
+  });
+
+  it('permits markup that calls the shared helpers', () => {
+    expect(findHelperDuplicates('sample.svelte',
+      '<button onclick={() => copyNote.copy(url)}>{truncateEnd(label, 40)} …</button>')).toEqual([]);
   });
 
   it.each([

@@ -7,7 +7,7 @@
 // first, and the four recovery branches, which are the parts that are a
 // nightmare to reach by hand.
 
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 
@@ -613,21 +613,24 @@ describe('edit-and-resend flow — composer save pipeline', () => {
 
     const view = render(ChatView, { props: { pane } });
     const composerDraft = getComposerDraftForPane(pane.paneId);
+    await openMessageEditor(view);
+
+    // Testing Library's waits run on real timers, so the clock is faked only
+    // past the last of them.
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
-      // Armed but NOT yet fired: the whole point of the window.
-      composerDraft!.setContent('composer work in progress');
-
-      await openMessageEditor(view);
-      await fireEvent.click(view.getByTestId('user-message-edit-send'));
-      await waitFor(() => expect(order).toContain('revert'));
-
-      // Past the debounce: the armed save was cancelled, not deferred.
-      await vi.advanceTimersByTimeAsync(DRAFT_SAVE_DEBOUNCE_MS);
-      expect(order).toEqual(['save', 'revert']);
-    } finally {
-      vi.useRealTimers();
+    onTestFinished(() => { vi.useRealTimers(); });
+    // Armed but NOT yet fired: the whole point of the window.
+    composerDraft!.setContent('composer work in progress');
+    await fireEvent.click(view.getByTestId('user-message-edit-send'));
+    // Zero-delay advances settle the send without reaching the debounce.
+    for (let hop = 0; hop < 20 && !order.includes('revert'); hop += 1) {
+      await vi.advanceTimersByTimeAsync(0);
     }
+    expect(order).toEqual(['save', 'revert']);
+
+    // Past the debounce: the armed save was cancelled, not deferred.
+    await vi.advanceTimersByTimeAsync(DRAFT_SAVE_DEBOUNCE_MS);
+    expect(order).toEqual(['save', 'revert']);
   });
 });
 

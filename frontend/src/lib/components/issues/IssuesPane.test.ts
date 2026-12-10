@@ -8,7 +8,7 @@
 
 import { fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getAttachedBackends } from '../../stores/attachedBackends.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -206,6 +206,9 @@ function columns(view: ReturnType<typeof mount>): Array<{ name: string; count: s
 
 // Runs the timers `act` starts, so a search its debounce would send has been
 // sent.
+// A test that times out never reaches its own restore.
+afterEach(() => { vi.useRealTimers(); });
+
 async function runTimersOf(act: () => Promise<unknown>): Promise<void> {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
   try {
