@@ -1,6 +1,5 @@
 <script lang="ts">
-  import type { Component } from 'svelte';
-  import type { LucideProps } from '@lucide/svelte';
+  import { maskIconStyle, resolveLucideMask, type LucideIconComponent } from './lucideIconMask';
 
   /*
    * Thin wrapper around @lucide/svelte icons. One place to set default
@@ -12,14 +11,13 @@
    *   import Search from '@lucide/svelte/icons/search';
    *   <Icon icon={Search} size={14} />
    *
-   * Size is rendered as pixels via the SVG width/height attributes
-   * rather than Tailwind utility classes because lucide itself drives
-   * sizing through the attrs; mixing the two leads to sizing fights.
+   * Resolves lucide mask-sprite metadata once per (icon, strokeWidth) so each
+   * mounted <Icon> renders a single <span> directly (1 Svelte component instead
+   * of 3: primitives/Icon -> lucide/<name> -> lucide/Icon), falling back to
+   * mounting the passed component if a non-mask icon is ever provided.
    */
-  type IconComponent = Component<LucideProps>;
-
   interface Props {
-    icon: IconComponent;
+    icon: LucideIconComponent;
     size?: number;
     strokeWidth?: number;
     class?: string;
@@ -31,6 +29,16 @@
     strokeWidth = 2,
     class: className = '',
   }: Props = $props();
+
+  const resolved = $derived(resolveLucideMask(IconComponent, strokeWidth));
 </script>
 
-<IconComponent {size} {strokeWidth} class="inline-block shrink-0 opacity-80 {className}" />
+{#if resolved}
+  <span
+    aria-hidden="true"
+    style={maskIconStyle(size, resolved?.maskRef ?? '')}
+    class="lucide-icon lucide {resolved?.nameClass ?? ''} inline-block shrink-0 opacity-80 {className}"
+  ></span>
+{:else}
+  <IconComponent {size} {strokeWidth} class="inline-block shrink-0 opacity-80 {className}" />
+{/if}

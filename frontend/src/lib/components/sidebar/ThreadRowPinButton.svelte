@@ -4,16 +4,14 @@
   // and the row content). Pinned state is rendered at rest as a filled pin;
   // unpinned rows reveal an outlined pin only on row hover or keyboard focus
   // so the gutter reads empty until the user signals intent. Keyboard reveal
-  // keys off `group-has-[:focus-visible]/thread-row` (a focus-VISIBLE
-  // descendant), NOT `:focus-within` — the row button is tabindex=0, so a
-  // plain mouse click focuses it and `:focus-within` would leave the pin
-  // stuck on.
+  // keys off `group-data-[row-focus-visible]/thread-row` (stamped by ThreadRow
+  // from `:focus-visible` on focusin), NOT `:focus-within` and NOT `:has()`.
   //
   // The WRITES are props: the row hands closures over threadRowActions.
   // This component owns the affordance, never the entity.
 
   import Pin from '@lucide/svelte/icons/pin';
-  import Icon from '../primitives/Icon.svelte';
+  import { maskIconStyle, resolveLucideMask } from '../primitives/lucideIconMask';
   import { PIN_GROUP_BACK } from '../../stores/threadRowActions';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { EntityScopeGrant } from '../../transport/scopes';
@@ -51,6 +49,8 @@
         : `Unpin Thread\nRight-click to move to ${isBackBurner ? 'front' : 'back'} burner`),
   );
 
+  const pinMask = resolveLucideMask(Pin, 2);
+
   function handleToggle(e: MouseEvent): void {
     e.stopPropagation();
     onToggle();
@@ -83,13 +83,16 @@
     'transition-opacity duration-150 ' +
     (isPinned
       ? `${isBackBurner ? 'text-fg-muted' : 'text-accent'} opacity-100 pointer-events-auto`
-      : 'text-fg-subtle opacity-0 pointer-events-none group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-has-[:focus-visible]/thread-row:opacity-100 group-has-[:focus-visible]/thread-row:pointer-events-auto')
+      : 'text-fg-subtle opacity-0 pointer-events-none group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-data-[row-focus-visible]/thread-row:opacity-100 group-data-[row-focus-visible]/thread-row:pointer-events-auto')
   }
 >
-  <Icon
-    icon={Pin}
-    size={12}
-    strokeWidth={2}
-    class={isPinned ? 'opacity-100 fill-current' : 'opacity-90'}
-  />
+  {#if pinMask}
+    <span
+      aria-hidden="true"
+      style={maskIconStyle(12, pinMask?.maskRef ?? '')}
+      class="lucide-icon lucide {pinMask?.nameClass ?? 'lucide-pin'} inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}"
+    ></span>
+  {:else}
+    <Pin size={12} strokeWidth={2} class="inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}" />
+  {/if}
 </button>

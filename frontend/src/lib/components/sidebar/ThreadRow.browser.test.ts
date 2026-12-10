@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { page } from 'vitest/browser';
+import { page, userEvent } from 'vitest/browser';
 import { render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import '../../../app.css';
@@ -12,6 +12,7 @@ import { updateSetting } from '../../stores/settings.svelte';
 import { subscribeJumpHints, trackSidebarJumpRows } from '../../stores/keyboardModifiers.svelte';
 import { resetKeybindingsStore, setKeybindingsForTest } from '../../stores/keybindings.svelte';
 import { isMacPlatform } from '../../utils/platform';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
 import type { Thread } from '../../types/models';
 
 const thread: Thread = {
@@ -118,6 +119,85 @@ it('uses the tighter trailing gap on group rows without adding a provider icon',
   expect(slot.left - title.right).toBe(4);
   expect(slot.width).toBe(20);
   expect(view.queryByTestId('thread-row-provider')).toBeNull();
+});
+
+it('reveals unpinned pin and archive only when a descendant has keyboard focus-visible, not on row focus or mouse click, and clears when a focused descendant unmounts', async () => {
+  await page.viewport(800, 600);
+  setCompactLayoutForTest(false);
+  const unpinned: Thread = { ...thread, id: 'row-kb-focus', pinnedAt: undefined };
+  setBindingMock('SwitchThread', async () => unpinned);
+  setBindingMock('RenameThread', async () => unpinned);
+  const view = render(ThreadRow, { thread: unpinned, pane: null });
+  view.container.style.width = '260px';
+
+  const row = view.getByTestId('thread-row');
+  const pin = view.getByTestId('thread-row-pin');
+  const actionWrap = view.getByTestId('thread-row-archive').parentElement as HTMLElement;
+  const time = view.getByTestId('thread-row-time');
+
+  // Desktop does not mount the compact row menu button.
+  expect(view.queryByTestId('thread-row-menu')).toBeNull();
+
+  // At rest, unpinned pin and archive stay hidden and timestamp stays visible.
+  expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+  expect(getComputedStyle(pin).opacity).toBe('0');
+  expect(getComputedStyle(actionWrap).opacity).toBe('0');
+  expect(getComputedStyle(time).opacity).toBe('1');
+
+  // First Tab lands on the row button itself: matching `:has(:focus-visible)`
+  // on main, row focus alone must NOT reveal descendant hover controls.
+  await userEvent.tab();
+  expect(document.activeElement).toBe(row);
+  expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+  expect(getComputedStyle(pin).opacity).toBe('0');
+  expect(getComputedStyle(actionWrap).opacity).toBe('0');
+  expect(getComputedStyle(time).opacity).toBe('1');
+
+  // Second Tab moves keyboard focus into the descendant pin button: reveals
+  // pin + archive and cross-fades the timestamp out.
+  await userEvent.tab();
+  expect(document.activeElement).toBe(pin);
+  await waitFor(() => expect(row.hasAttribute('data-row-focus-visible')).toBe(true));
+  await waitFor(() => {
+    expect(getComputedStyle(pin).opacity).toBe('1');
+    expect(getComputedStyle(actionWrap).opacity).toBe('1');
+    expect(getComputedStyle(time).opacity).toBe('0');
+  });
+
+  // Shift+Tab back to the row button itself clears data-row-focus-visible.
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(row);
+  await waitFor(() => expect(row.hasAttribute('data-row-focus-visible')).toBe(false));
+  await waitFor(() => {
+    expect(getComputedStyle(pin).opacity).toBe('0');
+    expect(getComputedStyle(actionWrap).opacity).toBe('0');
+    expect(getComputedStyle(time).opacity).toBe('1');
+  });
+
+  // Simulate WebKit removing a focused descendant without dispatching focusout:
+  // enter rename (focuses <input> descendant), then press Escape to unmount it.
+  await userEvent.dblClick(view.getByTestId('thread-row-title'));
+  const renameInput = await waitFor(() => {
+    const input = view.container.querySelector('input');
+    expect(input).not.toBeNull();
+    return input as HTMLInputElement;
+  });
+  renameInput.focus();
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(view.container.querySelector('input')).toBeNull());
+  expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+
+  // Clicking with mouse focuses the row without setting focus-visible, so actions do not stick.
+  // Re-query the archive wrapper because inline rename unmounted and remounted it.
+  await userEvent.click(view.getByTestId('thread-row-title'));
+  await tick();
+  expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+  await page.getByTestId('thread-row').unhover();
+  const remountedActionWrap = view.getByTestId('thread-row-archive').parentElement as HTMLElement;
+  await waitFor(() => {
+    expect(getComputedStyle(pin).opacity).toBe('0');
+    expect(getComputedStyle(remountedActionWrap).opacity).toBe('0');
+  });
 });
 
 it('fits the Sidebar settings controls within a compact page', async () => {

@@ -1,6 +1,8 @@
 <script lang="ts" module>
 	import {
 		MAX_SINGLE_FRAGMENT_CHARS,
+		MAX_SINGLE_FRAGMENT_NODES,
+		countFragmentNodes,
 		getCachedFragmentClone,
 		getFragmentCache,
 		reusableTemplate,
@@ -231,7 +233,15 @@
 		const template = reusableTemplate(ownerDocument);
 		template.innerHTML = html;
 		if (html.length > 0 && html.length <= MAX_SINGLE_FRAGMENT_CHARS) {
-			storeCachedFragment(ownerDocument, html, template.content.cloneNode(true) as DocumentFragment);
+			const nodes = countFragmentNodes(template.content);
+			if (nodes <= MAX_SINGLE_FRAGMENT_NODES) {
+				storeCachedFragment(
+					ownerDocument,
+					html,
+					template.content.cloneNode(true) as DocumentFragment,
+					nodes
+				);
+			}
 		}
 		return {
 			fragment: template.content,
@@ -405,10 +415,16 @@
 		for (let i = 0; i < parts.length; i++) {
 			const html = parts[i];
 			if (html.length > 0 && html.length <= MAX_SINGLE_FRAGMENT_CHARS && !docCache?.has(html)) {
-				const cachedFrag = ownerDocument.createDocumentFragment();
 				const nodes = buckets[i];
-				for (let j = 0; j < nodes.length; j++) cachedFrag.appendChild(nodes[j].cloneNode(true));
-				storeCachedFragment(ownerDocument, html, cachedFrag);
+				let nodeCount = 1;
+				for (let j = 0; j < nodes.length && nodeCount <= MAX_SINGLE_FRAGMENT_NODES; j++) {
+					nodeCount += countFragmentNodes(nodes[j]);
+				}
+				if (nodeCount <= MAX_SINGLE_FRAGMENT_NODES) {
+					const cachedFrag = ownerDocument.createDocumentFragment();
+					for (let j = 0; j < nodes.length; j++) cachedFrag.appendChild(nodes[j].cloneNode(true));
+					storeCachedFragment(ownerDocument, html, cachedFrag, nodeCount);
+				}
 			}
 		}
 		try {

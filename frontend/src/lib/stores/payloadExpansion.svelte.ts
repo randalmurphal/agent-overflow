@@ -4,7 +4,7 @@ import { GetPayloadChunk, GetPayloadData, GetPayloadPreview } from './bindings';
 import { seedPayloadPatchSpans } from './diffSpanCache.svelte';
 import { payloadVersionKey, readPayloadCache, writePayloadCache } from '../utils/payloadDataCache';
 import { boundedPayloadVersionString } from '../utils/payloadVersion';
-import { appendCopied } from '../utils/liveText';
+import { LiveTextBuffer } from '../utils/liveText';
 import { alignRevealed } from '../utils/textOverlap';
 
 export const DEFAULT_PAYLOAD_PREVIEW_BYTES = 32 * 1024;
@@ -138,10 +138,12 @@ export function createPayloadExpansion(
   let activeFullLoad: Promise<void> | null = null;
   let loadedPayloadID: string | null = null;
   let loadedPayloadVersion: unknown;
-  // Live text appended past the loaded chunks, as one string: a reveal adds
-  // a few characters per frame, and a chunk per reveal would copy the chunk
-  // list and rejoin the whole body on every frame.
+  // Live text appended past the loaded chunks via an amortized block buffer:
+  // a reveal adds a few characters per frame, and linear string joining would
+  // be quadratic over a long expanded thinking stream.
+  const liveBuffer = new LiveTextBuffer();
   let liveSuffix = $state('');
+  let loadedDataLength = 0;
   // The live stream aligned with the loaded body, and the body offset of
   // that stream's offset 0.
   let liveStream: LiveRevealStream | null = null;
@@ -251,6 +253,7 @@ export function createPayloadExpansion(
   function clearLoadedData(): void {
     error = null;
     chunks = [];
+    loadedDataLength = 0;
     hasFullChunks = false;
     totalSize = 0;
     isComplete = true;
@@ -264,6 +267,7 @@ export function createPayloadExpansion(
   // Loaded chunks replaced: live text appended to the previous body is not
   // part of the new one, and a stream must be aligned with it again.
   function clearLiveText(): void {
+    liveBuffer.clear();
     liveSuffix = '';
     liveStream = null;
     liveOffset = 0;
@@ -278,6 +282,7 @@ export function createPayloadExpansion(
     const cached = readPayloadCache(tid, id, version);
     if (!cached) return false;
     chunks = cached.chunks;
+    loadedDataLength = cached.chunks.reduce((sum, part) => sum + part.length, 0);
     clearLiveText();
     hasFullChunks = cached.hasFullChunks;
     totalSize = cached.totalSize;
@@ -326,6 +331,7 @@ export function createPayloadExpansion(
           || !Object.is(currentPayloadVersion(), version)
         ) return false;
         chunks = [result.data];
+        loadedDataLength = result.data.length;
         clearLiveText();
         hasFullChunks = loadMode === 'full';
         totalSize = result.totalSize;
@@ -420,7 +426,7 @@ export function createPayloadExpansion(
   function appendLiveText(text: string, nextPayloadVersion: unknown): void {
     loadedPayloadVersion = nextPayloadVersion;
     if (!text) return;
-    liveSuffix = appendCopied(liveSuffix, text);
+    liveSuffix = liveBuffer.append(text);
     totalSize += text.length;
     loadedBytes += text.length;
     isComplete = true;
@@ -455,14 +461,19 @@ export function createPayloadExpansion(
       alignLiveStream(stream, end, nextPayloadVersion);
       return;
     }
-    const body = displayData ?? '';
+    const bodyLength = loadedDataLength + liveBuffer.length;
     const deltaStart = liveOffset + end - delta.length;
-    const held = Math.min(delta.length, body.length - deltaStart);
-    if (held < 0 || (held > 0 && !body.startsWith(delta.slice(0, held), deltaStart))) {
+    const held = Math.min(delta.length, bodyLength - deltaStart);
+    if (held === 0) {
+      appendLiveText(delta, nextPayloadVersion);
+      return;
+    }
+    const body = displayData ?? '';
+    if (held < 0 || !body.startsWith(delta.slice(0, held), deltaStart)) {
       alignLiveStream(stream, end, nextPayloadVersion);
       return;
     }
-    appendLiveText(held === 0 ? delta : delta.slice(held), nextPayloadVersion);
+    appendLiveText(delta.slice(held), nextPayloadVersion);
   }
 
   function replayPendingLiveReveal(): void {
@@ -542,6 +553,7 @@ export function createPayloadExpansion(
         // cumulative string. Writing `[...chunks, ...]` produces a
         // new array reference so $derived re-evaluates `displayData`.
         chunks = [...chunks, content.data];
+        loadedDataLength += content.data.length;
         hasFullChunks = true;
         totalSize = content.totalSize;
         loadedBytes = content.nextOffset;

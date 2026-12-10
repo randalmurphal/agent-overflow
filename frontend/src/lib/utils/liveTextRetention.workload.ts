@@ -3,7 +3,7 @@
 // measurement is a whole-heap delta; the test imports this module for its
 // descriptor only.
 import { nodeWorkload } from '../../test/helpers/nodeWorkload';
-import { appendCopied, LiveTextWindow } from './liveText';
+import { LiveTextBuffer, LiveTextWindow } from './liveText';
 import { PerItemSmoother } from '../markdown/smoothing/PerItemSmoother';
 
 declare const gc: () => void;
@@ -61,9 +61,10 @@ export function measureLiveTextRetention(): string {
       stream((delta) => { latest = window.append(delta); });
       kept.push(latest!.text);
     } else {
-      let appended = '';
-      stream((delta) => { appended = appendCopied(appended, delta); });
-      kept.push(appended);
+      const buffer = new LiveTextBuffer();
+      let latest = '';
+      stream((delta) => { latest = buffer.append(delta); });
+      kept.push(latest);
     }
   }
   for (let index = 0; index < 4; index++) gc();

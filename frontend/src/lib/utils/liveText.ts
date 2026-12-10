@@ -1,6 +1,6 @@
 // Text accumulated from streaming reveals. A reveal delta is often a slice
 // of the smoother's received text, which keeps that whole string alive while
-// the slice lives; an accumulation holds copies instead.
+// the slice lives; an accumulation holds detached copies instead.
 //
 // LiveTextWindow is the end of a streaming reasoning-tail row's revealed
 // text. The collapsed row shows the last lines of that text through
@@ -9,20 +9,79 @@
 // cuts keep (TAIL_WINDOW_KEEP_LINES), so it stays bounded while the text
 // keeps containing newlines and never starts below the clamp's cut; a
 // stretch without one stays in the window whole, and text with none at all
-// is the whole text. Appends go through appendCopied, so the window holds
-// copies rather than slices of the smoother's received text.
+// is the whole text.
+//
+// Appends detach only the incoming delta and coalesce into 4 KB blocks so
+// LiveTextWindow.append avoids explicit full-window JS joins and full-window
+// newline scans on every reveal tick; recutting detaches the kept suffix so
+// the dropped prefix is released. Note that downstream consumers that call
+// string-flattening methods (such as `trimEnd()`) on a cons-string still
+// flatten inside the JS engine when evaluated.
 // The smoother keeps the whole text, and the registry retains it again once
 // the row settles (stores/threadRevealSmoothers.ts).
 
 import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, newlineCutOffset } from './tailWindow';
 
+// V8 creates a SlicedString only for slices of 13+ UTF-16 code units; shorter
+// slices are already standalone copies.
+const SLICED_STRING_MIN_CHARS = 13;
+
+// Block size for amortized coalescing so long streams keep O(1) per-append
+// work without accumulating thousands of tiny string headers.
+const LIVE_BUFFER_BLOCK_CHARS = 4096;
+
 /**
- * `text + delta` as a string that holds only its own characters once `text`
- * is non-empty: join copies both, where `+` would keep `delta`, and whatever
- * it was sliced from, alive for as long as the result lives.
+ * Return a standalone copy of `text` that cannot pin a larger SlicedString
+ * backing buffer (e.g. a smoother's received text).
  */
-export function appendCopied(text: string, delta: string): string {
-  return text === '' ? delta : [text, delta].join('');
+export function copyDetached(text: string): string {
+  if (text.length < SLICED_STRING_MIN_CHARS) return text;
+  return [text.slice(0, 1), text.slice(1)].join('');
+}
+
+function concatNonEmpty(head: string, tail: string): string {
+  if (head === '') return tail;
+  if (tail === '') return head;
+  return head + tail;
+}
+
+/**
+ * Amortized append-only buffer for long streaming text (such as an expanded
+ * thinking payload's live suffix). Detaches each incoming delta once,
+ * coalesces into 4 KB flat blocks to bound V8 string-header / ConsString
+ * overhead, and returns the combined string in O(1) per append without
+ * quadratic JS re-copying.
+ */
+export class LiveTextBuffer {
+  private blocksHead = '';
+  private tail = '';
+  private totalLength = 0;
+
+  get length(): number {
+    return this.totalLength;
+  }
+
+  append(delta: string): string {
+    if (delta === '') return this.toString();
+    const detached = copyDetached(delta);
+    this.tail = concatNonEmpty(this.tail, detached);
+    this.totalLength += detached.length;
+    if (this.tail.length >= LIVE_BUFFER_BLOCK_CHARS) {
+      this.blocksHead = concatNonEmpty(this.blocksHead, copyDetached(this.tail));
+      this.tail = '';
+    }
+    return this.toString();
+  }
+
+  toString(): string {
+    return concatNonEmpty(this.blocksHead, this.tail);
+  }
+
+  clear(): void {
+    this.blocksHead = '';
+    this.tail = '';
+    this.totalLength = 0;
+  }
 }
 
 /** A suffix of a text and where it starts. */
@@ -54,6 +113,8 @@ export const LIVE_WINDOW_RECUT_CHARS = LIVE_WINDOW_KEEP_CHARS * 3 / 2;
  */
 export class LiveTextWindow {
   private text: string;
+  // Uncompacted suffix appended since the last 4 KB flush or recut.
+  private pendingTail = '';
   private start = 0;
   // `text` has no '\n' before this offset: the last scan found none there,
   // or a cut dropped them.
@@ -70,33 +131,53 @@ export class LiveTextWindow {
   private pending: number[] = [];
 
   constructor(seed: string) {
-    this.text = seed;
-    this.note(0, seed);
+    this.text = copyDetached(seed);
+    this.note(0, this.text);
+  }
+
+  private flushPendingTail(): void {
+    if (this.pendingTail === '') return;
+    this.text = concatNonEmpty(this.text, copyDetached(this.pendingTail));
+    this.pendingTail = '';
   }
 
   append(delta: string): TextWindow {
-    const previousLength = this.text.length;
-    this.text = appendCopied(this.text, delta);
-    this.note(previousLength, delta);
-    if (this.text.length > LIVE_WINDOW_RECUT_CHARS) this.recut(previousLength);
-    return { text: this.text, start: this.start };
+    const previousLength = this.text.length + this.pendingTail.length;
+    if (delta.length > 0) {
+      this.pendingTail = concatNonEmpty(this.pendingTail, copyDetached(delta));
+      if (this.pendingTail.length >= LIVE_BUFFER_BLOCK_CHARS) {
+        this.flushPendingTail();
+      }
+      this.note(previousLength, delta);
+      if (this.text.length + this.pendingTail.length > LIVE_WINDOW_RECUT_CHARS) {
+        this.recut(previousLength);
+      }
+    }
+    return { text: concatNonEmpty(this.text, this.pendingTail), start: this.start };
   }
 
   // Note `delta`, appended at `from`: where the laid-out text now ends and
-  // the newlines it added.
+  // the newlines it added. Scans only `delta` so `this.text` is not flattened
+  // on every reveal frame.
   private note(from: number, delta: string): void {
     const laidOut = delta.trimEnd().length;
     if (laidOut > 0) {
       this.laidOut = from + laidOut;
-      this.newlineAt.push(...this.pending);
-      this.pending.length = 0;
+      if (this.pending.length > 0) {
+        this.newlineAt.push(...this.pending);
+        this.pending.length = 0;
+      }
     }
-    for (let i = this.text.indexOf('\n', from); i >= 0; i = this.text.indexOf('\n', i + 1)) {
+    for (let j = delta.indexOf('\n'); j >= 0; j = delta.indexOf('\n', j + 1)) {
+      const i = from + j;
       (i < this.laidOut ? this.newlineAt : this.pending).push(i);
     }
-    for (const ring of [this.newlineAt, this.pending]) {
-      const excess = ring.length - (TAIL_WINDOW_KEEP_LINES + 1);
-      if (excess > 0) ring.splice(0, excess);
+    const maxRing = TAIL_WINDOW_KEEP_LINES + 1;
+    if (this.newlineAt.length > maxRing) {
+      this.newlineAt.splice(0, this.newlineAt.length - maxRing);
+    }
+    if (this.pending.length > maxRing) {
+      this.pending.splice(0, this.pending.length - maxRing);
     }
   }
 
@@ -106,6 +187,7 @@ export class LiveTextWindow {
   // it ended (TailClampedText's append check).
   private recut(previousLength: number): void {
     if (this.newlineAt.length <= TAIL_WINDOW_KEEP_LINES) return;
+    this.flushPendingTail();
     const keep = Math.max(
       LIVE_WINDOW_KEEP_CHARS,
       this.text.length - previousLength + 1,
@@ -117,7 +199,8 @@ export class LiveTextWindow {
       this.scannedTo = Math.max(this.scannedTo, limit);
       return;
     }
-    this.text = this.text.slice(cut);
+    // Detach the kept suffix so the dropped prefix cannot stay pinned.
+    this.text = copyDetached(this.text.slice(cut));
     this.start += cut;
     this.scannedTo = limit - cut;
     this.laidOut -= cut;

@@ -39,7 +39,7 @@ export interface MemoryReport {
     codeSpans: { entries: number; approxKeyChars: number; bytes: number };
     sizePriors: { threads: number; buckets: number; rows: number };
     proposedPlans: ReturnType<typeof proposedPlanCacheStats>;
-    htmlFragments: { entries: number; chars: number };
+    htmlFragments: ReturnType<typeof htmlFragmentCacheStats>;
     mediaBlobs: ReturnType<typeof mediaBlobCacheStats>;
     payloads: { entries: number; bytes: number };
     parseJson: { entries: number; bytes: number };
