@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { mount, unmount } from 'svelte';
 import '../../../app.css';
 import OverlayScrollbar from './OverlayScrollbar.svelte';
@@ -166,6 +166,15 @@ describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
       () => track.dataset.shown === 'false' && getComputedStyle(track).visibility === 'hidden',
       'nested scrollbar must return to visibility: hidden after activity ends',
     );
+    // Drive the clock nowMs() reads from a fake Date so the hover-rect cache
+    // age is deterministic while the fade timers and waitFor frames stay real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => Date.now());
+    const restoreClock = (): void => {
+      now.mockRestore();
+      vi.useRealTimers();
+    };
+    onTestFinished(restoreClock);
     // Prime cachedRect with a pointermove outside the reveal zone before the shift.
     column.dispatchEvent(new PointerEvent('pointermove', {
       bubbles: true,
@@ -178,14 +187,15 @@ describe('<OverlayScrollbar> outside-host (-right-3) placement', () => {
     column.style.marginLeft = '80px';
     const shiftedRect = track.getBoundingClientRect();
     expect(shiftedRect.left).toBeGreaterThan(initialTrackRect.left + 60);
-    // Wait past the 250ms cache TTL so the next pointermove refreshes cachedRect.
-    await new Promise((resolve) => setTimeout(resolve, 280));
+    // Step past the 250ms cache TTL so the next pointermove refreshes cachedRect.
+    vi.advanceTimersByTime(280);
     column.dispatchEvent(new PointerEvent('pointermove', {
       bubbles: true,
       pointerType: 'mouse',
       clientX: shiftedRect.left + shiftedRect.width / 2,
       clientY: shiftedRect.top + shiftedRect.height / 2,
     }));
+    restoreClock();
     await waitFor(
       () => track.dataset.shown === 'true' && getComputedStyle(track).visibility === 'visible',
       'shifted -right-3 strip must reveal after cached rect refreshes',
