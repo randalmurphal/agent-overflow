@@ -31,6 +31,7 @@ How the app works today. Under [`architecture/`](architecture/).
 | [`how-to.md`](architecture/how-to.md) | Routes common cross-area changes to their implementation guides. |
 | [`adrs/`](architecture/adrs/) | Architecture Decision Records. One file per load-bearing choice. |
 | [`refactoring-principles.md`](architecture/refactoring-principles.md) | The five rules a behavior-preserving refactor follows. |
+| [`codebase-health-playbook.md`](architecture/codebase-health-playbook.md) | Anti-entropy, performance and memory patterns, automated guards, campaign baseline and maintenance process. |
 | [`data-flow.md`](architecture/data-flow.md) | How provider output becomes visible state. Pipeline diagram. |
 | [`schema.md`](architecture/schema.md) | SQLite table families, constraints and indexes. |
 | [`sqlite-store.md`](architecture/sqlite-store.md) | Connections, migrations, snapshot restore, history revisions and query contracts. |
