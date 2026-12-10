@@ -1828,6 +1828,63 @@ export class Settings {
     }
 }
 
+/**
+ * SkippedDeviceSetting records one key that SyncDeviceSettings did not apply.
+ */
+export class SkippedDeviceSetting {
+    "key": string;
+    "reason": string;
+
+    /** Creates a new SkippedDeviceSetting instance. */
+    constructor($$source: Partial<SkippedDeviceSetting> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("reason" in $$source)) {
+            this["reason"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SkippedDeviceSetting instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SkippedDeviceSetting {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SkippedDeviceSetting($$parsedSource as Partial<SkippedDeviceSetting>);
+    }
+}
+
+/**
+ * SyncDeviceResult reports which keys SyncDeviceSettings skipped. Every other
+ * key in the caller's patch was applied to the calling screen's device bucket.
+ */
+export class SyncDeviceResult {
+    "skipped": SkippedDeviceSetting[];
+
+    /** Creates a new SyncDeviceResult instance. */
+    constructor($$source: Partial<SyncDeviceResult> = {}) {
+        if (!("skipped" in $$source)) {
+            this["skipped"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SyncDeviceResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SyncDeviceResult {
+        const $$createField0_0 = $$createType19;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("skipped" in $$parsedSource) {
+            $$parsedSource["skipped"] = $$createField0_0($$parsedSource["skipped"]);
+        }
+        return new SyncDeviceResult($$parsedSource as Partial<SyncDeviceResult>);
+    }
+}
+
 // Private type creation functions
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = $Create.Array($Create.Any);
@@ -1847,3 +1904,5 @@ const $$createType14 = NetworkSettings.createFrom;
 const $$createType15 = EditorSettings.createFrom;
 const $$createType16 = RetentionSettings.createFrom;
 const $$createType17 = windowgeom$0.Geometry.createFrom;
+const $$createType18 = SkippedDeviceSetting.createFrom;
+const $$createType19 = $Create.Array($$createType18);

@@ -4,6 +4,7 @@ import (
 	"context"
 	"go/ast"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -11,6 +12,7 @@ import (
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/reporoot"
 	"agent-overflow/internal/threadtools"
@@ -561,17 +563,120 @@ func TestHostTierSettingNeedsAStepUpProof(t *testing.T) {
 	}
 }
 
-// TestUnclassifiedSettingsKeyIsHostTier. settings.TierForKey answers
-// (TierHost, false) for a key nobody classified, and this is the enforcement
-// half of that fail-closed default.
-func TestUnclassifiedSettingsKeyIsHostTier(t *testing.T) {
+// TestUnknownSettingsKeyIsRefusedWithUnknownSetting verifies that an unknown
+// settings key is rejected with ErrCodeUnknownSetting for every caller
+// (remote session and host-present alike), never misclassified as step-up and
+// never silently dropped.
+func TestUnknownSettingsKeyIsRefusedWithUnknownSetting(t *testing.T) {
 	t.Parallel()
 	app, full, _ := settingsTierApp(t)
 
-	err := app.requireSettingsTier(callFrom(full, false), map[string]any{"noSuchSetting": 1})
+	for _, tc := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"remote session", callFrom(full, false)},
+		{"host-present session", callFrom(full, true)},
+		{"in-process", context.Background()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := app.requireSettingsTier(tc.ctx, map[string]any{"noSuchSetting": 1})
+			if _, isAuthz := transport.AuthzFrame(err); isAuthz {
+				t.Fatalf("unknown key produced authz/step-up refusal: %v", err)
+			}
+			answer := transport.CallerError(err)
+			if answer.Code != transport.ErrCodeUnknownSetting {
+				t.Fatalf("code = %q (err=%v), want %q", answer.Code, err, transport.ErrCodeUnknownSetting)
+			}
+		})
+	}
+}
+
+func TestUpdateSettingsStripsRetiredWireKeysWithoutStepUp(t *testing.T) {
+	t.Parallel()
+	app, _, limited := settingsTierApp(t)
+
+	// A stale tab sending only a retired key gets a clean no-op, no step-up.
+	if _, err := app.UpdateSettings(callFrom(limited, false), map[string]any{"activityRunDefault": "collapsed"}); err != nil {
+		t.Fatalf("retired-only UpdateSettings refused: %v", err)
+	}
+	// Combined with a valid device key, the valid key still applies.
+	got, err := app.UpdateSettings(callFrom(limited, false), map[string]any{
+		"activityRunDefault":   "collapsed",
+		"notificationsEnabled": false,
+	})
+	if err != nil {
+		t.Fatalf("retired + device UpdateSettings refused: %v", err)
+	}
+	if got.NotificationsEnabled {
+		t.Fatal("notificationsEnabled did not persist beside retired key")
+	}
+}
+
+func TestSyncDeviceSettingsSkipsUnknownAndInvalidWithoutStepUp(t *testing.T) {
+	t.Parallel()
+	app, _, limited := settingsTierApp(t)
+	withTierStore(t, app)
+
+	res, err := app.SyncDeviceSettings(callFrom(limited, false), map[string]any{
+		"notificationsEnabled": false,
+		"notifyQuietWhen":      "futureMode",
+		"unknownKey":           1,
+		"claudeBinaryPath":     "/tmp/nope",
+	})
+	if err != nil {
+		t.Fatalf("SyncDeviceSettings: %v", err)
+	}
+	wantSkipped := []settings.SkippedDeviceSetting{
+		{Key: "claudeBinaryPath", Reason: settings.SkipReasonUnknown},
+		{Key: "notifyQuietWhen", Reason: settings.SkipReasonInvalid},
+		{Key: "unknownKey", Reason: settings.SkipReasonUnknown},
+	}
+	if !slices.Equal(res.Skipped, wantSkipped) {
+		t.Fatalf("skipped = %+v, want %+v", res.Skipped, wantSkipped)
+	}
+	got, err := app.GetSettings(callFrom(limited, false))
+	if err != nil {
+		t.Fatalf("GetSettings: %v", err)
+	}
+	if got.NotificationsEnabled {
+		t.Fatal("valid sibling key notificationsEnabled did not apply")
+	}
+
+	// Host-present / in-process SyncDeviceSettings lands in the backend screen
+	// bucket without touching the remote session's separate device bucket.
+	hostRes, err := app.SyncDeviceSettings(context.Background(), map[string]any{
+		"notifyTurnComplete": false,
+	})
+	if err != nil {
+		t.Fatalf("in-process SyncDeviceSettings: %v", err)
+	}
+	if len(hostRes.Skipped) != 0 {
+		t.Fatalf("in-process skipped = %+v, want empty", hostRes.Skipped)
+	}
+	hostGot := app.settings.BackendScreen().Get()
+	if hostGot.NotifyTurnComplete {
+		t.Fatal("in-process SyncDeviceSettings did not land in backend screen bucket")
+	}
+	if !hostGot.NotificationsEnabled {
+		t.Fatal("remote device bucket bled into backend screen bucket")
+	}
+	remoteAfter, err := app.GetSettings(callFrom(limited, false))
+	if err != nil {
+		t.Fatalf("remote GetSettings after host sync: %v", err)
+	}
+	if !remoteAfter.NotifyTurnComplete {
+		t.Fatal("backend screen bucket bled into remote device bucket")
+	}
+
+	// A revoked session is still refused with auth_failed.
+	_, err = app.SyncDeviceSettings(callFrom("revoked-session", false), map[string]any{"notificationsEnabled": true})
 	frame, ok := transport.AuthzFrame(err)
-	if !ok || frame.Code != transport.ErrCodeStepUpRequired {
-		t.Fatalf("err = %v, want step_up_required for an unclassified key", err)
+	if !ok {
+		t.Fatalf("revoked session err = %v, want typed authz frame", err)
+	}
+	if frame.Code != transport.ErrCodeAuthFailed {
+		t.Fatalf("revoked session code = %q, want %q", frame.Code, transport.ErrCodeAuthFailed)
 	}
 }
 

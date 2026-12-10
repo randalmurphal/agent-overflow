@@ -2,10 +2,19 @@ import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
   getSettings,
   loadSettings,
+  mirrorFrontendPreferences,
   resyncSettings,
   typographySignature,
   updateSetting,
+  updateSettingsPatch,
 } from './settings.svelte';
+import { getPinnedBackend } from '../transport/backends';
+import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import { setCarriedSessionScopes } from '../transport/scopes';
+import { TransportError, type TransportHello } from '../transport/wsClient';
+import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
+import { readStorageValue, writeStorageValue } from '../utils/webStorage';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
 import { __setFrontendPreferencesForTest } from './frontendPreferences.svelte';
 import type { Settings } from '../types/settings';
 import { setBindingMock, getBindingMock } from '../../test/mocks/bindings-app';
@@ -159,23 +168,23 @@ describe('settings store', () => {
 
   describe('updateSetting() optimistic update', () => {
     it('applies the change immediately and persists', async () => {
-      const serverReturn: Settings = { ...FULL_SETTINGS, timestampFormat: '24-hour' };
-      setBindingMock('UpdateSettings', async () => serverReturn);
+      const synced: unknown[] = [];
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        synced.push(values);
+        return { skipped: [] };
+      });
 
       const promise = updateSetting('timestampFormat', '24-hour');
       // Optimistic: visible before RPC resolves.
       expect(getSettings().timestampFormat).toBe('24-hour');
       await promise;
-      // After resolution the server return wins.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       expect(getSettings().timestampFormat).toBe('24-hour');
-
-      const mock = getBindingMock('UpdateSettings');
-      expect(mock).toBeDefined();
-      expect(mock!.mock.calls[0][0]).toEqual({ timestampFormat: '24-hour' });
+      expect(synced).toEqual([{ timestampFormat: '24-hour' }]);
     });
 
     it('keeps frontend preferences when an offline host cannot mirror them', async () => {
-      setBindingMock('UpdateSettings', async () => { throw new Error('rpc fail'); });
+      setBindingMock('SyncDeviceSettings', async () => { throw new Error('rpc fail'); });
       const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       const original = getSettings().timestampFormat;
@@ -412,6 +421,289 @@ describe('settings store', () => {
       await updateSetting('paneDensity', 'spacious');
       await updateSetting('timestampFormat', '24-hour');
       expect(typographySignature()).toBe(before);
+    });
+  });
+
+  describe('SyncDeviceSettings mirror and hidden-models migration', () => {
+    it('skips unknown keys and invalid values per hello without blocking sibling keys or wedging', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const calls: Array<{ backend: BackendKey; values: Partial<Settings> }> = [];
+      let currentHello: TransportHello = {
+        protocolVersion: 1, capabilities: [], backendId: 'nexus-id', backendName: 'Nexus',
+        serverTimeMs: 0, clockSkewMs: 0, bundleId: 'b1', bundleVersion: '0.1.0', minShellBuild: 0, shellBuild: 0,
+      };
+      stageBackend({
+        id: 'nexus',
+        backendId: 'nexus-id',
+        hello: currentHello,
+      });
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        const patch = values as Partial<Settings>;
+        const backend = getPinnedBackend() ?? HOME_BACKEND;
+        calls.push({ backend, values: patch });
+        if (backend === 'nexus') {
+          const skipped: Array<{ key: string; reason: string }> = [];
+          if ('notifyThreadAttention' in patch) skipped.push({ key: 'notifyThreadAttention', reason: 'unknown' });
+          if (patch.notifyQuietWhen === 'focusedAndThreadVisible') skipped.push({ key: 'notifyQuietWhen', reason: 'invalid' });
+          return { skipped };
+        }
+        return { skipped: [] };
+      });
+      try {
+        await loadSettings('nexus');
+        calls.length = 0;
+
+        await updateSettingsPatch({
+          notifyThreadAttention: false,
+          notifyQuietWhen: 'focusedAndThreadVisible',
+          notificationsEnabled: false,
+        });
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            {
+              backend: 'nexus',
+              values: {
+                notifyThreadAttention: false,
+                notifyQuietWhen: 'focusedAndThreadVisible',
+                notificationsEnabled: false,
+              },
+            },
+          ]);
+        });
+
+        // Re-mirroring with the same hello omits both the unknown key and the
+        // rejected value, while a sibling key still lands cleanly.
+        calls.length = 0;
+        await updateSettingsPatch({
+          notifyThreadAttention: true,
+          notifyQuietWhen: 'focusedAndThreadVisible',
+          notifyError: false,
+        });
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            { backend: 'nexus', values: { notifyError: false } },
+          ]);
+        });
+
+        // Changing the previously invalid key to a DIFFERENT valid value lands immediately.
+        calls.length = 0;
+        await updateSetting('notifyQuietWhen', 'focused');
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            { backend: 'nexus', values: { notifyQuietWhen: 'focused' } },
+          ]);
+        });
+
+        // Once the peer upgrades (new hello), skipped unknown keys are retried.
+        currentHello = { ...currentHello, bundleVersion: '0.1.1', launchId: 'l2' };
+        stageBackend({ id: 'nexus', backendId: 'nexus-id', hello: currentHello });
+        calls.length = 0;
+        mirrorFrontendPreferences('nexus', { notifyThreadAttention: true });
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            { backend: 'nexus', values: { notifyThreadAttention: true } },
+          ]);
+        });
+      } finally {
+        resetStagedBackends();
+        warn.mockRestore();
+      }
+    });
+
+    it('retries only transient transport drops (including timeout and shutting_down) and drops deterministic refusals without wedging or blocking host edits', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const diagnostics = vi.fn();
+      setFrontendDiagnosticObserverForTest(diagnostics);
+      stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+      let mode: 'transient' | 'timeout' | 'shutting_down' | 'auth' | 'stepup' | 'hang' | 'ok' = 'transient';
+      const releaseHang: { current?: () => void } = {};
+      const received: Partial<Settings>[] = [];
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      setBindingMock('UpdateSettings', async (patch: unknown) => ({ ...FULL_SETTINGS, ...(patch as Partial<Settings>) }));
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        if (getPinnedBackend() !== 'nexus') return { skipped: [] };
+        received.push(values as Partial<Settings>);
+        if (mode === 'transient') throw new TransportError('temporarily_unavailable', 'socket closed');
+        if (mode === 'timeout') throw new TransportError('timeout', 'rpc timed out');
+        if (mode === 'shutting_down') throw new TransportError('shutting_down', 'backend restarting');
+        if (mode === 'auth') throw new TransportError('auth_failed', 'session expired');
+        if (mode === 'stepup') throw new TransportError('step_up_required', 'host presence needed');
+        if (mode === 'hang') {
+          await new Promise<void>((resolve) => { releaseHang.current = resolve; });
+          return { skipped: [] };
+        }
+        return { skipped: [] };
+      });
+      try {
+        await loadSettings('nexus');
+        received.length = 0;
+
+        // Transient failures (temporarily_unavailable, timeout, shutting_down) preserve pending state for retry.
+        for (const transientMode of ['transient', 'timeout', 'shutting_down'] as const) {
+          mode = transientMode;
+          received.length = 0;
+          await updateSetting('notificationsEnabled', transientMode === 'timeout');
+          await vi.waitFor(() => expect(received).toEqual([{ notificationsEnabled: transientMode === 'timeout' }]));
+
+          mode = 'ok';
+          mirrorFrontendPreferences('nexus', { notifyError: transientMode === 'timeout' });
+          await vi.waitFor(() => expect(received.at(-1)).toEqual({
+            notificationsEnabled: transientMode === 'timeout',
+            notifyError: transientMode === 'timeout',
+          }));
+        }
+
+        // Deterministic refusals (auth_failed, step_up_required) drop and report diagnostics without wedging.
+        for (const refusalMode of ['auth', 'stepup'] as const) {
+          mode = refusalMode;
+          received.length = 0;
+          diagnostics.mockClear();
+          await updateSetting('notifyTurnComplete', refusalMode === 'auth');
+          await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith('Device settings mirror refused', expect.any(String)));
+          expect(received).toEqual([{ notifyTurnComplete: refusalMode === 'auth' }]);
+
+          mode = 'ok';
+          received.length = 0;
+          await updateSetting('notifyAppUpdate', refusalMode === 'auth');
+          await vi.waitFor(() => expect(received).toEqual([{ notifyAppUpdate: refusalMode === 'auth' }]));
+        }
+
+        // An unresponsive mirror must never block UpdateSettings on the same backend.
+        mode = 'hang';
+        received.length = 0;
+        await updateSetting('notifyHiddenThreads', true);
+        await vi.waitFor(() => expect(received).toEqual([{ notifyHiddenThreads: true }]));
+        expect(releaseHang.current).toBeDefined();
+        const hostWrite = await updateSetting('claudeHiddenModels', ['claude-haiku-4-5'], 'nexus');
+        expect(hostWrite.status).toBe('saved');
+        releaseHang.current?.();
+      } finally {
+        releaseHang.current?.();
+        setFrontendDiagnosticObserverForTest(() => {});
+        resetStagedBackends();
+        warn.mockRestore();
+      }
+    });
+
+    it('migrates legacy hidden models from a v0.0.22 preferences blob even when seedFrontendPreferences rewrites missing keys and after intervening preference edits', async () => {
+      // Simulate a real v0.0.22 upgrade: localStorage has legacy hidden models
+      // and activityRunDefault, and is MISSING activityRunLiveDefault (so
+      // seedFrontendPreferences rewrites the preferences blob before migration runs).
+      localStorage.clear();
+      writeStorageValue('agent-overflow:frontend:preferences', JSON.stringify({
+        fontSize: 15,
+        activityRunDefault: 'collapsed',
+        claudeHiddenModels: ['claude-haiku-4-5', ' claude-haiku-4-5 ', ''],
+        codexHiddenModels: ['gpt-5-mini'],
+      }));
+      // Restart both stores so frontendPreferences.read() runs fresh from storage.
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      const updates: Array<{ backend: BackendKey; patch: Partial<Settings> }> = [];
+      setBindingMock('GetSettings', async () => {
+        if (getPinnedBackend() === 'nexus') {
+          return { ...FULL_SETTINGS, claudeHiddenModels: ['claude-opus-4-8'], codexHiddenModels: [] };
+        }
+        return { ...FULL_SETTINGS, claudeHiddenModels: [], codexHiddenModels: [] };
+      });
+      setBindingMock('UpdateSettings', async (patch: unknown) => {
+        const backend = getPinnedBackend() ?? HOME_BACKEND;
+        updates.push({ backend, patch: patch as Partial<Settings> });
+        return { ...FULL_SETTINGS, ...(patch as Partial<Settings>) };
+      });
+      stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+      setCarriedSessionScopes('nexus', ['settings:read', 'settings:write']);
+      try {
+        await loadSettings(HOME_BACKEND);
+        expect(updates.filter((u) => u.backend === HOME_BACKEND)).toEqual([
+          { backend: HOME_BACKEND, patch: { claudeHiddenModels: ['claude-haiku-4-5'], codexHiddenModels: ['gpt-5-mini'] } },
+        ]);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBe('1');
+        // seedFrontendPreferences wrote activityRunLiveDefault to the preferences blob.
+        expect(JSON.parse(readStorageValue('agent-overflow:frontend:preferences') ?? '{}')).toHaveProperty('activityRunLiveDefault');
+
+        // User edits a frontend preference before the second computer connects:
+        // that rewrites the preferences blob, yet nexus must still migrate!
+        await updateSetting('fontSize', 16);
+
+        await loadSettings('nexus');
+        expect(updates.filter((u) => u.backend === 'nexus')).toEqual([
+          { backend: 'nexus', patch: { codexHiddenModels: ['gpt-5-mini'] } },
+        ]);
+
+        // Direct edit writes through UpdateSettings as a real TierUser setting.
+        updates.length = 0;
+        const write = await updateSetting('claudeHiddenModels', ['claude-sonnet-4-6']);
+        expect(write.status).toBe('saved');
+        expect(updates).toEqual([{ backend: HOME_BACKEND, patch: { claudeHiddenModels: ['claude-sonnet-4-6'] } }]);
+      } finally {
+        resetStagedBackends();
+      }
+    });
+
+    it('clamps oversized legacy hidden-model lists to 100, retries timeout/shutting_down, and marks permanent refusals once', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const diagnostics = vi.fn();
+      setFrontendDiagnosticObserverForTest(diagnostics);
+      localStorage.clear();
+      const oversized = Array.from({ length: 120 }, (_, i) => `model-${i}`);
+      writeStorageValue('agent-overflow:frontend:preferences', JSON.stringify({
+        claudeHiddenModels: oversized,
+      }));
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      let receivedLen = -1;
+      let calls = 0;
+      let failure: TransportError | null = new TransportError('timeout', 'rpc timed out');
+      setBindingMock('GetSettings', async () => ({ ...FULL_SETTINGS, claudeHiddenModels: [] }));
+      setBindingMock('UpdateSettings', async (patch: unknown) => {
+        calls += 1;
+        receivedLen = ((patch as Partial<Settings>).claudeHiddenModels ?? []).length;
+        if (failure) throw failure;
+        return { ...FULL_SETTINGS, ...(patch as Partial<Settings>) };
+      });
+      try {
+        // Timeout and shutting_down must NOT set the marker so the next load retries.
+        await loadSettings(HOME_BACKEND);
+        expect(receivedLen).toBe(100);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBeNull();
+
+        failure = new TransportError('shutting_down', 'backend restarting');
+        await loadSettings(HOME_BACKEND);
+        expect(calls).toBe(2);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBeNull();
+
+        // A deterministic refusal (method_error) sets the marker and diagnoses once.
+        failure = new TransportError('method_error', 'validation failed');
+        await loadSettings(HOME_BACKEND);
+        expect(calls).toBe(3);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBe('1');
+        expect(diagnostics).toHaveBeenCalledWith('Failed to migrate locally hidden models to backend', expect.any(String));
+
+        // Subsequent load must not retry a permanently refused migration forever.
+        await loadSettings(HOME_BACKEND);
+        expect(calls).toBe(3);
+
+        // Clearing the marker and recovering from timeout succeeds on retry.
+        localStorage.removeItem('agent-overflow:migrated:hiddenModels');
+        failure = new TransportError('timeout', 'rpc timed out');
+        await loadSettings(HOME_BACKEND);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBeNull();
+        failure = null;
+        await loadSettings(HOME_BACKEND);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBe('1');
+        expect(calls).toBe(5);
+      } finally {
+        setFrontendDiagnosticObserverForTest(() => {});
+        warn.mockRestore();
+      }
     });
   });
 });

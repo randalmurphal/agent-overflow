@@ -14,6 +14,7 @@ import { makeSettings } from '../../../test/helpers/settings';
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -35,7 +36,7 @@ describe('<ChatSettings> — Messages', () => {
 
     await fireEvent.click(toggle);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ collapseDiffPreviews: false });
   });
@@ -59,7 +60,7 @@ describe('<ChatSettings> — Pane density', () => {
     const input = option.querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(input);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ paneDensity: 'spacious' });
   });
@@ -71,6 +72,7 @@ describe('<ChatSettings> — Pane density', () => {
     const customRadio = getByTestId('pane-density-option-custom').querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(customRadio);
     expect(isCustomMinPaneWidthActive()).toBe(true);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
     expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
 
     const widthInput = getByTestId('pane-density-custom-width') as HTMLInputElement;
@@ -108,7 +110,7 @@ describe('<ChatSettings> — Activity runs', () => {
 
     await fireEvent.click(collapsedInput);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ activityRunLiveDefault: 'collapsed' });
   });

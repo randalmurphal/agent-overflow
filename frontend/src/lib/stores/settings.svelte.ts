@@ -1,10 +1,14 @@
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
+import { hasScope } from '../transport/scopes';
+import { DisconnectedError, TransportError, type TransportHello } from '../transport/wsClient';
 // Each computer owns a settings snapshot and save queue. This frontend owns
 // its presentation preferences, overlaid on every computer's projection.
 import { installLowPowerModeReader } from '../utils/reducedMotion';
+import { errString } from '../utils/errors';
+import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { FRONTEND_DEVICE_SETTINGS_KEYS, SETTINGS_DEFAULTS, SETTINGS_KEYS_OMITTED_WHEN_EMPTY } from '../generated/settingsDefaults';
 import type { Settings } from '../types/settings';
-import { GetSettings, UpdateSettings } from './bindings';
+import { GetSettings, SyncDeviceSettings, UpdateSettings } from './bindings';
 import { addErrorToast } from './toast.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { defaultSettings, mergeSettingsWithDefaults } from './settingsDefaults';
@@ -15,8 +19,11 @@ import { backendDisplayName, getAttachedBackends } from './attachedBackends.svel
 import {
   frontendPreferences, seedFrontendPreferences, updateFrontendPreferences,
   isFrontendPreference, validatedFrontendPreferences,
+  LEGACY_HIDDEN_MODELS_KEYS, readLegacyHiddenModels,
 } from './frontendPreferences.svelte';
+import { isMethodUnavailableError } from './transportStatus.svelte';
 import { createStore } from '../utils/store.svelte';
+import { readStorageValue, writeStorageValue } from '../utils/webStorage';
 
 type PendingPatch = { patch: Partial<Settings> };
 interface ComputerSettings {
@@ -42,12 +49,29 @@ const projections = store.collection(new Map<BackendKey, {
 
 const mirroredKeys = new Set<string>(FRONTEND_DEVICE_SETTINGS_KEYS);
 interface PreferenceMirror { pending: Partial<Settings>; running: boolean }
+interface SkippedDeviceCache {
+  hello: TransportHello | null;
+  unknown: Set<string>;
+  invalidValues: Map<string, string>;
+}
 const mirrors = store.collection(new Map<BackendKey, PreferenceMirror>());
+const skippedByBackend = store.collection(new Map<BackendKey, SkippedDeviceCache>());
+
+function skippedCacheFor(backend: BackendKey, hello: TransportHello | null): SkippedDeviceCache {
+  let cache = skippedByBackend.get(backend);
+  if (!cache || cache.hello !== hello) {
+    cache = { hello, unknown: new Set(), invalidValues: new Map() };
+    skippedByBackend.set(backend, cache);
+  }
+  return cache;
+}
 
 /**
- * Only device-tier keys may cross this seam; user-tier defaults never do. A
- * computer is mirrored once its settings answer says which keys it has, and
- * never a key it lacks (computerHasSetting).
+ * Only device-tier keys may cross this seam; user-tier defaults never do.
+ * Uses SyncDeviceSettings in its own per-backend loop (outside `enqueue`, so
+ * an unresponsive computer never holds up host edits or reads) so unknown keys
+ * or newer enum values are skipped individually per hello without wedging
+ * sibling keys.
  */
 export function mirrorFrontendPreferences(backend: BackendKey, patch: Partial<Settings> = frontendPreferences()): void {
   if (isFrontendOnly() && backend === HOME_BACKEND) return;
@@ -60,6 +84,32 @@ export function mirrorFrontendPreferences(backend: BackendKey, patch: Partial<Se
   flushMirror(backend);
 }
 
+const TRANSIENT_MIRROR_CODES = new Set([
+  'temporarily_unavailable',
+  'client_overloaded',
+  'timeout',
+  'shutting_down',
+]);
+
+function isTransientMirrorFailure(error: unknown): boolean {
+  if (error instanceof DisconnectedError) return true;
+  return error instanceof TransportError && TRANSIENT_MIRROR_CODES.has(error.code);
+}
+
+const PERMANENT_MIGRATION_CODES = new Set([
+  'method_error',
+  'bad_params',
+  'unknown_setting',
+  'scope_required',
+  'step_up_required',
+  'method_not_found',
+]);
+
+function isPermanentMigrationRefusal(error: unknown): boolean {
+  if (isMethodUnavailableError(error)) return true;
+  return error instanceof TransportError && PERMANENT_MIGRATION_CODES.has(error.code);
+}
+
 function flushMirror(backend: BackendKey): void {
   const target = backendById(backend);
   const mirror = mirrors.get(backend);
@@ -68,21 +118,41 @@ function flushMirror(backend: BackendKey): void {
   // readSettings flushes again once the answer lands.
   if (computers.get(backend).named === null) return;
   const held = mirror;
+  const signal = store.lifetime.signal;
   held.running = true;
   void (async () => {
     try {
-      while (mirrors.get(backend) === held && backendById(backend) === target && Object.keys(held.pending).length) {
-        const next = Object.fromEntries(Object.entries(held.pending)
-          .filter(([key]) => computerHasSetting(key as keyof Settings, backend))) as Partial<Settings>;
+      while (!signal.aborted && mirrors.get(backend) === held && backendById(backend) === target && Object.keys(held.pending).length) {
+        const skipped = skippedCacheFor(backend, target.client.getHello?.() ?? null);
+        const next = Object.fromEntries(Object.entries(held.pending).filter(([key, value]) => {
+          if (!computerHasSetting(key as keyof Settings, backend)) return false;
+          if (skipped.unknown.has(key)) return false;
+          if (skipped.invalidValues.get(key) === JSON.stringify(value)) return false;
+          return true;
+        })) as Partial<Settings>;
         held.pending = {};
         if (!Object.keys(next).length) continue;
-        try { await withBackendTarget(backend, () => UpdateSettings(next)); }
-        catch (err) {
-          // Older releases validate fontSize within 10..20. If a paired
-          // computer rejects a widened fontSize, drop it from this mirror
-          // batch so other device preferences keep syncing.
+        try {
+          const result = await withBackendTarget(backend, () => SyncDeviceSettings(next));
+          for (const entry of result?.skipped ?? []) {
+            if (entry.reason === 'unknown') {
+              if (!skipped.unknown.has(entry.key)) {
+                skipped.unknown.add(entry.key);
+                console.warn(`Skipped unsupported device setting "${entry.key}" on backend ${backend || 'home'}.`);
+              }
+            } else if (entry.reason === 'invalid') {
+              const encoded = JSON.stringify(next[entry.key as keyof Settings]);
+              if (skipped.invalidValues.get(entry.key) !== encoded) {
+                skipped.invalidValues.set(entry.key, encoded);
+                console.warn(`Skipped invalid device setting value for "${entry.key}" on backend ${backend || 'home'}.`);
+              }
+            }
+          }
+        } catch (err) {
+          // Temporary v0.0.x fallback compatibility (deleted in Slice 6):
+          // older releases without SyncDeviceSettings validate fontSize within 10..20.
           if (
-            !isPassiveConnectionFailure(err)
+            !isTransientMirrorFailure(err)
             && typeof next.fontSize === 'number'
             && (next.fontSize < 10 || next.fontSize > 20)
           ) {
@@ -90,8 +160,15 @@ function flushMirror(backend: BackendKey): void {
             if (Object.keys(rest).length) held.pending = { ...rest, ...held.pending };
             continue;
           }
-          // Preserve the newest value for a reconnect or the next change.
-          held.pending = { ...next, ...held.pending };
+          // Transient transport drop: preserve newest values for reconnect retry.
+          if (isTransientMirrorFailure(err)) {
+            held.pending = { ...next, ...held.pending };
+            return;
+          }
+          // Any non-transient refusal (auth, scope, step-up, validation, method error):
+          // drop the batch and diagnose so it can never wedge sibling keys.
+          console.warn('Device settings mirror refused:', err);
+          reportFrontendDiagnostic('Device settings mirror refused', errString(err));
           return;
         }
       }
@@ -109,8 +186,9 @@ export function hasComputerSettings(backend: BackendKey): boolean {
  * an answer without one is from a release without it. True until the
  * computer's settings are read. Home is no exception: an installed app's
  * home can run an older release. Nothing writes a key there that this says
- * it lacks (updateSettingsPatch, the preference mirror); a release classes
- * an unknown key host tier, refused without a step-up.
+ * it lacks (updateSettingsPatch, the preference mirror); older releases class
+ * an unknown key host tier (step-up), and current releases reject unknown
+ * keys with unknown_setting.
  */
 export function computerHasSetting(key: keyof Settings, backend: BackendKey = HOME_BACKEND): boolean {
   if (!alwaysNamed.has(key)) return true;
@@ -219,6 +297,46 @@ function enqueue(backend: BackendKey, work: () => Promise<void>): Promise<void> 
   return run;
 }
 
+const HIDDEN_MODELS_MIGRATED_KEY = 'agent-overflow:migrated:hiddenModels';
+
+function hiddenModelsMigratedKey(backend: BackendKey): string {
+  return backend ? `${HIDDEN_MODELS_MIGRATED_KEY}:${backend}` : HIDDEN_MODELS_MIGRATED_KEY;
+}
+
+async function migrateLegacyHiddenModels(backend: BackendKey, saved: Settings): Promise<Settings> {
+  const marker = hiddenModelsMigratedKey(backend);
+  if (readStorageValue(marker) === '1') return saved;
+  const legacy = readLegacyHiddenModels();
+  if (Object.keys(legacy).length === 0) {
+    writeStorageValue(marker, '1');
+    return saved;
+  }
+  if (!hasScope('settings:write', backend)) return saved;
+  const patch: Partial<Settings> = {};
+  for (const key of LEGACY_HIDDEN_MODELS_KEYS) {
+    const local = legacy[key];
+    if (local && local.length > 0 && !(saved[key]?.length) && computerHasSetting(key, backend)) {
+      patch[key] = local;
+    }
+  }
+  if (Object.keys(patch).length === 0) {
+    writeStorageValue(marker, '1');
+    return saved;
+  }
+  try {
+    const updated = await withBackendTarget(backend, () => UpdateSettings(patch));
+    writeStorageValue(marker, '1');
+    return updated ? mergeSettingsWithDefaults(updated as Partial<Settings>) : { ...saved, ...patch };
+  } catch (err) {
+    if (isPermanentMigrationRefusal(err)) {
+      writeStorageValue(marker, '1');
+      console.warn('Failed to migrate locally hidden models to backend:', err);
+      reportFrontendDiagnostic('Failed to migrate locally hidden models to backend', errString(err));
+    }
+    return saved;
+  }
+}
+
 async function readSettings(backend: BackendKey, migrate: boolean): Promise<boolean> {
   const signal = store.lifetime.signal;
   const target = backendById(backend);
@@ -226,11 +344,22 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
     const result = await withBackendTarget(backend, () => GetSettings());
     if (signal.aborted || backendById(backend) !== target) return false;
     if (result) {
-      const saved = mergeSettingsWithDefaults(result as Partial<Settings>);
+      let saved = mergeSettingsWithDefaults(result as Partial<Settings>);
+      const named = namedKeys(result);
       computers.set(backend, {
-        saved, pending: computers.get(backend).pending, named: namedKeys(result),
+        saved, pending: computers.get(backend).pending, named,
       });
       if (migrate && backend === HOME_BACKEND) seedFrontendPreferences(saved);
+      if (migrate) {
+        const migrated = await migrateLegacyHiddenModels(backend, saved);
+        if (signal.aborted || backendById(backend) !== target) return false;
+        if (migrated !== saved) {
+          saved = migrated;
+          computers.set(backend, {
+            saved, pending: computers.get(backend).pending, named,
+          });
+        }
+      }
       flushMirror(backend);
     }
     return true;
@@ -344,4 +473,5 @@ onBackendDetached(({ backendId }) => {
   projections.delete(backendId);
   queues.delete(backendId);
   mirrors.delete(backendId);
+  skippedByBackend.delete(backendId);
 });

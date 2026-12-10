@@ -14,9 +14,9 @@ const STORAGE_KEY = 'agent-overflow:usage:period';
 
 describe('usage period store', () => {
   beforeEach(() => {
-    // setUsagePeriod writes through to Go settings; default the RPC to
+    // setUsagePeriod mirrors through to Go device settings; default the RPC to
     // a no-op so tests that aren't about persistence stay quiet.
-    setBindingMock('UpdateSettings', async () => null);
+    setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   });
 
   it('defaults to month when nothing is persisted', () => {
@@ -48,13 +48,13 @@ describe('usage period store', () => {
     // settings patch is the durable copy. A device preference reaches the
     // computer once its settings answer names the key.
     setBindingMock('GetSettings', async () => ({ usagePeriod: 'month' }));
-    const updateMock = setBindingMock('UpdateSettings', async () => null);
+    const syncMock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     setUsagePeriod('day');
-    expect(updateMock).not.toHaveBeenCalled();
+    expect(syncMock).not.toHaveBeenCalled();
     await loadSettings();
-    expect(updateMock).toHaveBeenCalledWith(
+    await vi.waitFor(() => expect(syncMock).toHaveBeenCalledWith(
       expect.objectContaining({ usagePeriod: 'day' }),
-    );
+    ));
     expect(getUsagePeriod()).toBe('day');
   });
 
@@ -81,9 +81,9 @@ describe('usage period store', () => {
       // Go instead of clobbering the user's choice.
       setUsagePeriod('week');
 
-      const updateMock = setBindingMock('UpdateSettings', async () => null);
+      const syncMock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
       syncUsagePeriodFromSettings();
-      expect(updateMock).not.toHaveBeenCalled();
+      expect(syncMock).not.toHaveBeenCalled();
       expect(getUsagePeriod()).toBe('week');
     });
   });

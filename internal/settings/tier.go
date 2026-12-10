@@ -250,10 +250,9 @@ var tierByKey = map[string]Tier{
 }
 
 // TierForKey reports the tier a settings key belongs to. An unknown key
-// answers TierHost and false: the caller learns the key was never classified
-// rather than silently receiving a plausible-looking answer, and the
-// fail-closed default is the most restrictive of the three (§6 gives host-tier
-// writes the step-up requirement).
+// answers TierHost and false so callers learn the key was never classified;
+// UpdateSettings refuses unknown keys with unknown_setting before tier
+// authorization runs, and SyncDevice skips them.
 func TierForKey(key string) (Tier, bool) {
 	tier, ok := tierByKey[key]
 	if !ok {

@@ -170,6 +170,27 @@ func (a *App) UpdateSettings(ctx context.Context, patch map[string]any) (setting
 	return a.settingsForCaller(ctx, next), nil
 }
 
+// SyncDeviceSettings applies valid TierDevice entries in values to the calling
+// screen's device bucket and reports any unknown, non-device, or invalid entry
+// in Skipped without failing sibling keys. Because only TierDevice keys are
+// accepted, it never triggers step-up.
+//
+//ao:scope session
+//ao:route home
+func (a *App) SyncDeviceSettings(ctx context.Context, values map[string]any) (settings.SyncDeviceResult, error) {
+	if a.settings == nil {
+		return settings.SyncDeviceResult{Skipped: []settings.SkippedDeviceSetting{}}, fmt.Errorf("settings service unavailable")
+	}
+	if _, refusal, hasSession := a.callerGrants(ctx); hasSession && refusal != "" {
+		return settings.SyncDeviceResult{Skipped: []settings.SkippedDeviceSetting{}}, transport.AuthRefused(refusal)
+	}
+	caller, err := a.settingsCaller(ctx)
+	if err != nil {
+		return settings.SyncDeviceResult{Skipped: []settings.SkippedDeviceSetting{}}, err
+	}
+	return caller.SyncDevice(values)
+}
+
 // writeSettingsPatch is the ordinary settings write every bound method that
 // takes a patch goes through: per-key tier authorization, one validated
 // mutation, then the live reconciliation each touched key needs. It returns
@@ -178,14 +199,18 @@ func (a *App) writeSettingsPatch(ctx context.Context, patch map[string]any) (set
 	if a.settings == nil {
 		return settings.Settings{}, fmt.Errorf("settings service unavailable")
 	}
+	patch, stripped := settings.StripRetiredWireKeys(patch)
 	if err := a.requireSettingsTier(ctx, patch); err != nil {
-		return settings.Settings{}, err
-	}
-	if err := a.refuseUnrunnableProfiles(ctx, patch); err != nil {
 		return settings.Settings{}, err
 	}
 	caller, err := a.settingsCaller(ctx)
 	if err != nil {
+		return settings.Settings{}, err
+	}
+	if stripped > 0 && len(patch) == 0 {
+		return caller.Get(), nil
+	}
+	if err := a.refuseUnrunnableProfiles(ctx, patch); err != nil {
 		return settings.Settings{}, err
 	}
 	prev := a.settings.Get()

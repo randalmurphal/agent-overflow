@@ -217,6 +217,8 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // (stores/activityRecorder.ts): the computer takes it and answers
   // nothing (app_activity.go RecordActivity).
   RecordActivity: async () => undefined,
+  // Device settings mirror (stores/settings.svelte.ts).
+  SyncDeviceSettings: async () => ({ skipped: [] }),
   // A thread the pane opens, as the backend holds an idle thread with no
   // history: resuming it does nothing (app_session_bindings.go), and its
   // ticks, plans, turns, tray tasks, wakes and pending requests are empty
@@ -538,6 +540,7 @@ export const FinishProviderAccountReset = dispatch('FinishProviderAccountReset')
 
 export const GetSettings = dispatch('GetSettings');
 export const UpdateSettings = dispatch('UpdateSettings');
+export const SyncDeviceSettings = dispatch('SyncDeviceSettings');
 export const GetClaudeTranscriptRetention = dispatch('GetClaudeTranscriptRetention');
 export const ClearBrowserSiteData = dispatch('ClearBrowserSiteData');
 export const BrowserCompanionRevealPageFile = dispatch('BrowserCompanionRevealPageFile');

@@ -42,10 +42,10 @@ describe('computer ownership', () => {
 
   it('saves device preferences immediately while host reads and mirrors are pending', async () => {
     const read = deferred<Partial<Settings>>();
-    const mirror = deferred<Partial<Settings>>();
+    const mirror = deferred<{ skipped: [] }>();
     const sent: Array<{ backend: string; patch: unknown }> = [];
     setBindingMock('GetSettings', () => read.promise);
-    setBindingMock('UpdateSettings', (patch: unknown) => {
+    setBindingMock('SyncDeviceSettings', (patch: unknown) => {
       sent.push({ backend: takePinnedBackend()!, patch });
       return mirror.promise;
     });
@@ -58,7 +58,7 @@ describe('computer ownership', () => {
     // Frontend-only defaults do not overwrite either computer's user settings.
     await updateSetting('defaultThreadEnvMode', 'worktree', GPU);
     expect(sent).toEqual([]);
-    mirror.resolve(makeSettings());
+    mirror.resolve({ skipped: [] });
     read.resolve(makeSettings());
     await Promise.all([loading, loadingThere]);
     await vi.waitFor(() => expect(sent).toEqual([

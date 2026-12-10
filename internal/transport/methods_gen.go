@@ -615,6 +615,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SubscribeTrackerTicket", ID: 3193179933, Scope: "tracker:read", Route: "home", CallerBound: true},                                // main.App.SubscribeTrackerTicket
 	{Name: "SwitchProviderAccount", ID: 1249964095, Scope: "access:admin", Route: "home"},                                                    // main.App.SwitchProviderAccount
 	{Name: "SwitchThread", ID: 3897387725, Scope: "threads:operate", Route: "thread"},                                                        // main.App.SwitchThread
+	{Name: "SyncDeviceSettings", ID: 2803452393, Scope: "session", Route: "home"},                                                            // main.App.SyncDeviceSettings
 	{Name: "SyncOwnDevices", ID: 1289411773, Scope: "session", Route: "home", Remote: true},                                                  // main.App.SyncOwnDevices
 	{Name: "SyncThreadWindow", ID: 3841902986, Scope: "threads:read", Route: "thread", CallerBound: true},                                    // main.App.SyncThreadWindow
 	{Name: "TerminateCodexBackgroundTerminal", ID: 870653875, Scope: "threads:operate", Route: "thread"},                                     // main.App.TerminateCodexBackgroundTerminal

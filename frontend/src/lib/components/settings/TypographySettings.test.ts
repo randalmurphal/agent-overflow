@@ -10,6 +10,7 @@ import { makeSettings } from '../../../test/helpers/settings';
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -46,7 +47,7 @@ describe('<TypographySettings> — Interface scale', () => {
     select.value = value;
     await fireEvent.change(select);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ fontSize });
   });
@@ -86,7 +87,7 @@ describe('<TypographySettings> — Font selectors', () => {
     select.value = value;
     await fireEvent.change(select);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ [key]: value });
   });

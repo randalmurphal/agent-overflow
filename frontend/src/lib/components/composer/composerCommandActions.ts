@@ -57,10 +57,11 @@ function activeModelInfo(pane: ThreadPane): ModelInfo | undefined {
 function modelCandidates(pane: ThreadPane): ArgCandidate[] {
   const provider = asProviderID(pane.thread?.provider);
   if (!provider) return [];
+  const backend = threadMachine(pane.threadId ?? '', pane.thread?.projectId);
   const models = pickerVisibleModels(
-    getSettings(),
+    getSettings(backend),
     provider,
-    getProviderModels(provider, threadMachine(pane.threadId ?? '', pane.thread?.projectId)),
+    getProviderModels(provider, backend),
     pane.activeModel,
   );
   return models.map((model) => ({

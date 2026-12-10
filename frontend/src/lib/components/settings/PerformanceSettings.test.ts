@@ -15,6 +15,7 @@ import { resetWSLSectionCache } from './WSLSection.svelte';
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -31,17 +32,17 @@ describe('<PerformanceSettings>', () => {
   });
 
   it.each([
-    ['Low Power Mode', 'lowPowerMode', false],
-    ['Streaming', 'streamingEnabled', true],
-    ['Keep-Awake Screen', 'keepAwakeScreen', true],
-  ] as const)('dispatches the patch for %s from its default state', async (label, key, on) => {
+    ['Low Power Mode', 'lowPowerMode', false, 'SyncDeviceSettings'],
+    ['Streaming', 'streamingEnabled', true, 'SyncDeviceSettings'],
+    ['Keep-Awake Screen', 'keepAwakeScreen', true, 'UpdateSettings'],
+  ] as const)('dispatches the patch for %s from its default state', async (label, key, on, method) => {
     const { getByRole } = render(PerformanceSettings);
     const toggle = getByRole('switch', { name: `Toggle ${label}` });
     expect(toggle.getAttribute('aria-checked')).toBe(String(on));
 
     await fireEvent.click(toggle);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock(method);
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ [key]: !on });
   });

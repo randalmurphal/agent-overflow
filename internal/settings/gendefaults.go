@@ -89,7 +89,7 @@ func FrontendDefaultsSource() string {
 	b.WriteString("export const FRONTEND_SETTINGS_KEYS = [\n")
 	var keys []string
 	for key, tier := range tierByKey {
-		if tier == TierDevice || key == "confirmArchive" || key == "confirmDelete" || key == "autoPinNewThreads" || key == "projectSortMode" || key == "defaultThreadEnvMode" || key == "claudeHiddenModels" || key == "codexHiddenModels" || key == "agyHiddenModels" {
+		if tier == TierDevice || key == "confirmArchive" || key == "confirmDelete" || key == "autoPinNewThreads" || key == "projectSortMode" || key == "defaultThreadEnvMode" {
 			keys = append(keys, key)
 		}
 	}

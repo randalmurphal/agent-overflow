@@ -126,10 +126,7 @@ export const SETTINGS_DEFAULTS = {
 export const FRONTEND_SETTINGS_KEYS = [
   "activityRunLiveDefault",
   "activityRunWindowRows",
-  "agyHiddenModels",
   "autoPinNewThreads",
-  "claudeHiddenModels",
-  "codexHiddenModels",
   "collapseDiffPreviews",
   "confirmArchive",
   "confirmDelete",

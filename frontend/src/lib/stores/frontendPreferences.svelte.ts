@@ -6,7 +6,61 @@ import { readFrontendValue, writeFrontendValue, onFrontendValueChanged } from '.
 import { createStore } from '../utils/store.svelte';
 
 const KEY = 'preferences';
+//ao:compat-expire v0.1.2
+const LEGACY_HIDDEN_MODELS_KEY = 'legacyHiddenModels';
+// Matches Go's settings.MaxHiddenModels (internal/settings/validate.go).
+const MAX_LEGACY_HIDDEN_MODELS = 100;
 const keys = new Set<string>(FRONTEND_SETTINGS_KEYS);
+
+export const LEGACY_HIDDEN_MODELS_KEYS = [
+  'claudeHiddenModels',
+  'codexHiddenModels',
+  'agyHiddenModels',
+] as const;
+
+export type LegacyHiddenModelsKey = (typeof LEGACY_HIDDEN_MODELS_KEYS)[number];
+
+function parseLegacyHiddenModels(raw: unknown): Partial<Pick<Settings, LegacyHiddenModelsKey>> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const source = raw as Record<string, unknown>;
+  const out: Partial<Pick<Settings, LegacyHiddenModelsKey>> = {};
+  for (const key of LEGACY_HIDDEN_MODELS_KEYS) {
+    const entry = source[key];
+    if (!Array.isArray(entry) || entry.length === 0) continue;
+    const seen = new Set<string>();
+    const cleaned: string[] = [];
+    for (const item of entry) {
+      if (typeof item !== 'string' || item.length > 4096) continue;
+      const trimmed = item.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      cleaned.push(trimmed);
+      if (cleaned.length >= MAX_LEGACY_HIDDEN_MODELS) break;
+    }
+    if (cleaned.length > 0) out[key] = cleaned;
+  }
+  return out;
+}
+
+// Preserve legacy hidden-model lists into their own storage key before any
+// seedFrontendPreferences or updateFrontendPreferences write strips them from
+// the preferences blob.
+//ao:compat-expire v0.1.2
+function stashLegacyHiddenModels(raw: unknown): void {
+  const extracted = parseLegacyHiddenModels(raw);
+  const extractedKeys = Object.keys(extracted) as LegacyHiddenModelsKey[];
+  if (extractedKeys.length === 0) return;
+  const existing = parseLegacyHiddenModels(readFrontendValue(LEGACY_HIDDEN_MODELS_KEY));
+  let changed = false;
+  const merged: Partial<Pick<Settings, LegacyHiddenModelsKey>> = { ...existing };
+  for (const key of extractedKeys) {
+    if (!merged[key]) {
+      merged[key] = extracted[key];
+      changed = true;
+    }
+  }
+  if (changed) writeFrontendValue(LEGACY_HIDDEN_MODELS_KEY, merged);
+}
 
 // A key whose legal values are not a closed list carries a PATTERN instead of
 // an option list: a notification cue may name a sound the user added minutes
@@ -22,6 +76,7 @@ const patterns = new Map<string, RegExp>(
 function read(): Partial<Settings> {
   const value = readFrontendValue(KEY);
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  stashLegacyHiddenModels(value);
   return validatedFrontendPreferences(value);
 }
 
@@ -74,6 +129,16 @@ export function updateFrontendPreferences(patch: Partial<Settings>): void {
   if (Object.keys(local).length === 0) return;
   preferences.current = { ...preferences.current, ...local };
   writeFrontendValue(KEY, preferences.current);
+}
+
+/**
+ * Reads any hidden-model lists stashed from the legacy localStorage preferences
+ * bucket before hidden models moved to backend TierUser settings.
+ */
+//ao:compat-expire v0.1.2
+export function readLegacyHiddenModels(): Partial<Pick<Settings, LegacyHiddenModelsKey>> {
+  stashLegacyHiddenModels(readFrontendValue(KEY));
+  return parseLegacyHiddenModels(readFrontendValue(LEGACY_HIDDEN_MODELS_KEY));
 }
 
 /** Test seam: replace the preferences in memory, leaving storage as it is. */

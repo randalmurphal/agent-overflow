@@ -44,9 +44,10 @@ var notPortable = map[string]string{
 	"autoPinNewThreads":    "kept by each window",
 	"projectSortMode":      "kept by each window",
 	"defaultThreadEnvMode": "kept by each window",
-	"claudeHiddenModels":   "kept by each window",
-	"codexHiddenModels":    "kept by each window",
-	"agyHiddenModels":      "kept by each window",
+	// Model availability varies per computer.
+	"claudeHiddenModels": "model availability varies per computer",
+	"codexHiddenModels":  "model availability varies per computer",
+	"agyHiddenModels":    "model availability varies per computer",
 	// Free text can carry private prose.
 	"commitMessageStyleCustom": "free text",
 	"claudePromptOverrides":    "prompt text",

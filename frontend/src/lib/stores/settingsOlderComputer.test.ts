@@ -25,7 +25,7 @@ import type { TransportHello } from '../transport/wsClient';
 import type { Settings } from '../types/settings';
 import { stageBackend } from '../../test/helpers/backends';
 import { makeSettings } from '../../test/helpers/settings';
-import { SETTINGS_AFTER_V0_0_19, settingsAsV0019 } from '../../test/helpers/olderComputer';
+import { methodNotFound, SETTINGS_AFTER_V0_0_19, settingsAsV0019 } from '../../test/helpers/olderComputer';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 
 let sent: Array<{ backend: BackendKey; patch: Partial<Settings> }>;
@@ -46,6 +46,11 @@ describe('a computer on v0.0.19, by its settings answer', () => {
     setBindingMock('UpdateSettings', async (patch: unknown) => {
       sent.push({ backend: getPinnedBackend() ?? HOME_BACKEND, patch: patch as Partial<Settings> });
       return getPinnedBackend() === 'laptop' ? settingsAsV0019() : makeSettings(patch as Partial<Settings>);
+    });
+    setBindingMock('SyncDeviceSettings', async (patch: unknown) => {
+      if (getPinnedBackend() === 'laptop') throw methodNotFound();
+      sent.push({ backend: getPinnedBackend() ?? HOME_BACKEND, patch: patch as Partial<Settings> });
+      return { skipped: [] };
     });
     await loadSettings();
     stageBackend({ id: 'laptop', hello: { backendId: 'laptop' } as TransportHello });

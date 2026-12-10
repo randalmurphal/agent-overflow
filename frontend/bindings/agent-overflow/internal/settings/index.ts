@@ -13,5 +13,7 @@ export {
     PromptOverride,
     ProviderEnvVar,
     RetentionSettings,
-    Settings
+    Settings,
+    SkippedDeviceSetting,
+    SyncDeviceResult
 } from "./models.js";

@@ -563,6 +563,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3193179933: 'home', // SubscribeTrackerTicket
 	1249964095: 'home', // SwitchProviderAccount
 	3897387725: 'thread', // SwitchThread
+	2803452393: 'home', // SyncDeviceSettings
 	1289411773: 'home', // SyncOwnDevices
 	3841902986: 'thread', // SyncThreadWindow
 	870653875: 'thread', // TerminateCodexBackgroundTerminal
