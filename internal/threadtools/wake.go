@@ -185,10 +185,10 @@ func (w Wake) status(b *spanBuilder, facts *MessageFacts) {
 		w.writeAnswer(b, facts, w.Text)
 	case WakeInterrupted:
 		// The cause the settlement recorded, in its words. A restart names
-		// the computer that restarted.
+		// the computer whose Agent Overflow restarted.
 		if w.Cause.Code == CauseRestart {
-			facts.StoppedBy = "a restart of " + restartedComputer(source.Computer)
-			b.write(fmt.Sprintf("%s was interrupted by a restart of %s.", who, restartedComputerPrompt(source.Computer)))
+			facts.StoppedBy = "a restart of " + restartedApp(source.Computer)
+			b.write(fmt.Sprintf("%s was interrupted by a restart of %s.", who, restartedAppPrompt(source.Computer)))
 			return
 		}
 		// With no known cause the text is the answer, whole, and names no
@@ -263,8 +263,8 @@ func (w Wake) digest(b *spanBuilder, facts *MessageFacts) {
 		}
 	case WakeInterrupted:
 		if w.Cause.Code == CauseRestart {
-			head, shared = fmt.Sprintf("%d threads were interrupted by a restart of %s.", count, w.restartedComputersPrompt()), false
-			facts.StoppedBy = "a restart of " + w.restartedComputers()
+			head, shared = fmt.Sprintf("%d threads were interrupted by a restart of %s.", count, w.restartedAppsPrompt()), false
+			facts.StoppedBy = "a restart of " + w.restartedApps()
 			break
 		}
 		// Their shared cause in its words, or with no known cause their
@@ -309,24 +309,25 @@ func (w Wake) digest(b *spanBuilder, facts *MessageFacts) {
 	}
 }
 
-// restartedComputers names the computer a restart stopped a digest's
-// requests on: the one they share, or each one's when they differ.
-func (w Wake) restartedComputers() string {
+// restartedApps names the Agent Overflow whose restart stopped a digest's
+// requests: the one on the computer they share, or each one's when they
+// differ.
+func (w Wake) restartedApps() string {
 	for _, source := range w.Sources[1:] {
 		if source.Computer != w.Sources[0].Computer {
-			return "the computer each ran on"
+			return "Agent Overflow on the computer each ran on"
 		}
 	}
-	return restartedComputer(w.Sources[0].Computer)
+	return restartedApp(w.Sources[0].Computer)
 }
 
-func (w Wake) restartedComputersPrompt() string {
+func (w Wake) restartedAppsPrompt() string {
 	for _, source := range w.Sources[1:] {
 		if source.Computer != w.Sources[0].Computer {
-			return "the computer each ran on"
+			return "Agent Overflow on the computer each ran on"
 		}
 	}
-	return restartedComputerPrompt(w.Sources[0].Computer)
+	return restartedAppPrompt(w.Sources[0].Computer)
 }
 
 func (s WakeSource) who() string {
@@ -367,20 +368,22 @@ func answered(age time.Duration) string {
 	return ""
 }
 
-// restartedComputer names the computer a restart stopped a request on for
-// human-facing facts: the answering thread's, or "this computer" when empty.
-func restartedComputer(name string) string {
+// restartedApp names the Agent Overflow whose restart stopped a request,
+// for human-facing facts: the one on the answering thread's computer, or
+// on this computer when name is empty. The settlement knows only that the
+// previous process there ended with the request open, not why.
+func restartedApp(name string) string {
 	if name == "" {
-		return "this computer"
+		return "Agent Overflow on this computer"
 	}
-	return name
+	return "Agent Overflow on " + name
 }
 
-// restartedComputerPrompt is restartedComputer quoted as untrusted data for
-// prompt text when naming a remote computer.
-func restartedComputerPrompt(name string) string {
+// restartedAppPrompt is restartedApp with a remote computer's name quoted
+// as untrusted data, for prompt text.
+func restartedAppPrompt(name string) string {
 	if name == "" {
-		return "this computer"
+		return "Agent Overflow on this computer"
 	}
-	return untrustedtext.Field(name)
+	return "Agent Overflow on " + untrustedtext.Field(name)
 }

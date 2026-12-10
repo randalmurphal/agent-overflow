@@ -168,7 +168,7 @@ func TestEachInterruptionTellsTheSenderWhy(t *testing.T) {
 			`[token tok-to-composer]: The thread did not take the request in, and its message went back to that thread's composer.`,
 			"the thread did not take it in, and its message went back to that thread's composer"},
 		{restarted.ID, "tok-restart", threadtools.Cause{Code: threadtools.CauseRestart},
-			`[token tok-restart] was interrupted by a restart of this computer.`, "a restart of this computer"},
+			`[token tok-restart] was interrupted by a restart of Agent Overflow on this computer.`, "a restart of Agent Overflow on this computer"},
 	} {
 		receipt, _, err := app.store.GetThreadRequestReceipt(tc.token)
 		if err != nil || (threadtools.Cause{Code: receipt.Cause, Arg: receipt.CauseArg}) != tc.cause || len(receipt.Answer) != 0 {

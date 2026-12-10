@@ -73,8 +73,8 @@
   },
   {
     "name": "a restart",
-    "text": "\"Worker\" (t-worker) [token tok-1] was interrupted by a restart of this computer.",
-    "meta": "{\"sendId\":\"thread-wake:tok-1\",\"origin\":\"agent-thread\",\"originThread\":{\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":80,\"outcome\":\"interrupted\",\"tokens\":[\"tok-1\"],\"stoppedBy\":\"a restart of this computer\"}}}",
+    "text": "\"Worker\" (t-worker) [token tok-1] was interrupted by a restart of Agent Overflow on this computer.",
+    "meta": "{\"sendId\":\"thread-wake:tok-1\",\"origin\":\"agent-thread\",\"originThread\":{\"threadId\":\"t-worker\",\"title\":\"Worker\",\"token\":\"tok-1\",\"kind\":\"wake\",\"facts\":{\"form\":\"answer\",\"bytes\":98,\"outcome\":\"interrupted\",\"tokens\":[\"tok-1\"],\"stoppedBy\":\"a restart of Agent Overflow on this computer\"}}}",
     "label": "Worker"
   },
   {
