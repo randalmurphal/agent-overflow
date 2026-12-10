@@ -29,18 +29,18 @@ func TestPRActionRefreshPollsTheLivePump(t *testing.T) {
 	if err := app.SetPRUpdatesActive(sub.ID, false); err != nil {
 		t.Fatalf("hide the pane: %v", err)
 	}
-	before := len(script.calls())
-	// The scripted fetch answers head-a every time; the refresh's own
-	// poll is told apart by its count, and the frame by a changed head.
+	// A tick in flight when the pump was parked finishes first; the parked
+	// pump polls nothing after it but the refresh.
+	settlePump(t, app, sub.ID)
+	// The scripted fetch answered head-a; from here it answers head-b, so
+	// the refresh's own poll is told apart by its count, and the frame by
+	// a changed head.
 	script.mu.Lock()
-	script.steps = []func() error{func() error { return nil }}
+	before := len(script.at)
+	script.respond = func(pr gitops.PRReference) forgeapp.PRSnapshot {
+		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-b"}, Events: []gitops.ReviewEvent{{ID: "e1", Kind: gitops.EventApproved}}}
+	}
 	script.mu.Unlock()
-	app.forgeService().SetFakes(forgeapp.Fakes{Snapshot: func(_ context.Context, pr gitops.PRReference) (forgeapp.PRSnapshot, error) {
-		script.mu.Lock()
-		script.at = append(script.at, time.Now())
-		script.mu.Unlock()
-		return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-b"}, Events: []gitops.ReviewEvent{{ID: "e1", Kind: gitops.EventApproved}}}, nil
-	}})
 	if _, err := app.settlePRAction(context.Background(), testPR, gitops.ActionApprove, nil); err != nil {
 		t.Fatalf("settle: %v", err)
 	}

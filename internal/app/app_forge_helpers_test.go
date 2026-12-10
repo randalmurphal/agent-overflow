@@ -109,11 +109,13 @@ func expectNoPRUpdate(t *testing.T, events <-chan PRUpdatedEvent, why string) {
 
 // scriptedFetch answers the pump's snapshot polls from a script: each
 // poll takes the next step (the last repeats), a nil error answering a
-// fixed snapshot. It records when each poll ran.
+// fixed snapshot, or respond's when it is set. It records when each poll
+// ran. A test changes steps or respond under mu.
 type scriptedFetch struct {
-	mu    sync.Mutex
-	steps []func() error
-	at    []time.Time
+	mu      sync.Mutex
+	steps   []func() error
+	respond func(pr gitops.PRReference) forgeapp.PRSnapshot
+	at      []time.Time
 }
 
 func (s *scriptedFetch) fetch(_ context.Context, pr gitops.PRReference) (forgeapp.PRSnapshot, error) {
@@ -123,6 +125,9 @@ func (s *scriptedFetch) fetch(_ context.Context, pr gitops.PRReference) (forgeap
 	s.at = append(s.at, time.Now())
 	if err := step(); err != nil {
 		return forgeapp.PRSnapshot{}, err
+	}
+	if s.respond != nil {
+		return s.respond(pr), nil
 	}
 	return forgeapp.PRSnapshot{Detail: gitops.PRDetail{Number: pr.Number, HeadSHA: "head-a"}}, nil
 }
