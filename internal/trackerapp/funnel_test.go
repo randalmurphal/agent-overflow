@@ -1,6 +1,7 @@
 package trackerapp
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -89,17 +90,41 @@ func TestOnlyAParentsNameTellsTheBoardsOfItsChildren(t *testing.T) {
 	both := func(issues ...string) map[tracker.BoardID][]tracker.IssueID {
 		return map[tracker.BoardID][]tracker.IssueID{testBoard: ids(issues...), other.Board: ids(issues...)}
 	}
+	// A tick that moves the child's card puts its open ticket's body behind
+	// it, so the ticket's round reads it and runs the history unit, whose
+	// writes tell the boards too. told holds every ticket read (Details,
+	// which the tick never calls) until the tick's own events are taken,
+	// and lets the round settle before the next step.
+	var ticking atomic.Pointer[chan struct{}]
+	m.p.set(func(p *scripted) {
+		p.block = func(ctx context.Context, name string) error {
+			if held := ticking.Load(); name == "Details" && held != nil {
+				select {
+				case <-*held:
+				case <-ctx.Done():
+					return ctx.Err()
+				}
+			}
+			return nil
+		}
+	})
 	told := func(what string, scope Scope, rows []tracker.Row, want map[tracker.BoardID][]tracker.IssueID) {
 		t.Helper()
+		defer quiet(t, m.svc)
+		held := make(chan struct{})
+		ticking.Store(&held)
 		before, _, _ := m.events.snapshot()
 		latest.Lock()
 		current = slices.Clone(rows)
 		latest.Unlock()
 		m.tracks(rows)
-		if _, err := m.svc.syncTick(t.Context(), scope, BoardDue{Delta: true}, Background); err != nil {
+		_, err := m.svc.syncTick(t.Context(), scope, BoardDue{Delta: true}, Background)
+		after, _, _ := m.events.snapshot()
+		ticking.Store(nil)
+		close(held)
+		if err != nil {
 			t.Fatal(err)
 		}
-		after, _, _ := m.events.snapshot()
 		got := map[tracker.BoardID][]tracker.IssueID{}
 		for _, e := range after[len(before):] {
 			got[e.Scope.Board] = append(got[e.Scope.Board], e.Changed...)
