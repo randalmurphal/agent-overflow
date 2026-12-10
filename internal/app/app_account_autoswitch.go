@@ -98,7 +98,7 @@ func (a *App) accountSwitchDeps() accountswitch.Deps {
 		// (applyProviderAccountSelectionToSessions). A Codex app-server keeps
 		// its account until the reconnect at its next send.
 		ReachesRunningTurns: func(providerName string) bool {
-			return providerName == string(provider.Claude)
+			return provider.CapabilitiesForProvider(providerName).AccountSwitchReachesRunningTurns
 		},
 		ContinueModel: a.threadContinueModel,
 		Continue:      a.continueAfterUsageLimit,

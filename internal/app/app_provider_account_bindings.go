@@ -119,7 +119,7 @@ func (a *App) probeSwitchedProviderAccount(providerName string) {
 	if a.shuttingDown.Load() {
 		return
 	}
-	if providerName != string(provider.Claude) {
+	if !provider.CapabilitiesForProvider(providerName).LearnsModelCatalogPerAccount() {
 		return
 	}
 	probe := a.switchedAccountProbeFn

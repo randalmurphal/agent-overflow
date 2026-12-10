@@ -265,7 +265,7 @@ func (a *App) resolveRevertAndResendTarget(
 		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: %w", err)
 	}
 
-	if thread.Provider == string(provider.ClaudeTUI) {
+	if !provider.CapabilitiesForProvider(thread.Provider).SupportsConversationRollback() {
 		return store.Thread{}, store.Item{}, fmt.Errorf("revert and resend: provider %q does not support in-place revert", thread.Provider)
 	}
 	if thread.Mode == threadmode.ModeWorkflow {

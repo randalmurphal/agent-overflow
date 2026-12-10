@@ -114,7 +114,7 @@ func (a *App) steerWorkflowTurn(ctx context.Context, threadID, content string) e
 	if thread.Mode != threadmode.ModeWorkflow {
 		return fmt.Errorf("workflow steer: thread %s is not a workflow thread", threadID)
 	}
-	if thread.Provider != string(provider.Codex) && thread.Provider != string(provider.Agy) {
+	if !provider.CapabilitiesForProvider(thread.Provider).SteersActiveTurn {
 		return fmt.Errorf("%w: thread %s runs %s", workflowhost.ErrSteerUnsupported, threadID, thread.Provider)
 	}
 	sess, ok := a.sessionManager().get(threadID)

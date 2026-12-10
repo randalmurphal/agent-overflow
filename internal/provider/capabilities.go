@@ -145,6 +145,34 @@ type Capabilities struct {
 	// RollbackGranularity reports whether and at what granularity the provider
 	// supports anchored conversation rollback.
 	RollbackGranularity RollbackGranularity
+	// SteersActiveTurn reports whether a message sent while a turn runs joins
+	// that turn and is bounded by it (Codex turn/steer, ACP prompt append).
+	// False means mid-turn input is not bounded to the turn it joins, so a
+	// flush starts its own turn and a workflow cannot steer the phase.
+	SteersActiveTurn bool
+	// EchoesUserMessageID reports whether the provider accepts an AO-minted
+	// id for a user message and reports it back as that message's transcript
+	// item id, so the row is anchored before the provider's echo arrives.
+	EchoesUserMessageID bool
+	// AccountSwitchReachesRunningTurns reports whether a running session
+	// picks up a switched account on its next request instead of keeping the
+	// old one until it reconnects.
+	AccountSwitchReachesRunningTurns bool
+}
+
+// UsesClaudeProjectsDir reports whether the provider keeps its per-workspace
+// state (session transcripts and native memory) under the Claude projects
+// directory, keyed by the working directory, so a workspace move must
+// relocate it.
+func (c Capabilities) UsesClaudeProjectsDir() bool {
+	return c.ResumeTranscript == ClaudeProjectsTranscript
+}
+
+// LearnsModelCatalogPerAccount reports whether the model catalog is learned
+// from each account's identity probe, so an account switch needs a fresh
+// probe before the picker reflects the new account.
+func (c Capabilities) LearnsModelCatalogPerAccount() bool {
+	return c.ModelCatalog == ClaudeProbeEnrichedCatalog
 }
 
 // SupportsMultipleAccounts reports whether the provider supports saved
@@ -192,6 +220,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			SupportsOwnMemory:          true,
 			AccountMode:                AccountModeMulti,
 			RollbackGranularity:        RollbackTurn,
+			SteersActiveTurn:           true,
 		}
 	case string(ClaudeTUI):
 		// Same model catalog as headless claude (one binary, one login, so the
@@ -217,19 +246,21 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 		// explicitly so it reads as a known provider rather than a default
 		// fall-through.
 		return Capabilities{
-			ModelCatalog:               ClaudeProbeEnrichedCatalog,
-			EnforcesRuntimeMode:        true,
-			ResumeTranscript:           ClaudeProjectsTranscript,
-			UsageFamily:                Claude,
-			StandardContextWindow:      ClaudeStandardContextWindow,
-			ExtendedContextWindow:      ClaudeExtendedContextWindow,
-			SupportsAppManagedMCP:      true,
-			SupportsWorkflowMCP:        true,
-			SupportsTrackerMCP:         true,
-			SupportsAppendSystemPrompt: true,
-			SupportsOwnMemory:          true,
-			AccountMode:                AccountModeMulti,
-			RollbackGranularity:        RollbackItem,
+			ModelCatalog:                     ClaudeProbeEnrichedCatalog,
+			EnforcesRuntimeMode:              true,
+			ResumeTranscript:                 ClaudeProjectsTranscript,
+			UsageFamily:                      Claude,
+			StandardContextWindow:            ClaudeStandardContextWindow,
+			ExtendedContextWindow:            ClaudeExtendedContextWindow,
+			SupportsAppManagedMCP:            true,
+			SupportsWorkflowMCP:              true,
+			SupportsTrackerMCP:               true,
+			SupportsAppendSystemPrompt:       true,
+			SupportsOwnMemory:                true,
+			AccountMode:                      AccountModeMulti,
+			RollbackGranularity:              RollbackItem,
+			EchoesUserMessageID:              true,
+			AccountSwitchReachesRunningTurns: true,
 		}
 	case string(Agy):
 		return Capabilities{
@@ -247,6 +278,8 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			MaxMCPWaitSeconds:   150,
 			AccountMode:         AccountModeSingle,
 			RollbackGranularity: RollbackItem,
+			SteersActiveTurn:    true,
+			EchoesUserMessageID: true,
 		}
 	default:
 		return Capabilities{}

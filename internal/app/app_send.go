@@ -759,7 +759,7 @@ func (a *App) sendMessageLocked(
 	// supplied uuid, whereas ACP sessions echo UserMessageUUID back as the
 	// synthetic transcript confirmation so triage clears pending sends.
 	var sendUUID string
-	if thread.Provider == string(provider.Claude) || thread.Provider == string(provider.Agy) {
+	if provider.CapabilitiesForProvider(thread.Provider).EchoesUserMessageID {
 		sendUUID = uuid.NewString()
 		userMeta, err = usermessage.MergeProviderItemID(userMeta, sendUUID)
 		if err != nil {

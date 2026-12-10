@@ -455,7 +455,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	// messages can share a turn with the prompt that was running when they
 	// were enqueued).
 	cut := store.ForkCut{BeforeItemID: userItemID}
-	if source.Provider == string(provider.Codex) {
+	if provider.CapabilitiesForProvider(source.Provider).RollbackGranularity == provider.RollbackTurn {
 		lastKeptTurn := item.TurnIndex - 1
 		cut = store.ForkCut{ThroughTurn: &lastKeptTurn}
 	}
