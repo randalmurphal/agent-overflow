@@ -442,7 +442,10 @@ refused unless the caller is an assistant's current thread on this
 computer, so a worker can never call it. It creates the assistant as
 above, serving the projects its `projects` argument names (the
 caller's own projects when omitted; never one the caller does not
-serve), with the caller's provider, model, effort and runtime mode and
+serve), with the provider, model, effort and runtime mode the call or
+its `profile` names, resolved as a `thread_spawn`'s (the caller's for
+each it omits; never a profile's instructions, which `instructions.md`
+holds), and
 `creator_agent_id` the caller's assistant, and starts it as a `thread_spawn` with the
 opening block for a created assistant as its prompt: who created it and
 that it reports to that assistant, that it has no grants and asks its
