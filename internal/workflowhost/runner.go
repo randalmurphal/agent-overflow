@@ -83,6 +83,10 @@ type Runner struct {
 	// dispatches; StopRemotes joins them before the store closes.
 	remoteWork workgroup.Group
 	tools      map[string]*workflowToolAttempt
+	// stoppedTools holds each tool attempt a stop claimed from tools until
+	// its reaper has reaped the process, so a later StopHosted waits for
+	// the same exit (tool.go).
+	stoppedTools map[string]*workflowToolAttempt
 	// toolReapers joins the reaper of every registered tool attempt; StopTools
 	// stops it, which refuses a later tool start, and joins it.
 	toolReapers workgroup.Group
@@ -230,7 +234,8 @@ func New(
 		interrupt:      interrupt,
 		workspaceLocks: keyedlock.New(),
 		runs:           make(map[string]*workflowAttempt), tools: make(map[string]*workflowToolAttempt),
-		hosted: make(map[string]*hostedElement), remotes: make(map[string]*remoteAttempt), sending: map[string]bool{},
+		stoppedTools: make(map[string]*workflowToolAttempt),
+		hosted:       make(map[string]*hostedElement), remotes: make(map[string]*remoteAttempt), sending: map[string]bool{},
 		remoteTiming:  DefaultRemoteTiming,
 		schemas:       make(map[string]json.RawMessage),
 		takeovers:     make(map[string]workflowTakeover),
