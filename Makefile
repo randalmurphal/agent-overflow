@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-whole-tree go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen older-release forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -10,7 +10,7 @@ help:
 		'Build:   make build | make check | make verify | make frontend-build | make frontend-build-prod-deps' \
 		'Tests:   make test | make test-race | make go-test GO_TEST_PKGS=./internal/x GO_TEST_FLAGS=... | make go-test-noremote | make vitest-unit | make vitest-browser | make vitest-test-selection | make vitest-stall-watchdog | make vitest-browser-files | make script-tests' \
 		'Affected: make affected [BASE=origin/main] | make affected-plan' \
-		'Static:  make fmt-check | make go-vet | make go-lint | make go-lint-whole-tree | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
+		'Static:  make fmt-check | make go-vet | make go-lint [GO_LINT_FLAGS=--new-from-rev=origin/main] | make go-lint-host-files | make frontend-lint | make frontend-deadcode | make svelte-check | make bindings-check | make go-vuln' \
 		'Android: make apk | make apk-release | make e2e-android' \
 		'Mobile browser: make e2e-mobile-browser (Chromium + WebKit)' \
 		'Harness: make harness | make harness-window | make harness-window-smoke (macOS) | make harness-wsl' \
@@ -327,8 +327,7 @@ go-test-noremote:
 # `go run` because the Windows pass below sets GOOS for the packages it
 # reads, which `go run` would apply to the linter's own build.
 # GOLANGCI_LINT names a prebuilt binary instead, which the CI toolchain
-# image carries at the same pin. GO_LINT_FLAGS carries extra flags, such as
-# --new-from-patch for the new-issues gate.
+# image carries at the same pin.
 GOLANGCI_LINT_VERSION := v2.14.0
 GOLANGCI_LINT_BUILT := bin/golangci-lint-$(GOLANGCI_LINT_VERSION)/golangci-lint
 GOLANGCI_LINT ?= $(GOLANGCI_LINT_BUILT)
@@ -336,18 +335,15 @@ GOLANGCI_LINT_BUILD := $(filter $(GOLANGCI_LINT_BUILT),$(GOLANGCI_LINT))
 .PHONY: $(GOLANGCI_LINT_BUILT)
 $(GOLANGCI_LINT_BUILT):
 	GOBIN="$(abspath $(dir $@))" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
-GO_LINT_FLAGS ?=
-go-lint: $(GOLANGCI_LINT_BUILD)
-	$(GOLANGCI_LINT) run --timeout 20m $(GO_LINT_FLAGS) ./...
 
-# go-lint-whole-tree runs the two linters that have no backlog over the
-# whole tree, not only a change's lines: exhaustive reports at the switch,
-# not at the constant a change added, and unused at the identifier whose
-# last use a change deleted, whose own lines are not in the change. One
-# process runs both over the untagged file set, test files included; the
-# other passes run exhaustive alone.
+# go-lint runs every linter .golangci.yml enables over the whole tree, the
+# gate CI runs. GO_LINT_FLAGS adds flags to every pass, such as
+# --new-from-rev=origin/main for a faster local run over a change's lines.
+# That run misses what a change breaks outside its lines: exhaustive reports
+# at the switch, not at the constant a change added, and unused at the
+# identifier whose last use a change deleted. CI passes no flags.
 #
-# exhaustive reads every Go file this host compiles and the Windows
+# The passes read every Go file this host compiles and the Windows
 # launcher's packages as Windows compiles them. Two passes reach every file
 # here: one with no build tag and one with every tag that selects files,
 # because no file needs one of those tags on and another off.
@@ -356,22 +352,30 @@ go-lint: $(GOLANGCI_LINT_BUILD)
 # compiles is in the untagged set, which CI's macOS job lints with `make
 # go-lint-host-files`.
 #
-# unused reads one file set, the untagged Linux one: a helper that only
-# another platform or a build tag calls lives in that platform's or tag's
-# files, beside its callers.
-GO_LINT_WHOLE_TREE = $(GOLANGCI_LINT) run --timeout 20m
-go-lint-whole-tree: $(GOLANGCI_LINT_BUILD)
-	$(GO_LINT_WHOLE_TREE) --enable-only exhaustive,unused ./...
-	$(GO_LINT_WHOLE_TREE) --enable-only exhaustive --build-tags nogui,noremote,providersmoke,linearlive ./...
+# unused runs on the untagged pass only. It reads one file set, the
+# untagged Linux one, test files included: a helper that only another
+# platform or a build tag calls lives in that platform's or tag's files,
+# beside its callers.
+#
+# The lint targets build without -trimpath. A cgo package's generated files
+# in the build cache name their source by absolute path, and -trimpath
+# shares that entry between worktrees, so govet's cgocall would read the
+# source from whichever worktree filled the cache, or fail when it is gone.
+go-lint go-lint-host-files: override GOFLAGS := $(filter-out -trimpath,$(GOFLAGS))
+GO_LINT_FLAGS ?=
+GO_LINT = $(GOLANGCI_LINT) run --timeout 20m $(GO_LINT_FLAGS)
+go-lint: $(GOLANGCI_LINT_BUILD)
+	$(GO_LINT) ./...
+	$(GO_LINT) --disable unused --build-tags nogui,noremote,providersmoke,linearlive ./...
 	@set -e; for tags in "" noremote; do \
 		packages=$$(GOOS=windows CGO_ENABLED=0 go list -deps -tags "$$tags" ./cmd/agent-overflow-windows | sed -n 's|^agent-overflow/|./|p'); \
 		if [ -z "$$packages" ]; then echo "ERROR: no packages found for the Windows launcher"; exit 1; fi; \
-		echo "exhaustive: the Windows launcher's packages, tags '$$tags'"; \
-		GOOS=windows CGO_ENABLED=0 $(GO_LINT_WHOLE_TREE) --enable-only exhaustive --build-tags "$$tags" $$packages; \
+		echo "go-lint: the Windows launcher's packages, tags '$$tags'"; \
+		GOOS=windows CGO_ENABLED=0 $(GO_LINT) --disable unused --build-tags "$$tags" $$packages; \
 	done
 
 # go-lint-host-files runs exhaustive over the files this host compiles and
-# the lint job's Linux does not, which go-lint-whole-tree there cannot read:
+# the lint job's Linux does not, which go-lint there cannot read:
 # CI's macOS job runs it. It lints every package this host compiles whose
 # file set (GO_FILE_SET) differs from linux/amd64's, so a package gains or
 # loses the pass with its files. A switch outside those packages over an
@@ -388,7 +392,7 @@ go-lint-host-files: $(GOLANGCI_LINT_BUILD)
 	packages=$$(printf '%s\n%s\n' "$$differ" "$$compiled" | sort | uniq -d | sed -e 's|^agent-overflow$$|.|' -e 's|^agent-overflow/|./|'); \
 	if [ -z "$$packages" ]; then echo "ERROR: no package's files differ between this host and linux/amd64"; exit 1; fi; \
 	echo "go-lint-host-files:" $$(echo "$$packages" | wc -l) "packages:" $$packages; \
-	$(GO_LINT_WHOLE_TREE) --enable-only exhaustive $$packages
+	$(GO_LINT) --enable-only exhaustive $$packages
 
 # go-vet vets GO_VET_PKGS under each tag set that selects its own files.
 # An explicit package whose files a tag excludes fails go vet, so each pass

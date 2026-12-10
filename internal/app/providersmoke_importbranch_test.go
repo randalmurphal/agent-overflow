@@ -127,7 +127,11 @@ func TestProviderSmokeClaudeImportedBranchResume(t *testing.T) {
 	if err != nil {
 		driver.fail(t, "IMPORTED-BRANCH RESUME FAILED: the importer cannot read the transcript it just helped write (%s): %v", sourcePath, err)
 	}
-	defer loaded.Close()
+	defer func() {
+		if closeErr := loaded.Close(); closeErr != nil {
+			t.Errorf("provider smoke (claude): close transcript %s: %v", sourcePath, closeErr)
+		}
+	}()
 	branch, found := providerSmokeNonActiveBranch(loaded.Branches, abandoned.leafUUID)
 	if !found {
 		driver.fail(t,
