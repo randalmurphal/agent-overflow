@@ -70,4 +70,23 @@ describe('<ChatSettings> — Activity runs', () => {
     expect(getByTestId('settings-activity-runs')).toBeTruthy();
     expect(getByTestId('settings-activity-run-window-rows')).toBeTruthy();
   });
+
+  it('offers expanded, collapsed and hidden, with collapsed checked by default', () => {
+    const { getByTestId } = render(ChatSettings);
+    const radio = (mode: string) =>
+      getByTestId(`activity-run-option-${mode}`).querySelector('input[type="radio"]') as HTMLInputElement;
+
+    expect(radio('expanded').checked).toBe(false);
+    expect(radio('collapsed').checked).toBe(true);
+    expect(radio('hidden').checked).toBe(false);
+  });
+
+  it('checks hidden once it is picked', async () => {
+    const { getByTestId } = render(ChatSettings);
+    const hidden = getByTestId('activity-run-option-hidden').querySelector('input[type="radio"]') as HTMLInputElement;
+
+    await fireEvent.click(hidden);
+
+    expect(hidden.checked).toBe(true);
+  });
 });

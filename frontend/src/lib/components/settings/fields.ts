@@ -246,7 +246,7 @@ const STATIC_FIELDS = [
     heading: 'Activity runs',
     label: 'Activity runs',
     hint: "Consecutive tool calls and thinking are grouped into one run so a long stretch of activity can't push the conversation off screen.",
-    keywords: ['tool calls', 'thinking', 'collapsed', 'expanded', 'grouping'],
+    keywords: ['tool calls', 'thinking', 'collapsed', 'expanded', 'hidden', 'hide', 'grouping'],
   },
   {
     id: 'chat.activity-run-window-rows',

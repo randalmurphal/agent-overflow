@@ -30,6 +30,11 @@
       label: 'Collapsed',
       description: 'Show a single line with per-tool counts. Click it to open the run; click a run\'s left rail to close it again.',
     },
+    {
+      mode: 'hidden',
+      label: 'Hidden',
+      description: 'Show only a faint "N hidden" line, even while the run is working. Click it to open the run.',
+    },
   ];
 
   let currentMode = $derived(getActivityRunDefaultMode());

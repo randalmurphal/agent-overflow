@@ -26,7 +26,7 @@ export type ThreadEnvMode = "local" | "worktree";
 export type SansFont = "geist" | "hack-nerd" | "system";
 export type MonoFont = "geist" | "hack-nerd" | "system";
 export type PaneDensityMode = "compact" | "comfortable" | "spacious";
-export type ActivityRunDefaultMode = "expanded" | "collapsed";
+export type ActivityRunDefaultMode = "expanded" | "collapsed" | "hidden";
 export type ProjectSortMode = "lastActivity" | "createdAt" | "manual";
 export type CommitMessageStyle = "conventional" | "repo" | "custom";
 /** Preferred order of the auto-switch pool; mirrors internal/settings AccountAutoSwitch*. */

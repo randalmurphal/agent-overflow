@@ -401,6 +401,14 @@ Four facts, ranked once, in the registry
    moved past yet. No chrome sets the bulk default today; the setting is the
    reader's control.
 
+The `hidden` value of `activityRunDefault` is the exception: a reader who
+chose it asked not to watch activity, so the registry answers the defaults
+right after an override (`ThreadActivityRunsOptions.defaultHidden`) and
+records no hold. A closed run's header then reads `N hidden` in the hint
+color instead of per-tool counts, keeping the failure and running
+indicators, at the same height, so the closed signature and row estimate
+stay valid. Clicking it opens the run like any header.
+
 Everything downstream then reads one field. `collapsed` on the node means
 "renders without its clip", and the row's template, the structure signature and
 the row estimate all take it at face value; none of them looks at `live`. That

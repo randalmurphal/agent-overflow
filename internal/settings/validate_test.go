@@ -564,6 +564,16 @@ func TestActivityRunSettingsRoundTrip(t *testing.T) {
 	}
 }
 
+func TestActivityRunDefaultHiddenPersists(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := NewService(dir).Update(map[string]any{"activityRunDefault": "hidden"}); err != nil {
+		t.Fatalf("activityRunDefault=hidden: %v", err)
+	}
+	if got := NewService(dir).Get().ActivityRunDefault; got != "hidden" {
+		t.Fatalf("ActivityRunDefault after reload = %q, want %q", got, "hidden")
+	}
+}
+
 func TestActivityRunWindowRowsRejectsOutOfRange(t *testing.T) {
 	svc := NewService(t.TempDir())
 

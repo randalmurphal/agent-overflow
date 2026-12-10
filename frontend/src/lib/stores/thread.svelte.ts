@@ -57,7 +57,7 @@ import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { errString } from '../utils/errors';
 import { intendFocus, paneFocusScope, type FocusIntent } from '../utils/focusIntent';
 import { TERMINAL_FOCUS_REGION } from './terminalStore.svelte';
-import { activityRunDefaultCollapsed, activityRunWindowRows } from './activityRunPrefs.svelte';
+import { activityRunDefaultCollapsed, activityRunDefaultHidden, activityRunWindowRows } from './activityRunPrefs.svelte';
 import type { TimelineTurnFacet } from './threadTurnProjection';
 import { createThreadRowUiState, type RowUiStateRetention } from './threadRowUiState.svelte';
 import { createThreadStreamingReveal } from './threadStreamingReveal.svelte';
@@ -348,6 +348,7 @@ export function createThreadPane(options: ThreadPaneOptions = {}) {
   // item-expansion leases; the durable layer is the user setting.
   const activityRuns = createThreadActivityRuns({
     defaultCollapsed: () => activityRunDefaultCollapsed(),
+    defaultHidden: () => activityRunDefaultHidden(),
     windowRows: () => activityRunWindowRows(),
     // `loading` spans a switch's cached paint through its sync, and a
     // history retry; a window is verified once it is false.

@@ -128,6 +128,24 @@ describe('collapse state while a run is still working', () => {
   });
 });
 
+describe('the hidden default', () => {
+  it('keeps the live run closed and records no hold', () => {
+    const runs = registry({ defaultCollapsed: true, defaultHidden: true });
+
+    expect(pass(runs, [['a']], 'thread-1', 0)[0].collapsed).toBe(true);
+    expect(pass(runs, [['a']])[0].collapsed).toBe(true);
+    expect(runs.openedLiveRunIds()).toEqual([]);
+  });
+
+  it('still lets the reader open a run', () => {
+    const runs = registry({ defaultCollapsed: true, defaultHidden: true });
+    const [run] = pass(runs, [['a']], 'thread-1', 0);
+    runs.setCollapsed(run.runId, false);
+
+    expect(pass(runs, [['a']], 'thread-1', 0)[0].collapsed).toBe(false);
+  });
+});
+
 describe('the hold and an unverified window', () => {
   // A warm re-entry paints a cached window before the sync says whether it
   // is still the thread's tail. The tail run renders open on that guess,

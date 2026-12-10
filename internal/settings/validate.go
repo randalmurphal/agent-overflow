@@ -59,6 +59,7 @@ var (
 	allowedActivityRunDefaults = map[string]struct{}{
 		"expanded":  {},
 		"collapsed": {},
+		"hidden":    {},
 	}
 	// The four readings of "quiet when"; see the NotifyQuiet* constants.
 	allowedNotifyQuietWhen = map[string]struct{}{

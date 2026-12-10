@@ -608,6 +608,34 @@ describe('<ActivityRun>', () => {
 
       expect(queryByTestId('activity-run-clip')).toBeNull();
       expect(getByTestId('activity-run-header')).toBeInTheDocument();
+      expect(getByTestId('activity-run-header-counts')).toBeInTheDocument();
+      expect(queryByTestId('activity-run-header-hidden')).toBeNull();
+    });
+
+    it('shows only an "N hidden" line when the setting hides runs', async () => {
+      await updateSetting('activityRunDefault', 'hidden');
+      const { getByTestId, queryByTestId } = await renderRun(finished([tool('t0', 0), tool('t1', 1)]));
+
+      expect(queryByTestId('activity-run-clip')).toBeNull();
+      expect(queryByTestId('activity-run-header-counts')).toBeNull();
+      expect(getByTestId('activity-run-header-hidden').textContent).toBe('2 hidden');
+      expect(getByTestId('activity-run-header').getAttribute('aria-label'))
+        .toBe('Show 2 hidden activity rows');
+
+      await fireEvent.click(getByTestId('activity-run-header'));
+      await tick();
+
+      expect(getByTestId('activity-run-clip')).toBeInTheDocument();
+      expect(queryByTestId('activity-run-header-hidden')).toBeNull();
+    });
+
+    it('keeps a working run hidden too', async () => {
+      await updateSetting('activityRunDefault', 'hidden');
+      const { getByTestId, queryByTestId } = await renderRun([tool('t0', 0), tool('t1', 1)]);
+
+      expect(getByTestId('activity-run').dataset.live).toBe('true');
+      expect(queryByTestId('activity-run-clip')).toBeNull();
+      expect(getByTestId('activity-run-header-hidden')).toBeInTheDocument();
     });
 
     it('renders open while it is still working, whatever the default says', async () => {

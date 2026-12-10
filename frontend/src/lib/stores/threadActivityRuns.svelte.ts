@@ -194,6 +194,8 @@ export interface ActivityRunScrollSnapshot {
 export interface ThreadActivityRunsOptions {
   /** `expanded` | `collapsed` from user settings. Read per resolve. */
   defaultCollapsed(): boolean;
+  /** `hidden` from user settings: no open-because-live hold. Read per resolve. */
+  defaultHidden?(): boolean;
   /** `activityRunWindowRows` — how many tail rows a run mounts by default. */
   windowRows(): number;
   /**
@@ -1526,7 +1528,9 @@ export function createThreadActivityRuns(
     const entry = ensureEntry(runId, threadId);
     for (const row of rowMemberIds) {
       for (const id of row) {
-        if (pendingLiveMembers.delete(id) && entry.collapsed === null) entry.openedLive = true;
+        if (pendingLiveMembers.delete(id) && entry.collapsed === null && !options.defaultHidden?.()) {
+          entry.openedLive = true;
+        }
       }
     }
     indexMembers(
@@ -1686,6 +1690,8 @@ export function createThreadActivityRuns(
     // the clip closing is the only evidence the click did anything.
     const override = entry?.collapsed;
     if (override !== null && override !== undefined) return override;
+    // Hidden means hidden, live run included: its marker still names what is running.
+    if (options.defaultHidden?.()) return threadDefaultCollapsed();
     // Nobody has answered for it, and this is the timeline's newest revealed
     // run — it shows its work, recorded, because rendering open is a
     // commitment that outlives the moment: snapping shut on the exact frame

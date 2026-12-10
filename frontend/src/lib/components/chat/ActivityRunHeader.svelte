@@ -24,6 +24,7 @@
   import type { ActivityRunNode } from '../../utils/subagentGrouping';
   import { agentMessageFromItem } from '../../utils/agentMessage';
   import { threadMachine } from '../../stores/attachedBackends.svelte';
+  import { activityRunDefaultHidden } from '../../stores/activityRunPrefs.svelte';
   import { NOTIFICATION_COUNT_KEY, activityRunSummary } from './activityRunSummary';
   import { agentSenderLabel } from './agentThreadOrigin';
   import { notificationLine } from '../../utils/notificationKind';
@@ -132,8 +133,11 @@
   // count would not say. Opened, the row itself shows that line, and the
   // header counts like any run's. Read reactively: the row's facts can be
   // served again by a meta patch, which moves none of the summary's inputs.
+  // The "hidden" setting folds a closed run to a muted count; the error and
+  // running indicators stay, so hiding never hides a failure or live work.
+  let hiddenMarker = $derived(!expanded && activityRunDefaultHidden());
   let loneMember = $derived.by(() => {
-    if (expanded || summary.loneMemberId === null) return null;
+    if (expanded || hiddenMarker || summary.loneMemberId === null) return null;
     return pane.getItemById(summary.loneMemberId) ?? null;
   });
   // An agent message reads as its row's folded line does: kind, sender and
@@ -149,7 +153,10 @@
   );
   let headerClass = $derived(className ? `py-0.5 ${className}` : 'py-0.5');
   let ariaLabel = $derived(
-    loneMessage
+    hiddenMarker
+      ? `Show ${summary.counts.total} hidden activity ${summary.counts.total === 1 ? 'row' : 'rows'}`
+        + `${summary.hasWarning ? ', with a warning' : ''}`
+      : loneMessage
       ? `Expand ${loneMessage.kindTitle} from ${loneMessage.sender}`
       : loneNotificationLine !== null
       ? `Expand notification: ${loneNotificationLine}`
@@ -168,7 +175,12 @@
   class={headerClass}
 >
   {#snippet children()}
-    {#if loneMessage}
+    {#if hiddenMarker}
+      <span
+        class="min-w-0 flex-1 truncate text-[0.75rem] {summary.hasWarning ? 'text-warning' : 'text-fg-hint'}"
+        data-testid="activity-run-header-hidden"
+      >{summary.counts.total} hidden</span>
+    {:else if loneMessage}
       <span class="flex min-w-0 flex-1 items-baseline gap-1.5 text-[0.75rem]" data-testid="activity-run-header-message">
         <span class="shrink-0 text-fg-hint" data-testid="activity-run-header-message-kind" title={loneMessage.kindTitle}>{loneMessage.kindLabel}</span>
         <span class="max-w-[45%] shrink-0 truncate font-medium text-fg-muted" data-testid="activity-run-header-message-sender">{loneMessage.sender}</span>

@@ -1062,9 +1062,10 @@ export class Settings {
     /**
      * ActivityRunDefault is the starting state for a run of consecutive
      * tool/thinking rows in the transcript. One of {"expanded",
-     * "collapsed"}. Applies to every run the user has not explicitly
+     * "collapsed", "hidden"}. Applies to every run the user has not explicitly
      * toggled, including the live one -- with "collapsed" a streaming run
-     * shows as a chip with counts ticking until opened.
+     * shows as a chip with counts ticking until opened. "hidden" shows only
+     * a muted "N hidden" line, even for the live run; clicking it opens the run.
      */
     "activityRunDefault": string;
 

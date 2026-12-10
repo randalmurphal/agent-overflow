@@ -251,7 +251,7 @@ export const TEXT_GENERATION_DEFAULT_FAMILIES: Readonly<Record<string, string>> 
 
 export const FRONTEND_SETTING_OPTIONS: Partial<Record<keyof Settings, readonly string[]>> = {
   "accountAutoSwitchStrategy": ["account-order","soonest-reset"],
-  "activityRunDefault": ["collapsed","expanded"],
+  "activityRunDefault": ["collapsed","expanded","hidden"],
   "claudeOwnMemoryOff": ["agentOverflowMemory","always","never"],
   "codexOwnMemoryOff": ["agentOverflowMemory","always","never"],
   "defaultThreadEnvMode": ["local","worktree"],

@@ -22,12 +22,17 @@ const DEFAULT_MODE: ActivityRunDefaultMode = SETTINGS_DEFAULTS.activityRunDefaul
 
 export function getActivityRunDefaultMode(): ActivityRunDefaultMode {
   const mode = getSettings().activityRunDefault;
-  return mode === 'expanded' || mode === 'collapsed' ? mode : DEFAULT_MODE;
+  return mode === 'expanded' || mode === 'collapsed' || mode === 'hidden' ? mode : DEFAULT_MODE;
 }
 
 /** Collapse state for a run the user has never explicitly toggled. */
 export function activityRunDefaultCollapsed(): boolean {
-  return getActivityRunDefaultMode() === 'collapsed';
+  return getActivityRunDefaultMode() !== 'expanded';
+}
+
+/** Hidden runs show a one-line "N hidden" marker and skip the live-open hold. */
+export function activityRunDefaultHidden(): boolean {
+  return getActivityRunDefaultMode() === 'hidden';
 }
 
 export async function setActivityRunDefaultMode(mode: ActivityRunDefaultMode): Promise<void> {
