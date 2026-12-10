@@ -55,14 +55,36 @@ func TestEveryKindMapsFromItsMoment(t *testing.T) {
 			route: Target{Kind: "thread", ThreadID: threadID},
 		},
 		{
-			name: "an owned worker that raised a flag reaches the user",
+			name: "a raised flag is said at once, as the thread's rest",
+			got: func() (Notification, bool) {
+				flagged := thread()
+				flagged.Attention = "review"
+				return MapAttentionRaised(AttentionRaised{Thread: flagged})
+			},
+			kind: KindThreadAttention, id: "attention:" + threadID,
+			title: "Fix the parser", body: "Ready for your review",
+			route: Target{Kind: "thread", ThreadID: threadID},
+		},
+		{
+			name: "an owned worker's raised flag reaches the user",
 			got: func() (Notification, bool) {
 				owned := thread()
-				owned.Owned, owned.Attention, owned.AttentionAt = true, "review", 1_000
-				return MapTurnRest(TurnRest{Thread: owned, TopLevel: true, StartedAt: 500})
+				owned.Owned, owned.Attention = true, "decision"
+				return MapAttentionRaised(AttentionRaised{Thread: owned})
 			},
-			kind: KindThreadAttention, id: "thread:" + threadID,
-			title: "Fix the parser", body: "Ready for your review",
+			kind: KindThreadAttention, id: "attention:" + threadID,
+			title: "Fix the parser", body: "Needs your decision",
+			route: Target{Kind: "thread", ThreadID: threadID},
+		},
+		{
+			name: "a failure is said beside a pending flag",
+			got: func() (Notification, bool) {
+				flagged := thread()
+				flagged.Attention = "review"
+				return MapTurnRest(TurnRest{Thread: flagged, TopLevel: true, Failed: true})
+			},
+			kind: KindError, id: "thread:" + threadID,
+			title: "Fix the parser", body: "Failed. Open the thread to see why.",
 			route: Target{Kind: "thread", ThreadID: threadID},
 		},
 		{
@@ -243,6 +265,17 @@ func TestEveryRetractionMomentWithdrawsItsOwnNotification(t *testing.T) {
 			},
 		},
 		{
+			name: "clearing a flag withdraws its raise",
+			presented: func() (Notification, bool) {
+				flagged := thread()
+				flagged.Attention = "problem"
+				return MapAttentionRaised(AttentionRaised{Thread: flagged})
+			},
+			retracted: func() (Notification, bool) {
+				return MapAttentionCleared(AttentionCleared{Thread: thread()})
+			},
+		},
+		{
 			name: "starting a session withdraws a failed start",
 			presented: func() (Notification, bool) {
 				return MapSessionStartFailed(SessionStartFailed{Thread: thread()})
@@ -343,6 +376,25 @@ func TestAStartFailureIsNotARestState(t *testing.T) {
 	started, _ := MapSessionStarted(SessionStarted{ThreadID: threadID, FailureRaised: true})
 	if failed.Send.ID == completed.Send.ID || started.Send.ID == completed.Send.ID {
 		t.Fatalf("a start failure shares the rest id %q", completed.Send.ID)
+	}
+}
+
+// TestAFlagIsNotARestState: no turn's start withdraws a flag's raise and no
+// turn's end replaces it, and clearing the flag must not take a completion,
+// a failure or a provider exit with it, so the ids differ.
+func TestAFlagIsNotARestState(t *testing.T) {
+	flagged := thread()
+	flagged.Attention = "decision"
+	raised, _ := MapAttentionRaised(AttentionRaised{Thread: flagged})
+	cleared, _ := MapAttentionCleared(AttentionCleared{Thread: thread()})
+	resumed, _ := MapThreadResumed(ThreadResumed{ThreadID: threadID})
+	failed, _ := MapTurnRest(TurnRest{Thread: flagged, TopLevel: true, Failed: true})
+	exited, _ := MapProviderExit(ProviderExit{Thread: thread()})
+	completed, _ := MapTurnRest(TurnRest{Thread: thread(), TopLevel: true})
+	for _, rest := range []Notification{resumed, failed, exited, completed} {
+		if rest.Send.ID == raised.Send.ID || rest.Send.ID == cleared.Send.ID {
+			t.Fatalf("the flag shares the rest id %q", rest.Send.ID)
+		}
 	}
 }
 
@@ -457,11 +509,53 @@ func TestMomentsThatMustNotNotify(t *testing.T) {
 			},
 		},
 		{
-			name: "a quiet tick does not say again a flag an earlier turn raised",
+			name: "a turn ending cleanly under a pending flag says nothing beside it",
 			got: func() (Notification, bool) {
 				flagged := thread()
-				flagged.Attention, flagged.AttentionAt = "review", 1_000
-				return MapTurnRest(TurnRest{Thread: flagged, TopLevel: true, QuietTick: true, StartedAt: 2_000})
+				flagged.Attention = "review"
+				return MapTurnRest(TurnRest{Thread: flagged, TopLevel: true})
+			},
+		},
+		{
+			name: "a quiet tick ending under a pending flag says nothing",
+			got: func() (Notification, bool) {
+				flagged := thread()
+				flagged.Attention = "review"
+				return MapTurnRest(TurnRest{Thread: flagged, TopLevel: true, QuietTick: true})
+			},
+		},
+		{
+			name: "an owned worker failing with a flag pending answers its owner",
+			got: func() (Notification, bool) {
+				owned := thread()
+				owned.Owned, owned.Attention = true, "review"
+				return MapTurnRest(TurnRest{Thread: owned, TopLevel: true, Failed: true})
+			},
+		},
+		{
+			name: "a cleared flag with no thread",
+			got: func() (Notification, bool) {
+				return MapAttentionCleared(AttentionCleared{})
+			},
+		},
+		{
+			name: "a clear leaves the card of a flag pending again",
+			got: func() (Notification, bool) {
+				flagged := thread()
+				flagged.Attention = "decision"
+				return MapAttentionCleared(AttentionCleared{Thread: flagged})
+			},
+		},
+		{
+			name: "a flag lowered or read before its raise was mapped is not said",
+			got: func() (Notification, bool) {
+				return MapAttentionRaised(AttentionRaised{Thread: thread()})
+			},
+		},
+		{
+			name: "a raised flag with no thread",
+			got: func() (Notification, bool) {
+				return MapAttentionRaised(AttentionRaised{Thread: ThreadRef{Attention: "review"}})
 			},
 		},
 		{

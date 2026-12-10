@@ -1208,10 +1208,11 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > watch wake that never reached you as its `last_output`. Nobody is
 > watching a turn a loop or watch started. When it finds nothing worth
 > the user's time, end the turn: it leaves the thread read and where it
-> was in the sidebar. `thread_attention` is the only way such a turn
-> reaches the user: its `kind` (`decision`, `review` or `problem`) and
-> one-line `reason` mark the thread in the sidebar, and the user is
-> notified when the turn ends, until they open the thread. Use it in any
+> was in the sidebar. A turn a loop or watch started that ends cleanly
+> reaches the user only through `thread_attention` (a failed one still
+> notifies as an error): its `kind` (`decision`, `review` or `problem`) and
+> one-line `reason` mark the thread in the sidebar until the user opens
+> the thread, and the user is notified as you raise it. Use it in any
 > turn the user should look at for one of those reasons; `kind` `none`
 > lowers your flag.
 >

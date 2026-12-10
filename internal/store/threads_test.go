@@ -2275,7 +2275,7 @@ func TestMarkThreadReadNowClampsToLatestCompletedTurn(t *testing.T) {
 	completedAt := time.Now().UnixMilli() + 60_000
 	insertCompletedTurn(t, s, thr.ID, "turn-read-clamp", completedAt-1000, completedAt)
 
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 	got, err := s.GetThread(thr.ID)
@@ -2310,7 +2310,7 @@ func TestMarkThreadReadNowClearsIncompleteNewestTurn(t *testing.T) {
 		t.Fatalf("InsertTurn: %v", err)
 	}
 
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 	got, err := s.GetThread(thr.ID)
@@ -2341,7 +2341,7 @@ func TestMarkThreadReadNowAlreadyReadDoesNotRewrite(t *testing.T) {
 	if _, _, err := s.setThreadLastRead(thr.ID, &ts); err != nil {
 		t.Fatalf("setThreadLastRead: %v", err)
 	}
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 
@@ -2365,7 +2365,7 @@ func TestMarkThreadReadNowRefreshesEmptyThreadBaseline(t *testing.T) {
 	}
 
 	before := nowMillis()
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 
@@ -2395,7 +2395,7 @@ func TestMarkThreadReadNowIgnoresMetadataOnlyUpdatedAt(t *testing.T) {
 	if _, _, err := s.setThreadLastRead(thr.ID, &ts); err != nil {
 		t.Fatalf("setThreadLastRead: %v", err)
 	}
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thr.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 
@@ -2750,7 +2750,7 @@ func TestMarkThreadReadNowClearsInterruptedSettledTurn(t *testing.T) {
 		t.Fatalf("UpdateTurnCompleted(): %v", err)
 	}
 
-	if _, _, err := s.MarkThreadReadNow(context.Background(), thread.ID); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(context.Background(), thread.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow(): %v", err)
 	}
 	got := mustListSingleThreadWithItems(t, s)
@@ -2956,7 +2956,7 @@ func TestListThreadsWithItemsDerivesFailedTurn(t *testing.T) {
 	if got := mustListSingleThreadWithItems(t, s); !got.HasFailedTurn {
 		t.Fatal("HasFailedTurn = false with a read older than the failure, want true")
 	}
-	if _, changed, err := s.MarkThreadReadNow(context.Background(), thread.ID); err != nil || !changed {
+	if _, changed, _, err := s.MarkThreadReadNow(context.Background(), thread.ID); err != nil || !changed {
 		t.Fatalf("MarkThreadReadNow() = changed %v, err %v; want a stamp", changed, err)
 	}
 	if got := mustListSingleThreadWithItems(t, s); got.HasFailedTurn {
@@ -2998,7 +2998,7 @@ func TestListThreadsWithItemsDerivesFailedTurnFromErrorItems(t *testing.T) {
 	}
 	readNow := func(wantChanged bool) int64 {
 		t.Helper()
-		read, changed, err := s.MarkThreadReadNow(context.Background(), thread.ID)
+		read, changed, _, err := s.MarkThreadReadNow(context.Background(), thread.ID)
 		if err != nil || changed != wantChanged {
 			t.Fatalf("MarkThreadReadNow() = changed %v, err %v; want changed %v", changed, err, wantChanged)
 		}
@@ -3159,7 +3159,7 @@ func TestMarkThreadReadNowClampsToImportedErrorItem(t *testing.T) {
 		t.Fatal("HasFailedTurn = false for an imported error item, want true")
 	}
 
-	read, changed, err := s.MarkThreadReadNow(context.Background(), threadID)
+	read, changed, _, err := s.MarkThreadReadNow(context.Background(), threadID)
 	if err != nil || !changed {
 		t.Fatalf("MarkThreadReadNow() = changed %v, err %v; want a stamp", changed, err)
 	}
@@ -3262,7 +3262,7 @@ func TestMarkThreadsReadNowStampsTheBatchInOneTransaction(t *testing.T) {
 	// Already read through its turn: no change.
 	create("current")
 	insertCompletedTurn(t, s, "current", "turn-current", 100, 200)
-	if _, _, err := s.MarkThreadReadNow(ctx, "current"); err != nil {
+	if _, _, _, err := s.MarkThreadReadNow(ctx, "current"); err != nil {
 		t.Fatalf("MarkThreadReadNow(current): %v", err)
 	}
 	// A holder is not this computer's to change.
@@ -3291,7 +3291,7 @@ func TestMarkThreadsReadNowStampsTheBatchInOneTransaction(t *testing.T) {
 	for _, id := range []string{"holder", "forking", "moving"} {
 		refusedBefore[id] = markerOf(id)
 	}
-	changed, refused, err := s.MarkThreadsReadNow(ctx, []string{"ahead", "open-turn", "current", "ahead", "holder", "forking", "moving", "gone"})
+	changed, _, refused, err := s.MarkThreadsReadNow(ctx, []string{"ahead", "open-turn", "current", "ahead", "holder", "forking", "moving", "gone"})
 	if err != nil {
 		t.Fatalf("MarkThreadsReadNow: %v", err)
 	}
@@ -3311,12 +3311,12 @@ func TestMarkThreadsReadNowStampsTheBatchInOneTransaction(t *testing.T) {
 		}
 	}
 	// The batch of one names a refusal as such.
-	if _, _, err := s.MarkThreadReadNow(ctx, "moving"); !errors.Is(err, ErrThreadReadRefused) || !errors.Is(err, sql.ErrNoRows) {
+	if _, _, _, err := s.MarkThreadReadNow(ctx, "moving"); !errors.Is(err, ErrThreadReadRefused) || !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("MarkThreadReadNow(moving) = %v, want ErrThreadReadRefused wrapping sql.ErrNoRows", err)
 	}
 	// Each changed thread now reads as read through its target.
 	for _, id := range []string{"ahead", "open-turn"} {
-		if again, refused, err := s.MarkThreadsReadNow(ctx, []string{id}); err != nil || len(again) != 0 || len(refused) != 0 {
+		if again, _, refused, err := s.MarkThreadsReadNow(ctx, []string{id}); err != nil || len(again) != 0 || len(refused) != 0 {
 			t.Fatalf("second mark of %s = %d changed, refused %v, %v; want nothing", id, len(again), refused, err)
 		}
 	}
@@ -3326,13 +3326,13 @@ func TestMarkThreadsReadNowStampsTheBatchInOneTransaction(t *testing.T) {
 	for i := range over {
 		over[i] = fmt.Sprintf("over-%d", i)
 	}
-	if _, _, err := s.MarkThreadsReadNow(ctx, over); err == nil || !strings.Contains(err.Error(), fmt.Sprint(MarkThreadsReadLimit)) {
+	if _, _, _, err := s.MarkThreadsReadNow(ctx, over); err == nil || !strings.Contains(err.Error(), fmt.Sprint(MarkThreadsReadLimit)) {
 		t.Fatalf("MarkThreadsReadNow over the limit = %v, want a refusal naming %d", err, MarkThreadsReadLimit)
 	}
 
 	// Repeats count once toward the limit.
 	repeated := slices.Repeat([]string{"ahead"}, MarkThreadsReadLimit+1)
-	if _, refused, err := s.MarkThreadsReadNow(ctx, repeated); err != nil || len(refused) != 0 {
+	if _, _, refused, err := s.MarkThreadsReadNow(ctx, repeated); err != nil || len(refused) != 0 {
 		t.Fatalf("MarkThreadsReadNow of one id repeated past the limit = refused %v, %v; want it counted once", refused, err)
 	}
 
@@ -3348,15 +3348,15 @@ func TestMarkThreadsReadNowStampsTheBatchInOneTransaction(t *testing.T) {
 		// Every statement the transaction runs goes through the statement
 		// cache, which counts it (sql_rebind_test.go).
 		statements, writes, commits := cachedStmtRuns.Load(), s.WriteCount(), s.CommitCount()
-		changed, refused, err := s.MarkThreadsReadNow(ctx, ids)
+		changed, _, refused, err := s.MarkThreadsReadNow(ctx, ids)
 		if err != nil || len(changed) != n || len(refused) != 0 {
 			t.Fatalf("MarkThreadsReadNow(%d) = %d changed, refused %v, %v", n, len(changed), refused, err)
 		}
 		return [3]uint64{uint64(cachedStmtRuns.Load() - statements), s.WriteCount() - writes, s.CommitCount() - commits}
 	}
 	two, fifty := cost(2), cost(50)
-	if want := [3]uint64{3, 1, 1}; two != want || fifty != want {
-		t.Fatalf("(statements, writes, commits) = %v for 2 threads, %v for 50; want %v for both: the stamp, the read back and the refused list", two, fifty, want)
+	if want := [3]uint64{4, 1, 1}; two != want || fifty != want {
+		t.Fatalf("(statements, writes, commits) = %v for 2 threads, %v for 50; want %v for both: the pending flags, the stamp, the read back and the refused list", two, fifty, want)
 	}
 }
 

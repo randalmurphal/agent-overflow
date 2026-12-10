@@ -21,7 +21,8 @@
 // started again at boot; an assistant's conversation offered only a copy,
 // its move refused; a wake capped at 64 KiB and a watch run stopped at its
 // timeout; a failed tick notifying, and a tick that flags attention
-// notifying by its kind; a skipped watch wake still reported by the next
+// notifying by its kind at the flag, once, with no later turn withdrawing
+// or repeating it and a read withdrawing it; a skipped watch wake still reported by the next
 // wake after quiet runs; a Codex wake steered into a person's turn keeping
 // its notification; and a Claude wake flushed mid-turn counted as a tick
 // only when it runs as its own turn.
@@ -998,10 +999,12 @@ while [ $i -lt 1000 ]; do printf 'line %064d\\n' $i; i=$((i+1)); done
 });
 
 // A tick stays quiet unless something needs the person. A tick that fails
-// notifies as an error. A tick that raises its thread's attention flag is
-// said once, at its end, as the flag's kind and never with the agent's
+// notifies as an error. A tick that raises its thread's attention flag says
+// it once, when raised, as the flag's kind and never with the agent's
 // reason, and its start takes back nothing. A tick that does neither
-// notifies nothing.
+// notifies nothing. While the flag is pending, no later turn's start, tick
+// or not, takes its notification back and no later clean end says
+// anything; reading the thread takes it back.
 test(`claude: a failed tick notifies, and a tick that flags attention notifies by its kind`, async ({ harness }) => {
   const provider = 'claude';
   test.setTimeout(120_000);
@@ -1035,8 +1038,9 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
         { fail: 'the board API is down' },
         { text: 'Ticking again.' },
         { text: 'Nothing new on the board.' },
-        { steps: [{ call: { tool: 'thread_attention', args: { kind: 'decision', reason } } }], text: 'Flagged.' },
+        { steps: [{ call: { tool: 'thread_attention', args: { kind: 'decision', reason } } }, { gate: 'flagged' }], text: 'Flagged.' },
         { text: 'Still nothing new.' },
+        { text: 'Noted the deploy.' },
       ],
       afterTurns: 'silent',
     }),
@@ -1045,6 +1049,7 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   const sends = (kind: string) => (data: NotificationSend) =>
     !data.retract && data.kind === kind && data.target.threadId === ticker;
   const retractions = (data: NotificationSend) => Boolean(data.retract) && data.id === `thread:${ticker}`;
+  const flagRetractions = (data: NotificationSend) => Boolean(data.retract) && data.id === `attention:${ticker}`;
   const count = (predicate: (data: NotificationSend) => boolean) =>
     harness.countEvents<NotificationSend>('notification:send', predicate);
   const ticks = () => countInputs(harness, home, 'Loop "tick" fired.');
@@ -1092,14 +1097,17 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   expect(count(sends('thread-attention'))).toBe(0);
   expect(count(retractions)).toBe(retractionsBeforeTicks);
 
-  // ---- A tick that flags a decision is said once, as a decision.
+  // ---- A tick that flags a decision says it at the flag, while the tick
+  // is still held, as a decision under its own id.
   const flagged = harness.waitForEvent<NotificationSend>('notification:send', sends('thread-attention'), 60_000);
   await tick();
   await expect.poll(ticks, { timeout: 30_000 }).toBe(3);
+  const { mockId } = await awaitGate(harness, 'flagged', home);
   const flag = await flagged;
+  await advanceGate(harness, mockId, 'flagged');
   await harness.waitForEvent('provider:turn_completed', quietEnd, 60_000);
   await settle();
-  expect(flag.id).toBe(`thread:${ticker}`);
+  expect(flag.id).toBe(`attention:${ticker}`);
   expect(flag.body).toBe('Needs your decision');
   expect(`${flag.title} ${flag.body}`).not.toContain(reason);
   expect(count(sends('thread-attention'))).toBe(1);
@@ -1115,6 +1123,31 @@ test(`claude: a failed tick notifies, and a tick that flags attention notifies b
   expect(count(sends('thread-attention'))).toBe(1);
   expect(count(sends('turn-complete'))).toBe(restsBefore);
   expect(count(retractions)).toBe(retractionsBeforeTicks);
+
+  // ---- Nor does a turn an outside message starts, which is no tick: its
+  // start leaves the flag's notification and its end says nothing.
+  const dataDir = harness.bootstrap.dataDir;
+  const outsideEnd = (data: { threadId?: string; quiet?: boolean }) => data.threadId === ticker && data.quiet !== true;
+  const endsBefore = harness.countEvents('provider:turn_completed', outsideEnd);
+  const sent = await threadSend(dataDir, [ticker, 'deploy 7 is done']);
+  expect(sent.code, sent.stderr).toBe(0);
+  await expect.poll(() => harness.countEvents('provider:turn_completed', outsideEnd), { timeout: 60_000 }).toBe(endsBefore + 1);
+  await settle();
+  expect(count(sends('thread-attention'))).toBe(1);
+  expect(count(sends('turn-complete'))).toBe(restsBefore);
+  expect(count(flagRetractions)).toBe(0);
+  const db = new DatabaseSync(join(dataDir, 'agent-overflow.db'), { readOnly: true });
+  try {
+    const row = db.prepare('SELECT attention_kind FROM threads WHERE id = ?').get(ticker) as { attention_kind: string };
+    expect(row.attention_kind).toBe('decision');
+  } finally {
+    db.close();
+  }
+
+  // ---- Reading the thread takes the flag's notification back.
+  const withdrawn = harness.waitForEvent<NotificationSend>('notification:send', flagRetractions, 60_000);
+  await harness.rpc('MarkThreadRead', ticker);
+  await withdrawn;
 });
 
 // Codex opens a turn before it echoes what the turn took in, so at a tick's

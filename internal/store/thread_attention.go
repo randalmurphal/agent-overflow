@@ -1,7 +1,6 @@
 package store
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"unicode"
@@ -71,29 +70,6 @@ func (s *Store) ClearThreadAttention(threadID string) (Thread, bool, error) {
 		Set:    "attention_kind = '', attention_reason = '', attention_at = NULL",
 		Change: "attention_at IS NOT NULL",
 	})
-}
-
-// ThreadAttentionSaid reports whether threadID's pending attention flag is
-// what the thread's rest notification says: a turn ended after the flag was
-// raised, which said it (notify.MapTurnRest), and no turn error came after
-// the flag, which would have replaced it. A flag no turn has ended with yet
-// was never said, so lowering it takes back nothing. A thread that is gone
-// answers false.
-func (s *Store) ThreadAttentionSaid(threadID string) (bool, error) {
-	var said bool
-	err := s.reader().QueryRow(`SELECT attention_at IS NOT NULL
-	    AND (last_read_at IS NULL OR attention_at > last_read_at)
-	    AND COALESCE(newest_turn_error_at, 0) < attention_at
-	    AND EXISTS (SELECT 1 FROM turns
-	          WHERE turns.thread_id = threads.id AND turns.completed_at >= threads.attention_at)
-	  FROM threads WHERE id = ?`, threadID).Scan(&said)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("store: read whether the attention flag of thread %s was said: %w", threadID, err)
-	}
-	return said, nil
 }
 
 // KeepThreadReadPast moves the read marker of threadID to at, the

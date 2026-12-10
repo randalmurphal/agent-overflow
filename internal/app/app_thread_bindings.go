@@ -401,7 +401,10 @@ func (a *App) RenameThread(id string, title string) error {
 //ao:scope threads:operate
 //ao:route thread
 func (a *App) MarkThreadRead(id string) error {
-	_, _, err := a.stampThreadRead(id)
+	_, refused, err := a.markThreadsRead([]string{id})
+	if err == nil && len(refused) > 0 {
+		err = fmt.Errorf("mark thread read %s: %w", id, store.ErrThreadReadRefused)
+	}
 	return err
 }
 
@@ -418,14 +421,9 @@ func (a *App) MarkThreadRead(id string) error {
 //ao:scope threads:operate
 //ao:route home
 func (a *App) MarkThreadsRead(ids []string) ([]store.Thread, error) {
-	ctx, cancel := context.WithTimeout(a.lifeCtx(), markThreadReadTimeout)
-	defer cancel()
-	rows, refused, err := a.threadApplication().MarkReadMany(ctx, ids)
+	rows, refused, err := a.markThreadsRead(ids)
 	if err != nil {
 		return nil, err
-	}
-	for _, row := range rows {
-		a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, true)
 	}
 	if len(refused) > 0 {
 		return rows, fmt.Errorf("mark threads read: %d not found or not changeable on this computer: %s",
@@ -434,20 +432,26 @@ func (a *App) MarkThreadsRead(ids []string) ([]store.Thread, error) {
 	return rows, nil
 }
 
-// stampThreadRead is one thread's stamp with the deadline MarkThreadRead
-// gives it, announcing the row when it moved. It takes no thread lock, as
-// MarkThreadsRead takes none: the stamp's statement itself refuses a thread
-// this computer may not change (store.MarkThreadsReadNow), one rule for
-// both. A refusal is store.ErrThreadReadRefused.
-func (a *App) stampThreadRead(id string) (store.Thread, bool, error) {
+// markThreadsRead is every read stamp a person asks for (MarkThreadRead,
+// MarkThreadsRead), with the deadline MarkThreadRead gives it. It takes no
+// thread lock: the stamp's statement itself refuses a thread this computer
+// may not change (store.MarkThreadsReadNow), which it returns as refused.
+// It announces each row that moved and withdraws the attention notification
+// of each pending flag the stamp covered, whichever device read it. A
+// presenter that cannot retract a delivered notification (a Windows toast)
+// keeps it.
+func (a *App) markThreadsRead(ids []string) ([]store.Thread, []string, error) {
 	ctx, cancel := context.WithTimeout(a.lifeCtx(), markThreadReadTimeout)
 	defer cancel()
-	row, changed, err := a.threadApplication().MarkRead(ctx, id)
+	rows, flagsRead, refused, err := a.threadApplication().MarkReadMany(ctx, ids)
 	if err != nil {
-		return store.Thread{}, false, err
+		return nil, nil, err
 	}
-	a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, changed)
-	return row, changed, nil
+	for _, row := range rows {
+		a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, true)
+	}
+	a.withdrawAttention(flagsRead...)
+	return rows, refused, nil
 }
 
 // MarkThreadUnread stamps last_read_at to zero. NULL is reserved for

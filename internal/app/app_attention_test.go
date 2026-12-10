@@ -19,39 +19,30 @@ import (
 
 const attentionReason = "Pick the release date before Friday"
 
-// turnStartedAt is when the turns these tests end started: a fixed time
-// in 2096, after any test thread was created and read however long the
-// run takes, so a flag raised at or after it was raised during the turn.
-const turnStartedAt int64 = 4_000_000_000_000
-
-func quietTurnCompleted(a *App, quiet bool, failed bool) func() {
+func quietTurnCompleted(a *App, quiet bool) func() {
 	return func() {
-		event := triage.TurnCompletedEvent{ThreadID: mappingThreadID, TurnID: "turn-1", CountsAsActivity: true, StopReason: "end_turn", Quiet: quiet, StartedAt: turnStartedAt}
-		if failed {
-			event.ErrorMessage = "boom"
-		}
-		a.emit(triage.TurnCompletedChannel.With(event))
+		a.emit(triage.TurnCompletedChannel.With(triage.TurnCompletedEvent{ThreadID: mappingThreadID, TurnID: "turn-1", CountsAsActivity: true, StopReason: "end_turn", Quiet: quiet}))
 	}
 }
 
-// flagThread raises a flag during the turn quietTurnCompleted ends.
-func flagThread(t *testing.T, a *App, kind string) {
+// raiseFlag raises the mapping thread's flag through the tool, as its agent
+// does.
+func raiseFlag(t *testing.T, a *App, kind string) {
 	t.Helper()
-	if _, _, err := a.store.SetThreadAttention(mappingThreadID, kind, attentionReason, turnStartedAt+500); err != nil {
-		t.Fatalf("SetThreadAttention: %v", err)
+	if _, err := a.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: mappingThreadID}, threadtools.AttentionCall{Kind: kind, Reason: attentionReason}); err != nil {
+		t.Fatalf("raise: %v", err)
 	}
 }
 
-// A quiet tick raises nothing. A turn that ends with its agent's flag up is
-// said as the flag's kind, never with the agent's reason; a quiet tick says
-// only a flag it raised itself; a failure still says Failed; a read flag is
-// a plain completion.
-func TestARestWithAnAttentionFlagNotifiesByItsKind(t *testing.T) {
+// A raised flag is said when raised, under its own id, as the flag's kind
+// and never with the agent's reason; the turn that raised it ending cleanly,
+// a tick or not, says nothing beside it.
+func TestARaisedFlagIsSaidAtTheRaise(t *testing.T) {
 	t.Parallel()
-	t.Run("a quiet tick", func(t *testing.T) {
+	t.Run("a quiet tick with no flag", func(t *testing.T) {
 		t.Parallel()
 		app, recorder := newNotificationMappingApp(t)
-		if sends := settled(t, app, recorder, quietTurnCompleted(app, true, false)); len(sends) != 0 {
+		if sends := settled(t, app, recorder, quietTurnCompleted(app, true)); len(sends) != 0 {
 			t.Fatalf("a quiet tick notified: %#v", sends)
 		}
 	})
@@ -61,16 +52,16 @@ func TestARestWithAnAttentionFlagNotifiesByItsKind(t *testing.T) {
 		quiet bool
 		body  string
 	}{
-		{"a quiet tick that flagged a decision", store.AttentionDecision, true, "Needs your decision"},
+		{"a tick that flagged a decision", store.AttentionDecision, true, "Needs your decision"},
 		{"a turn that flagged a review", store.AttentionReview, false, "Ready for your review"},
 		{"a turn that flagged a problem", store.AttentionProblem, false, "Hit a problem that needs you"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			app, recorder := newNotificationMappingApp(t)
-			flagThread(t, app, tc.kind)
-			sends := settled(t, app, recorder, quietTurnCompleted(app, tc.quiet, false))
-			if len(sends) != 1 || sends[0].Kind != notify.KindThreadAttention || sends[0].Body != tc.body || sends[0].Title != mappingTitle {
+			raiseFlag(t, app, tc.kind)
+			sends := settled(t, app, recorder, quietTurnCompleted(app, tc.quiet))
+			if len(sends) != 1 || sends[0].Kind != notify.KindThreadAttention || sends[0].Body != tc.body || sends[0].Title != mappingTitle || sends[0].ID != "attention:"+mappingThreadID {
 				t.Fatalf("sends = %#v, want one %s notification saying %q", sends, notify.KindThreadAttention, tc.body)
 			}
 			if strings.Contains(sends[0].Body, attentionReason) || strings.Contains(sends[0].Title, attentionReason) {
@@ -78,70 +69,175 @@ func TestARestWithAnAttentionFlagNotifiesByItsKind(t *testing.T) {
 			}
 		})
 	}
-	t.Run("a quiet tick after the turn that raised the flag", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		if _, _, err := app.store.SetThreadAttention(mappingThreadID, store.AttentionReview, attentionReason, turnStartedAt-1); err != nil {
-			t.Fatal(err)
-		}
-		if sends := settled(t, app, recorder, quietTurnCompleted(app, true, false)); len(sends) != 0 {
-			t.Fatalf("a quiet tick said again a flag an earlier turn raised: %#v", sends)
-		}
-		// A turn the user started still says it.
-		sends := settled(t, app, recorder, quietTurnCompleted(app, false, false))
-		if len(sends) != 1 || sends[0].Kind != notify.KindThreadAttention {
-			t.Fatalf("sends = %#v, want the person's turn to say the flag", sends)
-		}
-	})
-	t.Run("a failure with a flag up", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		flagThread(t, app, store.AttentionDecision)
-		sends := settled(t, app, recorder, quietTurnCompleted(app, false, true))
-		if len(sends) != 1 || sends[0].Kind != notify.KindError {
-			t.Fatalf("sends = %#v, want the failure", sends)
-		}
-	})
-	t.Run("a flag the user read", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		if _, _, err := app.store.SetThreadAttention(mappingThreadID, store.AttentionReview, attentionReason, 1); err != nil {
-			t.Fatal(err)
-		}
-		if _, _, err := app.store.MarkThreadReadNow(context.Background(), mappingThreadID); err != nil {
-			t.Fatal(err)
-		}
-		sends := settled(t, app, recorder, quietTurnCompleted(app, false, false))
-		if len(sends) != 1 || sends[0].Kind != notify.KindTurnComplete {
-			t.Fatalf("sends = %#v, want a plain completion", sends)
-		}
-		if sends := settled(t, app, recorder, quietTurnCompleted(app, true, false)); len(sends) != 1 {
-			t.Fatalf("a quiet tick after the flag was read notified: %#v", sends)
-		}
-	})
 }
 
-// completeTurnAt records a top-level turn of the mapping thread that ended
-// at completedAt, which is when MapTurnRest said whatever flag was up.
-func completeTurnAt(t *testing.T, a *App, turnID string, index int, completedAt int64, errorMessage string) {
-	t.Helper()
-	if err := a.store.InsertTurn(store.Turn{TurnID: turnID, ThreadID: mappingThreadID, TurnIndex: index, StartedAt: completedAt - 10}); err != nil {
-		t.Fatalf("InsertTurn: %v", err)
+// While a flag is pending and unread, no later turn's start withdraws its
+// notification and no later clean end says anything; a failure says Failed
+// beside it, under the rest id, neither withdrawing nor replacing it.
+func TestLaterTurnsLeaveARaisedFlag(t *testing.T) {
+	t.Parallel()
+	h := newTickTurnHarness(t, "flag-later-turns")
+	attention, rest := "attention:"+h.thread, "thread:"+h.thread
+	n := h.expectSends(0, "retract "+rest) // turn 0's start
+	h.raise(store.AttentionReview)
+	h.end()
+	h.start() // a worker's answer, say
+	h.end()
+	h.start()
+	h.fail()
+	h.expectSends(n,
+		string(notify.KindThreadAttention)+" "+attention,
+		"retract "+rest,
+		"retract "+rest,
+		string(notify.KindError)+" "+rest)
+}
+
+// A flag raised in a turn that a queued message splits is said at the
+// raise, before the split, which gives the first turn no completion of its
+// own.
+func TestAFlagRaisedInASplitTurnIsSaid(t *testing.T) {
+	t.Parallel()
+	h := newTickTurnHarness(t, "flag-split-turn")
+	attention, rest := "attention:"+h.thread, "thread:"+h.thread
+	completions := captureOrderedEmissions(h.app, string(eventchan.ProviderTurnCompleted))
+	n := h.expectSends(0, "retract "+rest)
+	h.raise(store.AttentionDecision)
+	n = h.expectSends(n, string(notify.KindThreadAttention)+" "+attention)
+	h.send("user:1", "uuid-1", personMeta)
+	h.lifecycle("uuid-1", provider.CommandStarted)
+	h.echo("uuid-1")
+	if got := h.app.triageRouter().OpenTurnIndex(h.thread); got != 1 {
+		t.Fatalf("the queued message opened turn %d, want 1", got)
 	}
-	stop := "end_turn"
-	if errorMessage != "" {
-		stop = "error"
+	h.end()
+	if got := len(completions()); got != 1 {
+		t.Fatalf("turn completions = %d, want only the second turn's", got)
 	}
-	if err := a.store.UpdateTurnCompleted(turnID, completedAt, stop, "", "", errorMessage); err != nil {
-		t.Fatalf("UpdateTurnCompleted: %v", err)
+	h.expectSends(n, "retract "+rest) // the second turn's start
+}
+
+// Lowering a flag withdraws its notification and nothing else: a standing
+// completion, failure or provider exit stays.
+func TestLoweringAFlagTakesBackOnlyItsNotification(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		rest func(h *tickTurnHarness) // leaves a notification under the rest id
+		kind notify.Kind
+	}{
+		{"a completion", func(h *tickTurnHarness) { h.end() }, notify.KindTurnComplete},
+		{"a failure", func(h *tickTurnHarness) { h.fail() }, notify.KindError},
+		{"a provider exit", func(h *tickTurnHarness) {
+			h.handle(provider.ProviderEvent{Kind: provider.EventSessionStatus, Content: "error"})
+		}, notify.KindError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTickTurnHarness(t, "flag-lower-"+strings.ReplaceAll(tc.name, " ", "-"))
+			attention, rest := "attention:"+h.thread, "thread:"+h.thread
+			n := h.expectSends(0, "retract "+rest)
+			tc.rest(h)
+			h.raise(store.AttentionProblem)
+			h.lower()
+			h.expectSends(n,
+				string(tc.kind)+" "+rest,
+				string(notify.KindThreadAttention)+" "+attention,
+				"retract "+attention)
+			if row, _ := h.app.store.GetThread(h.thread); row.Attention != nil {
+				t.Fatalf("attention = %+v after lowering", row.Attention)
+			}
+			// Lowering again finds no flag and sends nothing.
+			n = len(h.sends())
+			h.lower()
+			h.expectSends(n)
+		})
 	}
 }
 
-func lowerFlag(t *testing.T, a *App) {
-	t.Helper()
-	if _, err := a.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: mappingThreadID}, threadtools.AttentionCall{Kind: threadtools.AttentionNone}); err != nil {
-		t.Fatalf("lower: %v", err)
+// A read that covers a pending flag withdraws its notification, on every
+// read a person makes (MarkThreadRead, MarkThreadsRead), and a read that
+// covers no pending flag withdraws nothing.
+func TestReadingAFlagTakesItsNotificationBack(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name string
+		read func(h *tickTurnHarness) error
+	}{
+		{"MarkThreadRead", func(h *tickTurnHarness) error { return h.app.MarkThreadRead(h.thread) }},
+		{"MarkThreadsRead", func(h *tickTurnHarness) error {
+			_, err := h.app.MarkThreadsRead([]string{h.thread})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTickTurnHarness(t, "flag-read-"+tc.name)
+			attention, rest := "attention:"+h.thread, "thread:"+h.thread
+			n := h.expectSends(0, "retract "+rest)
+			h.raise(store.AttentionReview)
+			h.end()
+			if err := tc.read(h); err != nil {
+				t.Fatal(err)
+			}
+			n = h.expectSends(n, string(notify.KindThreadAttention)+" "+attention, "retract "+attention)
+			// The flag read, the next turn completes as with no flag, and
+			// reading that completion covers no pending flag.
+			h.start()
+			h.end()
+			if err := tc.read(h); err != nil {
+				t.Fatal(err)
+			}
+			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
+		})
 	}
+}
+
+// A withdrawal never takes the card of a flag pending when its job runs:
+// a read or a lower followed by a raise leaves the new raise's card.
+func TestAWithdrawalLeavesAPendingFlagsCard(t *testing.T) {
+	t.Parallel()
+	h := newTickTurnHarness(t, "flag-withdraw-pending")
+	n := h.expectSends(0, "retract thread:"+h.thread)
+	if _, _, err := h.app.store.SetThreadAttention(h.thread, store.AttentionReview, attentionReason, time.Now().UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	h.app.withdrawAttention(h.thread)
+	n = h.expectSends(n)
+	if _, _, err := h.app.store.ClearThreadAttention(h.thread); err != nil {
+		t.Fatal(err)
+	}
+	h.app.withdrawAttention(h.thread)
+	h.expectSends(n, "retract attention:"+h.thread)
+}
+
+// Opening a thread (SwitchThread's read stamp) that covers a pending flag
+// withdraws the flag's notification; opening one with no flag sends
+// nothing.
+func TestOpeningAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
+	t.Parallel()
+	open := func(h *tickTurnHarness) {
+		h.t.Helper()
+		if _, err := h.app.SwitchThread(h.thread); err != nil {
+			h.t.Fatal(err)
+		}
+		h.app.waitMarkThreadReads()
+	}
+	t.Run("a raised flag", func(t *testing.T) {
+		t.Parallel()
+		h := newTickTurnHarness(t, "flag-open-raised")
+		n := h.expectSends(0, "retract thread:"+h.thread)
+		h.raise(store.AttentionDecision)
+		open(h)
+		h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread, "retract attention:"+h.thread)
+	})
+	t.Run("no flag", func(t *testing.T) {
+		t.Parallel()
+		h := newTickTurnHarness(t, "flag-open-none")
+		h.end()
+		n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
+		open(h)
+		h.expectSends(n)
+	})
 }
 
 // thread_attention raises the caller's flag and moves the thread up the
@@ -183,79 +279,9 @@ func TestFlagAttentionRaisesTheCallersFlag(t *testing.T) {
 	}
 }
 
-// Lowering a flag takes back the notification that said it, and only that:
-// a flag no turn has ended with yet was never said, and a failure after the
-// flag replaced it with its own.
-func TestLoweringAFlagTakesBackOnlyTheNotificationThatSaidIt(t *testing.T) {
-	t.Parallel()
-	retracted := func(sends []notify.Send) bool {
-		for _, send := range sends {
-			if send.Retract && send.ID == "thread:"+mappingThreadID {
-				return true
-			}
-		}
-		return false
-	}
-	t.Run("a flag a turn said", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		flagThread(t, app, store.AttentionReview)
-		completeTurnAt(t, app, "turn-said", 1, turnStartedAt+1_000, "")
-		lowerFlag(t, app)
-		sends := settled(t, app, recorder)
-		if len(sends) != 1 || !retracted(sends) || sends[0].Kind != notify.KindThreadAttention {
-			t.Fatalf("sends = %#v, want the flag's notification retracted", sends)
-		}
-		if row, _ := app.store.GetThread(mappingThreadID); row.Attention != nil {
-			t.Fatalf("attention = %+v after lowering", row.Attention)
-		}
-	})
-	t.Run("a flag raised and lowered in one turn", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		// An earlier turn the user has not read ended Completed.
-		completeTurnAt(t, app, "turn-earlier", 1, turnStartedAt-1_000, "")
-		flagThread(t, app, store.AttentionReview)
-		lowerFlag(t, app)
-		if sends := settled(t, app, recorder); retracted(sends) {
-			t.Fatalf("sends = %#v, want the earlier turn's notification left", sends)
-		}
-	})
-	t.Run("a flag a failure replaced", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		flagThread(t, app, store.AttentionDecision)
-		completeTurnAt(t, app, "turn-said", 1, turnStartedAt+1_000, "")
-		completeTurnAt(t, app, "turn-failed", 2, turnStartedAt+2_000, "boom")
-		if _, err := app.store.AppendItem(store.Item{
-			ID: "err-1", ThreadID: mappingThreadID, TurnIndex: 2, Kind: "error", Role: "system",
-			Status: "completed", Summary: "boom", CreatedAt: turnStartedAt + 2_000, UpdatedAt: turnStartedAt + 2_000,
-		}); err != nil {
-			t.Fatal(err)
-		}
-		lowerFlag(t, app)
-		if sends := settled(t, app, recorder); retracted(sends) {
-			t.Fatalf("sends = %#v, want the failure's notification left", sends)
-		}
-	})
-	t.Run("a flag the user read", func(t *testing.T) {
-		t.Parallel()
-		app, recorder := newNotificationMappingApp(t)
-		flagThread(t, app, store.AttentionProblem)
-		completeTurnAt(t, app, "turn-said", 1, turnStartedAt+1_000, "")
-		if _, _, err := app.store.MarkThreadReadNow(context.Background(), mappingThreadID); err != nil {
-			t.Fatal(err)
-		}
-		lowerFlag(t, app)
-		if sends := settled(t, app, recorder); retracted(sends) {
-			t.Fatalf("sends = %#v, want nothing taken back", sends)
-		}
-	})
-}
-
 // The attention kinds are one set in the store, the tool and the
 // notification: each tool kind is one the store accepts, and each has a
-// phrase of its own at rest.
+// phrase of its own when raised.
 func TestAttentionKindsAgreeAcrossTheStoreToolAndNotification(t *testing.T) {
 	t.Parallel()
 	tool := []string{threadtools.AttentionDecision, threadtools.AttentionReview, threadtools.AttentionProblem}
@@ -264,7 +290,7 @@ func TestAttentionKindsAgreeAcrossTheStoreToolAndNotification(t *testing.T) {
 	}
 	phrases := map[string]string{}
 	for _, kind := range store.AttentionKinds() {
-		rest, ok := notify.MapTurnRest(notify.TurnRest{Thread: notify.ThreadRef{ID: "t", Attention: kind}, TopLevel: true})
+		rest, ok := notify.MapAttentionRaised(notify.AttentionRaised{Thread: notify.ThreadRef{ID: "t", Attention: kind}})
 		if !ok || rest.Send.Kind != notify.KindThreadAttention || rest.Send.Body == notify.KindPhrase(notify.KindThreadAttention) {
 			t.Errorf("kind %q at rest = %#v, want a phrase of its own", kind, rest.Send)
 		}
@@ -283,23 +309,86 @@ func TestAttentionKindsAgreeAcrossTheStoreToolAndNotification(t *testing.T) {
 
 // tickTurnHarness drives a real router whose deliveries reach the app as in
 // production (onSendDelivered), for a thread whose turn 0 is running.
+// Its notifications reach a recorder installed before turn 0 starts, so
+// every send the turns cause is in it.
 type tickTurnHarness struct {
-	t      *testing.T
-	app    *App
-	thread string
+	t        *testing.T
+	app      *App
+	thread   string
+	recorder *recordingNotificationSender
 }
 
 func newTickTurnHarness(t *testing.T, name string) *tickTurnHarness {
 	t.Helper()
 	app := newTestAppWithStore(t)
+	recorder := &recordingNotificationSender{}
+	app.osNotifications = recorder
+	app.storeIdentity.Store(&store.Identity{BackendID: "backend-under-test"})
 	app.setTriageRouter(triage.NewRouter(triage.RouterConfig{Store: app.store, Emit: app.emit, SendDelivered: app.onSendDelivered, QuietTurn: app.agentTurnIsTick}))
 	thread := testThread(name)
+	thread.CreatedAt -= 1_000 // read before anything a test does
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}
-	h := &tickTurnHarness{t: t, app: app, thread: thread.ID}
+	h := &tickTurnHarness{t: t, app: app, thread: thread.ID, recorder: recorder}
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnStart})
 	return h
+}
+
+// sends is every notification send so far, as "kind id" or "retract id",
+// once the notification queue has run what the harness caused.
+func (h *tickTurnHarness) sends() []string {
+	h.t.Helper()
+	h.app.notifications.queue.Wait()
+	var out []string
+	for _, send := range h.recorder.snapshot() {
+		if send.Retract {
+			out = append(out, "retract "+send.ID)
+		} else {
+			out = append(out, string(send.Kind)+" "+send.ID)
+		}
+	}
+	return out
+}
+
+// expectSends checks the sends since from, and returns the count so far.
+func (h *tickTurnHarness) expectSends(from int, want ...string) int {
+	h.t.Helper()
+	got := h.sends()
+	if !slices.Equal(got[from:], want) {
+		h.t.Fatalf("sends = %q, want %q", got[from:], want)
+	}
+	return len(got)
+}
+
+// raise raises the flag as its agent does and waits for the raise to be
+// said: it is mapped on the notification queue, and a lower or a read that
+// lands first leaves it nothing to say.
+func (h *tickTurnHarness) raise(kind string) {
+	h.t.Helper()
+	if _, err := h.app.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: h.thread}, threadtools.AttentionCall{Kind: kind, Reason: attentionReason}); err != nil {
+		h.t.Fatalf("raise: %v", err)
+	}
+	h.app.notifications.queue.Wait()
+}
+
+func (h *tickTurnHarness) lower() {
+	h.t.Helper()
+	if _, err := h.app.threadTools().FlagAttention(context.Background(), threadtools.Caller{ThreadID: h.thread}, threadtools.AttentionCall{Kind: threadtools.AttentionNone}); err != nil {
+		h.t.Fatalf("lower: %v", err)
+	}
+}
+
+func (h *tickTurnHarness) start() {
+	h.t.Helper()
+	h.handle(provider.ProviderEvent{Kind: provider.EventTurnStart})
+}
+
+// fail ends the running turn with the provider's error, as a failed turn
+// ends.
+func (h *tickTurnHarness) fail() {
+	h.t.Helper()
+	h.handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "error", ErrorMessage: "the provider returned 529"}})
 }
 
 func (h *tickTurnHarness) handle(evt provider.ProviderEvent) {

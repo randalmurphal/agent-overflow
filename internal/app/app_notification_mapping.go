@@ -89,14 +89,13 @@ func (a *App) tapNotification(evt eventchan.Event) {
 		// that finished; the two are one moment with two outcomes, so the
 		// mapping picks the kind rather than this tap sending both.
 		// A tick that ended cleanly is quiet (triage's turnIsQuiet, from the
-		// turn's rows): it raises nothing unless it raised an attention flag.
+		// turn's rows): it raises nothing.
 		rest := notify.TurnRest{
 			Thread:    notify.ThreadRef{ID: event.ThreadID},
 			TopLevel:  event.CountsAsActivity,
 			Failed:    event.ErrorMessage != "",
 			Aborted:   event.Aborted,
 			QuietTick: event.Quiet,
-			StartedAt: event.StartedAt,
 		}
 		a.queueNotification(func() (notify.Notification, bool) {
 			rest.Thread = a.notificationThreadRef(rest.Thread.ID)
@@ -365,7 +364,7 @@ func (a *App) notificationThreadRef(threadID string) notify.ThreadRef {
 		ref.Hidden = paused
 	}
 	ref.Owned = facts.Owned
-	ref.Attention, ref.AttentionAt = facts.Attention, facts.AttentionAt
+	ref.Attention = facts.Attention
 	return ref
 }
 

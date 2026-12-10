@@ -21,7 +21,7 @@ func quietTurnRouter(t *testing.T, quiet bool, cfg RouterConfig) (*Router, *stor
 	cfg.QuietTurn = func(threadID string, _ int) bool { return quiet && threadID == "t1" }
 	router, st, emissions := newTestRouterWith(t, storetest.Clone(t), cfg)
 	createTestThread(t, st, "t1")
-	if _, _, err := st.MarkThreadReadNow(context.Background(), "t1"); err != nil {
+	if _, _, _, err := st.MarkThreadReadNow(context.Background(), "t1"); err != nil {
 		t.Fatalf("mark t1 read: %v", err)
 	}
 	thread, err := st.GetThread("t1")

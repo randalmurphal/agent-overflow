@@ -642,10 +642,8 @@ type ThreadNotificationFacts struct {
 	Mode  string
 	// Attention is the kind of the thread's attention flag while it is
 	// pending (Thread.AttentionPending), empty otherwise: one of a few
-	// fixed values, never the agent's reason. AttentionAt is when that
-	// flag was raised.
-	Attention   string
-	AttentionAt int64
+	// fixed values, never the agent's reason.
+	Attention string
 	// Owned is a thread the thread that spawned it owns
 	// (PlacementOwned): it has no sidebar row, and its answer goes to that
 	// thread rather than to the user.
@@ -685,7 +683,7 @@ func (s *Store) GetThreadNotificationFacts(id string) (ThreadNotificationFacts, 
 		marker = &lastReadAt.Int64
 	}
 	if attentionAt.Valid && attentionPending(attentionAt.Int64, marker) {
-		facts.Attention, facts.AttentionAt = kind, attentionAt.Int64
+		facts.Attention = kind
 	}
 	facts.Exists = true
 	return facts, nil
@@ -1203,6 +1201,13 @@ var markThreadsReadSQL = `UPDATE threads SET last_read_at = MAX(?2, marks.target
    AND (marks.marker IS NULL OR (marks.target >= 0 AND marks.marker < marks.target) OR (marks.target < 0 AND marks.marker < ?2))
 RETURNING id`
 
+// pendingFlagsSQL lists the ids of ?1 whose attention flag is pending
+// (attentionPending): the flags a stamp of them covers.
+var pendingFlagsSQL = `SELECT id FROM threads
+ WHERE id IN (SELECT value FROM json_each(?1))
+   AND attention_at IS NOT NULL AND (last_read_at IS NULL OR attention_at > last_read_at)
+ ORDER BY id`
+
 // threadReadMutableSQL is markThreadsReadSQL's predicate for a `threads`
 // row this computer may stamp read.
 var threadReadMutableSQL = `mode <> ` + sqlTextLiteral(threadmode.ModeHolder) + ` AND fork_preparing = 0
@@ -1235,71 +1240,84 @@ var threadRowsByJSONIDsSQL = `SELECT ` + threadColumns + ` FROM threads WHERE id
 // Begin waits for that with no ceiling; callers of a bookkeeping write
 // nobody is watching need one.
 //
-// Returns the stamped row plus whether the stamp moved. Opening a thread
-// whose read marker already covers its newest turn is the common case and
-// changes nothing, so it hands back (zero row, false, nil) and the caller
+// Returns the stamped row, whether the stamp moved, and whether it covered
+// a pending attention flag (MarkThreadsReadNow). Opening a thread whose read
+// marker already covers its newest turn is the common case and changes
+// nothing, so it hands back (zero row, false, false, nil) and the caller
 // broadcasts nothing. A thread that is gone, or that this computer may not
 // change, is ErrThreadReadRefused.
-func (s *Store) MarkThreadReadNow(ctx context.Context, id string) (Thread, bool, error) {
-	rows, refused, err := s.MarkThreadsReadNow(ctx, []string{id})
+func (s *Store) MarkThreadReadNow(ctx context.Context, id string) (row Thread, changed, flagRead bool, err error) {
+	rows, flagsRead, refused, err := s.MarkThreadsReadNow(ctx, []string{id})
 	if err != nil {
-		return Thread{}, false, err
+		return Thread{}, false, false, err
 	}
 	if len(refused) > 0 {
-		return Thread{}, false, fmt.Errorf("store: mark thread read %s: %w", id, ErrThreadReadRefused)
+		return Thread{}, false, false, fmt.Errorf("store: mark thread read %s: %w", id, ErrThreadReadRefused)
 	}
 	if len(rows) == 0 {
-		return Thread{}, false, nil
+		return Thread{}, false, false, nil
 	}
-	return rows[0], true, nil
+	return rows[0], true, len(flagsRead) > 0, nil
 }
 
 // MarkThreadsReadNow is MarkThreadReadNow for up to MarkThreadsReadLimit
-// threads in one transaction of a fixed number of statements: the stamp
-// (markThreadsReadSQL), the changed rows read back, and the ids it could not
-// stamp. Repeated ids count once. It returns the rows it changed, in id
-// order, and refused: each named thread that is gone or that this computer
-// may not change. A thread whose marker was already current is in neither.
-func (s *Store) MarkThreadsReadNow(ctx context.Context, ids []string) (changed []Thread, refused []string, err error) {
+// threads in one transaction of a fixed number of statements: the pending
+// flags (pendingFlagsSQL), the stamp (markThreadsReadSQL), the changed rows
+// read back, and the ids it could not stamp. Repeated ids count once. It
+// returns the rows it changed, in id order; flagsRead, the ids among them
+// whose pending attention flag the stamp covered, which a stamp always does
+// since the flag is one of its read targets; and refused: each named thread
+// that is gone or that this computer may not change. A thread whose marker
+// was already current is in none of them.
+func (s *Store) MarkThreadsReadNow(ctx context.Context, ids []string) (changed []Thread, flagsRead, refused []string, err error) {
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	if len(ids) > MarkThreadsReadLimit {
-		return nil, nil, fmt.Errorf("store: mark %d threads read: at most %d in one call", len(ids), MarkThreadsReadLimit)
+		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: at most %d in one call", len(ids), MarkThreadsReadLimit)
 	}
 	if len(ids) == 0 {
-		return nil, nil, nil
+		return nil, nil, nil, nil
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
-		return nil, nil, fmt.Errorf("store: mark %d threads read: encode ids: %w", len(ids), err)
+		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: encode ids: %w", len(ids), err)
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, nil, fmt.Errorf("store: begin mark %d threads read: %w", len(ids), err)
+		return nil, nil, nil, fmt.Errorf("store: begin mark %d threads read: %w", len(ids), err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	flagged, err := queryStringsTx(tx, pendingFlagsSQL, string(encoded))
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: list pending flags: %w", len(ids), err)
+	}
 	stamped, err := queryStringsTx(tx, markThreadsReadSQL, string(encoded), nowMillis())
 	if err != nil {
-		return nil, nil, fmt.Errorf("store: mark %d threads read: %w", len(ids), err)
+		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: %w", len(ids), err)
 	}
 	if len(stamped) > 0 {
 		stampedJSON, err := json.Marshal(stamped)
 		if err != nil {
-			return nil, nil, fmt.Errorf("store: mark %d threads read: encode stamped ids: %w", len(ids), err)
+			return nil, nil, nil, fmt.Errorf("store: mark %d threads read: encode stamped ids: %w", len(ids), err)
 		}
 		if changed, err = scanThreadQuery(tx, threadRowsByJSONIDsSQL, string(stampedJSON)); err != nil {
-			return nil, nil, fmt.Errorf("store: read back %d threads marked read: %w", len(stamped), err)
+			return nil, nil, nil, fmt.Errorf("store: read back %d threads marked read: %w", len(stamped), err)
 		}
 		if len(changed) != len(stamped) {
-			return nil, nil, fmt.Errorf("store: read back %d threads marked read: %d rows", len(stamped), len(changed))
+			return nil, nil, nil, fmt.Errorf("store: read back %d threads marked read: %d rows", len(stamped), len(changed))
 		}
 	}
 	if refused, err = queryStringsTx(tx, markThreadsReadRefusedSQL, string(encoded)); err != nil {
-		return nil, nil, fmt.Errorf("store: mark %d threads read: list refused: %w", len(ids), err)
+		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: list refused: %w", len(ids), err)
 	}
 	if err := tx.Commit(); err != nil {
-		return nil, nil, fmt.Errorf("store: commit mark %d threads read: %w", len(ids), err)
+		return nil, nil, nil, fmt.Errorf("store: commit mark %d threads read: %w", len(ids), err)
 	}
-	return changed, refused, nil
+	for _, id := range flagged {
+		if slices.Contains(stamped, id) {
+			flagsRead = append(flagsRead, id)
+		}
+	}
+	return changed, flagsRead, refused, nil
 }
 
 // MarkThreadReadThrough stamps last_read_at up to at, a turn's completion,

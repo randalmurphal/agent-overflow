@@ -77,9 +77,9 @@ const (
 	KindAppUpdate Kind = "app-update"
 	// KindThreadAttention is a thread whose agent flagged it as needing
 	// the user (thread_attention): a decision to make, work to review or a
-	// problem it cannot fix. It is that thread's rest notification while the flag
-	// is pending, so it shares KindTurnComplete's identifier: a turn that
-	// ends with a flag up is one moment, said once.
+	// problem it cannot fix. It is said when the agent raises the flag,
+	// under an identifier of its own (attentionNotificationID), and only
+	// lowering the flag or a read that covers it withdraws it.
 	KindThreadAttention Kind = "thread-attention"
 )
 
@@ -184,16 +184,15 @@ type ThreadRef struct {
 	Hidden bool
 	// Owned is a worker the thread that spawned it owns
 	// (store.PlacementOwned): its answer goes to that thread, so its turn
-	// ending, finished or failed, notifies no one unless it raised an
-	// attention flag. Its prompts still notify while the user is to answer
-	// them.
+	// ending, finished or failed, notifies no one. A flag it raises
+	// notifies the user, and its prompts still notify while the user is to
+	// answer them.
 	Owned bool
 	// Attention is the kind of the thread's pending attention flag
 	// (store.AttentionDecision and the rest), empty when none is pending.
 	// A fixed value, never the reason the agent gave: that is the thread's
-	// to show. AttentionAt is when the flag was raised.
-	Attention   string
-	AttentionAt int64
+	// to show.
+	Attention string
 }
 
 // TurnRest is a turn arriving at rest — the `provider:turn_completed`
@@ -217,12 +216,8 @@ type TurnRest struct {
 	Aborted bool
 	// QuietTick is a turn only a loop or watch started that ended cleanly
 	// (triage.TurnCompletedEvent.Quiet). A routine tick finishing is not
-	// news; one that raised an attention flag still is, and one that
-	// failed is never quiet.
+	// news, and one that failed is never quiet.
 	QuietTick bool
-	// StartedAt is when the turn started, which tells a flag the turn
-	// raised from one an earlier turn raised and already said.
-	StartedAt int64
 }
 
 // ProviderExit is the provider process dying under a thread — the
@@ -245,11 +240,18 @@ type ThreadResumed struct {
 	Tick bool
 }
 
-// AttentionLowered is an agent lowering a flag the user had not read, once
-// a turn that ended with it up said it: the flag is the thread's rest
-// notification, so lowering it takes that back.
-type AttentionLowered struct {
-	ThreadID string
+// AttentionRaised is an agent raising its thread's attention flag. It says
+// the flag at once, whatever turn is running, so the flag is said exactly
+// once however that turn ends or splits.
+type AttentionRaised struct {
+	Thread ThreadRef
+}
+
+// AttentionCleared is a pending flag ending: its agent lowered it, or a
+// read covered it. Either takes back what the raise said, unless a flag is
+// pending again by the time it is mapped: that flag's raise holds the card.
+type AttentionCleared struct {
+	Thread ThreadRef
 }
 
 // SessionStartFailed is a session the app started on its own, to deliver a
@@ -392,6 +394,12 @@ type ProviderAuthChange struct {
 // know which it was.
 func threadNotificationID(threadID string) string { return "thread:" + threadID }
 
+// attentionNotificationID is per thread, apart from the rest id. A flag is
+// not a rest state: it asks for the user across turns, so no turn's start or
+// end may withdraw or replace it, and its withdrawal must not take a
+// completion or a failure with it.
+func attentionNotificationID(threadID string) string { return "attention:" + threadID }
+
 // sessionStartNotificationID is per thread, apart from the rest id. A failed
 // start is not a rest state: it can follow a turn's completion that is still
 // on screen, and its retraction is a session start, which must not withdraw
@@ -424,35 +432,36 @@ func providerAuthNotificationID(providerName string) string {
 }
 
 // MapTurnRest maps a settled turn. Reports false when the moment is not the
-// user's to hear about: a subagent's round, an abort they performed, or a
-// quiet tick that raised no flag. A quiet tick says a pending flag only when
-// it raised it: an older flag was said when the turn that raised it ended,
-// and saying it again at every tick would alert the user on the loop's
-// interval.
+// user's to hear about: a subagent's round, an owned worker's turn, an abort
+// they performed, or a turn that ended cleanly as a quiet tick or while a
+// flag is pending, whose notification already asks for the user. A failure
+// is said beside that one.
 func MapTurnRest(rest TurnRest) (Notification, bool) {
-	if rest.Thread.ID == "" || !rest.TopLevel || rest.Aborted {
-		return Notification{}, false
-	}
-	flagged := rest.Thread.Attention != ""
-	if rest.QuietTick && rest.Thread.AttentionAt < rest.StartedAt {
-		flagged = false
-	}
-	if rest.Thread.Owned && !flagged {
+	if rest.Thread.ID == "" || !rest.TopLevel || rest.Aborted || rest.Thread.Owned {
 		return Notification{}, false
 	}
 	switch {
 	case rest.Failed:
 		return threadNotification(KindError, rest.Thread, "Failed. Open the thread to see why."), true
-	case flagged:
-		return threadNotification(KindThreadAttention, rest.Thread, attentionBody(rest.Thread.Attention)), true
-	case rest.QuietTick:
+	case rest.Thread.Attention != "" || rest.QuietTick:
 		return Notification{}, false
 	}
 	return threadNotification(KindTurnComplete, rest.Thread, "Completed"), true
 }
 
-// attentionBody is what a rest with an attention flag says, by the flag's
-// kind: a fixed phrase, never the agent's reason.
+// MapAttentionRaised says a flag the agent raised. Reports false when the
+// flag is no longer pending by the time it is mapped: lowered, or read.
+func MapAttentionRaised(raised AttentionRaised) (Notification, bool) {
+	if raised.Thread.ID == "" || raised.Thread.Attention == "" {
+		return Notification{}, false
+	}
+	notification := threadNotification(KindThreadAttention, raised.Thread, attentionBody(raised.Thread.Attention))
+	notification.Send.ID = attentionNotificationID(raised.Thread.ID)
+	return notification, true
+}
+
+// attentionBody is what a raised attention flag says, by the flag's kind: a
+// fixed phrase, never the agent's reason.
 func attentionBody(kind string) string {
 	switch kind {
 	case "decision":
@@ -465,14 +474,15 @@ func attentionBody(kind string) string {
 	return KindPhrase(KindThreadAttention)
 }
 
-// MapAttentionLowered retracts the rest notification an attention flag
-// raised.
-func MapAttentionLowered(lowered AttentionLowered) (Notification, bool) {
-	if lowered.ThreadID == "" {
+// MapAttentionCleared retracts what a flag's raise said. Reports false while
+// the thread has a pending flag: the attention card is withdrawn only when
+// none is.
+func MapAttentionCleared(cleared AttentionCleared) (Notification, bool) {
+	if cleared.Thread.ID == "" || cleared.Thread.Attention != "" {
 		return Notification{}, false
 	}
 	return Notification{Send: Send{
-		ID:      threadNotificationID(lowered.ThreadID),
+		ID:      attentionNotificationID(cleared.Thread.ID),
 		Kind:    KindThreadAttention,
 		Retract: true,
 	}}, true

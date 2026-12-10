@@ -180,7 +180,7 @@ func TestThreadStateOfInterruptedTurn(t *testing.T) {
 		Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn", Aborted: true},
 	})
 	wantThreadState(ctx, t, tools, q.target.ID, threadtools.StateInterrupted, true)
-	if _, _, err := q.f.app.store.MarkThreadReadNow(ctx, q.target.ID); err != nil {
+	if _, _, _, err := q.f.app.store.MarkThreadReadNow(ctx, q.target.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 	wantThreadState(ctx, t, tools, q.target.ID, threadtools.StateIdle, true)
@@ -235,7 +235,7 @@ func TestThreadStateOfCrashLeftTurn(t *testing.T) {
 		t.Fatalf("RecoverCrashedTurns: %v", err)
 	}
 	wantThreadState(ctx, t, tools, thread.ID, threadtools.StateInterrupted, true)
-	if _, _, err := f.app.store.MarkThreadReadNow(ctx, thread.ID); err != nil {
+	if _, _, _, err := f.app.store.MarkThreadReadNow(ctx, thread.ID); err != nil {
 		t.Fatalf("MarkThreadReadNow: %v", err)
 	}
 	wantThreadState(ctx, t, tools, thread.ID, threadtools.StateIdle, true)
