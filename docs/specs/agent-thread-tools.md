@@ -1065,8 +1065,9 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > `group` (by name), `state`, `spawned_by_me`, or `agents` for the
 > assistants with each one's role line. Check `errors` and
 > `indexing` before treating an empty result as conclusive. Open a hit
-> with `thread_show` `around` its item id. Read what a thread concluded
-> with `thread_show` `last_answer`, and its recent end with the default:
+> with `thread_show` `window` `around` and the hit's `item_id`. Read what
+> a thread concluded with `window` `last_answer`, and its recent end with
+> the default `tail`:
 > the last 20 turns of what people said, newest kept first, with each
 > run of tool calls folded to one line; add `include` for `tool_calls`,
 > thinking, tool outputs, diffs or subagent runs. A result that stops
@@ -1185,7 +1186,9 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > started is still running, so make your last message the result. A
 > later `thread_reply` reaches it either way. Use
 > `thread_send` to the sender only to start a separate exchange, never
-> to answer a token. A thread you spawned on this computer does
+> to answer a token. A reply to a request you made carries that
+> request's token, which is yours and not one to answer: follow it up
+> with `thread_send`. A thread you spawned on this computer does
 > not wait on the user: its question or approval wakes you
 > as a message badged with that thread, with a token. Answer it with
 > `thread_reply` on that token: your answer in `text`, one per part in
@@ -1260,8 +1263,8 @@ The text, maintained beside the tool schemas in `internal/threadtools`:
 > again. Answers from another computer wait up to a day for you if the
 > connection is down, and each says when it expires.
 >
-> Ids are UUIDs; a prefix of six or more characters works when it is
-> unambiguous. An assistant's name addresses its current thread wherever
+> Thread ids are UUIDs; a prefix of six or more characters works when it
+> is unambiguous. A request token works only whole. An assistant's name addresses its current thread wherever
 > a thread id is taken. Never guess an id: take it from a result.
 
 With no paired computers the first paragraph says "on this computer",

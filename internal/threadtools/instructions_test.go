@@ -242,11 +242,24 @@ func TestInstructionsAreParagraphs(t *testing.T) {
 	if len(paired) != len(solo)+1 {
 		t.Errorf("paired instructions have %d paragraphs, want one more than %d", len(paired), len(solo))
 	}
-	if !strings.HasPrefix(paired[len(paired)-1], "Ids are UUIDs") {
-		t.Errorf("the last paragraph is %q, want the id rule", paired[len(paired)-1])
+	// A request token resolves only whole, so the prefix rule names
+	// thread ids and excludes tokens.
+	if !strings.HasPrefix(paired[len(paired)-1], "Thread ids (not tokens) accept a 6+ char unambiguous prefix.") {
+		t.Errorf("the last paragraph is %q, want the id rule limited to thread ids", paired[len(paired)-1])
 	}
 	if !strings.HasPrefix(paired[len(paired)-2], "Other computers.") {
 		t.Errorf("the Other computers paragraph is not next to last: %q", paired[len(paired)-2])
+	}
+}
+
+// TestAReplyToYourOwnRequestIsFollowedUpWithSend: the token a reply to
+// your own request carries is yours, and thread_reply refuses it, so the
+// guide offers thread_reply only for tokens sent to you.
+func TestAReplyToYourOwnRequestIsFollowedUpWithSend(t *testing.T) {
+	for _, shape := range []Shape{soloShape(), pairedShape()} {
+		if !strings.Contains(instructionsFor(shape), "Use `thread_send` only for a new exchange, like following up a reply to your own request.") {
+			t.Errorf("paired=%v: the guide does not send a follow-up to a reply to your own request to thread_send", shape.Paired())
+		}
 	}
 }
 
