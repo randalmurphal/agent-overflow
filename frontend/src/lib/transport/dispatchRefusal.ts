@@ -82,9 +82,11 @@ export function dispatchDiagnostic(mark: DispatchMark): string {
 /**
  * Every text a dispatcher of v0.0.14 to v0.0.19 sent before a method ran,
  * each the whole message; no method of those releases sent one as its own.
- * internal/dispatchrefusal's `legacy` table.
+ * internal/dispatchrefusal's `legacy` table. Not exported: everything else
+ * reads the transport's verdict (lib/architecture.test.ts), and the
+ * annotation holds the generated kinds to DispatchRefusalKind.
  */
-export const LEGACY_DISPATCH_REFUSALS: readonly { code: string; kind: DispatchRefusalKind; text: RegExp }[] =
+const LEGACY_DISPATCH_REFUSALS: readonly { code: string; kind: DispatchRefusalKind; text: RegExp }[] =
   GENERATED_LEGACY_DISPATCH_REFUSALS;
 
 /**

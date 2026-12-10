@@ -28,6 +28,12 @@ describe('rawImportsPlugin', () => {
     await expect(watched(`const a = import('../../internal/x.go?raw');`)).rejects.toThrow('internal/constgen');
   });
 
+  it('reads a re-export as the import it is: refuses a Go source and watches any other raw file', async () => {
+    await expect(watched(`export { default as source } from './fixture.go?raw';`)).rejects.toThrow('imports the Go source ./fixture.go?raw');
+    await expect(watched(`export * from './fixture.go?raw';`)).rejects.toThrow('imports the Go source ./fixture.go?raw');
+    expect(await watched(`export { default as notes } from '../../docs/x.md?raw'; export const a = 1;`)).toEqual(['/repo/docs/x.md']);
+  });
+
   it('lets a listed Go source reader through, and lists only modules that still read Go', async () => {
     const id = '/repo/frontend/src/lib/wireContractCallers.test.ts';
     expect(await watched(`import a from '../../internal/x.go?raw';`, id)).toEqual(['/repo/internal/x.go']);

@@ -15,9 +15,6 @@ import (
 // frontendScriptPath is a literal naming a frontend script source.
 var frontendScriptPath = regexp.MustCompile(`^(\.\./)*frontend/src/.+\.(ts|tsx|svelte|js|mjs)$`)
 
-// frontendScriptExtension is a path element that ends a frontend script.
-var frontendScriptExtension = regexp.MustCompile(`\.(ts|tsx|svelte|js|mjs)$`)
-
 // frontendSourceReaders are the Go tests that may name a frontend script
 // source, each with why it is not a restated Go constant or table. Such a
 // value belongs in internal/constgen/specs.go, which generates it into
@@ -73,8 +70,10 @@ func frontendSourceReadsCheck() goFileCheck {
 }
 
 // frontendSourceNames returns where file names a frontend script source: a
-// string literal that is its slash path, or a call that joins "frontend",
-// "src" and a script's file name as separate literals.
+// string literal that is its slash path, or a call whose string literal
+// arguments, joined with "/" in order, are one, however the path is split
+// among them (filepath.Join(root, "frontend/src", "lib/a.ts") or
+// filepath.Join("..", "frontend", "src", "a.ts")).
 func frontendSourceNames(file *ast.File) []token.Pos {
 	var found []token.Pos
 	ast.Inspect(file, func(node ast.Node) bool {
@@ -84,23 +83,16 @@ func frontendSourceNames(file *ast.File) []token.Pos {
 				found = append(found, n.Pos())
 			}
 		case *ast.CallExpr:
-			var frontend, src, script bool
+			var parts []string
 			for _, arg := range n.Args {
-				lit, ok := arg.(*ast.BasicLit)
-				if !ok {
-					continue
-				}
-				value, _ := stringLiteral(lit)
-				switch {
-				case value == "frontend":
-					frontend = true
-				case value == "src":
-					src = true
-				case frontendScriptExtension.MatchString(value):
-					script = true
+				if lit, ok := arg.(*ast.BasicLit); ok {
+					if value, ok := stringLiteral(lit); ok {
+						parts = append(parts, strings.Trim(value, "/"))
+					}
 				}
 			}
-			if frontend && src && script {
+			// A single literal is the BasicLit case's to report.
+			if len(parts) > 1 && frontendScriptPath.MatchString(strings.Join(parts, "/")) {
 				found = append(found, n.Pos())
 			}
 		}
@@ -123,14 +115,17 @@ func TestFrontendSourceNamesFindsPathsAndJoins(t *testing.T) {
 import "path/filepath"
 const mirror = "../../frontend/src/lib/a.ts"
 var joined = filepath.Join("..", "..", "frontend", "src", "lib", "b.svelte")
+var split = filepath.Join(reporoot.Dir(t), "frontend/src", "lib/transport/scopes.ts")
+var trailing = reporoot.Path(t, "frontend/", "/src/lib/c.mjs")
 var fixture = "frontend/src/test/fixtures/v.json"
 var message = "frontend/src/lib/a.ts does not say so"
 var other = filepath.Join("frontend", "dist", "index.js")
+var near = filepath.Join("frontend/src", "test/fixtures/v.json")
 `, parser.SkipObjectResolution)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := len(frontendSourceNames(file)); got != 2 {
-		t.Fatalf("found %d frontend script names, want the path literal and the join", got)
+	if got := len(frontendSourceNames(file)); got != 4 {
+		t.Fatalf("found %d frontend script names, want the path literal and the three joins", got)
 	}
 }

@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // generatedDir is where every module is written, relative to the root.
@@ -51,7 +52,45 @@ func main() {
 			fatalf("write %s: %v", path, err)
 		}
 	}
+	stale, err := staleModules(out, files)
+	if err != nil {
+		fatalf("%v", err)
+	}
+	for _, name := range stale {
+		path := filepath.Join(out, name)
+		if err := os.Remove(path); err != nil {
+			fatalf("remove %s: %v", path, err)
+		}
+		fmt.Printf("constgen: removed %s, which no module in specs.go writes any more\n", path)
+	}
 	fmt.Printf("constgen: wrote %d modules to %s\n", len(files), out)
+}
+
+// staleModules names the files in dir that constgen wrote (they open with
+// generatedMark) and that no module in files writes any more.
+func staleModules(dir string, files []generatedFile) ([]string, error) {
+	generated := make(map[string]bool, len(files))
+	for _, file := range files {
+		generated[file.Name] = true
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("list %s: %w", dir, err)
+	}
+	var stale []string
+	for _, entry := range entries {
+		if entry.IsDir() || generated[entry.Name()] {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", entry.Name(), err)
+		}
+		if strings.HasPrefix(string(body), generatedMark) {
+			stale = append(stale, entry.Name())
+		}
+	}
+	return stale, nil
 }
 
 func fatalf(format string, args ...any) {

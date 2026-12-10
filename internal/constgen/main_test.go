@@ -32,9 +32,7 @@ func TestConstGen_InSync(t *testing.T) {
 		t.Fatalf("generate: %v", err)
 	}
 	dir := filepath.Join(repoRoot, filepath.FromSlash(generatedDir))
-	generated := map[string]bool{}
 	for _, file := range files {
-		generated[file.Name] = true
 		got, err := os.ReadFile(filepath.Join(dir, file.Name))
 		if err != nil {
 			t.Errorf("read %s/%s: %v\nRun `make constgen` and commit the result.", generatedDir, file.Name, err)
@@ -44,21 +42,12 @@ func TestConstGen_InSync(t *testing.T) {
 			t.Errorf("%s/%s is out of sync with its Go declarations.\nRun `make constgen` and commit the result.", generatedDir, file.Name)
 		}
 	}
-	entries, err := os.ReadDir(dir)
+	stale, err := staleModules(dir, files)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, entry := range entries {
-		if generated[entry.Name()] {
-			continue
-		}
-		body, err := os.ReadFile(filepath.Join(dir, entry.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if bytes.HasPrefix(body, []byte(generatedMark)) {
-			t.Errorf("%s/%s says constgen wrote it, but no module in specs.go does; delete it", generatedDir, entry.Name())
-		}
+	for _, name := range stale {
+		t.Errorf("%s/%s says constgen wrote it, but no module in specs.go does; run `make constgen`, which removes it", generatedDir, name)
 	}
 }
 
@@ -224,16 +213,25 @@ func TestEvaluatesConstantsAndLiteralTables(t *testing.T) {
 func TestRegexTranslatesOnlyWhatBothEnginesReadAlike(t *testing.T) {
 	t.Parallel()
 	for pattern, want := range map[string]string{
-		`^(?i)\d+(\.\d+)?$`: `/^\d+(\.\d+)?$/i`,
-		`(?i)ab`:            `/ab/i`,
-		`^a/b(?:c)$`:        `/^a\/b(?:c)$/`,
-		`^a\/b$`:            `/^a\/b$/`,
+		`^(?i)\d+(\.\d+)?\s*[kmgt]?(i?b)?$`: `/^\d+(\.\d+)?[\t\n\f\r ]*[kmgt]?(i?b)?$/iu`,
+		`(?i)ab`:                            `/ab/iu`,
+		`^a/b(?:c)$`:                        `/^a\/b(?:c)$/`,
+		`^a\/b$`:                            `/^a\/b$/`,
+		`a\Sb`:                              `/a[^\t\n\f\r ]b/`,
+		`[\s,]x`:                            `/[\t\n\f\r ,]x/`,
+		`a.b[.]`:                            `/a[^\n]b[.]/`,
+		`[]a][^]b]`:                         `/[\]a][^\]b]/`,
+		`\#\:\_\a\-[\-]`:                    `/#:_\x07-[\-]/`,
+		`\w\b\d`:                            `/\w\b\d/`,
+		`[A-Za-z0-9_]+\.\d+`:                `/[A-Za-z0-9_]+\.\d+/`,
 	} {
 		if got, err := tsRegex(regexValue{pattern}); err != nil || got != want {
 			t.Errorf("tsRegex(%q) = %q, %v; want %q", pattern, got, err, want)
 		}
 	}
-	for _, pattern := range []string{`(?s)a.b`, `a(?i)b`, `(?P<x>a)`, `\Aa\z`, `[[:alpha:]]`, `\pL`} {
+	for _, pattern := range []string{
+		`(?s)a.b`, `a(?i)b`, `(?P<x>a)`, `\Aa\z`, `[[:alpha:]]`, `\pL`, `[\S]`, `\x{263a}`, `(a)\1`, `(?i)\w`, `(?i)a\b`,
+	} {
 		if got, err := tsRegex(regexValue{pattern}); err == nil {
 			t.Errorf("tsRegex(%q) = %q, want a refusal", pattern, got)
 		}

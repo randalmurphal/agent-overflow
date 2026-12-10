@@ -160,38 +160,104 @@ func tsStrings(values []string) []string {
 	return out
 }
 
-// tsRegex renders a Go regular expression as a JavaScript literal. It
-// accepts the syntax both engines read the same way and refuses the rest:
-// a leading (?i) becomes the i flag, and any other flag group, named group
-// or Go-only escape is an error, so a pattern never changes meaning on
-// the way over.
+// tsRegex renders a Go regular expression as a JavaScript literal that
+// matches exactly the same strings. regexp.MustCompile has already checked
+// the Go syntax; this translates what the two engines read differently and
+// refuses what it cannot translate:
+//
+//   - a leading (?i) becomes the flags iu: with u, JavaScript folds case by
+//     Unicode simple case folding, as Go does (K and the Kelvin sign);
+//   - \s and \S become RE2's ASCII whitespace [\t\n\f\r ], since JavaScript's
+//     \s also matches U+00A0, \v and the other Unicode spaces;
+//   - . becomes [^\n], since JavaScript's . also refuses \r, U+2028, U+2029;
+//   - a punctuation escape JavaScript's u mode does not take is written
+//     bare, \a becomes \x07, and / is escaped for the literal;
+//   - any other flag group, a named group, \A \z \Q \C \p \P \x{ and digit
+//     escapes, POSIX classes, \S in a class, and \w \W \b \B under (?i)
+//     (whose case-folded meaning differs between the engines) are errors.
 func tsRegex(r regexValue) (string, error) {
 	pattern, flags := r.pattern, ""
 	for _, prefix := range []string{"(?i)", "^(?i)"} {
 		if rest, ok := strings.CutPrefix(pattern, prefix); ok {
-			pattern, flags = strings.TrimSuffix(prefix, "(?i)")+rest, "i"
+			pattern, flags = strings.TrimSuffix(prefix, "(?i)")+rest, "iu"
 			break
 		}
 	}
+	refuse := func(what string) (string, error) {
+		return "", fmt.Errorf("regular expression %q uses %s, which JavaScript reads differently", r.pattern, what)
+	}
 	if strings.Contains(strings.ReplaceAll(pattern, "(?:", ""), "(?") {
-		return "", fmt.Errorf("regular expression %q has a flag or named group, which JavaScript reads differently", r.pattern)
+		return refuse("a flag or named group")
 	}
-	for _, refused := range []string{`\A`, `\z`, `\Q`, `\C`, `\p`, `\P`, "[[:"} {
-		if strings.Contains(pattern, refused) {
-			return "", fmt.Errorf("regular expression %q uses %s, which JavaScript reads differently", r.pattern, refused)
-		}
+	if strings.Contains(pattern, "[[:") {
+		return refuse("a POSIX class")
 	}
+	const ascii = `\t\n\f\r `
+	runes := []rune(pattern)
 	var b strings.Builder
-	escaped := false
-	for _, c := range pattern {
-		if c == '/' && !escaped {
-			b.WriteByte('\\')
+	inClass := false
+	for i := 0; i < len(runes); i++ {
+		c := runes[i]
+		switch {
+		case c == '\n':
+			return refuse("a newline")
+		case c == '\\':
+			if i+1 == len(runes) {
+				return refuse("a trailing backslash")
+			}
+			i++
+			n := runes[i]
+			switch {
+			case n == 's' && inClass:
+				b.WriteString(ascii)
+			case n == 's':
+				b.WriteString("[" + ascii + "]")
+			case n == 'S' && inClass:
+				return refuse(`\S in a class`)
+			case n == 'S':
+				b.WriteString("[^" + ascii + "]")
+			case n == 'a':
+				b.WriteString(`\x07`)
+			case strings.ContainsRune("AzQCpP0123456789", n):
+				return refuse(`\` + string(n))
+			case n == 'x' && i+1 < len(runes) && runes[i+1] == '{':
+				return refuse(`\x{`)
+			case strings.ContainsRune("wWbB", n) && flags != "":
+				return refuse(`\` + string(n) + " under (?i)")
+			case n == '/' || strings.ContainsRune(`^$\.*+?()[]{}|`, n) || (n == '-' && inClass):
+				b.WriteRune('\\')
+				b.WriteRune(n)
+			case n < 0x80 && !isASCIIAlnum(n):
+				b.WriteRune(n)
+			default:
+				b.WriteRune('\\')
+				b.WriteRune(n)
+			}
+		case c == '[' && !inClass:
+			inClass = true
+			b.WriteRune(c)
+			if i+1 < len(runes) && runes[i+1] == '^' {
+				i++
+				b.WriteRune('^')
+			}
+			if i+1 < len(runes) && runes[i+1] == ']' {
+				i++
+				b.WriteString(`\]`)
+			}
+		case c == ']' && inClass:
+			inClass = false
+			b.WriteRune(c)
+		case c == '/':
+			b.WriteString(`\/`)
+		case c == '.' && !inClass:
+			b.WriteString(`[^\n]`)
+		default:
+			b.WriteRune(c)
 		}
-		if c == '\n' {
-			return "", fmt.Errorf("regular expression %q holds a newline", r.pattern)
-		}
-		escaped = c == '\\' && !escaped
-		b.WriteRune(c)
 	}
 	return "/" + b.String() + "/" + flags, nil
+}
+
+func isASCIIAlnum(r rune) bool {
+	return r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z'
 }

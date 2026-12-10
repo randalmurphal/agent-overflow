@@ -44,12 +44,16 @@ function readsGoSources(id: string): boolean {
   return Object.keys(GO_SOURCE_READERS).some((path) => id.endsWith(`/frontend/${path}`));
 }
 
+// The nodes that load a module by a literal specifier: `import`, `import()`,
+// and the re-exports `export { … } from` and `export * from`.
+const MODULE_SOURCE_NODES = new Set(['ImportDeclaration', 'ImportExpression', 'ExportNamedDeclaration', 'ExportAllDeclaration']);
+
 function isRaw(id: string): boolean {
   const query = id.split('?')[1];
   return query !== undefined && query.split('&').includes('raw');
 }
 
-/** The specifiers of the module's static and literal dynamic imports. */
+/** The specifiers of the module's static imports, re-exports and literal dynamic imports. */
 function importSources(code: string): string[] {
   const sources: string[] = [];
   const visit = (node: unknown): void => {
@@ -59,7 +63,7 @@ function importSources(code: string): string[] {
       return;
     }
     const n = node as Node;
-    if ((n.type === 'ImportDeclaration' || n.type === 'ImportExpression') && (n.source as Node | undefined)?.type === 'Literal') {
+    if (MODULE_SOURCE_NODES.has(n.type) && (n.source as Node | undefined)?.type === 'Literal') {
       const value = (n.source as Node).value;
       if (typeof value === 'string') sources.push(value);
     }

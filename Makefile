@@ -434,7 +434,9 @@ go-vuln:
 
 # bindings-check regenerates the Wails bindings and the methodgen, eventgen
 # and constgen outputs the way the release build does and fails when the
-# committed copies differ.
+# committed copies differ, or when generation leaves a file git does not
+# track (a module new in internal/constgen/specs.go); constgen removes a
+# module specs.go no longer lists, which the diff then shows.
 # Generation writes into the tree, so run it on a clean checkout or after
 # committing: an unrelated local edit to the generated files fails it.
 bindings-check:
@@ -442,7 +444,9 @@ bindings-check:
 	$(MAKE) methodgen
 	$(MAKE) eventgen
 	$(MAKE) constgen
-	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts internal/eventchan/all_gen.go frontend/src/lib/generated/eventContracts.ts frontend/src/lib/generated/*Constants.ts frontend/src/lib/generated/findFoldTable.ts
+	git diff --exit-code --stat -- frontend/bindings internal/transport/methods_gen.go frontend/src/lib/transport/methodRoutes.ts internal/eventchan/all_gen.go frontend/src/lib/generated
+	@untracked=$$(git ls-files --others --exclude-standard -- frontend/bindings frontend/src/lib/generated); \
+	if [ -n "$$untracked" ]; then echo "bindings-check: generation left files git does not track:"; echo "$$untracked"; exit 1; fi
 
 # The frontend build follows the lockfile. pnpm records the lockfile it
 # installed at node_modules/.pnpm/lock.yaml; when the checked-in lockfile is

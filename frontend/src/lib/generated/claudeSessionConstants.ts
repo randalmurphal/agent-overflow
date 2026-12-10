@@ -39,4 +39,4 @@ export const CLAUDE_THINKING_BUDGET_MAX = 128000;
  *
  * From `internal/settings.claudeToolMemoryLimitSize`.
  */
-export const CLAUDE_TOOL_MEMORY_SIZE = /^\d+(\.\d+)?\s*[kmgt]?(i?b)?$/i;
+export const CLAUDE_TOOL_MEMORY_SIZE = /^\d+(\.\d+)?[\t\n\f\r ]*[kmgt]?(i?b)?$/iu;
