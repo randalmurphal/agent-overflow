@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import {
   claimLocalReadMarker,
@@ -10,7 +10,10 @@ import {
   getThreadById,
   markThreadRead,
   markThreadUnread,
+  dropThreadsForDetachedBackend,
   markThreadsRead,
+  persistThreadRead,
+  removeDeletedThread,
   replaceAllThreads,
   replaceThread,
 } from './threads.svelte';
@@ -20,6 +23,11 @@ import { getPinnedBackend } from '../transport/backends';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 import { syncThreadRow } from './eventsThreadRows';
 import type { Thread } from '../types/models';
+import { __attachBackendForTest } from '../transport/backends';
+import { HOME_BACKEND } from '../transport/backendKey';
+import { threadScopeGrant } from '../transport/entityScopes';
+import { __resetScopesForTest, pageGrantsKnown, setPageGrantsFromBootstrap } from '../transport/scopes';
+import { OBSERVE_SCOPES, grantBackendScopes, resetToLocalPage, revokeBackendScopes } from '../../test/helpers/scopes';
 
 function mkThread(id: string, lastReadAt: number | undefined): Thread {
   return {
@@ -203,5 +211,130 @@ describe('threadReadWrites', () => {
     expect(getThreadById('framed')?.lastReadAt).toBe(0);
     expect(getThreadById('framed')?.latestTurnCompletedAt).toBe(300);
     expect(getThreadById('quiet')?.lastReadAt).toBe(200);
+  });
+});
+
+describe('persistThreadRead', () => {
+  const LAPTOP = 'laptop';
+
+  beforeEach(() => {
+    __attachBackendForTest({
+      id: LAPTOP,
+      backendId: '99999999-8888-4777-8666-555555555555',
+      name: 'Laptop',
+      wsUrl: 'ws://localhost:3000/ws/backend/laptop',
+      bootstrapUrl: '/bootstrap/laptop.json',
+    }, {
+      callByID: async () => null,
+      callByName: async () => null,
+      subscribe: () => () => undefined,
+      installStepUpProver: () => undefined,
+      setLease: () => undefined,
+      setWatchedThreads: () => undefined,
+      getStatus: () => ({ status: 'connected', nextAttemptAt: null }),
+      onStatusChange: () => () => undefined,
+      getHello: () => null,
+      onHelloChange: () => () => undefined,
+      onReplay: () => () => undefined,
+      close: () => undefined,
+    } as never);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    revokeBackendScopes(LAPTOP);
+    resetToLocalPage();
+  });
+
+  // Each write's thread, held in flight until the test settles it.
+  function heldWrites() {
+    const targets: string[] = [];
+    const settles: Array<() => void> = [];
+    setBindingMock('MarkThreadReadShown', (id: string) => {
+      targets.push(id);
+      return new Promise<void>((settle) => { settles.push(settle); });
+    });
+    return {
+      targets,
+      async settleAll() {
+        while (settles.length > 0) {
+          settles.shift()!();
+          for (let i = 0; i < 4; i += 1) await Promise.resolve();
+        }
+      },
+    };
+  }
+
+  it.each([
+    ['moves to another computer', () => noteThread('t-move', HOME_BACKEND, 2)],
+    ['is detached with its computer', () => dropThreadsForDetachedBackend(['t-move'])],
+  ] as const)('drops a read owed to a thread that %s, and never sends it to the new owner', async (_case, leave) => {
+    resetToLocalPage();
+    await grantBackendScopes(LAPTOP, [...OBSERVE_SCOPES, 'threads:operate']);
+    noteThread('t-move', LAPTOP, 1);
+    const writes = heldWrites();
+
+    persistThreadRead('t-move', 1_000, 1_000);
+    persistThreadRead('t-move', 1_100, 1_100);
+    expect(writes.targets).toEqual(['t-move']);
+
+    leave();
+    await writes.settleAll();
+    expect(writes.targets).toEqual(['t-move']);
+
+    // A read earned after the move is the new computer's own.
+    persistThreadRead('t-move', 1_200, 1_200);
+    expect(writes.targets).toEqual(['t-move', 't-move']);
+    await writes.settleAll();
+  });
+
+  // A deleted thread takes its owed read with it: the grant wait ends, so
+  // the manifest answering later sends nothing for a thread that is gone.
+  it('drops the read a deleted thread owes while it waits for its grant', async () => {
+    __resetScopesForTest();
+    noteThread('t-deleted', LAPTOP);
+    const writes = heldWrites();
+
+    persistThreadRead('t-deleted', 1_000, 1_000);
+    expect(writes.targets).toEqual([]);
+    removeDeletedThread('t-deleted');
+
+    await grantBackendScopes(LAPTOP, [...OBSERVE_SCOPES, 'threads:operate']);
+    setPageGrantsFromBootstrap(false);
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(writes.targets).toEqual([]);
+  });
+
+  // The thread's computer has answered its grant but the page's own
+  // manifest has not. The wait must hold until the manifest answers, not
+  // wake on the thread's grant and re-arm itself on every microtask.
+  it('waits for the page manifest when the thread computer already grants the read, then sends once', async () => {
+    __resetScopesForTest();
+    await grantBackendScopes(LAPTOP, [...OBSERVE_SCOPES, 'threads:operate']);
+    noteThread('t-remote', LAPTOP);
+    expect(pageGrantsKnown()).toBe(false);
+    expect(threadScopeGrant('threads:operate', 't-remote')).toBe('granted');
+    const writes = heldWrites();
+    // Count microtasks, and stop forwarding them past a bound so a wait
+    // that re-arms itself fails here instead of starving the worker.
+    let microtasks = 0;
+    const forward = queueMicrotask;
+    vi.stubGlobal('queueMicrotask', (task: () => void) => {
+      microtasks += 1;
+      if (microtasks <= 1_000) forward(task);
+    });
+
+    persistThreadRead('t-remote', 1_000, 1_000);
+    await new Promise((settle) => setTimeout(settle, 0));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(microtasks).toBeLessThan(50);
+    expect(writes.targets).toEqual([]);
+    vi.unstubAllGlobals();
+
+    setPageGrantsFromBootstrap(false);
+    await vi.waitFor(() => expect(writes.targets).toEqual(['t-remote']));
+    await new Promise((settle) => setTimeout(settle, 0));
+    expect(writes.targets).toEqual(['t-remote']);
+    await writes.settleAll();
   });
 });

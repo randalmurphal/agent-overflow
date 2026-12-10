@@ -37,6 +37,8 @@ import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './thre
 import { settleCatalogAnswers } from './catalogLoad.svelte';
 import { createStore } from '../utils/store.svelte';
 import { MARK_THREADS_READ_LIMIT } from '../generated/storeConstants';
+import { threadScopeGrant } from '../transport/entityScopes';
+import { pageGrantsKnown, pageGrantsKnownTracked, type EntityScopeGrant } from '../transport/scopes';
 
 type ThreadReadStatePatch = Partial<Pick<Thread, 'lastReadAt' | 'hasIncompleteTurn' | 'hasFailedTurn'>>;
 
@@ -118,6 +120,7 @@ function oneCurrentThreadPerAssistant(before: readonly Thread[], rows: readonly 
 // (currentThreadRow) drops the moved row from its answer.
 onThreadOwnershipChanged((id, previousBackend) => {
   forgetLocalReadMarker(id);
+  dropOwedRead(id);
   invalidateReplicaCatalog(previousBackend, 'threads');
   catalogWriter.changed(previousBackend);
 });
@@ -303,6 +306,7 @@ function removeThreadInternal(id: string, permanent: boolean): void {
     forgetThreadRowFrames(id);
     forgetThreadWorkerSummary(id);
     forgetMessageRevertForThread(id);
+    dropOwedRead(id);
   }
   clearProposedPlansForThread(id);
   clearActiveDiffReviewSourceForThread(id);
@@ -432,6 +436,117 @@ export function markThreadRead(id: string, lastReadAt: number, shownAt: number):
     .catch((err) => {
       console.error('Failed to mark thread read:', err);
     });
+}
+
+/**
+ * A read this client earned and owes the thread's computer
+ * (persistThreadRead), one per thread.
+ */
+interface OwedRead {
+  projectId: string | undefined;
+  /** The newest local marker earned; the claim markThreadRead holds is at it. */
+  readAt: number;
+  /** The newest time a pane held when it earned a read; the stamp never passes it. */
+  shownAt: number;
+  /** A read earned since the last write was sent. */
+  owed: boolean;
+  inFlight: boolean;
+  /** Ends the wait for a grant that has not answered. */
+  stopGrantWait: (() => void) | null;
+}
+
+const owedReads = store.collection(new Map<string, OwedRead>());
+store.onReset(() => {
+  for (const entry of owedReads.values()) entry.stopGrantWait?.();
+});
+
+/**
+ * Persist a read the pane earned (components/chat/ChatView.svelte), after
+ * it has patched the read locally.
+ *
+ * The queue is the thread's, not the pane's, so a read is never lost to
+ * the pane that earned it switching thread or closing. One write per
+ * thread is in flight at a time; reads earned meanwhile become one more
+ * write when it settles. A burst of settles on the active thread therefore
+ * sends at most two writes, and the pane needs no debounce. A read on a
+ * computer whose grant has not answered waits for the answer; a refused
+ * grant (a view-only device) keeps the read local. A read owed to a
+ * computer the thread moves away from, or one that is detached, is
+ * dropped (dropOwedRead), so it is never replayed to the new owner; so is
+ * one owed to a thread that is deleted.
+ */
+export function persistThreadRead(id: string, readAt: number, shownAt: number, projectId?: string): void {
+  let entry = owedReads.get(id);
+  if (!entry) {
+    entry = { projectId, readAt, shownAt, owed: true, inFlight: false, stopGrantWait: null };
+    owedReads.set(id, entry);
+  } else {
+    entry.projectId = projectId ?? entry.projectId;
+    entry.readAt = Math.max(entry.readAt, readAt);
+    entry.shownAt = Math.max(entry.shownAt, shownAt);
+    entry.owed = true;
+  }
+  sendOwedRead(id, entry);
+}
+
+// The thread moved to another computer, its computer was detached, or it
+// was deleted: what it owed goes with it, grant wait included.
+function dropOwedRead(id: string): void {
+  const entry = owedReads.get(id);
+  if (!entry) return;
+  entry.stopGrantWait?.();
+  owedReads.delete(id);
+}
+
+// Before the bootstrap manifest has spoken, every answer is a placeholder,
+// and read outside a reactive context it would never be revisited. The
+// grant wait passes `tracked`, so its effect re-runs when the manifest
+// answers; it and the send then agree, and the wait never re-arms itself.
+function owedReadGrant(id: string, entry: OwedRead, tracked = false): EntityScopeGrant {
+  const known = tracked ? pageGrantsKnownTracked() : pageGrantsKnown();
+  return known ? threadScopeGrant('threads:operate', id, entry.projectId) : 'pending';
+}
+
+function sendOwedRead(id: string, entry: OwedRead): void {
+  if (owedReads.get(id) !== entry || entry.inFlight || !entry.owed) return;
+  const grant = owedReadGrant(id, entry);
+  if (grant === 'refused') {
+    owedReads.delete(id);
+    return;
+  }
+  if (grant !== 'granted') {
+    waitForReadGrant(id, entry);
+    return;
+  }
+  entry.owed = false;
+  entry.inFlight = true;
+  void markThreadRead(id, entry.readAt, entry.shownAt).finally(() => {
+    entry.inFlight = false;
+    if (entry.owed) sendOwedRead(id, entry);
+    else if (owedReads.get(id) === entry) owedReads.delete(id);
+  });
+}
+
+// The grant answers through scope reactivity, so the wait is an effect
+// root that lives only until it does.
+function waitForReadGrant(id: string, entry: OwedRead): void {
+  if (entry.stopGrantWait) return;
+  const stop = $effect.root(() => {
+    $effect(() => {
+      const grant = owedReadGrant(id, entry, true);
+      if (grant === 'pending' || grant === 'unrouted') return;
+      queueMicrotask(() => {
+        if (entry.stopGrantWait !== release) return;
+        release();
+        sendOwedRead(id, entry);
+      });
+    });
+  });
+  const release = (): void => {
+    if (entry.stopGrantWait === release) entry.stopGrantWait = null;
+    stop();
+  };
+  entry.stopGrantWait = release;
 }
 
 /** The most threads one MarkThreadsRead call takes (store.MarkThreadsReadLimit). */
@@ -590,6 +705,7 @@ export function dropThreadsForDetachedBackend(ids: readonly string[]): void {
     dropLiveTodoUiPrefs(id);
     dropActivityRailUiPrefs(id);
     releaseThreadTerminalState(id);
+    dropOwedRead(id);
   }
   const gone = new Set(ids);
   const kept = threads.current.filter((t) => !gone.has(t.id));

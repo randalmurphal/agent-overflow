@@ -1,10 +1,8 @@
 package app
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"log"
 	"strings"
 	"testing"
 
@@ -13,10 +11,9 @@ import (
 	"agent-overflow/internal/store"
 )
 
-// Read state follows one rule: MarkThreadRead, MarkThreadsRead and a focus
-// stamp refuse the same threads (store.MarkThreadsReadNow's predicate), and
-// a provider session's native transfer, which governs execution, is not
-// one of them.
+// Read state follows one rule: MarkThreadRead and MarkThreadsRead refuse
+// the same threads (store.MarkThreadsReadNow's predicate), and a provider
+// session's native transfer, which governs execution, is not one of them.
 
 func outgoingTransfer(t *testing.T, app *App, threadID string, sessionRefs ...string) {
 	t.Helper()
@@ -70,33 +67,5 @@ func TestMarkThreadReadIgnoresAnotherThreadsNativeSessionTransfer(t *testing.T) 
 	// A thread mid-move is refused, by the batch's rule, as a typed refusal.
 	if err := app.MarkThreadRead(mover.ID); !errors.Is(err, store.ErrThreadReadRefused) {
 		t.Fatalf("MarkThreadRead(moving) = %v, want store.ErrThreadReadRefused", err)
-	}
-}
-
-// Focusing a thread this computer may not change is an expected outcome,
-// not a failure: the stamp is skipped without a log line. Serial: it
-// captures the global logger.
-func TestFocusingARefusedThreadLogsNothing(t *testing.T) {
-	var logs bytes.Buffer
-	previous := log.Writer()
-	log.SetOutput(&logs)
-	t.Cleanup(func() { log.SetOutput(previous) })
-
-	app := newTestAppWithStore(t)
-	moving := mustCreateBroadcastThread(t, app)
-	mustCompleteBroadcastTurn(t, app, moving.ID)
-	if _, _, err := app.store.MarkThreadUnread(moving.ID); err != nil {
-		t.Fatalf("MarkThreadUnread: %v", err)
-	}
-	outgoingTransfer(t, app, moving.ID)
-
-	app.markThreadFocused(moving.ID)
-	app.markThreadFocused("gone-thread")
-	app.waitMarkThreadReads()
-	if strings.Contains(logs.String(), "mark thread") {
-		t.Fatalf("focus on a refused thread logged:\n%s", logs.String())
-	}
-	if got, err := app.store.GetThread(moving.ID); err != nil || !threadUnread(got) {
-		t.Fatalf("moving thread after focus = %+v, %v; want it untouched", got, err)
 	}
 }

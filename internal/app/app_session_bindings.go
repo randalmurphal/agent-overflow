@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"log"
 	"time"
 
 	"agent-overflow/internal/chatmodel"
@@ -14,8 +13,7 @@ import (
 
 // markThreadReadTimeout bounds a read-state stamp's wait for the single
 // writer connection. It matches the busy_timeout PRAGMA on purpose: past
-// five seconds the writer isn't contended, it's wedged, and waiting
-// longer only parks a goroutine that shutdown then has to join.
+// five seconds the writer isn't contended, it's wedged.
 const markThreadReadTimeout = 5 * time.Second
 
 // beginThreadSend derives a send context from a.lifeCtx() and registers it so
@@ -221,31 +219,15 @@ func (a *App) InterruptTurn(threadID string, confirmedAgents []string) error {
 // SwitchThread returns the requested thread. Provider sessions are
 // started lazily on first send, not on focus.
 //
-// The read-state stamp runs OFF this RPC's critical path. It is a write,
-// so it queues for the store's single writer connection behind whatever
-// that connection is already doing — a retention sweep's delete batch, a
-// streaming flush, a checkpoint — and doing it first put the thread load
-// the UI is blocked on behind an unrelated write.
-//
-// Nothing downstream depends on the returned row carrying the new stamp.
-// The sidebar badge is the frontend's own state: ChatView patches
-// lastReadAt locally the moment the thread is focused and persists it
-// through the MarkThreadRead binding on a debounce, and it deliberately
-// re-enters that path when a row arrives carrying an OLDER lastReadAt
-// than it holds. So a returned row that predates the stamp is a state
-// the frontend already handles rather than a stale badge. The write
-// itself cannot lose a race either: MarkThreadReadNow never moves
-// last_read_at backward, so a late async stamp cannot revert a newer one
-// the user's own mark-read landed in the meantime.
+// Loading a thread acknowledges nothing: a pane restored at boot, behind
+// another app or unfocused loads its thread too. The frontend marks a
+// thread read through MarkThreadReadShown, never past the newest time the
+// pane held, once the person can see it (docs/decisions.md, "Sidebar,
+// threads, drafts").
 //
 //ao:scope threads:operate
 func (a *App) SwitchThread(threadID string) (store.Thread, error) {
-	thread, err := a.loadThreadForFocus(threadID)
-	if err != nil {
-		return store.Thread{}, err
-	}
-	a.markThreadFocused(threadID)
-	return thread, nil
+	return a.loadThreadForFocus(threadID)
 }
 
 // AutoResumeThread is a no-op retained for wire compatibility. Provider
@@ -258,52 +240,6 @@ func (a *App) SwitchThread(threadID string) (store.Thread, error) {
 //ao:scope threads:operate
 func (a *App) AutoResumeThread(threadID string) error {
 	return nil
-}
-
-// markThreadFocused stamps the thread's read-state in the background. Once
-// stopMarkThreadReads has begun it starts nothing.
-func (a *App) markThreadFocused(threadID string) {
-	a.markThreadRead.wg.Go(func() {
-		// Detached: shutdown joins the stamp (Step 3g) after it cancels the
-		// app context, and the write is bounded by its own timeout.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(a.lifeCtx()), markThreadReadTimeout)
-		defer cancel()
-		row, changed, flagRead, err := a.store.MarkThreadReadNow(ctx, threadID)
-		if errors.Is(err, store.ErrThreadReadRefused) {
-			// Focus on a thread this computer may not change (a holder, one
-			// mid-transfer or moved away) leaves its read state alone.
-			return
-		}
-		if err != nil {
-			// Nobody is waiting on this write, so a failure would
-			// otherwise be invisible: the sidebar keeps showing the
-			// frontend's optimistic read state and the next launch
-			// reverts to an unread badge with no explanation.
-			log.Printf("app: mark thread %s read: %v", threadID, err)
-			return
-		}
-		// Same broadcast the explicit MarkThreadRead binding makes: focus
-		// on one device clears the Completed pill on the others. A focus
-		// that found the marker already current changes nothing and stays
-		// off the wire, which is the common case.
-		// The frame waits on the life context, not the stamp's deadline: a
-		// slow announcement still reaches clients, and only shutdown, which
-		// cancels the life context before joining the stamps, drops it.
-		if changed {
-			a.threadAnnouncer().AnnounceWithin(a.lifeCtx(), a.emitEvent, triage.ThreadActionFull, row.ID)
-		}
-		if flagRead {
-			a.withdrawAttention(threadID)
-		}
-	})
-}
-
-// stopMarkThreadReads refuses new read-state stamps and waits out the
-// in-flight ones. Shutdown calls it before the store closes — each stamp
-// writes to SQLite, and markThreadReadTimeout caps how long that wait
-// can add to quit latency.
-func (a *App) stopMarkThreadReads() {
-	a.markThreadRead.wg.Close()
 }
 
 func (a *App) loadThreadForFocus(threadID string) (store.Thread, error) {

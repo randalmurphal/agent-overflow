@@ -1381,8 +1381,9 @@ export function createThreadSwitchLoad(
   }
 
   /**
-   * Focus bookkeeping, not a read: SwitchThread stamps the thread read
-   * and AutoResumeThread is a retained no-op, and both ride
+   * Focus bookkeeping, not a read: SwitchThread loads the thread
+   * (ChatView marks it read once the person can see it) and
+   * AutoResumeThread is a retained no-op, and both ride
    * `threads:operate`. A session without that grant opens threads all
    * day, so issuing them anyway would put a refusal (and, for the
    * first, a toast) on every open. The row the pane already holds
