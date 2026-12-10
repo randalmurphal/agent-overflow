@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"testing"
@@ -16,11 +17,12 @@ import (
 	"agent-overflow/internal/threadtools"
 )
 
-// replyRefusal calls thread_reply as threadID and returns the refusal's
-// code and text.
+// replyRefusal calls thread_reply as threadID through the tool entry the
+// agent's call reaches, and returns the refusal's code and text.
 func replyRefusal(t *testing.T, f *requestFixture, threadID, token string) (string, string) {
 	t.Helper()
-	_, err := f.adapter().Reply(t.Context(), f.targetIdentity(t, threadID), threadtools.ReplyCall{Token: token, Text: "the answer"})
+	args, _ := json.Marshal(map[string]string{"token": token, "text": "the answer"})
+	_, err := f.app.threadToolsServer().Call(t.Context(), f.targetIdentity(t, threadID), "thread_reply", args)
 	if err == nil {
 		t.Fatalf("reply with %s was accepted", token)
 	}
@@ -31,17 +33,25 @@ func replyRefusal(t *testing.T, f *requestFixture, threadID, token string) (stri
 // advisedAddress is the thread_id a refusal tells the caller to use.
 var advisedAddress = regexp.MustCompile(`Use thread_send with thread_id "([^"]+)"`)
 
-// sendAsAdvised performs the thread_send a refusal advised, as from, and
-// fails unless it is accepted.
-func sendAsAdvised(t *testing.T, f *requestFixture, from, refusal string) {
+// sendAsAdvised performs the thread_send a refusal advised, as from,
+// through the tool entry, and returns its error.
+func sendAsAdvised(t *testing.T, f *requestFixture, from, refusal string) error {
 	t.Helper()
 	match := advisedAddress.FindStringSubmatch(refusal)
 	if match == nil {
 		t.Fatalf("refusal %q advises no thread_send", refusal)
 	}
-	ack, err := f.adapter().Send(t.Context(), f.targetIdentity(t, from), threadtools.SendCall{ThreadID: match[1], Message: "the answer"})
-	if err != nil || ack.Token == "" {
-		t.Fatalf("the advised thread_send to %s: %+v, %v", match[1], ack, err)
+	args, _ := json.Marshal(map[string]string{"thread_id": match[1], "message": "the answer"})
+	_, err := f.app.threadToolsServer().Call(t.Context(), f.targetIdentity(t, from), "thread_send", args)
+	return err
+}
+
+// mustSendAsAdvised is sendAsAdvised that fails unless the send is
+// accepted.
+func mustSendAsAdvised(t *testing.T, f *requestFixture, from, refusal string) {
+	t.Helper()
+	if err := sendAsAdvised(t, f, from, refusal); err != nil {
+		t.Fatalf("the advised thread_send was refused: %v", err)
 	}
 }
 
@@ -83,7 +93,7 @@ func TestARefusedReplyToAnEndedRequestNamesTheRequester(t *testing.T) {
 			t.Errorf("%s: refusal = %s %q, want %q", state, code, message, want)
 		}
 		if state == store.ThreadReceiptErrored {
-			sendAsAdvised(t, f, worker.ID, message)
+			mustSendAsAdvised(t, f, worker.ID, message)
 		}
 	}
 }
@@ -114,7 +124,7 @@ func TestARefusedReplyNamesTheRequestingAssistantsCurrentThread(t *testing.T) {
 	if want := fmt.Sprintf("thread_id %q", successor.ID); !regexp.MustCompile(regexp.QuoteMeta(want)).MatchString(message) {
 		t.Fatalf("refusal = %q, want it to name %s", message, want)
 	}
-	sendAsAdvised(t, f, worker.ID, message)
+	mustSendAsAdvised(t, f, worker.ID, message)
 }
 
 // A paired computer's request names the requester with the computer_id
@@ -192,7 +202,7 @@ func TestAReplyWithTheCallersOwnTokenSaysToUseThreadSend(t *testing.T) {
 	if code != threadtools.CodeRequestNotYours || message != want {
 		t.Errorf("own token refusal = %s %q, want %q", code, message, want)
 	}
-	sendAsAdvised(t, f, f.caller.ID, message)
+	mustSendAsAdvised(t, f, f.caller.ID, message)
 
 	// A thread thread_send would no longer find is not named.
 	gone, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
@@ -245,4 +255,36 @@ func TestAReplyWithTheCallersOwnTokenSaysToUseThreadSend(t *testing.T) {
 			t.Errorf("own remote token refusal = %s %q, want %q", code, message, want)
 		}
 	}
+}
+
+// A refusal names only a thread the replying thread's own thread_send would
+// take: not an assistant's while assistants are off, and not an ask's copy
+// that another thread made.
+func TestARefusedReplyNamesNoThreadTheCallerCannotSendTo(t *testing.T) {
+	t.Parallel()
+	f := newAssistantFixture(t)
+	f.mockClaude(t, "noted")
+	f.assistantCaller(t)
+	worker, err := createTestThread(t, f.app, string(provider.Claude), t.TempDir(), "claude-opus-4-7", threadmode.ModeChat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyOfOther := store.Thread{ID: uuid.NewString(), ProjectID: worker.ProjectID, Title: "copy", Provider: worker.Provider,
+		Model: worker.Model, Mode: threadmode.ModeScratch, WorkspacePath: worker.WorkspacePath, RuntimeMode: worker.RuntimeMode,
+		CreatedAt: 1000, UpdatedAt: 1000}
+	if err := f.app.store.CreateThread(copyOfOther); err != nil {
+		t.Fatal(err)
+	}
+	const ended = "That request is interrupted and no longer takes a reply."
+	for name, requester := range map[string]string{"paused assistant": f.caller.ID, "another thread's ask copy": copyOfOther.ID} {
+		token := uuid.NewString()
+		acceptRequest(t, f.app, token, requester, store.ThreadRequestSend, worker.ID)
+		settleReceipt(t, f.app, token, store.ThreadReceiptInterrupted)
+		f.app.store.PauseAssistants(name == "paused assistant")
+		_, message := replyRefusal(t, f, worker.ID, token)
+		if message != ended {
+			t.Errorf("%s: refusal = %q, want %q; the advised send gives %v", name, message, ended, sendAsAdvised(t, f, worker.ID, message))
+		}
+	}
+	f.app.store.PauseAssistants(false)
 }

@@ -709,8 +709,8 @@ existing acceptance; a different second reply is refused with the
 reason. Unknown token: loud error. A token for a request the calling
 thread made itself is refused as `thread_request_not_yours`, wherever its
 receipt is. A refusal points at `thread_send` with the thread to reach,
-resolved as `thread_send` resolves it and with its computer only when this
-one holds a pairing with it: for a request that settled `errored` or
+only when the calling thread's own `thread_send` would resolve it, and
+with its computer only when this one holds a pairing with it: for a request that settled `errored` or
 `interrupted`, the requester (never from an ask's hidden copy), and for
 the caller's own token, that request's thread. A
 reply is stored where the responder runs, so it succeeds even when the
