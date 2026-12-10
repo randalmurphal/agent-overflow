@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/editor"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestGetProviderStatusesUsesConfiguredBinaryPaths(t *testing.T) {
@@ -279,15 +279,10 @@ func TestStartSessionUsesConfiguredClaudeBinaryPath(t *testing.T) {
 		}
 	}()
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, err := os.Stat(markerPath); err == nil {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-
-	t.Fatalf("configured Claude binary was not executed; marker %s was never created", markerPath)
+	waitfor.Until(t, "the configured Claude binary to create its marker "+markerPath, func() bool {
+		_, err := os.Stat(markerPath)
+		return err == nil
+	})
 }
 
 func createMockBinary(t *testing.T, version string) string {

@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
 
@@ -32,6 +33,8 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	// the per-thread action lock before taking/closing the session.
 	startEntered := make(chan struct{})
 	releaseStart := make(chan struct{})
+	openStart := sync.OnceFunc(func() { close(releaseStart) })
+	t.Cleanup(openStart) // a failed wait still releases the start
 	closeEntered := make(chan struct{}, 1)
 
 	app.setStartSessionFn(func(id string) error {
@@ -56,13 +59,14 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 		stopDone <- app.StopSession(thread.ID)
 	}()
 
+	waitForThreadLockRefs(t, app.threadLocks(), thread.ID, 2)
 	select {
 	case <-closeEntered:
 		t.Fatal("StopSession entered teardown while startSessionTakingLock held the thread action lock")
-	case <-time.After(80 * time.Millisecond):
+	default:
 	}
 
-	close(releaseStart)
+	openStart()
 	if err := <-startDone; err != nil {
 		t.Fatalf("startSessionTakingLock: %v", err)
 	}
@@ -83,6 +87,8 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "tok-2"})
 	stopEntered := make(chan struct{})
 	releaseStop := make(chan struct{})
+	openStop := sync.OnceFunc(func() { close(releaseStop) })
+	t.Cleanup(openStop) // a failed wait still releases the stop
 	secondStartEntered := make(chan struct{}, 1)
 
 	app.closeProviderSessionFn = func(string) error {
@@ -105,13 +111,14 @@ func TestStopSessionSerializesWithSessionStart(t *testing.T) {
 		startDone <- app.startSessionTakingLock(context.Background(), thread.ID)
 	}()
 
+	waitForThreadLockRefs(t, app.threadLocks(), thread.ID, 2)
 	select {
 	case <-secondStartEntered:
 		t.Fatal("startSessionTakingLock started while StopSession held the thread action lock")
-	case <-time.After(80 * time.Millisecond):
+	default:
 	}
 
-	close(releaseStop)
+	openStop()
 	if err := <-stopDone; err != nil {
 		t.Fatalf("second StopSession: %v", err)
 	}
@@ -181,6 +188,8 @@ func TestWorkflowTakeoverRestartHoldsActionLockAcrossStopAndStart(t *testing.T) 
 		rivalEntered   = make(chan struct{}, 1)
 		restartApplied = false
 	)
+	openStop := sync.OnceFunc(func() { close(releaseStop) })
+	t.Cleanup(openStop) // a failed wait still releases the takeover
 	record := func(event string) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -219,13 +228,14 @@ func TestWorkflowTakeoverRestartHoldsActionLockAcrossStopAndStart(t *testing.T) 
 		rivalDone <- app.StopSession(thread.ID)
 	}()
 
+	waitForThreadLockRefs(t, app.threadLocks(), thread.ID, 2)
 	select {
 	case <-rivalEntered:
 		t.Fatal("concurrent StopSession interleaved during takeover restart")
-	case <-time.After(80 * time.Millisecond):
+	default:
 	}
 
-	close(releaseStop)
+	openStop()
 	if err := <-takeoverDone; err != nil {
 		t.Fatalf("RegisterTakeover: %v", err)
 	}
@@ -331,16 +341,7 @@ exec sleep 60
 	case <-time.After(5 * time.Second):
 		t.Fatal("SendMessageWithOptions never reached placement stage")
 	}
-	// Wait until sendToProvider has registered the active send (after SQLite
-	// persistence finishes) and entered the blocking stdin write.
-	sendDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(sendDeadline) && !app.hasActiveSend(thread.ID) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !app.hasActiveSend(thread.ID) {
-		t.Fatal("SendMessageWithOptions never entered active provider send")
-	}
-	time.Sleep(80 * time.Millisecond)
+	waitForBlockedStdinSend(t, app, thread.ID)
 
 	stopDone := make(chan error, 1)
 	go func() {
@@ -406,27 +407,22 @@ exit 0
 
 	// Wait until init persisted SessionRef so auto-reconnect WOULD fire on any
 	// unexpected session death.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "init to persist the resumable SessionRef", func() bool {
 		stored, getErr := app.store.GetThread(thread.ID)
-		if getErr == nil && stored.SessionRef == "resumable-claude-session" {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	stored, err := app.store.GetThread(thread.ID)
-	if err != nil || stored.SessionRef != "resumable-claude-session" {
-		t.Fatalf("stored SessionRef = %q (err=%v), want resumable-claude-session", stored.SessionRef, err)
-	}
+		return getErr == nil && stored.SessionRef == "resumable-claude-session"
+	})
 
-	// Hold the thread action lock with NO active Send for 180ms while StopSession waits.
-	unlock := app.threadLocks().Lock(thread.ID)
+	// Hold the thread action lock with NO active Send until StopSession
+	// waits on it: by then it has decided, with no send to cancel, not to
+	// close anything before it holds the lock.
+	unlock := sync.OnceFunc(app.threadLocks().Lock(thread.ID))
+	t.Cleanup(unlock) // a failed wait still lets StopSession and the fixture finish
 	stopDone := make(chan error, 1)
 	go func() {
 		stopDone <- app.StopSession(thread.ID)
 	}()
 
-	time.Sleep(180 * time.Millisecond)
+	waitForThreadLockRefs(t, app.threadLocks(), thread.ID, 2)
 	select {
 	case err := <-stopDone:
 		unlock()
@@ -450,8 +446,13 @@ exit 0
 		t.Fatal("StopSession did not finish after unrelated lock released")
 	}
 
-	// Give any spurious async auto-reconnect goroutine a chance to run if it had been triggered.
-	time.Sleep(150 * time.Millisecond)
+	// The close handled the session's last events, so a death it reported
+	// has already handed its auto-reconnect to flushDispatch.wg; join it.
+	joinCtx, cancelJoin := context.WithTimeout(t.Context(), waitfor.Budget(t))
+	defer cancelJoin()
+	if err := app.flushDispatch.wg.WaitContext(joinCtx); err != nil {
+		t.Fatalf("join the session's death work: %v", err)
+	}
 
 	if _, active := app.sessionManager().get(thread.ID); active {
 		t.Fatal("spurious auto-reconnect respawned session after StopSession")
@@ -575,16 +576,7 @@ time.sleep(60)
 	case <-time.After(5 * time.Second):
 		t.Fatal("SendMessageWithOptions on pooled Codex never reached placement stage")
 	}
-	// Wait until sendToProvider has registered the active send (after SQLite
-	// persistence finishes) and entered the blocking stdin write.
-	sendDeadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(sendDeadline) && !app.hasActiveSend(threadA.ID) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !app.hasActiveSend(threadA.ID) {
-		t.Fatal("SendMessageWithOptions on pooled Codex never entered active provider send")
-	}
-	time.Sleep(80 * time.Millisecond)
+	waitForBlockedStdinSend(t, app, threadA.ID)
 
 	stopDone := make(chan error, 1)
 	go func() {
@@ -614,16 +606,10 @@ time.sleep(60)
 	}
 
 	// Sibling thread B must observe the wedged pooled process death and unregister cleanly.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, active := app.sessionManager().get(threadB.ID); !active {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if _, active := app.sessionManager().get(threadB.ID); active {
-		t.Fatal("sibling thread B remained stuck registered after pooled Codex process wedged and was aborted")
-	}
+	waitfor.Until(t, "sibling thread B to unregister after the pooled Codex process was aborted", func() bool {
+		_, active := app.sessionManager().get(threadB.ID)
+		return !active
+	})
 
 	// Thread A was intentionally stopped (no provider:session_died for A),
 	// while sibling Thread B DID observe provider:session_died on the wedged Conn.
@@ -679,13 +665,9 @@ exec sleep 60
 	}()
 
 	// Wait until InterruptTurn entered the tracked provider op (holding threadLocks).
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) && !app.hasActiveSend(thread.ID) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if !app.hasActiveSend(thread.ID) {
-		t.Fatal("InterruptTurn never entered tracked provider op")
-	}
+	waitfor.Until(t, "InterruptTurn to enter its tracked provider op", func() bool {
+		return app.hasActiveSend(thread.ID)
+	})
 
 	stopDone := make(chan error, 1)
 	go func() {
@@ -784,16 +766,10 @@ for raw in sys.stdin:
 	}()
 
 	// Wait until the mock Codex server has received the COMPLETE turn/start frame.
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if _, statErr := os.Stat(frameReceived); statErr == nil {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	if _, statErr := os.Stat(frameReceived); statErr != nil {
-		t.Fatal("mock Codex never received complete turn/start frame")
-	}
+	waitfor.Until(t, "mock Codex to receive the complete turn/start frame", func() bool {
+		_, statErr := os.Stat(frameReceived)
+		return statErr == nil
+	})
 
 	stopDone := make(chan error, 1)
 	go func() {
@@ -919,4 +895,14 @@ func TestCancelledTakeoverWaitDoesNotPreventRetryRestart(t *testing.T) {
 	if got, active := app.sessionManager().get(thread.ID); !active || got.Token != "schema-less" {
 		t.Fatalf("post-retry session = (%+v, %v), want schema-less active", got, active)
 	}
+}
+
+// waitForBlockedStdinSend waits until threadID's send is registered as active
+// and its goroutine is parked in the provider's stdin write on a full pipe.
+func waitForBlockedStdinSend(t *testing.T, app *App, threadID string) {
+	t.Helper()
+	waitfor.Until(t, "the send to register and block in its stdin write", func() bool {
+		return app.hasActiveSend(threadID) &&
+			goroutineParked("[IO wait", "(*Process).WriteLineCtx(", "(*App).SendMessageWithOptions(", "app."+t.Name()+".func")
+	})
 }

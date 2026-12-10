@@ -3,6 +3,7 @@ package git
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"agent-overflow/internal/testutil"
@@ -134,5 +135,28 @@ func writeDispositionFixture(t *testing.T, root, name, content string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(root, name), []byte(content), 0o644); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A linked worktree whose add has not finished holds git's placeholder
+// HEAD, which rev-parse prints as the null object id; HeadSHA refuses it.
+func TestHeadSHARefusesTheCheckoutPlaceholder(t *testing.T) {
+	t.Parallel()
+	repo := initGitRepo(t)
+	worktree := filepath.Join(t.TempDir(), "wt")
+	testutil.RunGit(t, repo, "worktree", "add", "-q", "-b", "placeholder", worktree)
+	core := NewCore()
+	if _, err := core.HeadSHA(worktree); err != nil {
+		t.Fatalf("HeadSHA of the finished worktree: %v", err)
+	}
+	admin := gitOutput(t, worktree, "rev-parse", "--absolute-git-dir")
+	if err := os.WriteFile(filepath.Join(admin, "HEAD"), []byte(strings.Repeat("0", 40)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if printed := gitOutput(t, worktree, "rev-parse", "HEAD"); printed != strings.Repeat("0", 40) {
+		t.Fatalf("rev-parse HEAD of the placeholder = %q; the fixture no longer reaches git's placeholder", printed)
+	}
+	if sha, err := core.HeadSHA(worktree); err == nil {
+		t.Fatalf("HeadSHA of the placeholder = %q, want an error", sha)
 	}
 }

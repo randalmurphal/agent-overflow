@@ -39,6 +39,7 @@ import (
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const providerSmokeWorktreeBudget = 5 * time.Minute
@@ -115,27 +116,28 @@ func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 	}
 	waitRow := func(t *testing.T, what string, want func(store.Thread) bool) store.Thread {
 		t.Helper()
-		deadline := time.Now().Add(15 * time.Second)
-		for {
-			row, err := app.store.GetThread(thread.ID)
-			if err != nil {
+		var row store.Thread
+		defer func() {
+			if !t.Failed() {
+				return
+			}
+			if items, listErr := app.store.ListItems(thread.ID); listErr == nil {
+				for _, item := range items {
+					t.Logf("DIAGNOSTICS item: id=%s turn=%d idx=%d kind=%s status=%s summary=%s meta=%s",
+						item.ID, item.TurnIndex, item.ItemIndex, item.Kind, item.Status, item.Summary, item.Meta)
+				}
+			}
+			t.Logf("WORKTREE FOLLOW FAILED: %s; row workspace=%q worktree=%q branch=%q",
+				what, row.WorkspacePath, row.WorktreePath, row.Branch)
+		}()
+		waitfor.Within(t, 15*time.Second, "WORKTREE FOLLOW: "+what, func() bool {
+			var err error
+			if row, err = app.store.GetThread(thread.ID); err != nil {
 				t.Fatal(err)
 			}
-			if want(row) {
-				return row
-			}
-			if time.Now().After(deadline) {
-				if items, listErr := app.store.ListItems(thread.ID); listErr == nil {
-					for _, item := range items {
-						t.Logf("DIAGNOSTICS item: id=%s turn=%d idx=%d kind=%s status=%s summary=%s meta=%s",
-							item.ID, item.TurnIndex, item.ItemIndex, item.Kind, item.Status, item.Summary, item.Meta)
-					}
-				}
-				t.Fatalf("WORKTREE FOLLOW FAILED: %s; row workspace=%q worktree=%q branch=%q",
-					what, row.WorkspacePath, row.WorktreePath, row.Branch)
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
+			return want(row)
+		})
+		return row
 	}
 
 	// Turn 1: the CLI cuts and enters its worktree. The row must follow while
@@ -213,29 +215,34 @@ func TestProviderSmokeClaudeWorktreeFollow(t *testing.T) {
 
 	// The sibling is stopped, moved to the root and told; the exiting
 	// thread keeps the session that moved itself and is told nothing.
-	deadline := time.Now().Add(15 * time.Second)
-	for {
-		row, err := app.store.GetThread(sibling.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, present := app.sessionManager().get(sibling.ID)
-		notices := warningNotices(t, app.store, sibling.ID)
-		if samePath(row.WorkspacePath, workspace) && row.WorktreePath == "" && row.Branch == "main" && !present && len(notices) > 0 {
-			t.Logf("worktree follow: sibling moved to the root, session stopped; notices %q", notices)
-			if len(notices) != 1 || !strings.Contains(notices[0], "session was stopped") {
-				t.Errorf("WORKTREE FOLLOW FAILED: sibling notices = %q, want one saying its session was stopped", notices)
+	var (
+		siblingRow store.Thread
+		present    bool
+		notices    []string
+	)
+	func() {
+		defer func() {
+			if t.Failed() {
+				t.Logf("WORKTREE FOLLOW FAILED: sibling row workspace=%q worktree=%q branch=%q session present=%v notices=%q",
+					siblingRow.WorkspacePath, siblingRow.WorktreePath, siblingRow.Branch, present, notices)
 			}
-			if !strings.Contains(notices[0], "was removed by Claude in another thread") {
-				t.Errorf("WORKTREE FOLLOW FAILED: sibling notice does not say Claude removed the worktree: %q", notices[0])
+		}()
+		waitfor.Within(t, 15*time.Second, "WORKTREE FOLLOW: the sibling stopped, moved to the root and told", func() bool {
+			var err error
+			if siblingRow, err = app.store.GetThread(sibling.ID); err != nil {
+				t.Fatal(err)
 			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("WORKTREE FOLLOW FAILED: sibling row workspace=%q worktree=%q branch=%q session present=%v notices=%q",
-				row.WorkspacePath, row.WorktreePath, row.Branch, present, notices)
-		}
-		time.Sleep(100 * time.Millisecond)
+			_, present = app.sessionManager().get(sibling.ID)
+			notices = warningNotices(t, app.store, sibling.ID)
+			return samePath(siblingRow.WorkspacePath, workspace) && siblingRow.WorktreePath == "" && siblingRow.Branch == "main" && !present && len(notices) > 0
+		})
+	}()
+	t.Logf("worktree follow: sibling moved to the root, session stopped; notices %q", notices)
+	if len(notices) != 1 || !strings.Contains(notices[0], "session was stopped") {
+		t.Errorf("WORKTREE FOLLOW FAILED: sibling notices = %q, want one saying its session was stopped", notices)
+	}
+	if !strings.Contains(notices[0], "was removed by Claude in another thread") {
+		t.Errorf("WORKTREE FOLLOW FAILED: sibling notice does not say Claude removed the worktree: %q", notices[0])
 	}
 	if after, ok := app.sessionManager().get(thread.ID); !ok || after.Token != live.Token {
 		t.Errorf("WORKTREE FOLLOW FAILED: ExitWorktree stopped or replaced the exiting thread's session (before=%q after=%q present=%v)", live.Token, after.Token, ok)

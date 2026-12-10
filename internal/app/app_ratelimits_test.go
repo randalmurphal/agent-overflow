@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/providerlifecycleapp"
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 func TestMergeRateLimitsSnapshotKeepsAccountAndDynamicBuckets(t *testing.T) {
@@ -219,8 +220,8 @@ func TestSessionEventHandlerTurnCompleteRecordsActivityWithoutProbing(t *testing
 	if app.providerLifecycleService().TurnCompletedSince(string(provider.Codex), mark) {
 		t.Fatalf("Claude turn-complete recorded Codex activity")
 	}
-	// Give any incorrectly-fired probe goroutine a moment to make an HTTP
-	// call before asserting silence.
+	// Negative window: a regressed probe would run on a goroutine of its
+	// own that signals nothing, so it is given real time to reach the server.
 	time.Sleep(50 * time.Millisecond)
 	if hits.Load() != 0 {
 		t.Fatalf("turn-complete sent %d usage request(s), want 0 — polling belongs to the ticker", hits.Load())
@@ -238,9 +239,19 @@ func TestStartRateLimitProbeLoop_PollsOnlyAfterTurnActivity(t *testing.T) {
 
 	probes := atomic.Int32{}
 	probed := make(chan struct{}, 16)
+	// ticks counts the loop's activity checks. The loop checks and then
+	// probes on one goroutine, so once the count passes n+1, the tick that
+	// made check n has finished deciding whether to probe.
+	var ticks atomic.Int32
+	ticksPass := func(n int32, what string) {
+		t.Helper()
+		target := ticks.Load() + n + 1
+		waitfor.Until(t, what, func() bool { return ticks.Load() >= target })
+	}
 	app.providerLifecycleService().StartProbeLoop(providerlifecycleapp.ProbeLoop{
 		Interval: 5 * time.Millisecond,
 		TurnCompletedSince: func(mark time.Time) bool {
+			ticks.Add(1)
 			return app.providerLifecycleService().TurnCompletedSince(testProvider, mark)
 		},
 		Probe: func() {
@@ -253,7 +264,7 @@ func TestStartRateLimitProbeLoop_PollsOnlyAfterTurnActivity(t *testing.T) {
 	})
 
 	// Idle boot: ticks pass, nothing polls.
-	time.Sleep(40 * time.Millisecond)
+	ticksPass(3, "idle ticks")
 	if got := probes.Load(); got != 0 {
 		t.Fatalf("probes before any turn activity = %d, want 0", got)
 	}
@@ -265,7 +276,7 @@ func TestStartRateLimitProbeLoop_PollsOnlyAfterTurnActivity(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("no poll after turn activity")
 	}
-	time.Sleep(40 * time.Millisecond)
+	ticksPass(3, "ticks after the poll")
 	if got := probes.Load(); got != 1 {
 		t.Fatalf("probes after one turn = %d, want 1 — the mark must advance past consumed activity", got)
 	}

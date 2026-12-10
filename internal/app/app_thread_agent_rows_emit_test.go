@@ -3,12 +3,14 @@ package app
 import (
 	"encoding/json"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -135,24 +137,35 @@ func TestForgetThreadAgentActivityCancelsPendingThrottleTimer(t *testing.T) {
 	app.forgetThreadAgentActivity(threadID)
 
 	// Also prove that a timer callback already waiting on e.mu when forget
-	// clears the slot neither recreates lastActivity nor starts a drain.
+	// clears the slot neither recreates lastActivity nor starts a drain. The
+	// timer is armed an hour out, so it cannot fire before the test holds
+	// e.mu, and then fired while the test holds it.
 	e.mu.Lock()
-	e.lastActivity[threadID] = time.Now().Add(-threadAgentActivityEvery + 10*time.Millisecond)
+	e.lastActivity[threadID] = time.Now().Add(time.Hour)
 	app.frameThreadAgentProgressLocked(threadID)
 
 	e.mu.Lock()
-	time.Sleep(35 * time.Millisecond) // callback is now blocked on e.mu
-	if timer := e.activityTimers[threadID]; timer != nil {
-		timer.Stop()
-		delete(e.activityTimers, threadID)
+	unlock := sync.OnceFunc(e.mu.Unlock)
+	defer unlock() // a failed wait releases e.mu before the fixture's cleanup takes it
+	timer := e.activityTimers[threadID]
+	if timer == nil {
+		t.Fatal("expected the hour-long progress timer to be registered")
 	}
+	timer.Reset(0)
+	const progressCallback = "(*App).frameThreadAgentProgressLocked.func1("
+	waitfor.Until(t, "the progress timer's callback to block on e.mu", func() bool {
+		return goroutineParked("", progressCallback, "sync.(*Mutex).Lock")
+	})
+	timer.Stop()
+	delete(e.activityTimers, threadID)
 	delete(e.activity, threadID)
 	delete(e.lastActivity, threadID)
 	delete(e.lastCall, threadID)
-	e.mu.Unlock()
+	unlock()
 
-	// Let the blocked callback acquire e.mu and exit cleanly.
-	time.Sleep(25 * time.Millisecond)
+	waitfor.Until(t, "the blocked callback to take e.mu and return", func() bool {
+		return !goroutineParked("", progressCallback)
+	})
 
 	e.mu.Lock()
 	if _, leaked := e.lastActivity[threadID]; leaked {

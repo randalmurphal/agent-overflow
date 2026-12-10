@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/worktreesetup"
 
 	"github.com/google/uuid"
@@ -132,19 +133,13 @@ func newWorktreeSetupTestApp(t *testing.T, config *worktreesetup.Config) (*App, 
 
 func waitForSetupState(t *testing.T, app *App, threadID, want string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	waitfor.Until(t, "worktree setup state "+want, func() bool {
 		got, err := app.store.GetThread(threadID)
 		if err != nil {
 			t.Fatalf("GetThread: %v", err)
 		}
-		if got.WorktreeSetupState == want {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	got, _ := app.store.GetThread(threadID)
-	t.Fatalf("worktree setup state = %q, want %q", got.WorktreeSetupState, want)
+		return got.WorktreeSetupState == want
+	})
 }
 
 func joinSetupRun(t *testing.T, app *App, threadID string) {

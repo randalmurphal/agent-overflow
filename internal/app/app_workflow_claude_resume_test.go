@@ -44,14 +44,17 @@ type workflowResumeFixture struct {
 	phase    def.Phase
 	stdinLog string
 	pidFile  string
+	// goroutines are the fixture's test's, the proofs it starts included.
+	goroutines testGoroutines
 }
 
 func newWorkflowResumeFixture(t *testing.T) *workflowResumeFixture {
 	t.Helper()
+	goroutines := ownGoroutines(t)
 	app, _ := setupE2EApp(t)
 	project := testutil.EnsureProject(t, app.store, t.TempDir())
 	f := &workflowResumeFixture{
-		t: t, app: app, project: project, itemID: "resume-item",
+		t: t, app: app, project: project, itemID: "resume-item", goroutines: goroutines,
 		stdinLog: filepath.Join(t.TempDir(), "stdin.log"),
 		pidFile:  filepath.Join(t.TempDir(), "pid"),
 		phase: def.Phase{

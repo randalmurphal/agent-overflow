@@ -23,6 +23,7 @@ import (
 	"agent-overflow/internal/providerdiscoveryapp"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"github.com/google/uuid"
 )
@@ -200,22 +201,16 @@ func testConversationTransfer(t *testing.T, kind string, fork, initiallyUnavaila
 	}
 	cancel() // The phone can now disconnect; jobs use each host's lifetime.
 	if initiallyUnavailable {
-		deadline := time.Now().Add(testutil.WaitBudget(t))
-		for {
-			pending, err := destination.store.GetThreadTransfer(operation)
-			if err != nil {
+		var refused store.ThreadTransfer
+		waitfor.Until(t, "the destination account refusal to be reported", func() bool {
+			var err error
+			if refused, err = destination.store.GetThreadTransfer(operation); err != nil {
 				t.Fatal(err)
 			}
-			if pending.Error != "" {
-				if pending.Phase != "preparing" || !strings.Contains(pending.Error, "Sign in") {
-					t.Fatal("unexpected refusal", pending.Phase, pending.Error)
-				}
-				break
-			}
-			if time.Now().After(deadline) {
-				t.Fatal("destination account refusal was never reported")
-			}
-			time.Sleep(20 * time.Millisecond)
+			return refused.Error != ""
+		})
+		if refused.Phase != "preparing" || !strings.Contains(refused.Error, "Sign in") {
+			t.Fatal("unexpected refusal", refused.Phase, refused.Error)
 		}
 		pending, err := source.store.GetThreadTransfer(operation)
 		if err != nil || pending.Phase != "preparing" {
@@ -425,22 +420,17 @@ func awaitTransferComplete(t *testing.T, outgoing, incoming *App, id string, rec
 
 func awaitTransferPhase(t *testing.T, a *App, id, phase string, recovering ...bool) store.ThreadTransfer {
 	t.Helper()
-	deadline := time.Now().Add(testutil.WaitBudget(t))
-	for time.Now().Before(deadline) {
-		row, err := a.store.GetThreadTransfer(id)
-		if err != nil {
+	var row store.ThreadTransfer
+	waitfor.Until(t, "transfer "+id+" to reach "+phase, func() bool {
+		var err error
+		if row, err = a.store.GetThreadTransfer(id); err != nil {
 			t.Fatal(err)
 		}
-		if row.Phase == phase {
-			return row
-		}
-		if row.Error != "" && (len(recovering) == 0 || !recovering[0]) {
+		if row.Error != "" && row.Phase != phase && (len(recovering) == 0 || !recovering[0]) {
 			t.Fatalf("transfer %s (%s): %s", row.Direction, row.Phase, row.Error)
 		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	row, _ := a.store.GetThreadTransfer(id)
-	t.Fatalf("timed out awaiting %s: %+v", phase, row)
+		return row.Phase == phase
+	})
 	return row
 }
 

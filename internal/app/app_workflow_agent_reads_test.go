@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -480,13 +481,17 @@ func TestWorkflowAgentInspectAndNarrativeAreRowConfined(t *testing.T) {
 // ring through the SAME listener a wake does (`afterWorkflowEngineEvent`), so
 // what these drive is the wiring, not a private test entry point.
 
-type watchHarness struct{ app *App }
+type watchHarness struct {
+	app        *App
+	goroutines testGoroutines
+}
 
 func newWatchHarness(t *testing.T) *watchHarness {
 	t.Helper()
+	goroutines := ownGoroutines(t)
 	app, _ := setupE2EApp(t)
 	app.configDir = t.TempDir()
-	return &watchHarness{app: app}
+	return &watchHarness{app: app, goroutines: goroutines}
 }
 
 // scope is a phase session holding `introspect`, which is what a supervising
@@ -591,12 +596,14 @@ func TestWorkflowAgentWatchRunBlocksUntilTheRunMoves(t *testing.T) {
 		answered <- result
 	}()
 	// The watcher is parked; the transition is what releases it.
-	time.Sleep(20 * time.Millisecond)
-	select {
-	case result := <-answered:
-		t.Fatalf("watch answered before anything happened: %#v", result)
-	default:
-	}
+	waitfor.Until(t, "the watch to park", func() bool {
+		select {
+		case result := <-answered:
+			t.Fatalf("watch answered before anything happened: %#v", result)
+		default:
+		}
+		return h.watchesParked(t) > 0
+	})
 	h.move(t, item.ID, "survey", 2, engine.StateRunning, engine.StateNeedsHuman, engine.ReasonStuck)
 
 	select {
@@ -898,13 +905,20 @@ func TestWorkflowAgentWatchRunReturnsWhenTheCallerHangsUp(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	time.Sleep(20 * time.Millisecond)
+	waitfor.Until(t, "the watch to park", func() bool { return h.watchesParked(t) > 0 })
 	cancel()
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("a cancelled watch kept blocking")
 	}
+}
+
+// watchesParked counts this test's workflow watches parked in their wait
+// for a transition.
+func (h *watchHarness) watchesParked(t *testing.T) int {
+	t.Helper()
+	return h.goroutines.in(t, "workflowapp.(*Service).WatchRun", "runtime.selectgo")
 }
 
 // The same row-level rule every read verb takes: a phase session with no read

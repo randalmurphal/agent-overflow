@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -215,6 +216,7 @@ func storeAutoVacuum(t *testing.T, app *App) store.AutoVacuumMode {
 // on the activation gate, and converts once the gate opens.
 func TestDeferredConversionWaitsForActivation(t *testing.T) {
 	t.Parallel()
+	goroutines := ownGoroutines(t)
 	app := retentionTestApp(t)
 	useLegacyStore(t, app)
 	app.maintenance.chunkPause = time.Millisecond
@@ -224,7 +226,12 @@ func TestDeferredConversionWaitsForActivation(t *testing.T) {
 
 	releaseFirstReads(app)
 	app.startDeferredMigrations()
-	time.Sleep(300 * time.Millisecond)
+	// The conversion either parks at the activation gate or, without one,
+	// converts or finishes the phase.
+	waitfor.Until(t, "the conversion to park at the activation gate", func() bool {
+		return goroutines.in(t, "WaitForActivation", "(*App).storeFileSwapWait.func", "runtime.selectgo") > 0 ||
+			storeAutoVacuum(t, app) != store.AutoVacuumNone || !deferredMigrationsPending(t, app)
+	})
 	if mode := storeAutoVacuum(t, app); mode != store.AutoVacuumNone {
 		t.Fatalf("a parked backend converted its database (auto_vacuum = %v)", mode)
 	}
@@ -252,10 +259,18 @@ func TestDeferredConversionWaitStopsOnQuit(t *testing.T) {
 	app.maintenance.chunkPause = time.Millisecond
 	app.maintenance.convertPoll = time.Millisecond
 	app.maintenance.quietWindow = time.Hour
+	// The wait reads the clock once as it is made and once per sample.
+	var clockReads atomic.Int32
+	app.retentionNowFn = func() time.Time {
+		clockReads.Add(1)
+		return time.Now()
+	}
 
 	releaseFirstReads(app)
 	app.startDeferredMigrations()
-	time.Sleep(100 * time.Millisecond)
+	waitfor.Until(t, "the conversion to sample in its quiet-window wait", func() bool {
+		return clockReads.Load() >= 2
+	})
 	stopped := time.Now()
 	app.stopDeferredMigrations()
 	if elapsed := time.Since(stopped); elapsed > 5*time.Second {

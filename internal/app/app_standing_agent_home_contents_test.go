@@ -24,6 +24,7 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -235,8 +236,7 @@ func codexStarted(app *App, threadID, logPath string) startSession {
 			t.Fatalf("StartSession: %v", err)
 		}
 		var started *startedSession
-		deadline := time.Now().Add(5 * time.Second)
-		for started == nil {
+		waitfor.Until(t, "a thread/start or thread/resume to reach the mock", func() bool {
 			raw, _ := os.ReadFile(logPath)
 			for _, line := range strings.Split(string(raw), "\n") {
 				var request struct {
@@ -272,13 +272,8 @@ func codexStarted(app *App, threadID, logPath string) startSession {
 					}
 				}
 			}
-			if started == nil && time.Now().After(deadline) {
-				t.Fatal("no thread/start or thread/resume reached the mock")
-			}
-			if started == nil {
-				time.Sleep(10 * time.Millisecond)
-			}
-		}
+			return started != nil
+		})
 		// A turn carries the folders it may write.
 		if _, err := app.SendMessageWithOptions(context.Background(), threadID, "hello", pageSendOptions(uuid.NewString())); err != nil {
 			t.Fatalf("SendMessage: %v", err)
@@ -306,8 +301,8 @@ func codexWritesTheWorkspace(t *testing.T, app *App, thread store.Thread) {
 // returns the writable roots of its sandbox policy.
 func codexTurnWritableRoots(t *testing.T, logPath string) []string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var roots []string
+	waitfor.Until(t, "a turn/start to reach the mock", func() bool {
 		raw, _ := os.ReadFile(logPath)
 		for _, line := range strings.Split(string(raw), "\n") {
 			var request struct {
@@ -319,14 +314,13 @@ func codexTurnWritableRoots(t *testing.T, logPath string) []string {
 				} `json:"params"`
 			}
 			if json.Unmarshal([]byte(line), &request) == nil && request.Method == "turn/start" {
-				return request.Params.SandboxPolicy.WritableRoots
+				roots = request.Params.SandboxPolicy.WritableRoots
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("no turn/start reached the mock")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
+	return roots
 }
 
 // memoryHookSession is the provider session the tests' hook runs record

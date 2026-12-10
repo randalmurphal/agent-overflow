@@ -45,6 +45,7 @@ func (f *fixture) restart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	boundDashboards(t, svc)
 	svc.makeProvider = old.makeProvider
 	t.Cleanup(svc.Stop)
 	f.svc = svc

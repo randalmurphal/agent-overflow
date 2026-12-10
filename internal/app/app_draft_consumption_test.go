@@ -156,7 +156,7 @@ func TestQueueDispatchPreservesDraftWrittenAfterAdmission(t *testing.T) {
 	}
 	sess := installSteerTestSession(t, app, thread, "ok")
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Codex), Token: "test", Codex: sess})
-	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(app, threadID, items) })
+	app.triageRouter().SetFlushDispatcher(func(threadID string, items []triage.QueuedFlushItem) { dispatchThroughWorker(t, app, threadID, items) })
 	app.triageRouter().FlushQueuedItems(thread.ID)
 	state, err := app.GetThreadLiveState(thread.ID)
 	if err != nil || len(state.FlushedItems) != 1 {

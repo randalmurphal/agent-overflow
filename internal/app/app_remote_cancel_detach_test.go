@@ -4,10 +4,10 @@ import (
 	"context"
 	"io"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/remotejobs"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 // Stopping a remote command from the tray is its first step, so a caller
@@ -37,18 +37,11 @@ func TestTrayStopDeliversTheCancelWhenItsCallerIsGone(t *testing.T) {
 	if _, err := source.CancelThreadRemoteCommand(gone, started.SourceThreadID, input.ComputerID, input.Request.ID); err != nil {
 		t.Fatalf("tray stop with its caller gone = %v, want the cancel delivered", err)
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Until(t, "the destination to receive the cancel", func() bool {
 		job, err := receiver.store.GetRemoteJob(input.Request.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if job.State != "running" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the destination never received the cancel")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return job.State != "running"
+	})
 }

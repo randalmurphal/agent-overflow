@@ -20,6 +20,7 @@ import (
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflowhost"
@@ -306,7 +307,7 @@ func TestRemoteWorkflowStopDuringSetupNeverStartsTheElement(t *testing.T) {
 	}
 	item := pair.startRun(t)
 	var receipt store.WorkflowRemoteReceipt
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the destination to start the receipt", func() bool {
 		active, err := pair.destination.store.ListActiveWorkflowRemoteReceipts()
 		if err != nil || len(active) != 1 || active[0].State != store.WorkflowReceiptRunning {
 			return false
@@ -320,7 +321,7 @@ func TestRemoteWorkflowStopDuringSetupNeverStartsTheElement(t *testing.T) {
 	// The stop records its answer and the start gives up, in either order.
 	receiptKey := workflowRemoteReceiptKey(receipt.CallerDeviceID, receipt.DispatchID)
 	var stopped store.WorkflowRemoteReceipt
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the destination to record the stop and give up the start", func() bool {
 		stopped, err = pair.destination.store.GetWorkflowRemoteReceipt(receipt.CallerDeviceID, receipt.DispatchID)
 		return err == nil && stopped.State == store.WorkflowReceiptStopped && !pair.destination.workflowRemoteRunning(receiptKey)
 	})
@@ -333,13 +334,63 @@ func TestRemoteWorkflowStopDuringSetupNeverStartsTheElement(t *testing.T) {
 	// A collect that raced the stopping start was refused and stays owed;
 	// the reconciler delivers it.
 	runner := pair.initiator.workflowApplication().Runner()
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the reconciler to collect the stopped receipt", func() bool {
 		runner.ReconcileRemoteDispatches(context.Background())
 		after, _ := pair.destination.store.GetWorkflowRemoteReceipt(receipt.CallerDeviceID, receipt.DispatchID)
 		return after.Collected
 	})
 	if _, err := os.Stat(receipt.WorktreePath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("the stopped receipt's worktree remains: %v", err)
+	}
+}
+
+// A stop that arrives while the receipt's worktree is still being checked
+// out answers with no commit: the checkout's placeholder HEAD is not work the
+// caller must fetch before it collects.
+func TestRemoteWorkflowStopDuringTheCheckoutAnswersNoCommit(t *testing.T) {
+	t.Parallel()
+	app, _ := setupE2EApp(t)
+	repo := testutil.InitGitRepo(t)
+	project := identifiedProject(t, app, repo)
+	input, err := app.gitCore().HeadSHA(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const dispatchID = "5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f"
+	if _, _, err := app.store.AcceptWorkflowRemoteReceipt(store.WorkflowRemoteReceipt{
+		CallerDeviceID: "local", DispatchID: dispatchID, RequestDigest: strings.Repeat("0", 64), ProjectID: project.ID, InputCommit: input,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	worktree := filepath.Join(t.TempDir(), "receipt")
+	if started, err := app.store.StartWorkflowRemoteReceipt("local", dispatchID, worktree, "ao/remote-checkout", nil); err != nil || !started {
+		t.Fatalf("start = %v err=%v", started, err)
+	}
+	// What `git worktree add` leaves before its checkout: the worktree
+	// registered with the null object id as its HEAD.
+	testutil.RunGit(t, repo, "worktree", "add", "-q", "-b", "ao/remote-checkout", worktree, input)
+	admin, _, err := app.gitCore().Execute(worktree, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(strings.TrimSpace(admin), "HEAD"), []byte(strings.Repeat("0", 40)+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	start, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	receiptKey := workflowRemoteReceiptKey("local", dispatchID)
+	app.workflowRemote.mu.Lock()
+	if app.workflowRemote.running == nil {
+		app.workflowRemote.running = map[string]*workflowRemoteRun{}
+	}
+	app.workflowRemote.running[receiptKey] = &workflowRemoteRun{ctx: start, cancel: cancel}
+	app.workflowRemote.mu.Unlock()
+	stopped, err := app.WorkflowRemoteStop(context.Background(), dispatchID)
+	if err != nil || stopped.State != store.WorkflowReceiptStopped || stopped.OutputCommit != "" {
+		t.Fatalf("stop during the checkout = %+v err=%v, want stopped with no commit", stopped, err)
+	}
+	if start.Err() == nil {
+		t.Fatal("the stop left the start running")
 	}
 }
 
@@ -467,7 +518,7 @@ func TestRemoteWorkflowStoppedCommandsCommitIsKept(t *testing.T) {
 		"sleep 600 &\n"+
 		"wait\n")
 	item := pair.startRun(t)
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the element's command to start", func() bool {
 		_, err := os.Stat(marker)
 		return err == nil
 	})
@@ -480,7 +531,7 @@ func TestRemoteWorkflowStoppedCommandsCommitIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stopped store.WorkflowRemoteReceipt
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the destination to record the stop", func() bool {
 		stopped, err = pair.destination.store.GetWorkflowRemoteReceipt(receipt.CallerDeviceID, receipt.DispatchID)
 		return err == nil && stopped.State == store.WorkflowReceiptStopped
 	})
@@ -488,7 +539,7 @@ func TestRemoteWorkflowStoppedCommandsCommitIsKept(t *testing.T) {
 		t.Fatalf("the stopped answer read the worktree before the command's last commit: %+v", stopped)
 	}
 	runner := pair.initiator.workflowApplication().Runner()
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the reconciler to collect the stopped receipt", func() bool {
 		runner.ReconcileRemoteDispatches(context.Background())
 		after, _ := pair.destination.store.GetWorkflowRemoteReceipt(receipt.CallerDeviceID, receipt.DispatchID)
 		return after.Collected
@@ -608,7 +659,7 @@ func TestRemoteWorkflowConcurrentStopsBothWaitForTheExit(t *testing.T) {
 		"sleep 600 &\n"+
 		"wait\n")
 	pair.startRun(t)
-	waitUntil(t, 10*time.Second, func() bool {
+	waitfor.Until(t, "the element's command to start", func() bool {
 		_, err := os.Stat(marker)
 		return err == nil
 	})

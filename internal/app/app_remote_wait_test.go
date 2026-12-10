@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"github.com/google/uuid"
 )
 
@@ -105,13 +106,7 @@ func (f *remoteWaitFixture) status(t *testing.T, id string, wait float64) <-chan
 	// remote_run before this one may still be registered on the job. Wait
 	// for that release, or the registration check below would see it in
 	// place of this call's.
-	deadline := time.Now().Add(5 * time.Second)
-	for f.source.remoteWaitActive(f.peerID, id) {
-		if time.Now().After(deadline) {
-			t.Fatal("an earlier wait on the job never released")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "an earlier wait on the job to release", func() bool { return !f.source.remoteWaitActive(f.peerID, id) })
 	done := make(chan remoteMCPResult, 1)
 	go func() {
 		var receipt remoteMCPResult
@@ -121,13 +116,7 @@ func (f *remoteWaitFixture) status(t *testing.T, id string, wait float64) <-chan
 		}
 		done <- receipt
 	}()
-	deadline = time.Now().Add(5 * time.Second)
-	for !f.source.remoteWaitActive(f.peerID, id) {
-		if time.Now().After(deadline) {
-			t.Fatal("wait never registered")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the wait to register", func() bool { return f.source.remoteWaitActive(f.peerID, id) })
 	return done
 }
 
@@ -159,20 +148,13 @@ func TestRemoteRunBackgroundsAfterWaitAndCompletionArrivesAsMessage(t *testing.T
 		t.Fatalf("backgrounded job lost its watch: %+v", w)
 	}
 	close(f.release)
-	deadline := time.Now().Add(3 * time.Second)
-	for {
+	waitfor.Until(t, "the destination job to succeed", func() bool {
 		job, err := f.receiver.app.store.GetRemoteJob(id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if job.State == "succeeded" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("destination did not settle: %+v", job)
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return job.State == "succeeded"
+	})
 	f.source.checkRemoteWatch(f.watch(t, id))
 	rows := durableQueueRows(t, f.source, f.thread.ID)
 	if len(rows) != 1 {
@@ -230,13 +212,7 @@ func TestRemoteWaitReplyIsTheOnlyDelivery(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("parked call never returned")
 	}
-	deadline := time.Now().Add(3 * time.Second)
-	for f.watch(t, id).Notification != "dismissed" {
-		if time.Now().After(deadline) {
-			t.Fatalf("delivered reply did not dismiss the watch: %+v", f.watch(t, id))
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the delivered reply to dismiss the watch", func() bool { return f.watch(t, id).Notification == "dismissed" })
 	f.source.checkRemoteWatch(f.watch(t, id))
 	if rows := durableQueueRows(t, f.source, f.thread.ID); len(rows) != 0 {
 		t.Fatalf("result delivered twice: %+v", rows)
@@ -266,9 +242,7 @@ func (w *replyWriter) Write(p []byte) (int, error) {
 // client's Accept header; both provider CLIs list text/event-stream.
 func (f *remoteWaitFixture) statusThrough(t *testing.T, ctx context.Context, id string, w http.ResponseWriter, accept string) {
 	t.Helper()
-	for f.source.remoteWaitActive(f.peerID, id) {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "an earlier wait on the job to release", func() bool { return !f.source.remoteWaitActive(f.peerID, id) })
 	endpoint, err := url.Parse(f.endpoint)
 	if err != nil {
 		t.Fatal(err)
@@ -290,13 +264,7 @@ func (f *remoteWaitFixture) statusThrough(t *testing.T, ctx context.Context, id 
 		defer close(served)
 		f.source.remoteMCPServer().ServeHTTP(w, request)
 	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for !f.source.remoteWaitActive(f.peerID, id) {
-		if time.Now().After(deadline) {
-			t.Fatal("wait never registered")
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the wait to register", func() bool { return f.source.remoteWaitActive(f.peerID, id) })
 	close(f.release)
 	select {
 	case <-served:
@@ -373,6 +341,10 @@ func TestRemoteReplyIsDismissedBeforeItsWaitEnds(t *testing.T) {
 	if receipt := f.run(t, id, 0.2); receipt.State != "running" {
 		t.Fatalf("expected a running receipt: %+v", receipt)
 	}
+	// The remote_run's reply reads the settle hook after it is written and
+	// then releases its wait; once the wait is released the hook below is
+	// the status call's alone.
+	waitfor.Until(t, "the remote_run's wait to release", func() bool { return !f.source.remoteWaitActive(f.peerID, id) })
 	landed := false
 	f.source.remoteReplySettledForTest = func() {
 		landed = true

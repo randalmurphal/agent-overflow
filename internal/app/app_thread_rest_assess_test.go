@@ -25,7 +25,7 @@ import (
 )
 
 // passesUntil runs pass, one retention pass, until cleared returns nil, and
-// fails t with what cleared last returned once 10 seconds have passed. A
+// fails t with what cleared last returned once the wait budget ends. A
 // pass that reads a thread at rest keeps its spawns whole when what memory
 // holds of that thread changes before the write, as a session's late
 // events or a queue write can after its turn ends, and the product's next
@@ -33,18 +33,18 @@ import (
 // whose worker rests, not always the first.
 func passesUntil(t *testing.T, pass func(), cleared func() error) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for passes := 1; ; passes++ {
+	passes, last := 0, error(nil)
+	defer func() {
+		if last != nil {
+			t.Logf("after %d retention passes: %v", passes, last)
+		}
+	}()
+	waitfor.Until(t, "a retention pass to clear the spawn", func() bool {
+		passes++
 		pass()
-		err := cleared()
-		if err == nil {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after %d retention passes: %v", passes, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		last = cleared()
+		return last == nil
+	})
 }
 
 // armChildLoop arms a loop on threadID as registerAgentWake does: the row,

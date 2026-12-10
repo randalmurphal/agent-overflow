@@ -71,11 +71,8 @@ func TestRecordSessionActivityBumpsOnEveryEventKind(t *testing.T) {
 	entry, _ := app.sessionManager().get(thread.ID)
 	prev := entry.Liveness.LastActivityUnixNano.Load()
 	for i, k := range kinds {
-		// Sleep one nanosecond between bumps so the monotonic clock can
-		// distinguish them — wall-clock granularity on Linux is much
-		// finer than this, but time.Now's monotonic component on a fast
-		// loop is not guaranteed to advance every call without a yield.
-		time.Sleep(time.Nanosecond)
+		// BumpActivity moves the stamp past the previous one even when the
+		// clock has not advanced, so back-to-back bumps need no pause.
 		app.recordSessionActivity(thread.ID, "tok", k, "")
 		got := entry.Liveness.LastActivityUnixNano.Load()
 		if got <= prev {

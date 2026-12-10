@@ -123,7 +123,7 @@ func TestALocalSendAndItsSettlementTakeOneTransactionEach(t *testing.T) {
 	}
 
 	queued := f.app.triageRouter().QueuedFlushItems(h.thread.ID)
-	dispatchThroughWorker(f.app, h.thread.ID, queued)
+	dispatchThroughWorker(t, f.app, h.thread.ID, queued)
 	head, ok := f.app.triageRouter().PeekPendingSendHeadForTest(h.thread.ID)
 	if !ok {
 		t.Fatal("no pending send")

@@ -21,6 +21,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/workflow/def"
@@ -221,25 +222,25 @@ func writeCodexRequestLogBinary(t *testing.T, logPath string) string {
 // waitForCodexRequest polls the request log for one method's params.
 func waitForCodexRequest(t *testing.T, logPath, method string) map[string]any {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for {
+	var params map[string]any
+	waitfor.Until(t, "a "+method+" request in the log", func() bool {
 		raw, err := os.ReadFile(logPath)
-		if err == nil {
-			for _, line := range strings.Split(string(raw), "\n") {
-				var req struct {
-					Method string         `json:"method"`
-					Params map[string]any `json:"params"`
-				}
-				if json.Unmarshal([]byte(line), &req) == nil && req.Method == method {
-					return req.Params
-				}
+		if err != nil {
+			return false
+		}
+		for _, line := range strings.Split(string(raw), "\n") {
+			var req struct {
+				Method string         `json:"method"`
+				Params map[string]any `json:"params"`
+			}
+			if json.Unmarshal([]byte(line), &req) == nil && req.Method == method {
+				params = req.Params
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("no %s request within 5s (%v)", method, err)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return false
+	})
+	return params
 }
 
 // TestStartSession_CodexCarriesTheThreadToolsEntryAndGuide asserts the
@@ -592,16 +593,10 @@ func TestThreadReplyAnswersBeforeItsScratchThreadIsDeleted(t *testing.T) {
 	}
 
 	release()
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		if _, err := app.store.GetThread(scratch.ID); err != nil {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the scratch thread outlived the reply that ended it")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the reply to delete its scratch thread", func() bool {
+		_, err := app.store.GetThread(scratch.ID)
+		return err != nil
+	})
 	row, found, err := app.store.GetThreadRequestReceipt("reply-token")
 	if err != nil || !found || row.State != store.ThreadReceiptReplied || string(row.Answer) != "the answer" {
 		t.Fatalf("receipt after the reply: %+v, found=%v, %v", row, found, err)

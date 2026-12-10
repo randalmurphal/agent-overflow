@@ -18,6 +18,7 @@ import (
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"github.com/google/uuid"
 )
@@ -29,8 +30,10 @@ type remoteAdmissionReceiver struct {
 	// cancelRefusal, when set, refuses every RemoteCommandCancel.
 	cancelRefusal atomic.Pointer[error]
 	// cancelHold, when set, holds every RemoteCommandCancel until it is
-	// closed or the call's context ends.
-	cancelHold atomic.Pointer[chan struct{}]
+	// closed or the call's context ends; cancelsHeld counts the cancels that
+	// entered it.
+	cancelHold  atomic.Pointer[chan struct{}]
+	cancelsHeld atomic.Int32
 	// lostReply, when set, starts the command and then fails the call, as a
 	// reply lost on the way back does.
 	lostReply atomic.Bool
@@ -41,6 +44,7 @@ type remoteAdmissionReceiver struct {
 
 func (r *remoteAdmissionReceiver) RemoteCommandCancel(ctx context.Context, id string) (RemoteCommand, error) {
 	if hold := r.cancelHold.Load(); hold != nil {
+		r.cancelsHeld.Add(1)
 		select {
 		case <-*hold:
 		case <-ctx.Done():
@@ -292,20 +296,13 @@ func TestRemoteCompletionRecoversSavedLogTailAfterDirectStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	waitfor.Until(t, "the destination to settle", func() bool {
 		result, err := source.AgentRemoteStatus(ctx, input.ComputerID, input.Request.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.State != "running" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("destination did not settle")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		return result.State != "running"
+	})
 	watch, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID)
 	if err != nil || watch.Receipt.State != "succeeded" || watch.Receipt.Output != "" {
 		t.Fatalf("direct status should settle the receipt without output: %+v %v", watch, err)
@@ -364,20 +361,16 @@ func TestConversationLifecycleCancelsItsRemoteCommands(t *testing.T) {
 			}
 			// Cancellation is acknowledged before the process group exits;
 			// the receipt settles once it has.
-			deadline := time.Now().Add(30 * time.Second)
-			for {
+			waitfor.Until(t, "the destination job to cancel", func() bool {
 				destination, err := receiver.store.GetRemoteJob(input.Request.ID)
 				if err != nil {
 					t.Fatal(err)
 				}
-				if destination.State == "canceled" {
-					break
-				}
-				if destination.State != "running" || time.Now().After(deadline) {
+				if destination.State != "canceled" && destination.State != "running" {
 					t.Fatalf("destination job after %s: %+v", action, destination)
 				}
-				time.Sleep(time.Millisecond)
-			}
+				return destination.State == "canceled"
+			})
 			watch, err := source.store.GetRemoteWatch(input.ComputerID, input.Request.ID)
 			if action == "delete" {
 				// The watch goes with its thread.

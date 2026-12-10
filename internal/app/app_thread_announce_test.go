@@ -13,6 +13,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/triage"
 )
 
@@ -29,18 +30,21 @@ import (
 func announceRace(t *testing.T, app *App, threadID string, rows *threadRowRecorder, op, land func() error) {
 	t.Helper()
 	announcer := app.threadAnnouncer()
-	release := announcer.Hold(threadID)
+	release := sync.OnceFunc(announcer.Hold(threadID))
+	t.Cleanup(release)
 	done := make(chan error, 1)
 	go func() { done <- op() }()
 	finished := false
 	var opErr error
-	for deadline := time.Now().Add(15 * time.Second); !finished && announcer.Refs(threadID) < 2 && time.Now().Before(deadline); {
+	waitfor.Until(t, "the op to end or wait on the announce lock", func() bool {
 		select {
 		case opErr = <-done:
 			finished = true
-		case <-time.After(time.Millisecond):
+			return true
+		default:
+			return announcer.Refs(threadID) >= 2
 		}
-	}
+	})
 	landErr := land()
 	release()
 	if !finished {
@@ -114,17 +118,30 @@ func TestFollowFrameCarriesALaterReadStamp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("marshal meta: %v", err)
 	}
+	announced := make(chan struct{})
+	var once sync.Once
+	f.app.setTestEmitHook(func(name string, data any) {
+		f.rows.hook(name, data)
+		for _, row := range f.rows.rowFramesFor(f.thread.ID) {
+			if samePath(row.WorkspacePath, worktree) {
+				once.Do(func() { close(announced) })
+			}
+		}
+	})
+	budget := waitfor.StepBudget(t)
 	handler := f.app.sessionEventHandler(f.thread.ID, "token-live", string(provider.Claude))
 	announceRace(t, f.app, f.thread.ID, f.rows, func() error {
 		handler(provider.ProviderEvent{Kind: provider.EventWorkspaceChanged, ThreadID: f.thread.ID, ItemID: "tool-wt-1", Meta: meta, Timestamp: time.Now()})
-		for deadline := time.Now().Add(15 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
-			for _, row := range f.rows.rowFramesFor(f.thread.ID) {
-				if samePath(row.WorkspacePath, worktree) {
-					return nil
-				}
-			}
+		wait, err := budget()
+		if err != nil {
+			return err
 		}
-		return errors.New("the followed row was never announced")
+		select {
+		case <-announced:
+			return nil
+		case <-time.After(wait):
+			return errors.New("the followed row was never announced")
+		}
 	}, func() error { return stampRead(f.app, f.thread.ID) })
 }
 
@@ -176,12 +193,14 @@ func TestSwitchThreadReadStampAnnouncesAfterItsWriteDeadline(t *testing.T) {
 	t.Parallel()
 	f := newFollowFixture(t, "thread-switch-late-frame")
 	completeTurnForAnnounce(t, f.app, f.thread.ID)
-	release := f.app.threadAnnouncer().Hold(f.thread.ID)
+	release := sync.OnceFunc(f.app.threadAnnouncer().Hold(f.thread.ID))
+	t.Cleanup(release)
 	if _, err := f.app.SwitchThread(f.thread.ID); err != nil {
-		release()
 		t.Fatalf("SwitchThread: %v", err)
 	}
 	waitAnnounceWaiter(t, f.app, f.thread.ID)
+	// The stamp's deadline is a context timeout nothing outside it observes,
+	// so the hold outlasts it on the real clock.
 	time.Sleep(markThreadReadTimeout + time.Second)
 	release()
 	f.app.waitMarkThreadReads()
@@ -221,11 +240,7 @@ func TestSwitchThreadReadStampAnnouncementEndsWithTheApp(t *testing.T) {
 
 func waitAnnounceWaiter(t *testing.T, app *App, threadID string) {
 	t.Helper()
-	for deadline := time.Now().Add(15 * time.Second); app.threadAnnouncer().Refs(threadID) < 2; time.Sleep(time.Millisecond) {
-		if time.Now().After(deadline) {
-			t.Fatal("no announcement waited on the announce lock")
-		}
-	}
+	waitfor.Until(t, "an announcement to wait on the announce lock", func() bool { return app.threadAnnouncer().Refs(threadID) >= 2 })
 }
 
 // gateAnnounceReads replaces the app's announcer with one whose reads of

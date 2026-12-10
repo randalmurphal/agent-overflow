@@ -214,44 +214,38 @@ func TestADeleteReadsItsFamilyOncePerGrowthPass(t *testing.T) {
 				recordSpawn(t, f.app, "tok-"+worker.ID, owner.ID, worker.ID)
 				ids = append(ids, worker.ID)
 			}
+			var spawned store.Thread
+			var done func()
 			if late {
-				done, err := f.app.admitWork(owner.ID, "")
-				if err != nil {
+				var err error
+				if done, err = f.app.admitWork(owner.ID, ""); err != nil {
 					t.Fatal(err)
 				}
-				spawned := f.thread(t, "late-worker")
+				t.Cleanup(done)
+				spawned = f.thread(t, "late-worker")
 				ids = append(ids, spawned.ID)
 				if _, err := f.app.store.AcceptLocalThreadRequest(store.ThreadRequest{
 					Token: "tok-late", CallerThreadID: owner.ID, Kind: store.ThreadRequestSpawn, State: store.ThreadRequestUnconfirmed,
 				}, store.ThreadRequestReceipt{Token: "tok-late", OwnerDeviceID: "device", Kind: store.ThreadRequestSpawn, SourceThreadID: owner.ID}); err != nil {
 					t.Fatal(err)
 				}
-				named := make(chan error, 1)
-				go func() {
-					defer done()
-					// Name the spawn's thread once the delete waits on it.
-					for {
-						f.app.resting.mu.Lock()
-						closed := f.app.resting.closed[owner.ID] > 0
-						f.app.resting.mu.Unlock()
-						if closed {
-							break
-						}
-						time.Sleep(time.Millisecond)
-					}
-					_, err := f.app.store.NameLocalThreadRequestTarget("tok-late", spawned.ID, true)
-					named <- err
-				}()
-				t.Cleanup(func() {
-					if err := within(t, "the late spawn", named); err != nil {
-						t.Errorf("name the late spawn's thread: %v", err)
-					}
-				})
 			}
 			var reads atomic.Int32
 			f.app.deleteFamilyReadForTest = func() { reads.Add(1) }
-			if result, err := f.app.DeleteThread(owner.ID); err != nil || len(result.WorkersNotDeleted) > 0 {
-				t.Fatalf("DeleteThread = %+v, %v", result, err)
+			type deleted struct {
+				result DeleteThreadResult
+				err    error
+			}
+			deletes := make(chan deleted, 1)
+			go func() {
+				result, err := f.app.DeleteThread(owner.ID)
+				deletes <- deleted{result, err}
+			}()
+			if late {
+				nameOnceAdmissionCloses(t, f.app, owner.ID, "tok-late", spawned.ID, done)
+			}
+			if d := within(t, "the delete", deletes); d.err != nil || len(d.result.WorkersNotDeleted) > 0 {
+				t.Fatalf("DeleteThread = %+v, %v", d.result, d.err)
 			}
 			if left := remaining(t, f.app, ids); len(left) > 0 {
 				t.Fatalf("threads left = %v", left)

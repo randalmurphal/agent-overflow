@@ -4,8 +4,10 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -20,13 +22,7 @@ func (a *App) liveCodeRowCount() int { return a.highlightService().LiveItemCount
 
 func waitForLiveCodeRows(t *testing.T, app *App, want int) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for app.liveCodeRowCount() != want {
-		if time.Now().After(deadline) {
-			t.Fatalf("live code rows = %d, want %d", app.liveCodeRowCount(), want)
-		}
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, fmt.Sprintf("%d live code rows", want), func() bool { return app.liveCodeRowCount() == want })
 }
 
 func TestStaleSessionDisconnectDoesNotRemoveReplacement(t *testing.T) {
@@ -243,28 +239,23 @@ func TestStartSessionProceedsWhenPriorSubprocessExitsNonZero(t *testing.T) {
 
 	waitForLiveCodeRows(t, app, 0)
 	// Past the stream-persist flush window: a timer the drain missed
-	// would have re-registered the old stream's state by now.
+	// would have re-registered the old stream's state by now. The window
+	// is triage's own 250ms AfterFunc, which the app can neither advance
+	// nor observe, so the wait is real time.
 	time.Sleep(500 * time.Millisecond)
 	if got := app.liveCodeRowCount(); got != 0 {
 		t.Fatalf("a delayed stream flush re-registered a purged live code row: %d", got)
 	}
 
 	// The marker write happens inside the shell script before `cat`
-	// blocks on stdin; once Spawn returned to NewSession the file
-	// must exist. We poll briefly to absorb the cross-process
-	// scheduling lag rather than racing fs metadata.
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if _, statErr := os.Stat(startMarker); statErr == nil {
-			break
-		} else if !errors.Is(statErr, os.ErrNotExist) {
+	// blocks on stdin, which may trail Spawn's return.
+	waitfor.Until(t, "the replacement session's start marker", func() bool {
+		_, statErr := os.Stat(startMarker)
+		if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
 			t.Fatalf("stat replacement marker: %v", statErr)
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("replacement session start marker %s not created within 2s", startMarker)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return statErr == nil
+	})
 
 	got, ok := app.sessionManager().get(thread.ID)
 	if !ok {

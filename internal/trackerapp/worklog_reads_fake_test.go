@@ -36,6 +36,7 @@ func dashTime(t *testing.T) (*timeScenario, string) {
 	// The evaluator counts on the service's clock, as one clock (Deps.Now)
 	// gives both in the app.
 	s.svc.dash = trackerdash.NewEvaluator(s.svc.now)
+	boundDashboards(t, s.svc)
 	scope := Scope{Connection: s.conn.ID, Board: "1"}
 	s.listBoards(s.conn.ID, scope.Board)
 	must[BoardSubscription](t)(s.svc.SubscribeBoard("boards-"+s.conn.ID, scope, []Section{{Kind: SectionBacklog}}, false, untied))

@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
 )
@@ -245,13 +246,10 @@ func TestARemoteWorkersPromptsWakeItsSpawnerAndItsRepliesAnswerThem(t *testing.T
 			t.Fatalf("the reply on %s = %+v, %v", call.Token, ack, err)
 		}
 	}
-	deadline := time.Now().Add(15 * time.Second)
-	for left := p.dest.triageRouter().PendingInteractiveRequests(p.worker); len(left.Approvals)+len(left.UserInputs) > 0; left = p.dest.triageRouter().PendingInteractiveRequests(p.worker) {
-		if time.Now().After(deadline) {
-			t.Fatalf("the worker still waits on %+v after the replies", left)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitfor.Until(t, "the worker's prompts to close after the replies", func() bool {
+		left := p.dest.triageRouter().PendingInteractiveRequests(p.worker)
+		return len(left.Approvals)+len(left.UserInputs) == 0
+	})
 	// Answered, none is held here any more, and the worker lists none.
 	if held := p.source.heldRemotePrompts(p.spawn); len(held) != 0 {
 		t.Fatalf("this computer still holds %q", held)
@@ -273,6 +271,9 @@ func TestAPromptItsSpawnerNeverTakesStaysItsSpawnersThere(t *testing.T) {
 	p.source.workerPrompts.gate.Unlock()
 	waitUntil(t, 15*time.Second, func() bool { return p.announcedRoutedHere("req-allow") })
 	p.sweep()
+	// A negative window: this computer's owner wait asks on the paired
+	// computer's answers, and no event marks a round that changed nothing,
+	// so only time shows the prompt stayed its spawner's.
 	time.Sleep(3 * time.Second)
 	if route, open := p.routeThere("req-allow"); !open || route == nil || route.ThreadID != p.caller.ID || p.announcedToPerson("req-allow") {
 		t.Fatalf("the prompt there is routed to %+v (open %v); want it its spawner's, the person not asked", route, open)

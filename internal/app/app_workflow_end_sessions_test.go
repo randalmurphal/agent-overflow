@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/workflow/engine"
 )
 
@@ -79,19 +80,13 @@ func TestWorkflowPauseAndEndSessionsEndsThePausedMembersSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForWorkflowItem(t, app, item.ID, engine.StateRunning, "")
-	deadline := time.Now().Add(8 * time.Second)
-	for {
-		starts := readLines(t, startLog)
-		if len(starts) == 2 {
-			if !strings.Contains(starts[1], "--resume stall") {
-				t.Fatalf("the resumed member started a new provider session: %q", starts[1])
-			}
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("Resume did not start the member's session again: starts = %v", starts)
-		}
-		time.Sleep(10 * time.Millisecond)
+	var starts []string
+	waitfor.Until(t, "Resume to start the member's session again", func() bool {
+		starts = readLines(t, startLog)
+		return len(starts) >= 2
+	})
+	if len(starts) != 2 || !strings.Contains(starts[1], "--resume stall") {
+		t.Fatalf("the resumed member started %q, want its provider session resumed once", starts)
 	}
 	if err := app.WorkflowPauseItem(ctx, item.ID); err != nil {
 		t.Fatal(err)
@@ -115,8 +110,8 @@ func TestWorkflowPauseAndEndSessionsEndsThePausedMembersSessions(t *testing.T) {
 // live session and returns that thread.
 func awaitLivePhaseSession(t *testing.T, app *App, itemID string) string {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
+	var threadID string
+	waitfor.Until(t, "run "+itemID+" to hold a live phase session", func() bool {
 		phases, err := app.store.ListWorkItemPhases(itemID)
 		if err != nil {
 			t.Fatal(err)
@@ -126,13 +121,13 @@ func awaitLivePhaseSession(t *testing.T, app *App, itemID string) string {
 				continue
 			}
 			if _, live := app.sessionManager().get(phase.ThreadID); live {
-				return phase.ThreadID
+				threadID = phase.ThreadID
+				return true
 			}
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	t.Fatalf("run %s never held a live phase session", itemID)
-	return ""
+		return false
+	})
+	return threadID
 }
 
 // writeRecordingStallClaude is writeStallingWorkflowClaude that records each

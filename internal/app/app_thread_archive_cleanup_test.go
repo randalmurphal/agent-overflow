@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -16,6 +17,7 @@ import (
 	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadapp"
 	"agent-overflow/internal/triage"
 )
@@ -59,20 +61,7 @@ func TestOrganizeArchiveCutAfterTheArchiveStillCancelsRemoteCommands(t *testing.
 	if archiveCtx.Err() == nil {
 		t.Fatal("the archive never announced itself, so the cut never happened")
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		job, err := receiver.store.GetRemoteJob(input.Request.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if job.State != "running" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the archived thread's remote command was never cancelled")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitRemoteJobState(t, receiver, input.Request.ID, func(state string) bool { return state != "running" })
 }
 
 // An archive stops the commands the thread had started when it committed,
@@ -96,7 +85,21 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 			t.Parallel()
 			source, receiver, ctx, input := remoteAdmissionFixture(t)
 			receiver.remoteJobs.Close()
-			manager, err := remotejobs.New(ctx, receiver.store, func(ctx context.Context, _ string, _ []string, _ io.Writer) (remotejobs.Outcome, error) {
+			// runs holds each command's context by its argv, which names the
+			// command whatever order the workers start in: a cancel ends it
+			// before the destination answers the cancel.
+			var runsMu sync.Mutex
+			runs := map[string]context.Context{}
+			ranCommand := func(argv []string) (context.Context, bool) {
+				runsMu.Lock()
+				defer runsMu.Unlock()
+				ctx, ok := runs[strings.Join(argv, " ")]
+				return ctx, ok
+			}
+			manager, err := remotejobs.New(ctx, receiver.store, func(ctx context.Context, _ string, argv []string, _ io.Writer) (remotejobs.Outcome, error) {
+				runsMu.Lock()
+				runs[strings.Join(argv, " ")] = ctx
+				runsMu.Unlock()
 				<-ctx.Done()
 				return remotejobs.Outcome{ExitCode: -1}, ctx.Err()
 			})
@@ -111,6 +114,7 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 			}
 			later := input
 			later.Request.ID = uuid.NewString()
+			later.Request.Argv = []string{"test-helper", "later"}
 			threadID := first.SourceThreadID
 
 			// An open ask the thread owns: the stop settles it before it
@@ -140,7 +144,8 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("AcceptThreadRequestReceipt: %v", err)
 			}
-			releaseStop := source.threadRequestSettleLock(ask)
+			releaseStop := sync.OnceFunc(source.threadRequestSettleLock(ask))
+			t.Cleanup(releaseStop)
 			var once sync.Once
 			committed := make(chan struct{})
 			source.setTestEmitHook(func(name string, data any) {
@@ -154,20 +159,16 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 			select {
 			case <-committed:
 			case <-time.After(10 * time.Second):
-				releaseStop()
 				t.Fatal("the archive never committed")
 			}
 			// The archive has committed and captured its work. The thread
 			// starts nothing until its session is stopped; this command is
 			// admitted after that and before the held stop cancels.
 			var started RemoteCommand
-			for deadline := time.Now().Add(10 * time.Second); ; {
+			waitfor.Until(t, "the thread to admit a command after its session stopped", func() bool {
 				started, err = source.AgentRemoteStart(ctx, later)
-				if !errors.Is(err, errThreadResting) || time.Now().After(deadline) {
-					break
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+				return !errors.Is(err, errThreadResting)
+			})
 			releaseStop()
 			if err != nil || started.State != "running" {
 				t.Fatalf("starting a command after the commit: %+v, %v", started, err)
@@ -176,11 +177,19 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 				t.Fatalf("archive: %v", err)
 			}
 			waitRemoteJobState(t, receiver, input.Request.ID, func(state string) bool { return state != "running" })
+			waitfor.Until(t, "the later command to run", func() bool {
+				_, ran := ranCommand(later.Request.Argv)
+				return ran
+			})
 
 			if err := archive(source, ctx, threadID); err != nil {
 				t.Fatalf("repeated archive: %v", err)
 			}
-			time.Sleep(50 * time.Millisecond)
+			// An archive cancels what it captured before it returns, so the
+			// later command's context shows any cancel it sent.
+			if laterCtx, _ := ranCommand(later.Request.Argv); laterCtx.Err() != nil {
+				t.Fatalf("the repeated archive cancelled the command admitted after the commit: %v", laterCtx.Err())
+			}
 			if job, err := receiver.store.GetRemoteJob(later.Request.ID); err != nil || job.State != "running" {
 				t.Fatalf("command admitted after the archive committed = %+v, %v; want it still running", job, err)
 			}
@@ -190,20 +199,13 @@ func TestArchiveStopsOnlyTheCommandsItCaptured(t *testing.T) {
 
 func waitRemoteJobState(t *testing.T, receiver *remoteAdmissionReceiver, id string, done func(string) bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	waitfor.Until(t, "remote command "+id+" to change state", func() bool {
 		job, err := receiver.store.GetRemoteJob(id)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if done(job.State) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("remote command %s stayed %s", id, job.State)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+		return done(job.State)
+	})
 }
 
 // A remote command whose cancel the destination does not take is reported
@@ -387,9 +389,18 @@ func TestAnOwedRemoteCancelThatHangsHoldsUpNoCompletion(t *testing.T) {
 	remotetest.Require(t)
 	source, receiver, ctx, input := remoteAdmissionFixture(t)
 	receiver.remoteJobs.Close()
-	manager, err := remotejobs.New(ctx, receiver.store, func(context.Context, string, []string, io.Writer) (remotejobs.Outcome, error) {
-		time.Sleep(300 * time.Millisecond)
-		return remotejobs.Outcome{ExitCode: 0}, nil
+	// The jobs finish once the watcher runs, so the other job's completion
+	// is read while the owed cancel hangs.
+	finish := make(chan struct{})
+	finishJobs := sync.OnceFunc(func() { close(finish) })
+	t.Cleanup(finishJobs)
+	manager, err := remotejobs.New(ctx, receiver.store, func(ctx context.Context, _ string, _ []string, _ io.Writer) (remotejobs.Outcome, error) {
+		select {
+		case <-finish:
+			return remotejobs.Outcome{ExitCode: 0}, nil
+		case <-ctx.Done():
+			return remotejobs.Outcome{ExitCode: -1}, ctx.Err()
+		}
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -411,11 +422,24 @@ func TestAnOwedRemoteCancelThatHangsHoldsUpNoCompletion(t *testing.T) {
 
 	hold := make(chan struct{})
 	receiver.cancelHold.Store(&hold)
-	read := make(chan struct{}, 1)
+	// read carries whether the owed cancel was still on its first send when
+	// the other job's completion was read: a send that fails reschedules it
+	// past now (retryOwedRemoteCancels).
+	firstSend := func() bool {
+		due, err := source.store.ListOwedRemoteCancels(0, 8)
+		if err != nil {
+			t.Errorf("list the owed cancels: %v", err)
+		}
+		return slices.ContainsFunc(due, func(w store.RemoteWatch) bool { return w.RequestID == owed.Request.ID })
+	}
+	if !firstSend() {
+		t.Fatal("the owed cancel is not due at once, so the test proves nothing")
+	}
+	read := make(chan bool, 1)
 	source.remoteCompletionReadForTest = func(w store.RemoteWatch) {
 		if w.RequestID == other.Request.ID {
 			select {
-			case read <- struct{}{}:
+			case read <- firstSend():
 			default:
 			}
 		}
@@ -428,9 +452,17 @@ func TestAnOwedRemoteCancelThatHangsHoldsUpNoCompletion(t *testing.T) {
 		stop()
 		source.remoteWatchWG.Wait()
 	})
+	// The commands finish only once the owed cancel is in flight, held at
+	// the destination, and the completion is read while that first send
+	// still hangs: a read that waited for it would come after its timeout.
+	waitfor.Until(t, "the owed cancel to reach the destination's hold", func() bool { return receiver.cancelsHeld.Load() > 0 })
+	finishJobs()
 	select {
-	case <-read:
-	case <-time.After(15 * time.Second):
-		t.Fatal("the other job's completion was not read while the owed cancel hung")
+	case first := <-read:
+		if !first {
+			t.Fatal("the other job's completion was read only after the owed cancel's send failed")
+		}
+	case <-time.After(waitfor.Budget(t)):
+		t.Fatal("the other job's completion was never read")
 	}
 }

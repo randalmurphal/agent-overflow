@@ -39,6 +39,7 @@ import (
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 )
 
 const (
@@ -202,22 +203,27 @@ func (f providerSmokeRemovalFixture) establish(t *testing.T) (codeword, sessionR
 // stop and the transcript move are done, so it is awaited, not read once.
 func (f providerSmokeRemovalFixture) awaitStoppedAtRoot(t *testing.T, removedAt time.Time) {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		row := f.row(t)
-		atRoot := samePath(row.WorkspacePath, f.workspace) && row.WorktreePath == "" && row.Branch == "main"
-		_, present := f.app.sessionManager().get(f.thread.ID)
-		_, starting := f.app.sessionManager().startState(f.thread.ID)
-		if atRoot && !present && !starting {
-			t.Logf("external removal: row at root and session stopped %s after the removal", time.Since(removedAt).Round(time.Millisecond))
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("EXTERNAL REMOVAL FAILED: row workspace=%q worktree=%q branch=%q; session present=%v starting=%v",
-				row.WorkspacePath, row.WorktreePath, row.Branch, present, starting)
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
+	func() {
+		var (
+			row               store.Thread
+			present, starting bool
+		)
+		defer func() {
+			if t.Failed() {
+				t.Logf("EXTERNAL REMOVAL FAILED: row workspace=%q worktree=%q branch=%q; session present=%v starting=%v",
+					row.WorkspacePath, row.WorktreePath, row.Branch, present, starting)
+			}
+		}()
+		waitfor.Within(t, 30*time.Second, "EXTERNAL REMOVAL: the row at the root and the session stopped", func() bool {
+			row = f.row(t)
+			_, present = f.app.sessionManager().get(f.thread.ID)
+			_, starting = f.app.sessionManager().startState(f.thread.ID)
+			return samePath(row.WorkspacePath, f.workspace) && row.WorktreePath == "" && row.Branch == "main" && !present && !starting
+		})
+	}()
+	t.Logf("external removal: row at root and session stopped %s after the removal", time.Since(removedAt).Round(time.Millisecond))
+	// A negative window against a real CLI: nothing signals a restart that
+	// does not happen, so the hold watches for one for a while.
 	for hold := time.Now().Add(3 * time.Second); time.Now().Before(hold); time.Sleep(100 * time.Millisecond) {
 		_, present := f.app.sessionManager().get(f.thread.ID)
 		_, starting := f.app.sessionManager().startState(f.thread.ID)
@@ -226,12 +232,10 @@ func (f providerSmokeRemovalFixture) awaitStoppedAtRoot(t *testing.T, removedAt 
 		}
 	}
 	var notices []string
-	for noticeDeadline := time.Now().Add(15 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+	waitfor.Within(t, 15*time.Second, "EXTERNAL REMOVAL: the removal notice", func() bool {
 		notices = warningNotices(t, f.app.store, f.thread.ID)
-		if len(notices) > 0 || time.Now().After(noticeDeadline) {
-			break
-		}
-	}
+		return len(notices) > 0
+	})
 	if len(notices) != 1 || !strings.Contains(notices[0], "was removed outside Agent Overflow") || !strings.Contains(notices[0], "session was stopped") {
 		t.Fatalf("EXTERNAL REMOVAL FAILED: notices = %q, want one saying the worktree was removed outside the app and the session stopped", notices)
 	}
@@ -397,28 +401,40 @@ func (w *providerSmokeCommandWatch) observe(evt provider.ProviderEvent) {
 // fails when the command already finished or the turn ended first.
 func (w *providerSmokeCommandWatch) awaitStart(t *testing.T, f providerSmokeRemovalFixture, turnIndex int) time.Time {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Minute)
-	for {
+	var (
+		itemID             string
+		started, completed time.Time
+		timedOut           = true
+	)
+	defer func() {
+		if timedOut && t.Failed() {
+			t.Logf("EXTERNAL REMOVAL SMOKE: no %q command in turn %d; items=%s", w.needle, turnIndex, providerSmokeTurnItems(t, f, turnIndex))
+		}
+	}()
+	waitfor.Within(t, 2*time.Minute, fmt.Sprintf("EXTERNAL REMOVAL SMOKE: a %q command in turn %d", w.needle, turnIndex), func() bool {
 		w.mu.Lock()
-		itemID, started, completed := w.itemID, w.started, w.completed
+		itemID, started, completed = w.itemID, w.started, w.completed
 		w.mu.Unlock()
 		if itemID != "" {
-			t.Logf("external removal mid-turn: command %s started", itemID)
-			if !completed.IsZero() {
-				t.Fatalf("EXTERNAL REMOVAL SMOKE: the command finished before the removal could land")
-			}
-			return started
+			return true
 		}
 		for _, turn := range mustRecentTurns(t, f.app, f.thread.ID) {
 			if turn.TurnIndex == turnIndex && turn.CompletedAt != nil {
+				timedOut = false
 				t.Fatalf("EXTERNAL REMOVAL SMOKE: turn %d ended before running the command: %+v; items=%s", turnIndex, turn, providerSmokeTurnItems(t, f, turnIndex))
 			}
 		}
-		if time.Now().After(deadline) || f.ctx.Err() != nil {
-			t.Fatalf("EXTERNAL REMOVAL SMOKE: no %q command in turn %d; items=%s", w.needle, turnIndex, providerSmokeTurnItems(t, f, turnIndex))
+		if f.ctx.Err() != nil {
+			t.Fatalf("EXTERNAL REMOVAL SMOKE: the smoke's context ended before a %q command in turn %d: %v", w.needle, turnIndex, f.ctx.Err())
 		}
-		time.Sleep(50 * time.Millisecond)
+		return false
+	})
+	timedOut = false
+	t.Logf("external removal mid-turn: command %s started", itemID)
+	if !completed.IsZero() {
+		t.Fatalf("EXTERNAL REMOVAL SMOKE: the command finished before the removal could land")
 	}
+	return started
 }
 
 // completedAt reports when the command's completion reached the app.
@@ -430,18 +446,22 @@ func (w *providerSmokeCommandWatch) completedAt() time.Time {
 
 func (f providerSmokeRemovalFixture) awaitTurnComplete(t *testing.T, turnIndex int) store.Turn {
 	t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
-	for {
+	var completed store.Turn
+	defer func() {
+		if t.Failed() && completed.CompletedAt == nil {
+			t.Logf("EXTERNAL REMOVAL FAILED: turns after the session stopped: %+v", mustRecentTurns(t, f.app, f.thread.ID))
+		}
+	}()
+	waitfor.Within(t, 30*time.Second, fmt.Sprintf("EXTERNAL REMOVAL: turn %d to complete after the session stopped", turnIndex), func() bool {
 		for _, turn := range mustRecentTurns(t, f.app, f.thread.ID) {
 			if turn.TurnIndex == turnIndex && turn.CompletedAt != nil {
-				return turn
+				completed = turn
+				return true
 			}
 		}
-		if time.Now().After(deadline) {
-			t.Fatalf("EXTERNAL REMOVAL FAILED: turn %d still open after the session stopped: %+v", turnIndex, mustRecentTurns(t, f.app, f.thread.ID))
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+		return false
+	})
+	return completed
 }
 
 func mustRecentTurns(t *testing.T, app *App, threadID string) []store.Turn {

@@ -5,6 +5,7 @@ import (
 	"agent-overflow/internal/notify"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflow/def"
 	"agent-overflow/internal/workflow/engine"
@@ -284,10 +285,7 @@ func TestWorkflowDigestAsyncFailureAndStaleResultKeepTemplate(t *testing.T) {
 				}
 				close(release)
 			}
-			deadline := time.Now().Add(time.Second)
-			for !app.workflowApplication().DigestUpgradesIdle() && time.Now().Before(deadline) {
-				time.Sleep(time.Millisecond)
-			}
+			waitfor.Until(t, "the digest upgrades to go idle", app.workflowApplication().DigestUpgradesIdle)
 			after, err := app.store.GetWorkItem(item.ID)
 			if err != nil {
 				t.Fatal(err)

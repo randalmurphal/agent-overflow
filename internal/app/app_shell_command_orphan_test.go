@@ -22,6 +22,7 @@ import (
 	"agent-overflow/internal/orphanreaper/orphanreapertest"
 	"agent-overflow/internal/procutil"
 	"agent-overflow/internal/testutil/helperproc"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/google/uuid"
 )
@@ -33,40 +34,34 @@ import (
 // waitShellOutput waits for the thread's running command to print marker.
 func waitShellOutput(t *testing.T, app *App, threadID, marker string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	waitfor.Until(t, fmt.Sprintf("the command to print %q", marker), func() bool {
 		runs, err := app.GetThreadShellCommands(threadID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(runs) == 1 && strings.Contains(runs[0].Output, marker) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the command never printed %q: %+v", marker, runs)
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return len(runs) == 1 && strings.Contains(runs[0].Output, marker)
+	})
 }
 
 // waitOrphanRecord waits for the registry to hold one record and returns it.
 // The record follows the process's start, which its first output can beat.
 func waitOrphanRecord(t *testing.T, registry *orphanreaper.Registry) orphanreaper.Record {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for {
+	var record orphanreaper.Record
+	waitfor.Until(t, "the registry to hold one command's group", func() bool {
 		records, err := registry.Load()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(records) == 1 {
-			return records[0]
-		}
-		if len(records) > 1 || time.Now().After(deadline) {
+		if len(records) > 1 {
 			t.Fatalf("the registry holds %+v, want one command's group", records)
 		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		if len(records) == 1 {
+			record = records[0]
+		}
+		return len(records) == 1
+	})
+	return record
 }
 
 // groupRunning reports whether any process of group pgid can still run.
@@ -218,13 +213,9 @@ func requireGroupEndsWithBackend(t *testing.T, backend *exec.Cmd, stdout io.Read
 			t.Fatal(err)
 		}
 	}
-	deadline := time.Now().Add(10 * time.Second)
-	for groupRunning(pgid) && time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if groupRunning(pgid) {
-		t.Fatalf("%s outlived the backend", group)
-	}
+	waitfor.Until(t, group+" to end with the backend", func() bool {
+		return !groupRunning(pgid)
+	})
 	if sidecarDies {
 		if records, err := registry.Load(); err != nil || len(records) != 0 {
 			t.Fatalf("the sweep left %+v %v in the registry", records, err)

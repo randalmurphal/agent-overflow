@@ -6,13 +6,13 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/gitapp"
 	"agent-overflow/internal/remotejobs"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 	"github.com/google/uuid"
 )
@@ -102,21 +102,18 @@ func TestAgentRemoteCommandUsesItsOwnPairedIdentityAndSurvivesSourceLoss(t *test
 		t.Fatal(err)
 	}
 	close(finish)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		got, err := source.AgentRemoteStatus(caller, attached.ID, result.ID)
+	var got RemoteCommand
+	waitfor.Until(t, "the command to finish after its originating RPC closed and access was disabled", func() bool {
+		var err error
+		got, err = source.AgentRemoteStatus(caller, attached.ID, result.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.State == "succeeded" {
-			if got.Output != "GPU result" || executions.Load() != 1 {
-				t.Fatalf("result: %#v", got)
-			}
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
+		return got.State == "succeeded"
+	})
+	if got.Output != "GPU result" || executions.Load() != 1 {
+		t.Fatalf("result: %#v", got)
 	}
-	t.Fatal("command did not finish after originating RPC closed and access was disabled")
 }
 
 func TestAgentRemoteEnableChecksPairingAndDestinationScope(t *testing.T) {

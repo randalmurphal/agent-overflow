@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/testutil/waitfor"
 
 	"github.com/wailsapp/wails/v3/pkg/updater"
 )
@@ -97,16 +98,17 @@ func (r *restartRig) snapshot() []RestartUpdateStatus {
 // await returns the frames once the last one has phase.
 func (r *restartRig) await(phase string) []RestartUpdateStatus {
 	r.t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		frames := r.snapshot()
-		if len(frames) > 0 && frames[len(frames)-1].Phase == phase {
-			return frames
+	var frames []RestartUpdateStatus
+	defer func() {
+		if r.t.Failed() {
+			r.t.Logf("updater:restart frames: %+v", frames)
 		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	r.t.Fatalf("updater:restart never reached %q: %+v", phase, r.snapshot())
-	return nil
+	}()
+	waitfor.Until(r.t, "updater:restart to reach "+phase, func() bool {
+		frames = r.snapshot()
+		return len(frames) > 0 && frames[len(frames)-1].Phase == phase
+	})
+	return frames
 }
 
 func phasesOf(frames []RestartUpdateStatus) []string {
@@ -141,16 +143,14 @@ func (r *restartRig) holdWork() func() {
 	return release
 }
 
-// admissionOpen reports whether new work is admitted within a short wait.
+// admissionOpen reports whether workAdmission.begin would admit new work
+// at once rather than wait or refuse. Only quiesce, before a handoff, closes
+// the gate, so a read is not caught by a passing idle check.
 func (r *restartRig) admissionOpen() bool {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	release, err := r.app.workAdmission.begin(ctx)
-	if err != nil {
-		return false
-	}
-	release()
-	return true
+	g := &r.app.workAdmission
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.resume == nil && !g.stopped
 }
 
 func TestRestartToUpdateHandsOffAtOnceWhenIdle(t *testing.T) {
@@ -273,7 +273,8 @@ func TestCancelRestartToUpdateEndsTheWait(t *testing.T) {
 	if !rig.admissionOpen() {
 		t.Fatal("a canceled restart left work admission closed")
 	}
-	time.Sleep(20 * time.Millisecond)
+	// The canceled frame is the wait goroutine's last act and its path
+	// never hands off, so the release above cannot start a handoff.
 	if n := rig.handoff.restartCount(); n != 0 {
 		t.Fatalf("a canceled restart handed off %d times", n)
 	}
@@ -365,35 +366,42 @@ func TestRestartToUpdateAbandonedHandoffReopensAdmission(t *testing.T) {
 
 func TestShutdownJoinsAWaitingRestart(t *testing.T) {
 	t.Parallel()
-	rig := newRestartRig(t)
-	release := rig.holdWork()
-	defer release()
-	if err := rig.app.RestartToUpdate(); err != nil {
-		t.Fatalf("RestartToUpdate: %v", err)
-	}
-	rig.await(restartPhaseWaiting)
-	rig.app.restartUpdate.mu.Lock()
-	done := rig.app.restartUpdate.waitDone
-	rig.app.restartUpdate.mu.Unlock()
-
-	if err := rig.app.Shutdown(context.Background()); err != nil {
-		t.Fatalf("Shutdown: %v", err)
-	}
-	select {
-	case <-done:
-	default:
-		t.Fatal("Shutdown returned while the restart was still waiting")
-	}
-	release()
-	time.Sleep(20 * time.Millisecond)
-	if n := rig.handoff.restartCount(); n != 0 {
-		t.Fatalf("a restart ended by shutdown handed off %d times", n)
-	}
-	for _, frame := range rig.snapshot() {
-		if frame.Phase == restartPhaseCanceled || frame.Phase == restartPhaseFailed {
-			t.Fatalf("shutdown published %+v", frame)
+	synctest.Test(t, func(t *testing.T) {
+		rig := newRestartRig(t)
+		release := rig.holdWork()
+		defer release()
+		if err := rig.app.RestartToUpdate(); err != nil {
+			t.Fatalf("RestartToUpdate: %v", err)
 		}
-	}
+		synctest.Wait()
+		if frames := rig.snapshot(); !equalPhases(frames, restartPhaseWaiting) {
+			t.Fatalf("frames = %+v, want the restart waiting", frames)
+		}
+		rig.app.restartUpdate.mu.Lock()
+		done := rig.app.restartUpdate.waitDone
+		rig.app.restartUpdate.mu.Unlock()
+
+		if err := rig.app.Shutdown(context.Background()); err != nil {
+			t.Fatalf("Shutdown: %v", err)
+		}
+		select {
+		case <-done:
+		default:
+			t.Fatal("Shutdown returned while the restart was still waiting")
+		}
+		release()
+		// Every goroutine of the bubble has ended or blocks, so the wait
+		// goroutine has finished whatever it does after its wait.
+		synctest.Wait()
+		if n := rig.handoff.restartCount(); n != 0 {
+			t.Fatalf("a restart ended by shutdown handed off %d times", n)
+		}
+		for _, frame := range rig.snapshot() {
+			if frame.Phase == restartPhaseCanceled || frame.Phase == restartPhaseFailed {
+				t.Fatalf("shutdown published %+v", frame)
+			}
+		}
+	})
 }
 
 // TestRestartToUpdateAnnouncesEachWaitingReasonOnce: the wait loop starts
@@ -411,6 +419,8 @@ func TestRestartToUpdateAnnouncesEachWaitingReasonOnce(t *testing.T) {
 		// The wait goroutine has made its first check and sleeps to the next.
 		synctest.Wait()
 		release()
+		// Advances the bubble's fake clock to the wait's next 1 s poll; a
+		// release wakes nothing, so no barrier stands in for the poll.
 		time.Sleep(time.Second)
 		synctest.Wait()
 		if frames := rig.snapshot(); !equalPhases(frames, restartPhaseWaiting, restartPhaseRestarting) {

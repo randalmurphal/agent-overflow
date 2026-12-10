@@ -7,13 +7,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/identity"
 	"agent-overflow/internal/testutil"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/transport"
 )
 
@@ -203,13 +204,9 @@ func TestReviewDiffIsReleasedWithItsConnection(t *testing.T) {
 		t.Fatalf("OpenWorkspaceDiff: %+v, %v", opened.ID, err)
 	}
 	state.RunCleanups()
-	deadline := time.Now().Add(10 * time.Second)
-	for openReviewDiffCount(app) != 0 || snapshotEntries(t, app) != 0 {
-		if time.Now().After(deadline) {
-			t.Fatal("the diff outlived its connection")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitfor.Until(t, "the diff to close with its connection", func() bool {
+		return openReviewDiffCount(app) == 0 && snapshotEntries(t, app) == 0
+	})
 }
 
 func TestReviewDiffBootSweepRemovesSnapshotsFromTheLastRun(t *testing.T) {
@@ -531,17 +528,17 @@ func TestAnOpenRefusedAfterItsRecordLeavesNothingTied(t *testing.T) {
 	// record was reserved, so the record's tie is seen before the refusal
 	// rolls it back: the rollback is proven only if there was a release.
 	app.reviewDiffs.mu.Lock()
+	var unlockOnce sync.Once
+	unlock := func() { unlockOnce.Do(app.reviewDiffs.mu.Unlock) }
+	t.Cleanup(unlock)
 	refused := make(chan error, 1)
 	go func() {
 		_, err := app.OpenWorkspaceDiff(ctx, ref, false)
 		refused <- err
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for len(state.BoundKeys()) == 0 && time.Now().Before(deadline) {
-		time.Sleep(time.Millisecond)
-	}
+	waitfor.Until(t, "the open to bind its reserved record", func() bool { return len(state.BoundKeys()) != 0 })
 	tied := state.BoundKeys()
-	app.reviewDiffs.mu.Unlock()
+	unlock()
 	if err := <-refused; !errors.Is(err, ErrTooManyReviewDiffs) {
 		t.Fatalf("open past the handle cap = %v, want ErrTooManyReviewDiffs", err)
 	}
