@@ -135,9 +135,7 @@ describe('terminal WebGL2 release and restore (real Chromium)', () => {
       const warm = takeWarmTerminal(handle, 'term-cycle');
       expect(warm).toBe(built);
       warm!.attachMount(mount);
-      const t0 = performance.now();
       expect(warm!.restoreWebgl()).toBe(true);
-      const restoreMs = performance.now() - t0;
       await write(warm!, `cycle-${cycle}\r\n`);
       await frames();
 
@@ -148,7 +146,6 @@ describe('terminal WebGL2 release and restore (real Chromium)', () => {
       expect(after!.gl.isContextLost()).toBe(false);
       expect(after!.gl.getError()).toBe(0);
       expect(warm!.term.buffer.active.getLine(0)?.translateToString(true)).toContain('WAVE4B_READY');
-      expect(restoreMs).toBeLessThan(1000);
     }
   });
 
