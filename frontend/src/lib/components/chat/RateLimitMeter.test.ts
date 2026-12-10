@@ -44,15 +44,15 @@ describe('<RateLimitMeter>', () => {
       props: { windowMins: 300, provider: 'claude' as const },
     });
     const button = getByLabelText('5-hour limit: 42% used');
-    expect(button.textContent?.trim()).toBe('42');
+    expect(button.textContent?.trim()).toBe('42%');
     expect(button.querySelector('.lucide-app-window')).not.toBeNull();
   });
 
   it.each([
-    [0, '0'],
-    [99.6, '100'],
-    [100, '100'],
-  ])('rounds a %s%% reading to %s inside the ring', (usedPercent, text) => {
+    [0, '0%'],
+    [99.6, '100%'],
+    [100, '100%'],
+  ])('rounds a %s reading to %s inside the ring', (usedPercent, text) => {
     seedProviderEntry('claude', {
       limitId: 'five_hour', limitName: '5h', usedPercent, windowMins: 300, resetsAt: NOW_SEC + 3600,
     });

@@ -63,9 +63,17 @@
   // 28px ring at default zoom, and the 28-unit viewBox IS 28px there,
   // so the ratio is the px value.
   const LABEL_FONT_SIZE = 8.5;
-  // Three characters ("100", "MAX") shrink to stay inside the inner ring.
-  const LONG_LABEL_FONT_SIZE = 7;
-  let fontSize = $derived(label.length >= 3 ? LONG_LABEL_FONT_SIZE : LABEL_FONT_SIZE);
+  // A number gets a "%" at this share of its size.
+  const PERCENT_SIGN_SCALE = 0.6;
+  // Tucks the sign against the digits so "100%" clears the inner ring.
+  const PERCENT_SIGN_DX = -0.3;
+  let isPercent = $derived(/^\d+$/.test(label));
+  // Longer labels shrink to stay inside the inner ring: "40%" and "MAX" to 7, "100%" to 6.
+  let fontSize = $derived.by(() => {
+    const width = label.length + (isPercent ? PERCENT_SIGN_SCALE : 0);
+    if (width > 3) return 6;
+    return width > 2 ? 7 : LABEL_FONT_SIZE;
+  });
 
   function dashFor(radius: number, value: number): { array: number; offset: number } {
     const circumference = 2 * Math.PI * radius;
@@ -139,5 +147,5 @@
     font-size={fontSize}
     text-rendering="geometricPrecision"
     class="fill-text-secondary font-semibold tabular-nums"
-  >{label}</text>
+  >{label}{#if isPercent}<tspan font-size={fontSize * PERCENT_SIGN_SCALE} dx={PERCENT_SIGN_DX} data-meter-percent-sign>%</tspan>{/if}</text>
 </svg>

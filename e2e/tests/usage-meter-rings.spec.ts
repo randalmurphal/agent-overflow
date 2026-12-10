@@ -31,7 +31,11 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
     version: 1,
     name: 'usage-meter-rings',
     provider: 'codex',
-    turns: [turn('weekly-only', [accountWide]), turn('weekly-and-scoped', [accountWide, scoped])],
+    turns: [
+      turn('weekly-only', [accountWide]),
+      turn('weekly-and-scoped', [accountWide, scoped]),
+      turn('weekly-full', [{ ...accountWide, secondary: { ...accountWide.secondary, usedPercent: 100 } }, scoped]),
+    ],
     afterTurns: 'repeatLast',
   } });
   // The reset left no reading behind, so every meter below comes from this test.
@@ -62,8 +66,8 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
   // Weekly only: no 5h meter, and the 7d meter is today's single ring.
   const weekly = page.getByTestId('composer-rate-limit-7d');
   await expect(weekly.getByRole('button')).toHaveAttribute('aria-label', '7-day limit: 40% used');
-  // The ring shows the percent; a calendar icon left of it names the window.
-  await expect(weekly.locator('svg text')).toHaveText('40');
+  // The ring shows the percent with a smaller % sign; a calendar icon left of it names the window.
+  await expect(weekly.locator('svg text')).toHaveText('40%');
   const calendar = weekly.locator('.lucide-calendar-days');
   await expect(calendar).toBeVisible();
   expect((await calendar.boundingBox())!.x).toBeLessThan((await weekly.locator('svg').boundingBox())!.x);
@@ -105,6 +109,7 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
     return { farthestUnits: farthest / unit, width: box.width };
   });
   expect((await labelClearance()).farthestUnits).toBeLessThan(8);
+  await weekly.screenshot({ path: test.info().outputPath('ring-percent.png') });
 
   // The same holds at both ends of the app zoom range, where the rem-sized
   // ring is a scaled svg and its root font-size is fractional.
@@ -126,4 +131,11 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
   await expect(tooltip).toContainText('97% used');
   const names = await tooltip.locator('p[title]').allTextContents();
   expect(names).toEqual(['Codex', 'Spark']);
+
+  // The widest label, "100%", still clears the inner ring.
+  await page.mouse.move(0, 0);
+  await harness.send(threadId, 'full');
+  await harness.waitForEvent('provider:turn_completed');
+  await expect(weekly.locator('svg text')).toHaveText('100%');
+  expect((await labelClearance()).farthestUnits).toBeLessThan(8);
 });

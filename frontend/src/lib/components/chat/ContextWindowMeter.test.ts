@@ -53,7 +53,7 @@ describe('<ContextWindowMeter>', () => {
 
     // The ring face shows the rounded percentage, with a brain icon beside it.
     const meter = getByLabelText('Context Window: 33% used');
-    expect(meter.textContent?.trim()).toBe('33');
+    expect(meter.textContent?.trim()).toBe('33%');
     expect(meter.querySelector('.lucide-brain')).not.toBeNull();
 
     await fireEvent.mouseEnter(getByLabelText(/Context Window/));
@@ -160,7 +160,7 @@ describe('<ContextWindowMeter>', () => {
     });
 
     const button = getByLabelText(/Context Window/);
-    expect(button.textContent?.trim()).toBe('0');
+    expect(button.textContent?.trim()).toBe('0%');
     expect(button.getAttribute('aria-label')).toContain('0% used');
   });
 

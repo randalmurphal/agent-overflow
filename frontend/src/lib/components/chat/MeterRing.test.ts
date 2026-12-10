@@ -39,7 +39,7 @@ describe('<MeterRing>', () => {
     const { container } = renderRing();
     const text = container.querySelector('svg text');
     expect(text).toBeTruthy();
-    expect(text!.textContent).toBe('34');
+    expect(text!.textContent).toBe('34%');
     expect(text!.getAttribute('x')).toBe('14');
     expect(text!.getAttribute('y')).toBe('14');
     expect(text!.getAttribute('text-anchor')).toBe('middle');
@@ -62,14 +62,37 @@ describe('<MeterRing>', () => {
   // through the single viewBox transform — the same ratio the old HTML
   // label had (0.53125rem = 8.5px text in a 1.75rem = 28px ring, and
   // the 28-unit viewBox is 1:1 with px at default zoom).
-  it('sizes the label in viewBox units at the legacy px ratio', () => {
-    const { container } = renderRing();
+  it('sizes a short label in viewBox units at the legacy px ratio', () => {
+    const { container } = renderRing({ label: '5' });
     const text = container.querySelector('svg text')!;
     expect(Number(text.getAttribute('font-size'))).toBe(8.5);
+    expect(Number(renderRing({ label: '–' }).container.querySelector('svg text')!.getAttribute('font-size'))).toBe(8.5);
   });
 
-  it.each(['100', 'MAX'])('shrinks a three-character label (%s) to fit inside the inner ring', (label) => {
+  // The number carries a smaller "%"; longer labels shrink so the whole label
+  // stays inside the inner ring (the e2e measures the painted clearance).
+  it.each([
+    ['5', 8.5],
+    ['40', 7],
+    ['100', 6],
+  ])('shows %s with a %% sign at 60%% of a %s-unit number', (label, size) => {
     const { container } = renderRing({ label });
+    const text = container.querySelector('svg text')!;
+    expect(text.textContent).toBe(`${label}%`);
+    expect(Number(text.getAttribute('font-size'))).toBe(size);
+    const sign = text.querySelector('tspan[data-meter-percent-sign]')!;
+    expect(Number(sign.getAttribute('font-size'))).toBeCloseTo(size * 0.6, 6);
+  });
+
+  it.each(['MAX', '–'])('adds no %% sign to a non-number label (%s)', (label) => {
+    const { container } = renderRing({ label });
+    const text = container.querySelector('svg text')!;
+    expect(text.textContent).toBe(label);
+    expect(text.querySelector('tspan')).toBeNull();
+  });
+
+  it('shrinks MAX to fit inside the inner ring', () => {
+    const { container } = renderRing({ label: 'MAX' });
     expect(Number(container.querySelector('svg text')!.getAttribute('font-size'))).toBe(7);
   });
 
@@ -137,7 +160,7 @@ describe('<MeterRing>', () => {
     expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 9 * 0.75, 6);
     // The viewBox and label are unchanged, so the meter keeps its footprint.
     expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 28 28');
-    expect(container.querySelector('svg text')!.textContent).toBe('34');
+    expect(container.querySelector('svg text')!.textContent).toBe('34%');
   });
 
   it('guards the inner percentage against out-of-range and non-finite values', () => {
@@ -161,6 +184,6 @@ describe('<MeterRing>', () => {
     const { container } = renderRing({ showArc: false });
     expect(container.querySelectorAll('svg circle').length).toBe(1);
     // The label still renders on the empty ring.
-    expect(container.querySelector('svg text')!.textContent).toBe('34');
+    expect(container.querySelector('svg text')!.textContent).toBe('34%');
   });
 });
