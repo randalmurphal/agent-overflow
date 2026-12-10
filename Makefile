@@ -548,6 +548,7 @@ RACE_PKGS ?= \
 	./internal/nativenetwork \
 	./internal/observability/... \
 	./internal/openai/... \
+	./internal/previewapp \
 	./internal/procutil \
 	./internal/provider/... \
 	./internal/provideraccountapp \

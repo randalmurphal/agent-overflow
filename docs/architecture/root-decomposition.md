@@ -56,6 +56,7 @@ that recreates App's surface moves files without moving authority.
 | worktree registry watch (external removals) | `internal/worktreewatch` |
 | chat-worktree setup runs | `internal/worktreesetupapp` |
 | composer shell command runs | `internal/shellrun` |
+| dev-server discovery, preview gateway and file previews | `internal/previewapp` |
 | workflow application runtime | `internal/workflowapp` |
 | workflow provider execution | `internal/workflowhost` |
 | MCP coordination | `internal/mcpapp` |

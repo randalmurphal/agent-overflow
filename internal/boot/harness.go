@@ -526,7 +526,7 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	// Connect over SSH suggests aliases from the harness home's
 	// ~/.ssh/config, never the developer's.
 	config.SSHHome = paths.CredentialHome
-	// Dev-server discovery; see internal/app/app_preview.go.
+	// Dev-server discovery; see internal/previewapp.
 	config.ScanScopePIDs = opts.ScanScopePIDs
 	config.OmitOwnerOps = opts.OlderComputer
 	config.TrackerOrigin = opts.TrackerOrigin
