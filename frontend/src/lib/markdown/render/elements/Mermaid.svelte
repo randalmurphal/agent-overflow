@@ -2,6 +2,7 @@
 	import type { MermaidConfig } from 'mermaid';
 	import { mermaidRenderConfig } from './mermaidRenderConfig';
 	import { registerIdleCacheTrimmer } from '../../../stores/idleCacheTrim';
+	import { createStore } from '../../../utils/store.svelte';
 	import { createWeightedLruCache } from '../../../utils/weightedLruCache';
 
 	// Module-level SVG cache and loaded Mermaid singleton. `mermaid.render` is
@@ -24,9 +25,19 @@
 	type MermaidApi = typeof import('mermaid').default;
 	let loadedMermaid: MermaidApi | null = null;
 
-	registerIdleCacheTrimmer(() =>
-		_mermaidSvgCache.trimTo({ maxEntries: _MERMAID_IDLE_KEEP, maxWeight: 1024 * 1024 })
-	);
+	const store = createStore();
+	const wiring = store.wiring((life) => {
+		life.add(registerIdleCacheTrimmer(() =>
+			_mermaidSvgCache.trimTo({ maxEntries: _MERMAID_IDLE_KEEP, maxWeight: 1024 * 1024 })
+		));
+	});
+
+	/** Trims the rendered diagram cache when idle. Mermaid loads in a lazy chunk, so this wires itself as it loads. */
+	export function wireMermaidCacheTrim(): () => void {
+		return wiring();
+	}
+
+	wireMermaidCacheTrim();
 
 	function loadMermaid(): Promise<MermaidApi> {
 		if (loadedMermaid) return Promise.resolve(loadedMermaid);

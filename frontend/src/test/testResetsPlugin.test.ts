@@ -86,6 +86,21 @@ describe('registration', () => {
     expect(seen).toEqual([[key, { resetOtherForTest: 3, __setTransportStatusForTest: 1 }, ['resetOtherForTest']]]);
   });
 
+  it('registers the wiring exports to run at load and before every test, and refuses one that takes an argument', () => {
+    const line = registration(STORE, [
+      'export function wireExample() {}',
+      'export function wiredCount() {}',
+      'export function resetOtherForTest() {}',
+    ].join('\n'));
+    const seen: unknown[] = [];
+    evaluate(line!, { wireExample: 1, resetOtherForTest: 2 }, { loaded: (...args: unknown[]) => seen.push(args) });
+    expect(seen).toEqual([[STORE, { resetOtherForTest: 2, wireExample: 1 }, ['resetOtherForTest'], [], ['wireExample']]]);
+    expect(calledByName(STORE, 'export function wireExample() {}').passed).toEqual(new Map([['wireExample', 'wireExample']]));
+    expect(() => registration(STORE, 'export function wireExample(store) {}')).toThrow(
+      `${STORE} exports wireExample, a wiring the test reset registry installs before every test with no argument: take none`,
+    );
+  });
+
   it('has a source module without resets say when it has loaded, and leaves a package alone', () => {
     const line = registration(STORE, 'export function count() {}');
     let settled = 0;
@@ -147,7 +162,7 @@ describe('store registration', () => {
   });
 
   it('ignores a createStore that is not the store primitive\'s', () => {
-    const plain = { auto: [], passed: new Map(), stores: new Map(), owners: [] };
+    const plain = { auto: [], passed: new Map(), stores: new Map(), owners: [], wires: [] };
     expect(calledByName(STORE, "import { createStore } from 'redux';\nconst store = createStore();")).toEqual(plain);
     expect(calledByName(STORE, 'function createStore() {}\nconst store = createStore();')).toEqual(plain);
   });
@@ -241,12 +256,11 @@ describe('store registration', () => {
       'const store = createStore();',
       'export const { getTicks } = createClock(store);',
     ].join('\n'));
-    expect(calledByName(STORE, code)).toEqual({ auto: ['store'], passed: new Map(), stores: new Map([['store', 'store.reset']]), owners: ['getTicks'] });
+    expect(calledByName(STORE, code)).toEqual({ auto: ['store'], passed: new Map(), stores: new Map([['store', 'store.reset']]), owners: ['getTicks'], wires: [] });
   });
 
   it('lets testResets.ts name a store binding as it names an export', () => {
-    // FIRST names reviewPane's store, NOT_BETWEEN_TESTS terminalStore's
-    // wiring; each is a store binding.
+    // FIRST names reviewPane's store, a store binding.
     const first = calledByName('src/lib/stores/reviewPane.svelte.ts', [
       "import { createStore } from '../utils/store.svelte';",
       'const store = createStore();',
@@ -257,15 +271,8 @@ describe('store registration', () => {
       passed: new Map(),
       stores: new Map([['store', 'store.reset']]),
       owners: ['read'],
+      wires: [],
     });
-    const kept = calledByName('src/lib/stores/terminalStore.svelte.ts', [
-      "import { createStore } from '../utils/store.svelte';",
-      'const wiring = createStore();',
-    ].join('\n'));
-    expect(kept).toEqual({ auto: [], passed: new Map(), stores: new Map(), owners: [] });
-    expect(() => calledByName('src/lib/stores/terminalStore.svelte.ts', 'export function other() {}')).toThrow(
-      'testResets.ts names wiring in src/lib/stores/terminalStore.svelte.ts, which does not export it',
-    );
   });
 });
 

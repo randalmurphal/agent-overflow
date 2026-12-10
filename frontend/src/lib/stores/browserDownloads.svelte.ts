@@ -15,6 +15,7 @@ import { getTransportHelloFor } from './transportStatus.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { TransportError } from '../transport/wsClient';
 import { formatBytes } from '../utils/formatBytes';
+import { createStore } from '../utils/store.svelte';
 
 // The thread's browser downloads (internal/browser/downloads_thread.go). The
 // list rides the thread's state push, newest first; this module reads it,
@@ -64,15 +65,7 @@ function stateDropsOffer(offer: OfferedAction, state: BrowserCompanionEvent, lau
   return (state.seq ?? 0) > offer.seq && (state.downloadsGen ?? 0) !== offer.gen;
 }
 
-observeBrowserCompanion({
-  stateAdmitted: (event) => {
-    const launch = homeLaunch();
-    for (const toast of untrack(getToasts)) {
-      const offer = offerOf(toast.action);
-      if (offer && offer.threadId === event.threadId && stateDropsOffer(offer, event, launch)) withdrawToastAction(toast.id);
-    }
-  },
-});
+const store = createStore();
 
 /**
  * Whether the announcement's action resolves as the window knows the
@@ -238,4 +231,21 @@ export function announceBrowserDownload(event: BrowserCompanionEvent): void {
   }
   const message = `${download.name} did not download: ${download.error || 'unknown error'}`;
   addErrorToast(message, new Error(message));
+}
+
+const wiring = store.wiring((life) => {
+  life.add(observeBrowserCompanion({
+    stateAdmitted: (event) => {
+      const launch = homeLaunch();
+      for (const toast of untrack(getToasts)) {
+        const offer = offerOf(toast.action);
+        if (offer && offer.threadId === event.threadId && stateDropsOffer(offer, event, launch)) withdrawToastAction(toast.id);
+      }
+    },
+  }));
+});
+
+/** Offers a thread's new downloads as they arrive: wired at boot by stores/wireAppStores.ts. */
+export function wireBrowserDownloads(): () => void {
+  return wiring();
 }

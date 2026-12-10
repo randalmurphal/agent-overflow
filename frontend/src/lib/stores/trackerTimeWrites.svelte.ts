@@ -111,15 +111,17 @@ export interface WorklogWeeks {
   receipt(ctx: TimeWriteContext, days: readonly string[], sentence: string): boolean;
 }
 
-// Outlives a reset: trackerTime.svelte.ts sets it at its load.
-let weeks: WorklogWeeks | null = null;
-
-/** The weeks' store takes the writes when it loads. */
-export function takeWorklogWrites(w: WorklogWeeks): void {
-  weeks = w;
-}
-
 const store = createStore();
+// trackerTime.svelte.ts sets it through its wiring.
+const weeks = store.value<WorklogWeeks | null>(() => null);
+
+/** The weeks' store takes the writes through its wiring; the release clears them while they are still `w`. */
+export function takeWorklogWrites(w: WorklogWeeks): () => void {
+  weeks.current = w;
+  return () => {
+    if (weeks.current === w) weeks.current = null;
+  };
+}
 const writes = store.collection(new SvelteMap<string, TimeWrite>());
 const holds = store.collection(new Map<string, number>());
 const consent = store.collection(new LossConsent((k) => {
@@ -237,16 +239,16 @@ async function write(
   let reread: Promise<WeekReread> | null = null;
   switch (outcome.kind) {
     case 'applied':
-      weeks?.reread(ctx, days);
-      if (outcome.note !== null && !weeks?.receipt(ctx, days, `${label.done}: ${outcome.note}`)) addToast('info', `${label.done}: ${outcome.note}`);
+      weeks.current?.reread(ctx, days);
+      if (outcome.note !== null && !weeks.current?.receipt(ctx, days, `${label.done}: ${outcome.note}`)) addToast('info', `${label.done}: ${outcome.note}`);
       break;
     case 'refused':
-      if (stale) reread = weeks?.refresh(ctx, days) ?? Promise.resolve({ kind: 'later' });
+      if (stale) reread = weeks.current?.refresh(ctx, days) ?? Promise.resolve({ kind: 'later' });
       break;
     case 'unknown':
     case 'not_sent':
     case 'lost':
-      void weeks?.refresh(ctx, days);
+      void weeks.current?.refresh(ctx, days);
       break;
     case 'failed':
       break;
@@ -472,7 +474,7 @@ export function postDraftEntries(ctx: DraftWriteContext, target: string, entries
           if (DRAFT_SUBJECT.reads(r) && r.author && r.day) days.set(r.author, [...(days.get(r.author) ?? []), r.day]);
         }
       }
-      for (const [author, of] of days) weeks?.receipt({ ...ctx, author }, of, view.sentence);
+      for (const [author, of] of days) weeks.current?.receipt({ ...ctx, author }, of, view.sentence);
       return view.sentence;
     });
 }

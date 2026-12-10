@@ -52,6 +52,7 @@ import { aoToolServer, NO_AO_NAMES } from './aoTools';
 import { commandHeaderText } from './commandDisplay';
 import { createMarkdownFindTextCache } from './markdown/markdownFindText';
 import { registerIdleCacheTrimmer } from '../../stores/idleCacheTrim';
+import { createStore } from '../../utils/store.svelte';
 import { RawJsonFenceFormatter } from './markdown/rawJsonFence';
 import { reasoningBodyText } from './reasoningTailSource';
 import { presentToolCardInputPreview } from './toolCardPreview';
@@ -80,7 +81,18 @@ const REASONING_STATE_KEYS: Record<string, string> = {
 };
 
 const assistantRuns = createMarkdownFindTextCache({ embeddedHtml: false });
-registerIdleCacheTrimmer(() => assistantRuns.clear());
+const store = createStore();
+const wiring = store.wiring((life) => {
+  life.add(registerIdleCacheTrimmer(() => assistantRuns.clear()));
+});
+
+/** Clears the find text of settled rows when idle. The stores layer cannot
+ * import a component module, so this wires itself as it loads. */
+export function wireThreadFindText(): () => void {
+  return wiring();
+}
+
+wireThreadFindText();
 
 /** The text AssistantMessage gives ChatMarkdown for a settled row. */
 export function assistantMarkdownSource(summary: string): string {

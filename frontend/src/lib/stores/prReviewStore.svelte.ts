@@ -542,27 +542,6 @@ store.onReset(() => {
   for (const key of readyByKey.keys()) rejectReady(key, new Error('store reset'));
 });
 
-// A disconnect suspends the store, which means no source will run and no
-// waiter will be settled by one. A PR load parked on `ready()` would sit
-// there for the whole outage — a spinner with no explanation and no end,
-// where the connection banner is already saying what happened. Fail them
-// with that reason; a reconnect re-sources every held key, and the reload
-// that follows parks on a fresh deferred the new source settles.
-// Installed once at module load for the page's life, so it stays off the store.
-onBackendStatusChange((backend, status) => {
-  if (status.status === 'connected') return;
-  // Sequences are the dead connection's, and the resubscribe that follows a
-  // reconnect starts a fresh pump: a buffered frame outranking its result
-  // would replay a snapshot from a world that is gone.
-  for (const key of bufferedFrameByWireKey.keys()) {
-    if (workspaceKeyBackend(key) === backend) bufferedFrameByWireKey.delete(key);
-  }
-  for (const key of readyByKey.keys()) {
-    if (workspaceKeyBackend(key) !== backend) continue;
-    rejectReady(key, new Error('Disconnected from the backend.'));
-  }
-});
-
 // ---------------------------------------------------------------------------
 // Pump visibility
 // ---------------------------------------------------------------------------
@@ -871,4 +850,31 @@ export function prReviewKeys(): string[] {
  */
 export function resyncPRReviewAfterGap(backend: BackendKey = HOME_BACKEND): void {
   for (const key of entities.keys()) if (workspaceKeyBackend(key) === backend) entities.invalidate(key);
+}
+
+const wiring = store.wiring((life) => {
+  // A disconnect suspends the store, which means no source will run and no
+  // waiter will be settled by one. A PR load parked on `ready()` would sit
+  // there for the whole outage: a spinner with no explanation and no end,
+  // where the connection banner is already saying what happened. Fail them
+  // with that reason; a reconnect re-sources every held key, and the reload
+  // that follows parks on a fresh deferred the new source settles.
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status === 'connected') return;
+    // Sequences are the dead connection's, and the resubscribe that follows a
+    // reconnect starts a fresh pump: a buffered frame outranking its result
+    // would replay a snapshot from a world that is gone.
+    for (const key of bufferedFrameByWireKey.keys()) {
+      if (workspaceKeyBackend(key) === backend) bufferedFrameByWireKey.delete(key);
+    }
+    for (const key of readyByKey.keys()) {
+      if (workspaceKeyBackend(key) !== backend) continue;
+      rejectReady(key, new Error('Disconnected from the backend.'));
+    }
+  }));
+});
+
+/** Follows connection edges for the held pull requests: wired at boot by stores/wireAppStores.ts. */
+export function wirePrReviewStore(): () => void {
+  return wiring();
 }

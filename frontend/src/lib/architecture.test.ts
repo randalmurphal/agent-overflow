@@ -1992,6 +1992,38 @@ describe('architecture', () => {
     ).toEqual([]);
   });
 
+  // A module's registrations into other modules are its `wire…` export
+  // (utils/store.svelte.ts `store.wiring`). The startup graph's stores are
+  // wired by the composition root, never as they load; a module outside it
+  // (a lazy chunk), or one the stores layer cannot import, wires itself as it
+  // loads, and the root never names it.
+  it('wires every startup store through wireAppStores, and lets only the rest wire themselves', () => {
+    const graph = staticGraph(APP_ENTRY);
+    const ROOT = 'lib/stores/wireAppStores.ts';
+    const root = SCANNED.text(sources.find((source) => source.path === ROOT)!.file);
+    const wiredByRoot = new Set([...root.matchAll(/^ {2}(wire[A-Z]\w*),$/gm)].map((match) => match[1]!));
+    const offenders: string[] = [];
+    let wirings = 0;
+    for (const source of sources) {
+      if (source.path === ROOT) continue;
+      const text = SCANNED.text(source.file);
+      for (const [, name] of text.matchAll(/^\s*export function (wire[A-Z]\w*)\(/gm)) {
+        wirings += 1;
+        const selfWired = new RegExp(`^\\s*${name}\\(\\);$`, 'm').test(text);
+        const startupStore = source.inStores && graph.reached(source.path);
+        if (startupStore && selfWired) offenders.push(`${source.path}: ${name} wires itself at load; wireAppStores installs a startup store's wiring`);
+        if (startupStore && !wiredByRoot.has(name!)) offenders.push(`${source.path}: ${name} is never installed; add it to wireAppStores`);
+        if (!startupStore && wiredByRoot.has(name!)) offenders.push(`${source.path}: ${name} is outside the startup stores, so wireAppStores must not name it; call it at the module's load`);
+        if (!startupStore && !selfWired) offenders.push(`${source.path}: ${name} is never installed; call it at the module's load`);
+      }
+    }
+    // Without these the rule would pass over a scan that found nothing.
+    expect(wirings, 'the scan finds the wirings').toBeGreaterThan(40);
+    expect(wiredByRoot.size, 'the scan reads the root').toBeGreaterThan(30);
+    expect(graph.reached(ROOT), 'main.ts reaches the root').toBe(true);
+    expect(offenders).toEqual([]);
+  });
+
   // The Workflows pane is the dynamic import in ToolPane.svelte. Surfaces
   // outside it that show runs (the composer's tray rows) read the stores
   // and never import a component of the pane, which would fold the pane

@@ -94,8 +94,8 @@ const records = store.collection(new SvelteMap<string, TicketPaneRecord>());
 // ticket's subscription), released once it has or with the pane. Not
 // state: nothing draws it.
 const handoffs = store.collection(new Map<string, () => void>());
-// Outlives a reset: trackerTicketWrites.svelte.ts subscribes at its load.
-const changeListeners = new Set<() => void>();
+// trackerTicketWrites.svelte.ts subscribes through its wiring.
+const changeListeners = store.collection(new Set<() => void>());
 store.onReset(() => {
   for (const record of records.values()) record.focus.end();
   for (const release of handoffs.values()) release();
@@ -118,10 +118,6 @@ function drop(paneId: string): void {
   records.delete(paneId);
   changed();
 }
-
-onPaneLayoutItemsRemoved((paneIds) => {
-  for (const paneId of paneIds) drop(paneId);
-});
 
 /** Reactive: whether a ticket may open in a pane of its own here. */
 export function ticketPanesOffered(): boolean {
@@ -249,4 +245,15 @@ export function restoreTicketPane(paneId: string, carrier: TicketPaneCarrier): v
   records.get(paneId)?.focus.end();
   records.set(paneId, { ticket, trail: [], board: null, pullRequest: null, focus: createOpenFocusRequest<OpenTicket>(getFocusedPaneId) });
   changed();
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onPaneLayoutItemsRemoved((paneIds) => {
+    for (const paneId of paneIds) drop(paneId);
+  }));
+});
+
+/** Drops a ticket pane's record with its layout item: wired at boot by stores/wireAppStores.ts. */
+export function wireTicketPanes(): () => void {
+  return wiring();
 }

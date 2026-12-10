@@ -1,0 +1,99 @@
+// The composition root of the startup stores: every registration one of
+// them makes into another (a listener, an observer, a source, a bridge),
+// installed once at boot by main.ts rather than as each module loads.
+//
+// Each module owns its wiring as a `wire…` export over `store.wiring`
+// (utils/store.svelte.ts), which a reset releases and the test reset
+// registry installs again before every test (src/test/config/testResets.ts).
+// A module outside the startup graph (a lazy chunk, or a component module
+// the stores layer cannot import) installs its own wiring as it loads;
+// `lib/architecture.test.ts` holds both rules.
+import { wireBackgroundTaskOutput } from './backgroundTaskOutput.svelte';
+import { wireBrowserActions } from './browserActions';
+import { wireBrowserActionWire } from './browserActionWire';
+import { wireBrowserCompanion } from './browserCompanion.svelte';
+import { wireBrowserDownloads } from './browserDownloads.svelte';
+import { wireBrowserPageChords } from './browserPageChords';
+import { wireComputerCatalogWriter } from './computerCatalogWriter';
+import { wireDiffReviewComments } from './diffReviewComments.svelte';
+import { wireEditors } from './editors.svelte';
+import { wireForgeFacts } from './forgeFacts.svelte';
+import { wireLiveCodeSpans } from './liveCodeSpans.svelte';
+import { wirePaneFind } from './paneFind.svelte';
+import { wirePanes } from './panes.svelte';
+import { wirePrDiffReviewComments } from './prDiffReviewComments.svelte';
+import { wireProjects } from './projects.svelte';
+import { wireProposedPlans } from './proposedPlans.svelte';
+import { wirePrReviewStore } from './prReviewStore.svelte';
+import { wireSettingsOverlay } from './settingsOverlay.svelte';
+import { wireSidebarCatalogs } from './sidebarCatalogs';
+import { wireSidebarEntryContinuity } from './sidebarEntryContinuity.svelte';
+import { wireSystemStats } from './systemStats.svelte';
+import { wireThreadGroups } from './threadGroups.svelte';
+import { wireThreadItemCache } from './threadItemCache';
+import { wireThreads } from './threads.svelte';
+import { wireThreadStatuses } from './threadStatuses.svelte';
+import { wireThreadTitleGeneration } from './threadTitleGeneration.svelte';
+import { wireThreadWakes } from './threadWakes.svelte';
+import { wireThreadWorkerSummaries } from './threadWorkerSummaries.svelte';
+import { wireTicketPanes } from './ticketPanes.svelte';
+import { wireTimelineSurfaces } from './timelineSurfaces';
+import { wireTrackerConnections } from './trackerConnections.svelte';
+import { wireTrackerProjectBoards } from './trackerProjectBoards.svelte';
+import { wireWorkflowRuns } from './workflowRuns.svelte';
+import { wireWorkflowsOverlay } from './workflowsOverlay.svelte';
+import { wireWorkingSprites } from './workingSprites.svelte';
+import { createStore } from '../utils/store.svelte';
+
+/** Every startup module's wiring. */
+const APP_STORE_WIRING: readonly (() => () => void)[] = [
+  wireBackgroundTaskOutput,
+  wireBrowserActions,
+  wireBrowserActionWire,
+  wireBrowserCompanion,
+  wireBrowserDownloads,
+  wireBrowserPageChords,
+  wireComputerCatalogWriter,
+  wireDiffReviewComments,
+  wireEditors,
+  wireForgeFacts,
+  wireLiveCodeSpans,
+  wirePaneFind,
+  wirePanes,
+  wirePrDiffReviewComments,
+  wireProjects,
+  wireProposedPlans,
+  wirePrReviewStore,
+  wireSettingsOverlay,
+  wireSidebarCatalogs,
+  wireSidebarEntryContinuity,
+  wireSystemStats,
+  wireThreadGroups,
+  wireThreadItemCache,
+  wireThreads,
+  wireThreadStatuses,
+  wireThreadTitleGeneration,
+  wireThreadWakes,
+  wireThreadWorkerSummaries,
+  wireTicketPanes,
+  wireTimelineSurfaces,
+  wireTrackerConnections,
+  wireTrackerProjectBoards,
+  wireWorkflowRuns,
+  wireWorkflowsOverlay,
+  wireWorkingSprites,
+];
+
+const store = createStore();
+const wiring = store.wiring((life) => {
+  for (const wire of APP_STORE_WIRING) life.add(wire());
+});
+
+/**
+ * Installs every startup module's wiring and returns the release, which
+ * uninstalls all of it. Called again while installed it installs nothing
+ * and returns the same release.
+ */
+export function wireAppStores(): () => void {
+  return wiring();
+}

@@ -80,4 +80,13 @@ function forgetPaneMount(mount: string): void {
   paneReports.delete(mount);
 }
 
-observeBrowserCompanion({ mountEnded: forgetPaneMount });
+const wiring = store.wiring((life) => {
+  life.add(observeBrowserCompanion({ mountEnded: forgetPaneMount }));
+});
+
+/** Forgets a pane mount's rect reports when it ends. The browser pane's chunk is lazy, so this wires itself as it loads. */
+export function wireBrowserPaneRectReports(): () => void {
+  return wiring();
+}
+
+wireBrowserPaneRectReports();

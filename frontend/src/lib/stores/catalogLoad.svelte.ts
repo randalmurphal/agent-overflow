@@ -121,16 +121,16 @@ store.onReset(() => states.reset());
 const wantsRetry = store.collection(new Set<string>());
 // Each catalog's provenance, by catalogKey; absent is `none`.
 const provenances = store.collection(new Map<string, HeldProvenance>());
-// The catalog writer observes trees from its module load, so a reset keeps them.
-const treeObservers = new Set<(backend: BackendKey) => void>();
+// The catalog writer observes trees through its wiring.
+const treeObservers = store.collection(new Set<(backend: BackendKey) => void>());
 
 type CatalogReader = (backend: BackendKey) => Promise<void>;
 interface RegisteredReader {
   kinds: readonly CatalogKind[];
   read: CatalogReader;
 }
-// Each catalog store registers its reader when it loads, so a reset keeps them.
-const readers: RegisteredReader[] = [];
+// Each catalog store registers its reader through its wiring.
+const readers = store.collection(new Set<RegisteredReader>());
 
 interface CatalogRetry {
   /** Consecutive retries; picks the next delay. */
@@ -171,12 +171,20 @@ export function catalogFailureShown(error: unknown): boolean {
  * reader must settle through the catalog reads, begin each computer's read
  * as an attempt, and handle its own rejection.
  */
-export function registerCatalogReader(kinds: readonly CatalogKind[], read: CatalogReader): void {
-  readers.push({ kinds, read });
+export function registerCatalogReader(kinds: readonly CatalogKind[], read: CatalogReader): () => void {
+  const reader: RegisteredReader = { kinds, read };
+  readers.add(reader);
+  return () => {
+    if (!readers.delete(reader)) return;
+    for (const retry of retries.get(reader)?.values() ?? []) retry.timer?.();
+    retries.delete(reader);
+    inFlight.delete(reader);
+  };
 }
 
 function readerOf(kind: CatalogKind): RegisteredReader | undefined {
-  return readers.find((reader) => reader.kinds.includes(kind));
+  for (const reader of readers) if (reader.kinds.includes(kind)) return reader;
+  return undefined;
 }
 
 function attached(backend: BackendKey): boolean {

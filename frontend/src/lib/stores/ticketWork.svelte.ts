@@ -471,7 +471,16 @@ export async function openTicketThread(thread: Thread): Promise<void> {
   }
 }
 
-onTrackerTicketClosed((key) => {
-  reads.delete(key);
-  runs.delete(key);
+const wiring = store.wiring((life) => {
+  life.add(onTrackerTicketClosed((key) => {
+    reads.delete(key);
+    runs.delete(key);
+  }));
 });
+
+/** Drops a closed ticket's work state. Work loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTicketWork(): () => void {
+  return wiring();
+}
+
+wireTicketWork();

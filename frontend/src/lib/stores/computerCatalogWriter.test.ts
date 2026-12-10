@@ -25,9 +25,8 @@ beforeEach(() => {
   vi.spyOn(replicaSession, 'putReplicaTree').mockImplementation(replica.tree);
   vi.spyOn(replicaSession, 'replicaToken').mockImplementation(() => replica.token);
 });
-// The stores' writers register where the queue reads each catalog when
-// their modules load, once per worker: the writers a test makes stand in for
-// them, and each test puts theirs back.
+// The stores' wiring installs where the queue reads each catalog: the
+// writers a test makes stand in for them, and each test puts theirs back.
 const restoreSources: Array<() => void> = [];
 afterEach(() => {
   for (const restore of restoreSources.splice(0).reverse()) restore();
@@ -63,7 +62,7 @@ function stores(options: { valueThreads?: boolean } = {}) {
     threads: computerCatalogWriter('threads', () => rows.threads, (next) => { rows.threads = next; }, (row) => ownerOf(row.id), { rowsAreValues: options.valueThreads }),
     groups: computerCatalogWriter('groups', () => rows.groups, (next) => { rows.groups = next; }, (row) => ownerOf(row.id)),
   };
-  for (const writer of Object.values(writers)) restoreSources.push(writer.restoreSource);
+  for (const writer of Object.values(writers)) restoreSources.push(writer.installSource());
   return { rows, ...writers };
 }
 
@@ -104,7 +103,7 @@ it('reads a catalog from the writer a later one replaced once that one puts it b
   const { rows, groups } = stores();
   rows.groups = [group('gpu:a')];
   const standIn = computerCatalogWriter('groups', () => [group('gpu:stand-in')], () => {}, (row) => row.id.split(':')[0]);
-  standIn.restoreSource();
+  standIn.installSource()();
   answerTree('gpu');
   groups.changed('gpu');
   await vi.advanceTimersByTimeAsync(0);

@@ -57,8 +57,6 @@ interface CatalogSource<K extends CatalogKind> {
   owner(row: CatalogRows[K]): BackendKey | undefined;
   cache: CatalogRowCache | undefined;
 }
-// Each catalog store registers its source when it loads, so a reset keeps them.
-const sources: { [K in CatalogKind]?: CatalogSource<K> } = {};
 
 // What one computer has waiting and running.
 interface ComputerWrites {
@@ -81,6 +79,8 @@ const watchingHidden = store.value(() => false);
 const computers = store.collection(new Map<BackendKey, ComputerWrites>());
 // How many stamps this window has come to hold, per computer.
 const stampsObserved = store.collection(new Map<BackendKey, number>());
+// Each catalog store installs its writer's source through its wiring.
+const sources = store.collection(new Map<CatalogKind, CatalogSource<CatalogKind>>());
 const queued = store.value(() => false);
 // Replaced at reset, so a drain or write begun before it lands nothing.
 const epoch = store.value(() => ({}));
@@ -116,7 +116,7 @@ function schedule(): void {
 }
 
 function sourceOf<K extends CatalogKind>(kind: K): CatalogSource<K> {
-  const source = sources[kind] as CatalogSource<K> | undefined;
+  const source = sources.get(kind) as CatalogSource<K> | undefined;
   if (source === undefined) throw new Error(`No store holds the ${kind} catalog the replica writes.`);
   return source;
 }
@@ -179,7 +179,6 @@ function drop(backend: BackendKey, writes: ComputerWrites): void {
   if (computers.get(backend) === writes) computers.delete(backend);
 }
 
-onCatalogTree(() => { if (computers.size > 0) schedule(); });
 onCatalogStampObserved((backend) => {
   stampsObserved.set(backend, (stampsObserved.get(backend) ?? 0) + 1);
   if (computers.has(backend)) schedule();
@@ -204,16 +203,15 @@ export function persistCatalogTree(backend: BackendKey): void {
 
 /**
  * The writer of one store's catalog: it applies the store's changes and asks
- * the computer's queue to write them. Creating one registers the store as
- * where the queue reads that catalog's rows.
+ * the computer's queue to write them. Its `installSource`, from the store's
+ * wiring, makes the store where the queue reads that catalog's rows.
  */
 export function computerCatalogWriter<K extends CatalogKind>(
   kind: K, rows: () => CatalogRows[K][], commit: (rows: CatalogRows[K][]) => void,
   owner: (row: CatalogRows[K]) => BackendKey | undefined,
   options: CatalogWriterOptions = {},
 ) {
-  const replaced = sources[kind];
-  (sources as Record<K, CatalogSource<K>>)[kind] = { rows, owner, cache: options.rowsAreValues ? new WeakMap() : undefined };
+  const source: CatalogSource<K> = { rows, owner, cache: options.rowsAreValues ? new WeakMap() : undefined };
 
   function changed(backend: BackendKey): void {
     noteCatalogChange(kind, backend);
@@ -244,16 +242,30 @@ export function computerCatalogWriter<K extends CatalogKind>(
      */
     changed,
     /**
-     * Put back the source this writer replaced. A test that stands its own
-     * writer in for a store's load-time one calls it, since the store's
-     * module is not evaluated again.
+     * Make this writer's store where the queue reads the catalog; the
+     * release puts back the source it replaced while this one is current.
      */
-    restoreSource(): void {
-      (sources as Record<K, CatalogSource<K> | undefined>)[kind] = replaced;
+    installSource(): () => void {
+      const replaced = sources.get(kind);
+      sources.set(kind, source as CatalogSource<CatalogKind>);
+      return () => {
+        if (sources.get(kind) !== source) return;
+        if (replaced === undefined) sources.delete(kind);
+        else sources.set(kind, replaced);
+      };
     },
   };
 }
 
 function sameRows<T>(a: readonly T[], b: readonly T[]): boolean {
   return a === b || (a.length === b.length && a.every((row, index) => row === b[index]));
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onCatalogTree(() => { if (computers.size > 0) schedule(); }));
+});
+
+/** Writes what waits once a computer's catalogs become one tree: wired at boot by stores/wireAppStores.ts. */
+export function wireComputerCatalogWriter(): () => void {
+  return wiring();
 }

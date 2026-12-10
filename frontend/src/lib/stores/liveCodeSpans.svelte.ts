@@ -217,15 +217,6 @@ function changed(row: LiveCodeRow): void {
   }
 }
 
-// Finished rows serve hosts still revealing them, and their final spans are
-// already in the block cache (seedFinalBlockSpans). The idle trim runs only
-// once no pane is draining its reveal, and the hidden one after every
-// timeline snapped to what it received, so no host still reads them.
-registerIdleCacheTrimmer(() => {
-  for (const key of finished) rows.delete(key);
-  finished.clear();
-});
-
 export function liveCodeRowCount(): number {
   return rows.size;
 }
@@ -440,4 +431,20 @@ export function liveCoverSpans(cover: LiveCodeCover, index: number): EncodedLine
 /** Test-only inspection. */
 export function __liveCodeSpanStatsForTest(): { rows: number; finished: number } {
   return { rows: rows.size, finished: finished.size };
+}
+
+const wiring = store.wiring((life) => {
+  // Finished rows serve hosts still revealing them, and their final spans are
+  // already in the block cache (seedFinalBlockSpans). The idle trim runs only
+  // once no pane is draining its reveal, and the hidden one after every
+  // timeline snapped to what it received, so no host still reads them.
+  life.add(registerIdleCacheTrimmer(() => {
+    for (const key of finished) rows.delete(key);
+    finished.clear();
+  }));
+});
+
+/** Drops live code spans no host reads when idle: wired at boot by stores/wireAppStores.ts. */
+export function wireLiveCodeSpans(): () => void {
+  return wiring();
 }

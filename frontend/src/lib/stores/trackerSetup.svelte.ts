@@ -771,14 +771,21 @@ function readAgainOn(backend: BackendKey): void {
   }
 }
 
-onTrackerSetupUpdated(readAgainOn);
-
-onBackendStatusChange((backend, status) => {
-  if (status.status !== 'connected') return;
-  readAgainOn(backend);
-  for (const entry of [...fields.values(), ...checks.values(), ...forgeAccounts.values()]) {
-    const owner = entry.backend();
-    if (owner === undefined || owner === backend) void entry.read();
-  }
+const wiring = store.wiring((life) => {
+  life.add(onTrackerSetupUpdated(readAgainOn));
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status !== 'connected') return;
+    readAgainOn(backend);
+    for (const entry of [...fields.values(), ...checks.values(), ...forgeAccounts.values()]) {
+      const owner = entry.backend();
+      if (owner === undefined || owner === backend) void entry.read();
+    }
+  }));
 });
 
+/** Reads the tracker setup again when it changes or its computer connects. The setup store loads with a ticket or a Settings page, a lazy chunk, so this wires itself as it loads. */
+export function wireTrackerSetup(): () => void {
+  return wiring();
+}
+
+wireTrackerSetup();

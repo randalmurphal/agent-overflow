@@ -35,13 +35,6 @@ export interface TimelineSurface {
 
 const store = createStore();
 const surfaces = store.collection(new Set<TimelineSurface>());
-registerWatchedThreadSource(() => Array.from(surfaces, surface => surface.threadId));
-registerWatchedScopeSource(function* () {
-  for (const surface of surfaces) {
-    if (!surface.scopeRootIds) continue;
-    for (const scopeRootId of surface.scopeRootIds()) yield { threadId: surface.threadId, scopeRootId };
-  }
-});
 
 export function registerTimelineSurface(surface: TimelineSurface): () => void {
   surfaces.add(surface);
@@ -90,4 +83,19 @@ export function refreshTimelineSurfaces(
     if (owner !== undefined) holdBackendRecovery(owner, work);
     void work.catch(error => reportFrontendDiagnostic('Timeline recovery failed', errString(error)));
   }
+}
+
+const wiring = store.wiring((life) => {
+  life.add(registerWatchedThreadSource(() => Array.from(surfaces, surface => surface.threadId)));
+  life.add(registerWatchedScopeSource(function* () {
+    for (const surface of surfaces) {
+      if (!surface.scopeRootIds) continue;
+      for (const scopeRootId of surface.scopeRootIds()) yield { threadId: surface.threadId, scopeRootId };
+    }
+  }));
+});
+
+/** Contributes every timeline surface's thread and scopes to the watched set: wired at boot by stores/wireAppStores.ts. */
+export function wireTimelineSurfaces(): () => void {
+  return wiring();
 }

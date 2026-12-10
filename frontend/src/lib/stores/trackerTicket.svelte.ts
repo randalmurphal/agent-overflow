@@ -238,10 +238,10 @@ const earlierByKey = store.collection(new Map<string, HeldPages>());
 const trackers = store.collection(new SvelteMap<string, TicketTracker>());
 // The change to each ticket's held pages last queued (`onPages`).
 const pageWork = store.collection(new Map<string, Promise<void>>());
-// Outlive a reset: ticketWork, trackerAttachments and trackerTicketWrites
-// listen at their load.
-const closedListeners = new Set<(key: string) => void>();
-const detailListeners = new Set<(key: string, detail: DetailView) => void>();
+// ticketWork, trackerAttachments and trackerTicketWrites listen through
+// their wiring.
+const closedListeners = store.collection(new Set<(key: string) => void>());
+const detailListeners = store.collection(new Set<(key: string, detail: DetailView) => void>());
 
 /** Tells the listeners the ticket's view landed with its detail. */
 function noteDetail(live: Live): void {
@@ -397,8 +397,6 @@ function resyncTrackerTicketsAfterGap(backend: BackendKey): Promise<void> | unde
   }
   return runs.length === 0 ? undefined : Promise.all(runs).then(() => undefined);
 }
-
-takeTrackerTicketChannel({ event: applyTrackerIssueEvent, gap: resyncTrackerTicketsAfterGap });
 
 function drain(live: Live): Promise<void> {
   if (live.running) return live.running;
@@ -786,13 +784,6 @@ export function askTrackerPokerSupport(backend: BackendKey, connection: string):
   );
 }
 
-// A computer that connects again may run another release or hold another
-// site listing: its connections are asked again.
-onBackendStatusChange((backend, status) => {
-  if (status.status !== 'connected') return;
-  for (const key of pokerSupport.keys()) if (workspaceKeyBackend(key) === backend) pokerSupport.delete(key);
-});
-
 /** The ticket's subscription on its computer, for a call that names it
  * (an attachment's download ticket or save); null before the subscribe
  * answers or after the ticket closed. */
@@ -807,14 +798,20 @@ export function trackerTicketDetail(key: string): DetailView | null {
 
 /** Runs `listener` with a ticket's key and detail each time a view of it
  * lands, in the update that applies it. */
-export function onTrackerTicketDetail(listener: (key: string, detail: DetailView) => void): void {
+export function onTrackerTicketDetail(listener: (key: string, detail: DetailView) => void): () => void {
   detailListeners.add(listener);
+  return () => {
+    detailListeners.delete(listener);
+  };
 }
 
 /** Runs `listener` with a ticket's key whenever its last surface lets it
  * go. */
-export function onTrackerTicketClosed(listener: (key: string) => void): void {
+export function onTrackerTicketClosed(listener: (key: string) => void): () => void {
   closedListeners.add(listener);
+  return () => {
+    closedListeners.delete(listener);
+  };
 }
 
 /** One surface's hold on a ticket until its release. */
@@ -898,3 +895,20 @@ export function attachTrackerTicket(ref: TrackerTicketRef, shown: boolean): Trac
     },
   };
 }
+
+const wiring = store.wiring((life) => {
+  life.add(takeTrackerTicketChannel({ event: applyTrackerIssueEvent, gap: resyncTrackerTicketsAfterGap }));
+  // A computer that connects again may run another release or hold another
+  // site listing: its connections are asked again.
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status !== 'connected') return;
+    for (const key of pokerSupport.keys()) if (workspaceKeyBackend(key) === backend) pokerSupport.delete(key);
+  }));
+});
+
+/** Takes the ticket channel and follows connection edges. The ticket store loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerTicket(): () => void {
+  return wiring();
+}
+
+wireTrackerTicket();

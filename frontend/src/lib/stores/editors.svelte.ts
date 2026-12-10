@@ -325,9 +325,6 @@ function editComputer(backend: BackendKey): ComputerEditors {
   if (!state) throw new Error('This computer is no longer connected.');
   return state;
 }
-onBackendHelloChange((backend, hello) => {
-  if (hello) computers.get(backend)?.reconnect();
-});
 export function ensureEditorsLoaded(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["ensureEditorsLoaded"]> { return editComputer(backend).ensureEditorsLoaded(); }
 export function refreshEditors(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["refreshEditors"]> { return editComputer(backend).refreshEditors(); }
 export function getEditors(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["getEditors"]> { return readComputer(backend).getEditors(); }
@@ -339,3 +336,14 @@ export function hasEditorsSnapshot(backend: BackendKey = HOME_BACKEND): ReturnTy
 export function getEditorsError(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["getEditorsError"]> { return readComputer(backend).getEditorsError(); }
 export function setEditorPreference(id: string, backend: BackendKey = HOME_BACKEND): Promise<void> { return editComputer(backend).setEditorPreference(id); }
 export function resyncEditorPreference(backend: BackendKey = HOME_BACKEND): ReturnType<ComputerEditors["resyncEditorPreference"]> { return readComputer(backend).resyncEditorPreference(); }
+
+const wiring = store.wiring((life) => {
+  life.add(onBackendHelloChange((backend, hello) => {
+    if (hello) computers.get(backend)?.reconnect();
+  }));
+});
+
+/** Reads a computer's editors when it says hello: wired at boot by stores/wireAppStores.ts. */
+export function wireEditors(): () => void {
+  return wiring();
+}

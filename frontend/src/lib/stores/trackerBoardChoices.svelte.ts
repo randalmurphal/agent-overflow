@@ -210,13 +210,21 @@ export function isBoardChoiceOpenable(choice: BoardChoice): boolean {
   return choice.connection_enabled;
 }
 
-onBackendStatusChange((backend, status) => {
-  if (status.status === 'connected') readIfHeld(backend);
-});
-
-onTrackerBoardListsChanged(readIfHeld);
-
 onBackendDetached(({ backendId }) => {
   started.delete(backendId);
   drop(backendId);
 });
+
+const wiring = store.wiring((life) => {
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status === 'connected') readIfHeld(backend);
+  }));
+  life.add(onTrackerBoardListsChanged(readIfHeld));
+});
+
+/** Reads held board choices again on connection and list changes. The board choices loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerBoardChoices(): () => void {
+  return wiring();
+}
+
+wireTrackerBoardChoices();

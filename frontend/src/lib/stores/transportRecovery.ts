@@ -10,12 +10,6 @@ import { createStore } from '../utils/store.svelte';
 
 export type RecoveryPhase = 'start' | 'complete' | 'cancel';
 type Listener = (backend: BackendKey, phase: RecoveryPhase) => void;
-// Filled by other modules at their load, so a reset keeps it.
-const listeners = new Set<Listener>();
-// Mirrors the attached backends through the onBackendsChanged wiring below,
-// which outlives a reset: clearing it would orphan a live client's
-// subscription that nothing makes again.
-const subscriptions = new Map<BackendKey, () => void>();
 interface Recovery {
   pending: Set<Promise<unknown>>;
   replay: Promise<void>;
@@ -27,6 +21,12 @@ interface Recovery {
 }
 const store = createStore();
 const active = store.collection(new Map<BackendKey, Recovery>());
+// Filled by surfaces and event routes while they listen.
+const listeners = store.collection(new Set<Listener>());
+// Mirrors the attached backends through the onBackendsChanged wiring below,
+// which outlives a reset: clearing it would orphan a live client's
+// subscription that nothing makes again.
+const subscriptions = new Map<BackendKey, () => void>();
 
 function cancel(backend: BackendKey): void {
   const recovery = active.get(backend);
@@ -103,6 +103,7 @@ function sync(): void {
   }
 }
 
+// The transport's registry, not another store: followed from module load.
 onBackendsChanged(sync);
 sync();
 

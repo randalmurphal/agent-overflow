@@ -275,7 +275,14 @@ export const threadItemCache: ThreadItemCache = store.collection(createThreadIte
 // because it is in memory.
 onThreadHistoryInvalidated((owns) => threadItemCache.evictMatching(owns));
 
-// Keep only the most recently left closed thread on idle/hide; older closed
-// windows rehydrate from the IndexedDB replica on revisit without pinning
-// multi-megabyte item/meta strings in V8 heap.
-registerIdleCacheTrimmer(() => threadItemCache.trimTo(1));
+const wiring = store.wiring((life) => {
+  // Keep only the most recently left closed thread on idle/hide; older closed
+  // windows rehydrate from the IndexedDB replica on revisit without pinning
+  // multi-megabyte item/meta strings in V8 heap.
+  life.add(registerIdleCacheTrimmer(() => threadItemCache.trimTo(1)));
+});
+
+/** Trims the item cache when idle: wired at boot by stores/wireAppStores.ts. */
+export function wireThreadItemCache(): () => void {
+  return wiring();
+}

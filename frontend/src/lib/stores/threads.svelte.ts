@@ -605,3 +605,12 @@ function threadIndex(): typeof indexes.current {
   indexes.current = { byId, currentByAgent };
   return indexes.current;
 }
+
+const wiring = store.wiring((life) => {
+  life.add(catalogWriter.installSource());
+});
+
+/** Makes this store where the catalog writer reads the thread rows: wired at boot by stores/wireAppStores.ts. */
+export function wireThreads(): () => void {
+  return wiring();
+}

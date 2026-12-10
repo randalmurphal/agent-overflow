@@ -551,27 +551,6 @@ function readComputerAgain(backend: string): void {
   }
 }
 
-onThreadWakesChanged((change, backend) => {
-  if (change === null) {
-    readComputerAgain(backend);
-    return;
-  }
-  for (const log of reads) {
-    if (log.covers(change.threadId, backend)) log.changes.set(`${change.threadId}\u0000${change.id}`, { change, backend });
-  }
-  applyChange(change, backend);
-});
-
-onBackendStatusChange((backend, status) => {
-  for (const [threadId, retention] of retained) {
-    if (threadBackend(threadId) !== backend) continue;
-    retention.refresh.reset();
-    if (status.status === 'connected') retention.refresh.request({ immediate: true });
-  }
-});
-
-onStandingAgentEnded(forgetAgentWakes);
-
 onBackendDetached(({ threadIds }) => {
   for (const threadId of threadIds) {
     // A read queued or out for the thread would refill what the detach
@@ -587,4 +566,30 @@ onBackendDetached(({ threadIds }) => {
 /** Test helper: what the read ordering retains, by kind. */
 export function threadWakesRetentionForTest(): { outstanding: number; loopsAt: number; remindersAt: number; trayReads: number } {
   return { outstanding: outstanding.size, loopsAt: loopsAt.size, remindersAt: remindersAt.size, trayReads: trayReads.size };
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onThreadWakesChanged((change, backend) => {
+    if (change === null) {
+      readComputerAgain(backend);
+      return;
+    }
+    for (const log of reads) {
+      if (log.covers(change.threadId, backend)) log.changes.set(`${change.threadId}\u0000${change.id}`, { change, backend });
+    }
+    applyChange(change, backend);
+  }));
+  life.add(onBackendStatusChange((backend, status) => {
+    for (const [threadId, retention] of retained) {
+      if (threadBackend(threadId) !== backend) continue;
+      retention.refresh.reset();
+      if (status.status === 'connected') retention.refresh.request({ immediate: true });
+    }
+  }));
+  life.add(onStandingAgentEnded(forgetAgentWakes));
+});
+
+/** Applies wake frames and connection edges, and forgets an ended agent's wakes: wired at boot by stores/wireAppStores.ts. */
+export function wireThreadWakes(): () => void {
+  return wiring();
 }

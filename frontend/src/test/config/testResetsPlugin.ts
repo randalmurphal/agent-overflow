@@ -22,16 +22,15 @@
 import { posix, relative, sep } from 'node:path';
 import { parseAst, type Plugin } from 'vite';
 import { MODULE_LOAD_KEY, WORKER_TIMEOUT_KEY } from './sharedWorkerKeys.ts';
-import { namedExports, RESET_NAME, RESET_REGISTRY_KEY, stepExports } from './testResets.ts';
+import { RESET_NAME, RESET_REGISTRY_KEY, stepExports, WIRE_NAME } from './testResets.ts';
 
 type Node = { type: string; [key: string]: unknown };
 
 const TEST_FILE = /\.(?:test|spec|fixture)\.[tj]s$|\.manual\.ts$/;
 // What testResets.ts names, read once: every transformed module looks
 // itself up here.
-const NAMED = namedExports();
 const STEPS = stepExports();
-const RESET_TEXT = /(?:reset|clear)\w*ForTest|\bcreateStore\b/;
+const RESET_TEXT = /(?:reset|clear)\w*ForTest|\bcreateStore\b|\bwire[A-Z]/;
 const MISNAMED_RESET = /^(?:__)?(?:reset|clear)\w*ForTests$/;
 // The module that exports createStore: its key, and the end of an aliased
 // (non-relative) path to it.
@@ -142,6 +141,8 @@ export type CalledByName = {
   /** The module's own exported bindings, which keep its registration alive
    * (resetRegistry.ts); empty when it registers no store. */
   owners: string[];
+  /** The wiring exports, which run as the module loads and before every test. */
+  wires: string[];
 };
 
 /** What the registry calls in `code`, the transformed module `key`: each
@@ -150,10 +151,10 @@ export type CalledByName = {
  * argument runs by name. testResets.ts may name either kind; what it names
  * does not run by name, and a step passes it to its `run`. */
 export function calledByName(key: string, code: string): CalledByName {
-  const named = NAMED.get(key);
-  const steps = STEPS.get(key) ?? new Set<string>();
+  const named = STEPS.get(key);
+  const steps = named ?? new Set<string>();
   const packaged = !key.startsWith('src/');
-  const none: CalledByName = { auto: [], passed: new Map(), stores: new Map(), owners: [] };
+  const none: CalledByName = { auto: [], passed: new Map(), stores: new Map(), owners: [], wires: [] };
   if (named === undefined && (packaged || !RESET_TEXT.test(code))) return none;
   const program = parseAst(code) as unknown as { body: Node[] };
   // Top-level bindings: the function or initializer each name is bound to.
@@ -223,7 +224,7 @@ export function calledByName(key: string, code: string): CalledByName {
   for (const name of named ?? []) {
     if (!exported.has(name) && !storeBindings.includes(name)) throw new Error(`testResets.ts names ${name} in ${key}, which does not export it`);
   }
-  const stores = new Map(storeBindings.filter((name) => !named?.has(name) || steps.has(name)).map((name) => [name, `${name}.reset`]));
+  const stores = new Map(storeBindings.map((name) => [name, `${name}.reset`]));
   if (!packaged) {
     for (const name of exported.keys()) {
       if (MISNAMED_RESET.test(name) && !named?.has(name)) {
@@ -235,14 +236,20 @@ export function calledByName(key: string, code: string): CalledByName {
   const autoResets = resets.filter((name) =>
     !named?.has(name) && !requiresArgument(functionOf(declared.get(exported.get(name)!), declared, name)));
   const auto = [...storeBindings.filter((name) => !named?.has(name)), ...autoResets];
-  const passed = new Map([...new Set([...autoResets, ...steps])]
+  const wires = packaged ? [] : [...exported.keys()].filter((name) => WIRE_NAME.test(name) && !named?.has(name));
+  for (const name of wires) {
+    if (requiresArgument(functionOf(declared.get(exported.get(name)!), declared, name))) {
+      throw new Error(`${key} exports ${name}, a wiring the test reset registry installs before every test with no argument: take none`);
+    }
+  }
+  const passed = new Map([...new Set([...autoResets, ...wires, ...steps])]
     .filter((name) => !stores.has(name))
     .map((name) => [name, exported.get(name)!]));
   const owners = stores.size === 0 ? [] : [...exportedLocals].filter((name) => !imported.has(name));
   if (stores.size > 0 && owners.length === 0) {
     throw new Error(`${key} has a createStore() binding but exports no binding of its own; its exports keep the store registered, so export a named function, class or value`);
   }
-  return { auto, passed, stores, owners };
+  return { auto, passed, stores, owners, wires };
 }
 
 /** The line to append to `code`, the transformed module `key`: its
@@ -254,15 +261,16 @@ export function registration(key: string, code: string): string | null {
   // step can be waiting, so the notice needs no registry.
   const settled = !key.startsWith('src/') ? null
     : `\n;globalThis[Symbol.for(${JSON.stringify(RESET_REGISTRY_KEY)})]?.settled();\n`;
-  const { auto, passed, stores, owners } = calledByName(key, code);
+  const { auto, passed, stores, owners, wires } = calledByName(key, code);
   if (passed.size === 0 && stores.size === 0) return settled;
   const members = [...stores, ...passed].map(([name, local]) => `${JSON.stringify(name)}: ${local}`).join(', ');
-  const owning = owners.length === 0 ? '' : `, [${owners.join(', ')}]`;
+  const owning = owners.length === 0 && wires.length === 0 ? '' : `, [${owners.join(', ')}]`;
+  const wiring = wires.length === 0 ? '' : `, ${JSON.stringify(wires)}`;
   const lifetimeError = JSON.stringify(`${key} uses a store's lifetime at module load; the first reset releases what it holds and module code never runs again. Acquire on first use or in a startup function, and keep permanent load-time wiring off store.lifetime`);
   const lifetimeGuard = [...stores.keys()]
     .map((name) => `if (${name}.lifetime?.size > 0) throw new Error(${lifetimeError});`)
     .join('\n  ');
-  return registryLine(key, `loaded(${JSON.stringify(key)}, { ${members} }, ${JSON.stringify(auto)}${owning})`, lifetimeGuard);
+  return registryLine(key, `loaded(${JSON.stringify(key)}, { ${members} }, ${JSON.stringify(auto)}${owning}${wiring})`, lifetimeGuard);
 }
 
 const moduleLoad = (loading: boolean) => `;globalThis[Symbol.for(${JSON.stringify(MODULE_LOAD_KEY)})]?.(${loading});`;

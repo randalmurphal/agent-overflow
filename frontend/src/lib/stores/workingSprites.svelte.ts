@@ -146,10 +146,6 @@ export function ensureCustomWorkingSprites(): void {
   hold.current = library.attach(KEY, undefined);
 }
 
-onFrontendAssetsChanged((kind) => {
-  if (kind === 'spinners' && hold.current !== null && usesFrontendAssetLibrary()) library.invalidate(KEY);
-});
-
 const EMPTY: CustomWorkingSprites = { dir: '', sprites: [], warnings: [] };
 
 /** Reactive read; empty until the first load resolves. */
@@ -183,4 +179,15 @@ export function installWorkingSpriteReadiness(): () => void {
     });
     return () => retainSpriteImages([]);
   });
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onFrontendAssetsChanged((kind) => {
+    if (kind === 'spinners' && hold.current !== null && usesFrontendAssetLibrary()) library.invalidate(KEY);
+  }));
+});
+
+/** Reloads the sprite library when its assets change: wired at boot by stores/wireAppStores.ts. */
+export function wireWorkingSprites(): () => void {
+  return wiring();
 }

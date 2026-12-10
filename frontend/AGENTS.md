@@ -190,12 +190,11 @@ the watchdog against blocked and live pages.
 
 Files in the `unit` Vitest project share a worker process, and files in the
 `browser` project share a page; each evaluates an app module once, so
-module state and load-time wiring outlive a file. Between files the body,
+module state outlives a file. Between files the body,
 listeners, timers and Vitest's stubs are reset (`src/test/sharedWorker.ts`,
 `src/test/browserFiles.ts`; `pnpm run check:browser-files` checks the
 page's). A test must restore every global and prototype method it changes;
-prefer `vi.stubGlobal`. A test that stands in for a module's load-time
-wiring puts the module's back. `src/test/sharedGlobals.ts` fails a file
+prefer `vi.stubGlobal`. `src/test/sharedGlobals.ts` fails a file
 that leaves one replaced, and `src/test/sharedWorker.ts` fails a unit file
 whose dynamic import is still in flight 10 s after its last test or
 rejects after it: await what a test starts. A helper module that registers
@@ -217,9 +216,15 @@ transform refuses any other module-load store. A factory taking a store
 instance's `store.reset()`; a test that only cleared state between tests
 drops the call; product behavior goes through the module's own clear API.
 `src/lib/moduleStateRatchet.test.ts` freezes the store modules' remaining
-unowned state. A legacy export named `reset…ForTest` or `clear…ForTest` that
+unowned state. A registration one module makes into another (a listener,
+observer, source or bridge) is its `wire…` export over `store.wiring`:
+`stores/wireAppStores.ts` installs every startup store's at boot, and a
+module outside the startup graph (a lazy chunk, or a component module the
+stores layer cannot import) installs its own as it loads. A reset releases it and the test registry installs it again, so a
+test sees the app's boot wiring; `src/lib/architecture.test.ts` checks
+which modules go where. A legacy export named `reset…ForTest` or `clear…ForTest` that
 takes no argument still runs by name; `src/test/config/testResets.ts` owns
-the order, the steps that take arguments and the exceptions. Tests read
+the order and the steps that take arguments. Tests read
 repository files through imports (`?raw`, JSON, `import.meta.glob`), never
 `node:fs`, so `vitest --changed` selects them; oxlint enforces it.
 

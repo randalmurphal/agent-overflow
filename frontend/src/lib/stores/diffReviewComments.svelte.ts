@@ -39,9 +39,6 @@ const commentsBySource = createDraftSourceCache(MAX_CACHED_DIFF_REVIEW_SOURCES, 
 store.onReset(() => commentsBySource.clear());
 const activeSourceByThread = store.collection(new SvelteMap<string, SourceDiffReview | null>());
 
-// Installed once at module load for the page's life, so it stays off the store.
-registerIdleCacheTrimmer(() => commentsBySource.trim());
-
 
 function cacheKey(threadId: string, scope: DiffReviewScope, sourceKey: string): string {
   return `${threadId}:${scope}:${sourceKey}`;
@@ -225,4 +222,13 @@ export function replaceDiffReviewCommentsForTest(
 
 export function clearActiveDiffReviewSourceForThread(threadId: string): void {
   activeSourceByThread.delete(threadId);
+}
+
+const wiring = store.wiring((life) => {
+  life.add(registerIdleCacheTrimmer(() => commentsBySource.trim()));
+});
+
+/** Trims cold comment sources when idle: wired at boot by stores/wireAppStores.ts. */
+export function wireDiffReviewComments(): () => void {
+  return wiring();
 }

@@ -257,10 +257,6 @@ export function resourceBackgroundTaskOutput(threads: readonly string[] | undefi
   }
 }
 
-onBackgroundTaskOutputEvent((evt, origin) => {
-  applyBackgroundTaskOutputFrame(evt, origin);
-});
-
 /**
  * Refcounted attach for a launch's tail. Release when the consumer
  * collapses or unmounts; the backend's follow ends with the last release.
@@ -275,4 +271,15 @@ export function attachBackgroundTaskOutput(
 /** Tests: the launches currently held. */
 export function backgroundTaskOutputKeys(): string[] {
   return entities.keys();
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onBackgroundTaskOutputEvent((evt, origin) => {
+    applyBackgroundTaskOutputFrame(evt, origin);
+  }));
+});
+
+/** Applies background output frames to the held tails: wired at boot by stores/wireAppStores.ts. */
+export function wireBackgroundTaskOutput(): () => void {
+  return wiring();
 }

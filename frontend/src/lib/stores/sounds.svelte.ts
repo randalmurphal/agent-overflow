@@ -58,9 +58,9 @@ const store = createStore();
 /** The listing currently held by the store, for the revoke bookkeeping. */
 const current = store.value<CustomSounds | null>(() => null);
 
-// Outlives a reset: each subscriber removes itself through the function
-// onCustomSoundsChanged returns.
-const listeners = new Set<() => void>();
+// Each subscriber removes itself through the function onCustomSoundsChanged
+// returns.
+const listeners = store.collection(new Set<() => void>());
 
 function revokeSounds(listing: CustomSounds): void {
   for (const sound of listing.sounds) URL.revokeObjectURL(sound.url);

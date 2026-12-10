@@ -42,6 +42,7 @@ import { attachedBackendNameNow } from './attachedBackends.svelte';
 import { fileSaveAction, savedFileMessage } from '../utils/fileSaveAction';
 import type { MarkdownImageSource, MarkdownImageVariant } from './markdownImageSource';
 import { acquireMediaBlob, discardMediaBlobs, objectOrDataUrl } from '../utils/mediaBlobCache';
+import { createStore } from '../utils/store.svelte';
 
 /** The largest attachment a connected browser saves through this page; a
  * larger one opens the ticket in the tracker. */
@@ -122,7 +123,7 @@ function mediaKey(ticketKey: string, attachment: string): string {
   return JSON.stringify(['tracker', ticketKey, attachment]);
 }
 
-onTrackerTicketClosed((key) => discardMediaBlobs(mediaKeyPrefix(key)));
+const store = createStore();
 
 /** An image of the ticket as `MarkdownImage` paints it: the original at
  * every tier, since the tracker route serves nothing else. */
@@ -167,3 +168,14 @@ export function trackerMediaReader(current: () => { ticket: TrackerAttachmentTic
     return file;
   };
 }
+
+const wiring = store.wiring((life) => {
+  life.add(onTrackerTicketClosed((key) => discardMediaBlobs(mediaKeyPrefix(key))));
+});
+
+/** Discards a closed ticket's media. The attachments loads with the Issues pane's lazy chunk, so this wires itself as it loads. */
+export function wireTrackerAttachments(): () => void {
+  return wiring();
+}
+
+wireTrackerAttachments();

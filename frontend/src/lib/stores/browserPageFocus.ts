@@ -163,19 +163,28 @@ function settlePageFocus(event: BrowserCompanionEvent): void {
   if (event.error && bannerable(record)) noteBrowserPaneError(record.pane, event.error);
 }
 
-observeBrowserCompanion({
-  // Another active tab (a switch by chord, by an agent) is another focus
-  // choice than the page asked for.
-  stateAdmitted: (event) => {
-    const focusIntent = pageFocusIntents.get(event.threadId);
-    if (focusIntent && (event.activePageId ?? '') !== focusIntent.pageId) withdrawPageFocus(event.threadId);
-  },
-  focusSettled: settlePageFocus,
-  // Unmounting is a focus choice; the detach withdraws at the backend too.
-  mountEnded: (mount) => {
-    for (const [threadId, record] of pageFocusIntents) {
-      if (record.pane.mount === mount) withdrawPageFocus(threadId);
-    }
-    pageFocusSeqs.delete(mount);
-  },
+const wiring = store.wiring((life) => {
+  life.add(observeBrowserCompanion({
+    // Another active tab (a switch by chord, by an agent) is another focus
+    // choice than the page asked for.
+    stateAdmitted: (event) => {
+      const focusIntent = pageFocusIntents.get(event.threadId);
+      if (focusIntent && (event.activePageId ?? '') !== focusIntent.pageId) withdrawPageFocus(event.threadId);
+    },
+    focusSettled: settlePageFocus,
+    // Unmounting is a focus choice; the detach withdraws at the backend too.
+    mountEnded: (mount) => {
+      for (const [threadId, record] of pageFocusIntents) {
+        if (record.pane.mount === mount) withdrawPageFocus(threadId);
+      }
+      pageFocusSeqs.delete(mount);
+    },
+  }));
 });
+
+/** Settles page focus intents from the browser companion. The browser pane's chunk is lazy, so this wires itself as it loads. */
+export function wireBrowserPageFocus(): () => void {
+  return wiring();
+}
+
+wireBrowserPageFocus();

@@ -265,10 +265,17 @@ export function removeTrackerConnection(backend: BackendKey, id: string): Promis
   return act(backend, () => RemoveTrackerConnection(id));
 }
 
-// A reconnect may follow a restart, which forgets every problem a row
-// showed, and the events missed while away are not all replayed.
-// Connecting again is the one way a computer that said no can answer
-// otherwise (another release, another session's grant).
-onBackendStatusChange((backend, status) => {
-  if (status.status === 'connected') void held.get(backend)?.reconnected();
+const wiring = store.wiring((life) => {
+  // A reconnect may follow a restart, which forgets every problem a row
+  // showed, and the events missed while away are not all replayed.
+  // Connecting again is the one way a computer that said no can answer
+  // otherwise (another release, another session's grant).
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status === 'connected') void held.get(backend)?.reconnected();
+  }));
 });
+
+/** Reads a computer's tracker connections again when it connects: wired at boot by stores/wireAppStores.ts. */
+export function wireTrackerConnections(): () => void {
+  return wiring();
+}

@@ -431,8 +431,15 @@ async function showBrowserFromHeader(threadId: string): Promise<void> {
   else revealBrowserPane(threadId);
 }
 
-observeBrowserCompanion({
-  mountEnded: (mount) => {
-    browserActionCounts.delete(mount);
-  },
+const wiring = store.wiring((life) => {
+  life.add(observeBrowserCompanion({
+    mountEnded: (mount) => {
+      browserActionCounts.delete(mount);
+    },
+  }));
 });
+
+/** Observes the browser companion's state for the window's actions: wired at boot by stores/wireAppStores.ts. */
+export function wireBrowserActions(): () => void {
+  return wiring();
+}

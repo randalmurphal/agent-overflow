@@ -222,6 +222,13 @@ export function readTrackerProjectBoardsOf(backend: BackendKey): void {
   }
 }
 
-onBackendStatusChange((backend, status) => {
-  if (status.status === 'connected') readTrackerProjectBoardsOf(backend);
+const wiring = store.wiring((life) => {
+  life.add(onBackendStatusChange((backend, status) => {
+    if (status.status === 'connected') readTrackerProjectBoardsOf(backend);
+  }));
 });
+
+/** Follows connection edges for the project boards: wired at boot by stores/wireAppStores.ts. */
+export function wireTrackerProjectBoards(): () => void {
+  return wiring();
+}

@@ -17,10 +17,10 @@ const STORE = 'files';
 const TIMEOUT_MS = 2_000;
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const CHANGE_KEY = 'agent-overflow:frontend-assets-changed';
-// Outlives a reset: workingSprites.svelte.ts subscribes at its module load.
-const listeners = new Set<(kind: AssetKind) => void>();
 // Owns the other tabs' change listener, on from the first subscription.
 const store = createStore();
+// workingSprites.svelte.ts subscribes through its wiring, appearance while installed.
+const listeners = store.collection(new Set<(kind: AssetKind) => void>());
 const watchingTabs = store.value(() => false);
 
 function notify(kind: AssetKind): void {

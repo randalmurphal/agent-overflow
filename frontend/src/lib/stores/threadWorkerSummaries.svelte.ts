@@ -278,15 +278,6 @@ export function forgetThreadWorkerSummary(threadId: string): void {
   endRead(seq);
 }
 
-onThreadAgentRowsChanged((change, backend) => {
-  if (change === null) {
-    void refreshThreadWorkerSummaries(backend as BackendKey);
-    return;
-  }
-  due.set(change.threadId, backend as BackendKey);
-  scheduler.request();
-});
-
 onBackendDetached(({ backendId }) => {
   for (const [threadId, owner] of Array.from(due)) if (owner === backendId) due.delete(threadId);
   for (const [threadId, read] of Array.from(failedThreads)) if (read.backend === backendId) failedThreads.delete(threadId);
@@ -313,3 +304,18 @@ export function threadWorkerSummaryRetentionForTest(): { counts: number; owners:
   };
 }
 
+const wiring = store.wiring((life) => {
+  life.add(onThreadAgentRowsChanged((change, backend) => {
+    if (change === null) {
+      void refreshThreadWorkerSummaries(backend as BackendKey);
+      return;
+    }
+    due.set(change.threadId, backend as BackendKey);
+    scheduler.request();
+  }));
+});
+
+/** Reads worker summaries again on agent row changes: wired at boot by stores/wireAppStores.ts. */
+export function wireThreadWorkerSummaries(): () => void {
+  return wiring();
+}

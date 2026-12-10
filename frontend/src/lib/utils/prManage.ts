@@ -76,14 +76,14 @@ export function selectionChange<T>(initial: ReadonlyMap<string, T>, selected: Re
 /** A person as the backend gave it (from `manage` or a search), without
  * a reviewer's state: the forge adapter decides which field addresses
  * it, so nothing is rebuilt from parts. */
-export function wirePerson(person: PRPerson | PRReviewer): PRPerson {
+export function toWirePerson(person: PRPerson | PRReviewer): PRPerson {
   const { state: _state, stale: _stale, ...rest } = person as PRReviewer;
   return rest;
 }
 
 /** The wire shape of a people change: each person as the backend gave it. */
 export function peopleChange(change: { add: PRPerson[]; remove: PRPerson[] }): PRPeopleChange {
-  return { add: change.add.map(wirePerson), remove: change.remove.map(wirePerson) };
+  return { add: change.add.map(toWirePerson), remove: change.remove.map(toWirePerson) };
 }
 
 /** The wire shape of a label change: each label as the backend gave it. */

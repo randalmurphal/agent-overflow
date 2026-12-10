@@ -16,7 +16,10 @@
 //
 // A reset releases what `store.lifetime` holds, and module code never runs
 // again, so acquire on it on first use or in a startup function, never at
-// module load; wiring that lasts the page stays off the store's lifetime.
+// module load. A registration into another module (a listener, an observer,
+// a source) is `store.wiring`, which the app installs at boot
+// (stores/wireAppStores.ts) and the test registry installs again before
+// every test.
 
 import { createLifetime, type Lifetime } from './lifetime';
 
@@ -53,8 +56,18 @@ export interface Store {
   onReset(fn: () => void): void;
   readonly lifetime: StoreLifetime;
   /**
-   * Disposes the lifetime, runs the `onReset` hooks in order, then restores
-   * every cell and clears every collection in declaration order. The
+   * The module's registrations into other modules, installed at boot rather
+   * than at load. The returned function runs `install` on a lifetime of its
+   * own and returns that lifetime's release; called again while installed it
+   * installs nothing and returns the same release. A reset or the release
+   * uninstalls it, and the next call installs it afresh. A throwing
+   * `install` releases what it registered before it threw.
+   */
+  wiring(install: (life: Lifetime) => void): () => () => void;
+  /**
+   * Releases the wiring, disposes the lifetime, runs the `onReset` hooks
+   * in order, then restores every cell and clears every collection in
+   * declaration order. The
    * lifetime stays disposed until the reset returns, so a hook or cleanup
    * that acquires a timer or listener gets nothing. A failing
    * step does not stop the rest; its error is rethrown afterwards (several
@@ -106,6 +119,8 @@ class StoreImpl implements Store {
   // Restorers in declaration order, one per cell or collection.
   readonly #restore: Array<() => void> = [];
   readonly #hooks: Array<() => void> = [];
+  // One release per wiring, run at reset.
+  readonly #wirings: Array<() => void> = [];
   readonly #lifetime = new LazyLifetime();
   #resetting = false;
 
@@ -162,6 +177,27 @@ class StoreImpl implements Store {
     this.#hooks.push(fn);
   }
 
+  wiring(install: (life: Lifetime) => void): () => () => void {
+    let installed: Lifetime | null = null;
+    this.#wirings.push(() => installed?.dispose());
+    return () => {
+      if (installed !== null && !installed.disposed) return installed.dispose;
+      const life = createLifetime();
+      installed = life;
+      try {
+        install(life);
+      } catch (error) {
+        try {
+          life.dispose();
+        } catch (cleanup) {
+          throw new AggregateError([error, cleanup], 'store wiring failed to install and to release', { cause: cleanup });
+        }
+        throw error;
+      }
+      return life.dispose;
+    };
+  }
+
   readonly reset = (): void => {
     if (this.#resetting) return;
     this.#resetting = true;
@@ -174,6 +210,7 @@ class StoreImpl implements Store {
       }
     };
     try {
+      for (const release of this.#wirings) attempt(release);
       attempt(() => this.#lifetime.dispose());
       for (const hook of this.#hooks) attempt(hook);
       for (const restore of this.#restore) attempt(restore);

@@ -546,20 +546,6 @@ export function applySendsPendingFrame(
   settleSendsPending(frame.threadId, frame.pending);
 }
 
-// RegisterQueueItem's answer, as of its sequence on `backend`'s stream. A
-// stream already past it delivered everything the answer knows, including
-// any loss the snapshot read it set off repairs, and so did a concurrent
-// call's answer applied at a later sequence. A thread that moved while the
-// call was out belongs to its new computer's answers.
-onRegistrationSendsPending((threadId, answer: SendsPendingAnswer, backend) => {
-  if (!currentThreadEvent(threadId, backend)) return;
-  if (answer.sequence <= sendsPendingStream(backend).sequence) return;
-  const ahead = sendsPendingAhead.get(threadId);
-  if (ahead?.backend === backend && answer.sequence <= ahead.sequence) return;
-  sendsPendingAhead.set(threadId, { backend, sequence: answer.sequence });
-  settleSendsPending(threadId, answer.pending);
-});
-
 onBackendDetached(({ backendId }) => {
   sendsPendingStreams.delete(backendId);
   forgetSendsPendingAhead(backendId, Infinity);
@@ -1013,4 +999,25 @@ export function projectThreadViewed(threadId: string): void {
   errorThreads.delete(threadId);
   interruptedThreads.delete(threadId);
   recalculateThreadStatus(threadId);
+}
+
+const wiring = store.wiring((life) => {
+  // RegisterQueueItem's answer, as of its sequence on `backend`'s stream. A
+  // stream already past it delivered everything the answer knows, including
+  // any loss the snapshot read it set off repairs, and so did a concurrent
+  // call's answer applied at a later sequence. A thread that moved while the
+  // call was out belongs to its new computer's answers.
+  life.add(onRegistrationSendsPending((threadId, answer: SendsPendingAnswer, backend) => {
+    if (!currentThreadEvent(threadId, backend)) return;
+    if (answer.sequence <= sendsPendingStream(backend).sequence) return;
+    const ahead = sendsPendingAhead.get(threadId);
+    if (ahead?.backend === backend && answer.sequence <= ahead.sequence) return;
+    sendsPendingAhead.set(threadId, { backend, sequence: answer.sequence });
+    settleSendsPending(threadId, answer.pending);
+  }));
+});
+
+/** Applies the sends-pending answers registrations return: wired at boot by stores/wireAppStores.ts. */
+export function wireThreadStatuses(): () => void {
+  return wiring();
 }

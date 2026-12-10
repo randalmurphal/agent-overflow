@@ -245,10 +245,6 @@ const EMPTY_READER: ForgeFactReader = Object.freeze({ get: () => undefined, sign
 /** Observability for tests: what the store holds and does. */
 export const forgeFactsCounters = store.value(() => ({ scans: 0, calls: 0, keysAsked: 0, requestArrays: 0 }));
 
-onBackendStatusChange((backend) => {
-  lacking.delete(backend);
-});
-
 const prRefId = (ref: PRRef): string => `${ref.forge}\u0000${ref.host}\u0000${ref.namespace}\u0000${ref.repo}\u0000${ref.number}`;
 
 function entryFor(ref: PRRef, key: string): PRFacts {
@@ -819,4 +815,15 @@ export function __forgeFactsHeldForTest(key: string): { facts: number; bodies: n
 /** Test seam: every PR key the store holds anything for. */
 export function __forgeFactsKeysForTest(): string[] {
   return [...new Set([...prs.keys(), ...versions.keys(), ...workspaces.keys()])];
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onBackendStatusChange((backend) => {
+    lacking.delete(backend);
+  }));
+});
+
+/** Follows connection edges for the forge facts: wired at boot by stores/wireAppStores.ts. */
+export function wireForgeFacts(): () => void {
+  return wiring();
 }

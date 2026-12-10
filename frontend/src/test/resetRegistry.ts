@@ -34,6 +34,8 @@ type Loaded = {
   readonly key: string;
   readonly exports: ReadonlyMap<string, WeakRef<WeakKey>>;
   readonly auto: readonly string[];
+  /** The wiring exports, run as it loads and before every test. */
+  readonly wires: readonly string[];
 };
 
 /** The instance's exports, or null once it has been collected. */
@@ -57,8 +59,9 @@ function weakly(exports: Exports): Map<string, WeakRef<WeakKey>> {
 }
 
 export type ResetRegistry = {
-  /** `owners`: values the module exports, which keep `exports` alive. */
-  loaded(key: string, exports: Exports, auto: readonly string[], owners?: readonly unknown[]): void;
+  /** `owners`: values the module exports, which keep `exports` alive.
+   * `wires`: the exports that install its wiring (testResets.ts). */
+  loaded(key: string, exports: Exports, auto: readonly string[], owners?: readonly unknown[], wires?: readonly string[]): void;
   /** A source module with nothing to register finished loading. */
   settled(): void;
   /** Keys of the modules loaded in this realm, in load order. */
@@ -68,10 +71,12 @@ export type ResetRegistry = {
   /** The unanswered calls recorded since the last check, each with the
    * test it is charged to, and clears them. */
   takeUnansweredBindings(): string[];
-  /** Runs the registered FIRST and auto module resets and returns any errors. */
+  /** Runs the registered FIRST and auto module resets, then installs every
+   * loaded module's wiring again, and returns any errors. */
   reset(): Promise<Error[]>;
   /** Runs the auto resets of the named loaded modules only, in load order,
-   * and returns any errors: a mid-test restart of part of the client. */
+   * then installs every loaded module's wiring again, and returns any
+   * errors: a mid-test restart of part of the client. */
   resetModules(keys: readonly string[]): Promise<Error[]>;
   /** Registers the between-test hooks of the test file being collected. */
   installFileHooks(): void;
@@ -178,6 +183,27 @@ function createRegistry(): ResetRegistry {
     }
   }
 
+  /** Installs the wiring of every loaded module, in load order. `afresh`
+   * releases each first: after some modules alone reset, another module's
+   * wiring still counts as installed though the registrations it made into
+   * them are gone. */
+  function runWires(errors: unknown[], afresh = false): void {
+    for (const loaded of modules) {
+      if (loaded.wires.length === 0) continue;
+      const exports = exportsOf(loaded);
+      if (exports === null) continue;
+      for (const name of loaded.wires) {
+        const wire = exports[name] as () => () => void;
+        try {
+          if (afresh) wire()();
+          wire();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+    }
+  }
+
   function asErrors(errors: unknown[]): Error[] {
     return errors.map((error) => (error instanceof Error ? error : new Error(String(error))));
   }
@@ -190,6 +216,7 @@ function createRegistry(): ResetRegistry {
     await runSteps(FIRST, errors);
     await runAuto(errors);
     modules = modules.filter((loaded) => exportsOf(loaded) !== null);
+    runWires(errors);
     return asErrors(errors);
   }
 
@@ -197,6 +224,7 @@ function createRegistry(): ResetRegistry {
     const loadedKeys = new Set(modules.map((loaded) => loaded.key));
     const errors: unknown[] = keys.filter((key) => !loadedKeys.has(key)).map((key) => new Error(`${key} is not loaded: nothing to reset`));
     await runAuto(errors, new Set(keys));
+    runWires(errors, true);
     return asErrors(errors);
   }
 
@@ -227,12 +255,13 @@ function createRegistry(): ResetRegistry {
   }
 
   return {
-    loaded(key, exports, auto, owners = []) {
+    loaded(key, exports, auto, owners = [], wires = []) {
       for (const owner of owners) {
         if ((typeof owner === 'object' && owner !== null) || typeof owner === 'function') owned.set(owner, exports);
       }
-      const loaded = { key, exports: weakly(exports), auto };
+      const loaded = { key, exports: weakly(exports), auto, wires };
       modules.push(loaded);
+      for (const name of wires) pending.push({ loaded, step: { module: key, name } });
       for (const step of POSTURE) if (step.module === key) pending.push({ loaded, step });
       runPending();
     },

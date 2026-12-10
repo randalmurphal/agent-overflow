@@ -24,6 +24,7 @@ import { trimSizePriors } from '../utils/virtual/priors';
 import { trimItemProjectionSources } from './itemProjectionSource.svelte';
 import { trimPatchText } from '../utils/patchMemory.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
+import { createStore } from '../utils/store.svelte';
 
 /** How far a trim goes.
  *
@@ -40,11 +41,12 @@ export type CacheTrimMode = 'idle' | 'hidden';
 
 type CacheTrimmer = (mode: CacheTrimMode) => void;
 
-// Outlives a reset: most trimmers register at their module's load.
-const extraTrimmers = new Set<CacheTrimmer>();
+// Filled by other modules' wiring, and by a lazy chunk's as it loads.
+const store = createStore();
+const extraTrimmers = store.collection(new Set<CacheTrimmer>());
 
-/** Register a lazily loaded module's cold-cache trimmer without pulling that
- *  module into the startup graph (e.g. Mermaid.svelte, Math.svelte). */
+/** Register a module's cold-cache trimmer without pulling that module into
+ *  the startup graph (e.g. Mermaid.svelte, Math.svelte). */
 export function registerIdleCacheTrimmer(trimmer: CacheTrimmer): () => void {
   extraTrimmers.add(trimmer);
   return () => {

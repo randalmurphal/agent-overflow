@@ -84,15 +84,6 @@ export function releaseThreadTitleGenerationPending(): void {
 }
 
 const wasDown = store.value(() => false);
-onTransportStatusChange((snapshot) => {
-  if (snapshot.status !== 'connected') {
-    wasDown.current = true;
-    return;
-  }
-  if (!wasDown.current) return;
-  wasDown.current = false;
-  releaseThreadTitleGenerationPending();
-});
 
 /** Tracked read: is a title generation the user asked for in flight? */
 export function titleGenerationPending(threadId: string): boolean {
@@ -136,4 +127,21 @@ function surfaceFailure(threadId: string, message: string, err?: unknown): void 
   if (pane) pane.setGeneralError(text, err);
   else if (err === undefined) addToast('error', text);
   else addErrorToast(text, err);
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onTransportStatusChange((snapshot) => {
+    if (snapshot.status !== 'connected') {
+      wasDown.current = true;
+      return;
+    }
+    if (!wasDown.current) return;
+    wasDown.current = false;
+    releaseThreadTitleGenerationPending();
+  }));
+});
+
+/** Settles pending titles across a transport outage: wired at boot by stores/wireAppStores.ts. */
+export function wireThreadTitleGeneration(): () => void {
+  return wiring();
 }

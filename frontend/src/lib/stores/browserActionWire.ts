@@ -365,10 +365,17 @@ export function revealPageFile(pane: BrowserPaneAttachment, pageId: PageId): Pro
   return callFromPane(pane, () => BrowserCompanionRevealPageFile(pane.threadId, pageId));
 }
 
-observeBrowserCompanion({
-  // A new mount (a re-attach) numbers its actions afresh.
-  mountEnded: (mount) => {
-    mountNumberings.delete(mount);
-    selectionsSent.drop(mount);
-  },
+const wiring = store.wiring((life) => {
+  life.add(observeBrowserCompanion({
+    // A new mount (a re-attach) numbers its actions afresh.
+    mountEnded: (mount) => {
+      mountNumberings.delete(mount);
+      selectionsSent.drop(mount);
+    },
+  }));
 });
+
+/** Observes the browser companion's state for the action wire: wired at boot by stores/wireAppStores.ts. */
+export function wireBrowserActionWire(): () => void {
+  return wiring();
+}

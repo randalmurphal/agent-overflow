@@ -8,6 +8,7 @@
 
 import type { BackendKey } from '../transport/backendKey';
 import type { FailureView, SyncView } from '../../../bindings/agent-overflow/internal/trackerapp/models';
+import { createStore } from '../utils/store.svelte';
 
 /** The `tracker:board_updated` frame (trackerapp.BoardEvent). Wails
  * generates no type for an event payload. */
@@ -62,48 +63,60 @@ interface TrackerChannel<E> {
   gap(backend: BackendKey): Promise<void> | undefined;
 }
 
-// Each is filled by a store at its load and outlives a reset, as that
-// store's load-time wiring does.
-let boards: TrackerChannel<TrackerBoardEvent> | null = null;
-let tickets: TrackerChannel<TrackerIssueEvent> | null = null;
+// Each is filled by a store's wiring, which its lazy chunk installs as it
+// loads.
+const store = createStore();
+const boards = store.value<TrackerChannel<TrackerBoardEvent> | null>(() => null);
+const tickets = store.value<TrackerChannel<TrackerIssueEvent> | null>(() => null);
 // The weeks' store and the draft cards' store, each once it loads.
-const timeEntries = new Set<TrackerChannel<TrackerTimeEntriesEvent>>();
-const listsChanged = new Set<(backend: BackendKey) => void>();
-const setupUpdated = new Set<(backend: BackendKey) => void>();
+const timeEntries = store.collection(new Set<TrackerChannel<TrackerTimeEntriesEvent>>());
+const listsChanged = store.collection(new Set<(backend: BackendKey) => void>());
+const setupUpdated = store.collection(new Set<(backend: BackendKey) => void>());
 
-/** The board store takes the channel when it loads. */
-export function takeTrackerBoardChannel(channel: TrackerChannel<TrackerBoardEvent>): void {
-  boards = channel;
+/** Makes `channel` the one `cell` sends to; the release clears it while it is still `channel`. */
+function take<E>(cell: { current: TrackerChannel<E> | null }, channel: TrackerChannel<E>): () => void {
+  cell.current = channel;
+  return () => {
+    if (cell.current === channel) cell.current = null;
+  };
+}
+
+/** The board store takes the channel through its wiring. */
+export function takeTrackerBoardChannel(channel: TrackerChannel<TrackerBoardEvent>): () => void {
+  return take(boards, channel);
 }
 
 /** A `tracker:board_updated` frame from `backend`. */
 export function trackerBoardUpdated(event: TrackerBoardEvent, backend: BackendKey): void {
-  boards?.event(event, backend);
+  boards.current?.event(event, backend);
 }
 
 /** A gap on `tracker:board_updated` from `backend`; see `TrackerChannel.gap`. */
 export function trackerBoardsGap(backend: BackendKey): Promise<void> | undefined {
-  return boards?.gap(backend);
+  return boards.current?.gap(backend);
 }
 
-/** The ticket store takes the channel when it loads. */
-export function takeTrackerTicketChannel(channel: TrackerChannel<TrackerIssueEvent>): void {
-  tickets = channel;
+/** The ticket store takes the channel through its wiring. */
+export function takeTrackerTicketChannel(channel: TrackerChannel<TrackerIssueEvent>): () => void {
+  return take(tickets, channel);
 }
 
 /** A `tracker:issue_updated` frame from `backend`. */
 export function trackerIssueUpdated(event: TrackerIssueEvent, backend: BackendKey): void {
-  tickets?.event(event, backend);
+  tickets.current?.event(event, backend);
 }
 
 /** A gap on `tracker:issue_updated` from `backend`. */
 export function trackerTicketsGap(backend: BackendKey): Promise<void> | undefined {
-  return tickets?.gap(backend);
+  return tickets.current?.gap(backend);
 }
 
-/** A store that shows time entries takes the channel when it loads. */
-export function takeTrackerTimeEntriesChannel(channel: TrackerChannel<TrackerTimeEntriesEvent>): void {
+/** A store that shows time entries takes the channel through its wiring. */
+export function takeTrackerTimeEntriesChannel(channel: TrackerChannel<TrackerTimeEntriesEvent>): () => void {
   timeEntries.add(channel);
+  return () => {
+    timeEntries.delete(channel);
+  };
 }
 
 /** A `tracker:time_entries_updated` frame from `backend`. */
