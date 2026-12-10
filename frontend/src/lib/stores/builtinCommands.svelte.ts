@@ -10,6 +10,7 @@ import { selectedBackend } from './selectedBackend.svelte';
 import { confirmsThreadDelete } from './assistants.svelte';
 import { tick } from 'svelte';
 import { SIDEBAR_JUMP_LIMIT } from './sidebarThreadOrder';
+import { cycleGroupJumpMode, isJumpModifierHeld } from './keyboardModifiers.svelte';
 import { isEmptyDraftCleanupPending, settleEmptyDraftCleanup } from './emptyDraftCleanup';
 import type { ThreadPane } from './thread.svelte';
 import type { Thread } from '../types/models';
@@ -568,13 +569,23 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     registerCommand({
       id: `thread.jump.${i}`,
       label: `Thread: Jump to Front Burner ${i}`,
-      description: 'Open the numbered front-burner pinned thread in sidebar order.',
+      description: 'Open the numbered front-burner pinned thread in sidebar order (or active group-jump target while Mod+G is held).',
       icon: String(i),
       editableReachable: true,
       // No expand: the hook resolves the pin without the rendered sidebar.
       run: () => requestThreadJump(index),
     });
   }
+
+  registerCommand({
+    id: 'thread.jump.group',
+    label: 'Thread: Group Jump Mode',
+    description: 'Hold Mod and press G to jump within the current group or across visible groups with 1-9.',
+    icon: 'G',
+    when: 'jumpModifierHeld && !anyModalOpen',
+    editableReachable: true,
+    run: () => { cycleGroupJumpMode(); },
+  });
 
   // Sidebar visual cursor — a floating highlight over a sidebar row
   // that does NOT take DOM focus. mod+j / mod+k step it; mod+enter /
@@ -1230,6 +1241,7 @@ export function makeCommandContext(pane: ThreadPane | null, extra: Partial<Comma
     // the activate chords inert — they would otherwise open a thread
     // chosen by a selection nobody can see.
     sidebarCursorActive: getSidebarCursorThreadId() !== null && !isSidebarCollapsed(),
+    jumpModifierHeld: isJumpModifierHeld(),
     anyPickerOpen: false,
     // The settings overlay and the tool panes scope their chords off these.
     // Derived here rather than passed in by App.svelte so every context
