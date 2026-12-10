@@ -8,11 +8,10 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { subscribeJumpHints, trackSidebarJumpRows } from '../../stores/keyboardModifiers.svelte';
   import {
-    SIDEBAR_RAIL_WIDTH,
-    getSidebarWidth,
+    getSidebarShownWidth,
     isSidebarCollapsed,
     persistSidebarWidth,
-    setSidebarWidthLive,
+    setSidebarShownWidthLive,
   } from '../../stores/sidebarLayout.svelte';
   import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
   import SidebarToggleButton from './SidebarToggleButton.svelte';
@@ -78,8 +77,7 @@
 -->
 {#if collapsed}
   <aside
-    class="relative shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full items-center pt-3"
-    style="width: {SIDEBAR_RAIL_WIDTH}px"
+    class="relative w-9 shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full items-center pt-3"
     data-testid="sidebar-rail"
   >
     <SidebarToggleButton />
@@ -87,7 +85,7 @@
 {:else}
   <aside
     class="compact-screen compact-screen-list relative shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full compact:border-r-0"
-    style={compact ? undefined : `width: ${getSidebarWidth()}px`}
+    style={compact ? undefined : `width: ${getSidebarShownWidth()}px`}
     inert={listInert}
     data-testid="sidebar"
     data-transport-tap-hold
@@ -117,8 +115,8 @@
     -->
     {#if !compact}
       <SidebarResizer
-        width={getSidebarWidth()}
-        onResizeLive={setSidebarWidthLive}
+        width={getSidebarShownWidth()}
+        onResizeLive={setSidebarShownWidthLive}
         onResizeEnd={persistSidebarWidth}
         pane={pane ?? undefined}
       />

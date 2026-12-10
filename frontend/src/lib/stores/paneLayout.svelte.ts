@@ -1,7 +1,6 @@
 import { isToolKind, type ToolPaneKind } from '../types/toolPane';
 import { untrack } from 'svelte';
 import {
-  FALLBACK_PANE_WIDTH_PX,
   OVERFLOW_EPSILON_PX,
   minAnchorPaneWidths,
   normalizePaneWidthPx,
@@ -11,6 +10,7 @@ import {
 import { createStore } from '../utils/store.svelte';
 import { getPaneHostWidth } from './layoutMetrics.svelte';
 import { compactShownPaneId, getCompactScreen, isCompactLayout } from './layoutMode.svelte';
+import { getMinPaneWidth, onMinPaneWidthChange } from './paneDensity.svelte';
 import type { AgentPaneScopeSnapshot } from '../types/settings';
 
 // 'thread' panes host a ChatView for a ThreadPane (the registry in
@@ -100,7 +100,7 @@ function defaultMainPaneLayoutItem(): PaneLayoutItem {
     id: 'main',
     paneId: 'main',
     kind: 'thread',
-    widthPx: FALLBACK_PANE_WIDTH_PX,
+    widthPx: getMinPaneWidth(),
   };
 }
 
@@ -533,8 +533,46 @@ export function minAnchorPaneLayoutWidths(minPaneWidth: number): void {
   requestLayoutPersistence();
 }
 
+/**
+ * Re-anchor existing panes when the user lowers the minimum pane width and at
+ * least one pane was anchored at/below the previous minimum.
+ *
+ * When the strip fits the host (or host is unmeasured), scale all panes
+ * proportionally so the smallest sits at `nextMin`. When the strip overflows,
+ * lower only panes at/below `prevMin` so deliberately widened panes keep their
+ * built scroll widths.
+ */
+function reanchorPaneWidthsForLowerMin(prevMin: number, nextMin: number): void {
+  if (nextMin >= prevMin || layoutItems.current.length === 0) return;
+  const widths = layoutItems.current.map((item) => item.widthPx);
+  if (Math.min(...widths) > prevMin) return;
+  const hostWidth = getPaneHostWidth();
+  const total = widths.reduce((sum, width) => sum + normalizePaneWidthPx(width), 0);
+  let nextWidths: number[] | null;
+  if (!Number.isFinite(hostWidth) || total <= hostWidth + OVERFLOW_EPSILON_PX) {
+    nextWidths = minAnchorPaneWidths(widths, nextMin);
+  } else {
+    const lowered = widths.map((width) => (width <= prevMin ? nextMin : width));
+    nextWidths = lowered.every((width, index) => width === widths[index]) ? null : lowered;
+  }
+  if (!nextWidths) return;
+  layoutItems.current = layoutItems.current.map((item, index) => ({
+    ...item,
+    widthPx: normalizePaneWidthPx(nextWidths[index]),
+  }));
+  requestLayoutPersistence();
+}
+
+const wiring = store.wiring((life) => {
+  life.add(onMinPaneWidthChange(reanchorPaneWidthsForLowerMin));
+});
+
+export function wirePaneLayout(): () => void {
+  return wiring();
+}
+
 export function averagePaneWidthPx(): number {
-  if (layoutItems.current.length === 0) return FALLBACK_PANE_WIDTH_PX;
+  if (layoutItems.current.length === 0) return getMinPaneWidth();
   const total = layoutItems.current.reduce(
     (sum, item) => sum + normalizePaneWidthPx(item.widthPx),
     0,

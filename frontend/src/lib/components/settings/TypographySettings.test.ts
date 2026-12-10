@@ -1,6 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { render, fireEvent } from '@testing-library/svelte';
 import TypographySettings from './TypographySettings.svelte';
+import { BODY_TEXT_PX, MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../stores/zoom';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import type { Settings } from '../../types/settings';
@@ -28,9 +29,12 @@ describe('<TypographySettings> — Interface scale', () => {
     expect(select.value).toBe('13');
     expect(select.selectedOptions[0].textContent).toBe('100% (default)');
     const labels = Array.from(select.options).map((o) => o.textContent);
-    expect(labels[0]).toBe('77%');
-    expect(labels[labels.length - 1]).toBe('154%');
-    expect(labels).toHaveLength(11);
+    expect(MIN_FONT_SIZE).toBe(8);
+    expect(MAX_FONT_SIZE).toBe(26);
+    expect(labels[0]).toBe('62%');
+    expect(labels[labels.length - 1]).toBe('200%');
+    expect(labels).toHaveLength(MAX_FONT_SIZE - MIN_FONT_SIZE + 1);
+    expect(BODY_TEXT_PX).toBe(13);
   });
 
   it.each([
