@@ -140,7 +140,7 @@ func (a *App) sessionPromptsFor(t store.Thread, registered map[string]any, agent
 	}
 	guide = joinPromptParts(guide, agentBlock)
 	prompts := sessionPrompts{claudeAppend: joinPromptParts(guide, t.SpawnInstructions)}
-	if provider.CapabilitiesForProvider(t.Provider).PromptsMCPInstructions {
+	if provider.CapabilitiesForProvider(t.Provider).HidesMCPInstructions {
 		prompts.withServerGuides = joinPromptParts(a.serverGuidesPrompt(t.ID, guide, registered, place), t.SpawnInstructions)
 	}
 	return prompts, nil
