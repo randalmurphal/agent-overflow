@@ -86,9 +86,13 @@
       : 'text-fg-subtle opacity-0 pointer-events-none group-hover/thread-item:opacity-100 group-hover/thread-item:pointer-events-auto group-data-[row-focus-visible]/thread-row:opacity-100 group-data-[row-focus-visible]/thread-row:pointer-events-auto')
   }
 >
-  <span
-    aria-hidden="true"
-    style={maskIconStyle(12, pinMask?.maskRef ?? '')}
-    class="lucide-icon lucide {pinMask?.nameClass ?? 'lucide-pin'} inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}"
-  ></span>
+  {#if pinMask}
+    <span
+      aria-hidden="true"
+      style={maskIconStyle(12, pinMask?.maskRef ?? '')}
+      class="lucide-icon lucide {pinMask?.nameClass ?? 'lucide-pin'} inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}"
+    ></span>
+  {:else}
+    <Pin size={12} strokeWidth={2} class="inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}" />
+  {/if}
 </button>

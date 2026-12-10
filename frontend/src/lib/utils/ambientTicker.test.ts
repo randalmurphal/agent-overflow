@@ -378,4 +378,40 @@ describe('startAmbientTicker', () => {
       unregister();
     }
   });
+
+  it('does not drop a same-flush glow wake when an excluded root registers or unregisters while suspended', async () => {
+    const app = addFixture('<div><div id="sidebar"></div><div id="timeline"></div></div>');
+    const sidebar = app.querySelector('#sidebar') as HTMLElement;
+    const timeline = app.querySelector('#timeline') as HTMLElement;
+
+    start();
+    vi.advanceTimersByTime(AMBIENT_SLOT_MS * 12);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Same synchronous tick: a glow row lands and a timeline registers its excluded root.
+    const glowA = document.createElement('div');
+    glowA.className = 'status-glow-warning';
+    sidebar.appendChild(glowA);
+    const unregister = registerAmbientGlowExcludedRoot(timeline);
+    try {
+      await Promise.resolve();
+      expect(glowVar(glowA)).toBe(String(glowTAt(Date.now())));
+      expect(vi.getTimerCount()).toBe(1);
+
+      // Remove glowA, let ticker re-suspend, then same-tick add glowB + unregister timeline.
+      glowA.remove();
+      vi.advanceTimersByTime(AMBIENT_SLOT_MS * 12);
+      expect(vi.getTimerCount()).toBe(0);
+
+      const glowB = document.createElement('div');
+      glowB.className = 'status-glow-info';
+      sidebar.appendChild(glowB);
+      unregister();
+      await Promise.resolve();
+      expect(glowVar(glowB)).toBe(String(glowTAt(Date.now())));
+      expect(vi.getTimerCount()).toBe(1);
+    } finally {
+      unregister();
+    }
+  });
 });

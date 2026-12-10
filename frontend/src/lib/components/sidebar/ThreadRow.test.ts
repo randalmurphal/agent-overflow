@@ -1067,6 +1067,61 @@ describe('<ThreadRow> hover-action reveal trigger', () => {
     await tick();
     expect(view.queryByTestId('thread-row-menu')).toBeNull();
   });
+
+  it('keeps assistant state and projects lines mounted while renaming an assistant row', async () => {
+    setBindingMock('ListThreadWakes', async () => ({ rows: [], moreReminders: false }));
+    const pane = createThreadPane();
+    const agentThread = makeFixtureThread({
+      id: 'agent-rename-lines',
+      title: 'Ops Assistant',
+      agentId: 'agent-1',
+    });
+    const view = render(ThreadRow, {
+      props: {
+        thread: agentThread,
+        pane,
+        agentProjects: 'alpha-repo · beta-repo',
+      },
+    });
+    expect(view.getByTestId('thread-row-agent-projects').textContent).toContain('alpha-repo');
+
+    await fireEvent.dblClick(view.getByTestId('thread-row-shell'));
+    await tick();
+    expect(view.container.querySelector('input[aria-label="Rename Thread"]')).not.toBeNull();
+    expect(view.getByTestId('thread-row-lines')).not.toBeNull();
+    expect(view.getByTestId('thread-row-agent-projects').textContent).toContain('alpha-repo');
+  });
+
+  it('clears data-row-focus-visible when a focused descendant unmounts without focusout (WebKit)', async () => {
+    const pane = createThreadPane();
+    setCompactLayoutForTest(true);
+    const matchesSpy = vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, sel: string) {
+      return sel === ':focus-visible';
+    });
+    try {
+      const view = render(ThreadRow, { props: { thread: makeFixtureThread(), pane } });
+      const row = view.getByTestId('thread-row');
+      const menuBtn = view.getByTestId('thread-row-menu');
+
+      // Focusing row itself must NOT arm data-row-focus-visible.
+      await fireEvent.focusIn(row);
+      expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+
+      // Focusing a descendant arms data-row-focus-visible.
+      menuBtn.focus();
+      await fireEvent.focusIn(menuBtn);
+      expect(row.hasAttribute('data-row-focus-visible')).toBe(true);
+
+      // Leave compact mode so menuBtn unmounts without dispatching focusout (WebKit behavior).
+      setCompactLayoutForTest(false);
+      await tick();
+      expect(view.queryByTestId('thread-row-menu')).toBeNull();
+      expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+    } finally {
+      matchesSpy.mockRestore();
+      setCompactLayoutForTest(false);
+    }
+  });
 });
 
 describe('<ThreadRow> live status dot', () => {

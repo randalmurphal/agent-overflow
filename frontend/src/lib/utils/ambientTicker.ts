@@ -79,6 +79,13 @@ function hasGlowClass(el: Element): boolean {
   return list.contains('status-glow-warning') || list.contains('status-glow-info');
 }
 
+function hasActiveGlow(): boolean {
+  for (const name of GLOW_CLASSES) {
+    if (document.getElementsByClassName(name).length > 0) return true;
+  }
+  return false;
+}
+
 // High-churn subtrees that can never host sidebar/workflow status glows (e.g.
 // virtualized message timelines) register here so the suspended wake observer
 // splits observation around them: Blink never records or delivers MutationRecords
@@ -297,7 +304,15 @@ function install(): () => void {
   }
 
   onExcludedRootsChanged = () => {
-    if (wake !== null) armWake();
+    if (wake === null) return;
+    // Disposing the prior wake observer drops undelivered MutationRecords from
+    // the current flush; scan live glow classes before re-arming so a glow
+    // added in the same flush as a timeline mount/unmount never drops its wake.
+    if (hasActiveGlow()) {
+      syncNow();
+      return;
+    }
+    armWake();
   };
   life.add(() => {
     onExcludedRootsChanged = null;

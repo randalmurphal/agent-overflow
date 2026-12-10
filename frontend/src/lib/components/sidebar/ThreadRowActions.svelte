@@ -42,10 +42,16 @@
     aria-label={label}
     title={grantBlockedTitle(grant) ?? label}
   >
-    <span
-      aria-hidden="true"
-      style={maskIconStyle(12, iconMask?.maskRef ?? '')}
-      class="lucide-icon lucide {iconMask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
-    ></span>
+    {#if iconMask}
+      <span
+        aria-hidden="true"
+        style={maskIconStyle(12, iconMask?.maskRef ?? '')}
+        class="lucide-icon lucide {iconMask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
+      ></span>
+    {:else if isDelete}
+      <X size={12} strokeWidth={2} class="inline-block shrink-0 opacity-90" />
+    {:else}
+      <Archive size={12} strokeWidth={2} class="inline-block shrink-0 opacity-90" />
+    {/if}
   </button>
 {/if}

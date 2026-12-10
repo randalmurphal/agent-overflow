@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   MAX_SINGLE_FRAGMENT_CHARS,
+  MAX_SINGLE_FRAGMENT_NODES,
   acquireCachedHtmlFragment,
   clearHtmlFragmentCache,
   countFragmentNodes,
@@ -54,18 +55,29 @@ describe('htmlFragmentCache', () => {
   });
 
   it('rejects single fragments exceeding the DOM node cap without cloning into cache', () => {
-    // 300 <span> nodes > MAX_SINGLE_FRAGMENT_NODES (256), even though char length < MAX_SINGLE_FRAGMENT_CHARS.
-    const denseHtml = `<div>${'<span>x</span>'.repeat(200)}</div>`;
+    // 300 <span> + text = 602 DOM nodes > MAX_SINGLE_FRAGMENT_NODES (512), while char length < MAX_SINGLE_FRAGMENT_CHARS.
+    const denseHtml = `<div>${'<span>x</span>'.repeat(300)}</div>`;
     expect(denseHtml.length).toBeLessThan(MAX_SINGLE_FRAGMENT_CHARS);
 
     const frag = acquireCachedHtmlFragment(document, denseHtml);
-    expect(countFragmentNodes(frag)).toBeGreaterThan(256);
+    expect(countFragmentNodes(frag)).toBeGreaterThan(MAX_SINGLE_FRAGMENT_NODES);
     expect(htmlFragmentCacheStats(document)).toEqual({ entries: 0, chars: 0, nodes: 0 });
     expect(getCachedFragmentClone(document, denseHtml)).toBeNull();
 
     // Direct storeCachedFragment (CompactBlocks path) must also reject oversized DOM fragments.
     storeCachedFragment(document, denseHtml, frag);
     expect(htmlFragmentCacheStats(document)).toEqual({ entries: 0, chars: 0, nodes: 0 });
+  });
+
+  it('caches realistic whole static markdown messages with tables under the single-fragment node cap', () => {
+    const rows = Array.from({ length: 12 }, (_, i) => `<tr><td>k${i}</td><td>v${i}</td><td>p${i}</td></tr>`).join('');
+    const messageHtml = `<h2>Summary</h2><p>Analysis of <code>pkg</code>.</p><table><tbody>${rows}</tbody></table>`;
+    const first = acquireCachedHtmlFragment(document, messageHtml);
+    const nodeCount = countFragmentNodes(first);
+    expect(nodeCount).toBeGreaterThan(50);
+    expect(nodeCount).toBeLessThanOrEqual(MAX_SINGLE_FRAGMENT_NODES);
+    expect(htmlFragmentCacheStats(document).entries).toBe(1);
+    expect(getCachedFragmentClone(document, messageHtml)).not.toBeNull();
   });
 
   it('enforces the total DOM node budget via LRU eviction', () => {
@@ -75,8 +87,8 @@ describe('htmlFragmentCache', () => {
       acquireCachedHtmlFragment(document, `<ul>${items}</ul>`);
     }
     const stats = htmlFragmentCacheStats(document);
-    expect(stats.nodes).toBeLessThanOrEqual(2_000);
-    expect(stats.entries).toBeLessThanOrEqual(20);
+    expect(stats.nodes).toBeLessThanOrEqual(2_400);
+    expect(stats.entries).toBeLessThanOrEqual(24);
     expect(stats.entries).toBeGreaterThan(0);
 
     // Oldest entry was evicted; newest remains cached.
@@ -93,7 +105,7 @@ describe('htmlFragmentCache', () => {
     const stats = htmlFragmentCacheStats(document);
     expect(stats.entries).toBeLessThanOrEqual(128);
     expect(stats.chars).toBeLessThanOrEqual(128_000);
-    expect(stats.nodes).toBeLessThanOrEqual(2_000);
+    expect(stats.nodes).toBeLessThanOrEqual(2_400);
 
     clearHtmlFragmentCache(document);
     expect(htmlFragmentCacheStats(document)).toEqual({ entries: 0, chars: 0, nodes: 0 });

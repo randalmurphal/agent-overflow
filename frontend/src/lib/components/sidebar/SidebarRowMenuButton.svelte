@@ -43,6 +43,8 @@
         style={maskIconStyle(14, mask?.maskRef ?? '')}
         class="lucide-icon lucide {mask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
       ></span>
+    {:else}
+      <Ellipsis size={14} strokeWidth={2} class="inline-block shrink-0 opacity-90" />
     {/if}
   </button>
 {/if}

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { Attachment } from 'svelte/attachments';
   import { isLocalEnter } from '../../utils/localEnter';
   import ForkPendingRow from './ForkPendingRow.svelte';
   import {
@@ -196,9 +197,9 @@
   let rowEl: HTMLDivElement | undefined = $state(undefined);
   let ctxOpen = $state(false);
   let ctxMounted = $state(false);
-  // Tracks whether focus inside `.group/thread-row` is keyboard `:focus-visible`,
-  // driving `data-row-focus-visible` so hover/keyboard action reveal never needs
-  // relational `:has(:focus-visible)` selectors in global CSS.
+  // Tracks whether a DESCENDANT of `.group/thread-row` holds keyboard
+  // `:focus-visible`, matching the exact semantics of `:has(:focus-visible)`
+  // without registering a relational `:has()` selector in global CSS.
   let rowFocusVisible = $state(false);
 
   function isElementFocusVisible(target: EventTarget | null): boolean {
@@ -211,13 +212,40 @@
   }
 
   function handleRowFocusIn(e: FocusEvent): void {
-    rowFocusVisible = isElementFocusVisible(e.target);
+    rowFocusVisible = e.target !== rowEl && isElementFocusVisible(e.target);
   }
 
   function handleRowFocusOut(e: FocusEvent): void {
-    if (!rowEl?.contains(e.relatedTarget as Node | null)) {
+    const next = e.relatedTarget;
+    if (!(next instanceof Node) || next === rowEl || !rowEl?.contains(next)) {
       rowFocusVisible = false;
     }
+  }
+
+  // WebKit does not dispatch `focusout` when a focused descendant is removed
+  // from the DOM (e.g. exiting inline rename, showing jump-hint pills, or
+  // unmounting a descendant button). Reconcile against `activeElement` when any
+  // branch that can unmount a focusable descendant changes.
+  function syncDescendantFocusVisible(
+    _editing: boolean,
+    _hasJump: boolean,
+    _compact: boolean,
+    _isAgent: boolean,
+    _isPinned: boolean,
+    _isForked: boolean,
+  ): Attachment<HTMLDivElement> {
+    return (node) => {
+      if (!rowFocusVisible) return;
+      const active = node.ownerDocument.activeElement;
+      if (
+        active === null
+        || active === node
+        || !node.contains(active)
+        || !isElementFocusVisible(active)
+      ) {
+        rowFocusVisible = false;
+      }
+    };
   }
 
   /**
@@ -262,13 +290,17 @@
       // A refusal keeps the editor open with the reason under it.
       renameError = refused;
       if (refused) requestAnimationFrame(() => inputEl?.focus());
-      else editing = false;
+      else {
+        editing = false;
+        rowFocusVisible = false;
+      }
     }
   }
 
   function cancelRename() {
     editing = false;
     renameError = null;
+    rowFocusVisible = false;
   }
 
   function handleRenameKeydown(e: KeyboardEvent) {
@@ -439,7 +471,7 @@
     Boolean(thread.worktreePath) || hasMultipleBackends() || Boolean(thread.ticketLink),
   );
   let hasBottomLines = $derived(
-    Boolean(editing && renameError) || (!editing && (Boolean(attention) || isAgent || hasSublabel)),
+    Boolean(editing && renameError) || isAgent || (!editing && (Boolean(attention) || hasSublabel)),
   );
 </script>
 
@@ -490,6 +522,14 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     bind:this={rowEl}
+    {@attach syncDescendantFocusVisible(
+      editing,
+      Boolean(jumpShortcut),
+      compact,
+      isAgent,
+      isPinned,
+      Boolean(thread.forkedFromThreadId),
+    )}
     onkeydown={handleRowKeydown}
     onkeyup={(e) => { if (!editing) rowKeys.keyup(e); }}
     onblur={rowKeys.blur}

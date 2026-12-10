@@ -121,11 +121,12 @@ it('uses the tighter trailing gap on group rows without adding a provider icon',
   expect(view.queryByTestId('thread-row-provider')).toBeNull();
 });
 
-it('reveals unpinned pin and archive on keyboard Tab focus-visible without sticking on mouse click', async () => {
+it('reveals unpinned pin and archive only when a descendant has keyboard focus-visible, not on row focus or mouse click, and clears when a focused descendant unmounts', async () => {
   await page.viewport(800, 600);
   setCompactLayoutForTest(false);
   const unpinned: Thread = { ...thread, id: 'row-kb-focus', pinnedAt: undefined };
   setBindingMock('SwitchThread', async () => unpinned);
+  setBindingMock('RenameThread', async () => unpinned);
   const view = render(ThreadRow, { thread: unpinned, pane: null });
   view.container.style.width = '260px';
 
@@ -143,8 +144,19 @@ it('reveals unpinned pin and archive on keyboard Tab focus-visible without stick
   expect(getComputedStyle(actionWrap).opacity).toBe('0');
   expect(getComputedStyle(time).opacity).toBe('1');
 
-  // Keyboard Tab into the row sets data-row-focus-visible and reveals controls.
+  // First Tab lands on the row button itself: matching `:has(:focus-visible)`
+  // on main, row focus alone must NOT reveal descendant hover controls.
   await userEvent.tab();
+  expect(document.activeElement).toBe(row);
+  expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+  expect(getComputedStyle(pin).opacity).toBe('0');
+  expect(getComputedStyle(actionWrap).opacity).toBe('0');
+  expect(getComputedStyle(time).opacity).toBe('1');
+
+  // Second Tab moves keyboard focus into the descendant pin button: reveals
+  // pin + archive and cross-fades the timestamp out.
+  await userEvent.tab();
+  expect(document.activeElement).toBe(pin);
   await waitFor(() => expect(row.hasAttribute('data-row-focus-visible')).toBe(true));
   await waitFor(() => {
     expect(getComputedStyle(pin).opacity).toBe('1');
@@ -152,8 +164,9 @@ it('reveals unpinned pin and archive on keyboard Tab focus-visible without stick
     expect(getComputedStyle(time).opacity).toBe('0');
   });
 
-  // Tabbing out clears data-row-focus-visible.
-  row.blur();
+  // Shift+Tab back to the row button itself clears data-row-focus-visible.
+  await userEvent.tab({ shift: true });
+  expect(document.activeElement).toBe(row);
   await waitFor(() => expect(row.hasAttribute('data-row-focus-visible')).toBe(false));
   await waitFor(() => {
     expect(getComputedStyle(pin).opacity).toBe('0');
@@ -161,14 +174,29 @@ it('reveals unpinned pin and archive on keyboard Tab focus-visible without stick
     expect(getComputedStyle(time).opacity).toBe('1');
   });
 
+  // Simulate WebKit removing a focused descendant without dispatching focusout:
+  // enter rename (focuses <input> descendant), then press Escape to unmount it.
+  await userEvent.dblClick(view.getByTestId('thread-row-title'));
+  const renameInput = await waitFor(() => {
+    const input = view.container.querySelector('input');
+    expect(input).not.toBeNull();
+    return input as HTMLInputElement;
+  });
+  renameInput.focus();
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(view.container.querySelector('input')).toBeNull());
+  expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
+
   // Clicking with mouse focuses the row without setting focus-visible, so actions do not stick.
+  // Re-query the archive wrapper because inline rename unmounted and remounted it.
   await userEvent.click(view.getByTestId('thread-row-title'));
   await tick();
   expect(row.hasAttribute('data-row-focus-visible')).toBe(false);
   await page.getByTestId('thread-row').unhover();
+  const remountedActionWrap = view.getByTestId('thread-row-archive').parentElement as HTMLElement;
   await waitFor(() => {
     expect(getComputedStyle(pin).opacity).toBe('0');
-    expect(getComputedStyle(actionWrap).opacity).toBe('0');
+    expect(getComputedStyle(remountedActionWrap).opacity).toBe('0');
   });
 });
 

@@ -5,7 +5,6 @@ import {
   LIVE_WINDOW_RECUT_CHARS,
   LiveTextBuffer,
   LiveTextWindow,
-  appendCopied,
   copyDetached,
   type TextWindow,
 } from './liveText';
@@ -196,13 +195,6 @@ describe('LiveTextWindow', () => {
     }
     expect(reads).toBeGreaterThan(paragraph.length / 2);
     expect(w.start).toBeGreaterThan(paragraph.length);
-  });
-});
-
-describe('appendCopied', () => {
-  it('concatenates', () => {
-    expect(appendCopied('', 'b')).toBe('b');
-    expect(appendCopied('a', 'b')).toBe('ab');
   });
 });
 

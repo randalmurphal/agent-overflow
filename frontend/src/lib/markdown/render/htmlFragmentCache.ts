@@ -7,8 +7,8 @@
 import { createStore } from '../../utils/store.svelte';
 
 const MAX_FRAGMENT_ENTRIES = 128;
-const MAX_FRAGMENT_NODES = 2_000;
-const MAX_SINGLE_FRAGMENT_NODES = 256;
+const MAX_FRAGMENT_NODES = 2_400;
+export const MAX_SINGLE_FRAGMENT_NODES = 512;
 const MAX_FRAGMENT_CHARS = 128_000;
 export const MAX_SINGLE_FRAGMENT_CHARS = 16_384;
 
@@ -58,13 +58,11 @@ export function fragmentCacheKey(html: string): string {
     h2 = Math.imul(((h2 << 11) | (h2 >>> 21)) ^ (c + i), 0xc2b2ae35);
     h3 = Math.imul(((h3 << 7) | (h3 >>> 25)) ^ (c ^ (i * 31)), 0x27d4eb2f);
   }
-  return (
-    `${len}:` +
-    `${fmix32(h0 ^ h2).toString(36)}:` +
-    `${fmix32(h1 ^ h3).toString(36)}:` +
-    `${fmix32(h2 ^ h1).toString(36)}:` +
-    `${fmix32(h3 ^ h0).toString(36)}`
-  );
+  const w0 = fmix32(((h0 ^ ((h1 << 13) | (h1 >>> 19))) + 0x9e3779b9) | 0);
+  const w1 = fmix32(((h1 ^ ((h2 << 17) | (h2 >>> 15))) + 0x85ebca6b) | 0);
+  const w2 = fmix32(((h2 ^ ((h3 << 5) | (h3 >>> 27))) + 0xc2b2ae35) | 0);
+  const w3 = fmix32(((h3 ^ ((h0 << 11) | (h0 >>> 21))) + 0x27d4eb2f) | 0);
+  return `${len}:${w0.toString(36)}:${w1.toString(36)}:${w2.toString(36)}:${w3.toString(36)}`;
 }
 
 /** Non-recursive count of all DOM nodes (root + descendants) in a fragment. */

@@ -15,7 +15,7 @@ import { liveTextRetentionWorkload } from './liveTextRetention.workload';
 // The workload runs in a bare `node --expose-gc` subprocess because the
 // measurement is a whole-heap delta.
 
-function retained(kind: 'window' | 'appended' | 'buffer'): { retained: number; chars: number } {
+function retained(kind: 'window' | 'buffer'): { retained: number; chars: number } {
   const output = runNodeWorkload(liveTextRetentionWorkload, { AO_LIVE_TEXT: kind });
   return JSON.parse(output) as { retained: number; chars: number };
 }
@@ -27,12 +27,6 @@ describe('live text retention', () => {
     const { retained: bytes, chars } = retained('window');
     expect(chars).toBeGreaterThanOrEqual(LIVE_WINDOW_KEEP_CHARS);
     expect(bytes).toBeLessThan(2 * LIVE_WINDOW_RECUT_CHARS + 32 * 1024);
-  }, 180_000);
-
-  it('appended live text holds only its own characters', () => {
-    const { retained: bytes, chars } = retained('appended');
-    expect(chars).toBeGreaterThanOrEqual(100_000);
-    expect(bytes).toBeLessThan(2 * chars + 64 * 1024);
   }, 180_000);
 
   it('LiveTextBuffer holds only its own characters without quadratic copies', () => {

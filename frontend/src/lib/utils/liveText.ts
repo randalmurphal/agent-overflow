@@ -9,9 +9,14 @@
 // cuts keep (TAIL_WINDOW_KEEP_LINES), so it stays bounded while the text
 // keeps containing newlines and never starts below the clamp's cut; a
 // stretch without one stays in the window whole, and text with none at all
-// is the whole text. Appends detach only the incoming delta rather than
-// copying the whole window every frame; recutting detaches the kept suffix so
-// the dropped prefix is released.
+// is the whole text.
+//
+// Appends detach only the incoming delta and coalesce into 4 KB blocks so
+// LiveTextWindow.append avoids explicit full-window JS joins and full-window
+// newline scans on every reveal tick; recutting detaches the kept suffix so
+// the dropped prefix is released. Note that downstream consumers that call
+// string-flattening methods (such as `trimEnd()`) on a cons-string still
+// flatten inside the JS engine when evaluated.
 // The smoother keeps the whole text, and the registry retains it again once
 // the row settles (stores/threadRevealSmoothers.ts).
 
@@ -21,8 +26,8 @@ import { TAIL_WINDOW_CAP_CHARS, TAIL_WINDOW_KEEP_LINES, newlineCutOffset } from 
 // slices are already standalone copies.
 const SLICED_STRING_MIN_CHARS = 13;
 
-// Block size for amortized coalescing in LiveTextBuffer so long streams keep
-// O(1) per-append cost without accumulating thousands of tiny string headers.
+// Block size for amortized coalescing so long streams keep O(1) per-append
+// work without accumulating thousands of tiny string headers.
 const LIVE_BUFFER_BLOCK_CHARS = 4096;
 
 /**
@@ -34,23 +39,18 @@ export function copyDetached(text: string): string {
   return [text.slice(0, 1), text.slice(1)].join('');
 }
 
-/**
- * `text + delta` as a flat string that holds only its own characters once
- * `text` is non-empty: join copies both, where `+` would keep `delta`, and
- * whatever it was sliced from, alive for as long as the result lives.
- * For repeated streaming appends, prefer `LiveTextBuffer` or `LiveTextWindow`
- * so per-frame work stays O(1) amortized instead of copying the full prefix.
- */
-export function appendCopied(text: string, delta: string): string {
-  return text === '' ? copyDetached(delta) : [text, delta].join('');
+function concatNonEmpty(head: string, tail: string): string {
+  if (head === '') return tail;
+  if (tail === '') return head;
+  return head + tail;
 }
 
 /**
  * Amortized append-only buffer for long streaming text (such as an expanded
  * thinking payload's live suffix). Detaches each incoming delta once,
  * coalesces into 4 KB flat blocks to bound V8 string-header / ConsString
- * overhead, and exposes the full string in O(1) per read without quadratic
- * re-copying.
+ * overhead, and returns the combined string in O(1) per append without
+ * quadratic JS re-copying.
  */
 export class LiveTextBuffer {
   private blocksHead = '';
@@ -64,20 +64,17 @@ export class LiveTextBuffer {
   append(delta: string): string {
     if (delta === '') return this.toString();
     const detached = copyDetached(delta);
-    this.tail = this.tail === '' ? detached : this.tail + detached;
+    this.tail = concatNonEmpty(this.tail, detached);
     this.totalLength += detached.length;
     if (this.tail.length >= LIVE_BUFFER_BLOCK_CHARS) {
-      const flatBlock = copyDetached(this.tail);
-      this.blocksHead = this.blocksHead === '' ? flatBlock : this.blocksHead + flatBlock;
+      this.blocksHead = concatNonEmpty(this.blocksHead, copyDetached(this.tail));
       this.tail = '';
     }
     return this.toString();
   }
 
   toString(): string {
-    if (this.blocksHead === '') return this.tail;
-    if (this.tail === '') return this.blocksHead;
-    return this.blocksHead + this.tail;
+    return concatNonEmpty(this.blocksHead, this.tail);
   }
 
   clear(): void {
@@ -116,9 +113,7 @@ export const LIVE_WINDOW_RECUT_CHARS = LIVE_WINDOW_KEEP_CHARS * 3 / 2;
  */
 export class LiveTextWindow {
   private text: string;
-  // Uncompacted suffix appended since the last block flush or recut, bounded
-  // to LIVE_BUFFER_BLOCK_CHARS so repeated small deltas never copy the whole
-  // 24 KB window per frame and never build a deep ConsString chain.
+  // Uncompacted suffix appended since the last 4 KB flush or recut.
   private pendingTail = '';
   private start = 0;
   // `text` has no '\n' before this offset: the last scan found none there,
@@ -140,28 +135,25 @@ export class LiveTextWindow {
     this.note(0, this.text);
   }
 
+  private flushPendingTail(): void {
+    if (this.pendingTail === '') return;
+    this.text = concatNonEmpty(this.text, copyDetached(this.pendingTail));
+    this.pendingTail = '';
+  }
+
   append(delta: string): TextWindow {
     const previousLength = this.text.length + this.pendingTail.length;
     if (delta.length > 0) {
-      const detached = copyDetached(delta);
-      this.pendingTail = this.pendingTail === '' ? detached : this.pendingTail + detached;
+      this.pendingTail = concatNonEmpty(this.pendingTail, copyDetached(delta));
       if (this.pendingTail.length >= LIVE_BUFFER_BLOCK_CHARS) {
-        const flatBlock = copyDetached(this.pendingTail);
-        this.text = this.text === '' ? flatBlock : this.text + flatBlock;
-        this.pendingTail = '';
+        this.flushPendingTail();
       }
       this.note(previousLength, delta);
       if (this.text.length + this.pendingTail.length > LIVE_WINDOW_RECUT_CHARS) {
         this.recut(previousLength);
       }
     }
-    const full =
-      this.text === ''
-        ? this.pendingTail
-        : this.pendingTail === ''
-          ? this.text
-          : this.text + this.pendingTail;
-    return { text: full, start: this.start };
+    return { text: concatNonEmpty(this.text, this.pendingTail), start: this.start };
   }
 
   // Note `delta`, appended at `from`: where the laid-out text now ends and
@@ -195,11 +187,7 @@ export class LiveTextWindow {
   // it ended (TailClampedText's append check).
   private recut(previousLength: number): void {
     if (this.newlineAt.length <= TAIL_WINDOW_KEEP_LINES) return;
-    if (this.pendingTail !== '') {
-      const flatTail = copyDetached(this.pendingTail);
-      this.text = this.text === '' ? flatTail : this.text + flatTail;
-      this.pendingTail = '';
-    }
+    this.flushPendingTail();
     const keep = Math.max(
       LIVE_WINDOW_KEEP_CHARS,
       this.text.length - previousLength + 1,
