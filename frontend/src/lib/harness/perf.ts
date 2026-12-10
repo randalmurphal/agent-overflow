@@ -31,9 +31,9 @@
 // `frames` measures the GAP between callbacks, which a vsync-locked
 // compositor quantises: under headless Chromium a 3ms tick and a 9ms tick
 // both read ~16.7ms, so a gap histogram can never say whether the work fits
-// a 6ms budget. `busy` measures the WORK INSIDE one tick — callback entry to
-// the moment a cheap posted task runs, which is after style, layout and
-// paint — and that is the number a budget is written against. LoAF is not a
+// a 6ms budget. `busy` measures the WORK INSIDE one tick, from callback entry
+// to the moment a cheap posted task runs, which is after style, layout and
+// paint, and that is the number a budget is written against. LoAF is not a
 // substitute: it starts reporting at 50ms, eight budgets too late.
 
 import {
@@ -66,6 +66,7 @@ import {
 import { collectPerfSampleForRun, summarizePerfRun } from './perf_summary';
 import { nowMs } from '../utils/clock';
 import { createLifetime } from '../utils/lifetime';
+import { createStore } from '../utils/store.svelte';
 import { beginGlideRun } from '../utils/scroll/glideMeter';
 
 export { perfMeterNames, unknownPerfMeters } from './perf_types';
@@ -73,14 +74,19 @@ export type { PerfSample, PerfStartOptions, PerfSummary, PerfTeardownReceipt } f
 
 /**
  * A run left armed with no matching stop keeps the rAF loop firing for the
- * life of the page, and this rig exists to hunt idle-memory bugs — a meter
+ * life of the page, and this rig exists to hunt idle-memory bugs: a meter
  * that prevents idle is a meter that invalidates its own experiment. The
  * backend collects at least once a second while a run is live, so five
  * minutes of silence means the caller is gone.
  */
 export const PERF_WATCHDOG_MS = 5 * 60_000;
 
-let run: PerfRun | null = null;
+const store = createStore();
+const armed = store.value<PerfRun | null>(() => null);
+// A reset drops a live run as the watchdog would: its meters stop with it.
+store.onReset(() => {
+  if (armed.current !== null) disarmMeters(armed.current);
+});
 
 /**
  * Set when the watchdog disarmed a run behind the caller's back, and kept
@@ -88,22 +94,22 @@ let run: PerfRun | null = null;
  * WHY its meters are gone rather than read "no perf run is armed" and look
  * like a caller sequencing bug.
  */
-let selfDisarmed: { runId: string; afterMs: number } | null = null;
+const selfDisarmed = store.value<{ runId: string; afterMs: number } | null>(() => null);
 
 export function perfRunActive(): boolean {
-  return run !== null;
+  return armed.current !== null;
 }
 
 /** The id this page's run was armed with; empty when nothing is armed. */
 export function perfRunId(): string {
-  return run?.runId ?? '';
+  return armed.current?.runId ?? '';
 }
 
 /**
  * Whether a `collect`/`stop` naming `runId` is this page's business.
  *
  * Several pages can be attached to one backend (a browser tab beside the
- * webview), and the ui-query event goes to all of them — so an UNARMED page
+ * webview), and the ui-query event goes to all of them, so an UNARMED page
  * answering `{error:"no perf run is armed"}` can win the first-reply race
  * and poison the armed page's tick. A page with no run of that name stays
  * silent and lets the armed one answer.
@@ -111,14 +117,16 @@ export function perfRunId(): string {
  * Two ways to be addressed anyway, and both are about tolerating a backend
  * that stamps ids in some specs and not others: an unstamped query is
  * everyone's (the pre-runId behaviour), and a page armed WITHOUT an id
- * cannot tell that a stamped query is not its own — silencing it there
+ * cannot tell that a stamped query is not its own; silencing it there
  * would silence the only page that can answer at all.
  */
 export function perfRunAddressed(runId: string): boolean {
   if (runId === '') return true;
+  const run = armed.current;
   if (run !== null) return run.runId === '' || run.runId === runId;
-  if (selfDisarmed === null) return false;
-  return selfDisarmed.runId === '' || selfDisarmed.runId === runId;
+  const disarmed = selfDisarmed.current;
+  if (disarmed === null) return false;
+  return disarmed.runId === '' || disarmed.runId === runId;
 }
 
 /**
@@ -126,8 +134,9 @@ export function perfRunAddressed(runId: string): boolean {
  * when this page has not self-disarmed since its last arm.
  */
 export function perfSelfDisarmMessage(): string | null {
-  if (selfDisarmed === null) return null;
-  return `perf run self-disarmed after ${selfDisarmed.afterMs}ms without a collect`;
+  const disarmed = selfDisarmed.current;
+  if (disarmed === null) return null;
+  return `perf run self-disarmed after ${disarmed.afterMs}ms without a collect`;
 }
 
 /**
@@ -136,25 +145,25 @@ export function perfSelfDisarmMessage(): string | null {
  * teardown is that caller.
  */
 export function clearPerfSelfDisarm(): void {
-  selfDisarmed = null;
+  selfDisarmed.current = null;
 }
 
 /**
  * (Re)arms the silence watchdog. Every collect pushes it out, so it only
- * ever fires for a run whose caller stopped asking — a crashed spec, a
+ * ever fires for a run whose caller stopped asking: a crashed spec, a
  * killed CLI, a backend that went away mid-run.
  */
 function armWatchdog(state: PerfRun): void {
   state.watchdog?.();
   // unref: a watchdog must never be what keeps a Node-side test process alive.
   state.watchdog = state.life.timeout(() => {
-    if (run !== state) return;
-    run = null;
+    if (armed.current !== state) return;
+    armed.current = null;
     disarmMeters(state);
     // The summary is dropped rather than parked: nobody is left to collect
     // it, and holding a run's histogram for a caller that vanished is the
     // retention this rig is supposed to be measuring.
-    selfDisarmed = { runId: state.runId, afterMs: PERF_WATCHDOG_MS };
+    selfDisarmed.current = { runId: state.runId, afterMs: PERF_WATCHDOG_MS };
   }, PERF_WATCHDOG_MS, { unref: true });
 }
 
@@ -172,8 +181,8 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
   }
   // Validate the complete request before disarming the current run. A bad
   // start must not destroy a valid instrument that a caller may still stop.
-  const previous = run ? stopPerfRun() : null;
-  selfDisarmed = null;
+  const previous = armed.current ? stopPerfRun() : null;
+  selfDisarmed.current = null;
   const meters = new Set<MeterName>(
     ALL_METERS.filter((name) => requested === null || requested.has(name)),
   );
@@ -217,7 +226,7 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
     lastPaneRows: [],
     samples: 0,
   };
-  run = state;
+  armed.current = state;
   armWatchdog(state);
 
   // One loop serves two meters. `frames` reads the GAP between callbacks and
@@ -229,12 +238,12 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
   const wantsBusy = meters.has('busy');
   if (wantsFrames || wantsBusy) {
     if (typeof requestAnimationFrame === 'function') {
-      if (wantsBusy && !armBusyProbe(state, (candidate) => run === candidate)) state.unavailable.add('busy');
+      if (wantsBusy && !armBusyProbe(state, (candidate) => armed.current === candidate)) state.unavailable.add('busy');
       const tick = (timestamp: number): void => {
-        if (run !== state) return;
+        if (armed.current !== state) return;
         // t0 at callback ENTRY, before this loop does anything: everything
-        // the tick costs — the remaining rAF callbacks, then style, layout
-        // and paint — lands between here and the probe's reply.
+        // the tick costs (the remaining rAF callbacks, then style, layout
+        // and paint) lands between here and the probe's reply.
         if (state.busyChannel !== null) startBusyProbe(state, nowMs());
         if (wantsFrames) {
           if (state.lastFrameAt !== null) {
@@ -312,17 +321,17 @@ export function startPerfRun(opts: PerfStartOptions = {}): PerfSummary | null {
 
 /** One backend tick's worth of numbers. */
 export function collectPerfSample(): PerfSample {
-  return collectPerfSampleForRun(run, nowMs(), armWatchdog);
+  return collectPerfSampleForRun(armed.current, nowMs(), armWatchdog);
 }
 
 /** Disarms the meters and returns the run summary. Null when nothing was armed. */
 export function stopPerfRun(): PerfSummary | null {
-  const state = run;
+  const state = armed.current;
   if (!state) return null;
   const finalNow = nowMs();
   const duration = Math.max(0, finalNow - state.startedAt);
   const summary = summarizePerfRun(state, finalNow, duration);
-  run = null;
+  armed.current = null;
   disarmMeters(state);
   return summary;
 }
