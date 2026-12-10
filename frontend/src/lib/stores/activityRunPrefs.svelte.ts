@@ -15,24 +15,24 @@ import type { ActivityRunDefaultMode } from '../types/settings';
 
 export type { ActivityRunDefaultMode };
 
-// Generated from internal/settings.DefaultSettings.ActivityRunDefault, so
+// Generated from internal/settings.DefaultSettings.ActivityRunLiveDefault, so
 // the fallback for an out-of-range persisted value is the shipped default
 // rather than a second opinion about it.
-const DEFAULT_MODE: ActivityRunDefaultMode = SETTINGS_DEFAULTS.activityRunDefault;
+const DEFAULT_MODE: ActivityRunDefaultMode = SETTINGS_DEFAULTS.activityRunLiveDefault;
 
 export function getActivityRunDefaultMode(): ActivityRunDefaultMode {
-  const mode = getSettings().activityRunDefault;
+  const mode = getSettings().activityRunLiveDefault;
   return mode === 'expanded' || mode === 'collapsed' ? mode : DEFAULT_MODE;
 }
 
-/** Collapse state for a run the user has never explicitly toggled. */
-export function activityRunDefaultCollapsed(): boolean {
-  return getActivityRunDefaultMode() === 'collapsed';
+/** Whether live/tail activity runs open automatically while working. */
+export function activityRunOpenLive(): boolean {
+  return getActivityRunDefaultMode() === 'expanded';
 }
 
 export async function setActivityRunDefaultMode(mode: ActivityRunDefaultMode): Promise<void> {
   if (mode === getActivityRunDefaultMode()) return;
-  await updateSetting('activityRunDefault', mode);
+  await updateSetting('activityRunLiveDefault', mode);
 }
 
 /**

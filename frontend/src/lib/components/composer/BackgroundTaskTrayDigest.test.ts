@@ -84,7 +84,7 @@ describe('<BackgroundTaskTrayDigest>', () => {
   beforeEach(async () => {
     installTimelineScopeCapability();
     setMainPaneLayoutForTest();
-    setBindingMock('GetSettings', async () => makeSettings({ activityRunDefault: 'expanded' }));
+    setBindingMock('GetSettings', async () => makeSettings());
     await loadSettings();
   });
 

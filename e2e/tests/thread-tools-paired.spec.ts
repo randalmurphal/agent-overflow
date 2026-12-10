@@ -45,6 +45,7 @@ import { readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { devices, type Page } from '@playwright/test';
 import { test, expect } from './base-test.js';
+import { expandActivityRunsFor } from './activity-run-helpers.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -477,11 +478,10 @@ test('a standing agent on the other computer is named on its wake as a local one
   // naming its standing agent's role, the remote one its computer. Two
   // wakes the provider joined are one row with a part each. The rows sit
   // inside activity runs.
-  await home.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
   await home.open(page);
   await page.getByTestId('thread-row-title').filter({ hasText: 'Wake role caller' }).first().click();
   const rows = page.getByTestId('agent-message-row');
-  await expect(rows.first()).toBeVisible();
+  await expandActivityRunsFor(page, rows.first());
   for (const toggle of await rows.getByTestId('agent-message-toggle').all()) {
     if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
   }
@@ -2391,9 +2391,9 @@ test('the origin chip names the other computer on both ends of a spawn', async (
 
   // The destination's first message says which computer asked for it. The
   // agent rows sit inside activity runs.
-  await Promise.all([home, remote].map((app) => app.rpc('UpdateSettings', { activityRunDefault: 'expanded' })));
   await remote.open(page);
   await sidebarRow('Chip work').click();
+  await expandActivityRunsFor(page, page.getByTestId('agent-message-sender').first());
   await expect(page.getByTestId('agent-message-sender').first()).toHaveText(
     'Chip caller on Laptop computer',
   );
@@ -2401,6 +2401,7 @@ test('the origin chip names the other computer on both ends of a spawn', async (
   // The caller's wake says which computer answered.
   await home.open(page);
   await sidebarRow('Chip caller').click();
+  await expandActivityRunsFor(page, page.getByTestId('agent-message-sender').first());
   await expect(page.getByTestId('agent-message-sender').first()).toHaveText(
     'Chip work on GPU computer',
   );

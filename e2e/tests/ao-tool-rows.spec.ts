@@ -13,6 +13,7 @@
 // directory.
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { expandActivityRuns, expandActivityRunsFor } from './activity-run-helpers.js';
 import {
   LEAD_TITLE,
   SPAWN_TITLE,
@@ -36,15 +37,11 @@ import {
   threadToolsScenario,
 } from './thread-tools-helpers.js';
 
-test.beforeEach(async ({ harness }) => {
-  // These assertions read agent message rows, which sit inside activity runs.
-  await harness.rpc('UpdateSettings', { activityRunDefault: 'expanded' });
-});
-
 for (const provider of ['claude', 'codex'] as const) {
   test(`${provider}: AO tool rows say what the call did and show its result as facts`, async ({ harness, page }) => {
     const run = await driveAoToolRows(harness, provider, `desktop-${provider}`);
     await openLead(harness, page);
+    await expandActivityRuns(page);
     const shot = (name: string, target: import('@playwright/test').Locator) =>
       shootRow(target, test.info().outputPath(`${provider}-${name}.png`));
     const shotClosed = (name: string, target: import('@playwright/test').Locator) =>
@@ -73,8 +70,10 @@ for (const provider of ['claude', 'codex'] as const) {
     await spawn.getByTestId('tool-call-card-ao-link').click();
     // The spawned thread opens on the lead's prompt, an agent row from it.
     const spawnPrompt = page.locator(`[data-testid="agent-message-row"][data-agent-message-kind="spawn"]`);
+    await expandActivityRunsFor(page, spawnPrompt);
     await expect(spawnPrompt.getByTestId('agent-message-sender').filter({ hasText: LEAD_TITLE }).first()).toBeVisible();
     await openLead(harness, page);
+    await expandActivityRuns(page);
 
     // Send: the target's title and the message's first line.
     const send = toolRow(page, 'send', `${TARGET_TITLE} · Rebase onto main`);

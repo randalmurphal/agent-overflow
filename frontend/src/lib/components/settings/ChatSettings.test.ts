@@ -65,9 +65,20 @@ describe('<ChatSettings> — Activity runs', () => {
     await seed();
   });
 
-  it('renders the activity-run block on the Chat page', async () => {
+  it('renders the activity-run block on the Chat page with Expanded selected by default and dispatches Collapsed', async () => {
     const { getByTestId } = render(ChatSettings);
     expect(getByTestId('settings-activity-runs')).toBeTruthy();
     expect(getByTestId('settings-activity-run-window-rows')).toBeTruthy();
+
+    const expandedInput = getByTestId('activity-run-option-expanded').querySelector('input[type="radio"]') as HTMLInputElement;
+    const collapsedInput = getByTestId('activity-run-option-collapsed').querySelector('input[type="radio"]') as HTMLInputElement;
+    expect(expandedInput.checked).toBe(true);
+    expect(collapsedInput.checked).toBe(false);
+
+    await fireEvent.click(collapsedInput);
+
+    const mock = getBindingMock('UpdateSettings');
+    expect(mock).toBeDefined();
+    expect(mock!.mock.calls[0][0]).toEqual({ activityRunLiveDefault: 'collapsed' });
   });
 });
