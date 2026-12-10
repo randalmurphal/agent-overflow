@@ -453,7 +453,8 @@ Mechanism in
 - Deleting a thread never removes a worktree (owner ruling 2026-11-17):
   no delete removes, checks or is refused by a worktree, whatever work it
   holds or whoever else is on it. The worktree stays for Remove Worktree.
-- Thread content search matches title and workspace path only. Searching
+- Thread content search matches title, workspace path, branch, and (while
+  issue trackers are enabled) linked ticket key and title. Searching
   message text server-side (t3-code does) is undecided, not rejected.
 - A fork is a snapshot of its source at the cut. Nothing the source does
   afterwards (continuing, reverting, being deleted or moved) changes what
