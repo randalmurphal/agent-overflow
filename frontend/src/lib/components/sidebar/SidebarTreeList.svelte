@@ -42,12 +42,10 @@
   } from '../../stores/sidebar.svelte';
   import { resetEntryListLimit, setEntryListLimit } from '../../stores/sidebarEntryContinuity.svelte';
   import { isThreadSelected, toggleThreadSelection } from '../../stores/threadFilter.svelte';
-  import { getEffectiveThreadStatus, getThreadWaitingOn } from '../../stores/threadStatuses.svelte';
-  import { unreachableThreadMachineName } from '../../stores/attachedBackends.svelte';
-  import { getThreadLiveActivityAt } from '../../stores/threads.svelte';
   import { isThreadOpen } from '../../stores/panes.svelte';
   import { sidebarFlip, sidebarEnter, sidebarExit } from '../../utils/sidebarAnimate';
-  import { buildSidebarThreadTree, type SidebarGroupTreeNode, type SidebarTreeNode } from '../../utils/sidebarTree';
+  import type { SidebarGroupTreeNode, SidebarTreeNode } from '../../utils/sidebarTree';
+  import { sidebarListTree } from './sidebarListing';
   import {
     flattenSidebarThreadTree,
     nextSidebarThreadRevealLimit,
@@ -87,16 +85,7 @@
   // beats DO wake this derived (activity is sort input); the identity
   // cutoff on visibleNodes below is what keeps those beats from
   // reaching the DOM.
-  let tree = $derived(
-    buildSidebarThreadTree({
-      threads: threads.filter((thread) => !thread.forkPreparing),
-      groups,
-      statusOf: (thread) => getEffectiveThreadStatus(thread),
-      waitingOnOf: getThreadWaitingOn,
-      unreachableMachineOf: (thread) => unreachableThreadMachineName(thread.id, thread.projectId),
-      activityOf: (thread) => getThreadLiveActivityAt(thread),
-    }),
-  );
+  let tree = $derived(sidebarListTree(threads, groups));
 
   // Threads in this list that are mounted in any pane never hide behind the
   // cut. Keyed per thread id with identity cutoff so opening or switching a
