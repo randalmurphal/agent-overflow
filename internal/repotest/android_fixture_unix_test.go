@@ -1,6 +1,6 @@
 //go:build unix
 
-package main
+package repotest
 
 import (
 	"fmt"
@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 // The bundle fixture builder stamps frontend/dist and restores it after its
@@ -38,7 +39,7 @@ func TestAndroidBundleFixtureRestoresDist(t *testing.T) {
 				"frontend/scripts/bundleId.ts",
 				"frontend/src/lib/native/bundleVersion.ts",
 			} {
-				body, err := os.ReadFile(filepath.FromSlash(rel))
+				body, err := os.ReadFile(reporoot.Path(t, rel))
 				if err != nil {
 					t.Fatal(err)
 				}

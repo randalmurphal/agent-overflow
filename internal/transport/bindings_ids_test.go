@@ -1,4 +1,4 @@
-package main
+package transport
 
 import (
 	"bufio"
@@ -7,19 +7,23 @@ import (
 	"strconv"
 	"testing"
 
-	"agent-overflow/internal/transport"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 func TestGeneratedWailsBindingsKeepTransportMethodIDs(t *testing.T) {
-	file, err := os.Open("frontend/bindings/agent-overflow/app.ts")
+	file, err := os.Open(reporoot.Path(t, "frontend/bindings/agent-overflow/app.ts"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeForTest(t, "the generated bindings", file)
+	defer func() {
+		if err := file.Close(); err != nil {
+			t.Errorf("close the generated bindings: %v", err)
+		}
+	}()
 
 	functionPattern := regexp.MustCompile(`^export function ([A-Za-z0-9_]+)\(`)
 	idPattern := regexp.MustCompile(`\$Call\.ByID\(([0-9]+)`)
-	generated := make(map[string]uint32, len(transport.GeneratedMethods))
+	generated := make(map[string]uint32, len(GeneratedMethods))
 	currentMethod := ""
 	scanner := bufio.NewScanner(file)
 	for scanner.Scan() {
@@ -51,10 +55,10 @@ func TestGeneratedWailsBindingsKeepTransportMethodIDs(t *testing.T) {
 	if currentMethod != "" {
 		t.Fatalf("generated binding %s has no $Call.ByID", currentMethod)
 	}
-	if len(generated) != len(transport.GeneratedMethods) {
-		t.Fatalf("generated Wails methods = %d, transport methods = %d", len(generated), len(transport.GeneratedMethods))
+	if len(generated) != len(GeneratedMethods) {
+		t.Fatalf("generated Wails methods = %d, transport methods = %d", len(generated), len(GeneratedMethods))
 	}
-	for _, method := range transport.GeneratedMethods {
+	for _, method := range GeneratedMethods {
 		if got, ok := generated[method.Name]; !ok || got != method.ID {
 			t.Errorf("generated Wails id for %s = %d (present=%v), want %d", method.Name, got, ok, method.ID)
 		}

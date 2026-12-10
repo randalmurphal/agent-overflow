@@ -1,4 +1,4 @@
-package main
+package repotest
 
 import (
 	"bufio"
@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 // Exercise real macOS signature validation, not just whether the new bytes
@@ -19,6 +20,7 @@ func TestMacOSBundleReplacementPreservesRunningCode(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("macOS code-signing lifecycle")
 	}
+	repo := reporoot.Dir(t)
 	root := t.TempDir()
 	source := filepath.Join(root, "probe.c")
 	if err := os.WriteFile(source, []byte(`#include <Security/Security.h>
@@ -65,7 +67,9 @@ int main(void) {
 	}
 	packageApp := func(t *testing.T, binary, destination string) {
 		t.Helper()
-		run(t, exec.Command("sh", "scripts/package-macos-app.sh", binary, "build/darwin/Info.plist", destination))
+		cmd := exec.Command("sh", "scripts/package-macos-app.sh", binary, "build/darwin/Info.plist", destination)
+		cmd.Dir = repo
+		run(t, cmd)
 	}
 	for _, mode := range []string{"build", "install-app", "install-zip"} {
 		t.Run(mode, func(t *testing.T) {
@@ -114,6 +118,7 @@ int main(void) {
 				}
 				update = func() {
 					cmd := exec.Command("sh", "scripts/install.sh", "--macos", artifact)
+					cmd.Dir = repo
 					cmd.Env = append(os.Environ(), "HOME="+home)
 					run(t, cmd)
 				}
@@ -143,6 +148,7 @@ int main(void) {
 
 			// Failed preparation must not disturb the published or running app.
 			failed := exec.Command("sh", "scripts/package-macos-app.sh", newer, filepath.Join(root, "missing.plist"), dest)
+			failed.Dir = repo
 			if err := failed.Run(); err == nil {
 				t.Fatal("missing bundle input succeeded")
 			}
@@ -159,6 +165,7 @@ int main(void) {
 				}
 				mockexec.WriteIn(t, tools, "mv", "#!/bin/sh\ncase \"$1\" in */.ao-bundle.*/*) exit 17;; esac\nexec /bin/mv \"$@\"\n")
 				failed = exec.Command("sh", "scripts/package-macos-app.sh", newer, "build/darwin/Info.plist", dest)
+				failed.Dir = repo
 				failed.Env = append(os.Environ(), "PATH="+tools+":"+os.Getenv("PATH"))
 				if output, err := failed.CombinedOutput(); err == nil {
 					t.Fatalf("publish failure did not propagate: %s", output)
@@ -187,7 +194,7 @@ int main(void) {
 }
 
 func TestDarwinBundleTasksUseSharedPackager(t *testing.T) {
-	body, err := os.ReadFile("build/darwin/Taskfile.yml")
+	body, err := os.ReadFile(reporoot.Path(t, "build/darwin/Taskfile.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

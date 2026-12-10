@@ -3,7 +3,7 @@
 # after the branch point: the change it reports must be the files the merge
 # changes (git merge-tree), not everything the base branch gained since.
 # The pull request also deletes a file: files leaves it out, paths keeps it.
-# shellcheck disable=SC2006 # backquotes after the handlers: main_shell_signals_unix_test.go
+# shellcheck disable=SC2006 # backquotes after the handlers: internal/repotest/shell_signals_unix_test.go
 set -eu
 
 ROOT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)

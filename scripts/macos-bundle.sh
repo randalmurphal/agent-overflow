@@ -1,4 +1,4 @@
-# shellcheck disable=SC2006 # backquotes after the handlers: main_shell_signals_unix_test.go
+# shellcheck disable=SC2006 # backquotes after the handlers: internal/repotest/shell_signals_unix_test.go
 # Shared by the build and the standalone installer. The caller prepares a
 # complete, signed bundle on the destination filesystem before publishing it.
 publish_macos_bundle() (

@@ -1,5 +1,5 @@
 #!/usr/bin/env sh
-# shellcheck disable=SC2006 # backquotes after the handlers: main_shell_signals_unix_test.go
+# shellcheck disable=SC2006 # backquotes after the handlers: internal/repotest/shell_signals_unix_test.go
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)

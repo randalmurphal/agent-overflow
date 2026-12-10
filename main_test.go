@@ -1,13 +1,10 @@
 package main
 
 import (
-	"errors"
-	"io"
-	"net"
 	"os"
-	"os/exec"
 	"testing"
 
+	"agent-overflow/internal/bundle"
 	"agent-overflow/internal/testutil/providerpath"
 )
 
@@ -15,26 +12,10 @@ func TestMain(m *testing.M) {
 	os.Exit(providerpath.Run(m))
 }
 
-// closeForTest closes c and fails the test on a close error. A handle the
-// test already closed is not a failure, so a cleanup may close what the
-// test body closed first.
-func closeForTest(t testing.TB, what string, c io.Closer) {
-	t.Helper()
-	if err := c.Close(); err != nil && !errors.Is(err, os.ErrClosed) && !errors.Is(err, net.ErrClosed) {
-		t.Errorf("close %s: %v", what, err)
-	}
-}
-
-// stopChildForTest kills a child that may still be running and reaps it.
-// The exit status the kill causes is expected; any other wait error fails
-// the test.
-func stopChildForTest(t testing.TB, child *exec.Cmd) {
-	t.Helper()
-	if err := child.Process.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		t.Errorf("stop %s: %v", child.Path, err)
-	}
-	var exit *exec.ExitError
-	if err := child.Wait(); err != nil && !errors.As(err, &exit) {
-		t.Errorf("reap %s: %v", child.Path, err)
+// The hello frame advertises the embedded shell build, so a file the parser
+// refuses would silently stop every phone from being offered its APK.
+func TestAndroidShellBuildMeetsBundleFloor(t *testing.T) {
+	if _, err := bundle.ParseShellBuild(shellBuildText); err != nil {
+		t.Fatal(err)
 	}
 }

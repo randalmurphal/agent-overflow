@@ -38,7 +38,7 @@ export default async (): Promise<KnipConfig> => ({
         // rules (cmd/ao-harness-e2e/main.go, typecheck.go).
         'scripts/run-functional-flow.ts',
         'scripts/check-waits.ts',
-        // scripts/android-smoke.sh and main_android_fixture_unix_test.go.
+        // scripts/android-smoke.sh and internal/repotest/android_fixture_unix_test.go.
         'scripts/build-android-bundle-fixture.ts',
         // Run by hand, each as its header says: a flicker diagnostic, the
         // generator of the fixtures tests/freeze-repro.manual.spec.ts
