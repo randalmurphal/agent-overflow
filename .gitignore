@@ -33,11 +33,7 @@ Thumbs.db
 *.test
 *.out
 
-# Ralph loop logs
-ralph-*.log
-
 # Build artifacts
-frontend/package.json.md5
 /build/linux/agent-overflow.desktop
 # Ignore everything under .claude/ (agent worktrees, local settings) except
 # checked-in repo skills. The Vite dev server excludes .claude/ by explicit
@@ -60,9 +56,6 @@ frontend/.vitest/
 /ao-mockprovider
 /db-rebake
 /dump-schema
-
-# Stale Wails v2 bindings — current bindings live in frontend/bindings/
-frontend/wailsjs/
 
 # Freeze-replay corpus. A verbatim capture of one real session's streamed
 # payloads, pulled out of the local SQLite store by

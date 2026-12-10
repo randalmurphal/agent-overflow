@@ -1,4 +1,4 @@
-package main
+package repotest
 
 import (
 	"archive/zip"
@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"agent-overflow/internal/appupdate"
-	"agent-overflow/internal/bundle"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/reporoot"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -22,7 +22,7 @@ import (
 func TestPackageManagerPinsMatchAcrossBuildRoots(t *testing.T) {
 	var want string
 	for _, path := range []string{"frontend/package.json", "package.json", "mobile/package.json", "e2e/package.json"} {
-		body, err := os.ReadFile(path)
+		body, err := os.ReadFile(reporoot.Path(t, path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -53,7 +53,7 @@ func TestDarwinReleasePackagingPreservesFrameworkLinks(t *testing.T) {
 	}
 	for _, source := range []string{"scripts/build-release.sh", ".github/workflows/release-build.yml"} {
 		t.Run(source, func(t *testing.T) {
-			body, err := os.ReadFile(source)
+			body, err := os.ReadFile(reporoot.Path(t, source))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -105,18 +105,10 @@ func TestDarwinReleasePackagingPreservesFrameworkLinks(t *testing.T) {
 	}
 }
 
-// The hello frame advertises the embedded shell build, so a file the parser
-// refuses would silently stop every phone from being offered its APK.
-func TestAndroidShellBuildMeetsBundleFloor(t *testing.T) {
-	if _, err := bundle.ParseShellBuild(shellBuildText); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // The phone downloads its APK from the repository and asset name the release
 // publishes; the Java constants are a second spelling of both, so pin them.
 func TestAndroidApkUpdaterDownloadsThePublishedReleaseAsset(t *testing.T) {
-	java, err := os.ReadFile("mobile/android/app/src/main/java/dev/agentoverflow/app/update/ApkRelease.java")
+	java, err := os.ReadFile(reporoot.Path(t, "mobile/android/app/src/main/java/dev/agentoverflow/app/update/ApkRelease.java"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,14 +123,14 @@ func TestAndroidApkUpdaterDownloadsThePublishedReleaseAsset(t *testing.T) {
 		t.Errorf("ApkRelease.REPOSITORY = %q, want appupdate.ReleaseRepository %q", repository, appupdate.ReleaseRepository)
 	}
 	asset := constant("ASSET")
-	workflow, err := os.ReadFile(".github/workflows/release-build.yml")
+	workflow, err := os.ReadFile(reporoot.Path(t, ".github/workflows/release-build.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(workflow), "dist/release/${{ env.VERSION }}/"+asset) {
 		t.Errorf("the release workflow does not upload the APK as %q", asset)
 	}
-	candidate, err := os.ReadFile("scripts/release-candidate.mjs")
+	candidate, err := os.ReadFile(reporoot.Path(t, "scripts/release-candidate.mjs"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +143,7 @@ func TestAndroidApkUpdaterDownloadsThePublishedReleaseAsset(t *testing.T) {
 // built locally but omitted from CI's upload list. Follow every raw upload
 // through the package job, and compare against the build script's outputs.
 func TestReleaseWorkflowCarriesEveryArtifactToPackaging(t *testing.T) {
-	body, err := os.ReadFile(".github/workflows/release-build.yml")
+	body, err := os.ReadFile(reporoot.Path(t, ".github/workflows/release-build.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +192,7 @@ func TestReleaseWorkflowCarriesEveryArtifactToPackaging(t *testing.T) {
 			}
 		}
 	}
-	script, err := os.ReadFile("scripts/build-release.sh")
+	script, err := os.ReadFile(reporoot.Path(t, "scripts/build-release.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +213,7 @@ func TestReleaseWorkflowCarriesEveryArtifactToPackaging(t *testing.T) {
 // A tag promotes tested bytes. It must never trigger platform builds or
 // regenerate checksums over an unverified replacement payload.
 func TestReleaseTagOnlyPromotesSavedCandidate(t *testing.T) {
-	body, err := os.ReadFile(".github/workflows/release-build.yml")
+	body, err := os.ReadFile(reporoot.Path(t, ".github/workflows/release-build.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -311,6 +303,7 @@ func TestLinuxReleaseArtifactsHoldTheGlibcFloor(t *testing.T) {
 			stub := "#!/bin/sh\nprintf '%s' '" + tc.symbols + "'\n"
 			mockexec.WriteFile(t, filepath.Join(tools, "objdump"), []byte(stub), 0o700)
 			cmd := exec.Command("sh", "-c", `. scripts/release-common.sh; validate_elf "$1"`, "sh", artifact)
+			cmd.Dir = reporoot.Dir(t)
 			cmd.Env = append(os.Environ(), "PATH="+tools+string(os.PathListSeparator)+os.Getenv("PATH"))
 			out, err := cmd.CombinedOutput()
 			if tc.wantErr == "" {
@@ -328,7 +321,7 @@ func TestLinuxReleaseArtifactsHoldTheGlibcFloor(t *testing.T) {
 		})
 	}
 
-	body, err := os.ReadFile(".github/workflows/release-build.yml")
+	body, err := os.ReadFile(reporoot.Path(t, ".github/workflows/release-build.yml"))
 	if err != nil {
 		t.Fatal(err)
 	}

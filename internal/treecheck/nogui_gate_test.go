@@ -1,4 +1,4 @@
-package main
+package treecheck
 
 import (
 	"os"
@@ -8,13 +8,12 @@ import (
 	"agent-overflow/internal/testutil/reporoot"
 )
 
-// The `nogui` tag selects a whole alternative file set — this package's
+// The `nogui` tag selects a whole alternative file set: the root package's
 // service_nogui.go, internal/boot/nogui.go instead of internal/boot/desktop.go,
 // internal/app's windowless startup branch, and the absence of every !nogui
-// desktop file. Two SHIPPING artifacts
-// are built with it: the Windows launcher's WSL payload
-// (build/windows/Taskfile.yml) and the headless Linux binary serve mode runs
-// on (scripts/build-release.sh).
+// desktop file. Two SHIPPING artifacts are built with it: the Windows
+// launcher's WSL payload (build/windows/Taskfile.yml) and the headless Linux
+// binary serve mode runs on (scripts/build-release.sh).
 //
 // Nothing else in the default gates compiles that half. Without the pass this
 // test guards, a !nogui file gaining a symbol the nogui half does not define
@@ -39,7 +38,7 @@ func TestGoBuildCompilesTheNoguiHalf(t *testing.T) {
 // desktop session, and the reason the ops doc can promise one. It is built with
 // the same tag set as the WSL payload deliberately: that binary IS this binary.
 func TestReleaseScriptBuildsTheHeadlessArtifact(t *testing.T) {
-	body, err := os.ReadFile("scripts/build-release.sh")
+	body, err := os.ReadFile(reporoot.Path(t, "scripts/build-release.sh"))
 	if err != nil {
 		t.Fatalf("read scripts/build-release.sh: %v", err)
 	}

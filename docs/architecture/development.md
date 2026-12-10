@@ -281,7 +281,7 @@ lets a Go command run `git status`, which touches `.git`; a test walks the
 tree with `reporoot.Walk`, which leaves out build output, and writes nowhere
 inside the checkout (`netisolate.DiskDir` is the run's scratch directory on
 disk); each Go test shard ends by naming any stamped path that changed or
-was removed (`ci-stable-mtimes.mjs moved`). The root package, `cmd/ao-netns`
+was removed (`ci-stable-mtimes.mjs moved`). `internal/repotest`, `cmd/ao-netns`
 and `internal/netisolate` rerun on every run: their tests read
 `AO_NETISOLATE_NS`, which names the run's own network namespace.
 `make go-test-noremote` runs, with `-tags noremote`, every package whose

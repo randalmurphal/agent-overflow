@@ -205,8 +205,9 @@ abandon() {
 trap abandon EXIT
 started="$(mktemp -d "${marks_prefix}XXXXXX")"
 # While these handlers are set, nothing here expands $(...), <(...) or
-# >(...), which can lose a signal under bash 5.2 (main_shell_signals_unix_test.go);
-# abandon may, once it has ignored the signals.
+# >(...), which can lose a signal under bash 5.2
+# (internal/repotest/shell_signals_unix_test.go); abandon may, once it has
+# ignored the signals.
 trap 'abandon 130' INT
 trap 'abandon 143' TERM
 trap 'abandon 129' HUP

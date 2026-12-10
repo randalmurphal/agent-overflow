@@ -27,8 +27,8 @@ var frontendSourceReaders = map[string]string{
 		"committed methodRoutes.ts",
 	"internal/transport/entity_frontend_gate_test.go": "reads eventgen's generated ENTITY_FILTERED_CHANNELS against " +
 		"the policy table's runtime answer, which eventgen's scan of the table does not consult",
-	"main_android_fixture_unix_test.go": "copies the Android bundle fixture builder's inputs into a scratch " +
-		"checkout to run it; compares nothing",
+	"internal/repotest/android_fixture_unix_test.go": "copies the Android bundle fixture builder's inputs " +
+		"into a scratch checkout to run it; compares nothing",
 }
 
 // frontendSourceReadsCheck refuses a Go test that names a frontend script

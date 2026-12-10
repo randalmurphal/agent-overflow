@@ -41,9 +41,9 @@
 //     there instead, and are otherwise held to the rule.
 //   - The Android scripts in probedShellScripts are bash scripts with
 //     handlers of their own that run functions using $(...). The substitution
-//     probe in main_android_smoke_unix_test.go checks every command they run
+//     probe in android_smoke_unix_test.go checks every command they run
 //     while their handlers are set.
-package main
+package repotest
 
 import (
 	"bufio"
@@ -64,6 +64,7 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 // shellSignalLine is the one line that sets a script's HUP, INT and TERM
@@ -200,7 +201,9 @@ func shellTrapSignals(args []*syntax.Word) (map[string]bool, bool) {
 // a shell, and a listed name that is not a shell script.
 func shellScriptInventory(t *testing.T) (scripts, problems []string) {
 	t.Helper()
-	out, err := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
+	list := exec.Command("git", "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+	list.Dir = reporoot.Dir(t)
+	out, err := list.Output()
 	if err != nil {
 		t.Fatalf("list the tree's files: %v", err)
 	}
@@ -210,7 +213,7 @@ func shellScriptInventory(t *testing.T) (scripts, problems []string) {
 	}
 	interpreter := regexp.MustCompile(`^#!\s*\S*/(?:env\s+)?(?:ba|da)?sh\b`)
 	isShell := func(path string) bool {
-		file, err := os.Open(path)
+		file, err := os.Open(reporoot.Path(t, path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +232,7 @@ func shellScriptInventory(t *testing.T) (scripts, problems []string) {
 			scripts = append(scripts, path)
 			continue
 		}
-		info, err := os.Lstat(path)
+		info, err := os.Lstat(reporoot.Path(t, path))
 		if errors.Is(err, os.ErrNotExist) {
 			continue // deleted in the working tree
 		}
@@ -263,7 +266,7 @@ func TestShellScriptsFollowTheSignalRule(t *testing.T) {
 		if probedShellScripts[path] {
 			continue
 		}
-		body, err := os.ReadFile(path)
+		body, err := os.ReadFile(reporoot.Path(t, path))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,7 +277,7 @@ func TestShellScriptsFollowTheSignalRule(t *testing.T) {
 		findings = append(findings, found...)
 	}
 	if len(findings) > 0 {
-		t.Fatalf("these scripts break the signal handling rule in main_shell_signals_unix_test.go:\n%s", strings.Join(findings, "\n"))
+		t.Fatalf("these scripts break the signal handling rule in internal/repotest/shell_signals_unix_test.go:\n%s", strings.Join(findings, "\n"))
 	}
 }
 
@@ -402,10 +405,7 @@ func TestShellScriptsCleanUpOnSignal(t *testing.T) {
 			t.Fatalf("this test process ignores SIG%s, and the scripts it starts inherit that and cannot set a handler for it; run the tests where it is not ignored (a non-interactive shell's background job ignores INT)", shellSignalName(sig))
 		}
 	}
-	root, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
-	}
+	root := reporoot.Dir(t)
 	installed := "{dir}/apps/Agent Overflow.app"
 	runs := []shellSignalRun{
 		{name: "test-ci-change.sh makes its directory", script: "scripts/test-ci-change.sh", tool: "mktemp", substitution: true},
@@ -537,6 +537,7 @@ exit $status
 		args = append(args, expand(arg))
 	}
 	cmd := exec.Command("sh", args...)
+	cmd.Dir = root
 	cmd.Env = append(os.Environ(),
 		"PATH="+fakes+string(os.PathListSeparator)+os.Getenv("PATH"),
 		"TMPDIR="+tmp,

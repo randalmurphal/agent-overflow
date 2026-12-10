@@ -152,8 +152,8 @@ supervise() {
 }
 # While these handlers are set, nothing here expands $(...), <(...) or
 # >(...), which can lose a signal under bash 5.2
-# (main_shell_signals_unix_test.go); a command's output is read back from
-# $output instead. finish may, once it has ignored the signals.
+# (internal/repotest/shell_signals_unix_test.go); a command's output is read
+# back from $output instead. finish may, once it has ignored the signals.
 trap 'finish 130' INT
 trap 'finish 143' TERM
 trap 'finish 129' HUP

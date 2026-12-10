@@ -1,6 +1,6 @@
 //go:build unix
 
-package main
+package repotest
 
 import (
 	"errors"
@@ -17,6 +17,7 @@ import (
 
 	"agent-overflow/internal/netisolate"
 	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/reporoot"
 )
 
 // smokeFixture is a copy of the Android smoke scripts in a repository that
@@ -67,7 +68,7 @@ func newSmokeFixture(t *testing.T) smokeFixture {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"android-smoke.sh", "android-emulator.sh"} {
-		body, err := os.ReadFile(filepath.Join("e2e", "scripts", name))
+		body, err := os.ReadFile(reporoot.Path(t, "e2e/scripts/"+name))
 		if err != nil {
 			t.Fatal(err)
 		}

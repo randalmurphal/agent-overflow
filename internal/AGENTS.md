@@ -46,6 +46,7 @@ it as a process root.
 | Account auto-switch and continue after a usage limit | `accountswitch/` (package comment); contract in [account-auto-switch.md](../docs/specs/account-auto-switch.md) |
 | Test fixtures and provider isolation | [kerneltest/](kerneltest/AGENTS.md), [testutil/](testutil/AGENTS.md) |
 | Tests that check the whole checkout: Go source conventions, reference hygiene | `treecheck/` (package comment) |
+| Tests of shell scripts, packaging and release configuration | `repotest/` (package comment) |
 | Backend harness and scenarios | [harness/](harness/AGENTS.md) |
 
 For smaller packages, read the package comment and exported API contracts.
@@ -78,8 +79,8 @@ routes responsibilities; it is not a duplicate package or symbol catalog.
 
 Put unit and protocol integration tests beside their owner. Tests of app
 composition belong in `app`; executable bootstrap tests belong in `boot`. Root
-tests cover the embed, the `main.App` wrapper and the release and packaging
-scripts.
+tests cover the embed and the `main.App` wrapper. Tests of the repository's
+shell scripts, packaging and release configuration belong in `repotest`.
 Store-backed fixtures can use `store/storetest` to clone a migrated fixture. Read [conventions](../docs/architecture/conventions.md#tests) when
 adding asynchronous tests or shared fixtures.
 

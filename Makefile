@@ -500,7 +500,9 @@ frontend-build-prod-deps: $(FRONTEND_DEPS)
 # popup adoption, idle shutdown, settings reconfigure, and session teardown
 # converge on one lazily started Chrome process. `internal/app` carries the
 # App integration tests (transport boot, multi-session shutdown, event fan-out)
-# after root decomposition; root remains for executable-bootstrap contracts.
+# after root decomposition. The root package's embed and main.App tests and
+# internal/repotest's script tests, which wait on the children they signal
+# from several goroutines, keep the -race run they had together at the root.
 # Those are the surfaces most likely to hide a real-world race. The
 # timeout is per test binary, and every listed package runs in ONE go
 # test invocation, so the big suites compete for CPU. Since the
@@ -556,6 +558,7 @@ RACE_PKGS ?= \
 	./internal/providerupdate \
 	./internal/readonlytools \
 	./internal/remotejobs \
+	./internal/repotest \
 	./internal/reviewdiffapp \
 	./internal/rpcclient \
 	./internal/serialqueue \
