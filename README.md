@@ -252,7 +252,7 @@ attach the entire application data directory.
 
 ## Build from source
 
-Use Go 1.27.1 or later, Node 24 or later, and the pnpm version pinned in
+Use Go 1.27.5 or later, Node 24 or later, and the pnpm version pinned in
 [`package.json`](package.json). Linux GUI builds also need `gcc`, `pkg-config`,
 `libgtk-4-dev`, and `libwebkitgtk-6.0-dev` from the distribution's packages.
 
