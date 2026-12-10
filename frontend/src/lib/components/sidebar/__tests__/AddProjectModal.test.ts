@@ -7,6 +7,7 @@ import { addComputerProject, projectAtComputerPath } from '../../../stores/compu
 import { noteProject } from '../../../transport/entityIndex';
 import { takePinnedBackend } from '../../../transport/backends';
 import { getToasts } from '../../../stores/toast.svelte';
+import { stageBackend } from '../../../../test/helpers/backends';
 
 // Flush the focus-trap + effect queue so the modal is fully mounted and
 // the browser has kicked off its initial BrowseDirectory.
@@ -104,6 +105,18 @@ describe('<AddProjectModal>', () => {
     expect(create).toHaveBeenCalled();
     expect(onCreated).toHaveBeenCalledWith(created);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it('keeps the listed folder when the computer already chosen is chosen again', async () => {
+    stageBackend();
+    const { getByTestId, getByRole } = render(AddProjectModal, { props: { open: true, onClose: vi.fn() } });
+    await flushModalBoot();
+    const add = getByTestId('add-project-submit') as HTMLButtonElement;
+    expect(add.disabled).toBe(false);
+    const computer = getByRole('combobox', { name: 'Computer' }) as HTMLSelectElement;
+    await fireEvent.change(computer, { target: { value: computer.value } });
+    await flushModalBoot();
+    expect(add.disabled).toBe(false);
   });
 
   it('shows an inline warning and calls onDuplicate when path is already a project', async () => {

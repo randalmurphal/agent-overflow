@@ -101,6 +101,9 @@ test('sets up a paired computer from this one, on the computer it chose', async 
     const project = dialog.getByTestId('setup-project').filter({ hasText: 'widgets' });
     await expect(project).toHaveAttribute('data-state', 'ready');
     await dialog.getByRole('button', { name: 'Change…' }).click();
+    // The first listing replaces the path text with its canonical form, so
+    // type only once it has landed (the folder button enables with it).
+    await expect(dialog.getByRole('button', { name: 'Use this folder' })).toBeEnabled();
     const pathInput = dialog.getByRole('textbox', { name: 'Path' });
     await pathInput.fill(remote.bootstrap.dataRoot);
     await pathInput.press('Enter');

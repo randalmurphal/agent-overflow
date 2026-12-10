@@ -120,6 +120,8 @@ for (const renamed of [false, true]) test(`one repository at different paths mer
     await expect(modal.getByRole('combobox', { name: 'Computer', exact: true })).toBeDisabled();
     const pathInput = page.getByTestId('directory-browser-path');
     const add = page.getByTestId('add-project-submit');
+    // The first listing replaces the path text, so type after it lands.
+    await expect(add).toBeEnabled();
 
     await pathInput.fill(otherClone);
     await expect(add).toBeEnabled();

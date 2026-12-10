@@ -325,6 +325,45 @@ describe('overlay scrollbar owner-hold attribution', () => {
     }
   });
 
+  it('changes the WebKit tiling width outside the ResizeObserver delivery that decided it', async () => {
+    __setWebKitEngineForTest(true);
+    const loops: string[] = [];
+    const onError = (event: ErrorEvent) => {
+      if (!event.message.includes('ResizeObserver loop')) return;
+      loops.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener('error', onError);
+    const threadId = 'tiling-width-delivery';
+    try {
+      const { pane, scrollEl } = await mountTimeline(THREAD_ID, transcript(), QUIET);
+      installPaneMocks([
+        makeItem({ id: 'tw-q', threadId, turnIndex: 0, itemIndex: 0, kind: 'user_text', role: 'user', status: 'completed', summary: 'Short question' }),
+      ]);
+      const shortThread = makeThread({ id: threadId });
+      setBindingMock('SwitchThread', async () => shortThread);
+      await pane.switchThread(shortThread);
+      await waitFor(() => scrollEl.scrollHeight < 2048, 'timeline shrunk below 2048px');
+      projectTurnStarted(threadId, 'turn-tw', 1, Date.now());
+      await waitFor(() => scrollEl.style.width !== '', 'short streaming timeline widens');
+      // The appended row's measured height, which only its ResizeObserver
+      // reports, takes the content past the tiling ceiling.
+      pane.applyProviderItemUpserts([makeItem({
+        id: 'tw-a', threadId, turnIndex: 1, itemIndex: 0, kind: 'assistant_text', role: 'assistant', status: 'completed',
+        summary: Array.from({ length: 120 }, (_, i) => `Paragraph ${i} of a long reply.`).join('\n\n'),
+      })]);
+      await waitFor(() => scrollEl.scrollHeight > 2200, 'content passes the tiling ceiling');
+      await waitFor(() => scrollEl.style.width === '', 'tall timeline returns to pane width');
+      await raf();
+      await raf();
+      expect(loops).toEqual([]);
+    } finally {
+      window.removeEventListener('error', onError);
+      projectTurnCompleted(threadId, 'turn-tw');
+      __setWebKitEngineForTest(null);
+    }
+  });
+
   it('switching from a scrollable thread at scrollTop=0 to placeholder makes the scrollbar inert and blocks false escape', async () => {
     const { pane, scrollEl, host } = await mountTimeline(THREAD_ID, transcript(), QUIET);
     const track = paneBar(host);

@@ -88,8 +88,10 @@
     }
   }
 
+  // Only a different computer remounts the browser, whose listing is what
+  // sets `pendingPath` again, so the same computer keeps the selection.
   function selectComputer(backend: BackendKey): void {
-    if (submitting) return;
+    if (submitting || backend === computer) return;
     computer = backend;
     browserStart = '~';
     pendingPath = '';
