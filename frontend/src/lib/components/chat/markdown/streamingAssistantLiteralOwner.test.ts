@@ -407,6 +407,30 @@ describe('streaming assistant literal owner', () => {
     second.root.remove();
   });
 
+  it('keeps the text a remount restored after the release that preceded it', async () => {
+    const first = makeRoot();
+    let root = first.root;
+    const sink = createStreamingAssistantLiteralOwner({
+      getRoot: () => root,
+      canAppendSource: () => true,
+    });
+    expect(canAppendLiteral(sink, 'seed ', 'seed next ', 'next ')).toBe(true);
+    sink.appendLiteral('seed next ', 'next ');
+
+    // The old registration's release, then the remounted host's restore, in
+    // one task. The restored run owns the new host; the release must not
+    // present the new host's parser text over it once the flush has passed.
+    sink.reset();
+    first.root.remove();
+    const second = makeRoot('seed');
+    root = second.root;
+    expect(restoreLiteral(sink, 'seed ', 'seed next ')).toBe(true);
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(second.host.textContent).toBe('seed next');
+    second.root.remove();
+  });
+
   it('restores pending spaces without displaying a trailing whitespace node', () => {
     const { root, host } = makeRoot();
     const sink = createStreamingAssistantLiteralOwner({

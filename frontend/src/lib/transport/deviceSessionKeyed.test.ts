@@ -316,7 +316,7 @@ describe('concurrent renewal during header minting', () => {
       if (idbDown) throw new DOMException('IDB suspended after resume', 'InvalidStateError');
       return realOpen(...args);
     });
-    const fetchSpy = vi.fn(async (_url: string, init?: RequestInit) => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
       const headers = init?.headers as Record<string, string>;
       expect(headers['X-AO-Session']).toBe('cred-1');
       expect(isSignedProof(headers[DEVICE_KEY_HEADER])).toBe(true);
@@ -329,7 +329,6 @@ describe('concurrent renewal during header minting', () => {
         { status: 200, headers: { 'content-type': 'application/json' } },
       );
     });
-    vi.stubGlobal('fetch', fetchSpy);
     try {
       const firstErr = await defaultBootstrap().catch((err: unknown) => err);
       expect(firstErr).toBeInstanceOf(DeviceKeyUnavailableError);
@@ -344,7 +343,7 @@ describe('concurrent renewal during header minting', () => {
       expect(fetchSpy).toHaveBeenCalledTimes(1);
     } finally {
       openSpy.mockRestore();
-      vi.unstubAllGlobals();
+      fetchSpy.mockRestore();
     }
   });
 });
