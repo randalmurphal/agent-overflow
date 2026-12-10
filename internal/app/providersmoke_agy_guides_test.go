@@ -5,6 +5,7 @@ package app
 import (
 	"context"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,8 +24,10 @@ import (
 var providerSmokeAgyGuideSentence = regexp.MustCompile(`Answer once via [^.]*\.`)
 
 // TestProviderSmokeAgyToolGuides proves a real agy model reads the tool
-// servers' guides from the appended system prompt, and that the larger
-// prompt evicts none of the thread tools. One model turn.
+// servers' guides from the appended system prompt, and checks that the
+// model's own reported list of tools it can call names every thread tool.
+// That list is the model's report, not proof each tool is callable. One
+// model turn.
 func TestProviderSmokeAgyToolGuides(t *testing.T) {
 	smoke := providerSmokeAgyCase()
 	app, _ := setupE2EApp(t)
@@ -82,9 +85,21 @@ func TestProviderSmokeAgyToolGuides(t *testing.T) {
 	if !strings.Contains(plain(reply), plain(sentence)) {
 		t.Errorf("AGY GUIDE NOT READ: the reply does not quote the thread tools guide sentence %q", sentence)
 	}
+	// Only the TOOLS section counts, one name per line, so a name the QUOTE
+	// mentions or a longer tool's name cannot stand in for a missing tool.
+	_, toolsSection, found := strings.Cut(reply, "TOOLS:")
+	if !found {
+		t.Fatal("AGY TOOLS MISSING: the reply has no TOOLS: section")
+	}
+	var listed []string
+	for line := range strings.Lines(toolsSection) {
+		if line = strings.Trim(line, " \t\r\n-*`"); line != "" {
+			listed = append(listed, line)
+		}
+	}
 	var missing []string
 	for _, name := range want {
-		if !strings.Contains(reply, name) {
+		if !slices.ContainsFunc(listed, func(line string) bool { return line == name || strings.HasSuffix(line, "_"+name) }) {
 			missing = append(missing, name)
 		}
 	}
