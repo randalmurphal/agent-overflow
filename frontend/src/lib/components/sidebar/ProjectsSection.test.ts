@@ -17,6 +17,7 @@ import ProjectsSection from './ProjectsSection.svelte';
 import { makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { replaceAllThreads } from '../../stores/threads.svelte';
+import { projectTurnStarted } from '../../stores/threadStatuses.svelte';
 import { listCatalogTreesForTest } from '../../stores/sidebarCatalogs';
 import { setThreadFilterQuery } from '../../stores/threadFilter.svelte';
 import { isSidebarSectionExpanded } from '../../stores/sidebar.svelte';
@@ -231,6 +232,38 @@ describe('ProjectsSection assistants and projects', () => {
     setThreadFilterQuery('');
     await tick();
     for (const toggle of toggles()) expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  // A folded Assistants header shows the dot a folded project shows, over
+  // the assistants' rows only; unfolded, the rows show their own.
+  it('shows the assistants\' top status as one dot on the folded header', async () => {
+    const view = render(ProjectsSection, { props: { pane: null } });
+    const dot = () => view.queryByTestId('sidebar-assistants-status-dot');
+    // A project thread's status is not the section's.
+    projectTurnStarted('plain', 'turn:plain', 0, 0);
+    await fireEvent.click(view.getByTestId('sidebar-section-toggle-assistants'));
+    expect(view.getByTestId('sidebar-projects-section').querySelector('[data-testid="thread-row-status-dot"]')).toHaveAttribute('data-status', 'running');
+    expect(dot()).toBeNull();
+
+    replaceAllThreads([{ ...agent, lastReadAt: 1, latestTurnCompletedAt: 2 }, helper, worker, work, plain]);
+    await tick();
+    expect(dot()).toHaveAttribute('aria-label', 'Completed');
+    expect(dot()).toHaveClass('bg-success');
+
+    const attention = { kind: 'decision' as const, reason: 'Pick a release', at: 3 };
+    replaceAllThreads([{ ...agent, lastReadAt: 1, latestTurnCompletedAt: 2, attention }, helper, worker, work, plain]);
+    await tick();
+    expect(dot()).toHaveAttribute('aria-label', 'Needs your decision: Pick a release');
+    expect(dot()).toHaveClass('bg-info');
+
+    projectTurnStarted('agent', 'turn:agent', 0, 0);
+    await tick();
+    expect(dot()).toHaveAttribute('aria-label', 'Working');
+    expect(dot()).toHaveAttribute('data-status', 'running');
+
+    await fireEvent.click(view.getByTestId('sidebar-section-toggle-assistants'));
+    expect(dot()).toBeNull();
+    expect(idsIn(view.getByTestId('sidebar-assistants-section'))).toEqual(['agent']);
   });
 
   it('unfolds a folded Projects section to show a project just added', async () => {
