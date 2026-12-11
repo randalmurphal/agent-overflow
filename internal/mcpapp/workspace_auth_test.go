@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 )
 
@@ -17,11 +18,11 @@ func TestClaudeWorkspaceAuthCarriesCleanupPeriodDays(t *testing.T) {
 		}
 		return claude.UserHomeRetention(90)
 	}})
-	if got := service.claudeWorkspaceAuthConfig("/repo").Retention; got != claude.UserHomeRetention(90) {
+	if got := service.claudeWorkspaceAuthConfig(provider.Home{}, "/repo").Retention; got != claude.UserHomeRetention(90) {
 		t.Fatalf("Retention = %+v, want 90 days", got)
 	}
 	// With no dependency the sign-in gives no answer, which refuses it.
-	if got := New(Deps{Reaper: procutiltest.Reaper()}).claudeWorkspaceAuthConfig("/repo").Retention; got != (claude.Retention{}) {
+	if got := New(Deps{Reaper: procutiltest.Reaper()}).claudeWorkspaceAuthConfig(provider.Home{}, "/repo").Retention; got != (claude.Retention{}) {
 		t.Fatalf("Retention with no dependency = %+v, want none", got)
 	}
 }

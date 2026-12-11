@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -220,6 +221,7 @@ func TestServiceTierClearIsScopedToWhatAOAsserted(t *testing.T) {
 	mockexec.Write(t, scriptPath, codexTurnCaptureScript(capturePath))
 
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         scriptPath,
 		Model:          "gpt-5.5",
@@ -343,6 +345,7 @@ func TestApplyLiveUpdateAppliesOnNextTurnStart(t *testing.T) {
 	mockexec.Write(t, scriptPath, codexTurnCaptureScript(capturePath))
 
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
 		Binary:          scriptPath,
 		Model:           "gpt-5.5-codex",

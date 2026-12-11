@@ -221,7 +221,7 @@ func TestAgentTreeReadCost(t *testing.T) {
 	}
 	workDir := t.TempDir()
 	resume := measureAgentTree(f.app, 20, func() {
-		if err := f.app.requireAssistantSession(assistant, provider.SessionOptions{Resume: "session-1", WorkDir: workDir}); !errors.Is(err, errAssistantSessionGone) {
+		if err := f.app.requireAssistantSession(assistant, testHome(t, f.app), provider.SessionOptions{Resume: "session-1", WorkDir: workDir}); !errors.Is(err, errAssistantSessionGone) {
 			t.Fatalf("requireAssistantSession = %v; want the session gone", err)
 		}
 	})

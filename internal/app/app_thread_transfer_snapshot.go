@@ -12,6 +12,7 @@ import (
 	"agent-overflow/internal/atomicfile"
 	gitops "agent-overflow/internal/git"
 	"agent-overflow/internal/itemmeta"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claude/sessionfork"
@@ -54,6 +55,10 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	}
 	defer unlock()
 	thread, err := a.store.GetThread(row.ThreadID)
+	if err != nil {
+		return completed, err
+	}
+	account, err := a.threadAccount(thread.ID)
 	if err != nil {
 		return completed, err
 	}
@@ -112,7 +117,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	if private.DraftToConsume != nil {
 		manifest.DraftMCP = details.DraftMCP
 	}
-	native, refs, err := a.collectTransferNative(ctx, thread, scratch, manifest.NativePaths)
+	native, refs, err := a.collectTransferNative(ctx, thread, account.Home, scratch, manifest.NativePaths)
 	if err != nil {
 		return completed, err
 	}
@@ -156,11 +161,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 		case "claude":
 			cursor := ""
 			if thread.PendingForkResumeAt != "" {
-				projects, err := a.claudeProjectsDir()
-				if err != nil {
-					return completed, err
-				}
-				cut, err := claude.ResolveForkResumeCursor(projects, manifest.SessionRef, thread.WorkspacePath, thread.PendingForkResumeAt)
+				cut, err := claude.ResolveForkResumeCursor(claudeProjectsDir(account.Home), manifest.SessionRef, thread.WorkspacePath, thread.PendingForkResumeAt)
 				if err != nil {
 					return completed, err
 				}
@@ -295,7 +296,7 @@ func (a *App) finishTransferSnapshot(ctx context.Context, row store.ThreadTransf
 	return receipt, atomicfile.WriteJSON(filepath.Join(directory, "snapshot-complete.json"), receipt)
 }
 
-func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, scratch string, paths map[string]string) ([]transferfiles.Source, []store.TransferSession, error) {
+func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, home provider.Home, scratch string, paths map[string]string) ([]transferfiles.Source, []store.TransferSession, error) {
 	if thread.PendingForkRef != "" && thread.Provider != "claude" {
 		return nil, nil, errors.New("This provider's pending fork format cannot be transferred.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
@@ -304,23 +305,15 @@ func (a *App) collectTransferNative(ctx context.Context, thread store.Thread, sc
 	}
 	switch thread.Provider {
 	case "claude":
-		home, err := a.claudeProjectsDir()
-		if err != nil {
-			return nil, nil, err
-		}
 		ref := thread.ResolvedSessionRef()
-		files, err := sessionfork.TransferFiles(ctx, home, ref, thread.WorkspacePath)
+		files, err := sessionfork.TransferFiles(ctx, claudeProjectsDir(home), ref, thread.WorkspacePath)
 		if err == nil {
 			paths[ref] = files[0].Name
 		}
 		return files, []store.TransferSession{{Provider: "claude", Ref: ref}}, err
 	case "codex":
-		home, err := a.providerHome()
-		if err != nil {
-			return nil, nil, err
-		}
 		cfg := a.codexProbeConfig(a.providerBinaryPath("codex"), nil)
-		snapshot, err := codex.ReadTransferSnapshot(ctx, codex.TransferSnapshotConfig{Binary: cfg.Binary, Home: filepath.Join(home, ".codex"), WorkDir: cfg.WorkDir, Env: cfg.Env, Reaper: a.groupReaper("conversation transfer")}, thread.SessionRef)
+		snapshot, err := codex.ReadTransferSnapshot(ctx, codex.TransferSnapshotConfig{Binary: cfg.Binary, Home: codexHomeDir(home), WorkDir: cfg.WorkDir, Env: cfg.Env, Reaper: a.groupReaper("conversation transfer")}, thread.SessionRef)
 		if err != nil {
 			return nil, nil, err
 		}

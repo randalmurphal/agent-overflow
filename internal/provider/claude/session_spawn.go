@@ -15,7 +15,10 @@ import (
 
 // Config for creating a Claude session.
 type Config struct {
-	Binary  string // default: "claude"
+	Binary string // default: "claude"
+	// Home is the provider home the session runs under. Required: NewSession
+	// refuses the zero value (provider.ErrNoHome).
+	Home    provider.Home
 	Model   string
 	WorkDir string
 	// AdditionalDirs are extra roots the session may read outside its

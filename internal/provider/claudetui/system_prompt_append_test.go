@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // The TUI launch carries the append file and the version-gated snapshot
@@ -96,6 +97,7 @@ func TestSessionCloseRemovesBothPromptFiles(t *testing.T) {
 func TestNewSessionRemovesBothPromptFilesWhenTheLaunchFails(t *testing.T) {
 	dir := t.TempDir()
 	_, err := NewSession(context.Background(), testThread, Config{
+		Home:               providertest.Home(),
 		Reaper:             procutiltest.Reaper(),
 		WorkDir:            t.TempDir(),
 		SystemPrompt:       "REPLACEMENT",

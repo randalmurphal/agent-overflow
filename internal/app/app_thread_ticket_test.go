@@ -418,10 +418,7 @@ func TestAMovedThreadCarriesItsLink(t *testing.T) {
 	if _, err := destination.SetThreadTicket(ctx, here[0].ID, ticket); err != nil {
 		t.Fatal(err)
 	}
-	projects, err := source.claudeProjectsDir()
-	if err != nil {
-		t.Fatal(err)
-	}
+	projects := testProviderProjectsDir(t, source)
 	nativeDir, err := sessionfork.WorkspaceProjectDir(projects, sourcePath)
 	if err != nil {
 		t.Fatal(err)

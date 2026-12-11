@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/mockexec"
 	"bufio"
@@ -367,6 +368,7 @@ func TestThreadToolsSwitchReachesLiveSessions(t *testing.T) {
 			capture := t.TempDir()
 			if name == string(provider.Claude) {
 				sess, err := claude.NewSession(ctx, thread.ID, claude.Config{
+					Home:      providertest.Home(),
 					Reaper:    procutiltest.Reaper(),
 					Retention: claude.UserHomeRetention(0),
 					Binary:    writeClaudeMcpToggleCaptureBinary(t, capture), WorkDir: thread.WorkspacePath,
@@ -495,6 +497,7 @@ func TestThreadMCPPerConversationToggleIsANDedWithTheSwitch(t *testing.T) {
 func newCodexSessionForThreadTools(t *testing.T, ctx context.Context, thread store.Thread, capture string) (*codex.Session, error) {
 	t.Helper()
 	sess, err := codex.NewSession(ctx, thread.ID, codex.Config{
+		Home:    providertest.Home(),
 		Reaper:  procutiltest.Reaper(),
 		Binary:  writeCodexRefreshCaptureBinary(t, capture, "thread-tools-provider", ""),
 		Model:   "gpt-5",

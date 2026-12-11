@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -36,7 +37,7 @@ func TestNewSessionRejectsMissingEventCallbackBeforeSpawn(t *testing.T) {
 	_, err := NewSession(
 		context.Background(),
 		"thread",
-		Config{Reaper: procutiltest.Reaper(), Binary: filepath.Join(t.TempDir(), "must-not-spawn")},
+		Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: filepath.Join(t.TempDir(), "must-not-spawn")},
 		nil,
 	)
 	if err == nil || !strings.Contains(err.Error(), "onEvent callback is required") {
@@ -69,7 +70,7 @@ done
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	flow, result, err := StartMCPAuth(ctx, MCPAuthConfig{
-		Config:         Config{Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: dir, Retention: UserHomeRetention(0)},
+		Config:         Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: dir, Retention: UserHomeRetention(0)},
 		ReadCredential: func() ([]byte, error) { return nil, fs.ErrNotExist },
 		RequestTimeout: 5 * time.Second,
 	}, "srv")

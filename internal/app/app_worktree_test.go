@@ -2674,7 +2674,7 @@ func TestSwitchThreadWorkspaceLeavesLiveSessionTranscriptToTheRestart(t *testing
 		if err != nil {
 			return err
 		}
-		env.app.settleClaudeTranscriptForWorkspace(row)
+		env.app.settleClaudeTranscriptForWorkspace(row, testHome(t, env.app))
 		return nil
 	})
 

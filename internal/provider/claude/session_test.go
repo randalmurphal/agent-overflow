@@ -19,7 +19,7 @@ func TestNewSessionSpawnsAndRunsReadLoop(t *testing.T) {
 
 	ctx := context.Background()
 	eventCh := make(chan provider.ProviderEvent, 100)
-	s, err := NewSession(ctx, testThread, Config{Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: scriptPath}, func(evt provider.ProviderEvent) {
+	s, err := NewSession(ctx, testThread, Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Binary: scriptPath}, func(evt provider.ProviderEvent) {
 		eventCh <- evt
 	})
 	if err != nil {

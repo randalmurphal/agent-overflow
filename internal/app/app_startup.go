@@ -275,11 +275,11 @@ func (a *App) reportedBootStep(phase, detail string, run func() error) bootStep 
 // process's provider home and sweeps the ephemeral homes a crash left. It
 // deletes credentials, which live outside the database.
 func (a *App) reconcileProviderHome() error {
-	userHome, err := a.providerHome()
+	userHome, err := a.canonicalHome()
 	if err != nil {
 		return fmt.Errorf("failed to locate provider credential home: %w", err)
 	}
-	return a.providerAccounts.ReconcileProviderHome(userHome)
+	return a.providerAccounts.ReconcileProviderHome(userHome.Dir())
 }
 
 // startUnattendedWork starts every subsystem that can take an action nobody
@@ -554,7 +554,7 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 			errorsx.WrapLifecycle("close store after provider account initialization failure", closeErr),
 		)
 	}
-	userHome, homeErr := a.providerHome()
+	userHome, homeErr := a.canonicalHome()
 	if homeErr != nil {
 		closeErr := st.Close()
 		return "", nil, errors.Join(
@@ -566,7 +566,7 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	if a.fileKeychainOverride {
 		newCredentials = provideraccounts.NewCredentialsWithFileKeychain
 	}
-	providerCredentials, err := newCredentials(userHome, providerCredentialPolicy())
+	providerCredentials, err := newCredentials(userHome.Dir(), providerCredentialPolicy())
 	if err != nil {
 		closeErr := st.Close()
 		return "", nil, errors.Join(

@@ -22,7 +22,7 @@ func TestAWorkspaceSignInProcessIsWatchedByTheReaper(t *testing.T) {
 	binary := mockexec.Write(t, filepath.Join(t.TempDir(), "codex"), "#!/bin/sh\nexec sleep 60\n")
 	service := New(Deps{Reaper: reaper, ProviderBinary: func(string) string { return binary }})
 
-	if got := service.claudeWorkspaceAuthConfig(t.TempDir()).Reaper; got != reaper {
+	if got := service.claudeWorkspaceAuthConfig(provider.Home{}, t.TempDir()).Reaper; got != reaper {
 		t.Fatalf("the Claude sign-in's reaper is %v, want the service's", got)
 	}
 

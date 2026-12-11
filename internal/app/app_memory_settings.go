@@ -54,7 +54,7 @@ func providerMemory(name string, on bool, err error) ProviderMemory {
 //ao:scope settings:read
 //ao:route selected
 func (a *App) GetNativeMemoryStatus() (NativeMemoryStatus, error) {
-	home, err := a.providerHome()
+	home, err := a.canonicalHome()
 	if err != nil {
 		return NativeMemoryStatus{}, err
 	}
@@ -64,8 +64,8 @@ func (a *App) GetNativeMemoryStatus() (NativeMemoryStatus, error) {
 	if !set {
 		env, set = os.LookupEnv(claude.AutoMemoryOffEnv)
 	}
-	claudeOn, claudeErr := claudeconfig.New(claudeconfig.PathForHome(home)).AutoMemoryOn(env, set)
-	codexOn, codexErr := codexconfig.New(codexconfig.PathForHome(home)).MemoriesOn()
+	claudeOn, claudeErr := claudeconfig.New(claudeConfigJSONPath(home)).AutoMemoryOn(env, set)
+	codexOn, codexErr := codexconfig.New(codexConfigTOMLPath(home)).MemoriesOn()
 	return NativeMemoryStatus{
 		Claude: providerMemory("Claude", claudeOn, claudeErr),
 		Codex:  providerMemory("Codex", codexOn, codexErr),

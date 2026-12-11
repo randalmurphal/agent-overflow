@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
@@ -65,6 +66,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 					cfg.Reaper = procutiltest.Reaper()
 					cfg.Retention = claude.UserHomeRetention(0)
 					cfg.Binary = binary
+					cfg.Home = providertest.Home()
 					entry.Claude, err = claude.NewSession(context.Background(), thread.ID, cfg, func(provider.ProviderEvent) {})
 					if err != nil {
 						t.Fatal(err)
@@ -74,6 +76,7 @@ func TestModelSelectionPreservesSessionAndBackgroundWork(t *testing.T) {
 					cfg := codex.ConfigFromOptions(opts)
 					cfg.Reaper = procutiltest.Reaper()
 					cfg.Binary = binary
+					cfg.Home = providertest.Home()
 					entry.Codex, err = codex.NewSession(context.Background(), thread.ID, cfg, func(provider.ProviderEvent) {})
 					if err != nil {
 						t.Fatal(err)
@@ -220,6 +223,7 @@ func TestDeferredConfigReconnectRechecksWorkAfterLiveApply(t *testing.T) {
 	cfg.Reaper = procutiltest.Reaper()
 	cfg.Retention = claude.UserHomeRetention(0)
 	cfg.Binary = binary
+	cfg.Home = providertest.Home()
 	sess, err := claude.NewSession(context.Background(), thread.ID, cfg, func(evt provider.ProviderEvent) {
 		if evt.Kind == provider.EventInit {
 			live.ActiveTurns.Store(1)

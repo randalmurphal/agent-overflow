@@ -7,6 +7,7 @@ import (
 
 	"agent-overflow/internal/agyconfig"
 	"agent-overflow/internal/codexconfig"
+	"agent-overflow/internal/provider"
 )
 
 func TestCodexMCPPreferenceIsIndependentOfRuntime(t *testing.T) {
@@ -52,8 +53,8 @@ func TestAgyWorkspaceMCPListAndToggle(t *testing.T) {
 	}
 
 	svc := New(Deps{
-		Context:       t.Context,
-		AgyConfigPath: func() (string, error) { return cfgPath, nil },
+		Context:  t.Context,
+		MainHome: func() (provider.Home, error) { return provider.CanonicalHome(home) },
 	})
 	rows, err := svc.ListWorkspaceMcpServers("agy", "")
 	if err != nil {

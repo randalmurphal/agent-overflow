@@ -174,11 +174,11 @@ func (a *App) drainAgyConnections() {
 // agyAppDataDir returns Antigravity's per-home appData directory
 // (<providerHome>/.gemini/antigravity-cli).
 func (a *App) agyAppDataDir() string {
-	home, err := a.providerHome()
-	if err != nil || home == "" {
+	home, err := a.canonicalHome()
+	if err != nil {
 		return ""
 	}
-	return filepath.Join(home, ".gemini", agy.DefaultAppDataName)
+	return filepath.Join(home.Dir(), ".gemini", agy.DefaultAppDataName)
 }
 
 func (a *App) withAgyImportConn(ctx context.Context, appDataDir, avoidSessionID string, fn func(*acp.Conn) error) error {

@@ -9,6 +9,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // withTestRetention answers for the user's home with no period when cfg, in
@@ -46,7 +47,7 @@ func TestNewCommandLineRefusesAnUnansweredRetention(t *testing.T) {
 // starts anything.
 func TestClaudeLaunchesRefuseAnUnansweredRetention(t *testing.T) {
 	ctx := context.Background()
-	if _, err := NewSession(ctx, "thread", Config{Reaper: procutiltest.Reaper(), Binary: "/nonexistent/claude", WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}); !errors.Is(err, errNoRetention) {
+	if _, err := NewSession(ctx, "thread", Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: "/nonexistent/claude", WorkDir: t.TempDir()}, func(provider.ProviderEvent) {}); !errors.Is(err, errNoRetention) {
 		t.Errorf("NewSession error = %v, want errNoRetention", err)
 	}
 	if _, err := ProbeAccount(ctx, ProbeConfig{Reaper: procutiltest.Reaper(), Binary: "/nonexistent/claude", WorkDir: t.TempDir()}); !errors.Is(err, errNoRetention) {

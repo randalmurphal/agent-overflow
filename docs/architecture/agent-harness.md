@@ -76,10 +76,11 @@ Boot performs, in order (`prepareHarness`):
    `ao-mockprovider`, or git) launched by the harness resolves the real
    trees. What it does NOT change is where the BACKEND resolves provider
    state: every `~/.claude` / `~/.codex` path the backend builds goes
-   through `App.providerHome()`, which returns
-   `App.credentialHomeOverride` (always `<dataRoot>/home`) in both
-   modes. That covers the credential surface (account slots, canonical
-   credential, orphan prune), the session-import scan, the MCP config
+   through `App.canonicalHome()`, directly or through a thread's
+   `App.threadAccount()`, which returns `App.credentialHomeOverride`
+   (always `<dataRoot>/home`) in both modes. That covers the credential
+   surface (account slots, canonical credential, orphan prune), the
+   session-import scan, the MCP config
    writers (`~/.claude.json`, `~/.codex/config.toml`), the Claude
    memory-directory mkdir, the authenticated rate-limit probe's
    credential read, and every `sessionfork` locate/fork/relocate, so a
@@ -88,8 +89,9 @@ Boot performs, in order (`prepareHarness`):
    `AppLayerResolvesProviderHomesThroughOneSeam`
    (`internal/treecheck/provider_home_seam_test.go`) is what keeps that
    true: it fails on a bare `os.UserHomeDir()` in `app_*.go`,
-   `internal/provider/`, `internal/claudeconfig` or
-   `internal/codexconfig` outside a reasoned allowlist.
+   `internal/provider/`, the provider config adapters or
+   `internal/mcpapp` outside a reasoned allowlist, and on a use of
+   `canonicalHome` from an `app_*.go` file it does not list.
 3. **Single-instance lock.** An OS-held advisory lock on
    `<dataDir>/harness.lock` (`flock` on unix, `LockFileEx` on Windows),
    taken before ANY write into the root and held for the process's

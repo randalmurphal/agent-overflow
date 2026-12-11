@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
@@ -49,6 +50,7 @@ func TestSetThreadMcpServerEnabled_Claude_LiveSession_FiresToggleRPC(t *testing.
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    binary,
@@ -117,6 +119,7 @@ command = "gh-mcp"
 		context.Background(),
 		thread.ID,
 		codex.Config{
+			Home:    providertest.Home(),
 			Reaper:  procutiltest.Reaper(),
 			Binary:  binary,
 			Model:   "gpt-5",
@@ -190,6 +193,7 @@ func TestListThreadMcpServers_Claude_LiveSession_UsesSessionTruth(t *testing.T) 
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    binary,

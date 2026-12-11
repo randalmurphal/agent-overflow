@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"fmt"
@@ -270,6 +271,7 @@ done
 	cfg := codex.ConfigFromOptions(launchOpts)
 	cfg.Reaper = procutiltest.Reaper()
 	cfg.Binary = scriptPath
+	cfg.Home = providertest.Home()
 	sess, err := codex.NewSession(context.Background(), thread.ID, cfg, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("codex.NewSession() error = %v", err)

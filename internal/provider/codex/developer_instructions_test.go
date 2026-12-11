@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -52,6 +53,7 @@ func TestThreadStartCarriesTheComposedDeveloperInstructions(t *testing.T) {
 	binary := writeDeveloperInstructionsAppServer(t, dir, requestLog, "configured cwd instructions")
 
 	sess, err := NewSession(context.Background(), "thread-1", Config{
+		Home:                  providertest.Home(),
 		Reaper:                procutiltest.Reaper(),
 		Binary:                binary,
 		WorkDir:               dir,
@@ -87,6 +89,7 @@ func TestThreadStartCarriesTheGuideAloneWhenNothingIsConfigured(t *testing.T) {
 	binary := writeDeveloperInstructionsAppServer(t, dir, requestLog, "")
 
 	sess, err := NewSession(context.Background(), "thread-1", Config{
+		Home:                  providertest.Home(),
 		Reaper:                procutiltest.Reaper(),
 		Binary:                binary,
 		WorkDir:               dir,
@@ -112,7 +115,7 @@ func TestThreadStartOmitsDeveloperInstructionsWithoutAGuide(t *testing.T) {
 	requestLog := filepath.Join(dir, "requests.jsonl")
 	binary := writeDeveloperInstructionsAppServer(t, dir, requestLog, "configured cwd instructions")
 
-	sess, err := NewSession(context.Background(), "thread-1", Config{Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: dir}, func(provider.ProviderEvent) {})
+	sess, err := NewSession(context.Background(), "thread-1", Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: binary, WorkDir: dir}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)
 	}
@@ -156,6 +159,7 @@ func TestThreadForkCarriesTheParentsDeveloperInstructions(t *testing.T) {
 	binary := writeDeveloperInstructionsAppServer(t, dir, requestLog, "configured cwd instructions")
 
 	sess, err := NewSession(context.Background(), "thread-1", Config{
+		Home:                  providertest.Home(),
 		Reaper:                procutiltest.Reaper(),
 		Binary:                binary,
 		WorkDir:               dir,
@@ -238,6 +242,7 @@ func TestThreadStartSurfacesAFailedDeveloperInstructionsRead(t *testing.T) {
 	var mu sync.Mutex
 	var errorsSeen []provider.ProviderEvent
 	sess, err := NewSession(context.Background(), "thread-1", Config{
+		Home:                  providertest.Home(),
 		Reaper:                procutiltest.Reaper(),
 		Binary:                binary,
 		WorkDir:               dir,

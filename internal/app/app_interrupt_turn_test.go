@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/threadtools"
@@ -188,6 +189,7 @@ func newClaudeTUIInterruptThread(t *testing.T, closed bool) (*App, store.Thread)
 	binary := filepath.Join(dir, "mock-claude-tui")
 	mockexec.Write(t, binary, "#!/bin/sh\nwhile IFS= read -r _; do :; done\n")
 	sess, err := claudetui.NewSession(context.Background(), thread.ID, claudetui.Config{
+		Home:      providertest.Home(),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    binary,
@@ -444,6 +446,7 @@ func TestInterruptTurnDropsIntentThatWaitedAcrossCodexRevert(t *testing.T) {
 		activeTurnID:     "turn-live",
 	})
 	sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		Model:          "test-model",

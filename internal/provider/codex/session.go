@@ -776,7 +776,11 @@ type MCPStartupUpdateHandler func(update MCPStartupUpdate)
 
 // Config for creating a Codex session.
 type Config struct {
-	Binary         string // default: "codex"
+	Binary string // default: "codex"
+	// Home is the provider home the session runs under. Required: NewSession
+	// and every Conn open refuse the zero value (provider.ErrNoHome), and a
+	// Conn opens only sessions of its own home.
+	Home           provider.Home
 	Model          string
 	WorkDir        string
 	ApprovalPolicy string // "never", "on-failure", "on-request", "untrusted"

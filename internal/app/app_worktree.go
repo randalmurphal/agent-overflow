@@ -950,10 +950,11 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return nil, nil
 	}
-	projectsDir, err := a.claudeProjectsDir()
+	account, err := a.threadAccount(t.ID)
 	if err != nil {
 		return nil, err
 	}
+	projectsDir := claudeProjectsDir(account.Home)
 	var purge []string
 	for _, ref := range claudeSessionRefs(t) {
 		src, dest, err := sessionfork.RelocateSession(projectsDir, ref, fromWorkspace, t.WorkspacePath)
@@ -999,7 +1000,7 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 // Failures are surfaced on the thread and never block the start: the CLI
 // still gets its chance to resolve the transcript, and if it cannot, its
 // own "No conversation found" reaches the user through the normal path.
-func (a *App) settleClaudeTranscriptForWorkspace(t store.Thread) {
+func (a *App) settleClaudeTranscriptForWorkspace(t store.Thread, home provider.Home) {
 	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return
 	}
@@ -1008,15 +1009,10 @@ func (a *App) settleClaudeTranscriptForWorkspace(t store.Thread) {
 	if ref == "" || workspace == "" {
 		return
 	}
-	projectsDir, err := a.claudeProjectsDir()
-	if err != nil {
-		a.emitErrorToThread(t.ID, fmt.Sprintf("workspace change: transcript could not be located: %v", err))
-		return
-	}
 	// fromWorkspace == destWorkspace: the primary lookup answers when the
 	// file is already in place; the miss falls through to the project-dir
 	// scan that finds it wherever the previous cwd filed it.
-	src, dest, err := sessionfork.RelocateSession(projectsDir, ref, workspace, workspace)
+	src, dest, err := sessionfork.RelocateSession(claudeProjectsDir(home), ref, workspace, workspace)
 	switch {
 	case err == nil:
 		if src != dest {

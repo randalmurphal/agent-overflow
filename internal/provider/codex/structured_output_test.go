@@ -13,6 +13,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -39,6 +40,7 @@ done
 	mockexec.Write(t, scriptPath, script)
 
 	session, err := NewSession(context.Background(), testThread, Config{
+		Home:    providertest.Home(),
 		Reaper:  procutiltest.Reaper(),
 		Binary:  scriptPath,
 		Model:   "test-model",

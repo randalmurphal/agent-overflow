@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
@@ -149,7 +150,7 @@ func TestRemoteToolsReachALiveClaudeSessionAndLeaveIt(t *testing.T) {
 		t.Fatalf("ineligible start registered %v (%v)", config, err)
 	}
 	capture := t.TempDir()
-	ps, err := claude.NewSession(ctx, thread.ID, claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeControlCaptureBinary(t, capture), WorkDir: thread.WorkspacePath}, func(provider.ProviderEvent) {})
+	ps, err := claude.NewSession(ctx, thread.ID, claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeControlCaptureBinary(t, capture), WorkDir: thread.WorkspacePath}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +473,7 @@ func TestRemoteToolsStaleReconcileLeavesTheReplacementsGrant(t *testing.T) {
 	thread, oldToken := remoteMCPThread(t, a, string(provider.Claude))
 	setAgentAccess(t, a, peer, true)
 	capture := t.TempDir()
-	ps, err := claude.NewSession(ctx, thread.ID, claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeControlCaptureBinary(t, capture), WorkDir: thread.WorkspacePath}, func(provider.ProviderEvent) {})
+	ps, err := claude.NewSession(ctx, thread.ID, claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeControlCaptureBinary(t, capture), WorkDir: thread.WorkspacePath}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -527,7 +528,7 @@ func TestRemoteToolsToggleDuringALivePushSendsNoToggle(t *testing.T) {
 	thread, token := remoteMCPThread(t, a, string(provider.Claude))
 	capture := t.TempDir()
 	gate := filepath.Join(t.TempDir(), "answer")
-	ps, err := claude.NewSession(ctx, thread.ID, claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeGatedClaudeControlCaptureBinary(t, capture, gate), WorkDir: thread.WorkspacePath}, func(provider.ProviderEvent) {})
+	ps, err := claude.NewSession(ctx, thread.ID, claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeGatedClaudeControlCaptureBinary(t, capture, gate), WorkDir: thread.WorkspacePath}, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatal(err)
 	}
