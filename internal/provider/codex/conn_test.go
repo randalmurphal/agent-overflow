@@ -14,6 +14,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -117,6 +118,7 @@ func TestConnMultiplexesSessionsAndIsolatesClose(t *testing.T) {
 	defer cancel()
 
 	conn, err := Dial(ctx, ConnConfig{
+		Home:    providertest.Home(),
 		Binary:  bin,
 		WorkDir: t.TempDir(),
 		Reaper:  procutiltest.Reaper(),
@@ -137,7 +139,7 @@ func TestConnMultiplexesSessionsAndIsolatesClose(t *testing.T) {
 	doneB := make(chan string, 2)
 
 	var releasedA, releasedB atomic.Int32
-	sessA, err := conn.OpenPooled(ctx, "ao-thread-a", Config{WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
+	sessA, err := conn.OpenPooled(ctx, "ao-thread-a", Config{Home: providertest.Home(), WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
 		muA.Lock()
 		eventsA = append(eventsA, e)
 		muA.Unlock()
@@ -149,7 +151,7 @@ func TestConnMultiplexesSessionsAndIsolatesClose(t *testing.T) {
 		t.Fatalf("Open A: %v", err)
 	}
 
-	sessB, err := conn.OpenPooled(ctx, "ao-thread-b", Config{WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
+	sessB, err := conn.OpenPooled(ctx, "ao-thread-b", Config{Home: providertest.Home(), WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
 		muB.Lock()
 		eventsB = append(eventsB, e)
 		muB.Unlock()
@@ -256,6 +258,7 @@ func TestConnCrashTearsDownEveryAttachedSession(t *testing.T) {
 	defer cancel()
 
 	conn, err := Dial(ctx, ConnConfig{
+		Home:    providertest.Home(),
 		Binary:  bin,
 		WorkDir: t.TempDir(),
 		Reaper:  procutiltest.Reaper(),
@@ -269,7 +272,7 @@ func TestConnCrashTearsDownEveryAttachedSession(t *testing.T) {
 	errB := make(chan bool, 1)
 	discB := make(chan bool, 1)
 
-	sessA, err := conn.Open(ctx, "ao-crash-a", Config{WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
+	sessA, err := conn.Open(ctx, "ao-crash-a", Config{Home: providertest.Home(), WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
 		if e.Kind == provider.EventSessionStatus && e.Content == "error" {
 			errA <- true
 		}
@@ -280,7 +283,7 @@ func TestConnCrashTearsDownEveryAttachedSession(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open A: %v", err)
 	}
-	_, err = conn.Open(ctx, "ao-crash-b", Config{WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
+	_, err = conn.Open(ctx, "ao-crash-b", Config{Home: providertest.Home(), WorkDir: t.TempDir()}, func(e provider.ProviderEvent) {
 		if e.Kind == provider.EventSessionStatus && e.Content == "error" {
 			errB <- true
 		}
@@ -377,6 +380,7 @@ for line in sys.stdin:
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	conn, err := Dial(ctx, ConnConfig{
+		Home:    providertest.Home(),
 		Binary:  bin,
 		WorkDir: t.TempDir(),
 		Reaper:  procutiltest.Reaper(),
@@ -389,6 +393,7 @@ for line in sys.stdin:
 	// First open starts the thread on Conn; Close fails to unsubscribe so
 	// Conn keeps codex-thr-loaded marked as loaded.
 	sess1, err := conn.OpenPooled(ctx, "ao-resume-old", Config{
+		Home:    providertest.Home(),
 		WorkDir: t.TempDir(),
 	}, func(provider.ProviderEvent) {}, func() {})
 	if err != nil {
@@ -398,6 +403,7 @@ for line in sys.stdin:
 
 	var released atomic.Int32
 	_, err = conn.OpenPooled(ctx, "ao-resume-old", Config{
+		Home:           providertest.Home(),
 		WorkDir:        t.TempDir(),
 		ResumeThreadID: "codex-thr-loaded",
 	}, func(provider.ProviderEvent) {}, func() { released.Add(1) })

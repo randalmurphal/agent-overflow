@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"path/filepath"
@@ -64,6 +65,7 @@ func seedClaudeGetSettingsThread(
 	started := seedClaudeLiveConfigThread(t, app, id, token, launchOpts)
 
 	sess, err := claude.NewSession(context.Background(), id, claude.Config{
+		Home:            providertest.Home(),
 		Reaper:          procutiltest.Reaper(),
 		Retention:       claude.UserHomeRetention(0),
 		Binary:          binary,

@@ -15,6 +15,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 )
 
 func TestRolloutSubagentNotificationLineEmitsEvent(t *testing.T) {
@@ -242,6 +243,7 @@ func TestResumeArmsRolloutTailOnlyWithUnresolvedSubagents(t *testing.T) {
 				ResumeThreadID:               providerThreadID,
 				ResumeHasUnresolvedSubagents: tc.unresolved,
 			}
+			cfg.Home = providertest.Home()
 			s, err := NewSession(context.Background(), testThread, cfg, func(evt provider.ProviderEvent) {
 				events <- evt
 			})

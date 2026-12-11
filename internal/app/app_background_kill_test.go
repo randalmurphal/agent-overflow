@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/stringsx"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
@@ -51,7 +52,7 @@ func newAgentKillFixture(t *testing.T, providerName, model string) *agentKillFix
 	// A Claude session stands in for every provider: the gate must decide
 	// by the thread, and the recorder is what proves an interrupt was sent.
 	sess, err := claude.NewSession(context.Background(), thread.ID,
-		claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeInterruptRecorderBinary(t, f.interruptLog), WorkDir: t.TempDir()},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeInterruptRecorderBinary(t, f.interruptLog), WorkDir: t.TempDir()},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)

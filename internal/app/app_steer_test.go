@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"context"
 	"fmt"
@@ -105,6 +106,7 @@ func installCodexTestSessionWithEvents(t *testing.T, app *App, thread store.Thre
 		context.Background(),
 		thread.ID,
 		codex.Config{
+			Home:    providertest.Home(),
 			Reaper:  procutiltest.Reaper(),
 			Binary:  binary,
 			WorkDir: thread.WorkspacePath,

@@ -172,11 +172,11 @@ func (a *App) providerLifecycleService() *providerlifecycleapp.Service {
 			Claude: providerlifecycleapp.ClaudeDeps{
 				HTTPClient: a.rateLimitProbeClient,
 				ProbeRateLimits: func(ctx context.Context, client *http.Client) (provider.RateLimitsSnapshot, error) {
-					home, err := a.providerHome()
+					home, err := a.canonicalHome()
 					if err != nil {
 						return provider.RateLimitsSnapshot{}, err
 					}
-					return claude.ProbeRateLimits(ctx, client, home)
+					return claude.ProbeRateLimits(ctx, client, home.Dir())
 				},
 			},
 			Codex: providerlifecycleapp.CodexDeps{

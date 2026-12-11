@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
@@ -310,6 +311,7 @@ func newProviderQueueSessionWith(
 		context.Background(),
 		thread.ID,
 		codex.Config{
+			Home:    providertest.Home(),
 			Reaper:  procutiltest.Reaper(),
 			Binary:  binary,
 			WorkDir: thread.WorkspacePath,
@@ -337,6 +339,7 @@ func newProviderQueueResumeSession(
 		context.Background(),
 		thread.ID,
 		codex.Config{
+			Home:           providertest.Home(),
 			Reaper:         procutiltest.Reaper(),
 			Binary:         binary,
 			WorkDir:        thread.WorkspacePath,
@@ -905,6 +908,7 @@ func TestConversationRollbackPurgesTheProviderQueue(t *testing.T) {
 		t.Fatalf("update settings: %v", err)
 	}
 	sess, err := codex.NewSession(context.Background(), thread.ID, codex.Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		Model:          "test-model",

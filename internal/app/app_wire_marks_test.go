@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/triage"
@@ -56,7 +57,7 @@ func TestAJoinedDispatchMarksOnlyTheAppsMember(t *testing.T) {
 	}
 	stdinLog := filepath.Join(t.TempDir(), "claude-stdin.jsonl")
 	sess, err := claude.NewSession(context.Background(), thread.ID,
-		claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("claude.NewSession: %v", err)
@@ -115,7 +116,7 @@ func TestARequeuedJoinedRowIsMarkedByItsParts(t *testing.T) {
 	}
 	stdinLog := filepath.Join(t.TempDir(), "claude-stdin.jsonl")
 	sess, err := claude.NewSession(context.Background(), thread.ID,
-		claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: workspace},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("claude.NewSession: %v", err)
@@ -222,7 +223,7 @@ func TestCodexResendAfterInterruptRebuildsTheWireText(t *testing.T) {
 	}
 	log := filepath.Join(t.TempDir(), "codex-stdin.jsonl")
 	sess, err := codex.NewSession(context.Background(), thread.ID,
-		codex.Config{Reaper: procutiltest.Reaper(), Binary: writeCodexRecordingBinary(t, thread.ID+"-codex", log), WorkDir: thread.WorkspacePath},
+		codex.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Binary: writeCodexRecordingBinary(t, thread.ID+"-codex", log), WorkDir: thread.WorkspacePath},
 		func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("codex.NewSession: %v", err)

@@ -9,6 +9,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // TestRespondToApprovalOnACodexSession covers the Codex routing branch in
@@ -32,6 +33,7 @@ func TestRespondToApprovalOnACodexSession(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		codex.Config{
+			Home:    providertest.Home(),
 			Reaper:  procutiltest.Reaper(),
 			Binary:  binary,
 			WorkDir: thread.WorkspacePath,

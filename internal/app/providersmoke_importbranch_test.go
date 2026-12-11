@@ -53,6 +53,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/provider/claude/sessionimport"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil"
 )
 
@@ -310,6 +311,7 @@ func (d *providerSmokeClaudeDriver) runTurn(t *testing.T, turn providerSmokeClau
 	// the CLI as Close's staged stdin-close / SIGTERM / SIGKILL, not as an
 	// immediate process-group kill on a binary that may be mid token refresh.
 	sessionCtx, cancelSession := context.WithCancel(context.Background())
+	cfg.Home = providertest.Home()
 	sess, err := claude.NewSession(sessionCtx, "provider-smoke-import-branch", cfg, onEvent)
 	if err != nil {
 		cancelSession()

@@ -35,7 +35,10 @@ var _ provider.Connection = (*Conn)(nil)
 // ConnConfig configures a single spawned `codex app-server` process that can
 // multiplex many Codex sessions.
 type ConnConfig struct {
-	Binary      string
+	Binary string
+	// Home is the provider home the app-server runs under. Required: Dial
+	// refuses the zero value (provider.ErrNoHome).
+	Home        provider.Home
 	WorkDir     string
 	Env         provider.EnvInput
 	EventLogger *logging.Logger
@@ -67,10 +70,13 @@ var errConnClosed = errors.New("session stopped before request completed")
 // Conn owns one live `codex app-server` subprocess, its JSON-RPC framing,
 // request correlation, initialize handshake, and multi-session frame routing.
 type Conn struct {
-	proc    connTransport
-	ctx     context.Context
-	cancel  context.CancelFunc
-	binary  string
+	proc   connTransport
+	ctx    context.Context
+	cancel context.CancelFunc
+	binary string
+	// home is the provider home the app-server runs under; open refuses a
+	// session config naming another.
+	home    provider.Home
 	workers workgroup.Group
 	done    chan struct{}
 
@@ -125,6 +131,9 @@ type Conn struct {
 // initialized handshake, and returns a Conn ready to Open sessions and run
 // connection-scoped RPCs.
 func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
+	if err := cfg.Home.Require(); err != nil {
+		return nil, fmt.Errorf("codex: %w", err)
+	}
 	binary := strings.TrimSpace(cfg.Binary)
 	if binary == "" {
 		binary = "codex"
@@ -151,6 +160,7 @@ func Dial(ctx context.Context, cfg ConnConfig) (*Conn, error) {
 	}
 
 	c := newConnWithProcess(proc, childCtx, cancel, binary)
+	c.home = cfg.Home
 	go c.readLoop()
 
 	initResp, err := c.sendRequest(ctx, "initialize",
@@ -358,6 +368,12 @@ func (c *Conn) open(
 	ownsConn bool,
 	releaseConn func(),
 ) (*Session, error) {
+	if cfg.Home != c.home {
+		if releaseConn != nil {
+			releaseConn()
+		}
+		return nil, fmt.Errorf("codex: session home %q does not match the app-server's home %q", cfg.Home.Dir(), c.home.Dir())
+	}
 	sessionStart, err := provider.NewSessionStartDelivery(cfg.SessionStartHook, cfg.SessionStartForget)
 	if err != nil {
 		if releaseConn != nil {

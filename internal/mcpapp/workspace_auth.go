@@ -204,10 +204,12 @@ func (a *Service) finishWorkspaceMCPAuth(
 	}))
 }
 
-// claudeWorkspaceAuthConfig is the process a Claude MCP sign-in runs in.
-func (a *Service) claudeWorkspaceAuthConfig(workspacePath string) claude.Config {
+// claudeWorkspaceAuthConfig is the process a Claude MCP sign-in runs in,
+// under home.
+func (a *Service) claudeWorkspaceAuthConfig(home provider.Home, workspacePath string) claude.Config {
 	return claude.Config{
 		Binary:      a.providerBinaryPath(string(provider.Claude)),
+		Home:        home,
 		WorkDir:     workspacePath,
 		Env:         a.sessionProcessEnv(string(provider.Claude)),
 		EventLogger: a.logger,
@@ -222,8 +224,12 @@ func (a *Service) startWorkspaceMCPAuth(
 ) (*WorkspaceAuthHandle, error) {
 	switch providerName {
 	case string(provider.Claude):
+		home, err := a.mainHome()
+		if err != nil {
+			return nil, err
+		}
 		flow, result, err := claude.StartMCPAuth(ctx, claude.MCPAuthConfig{
-			Config:         a.claudeWorkspaceAuthConfig(workspacePath),
+			Config:         a.claudeWorkspaceAuthConfig(home, workspacePath),
 			ReadCredential: a.claudeMCPAuthCredentialReader(),
 			RequestTimeout: AuthRoundTripTimeout,
 		}, serverName)

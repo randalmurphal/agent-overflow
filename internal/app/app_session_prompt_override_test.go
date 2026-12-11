@@ -19,6 +19,7 @@ import (
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/provider/codex"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/testutil"
 )
@@ -167,7 +168,7 @@ func promptOverrideOptionsAndResolution(t *testing.T, app *App, threadID string)
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}
-	res, err := app.applySettingsOwnedAxes(app.sanitizeThreadModelSettings(stored), &opts)
+	res, err := app.applySettingsOwnedAxes(app.sanitizeThreadModelSettings(stored), testHome(t, app), &opts)
 	if err != nil {
 		t.Fatalf("applySettingsOwnedAxes() error = %v", err)
 	}
@@ -393,7 +394,7 @@ func TestClaudeMemoryDirForThreadCoversBothClaudeTransports(t *testing.T) {
 		t.Run(string(tc.provider), func(t *testing.T) {
 			thread := testThread("thread-memory-dir-" + string(tc.provider))
 			thread.Provider = string(tc.provider)
-			dir, resolved, err := app.claudeMemoryDirForThread(thread, workDir)
+			dir, resolved, err := app.claudeMemoryDirForThread(thread, testHome(t, app), workDir)
 			if err != nil {
 				t.Fatalf("claudeMemoryDirForThread() error = %v", err)
 			}
@@ -442,7 +443,7 @@ func TestApplySettingsOwnedAxesRefusesAnOversizedRenderedPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildSessionOptions() error = %v", err)
 	}
-	if _, err := app.applySettingsOwnedAxes(app.sanitizeThreadModelSettings(stored), &opts); err == nil {
+	if _, err := app.applySettingsOwnedAxes(app.sanitizeThreadModelSettings(stored), testHome(t, app), &opts); err == nil {
 		t.Fatalf("applySettingsOwnedAxes() error = nil, want a refusal (rendered %d bytes)", len(opts.SystemPrompt))
 	} else if !strings.Contains(err.Error(), "over the") {
 		t.Fatalf("applySettingsOwnedAxes() error = %v, want the size limit named", err)
@@ -802,6 +803,7 @@ func registerLiveCodexSession(t *testing.T, app *App, threadID string, launchOpt
 	cfg := codex.ConfigFromOptions(launchOpts)
 	cfg.Reaper = procutiltest.Reaper()
 	cfg.Binary = binary
+	cfg.Home = providertest.Home()
 	sess, err := codex.NewSession(context.Background(), threadID, cfg, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("codex.NewSession() error = %v", err)

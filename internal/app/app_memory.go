@@ -176,12 +176,12 @@ func (a *App) memoryPlan(current settings.Settings, thread store.Thread, agent *
 	}
 	// A project's key is its path from the user's home, which an isolated
 	// boot pins with the provider homes.
-	userHome, err := a.providerHome()
+	userHome, err := a.canonicalHome()
 	if err != nil {
 		return memory.Plan{}, false, err
 	}
 	for _, project := range projects {
-		dir, err := memory.ProjectDir(a.configDir, userHome, project.Path)
+		dir, err := memory.ProjectDir(a.configDir, userHome.Dir(), project.Path)
 		if err != nil {
 			return memory.Plan{}, false, fmt.Errorf("the memory folder of project %s: %w", project.Name, err)
 		}

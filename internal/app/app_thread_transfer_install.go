@@ -138,7 +138,7 @@ func (installer appTransferInstaller) Prepare(ctx context.Context, row store.Thr
 	if err := validateTransferredHistory(ctx, stage, target, manifest.Attachments, a.store); err != nil {
 		return nil, err
 	}
-	roots, err := a.transferInstallRoots()
+	roots, err := a.transferInstallRoots(target.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +221,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	if !gitops.SameFilesystemPath(project.Path, plan.Thread.ProjectPath) {
 		return errors.New("The destination project moved while the conversation was transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	roots, err := a.transferInstallRoots()
+	roots, err := a.transferInstallRoots(plan.Thread.ID)
 	if err != nil {
 		return err
 	}
@@ -255,14 +255,14 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	return err
 }
 
-func (a *App) transferInstallRoots() (map[string]string, error) {
-	home, err := a.providerHome()
+func (a *App) transferInstallRoots(threadID string) (map[string]string, error) {
+	account, err := a.threadAccount(threadID)
 	if err != nil {
 		return nil, err
 	}
 	roots := map[string]string{
-		"claude":      sessionfork.ProjectsDirForHome(home),
-		"codex":       filepath.Join(home, ".codex"),
+		"claude":      claudeProjectsDir(account.Home),
+		"codex":       codexHomeDir(account.Home),
 		"agy":         a.agyAppDataDir(),
 		"attachments": a.attachments.Root(),
 	}

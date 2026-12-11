@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 )
 
 // TestDecodeProbeResponseKnownStatuses covers the four known
@@ -113,6 +114,7 @@ func TestEveryResumeExcludesTranscriptTurns(t *testing.T) {
 		`{\"thread\":{\"id\":\"root-thread\",\"turns\":[]},\"approvalsReviewer\":\"user\"}`,
 	)
 	sess, err := NewSession(context.Background(), "ao-thread", Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         binary,
 		ResumeThreadID: "root-thread",

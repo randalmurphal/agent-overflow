@@ -35,7 +35,7 @@ import (
 // a fork whose provider history disagrees with the items it shows.
 //
 // lineage is the thread the fork works for (forkOptions.Lineage).
-func (a *App) forkCodexThread(ctx context.Context, source store.Thread, atTurnIndex *int, lineage string) (string, error) {
+func (a *App) forkCodexThread(ctx context.Context, source store.Thread, home provider.Home, atTurnIndex *int, lineage string) (string, error) {
 	const op = "fork codex thread"
 	lastTurnID := ""
 	if atTurnIndex != nil {
@@ -67,7 +67,7 @@ func (a *App) forkCodexThread(ctx context.Context, source store.Thread, atTurnIn
 	if source.SessionRef == "" {
 		return "", fmt.Errorf("%s: source thread %q is missing a Codex thread reference", op, source.ID)
 	}
-	forkedID, err := a.forkCodexThreadAt(ctx, source, lastTurnID, lineage)
+	forkedID, err := a.forkCodexThreadAt(ctx, source, home, lastTurnID, lineage)
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", op, err)
 	}
@@ -127,7 +127,7 @@ func (a *App) codexForkTimeout() time.Duration {
 // The child is created with Codex's own memory as its sessions will run
 // it, the fork working for lineage: a child created with it off would stay
 // out of mining after a start that leaves it on.
-func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, lastTurnID, lineage string) (string, error) {
+func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, home provider.Home, lastTurnID, lineage string) (string, error) {
 	memoryOff, err := a.lineageOwnMemoryOff(source.Provider, lineage)
 	if err != nil {
 		return "", err
@@ -136,6 +136,7 @@ func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, lastTu
 	defer cancel()
 	return codex.ForkThread(cut, codex.ForkSpec{
 		Binary:          a.providerBinaryPath(source.Provider),
+		Home:            home,
 		WorkDir:         source.WorkspacePath,
 		Env:             a.sessionProcessEnv(source.Provider),
 		SourceThreadID:  source.SessionRef,
@@ -166,7 +167,7 @@ func (a *App) forkCodexThreadAt(ctx context.Context, source store.Thread, lastTu
 // the thread has been loaded for as long as the session has existed and the
 // purge is racing the idle hook either way.
 func (a *App) withCodexThreadSessionPreparedBy(
-	source store.Thread, prepare func(*codex.Session), fn func(*codex.Session) error,
+	source store.Thread, home provider.Home, prepare func(*codex.Session), fn func(*codex.Session) error,
 ) error {
 	if activeSession, ok := a.activeCodexSession(source.ID); ok {
 		if prepare != nil {
@@ -185,6 +186,7 @@ func (a *App) withCodexThreadSessionPreparedBy(
 	// app-server under a request it has not answered.
 	tempSession, err := codex.NewSession(context.WithoutCancel(a.lifeCtx()), source.ID, codex.Config{
 		Binary:         a.providerBinaryPath(source.Provider),
+		Home:           home,
 		Model:          source.Model,
 		WorkDir:        source.WorkspacePath,
 		ResumeThreadID: source.SessionRef,

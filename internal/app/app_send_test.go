@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 
@@ -389,7 +390,7 @@ func TestSendMessageWithOptionsPersistsSourceProposedPlan(t *testing.T) {
 	sess, err := claude.NewSession(
 		context.Background(),
 		thread.ID,
-		claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudePassthroughBinary(t), WorkDir: thread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudePassthroughBinary(t), WorkDir: thread.WorkspacePath},
 		func(provider.ProviderEvent) {},
 	)
 	if err != nil {
@@ -567,7 +568,7 @@ func TestSendMessageWithOptionsPersistsCrossThreadSourceProposedPlan(t *testing.
 	sess, err := claude.NewSession(
 		context.Background(),
 		targetThread.ID,
-		claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudePassthroughBinary(t), WorkDir: targetThread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudePassthroughBinary(t), WorkDir: targetThread.WorkspacePath},
 		func(provider.ProviderEvent) {},
 	)
 	if err != nil {
@@ -627,6 +628,7 @@ func TestSendMessageIncrementsTurnIndex(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -688,6 +690,7 @@ func TestSendMessageRecordsMessageAnchorForEachUserMessage(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -840,6 +843,7 @@ func TestSendMessageGeneratesClaudeThreadTitleOnFirstTurn(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -929,6 +933,7 @@ func TestSendMessageDoesNotOverwriteRenamedThreadTitle(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1022,6 +1027,7 @@ func TestSendMessageRenamesTemporaryWorktreeBranchOnFirstTurn(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1090,6 +1096,7 @@ func TestRespondToApprovalRejectsUntrackedClaudeRequest(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1207,6 +1214,7 @@ func TestInterruptCreatesStoppedSystemError(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudeInterruptResponderBinary(t),
@@ -1353,6 +1361,7 @@ func TestInterrupt_LeavesBackgroundTasksRunning(t *testing.T) {
 				context.Background(),
 				thread.ID,
 				claude.Config{
+					Home:      providertest.Home(),
 					Reaper:    procutiltest.Reaper(),
 					Retention: claude.UserHomeRetention(0),
 					Binary:    writeClaudeInterruptResponderBinary(t),
@@ -1405,6 +1414,7 @@ func TestStopSessionRemovesFromMap(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1461,6 +1471,7 @@ func TestInternalSendMessageSerialPerThread(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1548,6 +1559,7 @@ func TestSendMessageParallelDifferentThreads(t *testing.T) {
 		context.Background(),
 		threadA.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1563,6 +1575,7 @@ func TestSendMessageParallelDifferentThreads(t *testing.T) {
 		context.Background(),
 		threadB.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1631,6 +1644,7 @@ func TestSendMessagePersistsUserItemAndErrorWhenProviderSendFails(t *testing.T) 
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1731,6 +1745,7 @@ func TestSendMessagePersistsUserItemOnSuccess(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1819,6 +1834,7 @@ func TestSendMessageBroadcastsListedRowOnFirstItem(t *testing.T) {
 		context.Background(),
 		thread.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),
@@ -1866,6 +1882,7 @@ func TestSendMessageBroadcastsListedRowOnFirstItem(t *testing.T) {
 		context.Background(),
 		seeded.ID,
 		claude.Config{
+			Home:      providertest.Home(),
 			Reaper:    procutiltest.Reaper(),
 			Retention: claude.UserHomeRetention(0),
 			Binary:    writeClaudePassthroughBinary(t),

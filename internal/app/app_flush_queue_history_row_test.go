@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/provider/claudetui"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/triage"
@@ -129,7 +130,7 @@ func TestDispatchSettlesARequeuedMessageWhoseRowIsHistory(t *testing.T) {
 
 	sess, err := claude.NewSession(
 		context.Background(), thread.ID,
-		claude.Config{Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudePassthroughBinary(t), WorkDir: thread.WorkspacePath},
+		claude.Config{Home: providertest.Home(), Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0), Binary: writeClaudePassthroughBinary(t), WorkDir: thread.WorkspacePath},
 		func(provider.ProviderEvent) {},
 	)
 	if err != nil {
@@ -240,6 +241,7 @@ func TestARefusedClaudeTUISendIsRetriedAfterATerminalTurn(t *testing.T) {
 	binary := filepath.Join(dir, "mock-claude-tui")
 	mockexec.Write(t, binary, "#!/bin/sh\nprintf 'shift+tab to cycle  bypass permissions on\\n'\nwhile IFS= read -r _; do :; done\n")
 	sess, err := claudetui.NewSession(context.Background(), thread.ID, claudetui.Config{
+		Home:      providertest.Home(),
 		Reaper:    procutiltest.Reaper(),
 		Retention: claude.UserHomeRetention(0),
 		Binary:    binary,

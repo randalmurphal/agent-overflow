@@ -7,6 +7,7 @@ import (
 	"log"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/settings"
 )
@@ -40,32 +41,39 @@ type ClaudeTranscriptRetention struct {
 }
 
 // claudeTranscriptRetention resolves retention against the Claude settings
-// files a process started in workDir reads; an empty workDir is the user
-// file alone. The returned error is a failure to locate the home Claude
-// processes run under; a file that cannot be read is reported in the result.
-func (a *App) claudeTranscriptRetention(retention settings.RetentionSettings, workDir string) (ClaudeTranscriptRetention, error) {
-	// Every Claude process this backend starts runs under the provider home:
-	// a custom environment cannot set HOME (provider's reserved table, internal/provider/envtable.go).
-	home, err := a.providerHome()
-	if err != nil {
-		return ClaudeTranscriptRetention{}, err
-	}
-	state := ClaudeTranscriptRetention{SettingsPath: claude.UserSettingsPathForHome(home)}
-	resolved, err := claude.ReadCleanupPeriod(home, workDir)
+// files a process started in workDir under home reads; an empty workDir is
+// the user file alone. A file that cannot be read is reported in the result.
+// A custom environment cannot set HOME (provider's reserved table,
+// internal/provider/envtable.go), so a process runs under the home it was
+// given.
+func claudeTranscriptRetention(home provider.Home, retention settings.RetentionSettings, workDir string) ClaudeTranscriptRetention {
+	state := ClaudeTranscriptRetention{SettingsPath: claude.UserSettingsPathForHome(home.Dir())}
+	resolved, err := claude.ReadCleanupPeriod(home.Dir(), workDir)
 	if err != nil {
 		state.Error = err.Error()
-		return state, nil
+		return state
 	}
 	state.ClaudeDays = resolved.Days
 	state.Explicit = resolved.Explicit
 	state.SessionDays = claude.CleanupPeriodOverride(retention.KeepDays(), resolved)
-	return state, nil
+	return state
 }
 
-// claudeRetention is the answer every Claude launch against the user's home
-// gives the transcript sweep, for a process started now in workDir.
+// claudeRetention is the answer a Claude launch against the main home gives
+// the transcript sweep, for a process started now in workDir.
 func (a *App) claudeRetention(workDir string) claude.Retention {
-	return claude.UserHomeRetention(a.claudeCleanupPeriodDays(workDir))
+	home, err := a.canonicalHome()
+	if err != nil {
+		a.noteClaudeRetentionProblem(workDir, err.Error())
+		return claude.UserHomeRetention(0)
+	}
+	return a.claudeRetentionIn(home, workDir)
+}
+
+// claudeRetentionIn is the answer a Claude launch against home gives the
+// transcript sweep, for a process started now in workDir.
+func (a *App) claudeRetentionIn(home provider.Home, workDir string) claude.Retention {
+	return claude.UserHomeRetention(a.claudeCleanupPeriodDays(home, workDir))
 }
 
 // claudeCleanupPeriodDays is the `cleanupPeriodDays` a Claude process started
@@ -75,12 +83,15 @@ func (a *App) claudeRetention(workDir string) claude.Retention {
 // process resolves itself could shorten it. It is logged when it starts or
 // changes for that directory, and GetClaudeTranscriptRetention shows the
 // user-level one on the storage settings page.
-func (a *App) claudeCleanupPeriodDays(workDir string) int {
-	state, err := a.claudeTranscriptRetention(a.currentSettings().Retention, workDir)
-	problem := state.Error
-	if err != nil {
-		problem = err.Error()
-	}
+func (a *App) claudeCleanupPeriodDays(home provider.Home, workDir string) int {
+	state := claudeTranscriptRetention(home, a.currentSettings().Retention, workDir)
+	a.noteClaudeRetentionProblem(workDir, state.Error)
+	return state.SessionDays
+}
+
+// noteClaudeRetentionProblem logs problem when it starts or changes for
+// workDir; an empty problem clears the notice.
+func (a *App) noteClaudeRetentionProblem(workDir, problem string) {
 	key := claudeRetentionLogKey(workDir)
 	a.claudeRetentionLogMu.Lock()
 	changed := problem != a.claudeRetentionLogged[key]
@@ -98,7 +109,6 @@ func (a *App) claudeCleanupPeriodDays(workDir string) int {
 		log.Printf("claude transcript retention: %s; Claude processes in %q start without a %s override",
 			problem, workDir, claude.CleanupPeriodDaysSetting)
 	}
-	return state.SessionDays
 }
 
 // forgetClaudeRetentionLog drops cached retention-failure notices for deleted
@@ -131,5 +141,9 @@ func (a *App) GetClaudeTranscriptRetention(retentionDays int) (ClaudeTranscriptR
 	if err := settings.ValidateRetentionDays(retentionDays); err != nil {
 		return ClaudeTranscriptRetention{}, err
 	}
-	return a.claudeTranscriptRetention(settings.RetentionSettings{Days: retentionDays}, "")
+	home, err := a.canonicalHome()
+	if err != nil {
+		return ClaudeTranscriptRetention{}, err
+	}
+	return claudeTranscriptRetention(home, settings.RetentionSettings{Days: retentionDays}, ""), nil
 }

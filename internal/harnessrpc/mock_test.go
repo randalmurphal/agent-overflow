@@ -421,7 +421,7 @@ func waitForCond(t *testing.T, what string, cond func() bool) {
 // spawned mocks that wrote no transcript at all, and the cold-resume preflight
 // silently stopped being exercised in the one mode most likely to be
 // reproducing a resume bug. CredentialHome is `<dataRoot>/home` in BOTH modes
-// and is the same home `App.providerHome()` resolves, so what the mock writes
+// and is the same home `App.canonicalHome()` resolves, so what the mock writes
 // is what the backend reads.
 func TestStartControlAlwaysPinsTheMockTranscriptHome(t *testing.T) {
 	for _, tc := range []struct {

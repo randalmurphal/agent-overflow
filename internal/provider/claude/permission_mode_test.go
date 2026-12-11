@@ -11,6 +11,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -107,6 +108,7 @@ func newPermissionModeSessionReporting(t *testing.T, base, echoOrder, unsolicite
 			"UNSOLICITED":  unsolicited,
 		}},
 	}
+	cfg.Home = providertest.Home()
 	s, err := NewSession(context.Background(), testThread, withTestRetention(cfg), func(evt provider.ProviderEvent) {
 		if evt.Kind == provider.EventPermissionModeChanged {
 			events <- evt

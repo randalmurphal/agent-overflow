@@ -151,6 +151,10 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	if err != nil {
 		return store.Thread{}, err
 	}
+	account, err := a.threadAccount(source.ID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("fork thread: %w", err)
+	}
 	// "Live" is deliberately WIDER than "has an open turn row". The
 	// Claude CLI closes a turn (end_turn) and then self-re-invokes when a
 	// background task completes (for hours, with no user send and no new
@@ -235,7 +239,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 	timing.next("checkpoint")
 	var agyCutMaxIdx *int
 	if atTurnIndex == nil && source.Provider == string(provider.Claude) {
-		cut, err := a.captureClaudeMidTurnCut(source)
+		cut, err := a.captureClaudeMidTurnCut(source, account.Home)
 		if err != nil {
 			return store.Thread{}, err
 		}
@@ -318,7 +322,7 @@ func (a *App) forkThreadAt(ctx context.Context, sourceThreadID string, atTurnInd
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
 	timing.next("provider")
-	resume, err := a.resolveForkResumeState(ctx, source, fork.ID, atTurnIndex, midTurnCut, agyCutMaxIdx, opts.Lineage)
+	resume, err := a.resolveForkResumeState(ctx, source, account, fork.ID, atTurnIndex, midTurnCut, agyCutMaxIdx, opts.Lineage)
 	if err != nil {
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
@@ -397,6 +401,10 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 	source, err := a.forkSource("fork thread from message", sourceThreadID)
 	if err != nil {
 		return store.Thread{}, err
+	}
+	account, err := a.threadAccount(source.ID)
+	if err != nil {
+		return store.Thread{}, fmt.Errorf("fork thread from message: %w", err)
 	}
 	// Same widened liveness as ForkThread: a registered session can
 	// stream (background-task re-invocations) with the turn row closed.
@@ -477,7 +485,7 @@ func (a *App) ForkThreadFromMessage(ctx context.Context, sourceThreadID string, 
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}
 	timing.next("provider")
-	resume, err := a.resolveMessageForkResumeState(ctx, source, anchor, item)
+	resume, err := a.resolveMessageForkResumeState(ctx, source, account, anchor, item)
 	if err != nil {
 		return store.Thread{}, errors.Join(err, cleanups.Run())
 	}

@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -367,6 +368,7 @@ func newSessionWithScriptCfg(t *testing.T, script string, cfg Config) *Session {
 	if cfg.WorkDir == "" {
 		cfg.WorkDir = "/tmp"
 	}
+	cfg.Home = providertest.Home()
 	s, err := NewSession(context.Background(), testThread, cfg, func(provider.ProviderEvent) {})
 	if err != nil {
 		t.Fatalf("NewSession: %v", err)

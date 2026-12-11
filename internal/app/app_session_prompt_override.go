@@ -83,7 +83,7 @@ type promptOverrideResolution struct {
 // opts.WorkDir must already be final: a prompt
 // that describes a directory the session is not in is worse than one that
 // describes none.
-func (a *App) applySettingsOwnedAxes(t store.Thread, opts *provider.SessionOptions) (promptOverrideResolution, error) {
+func (a *App) applySettingsOwnedAxes(t store.Thread, home provider.Home, opts *provider.SessionOptions) (promptOverrideResolution, error) {
 	snapshot := a.settings.Get()
 
 	// Provider-wide and settings-owned, so it is stamped here rather than
@@ -108,7 +108,7 @@ func (a *App) applySettingsOwnedAxes(t store.Thread, opts *provider.SessionOptio
 		return promptOverrideResolution{}, nil
 	}
 
-	rendered := promptoverride.Render(entry.Prompt, a.promptOverrideFacts(t, entry.Prompt, opts.WorkDir))
+	rendered := promptoverride.Render(entry.Prompt, a.promptOverrideFacts(t, home, entry.Prompt, opts.WorkDir))
 	if len(rendered) > promptoverride.MaxRenderedPromptBytes {
 		return promptOverrideResolution{}, fmt.Errorf(
 			"system prompt override renders to %d bytes from a %d-byte prompt, over the %d-byte limit: "+
@@ -171,7 +171,7 @@ func (a *App) reconcileSettingsOwnedAxes(t store.Thread, opts *provider.SessionO
 // render to. Every fact is computed only when the prompt actually asks for
 // it — the git facts cost a subprocess pair and the host version reads
 // several files, and a prompt that never mentions them must not pay.
-func (a *App) promptOverrideFacts(t store.Thread, prompt, workDir string) promptoverride.Facts {
+func (a *App) promptOverrideFacts(t store.Thread, home provider.Home, prompt, workDir string) promptoverride.Facts {
 	facts := promptoverride.Facts{WorkDir: workDir}
 
 	if promptoverride.Uses(prompt, promptoverride.TokenPlatform) {
@@ -191,7 +191,7 @@ func (a *App) promptOverrideFacts(t store.Thread, prompt, workDir string) prompt
 		facts.IsGitRepo, facts.GitBlock = a.promptOverrideGitFacts(workDir, usesBlock)
 	}
 	if promptoverride.Uses(prompt, promptoverride.TokenMemoryDir) {
-		if dir, _, err := a.claudeMemoryDirForThread(t, workDir); err == nil {
+		if dir, _, err := a.claudeMemoryDirForThread(t, home, workDir); err == nil {
 			facts.MemoryDir = dir
 		}
 	}
@@ -238,30 +238,26 @@ func (a *App) promptOverrideGitFacts(workDir string, needBlock bool) (isRepo, bl
 // placeholder renders empty there rather than pointing a Codex session at
 // a Claude path.
 //
-// The home is App.providerHome() — ordinarily the OS home, because that
-// is what the spawned CLI itself resolves: the headless spawn clears
-// CLAUDE_CONFIG_DIR outright and both Claude providers refuse it from a
-// user's custom environment (internal/provider/envtable.go), so `~/.claude`
-// under $HOME is the home the session will read its memory from. Under an
-// isolated boot it is the pinned harness home, so the mkdir below can
-// never reach the developer's real `~/.claude/projects`.
+// The home is the thread's provider home (App.threadAccount), the one its
+// session runs under: the headless spawn clears CLAUDE_CONFIG_DIR outright
+// and both Claude providers refuse it from a user's custom environment
+// (internal/provider/envtable.go), so `.claude` under that home is where the
+// session reads its memory from. Under an isolated boot it is the pinned
+// harness home, so the mkdir below can never reach the developer's real
+// `~/.claude/projects`.
 //
 // The bool means "this thread HAS a memory directory" — false for a Codex
 // thread or a workspace-less one, both of which are ordinary states rather
 // than failures. Every workspace that reaches promptoverride.ClaudeMemoryDir
 // resolves, so beyond those two guards only the error answers false.
-func (a *App) claudeMemoryDirForThread(t store.Thread, workDir string) (string, bool, error) {
+func (a *App) claudeMemoryDirForThread(t store.Thread, home provider.Home, workDir string) (string, bool, error) {
 	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return "", false, nil
 	}
 	if strings.TrimSpace(workDir) == "" {
 		return "", false, nil
 	}
-	home, err := a.providerHome()
-	if err != nil {
-		return "", false, err
-	}
-	dir, err := promptoverride.ClaudeMemoryDir(home, workDir)
+	dir, err := promptoverride.ClaudeMemoryDir(home.Dir(), workDir)
 	if err != nil {
 		return "", false, err
 	}
@@ -282,11 +278,11 @@ func (a *App) claudeMemoryDirForThread(t store.Thread, workDir string) (string, 
 // Never fails the spawn: a session without a memory directory is a degraded
 // session, not a broken one, so the failure lands as thread error state
 // (which the user can see and act on) and startup continues.
-func (a *App) ensureClaudeMemoryDir(t store.Thread, workDir string, res promptOverrideResolution) {
+func (a *App) ensureClaudeMemoryDir(t store.Thread, home provider.Home, workDir string, res promptOverrideResolution) {
 	if !res.Applied || !promptoverride.Uses(res.Entry.Prompt, promptoverride.TokenMemoryDir) {
 		return
 	}
-	dir, resolved, err := a.claudeMemoryDirForThread(t, workDir)
+	dir, resolved, err := a.claudeMemoryDirForThread(t, home, workDir)
 	if err != nil {
 		log.Printf("thread %s: resolve Claude memory dir: %v", t.ID, err)
 		a.emitErrorToThread(t.ID, "system prompt override: could not resolve the memory directory: "+err.Error())

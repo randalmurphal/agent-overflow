@@ -321,28 +321,24 @@ func (a *App) sessionImportDeps() (sessionimport.Deps, error) {
 	if a.store == nil {
 		return sessionimport.Deps{}, fmt.Errorf("session import: no store")
 	}
-	home := a.credentialHomeOverride
-	if home == "" {
-		if testing.Testing() {
-			return sessionimport.Deps{}, errors.New(
-				"tests must not scan the real provider homes; set app.credentialHomeOverride to a temp home")
-		}
-		resolved, err := a.providerHome()
-		if err != nil {
-			return sessionimport.Deps{}, fmt.Errorf("session import: %w", err)
-		}
-		home = resolved
+	if a.credentialHomeOverride == "" && testing.Testing() {
+		return sessionimport.Deps{}, errors.New(
+			"tests must not scan the real provider homes; set app.credentialHomeOverride to a temp home")
+	}
+	home, err := a.canonicalHome()
+	if err != nil {
+		return sessionimport.Deps{}, fmt.Errorf("session import: %w", err)
 	}
 	deps := sessionimport.Deps{
 		Store:             a.store,
-		ClaudeProjectsDir: providerHomeIfPresent(filepath.Join(home, ".claude", "projects")),
-		CodexHome:         providerHomeIfPresent(filepath.Join(home, ".codex")),
+		ClaudeProjectsDir: providerHomeIfPresent(claudeProjectsDir(home)),
+		CodexHome:         providerHomeIfPresent(codexHomeDir(home)),
 		// A created project is announced like any other ensure; the run's
 		// row broadcast (importedRowBroadcast) also lists it ahead of its
 		// threads for clients that missed that frame.
 		EnsureProject: a.ensureProjectForWorkspace,
 	}
-	if agyDir := providerHomeIfPresent(filepath.Join(home, ".gemini", "antigravity-cli")); agyDir != "" {
+	if agyDir := providerHomeIfPresent(filepath.Join(home.Dir(), ".gemini", "antigravity-cli")); agyDir != "" {
 		deps.AgyListSessions = func(ctx context.Context) ([]sessionimport.AgySessionSummary, error) {
 			return a.listAgyImportSessions(ctx, agyDir)
 		}

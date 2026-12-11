@@ -12,6 +12,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 )
 
@@ -230,6 +231,7 @@ done
 	mockexec.Write(t, scriptPath, script)
 
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:           providertest.Home(),
 		Reaper:         procutiltest.Reaper(),
 		Binary:         scriptPath,
 		Model:          "test-model",
@@ -344,6 +346,7 @@ done
 			mockexec.Write(t, scriptPath, script)
 
 			s, err := NewSession(context.Background(), testThread, Config{
+				Home:           providertest.Home(),
 				Reaper:         procutiltest.Reaper(),
 				Binary:         scriptPath,
 				Model:          "test-model",
@@ -422,6 +425,7 @@ done
 			mockexec.Write(t, scriptPath, script)
 
 			s, err := NewSession(context.Background(), testThread, Config{
+				Home:            providertest.Home(),
 				Reaper:          procutiltest.Reaper(),
 				Binary:          scriptPath,
 				Model:           "test-model",
@@ -494,6 +498,7 @@ func TestSessionSendIncludesApprovalsReviewerForEveryMode(t *testing.T) {
 			cfg.Binary = codexReviewerEchoScript(t, capturePath, threadResult)
 			cfg.Reaper = procutiltest.Reaper()
 
+			cfg.Home = providertest.Home()
 			s, err := NewSession(context.Background(), testThread, cfg, func(provider.ProviderEvent) {})
 			if err != nil {
 				t.Fatalf("NewSession: %v", err)

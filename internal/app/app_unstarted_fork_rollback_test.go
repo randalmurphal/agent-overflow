@@ -155,7 +155,7 @@ func TestRollbackOfUnstartedForkUsesTheSessionCommittedDuringTheStop(t *testing.
 	}
 
 	unlock := x.app.threadLocks().Lock(x.fork.ID)
-	err = x.app.rollbackClaudeThreadToMessage(stale, x.app.resolveMessageAnchor("test", x.fork.ID, item), item)
+	err = x.app.rollbackClaudeThreadToMessage(stale, testHome(t, x.app), x.app.resolveMessageAnchor("test", x.fork.ID, item), item)
 	unlock()
 	if err != nil {
 		t.Fatalf("rollback: %v", err)

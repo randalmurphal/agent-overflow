@@ -4,6 +4,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"agent-overflow/internal/agyconfig"
+	"agent-overflow/internal/provider"
 )
 
 // testProviderHome is the provider home the App resolves: the fixture's own
@@ -16,17 +19,22 @@ func testProviderHome(t *testing.T, app *App) string {
 	return app.credentialHomeOverride
 }
 
-// testProviderProjectsDir is the Claude projects tree app resolves, where
-// production passes App.claudeProjectsDir(). App fixtures point
-// credentialHomeOverride at their own temp home, so this is never the
-// developer's real `~/.claude/projects`.
+// testHome is the provider home app resolves for its threads.
+func testHome(t *testing.T, app *App) provider.Home {
+	t.Helper()
+	account, err := app.threadAccount("test-thread")
+	if err != nil {
+		t.Fatalf("resolve test provider home: %v", err)
+	}
+	return account.Home
+}
+
+// testProviderProjectsDir is the Claude projects tree app resolves for its
+// threads. App fixtures point credentialHomeOverride at their own temp home,
+// so this is never the developer's real `~/.claude/projects`.
 func testProviderProjectsDir(t *testing.T, app *App) string {
 	t.Helper()
-	dir, err := app.claudeProjectsDir()
-	if err != nil {
-		t.Fatalf("resolve test Claude projects dir: %v", err)
-	}
-	return dir
+	return claudeProjectsDir(testHome(t, app))
 }
 
 // TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride is the BEHAVIOR
@@ -49,36 +57,28 @@ func TestProviderHomeSeamPinsEveryProviderPathUnderTheOverride(t *testing.T) {
 	pinned := t.TempDir()
 	app := &App{credentialHomeOverride: pinned}
 
-	home, err := app.providerHome()
+	home, err := app.canonicalHome()
 	if err != nil {
-		t.Fatalf("providerHome: %v", err)
+		t.Fatalf("canonicalHome: %v", err)
 	}
-	if home != pinned {
-		t.Fatalf("providerHome = %q, want the override %q", home, pinned)
+	if home.Dir() != pinned {
+		t.Fatalf("canonicalHome = %q, want the override %q", home.Dir(), pinned)
 	}
-
-	claudeJSON, err := app.claudeConfigJSONPath()
+	account, err := app.threadAccount("thread-1")
 	if err != nil {
-		t.Fatalf("claudeConfigJSONPath: %v", err)
+		t.Fatalf("threadAccount: %v", err)
 	}
-	projects, err := app.claudeProjectsDir()
-	if err != nil {
-		t.Fatalf("claudeProjectsDir: %v", err)
-	}
-	codexTOML, err := app.codexConfigTOMLPath()
-	if err != nil {
-		t.Fatalf("codexConfigTOMLPath: %v", err)
-	}
-	agyMCPJSON, err := app.agyMCPConfigJSONPath()
-	if err != nil {
-		t.Fatalf("agyMCPConfigJSONPath: %v", err)
+	if account.Home != home {
+		t.Fatalf("threadAccount home = %q, want the canonical home %q", account.Home.Dir(), home.Dir())
 	}
 
 	for _, tc := range []struct{ name, got string }{
-		{"claude config json", claudeJSON},
-		{"claude projects dir", projects},
-		{"codex config toml", codexTOML},
-		{"agy mcp config json", agyMCPJSON},
+		{"claude config json", claudeConfigJSONPath(home)},
+		{"claude projects dir", claudeProjectsDir(account.Home)},
+		{"codex home", codexHomeDir(account.Home)},
+		{"codex generated images", codexGeneratedImagesDir(account.Home)},
+		{"codex config toml", codexConfigTOMLPath(home)},
+		{"agy mcp config json", agyconfig.PathForHome(home.Dir())},
 	} {
 		if !strings.HasPrefix(tc.got, pinned+string(os.PathSeparator)) {
 			t.Errorf("%s = %q, want it under the pinned home %q", tc.name, tc.got, pinned)
@@ -101,11 +101,11 @@ func TestProviderHomeFallsBackToTheOSHomeWithoutAnOverride(t *testing.T) {
 	if err != nil {
 		t.Fatalf("resolve os home: %v", err)
 	}
-	got, err := (&App{}).providerHome()
+	got, err := (&App{}).canonicalHome()
 	if err != nil {
-		t.Fatalf("providerHome: %v", err)
+		t.Fatalf("canonicalHome: %v", err)
 	}
-	if got != want {
-		t.Fatalf("providerHome = %q, want the OS home %q", got, want)
+	if got.Dir() != want {
+		t.Fatalf("canonicalHome = %q, want the OS home %q", got.Dir(), want)
 	}
 }

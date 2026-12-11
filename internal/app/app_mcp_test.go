@@ -2,6 +2,7 @@ package app
 
 import (
 	"agent-overflow/internal/procutil/procutiltest"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 	"context"
@@ -232,6 +233,7 @@ done
 	binary := filepath.Join(t.TempDir(), "codex")
 	mockexec.Write(t, binary, script)
 	sess, err := codex.NewSession(context.Background(), "ao-thread", codex.Config{
+		Home:   providertest.Home(),
 		Reaper: procutiltest.Reaper(),
 		Binary: binary, Model: "test-model", WorkDir: t.TempDir(),
 	}, func(provider.ProviderEvent) {})

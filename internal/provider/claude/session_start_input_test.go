@@ -10,6 +10,7 @@ import (
 
 	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/providertest"
 	"agent-overflow/internal/testutil/mockexec"
 	"agent-overflow/internal/testutil/waitfor"
 )
@@ -48,6 +49,7 @@ func startLoaded(t *testing.T, userTokens string, initOnPrompt bool) *Session {
 func startLoadedObserving(t *testing.T, userTokens string, initOnPrompt bool, onEvent func(provider.ProviderEvent)) *Session {
 	t.Helper()
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:   providertest.Home(),
 		Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Resume: outcomeSession,
 		Binary: mockexec.Write(t, t.TempDir()+"/mock-claude", acceptingCLI(userTokens, initOnPrompt)),
 	}, onEvent)
@@ -117,6 +119,7 @@ func TestAwaitStartRefusesAPromptStillBeingWritten(t *testing.T) {
 	// The CLI answers the load's probe and then stops reading stdin, so a
 	// prompt larger than the pipe's buffer stays in its write.
 	s, err := NewSession(context.Background(), testThread, Config{
+		Home:   providertest.Home(),
 		Reaper: procutiltest.Reaper(), Retention: UserHomeRetention(0), Resume: outcomeSession,
 		Binary: mockexec.Write(t, t.TempDir()+"/mock-claude", `#!/bin/sh
 IFS= read -r line
