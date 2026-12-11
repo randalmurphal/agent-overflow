@@ -475,9 +475,14 @@ func (h *tickTurnHarness) init(opener provider.TurnOpener) {
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit, Meta: meta})
 }
 
+// end ends the running turn cleanly and waits for the completion to be
+// mapped: it is mapped on the notification queue against the flag pending
+// when its job runs, so a raise, lower or read that lands first changes
+// what it says.
 func (h *tickTurnHarness) end() {
 	h.t.Helper()
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}})
+	h.app.notifications.queue.Wait()
 }
 
 const (
