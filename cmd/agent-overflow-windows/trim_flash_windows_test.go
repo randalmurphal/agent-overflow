@@ -245,8 +245,14 @@ func (p *probe) sampleWS(label string) {
 func (p *probe) capture(seq string, rep int, keyMark string, body func()) captureResult {
 	p.marks, p.wsMB, p.notes = nil, nil, nil
 	res := captureResult{Sequence: seq, Rep: rep}
+	if err := p.ensureCDP(); err != nil {
+		res.Error = "cdp: " + err.Error()
+		p.t.Errorf("%s #%d: %s", seq, rep, res.Error)
+		return res
+	}
 	if err := p.cdp.startTrace(p.ctx); err != nil {
 		res.Error = "start trace: " + err.Error()
+		p.t.Errorf("%s #%d: %s", seq, rep, res.Error)
 		return res
 	}
 	osCap := startOSCapture(p.rect[0], p.rect[1], p.rect[2], p.rect[3])
@@ -262,6 +268,7 @@ func (p *probe) capture(seq string, rep int, keyMark string, body func()) captur
 	tr, err := p.cdp.stopTrace(p.ctx)
 	if err != nil {
 		res.Error = "stop trace: " + err.Error()
+		p.t.Errorf("%s #%d: %s", seq, rep, res.Error)
 	}
 	res.GoMarks, res.CDPMarks, res.WebviewMB, res.Notes = p.marks, tr.Marks, p.wsMB, p.notes
 	if len(p.marks) > 0 && len(tr.Marks) > 0 && tr.Marks[0].Name == p.marks[0].Name {
@@ -283,11 +290,39 @@ func (p *probe) capture(seq string, rep int, keyMark string, body func()) captur
 	writeJSON(p.t, filepath.Join(dir, "metrics.json"), map[string]any{
 		"cdp": res.CDP.Metrics, "os": res.OS.Metrics, "goMarks": res.GoMarks, "cdpMarks": res.CDPMarks,
 	})
-	p.t.Logf("%s #%d: cdp %d frames flash1 %.4f@%d flash2 %.4f@%d | os %d frames flash1 %.4f@%d flash2 %.4f@%d | planted cdp %v os %v %s",
-		seq, rep, res.CDP.Frames, res.CDP.MaxFlash1, res.CDP.MaxFlash1Frame, res.CDP.MaxFlash2, res.CDP.MaxFlash2Frame,
-		res.OS.Frames, res.OS.MaxFlash1, res.OS.MaxFlash1Frame, res.OS.MaxFlash2, res.OS.MaxFlash2Frame,
-		res.CDP.PlantedRuns, res.OS.PlantedRuns, res.Error)
+	p.t.Logf("%s #%d: cdp %d frames flash1 %.4f@%d flash2 %.4f@%d after %.4f/%.4f | os %d frames flash1 %.4f@%d flash2 %.4f@%d after %.4f/%.4f | planted cdp %v os %v | os stats %+v | outliers cdp %v os %v | notes %v %s",
+		seq, rep, res.CDP.Frames, res.CDP.MaxFlash1, res.CDP.MaxFlash1Frame, res.CDP.MaxFlash2, res.CDP.MaxFlash2Frame, res.CDP.AfterMaxFlash1, res.CDP.AfterMaxFlash2,
+		res.OS.Frames, res.OS.MaxFlash1, res.OS.MaxFlash1Frame, res.OS.MaxFlash2, res.OS.MaxFlash2Frame, res.OS.AfterMaxFlash1, res.OS.AfterMaxFlash2,
+		res.CDP.PlantedRuns, res.OS.PlantedRuns, osStats, res.CDP.OutlierContexts, res.OS.OutlierContexts, res.Notes, res.Error)
 	return res
+}
+
+// ensureCDP redials the page target after the connection dropped (a
+// browser process restart) and waits for the page to be ready again.
+func (p *probe) ensureCDP() error {
+	if !p.cdp.broken() {
+		return nil
+	}
+	p.cdp.close()
+	c, err := dialCDPPage(p.ctx, appidentity.DevToolsPort(appidentity.ModeHarness), trimFlashURL)
+	if err != nil {
+		return err
+	}
+	p.cdp = c
+	return waitPageReady(p.ctx, c)
+}
+
+func waitPageReady(ctx context.Context, c *cdpClient) error {
+	for deadline := time.Now().Add(60 * time.Second); ; {
+		v, err := c.eval(ctx, "window.__ready === true")
+		if err == nil && string(v) == "true" {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("page never became ready: %v %s", err, v)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
 }
 
 // annotate names the mark each outlier follows and computes maxima from the
@@ -447,7 +482,7 @@ func (h *hogs) stop() {
 func runMemHog() int {
 	go func() { _, _ = io.Copy(io.Discard, os.Stdin); os.Exit(0) }()
 	const chunk = 256 << 20
-	const reserve = 900 << 20
+	const reserve = 2560 << 20
 	var chunks [][]byte
 	for {
 		ms := globalMemory()
@@ -546,16 +581,8 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer cdp.close()
-	for deadline := time.Now().Add(30 * time.Second); ; {
-		v, err := cdp.eval(ctx, "window.__ready === true")
-		if err == nil && string(v) == "true" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("page never became ready: %v %s", err, v)
-		}
-		time.Sleep(200 * time.Millisecond)
+	if err := waitPageReady(ctx, cdp); err != nil {
+		t.Fatal(err)
 	}
 
 	var hwnd uintptr
@@ -564,7 +591,9 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &probe{t: t, ctx: ctx, cdp: cdp, main: probeWin, thief: thief, actions: wailsWebviewTrimActions{w: probeWin}, out: out, hwnd: hwnd, rect: [4]int{x, y, w, h}}
+	var p *probe
+	defer func() { p.cdp.close() }()
+	p = &probe{t: t, ctx: ctx, cdp: cdp, main: probeWin, thief: thief, actions: wailsWebviewTrimActions{w: probeWin}, out: out, hwnd: hwnd, rect: [4]int{x, y, w, h}}
 
 	sw, sh := screenSize()
 	version, _ := cdp.call(ctx, "Browser.getVersion", nil)
@@ -581,6 +610,8 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 		"browserArgs":         browserArgs(appidentity.ModeHarness, true, false),
 		"webviewWorkingSetMB": webviewWorkingSetMB(),
 	}}
+	envJSON, _ := json.Marshal(report.Environment)
+	t.Logf("environment: %s", envJSON)
 	defer func() {
 		writeJSON(t, filepath.Join(out, "report.json"), report)
 		if err := os.WriteFile(filepath.Join(out, "report.md"), []byte(renderReport(report)), 0o644); err != nil {
@@ -594,7 +625,7 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 		res := p.capture(fmt.Sprintf("calibration-%dframe", frames), 1, "start", func() {
 			for i := 0; i < 5; i++ {
 				p.mark(fmt.Sprintf("plant%d", i))
-				if _, err := cdp.eval(ctx, fmt.Sprintf("window.__plant(%d)", frames)); err != nil {
+				if _, err := p.cdp.eval(ctx, fmt.Sprintf("window.__plant(%d)", frames)); err != nil {
 					p.notes = append(p.notes, "plant: "+err.Error())
 				}
 				time.Sleep(300 * time.Millisecond)
@@ -693,6 +724,7 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 	}
 	hg, summary := startHogs(t, diskDir)
 	report.Pressure = append(report.Pressure, summary)
+	t.Logf("pressure: %s", summary)
 	defer func() {
 		hg.stop()
 		_ = os.RemoveAll(diskDir)

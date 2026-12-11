@@ -5,9 +5,9 @@ package main
 // Composed-pixel capture for the trim flash experiment. CDP screenshots are
 // taken inside Chromium before the Windows compositor; this reads what DWM
 // actually composed. Each iteration waits for the next DWM composition
-// (DwmFlush), then copies the window's client rectangle from the screen DC,
-// downscaled 2x with HALFTONE averaging, and keeps the frame only when it
-// differs from the previous one.
+// (DwmFlush), then copies the window's client rectangle from the screen DC
+// at full size, keeps every second pixel of every second row, and keeps the
+// frame only when it differs from the previous one.
 
 import (
 	"bytes"
@@ -37,8 +37,7 @@ var (
 	procSelectObject           = gdi32.NewProc("SelectObject")
 	procDeleteObject           = gdi32.NewProc("DeleteObject")
 	procDeleteDC               = gdi32.NewProc("DeleteDC")
-	procStretchBlt             = gdi32.NewProc("StretchBlt")
-	procSetStretchBltMode      = gdi32.NewProc("SetStretchBltMode")
+	procBitBlt                 = gdi32.NewProc("BitBlt")
 	procGdiFlush               = gdi32.NewProc("GdiFlush")
 	procDwmFlush               = dwmapi.NewProc("DwmFlush")
 	procEmptyWorkingSet        = psapi.NewProc("EmptyWorkingSet")
@@ -49,10 +48,7 @@ var (
 	procDwmIsCompositionEnable = dwmapi.NewProc("DwmIsCompositionEnabled")
 )
 
-const (
-	srcCopy  = 0x00CC0020
-	halftone = 4
-)
+const srcCopy = 0x00CC0020
 
 var qpcFreq = func() int64 {
 	var f int64
@@ -159,7 +155,7 @@ func (c *osCapture) run(x, y, w, h int) error {
 		XPels, YPels           int32
 		ClrUsed, ClrImportant  uint32
 		Colors                 [4]byte
-	}{Size: 40, Width: int32(dw), Height: -int32(dh), Planes: 1, BitCount: 32}
+	}{Size: 40, Width: int32(w), Height: -int32(h), Planes: 1, BitCount: 32}
 	var bits unsafe.Pointer
 	bmp, _, _ := procCreateDIBSection.Call(mem, uintptr(unsafe.Pointer(&bmi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
 	if bmp == 0 || bits == nil {
@@ -168,8 +164,7 @@ func (c *osCapture) run(x, y, w, h int) error {
 	defer procDeleteObject.Call(bmp)
 	old, _, _ := procSelectObject.Call(mem, bmp)
 	defer procSelectObject.Call(mem, old)
-	procSetStretchBltMode.Call(mem, halftone)
-	pix := unsafe.Slice((*byte)(bits), dw*dh*4)
+	pix := unsafe.Slice((*byte)(bits), w*h*4)
 
 	var prev []byte
 	var last int64
@@ -185,8 +180,8 @@ func (c *osCapture) run(x, y, w, h int) error {
 		}
 		procDwmFlush.Call()
 		t0 := nowUs()
-		if ok, _, e := procStretchBlt.Call(mem, 0, 0, uintptr(dw), uintptr(dh), screen, uintptr(x), uintptr(y), uintptr(w), uintptr(h), srcCopy); ok == 0 {
-			return fmt.Errorf("StretchBlt: %v", e)
+		if ok, _, e := procBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, uintptr(x), uintptr(y), srcCopy); ok == 0 {
+			return fmt.Errorf("BitBlt: %v", e)
 		}
 		procGdiFlush.Call()
 		t1 := nowUs()
@@ -208,8 +203,14 @@ func (c *osCapture) run(x, y, w, h int) error {
 		}
 		prev = append(prev[:0], pix...)
 		f := flashFrame{TsUs: t0, W: dw, H: dh, RGB: make([]byte, dw*dh*3)}
-		for i, j := 0, 0; i+3 < len(pix); i, j = i+4, j+3 {
-			f.RGB[j], f.RGB[j+1], f.RGB[j+2] = pix[i+2], pix[i+1], pix[i] // BGRA -> RGB
+		j := 0
+		for yy := 0; yy < dh; yy++ {
+			row := pix[(2*yy)*w*4:]
+			for xx := 0; xx < dw; xx++ {
+				i := 2 * xx * 4
+				f.RGB[j], f.RGB[j+1], f.RGB[j+2] = row[i+2], row[i+1], row[i] // BGRA -> RGB
+				j += 3
+			}
 		}
 		c.frames = append(c.frames, f)
 		c.stats.Kept++

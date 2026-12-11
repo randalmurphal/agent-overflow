@@ -284,4 +284,10 @@ func (c *cdpClient) stopTrace(ctx context.Context) (cdpTrace, error) {
 	return out, nil
 }
 
+func (c *cdpClient) broken() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.readErr != nil
+}
+
 func (c *cdpClient) close() { _ = c.conn.Close(websocket.StatusNormalClosure, "") }
