@@ -61,6 +61,22 @@ const (
 	ClaudeProjectsTranscript ResumeTranscript = "claude_projects"
 )
 
+// ThreadHome is the provider home tree a thread of the provider keeps its
+// session files in, when its threads have a provider home of their own.
+type ThreadHome string
+
+const (
+	// NoThreadHome: the provider's threads have no provider home of their
+	// own (agy is single-account and keeps its data in the main home).
+	NoThreadHome ThreadHome = ""
+	// ClaudeThreadHome: the thread's files live under the Claude tree of
+	// its provider home.
+	ClaudeThreadHome ThreadHome = "claude"
+	// CodexThreadHome: the thread's files live under the Codex tree of its
+	// provider home.
+	CodexThreadHome ThreadHome = "codex"
+)
+
 // AccountMode describes how AO manages provider accounts and credentials.
 type AccountMode string
 
@@ -115,6 +131,9 @@ type Capabilities struct {
 	// ResumeTranscript says how a start can tell, before it stops anything,
 	// that the provider no longer has the session it resumes.
 	ResumeTranscript ResumeTranscript
+	// ThreadHome says whether the provider's threads have a provider home
+	// of their own, and which tree of it holds their files.
+	ThreadHome ThreadHome
 	// UsageFamily normalizes dependent provider surfaces (like claude-tui) to
 	// their parent billing/usage family.
 	UsageFamily ProviderKind
@@ -224,6 +243,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			BackgroundTerminalCleaner:  CodexBackgroundTerminalCleaner,
 			ImageIngestion:             PathImageIngestion,
 			EnforcesRuntimeMode:        true,
+			ThreadHome:                 CodexThreadHome,
 			UsageFamily:                Codex,
 			StandardContextWindow:      CodexStandardContextWindow,
 			ExtendedContextWindow:      CodexExtendedContextWindow,
@@ -248,6 +268,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ModelCatalog:               ClaudeProbeEnrichedCatalog,
 			ImageIngestion:             PathImageIngestion,
 			ResumeTranscript:           ClaudeProjectsTranscript,
+			ThreadHome:                 ClaudeThreadHome,
 			UsageFamily:                Claude,
 			StandardContextWindow:      ClaudeStandardContextWindow,
 			ExtendedContextWindow:      ClaudeExtendedContextWindow,
@@ -264,6 +285,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			ModelCatalog:                     ClaudeProbeEnrichedCatalog,
 			EnforcesRuntimeMode:              true,
 			ResumeTranscript:                 ClaudeProjectsTranscript,
+			ThreadHome:                       ClaudeThreadHome,
 			UsageFamily:                      Claude,
 			StandardContextWindow:            ClaudeStandardContextWindow,
 			ExtendedContextWindow:            ClaudeExtendedContextWindow,

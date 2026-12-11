@@ -777,9 +777,11 @@ type MCPStartupUpdateHandler func(update MCPStartupUpdate)
 // Config for creating a Codex session.
 type Config struct {
 	Binary string // default: "codex"
-	// Home is the provider home the session runs under. Required: NewSession
-	// and every Conn open refuse the zero value (provider.ErrNoHome), and a
-	// Conn opens only sessions of its own home.
+	// Home is the provider home Agent Overflow reads and writes this
+	// session's files under. The app-server still inherits its own home
+	// from the environment (provider.Home). Required: NewSession and every
+	// Conn open refuse the zero value (provider.ErrNoHome), and a Conn opens
+	// only sessions of its own home.
 	Home           provider.Home
 	Model          string
 	WorkDir        string

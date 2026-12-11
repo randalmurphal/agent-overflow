@@ -238,7 +238,7 @@ func (a *App) promptOverrideGitFacts(workDir string, needBlock bool) (isRepo, bl
 // placeholder renders empty there rather than pointing a Codex session at
 // a Claude path.
 //
-// The home is the thread's provider home (App.threadAccount), the one its
+// The home is the thread's provider home (App.threadHome), the one its
 // session runs under: the headless spawn clears CLAUDE_CONFIG_DIR outright
 // and both Claude providers refuse it from a user's custom environment
 // (internal/provider/envtable.go), so `.claude` under that home is where the

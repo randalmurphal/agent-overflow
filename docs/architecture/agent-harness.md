@@ -77,7 +77,7 @@ Boot performs, in order (`prepareHarness`):
    trees. What it does NOT change is where the BACKEND resolves provider
    state: every `~/.claude` / `~/.codex` path the backend builds goes
    through `App.canonicalHome()`, directly or through a thread's
-   `App.threadAccount()`, which returns `App.credentialHomeOverride`
+   `App.threadHome()`, which resolve to `App.credentialHomeOverride`
    (always `<dataRoot>/home`) in both modes. That covers the credential
    surface (account slots, canonical credential, orphan prune), the
    session-import scan, the MCP config
@@ -88,10 +88,11 @@ Boot performs, in order (`prepareHarness`):
    provider state from inside the backend.
    `AppLayerResolvesProviderHomesThroughOneSeam`
    (`internal/treecheck/provider_home_seam_test.go`) is what keeps that
-   true: it fails on a bare `os.UserHomeDir()` in `app_*.go`,
-   `internal/provider/`, the provider config adapters or
-   `internal/mcpapp` outside a reasoned allowlist, and on a use of
-   `canonicalHome` from an `app_*.go` file it does not list.
+   true: it counts each `os.UserHomeDir`, read of a home environment
+   variable, `App.canonicalHome` and `provider.CanonicalHome` reference in
+   production code by file, function and kind, fails on one its reasoned
+   list does not hold, and refuses a production import of
+   `internal/provider/providertest`.
 3. **Single-instance lock.** An OS-held advisory lock on
    `<dataDir>/harness.lock` (`flock` on unix, `LockFileEx` on Windows),
    taken before ANY write into the root and held for the process's

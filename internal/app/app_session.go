@@ -234,11 +234,14 @@ func (a *App) startSessionNow(threadID string) error {
 	// of its own. No-op for every other thread. See
 	// app_session_import_branch.go.
 	t = a.materializeImportedClaudeBranch(t)
-	// The one resolution of the account and home this session runs on;
-	// everything below takes them from here.
-	account, err := a.threadAccount(t.ID)
-	if err != nil {
-		return fmt.Errorf("start session: %w", err)
+	// The one resolution of the provider home this session runs in;
+	// everything below takes it from here. A provider without thread homes
+	// gets none.
+	var home provider.Home
+	if providerHasThreadHome(t.Provider) {
+		if home, err = a.threadHome(t.ID, t.Provider); err != nil {
+			return fmt.Errorf("start session: %w", err)
+		}
 	}
 
 	sessionToken := uuid.NewString()
@@ -263,7 +266,7 @@ func (a *App) startSessionNow(threadID string) error {
 	// below so the directory we create and the prompt we rendered come from
 	// the same settings snapshot — a save landing mid-spawn cannot make them
 	// disagree.
-	promptOverride, err := a.applySettingsOwnedAxes(t, account.Home, &opts)
+	promptOverride, err := a.applySettingsOwnedAxes(t, home, &opts)
 	if err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
@@ -276,7 +279,7 @@ func (a *App) startSessionNow(threadID string) error {
 	withoutNativeSubagents(&opts, t.Provider, place)
 	// Before anything is torn down: an assistant whose transcript the
 	// provider cleaned up continues in a new thread instead.
-	if err := a.requireAssistantSession(t, account.Home, opts); err != nil {
+	if err := a.requireAssistantSession(t, home, opts); err != nil {
 		return fmt.Errorf("start session: %w", err)
 	}
 	if err := a.stopExistingSessionLocked(threadID); err != nil {
@@ -292,7 +295,7 @@ func (a *App) startSessionNow(threadID string) error {
 	// because the prior process is fully stopped and nothing else writes
 	// the file.
 	if !opts.ForkSession {
-		a.settleClaudeTranscriptForWorkspace(t, account.Home)
+		a.settleClaudeTranscriptForWorkspace(t, home)
 	}
 
 	// An ordinary Claude resume passes no cursor: the CLI picks its own
@@ -307,7 +310,7 @@ func (a *App) startSessionNow(threadID string) error {
 	// source streamed since the fork. An unpinned fork (idle source at
 	// fork time) keeps the CLI's own tail cut.
 	if t.Provider == string(provider.Claude) && opts.ForkSession && t.PendingForkResumeAt != "" {
-		cursor, err := resolveClaudeForkResumeAt(claudeProjectsDir(account.Home), opts.Resume, opts.WorkDir, t.PendingForkResumeAt)
+		cursor, err := resolveClaudeForkResumeAt(claudeProjectsDir(home), opts.Resume, opts.WorkDir, t.PendingForkResumeAt)
 		if err != nil {
 			return fmt.Errorf("start session: resolve fork resume cursor: %w", err)
 		}
@@ -393,7 +396,7 @@ func (a *App) startSessionNow(threadID string) error {
 	// The one side effect a rendered system-prompt override carries. Gated
 	// on the resolution above (which already knows whether the override won
 	// the prompt) and never fatal to the spawn.
-	a.ensureClaudeMemoryDir(t, account.Home, opts.WorkDir, promptOverride)
+	a.ensureClaudeMemoryDir(t, home, opts.WorkDir, promptOverride)
 
 	// Retire runtime state owned by the prior Codex app-server before a new
 	// subprocess can replay or emit lifecycle events. Child ownership stays
@@ -419,7 +422,7 @@ func (a *App) startSessionNow(threadID string) error {
 	if a.lifeCtx().Err() != nil {
 		return ErrShuttingDown
 	}
-	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, account, opts, browserServers, agent, mem, place, onEvent)
+	newSess, err := a.spawnProviderSession(threadID, sessionToken, t, home, opts, browserServers, agent, mem, place, onEvent)
 	if err != nil {
 		if (codex.IsThreadNotFound(err) || acp.IsSessionNotFound(err)) && agent.Block != "" {
 			// An assistant's provider session the runtime no longer has.
@@ -648,7 +651,7 @@ func (a *App) sessionProcessEnv(providerName string) provider.EnvInput {
 func (a *App) spawnProviderSession(
 	threadID, sessionToken string,
 	t store.Thread,
-	account threadAccount,
+	home provider.Home,
 	opts provider.SessionOptions,
 	mcpServers map[string]any,
 	agent standingAgentSession,
@@ -679,7 +682,7 @@ func (a *App) spawnProviderSession(
 	switch t.Provider {
 	case string(provider.Claude):
 		cfg := claude.ConfigFromOptions(opts)
-		cfg.Home = account.Home
+		cfg.Home = home
 		if len(workflowSchema) > 0 {
 			cfg.OutputSchema = string(workflowSchema)
 		}
@@ -715,7 +718,7 @@ func (a *App) spawnProviderSession(
 		}
 		cfg.AccessDirs = mem.Dirs
 		applyClaudeSessionAxes(&cfg, appSettings.ClaudeSessionAxesForProvider(t.Provider))
-		cfg.Retention = a.claudeRetentionIn(account.Home, cfg.WorkDir)
+		cfg.Retention = a.claudeRetentionIn(home, cfg.WorkDir)
 		// The peer-visible name rides the Config rather than the options
 		// bundle on purpose: it is live-changeable through `/rename`, so
 		// letting the reconciler see it would queue a restart every time a
@@ -746,7 +749,7 @@ func (a *App) spawnProviderSession(
 
 	case string(provider.Codex):
 		cfg := codex.ConfigFromOptions(opts)
-		cfg.Home = account.Home
+		cfg.Home = home
 		cfg.Binary = a.providerBinaryPath(t.Provider)
 		cfg.Env = a.sessionProcessEnv(t.Provider)
 		cfg.EventLogger = a.logger
@@ -903,7 +906,7 @@ func (a *App) spawnProviderSession(
 		}, nil
 
 	case string(provider.ClaudeTUI):
-		cfg, err := a.claudeTUISessionConfig(threadID, account.Home, opts, prompts.claudeAppend, mcpServers, mem)
+		cfg, err := a.claudeTUISessionConfig(threadID, home, opts, prompts.claudeAppend, mcpServers, mem)
 		if err != nil {
 			return session{}, err
 		}

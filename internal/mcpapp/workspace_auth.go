@@ -205,7 +205,7 @@ func (a *Service) finishWorkspaceMCPAuth(
 }
 
 // claudeWorkspaceAuthConfig is the process a Claude MCP sign-in runs in,
-// under home.
+// carrying home.
 func (a *Service) claudeWorkspaceAuthConfig(home provider.Home, workspacePath string) claude.Config {
 	return claude.Config{
 		Binary:      a.providerBinaryPath(string(provider.Claude)),

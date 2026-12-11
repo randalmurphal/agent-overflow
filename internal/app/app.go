@@ -1204,6 +1204,10 @@ type App struct {
 	// point the credential surface at the developer's real ~/.claude /
 	// ~/.codex. Set once before Start; never mutated afterwards.
 	credentialHomeOverride string
+	// homeBase is the working directory a relative provider home resolves
+	// against: the one canonicalHome first found, so every later resolution
+	// names the same directory.
+	homeBase homeBase
 	// backgroundFetchDisabled suppresses the background `git fetch`
 	// cadence entirely. Harness mode sets it: e2e runs must be
 	// deterministic and offline, and the harness's fixture repositories

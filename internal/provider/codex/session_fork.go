@@ -84,8 +84,10 @@ type rpcCaller func(ctx context.Context, method string, params any) (json.RawMes
 type ForkSpec struct {
 	// Binary is the codex CLI path. Empty falls back to "codex" on PATH.
 	Binary string
-	// Home is the provider home the app-server runs under. Required:
-	// ForkThread refuses the zero value (provider.ErrNoHome).
+	// Home is the provider home Agent Overflow reads and writes the fork's
+	// files under. The app-server still inherits its own home from the
+	// environment (provider.Home). Required: ForkThread refuses the zero
+	// value (provider.ErrNoHome).
 	Home provider.Home
 	// Reaper ends the process if the backend dies first. Required.
 	Reaper procutil.Reaper

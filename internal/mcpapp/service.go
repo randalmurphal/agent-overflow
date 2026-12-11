@@ -77,7 +77,7 @@ type Deps struct {
 	Logger               *logging.Logger
 	// MainHome is the main provider home: its settings files hold the MCP
 	// servers this service reads and writes, and its MCP sign-in processes
-	// run under it.
+	// carry it (claude.Config.Home).
 	MainHome             func() (provider.Home, error)
 	ClaudeConfig         *claudeconfig.Store
 	CodexConfig          *codexconfig.Store
@@ -170,12 +170,21 @@ func (a *Service) sessionProcessEnv(providerName string) provider.EnvInput {
 	return a.deps.SessionProcessEnv(providerName)
 }
 
-// mainHome is the main provider home (Deps.MainHome).
+// mainHome is the main provider home (Deps.MainHome). A missing resolver
+// and a resolver that answers with no home are both refused before any path
+// is built from it.
 func (a *Service) mainHome() (provider.Home, error) {
 	if a.deps.MainHome == nil {
 		return provider.Home{}, provider.ErrNoHome
 	}
-	return a.deps.MainHome()
+	home, err := a.deps.MainHome()
+	if err != nil {
+		return provider.Home{}, err
+	}
+	if err := home.Require(); err != nil {
+		return provider.Home{}, err
+	}
+	return home, nil
 }
 
 // claudeRetention is the zero Retention, which refuses the launch, when the
