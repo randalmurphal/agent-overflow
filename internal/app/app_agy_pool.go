@@ -35,6 +35,7 @@ func agyPoolKey(
 	home agy.Home,
 	env provider.EnvInput,
 	isolateThreadID string,
+	readOnly bool,
 ) string {
 	h := sha256.New()
 	writePart := func(label, val string) {
@@ -53,6 +54,11 @@ func agyPoolKey(
 	if isolateThreadID != "" {
 		writePart("thread", isolateThreadID)
 	}
+	// A read-only process runs the read-only gate for every session on it
+	// (app_agy_read_only.go), so no other session shares it.
+	if readOnly {
+		writePart("access", string(provider.RuntimeReadOnly))
+	}
 	writePart("env", env.Fingerprint())
 	return fmt.Sprintf("agy|%s|%s", strings.TrimSpace(binary), hex.EncodeToString(h.Sum(nil)[:16]))
 }
@@ -60,7 +66,9 @@ func agyPoolKey(
 // acquireAgyConn returns a shared *acp.Conn for this thread's pool key,
 // dialing `agy acp` on first acquire. The canonical home is decided first,
 // with ctx, and is part of the key. In isolated harness boots, each thread
-// gets its own pool key to preserve single-engine mock isolation.
+// gets its own pool key to preserve single-engine mock isolation. A
+// read-only session gets a read-only process, which starts in its own gate
+// folder and registers the read-only gate before any session uses it.
 func (a *App) acquireAgyConn(
 	ctx context.Context,
 	threadID string,
@@ -68,6 +76,7 @@ func (a *App) acquireAgyConn(
 	workDir string,
 	env provider.EnvInput,
 	accountSelection *providerAccountSelection,
+	readOnly bool,
 ) (*acp.Conn, func(), string, error) {
 	identity, _ := a.resolveProviderBinaryIdentity(string(provider.Agy))
 	var selection providerAccountSelection
@@ -89,7 +98,7 @@ func (a *App) acquireAgyConn(
 	if err != nil {
 		return nil, nil, "", err
 	}
-	key := agyPoolKey(resolvedBinary, identity, selection.AccountID, selection.Generation, home, env, isolateThreadID)
+	key := agyPoolKey(resolvedBinary, identity, selection.AccountID, selection.Generation, home, env, isolateThreadID, readOnly)
 
 	rawConn, release, err := a.sessionManager().runtime.Connections().Acquire(
 		ctx,
@@ -100,16 +109,35 @@ func (a *App) acquireAgyConn(
 			if err != nil {
 				return nil, err
 			}
-			return acp.Dial(dialCtx, acp.ConnConfig{
+			dir, gate := connWorkDir, ""
+			if readOnly {
+				if gate, err = a.prepareAgyReadOnlyGate(); err != nil {
+					return nil, err
+				}
+				dir = gate
+			}
+			conn, err := acp.Dial(dialCtx, acp.ConnConfig{
 				Binary:       resolvedBinary,
 				Args:         launch.ACPArgs(),
-				WorkDir:      connWorkDir,
+				WorkDir:      dir,
 				Env:          launch.Env,
 				EventLogger:  a.logger,
 				Reaper:       a.groupReaper("agy session"),
 				ThreadID:     "agy-conn",
 				ProviderName: string(provider.Agy),
 			})
+			if err != nil {
+				if gate != "" {
+					err = errors.Join(err, agy.RemoveReadOnlyGate(gate))
+				}
+				return nil, err
+			}
+			if gate != "" {
+				if err := a.registerAgyReadOnlyGate(dialCtx, conn, gate); err != nil {
+					return nil, errors.Join(err, conn.Close(), agy.RemoveReadOnlyGate(gate))
+				}
+			}
+			return conn, nil
 		},
 	)
 	if err != nil {
@@ -138,7 +166,7 @@ func (a *App) borrowAgyConnForCurrentAccount(binary string, home agy.Home) (*acp
 	selection := a.captureProviderAccountSelection(string(provider.Agy))
 	// acquireAgyConn keys live pooled connections with sessionProcessEnv(agy).
 	sessionEnv := a.sessionProcessEnv(string(provider.Agy))
-	wantKey := agyPoolKey(resolvedBinary, identity, selection.AccountID, selection.Generation, home, sessionEnv, "")
+	wantKey := agyPoolKey(resolvedBinary, identity, selection.AccountID, selection.Generation, home, sessionEnv, "", false)
 	conn, release, ok := a.sessionRuntime.Connections().Borrow(wantKey)
 	if !ok {
 		return nil, nil

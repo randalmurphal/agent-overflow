@@ -265,6 +265,13 @@ const (
 	// the mode as its base. Meta is PermissionModeChangeMeta. The app
 	// follows it onto the thread's runtime mode (app_claude_permission_mode.go).
 	EventPermissionModeChanged EventKind = "permission_mode_changed"
+
+	// EventAccessBreach reports a tool call the session's access policy
+	// refuses that ended without the provider's own guard refusing it: the
+	// guard did not stop it (an agy hook that crashed or
+	// timed out). Meta is AccessBreachMeta. The app reports it on the thread,
+	// stops the session and keeps the provider process from new sessions.
+	EventAccessBreach EventKind = "access_breach"
 )
 
 // AllEventKinds is the canonical list of EventKind values. Triage and the
@@ -325,6 +332,7 @@ var AllEventKinds = []EventKind{
 	EventProposedPlan,
 	EventWorkspaceChanged,
 	EventPermissionModeChanged,
+	EventAccessBreach,
 }
 
 // ProviderEvent is the normalized event emitted by both provider protocols.
@@ -982,3 +990,15 @@ const MetaUserContentBlockDigestKey = "content_block_digest"
 // so this record is the confirmation that does not depend on the message
 // text (claude-wire.md §Outbound user message).
 const MetaUserTextTranscriptRecordedKey = "transcript_recorded"
+
+// AccessBreachMeta is the meta of an EventAccessBreach: the tool the provider
+// named, what its input said it acts on ("" when it names nothing), the
+// status the call ended with, and whether that status says it ran
+// (completed) or leaves it possible (failed or cancelled without the
+// guard's denial).
+type AccessBreachMeta struct {
+	Tool      string `json:"tool"`
+	Target    string `json:"target,omitempty"`
+	Status    string `json:"status"`
+	Confirmed bool   `json:"confirmed"`
+}

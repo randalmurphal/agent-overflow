@@ -913,6 +913,7 @@ func (a *App) spawnProviderSession(
 	case string(provider.Agy):
 		binary := a.providerBinaryPath(t.Provider)
 		env := a.sessionProcessEnv(t.Provider)
+		readOnly := readOnlyAgySession(t.Provider, opts.RuntimeMode)
 		conn, releaseConn, poolKey, err := a.acquireAgyConn(
 			a.lifeCtx(),
 			threadID,
@@ -920,6 +921,7 @@ func (a *App) spawnProviderSession(
 			opts.WorkDir,
 			env,
 			&accountSelection,
+			readOnly,
 		)
 		if err != nil {
 			return session{}, err
@@ -937,6 +939,13 @@ func (a *App) spawnProviderSession(
 			DisabledTools:         opts.DisabledTools,
 			MCPServers:            agy.TranslateMCPServers(mcpServers),
 			Flavor:                agy.NewFlavor(a.agyAppDataDir()),
+		}
+		if readOnly {
+			sessCfg.Flavor.(*agy.Flavor).ReadOnlyGate = true
+			sessCfg.AccessGuard = acp.AccessGuard{
+				Refuses: func(name string) bool { return !agy.ReadOnlyVerdictFor(name).Allow },
+				Denied:  agy.ReadOnlyGateDenied,
+			}
 		}
 		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, releaseConn)
 		if err != nil {

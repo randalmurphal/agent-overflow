@@ -45,9 +45,10 @@ func TestReadonlyToolsAttachOnlyToReadOnlyAgySessions(t *testing.T) {
 }
 
 // The full path through a live agy session: a read-only start carries the
-// server and its tools answer; leaving read-only refuses them at once and
-// asks for the restart that drops the server; coming back asks for the one
-// that restores it; a round trip without a restart needs none.
+// server and its tools answer; leaving read-only asks for the restart that
+// drops the server and leaves the session read-only until then, because it
+// runs on a read-only agy process; coming back asks for the restart that
+// restores it; a round trip without a restart needs none.
 func TestReadonlyToolsFollowAnAgySessionsRuntimeMode(t *testing.T) {
 	t.Parallel()
 	app, _ := setupE2EApp(t)
@@ -93,18 +94,16 @@ func TestReadonlyToolsFollowAnAgySessionsRuntimeMode(t *testing.T) {
 		t.Fatalf("grep reply: %q", text)
 	}
 
-	// Leaving read-only: the mode applies live, the tools refuse at once,
-	// and the reconciler is told to restart.
+	// Leaving read-only: nothing applies live, the session stays read-only
+	// with its tools, and the reconciler is told to restart.
 	setMode(provider.RuntimeAuto)
 	if app.liveApplySessionConfig(thread.ID, false) {
 		t.Fatal("leaving read-only did not ask for a restart")
 	}
-	if sess, _ := app.sessionManager().get(thread.ID); sess.Token != token || sess.LaunchOptions.RuntimeMode != provider.RuntimeAuto {
-		t.Fatalf("mode not applied live: token %q mode %q", sess.Token, sess.LaunchOptions.RuntimeMode)
+	if sess, _ := app.sessionManager().get(thread.ID); sess.Token != token || sess.LaunchOptions.RuntimeMode != provider.RuntimeReadOnly {
+		t.Fatalf("leaving read-only changed the live session: token %q mode %q", sess.Token, sess.LaunchOptions.RuntimeMode)
 	}
-	if text := readonlyCall(t, url, true); !strings.Contains(text, "readonly_session_inactive") {
-		t.Fatalf("call after leaving read-only: %q", text)
-	}
+	readonlyCall(t, url, false)
 	// A round trip back to read-only before the restart needs none.
 	setMode(provider.RuntimeReadOnly)
 	if !app.liveApplySessionConfig(thread.ID, false) {

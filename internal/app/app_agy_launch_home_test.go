@@ -235,7 +235,7 @@ func TestAnAgyPoolKeyNamesTheServersHome(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		key := agyPoolKey("agy", providerBinaryIdentity{}, "account", 1, home, provider.EnvInput{}, "")
+		key := agyPoolKey("agy", providerBinaryIdentity{}, "account", 1, home, provider.EnvInput{}, "", false)
 		if other, taken := keys[key]; taken {
 			t.Fatalf("servers on the %s and %s homes share a key", name, other)
 		}
@@ -268,7 +268,7 @@ func TestAnAgyBorrowReleasesAConnectionThatIsNotACP(t *testing.T) {
 	}
 	identity, _ := app.resolveProviderBinaryIdentity(string(provider.Agy))
 	selection := app.captureProviderAccountSelection(string(provider.Agy))
-	key := agyPoolKey(agy.ResolveBinary(binary), identity, selection.AccountID, selection.Generation, home, app.sessionProcessEnv(string(provider.Agy)), "")
+	key := agyPoolKey(agy.ResolveBinary(binary), identity, selection.AccountID, selection.Generation, home, app.sessionProcessEnv(string(provider.Agy)), "", false)
 	fake := &notACPConn{closed: make(chan struct{})}
 	_, release, err := app.sessionManager().runtime.Connections().Acquire(ctx, key, 50*time.Millisecond, func(context.Context) (provider.Connection, error) {
 		return fake, nil

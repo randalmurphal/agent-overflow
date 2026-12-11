@@ -45,6 +45,11 @@ func (a *App) applyRuntimeModeLocked(threadID string, mode provider.RuntimeMode)
 	if previous == mode {
 		return nil
 	}
+	// Before the row changes: a send after this returns must not reach an
+	// agy session that is not read-only.
+	if err := a.stopAgySessionForReadOnly(threadID, mode); err != nil {
+		return err
+	}
 
 	if err := a.store.UpdateRuntimeMode(threadID, string(mode)); err != nil {
 		return err

@@ -28,6 +28,10 @@ type Flavor struct {
 	// step_type=17 error detection, pending high-priority wake checks, and
 	// out-of-band subagent transcript tracking.
 	AppDataDir string
+	// ReadOnlyGate is set for a session on a read-only process, whose gate
+	// decides every call (readonly_gate.go): its permission requests get the
+	// gate's verdict too.
+	ReadOnlyGate bool
 
 	subagentMu            sync.Mutex
 	subagentNextClaimID   uint64
@@ -901,6 +905,9 @@ func (f *Flavor) ClassifyPermission(threadID, turnID, requestID string, req acp.
 		if optionID, ok := selectAllowOption(req.Options, !readOnly); ok {
 			return acp.PermissionClassification{Action: acp.PermissionAutoAllow, OptionID: optionID}
 		}
+	}
+	if readOnly && f.ReadOnlyGate {
+		return classifyReadOnlyPermission(req)
 	}
 	effectivePolicy := policy
 	if effectivePolicy == acp.PolicyAutoAcceptEdits && hasAgySecurityWarning(req.Options) {

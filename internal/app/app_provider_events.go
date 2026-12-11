@@ -93,6 +93,11 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			}
 		}
 
+		// A call the read-only policy refuses ended without the guard's refusal.
+		if evt.Kind == provider.EventAccessBreach {
+			a.handleAccessBreach(threadID, sessionToken, evt)
+		}
+
 		// Antigravity can write a plan artifact (ArtifactMetadata.RequestFeedback=true)
 		// while the thread is still in chat ("Build") mode without emitting an ACP
 		// current_mode_update. Follow onto plan mode after triage persists the plan.

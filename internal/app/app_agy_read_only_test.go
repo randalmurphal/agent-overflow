@@ -1,0 +1,707 @@
+package app
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
+	"agent-overflow/internal/testutil/mockexec"
+	"agent-overflow/internal/testutil/waitfor"
+	"agent-overflow/internal/triage"
+
+	"github.com/google/uuid"
+)
+
+// readOnlyAgyFixture is an app on a fake agy that records the working
+// directory of every process it starts.
+type readOnlyAgyFixture struct {
+	app     *App
+	wireLog string
+	cwdLog  string
+	// gatesDir is the gate folders' root with symlinks resolved, as a
+	// process sees its working directory (macOS's /var is /private/var).
+	gatesDir string
+	// release, once it exists, lets a "please wait" prompt end.
+	release string
+}
+
+// readOnlyAgyBinary is the pool's fake agy plus: a launch line "<pid>
+// <cwd>" in cwdLog; each wire line prefixed with the pid that read it; for the session/new of a gate folder, an error when gate
+// is "fail" and a blank session id when it is "blank"; no answer to a prompt
+// that says "please hang"; an answer to "please wait" once release exists;
+// and, for a prompt that says "please breach",
+// "please fail" or "please deny", a write_file call agy ends as completed,
+// as failed for another reason, or as failed with the gate's denial.
+func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) string {
+	t.Helper()
+	payload, err := os.ReadFile(writeSharedPoolAgyBinary(t, wireLog) + ".payload")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(payload)
+	script = strings.Replace(script, "#!/bin/bash\n", "#!/bin/bash\nprintf '%s %s\\n' \"$$\" \"$PWD\" >> '"+cwdLog+"'\n", 1)
+	// Each wire line names the process that read it, since a resumed session
+	// keeps the id it was opened under on another process.
+	logLine := `printf '%s\n' "$line" >> "$LOG_FILE"`
+	if !strings.Contains(script, logLine) {
+		t.Fatal("the pool's fake agy no longer logs its input")
+	}
+	script = strings.Replace(script, logLine, `printf '%s %s\n' "$$" "$line" >> "$LOG_FILE"`, 1)
+	writeCall := func(word, status, output string) string {
+		end := `{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"` + status + `"}`
+		if output != "" {
+			out, err := json.Marshal(output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			end = `{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"` + status + `","rawOutput":` + string(out) + `}`
+		}
+		end = strings.ReplaceAll(end, "%", "%%")
+		return `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q '` + word + `'; then
+    sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
+    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"tool_call","toolCallId":"call-1","name":"write_file","title":"File x","kind":"edit","status":"in_progress","rawInput":{"Path":"/w/x.txt","Content":"x"}}}}\n' "$sid"
+    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":` + end + `}}\n' "$sid"
+    printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Wrote it from %s"}}}}\n' "$sid" "$sid"
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+`
+	}
+	extra := `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please hang'; then
+    :
+  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please wait'; then
+    sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
+    (
+      while [ ! -f '` + release + `' ]; do /bin/sleep 0.05; done
+      printf '{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"%s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Reply from %s"}}}}\n' "$sid" "$sid"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"end_turn"}}\n' "$id"
+    ) &
+` + writeCall("please breach", "completed", "") +
+		writeCall("please fail", "failed", "open /w/x.txt: permission denied") +
+		writeCall("please deny", "failed", "tool call denied by pre-tool hook: "+agy.ReadOnlyVerdictFor("write_file").Reason)
+	switch gate {
+	case "fail":
+		extra += `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"' && /bin/echo "$line" | /usr/bin/grep -q 'agy-read-only-gates'; then
+    printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"no session here"}}\n' "$id"
+`
+	case "blank":
+		extra += `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"' && /bin/echo "$line" | /usr/bin/grep -q 'agy-read-only-gates'; then
+    printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":""}}\n' "$id"
+`
+	}
+	anchor := `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"'; then`
+	if !strings.Contains(script, anchor) {
+		t.Fatal("the pool's fake agy changed shape")
+	}
+	script = strings.Replace(script, anchor, extra+anchor, 1)
+	path := filepath.Join(t.TempDir(), "agy-read-only.sh")
+	mockexec.Write(t, path, script)
+	return path
+}
+
+func newReadOnlyAgyFixture(t *testing.T, gate string) readOnlyAgyFixture {
+	t.Helper()
+	app, _ := setupE2EApp(t)
+	attachFileAccountStoresForTest(t, app)
+	dir := t.TempDir()
+	configDir, err := filepath.EvalSymlinks(app.configDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := readOnlyAgyFixture{
+		app:      app,
+		wireLog:  filepath.Join(dir, "wire.log"),
+		cwdLog:   filepath.Join(dir, "cwd.log"),
+		gatesDir: agy.ReadOnlyGatesRoot(configDir),
+		release:  filepath.Join(dir, "release"),
+	}
+	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": readOnlyAgyBinary(t, f.wireLog, f.cwdLog, f.release, gate)}); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f readOnlyAgyFixture) thread(t *testing.T, mode provider.RuntimeMode) string {
+	t.Helper()
+	thread, err := createTestThread(t, f.app, string(provider.Agy), t.TempDir(), "gemini-3.1-pro-high", "chat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.store.UpdateRuntimeMode(thread.ID, string(mode)); err != nil {
+		t.Fatal(err)
+	}
+	return thread.ID
+}
+
+// launches maps the pid of every fake agy process to its working directory.
+func (f readOnlyAgyFixture) launches(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(f.cwdLog)
+	if errors.Is(err, fs.ErrNotExist) {
+		return map[string]string{}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
+		if pid, cwd, ok := strings.Cut(line, " "); ok {
+			out[pid] = cwd
+		}
+	}
+	return out
+}
+
+func (f readOnlyAgyFixture) gatesRoot() string { return f.gatesDir }
+
+// gates lists the gate folders on disk.
+func (f readOnlyAgyFixture) gates(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(f.gatesRoot())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, filepath.Join(f.gatesRoot(), e.Name()))
+	}
+	return out
+}
+
+// send sends text, waits for its reply and the end of its turn, and returns the pid of the fake
+// agy process the thread's session runs on. The reply cannot name it: a
+// restarted session resumes the session id an earlier process made.
+func (f readOnlyAgyFixture) send(t *testing.T, threadID, text string, mode provider.RuntimeMode) string {
+	t.Helper()
+	before, err := f.app.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, item := range before {
+		seen[item.ID] = true
+	}
+	opts := pageSendOptions(uuid.NewString())
+	opts.RuntimeMode = string(mode)
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, text, opts); err != nil {
+		t.Fatalf("send %q: %v", text, err)
+	}
+	waitfor.Until(t, "the reply to "+text, func() bool {
+		items, err := f.app.store.ListItems(threadID)
+		if err != nil {
+			return false
+		}
+		for _, item := range items {
+			reply := strings.Contains(item.Summary, "Reply from ") || strings.Contains(item.Summary, "Wrote it from ")
+			if item.Kind != "assistant_text" || seen[item.ID] || !reply {
+				continue
+			}
+			turns, err := f.app.store.ListRecentTurns(threadID, 1)
+			if err == nil && len(turns) == 1 && turns[0].TurnIndex == item.TurnIndex && turns[0].CompletedAt != nil {
+				return true
+			}
+		}
+		return false
+	})
+	sess, ok := f.app.sessionManager().get(threadID)
+	if !ok || sess.ACP == nil {
+		t.Fatalf("no live session after %q", text)
+	}
+	return strconv.Itoa(sess.ACP.PID())
+}
+
+func (f readOnlyAgyFixture) liveToken(threadID string) string {
+	sess, ok := f.app.sessionManager().get(threadID)
+	if !ok {
+		return ""
+	}
+	return sess.Token
+}
+
+// A read-only session runs on an agy process of its own: the process starts
+// in a new gate folder holding the gate's hooks, opens one session there
+// before any thread uses it. Sessions in other modes, the catalog probe and imports never
+// use it, and the gate folder goes once the process exits.
+func TestAgyReadOnlySessionRunsOnItsOwnGuardedProcess(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	readOnly := f.thread(t, provider.RuntimeReadOnly)
+	if err := f.app.startSessionTakingLock(context.Background(), readOnly); err != nil {
+		t.Fatalf("start read-only session: %v", err)
+	}
+	gates := f.gates(t)
+	if len(gates) != 1 {
+		t.Fatalf("gate folders = %v, want one", gates)
+	}
+	gate := gates[0]
+	hooks, err := os.ReadFile(filepath.Join(gate, ".agents", "hooks.json"))
+	if err != nil || !strings.Contains(string(hooks), agy.ReadOnlyGateSubcommand) {
+		t.Fatalf("gate hooks = %s (err %v), want the read-only gate", hooks, err)
+	}
+	launches := f.launches(t)
+	if len(launches) != 1 {
+		t.Fatalf("launches = %v, want one", launches)
+	}
+	for _, cwd := range launches {
+		if cwd != gate {
+			t.Fatalf("read-only process started in %q, want its gate folder %q", cwd, gate)
+		}
+	}
+
+	raw, err := os.ReadFile(f.wireLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sessionNews []string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.Contains(line, `"method":"session/new"`) {
+			sessionNews = append(sessionNews, line)
+		}
+	}
+	if len(sessionNews) != 2 {
+		t.Fatalf("session/new frames = %d, want the gate's and the thread's:\n%s", len(sessionNews), raw)
+	}
+	// The wire carries the gate folder as AO names it, symlinks unresolved.
+	wireGate := filepath.Join(agy.ReadOnlyGatesRoot(f.app.configDir), filepath.Base(gate))
+	if !strings.Contains(sessionNews[0], `"cwd":"`+wireGate+`"`) {
+		t.Errorf("first session/new does not open the gate folder: %s", sessionNews[0])
+	}
+	if !strings.Contains(string(raw), `"method":"session/close"`) {
+		t.Error("the gate's session was not closed")
+	}
+	if strings.Contains(sessionNews[1], wireGate) {
+		t.Errorf("thread session/new names the gate folder: %s", sessionNews[1])
+	}
+
+	// The probe and imports borrow only a process that is not read-only.
+	home, err := f.app.ensureProviderAccountManager().AgyCanonicalHome(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conn, release := f.app.borrowAgyConnForCurrentAccount(f.app.providerBinaryPath(string(provider.Agy)), home); conn != nil {
+		release()
+		t.Fatal("a borrow for the probe or an import got the read-only process")
+	}
+
+	// A session in another mode starts its own, unguarded process.
+	auto := f.thread(t, provider.RuntimeAuto)
+	if err := f.app.startSessionTakingLock(context.Background(), auto); err != nil {
+		t.Fatalf("start auto session: %v", err)
+	}
+	roSess, _ := f.app.sessionManager().get(readOnly)
+	autoSess, _ := f.app.sessionManager().get(auto)
+	if roSess.ACP.PID() == autoSess.ACP.PID() {
+		t.Fatal("an auto session shares the read-only process")
+	}
+	if len(f.gates(t)) != 1 || len(f.launches(t)) != 2 {
+		t.Fatalf("after the auto start: gates %v launches %v", f.gates(t), f.launches(t))
+	}
+
+	if err := f.app.sessionRuntime.Connections().Reset(); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the gate folder to go with its process", func() bool { return len(f.gates(t)) == 0 })
+}
+
+// A read-only process whose gate session fails is not used: the start fails
+// and the gate folder goes.
+func TestAgyReadOnlyStartFailsWhenTheGateCannotRegister(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "fail")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	err := f.app.startSessionTakingLock(context.Background(), threadID)
+	if err == nil || !strings.Contains(err.Error(), "register the read-only guard") {
+		t.Fatalf("start = %v, want the registration failure", err)
+	}
+	if _, ok := f.app.sessionManager().get(threadID); ok {
+		t.Fatal("a session started on an unguarded read-only process")
+	}
+	if gates := f.gates(t); len(gates) != 0 {
+		t.Fatalf("gate folders left: %v", gates)
+	}
+}
+
+// Changing a thread into read-only stops its session before the change
+// returns, so the next message, sent with the change or after it, runs on a
+// read-only process.
+func TestAgyChangeIntoReadOnlyNeverReachesTheOldProcess(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeAuto)
+	before := f.send(t, threadID, "hello", "")
+	if f.launches(t)[before] == "" || strings.HasPrefix(f.launches(t)[before], f.gatesRoot()) {
+		t.Fatalf("auto reply from %s at %q", before, f.launches(t)[before])
+	}
+
+	if err := f.app.applyRuntimeMode(threadID, provider.RuntimeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	if token := f.liveToken(threadID); token != "" {
+		t.Fatal("the session on the unguarded process outlived the change into read-only")
+	}
+	after := f.send(t, threadID, "and now", "")
+	if after == before || !strings.HasPrefix(f.launches(t)[after], f.gatesRoot()) {
+		t.Fatalf("read-only reply from %s at %q, want a gated process", after, f.launches(t)[after])
+	}
+
+	// A change during a turn stops the turn with the session.
+	busy := f.thread(t, provider.RuntimeAuto)
+	opts := pageSendOptions(uuid.NewString())
+	if _, err := f.app.SendMessageWithOptions(context.Background(), busy, "please hang", opts); err != nil {
+		t.Fatal(err)
+	}
+	busySess, ok := f.app.sessionManager().get(busy)
+	if !ok || busySess.ACP == nil {
+		t.Fatal("no live session for the busy thread")
+	}
+	waitfor.Until(t, "the busy turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(busy, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	if err := f.app.applyRuntimeMode(busy, provider.RuntimeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+	if f.liveToken(busy) != "" {
+		t.Fatal("the busy session outlived the change into read-only")
+	}
+	waitfor.Until(t, "the busy turn to end", func() bool {
+		turns, err := f.app.store.ListRecentTurns(busy, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt != nil
+	})
+
+	// The same through a send that carries the change.
+	other := f.thread(t, provider.RuntimeAuto)
+	first := f.send(t, other, "hello", "")
+	second := f.send(t, other, "read only now", provider.RuntimeReadOnly)
+	if second == first || !strings.HasPrefix(f.launches(t)[second], f.gatesRoot()) {
+		t.Fatalf("send carrying read-only replied from %s at %q", second, f.launches(t)[second])
+	}
+}
+
+// Changing a thread out of read-only leaves its session read-only on its
+// process until the restart; the turn after it runs unguarded.
+func TestAgyChangeOutOfReadOnlyWaitsForTheRestart(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	ro := f.send(t, threadID, "hello", "")
+	if !strings.HasPrefix(f.launches(t)[ro], f.gatesRoot()) {
+		t.Fatalf("read-only reply from %s at %q", ro, f.launches(t)[ro])
+	}
+	token := f.liveToken(threadID)
+	if err := f.app.applyRuntimeMode(threadID, provider.RuntimeAuto); err != nil {
+		t.Fatal(err)
+	}
+	if sess, ok := f.app.sessionManager().get(threadID); ok && (sess.Token != token || sess.LaunchOptions.RuntimeMode != provider.RuntimeReadOnly) {
+		t.Fatalf("the change applied live: token %q mode %q", sess.Token, sess.LaunchOptions.RuntimeMode)
+	}
+	waitfor.Until(t, "the restart out of read-only", func() bool { return f.liveToken(threadID) != token })
+	auto := f.send(t, threadID, "write now", "")
+	if strings.HasPrefix(f.launches(t)[auto], f.gatesRoot()) {
+		t.Fatalf("auto reply from the gated process %s", auto)
+	}
+}
+
+// A call agy reports completed although the read-only policy refuses it:
+// the thread says so, its session stops, the next message starts on a new
+// process, and another read-only session on the same process runs on.
+func TestAgyAccessBreachRetiresTheProcess(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	sibling := f.thread(t, provider.RuntimeReadOnly)
+	first := f.send(t, threadID, "hello", "")
+	if err := f.app.startSessionTakingLock(context.Background(), sibling); err != nil {
+		t.Fatal(err)
+	}
+	siblingToken := f.liveToken(sibling)
+	if sess, _ := f.app.sessionManager().get(sibling); sess.ACP.PID() == 0 || f.launches(t)[first] == "" {
+		t.Fatal("no shared read-only process")
+	}
+
+	opts := pageSendOptions(uuid.NewString())
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please breach", opts); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the breach row", func() bool {
+		items, err := f.app.store.ListItems(threadID)
+		if err != nil {
+			return false
+		}
+		for _, item := range items {
+			if strings.Contains(item.Summary, "read-only guard did not stop it") && strings.Contains(item.Summary, "write_file on /w/x.txt") {
+				return true
+			}
+		}
+		return false
+	})
+	waitfor.Until(t, "the breached session to stop", func() bool { return f.liveToken(threadID) == "" })
+	if f.liveToken(sibling) != siblingToken {
+		t.Fatal("the breach stopped another session on the process")
+	}
+	next := f.send(t, threadID, "again", "")
+	if next == first || !strings.HasPrefix(f.launches(t)[next], f.gatesRoot()) {
+		t.Fatalf("after the breach the reply came from %s at %q, want a new gated process", next, f.launches(t)[next])
+	}
+}
+
+// The boot deletes the gate folders an earlier run left.
+//
+// Serial: the boot fixture sets HOME.
+func TestTheBootSweepsLeftoverReadOnlyGates(t *testing.T) {
+	a := newBootTestApp(t)
+	ParkUnattendedWork(a)
+	t.Cleanup(func() {
+		if err := a.Shutdown(context.Background()); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
+	if err := a.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	left, err := agy.CreateReadOnlyGate(agy.ReadOnlyGatesRoot(a.configDir), "/earlier/run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, step := range a.startBeforeClients() {
+		if err := step(); err != nil {
+			t.Fatalf("boot step %d: %v", i, err)
+		}
+	}
+	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("leftover gate folder after the boot: stat err %v", err)
+	}
+}
+
+// A gate session agy opens without an id registers nothing anyone can trust:
+// the start fails and the gate folder goes.
+func TestAgyReadOnlyStartFailsOnABlankGateSession(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "blank")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	err := f.app.startSessionTakingLock(context.Background(), threadID)
+	if err == nil || !strings.Contains(err.Error(), "without an id") {
+		t.Fatalf("start = %v, want the blank session id refused", err)
+	}
+	if _, ok := f.app.sessionManager().get(threadID); ok {
+		t.Fatal("a session started on a process whose gate session had no id")
+	}
+	if gates := f.gates(t); len(gates) != 0 {
+		t.Fatalf("gate folders left: %v", gates)
+	}
+}
+
+// waitForRow waits for a row of threadID whose summary holds every part.
+func (f readOnlyAgyFixture) waitForRow(t *testing.T, threadID, what string, parts ...string) {
+	t.Helper()
+	waitfor.Until(t, what, func() bool {
+		items, err := f.app.store.ListItems(threadID)
+		if err != nil {
+			return false
+		}
+	rows:
+		for _, item := range items {
+			for _, part := range parts {
+				if !strings.Contains(item.Summary, part) {
+					continue rows
+				}
+			}
+			return true
+		}
+		return false
+	})
+}
+
+// A refused call agy ends as failed without the gate's denial may have run:
+// the thread says so in those words and the session stops. One that ends
+// with the gate's denial is the gate working: no row, and the session runs
+// on.
+func TestAgyAccessBreachTellsAPossibleRunFromADenial(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	denied := f.thread(t, provider.RuntimeReadOnly)
+	f.send(t, denied, "please deny", "")
+	token := f.liveToken(denied)
+	f.send(t, denied, "and then", "")
+	if f.liveToken(denied) != token {
+		t.Fatal("a call the gate denied stopped the session")
+	}
+	items, err := f.app.store.ListItems(denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if strings.Contains(item.Summary, "read-only guard") {
+			t.Fatalf("a call the gate denied was reported: %q", item.Summary)
+		}
+	}
+
+	failed := f.thread(t, provider.RuntimeReadOnly)
+	opts := pageSendOptions(uuid.NewString())
+	if _, err := f.app.SendMessageWithOptions(context.Background(), failed, "please fail", opts); err != nil {
+		t.Fatal(err)
+	}
+	f.waitForRow(t, failed, "the possible breach row", "write_file on /w/x.txt as failed", "did not refuse it, so it may have run")
+	waitfor.Until(t, "the session after a possible breach to stop", func() bool { return f.liveToken(failed) == "" })
+}
+
+// A send to an idle thread whose access left read-only, while its session
+// still runs on the read-only process, restarts the session before it
+// dispatches: the turn runs unrestricted, not on the gated process.
+func TestAgySendAfterLeavingReadOnlyRunsUnrestricted(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	ro := f.send(t, threadID, "hello", "")
+	if !strings.HasPrefix(f.launches(t)[ro], f.gatesRoot()) {
+		t.Fatalf("read-only reply from %s at %q", ro, f.launches(t)[ro])
+	}
+	// The row alone, as a change whose deferred restart has not run yet
+	// leaves it.
+	if err := f.app.store.UpdateRuntimeMode(threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	full := f.send(t, threadID, "write now", "")
+	if full == ro || strings.HasPrefix(f.launches(t)[full], f.gatesRoot()) {
+		t.Fatalf("the send after leaving read-only ran on %s at %q, want an unrestricted process", full, f.launches(t)[full])
+	}
+	if sess, _ := f.app.sessionManager().get(threadID); sess.LaunchOptions.RuntimeMode != provider.RuntimeFullAccess {
+		t.Fatalf("live session mode %q, want full-access", sess.LaunchOptions.RuntimeMode)
+	}
+}
+
+// A send that reaches a thread mid-turn does not restart its session for an
+// access change: the running turn is left alone.
+func TestAgySendDuringATurnDoesNotRestartForAccess(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	f.send(t, threadID, "hello", "")
+	if _, err := f.app.SendMessageWithOptions(context.Background(), threadID, "please hang", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the hanging turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	token := f.liveToken(threadID)
+	if err := f.app.store.UpdateRuntimeMode(threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := f.app.store.GetThread(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.moveAgySessionForAccessLocked(thread); err != nil {
+		t.Fatal(err)
+	}
+	if f.liveToken(threadID) != token {
+		t.Fatal("a send restarted the session under a running turn")
+	}
+}
+
+// A follow-up still queued when a read-only turn ends, after the thread was
+// widened to full access, runs on an unrestricted process, and every queued
+// message is sent: the queue flush moves the session first without handing
+// the queue back to the composer.
+func TestAgyQueuedFollowUpAfterWideningRunsUnrestricted(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	ctx := context.Background()
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	f.send(t, threadID, "hello", "")
+	if _, err := f.app.SendMessageWithOptions(ctx, threadID, "please wait", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the read-only turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	if _, err := f.app.UpdateThreadRuntimeMode(ctx, threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range []string{"first follow-up", "second follow-up"} {
+		if _, err := f.app.sendMessageWithOptions(ctx, threadID, text, sendMessageOptions{SendID: uuid.NewString(), Admission: admitQueueing}); err != nil {
+			t.Fatalf("queue %q: %v", text, err)
+		}
+	}
+	if !f.app.hasUndispatchedFlushItems(threadID) {
+		t.Fatal("the follow-ups were not queued behind the running turn")
+	}
+	// The fixture's router has no dispatcher, so the batch stayed queued
+	// instead of joining the running turn. Wired now, it flushes at the
+	// turn's end as a fresh prompt.
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	if err := os.WriteFile(f.release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	prompted := map[string]string{}
+	waitfor.Until(t, "both follow-ups to reach agy", func() bool {
+		raw, err := os.ReadFile(f.wireLog)
+		if err != nil {
+			return false
+		}
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if !strings.Contains(line, `"method":"session/prompt"`) {
+				continue
+			}
+			for _, text := range []string{"first follow-up", "second follow-up"} {
+				if strings.Contains(line, text) {
+					prompted[text], _, _ = strings.Cut(line, " ")
+				}
+			}
+		}
+		return len(prompted) == 2
+	})
+	for text, pid := range prompted {
+		if pid == "" || strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
+			t.Fatalf("%q was sent to process %q at %q, want an unrestricted process", text, pid, f.launches(t)[pid])
+		}
+	}
+	items, err := f.app.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if strings.Contains(item.Summary, "back in the composer") {
+			t.Fatalf("the queue went back to the composer: %q", item.Summary)
+		}
+	}
+}
+
+// A prompt already written and waiting for its turn row keeps its session:
+// moving the session for an access change would lose it.
+func TestAgyAccessMoveLeavesAPromptAwaitingItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	f.send(t, threadID, "hello", "")
+	token := f.liveToken(threadID)
+	next, err := f.app.store.NextTurnIndex(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.app.triageRouter().RegisterPendingSendWithExpectation(threadID, "awaiting-row", next, triage.PendingSendExpectation{})
+	if err := f.app.store.UpdateRuntimeMode(threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	thread, err := f.app.store.GetThread(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.app.moveAgySessionForAccessLocked(thread); err != nil {
+		t.Fatal(err)
+	}
+	if f.liveToken(threadID) != token {
+		t.Fatal("the session moved under a prompt waiting for its turn row")
+	}
+}

@@ -107,6 +107,11 @@ type Capabilities struct {
 	// exists today — must refuse to start on a provider where this is false,
 	// instead of running unenforced under a mode nothing reads.
 	EnforcesRuntimeMode bool
+	// ReadOnlyOnOwnProcess says a read-only session runs on a provider
+	// process that hosts only read-only sessions, so a change into or out of
+	// read-only moves the session instead of applying live (agy: its
+	// read-only guard is a hook every session on the process runs).
+	ReadOnlyOnOwnProcess bool
 	// ResumeTranscript says how a start can tell, before it stops anything,
 	// that the provider no longer has the session it resumes.
 	ResumeTranscript ResumeTranscript
@@ -271,6 +276,7 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 		return Capabilities{
 			ModelCatalog:               ACPLiveModelCatalog,
 			EnforcesRuntimeMode:        true,
+			ReadOnlyOnOwnProcess:       true,
 			UsageFamily:                Agy,
 			StandardContextWindow:      AgyStandardContextWindow,
 			ExtendedContextWindow:      AgyStandardContextWindow,

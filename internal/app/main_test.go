@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/memory"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store/storetest"
 	"agent-overflow/internal/testutil/testparallel"
 	"agent-overflow/internal/wsldistro"
@@ -16,12 +17,26 @@ import (
 // directory where go test started the binary, the package directory: the
 // test cache records each file a test opens by that directory, so a test
 // reads a file outside the package through reporoot (repo_files_test.go).
+// brokenAgyReadOnlyGateEnv, set to "1", makes this test binary's read-only
+// gate exit 1 with no output, as a crashed hook does.
+const brokenAgyReadOnlyGateEnv = "AO_TEST_BREAK_AGY_READ_ONLY_GATE"
+
 func TestMain(m *testing.M) {
 	// A session that receives memory runs this binary as its SessionStart
 	// hook (os.Executable in readSessionMemory), as main() handles in the
 	// shipped binary.
 	if len(os.Args) > 1 && os.Args[1] == memory.HookSubcommand {
 		os.Exit(memory.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// A read-only agy process runs this binary as its read-only gate
+	// (prepareAgyReadOnlyGate), as main() handles in the shipped binary.
+	if len(os.Args) > 1 && os.Args[1] == agy.ReadOnlyGateSubcommand {
+		// A provider smoke breaks the gate to prove the audit catches a call
+		// it let through (TestProviderSmokeAgyReadOnlyBrokenGateIsReported).
+		if os.Getenv(brokenAgyReadOnlyGateEnv) == "1" {
+			os.Exit(1)
+		}
+		os.Exit(agy.RunReadOnlyGate(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	// A test run started from a terminal inside the app inherits the Windows
 	// launcher's exports. Left set, a save or a WSL settings write under test

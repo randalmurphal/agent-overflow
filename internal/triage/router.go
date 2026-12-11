@@ -692,6 +692,10 @@ func (r *Router) dispatch(evt provider.ProviderEvent) error {
 		// (app_claude_permission_mode.go), and the app posts the notice
 		// row. Nothing to persist here.
 		return nil
+	case provider.EventAccessBreach:
+		// The app reports the breach on the thread and quarantines the
+		// provider process (app_agy_read_only.go). Nothing to persist here.
+		return nil
 	default:
 		// No-op: the event has no routing decision. Return the sentinel so
 		// the exhaustiveness test in router_test.go can flag the drift.

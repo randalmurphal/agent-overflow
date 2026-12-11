@@ -261,6 +261,8 @@ type App struct {
 	agentNoticeWork appAgentNoticeWorkState
 	// memoryReports joins the memory reads behind warning rows.
 	memoryReports appMemoryReportsState
+	// agyReadOnly joins the work of read-only agy processes.
+	agyReadOnly appAgyReadOnlyState
 	// assistantHandOffs holds each assistant's running handoff and the
 	// messages it carries (StartNextAssistantThread,
 	// recoverAssistantSessionLoss).

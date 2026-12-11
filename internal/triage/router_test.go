@@ -118,6 +118,7 @@ func TestAllEventKindsListIsComplete(t *testing.T) {
 		provider.EventProposedPlan:               true,
 		provider.EventWorkspaceChanged:           true, // Claude EnterWorktree/ExitWorktree; the app follows it onto the thread row
 		provider.EventPermissionModeChanged:      true, // Claude left a permission mode on its own; the app follows it onto the thread row
+		provider.EventAccessBreach:               true, // a refused call the provider ran anyway; the app reports it and quarantines the process
 	}
 
 	got := make(map[provider.EventKind]bool, len(provider.AllEventKinds))
