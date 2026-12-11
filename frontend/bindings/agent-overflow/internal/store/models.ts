@@ -2099,8 +2099,8 @@ export class Thread {
     /**
      * NewestTurnErrorAt is the time of the thread's newest turn error
      * (newest_turn_error_at), the time HasFailedTurn compares with the read
-     * marker for an error that has no turn of its own. A screen carries it
-     * in the read target it showed (MarkThreadReadShown).
+     * marker for an error that has no turn of its own. A pane's read
+     * carries it among the times it held (MarkThreadReadShown).
      */
     "newestTurnErrorAt"?: number | null;
 

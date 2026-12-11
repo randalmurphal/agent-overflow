@@ -194,7 +194,8 @@
   let queuedReadThreadId: string | null = null;
   // A read travels with its thread id through the debounce as two values:
   // the local marker, which the store claims while the RPC is in flight,
-  // and the target the screen showed, which the computer stamps through.
+  // and the newest time the pane held, which the computer's stamp never
+  // passes.
   // The marker can be ahead of the target (a forced read keeps a newer
   // marker), and a claim at the target would let a row arriving mid-call
   // merge the marker down.
@@ -322,9 +323,8 @@
     // An attention flag its agent raised is read the same way, up to the
     // time it was raised, and an error with no turn of its own up to its
     // time. All of these are the computer's own times: the read carries
-    // the newest of them as what the screen showed, and the computer
-    // stamps through it and no further (MarkThreadReadShown), so news
-    // that lands after the person looked stays unread however late the
+    // the newest of them, and the computer's stamp never passes it
+    // (MarkThreadReadShown), so news timed after it stays unread when the
     // write runs. Only a row from a computer that predates the error time
     // can force a read with none; such a computer stamps through now
     // whatever the read carries.

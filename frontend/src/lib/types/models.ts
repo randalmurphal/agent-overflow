@@ -204,7 +204,7 @@ export interface Thread {
   /**
    * The time of the thread's newest turn error, the time hasFailedTurn
    * compares with the read marker for an error with no turn of its own. A
-   * read carries it in the target the screen showed.
+   * pane's read carries it among the times it held.
    */
   newestTurnErrorAt?: number;
   /**

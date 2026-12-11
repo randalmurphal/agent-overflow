@@ -225,14 +225,14 @@ Mechanism in
   (`isFocusedPaneAttended` in `frontend/src/lib/stores/screenPresence.ts`).
   The phone shell's unlock cover is not part of the rule: the thread
   under it is read before the person unlocks. The pane's read carries
-  the newest completion, flag or error time the screen showed, and the
-  thread's computer stamps through it and no further
-  (`MarkThreadReadShown`): a read sent late, behind a write in flight, a
-  pending grant or a reconnect, leaves news that landed after the screen
-  showed it unread and its flag pending. A computer on an earlier release
-  stamps through whatever the thread holds when the write runs. One read
-  is not covered yet: a reload loads every restored pane, so a reload in
-  a background or locked tab reads them all.
+  the newest completion, flag or error time the pane held, and the
+  thread's computer never stamps past it (`MarkThreadReadShown`): a read
+  sent late, behind a write in flight, a pending grant or a reconnect,
+  leaves news timed after that time unread and its flag pending. A
+  computer on an earlier release stamps through whatever the thread holds
+  when the write runs. One read is not covered yet: a reload loads every
+  restored pane, so a reload in a background or locked tab reads them
+  all.
 
 - Multi-computer ownership and UI follow [Connected computers](specs/connected-computers.md): frontend-local preferences, selectable host configuration, portable conversations, optional peer tools, and machine names in the existing metadata row. No additional sidebar attention feed or artifact dashboard.
 

@@ -1539,8 +1539,8 @@ export function GetDeleteDependents(threadIds: string[]): Promise<DeleteDependen
 }
 
 /**
- * MarkThreadReadShown: the read a screen makes, stamped through the read
- * target it showed. A computer without it marks the thread read with
+ * MarkThreadReadShown: the read a pane makes, whose stamp never passes the
+ * newest time the pane held. A computer without it marks the thread read with
  * MarkThreadRead, which stamps through its newest news when the write
  * runs, as that release always has.
  */

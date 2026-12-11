@@ -1157,8 +1157,9 @@ func (s *Store) MarkThreadActivity(threadID string, at int64) error {
 }
 
 // threadReadTargetColumns are the four timestamps a read stamp clamps to,
-// over a `threads` row: the newest completed turn, an interrupted newest
-// turn's start, the newest turn error that lights the Failed pill, and the
+// over a `threads` row: the newest completed turn, the newest turn's start
+// while it has no completion (still running, or interrupted before it
+// completed), the newest turn error that lights the Failed pill, and the
 // attention flag its agent raised. The error stamp is the column
 // hasFailedTurn compares and the flag shows while the marker is before its
 // time, so a pill and the read that clears it cannot disagree.
@@ -1191,8 +1192,8 @@ const MarkThreadsReadLimit = 500
 
 // markThreadsReadSQL stamps every named thread that is still owed a read,
 // in one statement, and returns the ids it stamped. ?1 is the JSON array of
-// ids, ?2 the current unix-ms, ?3 the read target a screen showed, or NULL
-// for a read a person asked for.
+// ids, ?2 the current unix-ms, ?3 the newest read-target time the client's
+// pane held, or NULL for a read a person asked for.
 //
 // With ?3 NULL each stamp is the later of now and the thread's newest read
 // target (threadReadTargetColumns): provider timestamps can run ahead of
@@ -1200,9 +1201,9 @@ const MarkThreadsReadLimit = 500
 // A thread is owed a read unless its marker already covers that target,
 // or, with no target, covers now.
 //
-// With ?3 set the stamp is the earlier of ?3 and the target, so it never
-// passes what this computer holds and never covers news the screen had not
-// shown, however late the write runs. A thread is owed it while its marker
+// With ?3 set the stamp is the earlier of ?3 and the target: it never
+// passes the newest time the pane held, nor the target this computer
+// holds, so news timed after ?3 stays unread when the write runs. A thread is owed it while its marker
 // is below it, or is NULL ("never tracked", which reads as read): a NULL
 // marker with no target at all gets now as its baseline, so the first news
 // after it reads as unread. Only a thread
@@ -1231,8 +1232,8 @@ RETURNING id`
 
 // pendingFlagsSQL lists the ids of ?1 whose attention flag is pending
 // (attentionPending) and that a stamp of them covers: every pending flag
-// for a read a person asked for (?2 NULL), and for a read a screen showed,
-// a flag raised no later than the target it showed.
+// for a read a person asked for (?2 NULL), and for a read carrying the
+// newest time a pane held, a flag raised no later than that time.
 var pendingFlagsSQL = `SELECT id FROM threads
  WHERE id IN (SELECT value FROM json_each(?1))
    AND attention_at IS NOT NULL AND (last_read_at IS NULL OR attention_at > last_read_at)
@@ -1257,9 +1258,9 @@ var threadRowsByJSONIDsSQL = `SELECT ` + threadColumns + ` FROM threads WHERE id
 
 // MarkThreadReadNow stamps last_read_at with the current unix-ms, clamped to
 // the latest sidebar read target (markThreadsReadSQL). Completed turns key
-// off completed_at; an interrupted newest turn keys off started_at so
-// opening it clears the durable Interrupted pill just like opening a
-// completed thread clears Completed.
+// off completed_at; a newest turn with no completion keys off started_at,
+// so opening an interrupted turn clears the durable Interrupted pill just
+// like opening a completed thread clears Completed.
 //
 // Does NOT bump updated_at: read-state is UI bookkeeping, not a thread
 // mutation, and bumping would thrash the sidebar ordering.
@@ -1281,13 +1282,12 @@ func (s *Store) MarkThreadReadNow(ctx context.Context, id string) (row Thread, c
 	return s.markThreadRead(ctx, id, nil)
 }
 
-// MarkThreadReadShown is the read a screen makes for what it showed: the
-// thread's read target as that screen last had it (shownAt, a time this
-// computer produced). It stamps through shownAt and no further, and never
-// past the target this computer holds when the write runs, so news that
-// lands after the screen showed the thread stays unread however late the
-// write arrives, and only a flag raised no later than shownAt is read
-// (markThreadsReadSQL). It answers as MarkThreadReadNow does.
+// MarkThreadReadShown is the read a pane makes while the person can see
+// the thread. shownAt is the newest completion, flag or error time the
+// pane held, all times this computer produced. The stamp never passes
+// shownAt, nor the target this computer holds when the write runs, so news
+// timed after shownAt stays unread and only a flag raised no later than
+// shownAt is read (markThreadsReadSQL). It answers as MarkThreadReadNow does.
 func (s *Store) MarkThreadReadShown(ctx context.Context, id string, shownAt int64) (row Thread, changed, flagRead bool, err error) {
 	if shownAt < 0 {
 		return Thread{}, false, false, fmt.Errorf("store: mark thread read %s: shown target %d is negative", id, shownAt)
