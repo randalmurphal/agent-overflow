@@ -41,8 +41,12 @@ const (
 // and respects WebView2's IDL rule against mixing PutMemoryUsageTargetLevel
 // with a suspended webview.
 //
-// logf receives one line per completed transition (LOW, NORMAL, suspend,
-// resume) and one per failed native call. Lines carry no window content.
+// logf receives one line per native request the controller makes: LOW,
+// NORMAL, suspend, or resume. A line records the controller's request, not
+// the native result: the native layer can skip a request and still return
+// success. A request that returns an error is logged as failed. Each line
+// carries the time of the request to the millisecond. Lines are written
+// after applyMu is released and carry no window content.
 type TrimController struct {
 	actions        TrimActions
 	suspendDelay   time.Duration
@@ -65,12 +69,28 @@ type TrimController struct {
 	lowMemGen    uint64
 }
 
+// trimRequest is one native request, recorded under applyMu and logged after
+// it is released.
+type trimRequest struct {
+	at   time.Time
+	what string
+	err  error
+}
+
+// trimRequestTimeLayout stamps each line independently of the process
+// logger's flags.
+const trimRequestTimeLayout = "2006-01-02T15:04:05.000Z07:00"
+
 // NewTrimController constructs a window lifecycle memory trim controller.
+// A nil logf discards the lines.
 func NewTrimController(
 	actions TrimActions,
 	suspendDelay, lowMemoryDelay time.Duration,
 	logf func(format string, args ...any),
 ) *TrimController {
+	if logf == nil {
+		logf = func(string, ...any) {}
+	}
 	return &TrimController{
 		actions:        actions,
 		suspendDelay:   suspendDelay,
@@ -85,14 +105,31 @@ func (c *TrimController) Reconcile() {
 	if c.isStopped() {
 		return
 	}
-	c.applyMu.Lock()
-	defer c.applyMu.Unlock()
-	c.reconcileLocked()
+	c.apply(c.reconcileLocked)
+}
+
+// apply runs fn under applyMu and logs the requests fn recorded once the lock
+// is released, in the order fn made them.
+func (c *TrimController) apply(fn func(requests *[]trimRequest)) {
+	var requests []trimRequest
+	func() {
+		c.applyMu.Lock()
+		defer c.applyMu.Unlock()
+		fn(&requests)
+	}()
+	for _, r := range requests {
+		at := r.at.UTC().Format(trimRequestTimeLayout)
+		if r.err != nil {
+			c.logf("webview trim: %s at %s, failed: %v", r.what, at, r.err)
+			continue
+		}
+		c.logf("webview trim: %s at %s", r.what, at)
+	}
 }
 
 // reconcileLocked aligns timers and WebView2 state with the authoritative live
 // window state. Caller must hold c.applyMu.
-func (c *TrimController) reconcileLocked() {
+func (c *TrimController) reconcileLocked(requests *[]trimRequest) {
 	if c.isStopped() {
 		return
 	}
@@ -128,21 +165,23 @@ func (c *TrimController) reconcileLocked() {
 	c.mu.Unlock()
 
 	if needResume && !c.isStopped() {
+		at := time.Now()
 		c.actions.ResumeWebview()
+		*requests = append(*requests, trimRequest{at: at, what: "asked to resume"})
 		c.mu.Lock()
 		c.suspended = false
 		c.mu.Unlock()
-		c.logf("webview trim: resumed webview")
 	}
 	if needNormal && !c.isStopped() {
-		if err := c.actions.SetMemoryUsageTargetLevel(false); err != nil {
-			c.logf("webview trim: restore NORMAL memory target level: %v", err)
+		at := time.Now()
+		err := c.actions.SetMemoryUsageTargetLevel(false)
+		*requests = append(*requests, trimRequest{at: at, what: "asked for NORMAL memory target", err: err})
+		if err != nil {
 			return
 		}
 		c.mu.Lock()
 		c.memTarget = memTargetNormal
 		c.mu.Unlock()
-		c.logf("webview trim: memory target level NORMAL")
 	}
 }
 
@@ -150,7 +189,7 @@ func (c *TrimController) armSuspendTimerLocked() {
 	c.suspendGen++
 	gen := c.suspendGen
 	c.suspendTimer = time.AfterFunc(c.suspendDelay, func() {
-		c.onSuspendTimer(gen)
+		c.apply(func(requests *[]trimRequest) { c.onSuspendTimerLocked(gen, requests) })
 	})
 }
 
@@ -162,10 +201,8 @@ func (c *TrimController) cancelSuspendTimerLocked() {
 	c.suspendGen++
 }
 
-func (c *TrimController) onSuspendTimer(gen uint64) {
-	c.applyMu.Lock()
-	defer c.applyMu.Unlock()
-
+// onSuspendTimerLocked runs when its timer fires. Caller must hold c.applyMu.
+func (c *TrimController) onSuspendTimerLocked(gen uint64, requests *[]trimRequest) {
 	c.mu.Lock()
 	if c.stopped || c.suspendGen != gen {
 		c.mu.Unlock()
@@ -175,7 +212,7 @@ func (c *TrimController) onSuspendTimer(gen uint64) {
 	c.mu.Unlock()
 
 	if !c.actions.IsMinimised() {
-		c.reconcileLocked()
+		c.reconcileLocked(requests)
 		return
 	}
 
@@ -194,15 +231,16 @@ func (c *TrimController) onSuspendTimer(gen uint64) {
 	// TrySuspend with S_OK (leaving the webview at LOW). Marking memTarget
 	// unknown ensures both foreground restore (NORMAL) and background restore
 	// (re-arming LOW) reconcile the native target explicitly.
+	at := time.Now()
 	c.actions.SuspendWebview()
-	c.logf("webview trim: requested webview suspend")
+	*requests = append(*requests, trimRequest{at: at, what: "asked to suspend"})
 }
 
 func (c *TrimController) armLowMemTimerLocked() {
 	c.lowMemGen++
 	gen := c.lowMemGen
 	c.lowMemTimer = time.AfterFunc(c.lowMemoryDelay, func() {
-		c.onLowMemTimer(gen)
+		c.apply(func(requests *[]trimRequest) { c.onLowMemTimerLocked(gen, requests) })
 	})
 }
 
@@ -214,10 +252,8 @@ func (c *TrimController) cancelLowMemTimerLocked() {
 	c.lowMemGen++
 }
 
-func (c *TrimController) onLowMemTimer(gen uint64) {
-	c.applyMu.Lock()
-	defer c.applyMu.Unlock()
-
+// onLowMemTimerLocked runs when its timer fires. Caller must hold c.applyMu.
+func (c *TrimController) onLowMemTimerLocked(gen uint64, requests *[]trimRequest) {
 	c.mu.Lock()
 	if c.stopped || c.lowMemGen != gen {
 		c.mu.Unlock()
@@ -227,7 +263,7 @@ func (c *TrimController) onLowMemTimer(gen uint64) {
 	c.mu.Unlock()
 
 	if c.actions.IsMinimised() || c.actions.IsFocused() {
-		c.reconcileLocked()
+		c.reconcileLocked(requests)
 		return
 	}
 
@@ -240,16 +276,16 @@ func (c *TrimController) onLowMemTimer(gen uint64) {
 	c.memTarget = memTargetLow
 	c.mu.Unlock()
 
-	if err := c.actions.SetMemoryUsageTargetLevel(true); err != nil {
+	at := time.Now()
+	err := c.actions.SetMemoryUsageTargetLevel(true)
+	*requests = append(*requests, trimRequest{at: at, what: "asked for LOW memory target", err: err})
+	if err != nil {
 		c.mu.Lock()
 		if c.lowMemGen == gen {
 			c.memTarget = prevTarget
 		}
 		c.mu.Unlock()
-		c.logf("webview trim: set LOW memory target level: %v", err)
-		return
 	}
-	c.logf("webview trim: memory target level LOW")
 }
 
 func (c *TrimController) isStopped() bool {
