@@ -667,6 +667,11 @@ func (a *App) sendMessageLocked(
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: load thread: %w", err)
 	}
+	// Before this send's own row is written, which would count as a prompt
+	// waiting for its turn.
+	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+		return store.Item{}, fmt.Errorf("send message: %w", err)
+	}
 	if len(opts.OutputSchema) == 0 && thread.Mode == threadmode.ModeWorkflow {
 		if prepared.takeoverItemID == "" {
 			return store.Item{}, fmt.Errorf("send message: workflow takeover: thread entered workflow mode mid-send; retry")

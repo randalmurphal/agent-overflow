@@ -257,7 +257,8 @@ func isUnsafeChildProjectionEvent(kind provider.EventKind) bool {
 		provider.EventTaskUpdate,
 		provider.EventAPIRetry,
 		provider.EventUserText,
-		provider.EventProposedPlan:
+		provider.EventProposedPlan,
+		provider.EventAccessBreach:
 		return true
 	case provider.EventTextDelta,
 		provider.EventToolStart,

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/stringsx"
 )
 
@@ -224,4 +225,41 @@ func ReadOnlyGateHooks(exe string) ([]byte, error) {
 		},
 	}
 	return json.MarshalIndent(hooks, "", "  ")
+}
+
+// classifyReadOnlyPermission answers a permission request in a read-only
+// session by the gate's classifier, without asking anyone: a read-only
+// session never puts a question to the person. An allowed native read gets
+// allow_once only, never a grant agy could remember for later calls; every
+// other request, a structured question included, is refused. The trusted AO
+// tools are admitted before this, with their registration checked.
+func classifyReadOnlyPermission(req acp.RequestPermissionParams) acp.PermissionClassification {
+	name := strings.TrimSpace(req.ToolCall.Name)
+	if !strings.HasPrefix(strings.ToLower(name), "mcp_") && ReadOnlyVerdictFor(name).Allow {
+		if optionID, ok := selectAllowOption(req.Options, false); ok {
+			return acp.PermissionClassification{Action: acp.PermissionAutoAllow, OptionID: optionID}
+		}
+	}
+	denyOpt := ""
+	for _, opt := range req.Options {
+		switch {
+		case opt.Kind == "reject_once":
+			return acp.PermissionClassification{Action: acp.PermissionAutoDeny, OptionID: opt.OptionID}
+		case opt.Kind == "reject_always" && denyOpt == "":
+			denyOpt = opt.OptionID
+		}
+	}
+	return acp.PermissionClassification{Action: acp.PermissionAutoDeny, OptionID: denyOpt}
+}
+
+// agyHookDenialPrefix opens the output agy 1.5.28 gives a call a PreToolUse
+// hook denied, followed by the hook's reason.
+const agyHookDenialPrefix = "tool call denied by pre-tool hook: "
+
+// ReadOnlyGateDenied reports whether the raw output of a failed call is the
+// gate's own denial, as agy 1.5.28 reports it: the denial at its very start.
+// A failed call whose own output starts with that text cannot be told from a
+// denial.
+func ReadOnlyGateDenied(rawOutput string) bool {
+	return strings.HasPrefix(rawOutput, agyHookDenialPrefix+readOnlyRefusal)
 }

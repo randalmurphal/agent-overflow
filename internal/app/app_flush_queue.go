@@ -1655,6 +1655,9 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if err != nil {
 		return nil, false, requeue, "", fmt.Errorf("load thread: %w", err)
 	}
+	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+		return nil, false, requeue, "", err
+	}
 	var demandModels []string
 	for _, member := range members {
 		demandModels = append(demandModels, member.payload.DemandModels...)

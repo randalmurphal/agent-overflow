@@ -37,6 +37,10 @@ type SessionConfig struct {
 	DisabledTools         []string
 	MCPServers            []MCPServerConfig
 	Flavor                Flavor
+	// AccessGuard, when its Refuses is set, is the access policy the
+	// provider's own guard enforces; a refused call that ends without the
+	// guard's denial is an EventAccessBreach.
+	AccessGuard AccessGuard
 }
 
 // LiveUpdate describes config changes that apply live on a running ACP Session
@@ -194,6 +198,8 @@ type Session struct {
 	pendingPerms           map[string]pendingPermission
 	pendingToolQuestions   map[string]pendingToolQuestion
 	suppressedTodoTools    map[string]bool
+	accessGuard            AccessGuard
+	guardedCalls           map[string]guardedCall
 	pendingBgCommands      map[string]pendingBackgroundCommand
 	bgCmdWatcherRunning    bool
 	bgCmdWakeCh            chan struct{}
@@ -335,6 +341,7 @@ func (c *Conn) newSession(threadID string, flavor Flavor, onEvent func(provider.
 		pendingPerms:           make(map[string]pendingPermission),
 		pendingToolQuestions:   make(map[string]pendingToolQuestion),
 		suppressedTodoTools:    make(map[string]bool),
+		guardedCalls:           make(map[string]guardedCall),
 		pendingBgCommands:      make(map[string]pendingBackgroundCommand),
 		bgCmdWakeCh:            make(chan struct{}, 1),
 		sessionCtx:             ctx,
@@ -399,6 +406,7 @@ func (c *Conn) open(
 	s := c.newSession(threadID, flavor, onEvent, releaseConn)
 	s.workDir = cfg.WorkDir
 	s.disabledTools = disabledTools
+	s.accessGuard = cfg.AccessGuard
 	s.runtimeMode = rtMode
 	s.interactionMode = imMode
 	s.permissionPolicy = initialPolicy
@@ -3039,6 +3047,7 @@ func (s *Session) handleToolCallStart(tc *ToolCallUpdate, parentToolUseID string
 	if tc.ToolCallID == "" {
 		return
 	}
+	s.followGuardedCall(tc)
 	if entries, isTodo := s.flavor.ExtractTodoUpdate(tc); isTodo {
 		s.mu.Lock()
 		turnID := s.activeTurnID
@@ -3200,6 +3209,7 @@ func (s *Session) handleToolCallInProgress(tc *ToolCallUpdate, parentToolUseID s
 	if tc.ToolCallID == "" {
 		return
 	}
+	s.followGuardedCall(tc)
 	s.mu.Lock()
 	todoEmitted, isSuppressedTodo := s.suppressedTodoTools[tc.ToolCallID]
 	var started NormalizedToolStart
@@ -3553,6 +3563,7 @@ func (s *Session) handleToolCallPending(tc *ToolCallUpdate, parentToolUseID stri
 	if tc.ToolCallID == "" {
 		return
 	}
+	s.followGuardedCall(tc)
 	effectiveTC := *tc
 	if effectiveTC.Name == "" || len(effectiveTC.EffectiveInput()) == 0 {
 		s.mu.Lock()
@@ -3614,6 +3625,7 @@ func (s *Session) handleToolCallComplete(tc *ToolCallUpdate, parentToolUseID str
 	if tc.ToolCallID == "" {
 		return
 	}
+	s.settleGuardedCall(tc, parentToolUseID)
 	s.mu.Lock()
 	todoEmitted, isSuppressedTodo := s.suppressedTodoTools[tc.ToolCallID]
 	if isSuppressedTodo {

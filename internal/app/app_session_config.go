@@ -236,6 +236,11 @@ func (a *App) liveApplySessionConfigCtx(ctx context.Context, threadID string, re
 		if !ok {
 			return false
 		}
+		// Read-only agy sessions run on read-only processes: a change into
+		// or out of read-only moves the session, so nothing applies live.
+		if agyReadOnlyCrossing(sess.Provider, sess.LaunchOptions.RuntimeMode, opts.RuntimeMode) {
+			return false
+		}
 		if reassertModel {
 			update.Model = opts.Model
 			update.HasModel = true

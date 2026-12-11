@@ -261,11 +261,11 @@ func (b *builder) apply(evt importir.Event) error {
 	case provider.EventCommandResult:
 		return b.commandResult(evt)
 	case provider.EventTokenUsage, provider.EventUsageProgress, provider.EventInit, provider.EventSessionStatus,
-		provider.EventRateLimits, provider.EventContentBlockStart:
+		provider.EventRateLimits, provider.EventContentBlockStart, provider.EventAccessBreach:
 		// Live-only signals with no durable row: the context meter, the
-		// session handshake, and the block OPENING an imported event
-		// already carries whole. (A block STOP is not framing — see
-		// contentBlockStop.)
+		// session handshake, the live read-only audit, and the block
+		// OPENING an imported event already carries whole. (A block STOP
+		// is not framing — see contentBlockStop.)
 		return nil
 	case provider.EventApprovalRequest, provider.EventApprovalResolved, provider.EventUserInputRequest,
 		provider.EventUserInputResolved, provider.EventTodoUpdate, provider.EventTaskCreate, provider.EventTaskUpdate,
