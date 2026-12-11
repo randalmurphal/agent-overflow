@@ -2,6 +2,7 @@
 // §3.4). A gap carries no entity key, so the only safe answer is to
 // forget what we claimed to know about the backend's counters — in every
 // tier that holds a stamp, not just the registry.
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { applyTransportGap } from './eventsTransportGap';
 import { __setTransportHelloForTest } from './transportStatus.svelte';
@@ -130,7 +131,7 @@ async function flushMicrotasks(rounds = 8): Promise<void> {
 function stageLaptop(launchId: string, capabilities: string[] = []) {
   const laptop = stageBackend({
     hello: {
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities,
       backendId: REMOTE_BACKEND_UUID,
       backendName: 'Laptop',
@@ -201,7 +202,7 @@ describe('transport gap', () => {
   it('re-reads which flushed messages are settled on a sends-pending gap', async () => {
     const settlement = setBindingMock('ListUnsettledFlushes', async () => ({ flushedThrough: 0, unsettledThreadIds: [] }));
     const hello: TransportHello = {
-      protocolVersion: 1, capabilities: ['flush-settlement.v1'], backendId: 'home', backendName: 'home', serverTimeMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: ['flush-settlement.v1'], backendId: 'home', backendName: 'home', serverTimeMs: 0,
       clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     };
     __setTransportHelloForTest(hello);

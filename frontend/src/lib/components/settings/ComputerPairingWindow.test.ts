@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -29,7 +30,7 @@ describe('computer pairing window', () => {
     ['personal pairing where the modal established this caller may enroll', true, 'own', 'ordinary', ['lan']],
     ['ordinary full-access pairing where the backend refuses this caller a personal join', false, 'ordinary', 'own', ['lan', 'full']],
   ] as const)('opens %s', async (_name, ownEnroll, opened, untouched, args) => {
-    __setTransportHelloForTest({ backendId: '', backendName: 'My computers', capabilities: ['own-devices.v1'], protocolVersion: 1,
+    __setTransportHelloForTest({ backendId: '', backendName: 'My computers', capabilities: ['own-devices.v1'], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     const opens = {
       own: setBindingMock('OpenOwnComputerPairing', async () => WINDOW),
@@ -615,7 +616,7 @@ describe('computer pairing window naming', () => {
     const view = show();
     const instruction = () => view.getByText(/and choose/).textContent ?? '';
     expect(instruction()).toContain('this computer');
-    __setTransportHelloForTest({ backendId: '', backendName: 'Workstation', capabilities: [], protocolVersion: 1,
+    __setTransportHelloForTest({ backendId: '', backendName: 'Workstation', capabilities: [], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     await tick();
     expect(instruction()).toContain('Workstation');

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   actInPane,
@@ -40,7 +41,7 @@ import { makeSettings } from '../../test/helpers/settings';
 // The home backend has a browser engine and the browser is on, so this
 // window can present a thread's browser (canPresentNativeBrowser).
 function enableBrowser(): void {
-  __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['browser'],
+  __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: ['browser'],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
     bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
   applySettingsSnapshot(makeSettings({ browserEnabled: true }));

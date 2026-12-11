@@ -5,6 +5,7 @@
 // something true that a simpler list would get wrong: a credential that
 // outlived its domain, a counter anomaly, and a removal that ends no
 // session. The registration ceremony itself is passkey.test.ts's subject.
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render } from '@testing-library/svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
@@ -251,7 +252,7 @@ describe('<PasskeysBlock>', () => {
     setPasskeysAvailableFromBootstrap(false);
     setPageGrantsFromBootstrap(false);
     __setTransportHelloForTest({
-      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
+      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     setBindingMock('ListPasskeys', async () => []);
@@ -344,7 +345,7 @@ describe('<PasskeysBlock>', () => {
     setPasskeysAvailableFromBootstrap(false);
     setPageGrantsFromBootstrap(false);
     __setTransportHelloForTest({
-      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
+      backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const listPasskeys = setBindingMock('ListPasskeys', async () => []);

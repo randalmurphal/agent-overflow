@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { flushSync } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
@@ -28,7 +29,7 @@ import { setCarriedSessionScopes } from '../transport/scopes';
 import type { TransportHello } from '../transport/wsClient';
 
 const hello = (launchId: string, backendId = 'gpu', capabilities = ['sends-pending.v1', 'flush-settlement.v1']): TransportHello => ({
-  protocolVersion: 1, capabilities, backendId, backendName: backendId, serverTimeMs: 0,
+  protocolVersion: PROTOCOL_VERSION, capabilities, backendId, backendName: backendId, serverTimeMs: 0,
   clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
 });
 

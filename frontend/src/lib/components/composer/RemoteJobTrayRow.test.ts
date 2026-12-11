@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import RemoteJobTrayRow from './RemoteJobTrayRow.svelte';
@@ -137,7 +138,7 @@ describe('remote jobs in the background tray', () => {
   ])('shows a refusal forwarded by a computer on %s as that computer sent it', async (_release, frame, shown) => {
     setBackendIdentityFromBootstrap('11111111-2222-4333-8444-555555555555', 'g1', 'Desk');
     __setTransportHelloForTest({
-      protocolVersion: 1, capabilities: [], backendId: '', backendName: 'Desk', serverTimeMs: 0, clockSkewMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: 'Desk', serverTimeMs: 0, clockSkewMs: 0,
       bundleId: 'id', bundleVersion: '999.0.0', minShellBuild: 0, shellBuild: 0,
     });
     try {

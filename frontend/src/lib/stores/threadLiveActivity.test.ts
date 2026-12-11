@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { reconcileThreadLiveActivity } from './threadLiveActivity';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
@@ -205,7 +206,7 @@ it('attributes a thread only the snapshot named, so a later snapshot settles it'
 
 describe('sends pending', () => {
   const hello: TransportHello = {
-    protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu',
+    protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu',
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   };
   beforeEach(() => __setTransportHelloForTest(hello, 'gpu'));

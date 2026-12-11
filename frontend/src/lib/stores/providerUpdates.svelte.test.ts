@@ -2,6 +2,7 @@
 // `provider:updates` keyed on the frame's origin and by the two snapshot
 // reads, the run request, the announcement toasts and the notes modal.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
@@ -79,7 +80,7 @@ const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 const messages = () => getToasts().map((t) => t.message);
 
 const LAPTOP_HELLO = {
-  protocolVersion: 1,
+  protocolVersion: PROTOCOL_VERSION,
   capabilities: [],
   backendId: REMOTE_BACKEND_UUID,
   backendName: 'laptop',

@@ -2,6 +2,7 @@
 // notice instead of one per section, the four sections in order, the
 // computer named in its copy, and pairing able to turn the local network
 // on through the page's one network owner.
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import RemoteAccessSettings from './RemoteAccessSettings.svelte';
@@ -92,7 +93,7 @@ describe('<RemoteAccessSettings>', () => {
 
   it('turns the local network on from pairing, and the page shows it on', async () => {
     __setTransportHelloForTest({
-      backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: 1,
+      backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: PROTOCOL_VERSION,
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     let bindAll = false;

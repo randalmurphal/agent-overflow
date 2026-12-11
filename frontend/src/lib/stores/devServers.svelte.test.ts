@@ -3,6 +3,7 @@
 // session holds `preview:open` for, and the two `access:admin` mutations
 // that reconcile against the next frame rather than optimistically.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import {
@@ -63,7 +64,7 @@ function list(overrides: Partial<DevServerList> = {}): DevServerList {
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const LAPTOP_HELLO = {
-  protocolVersion: 1,
+  protocolVersion: PROTOCOL_VERSION,
   capabilities: [],
   backendId: REMOTE_BACKEND_UUID,
   backendName: 'laptop',

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { apkCandidateFrom, createApkUpdater, isPublishedRelease, pickApkOffer, startApkUpdate, type ApkCandidate } from './apkUpdate';
 import type { ApkFlowState, ApkUpdatePlugin, ApkUpdateState } from './plugins';
@@ -25,7 +26,7 @@ function deferred<T>() {
 
 function hello(overrides: Partial<TransportHello> = {}): TransportHello {
   return {
-    protocolVersion: 1, capabilities: [], backendId: 'id', backendName: 'Desk', serverTimeMs: 0, clockSkewMs: 0,
+    protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'id', backendName: 'Desk', serverTimeMs: 0, clockSkewMs: 0,
     bundleId: 'b'.repeat(64), bundleVersion: '1.5.0', minShellBuild: 10, shellBuild: 19,
     ...overrides,
   };

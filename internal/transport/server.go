@@ -107,9 +107,7 @@ type Bootstrap struct {
 	// Here rather than in the hello frame's capability list because it is
 	// CONFIGURATION, not a dialect fact: it changes when the owner edits a
 	// setting, and it has to reach a page that holds no credential and has
-	// not opened a socket. The capability list answers the other half:
-	// whether this backend speaks the ceremonies at all
-	// (CapabilityPasskeys).
+	// not opened a socket.
 	//
 	// Omitted when false, and absent is safe to read as false: a backend
 	// too old to send it has no passkey surface either, so both answers

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { errString } from '../utils/errors';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
@@ -82,7 +83,7 @@ function makeDefaults(
 
 function makeHello(launchId: string): TransportHello {
   return {
-    protocolVersion: 1,
+    protocolVersion: PROTOCOL_VERSION,
     capabilities: [],
     backendId: 'home-id',
     backendName: 'Home',

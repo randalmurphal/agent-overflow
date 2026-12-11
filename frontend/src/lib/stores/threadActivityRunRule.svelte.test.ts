@@ -8,6 +8,7 @@
 // window read under the other rule is never offered as held; and a
 // disagreement no reload can settle ends in one visible failure.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { activityRunProse, activityRunRow } from '../../test/helpers/activityRuns';
 import { serveClassifiedHistory, serveWindowedHistory, type MembersOnSightOf } from '../../test/helpers/activityRunBackend';
@@ -43,7 +44,7 @@ function agentMessage(id: string, index: number): Item {
 
 function hello(backendId: string, members: boolean): TransportHello {
   return {
-    protocolVersion: 1,
+    protocolVersion: PROTOCOL_VERSION,
     capabilities: ['timeline.scopes.v1', 'timeline.digests.v1', ...(members ? [RUN_MEMBERS_ON_SIGHT_CAPABILITY] : [])],
     backendId, backendName: '', serverTimeMs: 0, clockSkewMs: 0,
     bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,

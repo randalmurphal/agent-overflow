@@ -4,6 +4,7 @@
 // doing. The sentence table is pinned here; the transport's nameless
 // sentences are pinned to the Go side's in internal/dispatchrefusal.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TransportError, transportErrorFromFrame, type TransportHello } from '../transport/wsClient';
 import {
@@ -53,7 +54,7 @@ function served(version: string): Pick<VersionMismatchFacts, 'server'> {
 
 function hello(bundleVersion: string, backendName = ''): TransportHello {
   return {
-    protocolVersion: 1, capabilities: [], backendId: '', backendName, serverTimeMs: 0, clockSkewMs: 0,
+    protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName, serverTimeMs: 0, clockSkewMs: 0,
     bundleId: bundleVersion === '' ? '' : 'id', bundleVersion, minShellBuild: 0, shellBuild: 0,
   };
 }

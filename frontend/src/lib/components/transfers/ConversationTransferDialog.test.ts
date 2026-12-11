@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/svelte';
 import ConversationTransferDialog from './ConversationTransferDialog.svelte';
@@ -9,7 +10,7 @@ import type { TransportHello } from '../../transport/wsClient';
 import { type TransferRequest } from '../../stores/conversationTransfers.svelte';
 
 const SOURCE = '11111111-2222-4333-8444-555555555555';
-const hello = (id: string) => ({ protocolVersion: 1, backendId: id, capabilities: ['conversation.transfer.v1'], backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }) as TransportHello;
+const hello = (id: string) => ({ protocolVersion: PROTOCOL_VERSION, backendId: id, capabilities: ['conversation.transfer.v1'], backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }) as TransportHello;
 const request = (patch: Partial<TransferRequest> = {}, agentId?: string): TransferRequest => ({
   operationID: 'op-1', thread: makeThread({ id: 'conversation', title: 'Ops', projectId: '', agentId }), source: 'tower',
   open: true, submitted: false, submitting: false, error: '', ...patch,

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, expect, it } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { stageBackend } from '../../test/helpers/backends';
@@ -9,7 +10,7 @@ import type { TimelineSelection } from '../../../bindings/agent-overflow/interna
 import { threadFindBackend } from './timelineSelectionSupport';
 import { GetThreadUserMessageTicks, SearchThreadItems, ListActivityRunMembers, ListItemsAfterCursor, ListItemsBeforeCursor, ListThreadSliceAround, SyncThreadWindow } from './bindings';
 
-const hello: TransportHello = { protocolVersion: 1, capabilities: ['timeline.scopes.v1'], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
+const hello: TransportHello = { protocolVersion: PROTOCOL_VERSION, capabilities: ['timeline.scopes.v1'], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
 const cursor = { turnIndex: 0, itemIndex: 0, itemId: 'first' };
 const readers = [
   ['SyncThreadWindow', (selection: TimelineSelection) => SyncThreadWindow('thread', { selection, anchorItemId: '', itemBudget: 20, haveEpoch: -1, haveRev: -1, inlinePreviews: false, runWindowRows: 8, maxBytes: 0, heldRule: null })],

@@ -6,6 +6,7 @@
 // surface while the state lives, as a held toast once it is disposed, and
 // nowhere once the pane's PR became another, which also closes the
 // reaction popover.
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync } from 'svelte';
 import { createReviewCommentExtras, type ReviewCommentExtras } from './reviewCommentExtras.svelte';
@@ -27,7 +28,7 @@ const SUGGESTION: CommentSuggestion = { index: 0, to: ['x'], appliable: true, bo
 
 function hello(capable: boolean): void {
   __setTransportHelloForTest({
-    launchId: 'L1', protocolVersion: 1, capabilities: capable ? ['pr-suggestions-reactions.v1'] : [],
+    launchId: 'L1', protocolVersion: PROTOCOL_VERSION, capabilities: capable ? ['pr-suggestions-reactions.v1'] : [],
     backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }

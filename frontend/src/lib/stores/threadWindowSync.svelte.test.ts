@@ -6,6 +6,7 @@
 // fake-indexeddb is installed HERE only. The rest of the suite runs with
 // no `indexedDB` global, which is the "replica unavailable" posture the
 // app must degrade to.
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { installFakeIndexedDB } from '../../test/helpers/fakeIndexedDB';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane } from './thread.svelte';
@@ -230,7 +231,7 @@ describe('cold-open window sync', () => {
     await pane.switchThread(makeThread({ id: 'away' }));
     expect(threadItemCache.get(THREAD_ID)?.activityRunRule).toBe(ABSORBED_AFTER_MEMBER_RULE);
 
-    __setTransportHelloForTest({ protocolVersion: 1, capabilities: [RUN_MEMBERS_ON_SIGHT_CAPABILITY],
+    __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: [RUN_MEMBERS_ON_SIGHT_CAPABILITY],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
       bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     try {

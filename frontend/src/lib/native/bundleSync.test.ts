@@ -6,6 +6,7 @@
 // mechanic through a plugin that only exists inside an APK, on a device
 // this suite has never had.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { describe, expect, it } from 'vitest';
 import {
   MAX_ATTEMPTS_PER_BUNDLE,
@@ -257,7 +258,7 @@ describe('pickBundleSource', () => {
 describe('candidateFrom', () => {
   function hello(overrides: Partial<TransportHello> = {}): TransportHello {
     return {
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: [],
       backendId: 'uuid',
       backendName: 'desk',

@@ -24,24 +24,25 @@ const (
 	frameTypeSessionEnded = "session-ended"
 )
 
-// ProtocolVersion is the wire dialect this build speaks, stated in the
-// hello frame on every connection.
+// ProtocolVersion is the wire dialect this build speaks, stated in both
+// /healthz (credential-free) and the opening hello frame on every WebSocket
+// connection.
 //
-// It is a FACT, not a gate. Nothing on either side compares it to decide
-// whether to proceed: features negotiate through capability flags, so a
-// client asks "does this backend have X" and degrades on the answer
-// instead of guessing from a number
-// (docs/specs/remote-access.md §9, compatibility policy). The version is
-// here for logs, bug reports, and the day a change is genuinely not
-// expressible as a flag — at which point the decision to gate on it is
-// made deliberately, with this comment as the record that no such
-// decision has been made yet.
+// Both sides enforce strict equality (docs/specs/remote-access.md §9):
+//   - Go carriers (internal/attachedbackends) classify a peer from /healthz or
+//     hello before dialing or carrying transfers, and refuse mismatched peers
+//     with ProtocolMismatchError without deleting pairings.
+//   - Frontend WSClient classifies each socket's opening hello before sending
+//     watch/lease/presence/replay or flushing RPCs: compatible proceeds;
+//     peer-outdated allows only the generated //ao:bridge update/step-up
+//     methods and service-update event channels; self-outdated blocks all RPCs
+//     and events.
 //
-// Bump it only for a change that alters what an EXISTING frame or field
-// means. Adding a frame type, a field, or a channel is additive and does
-// not move it: additive-only is the discipline that makes the swap window
-// (an old bundle live against a just-updated backend) safe.
-const ProtocolVersion = 1
+// Bump it only for a breaking wire change (removing/retyping a method or
+// field, or changing the meaning of an existing frame). Additive changes
+// (new methods, new optional result fields, new event channels) stay within
+// the same ProtocolVersion.
+const ProtocolVersion = 2
 
 // serverCapabilities is the set every connection is told about.
 //
@@ -153,9 +154,11 @@ const CapabilityGapOmitsData = "gap-omits-data.v1"
 // nothing.
 const CapabilityWorkflowRemote = "workflow.remote.v1"
 
+// Frozen compatibility flags read by stale v0.0.19..v0.0.22 browser tabs
+// before they reload onto v0.1.0 (plus Go peer flags pending Slice 6 removal).
+//
+//ao:compat-expire v0.1.2
 var serverCapabilities = []string{
-	CapabilityRemoteNotifications,
-	CapabilityPasskeys,
 	CapabilityRemoteCommands,
 	CapabilityPairingNetworks,
 	CapabilityNearbyPairing,
@@ -185,15 +188,14 @@ var serverCapabilities = []string{
 // so the frozen prefix's bytes are byte-identical either way.
 var serverCapabilitiesWithBrowser = append(slices.Clone(serverCapabilities), CapabilityBrowser)
 
-var serverCapabilitiesWithTransfers = append(slices.Clone(serverCapabilities), CapabilityConversationTransfer, CapabilityDraftProjectTransfer, CapabilityDraftProjectTransferV2)
-var serverCapabilitiesWithBrowserAndTransfers = append(slices.Clone(serverCapabilitiesWithBrowser), CapabilityConversationTransfer, CapabilityDraftProjectTransfer, CapabilityDraftProjectTransferV2)
+var serverCapabilitiesWithTransfers = append(slices.Clone(serverCapabilities), CapabilityConversationTransfer, CapabilityDraftProjectTransferV2)
+var serverCapabilitiesWithBrowserAndTransfers = append(slices.Clone(serverCapabilitiesWithBrowser), CapabilityConversationTransfer, CapabilityDraftProjectTransferV2)
 
 // CapabilityConversationTransfer names the complete v1 offer/upload/ownership
 // wire contract. Only listeners with an app handoff adapter advertise it.
 const CapabilityConversationTransfer = "conversation.transfer.v1"
-const CapabilityDraftProjectTransfer = "draft.project-transfer.v1"
 
-// CapabilityDraftProjectTransferV2 adds exact operation status and per-thread MCP choices.
+// CapabilityDraftProjectTransferV2 names draft project transfer with exact operation status and per-thread MCP choices.
 const CapabilityDraftProjectTransferV2 = "draft.project-transfer.v2"
 
 const CapabilityRemoteCommands = "commands.remote.v1"
@@ -279,33 +281,6 @@ func advertisedCapabilities(browserAvailable func() bool, transfers, filePreview
 		return slices.Contains(omitted, name)
 	})
 }
-
-// CapabilityRemoteNotifications says this backend delivers the
-// notification channels (`notification:send`, `notification:activated`)
-// to non-loopback connections. Before it, both were loopback-only, so an
-// attached remote client was told nothing when a turn finished and had no
-// way to discover that other than never receiving a frame — indeterminate
-// between "no notifications configured" and "backend too old".
-//
-// It says the frames ARRIVE. It does not say a client should raise
-// anything, which is that client's own decision, and it is not
-// authorization: emitting stays host-side only.
-const CapabilityRemoteNotifications = "notifications.remote"
-
-// CapabilityPasskeys says this backend speaks the passkey ceremonies:
-// the sign-in routes on the credential surface, the registration and
-// step-up methods on the wire, and ClientFrame.StepUpToken as a proof it
-// will actually read. Without it a client cannot tell "this backend
-// refuses my step-up" from "this backend is too old to have been asked",
-// and the honest fallback — telling the person to go to the machine — is
-// only correct in the second case.
-//
-// It says the ceremonies EXIST. Whether one can be run on the caller's
-// host right now is a configuration-dependent question the bootstrap
-// manifest and /healthz answer (Bootstrap.PasskeysAvailable), because a
-// ceremony needs a live canonical domain or active Tailscale HTTPS host
-// matching the request host.
-const CapabilityPasskeys = "passkeys"
 
 // CapabilityBrowser says this backend can drive a web browser for an
 // agent: the browser MCP server is offered to threads, and the browser

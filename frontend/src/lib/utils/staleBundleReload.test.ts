@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TransportHello } from '../transport/wsClient';
 import {
@@ -7,7 +8,7 @@ import {
 
 function helloWith(bundleId: string): TransportHello {
   return {
-    protocolVersion: 1,
+    protocolVersion: PROTOCOL_VERSION,
     capabilities: [],
     backendId: 'b-1',
     backendName: 'Mac',

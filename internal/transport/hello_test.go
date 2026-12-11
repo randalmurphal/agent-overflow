@@ -202,8 +202,6 @@ func TestServer_HelloLaunchIDMatchesBootstrapAndChangesOnlyAcrossBoots(t *testin
 // backend it can drive a browser.
 func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 	want := []string{
-		"notifications.remote",
-		"passkeys",
 		"commands.remote.v1",
 		"pairing.networks.v1",
 		"pairing.nearby.v1",
@@ -231,7 +229,7 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 	for _, browser := range []bool{false, true} {
 		base := advertisedCapabilities(func() bool { return browser }, false, false, "", nil)
 		withTransfers := advertisedCapabilities(func() bool { return browser }, true, false, "", nil)
-		assertCapabilities(t, withTransfers, append(slices.Clone(base), "conversation.transfer.v1", "draft.project-transfer.v1", "draft.project-transfer.v2"))
+		assertCapabilities(t, withTransfers, append(slices.Clone(base), "conversation.transfer.v1", "draft.project-transfer.v2"))
 	}
 }
 
@@ -333,7 +331,7 @@ func TestServer_HelloAdvertisesBrowserOnlyWhenTheEngineExists(t *testing.T) {
 			}
 			// The rest of the set is unconditional and must be unaffected
 			// either way: this flag is additive, not a replacement.
-			for _, always := range []string{CapabilityRemoteNotifications, CapabilityPasskeys} {
+			for _, always := range []string{CapabilityHeartbeat, CapabilityTimelineScopes} {
 				if !slices.Contains(hello.Capabilities, always) {
 					t.Fatalf("capabilities = %v, missing %q", hello.Capabilities, always)
 				}

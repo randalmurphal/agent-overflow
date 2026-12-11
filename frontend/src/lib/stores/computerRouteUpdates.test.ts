@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetBindingMocks, setBindingMock } from '../../test/mocks/bindings-app';
 import { installComputerRouteUpdates } from './computerRouteUpdates';
@@ -12,7 +13,7 @@ vi.mock('../transport/bootstrap', async (original) => ({
 }));
 const A = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const B = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-const hello: TransportHello = { backendId: A, backendName: 'Mac', capabilities: ['computer-routes.v1'], protocolVersion: 1,
+const hello: TransportHello = { backendId: A, backendName: 'Mac', capabilities: ['computer-routes.v1'], protocolVersion: PROTOCOL_VERSION,
   serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
 const refresh = vi.mocked(refreshComputerRoutes);
 let stop = () => {};

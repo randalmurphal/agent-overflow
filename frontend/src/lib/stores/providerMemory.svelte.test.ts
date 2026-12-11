@@ -6,6 +6,7 @@ import { providerMemory, refreshProviderMemory, watchProviderMemory } from './pr
 import { installComputerHydration } from './computerHydration';
 import { applyTransportGap } from './eventsTransportGap';
 import { setBindingMock } from '../../test/mocks/bindings-app';
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { stageBackend } from '../../test/helpers/backends';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { DisconnectedError, TransportError, type TransportHello } from '../transport/wsClient';
@@ -40,7 +41,7 @@ it('keeps the answer through a dropped connection, and takes any other failure',
 });
 
 it('reads a watched computer again when it reconnects', async () => {
-  const gpu = stageBackend({ id: 'gpu', hello: { backendId: 'gpu' } as TransportHello });
+  const gpu = stageBackend({ id: 'gpu', hello: { backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello });
   setBindingMock('GetSettings', async () => null);
   const read = vi.fn(async () => OFF);
   setBindingMock('GetNativeMemoryStatus', read);

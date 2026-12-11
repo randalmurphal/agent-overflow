@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDeviceNameSync } from '../stores/deviceNames';
 import { clientDeviceName, clientDeviceNameStatus, saveClientDeviceName } from '../stores/clientDeviceName.svelte';
@@ -10,7 +11,7 @@ import { backendById, detachBackend } from './backends';
 import { getBackendIdentity, setBackendIdentityFromBootstrap } from './backendIdentity';
 import { backendDisplayName, setBackendNickname } from '../stores/attachedBackends.svelte';
 
-const HELLO: TransportHello = { protocolVersion: 1, capabilities: ['device-name.v1'], backendId: 'local', backendName: 'Mac', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
+const HELLO: TransportHello = { protocolVersion: PROTOCOL_VERSION, capabilities: ['device-name.v1'], backendId: 'local', backendName: 'Mac', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
 let stop = () => {};
 function pairSlot(id: string): void {
   localStorage.setItem(`agent-overflow:deviceSession:${id}`, JSON.stringify({ sessionId: id, credential: 'test', expiresAtMs: Date.now() + 60000 }));

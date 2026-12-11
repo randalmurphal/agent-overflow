@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { stageBackend } from '../../test/helpers/backends';
 import { installComputerHydration } from './computerHydration';
@@ -26,7 +27,7 @@ afterEach(() => { stop?.(); stop = undefined; });
 
 it('refreshes a computer when it reconnects with unchanged hello metadata', async () => {
   const gpu = stageBackend({ id: 'gpu' });
-  gpu.setHello({ backendId: 'gpu' } as TransportHello);
+  gpu.setHello({ backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello);
   gpu.setStatus('reconnecting');
   stop = installComputerHydration();
   await Promise.resolve();
@@ -47,7 +48,7 @@ it('waits for the initial hello, coalesces same-tick edges, and releases schedul
   stop = installComputerHydration();
   await Promise.resolve();
   expect(mirrorFrontendPreferences).not.toHaveBeenCalledWith('gpu');
-  gpu.setHello({ backendId: 'gpu' } as TransportHello);
+  gpu.setHello({ backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello);
   gpu.setStatus('reconnecting');
   gpu.setStatus('connected');
   await Promise.resolve();
@@ -63,7 +64,7 @@ it('restores provider activity on ordinary reconnect even when history loaded su
   installThreadPaneTestEnv();
   await buildPane(makeThread({ id: 'remote-active' }));
   noteThread('remote-active', 'gpu');
-  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu' } as TransportHello });
+  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello });
   setCarriedSessionScopes('gpu', ['threads:read', 'threads:operate']);
   const read = vi.fn(async () => ({ threadId: 'remote-active', activeTurn: { threadId: 'remote-active', turnId: 'provider-running', turnIndex: 4, startedAt: 100 } }));
   setBindingMock('GetThreadLiveState', read);
@@ -86,7 +87,7 @@ it('reconciles every thread of a computer with threads:read, panes or not', asyn
   const activity = setBindingMock('ListThreadLiveActivity', async () => [
     { threadId: 'gpu-started', activeTurn: { threadId: 'gpu-started', turnId: 'round-2', turnIndex: 2, startedAt: 20 }, approvalRequestIds: [], userInputRequestIds: [] },
   ]);
-  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu' } as TransportHello });
+  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello });
   setCarriedSessionScopes('gpu', ['threads:read']);
   stop = installComputerHydration();
   await Promise.resolve();
@@ -105,7 +106,7 @@ it('reads which flushed messages are settled on every connection edge', async ()
     id: 'gpu',
     status: 'reconnecting',
     hello: {
-      protocolVersion: 1, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
       clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     },
   });
@@ -130,7 +131,7 @@ it('reads provider update state on a connection edge only for a computer this se
     id: 'gpu',
     status: 'reconnecting',
     hello: {
-      protocolVersion: 1, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+      protocolVersion: PROTOCOL_VERSION, capabilities: ['flush-settlement.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
       clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
     },
   });
@@ -152,7 +153,7 @@ it('rechecks the owning computer grants on every reconnect', async () => {
   installThreadPaneTestEnv();
   await buildPane(makeThread({ id: 'remote-scoped' }));
   noteThread('remote-scoped', 'gpu');
-  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu' } as TransportHello });
+  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello });
   const read = setBindingMock('GetThreadLiveState', async () => ({ threadId: 'remote-scoped' }));
   const activity = setBindingMock('ListThreadLiveActivity', async () => []);
   setBindingMock('GetRateLimitsSnapshots', async () => []);
@@ -175,7 +176,7 @@ it('rechecks the owning computer grants on every reconnect', async () => {
 // home backend reads the browser state of the threads on screen again; a
 // paired computer's threads have no native browser here.
 it('reads the browser state again on every home connection edge, and on no other computer\'s', async () => {
-  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu' } as TransportHello });
+  const gpu = stageBackend({ id: 'gpu', status: 'reconnecting', hello: { backendId: 'gpu', protocolVersion: PROTOCOL_VERSION } as TransportHello });
   __setTransportHelloForTest({ backendId: '' } as TransportHello, HOME_BACKEND);
   __setBackendStatusForTest(HOME_BACKEND, { status: 'reconnecting', nextAttemptAt: null });
   // Each home connection edge reads the keybindings and the provider

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { closeMessageSearch, getMessageSearchTargetPaneId, isMessageSearchOpen } from '../../stores/messageSearch.svelte';
 import { render, fireEvent, within } from '@testing-library/svelte';
@@ -602,7 +603,7 @@ describe('<ChatHeaderActions> browser toggle', () => {
     await loadSettings();
     // The home backend has a browser engine and the browser is on, so the
     // button offers the show (canPresentNativeBrowser).
-    __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['browser'],
+    __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: ['browser'],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
       bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     applySettingsSnapshot(makeSettings({ browserEnabled: true }));
