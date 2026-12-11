@@ -191,6 +191,7 @@ func checkFrozenServerCapabilities(fset *token.FileSet, path string, gd *ast.Gen
 	}
 	cl, ok := expr.(*ast.CompositeLit)
 	if !ok {
+		problems = append(problems, fmt.Sprintf("%s:%d: serverCapabilities must be initialized as a frozen string-slice literal", path, fset.Position(expr.Pos()).Line))
 		return problems
 	}
 	for _, elt := range cl.Elts {

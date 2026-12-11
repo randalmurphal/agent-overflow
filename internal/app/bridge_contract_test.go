@@ -5,129 +5,85 @@ import (
 	"encoding/json"
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
 
 	"agent-overflow/internal/transport"
 )
 
-// TestBridgeRPCGoldenContract pins every //ao:bridge RPC's wire metadata,
-// Go method signature on *App, and serialized JSON field shapes.
+// TestBridgeRPCGoldenContract pins every //ao:bridge RPC's full MethodMeta,
+// Go method signature on *App, and serialized JSON field tags + Go types.
 //
 // Bridge methods are the ONLY RPCs allowed across a ProtocolVersion mismatch
 // (peer-outdated update and step-up flows; docs/specs/remote-access.md §9).
-// Changing a bridge method's Wails ID, scope, route, parameter types, return
-// types, or serialized field names/types breaks cross-version recovery and
-// must be a deliberate, reviewed update to this golden contract.
+// Changing a bridge method's Wails ID, scope, route, budget, parameter types,
+// return types, or serialized field tags/types breaks cross-version recovery
+// and must be a deliberate, reviewed update to this golden contract.
 func TestBridgeRPCGoldenContract(t *testing.T) {
 	t.Parallel()
 
 	rawJSON := reflect.TypeFor[json.RawMessage]().String()
 
 	type wantMethod struct {
-		name   string
-		id     uint32
-		scope  transport.Scope
-		route  transport.MethodRoute
-		stepUp bool
-		remote bool
-		in     []string
-		out    []string
+		meta transport.MethodMeta
+		in   []string
+		out  []string
 	}
 
 	wantMethods := []wantMethod{
 		{
-			name:   "BeginDeviceStepUp",
-			id:     1636383463,
-			scope:  "session",
-			route:  "home",
-			remote: true,
-			in:     []string{"context.Context"},
-			out:    []string{"app.DeviceStepUpChallengeResult", "error"},
+			meta: transport.MethodMeta{Name: "BeginDeviceStepUp", ID: 1636383463, Scope: "session", Route: "home", Remote: true, Bridge: true},
+			in:   []string{"context.Context"},
+			out:  []string{"app.DeviceStepUpChallengeResult", "error"},
 		},
 		{
-			name:  "BeginPasskeyStepUp",
-			id:    3214812657,
-			scope: "session",
-			route: "home",
-			in:    []string{"context.Context"},
-			out:   []string{"app.PasskeyChallengeResult", "error"},
+			meta: transport.MethodMeta{Name: "BeginPasskeyStepUp", ID: 3214812657, Scope: "session", Route: "home", Bridge: true},
+			in:   []string{"context.Context"},
+			out:  []string{"app.PasskeyChallengeResult", "error"},
 		},
 		{
-			name:  "CancelServiceUpdate",
-			id:    3773103567,
-			scope: "access:admin",
-			route: "selected",
-			in:    []string{},
-			out:   []string{"error"},
+			meta: transport.MethodMeta{Name: "CancelServiceUpdate", ID: 3773103567, Scope: "access:admin", Route: "selected", Bridge: true},
+			in:   []string{},
+			out:  []string{"error"},
 		},
 		{
-			name:  "CheckServiceUpdate",
-			id:    639991547,
-			scope: "access:admin",
-			route: "selected",
-			in:    []string{"context.Context"},
-			out:   []string{"app.ServiceUpdateStatus", "error"},
+			meta: transport.MethodMeta{Name: "CheckServiceUpdate", ID: 639991547, Scope: "access:admin", Route: "selected", Bridge: true},
+			in:   []string{"context.Context"},
+			out:  []string{"app.ServiceUpdateStatus", "error"},
 		},
 		{
-			name:  "CloseTerminalsForUpdate",
-			id:    2458746978,
-			scope: "access:admin",
-			route: "selected",
-			in:    []string{"context.Context"},
-			out:   []string{"int", "error"},
+			meta: transport.MethodMeta{Name: "CloseTerminalsForUpdate", ID: 2458746978, Scope: "access:admin", Route: "selected", Bridge: true},
+			in:   []string{"context.Context"},
+			out:  []string{"int", "error"},
 		},
 		{
-			name:   "DeviceStepUpStatus",
-			id:     3310838678,
-			scope:  "session",
-			route:  "home",
-			remote: true,
-			in:     []string{"context.Context"},
-			out:    []string{"app.DeviceStepUpStatusResult", "error"},
+			meta: transport.MethodMeta{Name: "DeviceStepUpStatus", ID: 3310838678, Scope: "session", Route: "home", Remote: true, Bridge: true},
+			in:   []string{"context.Context"},
+			out:  []string{"app.DeviceStepUpStatusResult", "error"},
 		},
 		{
-			name:   "FinishDeviceStepUp",
-			id:     1264610035,
-			scope:  "session",
-			route:  "home",
-			remote: true,
-			in:     []string{"context.Context", "string", "string"},
-			out:    []string{"app.PasskeyStepUpGrant", "error"},
+			meta: transport.MethodMeta{Name: "FinishDeviceStepUp", ID: 1264610035, Scope: "session", Route: "home", Remote: true, Bridge: true},
+			in:   []string{"context.Context", "string", "string"},
+			out:  []string{"app.PasskeyStepUpGrant", "error"},
 		},
 		{
-			name:  "FinishPasskeyStepUp",
-			id:    1569276637,
-			scope: "session",
-			route: "home",
-			in:    []string{"context.Context", "string", rawJSON},
-			out:   []string{"app.PasskeyStepUpGrant", "error"},
+			meta: transport.MethodMeta{Name: "FinishPasskeyStepUp", ID: 1569276637, Scope: "session", Route: "home", Bridge: true},
+			in:   []string{"context.Context", "string", rawJSON},
+			out:  []string{"app.PasskeyStepUpGrant", "error"},
 		},
 		{
-			name:  "GetServiceUpdateStatus",
-			id:    2230314013,
-			scope: "access:admin",
-			route: "selected",
-			in:    []string{},
-			out:   []string{"app.ServiceUpdateStatus", "error"},
+			meta: transport.MethodMeta{Name: "GetServiceUpdateStatus", ID: 2230314013, Scope: "access:admin", Route: "selected", Bridge: true},
+			in:   []string{},
+			out:  []string{"app.ServiceUpdateStatus", "error"},
 		},
 		{
-			name:  "ListServiceReleases",
-			id:    4211718354,
-			scope: "access:admin",
-			route: "selected",
-			in:    []string{},
-			out:   []string{"[]appupdate.ReleaseSummary", "error"},
+			meta: transport.MethodMeta{Name: "ListServiceReleases", ID: 4211718354, Scope: "access:admin", Route: "selected", Bridge: true},
+			in:   []string{},
+			out:  []string{"[]appupdate.ReleaseSummary", "error"},
 		},
 		{
-			name:   "RequestServiceUpdate",
-			id:     3093237072,
-			scope:  "access:admin",
-			route:  "selected",
-			stepUp: true,
-			remote: true,
-			in:     []string{"context.Context", "string"},
-			out:    []string{"error"},
+			meta: transport.MethodMeta{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", StepUp: true, Remote: true, Bridge: true},
+			in:   []string{"context.Context", "string"},
+			out:  []string{"error"},
 		},
 	}
 
@@ -147,13 +103,20 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 	}
 
 	appType := reflect.TypeOf(&App{})
+	rawJSONType := reflect.TypeFor[json.RawMessage]()
 	wireStructs := make(map[string]reflect.Type)
 	var collectStructs func(reflect.Type)
 	collectStructs = func(rt reflect.Type) {
-		for rt.Kind() == reflect.Pointer || rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array {
+		if rt == rawJSONType {
+			return
+		}
+		for rt.Kind() == reflect.Pointer || rt.Kind() == reflect.Slice || rt.Kind() == reflect.Array || rt.Kind() == reflect.Map {
+			if rt == rawJSONType {
+				return
+			}
 			rt = rt.Elem()
 		}
-		if rt.Kind() != reflect.Struct || rt == reflect.TypeOf(json.RawMessage{}) {
+		if rt.Kind() != reflect.Struct {
 			return
 		}
 		key := rt.String()
@@ -171,30 +134,18 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 	}
 
 	for _, want := range wantMethods {
-		meta, ok := gotBridge[want.name]
+		meta, ok := gotBridge[want.meta.Name]
 		if !ok {
-			t.Errorf("bridge method %s missing from transport.GeneratedMethods", want.name)
+			t.Errorf("bridge method %s missing from transport.GeneratedMethods", want.meta.Name)
 			continue
 		}
-		if meta.ID != want.id {
-			t.Errorf("%s: Wails ID = %d, want %d (bridge IDs must not change across protocol versions)", want.name, meta.ID, want.id)
-		}
-		if meta.Scope != want.scope {
-			t.Errorf("%s: Scope = %q, want %q", want.name, meta.Scope, want.scope)
-		}
-		if meta.Route != want.route {
-			t.Errorf("%s: Route = %q, want %q", want.name, meta.Route, want.route)
-		}
-		if meta.StepUp != want.stepUp {
-			t.Errorf("%s: StepUp = %v, want %v", want.name, meta.StepUp, want.stepUp)
-		}
-		if meta.Remote != want.remote {
-			t.Errorf("%s: Remote = %v, want %v", want.name, meta.Remote, want.remote)
+		if meta != want.meta {
+			t.Errorf("%s MethodMeta changed:\n got: %+v\nwant: %+v", want.meta.Name, meta, want.meta)
 		}
 
-		method, exists := appType.MethodByName(want.name)
+		method, exists := appType.MethodByName(want.meta.Name)
 		if !exists {
-			t.Errorf("*App is missing bridge method %s", want.name)
+			t.Errorf("*App is missing bridge method %s", want.meta.Name)
 			continue
 		}
 		mt := method.Type
@@ -207,7 +158,7 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 			}
 		}
 		if !slices.Equal(gotIn, want.in) {
-			t.Errorf("%s params = %v, want %v", want.name, gotIn, want.in)
+			t.Errorf("%s params = %v, want %v", want.meta.Name, gotIn, want.in)
 		}
 		gotOut := make([]string, 0, mt.NumOut())
 		for i := range mt.NumOut() {
@@ -218,12 +169,14 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 			}
 		}
 		if !slices.Equal(gotOut, want.out) {
-			t.Errorf("%s returns = %v, want %v", want.name, gotOut, want.out)
+			t.Errorf("%s returns = %v, want %v", want.meta.Name, gotOut, want.out)
 		}
 	}
 
-	// Pin the serialized wire fields of every struct returned or accepted by a
-	// //ao:bridge method. Removing or retyping any field breaks mismatched peers.
+	// Pin the full JSON tag (including options like omitempty / string) and Go
+	// type of every struct returned or accepted by a //ao:bridge method.
+	// ServiceUpdateStatus and ServiceUpdateOutcome are also the wire payloads
+	// of the two bridge event channels (service:update-status, service:update-outcome).
 	wantWireFields := map[string][]string{
 		"app.DeviceStepUpChallengeResult": {
 			"ceremonyId:string",
@@ -232,12 +185,12 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 		},
 		"app.DeviceStepUpStatusResult": {
 			"enrolled:bool",
-			"keyLevel:string",
-			"enrolledAtMs:int64",
-			"publicKeyThumbprint:string",
+			"keyLevel,omitempty:string",
+			"enrolledAtMs,omitempty:int64",
+			"publicKeyThumbprint,omitempty:string",
 			"canEnroll:bool",
 			"pendingEnrollmentCeremonyIds:[]string",
-			"pendingEnrollmentCeremoniesAuthoritative:bool",
+			"pendingEnrollmentCeremoniesAuthoritative,omitempty:bool",
 		},
 		"app.PasskeyChallengeResult": {
 			"ceremonyId:string",
@@ -251,28 +204,28 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 			"updateId:string",
 			"outcome:string",
 			"version:string",
-			"target:string",
-			"reason:string",
+			"target,omitempty:string",
+			"reason,omitempty:string",
 		},
 		"app.ServiceUpdateStatus": {
 			"supervised:bool",
 			"remoteUpdatable:bool",
 			"available:bool",
 			"currentVersion:string",
-			"latestVersion:string",
-			"latestTag:string",
+			"latestVersion,omitempty:string",
+			"latestTag,omitempty:string",
 			"phase:string",
-			"cancelable:bool",
-			"waitingFor:string",
-			"waitingKind:string",
-			"targetTag:string",
-			"targetVersion:string",
-			"updateId:string",
-			"written:int64",
-			"total:int64",
-			"error:string",
-			"unavailable:string",
-			"lastOutcome:*app.ServiceUpdateOutcome",
+			"cancelable,omitempty:bool",
+			"waitingFor,omitempty:string",
+			"waitingKind,omitempty:string",
+			"targetTag,omitempty:string",
+			"targetVersion,omitempty:string",
+			"updateId,omitempty:string",
+			"written,omitempty:int64",
+			"total,omitempty:int64",
+			"error,omitempty:string",
+			"unavailable,omitempty:string",
+			"lastOutcome,omitempty:*app.ServiceUpdateOutcome",
 		},
 		"appupdate.ReleaseSummary": {
 			"tag:string",
@@ -283,7 +236,7 @@ func TestBridgeRPCGoldenContract(t *testing.T) {
 			"isLatest:bool",
 			"isCurrent:bool",
 			"isOlder:bool",
-			"notes:string",
+			"notes,omitempty:string",
 		},
 	}
 
@@ -320,11 +273,11 @@ func bridgeStructJSONFields(rt reflect.Type) []string {
 		if tag == "-" {
 			continue
 		}
-		jsonName := f.Name
-		if name, _, _ := strings.Cut(tag, ","); name != "" {
-			jsonName = name
+		spec := tag
+		if spec == "" {
+			spec = f.Name
 		}
-		fields = append(fields, jsonName+":"+f.Type.String())
+		fields = append(fields, spec+":"+f.Type.String())
 	}
 	return fields
 }
