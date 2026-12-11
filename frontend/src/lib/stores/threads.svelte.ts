@@ -10,6 +10,7 @@ import { forgetThreadRowFrames } from './threadRowFrames';
 import { clearProposedPlansForThread } from './proposedPlans.svelte';
 import { clearActiveDiffReviewSourceForThread } from './diffReviewComments.svelte';
 import { owesRead } from '../utils/threadStatusPill';
+import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
@@ -476,6 +477,8 @@ store.onReset(() => {
  * one owed to a thread that is deleted.
  */
 export function persistThreadRead(id: string, readAt: number, shownAt: number, projectId?: string): void {
+  // A new thread's placeholder has no row to stamp.
+  if (isDraftPlaceholderId(id)) return;
   let entry = owedReads.get(id);
   if (!entry) {
     entry = { projectId, readAt, shownAt, owed: true, inFlight: false, stopGrantWait: null };
@@ -487,6 +490,17 @@ export function persistThreadRead(id: string, readAt: number, shownAt: number, p
     entry.owed = true;
   }
   sendOwedRead(id, entry);
+}
+
+// This screen marks the thread unread: a read it earned earlier and has
+// not sent would undo that, so it is dropped. A write already in flight
+// keeps its slot, so a read earned after the unread still queues behind it.
+function forgetUnsentRead(id: string): void {
+  const entry = owedReads.get(id);
+  if (!entry) return;
+  entry.stopGrantWait?.();
+  entry.owed = false;
+  if (!entry.inFlight) owedReads.delete(id);
 }
 
 // The thread moved to another computer, its computer was detached, or it
@@ -510,12 +524,13 @@ function owedReadGrant(id: string, entry: OwedRead, tracked = false): EntityScop
 function sendOwedRead(id: string, entry: OwedRead): void {
   if (owedReads.get(id) !== entry || entry.inFlight || !entry.owed) return;
   const grant = owedReadGrant(id, entry);
-  if (grant === 'refused') {
-    owedReads.delete(id);
+  if (grant !== 'granted' && grant !== 'refused') {
+    waitForReadGrant(id, entry);
     return;
   }
-  if (grant !== 'granted') {
-    waitForReadGrant(id, entry);
+  entry.stopGrantWait?.();
+  if (grant === 'refused') {
+    owedReads.delete(id);
     return;
   }
   entry.owed = false;
@@ -608,6 +623,7 @@ export async function markThreadsRead(threads: readonly Thread[]): Promise<void>
  * one on the numbers alone.
  */
 export async function markThreadUnread(id: string): Promise<void> {
+  forgetUnsentRead(id);
   await withLocalReadMarker(id, 0, async () => {
     await MarkThreadUnread(id);
     updateThreadLastRead(id, 0);

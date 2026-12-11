@@ -18,7 +18,8 @@ import {
   replaceThread,
 } from './threads.svelte';
 import { noteThreadRowFrame } from './threadRowFrames';
-import { noteThread } from '../transport/entityIndex';
+import { noteProject, noteThread } from '../transport/entityIndex';
+import { draftPlaceholderId } from '../utils/draftPlaceholderId';
 import { getPinnedBackend } from '../transport/backends';
 import { methodNotFound } from '../../test/helpers/olderComputer';
 import { syncThreadRow } from './eventsThreadRows';
@@ -286,6 +287,40 @@ describe('persistThreadRead', () => {
     persistThreadRead('t-move', 1_200, 1_200);
     expect(writes.targets).toEqual(['t-move', 't-move']);
     await writes.settleAll();
+  });
+
+  // Mark unread on this screen drops a read it earned and has not sent: sent
+  // after the unread, it would clear the pill again. The write in flight
+  // keeps its slot, so a read earned after the unread still follows it.
+  it('drops an unsent read when this screen marks the thread unread, and still queues a later one', async () => {
+    noteThread('t-unread', HOME_BACKEND, 1);
+    const writes = heldWrites();
+    setBindingMock('MarkThreadUnread', async () => undefined);
+
+    persistThreadRead('t-unread', 1_000, 1_000);
+    persistThreadRead('t-unread', 1_100, 1_100);
+    expect(writes.targets).toEqual(['t-unread']);
+
+    await markThreadUnread('t-unread');
+    await writes.settleAll();
+    expect(writes.targets).toEqual(['t-unread']);
+
+    persistThreadRead('t-unread', 1_200, 1_200);
+    expect(writes.targets).toEqual(['t-unread', 't-unread']);
+    await writes.settleAll();
+  });
+
+  // A placeholder routes through the project its id names, so with that
+  // project known its read would be sent, for a row that never existed.
+  it('queues no read for a new thread\'s draft placeholder', async () => {
+    noteProject('project-1', HOME_BACKEND);
+    const writes = heldWrites();
+    const placeholder = draftPlaceholderId('pane-1', 'project-1', 'chat');
+
+    persistThreadRead(placeholder, 0, 0);
+    await new Promise((settle) => setTimeout(settle, 0));
+
+    expect(writes.targets).toEqual([]);
   });
 
   // A deleted thread takes its owed read with it: the grant wait ends, so

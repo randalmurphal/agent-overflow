@@ -19,7 +19,7 @@ import { makeSettings } from '../../../test/helpers/settings';
 import '../terminal/TerminalView.svelte';
 import { createThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
-import { getThreads } from '../../stores/threads.svelte';
+import { getThreads, markThreadUnread } from '../../stores/threads.svelte';
 import { pendingLocalReadMarker } from '../../stores/threadReadWrites';
 import { applyThreadErrorNotice, syncThreadRow } from '../../stores/eventsThreadRows';
 import { noteThread } from '../../transport/entityIndex';
@@ -1028,6 +1028,37 @@ describe('<ChatView>', () => {
       await held.settleAll();
 
       expect(calledIds(held.markRead)).toEqual(['thread-1', 'thread-1']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // The same read, but this screen marks the thread unread from the sidebar
+  // before the first write's reply returns: the read the closed pane owed
+  // is dropped, so the unread stands.
+  it('drops the read a closed pane owed when the thread is marked unread before the write settles', async () => {
+    vi.useFakeTimers();
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const held = heldMarkRead();
+      vi.setSystemTime(1_000);
+      const view = render(ChatView, { props: { pane } });
+      await tick();
+      expect(held.markRead).toHaveBeenCalledTimes(1);
+
+      vi.setSystemTime(2_000);
+      pane.replaceThread({ ...pane.thread!, updatedAt: 2_000, latestTurnCompletedAt: 2_000 });
+      await tick();
+      view.unmount();
+      setBindingMock('MarkThreadUnread', async () => undefined);
+      await markThreadUnread('thread-1');
+      await held.settleAll();
+
+      expect(calledIds(held.markRead)).toEqual(['thread-1']);
+      expect(getThreads().find((t) => t.id === 'thread-1')?.lastReadAt).toBe(0);
     } finally {
       vi.useRealTimers();
     }
