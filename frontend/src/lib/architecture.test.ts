@@ -24,7 +24,10 @@ import {
 } from '../test/sourceScan';
 import {
   findCompositorSourceFindings,
+  findDirectAnimateCalls,
+  findInlineCustomPropertyFindings,
   findInlineMaskImageFindings,
+  findStyleDirectiveFindings,
   GPU_SURFACE_KINDS,
 } from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
@@ -443,6 +446,47 @@ const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'lib/utils/maskSprite.ts|mask image': { count: 2, reason: 'the shared stylesheet rule generator for same-document sprite masks, prefixed and unprefixed' },
   'lib/utils/panXFade.ts|scroll-driven animation': { count: 1, reason: 'the app.css @supports condition the fade writes under, a feature query' },
 };
+// Inline CSS custom properties (`--*`) written on elements mint a fresh
+// StyleCustomPropertyData* pointer per mount in WebKit and force descendants to
+// miss MatchedDeclarationsCache. Keep only these audited leaf/root/low-churn
+// sites. Shrink-only.
+const INLINE_CUSTOM_PROPERTY_SITES: Record<string, { count: number; reason: string }> = {
+  'lib/components/chat/ActivityRun.svelte': { count: 1, reason: 'empty leaf .scroll-top-fade overlay depth' },
+  'lib/components/chat/BackgroundTaskLiveTail.svelte': { count: 1, reason: 'empty leaf .scroll-top-fade overlay depth' },
+  'lib/components/chat/DiffFileBlock.svelte': { count: 1, reason: 'diff hunk line-number gutter width' },
+  'lib/components/chat/MessageTimeline.svelte': { count: 1, reason: 'empty leaf .scroll-top-fade overlay depth' },
+  'lib/components/chat/SubagentBodyClip.svelte': { count: 1, reason: 'empty leaf .scroll-top-fade overlay depth' },
+  'lib/components/chat/markdown/StreamdownMathHost.svelte': { count: 1, reason: 'leaf math placeholder cached min-height' },
+  'lib/components/chat/markdown/StreamdownMermaidHost.svelte': { count: 1, reason: 'leaf mermaid placeholder cached min-height' },
+  'lib/components/composer/WorkingSprite.svelte': { count: 2, reason: 'leaf working-sprite aspect ratio and frame count' },
+  'lib/components/panes/PaneHeaderLine.svelte': { count: 1, reason: 'empty leaf pane-header status hairline color' },
+  'lib/components/panes/PaneTitleHandle.svelte': { count: 2, reason: 'pane-title horizontal overflow left/right fade masks' },
+  'lib/components/review/ReviewRail.svelte': { count: 1, reason: 'user-resizable review rail width' },
+  'lib/components/shared/ProviderAccountLimits.svelte': { count: 9, reason: 'account-limits responsive grid coordinates inside Settings and AccountSwitcher' },
+  'lib/components/workflows/WorkflowRunMapFan.svelte': { count: 2, reason: 'workflow run-map lane min/max width bounds' },
+  'lib/utils/ambientPhase.ts': { count: 1, reason: 'root documentElement --dpr updated once per device-pixel-ratio change' },
+  'lib/utils/ambientTicker.ts': { count: 1, reason: 'ambient glow phase written on active working-line leaf spans' },
+  'lib/utils/cssColorProbe.ts': { count: 1, reason: 'non-literal setProperty(COLOR_SLOTS[i], ...) writes standard CSS color properties (not --*) on a temporary offscreen probe removed immediately after reading' },
+  'lib/utils/fonts.ts': { count: 1, reason: 'root documentElement --font-sans / --font-mono override updated only when font settings change' },
+  'lib/utils/panXFade.ts': { count: 1, reason: 'pan-x scroll fade --pan-x-fade-start / --pan-x-fade-end on horizontally scrollable frames' },
+};
+// Single WAAPI entry point so every Animation detaches effect/timeline on
+// finish or release in WebKit.
+const WAAPI_ANIMATE_OWNER = 'lib/utils/releaseAnimation.ts';
+// Hot pane/timeline/virtualizer components cleaned of `style:` directives so
+// Svelte emits single `style="..."` patches that hit WebKit's inlineStyleCache.
+const HOT_STYLE_DIRECTIVE_VIRTUAL_PREFIX = 'lib/components/virtual/';
+const HOT_STYLE_DIRECTIVE_FILES = new Set([
+  'lib/components/panes/PaneHost.svelte',
+  'lib/components/panes/PaneHeaderLine.svelte',
+  'lib/components/chat/ChatView.svelte',
+  'lib/components/chat/MessageTimeline.svelte',
+  'lib/components/chat/MessageNavRail.svelte',
+  'lib/components/chat/ActivityRun.svelte',
+  'lib/components/chat/SubagentBodyClip.svelte',
+  'lib/components/chat/BackgroundTaskLiveTail.svelte',
+  'lib/components/sidebar/SidebarTreeList.svelte',
+]);
 const PATCH_SOURCES = import.meta.glob<string>('../../patches/**/*.patch', { query: '?raw', import: 'default', eager: true });
 const PERFPROBE_SOURCES = import.meta.glob<string>('../../../scripts/perfprobe/**/*.mjs', { query: '?raw', import: 'default', eager: true });
 
@@ -2376,6 +2420,82 @@ describe('architecture', () => {
       {},
       'Inline mask-image violations.',
       'Register sprite masks in a shared `<style data-mask-sprite-styles>` class (`utils/maskSprite.ts` or the `@lucide/svelte` patch) instead of writing inline `mask-image` styles.',
+    );
+  });
+
+  // Direct `.animate(...)`, `new Animation(...)`, and `new KeyframeEffect(...)`
+  // calls without explicit effect/timeline detachment leak WebAnimation,
+  // KeyframeEffect, target elements, and JSEventListener retainers on WebKit's
+  // DocumentTimeline. Route every call through `utils/releaseAnimation.ts#animateAndRelease`.
+  it('routes all Web Animations .animate() calls across frontend/src/ through releaseAnimation.ts', () => {
+    const offenders = new Map<string, string[]>();
+    let ownerCalls = 0;
+    for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
+      const path = repoPath(file);
+      const findings = findDirectAnimateCalls(SCANNED.text(file));
+      if (path === WAAPI_ANIMATE_OWNER) {
+        ownerCalls += findings.length;
+        continue;
+      }
+      if (findings.length > 0) {
+        offenders.set(path, findings.map((finding) => `${finding.line} (${finding.kind}): ${finding.source}`));
+      }
+    }
+    expect(
+      ownerCalls,
+      `${WAAPI_ANIMATE_OWNER} no longer calls .animate(); this rule would pass vacuously`,
+    ).toBeGreaterThan(0);
+    expectAllowlistExact(
+      offenders,
+      {},
+      'Direct WAAPI violations.',
+      'Use `animateAndRelease` from `utils/releaseAnimation.ts` instead of direct `el.animate(...)`, `new Animation(...)`, or `new KeyframeEffect(...)` so finished/cancelled animations detach `effect` and `timeline` in WebKit.',
+    );
+  });
+
+  // Inline CSS custom properties (`--*`) on mounted containers mint a fresh
+  // StyleCustomPropertyData* pointer per mount in WebKit and cause every
+  // descendant to miss MatchedDeclarationsCache.
+  it('keeps inline CSS custom properties across frontend/src/ to their audited sites', () => {
+    const offenders = new Map<string, string[]>();
+    for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
+      const findings = findInlineCustomPropertyFindings(SCANNED.text(file), { svelte: file.endsWith('.svelte') })
+        .map((finding) => `${finding.line} (${finding.kind}): ${finding.source}`);
+      if (findings.length > 0) offenders.set(repoPath(file), findings);
+    }
+    expectSiteAllowlistExact(
+      offenders,
+      INLINE_CUSTOM_PROPERTY_SITES,
+      'New inline CSS custom-property sites.',
+      'Inline CSS custom properties (`--*`) on mounted containers mint a fresh `StyleCustomPropertyData*` pointer per mount in WebKit and force every descendant to miss `MatchedDeclarationsCache`. Define them in a static CSS class in `app.css` or a bounded shared stylesheet (like `utils/composerHeightClass.ts`).',
+    );
+  });
+
+  // Svelte `style:` directives compile to per-property `el.style.setProperty`
+  // calls, creating MutableStyleProperties that bypass WebKit's inlineStyleCache
+  // on hot pane/timeline/virtualizer rows.
+  it('forbids Svelte style: directives in hot pane, timeline, and virtualizer components', () => {
+    const offenders = new Map<string, string[]>();
+    const seenNamed = new Set<string>();
+    let virtualFiles = 0;
+    for (const file of SCANNED.files(/\.svelte$/)) {
+      const path = repoPath(file);
+      const isVirtual = path.startsWith(HOT_STYLE_DIRECTIVE_VIRTUAL_PREFIX) && !path.endsWith('Harness.svelte');
+      const isNamed = HOT_STYLE_DIRECTIVE_FILES.has(path);
+      if (!isVirtual && !isNamed) continue;
+      if (isVirtual) virtualFiles += 1;
+      if (isNamed) seenNamed.add(path);
+      const findings = findStyleDirectiveFindings(SCANNED.text(file))
+        .map((finding) => `${finding.line}: ${finding.source}`);
+      if (findings.length > 0) offenders.set(path, findings);
+    }
+    expect(virtualFiles, 'expected at least one production virtualizer component').toBeGreaterThan(0);
+    expect([...seenNamed].sort(), 'every named hot-path file must exist so renames cannot silently bypass this rule').toEqual([...HOT_STYLE_DIRECTIVE_FILES].sort());
+    expectAllowlistExact(
+      offenders,
+      {},
+      'Hot-path style: directive violations.',
+      'Avoid `style:` directives (`el.style.setProperty`, `MutableStyleProperties`) on hot pane/timeline surfaces; use static CSS classes or a single `style="..."` attribute so Svelte\'s `set-style-attr` patch hits WebKit\'s `inlineStyleCache`.',
     );
   });
 

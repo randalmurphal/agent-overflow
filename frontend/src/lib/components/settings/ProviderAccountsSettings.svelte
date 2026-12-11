@@ -43,7 +43,7 @@
   } from '../../stores/providerAccounts.svelte';
   import { displacement, dropIndex, moveItem } from '../../utils/listReorder';
   import { motionReduced } from '../../utils/reducedMotion';
-  import { releaseAnimation } from '../../utils/releaseAnimation';
+  import { animateAndRelease } from '../../utils/releaseAnimation';
   import { getProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
   import { providerFieldId, type SettingsProvider } from './fields';
   import { providerHasFeature } from '../../providers/catalog';
@@ -172,12 +172,13 @@
   let edgeScrollFrame = 0;
   let reorderNotice = $state('');
   let canReorder = $derived(multiAccount && admin && accounts.length > 1);
-  const settleAnimations = new Set<Animation>();
+  const settleReleases = new Set<() => void>();
   let destroyed = false;
 
   function releaseSettleAnimations(): void {
-    for (const anim of settleAnimations) releaseAnimation(anim);
-    settleAnimations.clear();
+    const pending = [...settleReleases];
+    settleReleases.clear();
+    for (const release of pending) release();
   }
 
   // Settings can close mid-drag (Escape, navigation): the edge-scroll frame
@@ -217,15 +218,15 @@
       if (from === undefined) continue;
       const delta = from - card.getBoundingClientRect().top;
       if (Math.abs(delta) < 0.5) continue;
-      const animation = card.animate(
+      const { release } = animateAndRelease(
+        card,
         [{ transform: `translateY(${delta}px)` }, { transform: 'none' }],
         { duration: SETTLE_MS, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
+        () => {
+          settleReleases.delete(release);
+        },
       );
-      settleAnimations.add(animation);
-      animation.onfinish = () => {
-        if (!settleAnimations.delete(animation)) return;
-        releaseAnimation(animation);
-      };
+      settleReleases.add(release);
     }
   }
 
