@@ -1476,6 +1476,20 @@ func (a *App) codexResendAfterInterrupt(
 	// providerContent, which Codex discarded with the rest of the pending
 	// input at turn/interrupt.
 	merged := attachments.promptText(contents, "\n\n")
+	// The steer kept the cut turn's access; this resend is a fresh prompt,
+	// so it runs at the thread's access now, through the session that has it.
+	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+		log.Printf("app: interrupt re-send for thread %s: %v", threadID, err)
+		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		return
+	}
+	current, ok := a.sessionManager().get(threadID)
+	if !ok {
+		log.Printf("app: interrupt re-send for thread %s: the session is gone", threadID)
+		a.restoreEagerPersistedFlushesToDraft(threadID, persisted)
+		return
+	}
+	sess = current
 	// The merged re-send is correlated to the FIRST item's row, which is
 	// the row the pending entry below is registered for. Items 2+ share
 	// that correlation, exactly as they share the turn.

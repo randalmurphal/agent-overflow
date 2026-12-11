@@ -36,7 +36,8 @@ type readOnlyAgyFixture struct {
 // readOnlyAgyBinary is the pool's fake agy plus: a launch line "<pid>
 // <cwd>" in cwdLog; each wire line prefixed with the pid that read it; for the session/new of a gate folder, an error when gate
 // is "fail" and a blank session id when it is "blank"; no answer to a prompt
-// that says "please hang"; an answer to "please wait" once release exists;
+// that says "please hang", or "please steer" on a read-only process, until a
+// session/cancel ends it; an answer to "please wait" once release exists;
 // and, for a prompt that says "please breach",
 // "please fail" or "please deny", a write_file call agy ends as completed,
 // as failed for another reason, or as failed with the gate's denial.
@@ -55,6 +56,16 @@ func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) stri
 		t.Fatal("the pool's fake agy no longer logs its input")
 	}
 	script = strings.Replace(script, logLine, `printf '%s %s\n' "$$" "$line" >> "$LOG_FILE"`, 1)
+	// session/cancel ends every prompt the process holds, as agy does.
+	idCheck := `  if [ -z "$id" ]; then continue; fi`
+	if !strings.Contains(script, idCheck) {
+		t.Fatal("the pool's fake agy no longer skips notifications")
+	}
+	script = strings.Replace(script, idCheck, `  if /bin/echo "$line" | /usr/bin/grep -q '"method":"session/cancel"'; then
+    for h in $held; do printf '{"jsonrpc":"2.0","id":%s,"result":{"stopReason":"cancelled"}}\n' "$h"; done
+    held=""
+  fi
+`+idCheck, 1)
 	writeCall := func(word, status, output string) string {
 		end := `{"sessionUpdate":"tool_call_update","toolCallId":"call-1","status":"` + status + `"}`
 		if output != "" {
@@ -74,7 +85,9 @@ func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) stri
 `
 	}
 	extra := `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please hang'; then
-    :
+    held="$held $id"
+  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please steer' && [ "${PWD#*agy-read-only-gates}" != "$PWD" ]; then
+    held="$held $id"
   elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/prompt"' && /bin/echo "$line" | /usr/bin/grep -q 'please wait'; then
     sid=$(/bin/echo "$line" | /usr/bin/grep -o '"sessionId":"[^"]*"' | /usr/bin/head -1 | /usr/bin/cut -d'"' -f4)
     (
@@ -676,6 +689,123 @@ func TestAgyQueuedFollowUpAfterWideningRunsUnrestricted(t *testing.T) {
 			t.Fatalf("the queue went back to the composer: %q", item.Summary)
 		}
 	}
+}
+
+// A message steered into a read-only turn after the thread was widened, then
+// cut by a Stop before agy confirmed it, goes out again as a fresh prompt on
+// an unrestricted process: once, under its one row.
+func TestAgyStopResendAfterWideningRunsUnrestricted(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.steerIntoWidenedReadOnlyTurn(t)
+	if err := f.app.InterruptTurn(threadID, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the steered message to be sent again", func() bool { return len(f.promptPIDs(t, "please steer")) >= 2 })
+	if pid := f.promptPIDs(t, "please steer")[1]; strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
+		t.Fatalf("the resent prompt was read by process %q at %q, want an unrestricted process", pid, f.launches(t)[pid])
+	}
+	waitfor.Until(t, "the resent prompt to finish", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt != nil
+	})
+	if pids := f.promptPIDs(t, "please steer"); len(pids) != 2 {
+		t.Fatalf("the steered message went to agy %d times, want the steer and one resend", len(pids))
+	}
+	items, err := f.app.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := 0
+	for _, item := range items {
+		if item.Kind == "user_text" && strings.Contains(item.Summary, "please steer") {
+			rows++
+		}
+		if strings.Contains(item.Summary, "back in the composer") {
+			t.Fatalf("the message went back to the composer: %q", item.Summary)
+		}
+	}
+	if rows != 1 {
+		t.Fatalf("%d rows hold the steered message, want 1", rows)
+	}
+}
+
+// steerIntoWidenedReadOnlyTurn runs a read-only turn that agy holds, widens
+// the thread to full access, and steers "please steer" into the turn, which
+// the read-only process holds unconfirmed.
+func (f readOnlyAgyFixture) steerIntoWidenedReadOnlyTurn(t *testing.T) string {
+	t.Helper()
+	ctx := context.Background()
+	threadID := f.thread(t, provider.RuntimeReadOnly)
+	f.send(t, threadID, "hello", "")
+	f.app.triageRouter().SetFlushDispatcher(f.app.enqueueFlushDispatch)
+	if _, err := f.app.SendMessageWithOptions(ctx, threadID, "please hang", pageSendOptions(uuid.NewString())); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the read-only turn to start", func() bool {
+		turns, err := f.app.store.ListRecentTurns(threadID, 1)
+		return err == nil && len(turns) == 1 && turns[0].CompletedAt == nil
+	})
+	if _, err := f.app.UpdateThreadRuntimeMode(ctx, threadID, string(provider.RuntimeFullAccess)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.app.sendMessageWithOptions(ctx, threadID, "please steer", sendMessageOptions{SendID: uuid.NewString(), Admission: admitQueueing}); err != nil {
+		t.Fatal(err)
+	}
+	waitfor.Until(t, "the steer to reach agy", func() bool { return len(f.promptPIDs(t, "please steer")) == 1 })
+	if pid := f.promptPIDs(t, "please steer")[0]; !strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
+		t.Fatalf("the steer reached process %q at %q, want the running read-only one", pid, f.launches(t)[pid])
+	}
+	return threadID
+}
+
+// When the session cannot move at the Stop, the steered message goes back to
+// the composer, not to the read-only process.
+func TestAgyStopResendFailedMoveRestoresTheDraft(t *testing.T) {
+	t.Parallel()
+	f := newReadOnlyAgyFixture(t, "")
+	threadID := f.steerIntoWidenedReadOnlyTurn(t)
+	f.app.setStartSessionFn(func(string) error { return errors.New("synthetic start failure") })
+	if err := f.app.InterruptTurn(threadID, nil); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := f.app.GetDraft(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(draft.Content, "please steer") {
+		t.Fatalf("draft %q, want the steered message back in the composer", draft.Content)
+	}
+	if pids := f.promptPIDs(t, "please steer"); len(pids) != 1 {
+		t.Fatalf("the steered message went to agy %d times, want only the steer", len(pids))
+	}
+	items, err := f.app.store.ListItems(threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range items {
+		if item.Kind == "user_text" && strings.Contains(item.Summary, "please steer") {
+			t.Fatal("the steered message stayed in the timeline as sent")
+		}
+	}
+}
+
+// promptPIDs is the process of each session/prompt that carried text, in
+// wire order.
+func (f readOnlyAgyFixture) promptPIDs(t *testing.T, text string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(f.wireLog)
+	if err != nil {
+		return nil
+	}
+	var pids []string
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if strings.Contains(line, `"method":"session/prompt"`) && strings.Contains(line, text) {
+			pid, _, _ := strings.Cut(line, " ")
+			pids = append(pids, pid)
+		}
+	}
+	return pids
 }
 
 // A prompt already written and waiting for its turn row keeps its session:

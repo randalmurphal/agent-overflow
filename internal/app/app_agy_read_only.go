@@ -109,7 +109,8 @@ func (a *App) stopAgySessionForReadOnly(threadID string, mode provider.RuntimeMo
 
 // moveAgySessionForAccessLocked moves thread's live agy session to the kind
 // of agy process the thread's mode asks for, before a fresh prompt is sent
-// from a direct send or a queue flush, when the two disagree and the thread
+// from a direct send, a queue flush, or a Stop's resend of a steered message,
+// when the two disagree and the thread
 // is quiet: no turn or round open and no prompt written and waiting for its
 // turn row. A change out of read-only waits for that moment. The session is
 // replaced without touching the queue, so a batch being dispatched stays
