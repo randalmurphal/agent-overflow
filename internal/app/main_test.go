@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -45,7 +46,7 @@ func TestMain(m *testing.M) {
 			_, _ = os.Stderr.WriteString(agy.MemoryContextSubcommand + ": broken for the smoke\n")
 			os.Exit(1)
 		}
-		os.Exit(agy.RunMemoryContext(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(agy.RunMemoryContext(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	// A read-only agy process runs this binary as its read-only gate
 	// (agyProcessHooks), as main() handles in the shipped binary.

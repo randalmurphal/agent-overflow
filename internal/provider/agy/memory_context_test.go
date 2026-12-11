@@ -139,7 +139,7 @@ func (f memoryHookFixture) run(t *testing.T, input string) (code int, stdout, st
 func (f memoryHookFixture) runAt(t *testing.T, input string, now time.Time) (code int, stdout, stderr string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	code = runMemoryContextAt([]string{f.configDir, f.indexDir}, strings.NewReader(input), &out, &errOut, now)
+	code = runMemoryContextAt(t.Context(), []string{f.configDir, f.indexDir}, strings.NewReader(input), &out, &errOut, now)
 	return code, out.String(), errOut.String()
 }
 
@@ -858,7 +858,7 @@ func TestRunMemoryContextFailsWithNothingOnStdout(t *testing.T) {
 		"three arguments": {f.configDir, f.indexDir, f.indexDir},
 	} {
 		var out, errOut bytes.Buffer
-		if code := runMemoryContextAt(args, strings.NewReader(input), &out, &errOut, memoryHookDay); code != 1 || out.Len() != 0 {
+		if code := runMemoryContextAt(t.Context(), args, strings.NewReader(input), &out, &errOut, memoryHookDay); code != 1 || out.Len() != 0 {
 			t.Errorf("%s: exit %d, stdout %q", name, code, out.String())
 		}
 	}

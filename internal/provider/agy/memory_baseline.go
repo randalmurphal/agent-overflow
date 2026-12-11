@@ -85,7 +85,7 @@ const MemoryUnconfirmedNote = "unconfirmed"
 // first run that reads the history again, since CheckedThrough stays at
 // the last position read. A history that holds none of
 // maxUnconfirmedDeliveries deliveries in a row is trusted the same way.
-func settleMemory(session *memory.Session, input preInvocationInput, report *memory.HookReport) memoryHistoryState {
+func settleMemory(ctx context.Context, session *memory.Session, input preInvocationInput, report *memory.HookReport) memoryHistoryState {
 	var last memoryHistoryState
 	settled := session.ProviderState() == nil
 	if !settled {
@@ -110,7 +110,7 @@ func settleMemory(session *memory.Session, input preInvocationInput, report *mem
 	}
 	// A session's first run reads the history too, so a history it cannot
 	// read costs this one whole delivery, not a second at the next run.
-	confirmed, err := readMemoryHistory(input, last, session.Pending(), step)
+	confirmed, err := readMemoryHistory(ctx, input, last, session.Pending(), step)
 	if err != nil {
 		return settleUnconfirmed(session, last, step, err, report)
 	}
@@ -192,7 +192,7 @@ func warnUnconfirmed(session *memory.Session, warned bool, why error, report *me
 // readMemoryHistory reads the conversation's history for state's run, which
 // staged pending messages, as of step: nil when it holds a checkpoint since
 // the run, otherwise which of the messages it holds.
-func readMemoryHistory(input preInvocationInput, state memoryHistoryState, pending, step int) (_ []bool, err error) {
+func readMemoryHistory(ctx context.Context, input preInvocationInput, state memoryHistoryState, pending, step int) (_ []bool, err error) {
 	path, err := conversationHistoryDB(input.ArtifactDirectoryPath, input.ConversationID)
 	if err != nil {
 		return nil, err
@@ -206,7 +206,7 @@ func readMemoryHistory(input preInvocationInput, state memoryHistoryState, pendi
 			err = fmt.Errorf("close the conversation history: %w", closeErr)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), memoryHistoryReadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, memoryHistoryReadTimeout)
 	defer cancel()
 	var checkpoints int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM steps WHERE step_type = ? AND idx >= ? AND idx < ?`,

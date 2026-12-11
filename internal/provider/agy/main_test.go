@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"context"
 	"os"
 	"testing"
 
@@ -16,7 +17,7 @@ func TestMain(m *testing.M) {
 	// TestMemoryContextHookCommandRunsThroughAShell runs this binary as
 	// the memory hook.
 	if len(os.Args) > 1 && os.Args[1] == MemoryContextSubcommand {
-		os.Exit(RunMemoryContext(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(RunMemoryContext(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	os.Exit(providerpath.Run(m))
 }

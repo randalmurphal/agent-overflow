@@ -118,7 +118,7 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		}
 		a.dispatchTurnObservers(threadID, evt)
 		a.noteProviderWorkerLiveness(threadID, evt)
-		if topLevelTurn && providerType == string(provider.Agy) {
+		if topLevelTurn && provider.CapabilitiesForProvider(providerType).MemoryHookLeavesNotes {
 			a.reportAgyMemoryUnconfirmed(threadID)
 		}
 		// A compaction runs the memory hook again.

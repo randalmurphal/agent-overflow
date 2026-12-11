@@ -173,7 +173,7 @@ func Main(cfg Config) {
 	// model call; it prints the memory the session lacks as system messages.
 	// Same sidecar shape. See internal/provider/agy/memory_context.go.
 	if len(os.Args) > 1 && os.Args[1] == agy.MemoryContextSubcommand {
-		os.Exit(agy.RunMemoryContext(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+		os.Exit(agy.RunMemoryContext(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 
 	// A supervisor asks a staged binary what it is before it writes anything

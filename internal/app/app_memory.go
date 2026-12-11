@@ -370,7 +370,7 @@ func (a *App) reportMemoryCompactionProblems(threadID string) {
 // worker.
 func (a *App) reportAgyMemoryUnconfirmed(threadID string) {
 	live, ok := a.sessionManager().get(threadID)
-	if !ok || live.Provider != string(provider.Agy) || live.MemoryPlan == nil {
+	if !ok || !provider.CapabilitiesForProvider(live.Provider).MemoryHookLeavesNotes || live.MemoryPlan == nil {
 		return
 	}
 	records := live.MemoryPlan.Records

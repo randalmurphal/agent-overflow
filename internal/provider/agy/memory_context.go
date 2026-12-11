@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -100,12 +101,12 @@ type systemMessage struct {
 // names none prints {}. A refused argument, an index entry or a plan that
 // cannot be read, a report stderr refuses or a panic exits 1 with nothing
 // on stdout, which agy takes as a hook that did not answer.
-func RunMemoryContext(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	return runMemoryContextAt(args, stdin, stdout, stderr, time.Now())
+func RunMemoryContext(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	return runMemoryContextAt(ctx, args, stdin, stdout, stderr, time.Now())
 }
 
 // runMemoryContextAt is RunMemoryContext at the time now.
-func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time) (code int) {
+func runMemoryContextAt(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time) (code int) {
 	report := memory.NewHookReport(stderr, MemoryContextSubcommand)
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -164,7 +165,7 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 		report.Printf("%v\n", err)
 		return 1
 	}
-	next := settleMemory(session, input, report)
+	next := settleMemory(ctx, session, input, report)
 	delivery := session.Deliver(now, maxMemoryMessageBytes)
 	if report.Err() != nil {
 		return 1
