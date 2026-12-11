@@ -6,7 +6,7 @@
   import { hasPairedSession } from '../../transport/deviceSession';
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { withBackendTarget } from '../../transport/backends';
-  import { backendHasCapability, getTransportHelloFor } from '../../stores/transportStatus.svelte';
+  import { getTransportHello, getTransportHelloFor } from '../../stores/transportStatus.svelte';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { errString } from '../../utils/errors';
@@ -48,7 +48,7 @@
     endMessage = messageLife.timeout(clearMessage, SAVED_MESSAGE_MS);
   }
   onDestroy(messageLife.dispose);
-  let supported = $derived(clientOwned || (target === HOME_BACKEND ? backendHasCapability('device-name.v1') : getTransportHelloFor(target)?.capabilities.includes('device-name.v1')));
+  let ready = $derived(clientOwned || (target === HOME_BACKEND ? getTransportHello() : getTransportHelloFor(target)) !== null);
   let grant = $derived(clientOwned ? 'granted' : scopeGrant('access:admin', target));
   let canEdit = $derived(grant === 'granted');
 
@@ -72,7 +72,7 @@
   });
 
   $effect(() => {
-    if (clientOwned || !supported) return;
+    if (clientOwned || !ready) return;
     let active = true;
     void withBackendTarget(target, () => GetDeviceName()).then((value) => {
       if (active) { acceptName(value); loaded = true; error = ''; }
@@ -81,7 +81,7 @@
   });
 
   async function save(): Promise<void> {
-    if (busy || !loaded || !supported || !canEdit) return;
+    if (busy || !loaded || !ready || !canEdit) return;
     busy = true;
     error = '';
     clearMessage();
@@ -103,11 +103,10 @@
 <div class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-0 px-3 py-3">
   <SettingsField id={fieldId} label="Device name" hint="The name this device shares with other computers and phones." htmlFor={fieldId} stacked>
     <form class="flex gap-2" onsubmit={(event) => { event.preventDefault(); void save(); }}>
-      <input id={fieldId} class={`${INPUT_CLASS} min-w-0 flex-1`} bind:value={name} oninput={clearMessage} disabled={!loaded || !supported || busy || !canEdit} placeholder="Use the default name" />
-      <Button type="submit" variant="primary" size="sm" disabled={!loaded || !supported || busy || !canEdit} title={grantBlockedTitle(grant)}>Save</Button>
+      <input id={fieldId} class={`${INPUT_CLASS} min-w-0 flex-1`} bind:value={name} oninput={clearMessage} disabled={!loaded || !ready || busy || !canEdit} placeholder="Use the default name" />
+      <Button type="submit" variant="primary" size="sm" disabled={!loaded || !ready || busy || !canEdit} title={grantBlockedTitle(grant)}>Save</Button>
     </form>
     {#if error}<p class="mt-2 text-xs text-error" role="alert">{error}</p>
-    {:else if !supported}<p class="mt-2 text-xs text-fg-muted">Update this computer to edit its device name.</p>
     {:else if message || (clientOwned && clientDeviceNameStatus())}<p class="mt-2 text-xs text-fg-muted" role="status">{clientOwned ? clientDeviceNameStatus() || message : message}</p>{/if}
   </SettingsField>
 </div>

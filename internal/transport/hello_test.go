@@ -57,8 +57,8 @@ func TestServer_HeartbeatProbeRepliesBeforePeriodicKeepalive(t *testing.T) {
 	if err := json.Unmarshal(readFirstFrame(t, conn), &hello); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(hello.Capabilities, CapabilityHeartbeat) {
-		t.Fatal("server did not advertise heartbeat probes")
+	if !slices.Contains(hello.Capabilities, "transport.heartbeat.v1") {
+		t.Fatal("server did not advertise frozen heartbeat compatibility flag")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
@@ -267,9 +267,9 @@ func TestServer_HelloAdvertisesBrowserOnlyWhenTheEngineExists(t *testing.T) {
 			if got := slices.Contains(hello.Capabilities, CapabilityBrowser); got != tc.want {
 				t.Fatalf("capabilities = %v, browser advertised = %v, want %v", hello.Capabilities, got, tc.want)
 			}
-			// The rest of the set is unconditional and must be unaffected
-			// either way: this flag is additive, not a replacement.
-			for _, always := range []string{CapabilityHeartbeat, CapabilityTimelineScopes} {
+			// The frozen compatibility prefix must be unaffected either way:
+			// deployment flags are additive, not replacements.
+			for _, always := range serverCapabilities {
 				if !slices.Contains(hello.Capabilities, always) {
 					t.Fatalf("capabilities = %v, missing %q", hello.Capabilities, always)
 				}

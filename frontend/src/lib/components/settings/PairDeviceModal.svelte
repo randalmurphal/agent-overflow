@@ -4,7 +4,7 @@
 
   // The owner's half of device pairing (docs/specs/remote-access.md §4).
   // Current desktop pairing is owned by ComputerPairingWindow; this modal
-  // retains QR/invitation pairing for phones and older hosts:
+  // retains QR/invitation pairing for phones:
   // mint a link, hand it to the new device, and confirm the verification
   // number the device shows. The other half is PairingScreen, which the
   // link opens on the device itself.
@@ -28,7 +28,6 @@
   import Check from '@lucide/svelte/icons/check';
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import {
-    MintDevicePairing,
     MintDevicePairingOnNetwork,
     MintOwnDevicePairingOnNetwork,
     MintPasskeySetupPairing,
@@ -83,7 +82,6 @@
     | { at: 'choose' }
     | { at: 'passkey-choose'; error: string }
     | { at: 'computer' }
-    | { at: 'legacy-computer' }
     | { at: 'link'; invite: PairingInvite; held: PairingHeld };
 
   // The screen a followed link shows, from what the host has said.
@@ -158,17 +156,15 @@
   let turn: PairingTurn = turns.begin();
   const networkLoads = pairingTurns();
   const hello = $derived(backend === HOME_BACKEND ? getTransportHello() : getTransportHelloFor(backend));
-  const explicitNetworks = $derived(hello?.capabilities.includes('pairing.networks.v1') ?? false);
-  const nearbyPairing = $derived(hello?.capabilities.includes('pairing.nearby.v1') ?? false);
-  const ownDevices = $derived(hello?.capabilities.includes('own-devices.v1') ?? false);
+  const helloReady = $derived(hello !== null);
   // The host allows personal enrollment only from its own window or an
   // active member (`ownPairingAdmin`); a passkey-signed browser or an
   // ordinary full-access device is neither, and used to be offered a
   // "My device" that always failed with a toast. It gets the ordinary
   // Full access / View only pair instead, which the backend does honour
   // for it, plus one line saying where the personal option lives.
-  const ownEnroll = $derived(ownDevices && canEnrollOwnDevice !== false);
-  const cannotMint = $derived(!hello || minting !== null || (explicitNetworks && (loadingNetworks || networkOptions.length === 0)));
+  const ownEnroll = $derived(canEnrollOwnDevice !== false);
+  const cannotMint = $derived(!hello || minting !== null || loadingNetworks || networkOptions.length === 0);
   let deciding = $state(false);
   const clock = createSharedNowClock(() => open && link !== null && screen === 'share');
 
@@ -244,10 +240,11 @@
     }
     return () => { turns.end(); networkLoads.end(); stopTimers(); };
   });
-  // The network list follows the backend's capability, which can land
-  // after the modal opened; the stage does not move with it.
+  // The network list waits for hello, which can land after the modal opened;
+  // tracking the boolean avoids reloading (and resetting networkChoice) when
+  // a reconnect republishes hello while the modal is open.
   $effect(() => {
-    if (open && explicitNetworks && !passkeyMode) untrack(() => void loadNetworks());
+    if (open && helloReady && !passkeyMode) untrack(() => void loadNetworks());
   });
 
   // No network reaches this computer yet: turning the local network on
@@ -259,7 +256,7 @@
     try {
       if (await onTurnOnLocalNetwork()) {
         onChanged();
-        if (explicitNetworks) await loadNetworks();
+        if (hello) await loadNetworks();
       }
     } finally {
       turningOn = false;
@@ -287,10 +284,10 @@
     }
   }
 
-  async function mint(deviceClass: 'phone' | 'browser', legacy = false): Promise<void> {
+  async function mint(deviceClass: 'phone' | 'browser'): Promise<void> {
     if (cannotMint) return;
-    if (deviceClass === 'browser' && !legacy) {
-      stage = { at: nearbyPairing ? 'computer' : 'legacy-computer' };
+    if (deviceClass === 'browser') {
+      stage = { at: 'computer' };
       return;
     }
     const at = turn;
@@ -298,9 +295,7 @@
     try {
       const invite = await call(() => ownEnroll && access === 'full'
         ? MintOwnDevicePairingOnNetwork(deviceClass, networkChoice)
-        : explicitNetworks
-        ? MintDevicePairingOnNetwork(deviceClass, access, networkChoice)
-        : MintDevicePairing(deviceClass, access));
+        : MintDevicePairingOnNetwork(deviceClass, access, networkChoice));
       // A link minted for an earlier opening stays on the pending row.
       onChanged();
       if (!at.current) return;
@@ -443,16 +438,6 @@
     </div>
   {:else if stage.at === 'computer'}
     {#if open}<ComputerPairingWindow {networkChoice} {access} {ownEnroll} {onChanged} {onClose} />{/if}
-  {:else if stage.at === 'legacy-computer'}
-    <div class="flex flex-col gap-3">
-      <p class="font-medium text-fg">Direct computer pairing is unavailable</p>
-      <p class="text-sm leading-relaxed text-fg-muted">Update Agent Overflow on this computer to connect by name or address, or use a pairing link.</p>
-      <p class="text-xs text-fg-muted">Using a pairing link requires transferring the link to the other computer.</p>
-      <div class="flex flex-wrap justify-end gap-2">
-        <Button onclick={() => (stage = { at: 'choose' })}>Back</Button>
-        <Button onclick={() => void mint('browser', true)} disabled={cannotMint}>Use a pairing link instead</Button>
-      </div>
-    </div>
   {:else if stage.at === 'choose'}
     <div class="flex flex-col gap-3">
       <p class="text-[0.75rem] leading-snug text-fg-muted">
@@ -474,7 +459,7 @@
         </SettingsCallout>
         {@render turnOn()}
       {/if}
-      {#if explicitNetworks}
+      {#if hello}
         {#if loadingNetworks}
           <p class="text-[0.75rem] text-fg-muted" role="status">Loading networks…</p>
         {:else if networkError}
@@ -510,7 +495,7 @@
           disabled={minting !== null}
         />
       </div>
-      {#if ownDevices && !ownEnroll}
+      {#if !ownEnroll}
         <p class="text-[0.6875rem] leading-snug text-fg-hint">
           “My device” pairing is available from your own devices, or at the computer.
         </p>
@@ -537,7 +522,7 @@
         >
           <Laptop size={22} strokeWidth={1.75} />
           <span class="text-[0.75rem] font-medium text-fg">Another computer</span>
-          <span class="text-[0.6875rem] leading-snug text-fg-hint">{nearbyPairing ? 'Connect by name or address' : 'Check connection options'}</span>
+          <span class="text-[0.6875rem] leading-snug text-fg-hint">Connect by name or address</span>
         </button>
         {/if}
       </div>

@@ -964,7 +964,7 @@ export interface ReviewComment {
   viewerCanDelete: boolean;
   /** The forge's link to the comment (GitLab: the MR's URL with `#note_<id>`). */
   url?: string;
-  /** The body's suggestion blocks, in body order (pr-suggestions-reactions.v1). */
+  /** The body's suggestion blocks, in body order. */
   suggestions?: CommentSuggestion[];
   /** One entry per reaction present, by GitLab award name. */
   reactions?: CommentReaction[];
@@ -1007,16 +1007,6 @@ export interface CommentReaction {
   users?: string[];
 }
 
-export interface ReviewLineComment {
-  path: string;
-  body: string;
-  line?: number;
-  /** An unchanged line's old number; `line` is its new one (side right). */
-  oldLine?: number;
-  side: string;
-  startLine?: number;
-}
-
 export interface SubmitPRReviewResult {
   postedReview: boolean;
   postedFileComments: number;
@@ -1027,8 +1017,7 @@ export interface SubmitPRReviewResult {
   partialFailureThreadId?: string;
   partialFailure?: string;
   partialFailureKind?: string;
-  /** A draft submit's drafts marked sent, and the ones posted with text
-   * edited since, which stay drafts (pr-review-drafts.v1). */
+  /** Drafts marked sent, and the ones posted with text edited since, which stay drafts. */
   sentDraftIds?: string[];
   editedDraftIds?: string[];
   /** A draft submit's own fact that the forge took a review from it. */

@@ -47,7 +47,7 @@ export function installOwnDeviceSync(): () => void {
     const { entry } = watch;
     return !stopped && backendById(entry.id)?.client === entry.client
       && entry.client.getStatus().status === 'connected'
-      && !!entry.client.getHello()?.capabilities.includes('own-devices.v1')
+      && entry.client.getHello() !== null
       && hasPairedSession(entry.id);
   }
 

@@ -10,7 +10,6 @@ import {
   SearchThreadItems as SearchThreadItemsRaw,
   SearchTimelineItems as SearchTimelineItemsRaw,
 } from '../../../bindings/agent-overflow/app.js';
-import { requireThreadFindSupport, requireTimelineSelectionSupport } from './timelineSelectionSupport';
 // Re-export Wails v3 generated bindings used by components.
 //
 // Every entry here is produced by `wails3 generate bindings -ts`. When
@@ -530,7 +529,6 @@ export {
   CreateDiffReviewComment,
   UpdateDiffReviewComment,
   DeleteDiffReviewComment,
-  MarkDiffReviewCommentsSent,
   SendDiffReviewComments,
   GetPRDetail,
   OpenPRDiff,
@@ -617,7 +615,6 @@ export {
   CreatePRDiffReviewComment,
   UpdatePRDiffReviewComment,
   DeletePRDiffReviewComment,
-  MarkPRDiffReviewCommentsSent,
   SendPRDiffReviewComments,
   ListProjectPipelines,
   ReadPipelineStages,
@@ -1152,7 +1149,6 @@ import type {
   RegisteredQueueItem as WireRegisteredQueueItem,
 } from '../../../bindings/agent-overflow/internal/app/models';
 
-/** A backend without `sends-pending.v1` answers without `sendsPending`. */
 type RegisteredQueueItem = WireQueuedItem & Partial<Pick<WireRegisteredQueueItem, 'sendsPending'>>;
 
 export function RegisterQueueItem(
@@ -1259,7 +1255,6 @@ export function SyncThreadWindow(
   threadId: string,
   req: SyncThreadWindowInput,
 ): Promise<SyncThreadWindowResult> {
-  requireTimelineSelectionSupport(threadId, req.selection);
   return SyncThreadWindowRaw(
     threadId,
     new SyncThreadWindowRequestClass(req),
@@ -1308,7 +1303,6 @@ export function ListActivityRunMembers(
   threadId: string,
   req: ActivityRunMembersInput,
 ): Promise<ActivityRunMembers> {
-  requireTimelineSelectionSupport(threadId, req.selection);
   return ListActivityRunMembersRaw(
     threadId,
     new ActivityRunMembersRequestClass(req),
@@ -1316,20 +1310,16 @@ export function ListActivityRunMembers(
 }
 
 export function ListThreadSliceAround(threadId: string, anchor: string, budget: number, shape: PageShape, selection: TimelineSelection = {}) {
-  requireTimelineSelectionSupport(threadId, selection);
   return ListThreadSliceAroundRaw(threadId, anchor, budget, { ...shape, selection });
 }
 export function ListItemsBeforeCursor(threadId: string, cursor: TimelineCursor, budget: number, shape: PageShape, selection: TimelineSelection = {}) {
-  requireTimelineSelectionSupport(threadId, selection);
   return ListItemsBeforeCursorRaw(threadId, cursor, budget, { ...shape, selection });
 }
 export function ListItemsAfterCursor(threadId: string, cursor: TimelineCursor, budget: number, shape: PageShape, selection: TimelineSelection = {}) {
-  requireTimelineSelectionSupport(threadId, selection);
   return ListItemsAfterCursorRaw(threadId, cursor, budget, { ...shape, selection });
 }
 
 export function GetThreadUserMessageTicks(threadId: string, selection: TimelineSelection = {}) {
-  requireTimelineSelectionSupport(threadId, selection);
   return selection.scopeRootId || selection.tools
     ? GetTimelineUserMessageTicksRaw(threadId, selection)
     : GetThreadUserMessageTicksRaw(threadId);
@@ -1345,8 +1335,6 @@ export function SearchThreadItems(
   selection: TimelineSelection = {},
   since: ThreadFindSince | null = null,
 ) {
-  requireThreadFindSupport(threadId);
-  requireTimelineSelectionSupport(threadId, selection);
   return selection.scopeRootId || selection.tools || selection.digestItemId
     ? SearchTimelineItemsRaw(threadId, query, selection, limit, since)
     : SearchThreadItemsRaw(threadId, query, limit, since);

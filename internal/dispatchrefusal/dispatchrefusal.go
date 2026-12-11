@@ -173,15 +173,15 @@ func known(field *Refusal) *Refusal {
 
 // Read is the dispatcher refusal a frame carries, or nil for a method's own
 // failure (or an unknown refusal kind from a later release).
-func Read(_ string, _ string, field *Refusal) *Refusal {
+func Read(field *Refusal) *Refusal {
 	return known(field)
 }
 
 // Message is what a person reads for a refusal frame: for a dispatcher's
 // refusal, its sentence followed by what did not fit; otherwise the frame's
 // message as sent.
-func Message(code, message string, field *Refusal) string {
-	refusal := Read(code, message, field)
+func Message(message string, field *Refusal) string {
+	refusal := Read(field)
 	if refusal == nil {
 		return message
 	}

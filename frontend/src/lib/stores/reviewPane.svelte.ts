@@ -9,7 +9,6 @@ import {
   deletePRDiffReviewComment,
   getPRDiffReviewComments,
   holdPRDiffReviewComments,
-  markPRDiffReviewCommentsSent,
   prDraftsKey,
   refreshPRDiffReviewComments,
   sendPRDiffReviewComments,
@@ -29,7 +28,6 @@ import {
   MergePR,
   ListPRReviewThreads,
   OpenPRDiff,
-  MarkDiffReviewCommentsSent,
   SetPRThreadResolved,
   SendDiffReviewComments,
   SubmitPRReview,
@@ -102,7 +100,6 @@ import {
   editSelectionFromKey,
   editSelectionKey,
   loadPatch,
-  reviewLineCommentForDraft,
   seedEditPatchSpans,
   supportsIgnoreWhitespace,
   type EditDiffEntryView,
@@ -857,18 +854,12 @@ export function __setRelocationBudgetForTest(rows: number, bytes = RELOCATION_BU
   relocationBudget.current = { rows, bytes };
 }
 
-// The backend's SubmitPRReview posts named drafts and marks them itself
-// (internal/app/app_pr_review_submit.go).
-const REVIEW_DRAFT_SUBMIT = 'pr-review-drafts.v1';
-function reviewDraftSubmit(backend: BackendKey): boolean {
-  return getTransportHelloFor(backend)?.capabilities.includes(REVIEW_DRAFT_SUBMIT) ?? false;
-}
 // One press of Send to a PR review, from its call until what it did is
 // known: its answer, or after a lost answer the backend's record of it
 // (GetPRReviewSubmitOutcome). It carries everything it sent and where its
 // drafts live, so it settles the same whatever the pane shows by then.
 interface SubmitAttempt {
-  /** Fresh per press; empty on a backend without the draft submit. */
+  /** Fresh per press. */
   id: string;
   /** The backend process the submit went to (its hello's launchId). */
   launchId: string | null;
@@ -3110,9 +3101,8 @@ export function createReviewPaneState(
       reviews.set(on, { submitError: 'No non-orphaned PR comments to submit.' });
       return;
     }
-    const withDrafts = reviewDraftSubmit(backend);
     const attempt: SubmitAttempt = {
-      id: withDrafts ? randomId() : '',
+      id: randomId(),
       launchId: getTransportHelloFor(backend)?.launchId ?? null,
       ref: prRef,
       scope,
@@ -3126,9 +3116,7 @@ export function createReviewPaneState(
     reviews.set(on, { submitting: true, submitError: null });
     let failure: unknown = null;
     try {
-      const result = withDrafts
-        ? await submitReviewWithDrafts(attempt)
-        : await submitReviewThenMark(attempt, submitDrafts);
+      const result = await submitReviewWithDrafts(attempt);
       await settleSubmit(attempt, result.unconfirmed ? { kind: 'unconfirmed', message: REVIEW_UNCONFIRMED } : { kind: 'posted', result });
     } catch (err) {
       failure = err;
@@ -3148,8 +3136,8 @@ export function createReviewPaneState(
     if (failure !== null) throw failure;
   }
 
-  // A backend with the draft submit posts the drafts it holds and marks
-  // the ones the forge received, in one call (SubmitPRReview).
+  // SubmitPRReview posts the named drafts held by the backend and marks the
+  // ones the forge received, in one call.
   async function submitReviewWithDrafts(attempt: SubmitAttempt): Promise<SubmitPRReviewResult> {
     return (await withBackendTarget(backend, () => SubmitPRReview(prReferenceWire(attempt.ref), {
       verdict: attempt.verdict,
@@ -3161,57 +3149,11 @@ export function createReviewPaneState(
     }))) as SubmitPRReviewResult;
   }
 
-  // A backend without it (an older build on a connected computer) posts
-  // the comments it is given; the pane marks the drafts that posted. The
-  // review is on the PR once SubmitPRReview answers, so a failed mark is a
-  // posted review with a partial failure, never a failed submit.
-  async function submitReviewThenMark(attempt: SubmitAttempt, submitDrafts: readonly DiffReviewComment[]): Promise<SubmitPRReviewResult> {
-    const result = (await withBackendTarget(backend, () => SubmitPRReview(prReferenceWire(attempt.ref), {
-      verdict: attempt.verdict,
-      body: attempt.body,
-      headSha: attempt.headSha,
-      comments: submitDrafts.map(reviewLineCommentForDraft).filter((comment) => comment !== null),
-    }))) as SubmitPRReviewResult;
-    let sent = submitDrafts;
-    if (result.partialFailurePath) {
-      // The review (with every line comment) posted; file-level comments
-      // post one-by-one after it and stop at the first failure, so only
-      // the first postedFileComments of them made it up.
-      const fileLevel = submitDrafts.filter((comment) => comment.side === 'file');
-      const unposted = new Set(fileLevel.slice(result.postedFileComments).map((comment) => comment.id));
-      sent = submitDrafts.filter((comment) => !unposted.has(comment.id));
-    }
-    forgetDraftEdits(sent);
-    if (sent.length > 0) {
-      const ids = sent.map((comment) => comment.id);
-      try {
-        if (pinnedDrafts !== null) await markPRDiffReviewCommentsSent(pinnedDrafts, attempt.scope, attempt.source, ids);
-        else if (attempt.threadId !== null) await MarkDiffReviewCommentsSent(attempt.threadId, attempt.scope, attempt.source, ids, `pr:${attempt.headSha}`);
-      } catch (err) {
-        const unmarked = `Its comments were not marked sent and still show as drafts; delete them instead of sending them again. ${userFacingError(err)}`;
-        return {
-          ...result,
-          posted: true,
-          partialFailure: result.partialFailure ? `${result.partialFailure} ${unmarked}` : unmarked,
-          partialFailureKind: result.partialFailure ? result.partialFailureKind : 'unmarked',
-        };
-      }
-    }
-    // An answered submit without drafts posted what it was given.
-    return { ...result, posted: true };
-  }
-
   // A lost answer is settled by asking the backend what the attempt did.
   // Unknown to the process the submit went to, it never arrived; unknown
   // to a restarted one, or forgotten by the same one, nothing says. A
-  // backend without the draft submit keeps no record, so there is nothing
-  // to ask. A failed ask keeps the attempt open: the next press of Send
-  // asks again.
+  // failed ask keeps the attempt open: the next press of Send asks again.
   async function resolveLostSubmit(attempt: SubmitAttempt): Promise<void> {
-    if (!attempt.id) {
-      await settleSubmit(attempt, { kind: 'unconfirmed', message: REVIEW_ANSWER_LOST });
-      return;
-    }
     let outcome: PRReviewSubmitOutcome;
     try {
       outcome = (await withBackendTarget(backend, () => GetPRReviewSubmitOutcome(prReferenceWire(attempt.ref), attempt.id))) as PRReviewSubmitOutcome;

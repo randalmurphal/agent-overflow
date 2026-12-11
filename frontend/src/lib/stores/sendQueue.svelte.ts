@@ -159,11 +159,9 @@ export interface FlushedItem {
 const EMPTY_QUEUE: readonly QueueItem[] = Object.freeze([]);
 const EMPTY_FLUSHED: readonly FlushedItem[] = Object.freeze([]);
 
-// Per-thread reactive boxes rather than one SvelteMap: `hasQueueItems`
-// feeds `isThreadWorking`, which every sidebar row evaluates — and for
-// most rows the key is MISSING, which on a SvelteMap subscribes the
-// reader to the whole-map version, so any thread's queue change
-// invalidated every row. See keyedSignalRegistry.svelte.ts for the
+// Per-thread reactive boxes rather than one SvelteMap: per-thread queue
+// readers stay isolated so one thread's queue change never invalidates
+// another thread's pane. See keyedSignalRegistry.svelte.ts for the
 // pattern. The empty sentinels double as the registries' empty values,
 // so `{#each}` callers keep a stable identity when a zone drains.
 const store = createStore();
@@ -185,15 +183,6 @@ export function getQueueForThread(threadId: string | null | undefined): readonly
 export function getFlushedForThread(threadId: string | null | undefined): readonly FlushedItem[] {
   if (!threadId) return EMPTY_FLUSHED;
   return flushedByThread.get(threadId);
-}
-
-/** True when EITHER zone has at least one entry. Used by the working
- * indicator's bridge predicate so the spinner stays visible while
- * any in-flight queue activity exists. */
-export function hasQueueItems(threadId: string | null | undefined): boolean {
-  if (!threadId) return false;
-  return queueByThread.get(threadId).length > 0
-    || flushedByThread.get(threadId).length > 0;
 }
 
 // This client's RegisterQueueItem calls per thread that have not answered.

@@ -18,7 +18,7 @@ it.each([360, 1280])('keeps the network choice and QR inside a %ipx viewport', a
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true, tailnet: { running: true, dnsName: 'mac.ts.net' } }));
-  const mint = setBindingMock('MintDevicePairingOnNetwork', async () => ({
+  const mint = setBindingMock('MintOwnDevicePairingOnNetwork', async () => ({
     linkId: 'test-link', url: 'http://192.168.1.20:54321/?t=test#pair=test', expiresAtMs: Date.now() + 300_000,
   }));
   setBindingMock('DevicePairingStatus', async () => ({ state: 'pending' }));
@@ -37,7 +37,7 @@ it.each([360, 1280])('keeps the network choice and QR inside a %ipx viewport', a
   });
   await fireEvent.click(lan);
   await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
-  expect(mint).toHaveBeenCalledWith('phone', 'full', 'lan');
+  expect(mint).toHaveBeenCalledWith('phone', 'lan');
   const qr = await view.findByLabelText('Pairing QR code');
   expect(qr.getBoundingClientRect().width).toBe(200);
   expect(dialog.scrollWidth).toBeLessThanOrEqual(dialog.clientWidth);

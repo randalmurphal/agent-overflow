@@ -80,7 +80,7 @@ pairing, thread state, and queued request identity. Plain LAN access on Android
 must work without weakening all WebView origins or bypassing transport auth.
 Private certificates need explicit trust bound to the paired host.
 
-Personal membership uses `own-devices.v1` and a bounded public catalog of device
+Personal membership uses a bounded public catalog of device
 keys, backend identities, routes and generations (128 records, including removal
 records). It never distributes credentials or private keys. Each destination
 issues its own key-bound session after explicit personal approval or an

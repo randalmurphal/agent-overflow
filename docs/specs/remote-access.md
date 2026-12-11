@@ -214,7 +214,7 @@ Entities in SQLite are authoritative data, not cache (see §12):
 
 ### Personal-device enrollment
 
-Hosts advertising `own-devices.v1` default **My device** to an explicit personal
+Hosts default **My device** to an explicit personal
 group join. `MintOwnDevicePairing`, `MintOwnDevicePairingOnNetwork`, and
 `OpenOwnComputerPairing` carry the same access-admin and step-up requirements as
 ordinary invitation minting, and additionally admit only the host's own window
@@ -237,11 +237,11 @@ revocation rules are specified in [computer-pairing.md](../architecture/computer
 ### Pairing (universal; works where passkeys cannot)
 
 1. Owner requests a pairing link from an authenticated admin surface
-   (desktop settings, or CLI on the host). The dialog on hosts advertising
-   `pairing.networks.v1` chooses an enabled Local network or Tailscale route
-   via `MintDevicePairingOnNetwork`; that route's address and trust travel
-   together, with no silent fallback or network-setting mutation. Legacy
-   `MintDevicePairing` retains automatic selection for compatible clients.
+   (desktop settings, or CLI on the host). The dialog chooses an enabled
+   Local network or Tailscale route via `MintDevicePairingOnNetwork`; that
+   route's address and trust travel together, with no silent fallback or
+   network-setting mutation. `MintDevicePairing` retains automatic selection
+   for CLI and agent-computer pairing callers.
 2. The **new device generates a keypair first** and presents its
    thumbprint during redemption. Proof-of-possession is universal, not
    peer-only. Possessing a link does not activate access: the owner must
@@ -3051,8 +3051,8 @@ The installation's **Device name** is separately editable and advertised to
 all peers. Desktop backend and frontend-only modes share `device-name.json`
 under the installation configuration root. Pairing, bootstrap, hello and push
 read this canonical name; `backend:name-changed` refreshes connected views.
-Go carriers publish their own name through the authenticated `device-name.v1`
-self-update RPC on rename and reconnect, preserving local peer nicknames and
+Go carriers publish their own name through the authenticated
+`UpdateConnectedDeviceName` self-update RPC on rename and reconnect, preserving local peer nicknames and
 credential rotation. A phone/browser publishes its own frontend-local name;
 it never copies the destination computer's name into its device identity.
 

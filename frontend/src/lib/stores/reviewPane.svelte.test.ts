@@ -26,7 +26,6 @@ import {
   COLLAPSE_ROW_LIMIT,
   draftAnchorExists,
   EditFileMerge,
-  reviewLineCommentForDraft,
   supportsIgnoreWhitespace,
 } from './reviewPaneLoad';
 import { applyPRCILogEvent, applyPRCIUpdatedEvent, applyPRUpdatedEvent, attachPR } from './prReviewStore.svelte';
@@ -211,36 +210,6 @@ beforeEach(() => {
 });
 
 describe('reviewPane store', () => {
-  it('maps draft anchors to PR review line comments', () => {
-    expect(reviewLineCommentForDraft(draft({ side: 'new', newLine: 7 }))).toEqual({
-      path: 'src/app.ts',
-      body: 'comment',
-      line: 7,
-      side: 'right',
-    });
-    expect(reviewLineCommentForDraft(draft({ side: 'old', oldLine: 5, newLine: 0 }))).toEqual({
-      path: 'src/app.ts',
-      body: 'comment',
-      line: 5,
-      side: 'left',
-    });
-    // An unchanged line, from the unified row or either half: both numbers.
-    for (const side of ['context', 'old', 'new'] as const) {
-      expect(reviewLineCommentForDraft(draft({ side, oldLine: 3, newLine: 4 }))).toEqual({
-        path: 'src/app.ts',
-        body: 'comment',
-        line: 4,
-        oldLine: 3,
-        side: 'right',
-      });
-    }
-    expect(reviewLineCommentForDraft(draft({ side: 'file', oldLine: undefined, newLine: undefined }))).toEqual({
-      path: 'src/app.ts',
-      body: 'comment',
-      side: 'file',
-    });
-  });
-
   it('detects drafts orphaned by a vanished line', () => {
     const files = parseReviewFiles(patchFor('src/app.ts', 2));
     expect(draftAnchorExists(files, draft({ newLine: 2 }))).toBe(true);
@@ -2378,152 +2347,8 @@ describe('reviewPane store — PR scope', () => {
     return state;
   }
 
-  describe('a backend without the draft submit (two calls)', () => {
+  describe('draft submit', () => {
     beforeEach(() => draftSubmitHello([]));
-    afterEach(() => __setTransportHelloForTest(null));
-
-    it('posts the comments, marks the drafts sent against the head SHA and clears the summary', async () => {
-      installPRMocks();
-      const rows = [draft({ id: 'd-1', scope: 'pr', sourceKey: PR_SOURCE_KEY, newLine: 1, side: 'new' })];
-      const { mark } = threadDraftsBackend(rows);
-      const submit = getBindingMock('SubmitPRReview')!;
-      const state = await prScopeWith(rows);
-      state.setSummaryBody('overall note');
-
-      await state.submitPRReview();
-
-      expect(submit.mock.calls[0]?.[1]).toEqual({ verdict: 'comment', body: 'overall note', headSha: 'sha-a', comments: [{ path: 'src/app.ts', body: 'comment', line: 1, side: 'right' }] });
-      expect(mark).toHaveBeenCalledWith('thread-1', 'pr', PR_SOURCE_KEY, ['d-1'], 'pr:sha-a');
-      expect(state.summaryBody).toBe('');
-      expect(state.submitError).toBeNull();
-      expect(state.drafts).toEqual([]);
-    });
-
-    it('marks the drafts against the head it sent after the PR under the pane switched during the call', async () => {
-      installPRMocks();
-      setBindingMock('SubscribePRUpdates', async (pr: { Number: number }) => ({
-        id: `sub-${pr.Number}`,
-        prKey: `github:owner/repo:${pr.Number}`,
-        detail: prDetailStub({ number: pr.Number, headSHA: pr.Number === 5 ? 'sha-a' : 'sha-z' }),
-        threads: [],
-        headSHA: pr.Number === 5 ? 'sha-a' : 'sha-z',
-      }));
-      const rows = [draft({ id: 'd-1', scope: 'pr', sourceKey: PR_SOURCE_KEY, newLine: 1, side: 'new' })];
-      const { mark } = threadDraftsBackend(rows);
-      let answer!: () => void;
-      const submit = setBindingMock('SubmitPRReview', () => new Promise((resolve) => {
-        answer = () => resolve({ postedReview: true, postedFileComments: 0 });
-      }));
-      const state = await prScopeWith(rows);
-      state.setSummaryBody('overall note');
-
-      const submitting = state.submitPRReview();
-      await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-      seedPaneWorkspaceStatus('pane-1', { forge: 'github', openPrUrl: 'https://github.com/owner/repo/pull/7', openPrNumber: 7 });
-      await state.reload();
-      expect(state.prHeadSHA).toBe('sha-z');
-      answer();
-      await submitting;
-
-      expect(submit.mock.calls[0]?.[1]).toMatchObject({ headSha: 'sha-a' });
-      expect(mark).toHaveBeenCalledWith('thread-1', 'pr', PR_SOURCE_KEY, ['d-1'], 'pr:sha-a');
-    });
-
-    it('sends no attempt id and, after a lost answer, asks nothing and says the review may be on the PR', async () => {
-      installPRMocks();
-      const rows = [draft({ id: 'd-1', scope: 'pr', sourceKey: PR_SOURCE_KEY, newLine: 1, side: 'new' })];
-      threadDraftsBackend(rows);
-      const submit = setBindingMock('SubmitPRReview', async () => {
-        throw new DisconnectedError('socket closed');
-      });
-      const ask = setBindingMock('GetPRReviewSubmitOutcome', async () => ({ state: 'unknown' }));
-      const state = await prScopeWith(rows);
-      state.setSummaryBody('overall note');
-
-      await expect(state.submitPRReview()).rejects.toBeInstanceOf(DisconnectedError);
-
-      expect(submit.mock.calls[0]?.[1]).not.toHaveProperty('attemptId');
-      expect(submit.mock.calls[0]?.[1]).not.toHaveProperty('drafts');
-      expect(ask).not.toHaveBeenCalled();
-      expect(state.summaryBody).toBe('overall note');
-      expect(state.submitError).toContain('may already be on the PR');
-    });
-
-    it('a partial submit marks the drafts that posted and keeps the unposted file draft', async () => {
-      installPRMocks();
-      setBindingMock('SubmitPRReview', async () => ({ postedReview: true, postedFileComments: 0, partialFailurePath: 'src/app.ts', partialFailure: 'boom' }));
-      const rows = [
-        // Same file: the line draft rode the batched review and posted; only
-        // the file-level draft (standalone follow-up call) failed.
-        draft({ id: 'd-file', scope: 'pr', sourceKey: PR_SOURCE_KEY, filePath: 'src/app.ts', side: 'file', newLine: undefined }),
-        draft({ id: 'd-line', scope: 'pr', sourceKey: PR_SOURCE_KEY, filePath: 'src/app.ts', newLine: 1, side: 'new' }),
-      ];
-      const { mark } = threadDraftsBackend(rows);
-      const state = await prScopeWith(rows);
-
-      await state.submitPRReview();
-
-      expect(mark).toHaveBeenCalledWith('thread-1', 'pr', PR_SOURCE_KEY, ['d-line'], 'pr:sha-a');
-      expect(state.submitError).toContain('src/app.ts');
-      expect(state.drafts.map((comment) => comment.id)).toEqual(['d-file']);
-    });
-
-    it('a pathless partial failure (approve failed after publish) marks all drafts sent and keeps the error', async () => {
-      installPRMocks();
-      setBindingMock('SubmitPRReview', async () => ({ postedReview: true, postedFileComments: 0, partialFailure: 'glab api approve merge request failed' }));
-      const rows = [draft({ id: 'd-1', scope: 'pr', sourceKey: PR_SOURCE_KEY, newLine: 1, side: 'new' })];
-      const { mark } = threadDraftsBackend(rows);
-      const state = await prScopeWith(rows);
-      state.setSummaryBody('overall note');
-
-      await state.submitPRReview();
-
-      expect(mark).toHaveBeenCalledWith('thread-1', 'pr', PR_SOURCE_KEY, ['d-1'], 'pr:sha-a');
-      expect(state.submitError).toContain('approve');
-      expect(state.summaryBody).toBe('overall note');
-    });
-
-    it('a mark that fails after the review posted ends as posted and says the drafts must not go again', async () => {
-      installPRMocks();
-      const rows = [draft({ id: 'd-1', scope: 'pr', sourceKey: PR_SOURCE_KEY, newLine: 1, side: 'new' })];
-      const { mark } = threadDraftsBackend(rows);
-      mark.mockImplementation(async () => {
-        throw new DisconnectedError('socket closed');
-      });
-      const submit = getBindingMock('SubmitPRReview')!;
-      const state = await prScopeWith(rows);
-      state.setSummaryBody('overall note');
-      state.setVerdict('request-changes');
-
-      await state.submitPRReview();
-
-      expect(submit).toHaveBeenCalledTimes(1);
-      expect(state.summaryBody).toBe('');
-      expect(state.verdict).toBe('comment');
-      expect(state.submitError).toContain('The review posted');
-      expect(state.submitError).toContain('not marked sent');
-      expect(state.submitError).not.toContain('may already be on the PR');
-    });
-
-    it('a thrown submit keeps every draft and surfaces the error', async () => {
-      installPRMocks();
-      setBindingMock('SubmitPRReview', async () => {
-        throw new Error('gh api submit review failed');
-      });
-      const rows = [draft({ id: 'd-1', scope: 'pr', sourceKey: PR_SOURCE_KEY, newLine: 1, side: 'new' })];
-      const { mark } = threadDraftsBackend(rows);
-      const state = await prScopeWith(rows);
-
-      await expect(state.submitPRReview()).rejects.toThrow('gh api submit review failed');
-
-      expect(mark).not.toHaveBeenCalled();
-      expect(state.submitError).toContain('gh api submit review failed');
-      expect(state.drafts.map((comment) => comment.id)).toEqual(['d-1']);
-    });
-  });
-
-  describe('a backend with the draft submit (pr-review-drafts.v1)', () => {
-    beforeEach(() => draftSubmitHello(['pr-review-drafts.v1']));
     afterEach(() => __setTransportHelloForTest(null));
 
     const NOT_DRAFTS = 'Some of these comments were already sent, so this review and its summary were not posted.';
@@ -6144,13 +5969,15 @@ describe('reviewPane store — open new-comment editors of the PR on screen', ()
       await vi.waitFor(() => expect(state.drafts).toHaveLength(3));
       expect([...state.orphanedDraftIds()].sort()).toEqual(['left-only', 'right-only']);
       await state.submitPRReview();
-      expect(submit.mock.calls[0]?.[1]).toMatchObject({ comments: [{ path: 'src/app.ts', body: 'Added.', line: 3, side: 'right' }] });
+      expect(submit.mock.calls[0]?.[1]).toMatchObject({
+        drafts: { threadId: 'thread-1', ids: ['added'] },
+      });
     } finally {
       __setTransportHelloForTest(null);
     }
   });
 
-  it('saves both halves of a split context row with both numbers, and the review posts them as the unchanged line', async () => {
+  it('saves both halves of a split context row with both numbers, and submits both drafts', async () => {
     __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     try {
       installPRMocks();
@@ -6174,9 +6001,6 @@ describe('reviewPane store — open new-comment editors of the PR on screen', ()
       });
       setBindingMock('ListDiffReviewComments', async (_thread: string, scope: string, sourceKey: string) =>
         rows.filter((row) => row.scope === scope && row.sourceKey === sourceKey && row.status === 'draft').map((row) => ({ ...row })));
-      setBindingMock('MarkDiffReviewCommentsSent', async (_t: string, _s: string, _k: string, ids: string[]) => {
-        for (const row of rows) if (ids.includes(row.id)) row.status = 'sent';
-      });
       const submit = getBindingMock('SubmitPRReview')!;
       const state = reviewStateForPane('pane-1', prSubject());
       await waitLoaded(state);
@@ -6197,10 +6021,7 @@ describe('reviewPane store — open new-comment editors of the PR on screen', ()
 
       await state.submitPRReview();
       expect(submit.mock.calls[0]?.[1]).toMatchObject({
-        comments: [
-          { path: 'src/app.ts', body: 'Left half.', line: 4, oldLine: 3, side: 'right' },
-          { path: 'src/app.ts', body: 'Right half.', line: 4, oldLine: 3, side: 'right' },
-        ],
+        drafts: { threadId: 'thread-1', ids: ['c-1', 'c-2'] },
       });
     } finally {
       __setTransportHelloForTest(null);

@@ -168,17 +168,17 @@ export async function archiveThreadAction(ctx: ThreadActionCtx): Promise<void> {
 function splitWorkerFailures(workers: readonly WorkerFailure[]) {
   const here: WorkerFailure[] = [];
   const pending = new Map<string, WorkerFailure[]>();
-  const older = new Map<string, WorkerFailure[]>();
+  const unpaired = new Map<string, WorkerFailure[]>();
   for (const worker of workers) {
     if (!worker.computer) {
       here.push(worker);
       continue;
     }
-    const byComputer = worker.pending ? pending : older;
+    const byComputer = worker.pending ? pending : unpaired;
     const key = worker.computerId || worker.computer;
     byComputer.set(key, [...(byComputer.get(key) ?? []), worker]);
   }
-  return { here, pending, older };
+  return { here, pending, unpaired };
 }
 
 /** A worker on a paired computer by name: one whose spawn there has not named a thread yet may have no title. */
@@ -215,9 +215,9 @@ function remoteWorkerReasons(workers: readonly WorkerFailure[]): { reasons: stri
 /**
  * What an archive or delete left owed on paired computers, one toast per
  * computer: workers it is on its way to (`pending`), said as such and not
- * as a failure, and workers on a computer too old to take it, said once.
+ * as a failure, and workers on a computer that is no longer paired, said once.
  * Neither offers a retry: the other computer's half is sent again on its
- * own, and an older computer never takes it. That computer's reasons are
+ * own, and an unpaired computer cannot receive it. That computer's reasons are
  * sentences written for a person, each shown whole with the workers it
  * applies to (remoteWorkerReasons). `done` is "Archived"
  * or "Deleted"; `owner` names the threads' workers ("its" or "their").
@@ -227,7 +227,7 @@ function reportRemoteLeftovers(
   title: string,
   owner: string,
   pending: ReadonlyMap<string, WorkerFailure[]>,
-  older: ReadonlyMap<string, WorkerFailure[]>,
+  unpaired: ReadonlyMap<string, WorkerFailure[]>,
 ): void {
   for (const workers of pending.values()) {
     const { subject, plural } = remoteWorkersPhrase(owner, workers);
@@ -235,7 +235,7 @@ function reportRemoteLeftovers(
     const { reasons } = remoteWorkerReasons(workers);
     addToast('info', `${done} "${title}". ${capitalized} ${plural ? 'are' : 'is'} pending on ${workers[0].computer}. ${reasons}`, 10000);
   }
-  for (const workers of older.values()) {
+  for (const workers of unpaired.values()) {
     const { subject, plural } = remoteWorkersPhrase(owner, workers);
     const stays = done === 'Archived' ? `${plural ? 'are' : 'is'} still open` : `${plural ? 'stay' : 'stays'}`;
     const { reasons, shared } = remoteWorkerReasons(workers);
@@ -246,12 +246,12 @@ function reportRemoteLeftovers(
 /**
  * An archive that committed can still leave work undone: workers it owns
  * here whose archive was refused stay open, and the toast archives them
- * again; workers on paired computers are named as pending there or as on
- * an older computer (reportRemoteLeftovers); work it could not stop is said
+ * again; workers on paired computers are named as pending there or on an
+ * unpaired computer (reportRemoteLeftovers); work it could not stop is said
  * once (reportThreadCleanupError).
  */
 function reportArchiveLeftovers(backend: BackendKey, title: string, result: ArchiveThreadResult): void {
-  const { here: workers, pending, older } = splitWorkerFailures(result.workersNotArchived ?? []);
+  const { here: workers, pending, unpaired } = splitWorkerFailures(result.workersNotArchived ?? []);
   if (workers.length > 0) {
     const names = workers.map((worker) => `"${worker.title || worker.threadId}"`).join(', ');
     const which = workers.length === 1 ? `its worker ${names} is` : `its workers ${names} are`;
@@ -260,7 +260,7 @@ function reportArchiveLeftovers(backend: BackendKey, title: string, result: Arch
       run: () => void archiveWorkersAgain(backend, workers),
     });
   }
-  reportRemoteLeftovers('Archived', title, 'its', pending, older);
+  reportRemoteLeftovers('Archived', title, 'its', pending, unpaired);
   reportThreadCleanupError(result);
 }
 
@@ -372,7 +372,7 @@ export async function deleteThread(
  * ones whose delete failed keeps itself and the threads above it hidden
  * and unfinished; the toast deletes `seeds`, what the delete named, again,
  * which finishes them. Workers on paired computers are named as pending
- * there or as on an older computer (reportRemoteLeftovers), and work it
+ * there or on an unpaired computer (reportRemoteLeftovers), and work it
  * could not stop is said once (reportThreadCleanupError).
  */
 export function reportDeleteLeftovers(
@@ -381,7 +381,7 @@ export function reportDeleteLeftovers(
   result: DeleteThreadResult,
   seeds: readonly string[],
 ): void {
-  const { here: workers, pending, older } = splitWorkerFailures(result.workersNotDeleted ?? []);
+  const { here: workers, pending, unpaired } = splitWorkerFailures(result.workersNotDeleted ?? []);
   if (workers.length > 0) {
     const names = workers.map((worker) => `"${worker.title || worker.threadId}"`).join(', ');
     const which = workers.length === 1 ? `the thread ${names} under it was` : `the threads ${names} under it were`;
@@ -390,7 +390,7 @@ export function reportDeleteLeftovers(
       run: () => void deleteAgain(backend, title, seeds),
     });
   }
-  reportRemoteLeftovers('Deleted', title, seeds.length === 1 ? 'its' : 'their', pending, older);
+  reportRemoteLeftovers('Deleted', title, seeds.length === 1 ? 'its' : 'their', pending, unpaired);
   reportThreadCleanupError(result);
 }
 

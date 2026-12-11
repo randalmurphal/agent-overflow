@@ -1,7 +1,7 @@
 // Subagent history beyond the old wholesale cap: only a run window is sent,
 // additional members load on demand, and a cold pane retains the same history.
 import { test, expect } from './fixtures.js';
-import { RESULT_LINE, claudeScenario, emit, emitBurst, seedAgentThread, startMock,
+import { RESULT_LINE, claudeScenario, emitBurst, seedAgentThread, startMock,
   taskStartedLine, taskUpdatedLine, textLines, toolUseLine, toolResultLine } from './agent-visibility-helpers.js';
 
 const COUNT = 2100;
@@ -93,52 +93,4 @@ test('a large subagent transcript pages activity members independently of its ma
   expect(result.items.length).toBeLessThan(40);
   expect(result.items.every(item => item.parentId === 'scope-root')).toBe(true);
   expect(result.runs[0].memberCount).toBe(COUNT);
-});
-
-
-test('an older host keeps main history available and reports unsupported agent history', async ({ harness, page }) => {
-  let scopedReads = 0;
-  await page.routeWebSocket(/\/ws(?:\?|$)/, socket => {
-    const server = socket.connectToServer();
-    socket.onMessage(message => {
-      const frame = JSON.parse(String(message));
-      if (frame.type === 'rpc' && frame.params?.some((arg: unknown) =>
-        arg && typeof arg === 'object' && 'selection' in arg && (arg as { selection?: { scopeRootId?: string } }).selection?.scopeRootId)) scopedReads++;
-      server.send(message);
-    });
-    server.onMessage(message => {
-      const frame = JSON.parse(String(message));
-      if (frame.type === 'hello') {
-        frame.capabilities = frame.capabilities.filter((capability: string) => capability !== 'timeline.scopes.v1');
-        socket.send(JSON.stringify(frame));
-      } else socket.send(message);
-    });
-  });
-  await harness.rpc('HarnessSetScenario', { scenario: claudeScenario('old-scope-host', [emit([
-    toolUseLine('old-launch', 'old-root', 'Agent', { description: 'Older agent history', subagent_type: 'Explore' }),
-    ...textLines('child', 'Child history', 'old-root'),
-    toolResultLine('old-root', 'Agent complete'),
-    ...textLines('main-answer', 'Main history remains available'), RESULT_LINE,
-  ])]) });
-  const thread = await seedAgentThread(harness, 'old-scope-host', 'Older host');
-  await harness.open(page);
-  await page.getByText('Older host', { exact: true }).click();
-  await startMock(harness, thread);
-  const settled = harness.waitForEvent('provider:turn_completed');
-  await harness.send(thread, 'Read history');
-  await settled;
-  const main = page.getByTestId('message-timeline-scroll').first();
-  await expect(main.getByText('Main history remains available', { exact: true })).toBeVisible();
-  const completedRun = main.getByTestId('activity-run').first();
-  await expect(completedRun).toHaveAttribute('data-live', 'false');
-  await expect(async () => {
-    if ((await completedRun.getAttribute('data-collapsed')) === 'true') {
-      await completedRun.getByTestId('activity-run-header').click();
-    }
-    await main.getByTestId('subagent-group-open-pane').first().click({ timeout: 500 });
-  }).toPass();
-  const pane = page.getByTestId('companion-pane-agent-body');
-  await expect(pane.getByText('Update the computer hosting this thread to load its agent history.', { exact: true })).toBeVisible();
-  await expect(pane.getByText('Main history remains available', { exact: true })).toHaveCount(0);
-  expect(scopedReads).toBe(0);
 });

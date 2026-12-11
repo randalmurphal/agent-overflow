@@ -98,6 +98,7 @@ describe('<RemoteAccessSettings>', () => {
     });
     let bindAll = false;
     const base = await GetNetworkSettings();
+    setBindingMock('ListOwnDevices', async () => ({ canEnroll: true, devices: [] }));
     setBindingMock('GetNetworkSettings', async () => ({ ...base, bindAll }));
     const write = setBindingMock('SetNetworkSettings', async (req: { bindAll: boolean }) => {
       bindAll = req.bindAll;

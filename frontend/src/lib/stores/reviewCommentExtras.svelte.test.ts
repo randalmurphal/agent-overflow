@@ -230,17 +230,13 @@ describe('a reaction chip', () => {
     expect(toasts[0].action).toBeUndefined();
   });
 
-  it('shows no chips without the capability, and no Add reaction while the read is unavailable', () => {
+  it('shows no Add reaction while the read is unavailable', () => {
     const { reactions } = extras.state;
     expect(reactions.reactionsOf(COMMENT)).toHaveLength(1);
     expect(reactions.canAdd).toBe(true);
     host.unavailable = 'GitLab did not answer the reactions read.';
     expect(reactions.canAdd).toBe(false);
     expect(extras.state.reactionsUnavailable).toBe('GitLab did not answer the reactions read.');
-    hello(false);
-    expect(reactions.available).toBe(false);
-    expect(reactions.reactionsOf(COMMENT)).toHaveLength(0);
-    expect(extras.state.reactionsUnavailable).toBeNull();
   });
 });
 

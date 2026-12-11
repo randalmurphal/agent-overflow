@@ -77,8 +77,8 @@ it('retries a failed refresh on a healthy socket and cancels pending retries on 
   expect(refresh).toHaveBeenCalledTimes(3); expect(backend.reconnect).not.toHaveBeenCalled();
 });
 
-it('does not start route refreshes against an older host', async () => {
-  const backend = stage(); backend.setHello({ ...hello, capabilities: [] });
+it('does not start route refreshes before hello arrives', async () => {
+  const backend = stage(); backend.setHello(null);
   stop = installComputerRouteUpdates(); emitWailsEvent('computer-routes:changed', {}, A); await drain();
   expect(refresh).not.toHaveBeenCalled();
 });

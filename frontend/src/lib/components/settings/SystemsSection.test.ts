@@ -45,6 +45,9 @@ describe('<SystemsSection>', () => {
   beforeEach(() => {
     __setTransportHelloForTest(null);
     resetRunMode();
+    setBindingMock('DiscoverComputers', async () => []);
+    setBindingMock('ListAgentComputers', async () => []);
+    setBindingMock('GetDeviceName', async () => ({ name: 'Mac', editable: true }));
   });
 
   afterEach(() => {
@@ -87,7 +90,7 @@ describe('<SystemsSection>', () => {
       id: 'laptop', name: 'Laptop', endpoint: LAPTOP.endpoint, verificationNumber: '73',
     }));
     const { getByLabelText, getByText, findByTestId } = render(SystemsSection);
-    await fireEvent.input(getByLabelText('Pairing link'), { target: { value: ' https://laptop.example/pair#t ' } });
+    await fireEvent.input(getByLabelText('Computer address or pairing link'), { target: { value: ' https://laptop.example/pair#t ' } });
     await fireEvent.click(getByText('Connect'));
     await waitFor(() => expect(add).toHaveBeenCalledWith('https://laptop.example/pair#t'));
     const pending = await findByTestId('pending-attachment');
@@ -102,7 +105,7 @@ describe('<SystemsSection>', () => {
     }));
     const remove = setBindingMock('RemoveBackend', async () => {});
     const { getByLabelText, getByText, findByTestId, queryByTestId } = render(SystemsSection);
-    await fireEvent.input(getByLabelText('Pairing link'), { target: { value: 'https://laptop.example/pair#t' } });
+    await fireEvent.input(getByLabelText('Computer address or pairing link'), { target: { value: 'https://laptop.example/pair#t' } });
     await fireEvent.click(getByText('Connect'));
     const pending = await findByTestId('pending-attachment');
     await fireEvent.click(within(pending).getByText('Cancel'));
@@ -141,7 +144,7 @@ describe('<SystemsSection>', () => {
     const view = render(SystemsSection);
     await view.findByTestId('attached-system');
     expect(view.queryByTestId('systems-needs-you')).toBeNull();
-    await fireEvent.input(view.getByLabelText('Pairing link'), { target: { value: 'https://desk.example/pair#t' } });
+    await fireEvent.input(view.getByLabelText('Computer address or pairing link'), { target: { value: 'https://desk.example/pair#t' } });
     await fireEvent.click(view.getByText('Connect'));
     const pinned = await view.findByTestId('systems-needs-you');
     expect(pinned).toHaveTextContent('Needs you');
@@ -209,7 +212,7 @@ describe('<SystemsSection>', () => {
       expect(headless.open).toBe(false);
       await fireEvent.click((await openSheet(view)).getByRole('button', { name: /^Manual or headless/ }));
       await waitFor(() => expect(headless.open).toBe(true));
-      await waitFor(() => expect(document.activeElement).toBe(view.getByLabelText('Pairing link')));
+      await waitFor(() => expect(document.activeElement).toBe(view.getByLabelText('Computer address or pairing link')));
     });
 
     it('sends a phone to Access & network, where pairing and its network live', async () => {

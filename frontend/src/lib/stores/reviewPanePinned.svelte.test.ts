@@ -502,7 +502,12 @@ describe('pinned comments and actions', () => {
     const { drafts: fake } = installPRMocks();
     const create = setBindingMock('CreateDiffReviewComment', async () => ({}));
     const mark = setBindingMock('MarkDiffReviewCommentsSent', async () => undefined);
-    const submit = setBindingMock('SubmitPRReview', async () => ({ postedReview: true, postedFileComments: 0 }));
+    const submit = setBindingMock('SubmitPRReview', async (wire: { Number: number }, review: { drafts?: { ids: string[] } }) => {
+      for (const comment of fake.held.get(wire.Number) ?? []) {
+        if (review.drafts?.ids.includes(comment.id)) comment.status = 'sent';
+      }
+      return { postedReview: true, postedFileComments: 0, markedDraftIds: review.drafts?.ids ?? [] };
+    });
     const state = pinned(5);
     await waitLoaded(state);
     expect(state.canDraftComments).toBe(true);
@@ -521,13 +526,17 @@ describe('pinned comments and actions', () => {
     await state.submitPRReview();
     expect(submit).toHaveBeenCalledWith(
       { Forge: 'github', Host: 'github.com', Namespace: 'owner', Repo: 'repo', Number: 5 },
-      { verdict: 'comment', body: '', headSha: 'sha-5', comments: [{ path: 'src/app.ts', body: 'needs two tests', line: 2, side: 'right' }] },
+      {
+        verdict: 'comment',
+        body: '',
+        headSha: 'sha-5',
+        comments: [],
+        attemptId: expect.any(String),
+        drafts: { threadId: undefined, ids: ['c1'] },
+      },
     );
     expect(mark).not.toHaveBeenCalled();
-    expect(fake.mark).toHaveBeenCalledWith(
-      { Forge: 'github', Host: 'github.com', Namespace: 'owner', Repo: 'repo', Number: 5 },
-      'pr', `pr:${prKey(ref(5))}`, ['c1'],
-    );
+    expect(fake.mark).not.toHaveBeenCalled();
     expect(state.drafts).toEqual([]);
     const held = getPRDiffReviewComments(composeWorkspaceKey(HOME_BACKEND, prKey(ref(5))), 'pr', `pr:${prKey(ref(5))}`);
     expect(held.map((comment) => comment.status)).toEqual(['sent']);

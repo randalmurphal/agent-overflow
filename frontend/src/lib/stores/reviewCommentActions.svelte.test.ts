@@ -161,14 +161,6 @@ describe('the primary comment action', () => {
     for (const draft of state.drafts.slice()) await state.deleteComment(draft.id);
     expect(state.primaryCommentAction).toBe('now');
   });
-
-  it('offers no now on a backend without the comment actions', async () => {
-    hello(['pr-review-drafts.v1']);
-    const state = await open();
-    expect(state.canPostNow).toBe(false);
-    expect(state.canHoldReply).toBe(false);
-    expect(state.sentCommentActions).toBe(false);
-  });
 });
 
 describe('a comment posted now', () => {

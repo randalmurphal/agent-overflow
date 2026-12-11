@@ -24,7 +24,6 @@ export function createAgentComputers(backend: BackendKey) {
   let loaded = $state(false);
   let repair = $state('');
   let revision = 0;
-  const capable = () => getTransportHelloFor(backend)?.capabilities?.includes('commands.remote.v1') ?? false;
   // A computer that has not said hello this session (offline since start)
   // still carries the identity it was paired under on its entry.
   const identity = (key: string) => getTransportHelloFor(key)?.backendId || attachedBackendEntry(key)?.backendId || key;
@@ -47,9 +46,9 @@ export function createAgentComputers(backend: BackendKey) {
     catch (err) { if (request === revision) loadError = errString(err); }
   }
   let connected = $derived(getTransportStatusFor(backend).status === 'connected');
-  $effect(() => { if (connected && capable() && hasScope('terminal:operate')) void untrack(load); });
+  $effect(() => { if (connected && hasScope('terminal:operate')) void untrack(load); });
   $effect(() => {
-    if (!capable() || !hasScope('terminal:operate')) return;
+    if (!hasScope('terminal:operate')) return;
     return wailsEventOn('agent-computers:changed', (_, origin) => {
       if (backendKeyForOrigin(origin.backendId) === backend) void load();
     });
@@ -121,6 +120,6 @@ export function createAgentComputers(backend: BackendKey) {
     get candidates() { return candidates; },
     get unpairable() { return unpairable; },
     get repairTarget() { return destinations.some((entry) => identity(entry.id) === repair) ? repair : ''; },
-    capable, identity, load: async () => { error = ''; await load(); }, toggle, connect,
+    identity, load: async () => { error = ''; await load(); }, toggle, connect,
   };
 }

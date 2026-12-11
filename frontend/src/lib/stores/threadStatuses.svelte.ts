@@ -7,12 +7,11 @@ import { createStore } from '../utils/store.svelte';
 import type { SendsPendingAnswer } from '../../../bindings/agent-overflow/internal/app/models';
 import {
   clearForThread as clearSendQueueForThread,
-  hasQueueItems,
   isRegisteringQueueItem,
   onRegistrationSendsPending,
 } from './sendQueue.svelte';
 import { getTransportHelloFor } from './transportStatus.svelte';
-import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import type { BackendKey } from '../transport/backendKey';
 import { onBackendDetached } from '../transport/backends';
 import { currentThreadEvent, onThreadOwnershipChanged, threadBackend } from '../transport/entityIndex';
 import {
@@ -473,18 +472,16 @@ export function isThreadWorking(threadId: string | null | undefined): boolean {
 }
 
 /**
- * A turn running, a send in flight, or a queued message pending, the last
- * read from the backend for a backend that publishes it: what a client
- * learns from the queue frames alone goes stale on a thread it does not
- * watch, and a message queued with no session live or starting is not
- * pending (it waits for the next start). This client's own queue RPC
- * counts as running until it answers, the same optimistic hold
- * `pendingSendThreads` is for a send, and its answer carries the backend's.
+ * A turn running, a send in flight, or a queued message pending (reported by
+ * the backend on `provider:sends_pending`): what a client learns from queue
+ * frames alone goes stale on a thread it does not watch, and a message queued
+ * with no session live or starting is not pending (it waits for the next
+ * start). This client's own queue RPC counts as running until it answers, the
+ * same optimistic hold `pendingSendThreads` is for a send, and its answer
+ * carries the backend's.
  */
 function showsThreadRunning(threadId: string): boolean {
   if (activeTurns.get(threadId) !== null || pendingSendThreads.get(threadId)) return true;
-  const hello = getTransportHelloFor(threadBackend(threadId) ?? HOME_BACKEND);
-  if (!hello?.capabilities.includes('sends-pending.v1')) return hasQueueItems(threadId);
   return sendsPendingThreads.get(threadId) || isRegisteringQueueItem(threadId);
 }
 

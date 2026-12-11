@@ -12,8 +12,8 @@
   //     are disabled here; workspace selection belongs to EnvPicker.
   //
   // Rows carry wire refs (utils/gitRef.ts), so a tag travels as its tag ref
-  // to every binding and into the intent and MRU. Tags load only from a
-  // backend with `git-tags.v1` and only while the menu is open.
+  // to every binding and into the intent and MRU. Tags are loaded lazily only
+  // while the menu is open.
   //
   // A staged base of '' is the current checkout: the trigger names it and
   // its row is the selected one.
@@ -64,7 +64,7 @@
     type CheckoutKind,
   } from '../../../utils/checkout';
   import { orderPickerRows, type PickerRow } from './branchPickerRows';
-  import { createPickerTags, workspaceHasTags } from './branchPickerTags.svelte';
+  import { createPickerTags } from './branchPickerTags.svelte';
   import { checkoutPickerRow } from './branchPickerCheckout';
   import {
     branchUsesAnotherWorktree,
@@ -139,8 +139,7 @@
   }
   let pickerChordSuffix = $derived(chordHintSuffix('composer.picker.branch'));
 
-  let tagsSupported = $derived(workspaceHasTags(workspace));
-  let showRefreshTags = $derived(tagsSupported && !!pane.gitStatus.status?.hasOriginRemote);
+  let showRefreshTags = $derived(!!workspace && !!pane.gitStatus.status?.hasOriginRemote);
 
   // Recent picks, as wire refs, read once per open.
   let mruRefs: string[] = $state.raw([]);
@@ -384,7 +383,7 @@
       <input
         type="search"
         value={query}
-        placeholder={tagsSupported ? 'Search branches and tags' : 'Search Branches'}
+        placeholder="Search branches and tags"
         onkeydown={handleSearchKeydown}
         oninput={(e) => (query = (e.target as HTMLInputElement).value)}
         class={[
@@ -427,7 +426,7 @@
           role="presentation"
           data-testid="branch-picker-empty"
         >
-          {tagsSupported ? 'No branches or tags' : 'No branches'}
+          No branches or tags
         </div>
       {/if}
       {#if pickerRows.rows.length > 0 || pickerTags.error || showRefreshTags}

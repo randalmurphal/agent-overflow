@@ -997,8 +997,8 @@ interface TerminalLatch {
 // compute: the clock skew between the two machines.
 //
 // Null until a hello arrives. Consumers classify wire compatibility from
-// `protocolVersion` (via `protocolMismatchFromHello`) and check additive
-// features via `hasCapability`.
+// `protocolVersion` (via `protocolMismatchFromHello`) and check deployment
+// capabilities on `hello.capabilities`.
 export interface TransportHello {
   /** Sequence numbers belong to this server process. */
   launchId?: string;
@@ -1191,12 +1191,6 @@ interface ActiveSocket {
   // by spec, but a `--connect` shell and the test fake deliver a real
   // Error here.
   lastError: unknown;
-  // Whether this connection proved the traffic floor the staleness
-  // watchdog assumes (hello's heartbeat capability or a first ping).
-  // Per connection, so a rollback to a heartbeat-less backend cannot
-  // leave the watchdog armed against a server that never feeds it.
-  serverSendsHeartbeats: boolean;
-  serverAnswersHeartbeatProbes: boolean;
   // Whether the session renewal check runs for this socket: it named a
   // paired session when it opened.
   renewsSession: boolean;
@@ -1844,20 +1838,6 @@ export class WSClient {
   }
 
   /**
-   * Whether the attached backend advertises `capability`.
-   *
-   * Additive feature check within the current wire protocol version; wire
-   * dialect compatibility is gated on `hello.protocolVersion` before any
-   * non-bridge traffic leaves the socket.
-   *
-   * Never an authorization check. The backend re-checks every RPC; a
-   * flag says the behavior EXISTS, not that this caller may use it.
-   */
-  hasCapability(capability: string): boolean {
-    return this.helloSnapshot?.capabilities.includes(capability) ?? false;
-  }
-
-  /**
    * Subscribe to hello changes. Fires synchronously with the current
    * value, then whenever a connection reports a different one.
    */
@@ -2129,7 +2109,7 @@ export class WSClient {
     socket.lastFrameAt = Date.now();
     if (socket.replayBuffer) socket.replayStartedAt = socket.lastFrameAt;
     this.setAwaitingFrameSinceResume(true);
-    if (socket.serverAnswersHeartbeatProbes) this.sendFrame({ type: 'ping' });
+    if (socket.handshakeDone) this.sendFrame({ type: 'ping' });
   }
 
   private setAwaitingFrameSinceResume(value: boolean): void {
@@ -2139,13 +2119,13 @@ export class WSClient {
     if (this.statusSnapshot.status === 'connected') {
       this.setStatus({
         ...this.statusSnapshot,
-        checkingConnection: value && socket.serverSendsHeartbeats,
+        checkingConnection: value,
       });
     }
   }
 
-  // One open-socket watchdog checks both replay completion and traffic.
-  // Only the traffic verdict requires a proven heartbeat floor.
+  // One open-socket watchdog checks hello arrival, replay completion, and
+  // traffic staleness after handshake.
   private checkStaleness(): void {
     // A hidden renderer may throttle both this interval and WebSocket message
     // delivery, so silence there says nothing about the socket. The visibility
@@ -2168,7 +2148,7 @@ export class WSClient {
     }
     // Replay can itself be one large frame; let its full transfer budget
     // arbitrate until completion instead of the shorter silence threshold.
-    if (socket.replayBuffer || !socket.serverSendsHeartbeats) return;
+    if (socket.replayBuffer) return;
     // A single huge response frame on a slow remote link yields no
     // message event until fully received — and it blocks the
     // heartbeats queued behind it on the wire. So a RECENTLY issued RPC
@@ -2613,8 +2593,6 @@ export class WSClient {
         resolve,
         reject,
         lastError: null,
-        serverSendsHeartbeats: false,
-        serverAnswersHeartbeatProbes: false,
         renewsSession: false,
         connectedAt: 0,
         lastFrameAt: 0,
@@ -3456,18 +3434,10 @@ export class WSClient {
         && frame.events.some((event) => typeof event?.channel === 'string' && this.eventAllowedUnderMismatch(event.channel) && this.shouldBufferReplayChannel(event.channel)))
     )) socket.replayBuffer.addFrameSize(wireChars);
     if (frame.type === 'ping') {
-      // Server keepalive heartbeat. The message listener already
-      // refreshed lastFrameAt; the first ping additionally proves this
-      // connection provides the traffic floor the staleness watchdog
-      // assumes, arming it until the socket closes.
-      socket.serverSendsHeartbeats = true;
+      // Server keepalive heartbeat. The message listener already refreshed lastFrameAt.
       return;
     }
     if (frame.type === 'hello') {
-      if (Array.isArray(frame.capabilities) && frame.capabilities.includes('transport.heartbeat.v1')) {
-        socket.serverSendsHeartbeats = true;
-        socket.serverAnswersHeartbeatProbes = true;
-      }
       this.applyHello(socket, frame);
       return;
     }
@@ -3763,16 +3733,14 @@ export class WSClient {
         `${clampString(evt.channel)} seq ${evt.seq}`,
       );
       this.emitGap(this.gapEvent(evt));
-      // Standalone gap markers (replayGapMarker / flushGapMarkers) omit data
-      // on backends advertising `gap-omits-data.v1`. Older backends emit
-      // literal `data: null` with a positive seq on standalone markers, so
-      // `data: null` on a gap frame is dispatched as a piggybacked nullable
-      // payload only when the server negotiated `gap-omits-data.v1` and seq > 0.
+      // Standalone gap markers (replayGapMarker / flushGapMarkers) omit data,
+      // so `data: null` on a gap frame with seq > 0 on a nullable channel is
+      // unambiguously a piggybacked emission.
       if (
         evt.data !== undefined
         && (
           evt.data !== null
-          || (evt.seq > 0 && this.hasCapability('gap-omits-data.v1') && isNullablePayloadEventChannel(evt.channel))
+          || (evt.seq > 0 && isNullablePayloadEventChannel(evt.channel))
         )
       ) {
         this.dispatchToSubscribers(evt.channel, evt.data, evt.seq);

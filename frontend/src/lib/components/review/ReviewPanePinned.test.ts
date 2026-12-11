@@ -67,6 +67,8 @@ function renderPinned() {
   return { view };
 }
 
+let draftsFake: ReturnType<typeof installPRDraftsFake>;
+
 beforeEach(() => {
   setBindingMock('SubscribePRUpdates', async () => ({
     id: 'sub-1',
@@ -81,7 +83,7 @@ beforeEach(() => {
   setBindingMock('ListPRCommits', async () => commitList([]));
   setBindingMock('ListPRReviewThreads', async () => []);
   setBindingMock('SetPRCILogFollows', async () => ({ logs: {} }));
-  installPRDraftsFake();
+  draftsFake = installPRDraftsFake();
 });
 
 describe('<ReviewPane> pinned to a PR with no thread', () => {
@@ -99,7 +101,16 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
 
   it('drafts a line comment and submits it as a PR review, with no agent target', async () => {
     const create = setBindingMock('CreateDiffReviewComment', async () => ({}));
-    const submit = setBindingMock('SubmitPRReview', async () => ({ postedReview: true, postedFileComments: 0 }));
+    const submit = setBindingMock('SubmitPRReview', async (wire: { Number: number }, review: { drafts?: { ids: string[] } }) => {
+      for (const comment of draftsFake.held.get(wire.Number) ?? []) {
+        if (review.drafts?.ids.includes(comment.id)) comment.status = 'sent';
+      }
+      return {
+        postedReview: true,
+        postedFileComments: 0,
+        markedDraftIds: review.drafts?.ids ?? [],
+      };
+    });
     const { view } = renderPinned();
     await waitFor(() => {
       expect(view.getAllByTestId('review-line-block').length).toBeGreaterThan(0);
@@ -108,7 +119,7 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
     await fireEvent.click(view.getAllByTestId('review-add-comment')[0]!);
     const editor = view.getByTestId('review-draft-editor');
     await fireEvent.input(editor.querySelector('textarea')!, { target: { value: 'Guard this.' } });
-    await fireEvent.click(Array.from(editor.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Add comment')!);
+    await fireEvent.click(Array.from(editor.querySelectorAll('button')).find((button) => button.textContent?.trim() === 'Add draft')!);
 
     await waitFor(() => {
       expect(view.getByTestId('review-send-strip')).toBeInTheDocument();
@@ -120,7 +131,7 @@ describe('<ReviewPane> pinned to a PR with no thread', () => {
     await waitFor(() => {
       expect(submit).toHaveBeenCalledWith(
         { Forge: 'github', Host: 'github.com', Namespace: 'owner', Repo: 'repo', Number: 5 },
-        expect.objectContaining({ verdict: 'comment', comments: [expect.objectContaining({ path: 'src/app.ts', body: 'Guard this.' })] }),
+        expect.objectContaining({ verdict: 'comment', drafts: { threadId: undefined, ids: ['c1'] } }),
       );
       expect(view.queryByTestId('review-send-strip')).toBeNull();
     });

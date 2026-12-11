@@ -281,9 +281,9 @@ describe('open comment editors across a row unmount', () => {
 
     // A reply that sends keeps nothing.
     type(replyComposer()!, 'sent reply');
-    const sent = setBindingMock('ReplyToPRThread', async () => undefined);
+    const sent = setBindingMock('ReplyToPRThread', async () => ({ seq: 0 }));
     await tick();
-    button(q('[data-testid="review-thread-composer"]')!, 'Reply').click();
+    button(q('[data-testid="review-thread-composer"]')!, 'Reply now').click();
     await vi.waitFor(() => expect(sent).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(replyComposer()?.value ?? '').toBe(''));
   });

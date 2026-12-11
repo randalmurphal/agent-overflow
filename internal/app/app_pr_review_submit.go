@@ -22,7 +22,7 @@ import (
 // A review whose comments are drafts posts them and marks them sent. Done
 // by the pane as two calls, an answer lost between them leaves posted
 // drafts unsent, and a retry posts them again. A request that names its
-// drafts (SubmitPRReviewRequest.Drafts, capability pr-review-drafts.v1)
+// drafts (SubmitPRReviewRequest.Drafts)
 // has this backend, which owns the drafts, do both in one call:
 //
 //   - One submit per PR at a time (reviewSubmitLocks), from reading the
@@ -108,7 +108,7 @@ type SubmitPRReviewRequest struct {
 	HeadSHA  string                     `json:"headSha"`
 	Comments []gitops.ReviewLineComment `json:"comments"`
 	// Drafts names the stored pr-scope drafts the review carries; Comments
-	// is then ignored. Absent from a client older than pr-review-drafts.v1.
+	// is then ignored. When absent, Comments is posted directly.
 	Drafts *SubmitPRReviewDrafts `json:"drafts,omitempty"`
 	// AttemptID names this press of Send, fresh for each, so its outcome
 	// can be asked for (GetPRReviewSubmitOutcome).

@@ -77,5 +77,5 @@ type RPCError struct {
 // Error names the method and code, and words a dispatcher refusal as
 // dispatchrefusal does whatever text the instance's release sent.
 func (e *RPCError) Error() string {
-	return e.Method + ": " + e.Code + ": " + dispatchrefusal.Message(e.Code, e.Message, e.Dispatch)
+	return e.Method + ": " + e.Code + ": " + dispatchrefusal.Message(e.Message, e.Dispatch)
 }

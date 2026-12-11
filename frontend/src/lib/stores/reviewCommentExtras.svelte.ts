@@ -2,7 +2,6 @@ import { createForgeOps, type ForgeOpsHost } from './reviewForgeOps.svelte';
 import { createEditorPreviews, type EditorPreviews } from './reviewEditorPreview.svelte';
 import { createReviewReactions, type ReviewReactions } from './reviewReactions.svelte';
 import { createReviewSuggestions, type ReviewSuggestions } from './reviewSuggestions.svelte';
-import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadOfWriteKey } from './reviewCommentWrites.svelte';
 import type { ReviewFile } from '../utils/patchParser';
 
@@ -10,10 +9,6 @@ import type { ReviewFile } from '../utils/patchParser';
 // (docs/specs/pull-requests.md, "Suggestions, reactions and preview"),
 // composed for the pane: the one operation runner the reactions and
 // applies share, and the slice of the review state they add.
-
-// The backend's suggestions and reactions: the read's fields and the
-// writes (ApplyPRSuggestion, SetPRCommentReaction).
-const PR_SUGGESTIONS_REACTIONS = 'pr-suggestions-reactions.v1';
 
 /** The members a review pane state carries from here. */
 export interface ReviewCommentExtrasState {
@@ -49,11 +44,9 @@ export interface ReviewCommentExtras {
 
 export function createReviewCommentExtras(host: ReviewCommentExtrasHost): ReviewCommentExtras {
   const ops = createForgeOps(host);
-  const capable = (): boolean => getTransportHelloFor(host.backend)?.capabilities.includes(PR_SUGGESTIONS_REACTIONS) ?? false;
-  const reactions = createReviewReactions({ ops, capable, onPR: host.onPR, withheld: host.withheld, unavailable: host.reactionsUnavailable });
+  const reactions = createReviewReactions({ ops, onPR: host.onPR, withheld: host.withheld, unavailable: host.reactionsUnavailable });
   const suggestions = createReviewSuggestions({
     ops,
-    capable,
     onPR: host.onPR,
     withheld: host.withheld,
     loadedHeadSHA: host.loadedHeadSHA,
@@ -61,7 +54,7 @@ export function createReviewCommentExtras(host: ReviewCommentExtrasHost): Review
     files: host.files,
   });
   const editorPreviews = createEditorPreviews(host.openEditorKeys, host.backend);
-  const reactionsUnavailable = $derived(capable() && host.onPR() ? host.reactionsUnavailable() : null);
+  const reactionsUnavailable = $derived(host.onPR() ? host.reactionsUnavailable() : null);
   const activeThreads = $derived(new Set(ops.activeKeys.flatMap((key) => threadOfWriteKey(key) ?? [])));
 
   return {

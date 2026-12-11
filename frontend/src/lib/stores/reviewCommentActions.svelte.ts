@@ -1,6 +1,5 @@
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { PostPRLineComment, ReplyToPRThread } from './bindings';
-import { getTransportHelloFor } from './transportStatus.svelte';
 import { commentWriteKey, createCommentWrites, threadWhere, type CommentWrites } from './reviewCommentWrites.svelte';
 import type { ReviewPRIdentity } from './reviewPRIdentity.svelte';
 import type { BackendKey } from '../transport/backendKey';
@@ -21,10 +20,6 @@ import type { DiffReviewComment, DiffReviewCommentInput, DiffReviewScope, DiffRe
 /** Where a PR thread's reply composer is: its diff row or its card in
  * the overview's Conversation section. */
 export type ReviewReplySurface = 'diff' | 'conversation';
-
-// The backend's comment actions (PostPRLineComment, PostPRComment,
-// EditPRComment, DeletePRComment, held replies and ranges in drafts).
-const PR_COMMENT_ACTIONS = 'pr-comment-actions.v1';
 
 const NO_DRAFTS: readonly DiffReviewComment[] = Object.freeze([]);
 const NO_ROOT = 'Thread has no top-level comment to reply to.';
@@ -149,12 +144,10 @@ export function createReviewCommentActions(host: ReviewCommentActionsHost): Revi
   const holding = new SvelteSet<string>();
 
   // A comment box posts to the PR now only on the whole PR's diff (a
-  // picked commit's numbers would misanchor against the head) of a
-  // backend with the comment actions; a held reply needs a draft home
-  // too. The primary is "now" until the pane holds a draft for the PR,
-  // then "Add draft": the batch is what the reader is building.
-  const capable = $derived(getTransportHelloFor(host.backend)?.capabilities.includes(PR_COMMENT_ACTIONS) ?? false);
-  const sentCommentActions = $derived(capable && host.scope() === 'pr' && host.ref() !== null);
+  // picked commit's numbers would misanchor against the head); a held reply
+  // needs a draft home too. The primary is "now" until the pane holds a draft
+  // for the PR, then "Add draft": the batch is what the reader is building.
+  const sentCommentActions = $derived(host.scope() === 'pr' && host.ref() !== null);
   const canPostNow = $derived(sentCommentActions && host.selectedCommitSHA() === null);
   const canHoldReply = $derived(canPostNow && host.canDraft());
   const nowWithheldReason = $derived(grantBlockedTitle(host.forgeGrant()) ?? host.prWithheld());

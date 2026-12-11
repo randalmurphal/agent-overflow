@@ -48,12 +48,9 @@ window (§3).
 
 ### Transcript selection
 
-Scoped reads require the owning backend's `timeline.scopes.v1` capability.
 Paging keeps its four positional arguments: `TimelinePageOptions` carries the
 existing flat shape fields plus `selection`. Main-thread navigation keeps
 `GetThreadUserMessageTicks`; scoped navigation uses `GetTimelineUserMessageTicks`.
-Older clients can read main history on newer hosts. New clients surface an
-update requirement before issuing scoped reads to an older host.
 
 Selection is independent of `PageShape`. An empty selection reads the main
 thread's top-level rows. A scoped selection reads direct children of its
@@ -64,8 +61,8 @@ imported history use indexed physical arms.
 
 Scoped pages also carry root identity and the latest execution's lifecycle
 context, even when no transcript rows exist or a held window verifies fresh.
-Inline cards select `DigestItemID`, a launch or immutable completion, with the
-`timeline.digests.v1` capability. The server applies the execution bounds before
+Inline cards select `DigestItemID`, a launch or immutable completion.
+The server applies the execution bounds before
 paging and includes only the initial prompt, tools, errors, relevant notices
 and the latest answer. Scope context carries those bounds for live-event
 admission. Claude resume prompts divide rounds; completion timestamps or Codex

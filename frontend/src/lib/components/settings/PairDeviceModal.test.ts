@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import PairDeviceModal from './PairDeviceModal.svelte';
@@ -12,7 +13,7 @@ const INVITE = {
   url: 'http://192.168.1.20:54321/?t=tik#pair=abc',
   expiresAtMs: Date.now() + 300_000,
 };
-const LEGACY_HELLO = {
+const HELLO = {
   backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: PROTOCOL_VERSION,
   serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
@@ -30,9 +31,16 @@ function renderModal(props: Partial<{ remoteReachable: boolean; canEnrollOwnDevi
   });
 }
 
+async function clickEnabledPhone(view: ReturnType<typeof renderModal>): Promise<void> {
+  const phone = await view.findByRole('button', { name: /Phone or tablet/ });
+  await waitFor(() => expect(phone).toBeEnabled());
+  await fireEvent.click(phone);
+}
+
 describe('<PairDeviceModal>', () => {
   beforeEach(() => {
-    __setTransportHelloForTest(LEGACY_HELLO);
+    __setTransportHelloForTest(HELLO);
+    setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
   });
 
   afterEach(() => {
@@ -49,39 +57,33 @@ describe('<PairDeviceModal>', () => {
     const view = renderModal({ kind });
     expect(await view.findByRole('button', { name: shown })).toBeInTheDocument();
     expect(view.queryByRole('button', { name: hidden })).toBeNull();
-    expect(view.getByRole('radio', { name: 'Full access' })).toBeInTheDocument();
+    expect(view.getByRole('radio', { name: 'My device' })).toBeInTheDocument();
   });
 
-  it('defaults capable hosts to personal-device pairing while view-only remains restricted', async () => {
-    __setTransportHelloForTest({ ...LEGACY_HELLO, capabilities: ['own-devices.v1', 'pairing.networks.v1'] });
-    setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
+  it('defaults to personal-device pairing while view-only remains restricted', async () => {
     setBindingMock('DevicePairingStatus', async () => ({ state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
     const personal = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     const restricted = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
     const view = renderModal();
     expect(await view.findByRole('radio', { name: 'My device' })).toBeChecked();
     expect(view.getByText(/including devices already connected/)).toBeTruthy();
-    await waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
-    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
+    await clickEnabledPhone(view);
     expect(personal).toHaveBeenCalledExactlyOnceWith('phone', 'lan');
     expect(restricted).not.toHaveBeenCalled();
     view.unmount();
     const second = renderModal();
     await fireEvent.click(await second.findByRole('radio', { name: 'View only' }));
-    await waitFor(() => expect(second.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
-    await fireEvent.click(second.getByRole('button', { name: /Phone or tablet/ }));
+    await clickEnabledPhone(second);
     expect(restricted).toHaveBeenCalledExactlyOnceWith('phone', 'view-only', 'lan');
     expect(personal).toHaveBeenCalledOnce();
   });
 
   it('offers ordinary pairing, and says where My device lives, when the backend refuses this caller a personal join', async () => {
-    // A passkey-signed browser or an ordinary full-access device sees
-    // `own-devices.v1` advertised and is still refused by `ownPairingAdmin`.
-    // DevicesSection reads that verdict off `ListOwnDevices().canEnroll`
-    // and hands it in; the modal must not offer the option that always
-    // failed with a toast (found by harness-passkey-lifecycle case 4).
-    __setTransportHelloForTest({ ...LEGACY_HELLO, capabilities: ['own-devices.v1', 'pairing.networks.v1'] });
-    setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
+    // A passkey-signed browser or an ordinary full-access device is refused
+    // by `ownPairingAdmin`. DevicesSection reads that verdict off
+    // `ListOwnDevices().canEnroll` and hands it in; the modal must not offer
+    // the option that always failed with a toast (found by
+    // harness-passkey-lifecycle case 4).
     setBindingMock('DevicePairingStatus', async () => ({ state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
     const personal = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     const ordinary = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
@@ -90,75 +92,49 @@ describe('<PairDeviceModal>', () => {
     expect(view.queryByRole('radio', { name: 'My device' })).toBeNull();
     expect(view.getByText(/“My device” pairing is available from your own devices/)).toBeTruthy();
     expect(view.queryByText(/including devices already connected/)).toBeNull();
-    await waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
-    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
+    await clickEnabledPhone(view);
     expect(ordinary).toHaveBeenCalledExactlyOnceWith('phone', 'full', 'lan');
     expect(personal).not.toHaveBeenCalled();
   });
 
   it('mints for the chosen device class and shows the link to share', async () => {
-    const minted = setBindingMock('MintDevicePairing', async () => INVITE);
+    const minted = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({
       linkId: 'link-1',
       state: 'pending',
       expiresAtMs: INVITE.expiresAtMs,
     }));
-    const { findByRole, findByLabelText } = renderModal();
+    const view = renderModal();
 
-    await fireEvent.click(await findByRole('button', { name: /Phone or tablet/ }));
-    expect(minted).toHaveBeenCalledWith('phone', 'full');
+    await clickEnabledPhone(view);
+    expect(minted).toHaveBeenCalledWith('phone', 'lan');
 
-    const link = (await findByLabelText('Pairing link')) as HTMLInputElement;
+    const link = (await view.findByLabelText('Pairing link')) as HTMLInputElement;
     expect(link.value).toBe(INVITE.url);
     // The QR carries the same URL the copy row shows.
-    expect(await findByLabelText('Pairing QR code')).toBeTruthy();
+    expect(await view.findByLabelText('Pairing QR code')).toBeTruthy();
   });
 
-  it('offers full access by default and mints view-only when it is picked', async () => {
-    const minted = setBindingMock('MintDevicePairing', async () => INVITE);
-    setBindingMock('DevicePairingStatus', async () => ({
-      linkId: 'link-1',
-      state: 'pending',
-      expiresAtMs: INVITE.expiresAtMs,
-    }));
-    const { findByRole } = renderModal();
-
-    const full = await findByRole('radio', { name: 'Full access' });
-    const viewOnly = await findByRole('radio', { name: 'View only' });
-    expect(full.getAttribute('aria-checked')).toBe('true');
-    expect(viewOnly.getAttribute('aria-checked')).toBe('false');
-
-    await fireEvent.click(viewOnly);
-    await fireEvent.click(await findByRole('button', { name: /Another computer/ }));
-    expect(minted).not.toHaveBeenCalled();
-    await findByRole('button', { name: 'Use a pairing link instead' });
-    await fireEvent.click(await findByRole('button', { name: 'Use a pairing link instead' }));
-    expect(minted).toHaveBeenCalledWith('browser', 'view-only');
-  });
-
-  it('waits for a hello instead of treating unknown support as a legacy host', async () => {
+  it('waits for a hello before enabling pairing actions', async () => {
     __setTransportHelloForTest(null);
-    const minted = setBindingMock('MintDevicePairing', async () => INVITE);
     const view = renderModal();
     expect(view.getByRole('button', { name: /Another computer/ })).toBeDisabled();
+    expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeDisabled();
     expect(view.getByText(/Connecting to this computer/)).toBeTruthy();
-    expect(view.queryByText('Direct computer pairing is unavailable')).toBeNull();
-    __setTransportHelloForTest(LEGACY_HELLO);
+    __setTransportHelloForTest(HELLO);
     await waitFor(() => expect(view.getByRole('button', { name: /Another computer/ })).toBeEnabled());
-    await fireEvent.click(view.getByRole('button', { name: /Another computer/ }));
-    expect(view.getByText('Direct computer pairing is unavailable')).toBeTruthy();
-    expect(view.queryByLabelText('Pairing QR code')).toBeNull();
-    expect(minted).not.toHaveBeenCalled();
+    expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled();
   });
 
   it('shows the loopback note when the server only listens on this machine', async () => {
+    setBindingMock('GetNetworkSettings', async () => ({ bindAll: false }));
     const { findByText } = renderModal({ remoteReachable: false });
     await findByText(/currently reaches this computer only/);
   });
 
   it('moves to the number comparison once the device redeems, and allows it', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     let state = 'pending';
     setBindingMock('DevicePairingStatus', async () => ({
       linkId: 'link-1',
@@ -169,27 +145,28 @@ describe('<PairDeviceModal>', () => {
     }));
     const confirmed = setBindingMock('ConfirmDevicePairing', async () => undefined);
     const changed: string[] = [];
-    const { findByRole, findByLabelText, findByText } = renderModal({
+    const view = renderModal({
       onChanged: () => changed.push('changed'),
     });
 
-    await fireEvent.click(await findByRole('button', { name: /Phone or tablet/ }));
-    await findByLabelText('Pairing link');
+    await vi.waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
+    await view.findByLabelText('Pairing link');
 
     state = 'redeemed';
     await vi.advanceTimersByTimeAsync(2_100);
-    await findByText('135 791');
-    await findByText(/iPhone/);
+    await view.findByText('135 791');
+    await view.findByText(/iPhone/);
 
-    await fireEvent.click(await findByRole('button', { name: 'It matches — allow' }));
+    await fireEvent.click(await view.findByRole('button', { name: 'It matches — allow' }));
     await vi.waitFor(() => expect(confirmed).toHaveBeenCalledWith('link-1'));
-    await findByText('Device paired');
+    await view.findByText('Device paired');
     expect(changed.length).toBeGreaterThan(1);
   });
 
   it('discloses delegated phone step-up trust strictly from the server invitation policy', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     let allowsStepUp = true;
     setBindingMock('DevicePairingStatus', async () => ({
       linkId: 'link-1',
@@ -201,7 +178,8 @@ describe('<PairDeviceModal>', () => {
     }));
 
     const first = renderModal();
-    await fireEvent.click(await first.findByRole('button', { name: /Phone or tablet/ }));
+    await vi.waitFor(() => expect(first.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(first.getByRole('button', { name: /Phone or tablet/ }));
     await first.findByLabelText('Pairing link');
     await vi.advanceTimersByTimeAsync(2_100);
     await first.findByText('135 791');
@@ -214,7 +192,8 @@ describe('<PairDeviceModal>', () => {
     // clicked Phone or tablet with Full access.
     allowsStepUp = false;
     const second = renderModal();
-    await fireEvent.click(await second.findByRole('button', { name: /Phone or tablet/ }));
+    await vi.waitFor(() => expect(second.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(second.getByRole('button', { name: /Phone or tablet/ }));
     await second.findByLabelText('Pairing link');
     await vi.advanceTimersByTimeAsync(2_100);
     await second.findByText('135 791');
@@ -225,26 +204,27 @@ describe('<PairDeviceModal>', () => {
 
   it('lands on the ended stage when the link runs out unopened', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({
       linkId: 'link-1',
       state: 'expired',
       expiresAtMs: INVITE.expiresAtMs,
     }));
-    const { findByRole, findByText, findByLabelText } = renderModal();
+    const view = renderModal();
 
-    await fireEvent.click(await findByRole('button', { name: /Phone or tablet/ }));
-    await findByLabelText('Pairing link');
+    await vi.waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
+    await view.findByLabelText('Pairing link');
     await vi.advanceTimersByTimeAsync(2_100);
 
-    await findByText(/ran out before a device opened it/);
+    await view.findByText(/ran out before a device opened it/);
     // A fresh mint is one click away.
-    await fireEvent.click(await findByRole('button', { name: 'New link' }));
-    await findByRole('button', { name: /Phone or tablet/ });
+    await fireEvent.click(await view.findByRole('button', { name: 'New link' }));
+    await view.findByRole('button', { name: /Phone or tablet/ });
   });
 
   it('cancels the link from the share stage and closes', async () => {
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({
       linkId: 'link-1',
       state: 'pending',
@@ -252,11 +232,11 @@ describe('<PairDeviceModal>', () => {
     }));
     const canceled = setBindingMock('CancelDevicePairing', async () => undefined);
     let closed = false;
-    const { findByRole, findByLabelText } = renderModal({ onClose: () => (closed = true) });
+    const view = renderModal({ onClose: () => (closed = true) });
 
-    await fireEvent.click(await findByRole('button', { name: /Phone or tablet/ }));
-    await findByLabelText('Pairing link');
-    await fireEvent.click(await findByRole('button', { name: 'Cancel link' }));
+    await clickEnabledPhone(view);
+    await view.findByLabelText('Pairing link');
+    await fireEvent.click(await view.findByRole('button', { name: 'Cancel link' }));
 
     await waitFor(() => expect(canceled).toHaveBeenCalledWith('link-1'));
     await waitFor(() => expect(closed).toBe(true));
@@ -266,17 +246,13 @@ describe('<PairDeviceModal>', () => {
 afterEach(() => { __setTransportHelloForTest(null); });
 
 function enableNetworkChoice(): void {
-  __setTransportHelloForTest({
-    backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: PROTOCOL_VERSION,
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
-  });
+  __setTransportHelloForTest(HELLO);
 }
 
 it.each(['lan', 'tailnet'] as const)('mints the explicitly selected %s route while both networks are enabled', async (network) => {
   enableNetworkChoice();
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true, tailnet: { running: true, dnsName: 'mac.ts.net' } }));
-  const mint = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
-  const legacy = setBindingMock('MintDevicePairing', async () => INVITE);
+  const mint = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
   const view = renderModal();
   // Tailscale is chosen when it is up: encrypted, and it reaches away from home.
   const tailscale = await view.findByRole('radio', { name: 'Tailscale' });
@@ -284,8 +260,7 @@ it.each(['lan', 'tailnet'] as const)('mints the explicitly selected %s route whi
   if (network === 'lan') await fireEvent.click(await view.findByRole('radio', { name: 'Local network' }));
   await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
   await view.findByLabelText('Pairing link');
-  expect(mint).toHaveBeenCalledWith('phone', 'full', network);
-  expect(legacy).not.toHaveBeenCalled();
+  expect(mint).toHaveBeenCalledWith('phone', network);
 });
 
 it('blocks minting until networks load and lets a failed read be retried', async () => {
@@ -308,7 +283,7 @@ it('offers to turn the local network on when no network reaches the computer, th
   enableNetworkChoice();
   let bindAll = false;
   setBindingMock('GetNetworkSettings', async () => ({ bindAll }));
-  const mint = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
+  const mint = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
   const turnOn = vi.fn(async () => { bindAll = true; return true; });
   const changed = vi.fn();
   const view = renderModal({ onTurnOnLocalNetwork: turnOn, onChanged: changed });
@@ -321,7 +296,7 @@ it('offers to turn the local network on when no network reaches the computer, th
   expect(view.queryByRole('button', { name: 'Turn on local network' })).toBeNull();
   await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
   await view.findByLabelText('Pairing link');
-  expect(mint).toHaveBeenCalledWith('phone', 'full', 'lan');
+  expect(mint).toHaveBeenCalledWith('phone', 'lan');
 });
 
 it('names the remedy without a button where this page cannot turn the network on', async () => {
@@ -344,28 +319,25 @@ it('keeps the modal where it was when turning the network on fails', async () =>
 });
 
 it('opens discovery pairing for another computer while preserving QR pairing for phones', async () => {
-  __setTransportHelloForTest({
-    backendId: 'mac', backendName: 'Studio Mac', capabilities: ['pairing.networks.v1', 'pairing.nearby.v1'], protocolVersion: PROTOCOL_VERSION,
-    serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
-  });
+  __setTransportHelloForTest({ ...HELLO, backendName: 'Studio Mac' });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
-  const open = setBindingMock('OpenComputerPairing', async () => ({ id: 'window', address: 'https://192.168.1.20:443', expiresAtMs: Date.now() + 300_000 }));
+  const open = setBindingMock('OpenOwnComputerPairing', async () => ({ id: 'window', address: 'https://192.168.1.20:443', expiresAtMs: Date.now() + 300_000 }));
   const close = setBindingMock('CloseComputerPairing', async () => {});
   setBindingMock('ComputerPairingStatus', async () => ({ state: 'waiting', verificationNumber: '', deviceLabel: '', linkId: '', expiresAtMs: Date.now() + 300_000 }));
-  const mint = setBindingMock('MintDevicePairingOnNetwork', async () => INVITE);
+  const mint = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
   const view = renderModal();
   await view.findByText(/Connect the other device to the same local network/);
   await fireEvent.click(view.getByRole('button', { name: /Another computer/ }));
   await view.findByText(/Studio Mac/);
-  expect(open).toHaveBeenCalledExactlyOnceWith('lan', 'full');
+  expect(open).toHaveBeenCalledExactlyOnceWith('lan');
   expect(mint).not.toHaveBeenCalled();
-  await view.rerender({ open: false, remoteReachable: true, onClose: () => {}, onChanged: () => {} });
+  await view.rerender({ open: false, remoteReachable: true, canEnrollOwnDevice: true, onClose: () => {}, onChanged: () => {} });
   await waitFor(() => expect(close).toHaveBeenCalledExactlyOnceWith('window'));
-  await view.rerender({ open: true, remoteReachable: true, onClose: () => {}, onChanged: () => {} });
+  await view.rerender({ open: true, remoteReachable: true, canEnrollOwnDevice: true, onClose: () => {}, onChanged: () => {} });
   await view.findByText(/Connect the other device to the same local network/);
   await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
   await view.findByLabelText('Pairing QR code');
-  expect(mint).toHaveBeenCalledExactlyOnceWith('phone', 'full', 'lan');
+  expect(mint).toHaveBeenCalledExactlyOnceWith('phone', 'lan');
 });
 
 // Each completion applies only to the opening and the link it started in.
@@ -374,7 +346,8 @@ it('opens discovery pairing for another computer while preserving QR pairing for
 describe('<PairDeviceModal> across a reopen', () => {
   const PROPS = { remoteReachable: true, canEnrollOwnDevice: true, onChanged: () => {} };
   beforeEach(() => {
-    __setTransportHelloForTest(LEGACY_HELLO);
+    __setTransportHelloForTest(HELLO);
+    setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
   });
   afterEach(() => {
     __setTransportHelloForTest(null);
@@ -384,11 +357,14 @@ describe('<PairDeviceModal> across a reopen', () => {
   async function reopen(view: ReturnType<typeof renderModal>, onClose: () => void = () => {}): Promise<void> {
     await view.rerender({ ...PROPS, open: false, onClose });
     await view.rerender({ ...PROPS, open: true, onClose });
-    await view.findByRole('button', { name: /Phone or tablet/ });
+    const phone = await view.findByRole('button', { name: /Phone or tablet/ });
+    await vi.waitFor(() => expect(phone).toBeEnabled());
   }
 
   async function verifyStage(view: ReturnType<typeof renderModal>): Promise<void> {
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    const phone = await view.findByRole('button', { name: /Phone or tablet/ });
+    await vi.waitFor(() => expect(phone).toBeEnabled());
+    await fireEvent.click(phone);
     await view.findByLabelText('Pairing link');
     await vi.advanceTimersByTimeAsync(2_100);
     await view.findByText('135 791');
@@ -396,10 +372,11 @@ describe('<PairDeviceModal> across a reopen', () => {
 
   it('mints again from New link after a link ran out', async () => {
     vi.useFakeTimers();
-    const minted = setBindingMock('MintDevicePairing', async () => INVITE);
+    const minted = setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({ state: 'expired', expiresAtMs: INVITE.expiresAtMs }));
     const view = renderModal();
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    await vi.waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
     await view.findByLabelText('Pairing link');
     await vi.advanceTimersByTimeAsync(2_100);
     await view.findByText(/ran out before a device opened it/);
@@ -413,11 +390,12 @@ describe('<PairDeviceModal> across a reopen', () => {
   it('leaves a link minted for an earlier opening on the pending row', async () => {
     vi.useFakeTimers();
     let resolve!: (invite: typeof INVITE) => void;
-    setBindingMock('MintDevicePairing', () => new Promise<typeof INVITE>((done) => { resolve = done; }));
+    setBindingMock('MintOwnDevicePairingOnNetwork', () => new Promise<typeof INVITE>((done) => { resolve = done; }));
     const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
     const changed = vi.fn();
     const view = renderModal({ onChanged: changed });
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    await vi.waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
     await reopen(view);
     resolve(INVITE);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -428,7 +406,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
   it('shows a device another owner view already approved as paired', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
     setBindingMock('ConfirmDevicePairing', async () => { throw new TransportError('pairing_already_allowed', 'this device is already allowed'); });
     const view = renderModal();
@@ -442,7 +420,7 @@ describe('<PairDeviceModal> across a reopen', () => {
     ['deviceRemoved', 'This device was paired, and its access was removed in Devices. Choose Restore or Forget on it in Devices, then choose New link.'],
   ])('says the access was lost, not paired, when the poll finds an approval that is %s', async (state, text) => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
     const view = renderModal();
     await verifyStage(view);
@@ -464,7 +442,7 @@ describe('<PairDeviceModal> across a reopen', () => {
     ['pairing_device_removed', 'This device was paired, and its access was removed in Devices. Choose Restore or Forget on it in Devices, then choose New link.'],
   ])('shows the lost access an approval names after a poll said confirmed: %s', async (code, text) => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
     let refuse!: () => void;
     setBindingMock('ConfirmDevicePairing', () => new Promise<void>((_, reject) => {
@@ -496,7 +474,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
     it.each(['pairing_access_ended', 'pairing_device_removed'])('is a toast after Escape dismissed the modal: %s', async (code) => {
       vi.useFakeTimers();
-      setBindingMock('MintDevicePairing', async () => INVITE);
+      setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
       setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
       const refuse = refusingApproval();
       const onClose = vi.fn();
@@ -513,7 +491,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
     it('is a toast after Done dismissed the modal that a poll showed as paired', async () => {
       vi.useFakeTimers();
-      setBindingMock('MintDevicePairing', async () => INVITE);
+      setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
       const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
       const refuse = refusingApproval();
       const onClose = vi.fn();
@@ -532,7 +510,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
     it('is a toast after Close dismissed the modal that showed the same ending', async () => {
       vi.useFakeTimers();
-      setBindingMock('MintDevicePairing', async () => INVITE);
+      setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
       const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
       const refuse = refusingApproval();
       const onClose = vi.fn();
@@ -553,7 +531,7 @@ describe('<PairDeviceModal> across a reopen', () => {
     // says New link, which a removed device cannot use.
     it('is a toast when the modal holds another ending of the same tier', async () => {
       vi.useFakeTimers();
-      setBindingMock('MintDevicePairing', async () => INVITE);
+      setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
       const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
       const refuse = refusingApproval();
       const view = renderModal();
@@ -569,7 +547,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
     it('is not a toast when the modal shows the refusal\'s own ending', async () => {
       vi.useFakeTimers();
-      setBindingMock('MintDevicePairing', async () => INVITE);
+      setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
       setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
       const refuse = refusingApproval();
       const view = renderModal();
@@ -583,7 +561,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
   it('keeps the ended access when a late poll or a late approval reply says confirmed', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     const REDEEMED = { state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs };
     const poll = setBindingMock('DevicePairingStatus', async () => REDEEMED);
     let approve!: () => void;
@@ -614,10 +592,11 @@ describe('<PairDeviceModal> across a reopen', () => {
     ['deviceRemoved', 'This device was paired, and its access was removed in Devices. Choose Restore or Forget on it in Devices, then choose New link.'],
   ])('leaves the shared link when the poll says %s', async (state, text) => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
     const view = renderModal();
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    await vi.waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
     await view.findByLabelText('Pairing link');
     poll.mockResolvedValue({ state, expiresAtMs: INVITE.expiresAtMs });
     await vi.advanceTimersByTimeAsync(2_100);
@@ -630,7 +609,7 @@ describe('<PairDeviceModal> across a reopen', () => {
 
   it('does not complete a reopened modal with an approval sent before it closed', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({ state: 'redeemed', verificationNumber: '135 791', expiresAtMs: INVITE.expiresAtMs }));
     let resolve!: () => void;
     setBindingMock('ConfirmDevicePairing', () => new Promise<void>((done) => { resolve = done; }));
@@ -645,13 +624,13 @@ describe('<PairDeviceModal> across a reopen', () => {
   });
 
   it('does not close a reopened modal with a cancellation sent before it closed', async () => {
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({ state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
     let resolve!: () => void;
     setBindingMock('CancelDevicePairing', () => new Promise<void>((done) => { resolve = done; }));
     const onClose = vi.fn();
     const view = renderModal({ onClose });
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    await clickEnabledPhone(view);
     await view.findByLabelText('Pairing link');
     await fireEvent.click(view.getByRole('button', { name: 'Cancel link' }));
     await reopen(view, onClose);
@@ -662,12 +641,13 @@ describe('<PairDeviceModal> across a reopen', () => {
 
   it('does not move a newer link to the comparison with a poll of the previous one', async () => {
     vi.useFakeTimers();
-    setBindingMock('MintDevicePairing', async () => INVITE);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     let resolve!: (status: { state: string; verificationNumber: string; expiresAtMs: number }) => void;
     const poll = setBindingMock('DevicePairingStatus', async () => ({ state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
     poll.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
     const view = renderModal();
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    await vi.waitFor(() => expect(view.getByRole('button', { name: /Phone or tablet/ })).toBeEnabled());
+    await fireEvent.click(view.getByRole('button', { name: /Phone or tablet/ }));
     await view.findByLabelText('Pairing link');
     await vi.advanceTimersByTimeAsync(2_100);
     await reopen(view);
@@ -685,25 +665,34 @@ describe('<PairDeviceModal> across a hello refresh', () => {
     __setTransportHelloForTest(null);
   });
 
-  it('keeps the shared link when a reconnect republishes the hello with new capabilities', async () => {
-    __setTransportHelloForTest(LEGACY_HELLO);
-    setBindingMock('MintDevicePairing', async () => INVITE);
+  it('keeps the shared link and chosen network when a reconnect republishes hello', async () => {
+    __setTransportHelloForTest(HELLO);
+    setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({ linkId: 'link-1', state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
-    const networks = setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
+    const networks = setBindingMock('GetNetworkSettings', async () => ({ bindAll: true, tailnet: { running: true, dnsName: 'mac.ts.net' } }));
     const view = renderModal();
-    await fireEvent.click(await view.findByRole('button', { name: /Phone or tablet/ }));
+    const lan = await view.findByRole('radio', { name: 'Local network' });
+    await fireEvent.click(lan);
+    expect(lan.getAttribute('aria-checked')).toBe('true');
+    expect(networks).toHaveBeenCalledTimes(1);
+    // Reconnect republishes hello: the modal neither reloads networks nor
+    // resets the user's selected network.
+    __setTransportHelloForTest({ ...HELLO, serverTimeMs: 1 });
+    flushSync();
+    expect(networks).toHaveBeenCalledTimes(1);
+    expect(lan.getAttribute('aria-checked')).toBe('true');
+    await clickEnabledPhone(view);
     await view.findByLabelText('Pairing link');
-    // The backend came back able to name networks. The list loads; the
-    // link somebody may already be scanning does not disappear.
-    __setTransportHelloForTest({ ...LEGACY_HELLO, capabilities: ['pairing.networks.v1'], serverTimeMs: 1 });
-    await waitFor(() => expect(networks).toHaveBeenCalledTimes(1));
+    __setTransportHelloForTest({ ...HELLO, serverTimeMs: 2 });
+    flushSync();
+    expect(networks).toHaveBeenCalledTimes(1);
     expect(view.getByLabelText('Pairing link')).toBeTruthy();
   });
 });
 
 describe('<PairDeviceModal> passkey setup mode', () => {
   beforeEach(() => {
-    __setTransportHelloForTest(LEGACY_HELLO);
+    __setTransportHelloForTest(HELLO);
   });
 
   afterEach(() => {

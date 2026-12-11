@@ -80,6 +80,10 @@ export async function seedSettingsPages(): Promise<void> {
     pendingPairings: [],
     audit: [],
   }));
+  setBindingMock('ListOwnDevices', async () => ({ canEnroll: true, devices: [] }));
+  setBindingMock('GetDeviceName', async () => ({ name: 'Mac', editable: true }));
+  setBindingMock('DiscoverComputers', async () => []);
+  setBindingMock('ListAgentComputers', async () => []);
   setBindingMock('ListPasskeys', async () => []);
   setBindingMock('ListPasskeyHosts', async () => []);
   setBindingMock('GetDevServers', async () => ({ previewHost: '', servers: [] }));

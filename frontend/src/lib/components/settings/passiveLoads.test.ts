@@ -98,6 +98,8 @@ function stubBindings() {
     distroPref: setBindingMock('GetWSLDistroPreference', async () => 'Ubuntu'),
     gpuVsync: setBindingMock('GetWebviewGPUVsyncDisabled', async () => ({ value: false, launched: false })),
     systems: setBindingMock('ListBackends', async () => []),
+    discover: setBindingMock('DiscoverComputers', async () => []),
+    agentComputers: setBindingMock('ListAgentComputers', async () => []),
     // The phone-push block reads and writes with `access:admin` (the writes
     // step-up gated on top). Both are stubbed so the sweep can assert that
     // the read fires where it is granted and the write never fires from a
@@ -210,13 +212,17 @@ describe('settings sections issue no passive RPC they were not granted', () => {
     it('loads it on the owner’s own screen', async () => {
       render(SystemsSection);
       await waitFor(() => expect(bindings.systems).toHaveBeenCalled());
+      await waitFor(() => expect(bindings.discover).toHaveBeenCalled());
+      await waitFor(() => expect(bindings.agentComputers).toHaveBeenCalled());
     });
 
-    it('asks nothing from a device paired with FULL access, and says why', async () => {
+    it('asks nothing host-scoped from a device paired with FULL access, and says why', async () => {
       await pairFullAccess();
       const { getByTestId } = render(SystemsSection);
       await settle();
       expect(bindings.systems).not.toHaveBeenCalled();
+      expect(bindings.discover).not.toHaveBeenCalled();
+      expect(bindings.agentComputers).toHaveBeenCalled();
       expect(getByTestId('systems-section-unavailable')).toBeTruthy();
     });
   });

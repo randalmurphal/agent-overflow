@@ -347,9 +347,7 @@ function applyItemUpserts(upserts: Item[]): void {
   // A thread with no mounted pane has no timeline for the row to be
   // visible in, and no window or reveal state to ask. Its Zone 2 entries
   // are unrendered by construction, so arrival is the only confirmation
-  // that exists there — and the one the sidebar's working indicator
-  // (`hasQueueItems`) needs, or a delivered message would keep that
-  // thread spinning until someone opened it. Panes re-decide from their
+  // that exists there. Panes re-decide from their
   // own window when the thread is next mounted (hydration installs the
   // window and runs the same sync).
   if (flushRowIdsByThread.size > 0) {

@@ -448,8 +448,8 @@ describe("the computer's settlement answer", () => {
     expect(__flushSettlementFloorsForTest()).toBe(0);
   });
 
-  it('is not read from a backend that does not report settlement', async () => {
-    __setTransportHelloForTest(hello('launch-1', 'gpu', ['sends-pending.v1']), 'gpu');
+  it('is not read from a backend before hello arrives', async () => {
+    __setTransportHelloForTest(null, 'gpu');
     const read = answers(5);
 
     await reconcileSettledFlushes('gpu');

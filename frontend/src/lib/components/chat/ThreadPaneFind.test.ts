@@ -11,7 +11,6 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import {
   closePaneFind,
   getPaneFindProvider,
-  hasPaneFindProvider,
   openPaneFind,
   setPaneFindQuery,
 } from '../../stores/paneFind.svelte';
@@ -54,20 +53,6 @@ beforeEach(() => {
 
 afterEach(() => {
   __setTransportHelloForTest(null);
-});
-
-it('offers find only while the owner serves the find contract', async () => {
-  hello(['timeline.scopes.v1']);
-  const pane = await buildPane(makeThread({ id: 'thread-1' }));
-  mount(pane);
-  flushSync();
-  expect(hasPaneFindProvider('main')).toBe(false);
-  hello(['timeline.scopes.v1', 'thread-find.v1']);
-  flushSync();
-  expect(hasPaneFindProvider('main')).toBe(true);
-  hello(['timeline.scopes.v1']);
-  flushSync();
-  expect(hasPaneFindProvider('main')).toBe(false);
 });
 
 it('re-reads the open find when a row text changes without a structural change', async () => {

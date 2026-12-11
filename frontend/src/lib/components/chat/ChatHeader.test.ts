@@ -83,6 +83,7 @@ async function buildPane(thread: Thread = makeFixtureThread()) {
     dirty: false,
     files: [],
   }));
+  setBindingMock('GitListTags', async () => []);
   return buildRegisteredPane(thread);
 }
 

@@ -3,7 +3,7 @@
 // inside the row, at the compact width and on a desktop, and so does the
 // collapsed row's face with everything it can show.
 
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
 import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/svelte';
 import '../../../app.css';
@@ -17,6 +17,11 @@ import { getUpdateState } from '../../stores/updates.svelte';
 import type { ServiceUpdateStatus } from '../../stores/bindings';
 
 const HOME_UUID = '11111111-2222-4333-8444-555555555555';
+
+beforeEach(() => {
+  setBindingMock('DiscoverComputers', async () => []);
+  setBindingMock('ListAgentComputers', async () => []);
+});
 
 afterEach(() => {
   cleanup();
