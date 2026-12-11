@@ -7,7 +7,7 @@
   import EnvPicker from './workspace/EnvPicker.svelte';
   import BranchPicker from './workspace/BranchPicker.svelte';
   import WorktreeNameInput from './workspace/WorktreeNameInput.svelte';
-  import UsageChip from './UsageChip.svelte';
+  import ComposerTelemetry from './ComposerTelemetry.svelte';
   import { createWorkspaceChangeLockState } from '../../stores/workspaceChangeLock.svelte';
   import { hasMultipleBackends } from '../../stores/attachedBackends.svelte';
 
@@ -35,6 +35,6 @@
     {/if}
   </div>
   <div class="ml-auto shrink-0 whitespace-nowrap">
-    <UsageChip {pane} />
+    <ComposerTelemetry {pane} />
   </div>
 </div>

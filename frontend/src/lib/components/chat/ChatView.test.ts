@@ -304,7 +304,7 @@ describe('<ChatView>', () => {
         id: 'user:1', threadId: thread.id, turnIndex: 1, itemIndex: 0,
         kind: 'user_text', role: 'user', summary: 'Is the changelog current?',
       });
-      const controls = ['composer-model-menu-trigger', 'composer-effort-trigger', 'composer-access-toggle', 'composer-mcp-trigger', 'composer-attach'];
+      const controls = ['composer-model-menu-trigger', 'composer-options-trigger', 'composer-attach'];
       const plain: Thread = { ...seedThread(), provider };
       const shown = render(ChatView, { props: { pane: await buildPane(plain, [userItem(plain)]) } });
       await tick();

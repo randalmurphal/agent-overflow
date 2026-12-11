@@ -245,6 +245,10 @@ var Defaults = []Keybinding{
 	{Key: "mod+shift+e", Command: "composer.picker.effort", When: "hasActiveThread && !anyModalOpen", DefaultID: "composer.picker.effort"},
 	{Key: "mod+shift+a", Command: "composer.picker.access", When: "hasActiveThread && !anyModalOpen", DefaultID: "composer.picker.access"},
 	{Key: "mod+shift+b", Command: "composer.picker.branch", When: "hasActiveThread && !anyModalOpen", DefaultID: "composer.picker.branch"},
+	// Thread options popover (Mode, Access, MCP, Plan sidebar). Spelled with the
+	// shifted glyph `<` (mod+shift+, on US keyboards) so Chromium and WKWebView
+	// match identically — same convention as mod+shift+>, mod+shift+? and mod+shift+~.
+	{Key: "mod+shift+<", Command: "composer.picker.options", When: "hasActiveThread && !anyModalOpen", DefaultID: "composer.picker.options"},
 	// Dictation starts and stops in the focused pane's composer; it never
 	// sends. Space, because every free mod+shift letter is claimed above or
 	// by the shell.

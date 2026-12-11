@@ -44,20 +44,16 @@ for (const compact of [false, true]) {
       const mock = await awaitGate(harness, 'toggle-0', path);
       await harness.open(page);
       await page.getByText('MCP states', { exact: true }).click();
-      const menu = page.getByRole('menu', { name: 'MCP servers' });
+      const mcpBody = page.locator('[data-options-body="mcp"]');
       async function openMenu() {
-        // A click keeps the element it resolved, so a short attempt is retried
-        // when the compact toolbar folds that control into the rollup.
-        await expect(async () => {
-          await page.locator('[data-testid="composer-mcp-trigger"]:visible, [data-testid="composer-pickers-rollup"]:visible').first().click({ timeout: 1_000 });
-        }).toPass();
-        const picker = page.getByRole('menuitem', { name: /^MCP servers/ });
-        await expect(menu.or(picker)).toBeVisible();
-        if (await picker.isVisible()) await picker.click();
-        await expect(menu).toBeVisible();
+        await page.getByTestId('composer-options-trigger').click();
+        const mcpRow = page.getByTestId('composer-options-mcp-row');
+        await expect(mcpRow).toBeVisible();
+        await mcpRow.click();
+        await expect(mcpBody).toBeVisible();
       }
       await openMenu();
-      const row = (name: string) => menu.getByRole('menuitem').filter({ has: page.getByText(name, { exact: true }) });
+      const row = (name: string) => mcpBody.getByRole('menuitem').filter({ has: page.getByText(name, { exact: true }) });
       await expect(row('srv')).toContainText('Off');
       await expect(row('srv').locator('[data-mcp-enabled]')).toHaveAttribute('data-mcp-enabled', 'false');
       await expect(row('srv').getByRole('button', { name: 'Reconnect srv' })).toHaveCount(0);

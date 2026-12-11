@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import '../../../app.css';
 import { tick } from 'svelte';
 import ActivityRailHost from '../../../test/mocks/ActivityRailTestHost.svelte';
-import { buildPane, makeItem } from '../../../test/helpers/chat';
+import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
+import { setProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { UsageBucket } from '../../stores/bindings';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
@@ -19,7 +20,19 @@ afterEach(() => {
 
 it('protects both controls and holds the row height across sprites, widths and layout changes', async () => {
   setCompactLayoutForTest(true);
-  const pane = await buildPane();
+  setProviderRateLimits({
+    provider: 'claude',
+    updatedAt: 1,
+    limits: [
+      { limitId: 'session', limitName: '', windowMins: 300, usedPercent: 42, resetsAt: 0 },
+      { limitId: 'weekly_all', limitName: '', windowMins: 10080, usedPercent: 68, resetsAt: 0 },
+    ],
+  });
+  const pane = await buildPane(
+    makeThread({ provider: 'claude' }),
+    [makeItem({ kind: 'user_text', role: 'user', turnIndex: 1 })],
+  );
+  pane.setContextWindow({ usedTokens: 150_000, maxTokens: 1_000_000, usedPercentage: 15 });
   setBindingMock('ListLiveBackgroundTasks', async () => Array.from({ length: 4 }, (_, i) => makeItem({
     id: `background-${i}`, threadId: pane.threadId!, kind: 'tool_call', toolName: 'Bash',
     status: 'running', isBackground: true, summary: 'sleep 30',
@@ -85,8 +98,9 @@ it('protects both controls and holds the row height across sprites, widths and l
             const art = row.querySelector<HTMLElement>('.working-sprite')!;
             expect(art.getBoundingClientRect().width).toBeLessThanOrEqual(32);
             expect(usage.textContent?.trim()).toBe('30.8k');
-            const rects = [view.getByTestId('activity-rail-working'), todos, background, agents, usage].map(el => el.getBoundingClientRect());
-            for (let i = 1; i < rects.length; i++) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right);
+            const ctxMeter = view.getByTestId('composer-context-meter');
+            const rects = [view.getByTestId('activity-rail-working'), todos, background, agents, ctxMeter, usage].map(el => el.getBoundingClientRect());
+            for (let i = 1; i < rects.length; i++) expect(rects[i].left).toBeGreaterThanOrEqual(rects[i - 1].right - 0.5);
           }
         }
       }
@@ -104,7 +118,13 @@ it('protects both controls and holds the row height across sprites, widths and l
     expect(agents).toHaveAttribute('aria-expanded', 'true');
     setCompactLayoutForTest(true);
     usage = await view.findByTestId('usage-chip-trigger');
+    expect(view.getByTestId('composer-context-meter')).toBeInTheDocument();
+    expect(view.queryByTestId('composer-rate-limit-5h')).toBeNull();
+    expect(view.queryByTestId('composer-rate-limit-7d')).toBeNull();
     await fireEvent.click(usage);
+    expect(await screen.findByTestId('usage-chip-limit-5h')).toMatchTextContent('42%');
+    expect(await screen.findByTestId('usage-chip-limit-7d')).toMatchTextContent('68%');
+    expect(await screen.findByTestId('usage-chip-context')).toMatchTextContent('15%');
     expect(await screen.findByTestId('usage-chip-cost')).toMatchTextContent('$5.49');
     // A tray row keeps its state word and truncates its title at the phone floor.
     target.style.width = '272px';

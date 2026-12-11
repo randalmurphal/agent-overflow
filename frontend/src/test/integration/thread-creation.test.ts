@@ -51,9 +51,7 @@ describe('App integration — thread creation', () => {
     // The composer toolbar mounts against the placeholder so the user
     // can configure model/effort/etc. before their first keystroke.
     expect(await findByTestId('composer-model-menu-trigger')).toBeInTheDocument();
-    expect(await findByTestId('composer-effort-trigger')).toBeInTheDocument();
-    expect(await findByTestId('composer-agent-mode-toggle')).toBeInTheDocument();
-    expect(await findByTestId('composer-access-toggle')).toBeInTheDocument();
+    expect(await findByTestId('composer-options-trigger')).toBeInTheDocument();
     expect(await findByTestId('env-picker-trigger')).toBeInTheDocument();
     expect(await findByTestId('branch-picker-trigger')).toBeInTheDocument();
   });

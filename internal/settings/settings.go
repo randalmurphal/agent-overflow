@@ -96,7 +96,16 @@ type Settings struct {
 	// collapsed (header row only). It controls the default state, not
 	// capability: cards stay individually expandable either way.
 	CollapseDiffPreviews bool `json:"collapseDiffPreviews"`
-	StreamingEnabled     bool `json:"streamingEnabled"`
+	// Composer usage/context meter presentation (device-tier display settings).
+	ComposerMeterStyle       string `json:"composerMeterStyle"`
+	ComposerMeterLabel       string `json:"composerMeterLabel"`
+	ComposerMeterContextIcon bool   `json:"composerMeterContextIcon"`
+	ComposerShowMeter5h      bool   `json:"composerShowMeter5h"`
+	ComposerShowMeter7d      bool   `json:"composerShowMeter7d"`
+	ComposerShowMeterContext bool   `json:"composerShowMeterContext"`
+	ComposerShowUsageTokens  bool   `json:"composerShowUsageTokens"`
+	ComposerShowUsageCost    bool   `json:"composerShowUsageCost"`
+	StreamingEnabled         bool   `json:"streamingEnabled"`
 	// LowPowerMode minimizes rendering work for GPU-constrained
 	// environments (weak machines, or a game/GPU-heavy app running
 	// alongside): scroll placement is instant instead of spring-gliding,
@@ -705,35 +714,43 @@ type Settings struct {
 
 // DefaultSettings provides sane defaults for all settings fields.
 var DefaultSettings = Settings{
-	TimestampFormat:        "locale",
-	SansFont:               "geist",
-	MonoFont:               "geist",
-	FontSize:               13,
-	DiffWordWrap:           true,
-	CollapseDiffPreviews:   true,
-	StreamingEnabled:       true,
-	LowPowerMode:           false,
-	BrowserEnabled:         true,
-	BrowserPersistSiteData: true,
-	ThreadToolsEnabled:     true,
-	AgentGuideEnabled:      true,
-	AgentProfiles:          defaultAgentProfiles,
-	AgentNotes:             defaultAgentNotes,
-	SubThreadLevels:        DefaultSubThreadLevels,
-	ClaudeOwnMemoryOff:     OwnMemoryOffWhereAgentOverflowMemory,
-	CodexOwnMemoryOff:      OwnMemoryOffWhereAgentOverflowMemory,
-	ConfirmArchive:         true,
-	ConfirmDelete:          true,
-	AutoPinNewThreads:      true,
-	ClaudeBinaryPath:       "claude",
-	CodexBinaryPath:        "codex",
-	AgyBinaryPath:          "agy",
-	ClaudeEnabled:          true,
-	CodexEnabled:           true,
-	AgyEnabled:             true,
-	DefaultThreadEnvMode:   "local",
-	WorktreeBranchPrefix:   "ao-",
-	PaneDensity:            "compact",
+	TimestampFormat:          "locale",
+	SansFont:                 "geist",
+	MonoFont:                 "geist",
+	FontSize:                 13,
+	DiffWordWrap:             true,
+	CollapseDiffPreviews:     true,
+	ComposerMeterStyle:       "rings",
+	ComposerMeterLabel:       "window",
+	ComposerMeterContextIcon: false,
+	ComposerShowMeter5h:      true,
+	ComposerShowMeter7d:      true,
+	ComposerShowMeterContext: true,
+	ComposerShowUsageTokens:  true,
+	ComposerShowUsageCost:    true,
+	StreamingEnabled:         true,
+	LowPowerMode:             false,
+	BrowserEnabled:           true,
+	BrowserPersistSiteData:   true,
+	ThreadToolsEnabled:       true,
+	AgentGuideEnabled:        true,
+	AgentProfiles:            defaultAgentProfiles,
+	AgentNotes:               defaultAgentNotes,
+	SubThreadLevels:          DefaultSubThreadLevels,
+	ClaudeOwnMemoryOff:       OwnMemoryOffWhereAgentOverflowMemory,
+	CodexOwnMemoryOff:        OwnMemoryOffWhereAgentOverflowMemory,
+	ConfirmArchive:           true,
+	ConfirmDelete:            true,
+	AutoPinNewThreads:        true,
+	ClaudeBinaryPath:         "claude",
+	CodexBinaryPath:          "codex",
+	AgyBinaryPath:            "agy",
+	ClaudeEnabled:            true,
+	CodexEnabled:             true,
+	AgyEnabled:               true,
+	DefaultThreadEnvMode:     "local",
+	WorktreeBranchPrefix:     "ao-",
+	PaneDensity:              "compact",
 	// Expanded opens the live activity run while working and auto-collapses
 	// it once scrolled off, while historical runs start collapsed.
 	ActivityRunLiveDefault: "expanded",

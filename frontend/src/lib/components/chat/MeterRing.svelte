@@ -1,14 +1,14 @@
 <script module lang="ts">
-  // Single definition of the meter button chrome so the side-by-side
-  // header meters can't drift apart on size, hover, or focus ring.
-  // The 2rem flex button centers MeterRing's 1.75rem face.
+  // Single definition of the meter button chrome so side-by-side meters in the
+  // desktop workspace strip and compact activity rail share size, hover, and
+  // focus ring.
   export const METER_BUTTON_CLASS =
-    'inline-flex h-8 w-8 items-center justify-center bg-transparent border-none p-0 cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 rounded-full hover:bg-surface-2/30 transition-colors';
+    'inline-flex items-center justify-center gap-1 rounded-[var(--radius-field)] px-1 py-0.5 text-[0.6875rem] leading-none text-fg-muted bg-transparent border-none cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 hover:bg-surface-2/30 hover:text-fg transition-colors compact:px-0.5 compact:py-1 compact:select-none';
 </script>
 
 <script lang="ts">
-  // Shared ring face for ContextWindowMeter and RateLimitMeter — one
-  // geometry definition so the header meters always line up visually.
+  // Shared 22px ring face for ContextWindowMeter and RateLimitMeter — one
+  // geometry definition so adjacent meters always line up visually.
   //
   // The label is SVG <text> in the ring's own viewBox, not an HTML
   // span centered over the ring. The app zoom (stores/zoom.ts) makes
@@ -16,7 +16,7 @@
   // Blink rounds a line box's ascent/descent to whole CSS pixels
   // before grid-fitting glyphs to the device pixel grid — so an HTML
   // label drifts up to a device pixel off the ring's true fractional
-  // center, clearly visible on ~8px digits (worst at high DPR). SVG
+  // center, clearly visible on small digits (worst at high DPR). SVG
   // text shares the ring's coordinate system and scales geometrically
   // with it, so the label cannot drift.
   //
@@ -29,7 +29,7 @@
   // genuine 0% fill (which would also leak a rounded-linecap dot).
   //
   // `inner` adds a second, concentric limit. Both rings then thin to
-  // fit the same 28-unit box, with the main limit outside so it keeps
+  // fit the same 22-unit box, with the main limit outside so it keeps
   // the single ring's position.
   let {
     label,
@@ -46,13 +46,13 @@
     inner?: { percentage: number; strokeClass: string };
   } = $props();
 
-  const SINGLE = { radius: 11.375, width: 3.5 };
-  const OUTER = { radius: 12, width: 2 };
-  const INNER = { radius: 9, width: 2 };
-  // Label-to-ring ratio the meters have always had: 8.5px text in a
-  // 28px ring at default zoom, and the 28-unit viewBox IS 28px there,
-  // so the ratio is the px value.
-  const LABEL_FONT_SIZE = 8.5;
+  const BOX = 22;
+  const CENTER = 11;
+  const SINGLE = { radius: 9, width: 2.5 } as const;
+  const OUTER = { radius: 9.5, width: 1.7 } as const;
+  const INNER = { radius: 7, width: 1.6 } as const;
+
+  let labelFontSize = $derived(label.length >= 3 ? 5.5 : 6.4);
 
   function dashFor(radius: number, value: number): { array: number; offset: number } {
     const circumference = 2 * Math.PI * radius;
@@ -86,28 +86,24 @@
 <!-- The circles rotate -90° (arc origin at 12 o'clock) via the <g>;
      the label sits outside the group so it does not rotate.
 
-     The 28-unit viewBox matches the h-7 rendered box at default zoom
-     on purpose: an <svg> rendered at a size other than its viewBox is
-     a SCALED replaced-content node in Blink, and Blink re-allocates
-     that node's GeometryMapperTransformCache (PlaneRootTransform) on
-     every paint-property change — which for this ring is every arc
-     dashoffset tick while a turn streams (measured 2026-08-24, the
-     scaled-svg class was 72% of Oilpan churn before the lucide mask
-     conversion). At identity scale the node is skipped. Non-default
-     app zoom rescales the rem box and brings the node back; the
-     default is the steady state we optimize. -->
-<svg class="h-7 w-7" viewBox="0 0 28 28" aria-hidden="true">
-  <g transform="rotate(-90 14 14)">
+     The 22-unit viewBox matches the rendered h-[1.375rem]/w-[1.375rem] (22px at
+     default 16px root) box on purpose: an <svg> rendered at a size other than
+     its viewBox is a SCALED replaced-content node in Blink, and Blink
+     re-allocates that node's GeometryMapperTransformCache on every dashoffset
+     tick while a turn streams. At identity scale the node is skipped, while rem
+     units still scale smoothly with app zoom. -->
+<svg class="h-[1.375rem] w-[1.375rem] shrink-0" viewBox={`0 0 ${BOX} ${BOX}`} aria-hidden="true">
+  <g transform={`rotate(-90 ${CENTER} ${CENTER})`}>
     {#each rings as ring (ring.key)}
       <circle
-        cx="14" cy="14" r={ring.radius}
+        cx={CENTER} cy={CENTER} r={ring.radius}
         fill="none"
         stroke-width={ring.width}
         class="stroke-text-secondary/20"
       />
       {#if ring.showArc}
         <circle
-          cx="14" cy="14" r={ring.radius}
+          cx={CENTER} cy={CENTER} r={ring.radius}
           fill="none"
           stroke-width={ring.width}
           stroke-linecap="round"
@@ -120,10 +116,10 @@
     {/each}
   </g>
   <text
-    x="14" y="14"
+    x={CENTER} y={CENTER}
     text-anchor="middle"
     dominant-baseline="central"
-    font-size={LABEL_FONT_SIZE}
+    font-size={labelFontSize}
     text-rendering="geometricPrecision"
     class="fill-text-secondary font-semibold tabular-nums"
   >{label}</text>

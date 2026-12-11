@@ -1,6 +1,6 @@
-// Integration tests for the in-thread agent-mode toggle. On chat threads
-// the composer toolbar carries AgentModeToggle (chat ↔ plan). These tests
-// mount App, select a thread, and exercise the toggle path.
+// Integration tests for the in-thread agent-mode selection. On chat threads
+// ThreadOptionsMenu exposes Build/Plan selection and an Option A indicator.
+// These tests mount App, select a thread, and exercise the switch path.
 
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
@@ -40,21 +40,22 @@ describe('App integration — agent-mode toggle', () => {
     resetAppState();
   });
 
-  it('toggles chat → plan via the composer button and calls UpdateThreadMode', async () => {
+  it('toggles chat → plan via thread options and calls UpdateThreadMode', async () => {
     const thread = makeIntegrationThread({ title: 'Default Thread', mode: 'chat' });
     const update = setBindingMock('UpdateThreadMode', async (_id, mode) => ({
       ...thread,
       mode: mode as Thread['mode'],
     }));
-    const { findByTestId } = await mountWithThread(thread);
-    const btn = await findByTestId('composer-agent-mode-toggle');
-    expect(btn.textContent ?? '').toMatch(/build/i);
+    const { findByTestId, queryByTestId } = await mountWithThread(thread);
+    expect(queryByTestId('composer-mode-indicator')).toBeNull();
 
-    await fireEvent.click(btn);
+    await fireEvent.click(await findByTestId('composer-options-trigger'));
+    await fireEvent.click(await findByTestId('composer-options-mode-row'));
+    await fireEvent.click(await findByTestId('composer-options-mode-plan'));
     await waitFor(() => expect(update).toHaveBeenCalled());
     expect(update.mock.calls[0][0]).toBe(thread.id);
     expect(update.mock.calls[0][1]).toBe('plan');
-    await waitFor(() => expect(btn.textContent ?? '').toMatch(/plan/i));
+    await waitFor(() => expect(queryByTestId('composer-mode-indicator')).not.toBeNull());
   });
 
   it('surfaces an error toast when UpdateThreadMode rejects', async () => {
@@ -63,9 +64,10 @@ describe('App integration — agent-mode toggle', () => {
       throw new Error('backend down');
     });
     const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { findByTestId } = await mountWithThread(thread);
-    const btn = await findByTestId('composer-agent-mode-toggle');
-    await fireEvent.click(btn);
+    const { findByTestId, queryByTestId } = await mountWithThread(thread);
+    await fireEvent.click(await findByTestId('composer-options-trigger'));
+    await fireEvent.click(await findByTestId('composer-options-mode-row'));
+    await fireEvent.click(await findByTestId('composer-options-mode-plan'));
     await flush(10);
 
     await waitFor(() =>
@@ -75,8 +77,8 @@ describe('App integration — agent-mode toggle', () => {
         ),
       ).toBe(true),
     );
-    // The button stays on build since the backend rejected.
-    expect(btn.textContent ?? '').toMatch(/build/i);
+    // The mode stays on build (no Plan indicator) since the backend rejected.
+    expect(queryByTestId('composer-mode-indicator')).toBeNull();
     consoleErr.mockRestore();
   });
 });

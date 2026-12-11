@@ -8,6 +8,8 @@ import { tick } from 'svelte';
 import ActivityRailHost from '../../../test/mocks/ActivityRailTestHost.svelte';
 import type { UserInputRequest } from '../../types/events';
 import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
+import { loadSettingsFixture } from '../../../test/helpers/settingsFixture';
+import { makeSettings } from '../../../test/helpers/settings';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { getSettings } from '../../stores/settings.svelte';
 import { getToasts, removeToast } from '../../stores/toast.svelte';
@@ -20,6 +22,7 @@ import type { QueueItem } from '../../stores/sendQueue.svelte';
 import { applyItemStreamEvent, flushItemEventQueue } from '../../stores/eventsItemStream';
 import { applyBackgroundTrayEvent } from '../../stores/eventsBackgroundTray';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
+import { setProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
 import { UsageBucket } from '../../stores/bindings';
 import { TRAY_LATEST_TOOL_META } from '../../utils/codexTrayProjection';
 
@@ -1150,6 +1153,65 @@ describe('<ActivityRail>', () => {
       await tick();
       const slot = await findByTestId('activity-rail-sprite');
       expect(slot.querySelector('.working-sprite')?.getAttribute('data-sprite-id')).toBe('crt-bot-compact');
+    });
+  });
+
+  describe('compact telemetry visibility', () => {
+    it('keeps the compact rail hidden on an empty draft with only a 0% context meter', async () => {
+      setCompactLayoutForTest(true);
+      setBindingMock('GetUsageStats', async () => []);
+      const pane = await buildPane(makeThread({ provider: 'claude' }), []);
+      pane.setContextWindow({ usedTokens: 0, maxTokens: 1_000_000, usedPercentage: 0 });
+      const { queryByTestId } = render(ActivityRailHost, { props: { pane } });
+      await tick();
+      expect(queryByTestId('activity-rail')).toBeNull();
+    });
+
+    it('opens the compact rail with the inline context ring and lean usage trigger (rate limits in popover)', async () => {
+      setCompactLayoutForTest(true);
+      setBindingMock('GetUsageStats', async () => []);
+      setProviderRateLimits({
+        provider: 'claude',
+        updatedAt: 1,
+        limits: [{ limitId: 'session', limitName: '', windowMins: 300, usedPercent: 30, resetsAt: 0 }],
+      });
+      const pane = await buildPane(
+        makeThread({ provider: 'claude' }),
+        [makeItem({ kind: 'user_text', role: 'user', turnIndex: 1 })],
+      );
+      pane.setContextWindow({ usedTokens: 150_000, maxTokens: 1_000_000, usedPercentage: 15 });
+      const { findByTestId, queryByTestId } = render(ActivityRailHost, { props: { pane } });
+      await tick();
+      expect(await findByTestId('activity-rail')).toBeInTheDocument();
+      expect(await findByTestId('composer-context-meter')).toBeInTheDocument();
+      expect(queryByTestId('composer-rate-limit-5h')).toBeNull();
+      const trigger = await findByTestId('usage-chip-trigger');
+      expect(trigger.getAttribute('aria-label')).toBe('Usage and limits');
+      await fireEvent.click(trigger);
+      expect(await findByTestId('usage-chip-limit-5h')).toHaveTextContent('30%');
+    });
+
+    it('hides the compact rail when tokens and cost toggles are off and no meters or work are active', async () => {
+      setCompactLayoutForTest(true);
+      const pane = await buildPane(makeThread({ provider: 'claude' }), []);
+      setBindingMock('GetUsageStats', async () => [
+        new UsageBucket({
+          bucket: '',
+          inputTokens: 1000,
+          outputTokens: 500,
+          costUsd: 0.42,
+          turnCount: 1,
+        }),
+      ]);
+      const { findByTestId, queryByTestId } = render(ActivityRailHost, { props: { pane } });
+      expect(await findByTestId('activity-rail')).toBeInTheDocument();
+
+      setBindingMock('GetSettings', async () =>
+        makeSettings({ composerShowUsageTokens: false, composerShowUsageCost: false }),
+      );
+      await loadSettingsFixture();
+      await tick();
+      expect(queryByTestId('activity-rail')).toBeNull();
     });
   });
 });

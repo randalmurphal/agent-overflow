@@ -1,0 +1,194 @@
+// Browser-level verification of the refined composer:
+//   1. Thread Options chords (Mod+Shift+<, Mod+Shift+A), real-browser focus
+//      after Popover placement, and Option A status indicator second-click
+//      toggle-close (real pointerdown + click).
+//   2. Combined Model & Effort chords (Mod+Shift+M/E), real-browser focus,
+//      Fast mode Enter toggle + Zap indicator second-click toggle-close, and
+//      non-default context chip.
+//   3. Settings -> Appearance -> Chat live meter customization, separator
+//      hiding, and widest-config geometry on a narrow desktop split pane.
+import { test, expect, type SeedResult } from './fixtures.js';
+import { claudeScenario, claudeUsageResult, emit, startMock } from './agent-visibility-helpers.js';
+
+const mod = process.platform === 'darwin' ? 'Meta' : 'Control';
+
+async function seedRefinementThread(harness: Parameters<typeof startMock>[0]): Promise<string> {
+  const seed = await harness.rpc<SeedResult>('HarnessSeed', {
+    projects: [
+      {
+        name: 'composer-refinement',
+        repo: { commits: [{ message: 'init', files: { 'README.md': '# fixture\n' } }] },
+        threads: [
+          {
+            title: 'Refinement check',
+            provider: 'claude',
+            runtimeMode: 'full-access',
+            turns: [{ userText: 'set the stage', items: [{ kind: 'assistant_text', summary: 'Ready.' }] }],
+          },
+        ],
+      },
+    ],
+  });
+  return seed.projects[0].threadIds[0];
+}
+
+test('Thread Options chords, placement focus, and Option A indicator second-click toggle close', async ({
+  harness,
+  page,
+}) => {
+  await seedRefinementThread(harness);
+  await harness.open(page);
+  await page.getByTestId('thread-row').filter({ hasText: 'Refinement check' }).click();
+
+  await expect(page.getByTestId('composer-options-trigger')).toBeVisible();
+  await expect(page.getByTestId('composer-mode-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('composer-access-indicator')).toHaveCount(0);
+
+  // Mod+Shift+< opens Thread Options with real focus after Popover placement; select Plan.
+  await page.getByLabel('Message Input').focus();
+  await page.keyboard.press(`${mod}+Shift+<`);
+  const optionsPopover = page.getByTestId('composer-options-popover');
+  await expect(optionsPopover).toBeVisible();
+  await expect(page.getByTestId('composer-options-mode-row')).toBeFocused();
+  await page.keyboard.press('l');
+  await expect(page.getByTestId('composer-options-mode-chat')).toBeFocused();
+  await page.keyboard.press('j');
+  await page.keyboard.press('Enter');
+  await expect(optionsPopover).toHaveCount(0);
+  await expect(page.getByTestId('composer-mode-indicator')).toBeVisible();
+
+  // Mod+Shift+A opens directly on Access; select Read-only.
+  await page.keyboard.press(`${mod}+Shift+A`);
+  await expect(page.getByTestId('composer-options-access-read-only')).toBeVisible();
+  await page.getByTestId('composer-options-access-read-only').click();
+  const accessIndicator = page.getByTestId('composer-access-indicator');
+  await expect(accessIndicator).toHaveAttribute('data-mode', 'read-only');
+
+  // Real pointer click on the Option A indicator opens Access; a second real
+  // pointer click toggles it closed (proves cluster anchor exemption).
+  await accessIndicator.click();
+  await expect(page.getByTestId('composer-options-access-read-only')).toBeVisible();
+  await accessIndicator.click();
+  await expect(optionsPopover).toHaveCount(0);
+});
+
+test('Combined Model & Effort chords, real focus, Fast Zap toggle-close, and non-default context chip', async ({
+  harness,
+  page,
+}) => {
+  await seedRefinementThread(harness);
+  await harness.open(page);
+  await page.getByTestId('thread-row').filter({ hasText: 'Refinement check' }).click();
+  await expect(page.getByTestId('composer-fast-indicator')).toHaveCount(0);
+  await expect(page.getByTestId('composer-context-chip')).toHaveCount(0);
+
+  // Mod+Shift+E opens focused inside Effort; j -> Fast mode -> Enter enables Fast.
+  await page.getByLabel('Message Input').focus();
+  await page.keyboard.press(`${mod}+Shift+E`);
+  const popover = page.getByTestId('composer-model-effort-popover');
+  await expect(popover).toBeVisible();
+  await expect(page.getByTestId('composer-effort-section')).toHaveAttribute('data-effort-highlighted', 'true');
+  await page.keyboard.press('j');
+  await expect(page.getByTestId('composer-fast-toggle')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(popover).toHaveCount(0);
+
+  // Real pointer clicks on Zap open and toggle closed without flicker.
+  const fastIndicator = page.getByTestId('composer-fast-indicator');
+  await expect(fastIndicator.locator('[data-meter-icon="zap"]')).toBeVisible();
+  await fastIndicator.click();
+  await expect(popover).toBeVisible();
+  await fastIndicator.click();
+  await expect(popover).toHaveCount(0);
+
+  // Reopen with Mod+Shift+E, navigate to Context via j,j, pick non-default 200k.
+  await page.keyboard.press(`${mod}+Shift+E`);
+  await expect(popover).toBeVisible();
+  await page.keyboard.press('j');
+  await page.keyboard.press('j');
+  await expect(page.getByTestId('composer-context-option-1000000')).toBeFocused();
+  await page.keyboard.press('h');
+  await expect(page.getByTestId('composer-context-option-200000')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.getByTestId('composer-context-chip')).toHaveText('200k');
+
+  // Mod+Shift+M opens on Model (Effort not highlighted); restore default 1M clears chip.
+  await page.keyboard.press(`${mod}+Shift+M`);
+  await expect(popover).toBeVisible();
+  await expect(page.getByTestId('composer-effort-section')).not.toHaveAttribute('data-effort-highlighted', 'true');
+  await page.getByTestId('composer-context-option-1000000').click();
+  await expect(page.getByTestId('composer-context-chip')).toHaveCount(0);
+});
+
+test('Settings -> Chat live meter customization, separator hiding, and narrow-desktop strip geometry', async ({
+  harness,
+  page,
+}) => {
+  const threadId = await seedRefinementThread(harness);
+  await harness.rpc('HarnessSetScenario', {
+    scenario: claudeScenario('composer-refinement', [
+      emit([claudeUsageResult(120_000, 12_500)]),
+    ]),
+  });
+
+  await harness.open(page);
+  await page.getByTestId('thread-row').filter({ hasText: 'Refinement check' }).click();
+  await startMock(harness, threadId);
+  await harness.send(threadId, 'hello');
+  await harness.waitForEvent('provider:turn_completed');
+
+  // Emit both 5h and 7d (plus a scoped weekly limit) so the widest configuration is active.
+  const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+  await harness.rpc('HarnessEmit', 'provider:usage', {
+    action: 'rate_limits',
+    threadId: '',
+    rateLimits: {
+      provider: 'claude',
+      limits: [
+        { limitId: 'session', limitName: '', usedPercent: 42, windowMins: 300, resetsAt },
+        { limitId: 'weekly_all', limitName: '', usedPercent: 68, windowMins: 10080, resetsAt },
+        { limitId: 'weekly_sonnet', limitName: 'Sonnet', usedPercent: 25, windowMins: 10080, resetsAt },
+      ],
+      updatedAt: Date.now(),
+    },
+  });
+
+  const strip = page.getByTestId('composer-workspace-strip');
+  await expect(strip.getByTestId('composer-rate-limit-5h')).toBeVisible();
+  await expect(strip.getByTestId('composer-rate-limit-7d')).toBeVisible();
+  await expect(strip.getByTestId('composer-context-meter')).toBeVisible();
+  await expect(page.getByTestId('composer-toolbar').locator('[data-composer-meter]')).toHaveCount(0);
+
+  // Switch to the widest telemetry configuration: bars + icons + percent + context icon.
+  await page.getByTestId('sidebar-settings-button').click();
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+  await page.getByTestId('settings-composer-meter-style').selectOption('bars');
+  await page.getByTestId('settings-composer-meter-label').selectOption('icon-percent');
+  await page.getByRole('switch', { name: 'Toggle Context Meter Icon' }).click();
+  await page.keyboard.press('Escape');
+
+  await expect(strip.getByTestId('composer-telemetry')).toHaveAttribute('data-meter-style', 'bars');
+  await expect(strip.getByTestId('composer-rate-limit-7d').locator('[data-meter-bar="stacked"]')).toBeVisible();
+  await expect(strip.getByTestId('composer-context-meter').locator('[data-meter-icon="brain"]')).toBeVisible();
+
+  // Verify zero horizontal overflow on the bottom strip at a narrow 640px desktop split width.
+  await page.setViewportSize({ width: 640, height: 800 });
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await expect
+    .poll(() => strip.evaluate((el) => el.scrollWidth - el.clientWidth))
+    .toBeLessThanOrEqual(1);
+  await page.getByTestId('sidebar-collapse-toggle').click();
+  await page.setViewportSize({ width: 1280, height: 800 });
+
+  // Hide 7d meter, Output tokens, and Thread cost: separator hides cleanly once UsageChip is gone.
+  await expect(strip.getByTestId('composer-telemetry-sep')).toBeVisible();
+  await page.getByTestId('sidebar-settings-button').click();
+  await page.getByRole('tab', { name: 'Chat', exact: true }).click();
+  await page.getByRole('switch', { name: 'Toggle 7-Day Limit Meter' }).click();
+  await page.getByRole('switch', { name: 'Toggle Output Tokens' }).click();
+  await page.getByRole('switch', { name: 'Toggle Thread Cost' }).click();
+  await page.keyboard.press('Escape');
+  await expect(strip.getByTestId('composer-rate-limit-7d')).toHaveCount(0);
+  await expect(strip.getByTestId('usage-chip-trigger')).toHaveCount(0);
+  await expect(strip.getByTestId('composer-telemetry-sep')).toHaveCount(0);
+});

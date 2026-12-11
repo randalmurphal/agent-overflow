@@ -681,6 +681,18 @@ export class Settings {
      * capability: cards stay individually expandable either way.
      */
     "collapseDiffPreviews": boolean;
+
+    /**
+     * Composer usage/context meter presentation (device-tier display settings).
+     */
+    "composerMeterStyle": string;
+    "composerMeterLabel": string;
+    "composerMeterContextIcon": boolean;
+    "composerShowMeter5h": boolean;
+    "composerShowMeter7d": boolean;
+    "composerShowMeterContext": boolean;
+    "composerShowUsageTokens": boolean;
+    "composerShowUsageCost": boolean;
     "streamingEnabled": boolean;
 
     /**
@@ -1487,6 +1499,30 @@ export class Settings {
         if (!("collapseDiffPreviews" in $$source)) {
             this["collapseDiffPreviews"] = false;
         }
+        if (!("composerMeterStyle" in $$source)) {
+            this["composerMeterStyle"] = "";
+        }
+        if (!("composerMeterLabel" in $$source)) {
+            this["composerMeterLabel"] = "";
+        }
+        if (!("composerMeterContextIcon" in $$source)) {
+            this["composerMeterContextIcon"] = false;
+        }
+        if (!("composerShowMeter5h" in $$source)) {
+            this["composerShowMeter5h"] = false;
+        }
+        if (!("composerShowMeter7d" in $$source)) {
+            this["composerShowMeter7d"] = false;
+        }
+        if (!("composerShowMeterContext" in $$source)) {
+            this["composerShowMeterContext"] = false;
+        }
+        if (!("composerShowUsageTokens" in $$source)) {
+            this["composerShowUsageTokens"] = false;
+        }
+        if (!("composerShowUsageCost" in $$source)) {
+            this["composerShowUsageCost"] = false;
+        }
         if (!("streamingEnabled" in $$source)) {
             this["streamingEnabled"] = false;
         }
@@ -1724,105 +1760,105 @@ export class Settings {
      */
     static createFrom($$source: any = {}): Settings {
         const $$createField5_0 = $$createType0;
-        const $$createField18_0 = $$createType0;
-        const $$createField19_0 = $$createType0;
-        const $$createField26_0 = $$createType4;
-        const $$createField27_0 = $$createType6;
-        const $$createField41_0 = $$createType0;
-        const $$createField42_0 = $$createType0;
-        const $$createField43_0 = $$createType0;
-        const $$createField44_0 = $$createType8;
-        const $$createField45_0 = $$createType8;
-        const $$createField46_0 = $$createType8;
-        const $$createField47_0 = $$createType10;
-        const $$createField48_0 = $$createType10;
-        const $$createField49_0 = $$createType10;
+        const $$createField26_0 = $$createType0;
+        const $$createField27_0 = $$createType0;
+        const $$createField34_0 = $$createType4;
+        const $$createField35_0 = $$createType6;
+        const $$createField49_0 = $$createType0;
         const $$createField50_0 = $$createType0;
         const $$createField51_0 = $$createType0;
-        const $$createField55_0 = $$createType11;
-        const $$createField56_0 = $$createType12;
-        const $$createField58_0 = $$createType13;
-        const $$createField80_0 = $$createType14;
-        const $$createField81_0 = $$createType15;
-        const $$createField82_0 = $$createType16;
-        const $$createField88_0 = $$createType0;
-        const $$createField90_0 = $$createType0;
-        const $$createField112_0 = $$createType17;
+        const $$createField52_0 = $$createType8;
+        const $$createField53_0 = $$createType8;
+        const $$createField54_0 = $$createType8;
+        const $$createField55_0 = $$createType10;
+        const $$createField56_0 = $$createType10;
+        const $$createField57_0 = $$createType10;
+        const $$createField58_0 = $$createType0;
+        const $$createField59_0 = $$createType0;
+        const $$createField63_0 = $$createType11;
+        const $$createField64_0 = $$createType12;
+        const $$createField66_0 = $$createType13;
+        const $$createField88_0 = $$createType14;
+        const $$createField89_0 = $$createType15;
+        const $$createField90_0 = $$createType16;
+        const $$createField96_0 = $$createType0;
+        const $$createField98_0 = $$createType0;
+        const $$createField120_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("recentWorkspaces" in $$parsedSource) {
             $$parsedSource["recentWorkspaces"] = $$createField5_0($$parsedSource["recentWorkspaces"]);
         }
         if ("dictationAPILanguages" in $$parsedSource) {
-            $$parsedSource["dictationAPILanguages"] = $$createField18_0($$parsedSource["dictationAPILanguages"]);
+            $$parsedSource["dictationAPILanguages"] = $$createField26_0($$parsedSource["dictationAPILanguages"]);
         }
         if ("dictationAPIKeywords" in $$parsedSource) {
-            $$parsedSource["dictationAPIKeywords"] = $$createField19_0($$parsedSource["dictationAPIKeywords"]);
+            $$parsedSource["dictationAPIKeywords"] = $$createField27_0($$parsedSource["dictationAPIKeywords"]);
         }
         if ("agentProfiles" in $$parsedSource) {
-            $$parsedSource["agentProfiles"] = $$createField26_0($$parsedSource["agentProfiles"]);
+            $$parsedSource["agentProfiles"] = $$createField34_0($$parsedSource["agentProfiles"]);
         }
         if ("agentNotes" in $$parsedSource) {
-            $$parsedSource["agentNotes"] = $$createField27_0($$parsedSource["agentNotes"]);
+            $$parsedSource["agentNotes"] = $$createField35_0($$parsedSource["agentNotes"]);
         }
         if ("claudeHiddenModels" in $$parsedSource) {
-            $$parsedSource["claudeHiddenModels"] = $$createField41_0($$parsedSource["claudeHiddenModels"]);
+            $$parsedSource["claudeHiddenModels"] = $$createField49_0($$parsedSource["claudeHiddenModels"]);
         }
         if ("codexHiddenModels" in $$parsedSource) {
-            $$parsedSource["codexHiddenModels"] = $$createField42_0($$parsedSource["codexHiddenModels"]);
+            $$parsedSource["codexHiddenModels"] = $$createField50_0($$parsedSource["codexHiddenModels"]);
         }
         if ("agyHiddenModels" in $$parsedSource) {
-            $$parsedSource["agyHiddenModels"] = $$createField43_0($$parsedSource["agyHiddenModels"]);
+            $$parsedSource["agyHiddenModels"] = $$createField51_0($$parsedSource["agyHiddenModels"]);
         }
         if ("claudeCustomEnv" in $$parsedSource) {
-            $$parsedSource["claudeCustomEnv"] = $$createField44_0($$parsedSource["claudeCustomEnv"]);
+            $$parsedSource["claudeCustomEnv"] = $$createField52_0($$parsedSource["claudeCustomEnv"]);
         }
         if ("codexCustomEnv" in $$parsedSource) {
-            $$parsedSource["codexCustomEnv"] = $$createField45_0($$parsedSource["codexCustomEnv"]);
+            $$parsedSource["codexCustomEnv"] = $$createField53_0($$parsedSource["codexCustomEnv"]);
         }
         if ("agyCustomEnv" in $$parsedSource) {
-            $$parsedSource["agyCustomEnv"] = $$createField46_0($$parsedSource["agyCustomEnv"]);
+            $$parsedSource["agyCustomEnv"] = $$createField54_0($$parsedSource["agyCustomEnv"]);
         }
         if ("claudePromptOverrides" in $$parsedSource) {
-            $$parsedSource["claudePromptOverrides"] = $$createField47_0($$parsedSource["claudePromptOverrides"]);
+            $$parsedSource["claudePromptOverrides"] = $$createField55_0($$parsedSource["claudePromptOverrides"]);
         }
         if ("codexPromptOverrides" in $$parsedSource) {
-            $$parsedSource["codexPromptOverrides"] = $$createField48_0($$parsedSource["codexPromptOverrides"]);
+            $$parsedSource["codexPromptOverrides"] = $$createField56_0($$parsedSource["codexPromptOverrides"]);
         }
         if ("agyPromptOverrides" in $$parsedSource) {
-            $$parsedSource["agyPromptOverrides"] = $$createField49_0($$parsedSource["agyPromptOverrides"]);
+            $$parsedSource["agyPromptOverrides"] = $$createField57_0($$parsedSource["agyPromptOverrides"]);
         }
         if ("claudeDisabledTools" in $$parsedSource) {
-            $$parsedSource["claudeDisabledTools"] = $$createField50_0($$parsedSource["claudeDisabledTools"]);
+            $$parsedSource["claudeDisabledTools"] = $$createField58_0($$parsedSource["claudeDisabledTools"]);
         }
         if ("codexDisabledTools" in $$parsedSource) {
-            $$parsedSource["codexDisabledTools"] = $$createField51_0($$parsedSource["codexDisabledTools"]);
+            $$parsedSource["codexDisabledTools"] = $$createField59_0($$parsedSource["codexDisabledTools"]);
         }
         if ("claudeCrossSession" in $$parsedSource) {
-            $$parsedSource["claudeCrossSession"] = $$createField55_0($$parsedSource["claudeCrossSession"]);
+            $$parsedSource["claudeCrossSession"] = $$createField63_0($$parsedSource["claudeCrossSession"]);
         }
         if ("claudeSubagentLimits" in $$parsedSource) {
-            $$parsedSource["claudeSubagentLimits"] = $$createField56_0($$parsedSource["claudeSubagentLimits"]);
+            $$parsedSource["claudeSubagentLimits"] = $$createField64_0($$parsedSource["claudeSubagentLimits"]);
         }
         if ("claudeThinking" in $$parsedSource) {
-            $$parsedSource["claudeThinking"] = $$createField58_0($$parsedSource["claudeThinking"]);
+            $$parsedSource["claudeThinking"] = $$createField66_0($$parsedSource["claudeThinking"]);
         }
         if ("network" in $$parsedSource) {
-            $$parsedSource["network"] = $$createField80_0($$parsedSource["network"]);
+            $$parsedSource["network"] = $$createField88_0($$parsedSource["network"]);
         }
         if ("editor" in $$parsedSource) {
-            $$parsedSource["editor"] = $$createField81_0($$parsedSource["editor"]);
+            $$parsedSource["editor"] = $$createField89_0($$parsedSource["editor"]);
         }
         if ("retention" in $$parsedSource) {
-            $$parsedSource["retention"] = $$createField82_0($$parsedSource["retention"]);
+            $$parsedSource["retention"] = $$createField90_0($$parsedSource["retention"]);
         }
         if ("spinnerCustomVerbs" in $$parsedSource) {
-            $$parsedSource["spinnerCustomVerbs"] = $$createField88_0($$parsedSource["spinnerCustomVerbs"]);
+            $$parsedSource["spinnerCustomVerbs"] = $$createField96_0($$parsedSource["spinnerCustomVerbs"]);
         }
         if ("spinnerDisabledAnimations" in $$parsedSource) {
-            $$parsedSource["spinnerDisabledAnimations"] = $$createField90_0($$parsedSource["spinnerDisabledAnimations"]);
+            $$parsedSource["spinnerDisabledAnimations"] = $$createField98_0($$parsedSource["spinnerDisabledAnimations"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField112_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField120_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

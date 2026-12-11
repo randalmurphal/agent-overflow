@@ -9,6 +9,7 @@
   import SettingsHeader from './SettingsHeader.svelte';
   import PaneDensitySection from './PaneDensitySection.svelte';
   import ActivityRunSection from './ActivityRunSection.svelte';
+  import ComposerMetersSection from './ComposerMetersSection.svelte';
   import { SELECT_CLASS } from './styles';
 
   let settings = $derived(getSettings());
@@ -69,4 +70,6 @@
   <PaneDensitySection />
 
   <ActivityRunSection />
+
+  <ComposerMetersSection />
 </div>

@@ -108,7 +108,7 @@ export interface ProviderAPIErrorCopy {
 // mirrors of each other; keep them separate.
 export interface ProviderCapabilities {
   // Runtime access modes (Supervised / Auto-accept edits / Full access).
-  // false → the provider runs full-access only and the AccessToggle is omitted.
+  // false → the provider runs full-access only and the Access section is omitted.
   runtimeModes: boolean;
   // chat ↔ plan interaction-mode toggle. false → chat only (no plan mode).
   planMode: boolean;

@@ -310,9 +310,10 @@ test('the composer MCP toggle turns the server off for one conversation', async 
 
   await harness.open(page);
   await page.getByText('Composer caller').click();
-  await page.getByTestId('composer-mcp-trigger').click();
+  await page.getByTestId('composer-options-trigger').click();
+  await page.getByTestId('composer-options-mcp-row').click();
   const row = page
-    .getByRole('menu', { name: 'MCP servers' })
+    .locator('[data-options-body="mcp"]')
     .getByRole('menuitem')
     .filter({ hasText: THREAD_TOOLS_SERVER });
   await expect(row).toBeVisible();
@@ -661,15 +662,16 @@ for (const provider of ['claude', 'codex'] as const) {
 
     await harness.open(page);
     await page.getByTestId('thread-row-title').filter({ hasText: 'Agent override' }).click();
-    await expect(page.getByTestId('composer-access-toggle')).toHaveAttribute('data-mode', 'read-only');
+    await expect(page.getByTestId('composer-access-indicator')).toHaveAttribute('data-mode', 'read-only');
     expect(await harness.rpc('GetThreadDefaults', { projectId: target.projectId })).toEqual(saved);
-    await page.getByTestId('composer-effort-trigger').click();
-    await page.getByRole('menuitem', { name: 'Medium', exact: true }).click();
+    await page.getByTestId('composer-model-menu-trigger').click();
+    await page.getByTestId('composer-effort-option-medium').click();
     await expect.poll(() => harness.rpc('GetThreadDefaults', { projectId: target.projectId }))
       .toEqual({ ...saved, reasoningEffort: 'medium' });
-    await expect(page.getByTestId('composer-access-toggle')).toHaveAttribute('data-mode', 'read-only');
+    await expect(page.getByTestId('composer-access-indicator')).toHaveAttribute('data-mode', 'read-only');
     await page.getByTestId('project-item-new-thread').first().click();
-    await expect(page.getByTestId('composer-access-toggle')).toHaveAttribute('data-mode', 'full-access');
+    // Full-access is the default so the restricted-access status indicator disappears.
+    await expect(page.getByTestId('composer-access-indicator')).toHaveCount(0);
     await page.getByLabel('Message Input').fill('My next thread');
     await expect.poll(async () => {
       const rows = await threadRows(harness);

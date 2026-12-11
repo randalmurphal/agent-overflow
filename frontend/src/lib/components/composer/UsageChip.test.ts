@@ -3,10 +3,13 @@ import { render, fireEvent, waitFor } from '@testing-library/svelte';
 
 import UsageChip from './UsageChip.svelte';
 import { applyUsageEvent } from '../../stores/eventsProvider';
-import { buildPane, makeThread } from '../../../test/helpers/chat';
+import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
+import { setProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
 import { resetBindingMocks, setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { UsageBucket } from '../../stores/bindings';
 import { bumpUsageRefresh } from '../../stores/usageRefresh.svelte';
+import { loadSettingsFixture } from '../../../test/helpers/settingsFixture';
+import { makeSettings } from '../../../test/helpers/settings';
 
 function lifetimeBucket(overrides: Partial<UsageBucket> = {}): UsageBucket {
   return new UsageBucket({
@@ -79,6 +82,11 @@ describe('<UsageChip>', () => {
     expect(trigger.textContent?.trim()).toBe('500 · ≥$1.20');
     await rerender({ variant: 'rail' });
     expect(trigger.textContent?.trim()).toBe('500');
+
+    // When tokens are hidden on the compact rail, cost surfaces as fallback.
+    setBindingMock('GetSettings', async () => makeSettings({ composerShowUsageTokens: false }));
+    await loadSettingsFixture();
+    await waitFor(() => expect(trigger.textContent?.trim()).toBe('≥$1.20'));
   });
 
   it('clears usage on thread changes and shows only refresh errors as the chip title', async () => {
@@ -269,4 +277,54 @@ it('labels a Codex thread estimate in the popover', async () => {
   await waitFor(() => expect(getByTestId('usage-chip-cost').textContent).toMatch(/^\s*Estimated cost\s*\$1\.20\s*$/));
   expect(getByTestId('usage-chip-popover').textContent).toContain('est. by Codex');
   expect(getByTestId('usage-chip-popover').textContent).not.toMatch(/billing|standard token rates/i);
+});
+
+it('shows rate limits and context inside the compact rail popover (not desktop strip) and offers a Gauge fallback when tokens/cost are hidden', async () => {
+  resetBindingMocks();
+  setProviderRateLimits({
+    provider: 'claude',
+    updatedAt: 1,
+    limits: [
+      { limitId: 'session', limitName: '', windowMins: 300, usedPercent: 42, resetsAt: 0 },
+      { limitId: 'weekly_all', limitName: '', windowMins: 10080, usedPercent: 68, resetsAt: 0 },
+      { limitId: 'weekly_sonnet', limitName: 'Sonnet', windowMins: 10080, usedPercent: 25, resetsAt: 0 },
+    ],
+  });
+  const pane = await buildPane(
+    makeThread({ id: 'thread-rail', provider: 'claude' }),
+    [makeItem({ threadId: 'thread-rail', kind: 'user_text', role: 'user', turnIndex: 1 })],
+  );
+  pane.setContextWindow({ usedTokens: 120_000, maxTokens: 1_000_000, usedPercentage: 12 });
+  setBindingMock('GetUsageStats', async (query: unknown) =>
+    (query as { groupBy?: string }).groupBy === 'model'
+      ? [modelBucket()]
+      : [lifetimeBucket({ outputTokens: 45_678, costUsd: 1.5 })],
+  );
+
+  // Desktop strip does not duplicate limits/context inside the usage popover.
+  const desktop = render(UsageChip, { props: { pane, variant: 'strip' } });
+  await fireEvent.click(await desktop.findByTestId('usage-chip-trigger'));
+  expect(desktop.queryByTestId('usage-chip-meters')).toBeNull();
+  desktop.unmount();
+
+  // Compact rail shows tokens on the chip and surfaces 5h/7d/context inside its popover.
+  const rail = render(UsageChip, { props: { pane, variant: 'rail' } });
+  const trigger = await rail.findByTestId('usage-chip-trigger');
+  await waitFor(() => expect(trigger.textContent?.trim()).toBe('45.7k'));
+  await fireEvent.click(trigger);
+  const meters = await rail.findByTestId('usage-chip-meters');
+  expect(meters.textContent).toContain('42%');
+  expect(meters.textContent).toContain('68%');
+  expect(meters.textContent).toContain('Sonnet');
+  expect(meters.textContent).toContain('25%');
+  expect(rail.getByTestId('usage-chip-context').textContent).toContain('12%');
+  expect(rail.getByTestId('usage-chip-context').textContent).toContain('120.0k / 1.0M');
+
+  // Hiding tokens and cost leaves the compact Gauge fallback trigger when meters are active.
+  setBindingMock('GetSettings', async () =>
+    makeSettings({ composerShowUsageTokens: false, composerShowUsageCost: false }),
+  );
+  await loadSettingsFixture();
+  await waitFor(() => expect(trigger.getAttribute('aria-label')).toBe('Usage and limits'));
+  expect(trigger.textContent?.trim()).toBe('');
 });

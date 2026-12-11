@@ -28,7 +28,7 @@ test('the Claude picker offers what the CLI lists and keeps the thread on its un
   await harness.open(page);
   await page.getByTestId('thread-row').filter({ hasText: 'On an unlisted model' }).click();
   await page.getByTestId('composer-model-menu-trigger').click();
-  const menu = page.getByRole('menu', { name: 'Model and Provider' });
+  const menu = page.getByRole('menu', { name: 'Model and Effort' });
   await menu.getByRole('menuitem', { name: 'Claude', exact: true }).hover();
 
   const models = page.locator('[data-popover]').getByRole('menuitem');
