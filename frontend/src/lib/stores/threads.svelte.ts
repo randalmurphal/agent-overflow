@@ -409,17 +409,25 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * gets the promise and the rejection is logged here.
  */
 export function markThreadRead(id: string, lastReadAt: number, shownAt: number): Promise<void> {
-  // Pinned to the thread's owner as the route names it now, so a computer
-  // without MarkThreadReadShown gets its MarkThreadRead fallback, not
-  // whichever computer the route names when the refusal returns. An owner
-  // not known yet is left to the route.
-  const owner = threadOwner(id);
-  const send = () => (owner === undefined
-    ? MarkThreadReadShown(id, shownAt)
-    : withBackendTarget(owner, () => MarkThreadReadShown(id, shownAt)));
-  // A marker of 0 is a never-tracked thread's baseline, which patches
-  // nothing locally, so there is no local write for a claim to protect.
-  const write = lastReadAt > 0 ? withLocalReadMarker(id, lastReadAt, send) : send();
+  // A lookup that throws (two computers claiming the thread) is the
+  // rejection logged below, never a throw out of this call: callers count
+  // a read in flight until the promise settles.
+  let write: Promise<void>;
+  try {
+    // Pinned to the thread's owner as the route names it now, so a
+    // computer without MarkThreadReadShown gets its MarkThreadRead
+    // fallback, not whichever computer the route names when the refusal
+    // returns. An owner not known yet is left to the route.
+    const owner = threadOwner(id);
+    const send = () => (owner === undefined
+      ? MarkThreadReadShown(id, shownAt)
+      : withBackendTarget(owner, () => MarkThreadReadShown(id, shownAt)));
+    // A marker of 0 is a never-tracked thread's baseline, which patches
+    // nothing locally, so there is no local write for a claim to protect.
+    write = lastReadAt > 0 ? withLocalReadMarker(id, lastReadAt, send) : send();
+  } catch (err) {
+    write = Promise.reject(err);
+  }
   return write
     .catch((err) => {
       console.error('Failed to mark thread read:', err);

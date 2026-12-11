@@ -1158,8 +1158,7 @@ func (s *Store) MarkThreadActivity(threadID string, at int64) error {
 
 // threadReadTargetColumns are the four timestamps a read stamp clamps to,
 // over a `threads` row: the newest completed turn, the newest turn's start
-// while it has no completion (still running, or interrupted before it
-// completed), the newest turn error that lights the Failed pill, and the
+// while it is still open (no completion yet), the newest turn error that lights the Failed pill, and the
 // attention flag its agent raised. The error stamp is the column
 // hasFailedTurn compares and the flag shows while the marker is before its
 // time, so a pill and the read that clears it cannot disagree.
@@ -1257,10 +1256,10 @@ var markThreadsReadRefusedSQL = `SELECT value FROM json_each(?1)
 var threadRowsByJSONIDsSQL = `SELECT ` + threadColumns + ` FROM threads WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id`
 
 // MarkThreadReadNow stamps last_read_at with the current unix-ms, clamped to
-// the latest sidebar read target (markThreadsReadSQL). Completed turns key
-// off completed_at; a newest turn with no completion keys off started_at,
-// so opening an interrupted turn clears the durable Interrupted pill just
-// like opening a completed thread clears Completed.
+// the latest sidebar read target (markThreadsReadSQL). Completed turns,
+// interrupted ones included, key off completed_at, which is the time the
+// durable Interrupted pill compares (newestTurnStateSQL); only a newest turn
+// that is still open keys off its started_at.
 //
 // Does NOT bump updated_at: read-state is UI bookkeeping, not a thread
 // mutation, and bumping would thrash the sidebar ordering.

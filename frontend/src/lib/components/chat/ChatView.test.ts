@@ -22,6 +22,9 @@ import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { getThreads } from '../../stores/threads.svelte';
 import { pendingLocalReadMarker } from '../../stores/threadReadWrites';
 import { applyThreadErrorNotice, syncThreadRow } from '../../stores/eventsThreadRows';
+import { noteThread } from '../../transport/entityIndex';
+import { threadOwner } from '../../transport/threadOwner';
+import { HOME_BACKEND } from '../../transport/backendKey';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
   getThreadStatus,
@@ -1107,6 +1110,40 @@ describe('<ChatView>', () => {
       expect(markRead).toHaveBeenCalledTimes(1);
       expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_500);
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  // Two computers claiming the thread make the owner lookup throw. The
+  // read fails as a rejection, so the pane's next read, once the claim is
+  // settled, still persists.
+  it('persists a later read after an owner lookup that threw', async () => {
+    vi.useFakeTimers();
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
+      // A settled claim re-reads the thread from its owner, which by then
+      // holds a newer completion.
+      setBindingMock('GetThread', async () => ({ ...thread, latestTurnCompletedAt: 2_000 }));
+      noteThread('thread-1', HOME_BACKEND, 5);
+      noteThread('thread-1', 'laptop', 5);
+      expect(() => threadOwner('thread-1')).toThrow('Two computers claim');
+
+      render(ChatView, { props: { pane } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(markRead).not.toHaveBeenCalled();
+      expect(consoleError).toHaveBeenCalledWith('Failed to mark thread read:', expect.any(Error));
+
+      noteThread('thread-1', HOME_BACKEND, 6);
+      await vi.advanceTimersByTimeAsync(200);
+
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 2_000);
+    } finally {
+      consoleError.mockRestore();
       vi.useRealTimers();
     }
   });

@@ -309,9 +309,9 @@
     ].join(':');
     if (marker === lastReadMarker) return;
     lastReadMarker = marker;
-    // Interrupted and Failed are unseen read-state the marker may already
-    // pass (an interrupted turn's start, an error the row has no time
-    // for), so they always clear locally and always send.
+    // Interrupted and Failed are unseen read-state the local marker may
+    // already pass (an error the row has no time for), so they always
+    // clear locally and always send.
     const forceReadNow = thread.hasIncompleteTurn === true || thread.hasFailedTurn === true;
     // Completion knowledge lives in two places that advance
     // independently: the thread row (turn_completed push / sidebar
