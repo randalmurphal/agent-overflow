@@ -149,8 +149,8 @@ describe('initProtocolMismatchAutoReload', () => {
       bootstrap: async () => ({ wsUrl: 'ws://127.0.0.1:1/ws', launchId: 'launch-a' }),
     });
     const listeners = new Set<(backend: string, mismatch: ProtocolMismatch | null) => void>();
-    const unsub = client.onProtocolMismatchChange((m) => {
-      for (const l of listeners) l(HOME_BACKEND, m);
+    const unsub = client.onHelloChange(() => {
+      for (const l of listeners) l(HOME_BACKEND, client.getProtocolMismatch());
     });
 
     // Wire a direct spy over the real wsClient mismatch stream using a paired
@@ -266,6 +266,50 @@ describe('initProtocolMismatchAutoReload', () => {
       stop();
       detachBackend('peer-ignore');
       client.close();
+    }
+  });
+
+  it('fails closed without reloading when sessionStorage is unavailable or throws', () => {
+    const mismatch: ProtocolMismatch = {
+      compatibility: 'self-outdated',
+      localProtocol: PROTOCOL_VERSION,
+      peerProtocol: PROTOCOL_VERSION + 1,
+      peerVersion: 'v0.2.0',
+      launchId: 'launch-x',
+    };
+    const reloadNull = vi.fn();
+    let emitNull: ((backend: string, m: ProtocolMismatch | null) => void) | null = null;
+    const stopNull = initProtocolMismatchAutoReload({
+      source: () => 'served',
+      hasUnsavedDrafts: () => false,
+      storage: null,
+      reload: reloadNull,
+      subscribe: (l) => { emitNull = l; return () => {}; },
+    });
+    try {
+      emitNull!(HOME_BACKEND, mismatch);
+      expect(reloadNull).not.toHaveBeenCalled();
+    } finally {
+      stopNull();
+    }
+
+    const reloadThrowing = vi.fn();
+    let emitThrowing: ((backend: string, m: ProtocolMismatch | null) => void) | null = null;
+    const stopThrowing = initProtocolMismatchAutoReload({
+      source: () => 'served',
+      hasUnsavedDrafts: () => false,
+      storage: {
+        getItem: () => null,
+        setItem: () => { throw new Error('quota exceeded'); },
+      },
+      reload: reloadThrowing,
+      subscribe: (l) => { emitThrowing = l; return () => {}; },
+    });
+    try {
+      emitThrowing!(HOME_BACKEND, mismatch);
+      expect(reloadThrowing).not.toHaveBeenCalled();
+    } finally {
+      stopThrowing();
     }
   });
 });

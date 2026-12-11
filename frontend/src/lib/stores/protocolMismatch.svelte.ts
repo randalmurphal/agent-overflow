@@ -3,7 +3,6 @@
 // and remedies live in ./protocolMismatchBanner.ts and load lazily on mismatch.
 
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { ignoreThrow } from '../utils/ignoreFailure';
 import { hasUnsavedComposerDrafts } from './composerDraftRegistry.svelte';
 import {
   onBackendProtocolMismatchChange,
@@ -56,14 +55,13 @@ export function initProtocolMismatchAutoReload(deps: AutoReloadDeps = {}): () =>
     if (checkDrafts()) return;
     const token = protocolMismatchReloadToken(mismatch);
     const storage = getStorage();
-    let alreadyTried = false;
-    ignoreThrow(() => {
-      alreadyTried = storage?.getItem(PROTOCOL_MISMATCH_RELOAD_KEY) === token;
-    }, 'best-effort');
-    if (alreadyTried) return;
-    ignoreThrow(() => {
-      storage?.setItem(PROTOCOL_MISMATCH_RELOAD_KEY, token);
-    }, 'best-effort');
+    if (!storage) return;
+    try {
+      if (storage.getItem(PROTOCOL_MISMATCH_RELOAD_KEY) === token) return;
+      storage.setItem(PROTOCOL_MISMATCH_RELOAD_KEY, token);
+    } catch {
+      return;
+    }
     doReload();
   });
 }

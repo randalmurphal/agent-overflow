@@ -1004,7 +1004,7 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
-    first.acceptOpen();
+    first.acceptOpen(false);
     await vi.advanceTimersByTimeAsync(0);
     const hello = {
       type: 'hello',
@@ -1022,7 +1022,7 @@ describe('WSClient', () => {
 
     await vi.advanceTimersByTimeAsync(300);
     const second = MockWebSocket.instances[1]!;
-    second.acceptOpen();
+    second.acceptOpen(false);
     await vi.advanceTimersByTimeAsync(0);
     // Same backend, same answer but a fresh clock: waking every consumer
     // for a few milliseconds of skew would turn a routine reconnect into
@@ -1144,7 +1144,7 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
+    ws.acceptOpen(false);
     await flushMicrotasks();
 
     const hello = {
@@ -1177,7 +1177,7 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
+    ws.acceptOpen(false);
     await flushMicrotasks();
 
     const failed = { phase: 'app.recover_crashed_turns', detail: 'Settling interrupted turns', error: 'database is locked' };

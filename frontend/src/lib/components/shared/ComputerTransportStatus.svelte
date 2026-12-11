@@ -42,6 +42,7 @@
   import { backendById, attachedBackendCount } from '../../transport/backends';
   import { isNativeShell } from '../../native/platform';
   import { openComputerConnectionDetails, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { computerConnectionDetailsAvailable } from '../../stores/computerConnectionDetails';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
   let { backend }: { backend: BackendKey } = $props();
@@ -209,7 +210,7 @@
         openSettingsOverlay('updates', backend);
         return;
       case 'open-browser':
-        window.open(action.url, '_blank', 'noopener,noreferrer');
+        void handleExternalURL(action.url);
         return;
       case 'update-app':
         handleUpdateApp();

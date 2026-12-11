@@ -332,7 +332,7 @@ func (m *Manager) NotifyNetworkChange() {
 	}
 	m.mu.Unlock()
 	for _, c := range held {
-		c.resetProtocolProbeBackoff()
+		c.invalidateProtocolVerdict()
 		if _, down := c.unreachableError(); down {
 			c.signalProbe(probeSignalWakeNetwork)
 		}

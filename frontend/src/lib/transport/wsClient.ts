@@ -82,7 +82,6 @@ import {
   BRIDGE_EVENT_CHANNELS,
   protocolMismatchErrorMessage,
   protocolMismatchFromHello,
-  sameProtocolMismatch,
   type ProtocolMismatch,
 } from './protocol';
 import {
@@ -1007,16 +1006,14 @@ interface TerminalLatch {
 // the backend on the other end, plus the one thing only the client can
 // compute: the clock skew between the two machines.
 //
-// Null until a hello arrives, which is also the steady state against a
-// backend too old to send one. Consumers must read that as "advertises
-// nothing" and degrade, never as "assume the feature is there" — which
-// is why `hasCapability` is the only accessor and there is deliberately
-// no version comparison anywhere in the client.
+// Null until a hello arrives. Consumers classify wire compatibility from
+// `protocolVersion` (via `protocolMismatchFromHello`) and check additive
+// features via `hasCapability`.
 export interface TransportHello {
   /** Sequence numbers belong to this server process. */
   launchId?: string;
-  /** The backend's wire dialect. Recorded for logs and bug reports;
-   *  nothing branches on it (docs/specs/remote-access.md §9). */
+  /** The backend's wire dialect version (absent/0 normalizes to 1).
+   *  Checked on every connection's opening hello by the protocol gate. */
   protocolVersion: number;
   /** Behaviors this backend advertises. Possibly empty. */
   capabilities: readonly string[];
@@ -1086,7 +1083,6 @@ type StatusHandler = (snapshot: TransportStatusSnapshot) => void;
  *  replay recovers what that connection had delivered. */
 type ReplayHandler = (phase: 'start' | 'complete' | 'cancel', resumed: boolean) => void;
 type HelloHandler = (hello: TransportHello | null) => void;
-type ProtocolMismatchHandler = (mismatch: ProtocolMismatch | null) => void;
 
 // WSConstructor matches the global WebSocket signature plus enough state
 // to drive a fake in tests. We keep this typed (not `any`) so the test
@@ -1186,11 +1182,15 @@ interface ChannelCursor {
 interface ActiveSocket {
   readonly ws: WSLike;
   readonly life: Lifetime;
+  readonly bootstrap: Bootstrap;
   // Whether the upgrade named the PAIRED session (it dialed with a
   // ticket) rather than riding whatever cookie the browser had. Only
   // redialAfterPairing reads it: the ticket is spent and the URL gone, so
   // the two are otherwise indistinguishable.
   readonly namedPairedSession: boolean;
+  // True once this socket's opening hello frame has been classified and
+  // its post-hello handshake (watch/lease/presence/replay/flush) ran.
+  handshakeDone: boolean;
   // The connect attempt this socket settles. `settled` flips once the
   // attempt's promise has been resolved or rejected.
   settled: boolean;
@@ -1403,7 +1403,6 @@ export class WSClient {
   private readonly subscribers = new Map<string, Set<EventHandler>>();
   private readonly statusHandlers = new Set<StatusHandler>();
   private readonly helloHandlers = new Set<HelloHandler>();
-  private readonly mismatchHandlers = new Set<ProtocolMismatchHandler>();
   private readonly replayHandlers = new Set<ReplayHandler>();
   private recoveringReplay = false;
   // The most recent hello. Survives a disconnect on purpose: the same
@@ -1710,7 +1709,7 @@ export class WSClient {
       );
     }
     this.watch = { threads: next, scopes: nextScopes };
-    if (this.protocolMismatch === null) {
+    if (this.readySocket() !== null && this.protocolMismatch === null) {
       this.sendFrame(watchFrame(this.watch));
     }
   }
@@ -1738,7 +1737,7 @@ export class WSClient {
     this.lease = state;
     if (state === 'active') this.resumeWatchdog();
     else this.setAwaitingFrameSinceResume(false);
-    if (this.protocolMismatch === null) {
+    if (this.readySocket() !== null && (this.protocolMismatch === null || this.protocolMismatch.compatibility === 'peer-outdated')) {
       this.sendFrame({ type: 'lease', state });
     }
     this.applyLeaseToDormantLadder();
@@ -1809,7 +1808,7 @@ export class WSClient {
       return;
     }
     this.presence = { focused, threads };
-    if (this.protocolMismatch === null) {
+    if (this.readySocket() !== null && this.protocolMismatch === null) {
       this.sendFrame({ type: 'presence', focused, threads });
     }
   }
@@ -1857,11 +1856,9 @@ export class WSClient {
   /**
    * Whether the attached backend advertises `capability`.
    *
-   * This is the ONLY sanctioned compatibility question. No hello, or an
-   * unrecognised name, answers false, so a feature degrades instead of
-   * being attempted against a backend that cannot serve it. There is
-   * deliberately no protocol-version comparison to reach for: version
-   * gating guesses, flags ask (docs/specs/remote-access.md §9).
+   * Additive feature check within the current wire protocol version; wire
+   * dialect compatibility is gated on `hello.protocolVersion` before any
+   * non-bridge traffic leaves the socket.
    *
    * Never an authorization check. The backend re-checks every RPC; a
    * flag says the behavior EXISTS, not that this caller may use it.
@@ -1885,18 +1882,6 @@ export class WSClient {
   /** Current wire protocol mismatch verdict for this backend, or null when compatible/unknown. */
   getProtocolMismatch(): ProtocolMismatch | null {
     return this.protocolMismatch;
-  }
-
-  /**
-   * Subscribe to protocol mismatch transitions. Fires synchronously with the
-   * current verdict, then whenever a hello frame changes compatibility.
-   */
-  onProtocolMismatchChange(handler: ProtocolMismatchHandler): () => void {
-    this.mismatchHandlers.add(handler);
-    handler(this.protocolMismatch);
-    return () => {
-      this.mismatchHandlers.delete(handler);
-    };
   }
 
   private rpcAllowedUnderMismatch(spec: { methodId?: number; method?: string }): boolean {
@@ -2086,6 +2071,18 @@ export class WSClient {
     return socket !== null && socket.ws.readyState === WS_OPEN ? socket : null;
   }
 
+  // readySocket answers the installed socket once it is OPEN and its opening
+  // hello frame has been classified.
+  private readySocket(): ActiveSocket | null {
+    const socket = this.openSocket();
+    return socket !== null && socket.handshakeDone ? socket : null;
+  }
+
+  private eventAllowedUnderMismatch(channel: string): boolean {
+    if (this.protocolMismatch === null) return true;
+    return this.protocolMismatch.compatibility === 'peer-outdated' && BRIDGE_EVENT_CHANNELS.has(channel);
+  }
+
   /**
    * Register the sink that persists transport diagnostics (one summary
    * line per outage on reconnect, watchdog force-closes). Wired to the
@@ -2166,6 +2163,13 @@ export class WSClient {
     if (documentHidden() || this.lease === 'background') return;
     const socket = this.openSocket();
     if (socket === null) return;
+    if (!socket.handshakeDone) {
+      if (Date.now() - socket.lastFrameAt >= REPLAY_TIMEOUT_MS) {
+        this.diagnosticsSink?.('transport: hello did not arrive; forcing reconnect');
+        this.forceReconnect('hello did not arrive');
+      }
+      return;
+    }
     if (socket.replayBuffer && Date.now() - socket.replayStartedAt >= REPLAY_TIMEOUT_MS) {
       this.diagnosticsSink?.('transport: replay did not complete; forcing reconnect');
       console.warn(REPLAY_RETIRED_WARNING);
@@ -2449,7 +2453,7 @@ export class WSClient {
     if (this.life.disposed) {
       return Promise.reject(this.disconnected('closed', 'client closed'));
     }
-    if (this.openSocket() !== null) {
+    if (this.readySocket() !== null) {
       return Promise.resolve();
     }
     if (this.terminal !== null) {
@@ -2612,7 +2616,9 @@ export class WSClient {
       const socket: ActiveSocket = {
         ws,
         life: this.life.child(),
+        bootstrap,
         namedPairedSession: dialTicket !== null,
+        handshakeDone: false,
         settled: false,
         resolve,
         reject,
@@ -2627,7 +2633,7 @@ export class WSClient {
         replayStartedAt: 0,
       };
       this.socket = socket;
-      socket.life.listen(ws, 'open', () => this.handleSocketOpen(socket, bootstrap));
+      socket.life.listen(ws, 'open', () => this.handleSocketOpen(socket));
       socket.life.listen(ws, 'message', (ev) => this.handleSocketMessage(socket, ev));
       socket.life.listen(ws, 'error', (errEv) => {
         // The browser-spec WebSocket error event fires before close.
@@ -2647,11 +2653,23 @@ export class WSClient {
     });
   }
 
-  // handleSocketOpen finishes a successful connect attempt: replay
-  // handshake, watchdog arm, outage settlement, promise resolution. The
-  // socket handlers below run only for the installed socket: retiring
-  // one detaches them.
-  private handleSocketOpen(socket: ActiveSocket, bootstrap: Bootstrap): void {
+  // handleSocketOpen arms the staleness watchdog and waits for this socket's
+  // opening hello frame. State frames, replay, and queued RPCs stay held until
+  // applyHello classifies hello.protocolVersion and runs completeHandshake so
+  // a mismatched peer never receives ordinary traffic on either a fresh page
+  // load or a reconnect after an upgrade.
+  private handleSocketOpen(socket: ActiveSocket): void {
+    socket.lastFrameAt = Date.now();
+    socket.life.interval(() => this.checkStaleness(), STALE_CHECK_INTERVAL_MS);
+  }
+
+  // completeHandshake finishes a socket's opening handshake once hello has
+  // been classified: restates watch/lease/presence, issues replay (full when
+  // compatible, bridge-only on peer-outdated, omitted on self-outdated),
+  // rejects disallowed queued RPCs, flushes allowed RPCs, settles outages,
+  // and resolves ensureConnected.
+  private completeHandshake(socket: ActiveSocket, mismatch: ProtocolMismatch | null): void {
+    socket.handshakeDone = true;
     socket.settled = true;
     // New connection generation: every cursor carried across the
     // reconnect now reads as "observed on a previous connection", so the
@@ -2661,18 +2679,15 @@ export class WSClient {
     // Slots held on a socket this client detached (redialAfterPairing)
     // are not this socket's.
     this.pending.releaseWire();
-    this.publishReplay('start');
     // NOT a backoff reset: reaching OPEN only proves the handshake
     // succeeded, and an accept-then-close server would pin the ladder
     // at its floor. handleSocketClose resets it once the connection
     // proved stable (BACKOFF_RESET_AFTER_MS).
     socket.connectedAt = Date.now();
     this.lastConnectedAt = socket.connectedAt;
-    // Restate the watched set, lease, presence, and replay cursors when
-    // protocol-compatible. Under a known mismatch, suppress ordinary state
-    // frames and narrow replay to bridge update channels (peer-outdated) or
-    // skip replay altogether (self-outdated).
-    if (this.protocolMismatch === null) {
+
+    if (mismatch === null) {
+      this.publishReplay('start');
       if (this.watch !== null) {
         this.sendFrame(watchFrame(this.watch));
       }
@@ -2686,9 +2701,9 @@ export class WSClient {
           threads: this.presence.threads,
         });
       }
-      const scope = bootstrap.launchId ?? '';
+      const scope = socket.bootstrap.launchId ?? '';
       const replay: Record<string, number> = {};
-      if (!this.isRemoteSession(bootstrap.remote === true)) {
+      if (!this.isRemoteSession(socket.bootstrap.remote === true)) {
         replay[NOTIFICATION_ACTIVATED_CHANNEL] = loadNotificationActivationSeq(scope);
         this.notificationCheckpointScope = scope;
       } else {
@@ -2703,7 +2718,18 @@ export class WSClient {
         type: 'replay',
         lastSeqByChannel: replay,
       });
-    } else if (this.protocolMismatch.compatibility === 'peer-outdated') {
+    } else if (mismatch.compatibility === 'peer-outdated') {
+      // Narrow server delivery to zero watched threads (not wildcard) and
+      // replay only the bridge update channels.
+      this.sendFrame({ type: 'watch', threads: [], scopes: [] });
+      if (this.lease !== 'active') {
+        this.sendFrame({ type: 'lease', state: this.lease });
+      }
+      const err = this.protocolMismatchError(mismatch);
+      for (const call of this.pending.claimQueued((queued) => !this.rpcAllowedUnderMismatch(queued))) {
+        call.reject(err);
+      }
+      this.publishReplay('start');
       const replay: Record<string, number> = {};
       for (const channel of BRIDGE_EVENT_CHANNELS) {
         const cursor = this.lastSeqByChannel.get(channel);
@@ -2716,8 +2742,16 @@ export class WSClient {
         lastSeqByChannel: replay,
       });
     } else {
-      this.publishReplay('cancel');
+      // self-outdated: bound the server stream with empty watch + background
+      // lease, reject every queued RPC, and skip replay.
+      this.sendFrame({ type: 'watch', threads: [], scopes: [] });
+      this.sendFrame({ type: 'lease', state: 'background' });
+      const err = this.protocolMismatchError(mismatch);
+      for (const call of this.pending.claimQueued(() => true)) {
+        call.reject(err);
+      }
     }
+
     // After the replay frame, so the connection's event cursor is
     // reconciled before queued work, including re-sends, lands on it.
     this.flushRPCs();
@@ -2725,8 +2759,6 @@ export class WSClient {
     this.preOpenFailures = 0;
     this.sleepWatchLastTickAt = 0;
     this.pendingSleepWake = false;
-    socket.lastFrameAt = Date.now();
-    socket.life.interval(() => this.checkStaleness(), STALE_CHECK_INTERVAL_MS);
     // An open socket outlives a paired session's access window; see
     // SESSION_RENEWAL_CHECK_INTERVAL_MS.
     if (hasPairedSession(this.backend)) {
@@ -3337,11 +3369,11 @@ export class WSClient {
   // open and a wire slot is free. A frame that waits keeps its place; the
   // next settle of a written call or the next open writes it.
   private flushRPCs(): void {
-    if (this.flushingRPCs || this.openSocket() === null) return;
+    if (this.flushingRPCs || this.readySocket() === null) return;
     this.flushingRPCs = true;
     try {
       // Rechecked per frame: a send can close the socket synchronously.
-      while (this.openSocket() !== null) {
+      while (this.readySocket() !== null) {
         const frame = this.pending.nextForWire();
         if (frame === undefined) break;
         if (this.protocolMismatch !== null && !this.rpcAllowedUnderMismatch(frame)) {
@@ -3429,9 +3461,9 @@ export class WSClient {
   // enumerates a frame's properties.
   private handleFrame(socket: ActiveSocket, frame: ServerFrame, wireChars: number): void {
     if (socket.replayBuffer && (
-      (frame.type === 'event' && this.shouldBufferReplayChannel(frame.channel))
+      (frame.type === 'event' && typeof frame.channel === 'string' && this.eventAllowedUnderMismatch(frame.channel) && this.shouldBufferReplayChannel(frame.channel))
       || (frame.type === 'batch' && Array.isArray(frame.events)
-        && frame.events.some((event) => this.shouldBufferReplayChannel(event?.channel)))
+        && frame.events.some((event) => typeof event?.channel === 'string' && this.eventAllowedUnderMismatch(event.channel) && this.shouldBufferReplayChannel(event.channel)))
     )) socket.replayBuffer.addFrameSize(wireChars);
     if (frame.type === 'ping') {
       // Server keepalive heartbeat. The message listener already
@@ -3446,7 +3478,7 @@ export class WSClient {
         socket.serverSendsHeartbeats = true;
         socket.serverAnswersHeartbeatProbes = true;
       }
-      this.applyHello(frame);
+      this.applyHello(socket, frame);
       return;
     }
     if (frame.type === 'session-ended') {
@@ -3486,6 +3518,7 @@ export class WSClient {
       return;
     }
     if (frame.type === 'replay') {
+      if (!socket.handshakeDone || this.protocolMismatch?.compatibility === 'self-outdated') return;
       const buffered = socket.replayBuffer;
       socket.replayBuffer = null;
       this.drainingReplay = true;
@@ -3530,6 +3563,9 @@ export class WSClient {
   private receiveEventEntry(socket: ActiveSocket, event: Omit<ServerEventFrame, 'type'>): void {
     if (!event || typeof event !== 'object' || typeof event.channel !== 'string') {
       this.noteUnknownInput('event-shape');
+      return;
+    }
+    if (!socket.handshakeDone || !this.eventAllowedUnderMismatch(event.channel)) {
       return;
     }
     // Older Go envelopes omitted zero-valued seq even on a ring-absent gap.
@@ -3596,42 +3632,8 @@ export class WSClient {
   // than none — and refusing it would make an additive server-side change
   // look like a backend with no capabilities at all. Unknown FIELDS are
   // ignored for free: nothing here enumerates the object.
-  private applyHello(frame: ServerHelloFrame): void {
-    // Bootstrap can remain cached across healthy reconnects. Only the socket's
-    // own hello proves which process owns its sequence numbers. Reset even if
-    // that process has already overtaken our old numeric cursor; the server
-    // cannot infer that collision from a replay request without an epoch.
+  private applyHello(socket: ActiveSocket, frame: ServerHelloFrame): void {
     const launchId = typeof frame.launchId === 'string' ? frame.launchId : '';
-    if (launchId !== '' && this.replayLaunchId !== '' && launchId !== this.replayLaunchId) {
-      // Keep keys so this hello's baseline cannot skip the new process's
-      // prefix. The request sent at open may carry old cursors, so snapshots
-      // are required even when replay returns no numeric gap at all.
-      this.restartRecoveryChannels.clear();
-      for (const [channel, cursor] of this.lastSeqByChannel) {
-        cursor.seq = 0;
-        this.restartRecoveryChannels.add(channel);
-      }
-    }
-    if (launchId !== '') this.replayLaunchId = launchId;
-    // Seed quiet channels too: receiving turn_started does not imply this
-    // client has ever seen turn_completed. Its first completion can land
-    // during an outage. Never advance an existing cursor from a new hello,
-    // which would suppress the very events reconnect is replaying.
-    const baseline = frame.replayBaseline;
-    if (baseline && typeof baseline === 'object' && !Array.isArray(baseline)) {
-      let examined = 0;
-      for (const channel in baseline) {
-        if (++examined > MAX_TRACKED_REPLAY_CHANNELS) break;
-        if (!Object.hasOwn(baseline, channel)
-          || channel === NOTIFICATION_ACTIVATED_CHANNEL
-          || this.lastSeqByChannel.has(channel)
-          || this.lastSeqByChannel.size >= MAX_TRACKED_REPLAY_CHANNELS) continue;
-        const seq = baseline[channel];
-        if (channel.length > 0 && Number.isSafeInteger(seq) && seq >= 0) {
-          this.recordChannelSeq(channel, seq);
-        }
-      }
-    }
     const capabilities = Array.isArray(frame.capabilities)
       ? frame.capabilities.filter((c): c is string => typeof c === 'string')
       : [];
@@ -3656,12 +3658,44 @@ export class WSClient {
     const nextMismatch = protocolMismatchFromHello(next);
     const previousMismatch = this.protocolMismatch;
     this.protocolMismatch = nextMismatch;
-    if (nextMismatch !== null) {
+
+    // Bootstrap can remain cached across healthy reconnects. Only the socket's
+    // own hello proves which process owns its sequence numbers. Reset before
+    // sending the replay request so a restarted server never sees stale cursors
+    // from its predecessor.
+    if (launchId !== '' && this.replayLaunchId !== '' && launchId !== this.replayLaunchId) {
+      this.restartRecoveryChannels.clear();
+      for (const [channel, cursor] of this.lastSeqByChannel) {
+        cursor.seq = 0;
+        this.restartRecoveryChannels.add(channel);
+      }
+    }
+    if (launchId !== '') this.replayLaunchId = launchId;
+
+    // Publish the hello snapshot before completeHandshake flips status to
+    // 'connected' so status subscribers (e.g. computerHydration) observe the
+    // current hello and protocol mismatch verdict immediately.
+    const previous = this.helloSnapshot;
+    this.helloSnapshot = next;
+    if (previous === null || !sameHello(previous, next)) {
+      for (const handler of Array.from(this.helloHandlers)) {
+        try {
+          handler(next);
+        } catch (err) {
+          console.warn('wsClient: hello handler threw', err);
+        }
+      }
+    }
+    if (this.life.disposed || socket.life.disposed) return;
+
+    if (!socket.handshakeDone) {
+      this.completeHandshake(socket, nextMismatch);
+    } else if (nextMismatch !== null) {
       const err = this.protocolMismatchError(nextMismatch);
       for (const call of this.pending.claimQueued((queued) => !this.rpcAllowedUnderMismatch(queued))) {
         call.reject(err);
       }
-    } else if (previousMismatch !== null && this.openSocket() !== null) {
+    } else if (previousMismatch !== null && this.readySocket() !== null) {
       if (this.watch !== null) this.sendFrame(watchFrame(this.watch));
       if (this.lease !== 'active') this.sendFrame({ type: 'lease', state: this.lease });
       if (this.presence !== null) {
@@ -3672,27 +3706,25 @@ export class WSClient {
         });
       }
     }
-    const previous = this.helloSnapshot;
-    this.helloSnapshot = next;
-    if (!sameProtocolMismatch(previousMismatch, nextMismatch)) {
-      for (const handler of Array.from(this.mismatchHandlers)) {
-        try {
-          handler(nextMismatch);
-        } catch (err) {
-          console.warn('wsClient: protocol mismatch handler threw', err);
+    if (this.life.disposed || socket.life.disposed) return;
+
+    // Seed quiet channels after completeHandshake sent the connection's replay
+    // request so connection 1 still sends an empty cursor map, and never seed
+    // non-bridge channels from a mismatched backend.
+    const baseline = frame.replayBaseline;
+    if (baseline && typeof baseline === 'object' && !Array.isArray(baseline)) {
+      let examined = 0;
+      for (const channel in baseline) {
+        if (++examined > MAX_TRACKED_REPLAY_CHANNELS) break;
+        if (!Object.hasOwn(baseline, channel)
+          || !this.eventAllowedUnderMismatch(channel)
+          || channel === NOTIFICATION_ACTIVATED_CHANNEL
+          || this.lastSeqByChannel.has(channel)
+          || this.lastSeqByChannel.size >= MAX_TRACKED_REPLAY_CHANNELS) continue;
+        const seq = baseline[channel];
+        if (channel.length > 0 && Number.isSafeInteger(seq) && seq >= 0) {
+          this.recordChannelSeq(channel, seq);
         }
-      }
-    }
-    // Publish only on a real change. A reconnect to the same backend
-    // repeats the same answer except for the clock reading, and waking
-    // every consumer for a few milliseconds of skew would turn a routine
-    // reconnect into a re-render.
-    if (previous !== null && sameHello(previous, next)) return;
-    for (const handler of Array.from(this.helloHandlers)) {
-      try {
-        handler(next);
-      } catch (err) {
-        console.warn('wsClient: hello handler threw', err);
       }
     }
   }

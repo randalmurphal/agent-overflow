@@ -292,3 +292,116 @@ func TestCarryUpgradeStaysOpenAcrossProtocolMismatch(t *testing.T) {
 		t.Fatalf("unexpected hello over CarryUpgrade: %s", raw)
 	}
 }
+
+func TestCompatibleVerdictInvalidatedOnCarryUpgradeForcesFreshProbe(t *testing.T) {
+	peerID := entityid.New()
+	var peerProto atomic.Int32
+	peerProto.Store(int32(transport.ProtocolVersion))
+	var healthHits atomic.Int32
+
+	m, _ := seedPairedProtocolHost(t, peerID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/healthz":
+			healthHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(transport.Health{
+				Version:         "v0.2.0",
+				BackendID:       peerID,
+				ProtocolVersion: int(peerProto.Load()),
+			})
+		case "/auth/ticket":
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(map[string]string{"ticket": "t-1"})
+		case "/ws":
+			conn, err := websocket.Accept(w, r, nil)
+			if err != nil {
+				return
+			}
+			defer conn.Close(websocket.StatusNormalClosure, "")
+			hello, _ := json.Marshal(map[string]any{
+				"type":            "hello",
+				"protocolVersion": int(peerProto.Load()),
+				"backendId":       peerID,
+				"backendName":     "Nexus",
+				"launchId":        "launch-1",
+				"capabilities":    []string{},
+			})
+			_ = conn.Write(r.Context(), websocket.MessageText, hello)
+			_, _, _ = conn.Read(r.Context())
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+
+	// Establish a cached compatible verdict (and populate client.LastHealth).
+	if err := m.CheckPeerProtocol(context.Background(), peerID); err != nil {
+		t.Fatalf("initial CheckPeerProtocol: %v", err)
+	}
+	if healthHits.Load() != 1 {
+		t.Fatalf("expected 1 initial /healthz hit, got %d", healthHits.Load())
+	}
+
+	// Peer upgrades to a newer protocol while this host stays up.
+	peerProto.Store(int32(transport.ProtocolVersion + 1))
+
+	// A page reconnect through CarryUpgrade invalidates the cached compatible
+	// verdict and forces a fresh /healthz probe instead of reusing LastHealth.
+	held, err := m.carrier(context.Background(), peerID)
+	if err != nil {
+		t.Fatalf("carrier: %v", err)
+	}
+	proxySrv := httptest.NewServer(http.HandlerFunc(held.CarryUpgrade))
+	defer proxySrv.Close()
+	wsURL := "ws" + strings.TrimPrefix(proxySrv.URL, "http")
+	conn, _, err := websocket.Dial(context.Background(), wsURL, nil)
+	if err != nil {
+		t.Fatalf("CarryUpgrade dial: %v", err)
+	}
+	_, _, _ = conn.Read(context.Background())
+	_ = conn.Close(websocket.StatusNormalClosure, "")
+
+	// Both CheckPeerProtocol and CarryTransfer must now detect the mismatch via a fresh probe.
+	err = m.CheckPeerProtocol(context.Background(), peerID)
+	mismatch, ok := transport.AsProtocolMismatch(err)
+	if !ok || mismatch.Compatibility != transport.ProtocolSelfOutdated {
+		t.Fatalf("expected ProtocolSelfOutdated after CarryUpgrade invalidation, got %v", err)
+	}
+	if healthHits.Load() != 2 {
+		t.Fatalf("expected fresh /healthz probe (healthHits=2), got %d", healthHits.Load())
+	}
+
+	rec := httptest.NewRecorder()
+	held.CarryTransfer(rec, httptest.NewRequest(http.MethodGet, transport.AttachedTransferPrefix+peerID+"/attachments/x", nil))
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("CarryTransfer status = %d, want 409", rec.Code)
+	}
+}
+
+func TestUnreachableCarrierSkipsPreDialProtocolProbe(t *testing.T) {
+	peerID := entityid.New()
+	var healthHits atomic.Int32
+
+	m, _ := seedPairedProtocolHost(t, peerID, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/healthz" {
+			healthHits.Add(1)
+		}
+		http.NotFound(w, r)
+	}))
+
+	held, err := m.carrier(context.Background(), peerID)
+	if err != nil {
+		t.Fatalf("carrier: %v", err)
+	}
+	// Mark unreachable directly (avoid starting the background probe loop in this test).
+	held.reachMu.Lock()
+	held.unreachable = true
+	held.unreachableErr = errors.New("connection refused")
+	held.reachMu.Unlock()
+
+	if err := held.checkProtocolBeforeDial(context.Background()); err != nil {
+		t.Fatalf("checkProtocolBeforeDial on unreachable carrier = %v, want nil", err)
+	}
+	if healthHits.Load() != 0 {
+		t.Fatalf("expected zero pre-dial /healthz probes while carrier is already unreachable, got %d", healthHits.Load())
+	}
+}

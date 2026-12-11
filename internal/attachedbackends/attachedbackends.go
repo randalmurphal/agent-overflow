@@ -683,27 +683,28 @@ type carrier struct {
 	// reachMu guards reachability state, protocol compatibility verdict,
 	// the renewal goroutine, and the single per-carrier reachability prober
 	// so transitions and Close never race.
-	reachMu          sync.Mutex
-	localProto       int
-	peerProtoVerdict transport.ProtocolCompatibility
-	peerProtoVersion int
-	peerProtoRelease string
-	protoProbeAt     time.Time
-	protoProbeDelay  time.Duration
-	left             bool
-	unreachable      bool
-	unreachableErr   error
-	reachableAt      time.Time
-	lastProbeAt      time.Time
-	probeDelay       time.Duration
-	probeWindowUntil time.Time
-	renewalRunning   bool
-	stopRenewal      context.CancelFunc
-	probing          bool
-	probeGen         uint64
-	stopProbe        context.CancelFunc
-	probeCh          chan struct{}
-	pendingSignal    probeSignal
+	reachMu              sync.Mutex
+	localProto           int
+	peerProtoVerdict     transport.ProtocolCompatibility
+	peerProtoVersion     int
+	peerProtoRelease     string
+	protoProbeAt         time.Time
+	protoProbeDelay      time.Duration
+	protoNeedsFreshProbe bool
+	left                 bool
+	unreachable          bool
+	unreachableErr       error
+	reachableAt          time.Time
+	lastProbeAt          time.Time
+	probeDelay           time.Duration
+	probeWindowUntil     time.Time
+	renewalRunning       bool
+	stopRenewal          context.CancelFunc
+	probing              bool
+	probeGen             uint64
+	stopProbe            context.CancelFunc
+	probeCh              chan struct{}
+	pendingSignal        probeSignal
 
 	// peers is every connection this carrier opened that is still open
 	// (openRPC), so none outlives the pairing it was opened under.
@@ -930,7 +931,7 @@ func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, err
 }
 
 func (c *carrier) CarryUpgrade(w http.ResponseWriter, r *http.Request) {
-	c.resetProtocolProbeBackoff()
+	c.invalidateProtocolVerdict()
 	c.syncDeviceName()
 	c.proxy.CarryUpgrade(w, r)
 }

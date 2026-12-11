@@ -101,12 +101,8 @@ func (a *App) beginThreadTransfer(ctx context.Context, threadID, operationID, de
 	if destinationBackendID == backendID {
 		return ThreadTransferIntent{}, errors.New("Choose another computer for this transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	if a.backends != nil {
-		if err := a.backends.CheckPeerProtocol(ctx, destinationBackendID); err != nil {
-			if mismatch, ok := transport.AsProtocolMismatch(err); ok {
-				return ThreadTransferIntent{}, errorsx.Public("protocol_mismatch", mismatch.Error(), mismatch)
-			}
-		}
+	if err := a.checkTransferPeerProtocol(ctx, destinationBackendID); err != nil {
+		return ThreadTransferIntent{}, err
 	}
 	// A paused assistant's thread neither moves nor is copied; refused before
 	// a move's stops below change anything.
@@ -413,12 +409,8 @@ func (a *App) BindThreadTransferDestination(ctx context.Context, threadID string
 	if row.ThreadID != threadID || row.Direction != "outgoing" || row.PeerBackendID != offer.BackendID || row.OwnershipEpoch != offer.OwnershipEpoch {
 		return row, errors.New("The destination offer belongs to another transfer.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	if a.backends != nil {
-		if err := a.backends.CheckPeerProtocol(ctx, offer.BackendID); err != nil {
-			if mismatch, ok := transport.AsProtocolMismatch(err); ok {
-				return row, errorsx.Public("protocol_mismatch", mismatch.Error(), mismatch)
-			}
-		}
+	if err := a.checkTransferPeerProtocol(ctx, offer.BackendID); err != nil {
+		return row, err
 	}
 	if err := a.refuseTransferDroppingInstructions(threadID, offer); err != nil {
 		return row, err

@@ -25,6 +25,10 @@ func (m *Manager) SetLocalProtocolVersion(v int) {
 	for _, c := range m.carriers {
 		c.reachMu.Lock()
 		c.localProto = m.localProtocolLocked()
+		c.peerProtoVerdict = ""
+		c.protoProbeAt = time.Time{}
+		c.protoProbeDelay = 0
+		c.protoNeedsFreshProbe = true
 		c.reachMu.Unlock()
 	}
 	m.mu.Unlock()
@@ -82,12 +86,14 @@ func (c *carrier) recordProtocol(peerVersion int, peerRelease string) *transport
 		c.peerProtoRelease = peerRelease
 		c.protoProbeAt = time.Time{}
 		c.protoProbeDelay = 0
+		c.protoNeedsFreshProbe = false
 		return nil
 	}
 	c.peerProtoVerdict = compat
 	c.peerProtoVersion = peer
 	c.peerProtoRelease = peerRelease
 	c.protoProbeAt = probeNow()
+	c.protoNeedsFreshProbe = false
 	if c.protoProbeDelay <= 0 {
 		c.protoProbeDelay = protoProbeRetryMin
 	} else {
@@ -111,13 +117,16 @@ func (c *carrier) recordHealthFromClient() *transport.ProtocolMismatchError {
 	return c.recordProtocol(info.ProtocolVersion, info.Version)
 }
 
-// resetProtocolProbeBackoff allows the next check to re-probe /healthz
-// immediately rather than waiting out the mismatch backoff window (for example
-// after a peer reconnects or the network wakes).
-func (c *carrier) resetProtocolProbeBackoff() {
+// invalidateProtocolVerdict forgets any cached compatibility verdict and
+// resets the mismatch re-probe backoff so the next dial or check probes
+// /healthz fresh instead of trusting a prior compatible verdict or cached
+// LastHealth (for example after a peer reconnects or the network wakes).
+func (c *carrier) invalidateProtocolVerdict() {
 	c.reachMu.Lock()
+	c.peerProtoVerdict = ""
 	c.protoProbeAt = time.Time{}
 	c.protoProbeDelay = 0
+	c.protoNeedsFreshProbe = true
 	c.reachMu.Unlock()
 }
 
@@ -126,11 +135,13 @@ func (c *carrier) resetProtocolProbeBackoff() {
 //
 //   - Cached mismatch within backoff: returns *transport.ProtocolMismatchError
 //     immediately with zero network traffic.
-//   - Cached mismatch with elapsed backoff, or no protocol observed yet: runs
-//     one credential-free /healthz probe. If /healthz returns a verified
-//     identity with a mismatched protocol, records the verdict and returns
-//     *transport.ProtocolMismatchError without minting a ticket or dialing WS.
-//   - Already classified compatible: returns nil with zero network traffic.
+//   - Cached mismatch with elapsed backoff, or no protocol observed yet (and
+//     not already marked unreachable): runs one credential-free /healthz probe.
+//     If /healthz returns a verified identity with a mismatched protocol,
+//     records the verdict and returns *transport.ProtocolMismatchError without
+//     minting a ticket or dialing WS.
+//   - Already classified compatible: returns nil with zero network traffic
+//     until invalidated (CarryUpgrade, NotifyNetworkChange, or a new hello).
 func (c *carrier) checkProtocolBeforeDial(ctx context.Context) error {
 	c.reachMu.Lock()
 	verdict := c.peerProtoVerdict
@@ -141,6 +152,8 @@ func (c *carrier) checkProtocolBeforeDial(ctx context.Context) error {
 	peerVer := c.peerProtoVersion
 	peerRel := c.peerProtoRelease
 	retryAfter := c.protoProbeAt.Add(c.protoProbeDelay)
+	needsFresh := c.protoNeedsFreshProbe
+	down := c.unreachable
 	c.reachMu.Unlock()
 
 	if verdict == transport.ProtocolCompatible {
@@ -162,7 +175,10 @@ func (c *carrier) checkProtocolBeforeDial(ctx context.Context) error {
 			}
 			// Keep the mismatch verdict intact and advance the backoff window
 			// so a down mismatched peer does not spin /healthz on every call.
-			return c.recordProtocol(peerVer, peerRel)
+			if mismatch := c.recordProtocol(peerVer, peerRel); mismatch != nil {
+				return mismatch
+			}
+			return nil
 		}
 		if mismatch := c.recordHealthFromClient(); mismatch != nil {
 			return mismatch
@@ -170,13 +186,19 @@ func (c *carrier) checkProtocolBeforeDial(ctx context.Context) error {
 		return nil
 	}
 
-	// Verdict not yet recorded. Use any already-observed verified /healthz
-	// first; otherwise run one credential-free /healthz probe.
-	if info, ok := c.client.LastHealth(); ok {
-		if mismatch := c.recordProtocol(info.ProtocolVersion, info.Version); mismatch != nil {
-			return mismatch
-		}
+	// Verdict not yet recorded (or invalidated). While the carrier is already
+	// marked unreachable, skip an extra pre-dial probe: the reachability loop
+	// owns /healthz and records the peer's health upon recovery.
+	if down {
 		return nil
+	}
+	if !needsFresh {
+		if info, ok := c.client.LastHealth(); ok {
+			if mismatch := c.recordProtocol(info.ProtocolVersion, info.Version); mismatch != nil {
+				return mismatch
+			}
+			return nil
+		}
 	}
 	if err := c.client.Probe(ctx); err != nil {
 		if ctx.Err() != nil {

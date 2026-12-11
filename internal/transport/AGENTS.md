@@ -34,7 +34,9 @@ probed port (`ListenTCP`) so WSL 2.7.x virtioproxy forwards it to Windows.
 
 Every route on the mux belongs in `internal/surfaces`. Preserve the route's
 locality, authentication, origin, scope, request-size, and rate-limit policy.
-`/healthz` is the intentional unauthenticated exception. Activation gating
+`/healthz` is the intentional unauthenticated exception and advertises
+`protocolVersion` (absent means 1) so paired peers can classify wire-protocol
+compatibility before minting tickets or dialing WebSockets. Activation gating
 covers the rest of the handler, including credentials, transfers, bundles, and
 WebSocket upgrades.
 
@@ -81,8 +83,14 @@ caller may act. Route answers which attached backend receives the call.
 Fresh-confirmation operations also declare the supported step-up metadata and
 must pass the runtime step-up check. A method that only serves remote access
 declares `//ao:remote`; a build without remote access refuses it in the
-dispatcher ([build without remote access](../../docs/architecture/noremote-build.md)). Method IDs remain FNV-1a 32-bit hashes of
-`<package>.<typeName>.<methodName>` for Wails compatibility.
+dispatcher ([build without remote access](../../docs/architecture/noremote-build.md)).
+A method that must remain callable across a `peer-outdated` wire protocol
+mismatch (the service-update and step-up upgrade bridge) declares
+`//ao:bridge`; methodgen emits the allowlist into both Go (`MethodMeta.Bridge`,
+consumed by bridge contract tests) and TS (`BRIDGE_METHOD_IDS` /
+`BRIDGE_METHOD_NAMES` / `isBridgeMethod`, enforced by `WSClient`). Method IDs
+remain FNV-1a 32-bit hashes of `<package>.<typeName>.<methodName>` for Wails
+compatibility.
 
 A method whose server side can run past `DefaultMethodBudget` declares
 `//ao:budget <duration>` covering it, and every client derives its wait from

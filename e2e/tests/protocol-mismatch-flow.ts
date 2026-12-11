@@ -36,34 +36,43 @@ async function openComputersSettings(page: Page): Promise<void> {
 
 interface PeerWireLog {
   helloProtocols: number[];
-  rpcsAfterHello: Array<{ methodId?: number; method?: string }>;
+  allRpcs: Array<{ methodId?: number; method?: string }>;
+  allSentTypes: string[];
+  nonEmptyWatches: unknown[];
 }
 
 function observePeerWebSocket(page: Page, peerId: string): PeerWireLog {
-  const log: PeerWireLog = { helloProtocols: [], rpcsAfterHello: [] };
+  const log: PeerWireLog = { helloProtocols: [], allRpcs: [], allSentTypes: [], nonEmptyWatches: [] };
   page.on('websocket', (ws) => {
     if (!ws.url().includes(`/ws/backend/${peerId}`)) return;
-    let sawHello = false;
     ws.on('framereceived', (frame) => {
       if (typeof frame.payload !== 'string') return;
       try {
         const parsed = JSON.parse(frame.payload) as { type?: string; protocolVersion?: number };
-        if (parsed.type === 'hello') {
-          sawHello = true;
-          if (typeof parsed.protocolVersion === 'number') {
-            log.helloProtocols.push(parsed.protocolVersion);
-          }
+        if (parsed.type === 'hello' && typeof parsed.protocolVersion === 'number') {
+          log.helloProtocols.push(parsed.protocolVersion);
         }
       } catch {
         // Ignore non-JSON frames.
       }
     });
     ws.on('framesent', (frame) => {
-      if (!sawHello || typeof frame.payload !== 'string') return;
+      if (typeof frame.payload !== 'string') return;
       try {
-        const parsed = JSON.parse(frame.payload) as { type?: string; methodId?: number; method?: string };
+        const parsed = JSON.parse(frame.payload) as {
+          type?: string;
+          methodId?: number;
+          method?: string;
+          threads?: unknown[];
+        };
+        if (typeof parsed.type === 'string') {
+          log.allSentTypes.push(parsed.type);
+        }
         if (parsed.type === 'rpc') {
-          log.rpcsAfterHello.push({ methodId: parsed.methodId, method: parsed.method });
+          log.allRpcs.push({ methodId: parsed.methodId, method: parsed.method });
+        }
+        if (parsed.type === 'watch' && Array.isArray(parsed.threads) && parsed.threads.length > 0) {
+          log.nonEmptyWatches.push(parsed.threads);
         }
       } catch {
         // Ignore non-JSON frames.
@@ -129,15 +138,18 @@ export function protocolMismatchFlow(): void {
       // Wait for the peer's hello (protocol 1) and the bridge status probe.
       await expect.poll(() => wire.helloProtocols.includes(1)).toBe(true);
       await expect.poll(() =>
-        wire.rpcsAfterHello.some((r) => r.methodId === GET_SERVICE_UPDATE_STATUS_ID || r.method === 'GetServiceUpdateStatus'),
+        wire.allRpcs.some((r) => r.methodId === GET_SERVICE_UPDATE_STATUS_ID || r.method === 'GetServiceUpdateStatus'),
       ).toBe(true);
 
-      // Every RPC sent to the outdated peer after hello must be in //ao:bridge.
-      const disallowed = wire.rpcsAfterHello.filter((r) =>
+      // Every RPC sent to the outdated peer from frame 0 onward must be in //ao:bridge,
+      // and no presence or non-empty watch frames may ever leave the socket.
+      const disallowed = wire.allRpcs.filter((r) =>
         !(typeof r.methodId === 'number' && BRIDGE_METHOD_IDS.has(r.methodId))
         && r.method !== 'GetServiceUpdateStatus',
       );
       expect(disallowed).toEqual([]);
+      expect(wire.nonEmptyWatches).toEqual([]);
+      expect(wire.allSentTypes).not.toContain('presence');
 
       // Settings → Computers shows "Update required" for the outdated peer.
       await openComputersSettings(page);
@@ -173,8 +185,12 @@ export function protocolMismatchFlow(): void {
       await expect(row).toBeVisible();
       await expect(row.getByTestId('computer-row-status')).toContainText('App update required');
 
-      // Zero RPCs (not even bridge methods) may cross the wire after hello.
-      expect(wire.rpcsAfterHello).toEqual([]);
+      // Zero RPCs (not even bridge methods), zero replay, zero presence, and
+      // zero non-empty watch frames may ever cross the wire from frame 0 onward.
+      expect(wire.allRpcs).toEqual([]);
+      expect(wire.nonEmptyWatches).toEqual([]);
+      expect(wire.allSentTypes).not.toContain('replay');
+      expect(wire.allSentTypes).not.toContain('presence');
     } finally {
       await Promise.allSettled([home?.close(), peer?.close()]);
     }
