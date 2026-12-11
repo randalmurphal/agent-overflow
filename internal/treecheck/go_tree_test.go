@@ -62,6 +62,8 @@ func TestEveryGoFile(t *testing.T) {
 		packageHookVarsCheck(),
 		rawEnvReadsCheck(),
 		compatExpireCheck(appVersion(t)),
+		retiredCompatCheck(),
+		wireCapabilityFlagsCheck(),
 	}
 	fset := token.NewFileSet()
 	for _, path := range reporoot.GoFiles(t) {

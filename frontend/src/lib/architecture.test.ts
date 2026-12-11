@@ -34,6 +34,7 @@ import { findContextMenuPropagationFindings } from '../test/contextMenuSourceSca
 import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
 import { wiringExports } from '../test/config/testResets';
 import { NUMBERED_KINDS } from './stores/browserActionWire';
+import { BRIDGE_EVENT_CHANNELS } from './transport/protocol';
 
 // What this suite scans (test/sourceScan.ts).
 const SCANNED = scannedSources(import.meta.glob<string>(
@@ -2914,5 +2915,244 @@ describe('pure effect mirrors', () => {
     expect(findPureEffectMirrors(`<script>let value = $state(0); let input = $state(1); $effect(() => { value = input; });</script><input bind:value />`)).toEqual([]);
     expect(findPureEffectMirrors(`<script>let value = $state(0); let input = $state(1); $effect(() => { value = input; });</script><button onclick={() => value++}>Edit</button>`)).toEqual([]);
     expect(findPureEffectMirrors(`<script>let value = $state(null); $effect(() => { value = acquire(); });</script>{value}`)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// v0.1.0 compatibility guardrails (docs/specs/remote-access.md §9).
+//
+// After the v0.1.0 clean reset:
+//   - Wire dialect mismatches are gated once on `hello.protocolVersion` at the
+//     inert protocol gate (`transport/protocol.ts`), never by retired pre-0.1.0
+//     helpers (`orOlder`, `isMethodUnavailableError`, `olderComputer`, etc.) or
+//     new version-skew capability flags.
+//   - Bridge event channels admitted under `peer-outdated` stay pinned to the
+//     two service-update channels (`service:update-status`, `service:update-outcome`).
+//   - Transport `hello.capabilities` reads are restricted to `wsClient.ts` and
+//     the 5 deployment-capability owner files, and only the 4 live deployment
+//     flags (`browser`, `conversation.transfer.v1`, `draft.project-transfer.v2`,
+//     `preview.files.v1`) may be checked.
+//   - Raw RPC dispatch (`Call.ByID`, `Call.ByName`, `.callByID`, `.callByName`)
+//     is restricted to the transport layer and harness bridge; all other calls
+//     go through generated typed bindings.
+// ---------------------------------------------------------------------------
+describe('v0.1.0 compatibility guardrails', () => {
+  const RETIRED_COMPAT_TOKENS = [
+    'orOlder',
+    'isMethodUnavailableError',
+    'olderComputer',
+    'SettingsOlderComputer',
+    'computerHasSetting',
+    'backendHasCapability',
+    'AO_HARNESS_OLDER_COMPUTER',
+    'AO_HARNESS_PAGE_PROTOCOL_VERSION',
+  ] as const;
+
+  const RETIRED_CAPABILITY_LITERALS = [
+    'commands.remote.v1',
+    'pairing.networks.v1',
+    'pairing.nearby.v1',
+    'own-devices.v1',
+    'device-name.v1',
+    'computer-routes.v1',
+    'transport.heartbeat.v1',
+    'timeline.scopes.v1',
+    'timeline.digests.v1',
+    'sends-pending.v1',
+    'flush-settlement.v1',
+    'thread-find.v1',
+    'pr-review-drafts.v1',
+    'pr-comment-actions.v1',
+    'pr-suggestions-reactions.v1',
+    'git-tags.v1',
+    'activity-runs.members-on-sight.v1',
+    'gap-omits-data.v1',
+  ] as const;
+
+  const LIVE_DEPLOYMENT_CAPABILITIES = new Set<string>([
+    'browser',
+    'conversation.transfer.v1',
+    'draft.project-transfer.v2',
+    'preview.files.v1',
+  ]);
+
+  function escapeRegex(value: string): string {
+    return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function lineNumberAt(text: string, index: number): number {
+    let line = 1;
+    for (let i = 0; i < index; i += 1) {
+      if (text.charCodeAt(i) === 10) line += 1;
+    }
+    return line;
+  }
+
+  function scriptBlocksOf(file: string): Array<{ text: string; baseLine: number }> {
+    const raw = SCANNED.text(file);
+    if (!file.endsWith('.svelte')) return [{ text: raw, baseLine: 1 }];
+    const blocks: Array<{ text: string; baseLine: number }> = [];
+    const re = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
+    for (const match of raw.matchAll(re)) {
+      const start = (match.index ?? 0) + match[0].indexOf('>') + 1;
+      blocks.push({ text: match[1] ?? '', baseLine: lineNumberAt(raw, start) });
+    }
+    return blocks;
+  }
+
+  function svelteMarkupOf(file: string): string {
+    const raw = SCANNED.text(file);
+    if (!file.endsWith('.svelte')) return '';
+    // Preserve newlines so line numbers match the source file.
+    return raw.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, (m) => m.replace(/[^\n]/g, ' '));
+  }
+
+  it('pins BRIDGE_EVENT_CHANNELS to the two service-update channels', () => {
+    expect([...BRIDGE_EVENT_CHANNELS].sort()).toEqual([
+      'service:update-outcome',
+      'service:update-status',
+    ]);
+  });
+
+  it('bans retired pre-0.1.0 compatibility helpers and capability literals across production sources', () => {
+    // Raw-text scan catches both <script> blocks and .svelte template markup.
+    const retiredTokenRe = new RegExp(`\\b(?:${RETIRED_COMPAT_TOKENS.map(escapeRegex).join('|')})\\b`, 'g');
+    const retiredCapRe = new RegExp(`['"\`](?:${RETIRED_CAPABILITY_LITERALS.map(escapeRegex).join('|')})['"\`]`, 'g');
+    const findings: string[] = [];
+    for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
+      const raw = SCANNED.text(file);
+      for (const match of raw.matchAll(retiredTokenRe)) {
+        const line = lineNumberAt(raw, match.index ?? 0);
+        findings.push(`${repoPath(file)}:${line}: retired compatibility identifier "${match[0]}"`);
+      }
+      for (const match of raw.matchAll(retiredCapRe)) {
+        const line = lineNumberAt(raw, match.index ?? 0);
+        findings.push(`${repoPath(file)}:${line}: retired pre-0.1.0 capability flag ${match[0]}`);
+      }
+    }
+    expect(findings).toEqual([]);
+  });
+
+  it('restricts transport hello.capabilities reads to wsClient and the 5 live deployment capability owners', () => {
+    const HELLO_CAPABILITY_OWNERS = new Set([
+      'lib/transport/wsClient.ts',
+      'lib/stores/browserTools.ts',
+      'lib/stores/browserCompanion.svelte.ts',
+      'lib/stores/conversationTransfers.svelte.ts',
+      'lib/stores/draftProjectTransfer.ts',
+      'lib/stores/filePreviews.ts',
+    ]);
+    const findings: string[] = [];
+    let deploymentChecks = 0;
+
+    for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
+      const rel = repoPath(file);
+      // 1. Scan .svelte template markup for any hello*.capabilities read.
+      if (file.endsWith('.svelte')) {
+        const markup = svelteMarkupOf(file);
+        const markupRe = /\b\w*[Hh]ello\w*(?:\([^)]*\))?\s*\??\.\s*capabilities\b/g;
+        for (const match of markup.matchAll(markupRe)) {
+          const line = lineNumberAt(markup, match.index ?? 0);
+          findings.push(`${rel}:${line}: hello.capabilities read in Svelte markup (${match[0].trim()})`);
+        }
+      }
+
+      // 2. Scan script AST for any `.capabilities` read on a hello expression
+      // (catches aliasing like `const caps = hello.capabilities; caps.some(...)`
+      // as well as direct `.includes(...)` / `.has(...)`).
+      for (const block of scriptBlocksOf(file)) {
+        const sf = ts.createSourceFile(file, block.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+        const stringConsts = new Map<string, string>();
+        const collectConsts = (node: ts.Node): void => {
+          if (
+            ts.isVariableDeclaration(node)
+            && ts.isIdentifier(node.name)
+            && node.initializer
+            && ts.isStringLiteralLike(node.initializer)
+          ) {
+            stringConsts.set(node.name.text, node.initializer.text);
+          }
+          ts.forEachChild(node, collectConsts);
+        };
+        collectConsts(sf);
+
+        const isHelloCapabilitiesExpr = (expr: ts.Expression): boolean => {
+          if (!ts.isPropertyAccessExpression(expr) || expr.name.text !== 'capabilities') return false;
+          const text = expr.expression.getText(sf);
+          return text.includes('hello') || text.includes('Hello');
+        };
+
+        const visit = (node: ts.Node): void => {
+          if (ts.isPropertyAccessExpression(node) && isHelloCapabilitiesExpr(node)) {
+            const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+            if (!HELLO_CAPABILITY_OWNERS.has(rel)) {
+              findings.push(
+                `${rel}:${line}: unexpected hello.capabilities read (use ProtocolVersion per docs/specs/remote-access.md §9)`,
+              );
+            }
+          }
+          if (
+            ts.isCallExpression(node)
+            && ts.isPropertyAccessExpression(node.expression)
+            && (node.expression.name.text === 'includes' || node.expression.name.text === 'has')
+            && isHelloCapabilitiesExpr(node.expression.expression)
+          ) {
+            deploymentChecks += 1;
+            const arg = node.arguments[0];
+            const resolved = arg && ts.isStringLiteralLike(arg)
+              ? arg.text
+              : arg && ts.isIdentifier(arg)
+                ? stringConsts.get(arg.text)
+                : undefined;
+            const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+            if (!resolved || !LIVE_DEPLOYMENT_CAPABILITIES.has(resolved)) {
+              findings.push(
+                `${rel}:${line}: hello.capabilities check for ${resolved ? JSON.stringify(resolved) : arg?.getText(sf) ?? 'unknown'} is not one of the 4 live deployment flags`,
+              );
+            }
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(sf);
+      }
+    }
+
+    expect(deploymentChecks, 'expected to find the 5 deployment capability checks').toBeGreaterThanOrEqual(5);
+    expect(findings).toEqual([]);
+  });
+
+  it('restricts raw RPC dispatch (Call.ByID, Call.ByName, callByID, callByName) to transport internals and harnessBridge', () => {
+    const CALL_BY_NAME_ALLOWLIST = new Set(['lib/stores/harnessBridge.ts']);
+    const LOW_LEVEL_CALL_ALLOWLIST = new Set([
+      'lib/transport/wsClient.ts',
+      'lib/transport/backends.ts',
+      'lib/transport/runtime.ts',
+      'lib/transport/stepUp.ts',
+    ]);
+    const findings: string[] = [];
+    for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
+      const rel = repoPath(file);
+      for (const block of scriptBlocksOf(file)) {
+        const sf = ts.createSourceFile(file, block.text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+        const visit = (node: ts.Node): void => {
+          if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+            const prop = node.expression.name.text;
+            const line = block.baseLine + sf.getLineAndCharacterOfPosition(node.getStart(sf)).line;
+            if (ts.isIdentifier(node.expression.expression) && node.expression.expression.text === 'Call') {
+              if (prop === 'ByID') {
+                findings.push(`${rel}:${line}: raw Call.ByID(...) outside generated frontend/bindings/`);
+              } else if (prop === 'ByName' && !CALL_BY_NAME_ALLOWLIST.has(rel)) {
+                findings.push(`${rel}:${line}: raw Call.ByName(...) outside harnessBridge.ts`);
+              }
+            } else if ((prop === 'callByID' || prop === 'callByName') && !LOW_LEVEL_CALL_ALLOWLIST.has(rel)) {
+              findings.push(`${rel}:${line}: raw .${prop}(...) outside the transport layer`);
+            }
+          }
+          ts.forEachChild(node, visit);
+        };
+        visit(sf);
+      }
+    }
+    expect(findings).toEqual([]);
   });
 });

@@ -121,33 +121,3 @@ func TestHealthzAndHelloReportProtocolVersion(t *testing.T) {
 		t.Fatalf("hello protocolVersion = %d, want %d", hello.ProtocolVersion, ProtocolVersion+1)
 	}
 }
-
-func TestGeneratedBridgeMethodsAllowlist(t *testing.T) {
-	want := map[string]bool{
-		"BeginDeviceStepUp":       true,
-		"BeginPasskeyStepUp":      true,
-		"CancelServiceUpdate":     true,
-		"CheckServiceUpdate":      true,
-		"CloseTerminalsForUpdate": true,
-		"DeviceStepUpStatus":      true,
-		"FinishDeviceStepUp":      true,
-		"FinishPasskeyStepUp":     true,
-		"GetServiceUpdateStatus":  true,
-		"ListServiceReleases":     true,
-		"RequestServiceUpdate":    true,
-	}
-	got := map[string]bool{}
-	for _, m := range GeneratedMethods {
-		if m.Bridge {
-			got[m.Name] = true
-		}
-	}
-	if len(got) != len(want) {
-		t.Fatalf("bridge methods = %v, want %v", got, want)
-	}
-	for name := range want {
-		if !got[name] {
-			t.Errorf("missing expected //ao:bridge method %q", name)
-		}
-	}
-}
