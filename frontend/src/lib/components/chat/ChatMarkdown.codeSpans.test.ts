@@ -474,10 +474,20 @@ describe('<ChatMarkdown> code-block spans', () => {
       expect(found).not.toBeNull();
       return found!;
     });
+    const icon = button.querySelector<HTMLElement>('[data-static-code-copy-icon]')!;
+    const beforeMaskClass = Array.from(icon.classList).find((cls) => /^ao-mi-\d+$/.test(cls));
+    expect(beforeMaskClass).toBeDefined();
+    expect(icon.getAttribute('style') ?? '').not.toMatch(/mask-image/i);
+
     await fireEvent.click(button);
 
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(SOURCE));
     expect(button.getAttribute('aria-label')).toBe('Copied');
+    const afterMaskClass = Array.from(icon.classList).find((cls) => /^ao-mi-\d+$/.test(cls));
+    expect(afterMaskClass).toBeDefined();
+    expect(afterMaskClass).not.toBe(beforeMaskClass);
+    expect(icon.classList.contains(beforeMaskClass!)).toBe(false);
+    expect(icon.getAttribute('style') ?? '').not.toMatch(/mask-image/i);
     expect(
       container.querySelector('[data-code-source]')?.getAttribute('data-code-source'),
     ).toBe('');

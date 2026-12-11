@@ -1,8 +1,8 @@
 diff --git a/dist/Icon.svelte b/dist/Icon.svelte
-index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaabf218443 100644
+index 1f65faa12e726bc6a6e8f834986131a02177b7d5..66938d339c5ef70b2a0efe2392057b94682de956 100644
 --- a/dist/Icon.svelte
 +++ b/dist/Icon.svelte
-@@ -1,26 +1,105 @@
+@@ -1,26 +1,128 @@
 -<script lang="ts">import defaultAttributes from './defaultAttributes.js';
 +<script lang="ts" module>
 +// AGENT OVERFLOW PATCH (mask-icons): render every lucide icon as a CSS-mask
@@ -18,21 +18,23 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
 +// mask-sprite span has neither cost and preserves the same CSS geometry at
 +// these sizes. Soak rig layout and compositor probes cover the conversion.
 +//
-+// The span carries the shape as an inline `mask-image` (with the -webkit- twin
-+// the app's other mask sites hand-write for WebKit builds), parsed once when the
-+// attribute is set. An inline custom property instead (`--mask-icon`, what
-+// shipped first) cost per-element inherited-variable trie nodes plus a
-+// per-element re-parse of the consuming `mask: var(...)` declaration on every
-+// style recalc (measured 2026-09-18: ~200KB of Oilpan garbage per timeline
-+// mount). The app stylesheet owns the rest via `.lucide-icon` (display,
-+// background-color: currentColor, mask-size/position/repeat), including the
-+// `forced-colors: active` fallback to CanvasText, without which masks render
-+// invisible in Windows High Contrast.
++// The span carries the shape via a generated CSS class (`.ao-lucide-N`) in
++// one shared `<style data-mask-sprite-styles="lucide">` element in
++// `document.head` rather than an inline `mask-image: url(#...)` style.
++// Placing `mask-image: url(#...)` inline bypasses WebKit's inlineStyleCache
++// and retains an un-evicted Style::CachedImage / MatchedDeclarationsCache
++// entry on every icon mount; moving the declaration to a shared stylesheet
++// class keeps WebKit flat across mount/unmount cycles while keeping inline
++// `width`/`height` on `inlineStyleCache`. The app stylesheet owns the rest
++// via `.lucide-icon` (display, background-color: currentColor,
++// mask-size/position/repeat), including the `forced-colors: active` fallback
++// to CanvasText, without which masks render invisible in Windows High
++// Contrast.
 +//
 +// The mask itself is a same-document sprite reference (`url(#ao-lucide-N)`
 +// into one hidden <svg> of <mask> elements), NOT a data-URI image: Blink
-+// builds an isolated SVG document — internal page, LocalDOMWindow, and its
-+// full singleton roster — per DISTINCT image URI, and the app's ~47 icon
++// builds an isolated SVG document (internal page, LocalDOMWindow, and its
++// full singleton roster) per DISTINCT image URI, and the app's ~47 icon
 +// URIs held ~57 such documents alive whose tiny long-lived singletons pinned
 +// hundreds of near-empty 128KB Oilpan pages (the renderer floor ratchet,
 +// measured 2026-08-25). Masks are mask-type:alpha (the semantics the data
@@ -48,7 +50,9 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
 +// mask has no DOM to append to).
 +const maskCache = new Map<string, string>();
 +const maskMarkup: string[] = [];
++const maskRules: string[] = [];
 +let spriteRoot: SVGSVGElement | undefined;
++let styleRoot: HTMLStyleElement | undefined;
 +let seq = 0;
 +
 +function ensureSpriteRoot(): SVGSVGElement {
@@ -66,7 +70,18 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
 +  return spriteRoot;
 +}
 +
-+function maskRef(
++function ensureStyleRoot(): HTMLStyleElement {
++  if (styleRoot === undefined || !styleRoot.isConnected) {
++    styleRoot = document.createElement('style');
++    styleRoot.setAttribute('data-mask-sprite-styles', 'lucide');
++    // A replaced sheet would orphan every registered mask class, so rebuild them all.
++    if (maskRules.length) styleRoot.textContent = maskRules.join('');
++    document.head.appendChild(styleRoot);
++  }
++  return styleRoot;
++}
++
++function maskClassFor(
 +  name: string | undefined,
 +  iconNode: [string, Record<string, string>][],
 +  strokeWidth: number | string,
@@ -80,17 +95,25 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
 +  // Unnamed icons key by shape so they cache too instead of growing the sprite.
 +  const key = `${name ?? body}|${strokeWidth}`;
 +  const hit = maskCache.get(key);
-+  if (hit !== undefined) return hit;
++  if (hit !== undefined) {
++    ensureSpriteRoot();
++    ensureStyleRoot();
++    return hit;
++  }
 +  const id = `ao-lucide-${seq++}`;
 +  const markup =
 +    `<mask id="${id}" maskUnits="objectBoundingBox" maskContentUnits="objectBoundingBox" style="mask-type:alpha">` +
 +    `<g transform="scale(${1 / 24})" fill="none" stroke="black" stroke-width="${strokeWidth}"` +
 +    ` stroke-linecap="round" stroke-linejoin="round">${body}</g></mask>`;
++  const rule = `.${id}{-webkit-mask-image:url(#${id});mask-image:url(#${id})}`;
++  const spriteEl = ensureSpriteRoot();
++  const styleEl = ensureStyleRoot();
 +  maskMarkup.push(markup);
-+  ensureSpriteRoot().insertAdjacentHTML('beforeend', markup);
-+  const ref = `url(#${id})`;
-+  maskCache.set(key, ref);
-+  return ref;
++  maskRules.push(rule);
++  spriteEl.insertAdjacentHTML('beforeend', markup);
++  styleEl.appendChild(document.createTextNode(rule));
++  maskCache.set(key, id);
++  return id;
 +}
 +</script>
 +
@@ -100,7 +123,7 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
  const globalProps = getLucideContext() ?? {};
  const { name, color = globalProps.color ?? 'currentColor', size = globalProps.size ?? 24, strokeWidth = globalProps.strokeWidth ?? 2, absoluteStrokeWidth = globalProps.absoluteStrokeWidth ?? false, iconNode = [], children, ...props } = $props();
  const calculatedStrokeWidth = $derived(absoluteStrokeWidth ? (Number(strokeWidth) * 24) / Number(size) : strokeWidth);
-+const mask = $derived(maskRef(name, iconNode, calculatedStrokeWidth));
++const maskClass = $derived(maskClassFor(name, iconNode, calculatedStrokeWidth));
  </script>
  
 -<svg
@@ -112,8 +135,7 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
 -  height={size}
 -  stroke={color}
 -  stroke-width={calculatedStrokeWidth}
-+  style="width:{size}px;height:{size}px;-webkit-mask-image:{mask};mask-image:{mask};{props.style ?? ''}"
-   class={['lucide-icon lucide', globalProps.class, name && `lucide-${name}`, props.class]}
+-  class={['lucide-icon lucide', globalProps.class, name && `lucide-${name}`, props.class]}
 ->
 -  {#each iconNode as [tag, attrs]}
 -    <svelte:element
@@ -123,4 +145,6 @@ index 1f65faa12e726bc6a6e8f834986131a02177b7d5..277d231936dcc900a8a4b8db2aee3eaa
 -  {/each}
 -  {@render children?.()}
 -</svg>
++  style={props.style ? `width:${size}px;height:${size}px;${props.style}` : `width:${size}px;height:${size}px`}
++  class={['lucide-icon lucide', maskClass, globalProps.class, name && `lucide-${name}`, props.class]}
 +></span>

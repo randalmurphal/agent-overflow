@@ -1149,7 +1149,7 @@
     const intrinsicLimit = intrinsicViewportLimitEl;
     const attachedIntrinsicLimitCss = intrinsicViewportLimitCss;
     if (!scroller) return;
-    const priorInlineMaxHeight = scroller.style.maxHeight;
+    const priorInlineMaxHeight = attachedIntrinsicLimitCss !== undefined ? scroller.style.maxHeight : '';
     if (attachedIntrinsicLimitCss === undefined) {
       observeResize(scroller);
       if (widthTarget && widthTarget !== scroller) observeResize(widthTarget);
@@ -1382,8 +1382,8 @@
      sizing breaks the explicit height. No pointer-events toggling — that
      upstream behavior is deliberately dropped (plan §2 DOM contracts). -->
 <div
-  style="contain: size style; overflow-anchor: none; flex: none; position: relative; width: 100%;"
-  style:height="{renderTotalSize + renderHeaderSize + renderFooterSize}px"
+  class="ao-virtual-container"
+  style={`height:${renderTotalSize + renderHeaderSize + renderFooterSize}px`}
 >
   {#if intrinsicViewportLimitCss !== undefined}
     <!-- Fixed and zero-width so the probe resolves viewport/rem units but can
@@ -1393,15 +1393,15 @@
       {@attach holdIntrinsicViewportLimit}
       data-virtual-intrinsic-viewport-limit
       aria-hidden="true"
-      style="position: fixed; left: -10000px; top: 0px; width: 0px; visibility: hidden; pointer-events: none; contain: strict;"
-      style:height={intrinsicViewportLimitCss}
+      class="ao-virtual-probe"
+      style={`height:${intrinsicViewportLimitCss}`}
     ></div>
   {/if}
   {#if renderHeader}
     <div
       data-virtual-header
-      style="position: absolute; left: 0px; top: 0px; width: 100%;"
-      style:height="{renderHeaderSize}px"
+      class="ao-virtual-header"
+      style={`height:${renderHeaderSize}px`}
     >
       {@render renderHeader()}
     </div>
@@ -1414,9 +1414,8 @@
   <div
     bind:this={renderPlane}
     data-virtual-row-plane
-    style="contain: style; isolation: isolate; position: absolute; left: 0px; width: 100%;"
-    style:top="{plane.origin + renderHeaderSize}px"
-    style:height="{plane.size}px"
+    class="ao-virtual-plane"
+    style={`top:${plane.origin + renderHeaderSize}px;height:${plane.size}px`}
   >
     {#each rows as row (row.key)}
       <VirtualRow
@@ -1434,9 +1433,8 @@
   {#if footer && renderFooterSize > 0}
     <div
       data-virtual-footer
-      style="position: absolute; left: 0px; width: 100%;"
-      style:top="{renderTotalSize + renderHeaderSize}px"
-      style:height="{renderFooterSize}px"
+      class="ao-virtual-footer"
+      style={`top:${renderTotalSize + renderHeaderSize}px;height:${renderFooterSize}px`}
     >
       {@render footer()}
     </div>

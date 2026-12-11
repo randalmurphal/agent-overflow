@@ -4,7 +4,7 @@ import { fenceLanguage, type Tokens } from '../../../markdown';
 import { addToast } from '../../../stores/toast.svelte';
 import { copyToClipboard, reportCopyFailure } from '../../../utils/clipboard';
 import { reportFrontendDiagnostic } from '../../../utils/frontendErrorCapture';
-import { maskSpriteRef } from '../../../utils/maskSprite';
+import { maskSpriteClass } from '../../../utils/maskSprite';
 import { spanSegments, type EncodedLine } from '../../../stores/syntaxSpans';
 import { contentKey } from '../../../utils/fnv1a';
 import { getCachedBlockSpansByContentKey } from '../../../stores/codeSpanCache';
@@ -121,8 +121,8 @@ function attribute(name: string, value: unknown): string {
   return ` ${name}="${escapeHtml(value)}"`;
 }
 
-function copyIconRef(): string {
-  return maskSpriteRef(
+function copyIconClass(): string {
+  return maskSpriteClass(
     'static-code-copy',
     24,
     24,
@@ -132,8 +132,8 @@ function copyIconRef(): string {
   );
 }
 
-function checkIconRef(): string {
-  return maskSpriteRef(
+function checkIconClass(): string {
+  return maskSpriteClass(
     'static-code-check',
     24,
     24,
@@ -142,8 +142,8 @@ function checkIconRef(): string {
   );
 }
 
-function wrapIconRef(): string {
-  return maskSpriteRef(
+function wrapIconClass(): string {
+  return maskSpriteClass(
     'static-code-wrap',
     24,
     24,
@@ -155,8 +155,8 @@ function wrapIconRef(): string {
   );
 }
 
-function runIconRef(): string {
-  return maskSpriteRef(
+function runIconClass(): string {
+  return maskSpriteClass(
     'static-code-run',
     24,
     24,
@@ -168,33 +168,36 @@ function runIconRef(): string {
 let cachedRunButtonHtml: string | undefined;
 function runButtonHtml(): string {
   if (cachedRunButtonHtml !== undefined) return cachedRunButtonHtml;
-  const ref = runIconRef();
+  const cls = runIconClass();
   return (cachedRunButtonHtml = '<button type="button"' +
     attribute('aria-label', CODE_RUN_LABEL) + attribute('title', CODE_RUN_LABEL) +
     attribute('class', `${CODE_RUN_CLASS} ${COPY_BUTTON_CLASS}`) +
     ' data-icon-button data-static-code-run>' +
     '<span aria-hidden="true"' +
-      attribute('style', `width:13px;height:13px;-webkit-mask-image:${ref};mask-image:${ref}`) +
-      ' class="lucide-icon lucide lucide-play inline-block shrink-0 opacity-80"></span>' +
+      attribute('style', 'width:13px;height:13px') +
+      attribute('class', `lucide-icon lucide ${cls} lucide-play inline-block shrink-0 opacity-80`) +
+      '></span>' +
     '</button>');
 }
 
 let cachedCopyIconHtml: string | undefined;
 function copyIconHtml(): string {
   if (cachedCopyIconHtml !== undefined) return cachedCopyIconHtml;
-  const ref = copyIconRef();
+  const cls = copyIconClass();
   return (cachedCopyIconHtml = '<span aria-hidden="true" data-static-code-copy-icon' +
-    attribute('style', `width:13px;height:13px;-webkit-mask-image:${ref};mask-image:${ref}`) +
-    ' class="lucide-icon lucide lucide-copy inline-block shrink-0 opacity-80"></span>');
+    attribute('style', 'width:13px;height:13px') +
+    attribute('class', `lucide-icon lucide ${cls} lucide-copy inline-block shrink-0 opacity-80`) +
+    '></span>');
 }
 
 let cachedWrapIconHtml: string | undefined;
 function wrapIconHtml(): string {
   if (cachedWrapIconHtml !== undefined) return cachedWrapIconHtml;
-  const ref = wrapIconRef();
+  const cls = wrapIconClass();
   return (cachedWrapIconHtml = '<span aria-hidden="true"' +
-    attribute('style', `width:13px;height:13px;-webkit-mask-image:${ref};mask-image:${ref}`) +
-    ' class="lucide-icon lucide lucide-text-wrap inline-block shrink-0 opacity-80"></span>');
+    attribute('style', 'width:13px;height:13px') +
+    attribute('class', `lucide-icon lucide ${cls} lucide-text-wrap inline-block shrink-0 opacity-80`) +
+    '></span>');
 }
 
 /**
@@ -328,9 +331,10 @@ function setCopiedState(button: HTMLButtonElement, copied: boolean): void {
   const label = copied ? 'Copied' : 'Copy code';
   button.setAttribute('aria-label', label);
   button.title = label;
-  const ref = copied ? checkIconRef() : copyIconRef();
-  icon.style.setProperty('-webkit-mask-image', ref);
-  icon.style.setProperty('mask-image', ref);
+  const copyClass = copyIconClass();
+  const checkClass = checkIconClass();
+  icon.classList.toggle(copyClass, !copied);
+  icon.classList.toggle(checkClass, copied);
   icon.classList.toggle('lucide-copy', !copied);
   icon.classList.toggle('lucide-check', copied);
 }

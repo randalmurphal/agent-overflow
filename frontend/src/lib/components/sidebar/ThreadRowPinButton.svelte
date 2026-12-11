@@ -89,8 +89,8 @@
   {#if pinMask}
     <span
       aria-hidden="true"
-      style={maskIconStyle(12, pinMask?.maskRef ?? '')}
-      class="lucide-icon lucide {pinMask?.nameClass ?? 'lucide-pin'} inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}"
+      style={maskIconStyle(12)}
+      class="lucide-icon lucide {pinMask?.maskClass ?? ''} {pinMask?.nameClass ?? 'lucide-pin'} inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}"
     ></span>
   {:else}
     <Pin size={12} strokeWidth={2} class="inline-block shrink-0 {isPinned ? 'opacity-100 fill-current' : 'opacity-90'}" />

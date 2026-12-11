@@ -36,8 +36,8 @@
 {#if resolved}
   <span
     aria-hidden="true"
-    style={maskIconStyle(size, resolved?.maskRef ?? '')}
-    class="lucide-icon lucide {resolved?.nameClass ?? ''} inline-block shrink-0 opacity-80 {className}"
+    style={maskIconStyle(size)}
+    class="lucide-icon lucide {resolved?.maskClass ?? ''} {resolved?.nameClass ?? ''} inline-block shrink-0 opacity-80 {className}"
   ></span>
 {:else}
   <IconComponent {size} {strokeWidth} class="inline-block shrink-0 opacity-80 {className}" />

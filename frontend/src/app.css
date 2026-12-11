@@ -473,29 +473,22 @@ body::selection {
 
 /* Mask icons. Every static line-art icon (lucide via the @lucide/svelte
    mask-icons patch in frontend/patches, plus ToolKindIcon and the brand
-   marks) renders as a <span> whose shape is a
-   same-document sprite `mask` reference (url(#id) into a hidden <svg> of
-   <mask> elements — utils/maskSprite.ts) and whose color is its background.
-   An <svg> root rendered at a size other than its viewBox is a scaled
-   replaced-content transform node in Blink: every paint-property change
-   re-allocates a PlaneRootTransform per node on the next geometry-cache
-   walk (72% of Oilpan churn while scrolling, measured 2026-08-24), and each
-   root also joins the per-frame SMIL time-container walk. A data-URI
-   mask-image instead costs an isolated SVG document per distinct URI whose
-   singletons pin near-empty Oilpan pages (renderer floor ratchet, measured
-   2026-08-25). A sprite-masked span has none of those costs. The component
-   owns only the shape (an inline `mask-image`) and box size; color stays
-   in the cascade via currentColor.
+   marks) renders as a <span> whose shape comes from a generated CSS class
+   (`.ao-lucide-N` / `.ao-mi-N` in one shared `<style data-mask-sprite-styles>`
+   sheet) referencing a same-document `<mask>` in a hidden `<svg>`
+   (utils/maskSprite.ts) and whose color is its background.
 
-   The shape is an inline mask-image rather than an inline custom property
-   consumed by `mask: var(--mask-icon) ...` (what shipped first): a custom
-   property on an element costs Blink inherited-variable trie nodes per
-   element, and a var() declaration is re-substituted and re-parsed per
-   element on every style recalc (measured 2026-09-18: ~200KB of Oilpan
-   garbage per timeline mount). An inline mask-image (with its -webkit-
-   twin, since inline styles never pass through the build's prefixer) is
-   parsed once when the attribute is set, and the rule below holds only
-   shared constants.
+   An <svg> root rendered at a size other than its viewBox is a scaled
+   replaced-content transform node in Blink (72% of Oilpan churn while
+   scrolling, measured 2026-08-24) and joins the per-frame SMIL
+   time-container walk. A data-URI mask-image costs an isolated SVG document
+   per distinct URI whose singletons pin near-empty Oilpan pages (measured
+   2026-08-25). Placing `mask-image: url(#id)` inline bypasses WebKit's
+   inlineStyleCache and retains an un-evicted Style::CachedImage and
+   MatchedDeclarationsCache entry on every icon mount. A shared stylesheet
+   class avoids all three costs while keeping inline `width`/`height`
+   deduplicated in WebKit's inlineStyleCache; color stays in the cascade via
+   currentColor.
 
    size/position/repeat are inert for a mask-element reference (the mask's
    own objectBoundingBox units do that job) but keep any image mask a
@@ -518,6 +511,65 @@ body::selection {
   .mask-icon {
     background-color: CanvasText;
   }
+}
+
+/* Virtualizer layout primitives (TimelineVirtualizer + VirtualRow). Static
+   rules live here so each element carries only its dynamic geometry in a
+   single `style="..."` attribute (`setAttribute('style', ...)`), hitting
+   WebKit's deduplicated inlineStyleCache instead of per-element
+   MutableStyleProperties. */
+.ao-virtual-container {
+  contain: size style;
+  overflow-anchor: none;
+  flex: none;
+  position: relative;
+  width: 100%;
+}
+
+.ao-virtual-probe {
+  position: fixed;
+  left: -10000px;
+  top: 0;
+  width: 0;
+  visibility: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+
+.ao-virtual-header {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 100%;
+}
+
+.ao-virtual-plane {
+  contain: style;
+  isolation: isolate;
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+.ao-virtual-row {
+  contain: layout style;
+  position: absolute;
+  width: 100%;
+  left: 0;
+}
+
+.ao-virtual-footer {
+  position: absolute;
+  left: 0;
+  width: 100%;
+}
+
+/* Pins --composer-height to 0px on the timeline row wrapper via a static
+   stylesheet rule instead of an inline custom property, keeping WebKit's
+   StyleCustomPropertyData and MatchedDeclarationsCache shared across thread
+   switches. */
+.ao-reset-composer-height {
+  --composer-height: 0px;
 }
 
 /* Global monospace override for code-bearing surfaces. The markdown

@@ -309,7 +309,7 @@
       <div
         role="listitem"
         class="border-l border-border-subtle/60 pb-px -mb-px"
-        style:margin-left="{GROUP_RAIL_LEFT_PX}px"
+        style={`margin-left:${GROUP_RAIL_LEFT_PX}px`}
         ondragover={(e) => dragOver(e, node.groupId)}
         ondragleave={(e) => dragLeave(e, node.groupId)}
         ondrop={(e) => drop(e, node.groupId)}
@@ -349,7 +349,7 @@
       <div
         role="listitem"
         class={node.ownerGroupId ? 'border-l border-border-subtle/60 pb-px -mb-px' : ''}
-        style:margin-left={node.ownerGroupId ? `${GROUP_RAIL_LEFT_PX}px` : null}
+        style={node.ownerGroupId ? `margin-left:${GROUP_RAIL_LEFT_PX}px` : undefined}
         data-group-member={node.ownerGroupId ? '' : null}
         ondragover={(e) => dragOver(e, node.ownerGroupId)}
         ondragleave={(e) => dragLeave(e, node.ownerGroupId)}

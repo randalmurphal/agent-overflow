@@ -4,6 +4,9 @@
  * to the drain's array, which is the loop the flush-caps hunk bounds. */
 export declare const queueSvelteMicroTask: (fn: () => void) => void;
 
+/** svelte's `set_style`, exercising `set_css_text` for style attribute writes. */
+export declare const setSvelteStyle: (dom: HTMLElement, value: string | null) => unknown;
+
 /** svelte's own effect flags, read rather than transcribed so a renumbering
  * fails the suite instead of silently testing nothing. */
 export declare const DESTROYED_FLAG: number;

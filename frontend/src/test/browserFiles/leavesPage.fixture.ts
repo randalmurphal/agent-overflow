@@ -3,17 +3,19 @@
 // which fails this file.
 import { it } from 'vitest';
 import { page } from 'vitest/browser';
-import { maskSpriteRef } from '../../lib/utils/maskSprite';
+import { composerHeightClass } from '../../lib/utils/composerHeightClass';
+import { maskSpriteClass } from '../../lib/utils/maskSprite';
 import { shippedFontsLoaded } from '../browserFonts';
 import { fixtureState } from './fixtureState';
 
 it('leaves the document, the viewport, a mask, a listener, a timer and a frame loop behind', async () => {
   fixtureState.fonts = shippedFontsLoaded();
-  fixtureState.mask = /#([\w-]+)/.exec(maskSpriteRef('browser-files-fixture', 24, 24, 'fill="black"', '<rect width="24" height="24"/>'))![1]!;
+  fixtureState.mask = maskSpriteClass('browser-files-fixture', 24, 24, 'fill="black"', '<rect width="24" height="24"/>');
+  fixtureState.composerHeight = composerHeightClass(144);
   // A test that empties the body takes the page's sprite with it, and a
   // new mask then makes the sprite module build another root.
   document.body.replaceChildren();
-  maskSpriteRef('browser-files-fixture-2', 24, 24, 'fill="black"', '<rect width="12" height="12"/>');
+  maskSpriteClass('browser-files-fixture-2', 24, 24, 'fill="black"', '<rect width="12" height="12"/>');
   // Emptied again, the body loses the rebuilt root too.
   document.body.replaceChildren();
   fixtureState.viewport = { width: window.innerWidth, height: window.innerHeight };

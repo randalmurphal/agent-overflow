@@ -1077,12 +1077,14 @@ describe('scroll integration — composer height + layout invariance', () => {
       await tick();
 
       // The chat column (under the data-ui-surface marker) publishes
-      // --composer-height as an inline CSS variable.
+      // --composer-height via a shared stylesheet class (ao-ch-N) rather than
+      // an inline CSS custom property.
       const chatColumn = container.querySelector('[data-ui-surface="chat"]')
         ?.querySelector(':scope > div') as HTMLElement | null;
       expect(chatColumn).not.toBeNull();
       if (!chatColumn) return;
-      expect(chatColumn.getAttribute('style') ?? '').toContain('--composer-height:');
+      expect([...chatColumn.classList].some((c) => /^ao-ch-\d+$/.test(c))).toBe(true);
+      expect(chatColumn.getAttribute('style') ?? '').not.toContain('--composer-height');
 
       // Flush the rAF that restoreToBottom queues for late layout settling
       // so it does not pollute the observation baseline.
@@ -1098,9 +1100,10 @@ describe('scroll integration — composer height + layout invariance', () => {
 
       // Grow the composer from its initial height (120 default) to 200. No
       // tick, microtask or frame is awaited between the callback and the
-      // assertions: the variable write and the observation are synchronous.
+      // assertions: the class swap and the observation are synchronous.
       composerCallback([{ contentRect: { height: 200 } as DOMRectReadOnly } as ResizeObserverEntry], {} as ResizeObserver);
-      expect(chatColumn.style.getPropertyValue('--composer-height')).toBe('200px');
+      expect(chatColumn.classList.contains('ao-ch-200')).toBe(true);
+      expect(document.querySelector('style[data-composer-height-styles]')?.textContent).toContain('.ao-ch-200{--composer-height:200px}');
       expect(observeSpy!.mock.calls).toEqual([['composer-geometry']]);
 
       // With live output active, the observation is still 'composer-geometry'
@@ -1112,7 +1115,9 @@ describe('scroll integration — composer height + layout invariance', () => {
       observeSpy!.mockClear();
       pane.markLiveContentAdvanced(makeItem({ threadId: pane.threadId! }));
       composerCallback([{ contentRect: { height: 247 } as DOMRectReadOnly } as ResizeObserverEntry], {} as ResizeObserver);
-      expect(chatColumn.style.getPropertyValue('--composer-height')).toBe('247px');
+      expect(chatColumn.classList.contains('ao-ch-247')).toBe(true);
+      expect(chatColumn.classList.contains('ao-ch-200')).toBe(false);
+      expect(document.querySelector('style[data-composer-height-styles]')?.textContent).toContain('.ao-ch-247{--composer-height:247px}');
       expect(observeSpy!.mock.calls).toEqual([['composer-geometry']]);
     } finally {
       roCapture.restore();
@@ -2466,7 +2471,7 @@ describe('scroll integration — useStickToBottom wiring', () => {
     // Therefore hideContentForWarmup is true, contentEl is hidden, and
     // the new thread's measurement cascade lands behind the gate.
     const contentEl = container.querySelector<HTMLElement>(
-      '[data-testid="message-timeline-scroll"] > div',
+      '[data-testid="message-timeline-scroll"] .ao-reset-composer-height > div',
     );
     expect(contentEl?.style.visibility).toBe('hidden');
   });
@@ -2560,10 +2565,10 @@ describe('scroll integration — useStickToBottom wiring', () => {
     const { container } = render(MessageTimeline, { props: { pane } });
     await tick();
     await tick();
-    // Find the contentEl wrapper. It's the div directly inside scrollEl
-    // that has the inline style we added.
+    // Find the warmup wrapper inside scrollEl's static composer-height reset
+    // wrapper that carries the inline visibility style.
     const contentEl = container.querySelector<HTMLElement>(
-      '[data-testid="message-timeline-scroll"] > div',
+      '[data-testid="message-timeline-scroll"] .ao-reset-composer-height > div',
     );
     expect(contentEl).not.toBeNull();
     // Pre-warmup: visibility:hidden so the user can't see the in-flight

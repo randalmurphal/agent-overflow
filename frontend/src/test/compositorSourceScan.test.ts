@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from './compositorSourceScan';
+import {
+  findCompositorSourceFindings,
+  findInlineMaskImageFindings,
+  GPU_SURFACE_KINDS,
+} from './compositorSourceScan';
 
 function kinds(source: string): string[] {
   return findCompositorSourceFindings(source).map((finding) => finding.kind);
@@ -114,5 +118,36 @@ describe('compositor source scan', () => {
     `;
     expect(findCompositorSourceFindings(source)).toEqual([]);
     expect(kinds(`const label = \`\${count}\`;\n<div class="animate-spin">`)).toEqual(['continuous spin animation']);
+  });
+});
+
+describe('inline mask-image source scan', () => {
+  it.each([
+    ['inline style attribute', '<span style="width:12px;-webkit-mask-image:url(#ao-mi-1);mask-image:url(#ao-mi-1)"></span>'],
+    ['dynamic inline style attribute', '<span style="mask-image:{ref}"></span>'],
+    ['Svelte style directive', '<span style:mask-image={ref}></span>'],
+    ['prefixed Svelte style directive', '<span style:-webkit-mask-image={ref}></span>'],
+    ['DOM setProperty', "icon.style.setProperty('mask-image', ref);"],
+    ['DOM prefixed setProperty', "icon.style.setProperty('-webkit-mask-image', ref);"],
+    ['DOM style property assignment', 'icon.style.maskImage = ref;'],
+    ['HTML attribute builder', "attribute('style', `width:13px;mask-image:${ref}`)"],
+    ['inline style string builder', 'return `width:${size}px;mask-image:${maskRef}`;'],
+  ])('flags %s', (_label, source) => {
+    expect(findInlineMaskImageFindings(source).length).toBeGreaterThan(0);
+  });
+
+  it('allows shared stylesheet class rules and <style> blocks', () => {
+    const source = `
+      const rule = \`.\${id}{-webkit-mask-image:url(#\${id});mask-image:url(#\${id})}\`;
+      // style="mask-image:url(#ignored)"
+      <span class="mask-icon ao-mi-0" style="width:14px;height:14px"></span>
+      <style>
+        .fade {
+          -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+          mask-image: linear-gradient(to bottom, #000, transparent);
+        }
+      </style>
+    `;
+    expect(findInlineMaskImageFindings(source)).toEqual([]);
   });
 });

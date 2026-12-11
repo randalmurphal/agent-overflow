@@ -124,7 +124,7 @@
     aria-hidden="true"
     class="scroll-top-fade right-0"
     class:opacity-0={!fadedTop}
-    style:--scroll-top-fade-depth="20px"
+    style="--scroll-top-fade-depth:20px"
   ></div>
   <OverlayScrollbar
     target={scrollEl}

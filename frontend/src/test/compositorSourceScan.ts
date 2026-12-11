@@ -227,3 +227,73 @@ export function findCompositorSourceFindings(source: string): CompositorSourceFi
   }
   return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
 }
+
+const INLINE_MASK_IMAGE_PATTERNS: readonly FindingPattern[] = [
+  {
+    kind: 'Svelte mask style directive',
+    expression: /style:(?:-webkit-)?mask(?:-image)?(?![-\w])/g,
+  },
+  {
+    kind: 'DOM mask style property assignment',
+    expression: /\.style\.(?:webkitM|m)ask(?:Image)?\s*=/g,
+  },
+  {
+    kind: 'DOM mask setProperty',
+    expression: /\.setProperty\(\s*(['"])(?:-webkit-)?mask(?:-image)?\1/g,
+  },
+  {
+    kind: 'inline style attribute mask-image',
+    expression: /\bstyle\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\})/g,
+    ignore: (match) => !/(?:-webkit-)?mask-image\s*:/i.test(match[0]),
+  },
+  {
+    kind: 'HTML builder inline style mask-image',
+    expression: /\battribute\(\s*['"]style['"][^)]*\)/g,
+    ignore: (match) => !/(?:-webkit-)?mask-image\s*:/i.test(match[0]),
+  },
+  {
+    kind: 'inline mask-image url() declaration outside stylesheet rule',
+    expression: /(?<![\w-])(?:-webkit-)?mask-image\s*:\s*(?:url\(\s*["']?#|(?:\$\{|\{))/g,
+  },
+];
+
+const CSS_CLASS_RULE_ON_LINE = /\.[a-zA-Z0-9_${}-]+\s*\{[^}]*(?:-webkit-)?mask-image\s*:/;
+
+/**
+ * Finds inline `mask-image` writes (style attributes, `style:` directives,
+ * `.style.maskImage`, `.style.setProperty`, or inline style builders).
+ *
+ * Inline `mask-image: url(#...)` bypasses WebKit's inlineStyleCache and
+ * retains un-evicted Style::CachedImage / MatchedDeclarationsCache entries
+ * on every mount; sprite masks must come from a shared stylesheet class.
+ */
+export function findInlineMaskImageFindings(source: string): CompositorSourceFinding[] {
+  // Strip `<style>...</style>` blocks from Svelte components so stylesheet
+  // rules (e.g. gradient fades) are not scanned as inline style writes.
+  const withoutStyleBlocks = source.replace(/<style\b[^>]*>[\s\S]*?<\/style>/g, (block) =>
+    block.replace(/[^\r\n]/g, ' '),
+  );
+  const searchable = withoutComments(withoutStyleBlocks);
+  const lines = source.split(/\r?\n/);
+  const findings: CompositorSourceFinding[] = [];
+  for (const pattern of INLINE_MASK_IMAGE_PATTERNS) {
+    pattern.expression.lastIndex = 0;
+    for (let match = pattern.expression.exec(searchable); match; match = pattern.expression.exec(searchable)) {
+      if (pattern.ignore?.(match)) continue;
+      const line = lineNumberAt(source, match.index);
+      const rawLine = lines[line - 1] ?? '';
+      if (
+        pattern.kind === 'inline mask-image url() declaration outside stylesheet rule'
+        && CSS_CLASS_RULE_ON_LINE.test(rawLine)
+      ) {
+        continue;
+      }
+      findings.push({
+        kind: pattern.kind,
+        line,
+        source: rawLine.trim().replace(/\s+/g, ' '),
+      });
+    }
+  }
+  return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
+}
