@@ -11,8 +11,7 @@ import { tick } from 'svelte';
 import ThreadContextMenu from './ThreadContextMenu.svelte';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { createThreadPane } from '../../stores/thread.svelte';
-import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
-import { answerAsV0019, methodNotFound } from '../../../test/helpers/olderComputer';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { getSelectedThreadIds, setThreadSelection } from '../../stores/threadFilter.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { getThreadById, replaceAllThreads } from '../../stores/threads.svelte';
@@ -210,6 +209,7 @@ describe('<ThreadContextMenu> Archive Thread', () => {
     replaceAllThreads([first, makeFixtureThread({ id: 'thread-2' })]);
     setBindingMock('ArchiveThread', async (id: string) => {
       if (id === 'thread-2') throw new Error('archive refused');
+      return {};
     });
     setThreadSelection(['thread-1', 'thread-2']);
     const pane = await buildPane(first, [], 'pane-first');
@@ -456,26 +456,20 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     ));
   });
 
-  it('says nothing of workers when the thread has none, or is on a computer older than the read', async () => {
+  it('says nothing of workers when the thread has none', async () => {
     await primeSettings({ confirmDelete: true });
-    for (const read of [
-      async () => ({ pastThreads: 0, helpers: 0, workers: 0 }),
-      // v0.0.19 has no GetDeleteDependents: its delete takes no workers.
-      async () => { throw methodNotFound(); },
-    ]) {
-      const counted = setBindingMock('GetDeleteDependents', read);
-      const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
-      const view = renderMenu(makeFixtureThread({ id: 'plain' }));
-      await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
-      await waitFor(() => expect(counted).toHaveBeenCalledWith(['plain']));
-      await waitFor(() => expect(confirmButton(view.baseElement)?.disabled).toBe(false));
-      const text = view.baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent;
-      expect(text).not.toContain('worker');
-      expect(text).not.toContain('could not be checked');
-      await fireEvent.click(confirmButton(view.baseElement)!);
-      await waitFor(() => expect(remove).toHaveBeenCalledWith(['plain']));
-      view.unmount();
-    }
+    const counted = setBindingMock('GetDeleteDependents', async () => ({ pastThreads: 0, helpers: 0, workers: 0 }));
+    const remove = setBindingMock('DeleteThreads', vi.fn(async () => ({})));
+    const view = renderMenu(makeFixtureThread({ id: 'plain' }));
+    await fireEvent.click(view.getByRole('menuitem', { name: 'Delete' }));
+    await waitFor(() => expect(counted).toHaveBeenCalledWith(['plain']));
+    await waitFor(() => expect(confirmButton(view.baseElement)?.disabled).toBe(false));
+    const text = view.baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent;
+    expect(text).not.toContain('worker');
+    expect(text).not.toContain('could not be checked');
+    await fireEvent.click(confirmButton(view.baseElement)!);
+    await waitFor(() => expect(remove).toHaveBeenCalledWith(['plain']));
+    view.unmount();
   });
 
   // Unknown is not none: until the read answers, the delete cannot be
@@ -536,22 +530,6 @@ describe('<ThreadContextMenu> Delete honors the confirm-delete setting', () => {
     expect(confirmButton(view.baseElement)?.disabled).toBe(false);
     await fireEvent.click(confirmButton(view.baseElement)!);
     await waitFor(() => expect(remove).toHaveBeenCalledWith(['unchecked']));
-  });
-
-  // v0.0.19 has neither GetDeleteDependents nor DeleteThreads: the bulk
-  // confirmation knows at once the delete takes nothing more, and the
-  // threads go one at a time through DeleteThread.
-  it('deletes a selection on a computer on v0.0.19 one thread at a time', async () => {
-    await primeSettings({ confirmDelete: false });
-    answerAsV0019();
-    replaceAllThreads([makeFixtureThread({ id: 'thread-1' }), makeFixtureThread({ id: 'thread-2' })]);
-    setThreadSelection(['thread-1', 'thread-2']);
-    const { getByRole, baseElement } = renderMenu(makeFixtureThread({ id: 'thread-1' }));
-    await fireEvent.click(getByRole('menuitem', { name: 'Delete (2)' }));
-    await waitFor(() => expect(confirmButton(baseElement)?.disabled).toBe(false));
-    expect(baseElement.querySelector('[role="alertdialog"], [role="dialog"]')?.textContent).not.toContain('could not be checked');
-    await fireEvent.click(confirmButton(baseElement)!);
-    await waitFor(() => expect(getBindingMock('DeleteThread')!.mock.calls).toEqual([['thread-1'], ['thread-2']]));
   });
 
   // The selection is one delete on its computer: a worker under two of the

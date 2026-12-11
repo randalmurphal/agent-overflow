@@ -57,16 +57,10 @@ var modules = []module{
 	},
 	{
 		name: "dispatchRefusalConstants.ts",
-		doc:  "The sentences and the legacy table of a dispatcher's refusal, as internal/dispatchrefusal declares them. Only frontend/src/lib/transport/dispatchRefusal.ts reads them.",
+		doc:  "The sentences of a dispatcher's refusal, as internal/dispatchrefusal declares them. Only frontend/src/lib/transport/dispatchRefusal.ts reads them.",
 		exports: []export{
 			stringConst("DISPATCH_REFUSAL_UNSUPPORTED", "The sentence for a call the computer it reached does not support.", "internal/dispatchrefusal", "Unsupported"),
 			stringConst("DISPATCH_REFUSAL_UNREADABLE", "The sentence for a call the computer it reached could not read.", "internal/dispatchrefusal", "Unreadable"),
-			{
-				name: "LEGACY_DISPATCH_REFUSALS",
-				doc:  "Every text a dispatcher of v0.0.14 to v0.0.19 sent before a method ran, each the whole message, with the refusal kind it means.",
-				from: []string{"internal/dispatchrefusal.legacy"},
-				ts:   legacyRefusals,
-			},
 		},
 	},
 	{
@@ -232,11 +226,9 @@ var modules = []module{
 	},
 	{
 		name: "harnessConstants.ts",
-		doc:  "What ao-harness and the harness boot accept, for the page's harness code and the tests that answer as an older computer.",
+		doc:  "What ao-harness accepts, for the page's harness code.",
 		exports: []export{
 			stringTuple("MONITOR_COMPATIBILITY_LEGS", "Every monitor compatibility leg ao-harness accepts.", "cmd/ao-harness", "monitorCompatibilityLegs"),
-			stringTuple("OLDER_COMPUTER_RESULTLESS", "The methods the harness's v0.0.19 computer serves and answers with null.", "internal/boot", "resultlessAtV0019"),
-			stringTuple("OLDER_COMPUTER_SETTINGS_AFTER", "The non-omitempty settings keys the harness's v0.0.19 computer leaves out of every settings answer.", "internal/boot", "settingsAfterV0019"),
 		},
 	},
 	{
@@ -454,42 +446,6 @@ func frontendTimers(p *program) (string, error) {
 	}
 	if len(items) == 0 {
 		return "", fmt.Errorf("harnessTimers has no page timer")
-	}
-	return tsTuple(items), nil
-}
-
-func legacyRefusals(p *program) (string, error) {
-	v, err := p.variable("internal/dispatchrefusal", "legacy")
-	if err != nil {
-		return "", err
-	}
-	rows, err := asList(v)
-	if err != nil {
-		return "", err
-	}
-	items := make([]string, 0, len(rows))
-	for _, row := range rows {
-		entry, err := asStruct(row)
-		if err != nil {
-			return "", err
-		}
-		code, err := asString(entry["code"])
-		if err != nil {
-			return "", err
-		}
-		kind, err := asString(entry["kind"])
-		if err != nil {
-			return "", err
-		}
-		text, err := asRegex(entry["text"])
-		if err != nil {
-			return "", err
-		}
-		pattern, err := tsRegex(text)
-		if err != nil {
-			return "", err
-		}
-		items = append(items, fmt.Sprintf("{ code: %s, kind: %s, text: %s }", tsString(code), tsString(kind), pattern))
 	}
 	return tsTuple(items), nil
 }

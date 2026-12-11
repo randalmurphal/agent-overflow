@@ -97,9 +97,8 @@ export function mergeSettingsWithDefaults(raw: Partial<Settings>): Settings {
     spinnerDisabledAnimations: result.spinnerDisabledAnimations
       ? [...result.spinnerDisabledAnimations]
       : defaults.spinnerDisabledAnimations,
-    // An emptied roster is the person's (the backend sends [], never
-    // null). Only a release without a roster leaves the key out, and it
-    // falls back to none: the seeds are each computer's own
+    // An emptied roster is the person's (the backend sends [], never null).
+    // When absent, fall back to none: the seeds are each computer's own
     // (AgentRosterSeeds), never this window's.
     agentProfiles: result.agentProfiles
       ? result.agentProfiles.map((profile) => ({ ...profile }))

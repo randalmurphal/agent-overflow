@@ -18,7 +18,7 @@
   import RenderBoundary from '../shared/RenderBoundary.svelte';
   import ToolPaneHeader from './ToolPaneHeader.svelte';
   import { attachedBackendEntry } from '../../stores/attachedBackends.svelte';
-  import { computerHasSetting, hasComputerSettings } from '../../stores/settings.svelte';
+  import { hasComputerSettings } from '../../stores/settings.svelte';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { ticketPaneRecord } from '../../stores/ticketPanes.svelte';
   import { trackersOffOn, trackersOn } from '../../stores/trackers.svelte';
@@ -36,7 +36,6 @@
     if (record === null) return false;
     const backend = record.ticket.ref.backend;
     if (attachedBackendEntry(backend) === undefined) return false;
-    if (!computerHasSetting('issueTrackersEnabled', backend)) return false;
     if (backend !== HOME_BACKEND && !hasComputerSettings(backend)) return false;
     return !trackersOn(backend);
   });

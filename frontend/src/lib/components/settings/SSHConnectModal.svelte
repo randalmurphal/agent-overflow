@@ -31,7 +31,7 @@
   let copied = $state(false);
   let hostInput = $state<HTMLInputElement>();
   // The aliases in this computer's ~/.ssh/config, offered as one-click
-  // fills of the host field. A computer that predates them answers none.
+  // fills of the host field.
   let configHosts = $state.raw<readonly string[]>([]);
   let configHostsError = $state('');
   ListSSHConfigHosts().then(

@@ -26,11 +26,10 @@ import {
   type PortableSettingsApplied,
 } from './bindings';
 import { backendDisplayName, backendReachable, getAttachedBackends } from './attachedBackends.svelte';
-import { computerHasSetting, getSavedSettings, loadSettings, resyncSettings } from './settings.svelte';
+import { getSavedSettings, loadSettings, resyncSettings } from './settings.svelte';
 import { applyProviderStatusesSnapshot } from './providerStatus.svelte';
 import { noteBrowserFound } from './browserTools';
 import { addProjectLocal, getProject, getProjects, updateProjectLocal } from './projects.svelte';
-import type { Settings } from '../types/settings';
 import { isPortableSetting, portableSettingLabel } from './portableSettings';
 import { addToast } from './toast.svelte';
 import { errString } from '../utils/errors';
@@ -102,11 +101,11 @@ export function setupComputerName(backend: BackendKey): string {
 
 /**
  * How one copyable preference compares between the two computers: it would
- * change; it is the same; the destination's release lacks it; the source
- * withheld it (its value depends on something not copied); or this window
- * does not copy it (a newer source's key).
+ * change; it is the same; the source withheld it (its value depends on
+ * something not copied); or this window does not copy it (a newer source's
+ * key).
  */
-export type PreferenceRowStatus = 'change' | 'same' | 'older' | 'withheld' | 'unknown';
+export type PreferenceRowStatus = 'change' | 'same' | 'withheld' | 'unknown';
 
 export interface PreferenceRow {
   key: string;
@@ -130,8 +129,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * Reads the source's copyable preferences and the destination's current
- * settings and says, per preference, what a copy would change. A key the
- * destination's release lacks is a named skip, never written.
+ * settings and says, per preference, what a copy would change.
  */
 export async function previewPreferenceCopy(source: BackendKey, destination: BackendKey): Promise<PreferencePreview> {
   const exported = await withBackendTarget(source, () => ExportPortableSettings());
@@ -143,7 +141,6 @@ export async function previewPreferenceCopy(source: BackendKey, destination: Bac
   for (const [key, incoming] of Object.entries(exported.values ?? {})) {
     const row = { key, label: portableSettingLabel(key), incoming, current: saved[key] };
     if (!isPortableSetting(key)) rows.push({ key, label: key, status: 'unknown' });
-    else if (!computerHasSetting(key as keyof Settings, destination)) rows.push({ ...row, status: 'older' });
     else rows.push({ ...row, status: sameValue(saved[key], incoming) ? 'same' : 'change' });
   }
   for (const key of exported.withheld ?? []) rows.push({ key, label: portableSettingLabel(key), status: 'withheld' });

@@ -58,9 +58,8 @@
   import ProviderPromptSection from './ProviderPromptSection.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
-  import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import { applyProviderStatusesSnapshot } from '../../stores/providerStatus.svelte';
-  import { computerHasSetting, settingsComputerName } from '../../stores/settings.svelte';
+  import { settingsComputerName } from '../../stores/settings.svelte';
   import {
     providerFieldId,
     type SettingsFieldId,
@@ -81,7 +80,6 @@
   };
 
   let definition = $derived(getProviderDefinition(provider));
-  let supported = $derived(computerHasSetting(definition.settings.enabledKey, backend));
   // The enable flags and the binary path are host tier: they decide which
   // binaries THIS backend spawns (internal/settings/tier.go).
   let hostWritable = $derived(hostTierWritable());
@@ -143,14 +141,13 @@
 
   let reachable = $derived(backendReachable(backend));
   $effect(() => {
-    if (!supported || !reachable) return;
+    if (!reachable) return;
     void binaryPath;
     readStatus();
   });
 
   let initialBinaryPathSeen = false;
   $effect(() => {
-    if (!supported) return;
     void binaryPath;
     const isInitialMount = !initialBinaryPathSeen;
     initialBinaryPathSeen = true;
@@ -176,7 +173,7 @@
 
   // A fresh check whenever the page is shown with the grant.
   $effect(() => {
-    if (supported && admin) untrack(() => void checkProviderUpdates(backend));
+    if (admin) untrack(() => void checkProviderUpdates(backend));
   });
 
   // A finished update changes the installed version, and the pill re-reads
@@ -184,7 +181,6 @@
   let installedVersion = $derived(update?.installedVersion ?? '');
   let seenInstalledVersion = '';
   $effect(() => {
-    if (!supported) return;
     const version = installedVersion;
     if (version === '') return;
     const previous = seenInstalledVersion;
@@ -226,9 +222,6 @@
 </script>
 
 <div class="settings-sections">
-  {#if !supported}
-    <SettingsOlderComputer {backend} lacks={definition.label} />
-  {:else}
   <section data-testid="settings-provider-{provider}">
     <SettingsHeader
       title="Setup"
@@ -430,6 +423,5 @@
       <SettingsHeader title="Cross-session messaging" />
       <ClaudeCrossSessionEditor />
     </section>
-  {/if}
   {/if}
 </div>

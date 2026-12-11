@@ -10,7 +10,7 @@ import { getSessionImportBackend } from './sessionImport.svelte';
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
-import { methodNotFound } from '../../test/helpers/olderComputer';
+import { TransportError } from '../transport/wsClient';
 import { setPageGrantsFromBootstrap } from '../transport/scopes';
 import { getToasts, removeToast } from './toast.svelte';
 import { flushSync } from 'svelte';
@@ -882,7 +882,9 @@ describe('the unwired case', () => {
     // A backend without the method refuses it, and the store turns that into
     // visible state instead of an empty catalogue that looks like "nothing
     // to do".
-    const refusal = methodNotFound();
+    const refusal = new TransportError('method_not_found', 'This computer does not support this action.', {
+      dispatch: { refusal: 'unsupported' },
+    });
     setBindingMock('ListImportableSessions', async () => { throw refusal; });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     await loadImportCatalog();

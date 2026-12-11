@@ -57,43 +57,10 @@
     "kind": null
   },
   {
-    "name": "a later release's kind over an older release's text",
+    "name": "unmarked method_not_found is kept as sent",
     "code": "method_not_found",
     "message": "method not registered",
-    "dispatch": {
-      "refusal": "unforeseen"
-    },
-    "kind": "unsupported"
-  },
-  {
-    "name": "v0.0.14 to v0.0.19, a missing method",
-    "code": "method_not_found",
-    "message": "method not registered",
-    "kind": "unsupported"
-  },
-  {
-    "name": "v0.0.14 to v0.0.19, too many arguments",
-    "code": "bad_params",
-    "message": "too many parameters",
-    "kind": "unreadable"
-  },
-  {
-    "name": "v0.0.14 to v0.0.19, the argument count",
-    "code": "bad_params",
-    "message": "main.App.GitPush: expected 1 params, got 2",
-    "kind": "unreadable"
-  },
-  {
-    "name": "v0.0.14 to v0.0.19, a variadic count",
-    "code": "bad_params",
-    "message": "main.App.Remove: variadic expects at least 1 params, got 0",
-    "kind": "unreadable"
-  },
-  {
-    "name": "v0.0.14 to v0.0.19, an argument that did not decode",
-    "code": "bad_params",
-    "message": "bad parameter 2",
-    "kind": "unreadable"
+    "kind": null
   },
   {
     "name": "a method's own validation",

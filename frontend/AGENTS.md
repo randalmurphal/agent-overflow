@@ -60,22 +60,15 @@ through `stores/layoutMode.svelte.ts`.
 - Keep heavy transcript payloads lazy and bounded to the visible window.
 - Call generated bindings through `stores/bindings.ts`. Components do not
   subscribe directly to runtime events.
-- A paired computer may run an older release. A call it may lack, or whose
-  result it answers as `null`, is decided once in `stores/bindings.ts`
-  (`stores/olderComputer.ts`): an action goes through the method that release
-  has, a read of a feature it lacks answers empty. A settings key it lacks is
-  one its settings answer does not name (`computerHasSetting` in
-  `stores/settings.svelte.ts`): nothing writes that key there, and a page for
-  it shows `SettingsOlderComputer` instead of its editors. Device-tier
-  preference mirroring uses `SyncDeviceSettings`, which skips unknown or
-  invalid keys per computer instead of rejecting sibling keys. Tests answer as
-  v0.0.19 with `test/helpers/olderComputer.ts`. Any other call it lacks, or
-  whose arguments it cannot read, fails with a message that already says
-  which computer refused, what the page knows about the two versions, and
-  what to do ([RPC failures](../docs/architecture/transport.md#rpc-failures));
-  a surface shows that error as it is and never words the code itself. A
-  fallback that cannot do the action throws the refusal it was given, with
-  `withNote` for what the feature adds.
+- Incompatible protocol peers are gated at `hello` (`transport/protocol.ts`,
+  `WSClient.completeHandshake`) and only allow bridge methods. Compatible
+  peers share the current protocol and do not use per-method `method_not_found`
+  fallbacks or per-key feature probes. Device-tier preference mirroring uses
+  `SyncDeviceSettings`, which skips unknown or invalid keys per computer
+  instead of rejecting sibling keys. Any refused call fails with a message
+  that already says which computer refused, what the page knows about the two
+  versions, and what to do ([RPC failures](../docs/architecture/transport.md#rpc-failures));
+  a surface shows that error as it is and never words the code itself.
 
 ## Compact layout
 

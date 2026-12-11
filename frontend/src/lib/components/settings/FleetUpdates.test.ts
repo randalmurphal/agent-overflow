@@ -17,7 +17,6 @@ import { HOME_BACKEND } from '../../transport/backendKey';
 import { initServiceUpdates, loadMachineUpdate, type ServiceUpdateStatus } from '../../stores/serviceUpdate.svelte';
 import { UNREACHABLE_SETTLE_MS } from '../../stores/transportStatus.svelte';
 import { backendOfflineLabel } from '../../stores/attachedBackends.svelte';
-import { methodNotFound } from '../../../test/helpers/olderComputer';
 import { hasPendingUpdate, getUpdateState } from '../../stores/updates.svelte';
 import { machineUpdateOffer } from '../../stores/serviceUpdate.svelte';
 import { setApkOffer, setApkUpdateDriver, type ApkUpdateActions } from '../../stores/apkUpdate.svelte';
@@ -217,8 +216,7 @@ describe('muted computers', () => {
     expect(row.getAttribute('data-reason')).toBe('checking');
     expect(row.textContent).toContain('Checking…');
     expect(row.textContent).not.toContain('unavailable');
-    // A version older than updates over the wire refuses the read by name.
-    setBindingMock('GetServiceUpdateStatus', async () => { throw methodNotFound(); });
+    setBindingMock('GetServiceUpdateStatus', async () => status({ remoteUpdatable: false }));
     await loadMachineUpdate('laptop');
     await waitFor(() => expect(row.getAttribute('data-reason')).toBe('unavailable'));
     expect(row.textContent).toContain('Remote updates unavailable');

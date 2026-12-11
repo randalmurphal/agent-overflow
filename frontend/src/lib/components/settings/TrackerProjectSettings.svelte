@@ -42,9 +42,8 @@
   import { acquireTrackerConnections, refreshTrackerConnections, trackerConnectionsOf, trackerReadGate } from '../../stores/trackerConnections.svelte';
   import { acquireTrackerSetup, editTrackerSetup, refreshTrackerSetup, trackerSetupOf } from '../../stores/trackerSetup.svelte';
   import { asSentence, userFacingError } from '../../utils/userFacingError';
-  import { computerHasSetting, settingsComputerName } from '../../stores/settings.svelte';
+  import { settingsComputerName } from '../../stores/settings.svelte';
   import { trackersOffOn, trackersOn } from '../../stores/trackers.svelte';
-  import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import TrackerProjectSelect, { computerProjects } from './TrackerProjectSelect.svelte';
   import type { SettingsFieldId } from './fields';
   import { settingsComputer } from './settingsComputer';
@@ -87,7 +86,6 @@
 
   const { backend, scopeGrant } = settingsComputer();
 
-  let hasTrackerSetting = $derived(computerHasSetting('issueTrackersEnabled', backend));
   let trackersEnabled = $derived(trackersOn(backend));
   $effect(() => {
     if (!trackersEnabled) return;
@@ -159,9 +157,7 @@
 </script>
 
 <div class="settings-sections flex flex-col gap-4" data-testid="settings-tracker-{page}">
-  {#if !hasTrackerSetting || gate === 'older'}
-    <SettingsOlderComputer {backend} lacks="issue trackers" />
-  {:else if !trackersEnabled}
+  {#if !trackersEnabled}
     <p class="text-[0.75rem] text-fg-muted" data-testid="settings-tracker-{page}-disabled">
       {trackersOffOn(backend)}
     </p>

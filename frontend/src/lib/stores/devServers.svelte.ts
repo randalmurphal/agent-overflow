@@ -44,7 +44,7 @@ import {
   threadActsHere,
   threadMachine,
 } from './attachedBackends.svelte';
-import { isMethodUnavailableError, onBackendHelloChange } from './transportStatus.svelte';
+import { onBackendHelloChange } from './transportStatus.svelte';
 import {
   attachedBackends as registryBackends,
   backendKeyForOrigin,
@@ -381,7 +381,7 @@ export async function loadDevServers(key: BackendKey): Promise<void> {
     patch(key, framesSeen(key) === seen ? { ...listChanges(list), loading: false } : { loading: false });
   } catch (err) {
     patch(key, { loading: false });
-    if (isScopeRefusal(err) || isMethodUnavailableError(err)) return;
+    if (isScopeRefusal(err)) return;
     patch(key, { loadError: userFacingError(err, 'Could not read the dev servers.') });
   }
 }

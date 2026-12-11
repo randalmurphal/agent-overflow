@@ -27,9 +27,8 @@
   let unchanged = $derived(preview?.rows.filter((row) => row.status === 'same').length ?? 0);
   let count = $derived(changes.filter((row) => chosen.has(row.key)).length);
 
-  function skipText(status: string, destinationName: string): string {
+  function skipText(status: string): string {
     switch (status) {
-      case 'older': return `${destinationName} runs an older version without it`;
       case 'withheld': return 'it uses custom text, which is not copied';
       default: return 'this window does not copy it';
     }
@@ -131,7 +130,7 @@
     {#if skipped.length}
       <ul class="mt-2 flex flex-col gap-0.5 text-xs text-fg-muted" aria-label="Preferences not copied">
         {#each skipped as row (row.key)}
-          <li data-testid="setup-preference-skip" data-key={row.key}>{row.label}: {skipText(row.status, toName)}</li>
+          <li data-testid="setup-preference-skip" data-key={row.key}>{row.label}: {skipText(row.status)}</li>
         {/each}
       </ul>
     {/if}

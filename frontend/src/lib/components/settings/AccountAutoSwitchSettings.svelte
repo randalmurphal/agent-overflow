@@ -5,8 +5,7 @@
   // only the continue toggle.
 
   import { settingsComputer } from './settingsComputer';
-  const { backend, getSettings, updateSetting } = settingsComputer();
-  import { computerHasSetting } from '../../stores/settings.svelte';
+  const { getSettings, updateSetting } = settingsComputer();
   import type { AccountAutoSwitchStrategy } from '../../types/settings';
   import { clampToRange, settingRange } from '../../utils/settingRange';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
@@ -27,7 +26,6 @@
   let settings = $derived(getSettings());
   let threshold = $derived(settings.accountAutoSwitchThreshold);
   let weeklyThreshold = $derived(settings.accountAutoSwitchWeeklyThreshold);
-  let hasWeeklyThreshold = $derived(computerHasSetting('accountAutoSwitchWeeklyThreshold', backend));
 
   // An entry that clamps back to the stored value writes nothing, so the
   // field is repainted by hand.
@@ -93,29 +91,27 @@
       </span>
     </SettingsField>
 
-    {#if hasWeeklyThreshold}
-      <SettingsField
-        id={providerFieldId(provider, 'auto-switch-weekly-threshold')}
-        label="Switch at (weekly limit)"
-        hint="Leave an account once a weekly limit that applies to a running model reaches this. Set to 100% to wait until it is exhausted."
-        htmlFor="{provider}-auto-switch-weekly-threshold"
-      >
-        <span class="flex items-center gap-1.5 whitespace-nowrap text-[0.6875rem] text-fg-muted">
-          <input
-            id="{provider}-auto-switch-weekly-threshold"
-            type="number"
-            data-testid="settings-auto-switch-weekly-threshold"
-            min={WEEKLY_THRESHOLD_RANGE[0]}
-            max={WEEKLY_THRESHOLD_RANGE[1]}
-            step="1"
-            value={weeklyThreshold}
-            onchange={(e) => commitThreshold(e.currentTarget as HTMLInputElement, 'accountAutoSwitchWeeklyThreshold', weeklyThreshold, WEEKLY_THRESHOLD_RANGE)}
-            class={NUMBER_CLASS}
-          />
-          %
-        </span>
-      </SettingsField>
-    {/if}
+    <SettingsField
+      id={providerFieldId(provider, 'auto-switch-weekly-threshold')}
+      label="Switch at (weekly limit)"
+      hint="Leave an account once a weekly limit that applies to a running model reaches this. Set to 100% to wait until it is exhausted."
+      htmlFor="{provider}-auto-switch-weekly-threshold"
+    >
+      <span class="flex items-center gap-1.5 whitespace-nowrap text-[0.6875rem] text-fg-muted">
+        <input
+          id="{provider}-auto-switch-weekly-threshold"
+          type="number"
+          data-testid="settings-auto-switch-weekly-threshold"
+          min={WEEKLY_THRESHOLD_RANGE[0]}
+          max={WEEKLY_THRESHOLD_RANGE[1]}
+          step="1"
+          value={weeklyThreshold}
+          onchange={(e) => commitThreshold(e.currentTarget as HTMLInputElement, 'accountAutoSwitchWeeklyThreshold', weeklyThreshold, WEEKLY_THRESHOLD_RANGE)}
+          class={NUMBER_CLASS}
+        />
+        %
+      </span>
+    </SettingsField>
   {/if}
 
   <SettingsField

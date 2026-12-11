@@ -31,10 +31,8 @@ import { setCarriedSessionScopes } from '../transport/scopes';
 import { setSelectedBackend } from './selectedBackend.svelte';
 import type { TransportHello } from '../transport/wsClient';
 import type { Project } from '../types/models';
-import type { Settings } from '../types/settings';
 import { stageBackend } from '../../test/helpers/backends';
 import { makeSettings } from '../../test/helpers/settings';
-import { methodNotFound, settingsAsV0019 } from '../../test/helpers/olderComputer';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 
 type Call = { method: string; backend: BackendKey; args: unknown[] };
@@ -113,67 +111,23 @@ describe('copying preferences', () => {
     expect(applied[0].args[0]).toEqual({ accountAutoSwitchThreshold: 70, claudeOwnMemoryOff: 'never' });
   });
 
-  it('names a key the destination\'s release lacks and never writes it there', async () => {
-    setBindingMock('GetSettings', async () => {
-      record('GetSettings', []);
-      return settingsAsV0019({ accountAutoSwitchThreshold: 95 } as Partial<Settings>);
-    });
-    const preview = await previewPreferenceCopy('gpu', 'laptop');
-    expect(preview.rows.find((row) => row.key === 'claudeOwnMemoryOff')?.status).toBe('older');
-    await applyPreferenceCopy(preview, new Set(preview.rows.map((row) => row.key)));
-    expect(callsOf('ApplyPortableSettings')[0].args[0]).not.toHaveProperty('claudeOwnMemoryOff');
-  });
-
-  it('writes through the ordinary settings write on a destination without the copy method', async () => {
-    setBindingMock('ApplyPortableSettings', async () => { throw methodNotFound(); });
-    setBindingMock('UpdateSettings', async (patch: unknown) => {
-      record('UpdateSettings', [patch]);
-      return makeSettings(patch as Partial<Settings>);
-    });
-    const preview = await previewPreferenceCopy('gpu', 'laptop');
-    const result = await applyPreferenceCopy(preview, new Set(preview.rows.map((row) => row.key)));
-    expect(callsOf('UpdateSettings').map((c) => [c.backend, c.args[0]])).toEqual([
-      ['laptop', { accountAutoSwitchThreshold: 70, claudeOwnMemoryOff: 'never' }],
-    ]);
-    expect(result.applied).toEqual(['accountAutoSwitchThreshold', 'claudeOwnMemoryOff']);
-  });
-
   it('copies only the preferences left ticked', async () => {
     const preview = await previewPreferenceCopy('gpu', 'laptop');
     await applyPreferenceCopy(preview, new Set(['claudeOwnMemoryOff']));
     expect(callsOf('ApplyPortableSettings')[0].args[0]).toEqual({ claudeOwnMemoryOff: 'never' });
   });
 
-  // An older destination has no allowlist of its own; this window's is the
-  // only one between a source and that computer's settings.
-  it('refuses a key outside the allowlist on a destination without the copy method', async () => {
+  it('excludes keys outside the portable allowlist from the copy', async () => {
     setBindingMock('ExportPortableSettings', async () => {
       record('ExportPortableSettings', []);
       return { values: { accountAutoSwitchThreshold: 70, accountAutoContinue: true }, withheld: [] };
     });
-    setBindingMock('ApplyPortableSettings', async () => { throw methodNotFound(); });
-    const update = setBindingMock('UpdateSettings', async (patch: unknown) => makeSettings(patch as Partial<Settings>));
     const preview = await previewPreferenceCopy('gpu', 'laptop');
     expect(preview.rows.find((row) => row.key === 'accountAutoContinue')?.status).toBe('unknown');
     // Even a preview that kept it ticked never sends it.
     const smuggled = { ...preview, rows: preview.rows.map((row) => ({ ...row, status: 'change' as const })) };
     await applyPreferenceCopy(smuggled, new Set(['accountAutoSwitchThreshold', 'accountAutoContinue']));
-    expect(update.mock.calls.map((call) => call[0])).toEqual([{ accountAutoSwitchThreshold: 70 }]);
-  });
-
-  it('refuses the whole copy in the older-destination fallback when a key is outside the allowlist', async () => {
-    const { ApplyPortableSettings } = await import('./bindings');
-    setBindingMock('ApplyPortableSettings', async () => { throw methodNotFound(); });
-    const update = setBindingMock('UpdateSettings', async () => makeSettings());
-    await expect(ApplyPortableSettings({ accountAutoSwitchThreshold: 70, accountAutoContinue: true }))
-      .rejects.toThrow(/cannot be copied: accountAutoContinue/);
-    expect(update).not.toHaveBeenCalled();
-  });
-
-  it('refuses on a source without the export rather than reading its whole settings', async () => {
-    setBindingMock('ExportPortableSettings', async () => { throw methodNotFound(); });
-    await expect(previewPreferenceCopy('gpu', 'laptop')).rejects.toThrow(/copy its preferences/);
-    expect(callsOf('GetSettings')).toEqual([]);
+    expect(callsOf('ApplyPortableSettings')[0].args[0]).toEqual({ accountAutoSwitchThreshold: 70 });
   });
 });
 
@@ -240,13 +194,13 @@ describe('cloning projects', () => {
     expect(getToasts()).toEqual([]);
   });
 
-  it('ends the run when the destination refuses a call as a whole, as an older one does', async () => {
-    setBindingMock('CloneProjects', async () => { throw methodNotFound(); });
+  it('ends the run when the destination refuses a call as a whole', async () => {
+    setBindingMock('CloneProjects', async () => { throw new Error('clone failed on destination'); });
     startSetupClone('laptop', '/home/me/repos', false, setupProjects('gpu', 'laptop'));
     await vi.waitFor(() => expect(setupCloneRun('laptop')?.running).toBe(false));
     const [row] = setupCloneRun('laptop')?.results ?? [];
     expect(row.status).toBe('failed');
-    expect(row.message).toMatch(/clone projects/);
+    expect(row.message).toMatch(/clone failed on destination/i);
   });
 });
 

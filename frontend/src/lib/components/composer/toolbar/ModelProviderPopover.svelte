@@ -33,7 +33,7 @@
   } from '../../../stores/providerModels.svelte';
   import { providerBinaryInstalled } from '../../../stores/providerStatus.svelte';
   import ProviderIcon from '../../shared/ProviderIcon.svelte';
-  import { computerHasSetting, getSettings } from '../../../stores/settings.svelte';
+  import { getSettings } from '../../../stores/settings.svelte';
   import { addErrorToast, addToast } from '../../../stores/toast.svelte';
   import { errString } from '../../../utils/errors';
   import { formatTokens } from '../../../utils/format';
@@ -217,8 +217,6 @@
   function showProviderSubmenu(provider: ProviderID): boolean {
     if (activeProvider === provider) return true;
     if (isLocked) return false;
-    const def = getProviderDefinition(provider);
-    if (!computerHasSetting(def.settings.enabledKey, backend)) return false;
     if (!providerIsEnabled(settings, provider)) return false;
     if (!providerBinaryInstalled(provider, backend)) return false;
     return true;

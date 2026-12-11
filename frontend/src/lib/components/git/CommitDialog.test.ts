@@ -1,5 +1,4 @@
 import { describe, expect, it, vi } from 'vitest';
-import { methodNotFound } from '../../../test/helpers/olderComputer';
 import { render, fireEvent, waitFor, within } from '@testing-library/svelte';
 import CommitDialog from './CommitDialog.svelte';
 import { setBindingMock, setReviewDiffMock } from '../../../test/mocks/bindings-app';
@@ -10,8 +9,7 @@ import { COMMIT_ANSWER_LOST, COMMIT_OUTCOME_UNKNOWN } from './commitDialogState.
 import { buildPane, makeThread } from '../../../test/helpers/chat';
 
 // Partial mock: only the snapshot is pinned. A whole-module factory would
-// have to re-declare every export, so any new one silently becomes undefined
-// here (isMethodUnavailableError did exactly that).
+// have to re-declare every export, so any new one silently becomes undefined.
 vi.mock('../../stores/transportStatus.svelte', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../stores/transportStatus.svelte')>()),
   getTransportStatus: () => ({ status: 'connected', nextAttemptAt: null }),
@@ -253,11 +251,14 @@ describe('<CommitDialog> — file selection', () => {
   });
 
   it('shows the refusal of a computer whose build has no file list as the transport words it', async () => {
+    const refused = new TransportError('method_not_found', 'This computer does not support this action.', {
+      dispatch: { refusal: 'unsupported' },
+    });
     const m = await mount(() => {
-      throw methodNotFound();
+      throw refused;
     });
     const alert = await m.findByTestId('commit-dialog-list-error');
-    expect(alert.textContent).toBe(methodNotFound().message);
+    expect(alert.textContent).toBe(refused.message);
     expect(alert.textContent).toContain('does not support this action.');
     await m.setSubject('Nothing listed');
     expect(m.commitButton().disabled).toBe(true);

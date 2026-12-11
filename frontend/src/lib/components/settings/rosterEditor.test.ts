@@ -139,7 +139,7 @@ class Store {
 /** An editor over `store`, whose checks and starting roster the test holds when asked. */
 function harness(saved: RosterSaved) {
   const store = new Store(saved);
-  const held = { checks: [] as Deferred<ProfileCheck[]>[], seeds: [] as Deferred<Roster | null>[], holdCheck: false };
+  const held = { checks: [] as Deferred<ProfileCheck[]>[], seeds: [] as Deferred<Roster>[], holdCheck: false };
   const failures: unknown[] = [];
   const editor = new RosterEditor({
     saved: () => store.shown(),
@@ -152,11 +152,10 @@ function harness(saved: RosterSaved) {
     },
     checkFailure: (err) => `could not check: ${(err as Error).message}`,
     seeds: () => {
-      const seeds = deferred<Roster | null>();
+      const seeds = deferred<Roster>();
       held.seeds.push(seeds);
       return seeds.promise;
     },
-    noSeeds: () => 'no starting roster',
     seedsFailed: (err) => failures.push(err),
     write: (patch) => store.write(patch),
   });

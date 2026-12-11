@@ -14,8 +14,7 @@
   // (rosterEditor.svelte.ts), which orders them.
   import { onMount, untrack } from 'svelte';
   import { settingsComputer } from './settingsComputer';
-  import { computerHasSetting, olderComputerNote, settingsComputerName } from '../../stores/settings.svelte';
-  import SettingsOlderComputer from './SettingsOlderComputer.svelte';
+  import { settingsComputerName } from '../../stores/settings.svelte';
   import SettingsField from './SettingsField.svelte';
   import SettingsHeader from './SettingsHeader.svelte';
   import {
@@ -41,8 +40,6 @@
 
   const { backend, getSettings, updateSetting, updateSettingsPatch, call } = settingsComputer();
   let settings = $derived(getSettings());
-  const KEYS = ['agentProfiles', 'agentNotes', 'subThreadLevels'] as const;
-  let older = $derived(!KEYS.every((key) => computerHasSetting(key, backend)));
 
   const PROVIDERS: { value: AgentProfile['provider']; label: string }[] = [
     { value: '', label: 'Inherit' },
@@ -72,29 +69,8 @@
   ];
   const LEVELS = [1, 2, 3, 4];
 
-  /**
-   * What this computer makes of each profile, with a problem on each
-   * family it cannot run because it predates model families: one with no
-   * check of its own (CheckAgentProfiles answers null), or one whose check
-   * finds the family missing and that has no AgentRosterSeeds. Such a
-   * computer reads a family as an exact model ID it does not offer. Which
-   * models are families is read from this window's own computer, which
-   * owns the version rules; a profile the computer runs as written is left
-   * alone. Throws when a lookup the answer needs fails or has no answer.
-   */
   async function profileChecks(list: AgentProfile[]): Promise<ProfileCheck[]> {
-    const there = (await call(() => CheckAgentProfiles(list))) as ProfileCheck[] | null;
-    if (there !== null && !there.some((result) => result?.missing)) return there;
-    if (there !== null && (await call(() => AgentRosterSeeds())) !== null) return there;
-    const families = (await CheckAgentProfiles(list)) as ProfileCheck[] | null;
-    if (families === null) throw new Error("this window's computer cannot tell which models are families.");
-    const lacks = olderComputerNote(backend, 'model families');
-    return list.map((_, index) => {
-      const result = there?.[index] ?? {};
-      if (!families[index]?.family) return result;
-      if (there === null) return { ...result, problem: lacks };
-      return result.missing ? { ...result, problem: `${lacks} ${result.missing}` } : result;
-    });
+    return (await call(() => CheckAgentProfiles(list))) as ProfileCheck[];
   }
 
   const editor = new RosterEditor({
@@ -104,8 +80,7 @@
       const reason = errString(err);
       return `Could not check the profiles against ${settingsComputerName(backend) || 'this computer'}: ${reason} A change to them is not saved until the check answers.`;
     },
-    seeds: async () => (await call(() => AgentRosterSeeds())) as Roster | null,
-    noSeeds: () => olderComputerNote(backend, 'starting roster of its own to restore'),
+    seeds: async () => (await call(() => AgentRosterSeeds())) as Roster,
     seedsFailed: (err) => addErrorToast('Could not read the starting roster', err),
     write: (patch) => updateSettingsPatch(patch),
   });
@@ -132,7 +107,7 @@
   }
 
   onMount(() => {
-    if (!older) editor.mount();
+    editor.mount();
     return () => editor.close();
   });
 </script>
@@ -158,11 +133,6 @@
 {/snippet}
 
 <div class="settings-sections" data-testid="settings-agent-profiles">
-  {#if older}
-  <section>
-    <SettingsOlderComputer {backend} lacks="agent profiles" />
-  </section>
-  {:else}
   <section>
     <div class="flex flex-col gap-1">
       <SettingsField
@@ -432,5 +402,4 @@
       {/if}
     </div>
   </section>
-  {/if}
 </div>

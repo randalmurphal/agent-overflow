@@ -23,7 +23,6 @@ import { wailsEventOn } from './wailsEvents';
 import { isScopeRefusal } from '../transport/scopeRefusal';
 import { isPassiveConnectionFailure } from '../transport/passiveReadFailure';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
-import { isMethodUnavailableError } from './transportStatus.svelte';
 import { userFacingError } from '../utils/userFacingError';
 import { hasPendingServiceUpdate } from './serviceUpdate.svelte';
 import { createStore } from '../utils/store.svelte';
@@ -277,17 +276,12 @@ async function check(background: boolean): Promise<void> {
     }
   } catch (err) {
     if (stale()) return;
-    if (isScopeRefusal(err) || isMethodUnavailableError(err)) {
+    if (isScopeRefusal(err)) {
       // A remote session. The updater RPCs carry `//ao:scope host`, which no
       // session may be granted, so the transport refuses them with
       // `scope_required` naming `host`. That is not a failure worth alarming
       // the user about; it is this session telling us in-app updates aren't
       // reachable from here, which is exactly what the unsupported copy says.
-      //
-      // `method_not_found` is still accepted beside it: a backend older than
-      // this bundle refused the same call by NAME, and a tab that outlived an
-      // update must not start reporting an error where it used to say
-      // "unsupported".
       markUnsupported();
       return;
     }
@@ -493,7 +487,7 @@ export async function resyncUpdaterAfterGap(): Promise<void> {
       }
     }
   } catch (err) {
-    if (isScopeRefusal(err) || isMethodUnavailableError(err) || isPassiveConnectionFailure(err)) return;
+    if (isScopeRefusal(err) || isPassiveConnectionFailure(err)) return;
     console.warn('updates: resync updater status after gap failed:', err);
   }
 }

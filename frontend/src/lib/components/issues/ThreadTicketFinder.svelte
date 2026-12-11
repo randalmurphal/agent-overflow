@@ -40,7 +40,6 @@
   $effect(() => {
     if (gate === 'waiting' || gate === 'open' && sources.length > 0) return;
     if (gate === 'failed') addErrorToast(`${computerName()} could not list its tracker connections: ${userFacingError(view.error)}`, view.error);
-    else if (gate === 'older') addToast('error', `${computerName()} runs a release without Issues, so its threads cannot be linked to tickets.`);
     else if (gate === 'refused') addToast('error', `${computerName()} does not let this device read its tickets.`);
     else addToast('error', `${computerName()} has no ${trackerKindName('jira')} or ${trackerKindName('linear')} connection turned on. Add one in Settings > Issues > Connections.`);
     closeThreadTicketFinder();

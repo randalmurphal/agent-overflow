@@ -8,7 +8,6 @@ import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TransportError, transportErrorFromFrame, type TransportHello } from '../transport/wsClient';
 import {
-  FORWARDED_ADVICE,
   UNREADABLE_SENTENCE,
   UNSUPPORTED_SENTENCE,
   installDispatchRefusalWording,
@@ -131,38 +130,17 @@ describe('a refused call as every surface reads it', () => {
     setDispatchRefusalDiagnosticsSink(null);
   });
 
+  const unsupportedMark = { refusal: 'unsupported' } as const;
+  const unreadableMark = { refusal: 'unreadable', method: 'GitPush', problem: 'expected 1 arguments, got 2' } as const;
+
   it('names the paired computer and the side to update, through every reader of the error', () => {
     stageBackend({ id: 'studio', name: 'Studio' }).setHello(hello('0.0.1'));
-    const err = new TransportError('method_not_found', 'method not registered', { backend: 'studio' });
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { backend: 'studio', dispatch: unsupportedMark });
     const sentence = `Studio does not support this action. Studio runs Agent Overflow 0.0.1, older than this page (${PAGE_VERSION}). Update Agent Overflow on Studio.`;
     expect(err.message).toBe(sentence);
     expect(userFacingError(err)).toBe(sentence);
     expect(errString(err)).toBe(sentence);
-    expect(`Failed to delete: ${err.message}`).not.toContain('method not registered');
-    // v0.0.19's frame for a method it does not have.
     expect(err.dispatchRefusal).toBe('unsupported');
-    expect(err.cause).toBe('method not registered');
-  });
-
-  it('words arguments the computer could not read, from a computer that still sends the old text', () => {
-    stageBackend({ id: 'studio', name: 'Studio' }).setHello(hello('0.0.1'));
-    const err = new TransportError('bad_params', 'main.App.GitPush: expected 1 params, got 2', { backend: 'studio' });
-    expect(userFacingError(err)).toBe(`Studio could not read this request. Studio runs Agent Overflow 0.0.1, older than this page (${PAGE_VERSION}). Update Agent Overflow on Studio.`);
-    expect(err.cause).toBe('main.App.GitPush: expected 1 params, got 2');
-  });
-
-  // The real frames of the releases named, as their dispatchers sent them
-  // before any method ran (internal/transport/dispatcher.go at each tag).
-  it.each<[string, string, Record<string, unknown>]>([
-    ['v0.0.17 refusing ListPRCommits\' revision, with detail', 'bad parameter 2',
-      { detail: { ref: 'ref-1', method: 'ListPRCommits', at: 1, chain: ['json: cannot unmarshal object into Go value of type string'] } }],
-    ['v0.0.15 refusing a page of history', 'bad parameter 3', {}],
-  ])('words %s as the refusal it is', (_case, message, fields) => {
-    stageBackend({ id: 'studio', name: 'Studio' }).setHello(hello('0.0.1'));
-    const err = new TransportError('bad_params', message, { ...fields, backend: 'studio' });
-    expect(userFacingError(err)).toBe(`Studio could not read this request. Studio runs Agent Overflow 0.0.1, older than this page (${PAGE_VERSION}). Update Agent Overflow on Studio.`);
-    expect(err.dispatchRefusal).toBe('unreadable');
-    expect(err.cause).toBe(message);
   });
 
   it('words this release\'s marked refusal and puts what did not fit in Details', () => {
@@ -202,24 +180,8 @@ describe('a refused call as every surface reads it', () => {
     expect(userFacingError(bare)).toBe('Choose at least one project for the assistant, or all projects.');
     // A current computer forwarding a refusal sends its own code.
     const forwarded = new TransportError('remote_unsupported', 'Could not read the log of "build" on Nexus: That computer does not support this action.', { detail });
+    expect(forwarded.forwardedRefusal).toBe(true);
     expect(userFacingError(forwarded)).toBe(forwarded.message);
-  });
-
-  // v0.0.16's Desk read Nexus' log for this page and Nexus lacked the
-  // method: Desk ran its own method and passed the refusal on, with no
-  // detail, under Nexus' code.
-  it('keeps an older computer\'s forwarded refusal as it said it, with the advice its release could not give', () => {
-    const message = 'Could not read the log of "build" on Nexus: The destination could not complete the request. Its reported error: method not registered. If it is running an older AO build, update it for detailed command errors.';
-    const err = new TransportError('method_not_found', message);
-    expect(err.dispatchRefusal).toBeUndefined();
-    expect(err.message).toBe(`${message} ${FORWARDED_ADVICE}`);
-    expect(userFacingError(err)).toBe(`${message} ${FORWARDED_ADVICE}`);
-    expect(err.cause).toBe(message);
-    const arguments_ = new TransportError('bad_params', message.replace('method not registered', 'main.App.RemoteCommandReadLog: expected 3 params, got 4'));
-    expect(arguments_.forwardedRefusal).toBe(true);
-    const other = new TransportError('method_not_found', message.replace('method not registered', 'not a git repository'));
-    expect(userFacingError(other)).not.toContain(FORWARDED_ADVICE);
-    expect(other.forwardedRefusal).toBe(false);
   });
 
   // Stop All holds one rejection while others settle; by the time its
@@ -228,7 +190,7 @@ describe('a refused call as every surface reads it', () => {
   it('says what the computer was when it refused, not what it is when read', () => {
     const studio = stageBackend({ id: 'studio', name: 'Studio' });
     studio.setHello(hello('0.0.1'));
-    const refused = new TransportError('method_not_found', 'method not registered', { backend: 'studio' });
+    const refused = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { backend: 'studio', dispatch: unsupportedMark });
     studio.setHello(hello(PAGE_VERSION));
     resetStagedBackends();
     expect(refused.message).toBe(`Studio does not support this action. Studio runs Agent Overflow 0.0.1, older than this page (${PAGE_VERSION}). Update Agent Overflow on Studio.`);
@@ -236,13 +198,13 @@ describe('a refused call as every surface reads it', () => {
 
   it('shows a computer name holding a colon whole', () => {
     stageBackend({ id: 'lab', name: 'Lab: GPU box' }).setHello(hello('0.0.1'));
-    const err = new TransportError('method_not_found', 'method not registered', { backend: 'lab' });
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { backend: 'lab', dispatch: unsupportedMark });
     expect(userFacingError(err)).toBe(`Lab: GPU box does not support this action. Lab: GPU box runs Agent Overflow 0.0.1, older than this page (${PAGE_VERSION}). Update Agent Overflow on Lab: GPU box.`);
   });
 
   it('tells a page its own computer was updated under it to reload', () => {
     __setTransportHelloForTest(hello('999.0.0'));
-    const err = new TransportError('method_not_found', 'method not registered');
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { dispatch: unsupportedMark });
     expect(err.message).toBe(`Desk does not support this action. Desk now runs Agent Overflow 999.0.0, newer than this page (${PAGE_VERSION}). Reload the page.`);
   });
 
@@ -250,7 +212,7 @@ describe('a refused call as every surface reads it', () => {
     window.history.replaceState(null, '', '/?host=webview');
     __resetPageHostForTest();
     __setTransportHelloForTest(hello('999.0.0'));
-    const err = new TransportError('method_not_found', 'method not registered');
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { dispatch: unsupportedMark });
     expect(err.message).toBe(`Desk does not support this action. Desk now runs Agent Overflow 999.0.0, newer than this window (${PAGE_VERSION}). Reload the window.`);
   });
 
@@ -258,7 +220,7 @@ describe('a refused call as every surface reads it', () => {
     window.history.replaceState(null, '', '/?mode=frontend');
     __resetRunModeForTest();
     __setTransportHelloForTest(hello('999.0.0'));
-    const err = new TransportError('method_not_found', 'method not registered');
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { dispatch: unsupportedMark });
     expect(err.message).toBe(`Desk does not support this action. Desk runs Agent Overflow 999.0.0, newer than this page (${PAGE_VERSION}). Update Agent Overflow on this computer.`);
   });
 
@@ -266,7 +228,7 @@ describe('a refused call as every surface reads it', () => {
     setHomeEndpoint('https://desk.example:4443');
     __setTransportHelloForTest(hello('999.0.0'));
     const what = `Desk does not support this action. Desk runs Agent Overflow 999.0.0, newer than this page (${PAGE_VERSION}).`;
-    const read = () => new TransportError('method_not_found', 'method not registered').message;
+    const read = () => new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { dispatch: unsupportedMark }).message;
     expect(read()).toBe(`${what} Install a newer version of the Agent Overflow app on this device.`);
     noteBundleDownloading('999.0.0');
     expect(read()).toBe(`${what} Agent Overflow 999.0.0 is downloading. When the app says it is ready, close and reopen it.`);
@@ -284,25 +246,25 @@ describe('a refused call as every surface reads it', () => {
     expect(read()).toBe(`${what} Close and reopen the app to load 999.0.0.`);
   });
 
-  it('keeps the code and the wire text for Details and a copied report', () => {
-    const err = new TransportError('method_not_found', 'method not registered');
-    const report = errorReport(err, { context: 'Failed to delete' });
-    expect(report.code).toBe('method_not_found');
+  it('keeps the code and diagnostic for Details and a copied report', () => {
+    const err = new TransportError('bad_params', UNREADABLE_SENTENCE, { dispatch: unreadableMark });
+    const report = errorReport(err, { context: 'Failed to push' });
+    expect(report.code).toBe('bad_params');
     expect(report.reason).toBe(err.message);
-    expect(report.chain).toEqual([err.message, 'method not registered']);
+    expect(report.chain).toEqual([err.message, 'GitPush: expected 1 arguments, got 2']);
     const text = errorReportText(report);
-    expect(text).toContain('- code: method_not_found');
-    expect(text).toContain('2. method not registered');
+    expect(text).toContain('- code: bad_params');
+    expect(text).toContain('2. GitPush: expected 1 arguments, got 2');
   });
 
   it('says the nameless sentences when no wording is installed', () => {
     installDispatchRefusalWording(null);
-    expect(new TransportError('method_not_found', 'method not registered', { backend: 'studio' }).message).toBe(UNSUPPORTED_SENTENCE);
-    expect(new TransportError('bad_params', 'main.App.GitPush: expected 1 params, got 2').message).toBe(UNREADABLE_SENTENCE);
+    expect(new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { backend: 'studio', dispatch: unsupportedMark }).message).toBe(UNSUPPORTED_SENTENCE);
+    expect(new TransportError('bad_params', UNREADABLE_SENTENCE, { dispatch: unreadableMark }).message).toBe(UNREADABLE_SENTENCE);
   });
 
   it('says the nameless sentence for a computer that has detached', () => {
-    const err = new TransportError('method_not_found', 'method not registered', { backend: 'gone' });
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { backend: 'gone', dispatch: unsupportedMark });
     expect(err.message).toBe(UNSUPPORTED_SENTENCE);
   });
 
@@ -310,7 +272,7 @@ describe('a refused call as every surface reads it', () => {
     const sink = vi.fn();
     setDispatchRefusalDiagnosticsSink(sink);
     installDispatchRefusalWording({ capture: () => { throw new Error('no names'); }, word: () => { throw new Error('no words'); } });
-    const err = new TransportError('method_not_found', 'method not registered');
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { dispatch: unsupportedMark });
     expect(err.message).toBe(UNSUPPORTED_SENTENCE);
     expect(sink).toHaveBeenCalledWith('transport: dispatch refusal wording failed', 'no names');
   });
@@ -318,7 +280,7 @@ describe('a refused call as every surface reads it', () => {
   it('words a refusal only when its message is read, once', () => {
     const word = vi.fn(() => 'worded');
     installDispatchRefusalWording({ capture: (backend) => ({ backend, name: 'Desk', version: '' }), word });
-    const err = new TransportError('method_not_found', 'method not registered');
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { dispatch: unsupportedMark });
     expect(word).not.toHaveBeenCalled();
     expect(err.message).toBe('worded');
     expect(err.message).toBe('worded');
@@ -333,7 +295,7 @@ describe('a refused call as every surface reads it', () => {
     setBackendIdentityFromBootstrap('11111111-2222-4333-8444-555555555555', 'g2', 'Desk');
     const local = vi.spyOn(localStorage, 'getItem');
     const session = vi.spyOn(sessionStorage, 'getItem');
-    const err = new TransportError('method_not_found', 'method not registered', { backend: 'studio' });
+    const err = new TransportError('method_not_found', UNSUPPORTED_SENTENCE, { backend: 'studio', dispatch: unsupportedMark });
     expect(err.message).toContain('Studio does not support this action.');
     expect(local).not.toHaveBeenCalled();
     expect(session).not.toHaveBeenCalled();

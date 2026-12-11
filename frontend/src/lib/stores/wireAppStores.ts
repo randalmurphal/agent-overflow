@@ -17,7 +17,6 @@ import { wireBrowserPageChords } from './browserPageChords';
 import { wireComputerCatalogWriter } from './computerCatalogWriter';
 import { wireDiffReviewComments } from './diffReviewComments.svelte';
 import { wireEditors } from './editors.svelte';
-import { wireForgeFacts } from './forgeFacts.svelte';
 import { wireLiveCodeSpans } from './liveCodeSpans.svelte';
 import { wirePaneDensity } from './paneDensity.svelte';
 import { wirePaneFind } from './paneFind.svelte';
@@ -57,7 +56,6 @@ const APP_STORE_WIRING: readonly (() => () => void)[] = [
   wireComputerCatalogWriter,
   wireDiffReviewComments,
   wireEditors,
-  wireForgeFacts,
   wireLiveCodeSpans,
   wirePaneDensity,
   wirePaneFind,

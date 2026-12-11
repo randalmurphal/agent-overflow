@@ -46,7 +46,7 @@ import {
   closeTerminalsForUpdate,
   selectServiceRelease,
 } from './serviceUpdateActions';
-import { methodNotFound } from '../../test/helpers/olderComputer';
+import { TransportError } from '../transport/wsClient';
 
 function status(overrides: Partial<ServiceUpdateStatus> = {}): ServiceUpdateStatus {
   return {
@@ -119,9 +119,9 @@ describe('serviceUpdate store', () => {
       expect(read).toHaveBeenCalledTimes(1);
     });
 
-    it('is silent when an older backend has no such method, and loud on any other failure', async () => {
+    it('is silent on a scope refusal, and loud on any other failure', async () => {
       setBindingMock('GetServiceUpdateStatus', async () => {
-        throw methodNotFound();
+        throw new TransportError('scope_required', 'access:admin required', { scope: 'access:admin' });
       });
       await loadMachineUpdate(HOME_BACKEND);
       expect(machineUpdate(HOME_BACKEND).loadError).toBe('');
@@ -383,7 +383,9 @@ describe('serviceUpdate store', () => {
     it('stands down on a computer whose version has no manual check, until it runs another version', async () => {
       initServiceUpdates();
       emitWailsEvent('service:update-status', status({ currentVersion: '1.2.0' }));
-      const check = setBindingMock('CheckServiceUpdate', async () => { throw methodNotFound(); });
+      const check = setBindingMock('CheckServiceUpdate', async () => {
+        throw new TransportError('method_not_found', 'This computer does not support this action.');
+      });
       await checkServiceUpdate(HOME_BACKEND);
       expect(check).toHaveBeenCalledOnce();
       expect(machineUpdate(HOME_BACKEND).checkUnavailable).toBe(true);

@@ -255,17 +255,9 @@ expected Go type and received JSON kind. Any other decoder error, which can
 repeat the value refused, stays in the log, and the frame's `detail`
 carries only its reference. The message is a sentence a person can act on
 (`internal/dispatchrefusal`), so a page or client already shipped shows it
-as it is.
-
-A frame without the field comes from a release before it (v0.0.14 to
-v0.0.19). One legacy table per side holds the exact texts those
-dispatchers sent: `dispatchrefusal`'s `legacy` and
-`LEGACY_DISPATCH_REFUSALS` in
-`frontend/src/lib/transport/dispatchRefusal.ts`, pinned to each other. A
-frame whose whole message matches the table is that dispatcher's refusal.
-Any other fieldless frame is a method's own failure, shown as sent, except
-that the page adds version advice to a v0.0.15 to v0.0.19 forwarder's
-message ending in a refusal from the table.
+as it is. A frame without the `dispatch` field (or with an unknown refusal
+kind from a later release) is treated as the method's own failure and shown
+as sent.
 
 Every reader words a refusal once, where it becomes an error, and keeps the
 code for branching. In Go that is `dispatchrefusal.Message`, used by
@@ -275,8 +267,8 @@ constructor. Its message, built when first read, names the computer and
 says what the page knows about the two versions (the page's own
 `PAGE_VERSION` against the computer's hello `bundleVersion`, captured when
 the refusal arrived). It gives the remedy that knowledge supports
-(`frontend/src/lib/stores/versionMismatch.ts`). What did not fit, or an
-older release's own text, is the error's `cause`. The shared error surfaces
+(`frontend/src/lib/stores/versionMismatch.ts`). What did not fit is the
+error's `cause`. The shared error surfaces
 show the refusal, or a forwarded one, whole beside the caller's headline;
 its toast stays until dismissed and is not shown twice under one headline. A computer that forwards another computer's dispatcher
 refusal answers `remote_unsupported` without the field. Its message names

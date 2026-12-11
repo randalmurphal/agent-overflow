@@ -21,7 +21,7 @@
   } from '../../providers/catalog';
   import { ensureProviderModels, getProviderModels, providerModelsPending } from '../../stores/providerModels.svelte';
   import { providerBinaryInstalled } from '../../stores/providerStatus.svelte';
-  import { computerHasSetting, getSettings } from '../../stores/settings.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
   import { pickerVisibleModels } from '../../utils/hiddenModels';
   import { displayModelLabel } from '../../utils/modelLabels';
   import { effortLabel, FALLBACK_EFFORTS } from '../../utils/effortLabels';
@@ -46,8 +46,7 @@
   let providers = $derived(
     PROVIDER_MODEL_MENU_ORDER.filter(
       (id) =>
-        (computerHasSetting(getProviderDefinition(id).settings.enabledKey, backend) &&
-          providerIsEnabled(settings, id) &&
+        (providerIsEnabled(settings, id) &&
           providerBinaryInstalled(id, backend)) ||
         id === choice.provider,
     ),

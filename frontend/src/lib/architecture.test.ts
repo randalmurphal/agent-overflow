@@ -693,11 +693,9 @@ const WINDOW_DISPATCH_SITES: Record<string, { count: number; reason: string }> =
     reason: 'replays a native browser page\'s keyboard chord as a KeyboardEvent to the window\'s own key handlers',
   },
 };
-// The wire text of a dispatcher refusal from a release before the frame's
-// "dispatch" field: a call it does not have, or one whose arguments did not
-// fit. Only the legacy table matches it, generated from internal/dispatchrefusal
-// into a module its owner alone imports; everything else reads the
-// transport's verdict, and the message is already the sentence.
+// Legacy pre-0.1.0 wire texts of a dispatcher refusal: no production code
+// matches or displays them. Only dispatchRefusal.ts imports the generated
+// refusal sentences table.
 const DISPATCH_REFUSAL_TEXT = /method not registered|params, got \d|too many parameters|bad parameter \d/;
 const DISPATCH_REFUSAL_OWNER = 'lib/transport/dispatchRefusal.ts';
 const DISPATCH_REFUSAL_TABLE = 'lib/generated/dispatchRefusalConstants.ts';
@@ -2270,12 +2268,12 @@ describe('architecture', () => {
   it('words a refusal by the computer\'s dispatcher only through the transport', () => {
     const offenders = new Map<string, string[]>();
     for (const source of sources) {
-      if (source.path === DISPATCH_REFUSAL_OWNER || source.path === DISPATCH_REFUSAL_TABLE) continue;
+      if (source.path === DISPATCH_REFUSAL_OWNER) continue;
       const reasons: string[] = [];
       if (source.namesDispatchRefusalText) reasons.push('matches or shows the wire text of a dispatcher refusal');
       for (const parsed of source.imports) {
         if (resolveLocalModule(source.file, parsed.specifier) === join(SRC_ROOT, DISPATCH_REFUSAL_TABLE.replace(/\.ts$/, ''))) {
-          reasons.push(`imports the legacy refusal table '${parsed.specifier}' its owner alone reads`);
+          reasons.push(`imports the refusal sentences table '${parsed.specifier}' its owner alone reads`);
         }
       }
       if (reasons.length > 0) offenders.set(source.path, reasons);
@@ -2284,21 +2282,16 @@ describe('architecture', () => {
       offenders,
       {},
       'New violations.',
-      'Branch on the code with isMethodUnavailableError; the error\'s message is already the'
+      'Read TransportError.dispatchRefusal; the error\'s message is already the'
       + ' sentence for the refusal (transport/dispatchRefusal.ts).',
     );
-    expect(sources.some((source) => source.path === DISPATCH_REFUSAL_TABLE && source.namesDispatchRefusalText), `${DISPATCH_REFUSAL_TABLE} holds the legacy table`).toBe(true);
     const main = SCANNED.text(join(SRC_ROOT, 'main.ts'));
     expect(main, 'src/main.ts installs the named wording (stores/versionMismatch.ts)').toMatch(/^installVersionMismatchWording\(\);$/m);
   });
 
-  it('keeps the refusal when a call for an older computer cannot do the action', () => {
-    // A fallback that threw its own Error would drop the computer's name,
-    // the remedy, and the code and cause a copied report lists. orOlder
-    // cannot refuse other throws itself: a fallback's own calls fail for
-    // their own reasons (ThreadsPartlyDeleted).
+  it('keeps bindings.ts free of raw generic Error throws', () => {
     const bindings = SCANNED.text(join(SRC_ROOT, BINDINGS_WRAPPER));
-    expect(bindings, `${BINDINGS_WRAPPER} throws the refusal, with withNote for what the feature adds`).not.toMatch(/throw new Error\(/);
+    expect(bindings, `${BINDINGS_WRAPPER} must not swallow typed transport errors with throw new Error(...)`).not.toMatch(/throw new Error\(/);
   });
 
   it('keeps every send on the builder that mints its idempotency id', () => {

@@ -10,9 +10,6 @@ import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app
 import { makeSettings } from '../../../test/helpers/settings';
 import type { Settings } from '../../types/settings';
 import { setPageGrantsFromBootstrap } from '../../transport/scopes';
-import { assistantsOn } from '../../stores/assistants.svelte';
-import { trackersOn } from '../../stores/trackers.svelte';
-import { settingsAsV0019 } from '../../../test/helpers/olderComputer';
 
 async function seed(overrides: Partial<Settings> = {}): Promise<void> {
   const saved = makeSettings(overrides);
@@ -67,42 +64,6 @@ describe('<ExperimentalSettings>', () => {
       await fireEvent.click(trackers);
       expect(getSettings('laptop').issueTrackersEnabled).toBe(true);
       expect(getSettings(HOME_BACKEND).issueTrackersEnabled).toBe(false);
-    } finally {
-      resetStagedBackends();
-    }
-  });
-
-  it('offers no experimental switches on a computer whose release has none', async () => {
-    await seed({ assistantsEnabled: true, issueTrackersEnabled: true });
-    stageBackend();
-    try {
-      applySettingsSnapshot(settingsAsV0019(), 'laptop');
-      expect(assistantsOn('laptop')).toBe(false);
-      expect(trackersOn('laptop')).toBe(false);
-      expect(assistantsOn(HOME_BACKEND)).toBe(true);
-      expect(trackersOn(HOME_BACKEND)).toBe(true);
-      const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: ExperimentalSettings, needsComputer: false } });
-      expect((await view.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no experimental features.');
-      expect(view.queryByRole('switch')).toBeNull();
-      expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
-    } finally {
-      resetStagedBackends();
-    }
-  });
-
-  it('handles a computer that has one experimental key and lacks another', async () => {
-    await seed();
-    stageBackend();
-    try {
-      const partial: Partial<Settings> = makeSettings({ assistantsEnabled: true });
-      delete partial.issueTrackersEnabled;
-      applySettingsSnapshot(partial, 'laptop');
-      expect(assistantsOn('laptop')).toBe(true);
-      expect(trackersOn('laptop')).toBe(false);
-      const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: ExperimentalSettings, needsComputer: false } });
-      expect((await view.findByRole('switch', { name: 'Toggle assistants' })).getAttribute('aria-checked')).toBe('true');
-      expect(view.queryByRole('switch', { name: 'Toggle issue trackers' })).toBeNull();
-      expect((await view.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no issue trackers.');
     } finally {
       resetStagedBackends();
     }

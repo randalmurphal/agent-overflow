@@ -14,7 +14,7 @@
   import { getProviderDefinition } from '../../providers/catalog';
   import { threadMachine } from '../../stores/attachedBackends.svelte';
   import { providerMemory, watchProviderMemory } from '../../stores/providerMemory.svelte';
-  import { computerHasSetting, getSettings } from '../../stores/settings.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { scopeGrant } from '../../transport/scopes';
   import type { Thread } from '../../types/models';
@@ -25,7 +25,7 @@
   let ownMemory = $derived(getProviderDefinition(thread?.provider)?.ownMemory ?? null);
   let providerName = $derived(ownMemory?.label ?? '');
   let never = $derived(
-    ownMemory !== null && !!thread?.agentId && backend !== null && computerHasSetting(ownMemory.offKey, backend) && getSettings(backend)[ownMemory.offKey] === 'never',
+    ownMemory !== null && !!thread?.agentId && backend !== null && getSettings(backend)[ownMemory.offKey] === 'never',
   );
 
   $effect(() => {

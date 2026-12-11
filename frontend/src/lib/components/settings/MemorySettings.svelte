@@ -10,9 +10,7 @@
   import type { NativeMemoryStatus } from '../../types/models';
   import type { OwnMemoryOff } from '../../types/settings';
   import { settingsComputer } from './settingsComputer';
-  import { computerHasSetting } from '../../stores/settings.svelte';
   import { assistantsOn } from '../../stores/assistants.svelte';
-  import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import ToggleSwitch from '../shared/ToggleSwitch.svelte';
   import SettingsCallout from './SettingsCallout.svelte';
   import SettingsField from './SettingsField.svelte';
@@ -20,8 +18,6 @@
 
   const { backend, getSettings, updateSetting } = settingsComputer();
   let settings = $derived(getSettings());
-  const KEYS = ['sharedMemoryEnabled', 'claudeOwnMemoryOff', 'codexOwnMemoryOff'] as const;
-  let older = $derived(!KEYS.every((key) => computerHasSetting(key, backend)));
 
   // Each provider's choice, with what the overlap warning names it by.
   const PROVIDERS = [
@@ -64,9 +60,7 @@
 
   // This computer's answer for each provider's own memory, read while the
   // page shows and again on each change to its settings.
-  $effect(() => {
-    if (!older) return watchProviderMemory(backend);
-  });
+  $effect(() => watchProviderMemory(backend));
   let answer = $derived(providerMemory(backend));
 
   // The providers whose own memory runs beside shared memory: only where
@@ -82,11 +76,6 @@
 </script>
 
 <div class="settings-sections" data-testid="settings-memory">
-  {#if older}
-  <section>
-    <SettingsOlderComputer {backend} lacks="memory settings" />
-  </section>
-  {:else}
   <section>
     <div class="flex flex-col gap-1">
       <SettingsField
@@ -168,5 +157,4 @@
       mode it was loaded with until its session ends.
     </p>
   </section>
-  {/if}
 </div>

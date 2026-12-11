@@ -326,36 +326,6 @@ describe('a mounted body under a found label list', () => {
   });
 });
 
-describe('a computer without ResolveForgeFacts', () => {
-  it('renders later bodies by shape from the first paint, asks nothing and moves nothing', async () => {
-    let asked = 0;
-    __setResolveForgeFactsForTest(async () => {
-      asked++;
-      return null;
-    });
-    // The first PR learns it.
-    applySnapshot(GITLAB, 'First ~bug');
-    await answer(() => []);
-    expect(asked).toBe(1);
-    const source: ForgeAttachmentSource = { ...GITLAB, pr: { ...GITLAB.pr, number: 9 } };
-    const body = 'Refs #1 and @ana with ~bug and %v1.\n\n<div>HTML ~bug and #2</div>';
-    const key = applySnapshot(source, body);
-    expect(forgeFactReader(key)!.get(LABELS)).toBeUndefined();
-    const host = hostOf(420);
-    const root = mount(source, key, body, host);
-    await waitFor(() => expect(root.querySelectorAll('a').length).toBeGreaterThan(0));
-    await document.fonts.ready;
-    // By shape: references link, labels and milestones are text.
-    expect(root.querySelectorAll('[data-streamdown-label-chip]')).toHaveLength(0);
-    expect(root.textContent).toContain('~bug and %v1');
-    const before = rects(root, host.lastElementChild!);
-    await answer(() => []);
-    await settled();
-    expect(asked).toBe(1);
-    expect(rects(root, host.lastElementChild!)).toEqual(before);
-  });
-});
-
 /** The rect of every block, of each reference and of the element after the body. */
 function rects(root: Element, after: Element): string[] {
   const of = (element: Element) => {

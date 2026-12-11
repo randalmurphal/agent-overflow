@@ -58,7 +58,6 @@ import {
   backendUnreachableSettled,
   getTransportHelloFor,
   getTransportStatusFor,
-  isMethodUnavailableError,
   isProtocolMismatchError,
   onBackendHelloChange,
   onBackendStatusChange,
@@ -73,6 +72,7 @@ import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { hasScope } from '../transport/scopes';
 import { isScopeRefusal } from '../transport/scopeRefusal';
 import { isTerminalConnectionStatus } from '../transport/connectionRefusal';
+import { TransportError } from '../transport/wsClient';
 import { userFacingError } from '../utils/userFacingError';
 import { createStore } from '../utils/store.svelte';
 import type { Lifetime } from '../utils/lifetime';
@@ -96,8 +96,6 @@ export interface MachineUpdate {
   status: ServiceUpdateStatus | null;
   /** A failed read that was not a refusal. Refusals leave `status` null and say nothing. */
   loadError: string;
-  /** The computer's version has no update status to read: it predates updates over the wire. */
-  unsupported: boolean;
   /** Request sent, first status frame not yet back. */
   requesting: boolean;
   canceling: boolean;
@@ -128,7 +126,6 @@ export interface MachineUpdate {
 const EMPTY: MachineUpdate = Object.freeze({
   status: null,
   loadError: '',
-  unsupported: false,
   requesting: false,
   canceling: false,
   closingTerminals: false,
@@ -308,8 +305,7 @@ export async function loadMachineUpdate(key: BackendKey): Promise<void> {
   } catch (err) {
     if (statusReads.get(key) !== request) return;
     if (isScopeRefusal(err) || isProtocolMismatchError(err)) return;
-    if (isMethodUnavailableError(err)) patch(key, { unsupported: true });
-    else patch(key, { loadError: userFacingError(err, 'Could not read the update status.') });
+    patch(key, { loadError: userFacingError(err, 'Could not read the update status.') });
   } finally {
     if (statusReads.get(key) === request) statusReads.delete(key);
   }
@@ -364,14 +360,16 @@ export async function checkServiceUpdate(key: BackendKey): Promise<void> {
   statusReads.set(key, request);
   try {
     const status = await withBackendTarget(key, () => CheckServiceUpdate());
-    if (status === null) {
-      patch(key, { checkUnavailable: true });
-      return;
-    }
     // A frame or a newer read that landed meanwhile is at least as new.
     if (statusReads.get(key) === request) applyServiceUpdateStatus(key, status);
     patch(key, { checkedUpToDate: (machines.get(key).status?.latestVersion ?? '') === '' });
   } catch (err) {
+    // v0.0.19..v0.0.22 supervised hosts predate on-demand CheckServiceUpdate on the update bridge.
+    //ao:compat-expire v0.1.2
+    if (err instanceof TransportError && err.code === 'method_not_found') {
+      patch(key, { checkUnavailable: true });
+      return;
+    }
     patch(key, { checkError: userFacingError(err, 'Could not check for updates.') });
   } finally {
     if (statusReads.get(key) === request) statusReads.delete(key);

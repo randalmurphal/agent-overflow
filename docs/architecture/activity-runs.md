@@ -1128,8 +1128,7 @@ of N estimated ones.
     reopen when toggled back.
   The prior `activityRunDefault` key is retired in `retiredSettingsFieldNames`
   so upgrading installs do not inherit its old `"collapsed"` default into
-  always-collapsed mode, and older paired computers stay isolated via
-  `computerHasSetting`.
+  always-collapsed mode.
 - `activityRunWindowRows`: default 30, clamped `[10, 200]`, validated
   strictly on update and clamped leniently on load.
 

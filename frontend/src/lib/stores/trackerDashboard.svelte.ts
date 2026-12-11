@@ -153,9 +153,8 @@ export interface LoggedTimeRead {
 }
 
 export interface TrackerDashboard {
-  /** The dashboards the board offers; null until read; 'older' for a
-   * computer whose release has none. Reactive. */
-  readonly dashboards: readonly DashboardView[] | 'older' | null;
+  /** The dashboards the board offers; null until read. Reactive. */
+  readonly dashboards: readonly DashboardView[] | null;
   readonly dashboardsError: unknown;
   /** Each number widget's limit with its unit, the proposals asked for
    * the board's summary row and how many widgets the row holds, as the
@@ -294,7 +293,7 @@ export function createTrackerDashboard(opts: {
    * it counts those alone. */
   row?: () => readonly string[];
 }): TrackerDashboard {
-  let dashboards = $state.raw<readonly DashboardView[] | 'older' | null>(null);
+  let dashboards = $state.raw<readonly DashboardView[] | null>(null);
   let tiles = $state.raw<BoardTilesView | null>(null);
   let proposals = $state.raw<readonly ProposalView[]>([]);
   let ask = $state('');
@@ -339,14 +338,14 @@ export function createTrackerDashboard(opts: {
   const personReadTarget = (s: DashboardSource): string => `${s.backend}\n${s.board.connection}`;
 
   const dashboard: DashboardView | null = $derived.by(() => {
-    if (dashboards === null || dashboards === 'older') return null;
+    if (dashboards === null) return null;
     if (opts.row) return dashboards[0] ?? null;
     const s = opts.source();
     const pick = dashboardPick || (s ? savedPicks()[boardKey(s.board)] : '');
     return dashboards.find((d) => d.id === pick) ?? dashboards[0] ?? null;
   });
   const shownAnswer = $derived(answer !== null && answerOf === dashboard?.id ? answer : null);
-  const ownShown = $derived(dashboards !== null && dashboards !== 'older' && dashboard !== null && dashboards.indexOf(dashboard) > 0);
+  const ownShown = $derived(dashboards !== null && dashboard !== null && dashboards.indexOf(dashboard) > 0);
   const range = $derived.by(() => {
     const d = dashboard;
     if (!d) return '';
@@ -489,10 +488,10 @@ export function createTrackerDashboard(opts: {
       try {
         const answer = await withBackendTarget(s.backend, () => TrackerDashboards(s.subscription));
         if (seq !== listSeq) return;
-        dashboards = answer?.dashboards ?? 'older';
-        proposals = answer?.proposals ?? [];
-        tiles = answer?.tiles ?? null;
-        ask = answer?.ask ?? '';
+        dashboards = answer.dashboards ?? [];
+        proposals = answer.proposals ?? [];
+        tiles = answer.tiles ?? null;
+        ask = answer.ask ?? '';
         dashboardsError = null;
       } catch (err) {
         if (seq !== listSeq) return;

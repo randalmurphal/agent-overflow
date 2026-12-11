@@ -59,6 +59,7 @@ import {
 } from '../theme/themeParse';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
+import { isScopeRefusal } from '../transport/scopeRefusal';
 import { appendFNV1a32, FNV_OFFSET_BASIS_32 } from '../utils/fnv1a';
 import { errString } from '../utils/errors';
 import { readStorageValue, writeStorageValue } from '../utils/webStorage';
@@ -69,7 +70,6 @@ import { onFrontendAssetsChanged } from './frontendAssets';
 import type { ThemeFiles } from './bindings';
 import {
   getProtocolMismatchFor,
-  isMethodUnavailableError,
   isProtocolMismatchError,
   onTransportStatusChange,
 } from './transportStatus.svelte';
@@ -195,9 +195,9 @@ export function getThemeDirectory(): string {
 
 /**
  * False when this session has no themes directory to read: the theme files
- * RPC answered `method_not_found`, so only the built-ins are selectable.
- * Says nothing about whether the selection can be PERSISTED: that is
- * {@link isAppearanceWritable}.
+ * RPC was refused by scope (`settings:read`), so only the built-ins are
+ * selectable. Says nothing about whether the selection can be PERSISTED: that
+ * is {@link isAppearanceWritable}.
  */
 export function isThemeDirectoryAvailable(): boolean {
   return readAvailable.current;
@@ -400,7 +400,7 @@ export async function loadAppearance(): Promise<void> {
     applyFiles(files, !writesBlocked() && writeGeneration.current === writesAtIssue);
   } catch (err) {
     if (generation !== loadGeneration.current) return;
-    if (isMethodUnavailableError(err)) {
+    if (isScopeRefusal(err)) {
       degradeRefused();
       return;
     }
@@ -499,7 +499,7 @@ export async function setAppearance(patch: Partial<AppearanceSelection>): Promis
     await SetAppearance(toWire(next));
   } catch (err) {
     if (signal.aborted) return;
-    if (isMethodUnavailableError(err)) {
+    if (isScopeRefusal(err)) {
       // A read-only session: keep the local choice (it is the only copy that
       // can exist here) and stop trying to persist it.
       writesRefused.current = true;
@@ -552,7 +552,7 @@ export async function syncWindowBackground(hex: string): Promise<void> {
     await SetWindowBackgroundColor(hex);
   } catch (err) {
     if (isProtocolMismatchError(err)) return;
-    if (!isMethodUnavailableError(err)) {
+    if (!isScopeRefusal(err)) {
       console.warn('Failed to paint the native window background:', err);
     }
     // A refused paint does not stop the cache from being useful next launch,

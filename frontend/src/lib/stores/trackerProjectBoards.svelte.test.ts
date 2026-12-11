@@ -13,7 +13,6 @@ import { setBindingMock } from '../../test/mocks/bindings-app';
 import { deferred } from '../../test/helpers/providerAccounts';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../test/helpers/backends';
 import { trackerBoardChoice } from '../../test/helpers/trackerConnections';
-import { answerAsV0019 } from '../../test/helpers/olderComputer';
 import { __resetBackendsForTest, getPinnedBackend } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { __resetScopesForTest, setCarriedSessionScopes, setPageGrantsFromBootstrap } from '../transport/scopes';
@@ -276,14 +275,6 @@ describe('a held project board list', () => {
     reading.resolve([a, b]);
     await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').current).toBe(true));
     expect(ids(trackerProjectBoardsOf(HOME_BACKEND, 'p1').list)).toEqual(['1*', '2']);
-  });
-
-  it('reads as empty on a computer whose release has no trackers', async () => {
-    answerAsV0019();
-    acquireTrackerProjectBoards(HOME_BACKEND, 'p1');
-    await vi.waitFor(() => expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').loaded).toBe(true));
-    expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').list).toEqual([]);
-    expect(trackerProjectBoardsOf(HOME_BACKEND, 'p1').error).toBeNull();
   });
 
   it('sends a project’s reads and saves to the computer that holds it, and drops it when that computer goes', async () => {

@@ -29,7 +29,6 @@ import {
   type ProviderUpdateStatus,
 } from './bindings';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
-import { isMethodUnavailableError } from './transportStatus.svelte';
 import { addErrorToast, addToast } from './toast.svelte';
 import { holdBackendRecovery } from './transportRecovery';
 import { attachedBackendEntry, backendDisplayName, hasMultipleBackends } from './attachedBackends.svelte';
@@ -213,7 +212,7 @@ async function readSnapshot(
     applySnapshot(key, statuses);
   } catch (err) {
     if (snapshotReads.get(key) !== request) return;
-    if (isScopeRefusal(err) || isMethodUnavailableError(err) || isPassiveConnectionFailure(err)) return;
+    if (isScopeRefusal(err) || isPassiveConnectionFailure(err)) return;
     patch(key, { loadError: userFacingError(err, fallback) });
   } finally {
     if (snapshotReads.get(key) === request) snapshotReads.delete(key);

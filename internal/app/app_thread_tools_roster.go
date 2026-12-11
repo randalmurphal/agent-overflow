@@ -48,8 +48,7 @@ func (t threadToolsApp) Roster(context.Context) (threadtools.Roster, error) {
 // runs here, the newest of its family for a family; Unreadable, the models
 // a family profile's provider lists here that its version rule cannot read
 // and so never runs; Family, that the profile's model reads as a family by
-// its provider's version rule, which the editor reads from its window's
-// own computer to hold back a family on a computer that predates them.
+// its provider's version rule.
 type AgentProfileCheck struct {
 	Problem    string   `json:"problem,omitempty"`
 	Missing    string   `json:"missing,omitempty"`
@@ -59,9 +58,7 @@ type AgentProfileCheck struct {
 }
 
 // AgentRosterSeeds are the profiles and notes this computer's release
-// starts with (settings.DefaultSettings), which Restore writes back. A
-// computer without the method predates model families: the editor says so
-// in place of restoring there, and holds back a family typed there.
+// starts with (settings.DefaultSettings), which Restore writes back.
 type AgentRosterSeeds struct {
 	Profiles []settings.AgentProfile `json:"profiles"`
 	Notes    []settings.AgentNote    `json:"notes"`

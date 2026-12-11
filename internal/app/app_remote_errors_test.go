@@ -65,12 +65,8 @@ func TestRemoteErrorsWordTheDestinationsDispatcherRefusal(t *testing.T) {
 	}{
 		{"a method it does not have", &rpcclient.Error{Code: transport.ErrCodeMethodNotFound, Message: dispatchrefusal.Unsupported, Dispatch: dispatchrefusal.UnsupportedRefusal()},
 			dispatchrefusal.ForwardedUnsupported, dispatchrefusal.Unsupported},
-		{"v0.0.19, a method it does not have", &rpcclient.Error{Code: transport.ErrCodeMethodNotFound, Message: "method not registered"},
-			dispatchrefusal.ForwardedUnsupported, dispatchrefusal.Unsupported},
 		{"arguments it cannot read", &rpcclient.Error{Code: transport.ErrCodeBadParams, Message: dispatchrefusal.Unreadable, Dispatch: dispatchrefusal.CountRefusal("RemoteCommandRun", 1, 2, false, false)},
 			dispatchrefusal.ForwardedUnreadable, "RemoteCommandRun: expected 1 arguments, got 2"},
-		{"v0.0.18, arguments it cannot read", &rpcclient.Error{Code: transport.ErrCodeBadParams, Message: "main.App.RemoteCommandRun: expected 1 params, got 2"},
-			dispatchrefusal.ForwardedUnreadable, "main.App.RemoteCommandRun: expected 1 params, got 2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			code, message, uncertain := remoteErrorDetails("run", tc.refusal)
@@ -126,7 +122,6 @@ func TestAForwardedRefusalIsNotThisComputersOwn(t *testing.T) {
 		want    string
 	}{
 		{"unsupported", &rpcclient.Error{Code: transport.ErrCodeMethodNotFound, Message: dispatchrefusal.Unsupported, Dispatch: dispatchrefusal.UnsupportedRefusal()}, dispatchrefusal.ForwardedUnsupported},
-		{"unsupported, v0.0.19", &rpcclient.Error{Code: transport.ErrCodeMethodNotFound, Message: "method not registered"}, dispatchrefusal.ForwardedUnsupported},
 		{"unreadable", &rpcclient.Error{Code: transport.ErrCodeBadParams, Message: dispatchrefusal.Unreadable, Dispatch: dispatchrefusal.CountRefusal("RemoteCommandReadLog", 3, 4, false, false)}, dispatchrefusal.ForwardedUnreadable},
 	} {
 		d := transport.NewDispatcher()

@@ -139,7 +139,7 @@ export {
   GetPayloadChunk,
   GetPayloadData,
 
-  // Settings (GetSettings and UpdateSettings are below: answers as sent)
+  // Settings (GetSettings and UpdateSettings are re-exported below)
   GetClaudeTranscriptRetention,
   ClearBrowserSiteData,
   BrowserCompanionDo,
@@ -1355,317 +1355,38 @@ export function SearchThreadItems(
 export { ListAsyncQuestions, SubmitAsyncAnswers, SetAsyncQuestionDismissed } from '../../../bindings/agent-overflow/app.js';
 export { AsyncQuestion, AsyncQuestionAnswer } from '../../../bindings/agent-overflow/internal/store/models';
 
-// Calls a computer on an older release may not answer as this build does
-// (stores/olderComputer.ts). Archive and delete answer null on a release
-// whose method returned nothing, and the generated decoders throw on null,
-// so those two are called by id here. An action the older release has goes
-// through its own method; a read of a feature it lacks answers empty, so
-// its surface shows nothing and reports nothing.
-import { Call } from '@wailsio/runtime';
-import {
-  AgentRosterSeeds as AgentRosterSeedsRaw,
-  CheckAgentProfiles as CheckAgentProfilesRaw,
-  GetStandingAgent as GetStandingAgentRaw,
-  TrackerBoardChoices as TrackerBoardChoicesRaw,
-  ListThreadRecurringJobs as ListThreadRecurringJobsRaw,
-  DeleteThreads as DeleteThreadsRaw,
-  GetDeleteDependents as GetDeleteDependentsRaw,
-  GetNativeMemoryStatus as GetNativeMemoryStatusRaw,
-  GetThreadAgentRows as GetThreadAgentRowsRaw,
-  GetThreadRequestStates as GetThreadRequestStatesRaw,
-  GetThreadWorkerSummary as GetThreadWorkerSummaryRaw,
-  ListStandingAgentWakes as ListStandingAgentWakesRaw,
-  ListThreadAgentRows as ListThreadAgentRowsRaw,
-  ListThreadPastAgentRows as ListThreadPastAgentRowsRaw,
-  ListThreadWakes as ListThreadWakesRaw,
-  ListThreadWorkerSummaries as ListThreadWorkerSummariesRaw,
-  MarkThreadRead as MarkThreadReadRaw,
-  MarkThreadReadShown as MarkThreadReadShownRaw,
-  MarkThreadsRead as MarkThreadsReadRaw,
-  ResolveForgeFacts as ResolveForgeFactsRaw,
-  GetClientPreferences as GetClientPreferencesRaw,
-  SetClientPreferences as SetClientPreferencesRaw,
-  SyncDeviceSettings as SyncDeviceSettingsRaw,
-  WorkflowPauseItemAndEndSessions as WorkflowPauseItemAndEndSessionsRaw,
-} from '../../../bindings/agent-overflow/app.js';
-import {
-  ForgeFacts as ForgeFactsClass,
-  type PRReference as GitPRReference,
-  type PRRevision as GitPRRevision,
-} from '../../../bindings/agent-overflow/internal/git/models.js';
-import {
-  ArchiveThreadResult,
-  DeleteDependents,
-  DeleteThreadResult,
-  PastAgentRows as PastAgentRowsClass,
-  ThreadAgentRows as ThreadAgentRowsClass,
-  ThreadWakes as ThreadWakesClass,
-  ThreadWorkerSummary as ThreadWorkerSummaryClass,
-  ThreadWorkerSummaryPage as ThreadWorkerSummaryPageClass,
-  type AgentProfileCheck,
-  type AgentRosterSeeds as AgentRosterSeedsAnswer,
-  type NativeMemoryStatus,
-  type ServiceUpdateStatus as ServiceUpdateStatusRow,
-  type StandingAgentWakes as StandingAgentWakesRow,
-  type ThreadAgentRowRead as ThreadAgentRowReadRow,
-  type ThreadRecurringJob as ThreadRecurringJobRow,
-  type ThreadRequestState as ThreadRequestStateRow,
-} from '../../../bindings/agent-overflow/internal/app/models.js';
-import type {
-  AgentProfile,
-  Settings as SettingsSnapshot,
-  SyncDeviceResult,
-} from '../../../bindings/agent-overflow/internal/settings/models.js';
-import type { PastAgentRowsCursor, StandingAgent as StandingAgentRow, Thread as StoreThread } from '../../../bindings/agent-overflow/internal/store/models.js';
-import { methodId } from '../transport/methodId';
-import { orOlder, ThreadsPartlyDeleted, withNote } from './olderComputer';
-import {
-  TrackerConnections as TrackerConnectionsRaw,
-  ProjectTrackerBoards as ProjectTrackerBoardsRaw,
-  TrackerDashboards as TrackerDashboardsRaw,
-  SearchTicketWork as SearchTicketWorkRaw,
-  RecordActivity as RecordActivityRaw,
-  CheckServiceUpdate as CheckServiceUpdateRaw,
-  ListSSHConfigHosts as ListSSHConfigHostsRaw,
-} from '../../../bindings/agent-overflow/app.js';
-import type { TrackerConnection as TrackerConnectionRow, TicketWork as TicketWorkAnswer, TrackerDashboardsView } from '../../../bindings/agent-overflow/internal/app/models.js';
-import type { BoardChoice as TrackerBoardChoiceRow } from '../../../bindings/agent-overflow/internal/trackerapp/models.js';
-
-export { ArchiveThreadResult, DeleteDependents, DeleteThreadResult };
-
-const ARCHIVE_THREAD = methodId('ArchiveThread');
-const DELETE_THREAD = methodId('DeleteThread');
-
-/** ArchiveThread; a release that answers a success with null left nothing behind. */
-export async function ArchiveThread(id: string): Promise<ArchiveThreadResult> {
-  const answer = await Call.ByID(ARCHIVE_THREAD, id);
-  return answer == null ? new ArchiveThreadResult() : ArchiveThreadResult.createFrom(answer);
-}
-
-/** DeleteThread; a release that answers a success with null left nothing behind. */
-export async function DeleteThread(id: string): Promise<DeleteThreadResult> {
-  const answer = await Call.ByID(DELETE_THREAD, id);
-  return answer == null ? new DeleteThreadResult() : DeleteThreadResult.createFrom(answer);
-}
-
-// The settings snapshots come back as the computer sent them. The generated
-// Settings class gives every key it declares a zero value, which would hide
-// that the computer's release has no such key (settings.svelte.ts,
-// computerHasSetting).
-const GET_SETTINGS = methodId('GetSettings');
-const UPDATE_SETTINGS = methodId('UpdateSettings');
-const SET_PROVIDER_CUSTOM_ENV_VAR = methodId('SetProviderCustomEnvVar');
-const DELETE_PROVIDER_CUSTOM_ENV_VAR = methodId('DeleteProviderCustomEnvVar');
-
-export async function GetSettings(): Promise<SettingsSnapshot> {
-  return await Call.ByID(GET_SETTINGS) as SettingsSnapshot;
-}
-
-export async function UpdateSettings(patch: { [_ in string]?: unknown }): Promise<SettingsSnapshot> {
-  return await Call.ByID(UPDATE_SETTINGS, patch) as SettingsSnapshot;
-}
-
-export function SyncDeviceSettings(values: { [_ in string]?: unknown }): Promise<SyncDeviceResult> {
-  return orOlder(
-    () => SyncDeviceSettingsRaw(values),
-    async (same) => {
-      await same(() => UpdateSettings(values));
-      return { skipped: [] };
-    },
-  );
-}
-
-export function GetClientPreferences(): Promise<string> {
-  return orOlder(
-    () => GetClientPreferencesRaw(),
-    async () => '',
-  );
-}
-
-export function SetClientPreferences(raw: string): Promise<void> {
-  return orOlder(
-    () => SetClientPreferencesRaw(raw),
-    async () => {},
-  );
-}
-
-/** Dedicated mutator rather than an UpdateSettings key: GetSettings redacts sensitive values (app_provider_env.go). */
-export async function SetProviderCustomEnvVar(providerName: string, name: string, value: string, sensitive: boolean): Promise<SettingsSnapshot> {
-  return await Call.ByID(SET_PROVIDER_CUSTOM_ENV_VAR, providerName, name, value, sensitive) as SettingsSnapshot;
-}
-
-export async function DeleteProviderCustomEnvVar(providerName: string, name: string): Promise<SettingsSnapshot> {
-  return await Call.ByID(DELETE_PROVIDER_CUSTOM_ENV_VAR, providerName, name) as SettingsSnapshot;
-}
-
-/**
- * DeleteThreads. A computer without it deletes them one at a time with
- * DeleteThread, as that release deletes several: one thread's failure is
- * its own, and of several, the ones that went stay deleted and the rest
- * fail as ThreadsPartlyDeleted.
- */
-export function DeleteThreads(threadIds: string[]): Promise<DeleteThreadResult> {
-  return orOlder(() => DeleteThreadsRaw(threadIds), async (same) => {
-    if (threadIds.length === 1) return same(() => DeleteThread(threadIds[0]));
-    const deleted: string[] = [];
-    const failures: { threadId: string; error: unknown }[] = [];
-    const workersNotDeleted: NonNullable<DeleteThreadResult['workersNotDeleted']> = [];
-    for (const threadId of threadIds) {
-      try {
-        const result = await same(() => DeleteThread(threadId));
-        workersNotDeleted.push(...(result.workersNotDeleted ?? []));
-        deleted.push(threadId);
-      } catch (error) {
-        failures.push({ threadId, error });
-      }
-    }
-    if (failures.length > 0) throw new ThreadsPartlyDeleted(deleted, failures);
-    return new DeleteThreadResult({ workersNotDeleted });
-  });
-}
-
-/** What deleting the threads takes with them; nothing on a computer without the read. */
-export function GetDeleteDependents(threadIds: string[]): Promise<DeleteDependents> {
-  return orOlder(() => GetDeleteDependentsRaw(threadIds), () => new DeleteDependents());
-}
-
-/**
- * MarkThreadReadShown: the read a pane makes, whose stamp never passes the
- * newest time the pane held. A computer without it marks the thread read with
- * MarkThreadRead, which stamps through its newest news when the write
- * runs, as that release always has.
- */
-export function MarkThreadReadShown(threadID: string, shownAt: number): Promise<void> {
-  return orOlder(() => MarkThreadReadShownRaw(threadID, shownAt), (same) => same(() => MarkThreadReadRaw(threadID)));
-}
-
-/**
- * MarkThreadsRead. A computer without it marks each thread with
- * MarkThreadRead, which answers no rows; its thread:updated frames carry
- * them. Fails with the first failure after trying every thread.
- */
-export function MarkThreadsRead(ids: string[]): Promise<StoreThread[]> {
-  return orOlder(() => MarkThreadsReadRaw(ids), async (same) => {
-    let failure: { error: unknown } | null = null;
-    for (const id of ids) {
-      try {
-        await same(() => MarkThreadReadRaw(id));
-      } catch (error) {
-        failure ??= { error };
-      }
-    }
-    if (failure !== null) throw failure.error;
-    return [];
-  });
-}
-
-/** Pause and End Sessions; a computer without it refuses, and its Pause still pauses. */
-export function WorkflowPauseItemAndEndSessions(itemId: string): Promise<void> {
-  return orOlder(() => WorkflowPauseItemAndEndSessionsRaw(itemId), (_same, refusal) => {
-    throw withNote(refusal, 'Pause still pauses the run.');
-  });
-}
-
-/** Null on a computer without assistants: it has no standing agent. */
-export function GetStandingAgent(threadID: string): Promise<StandingAgentRow | null> {
-  return orOlder(() => GetStandingAgentRaw(threadID), () => null);
-}
-
-/** Empty on a computer without the Issues pane's board list. */
-export function TrackerBoardChoices(): Promise<TrackerBoardChoiceRow[]> {
-  return orOlder(() => TrackerBoardChoicesRaw(), () => []);
-}
-
-/** Empty on a computer without recurring jobs. */
-export function ListThreadRecurringJobs(threadID: string): Promise<ThreadRecurringJobRow[]> {
-  return orOlder(() => ListThreadRecurringJobsRaw(threadID), () => []);
-}
-
-/**
- * Null on a computer that predates model families: it cannot say which
- * roster it starts with, and reads a family as an exact model ID.
- */
-export function AgentRosterSeeds(): Promise<AgentRosterSeedsAnswer | null> {
-  return orOlder(() => AgentRosterSeedsRaw(), () => null);
-}
-
-/** Null when the computer cannot check profiles: it predates model families too. */
-export function CheckAgentProfiles(profiles: AgentProfile[]): Promise<AgentProfileCheck[] | null> {
-  return orOlder(() => CheckAgentProfilesRaw(profiles), () => null);
-}
-
-/** Null when the computer cannot say whether the providers' own memory is on. */
-export function GetNativeMemoryStatus(): Promise<NativeMemoryStatus | null> {
-  return orOlder(() => GetNativeMemoryStatusRaw(), () => null);
-}
-
-/**
- * Null on a computer that predates the manual check. It still checks on
- * its own, at boot and hourly, and its status carries that answer.
- */
-export function CheckServiceUpdate(): Promise<ServiceUpdateStatusRow | null> {
-  return orOlder(() => CheckServiceUpdateRaw(), () => null);
-}
-
-/** Empty on a computer that does not suggest its SSH config's aliases. */
-export function ListSSHConfigHosts(): Promise<string[]> {
-  return orOlder(() => ListSSHConfigHostsRaw(), () => []);
-}
-
-export function ListThreadWakes(threadId: string): Promise<ThreadWakesClass> {
-  return orOlder(() => ListThreadWakesRaw(threadId), () => new ThreadWakesClass());
-}
-
-export function ListStandingAgentWakes(): Promise<StandingAgentWakesRow[]> {
-  return orOlder(() => ListStandingAgentWakesRaw(), () => []);
-}
-
-export function ListThreadWorkerSummaries(after: string): Promise<ThreadWorkerSummaryPageClass> {
-  return orOlder(() => ListThreadWorkerSummariesRaw(after), () => new ThreadWorkerSummaryPageClass());
-}
-
-export function GetThreadWorkerSummary(threadId: string): Promise<ThreadWorkerSummaryClass> {
-  return orOlder(() => GetThreadWorkerSummaryRaw(threadId), () => new ThreadWorkerSummaryClass({ threadId }));
-}
-
-export function ListThreadAgentRows(threadId: string): Promise<ThreadAgentRowsClass> {
-  return orOlder(() => ListThreadAgentRowsRaw(threadId), () => new ThreadAgentRowsClass());
-}
-
-export function GetThreadAgentRows(threadId: string, tokens: string[]): Promise<ThreadAgentRowReadRow[]> {
-  return orOlder(() => GetThreadAgentRowsRaw(threadId, tokens), () => []);
-}
-
-export function ListThreadPastAgentRows(threadId: string, after: PastAgentRowsCursor, limit: number): Promise<PastAgentRowsClass> {
-  return orOlder(() => ListThreadPastAgentRowsRaw(threadId, after, limit), () => new PastAgentRowsClass());
-}
-
-export function GetThreadRequestStates(threadId: string, tokens: string[]): Promise<ThreadRequestStateRow[]> {
-  return orOlder(() => GetThreadRequestStatesRaw(threadId, tokens), () => []);
-}
-
-/**
- * ResolveForgeFacts; null from a computer without it, which the facts
- * store remembers so it stops asking that computer. `fresh` reads the
- * answers that can change from the forge rather than the computer's cache.
- */
-export function ResolveForgeFacts(
-  ws: Parameters<typeof ResolveForgeFactsRaw>[0],
-  pr: GitPRReference,
-  rev: GitPRRevision,
-  keys: string[],
-  fresh: boolean,
-): Promise<ForgeFactsClass | null> {
-  return orOlder(() => ResolveForgeFactsRaw(ws, pr, rev, keys, fresh), () => null);
-}
-
-// Issue tracker connections and a project's boards (Settings > Issues).
-// A call that names a connection reaches the computer whose answer named
-// it: every caller pins it (stores/trackerConnections.svelte.ts,
-// stores/trackerProjectBoards.svelte.ts). A computer whose release has no
-// tracker reads none.
-
 export {
+  ArchiveThread,
+  DeleteThread,
+  GetSettings,
+  UpdateSettings,
+  SyncDeviceSettings,
+  GetClientPreferences,
+  SetClientPreferences,
+  SetProviderCustomEnvVar,
+  DeleteProviderCustomEnvVar,
+  DeleteThreads,
+  GetDeleteDependents,
+  MarkThreadReadShown,
+  MarkThreadsRead,
+  WorkflowPauseItemAndEndSessions,
+  GetStandingAgent,
+  TrackerBoardChoices,
+  ListThreadRecurringJobs,
+  AgentRosterSeeds,
+  CheckAgentProfiles,
+  GetNativeMemoryStatus,
+  CheckServiceUpdate,
+  ListSSHConfigHosts,
+  ListThreadWakes,
+  ListStandingAgentWakes,
+  ListThreadWorkerSummaries,
+  GetThreadWorkerSummary,
+  ListThreadAgentRows,
+  GetThreadAgentRows,
+  ListThreadPastAgentRows,
+  GetThreadRequestStates,
+  ResolveForgeFacts,
   AddTrackerConnection,
   RenameTrackerConnection,
   SetTrackerConnectionEnabled,
@@ -1677,95 +1398,31 @@ export {
   TrackerProjects,
   TrackerBoards,
   SetProjectTrackerBoards,
+  TrackerConnections,
+  TrackerDashboards,
+  SearchTicketWork,
+  RecordActivity,
+  ProjectTrackerBoards,
+  ApplyPortableSettings,
+  ExportPortableSettings,
+  CloneProjects,
+  RefreshInstalledTools,
 } from '../../../bindings/agent-overflow/app.js';
-export type { TrackerConnection, NewTrackerConnection } from '../../../bindings/agent-overflow/internal/app/models.js';
-export type { TicketWork, TicketPullRequest, TicketBranch, TicketForgeProblem } from '../../../bindings/agent-overflow/internal/app/models.js';
-export type { BoardChoice as TrackerBoardChoice, BoardRef as TrackerBoardRef, ProjectBoard as TrackerProjectBoard, ProjectView as TrackerProjectView, BoardInfoView as TrackerBoardInfo } from '../../../bindings/agent-overflow/internal/trackerapp/models.js';
-
-/** This computer's tracker connections; null on a computer whose release has no trackers. */
-export function TrackerConnections(): Promise<TrackerConnectionRow[] | null> {
-  return orOlder(() => TrackerConnectionsRaw(), () => null);
-}
-
-/** What a subscribed board's Dashboards screen lays out; null on a
- * computer whose release has no dashboards. */
-export function TrackerDashboards(subscriptionId: string): Promise<TrackerDashboardsView | null> {
-  return orOlder(() => TrackerDashboardsRaw(subscriptionId), () => null);
-}
-
-/** A ticket's Work with the forge searched by its key
- * (stores/ticketWork.svelte.ts); null on a computer without the search,
- * whose Work read answers alone. */
-export function SearchTicketWork(connectionId: string, issueId: string): Promise<TicketWorkAnswer | null> {
-  return orOlder(() => SearchTicketWorkRaw(connectionId, issueId), () => null);
-}
-
-/** Input on this screen now, on the thread its focused pane shows, to
- * every attached computer (stores/activityRecorder.ts); a computer
- * without the recorder takes nothing. */
-export function RecordActivity(focused: string, phone: boolean, sinceInputMs: number): Promise<void> {
-  return orOlder(() => RecordActivityRaw(focused, phone, sinceInputMs), () => undefined);
-}
-
-/** The boards a project lists; none on a computer without trackers. */
-export function ProjectTrackerBoards(projectId: string): Promise<TrackerBoardChoiceRow[]> {
-  return orOlder(() => ProjectTrackerBoardsRaw(projectId), () => []);
-}
-
-// Computer setup (stores/computerSetup.svelte.ts). A computer on a release
-// without the setup methods refuses each step with its own message; nothing
-// falls back to a broader read or an unchecked write.
-import {
-  ApplyPortableSettings as ApplyPortableSettingsRaw,
-  ExportPortableSettings as ExportPortableSettingsRaw,
-} from '../../../bindings/agent-overflow/app.js';
-import type { PortableSettings } from '../../../bindings/agent-overflow/internal/settings/models.js';
-import { isPortableSetting } from './portableSettings';
-import type { PortableSettingsApplied } from '../../../bindings/agent-overflow/internal/app/models.js';
-export type { PortableSettings, PortableSettingsApplied };
-
-/** The source's copyable preferences; an older source refuses, since only this method limits the copy to the reviewed list. */
-export function ExportPortableSettings(): Promise<PortableSettings> {
-  return orOlder(() => ExportPortableSettingsRaw(), (_same, refusal) => {
-    throw withNote(refusal, 'Update it to copy its preferences to another computer.');
-  });
-}
-
-/**
- * Copied preferences. A destination without the method has no allowlist of
- * its own, so this window enforces its own before anything is sent: a key
- * outside it refuses the whole copy, and the rest go through that
- * computer's ordinary settings write, which validates the patch. The caller
- * has already left out every key that computer's settings do not name
- * (computerHasSetting), so none is reset to a default.
- */
-export function ApplyPortableSettings(values: Record<string, unknown>): Promise<PortableSettingsApplied> {
-  return orOlder(() => ApplyPortableSettingsRaw(values), async (same, refusal) => {
-    const refused = Object.keys(values).filter((key) => !isPortableSetting(key)).sort();
-    if (refused.length) throw withNote(refusal, `These preferences cannot be copied: ${refused.join(', ')}.`);
-    await same(() => UpdateSettings(values));
-    return { applied: Object.keys(values).sort(), skipped: [] };
-  });
-}
-
-import {
-  CloneProjects as CloneProjectsRaw,
-  RefreshInstalledTools as RefreshInstalledToolsRaw,
-} from '../../../bindings/agent-overflow/app.js';
-import type { CloneRequest, CloneResult } from '../../../bindings/agent-overflow/internal/projectapp/models.js';
-import type { InstalledToolsRefresh } from '../../../bindings/agent-overflow/internal/app/models.js';
-export type { CloneRequest, CloneResult, InstalledToolsRefresh };
-
-/** Clones verified repositories on the computer; an older one refuses rather than creating folders unchecked. */
-export function CloneProjects(request: CloneRequest): Promise<CloneResult[]> {
-  return orOlder(() => CloneProjectsRaw(request), (_same, refusal) => {
-    throw withNote(refusal, 'Update it to clone projects there from another computer.');
-  });
-}
-
-/** Re-reads the computer's installed tools; an older one refuses, and restarting it reads them again. */
-export function RefreshInstalledTools(): Promise<InstalledToolsRefresh> {
-  return orOlder(() => RefreshInstalledToolsRaw(), (_same, refusal) => {
-    throw withNote(refusal, 'Restart Agent Overflow there to pick up newly installed tools.');
-  });
-}
+export type {
+  TrackerConnection,
+  NewTrackerConnection,
+  TicketWork,
+  TicketPullRequest,
+  TicketBranch,
+  TicketForgeProblem,
+  PortableSettingsApplied,
+  InstalledToolsRefresh,
+} from '../../../bindings/agent-overflow/internal/app/models.js';
+export type {
+  BoardChoice as TrackerBoardChoice,
+  BoardRef as TrackerBoardRef,
+  ProjectBoard as TrackerProjectBoard,
+  ProjectView as TrackerProjectView,
+  BoardInfoView as TrackerBoardInfo,
+} from '../../../bindings/agent-overflow/internal/trackerapp/models.js';
+export type { CloneResult } from '../../../bindings/agent-overflow/internal/projectapp/models.js';

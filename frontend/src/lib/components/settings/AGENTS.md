@@ -69,8 +69,7 @@ has them on.
 ## Experimental features
 
 Unfinished or unvetted features are gated by flat top-level `TierUser`
-boolean keys in `internal/settings` that default to `false` (no `omitempty`,
-so `computerHasSetting` detects older releases). List each toggle in
+boolean keys in `internal/settings` that default to `false`. List each toggle in
 `EXPERIMENTAL_FEATURES` in `ExperimentalSettings.svelte` and register its
 field in `fields.ts`; hide feature-specific Settings pages with `requires` in
 `stores/settingsSections.ts`. Moving a toggle to another Settings page requires

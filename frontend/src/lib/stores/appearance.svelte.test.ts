@@ -18,7 +18,6 @@ import {
 import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
-import { methodNotFound } from '../../test/helpers/olderComputer';
 import { TransportError } from '../transport/wsClient';
 import { resetRegistry } from '../../test/resetRegistry';
 import { resetToLocalPage } from '../../test/helpers/scopes';
@@ -149,7 +148,7 @@ describe('loadAppearance', () => {
   it('degrades to built-ins when the RPC is refused, silently', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     setBindingMock('GetThemeFiles', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'settings:read required', { scope: 'settings:read' });
     });
     await expect(loadAppearance()).resolves.toBeUndefined();
 
@@ -166,7 +165,7 @@ describe('loadAppearance', () => {
 
   it('leaves the selection alone while degrading, and keeps it local', async () => {
     setBindingMock('GetThemeFiles', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'settings:read required', { scope: 'settings:read' });
     });
     await loadAppearance();
     const kept = getAppearance();
@@ -222,7 +221,7 @@ describe('loadAppearance — read allowed, writes refused', () => {
   async function refuseWrites(): Promise<void> {
     await loadAppearance();
     setBindingMock('SetAppearance', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'host required', { scope: 'host' });
     });
     await setAppearance({ uiTheme: 'default' });
     expect(isAppearanceWritable()).toBe(false);
@@ -483,7 +482,7 @@ describe('setAppearance', () => {
   it('keeps the local choice and stops persisting when the write is refused', async () => {
     await loadAppearance();
     setBindingMock('SetAppearance', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'host required', { scope: 'host' });
     });
 
     await setAppearance({ mode: 'light' });
@@ -535,7 +534,7 @@ describe('syncWindowBackground', () => {
   it('still caches the value when the paint itself is refused', async () => {
     await loadAppearance();
     setBindingMock('SetWindowBackgroundColor', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'host required', { scope: 'host' });
     });
     await syncWindowBackground('#202027');
     // A refused paint does not make the cache useless next launch.
@@ -545,7 +544,7 @@ describe('syncWindowBackground', () => {
   it('does not attempt the paint at all once writes are known refused', async () => {
     await loadAppearance();
     setBindingMock('SetAppearance', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'host required', { scope: 'host' });
     });
     await setAppearance({ mode: 'light' });
     await syncWindowBackground('#303037');
@@ -581,7 +580,7 @@ describe('appearance across a reset', () => {
     resetToLocalPage();
     setBindingMock('SetAppearance', async () => undefined);
     const persist = getBindingMock('SetAppearance');
-    refuseLeaked(methodNotFound());
+    refuseLeaked(new TransportError('scope_required', 'host required', { scope: 'host' }));
     paintLeaked();
     for (let i = 0; i < 6; i += 1) await Promise.resolve();
     expect(isAppearanceWritable()).toBe(true);

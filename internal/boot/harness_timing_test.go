@@ -113,7 +113,7 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
 			continue
 		}
-		for _, variable := range []string{"diagenv.HarnessTiming", "diagenv.HarnessOlderComputer"} {
+		for _, variable := range []string{"diagenv.HarnessTiming"} {
 			uses := strings.Contains(readSource(t, name), "diagenv.Value("+variable+")")
 			if uses != (name == "harness.go") {
 				t.Errorf("%s reads %s: %v", name, variable, uses)
@@ -141,8 +141,6 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`HarnessTiming:\s+timing,`,
 			`HarnessNonActivity:\s+harnessrpc\.NonActivityMethods\(\),`,
 			`config := opts\.Timing\.Isolation`,
-			`isolation\.OlderComputer = envTruthy\(diagenv\.Value\(diagenv\.HarnessOlderComputer\)\)`,
-			`HarnessOlderComputer:\s+isolation\.OlderComputer,`,
 		},
 		"soak.go": {
 			`HarnessNonActivity:\s+harnessrpc\.NonActivityMethods\(\),`,
@@ -152,7 +150,6 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`FrontendTiming:\s+opts\.HarnessTiming\.Frontend,`,
 			`bootAttachedBackends\(opts\.HarnessTiming\.PairingProbe\)`,
 			`manager\.SetActivationProbe\(activationProbe\)`,
-			`if opts\.HarnessOlderComputer \{\s+appOptions\.Skip, appOptions\.Reshape = olderComputerSurface\(\)`,
 			`NonActivity:\s+opts\.HarnessNonActivity,`,
 		},
 	} {

@@ -11,7 +11,6 @@ import { forgetGrantedScopes, setCarriedSessionScopes } from '../../transport/sc
 import ArchivedThreads from './ArchivedThreads.svelte';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
-import { answerAsV0019 } from '../../../test/helpers/olderComputer';
 
 describe('<ArchivedThreads>', () => {
   it('renders friendly model aliases', async () => {
@@ -193,28 +192,6 @@ describe('<ArchivedThreads> delete with two computers attached', () => {
 
     await waitFor(() => expect(getToasts().some((t) => /computer that owns this item is unknown/.test(t.message))).toBe(true));
     expect(deleted).not.toHaveBeenCalled();
-  });
-
-  // v0.0.19 has DeleteThread only, answers it with null, and has no read of
-  // what a delete takes: the dialog says nothing more and the delete goes.
-  it('deletes a thread on a computer on v0.0.19 through the method it has', async () => {
-    const archived = makeThread({ id: 'archived-on-older', title: 'Old work', archived: true, projectId: 'project-archived' });
-    noteThread(archived.id, 'laptop');
-    setBindingMock('ListArchivedThreads', async () => [archived]);
-    answerAsV0019();
-    const targets: Array<string | null> = [];
-    setBindingMock('DeleteThread', async () => { targets.push(getPinnedBackend()); return null; });
-
-    const { findByLabelText, getByRole, queryByText, findByText } = render(ArchivedThreads);
-    await findByText('Old work');
-    await fireEvent.click(await findByLabelText('Delete permanently'));
-    await waitFor(() => expect(getByRole('button', { name: 'Delete' })).toBeEnabled());
-    expect(queryByText(/could not be checked|deleted with it/)).toBeNull();
-    await fireEvent.click(getByRole('button', { name: 'Delete' }));
-
-    await waitFor(() => expect(targets).toEqual(['laptop']));
-    await waitFor(() => expect(queryByText('Old work')).toBeNull());
-    expect(getToasts().map((toast) => [toast.type, toast.message])).toEqual([['info', 'Deleted "Old work".']]);
   });
 
   it('keeps the thread when its computer refuses the delete', async () => {

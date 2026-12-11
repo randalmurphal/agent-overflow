@@ -18,7 +18,6 @@ import { getPinnedBackend } from '../transport/backends';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { readFrontendValue } from './frontendStorage';
 import { applySettingsSnapshot } from './settings.svelte';
-import { methodNotFound } from '../../test/helpers/olderComputer';
 
 const VIEW = {
   id: 'overview_sprints',
@@ -142,17 +141,6 @@ describe('when the screen opens', () => {
     await flush();
     expect(s.answer?.range.id).toBe('sprints_5');
     expect(s.counting).toBe(false);
-  });
-
-  it('says a computer whose version has no dashboards has none', async () => {
-    const list = held<TrackerDashboardsView | null>('TrackerDashboards');
-    const evaluate = held<Answer>('EvaluateTrackerDashboard');
-    const s = open();
-    // A release before dashboards has no such method.
-    list.fail(methodNotFound());
-    await flush();
-    expect(s.dashboards).toBe('older');
-    expect(evaluate.calls).toHaveLength(0);
   });
 
   it('counts nothing while hidden, and at once when it shows', async () => {

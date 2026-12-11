@@ -388,13 +388,10 @@ describe('frontendErrorCapture', () => {
     );
   });
 
-  it.each([
-    ['when the backend refuses the method', Object.assign(new Error('method not registered'), { code: 'method_not_found' })],
-    ['on a scope refusal', Object.assign(new TransportError('scope_required', 'refused'), { scope: 'host' })],
-  ])('disables capture permanently %s', async (_name, refusal) => {
+  it('disables capture permanently on a scope refusal', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     setBindingMock('ReportFrontendErrorBatch', async () => {
-      throw refusal;
+      throw Object.assign(new TransportError('scope_required', 'refused'), { scope: 'host' });
     });
     installFrontendErrorCapture(frontendErrorLog);
 

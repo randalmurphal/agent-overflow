@@ -2,9 +2,9 @@
 // Regenerate with `make constgen`.
 
 /**
- * The sentences and the legacy table of a dispatcher's refusal, as
- * internal/dispatchrefusal declares them. Only
- * frontend/src/lib/transport/dispatchRefusal.ts reads them.
+ * The sentences of a dispatcher's refusal, as internal/dispatchrefusal
+ * declares them. Only frontend/src/lib/transport/dispatchRefusal.ts reads
+ * them.
  */
 
 /**
@@ -20,17 +20,3 @@ export const DISPATCH_REFUSAL_UNSUPPORTED = 'The computer this reached does not 
  * From `internal/dispatchrefusal.Unreadable`.
  */
 export const DISPATCH_REFUSAL_UNREADABLE = 'The computer this reached could not read this request. It may run a different version of Agent Overflow. If so, update the older one, or reload a page left open during an update.';
-
-/**
- * Every text a dispatcher of v0.0.14 to v0.0.19 sent before a method ran,
- * each the whole message, with the refusal kind it means.
- *
- * From `internal/dispatchrefusal.legacy`.
- */
-export const LEGACY_DISPATCH_REFUSALS = [
-  { code: 'method_not_found', kind: 'unsupported', text: /^method not registered$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^too many parameters$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+: expected \d+ params, got \d+$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^[A-Za-z0-9_]+\.[A-Za-z0-9_]+\.[A-Za-z0-9_]+: variadic expects at least \d+ params, got \d+$/ },
-  { code: 'bad_params', kind: 'unreadable', text: /^bad parameter \d+$/ },
-] as const;

@@ -110,16 +110,6 @@ function hostScopeRefused(): Error {
   return new TransportError('scope_required', 'not authorized', { scope: 'host' });
 }
 
-// A backend older than this bundle refused the same call by NAME, with the
-// envelope it uses for an unregistered method. A tab that outlived an update
-// still has to read it as "not available here".
-function methodNotFound(): Error {
-  return Object.assign(new Error('method not registered'), {
-    name: 'TransportError',
-    code: 'method_not_found',
-  });
-}
-
 // A method that ran and returned an error carries a different code — the
 // discriminator must not confuse the two.
 function methodError(message: string): Error {
@@ -261,14 +251,11 @@ describe('updates store', () => {
   });
 
   describe('remote (non-loopback) sessions', () => {
-    it.each([
-      ['a host scope refusal', hostScopeRefused],
-      ['a method_not_found refusal from an older backend', methodNotFound],
-    ])('maps %s to unsupported, not the error phase', async (_label, refusal) => {
+    it('maps a host scope refusal to unsupported, not the error phase', async () => {
       // The updater RPCs are host-scoped, so a remote client's launch check is
       // refused. That is "not available here", not a failure — the panel must
       // show the clean unsupported copy rather than a scary error callout.
-      mockCheck.mockRejectedValue(refusal());
+      mockCheck.mockRejectedValue(hostScopeRefused());
       await runUpdateCheck();
       const s = getUpdateState();
       expect(s.supported).toBe(false);
@@ -281,7 +268,7 @@ describe('updates store', () => {
       mockCheck.mockResolvedValue(availability({ available: true, latestVersion: '2.0.0' }));
       await runUpdateCheck();
       expect(hasPendingUpdate()).toBe(true);
-      mockCheck.mockRejectedValue(methodNotFound());
+      mockCheck.mockRejectedValue(hostScopeRefused());
       await runUpdateCheck();
       expect(getUpdateState().latestVersion).toBe('');
       expect(hasPendingUpdate()).toBe(false);
@@ -365,7 +352,7 @@ describe('updates store', () => {
     it('is cleared when the session turns out not to support updates', async () => {
       mockCheck.mockResolvedValue(availability({ lastApplyFailure: notice }));
       await runUpdateCheck();
-      mockCheck.mockRejectedValue(methodNotFound());
+      mockCheck.mockRejectedValue(hostScopeRefused());
       await runUpdateCheck();
       expect(getUpdateState().lastApplyFailure).toBe('');
     });

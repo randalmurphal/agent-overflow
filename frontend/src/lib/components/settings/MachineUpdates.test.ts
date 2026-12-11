@@ -8,7 +8,7 @@ import MachineUpdates from './MachineUpdates.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../../test/helpers/backends';
-import { methodNotFound } from '../../../test/helpers/olderComputer';
+import { TransportError } from '../../transport/wsClient';
 import { grantBackendScopes } from '../../../test/helpers/scopes';
 import { SCOPES } from '../../transport/scopes';
 import { takePinnedBackend } from '../../transport/backends';
@@ -357,7 +357,9 @@ describe('<MachineUpdates>', () => {
   });
 
   it('drops the button on a computer whose version cannot check on demand', async () => {
-    setBindingMock('CheckServiceUpdate', async () => { throw methodNotFound(); });
+    setBindingMock('CheckServiceUpdate', async () => {
+      throw new TransportError('method_not_found', 'This computer does not support this action.');
+    });
     const view = render(MachineUpdates);
     emitWailsEvent('service:update-status', status());
     await fireEvent.click(await view.findByRole('button', { name: 'Check for updates' }));

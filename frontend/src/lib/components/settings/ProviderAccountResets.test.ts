@@ -6,7 +6,6 @@ import { account } from '../../../test/helpers/providerAccounts';
 import type { ManagedProviderAccount, ProviderAccountResetOption } from '../../stores/bindings';
 import { HOME_BACKEND } from '../../transport/backendKey';
 import { formatCalendarDate } from '../../utils/format';
-import { answerAsV0019 } from '../../../test/helpers/olderComputer';
 
 function option(overrides: Partial<ProviderAccountResetOption>): ProviderAccountResetOption {
   return { id: '', kind: 'full', label: 'Full reset', refills: 'Refills your current Codex usage limits.', expiresAt: 0, usable: true, ...overrides } as ProviderAccountResetOption;
@@ -53,18 +52,18 @@ describe('<ProviderAccountResets>', () => {
     expect(empty.queryByTestId('provider-account-resets-codex-a')).toBeNull();
     empty.unmount();
 
-    // v0.0.19 has neither reset method and its listing carries neither
-    // usageResets nor pendingReset: its bare card offers nothing, so
-    // neither method is ever called there.
-    answerAsV0019();
+    // A bare account listing with neither usageResets nor pendingReset offers
+    // nothing and triggers no reset RPCs.
+    const spend = setBindingMock('SpendProviderAccountReset', async () => { throw new Error('unexpected'); });
+    const finish = setBindingMock('FinishProviderAccountReset', async () => { throw new Error('unexpected'); });
     const card = account({ id: 'codex-a', provider: 'codex', email: 'a@example.com' });
     expect('usageResets' in card || 'pendingReset' in card).toBe(false);
     const bare = renderResets(card);
     expect(bare.queryByTestId('provider-account-resets-codex-a')).toBeNull();
     expect(bare.queryByTestId('provider-account-resets-box-codex-a')).not.toBeNull();
     expect(bare.queryByRole('button', { name: /Use a|Finish the/ })).toBeNull();
-    expect(getBindingMock('SpendProviderAccountReset')).not.toHaveBeenCalled();
-    expect(getBindingMock('FinishProviderAccountReset')).not.toHaveBeenCalled();
+    expect(spend).not.toHaveBeenCalled();
+    expect(finish).not.toHaveBeenCalled();
   });
 
   it('counts only the resets usable now, unlisted ones included', () => {

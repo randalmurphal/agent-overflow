@@ -94,13 +94,6 @@ describe('<ThreadTicketFinderHost>', () => {
     expect(body().queryByTestId('ticket-picker-find')).toBeNull();
   });
 
-  it('says a release with no trackers cannot link, and closes', async () => {
-    setBindingMock('TrackerConnections', async () => null);
-    open(makeThread());
-    await waitFor(() => expect(toastTexts()).toEqual(['This computer runs a release without Issues, so its threads cannot be linked to tickets.']));
-    expect(threadTicketFinding()).toBeNull();
-  });
-
   it('says why a link was refused, and keeps the thread as it was', async () => {
     const thread = makeThread();
     prependThread(thread);

@@ -39,7 +39,6 @@ import {
   dispatchDiagnostic,
   dispatchRefusalKind,
   dispatchRefusalMessage,
-  FORWARDED_ADVICE,
   forwardedRefusal,
   parseDispatchMark,
   UNREADABLE_SENTENCE,
@@ -594,16 +593,15 @@ export class TransportError extends Error {
     const { reason, scope, transfer, backgroundAgents, reserve, resumeAt, detail, dispatch, backend = HOME_BACKEND } = fields;
     const parsedDetail = parseErrorDetail(detail, backend);
     const mark = parseDispatchMark(dispatch);
-    const refusal = dispatchRefusalKind(code, message, mark);
+    const refusal = dispatchRefusalKind(mark);
     // The dispatcher's own refusal is worded once here for every surface
-    // (./dispatchRefusal.ts). What did not fit, or an older release's own
-    // text, is the cause, which Details and a copied report list. The
-    // sentence is built when the message is first read: a caller that
-    // recovers from the refusal never reads it, and nothing the wording
-    // does can stop the call settling.
+    // (./dispatchRefusal.ts). What did not fit is the cause, which Details
+    // and a copied report list. The sentence is built when the message is
+    // first read: a caller that recovers from the refusal never reads it,
+    // and nothing the wording does can stop the call settling.
     if (refusal !== null) {
-      const diagnostic = mark === undefined ? '' : dispatchDiagnostic(mark);
-      super(refusal === 'unsupported' ? UNSUPPORTED_SENTENCE : UNREADABLE_SENTENCE, { cause: mark === undefined ? message : diagnostic || undefined });
+      const diagnostic = dispatchDiagnostic(mark!);
+      super(refusal === 'unsupported' ? UNSUPPORTED_SENTENCE : UNREADABLE_SENTENCE, { cause: diagnostic || undefined });
       // Facts about the computer as it was when it refused: a reconnect on
       // another release, or a detach, before the message is read does not
       // change what it says about that refusal.
@@ -617,16 +615,8 @@ export class TransportError extends Error {
       });
       this.dispatchRefusal = refusal;
     } else {
-      // A computer passing on another computer's refusal keeps its message,
-      // which names that computer. An older one's gains the advice its
-      // release could not give, and its wire text stays as the cause.
-      const forwarded = forwardedRefusal(code, message, mark);
-      if (forwarded === 'legacy') {
-        super(`${message} ${FORWARDED_ADVICE}`, { cause: message });
-      } else {
-        super(code === 'auth_failed' ? presentAuthReason(reason).title : message);
-      }
-      this.forwardedRefusal = forwarded !== null;
+      super(code === 'auth_failed' ? presentAuthReason(reason).title : message);
+      this.forwardedRefusal = forwardedRefusal(code, mark);
     }
     this.name = 'TransportError';
     this.code = code;

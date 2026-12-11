@@ -8,12 +8,11 @@ import { compositeKey } from '../utils/compositeKey';
 import type { ModelCatalog, ModelInfo } from '../types/settings';
 import { asProviderID, PROVIDER_IDS, type ProviderID } from '../types/providers';
 import {
-  getProviderDefinition, providerIsEnabled, PROVIDER_SETTINGS_ORDER, type ProviderEnablementSettings,
+  providerIsEnabled, PROVIDER_SETTINGS_ORDER, type ProviderEnablementSettings,
 } from '../providers/catalog';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { iterPanes } from './panes.svelte';
 import { providerBinaryInstalled } from './providerStatus.svelte';
-import { computerHasSetting } from './settings.svelte';
 import { threadMachine } from './attachedBackends.svelte';
 import { addToast } from './toast.svelte';
 import { catalogWithdrawals, describeWithdrawals } from '../utils/catalogWithdrawals';
@@ -160,7 +159,6 @@ export async function preloadProviderModelsForSettings(
   if (backend === HOME_BACKEND) await pageGrantsResolved();
   const providers = PROVIDER_SETTINGS_ORDER.filter(
     (provider) =>
-      computerHasSetting(getProviderDefinition(provider).settings.enabledKey, backend) &&
       providerIsEnabled(settings, provider) &&
       providerBinaryInstalled(provider, backend),
   );

@@ -301,7 +301,7 @@ describe('WSClient', () => {
       ws.acceptOpen();
       await flushMicrotasks();
       const id = ws.sent[1]!.id as string;
-      ws.pushFrame({ type: 'rpc', id, error: { code: 'bad_params', message: 'main.App.Seven: expected 1 params, got 2' } });
+      ws.pushFrame({ type: 'rpc', id, error: { code: 'bad_params', message: UNREADABLE_SENTENCE, dispatch: { refusal: 'unreadable', method: 'Seven', problem: 'expected 1 arguments, got 2' } } });
       const caught = await p.then(() => null, (err: unknown) => err);
       expect(caught).toBeInstanceOf(TransportError);
       expect((caught as TransportError).message).toBe(UNREADABLE_SENTENCE);

@@ -9,7 +9,6 @@ import { asProviderID, getProviderDefinition, type ProviderID } from '../provide
 import type { ProviderStatusEvent } from '../types/events';
 import { GetProviderStatuses } from './bindings';
 import { createStore } from '../utils/store.svelte';
-import { isMethodUnavailableError } from './transportStatus.svelte';
 
 export type { ProviderStatusEvent } from '../types/events';
 
@@ -119,7 +118,7 @@ export async function loadProviderStatuses(backend: BackendKey = HOME_BACKEND): 
     if (backendById(backend) !== target || statusVersions.get(backend) !== version) return;
     applyProviderStatusesSnapshot(list, backend);
   } catch (err) {
-    if (isScopeRefusal(err) || isMethodUnavailableError(err) || isPassiveConnectionFailure(err)) return;
+    if (isScopeRefusal(err) || isPassiveConnectionFailure(err)) return;
     console.warn('Failed to refresh provider statuses:', err);
   }
 }

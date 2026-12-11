@@ -35,10 +35,9 @@ func TestTheSentencesArePinned(t *testing.T) {
 	}
 }
 
-// The frames below are what the releases named sent, before any method ran
-// (internal/transport/dispatcher.go at each tag), and what a method sent
-// under the same codes.
-func TestWhoRefusedIsReadFromTheFieldOrAnOlderReleasesExactText(t *testing.T) {
+// The frames below exercise marked dispatcher refusals vs. unmarked method
+// errors under the same codes.
+func TestWhoRefusedIsReadFromTheField(t *testing.T) {
 	count := CountRefusal("GitPush", 1, 2, false, false)
 	for _, tc := range []struct {
 		name, code, message string
@@ -48,14 +47,9 @@ func TestWhoRefusedIsReadFromTheFieldOrAnOlderReleasesExactText(t *testing.T) {
 		{"this release, a missing method", CodeMethodNotFound, Unsupported, UnsupportedRefusal(), unsupported},
 		{"this release, the argument count", CodeBadParams, Unreadable, count, unreadable + " (GitPush: expected 1 arguments, got 2)"},
 		{"this release, an argument that did not decode", CodeBadParams, Unreadable, &Refusal{Kind: KindUnreadable, Method: "ListPRCommits", Param: 2}, unreadable + " (ListPRCommits argument 2 could not be read)"},
-		{"v0.0.19, a missing method", CodeMethodNotFound, "method not registered", nil, unsupported},
-		{"v0.0.18, the argument count", CodeBadParams, "main.App.GitPush: expected 1 params, got 2", nil, unreadable + " (main.App.GitPush: expected 1 params, got 2)"},
-		{"v0.0.17, ListPRCommits' revision", CodeBadParams, "bad parameter 2", nil, unreadable + " (bad parameter 2)"},
-		{"v0.0.15, a page of history", CodeBadParams, "bad parameter 3", nil, unreadable + " (bad parameter 3)"},
-		{"v0.0.14, too many arguments", CodeBadParams, "too many parameters", nil, unreadable + " (too many parameters)"},
-		{"v0.0.19, a variadic method", CodeBadParams, "main.App.Notify: variadic expects at least 1 params, got 0", nil, unreadable + " (main.App.Notify: variadic expects at least 1 params, got 0)"},
+		{"a later release's kind", CodeMethodNotFound, "A later release says this.", &Refusal{Kind: "unforeseen"}, "A later release says this."},
 		{"a method's own validation", CodeBadParams, "Choose at least one project for the assistant, or all projects.", nil, "Choose at least one project for the assistant, or all projects."},
-		{"v0.0.16 forwarding another computer's refusal", CodeMethodNotFound, `Could not read the log of "build" on Nexus: The destination could not complete the request. Its reported error: method not registered. If it is running an older AO build, update it for detailed command errors.`, nil, `Could not read the log of "build" on Nexus: The destination could not complete the request. Its reported error: method not registered. If it is running an older AO build, update it for detailed command errors.`},
+		{"unmarked method_not_found is kept as sent", CodeMethodNotFound, "method not registered", nil, "method not registered"},
 		{"another code", "method_error", "method not registered", nil, "method not registered"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -58,11 +58,6 @@
 // asked again (at another head, or dropped with its body and named again)
 // takes the newer request's answer, whichever arrives first.
 //
-// A computer without `ResolveForgeFacts` (an older release, whose binding
-// answers null) is learned once: what its PRs hold is dropped, so bodies
-// render by shape, and nothing is marked or asked on it again until its
-// connection changes.
-//
 // A body's scan is kept while its text is the same, and, when a scan that
 // reads the head found keys in it (`FactScan.readsHead`), while the
 // frame's revision (its head and base commits and branch names) is too.
@@ -91,7 +86,6 @@ import { forgeFactScanner, namesLabelOutside, type ScannedKeys } from '../utils/
 import type { PRRef } from '../utils/prReference';
 import type { PRRevision } from '../utils/prRevision';
 import { workspaceKeyBackend } from '../utils/workspaceKey';
-import { onBackendStatusChange } from './transportStatus.svelte';
 import { ResolveForgeFacts } from './bindings';
 import { withBackendTarget } from '../transport/backends';
 import { prReferenceWire } from '../utils/prReference';
@@ -117,19 +111,17 @@ export type ResolveForgeFactsCall = (
   revision: PRRevision | null,
   keys: readonly string[],
   fresh: boolean,
-) => Promise<ForgeFacts | null>;
+) => Promise<ForgeFacts>;
 
 const ZERO_REVISION: PRRevision = { baseRef: '', baseSHA: '', headSHA: '' };
 
-// The computer's answer; null when it has no `ResolveForgeFacts`. Without
-// the checkout to read in (a PR attached by no pane) nothing can be asked,
-// and every key is unavailable.
+// The computer's answer. Without the checkout to read in (a PR attached by no
+// pane) nothing can be asked, and every key is unavailable.
 const bound: ResolveForgeFactsCall = async (backend, workspace, pr, revision, keys, fresh) => {
   if (!workspace) return { facts: keys.map(UNAVAILABLE) };
-  const answer: { facts?: unknown } | null = await withBackendTarget(backend, () =>
+  const answer = await withBackendTarget(backend, () =>
     ResolveForgeFacts(workspace, prReferenceWire(pr), revision ?? ZERO_REVISION, [...keys], fresh),
   );
-  if (answer === null) return null;
   return { facts: (Array.isArray(answer.facts) ? answer.facts : []) as ForgeFact[] };
 };
 const store = createStore();
@@ -140,8 +132,7 @@ const resolver = store.value<ResolveForgeFactsCall>(() => bound);
  * `workspace` (null and null when the pane has not loaded one: local kinds
  * answer `unavailable`); `fresh` reads the answers that can change from
  * the forge again rather than the computer's cache (a user's reload). The
- * one seam the `ResolveForgeFacts` binding plugs into; null when the
- * computer does not have it.
+ * one seam the `ResolveForgeFacts` binding plugs into.
  */
 export function resolveForgeFacts(
   backend: BackendKey,
@@ -150,7 +141,7 @@ export function resolveForgeFacts(
   revision: PRRevision | null,
   keys: readonly string[],
   fresh: boolean,
-): Promise<ForgeFacts | null> {
+): Promise<ForgeFacts> {
   return resolver.current(backend, workspace, pr, revision, keys, fresh);
 }
 
@@ -230,9 +221,6 @@ interface PRFacts {
 const prs = store.collection(new Map<string, PRFacts>());
 /** Each PR's facts version, the one thing a reader tracks. */
 const versions = store.collection(new SvelteMap<string, number>());
-/** Computers without `ResolveForgeFacts`: not asked again until their
- * connection changes. */
-const lacking = store.collection(new Set<BackendKey>());
 const signatures = store.value(() => 0);
 
 const PENDING_SIG = 'p';
@@ -308,7 +296,6 @@ export function observePRFacts(
 ): void {
   if (!ref || (ref.forge !== 'github' && ref.forge !== 'gitlab')) return;
   const pr = entryFor(ref, key);
-  if (lacking.has(pr.backend)) return;
   const frame = ++pr.frame;
   const detail = value.detail;
   let moved = false;
@@ -506,7 +493,6 @@ export function noteForgeFactsRevision(key: string, workspace: WorkspaceRef, rev
   pr.workspace = workspace;
   pr.revision = revision;
   if (before !== null && before.headSHA === revision.headSHA) return;
-  if (lacking.has(pr.backend)) return;
   const head = revision.headSHA;
   let ask: string[] | null = null;
   let marked = false;
@@ -543,7 +529,7 @@ export function noteForgeFactsRevision(key: string, workspace: WorkspaceRef, rev
  */
 export function reloadForgeFacts(key: string): void {
   const pr = prs.get(key);
-  if (!pr || lacking.has(pr.backend)) return;
+  if (!pr) return;
   const head = headOf(pr);
   let ask: string[] | null = null;
   for (const [factKey, entry] of pr.entries) {
@@ -569,38 +555,16 @@ function send(pr: PRFacts, keys: string[], fresh: boolean): void {
     const chunk = start === 0 && keys.length <= FACTS_PER_CALL ? keys : keys.slice(start, start + FACTS_PER_CALL);
     forgeFactsCounters.current.calls++;
     forgeFactsCounters.current.keysAsked += chunk.length;
-    let call: Promise<ForgeFacts | null>;
+    let call: Promise<ForgeFacts>;
     try {
       call = resolveForgeFacts(pr.backend, pr.workspace, pr.ref, pr.revision, chunk, fresh);
     } catch (err) {
       call = Promise.reject(err);
     }
     call.then(
-      (answer) => (answer === null ? learnLacking(pr.backend) : settle(pr, request, chunk, answer.facts ?? [])),
+      (answer) => settle(pr, request, chunk, answer.facts ?? []),
       (err: unknown) => fail(pr, request, chunk, err),
     );
-  }
-}
-
-/**
- * `backend` has no `ResolveForgeFacts`: its PRs drop what they hold, so
- * their bodies render by shape, as that release renders them, and nothing
- * is marked or asked there until its connection changes. Their bodies
- * are scanned again by the first snapshot after that.
- */
-function learnLacking(backend: BackendKey): void {
-  if (lacking.has(backend)) return;
-  lacking.add(backend);
-  for (const pr of prs.values()) {
-    if (pr.backend !== backend) continue;
-    pr.bodies.clear();
-    pr.read = null;
-    pr.missed = null;
-    pr.dueAt = Infinity;
-    if (pr.entries.size === 0) continue;
-    writable(pr).clear();
-    pr.textChars = 0;
-    bump(pr);
   }
 }
 
@@ -731,7 +695,7 @@ function readDenied(pr: PRFacts, entry: Entry | undefined): void {
  * reactive state.
  */
 function readMissed(pr: PRFacts, key: string): 'pending' | undefined {
-  if (prs.get(pr.key) !== pr || lacking.has(pr.backend)) return undefined;
+  if (prs.get(pr.key) !== pr) return undefined;
   if (pr.entries.has(key)) return 'pending';
   if (pr.entries.size >= MAX_FACTS_PER_PR || (pr.read?.size ?? 0) >= MAX_READ_FACTS_PER_PR) return undefined;
   writable(pr).set(key, pendingEntry(headOf(pr)));
@@ -815,15 +779,4 @@ export function __forgeFactsHeldForTest(key: string): { facts: number; bodies: n
 /** Test seam: every PR key the store holds anything for. */
 export function __forgeFactsKeysForTest(): string[] {
   return [...new Set([...prs.keys(), ...versions.keys(), ...workspaces.keys()])];
-}
-
-const wiring = store.wiring((life) => {
-  life.add(onBackendStatusChange((backend) => {
-    lacking.delete(backend);
-  }));
-});
-
-/** Follows connection edges for the forge facts: wired at boot by stores/wireAppStores.ts. */
-export function wireForgeFacts(): () => void {
-  return wiring();
 }

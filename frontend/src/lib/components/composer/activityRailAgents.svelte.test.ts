@@ -2,8 +2,7 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { createAgentController, type AgentController } from './activityRailAgents.svelte';
 import { AGENT_ROW_SETTLED_LINGER_MS } from './activityRailBackground.svelte';
 import { buildPane, makeThread } from '../../../test/helpers/chat';
-import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
-import { answerAsV0019 } from '../../../test/helpers/olderComputer';
+import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { __setBackendStatusForTest } from '../../stores/transportStatus.svelte';
 import { noteThread } from '../../transport/entityIndex';
@@ -485,29 +484,6 @@ describe('agents controller', () => {
     expect(controller.status).toBe('loaded');
     expect(controller.error).toBe('');
     expect(controller.rows.map((r) => r.token)).toEqual(['child']);
-  });
-
-  // v0.0.19 has no agent rows: a thread there shows no Agents segment, no
-  // error and no diagnostic, and a frame does not set off another read.
-  it('shows nothing for a thread on a computer without agent rows', async () => {
-    vi.useFakeTimers();
-    const pane = await buildPane();
-    noteThread(pane.threadId!, '', 2);
-    vi.mocked(reportFrontendDiagnostic).mockClear();
-    answerAsV0019();
-    stopEvents = setupEventListeners();
-    let controller!: AgentController;
-    release = $effect.root(() => {
-      controller = createAgentController(() => pane, () => Date.now());
-      return controller.mount();
-    });
-    await vi.advanceTimersByTimeAsync(500);
-    expect(getBindingMock('ListThreadAgentRows')).toHaveBeenCalledTimes(1);
-    expect(controller.status).toBe('loaded');
-    expect(controller.error).toBe('');
-    expect(controller.rows).toEqual([]);
-    expect(controller.shown).toBe(0);
-    expect(reportFrontendDiagnostic).not.toHaveBeenCalled();
   });
 
   it('reads again when its computer reconnects', async () => {

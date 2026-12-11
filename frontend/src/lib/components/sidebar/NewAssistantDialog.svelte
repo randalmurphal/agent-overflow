@@ -14,10 +14,9 @@
   import { closeNewAssistantDialog, getNewAssistantRequest, isNewAssistantOpening } from '../../stores/newAssistant.svelte';
   import { assistantsOn } from '../../stores/assistants.svelte';
   import { providerBinaryInstalled } from '../../stores/providerStatus.svelte';
-  import { computerHasSetting, getSettings } from '../../stores/settings.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
   import {
     asProviderID,
-    getProviderDefinition,
     providerIsEnabled,
     PROVIDER_MODEL_MENU_ORDER,
   } from '../../providers/catalog';
@@ -102,13 +101,11 @@
       const targetSettings = getSettings(target);
       const defaultProvider = asProviderID(defaults.provider);
       const defaultUsable = defaultProvider !== null &&
-        computerHasSetting(getProviderDefinition(defaultProvider).settings.enabledKey, target) &&
         providerIsEnabled(targetSettings, defaultProvider) &&
         providerBinaryInstalled(defaultProvider, target);
       if (provider === '' && !defaultUsable) {
         const fallback = PROVIDER_MODEL_MENU_ORDER.find(
           (id) =>
-            computerHasSetting(getProviderDefinition(id).settings.enabledKey, target) &&
             providerIsEnabled(targetSettings, id) &&
             providerBinaryInstalled(id, target),
         );

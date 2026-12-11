@@ -276,9 +276,7 @@
 {/snippet}
 
 <div class="flex min-h-0 flex-1 flex-col" data-testid="dashboard-screen">
-  {#if store.dashboards === 'older'}
-    <p class="px-4 py-6 text-sm text-fg-muted" data-testid="dashboard-older">{computerName}'s version of the app has no dashboards. Update the app on {computerName} to see this board's dashboard.</p>
-  {:else if listFailure && !store.dashboard}
+  {#if listFailure && !store.dashboard}
     <ErrorNotice message="Could not list this board's dashboards: {listFailure.report.reason}" captured={listFailure} testId="dashboard-list-error" />
   {:else if !store.dashboard}
     <p class="px-4 py-6 text-sm text-fg-muted" data-testid="dashboard-opening">Opening the dashboard…</p>
