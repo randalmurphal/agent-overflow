@@ -147,13 +147,6 @@ type IsolationConfig struct {
 	// writes, so a spec sees a span written without waiting out minutes.
 	// Zero keeps the product value.
 	ActivityFlush time.Duration
-	// OmitRunMembersOnSight makes this computer group every history
-	// read by store.AbsorbedAfterMember whatever the request asks, as a
-	// build before transport.CapabilityRunMembersOnSight does; its
-	// transport leaves that capability out of the hello
-	// (transport.Config.OmitRunMembersOnSight). Only a harness boot
-	// sets it (diagenv.HarnessOlderComputer).
-	OmitRunMembersOnSight bool
 }
 
 // ConfigureIsolation applies every mocked-provider safety pin before Start.
@@ -180,7 +173,6 @@ func ConfigureIsolation(a *App, config IsolationConfig) {
 	a.previewApplication().ScopeScan(config.ScanScopePIDs)
 	a.downloadsIsolated = true
 	a.threadPollOverride = config.ThreadRequestPoll
-	a.runMembersOnSightOmitted = config.OmitRunMembersOnSight
 	a.usageProbeGap = config.UsageProbeGap
 	a.usagePollInterval = config.UsagePollInterval
 	a.transferPendingRetry = config.TransferPendingRetry

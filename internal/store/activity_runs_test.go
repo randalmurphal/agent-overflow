@@ -20,15 +20,8 @@ type activityRunVectorFile struct {
 type activityRunVector struct {
 	Name  string                  `json:"name"`
 	Why   string                  `json:"why"`
-	Rules []string                `json:"rules"`
 	Items []activityRunVectorItem `json:"items"`
 	Runs  []activityRunVectorRun  `json:"runs"`
-}
-
-// activityRunVectorRules maps a vector's rule names to the store's rules.
-var activityRunVectorRules = map[string]ActivityRunRule{
-	"members-on-sight":      MembersOnSight,
-	"absorbed-after-member": AbsorbedAfterMember,
 }
 
 type activityRunVectorItem struct {
@@ -76,30 +69,14 @@ func TestActivityRunVectors(t *testing.T) {
 	if len(file.Cases) == 0 {
 		t.Fatal("vector file carries no cases")
 	}
-	ruled := map[ActivityRunRule]int{}
 	for _, vector := range file.Cases {
-		if len(vector.Rules) == 0 {
-			t.Fatalf("%s names no rule", vector.Name)
-		}
-		for _, name := range vector.Rules {
-			rule, ok := activityRunVectorRules[name]
-			if !ok {
-				t.Fatalf("%s names unknown rule %q", vector.Name, name)
-			}
-			ruled[rule]++
-			t.Run(vector.Name+"/"+name, func(t *testing.T) {
-				s := newTestStore(t)
-				seedActivityRunVector(t, s, "t", vector)
-				units := allTimelineUnits(t, s, "t", rule)
-				assertVectorRuns(t, vector, units)
-				assertVectorStubs(t, vector, units)
-			})
-		}
-	}
-	for name, rule := range activityRunVectorRules {
-		if ruled[rule] == 0 {
-			t.Errorf("no vector holds under %s", name)
-		}
+		t.Run(vector.Name, func(t *testing.T) {
+			s := newTestStore(t)
+			seedActivityRunVector(t, s, "t", vector)
+			units := allTimelineUnits(t, s, "t")
+			assertVectorRuns(t, vector, units)
+			assertVectorStubs(t, vector, units)
+		})
 	}
 }
 
@@ -191,9 +168,9 @@ func vectorItemRole(kind string) string {
 
 // allTimelineUnits walks a whole thread through the production unit
 // walker, oldest first.
-func allTimelineUnits(t *testing.T, s *Store, threadID string, rule ActivityRunRule) []pageUnit {
+func allTimelineUnits(t *testing.T, s *Store, threadID string) []pageUnit {
 	t.Helper()
-	walk := newActivityScanWalk(s.reader(), threadID, timelineTailBound(), false, timelineScope{}, rule)
+	walk := newActivityScanWalk(s.reader(), threadID, timelineTailBound(), false, timelineScope{})
 	var units []pageUnit
 	for {
 		unit, found, err := nextOlderUnit(walk)

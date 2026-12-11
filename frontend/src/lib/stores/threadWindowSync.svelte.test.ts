@@ -6,7 +6,6 @@
 // fake-indexeddb is installed HERE only. The rest of the suite runs with
 // no `indexedDB` global, which is the "replica unavailable" posture the
 // app must degrade to.
-import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { installFakeIndexedDB } from '../../test/helpers/fakeIndexedDB';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createThreadPane } from './thread.svelte';
@@ -36,9 +35,6 @@ import {
 import type { HeldWindow, PagedItems } from '../../../bindings/agent-overflow/internal/store/models';
 import { windowDigest } from './threadWindowDigest';
 import { TransportError } from '../transport/wsClient';
-import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
-import { RUN_MEMBERS_ON_SIGHT_CAPABILITY } from './activityRunRule';
-import { __setTransportHelloForTest } from './transportStatus.svelte';
 
 installFakeIndexedDB();
 
@@ -142,7 +138,7 @@ function replicaBody(items: Item[], epoch: number, rev: number) {
     },
     hasMoreOlder: false,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+    latestSettledTurn: null,
     runs: [],
   };
 }
@@ -202,53 +198,6 @@ describe('cold-open window sync', () => {
 
     expect(staged).toEqual([['i0', 'i1']]);
     expect(pane.items.map((it) => it.id)).toEqual(['i0', 'i1']);
-  });
-
-  it('does not paint a replica window read under the other activity-run rule', async () => {
-    // No hello: the thread's backend groups by the absorbed rule.
-    await putReplicaWindow(THREAD_ID, { ...replicaBody([row('i0')], 3, 11), activityRunRule: MEMBERS_ON_SIGHT_RULE });
-    const pane = createThreadPane();
-    const staged: string[][] = [];
-    const requests = installSync(() => {
-      staged.push(pane.items.map((it) => it.id));
-      return { status: 'stale', epoch: 3, rev: 12, page: page([row('i0'), row('i1')]) };
-    });
-
-    await pane.switchThread(makeThread({ id: THREAD_ID }));
-
-    expect(staged).toEqual([[]]);
-    expect(requests[0]).toMatchObject({ haveEpoch: UNKNOWN_REV, haveRev: UNKNOWN_REV });
-    expect(requests[0].haveWindow).toBeUndefined();
-    expect(pane.items.map((it) => it.id)).toEqual(['i0', 'i1']);
-    pane.clear();
-  });
-
-  it('does not reinstall a window cached before its backend changed rule', async () => {
-    const thread = makeThread({ id: THREAD_ID });
-    const pane = createThreadPane();
-    installSync((_request, id) => ({ page: page(id === THREAD_ID ? [row('i0'), row('i1')] : []) }));
-    await pane.switchThread(thread);
-    await pane.switchThread(makeThread({ id: 'away' }));
-    expect(threadItemCache.get(THREAD_ID)?.activityRunRule).toBe(ABSORBED_AFTER_MEMBER_RULE);
-
-    __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: [RUN_MEMBERS_ON_SIGHT_CAPABILITY],
-      backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
-      bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
-    try {
-      const staged: string[][] = [];
-      const requests = installSync(() => {
-        staged.push(pane.items.map((it) => it.id));
-        return { status: 'stale', epoch: 1, rev: 2, page: page([row('i0'), row('i1')]) };
-      });
-      await pane.switchThread(thread);
-      expect(staged).toEqual([[]]);
-      expect(requests[0]).toMatchObject({ haveEpoch: UNKNOWN_REV, haveRev: UNKNOWN_REV });
-      expect(requests[0].haveWindow).toBeUndefined();
-      expect(pane.items.map((it) => it.id)).toEqual(['i0', 'i1']);
-    } finally {
-      __setTransportHelloForTest(null);
-      pane.clear();
-    }
   });
 
   it('asks with unknown stamps when nothing is cached', async () => {

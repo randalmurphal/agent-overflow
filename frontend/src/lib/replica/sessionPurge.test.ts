@@ -16,7 +16,6 @@ import {
 } from './session';
 import { replicaDatabaseName } from './purge';
 import type { ReplicaBody } from './envelope';
-import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 
 installFakeIndexedDB();
 
@@ -44,7 +43,7 @@ function body(): ReplicaBody {
     newestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'i-1' },
     hasMoreOlder: false,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+    latestSettledTurn: null,
     runs: [],
   };
 }

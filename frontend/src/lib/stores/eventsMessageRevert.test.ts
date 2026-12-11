@@ -36,7 +36,6 @@ import {
   finishThreadInterrupt,
   isThreadInterruptPending,
 } from './threadInterruptState.svelte';
-import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 
 function stubDraft(): { draft: ComposerDraftStore; reloadFromBackend: ReturnType<typeof vi.fn> } {
   const reloadFromBackend = vi.fn(async () => {});
@@ -70,7 +69,7 @@ describe('applyUserMessageReverted', () => {
       newestLoadedTurnIndex: 1,
       hasMoreHistory: false,
       hasMoreNewer: false,
-      latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+      latestSettledTurn: null,
       historyStamp: { epoch: 1, rev: 5, attested: true },
     });
 

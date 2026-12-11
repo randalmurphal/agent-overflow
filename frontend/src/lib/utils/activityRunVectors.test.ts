@@ -19,12 +19,7 @@
 // stub's two launch lists cover every pair the shipped span splits.
 import { describe, expect, it } from 'vitest';
 import vectors from '../../test/fixtures/activityRunVectors.json';
-import {
-  ABSORBED_AFTER_MEMBER_RULE,
-  MEMBERS_ON_SIGHT_RULE,
-  groupActivityRunSpans,
-  type ActivityRunRule,
-} from './activityRunSpans';
+import { groupActivityRunSpans } from './activityRunSpans';
 import {
   activityRunSummary,
   type ActivityRunSummary,
@@ -70,13 +65,11 @@ interface VectorRun {
 interface VectorCase {
   name: string;
   why: string;
-  rules: ActivityRunRule[];
   items: VectorItem[];
   runs: VectorRun[];
 }
 
 const cases = vectors.cases as unknown as VectorCase[];
-const RULES: readonly ActivityRunRule[] = [MEMBERS_ON_SIGHT_RULE, ABSORBED_AFTER_MEMBER_RULE];
 
 /** One fixture row as the pane holds it: a visible top-level item. */
 function itemOf(row: VectorItem, index: number): Item {
@@ -125,21 +118,13 @@ function countsOf(summary: ActivityRunSummary): { total: number; byLabel: Record
 }
 
 describe('activity-run shared vectors', () => {
-  it('carries cases for every rule, and names no other', () => {
-    for (const rule of RULES) expect(cases.some(vector => vector.rules.includes(rule))).toBe(true);
-    for (const vector of cases) {
-      expect(vector.rules.length).toBeGreaterThan(0);
-      for (const rule of vector.rules) expect(RULES).toContain(rule);
-    }
-  });
-
   for (const vector of cases) {
     describe(vector.name, () => {
       const items = vector.items.map(itemOf);
       const itemById = new Map(items.map((item) => [item.id, item]));
 
-      it.each(vector.rules)('classifies the same runs the server does under %s', (rule) => {
-        const spans = groupActivityRunSpans(items, rule);
+      it('classifies the same runs the server does', () => {
+        const spans = groupActivityRunSpans(items);
         expect(
           spans.map((span) => ({
             firstItemId: span.firstItemId,

@@ -41,11 +41,10 @@
     const scoped = view.pane;
     void scoped.activityRuns.revision;
     void scoped.loading;
-    const rule = scoped.activityRuns.activityRunRule();
     const items = scoped.items;
     const groups = untrack(() => groupActivityRuns(groupItemsBySubagent(items), {
       identity: scoped.activityRuns, getItem: scoped.getItemById, withheld: [],
-      windowReachesTail: !scoped.hasMoreNewer, rule,
+      windowReachesTail: !scoped.hasMoreNewer,
     }));
     const result: DigestNode[] = [];
     if (scoped.hasMoreHistory) result.push({ kind: 'boundary', id: 'older', direction: 'before' });

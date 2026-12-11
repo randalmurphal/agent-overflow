@@ -547,10 +547,6 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	// Dev-server discovery; see internal/previewapp.
 	config.ScanScopePIDs = opts.ScanScopePIDs
 	config.TrackerOrigin = opts.TrackerOrigin
-	// v0.0.19 groups agent messages and notifications by the absorbed
-	// rule and never reads membersOnSight; bootTransport leaves the
-	// capability out of its hello for the same boot.
-	config.OmitRunMembersOnSight = opts.OlderComputer
 	return config
 }
 

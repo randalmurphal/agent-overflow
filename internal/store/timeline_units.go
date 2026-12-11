@@ -12,16 +12,9 @@ import (
 // boundary or a prose row, and a held window is describable as "these
 // edges, these shipped rows, these stubs".
 //
-// The membership rule is asymmetric, which is what the two walkers here
-// are about. A member (activityScanRow.isMember: a rail row, or an agent
-// message or a notification under MembersOnSight) is one on sight. An
-// absorbed row (activityScanRow.isAbsorbed: an agent message or a
-// notification under AbsorbedAfterMember) is a member only when the row
-// IMMEDIATELY BEFORE it is one, so walking backward means holding a chain
-// of undecided absorbed rows until a member admits them or a prose row
-// refuses them, while walking forward can decide every row as it arrives.
-// Every walk carries the rule its read was asked for
-// (activityScanWalk.rule).
+// Membership (activityScanRow.isMember: rail rows, agent messages, and
+// notifications) is decided per row on sight, so older-ward and newer-ward
+// walks accumulate consecutive member rows symmetrically.
 
 // pageUnit is one unit of a page with the members this page ships.
 type pageUnit struct {
@@ -125,80 +118,43 @@ func errRunTooLong(threadID string, first activityScanRow) error {
 
 // nextOlderUnit consumes the unit immediately older than the walk's
 // position. ok=false means the walk reached the start of history.
-//
-// A run is accumulated newest-first: each round looks past a chain of
-// undecided absorbed rows (activityScanRow.isAbsorbed) for a member, and
-// admits the whole chain only when it finds one. A chain that ends at prose
-// or at the start of history is not absorbed, and the first of those rows
-// is a unit of its own.
 func nextOlderUnit(w *activityScanWalk) (pageUnit, bool, error) {
-	first, ok, err := w.peekAt(0)
+	first, ok, err := w.peek()
 	if err != nil || !ok {
 		return pageUnit{}, false, err
 	}
-	var members []activityScanRow
+	w.take()
+	if !first.isMember() {
+		return pageUnit{rows: []activityScanRow{first}}, true, nil
+	}
+	members := []activityScanRow{first}
 	for {
-		absorbed := 0
-		admit := false
-		for {
-			row, ok, err := w.peekAt(absorbed)
-			if err != nil {
-				return pageUnit{}, false, err
-			}
-			if !ok {
-				break
-			}
-			if row.isMember(w.rule) {
-				admit = true
-				break
-			}
-			if !row.isAbsorbed(w.rule) {
-				break
-			}
-			absorbed++
-			if absorbed+len(members) > maxActivityRunScanRows {
-				return pageUnit{}, false, errRunTooLong(w.threadID, first)
-			}
+		row, ok, err := w.peek()
+		if err != nil {
+			return pageUnit{}, false, err
 		}
-		if !admit {
+		if !ok || !row.isMember() {
 			break
 		}
-		for i := 0; i <= absorbed; i++ {
-			row, ok, err := w.peekAt(0)
-			if err != nil {
-				return pageUnit{}, false, err
-			}
-			if !ok {
-				return pageUnit{}, false, fmt.Errorf(
-					"store: activity run walk lost a peeked row on %s", w.threadID)
-			}
-			members = append(members, row)
-			w.take(1)
-		}
+		members = append(members, row)
+		w.take()
 		if len(members) > maxActivityRunScanRows {
 			return pageUnit{}, false, errRunTooLong(w.threadID, first)
 		}
-	}
-	if len(members) == 0 {
-		w.take(1)
-		return pageUnit{rows: []activityScanRow{first}}, true, nil
 	}
 	reverseActivityScanRows(members)
 	return pageUnit{rows: members, run: true}, true, nil
 }
 
 // nextNewerUnit consumes the unit immediately newer than the walk's
-// position. `prevIsMember` is whether the row before the walk's first row
-// is a run member, which is the only thing a leading absorbed row's
-// membership depends on.
-func nextNewerUnit(w *activityScanWalk, prevIsMember bool) (pageUnit, bool, error) {
-	first, ok, err := w.peekAt(0)
+// position.
+func nextNewerUnit(w *activityScanWalk) (pageUnit, bool, error) {
+	first, ok, err := w.peek()
 	if err != nil || !ok {
 		return pageUnit{}, false, err
 	}
-	w.take(1)
-	joinsRun := first.isMember(w.rule) || (prevIsMember && first.isAbsorbed(w.rule))
-	if !joinsRun {
+	w.take()
+	if !first.isMember() {
 		return pageUnit{rows: []activityScanRow{first}}, true, nil
 	}
 	unit := pageUnit{rows: []activityScanRow{first}, run: true}
@@ -208,23 +164,19 @@ func nextNewerUnit(w *activityScanWalk, prevIsMember bool) (pageUnit, bool, erro
 	return unit, true, nil
 }
 
-// absorbNewerMembers extends a run forward over the walk: every member
-// joins, and so does every absorbed row, because one whose predecessor is
-// a member is absorbed and stays absorbed once prose settles the run.
+// absorbNewerMembers extends a run forward over the walk until a non-member
+// row or the end of history.
 func absorbNewerMembers(w *activityScanWalk, unit *pageUnit) error {
 	for {
-		row, ok, err := w.peekAt(0)
+		row, ok, err := w.peek()
 		if err != nil {
 			return err
 		}
-		if !ok {
-			return nil
-		}
-		if !row.isMember(w.rule) && !row.isAbsorbed(w.rule) {
+		if !ok || !row.isMember() {
 			return nil
 		}
 		unit.rows = append(unit.rows, row)
-		w.take(1)
+		w.take()
 		if len(unit.rows) > maxActivityRunScanRows {
 			return errRunTooLong(w.threadID, unit.rows[0])
 		}
@@ -243,14 +195,13 @@ func unitAtOrBefore(
 	threadID string,
 	at TimelineCursor,
 	scope timelineScope,
-	rule ActivityRunRule,
 ) (unit pageUnit, older *activityScanWalk, newer *activityScanWalk, found bool, err error) {
-	older = newActivityScanWalk(q, threadID, inclusiveOlderBound(at), false, scope, rule)
+	older = newActivityScanWalk(q, threadID, inclusiveOlderBound(at), false, scope)
 	unit, found, err = nextOlderUnit(older)
 	if err != nil || !found {
 		return pageUnit{}, nil, nil, false, err
 	}
-	newer = newActivityScanWalk(q, threadID, unit.newest().cursor(), true, scope, rule)
+	newer = newActivityScanWalk(q, threadID, unit.newest().cursor(), true, scope)
 	if unit.run {
 		if err := absorbNewerMembers(newer, &unit); err != nil {
 			return pageUnit{}, nil, nil, false, err
@@ -273,18 +224,17 @@ func firstNewerUnit(
 	threadID string,
 	after TimelineCursor,
 	scope timelineScope,
-	rule ActivityRunRule,
 ) (unit pageUnit, newer *activityScanWalk, found bool, err error) {
-	newer = newActivityScanWalk(q, threadID, after, true, scope, rule)
-	first, ok, err := newer.peekAt(0)
+	newer = newActivityScanWalk(q, threadID, after, true, scope)
+	first, ok, err := newer.peek()
 	if err != nil || !ok {
 		return pageUnit{}, nil, false, err
 	}
-	if !first.isMember(rule) && !first.isAbsorbed(rule) {
-		newer.take(1)
+	if !first.isMember() {
+		newer.take()
 		return pageUnit{rows: []activityScanRow{first}}, newer, true, nil
 	}
-	older := newActivityScanWalk(q, threadID, inclusiveOlderBound(after), false, scope, rule)
+	older := newActivityScanWalk(q, threadID, inclusiveOlderBound(after), false, scope)
 	previous, hasPrevious, err := nextOlderUnit(older)
 	if err != nil {
 		return pageUnit{}, nil, false, err
@@ -295,7 +245,7 @@ func firstNewerUnit(
 		}
 		return previous, newer, true, nil
 	}
-	next, found, err := nextNewerUnit(newer, false)
+	next, found, err := nextNewerUnit(newer)
 	if err != nil || !found {
 		return pageUnit{}, nil, false, err
 	}
@@ -311,15 +261,14 @@ func lastOlderUnit(
 	threadID string,
 	before TimelineCursor,
 	scope timelineScope,
-	rule ActivityRunRule,
 ) (unit pageUnit, older *activityScanWalk, found bool, err error) {
-	older = newActivityScanWalk(q, threadID, before, false, scope, rule)
+	older = newActivityScanWalk(q, threadID, before, false, scope)
 	unit, found, err = nextOlderUnit(older)
 	if err != nil || !found {
 		return pageUnit{}, nil, false, err
 	}
 	if unit.run {
-		newer := newActivityScanWalk(q, threadID, unit.newest().cursor(), true, scope, rule)
+		newer := newActivityScanWalk(q, threadID, unit.newest().cursor(), true, scope)
 		if err := absorbNewerMembers(newer, &unit); err != nil {
 			return pageUnit{}, nil, false, err
 		}
@@ -358,7 +307,7 @@ func walkUnitsOlder(w *activityScanWalk, budget, runWindowRows int) ([]pageUnit,
 func walkUnitsNewer(w *activityScanWalk, budget, runWindowRows int) ([]pageUnit, error) {
 	var units []pageUnit
 	for shipped := 0; shipped < budget; {
-		unit, found, err := nextNewerUnit(w, false)
+		unit, found, err := nextNewerUnit(w)
 		if err != nil {
 			return nil, err
 		}

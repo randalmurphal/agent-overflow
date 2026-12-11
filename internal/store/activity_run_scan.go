@@ -74,8 +74,7 @@ type activityScanRow struct {
 	// from the three file-change sources.
 	DisplayRows int
 	// AgentMessage is true for a user_text row an agent wrote rather than
-	// the person (agentMessageRowExpr), which groups by the read's
-	// ActivityRunRule.
+	// the person (agentMessageRowExpr), which groups as an activity-run member.
 	AgentMessage bool
 	// BackgroundSettled is true for a backgrounded tool_call whose
 	// meta.live_background_active was stamped false when its ending
@@ -281,17 +280,10 @@ func clampDisplayRows(count int64) int {
 // activityScanWalk yields a thread's visible top-level rows outward from
 // a coordinate, one chunk of statements at a time, so a page reads only
 // as far as its units reach.
-//
-// It buffers unconsumed rows and supports lookahead, which the older-side
-// classification needs: an absorbed row's membership depends on the row
-// BEFORE it, so walking older means holding a chain of undecided absorbed
-// rows until a member decides them or a prose row refuses them.
 type activityScanWalk struct {
 	q        sqlQueryer
 	threadID string
 	scope    timelineScope
-	// rule is the membership rule every unit read from this walk applies.
-	rule ActivityRunRule
 	// newer picks the direction: true walks (turn_index, item_index)
 	// ascending, false descending.
 	newer bool
@@ -308,30 +300,32 @@ type activityScanWalk struct {
 // newActivityScanWalk starts a walk strictly outside `from`. `from` may
 // name a row that no longer exists or was never visible: only its
 // coordinate is used.
-func newActivityScanWalk(q sqlQueryer, threadID string, from TimelineCursor, newer bool, scope timelineScope, rule ActivityRunRule) *activityScanWalk {
-	return &activityScanWalk{q: q, threadID: threadID, newer: newer, from: from, scope: scope, rule: rule, chunkRows: activityScanChunkRows}
+func newActivityScanWalk(q sqlQueryer, threadID string, from TimelineCursor, newer bool, scope timelineScope) *activityScanWalk {
+	return &activityScanWalk{q: q, threadID: threadID, newer: newer, from: from, scope: scope, chunkRows: activityScanChunkRows}
 }
 
-// peekAt returns the k-th unconsumed row in walk order without consuming
-// anything. ok=false means the walk reached the end of history.
-func (w *activityScanWalk) peekAt(k int) (activityScanRow, bool, error) {
-	for len(w.buf)-w.at <= k {
+// peek returns the next unconsumed row in walk order without consuming it.
+// ok=false means the walk reached the end of history.
+func (w *activityScanWalk) peek() (activityScanRow, bool, error) {
+	if w.at >= len(w.buf) {
 		if w.exhausted {
 			return activityScanRow{}, false, nil
 		}
 		if err := w.fill(); err != nil {
 			return activityScanRow{}, false, err
 		}
+		if w.at >= len(w.buf) {
+			return activityScanRow{}, false, nil
+		}
 	}
-	return w.buf[w.at+k], true, nil
+	return w.buf[w.at], true, nil
 }
 
-// take consumes the next n rows in walk order. The caller must have
-// peeked them.
-func (w *activityScanWalk) take(n int) {
-	w.at += n
+// take consumes the next row in walk order. The caller must have peeked it.
+func (w *activityScanWalk) take() {
+	w.at++
 	if w.at == len(w.buf) {
-		w.buf, w.at = w.buf[:0], 0
+		w.buf, w.at = nil, 0
 	}
 }
 
@@ -357,15 +351,7 @@ func (w *activityScanWalk) fill() error {
 		reverseActivityScanRows(chunk)
 	}
 	w.from = chunk[len(chunk)-1].cursor()
-	if w.at > 0 {
-		w.buf = append(w.buf[:0], w.buf[w.at:]...)
-		w.at = 0
-	}
-	if len(w.buf) == 0 {
-		w.buf = chunk
-	} else {
-		w.buf = append(w.buf, chunk...)
-	}
+	w.buf, w.at = chunk, 0
 	if len(chunk) < w.chunkRows {
 		w.exhausted = true
 	} else if w.chunkRows < maxActivityScanChunkRows {

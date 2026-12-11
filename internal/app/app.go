@@ -1009,11 +1009,6 @@ type App struct {
 	// bound on a forwarded Agents listing (threadAgentPeerListBound), for a
 	// test. Zero keeps the product bound.
 	threadAgentPeerListOverride time.Duration
-	// runMembersOnSightOmitted groups every history read by the
-	// absorbed rule, as a build before the members-on-sight rule
-	// does (IsolationConfig.OmitRunMembersOnSight). False serves the
-	// rule a request asks for.
-	runMembersOnSightOmitted bool
 	// remoteWatchPoll replaces the remote-job watcher's cadence for a
 	// running job (IsolationConfig.RemoteWatchPoll). Zero keeps the
 	// product cadence.

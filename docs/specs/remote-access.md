@@ -2056,11 +2056,12 @@ Prerequisite sweep, valuable standalone:
     A breaking change (removing or retyping a method/field, or changing the
     meaning of an existing request/frame) increments `ProtocolVersion`.
   - **Stale `v0.0.x` browser tabs**: until `v0.1.2` (`//ao:compat-expire v0.1.2`),
-    `hello` keeps a frozen compatibility flag list (reduced to the 18 flags
-    read by stale `v0.0.19..v0.0.22` tabs once Slice 6 removes the SPA and Go
-    peer readers) and `UpdateSettings` strips retired UI-preference keys so
-    tabs left open during the `v0.0.22 -> v0.1.0` upgrade continue functioning
-    until reloaded.
+    `hello` keeps a frozen 18-flag compatibility list read by stale
+    `v0.0.19..v0.0.22` tabs and `UpdateSettings` strips retired UI-preference
+    keys so tabs left open during the `v0.0.22 -> v0.1.0` upgrade continue
+    functioning until reloaded (a stale `v0.0.19` tab predated
+    `activity-runs.members-on-sight.v1` and sees mismatched activity-run
+    grouping until reloaded).
 - **The phone app is the same app.** Capacitor shell around the
   existing SPA: same Svelte code, same TS transport client and
   generated bindings, same IndexedDB replica. No Swift/Kotlin
