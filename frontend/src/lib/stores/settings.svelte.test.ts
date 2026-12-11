@@ -15,7 +15,7 @@ import { TransportError, type TransportHello } from '../transport/wsClient';
 import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
 import { readStorageValue, writeStorageValue } from '../utils/webStorage';
 import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
-import { __setFrontendPreferencesForTest } from './frontendPreferences.svelte';
+import { __setFrontendPreferencesForTest, loadClientPreferences } from './frontendPreferences.svelte';
 import type { Settings } from '../types/settings';
 import { setBindingMock, getBindingMock } from '../../test/mocks/bindings-app';
 import { makeSettings } from '../../test/helpers/settings';
@@ -777,12 +777,124 @@ describe('settings store', () => {
         await vi.waitFor(() => expect(getSettings().fontSize).toBe(18));
         expect(savedBlobs).toEqual([]);
         failSave = false;
-        await loadSettings(HOME_BACKEND);
+        await loadClientPreferences();
         await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
         expect(JSON.parse(savedBlobs.at(-1) ?? '{}').fontSize).toBe(18);
       } finally {
         resetStagedBackends();
       }
+    });
+
+    it('does not plant client defaults into localStorage when GetClientPreferences fails, so a later hydrate restores the durable blob', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      let failRead = true;
+      const savedBlobs: string[] = [];
+      // A v0.1.0 backend returns only Go-owned keys (no client preference keys).
+      setBindingMock('GetSettings', async () => ({ claudeEnabled: true, notificationsEnabled: true }));
+      setBindingMock('GetClientPreferences', async () => {
+        if (failRead) throw new TransportError('temporarily_unavailable', 'store busy');
+        return JSON.stringify({ fontSize: 19, paneDensity: 'spacious', confirmDelete: false });
+      });
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+
+      await loadSettings(HOME_BACKEND);
+      // No client preference defaults may be planted in localStorage while unhydrated.
+      const storedAfterFailure = JSON.parse(readStorageValue('agent-overflow:frontend:preferences') ?? '{}');
+      expect(storedAfterFailure).not.toHaveProperty('fontSize');
+      expect(storedAfterFailure).not.toHaveProperty('paneDensity');
+      expect(storedAfterFailure).not.toHaveProperty('confirmDelete');
+      expect(savedBlobs).toEqual([]);
+
+      // When hydration subsequently succeeds, every durable preference is restored.
+      failRead = false;
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().fontSize).toBe(19);
+      expect(getSettings().paneDensity).toBe('spacious');
+      expect(getSettings().confirmDelete).toBe(false);
+    });
+
+    it('reconciles a stale migrated backend blob when localStorage already holds newer preferences', async () => {
+      localStorage.clear();
+      writeStorageValue('agent-overflow:frontend:preferences', JSON.stringify({
+        confirmDelete: true,
+        projectSortMode: 'lastActivity',
+        fontSize: 15,
+      }));
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      const savedBlobs: string[] = [];
+      setBindingMock('GetSettings', async () => ({ claudeEnabled: true }));
+      // Boot migration folded stale v0.0.22 user:default rows into the blob.
+      setBindingMock('GetClientPreferences', async () => JSON.stringify({
+        confirmDelete: false,
+        projectSortMode: 'manual',
+        fontSize: 15,
+      }));
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().confirmDelete).toBe(true);
+      expect(getSettings().projectSortMode).toBe('lastActivity');
+      await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+      const reconciled = JSON.parse(savedBlobs.at(-1) ?? '{}');
+      expect(reconciled).toMatchObject({
+        confirmDelete: true,
+        projectSortMode: 'lastActivity',
+        fontSize: 15,
+      });
+    });
+
+    it('defers SetClientPreferences until the first hydrate completes so an early edit cannot clobber the durable blob', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      let resolveRead!: (value: string) => void;
+      let readCalls = 0;
+      const savedBlobs: string[] = [];
+      setBindingMock('GetClientPreferences', () => {
+        readCalls += 1;
+        return new Promise<string>((resolve) => { resolveRead = resolve; });
+      });
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+
+      // Concurrent loadClientPreferences calls single-flight into one RPC.
+      const first = loadClientPreferences();
+      const second = loadClientPreferences();
+      expect(readCalls).toBe(1);
+
+      // User edits fontSize before hydrate resolves: local state updates,
+      // but SetClientPreferences must NOT fire yet with a truncated one-key blob.
+      await updateSetting('fontSize', 18);
+      expect(getSettings().fontSize).toBe(18);
+      expect(savedBlobs).toEqual([]);
+
+      // Once hydrate resolves with the rest of the durable blob, the merged
+      // snapshot is persisted intact (keeping paneDensity and the new fontSize).
+      resolveRead(JSON.stringify({ paneDensity: 'spacious', fontSize: 13, confirmDelete: false }));
+      await Promise.all([first, second]);
+      await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+      expect(JSON.parse(savedBlobs.at(-1) ?? '{}')).toEqual({
+        confirmDelete: false,
+        fontSize: 18,
+        paneDensity: 'spacious',
+      });
     });
   });
 });

@@ -42,13 +42,17 @@ describe('usage period store', () => {
     }
   });
 
-  it('setUsagePeriod persists to home SetClientPreferences (localStorage is not durable)', async () => {
+  it('setUsagePeriod persists to home SetClientPreferences once hydrated (localStorage is not durable)', async () => {
     // The webview origin can move when the transport port changes, so
     // localStorage alone is not durable; SetClientPreferences persists the
-    // UI preferences blob to the home backend.
+    // UI preferences blob to the home backend after initial hydration.
+    setBindingMock('GetSettings', async () => ({}));
+    setBindingMock('GetClientPreferences', async () => '');
     const saveMock = setBindingMock('SetClientPreferences', async () => {});
     const syncMock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     setUsagePeriod('day');
+    expect(saveMock).not.toHaveBeenCalled();
+    await loadSettings();
     await vi.waitFor(() => expect(saveMock).toHaveBeenCalled());
     const payload = JSON.parse(String(saveMock.mock.calls.at(-1)![0]));
     expect(payload.usagePeriod).toBe('day');

@@ -1,9 +1,6 @@
 package treecheck
 
 import (
-	"bytes"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"go/ast"
 	"go/importer"
@@ -12,7 +9,6 @@ import (
 	"go/types"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -34,194 +30,231 @@ var settingsWithoutExternalGoReader = map[string]string{
 	"ClaudeTUIEnabled": "TierHost host-capability toggle surfaced to clients alongside ClaudeEnabled/CodexEnabled/AgyEnabled",
 }
 
-type settingsListedPackage struct {
-	ImportPath      string
-	Dir             string
-	Export          string
-	GoFiles         []string
-	CompiledGoFiles []string
-	Error           *struct{ Err string }
+// settingsNonProductionReaderPaths lists non-_test.go files that exist only
+// for test harness / codegen support and must not count as production Go
+// readers of settings.Settings fields.
+var settingsNonProductionReaderPaths = []string{
+	"internal/boot/harness.go",
+	"internal/harnessrpc/",
+	"internal/settings/gendefaults/",
 }
 
-// settingsFieldReadersCheck uses go/types over internal/settings and every
-// non-test production package that imports it to prove that every exported
-// field on settings.Settings has a non-test Go reader outside
-// internal/settings (either a direct .Field selection or a call to an exported
-// Settings method that reads .Field).
-func settingsFieldReadersCheck() goFileCheck {
-	importingDirs := map[string]bool{}
+// TestSettingsFieldsHaveGoReaders type-checks internal/settings and every
+// production package in the module that imports it (sharing the package export
+// list with TestThreadUpdatedFramesComeFromTheAnnouncer) to prove that every
+// exported field on settings.Settings has a non-test production Go reader
+// outside internal/settings (either a direct non-LHS .Field read or a call to
+// an exported Settings method that reads .Field).
+func TestSettingsFieldsHaveGoReaders(t *testing.T) {
+	t.Parallel()
+	reporoot.ObserveGoSources(t)
+	root := reporoot.Dir(t)
+	pkgs := cachedPackagesWithExports(t, root)
 
-	return goFileCheck{
-		name: "SettingsFieldsHaveGoReaders",
-		visit: func(_ *token.FileSet, path string, file *ast.File) {
-			if strings.HasSuffix(path, "_test.go") {
-				return
-			}
-			if strings.HasPrefix(path, "internal/settings/") {
-				return
-			}
-			if importAlias(file, settingsImportPath) != "" {
-				importingDirs[filepath.Dir(path)] = true
-			}
-		},
-		report: func(t *testing.T) {
-			patterns := []string{"./internal/settings"}
-			for dir := range importingDirs {
-				patterns = append(patterns, "./"+filepath.ToSlash(dir))
-			}
-			sort.Strings(patterns)
+	exports := map[string]string{}
+	var settingsPkg *listedPackage
+	var modulePkgs []listedPackage
+	for i := range pkgs {
+		pkg := pkgs[i]
+		exports[pkg.ImportPath] = pkg.Export
+		if pkg.ImportPath == settingsImportPath {
+			settingsPkg = &pkgs[i]
+			continue
+		}
+		if pkg.Module == nil || !pkg.Module.Main {
+			continue
+		}
+		if strings.HasPrefix(pkg.ImportPath, settingsImportPath+"/") {
+			continue
+		}
+		modulePkgs = append(modulePkgs, pkg)
+	}
+	if settingsPkg == nil {
+		t.Fatalf("go list did not return %s", settingsImportPath)
+	}
 
-			args := append([]string{"list", "-trimpath", "-compiled", "-e", "-json", "-export", "-deps"}, patterns...)
-			cmd := exec.Command("go", args...)
-			cmd.Dir = reporoot.Dir(t)
-			var stderr bytes.Buffer
-			cmd.Stderr = &stderr
-			out, err := cmd.Output()
-			if err != nil {
-				t.Fatalf("go list: %v\n%s", err, stderr.String())
-			}
+	imp := importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
+		exportPath, ok := exports[path]
+		if !ok || exportPath == "" {
+			return nil, fmt.Errorf("no export data for %s", path)
+		}
+		return os.Open(exportPath)
+	})
 
-			exports := map[string]string{}
-			targets := map[string]settingsListedPackage{}
-			for dec := json.NewDecoder(bytes.NewReader(out)); ; {
-				var listed settingsListedPackage
-				if err := dec.Decode(&listed); errors.Is(err, io.EOF) {
-					break
-				} else if err != nil {
-					t.Fatalf("decode go list: %v", err)
-				}
-				if listed.Error != nil {
-					t.Fatalf("go list %s: %s", listed.ImportPath, listed.Error.Err)
-				}
-				exports[listed.ImportPath] = listed.Export
-				if listed.ImportPath == settingsImportPath || importingDirs[strings.TrimPrefix(listed.ImportPath, "agent-overflow/")] {
-					targets[listed.ImportPath] = listed
-				}
-			}
+	// 1. Type-check internal/settings to get every exported field on Settings
+	// and which fields each exported Settings method reads (ignoring LHS writes).
+	settingsTypesPkg, settingsFiles, settingsInfo, _ := typeCheckListedPackage(t, *settingsPkg, imp)
+	settingsObj := settingsTypesPkg.Scope().Lookup("Settings")
+	if settingsObj == nil {
+		t.Fatal("settings.Settings type not found")
+	}
+	settingsStruct, ok := settingsObj.Type().Underlying().(*types.Struct)
+	if !ok {
+		t.Fatalf("settings.Settings is %T, want struct", settingsObj.Type().Underlying())
+	}
+	declaredFields := map[string]bool{}
+	for i := range settingsStruct.NumFields() {
+		field := settingsStruct.Field(i)
+		if field.Exported() {
+			declaredFields[field.Name()] = true
+		}
+	}
 
-			settingsPkg, ok := targets[settingsImportPath]
+	methodReads := map[string]map[string]bool{}
+	for _, file := range settingsFiles {
+		lhsWrites := pureAssignLHSSet(file)
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Recv == nil || fn.Body == nil || !ast.IsExported(fn.Name.Name) {
+				continue
+			}
+			fnObj, ok := settingsInfo.Defs[fn.Name].(*types.Func)
 			if !ok {
-				t.Fatalf("go list did not return %s", settingsImportPath)
+				continue
 			}
-
-			imp := importer.ForCompiler(token.NewFileSet(), "gc", func(path string) (io.ReadCloser, error) {
-				exportPath, ok := exports[path]
-				if !ok || exportPath == "" {
-					return nil, fmt.Errorf("no export data for %s", path)
+			sig, ok := fnObj.Type().(*types.Signature)
+			if !ok || sig.Recv() == nil || !isSettingsNamedType(sig.Recv().Type()) {
+				continue
+			}
+			reads := methodReads[fn.Name.Name]
+			if reads == nil {
+				reads = map[string]bool{}
+				methodReads[fn.Name.Name] = reads
+			}
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				selExpr, ok := n.(*ast.SelectorExpr)
+				if !ok || lhsWrites[selExpr] {
+					return true
 				}
-				return os.Open(exportPath)
+				if sel := settingsInfo.Selections[selExpr]; sel != nil && sel.Kind() == types.FieldVal && isSettingsNamedType(sel.Recv()) {
+					reads[sel.Obj().Name()] = true
+				}
+				return true
 			})
+		}
+	}
 
-			// 1. Type-check internal/settings to get every exported field on Settings
-			// and which fields each exported Settings method reads.
-			settingsTypesPkg, settingsFiles, settingsInfo := typeCheckListedPackage(t, settingsPkg, imp)
-			settingsObj := settingsTypesPkg.Scope().Lookup("Settings")
-			if settingsObj == nil {
-				t.Fatal("settings.Settings type not found")
+	// 2. Type-check every main-module production package (including the root
+	// package) that imports internal/settings, excluding harness/codegen files
+	// and pure LHS field writes.
+	readFields := map[string]bool{}
+	for _, listed := range modulePkgs {
+		if !packageImportsSettings(t, listed) {
+			continue
+		}
+		_, files, info, fset := typeCheckListedPackage(t, listed, imp)
+		for _, file := range files {
+			relPath := relativeToRoot(root, fset.File(file.Pos()).Name())
+			if isNonProductionReaderPath(relPath) {
+				continue
 			}
-			settingsStruct, ok := settingsObj.Type().Underlying().(*types.Struct)
-			if !ok {
-				t.Fatalf("settings.Settings is %T, want struct", settingsObj.Type().Underlying())
-			}
-			declaredFields := map[string]bool{}
-			for i := range settingsStruct.NumFields() {
-				field := settingsStruct.Field(i)
-				if field.Exported() {
-					declaredFields[field.Name()] = true
+			lhsWrites := pureAssignLHSSet(file)
+			ast.Inspect(file, func(n ast.Node) bool {
+				selExpr, ok := n.(*ast.SelectorExpr)
+				if !ok {
+					return true
 				}
-			}
-
-			methodReads := map[string]map[string]bool{}
-			for _, file := range settingsFiles {
-				for _, decl := range file.Decls {
-					fn, ok := decl.(*ast.FuncDecl)
-					if !ok || fn.Recv == nil || fn.Body == nil || !ast.IsExported(fn.Name.Name) {
-						continue
-					}
-					fnObj, ok := settingsInfo.Defs[fn.Name].(*types.Func)
-					if !ok {
-						continue
-					}
-					sig, ok := fnObj.Type().(*types.Signature)
-					if !ok || sig.Recv() == nil || !isSettingsNamedType(sig.Recv().Type()) {
-						continue
-					}
-					reads := methodReads[fn.Name.Name]
-					if reads == nil {
-						reads = map[string]bool{}
-						methodReads[fn.Name.Name] = reads
-					}
-					ast.Inspect(fn.Body, func(n ast.Node) bool {
-						selExpr, ok := n.(*ast.SelectorExpr)
-						if !ok {
-							return true
-						}
-						if sel := settingsInfo.Selections[selExpr]; sel != nil && sel.Kind() == types.FieldVal && isSettingsNamedType(sel.Recv()) {
-							reads[sel.Obj().Name()] = true
-						}
-						return true
-					})
+				sel := info.Selections[selExpr]
+				if sel == nil || !isSettingsNamedType(sel.Recv()) {
+					return true
 				}
-			}
-
-			// 2. Type-check every production package importing internal/settings and
-			// record every direct Settings.<Field> selection and exported method call.
-			readFields := map[string]bool{}
-			for importPath, listed := range targets {
-				if importPath == settingsImportPath {
-					continue
-				}
-				_, _, info := typeCheckListedPackage(t, listed, imp)
-				for _, sel := range info.Selections {
-					if !isSettingsNamedType(sel.Recv()) {
-						continue
-					}
-					switch sel.Kind() {
-					case types.FieldVal:
+				switch sel.Kind() {
+				case types.FieldVal:
+					if !lhsWrites[selExpr] {
 						readFields[sel.Obj().Name()] = true
-					case types.MethodVal, types.MethodExpr:
-						for field := range methodReads[sel.Obj().Name()] {
-							readFields[field] = true
-						}
+					}
+				case types.MethodVal, types.MethodExpr:
+					for field := range methodReads[sel.Obj().Name()] {
+						readFields[field] = true
 					}
 				}
-			}
+				return true
+			})
+		}
+	}
 
-			var unread []string
-			for field := range declaredFields {
-				if readFields[field] {
-					continue
-				}
-				if _, allowed := settingsWithoutExternalGoReader[field]; allowed {
-					continue
-				}
-				unread = append(unread, field)
-			}
-			if len(unread) > 0 {
-				sort.Strings(unread)
-				t.Errorf("settings.Settings fields with no non-test Go reader outside internal/settings "+
-					"(move UI-only preferences to frontend ClientPreferences, or wire a Go reader):\n  %s",
-					strings.Join(unread, "\n  "))
-			}
+	var unread []string
+	for field := range declaredFields {
+		if readFields[field] {
+			continue
+		}
+		if _, allowed := settingsWithoutExternalGoReader[field]; allowed {
+			continue
+		}
+		unread = append(unread, field)
+	}
+	if len(unread) > 0 {
+		sort.Strings(unread)
+		t.Errorf("settings.Settings fields with no non-test production Go reader outside internal/settings "+
+			"(move UI-only preferences to frontend ClientPreferences, or wire a Go reader):\n  %s",
+			strings.Join(unread, "\n  "))
+	}
 
-			var stale []string
-			for field := range settingsWithoutExternalGoReader {
-				if !declaredFields[field] {
-					stale = append(stale, field+" (no longer on Settings)")
-				} else if readFields[field] {
-					stale = append(stale, field+" (now has an external Go reader)")
-				}
-			}
-			if len(stale) > 0 {
-				sort.Strings(stale)
-				t.Errorf("settingsWithoutExternalGoReader contains stale entries; remove them:\n  %s",
-					strings.Join(stale, "\n  "))
-			}
-		},
+	var stale []string
+	for field := range settingsWithoutExternalGoReader {
+		if !declaredFields[field] {
+			stale = append(stale, field+" (no longer on Settings)")
+		} else if readFields[field] {
+			stale = append(stale, field+" (now has an external Go reader)")
+		}
+	}
+	if len(stale) > 0 {
+		sort.Strings(stale)
+		t.Errorf("settingsWithoutExternalGoReader contains stale entries; remove them:\n  %s",
+			strings.Join(stale, "\n  "))
 	}
 }
 
-func typeCheckListedPackage(t *testing.T, listed settingsListedPackage, imp types.Importer) (*types.Package, []*ast.File, *types.Info) {
+func packageImportsSettings(t *testing.T, listed listedPackage) bool {
+	t.Helper()
+	fset := token.NewFileSet()
+	for _, name := range listed.GoFiles {
+		file, err := parser.ParseFile(fset, filepath.Join(listed.Dir, name), nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatalf("parse imports %s/%s: %v", listed.ImportPath, name, err)
+		}
+		if importAlias(file, settingsImportPath) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func pureAssignLHSSet(file *ast.File) map[*ast.SelectorExpr]bool {
+	writes := map[*ast.SelectorExpr]bool{}
+	ast.Inspect(file, func(n ast.Node) bool {
+		assign, ok := n.(*ast.AssignStmt)
+		if !ok || assign.Tok != token.ASSIGN {
+			return true
+		}
+		for _, lhs := range assign.Lhs {
+			if sel, ok := lhs.(*ast.SelectorExpr); ok {
+				writes[sel] = true
+			}
+		}
+		return true
+	})
+	return writes
+}
+
+func relativeToRoot(root, absPath string) string {
+	rel, err := filepath.Rel(root, absPath)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return ""
+	}
+	return filepath.ToSlash(rel)
+}
+
+func isNonProductionReaderPath(rel string) bool {
+	for _, prefix := range settingsNonProductionReaderPaths {
+		if rel == prefix || strings.HasPrefix(rel, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func typeCheckListedPackage(t *testing.T, listed listedPackage, imp types.Importer) (*types.Package, []*ast.File, *types.Info, *token.FileSet) {
 	t.Helper()
 	fset := token.NewFileSet()
 	paths := listed.CompiledGoFiles
@@ -250,7 +283,7 @@ func typeCheckListedPackage(t *testing.T, listed settingsListedPackage, imp type
 	if err != nil {
 		t.Fatalf("typecheck %s: %v", listed.ImportPath, err)
 	}
-	return pkg, files, info
+	return pkg, files, info, fset
 }
 
 func isSettingsNamedType(typ types.Type) bool {

@@ -17,7 +17,7 @@ import { isFrontendOnly } from '../transport/runMode';
 import { attachedBackends, backendById, onBackendDetached, withBackendTarget } from '../transport/backends';
 import { backendDisplayName, getAttachedBackends } from './attachedBackends.svelte';
 import {
-  frontendPreferences, loadClientPreferences, seedFrontendPreferences, updateFrontendPreferences,
+  frontendPreferences, isClientPreferencesHydrated, loadClientPreferences, seedFrontendPreferences, updateFrontendPreferences,
   isFrontendPreference, validatedFrontendPreferences,
   LEGACY_HIDDEN_MODELS_KEYS, readLegacyHiddenModels,
 } from './frontendPreferences.svelte';
@@ -339,9 +339,11 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
         saved, pending: computers.get(backend).pending, named,
       });
       if (migrate && backend === HOME_BACKEND) {
-        await loadClientPreferences();
+        const hydrated = isClientPreferencesHydrated() ? true : await loadClientPreferences();
         if (signal.aborted || backendById(backend) !== target) return false;
-        seedFrontendPreferences(saved);
+        // Seed only keys the wire response actually carried (never merged
+        // defaults), and only seed client keys once blob hydration succeeded.
+        seedFrontendPreferences(result as Partial<Settings>, { includeClientPreferences: hydrated });
       }
       if (migrate) {
         const migrated = await migrateLegacyHiddenModels(backend, saved);

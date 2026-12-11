@@ -247,7 +247,7 @@ func tsString(s string) string {
 
 // Export the backend validator tables so frontend validation matches Go's
 // rules for backend-owned keys. Purely frontend UI preferences live in
-// frontend/src/lib/stores/clientPreferences.ts instead.
+// frontend/src/lib/utils/clientPreferencesSchema.ts instead.
 func emitFrontendConstraints(b *strings.Builder) {
 	options := map[string]map[string]struct{}{
 		"notifyQuietWhen":           allowedNotifyQuietWhen,

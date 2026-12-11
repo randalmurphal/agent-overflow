@@ -250,7 +250,15 @@ func (a *App) GetUIState(ctx context.Context) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return a.store.GetUIState(scope)
+	rows, err := a.store.GetUIState(scope)
+	if err != nil {
+		return nil, err
+	}
+	// client:preferences is served solely through GetClientPreferences /
+	// SetClientPreferences so legacy appStorage hydration never copies up to
+	// 64 KB of UI preferences into the layout storage bucket.
+	delete(rows, settings.ClientPreferencesUIStateKey)
+	return rows, nil
 }
 
 // GetClientPreferences returns the calling screen's opaque frontend
@@ -309,26 +317,83 @@ func (a *App) SetClientPreferences(ctx context.Context, raw string) error {
 // typed rows (and dead `recentWorkspaces`). Unexpiring and idempotent: an
 // existing `client:preferences` blob is never overwritten, and if writing any
 // bucket fails, the old rows are kept so the next boot retries cleanly.
-func migrateClientPreferencesFromLegacy(configDir string, st *store.Store, backendBucket string) {
+func migrateClientPreferencesFromLegacy(configDir string, st *store.Store, backendBucket string) error {
 	if st == nil {
-		return
+		return nil
 	}
+	cleanupDeviceKeys := append(
+		slices.Clone(settings.LegacyClientPreferenceDeviceKeys),
+		"recentWorkspaces",
+		"activityRunDefault",
+	)
+	allLegacyKeys := make([]string, 0, len(cleanupDeviceKeys)+len(settings.LegacyClientPreferenceUserKeys))
+	allLegacyKeys = append(allLegacyKeys, cleanupDeviceKeys...)
+	allLegacyKeys = append(allLegacyKeys, settings.LegacyClientPreferenceUserKeys...)
+
+	legacyScopes, err := st.ListUIStateScopesWithKeys(allLegacyKeys)
+	if err != nil {
+		return fmt.Errorf("client preferences migration: list legacy ui_state scopes: %w", err)
+	}
+	hasBackendBucket := backendBucket != "" && backendBucket != "client:"
+
+	// Fast path once migrated: no legacy rows remain in SQLite, and if the
+	// backend's own bucket already has its blob (or there is no settings.json
+	// carrying legacy keys), skip reading settings.json and every other bucket.
 	var legacyFile map[string]json.RawMessage
-	if configDir != "" {
-		raw, err := os.ReadFile(filepath.Join(configDir, "settings.json"))
-		if err != nil {
-			if !os.IsNotExist(err) {
-				log.Printf("client preferences migration: read settings.json: %v", err)
-			}
-		} else if err := json.Unmarshal(raw, &legacyFile); err != nil {
-			log.Printf("client preferences migration: parse settings.json: %v", err)
+	var errs []error
+	readLegacyFile := func() {
+		if configDir == "" {
+			return
 		}
+		raw, readErr := os.ReadFile(filepath.Join(configDir, "settings.json"))
+		if readErr != nil {
+			if !os.IsNotExist(readErr) {
+				errs = append(errs, fmt.Errorf("client preferences migration: read settings.json: %w", readErr))
+			}
+			return
+		}
+		if parseErr := json.Unmarshal(raw, &legacyFile); parseErr != nil {
+			errs = append(errs, fmt.Errorf("client preferences migration: parse settings.json: %w", parseErr))
+		}
+	}
+
+	if len(legacyScopes) == 0 {
+		if !hasBackendBucket {
+			return nil
+		}
+		backendRows, err := st.GetUIState(backendBucket)
+		if err != nil {
+			return fmt.Errorf("client preferences migration: read %s: %w", backendBucket, err)
+		}
+		if backendRows[settings.ClientPreferencesUIStateKey] != "" {
+			return nil
+		}
+		readLegacyFile()
+		hasFileLegacy := false
+		for _, key := range settings.LegacyClientPreferenceUserKeys {
+			if raw, ok := legacyFile[key]; ok && validNonNullJSON(string(raw)) {
+				hasFileLegacy = true
+				break
+			}
+		}
+		if !hasFileLegacy {
+			for _, key := range settings.LegacyClientPreferenceDeviceKeys {
+				if raw, ok := legacyFile[key]; ok && validNonNullJSON(string(raw)) {
+					hasFileLegacy = true
+					break
+				}
+			}
+		}
+		if !hasFileLegacy {
+			return errors.Join(errs...)
+		}
+	} else {
+		readLegacyFile()
 	}
 
 	userRows, err := st.GetUIState(settings.UserScope)
 	if err != nil {
-		log.Printf("client preferences migration: read %s: %v", settings.UserScope, err)
-		return
+		return errors.Join(append(errs, fmt.Errorf("client preferences migration: read %s: %w", settings.UserScope, err))...)
 	}
 	// Resolve the 5 former TierUser UI preference values from user:default,
 	// falling back to settings.json for direct upgrades from pre-tier files.
@@ -343,33 +408,31 @@ func migrateClientPreferencesFromLegacy(configDir string, st *store.Store, backe
 		}
 	}
 
-	scopes, err := st.ListUIStateScopes()
-	if err != nil {
-		log.Printf("client preferences migration: list ui_state scopes: %v", err)
-		return
+	// If any retired user:default values exist, every existing screen bucket
+	// needs a chance to fold them; otherwise visit only scopes holding legacy keys.
+	candidateScopes := legacyScopes
+	if len(sharedUserValues) > 0 {
+		allScopes, err := st.ListUIStateScopes()
+		if err != nil {
+			return errors.Join(append(errs, fmt.Errorf("client preferences migration: list ui_state scopes: %w", err))...)
+		}
+		candidateScopes = allScopes
 	}
-	buckets := make([]string, 0, len(scopes)+1)
-	for _, scope := range scopes {
+	buckets := make([]string, 0, len(candidateScopes)+1)
+	for _, scope := range candidateScopes {
 		if strings.HasPrefix(scope, "client:") || strings.HasPrefix(scope, "device:") {
 			buckets = append(buckets, scope)
 		}
 	}
-	if backendBucket != "" && backendBucket != "client:" && !slices.Contains(buckets, backendBucket) {
+	if hasBackendBucket && !slices.Contains(buckets, backendBucket) {
 		buckets = append(buckets, backendBucket)
 	}
-
-	// Keys to delete from each client/device bucket once its blob is safe.
-	cleanupDeviceKeys := append(
-		slices.Clone(settings.LegacyClientPreferenceDeviceKeys),
-		"recentWorkspaces",
-		"activityRunDefault",
-	)
 
 	allMigrated := true
 	for _, bucket := range buckets {
 		rows, err := st.GetUIState(bucket)
 		if err != nil {
-			log.Printf("client preferences migration: read %s: %v", bucket, err)
+			errs = append(errs, fmt.Errorf("client preferences migration: read %s: %w", bucket, err))
 			allMigrated = false
 			continue
 		}
@@ -392,14 +455,14 @@ func migrateClientPreferencesFromLegacy(configDir string, st *store.Store, backe
 			if len(merged) > 0 {
 				encoded, err := json.Marshal(merged)
 				if err != nil {
-					log.Printf("client preferences migration: encode %s: %v", bucket, err)
+					errs = append(errs, fmt.Errorf("client preferences migration: encode %s: %w", bucket, err))
 					allMigrated = false
 					continue
 				}
 				if err := st.SetUIState(bucket, map[string]string{
 					settings.ClientPreferencesUIStateKey: string(encoded),
 				}); err != nil {
-					log.Printf("client preferences migration: write %s: %v", bucket, err)
+					errs = append(errs, fmt.Errorf("client preferences migration: write %s: %w", bucket, err))
 					allMigrated = false
 					continue
 				}
@@ -415,7 +478,7 @@ func migrateClientPreferencesFromLegacy(configDir string, st *store.Store, backe
 		}
 		if len(stale) > 0 {
 			if err := st.DeleteUIState(bucket, stale); err != nil {
-				log.Printf("client preferences migration: clean %s: %v", bucket, err)
+				errs = append(errs, fmt.Errorf("client preferences migration: clean %s: %w", bucket, err))
 			}
 		}
 	}
@@ -429,10 +492,11 @@ func migrateClientPreferencesFromLegacy(configDir string, st *store.Store, backe
 		}
 		if len(staleUser) > 0 {
 			if err := st.DeleteUIState(settings.UserScope, staleUser); err != nil {
-				log.Printf("client preferences migration: clean %s: %v", settings.UserScope, err)
+				errs = append(errs, fmt.Errorf("client preferences migration: clean %s: %w", settings.UserScope, err))
 			}
 		}
 	}
+	return errors.Join(errs...)
 }
 
 func validNonNullJSON(raw string) bool {

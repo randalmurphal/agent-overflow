@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"agent-overflow/internal/settings"
+	"agent-overflow/internal/store"
 	"agent-overflow/internal/transport"
 )
 
@@ -40,6 +42,21 @@ func TestClientPreferencesRoundTripAndCallerIsolation(t *testing.T) {
 	}
 	if gotPhone != phonePayload {
 		t.Fatalf("phone prefs = %q, want %q", gotPhone, phonePayload)
+	}
+	// GetUIState must exclude client:preferences so legacy appStorage hydration
+	// never copies a frozen duplicate into the layout bucket.
+	if err := app.store.SetUIState("client:client-phone-prefs-1", map[string]string{"paneLayout": `{"v":1}`}); err != nil {
+		t.Fatalf("SetUIState(paneLayout): %v", err)
+	}
+	uiState, err := app.GetUIState(phone)
+	if err != nil {
+		t.Fatalf("phone GetUIState: %v", err)
+	}
+	if _, leaked := uiState[settings.ClientPreferencesUIStateKey]; leaked {
+		t.Fatalf("GetUIState leaked %s: %v", settings.ClientPreferencesUIStateKey, uiState)
+	}
+	if uiState["paneLayout"] != `{"v":1}` {
+		t.Fatalf("GetUIState lost paneLayout: %v", uiState)
 	}
 	gotDesk, err := app.GetClientPreferences(desk)
 	if err != nil {
@@ -120,8 +137,8 @@ func TestMigrateClientPreferencesFromV0022Fixture(t *testing.T) {
 	// Legacy settings.json (pre-tier fallback for the backend's own screen).
 	legacySettingsJSON := `{
   "fontSize": 17,
-  "sansFont": "inter",
-  "monoFont": "jetbrains-mono",
+  "sansFont": "hack-nerd",
+  "monoFont": "system",
   "streamingEnabled": false,
   "confirmArchive": false,
   "notificationsEnabled": false
@@ -174,7 +191,9 @@ func TestMigrateClientPreferencesFromV0022Fixture(t *testing.T) {
 		t.Fatalf("seed pre-migrated bucket: %v", err)
 	}
 
-	migrateClientPreferencesFromLegacy(configDir, app.store, backendBucket)
+	if err := migrateClientPreferencesFromLegacy(configDir, app.store, backendBucket); err != nil {
+		t.Fatalf("migrateClientPreferencesFromLegacy: %v", err)
+	}
 
 	// 1. Backend bucket folded user:default + bucket rows + settings.json fallback (bucket overrides settings.json).
 	backendRows, err := app.store.GetUIState(backendBucket)
@@ -188,8 +207,8 @@ func TestMigrateClientPreferencesFromV0022Fixture(t *testing.T) {
 	if backendPrefs["fontSize"] != float64(16) {
 		t.Errorf("backend fontSize = %v, want 16 (bucket beats settings.json)", backendPrefs["fontSize"])
 	}
-	if backendPrefs["sansFont"] != "inter" || backendPrefs["monoFont"] != "jetbrains-mono" {
-		t.Errorf("backend fonts = (%v, %v), want (inter, jetbrains-mono) from settings.json", backendPrefs["sansFont"], backendPrefs["monoFont"])
+	if backendPrefs["sansFont"] != "hack-nerd" || backendPrefs["monoFont"] != "system" {
+		t.Errorf("backend fonts = (%v, %v), want (hack-nerd, system) from settings.json", backendPrefs["sansFont"], backendPrefs["monoFont"])
 	}
 	if backendPrefs["streamingEnabled"] != false {
 		t.Errorf("backend streamingEnabled = %v, want false from settings.json", backendPrefs["streamingEnabled"])
@@ -261,13 +280,110 @@ func TestMigrateClientPreferencesFromV0022Fixture(t *testing.T) {
 		}
 	}
 
-	// 5. Idempotency: running migration a second time leaves blobs unchanged.
-	migrateClientPreferencesFromLegacy(configDir, app.store, backendBucket)
+	// 5. Idempotency: running migration a second time leaves blobs unchanged
+	// and succeeds without touching settings.json (even if settings.json is
+	// replaced with unreadable bytes, proving the fast path skips it).
+	if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte("{not-json"), 0o600); err != nil {
+		t.Fatalf("overwrite settings.json: %v", err)
+	}
+	if err := migrateClientPreferencesFromLegacy(configDir, app.store, backendBucket); err != nil {
+		t.Fatalf("second migration returned error despite already-migrated state: %v", err)
+	}
 	backendRows2, err := app.store.GetUIState(backendBucket)
 	if err != nil {
 		t.Fatalf("re-read backend bucket: %v", err)
 	}
 	if backendRows2[settings.ClientPreferencesUIStateKey] != backendRows[settings.ClientPreferencesUIStateKey] {
 		t.Fatalf("second migration mutated backend blob")
+	}
+
+	// 6. Migration errors are surfaced (so app_startup.go reports them via bootPhaseFailed).
+	badStore, err := store.New(filepath.Join(t.TempDir(), "closed.db"))
+	if err != nil {
+		t.Fatalf("store.New: %v", err)
+	}
+	if err := badStore.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := migrateClientPreferencesFromLegacy(configDir, badStore, backendBucket); err == nil {
+		t.Fatal("expected error from migration on closed store, got nil")
+	}
+}
+
+// TestBootInitStoresMigratesV0022ClientPreferences exercises the real
+// app.initStores boot path against a v0.0.22-shaped data directory (db +
+// client-id.json + settings.json), proving the startup wiring in
+// app_startup.go runs AttachTierStore and migrateClientPreferencesFromLegacy
+// in order and surfaces the migrated preferences through GetClientPreferences.
+func TestBootInitStoresMigratesV0022ClientPreferences(t *testing.T) {
+	t.Parallel()
+	dataDir := t.TempDir()
+	dbDir := filepath.Join(dataDir, "agent-overflow")
+	if err := os.MkdirAll(dbDir, 0o700); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	clientID := EnsureClientIDIn(dbDir)
+	if clientID == "" {
+		t.Fatal("EnsureClientIDIn returned empty id")
+	}
+	if err := os.WriteFile(filepath.Join(dbDir, "settings.json"), []byte(`{
+  "fontSize": 17,
+  "sansFont": "hack-nerd",
+  "monoFont": "system",
+  "confirmDelete": false,
+  "notificationsEnabled": false
+}`), 0o600); err != nil {
+		t.Fatalf("write settings.json: %v", err)
+	}
+	seedStore, err := store.New(filepath.Join(dbDir, databaseFileName))
+	if err != nil {
+		t.Fatalf("seed store.New: %v", err)
+	}
+	if err := seedStore.SetUIState(settings.UserScope, map[string]string{
+		"projectSortMode": `"manual"`,
+	}); err != nil {
+		t.Fatalf("seed user:default: %v", err)
+	}
+	if err := seedStore.SetUIState("client:"+clientID, map[string]string{
+		"paneDensity": `"spacious"`,
+	}); err != nil {
+		t.Fatalf("seed client bucket: %v", err)
+	}
+	if err := seedStore.Close(); err != nil {
+		t.Fatalf("close seed store: %v", err)
+	}
+
+	app := NewApp()
+	app.dataDirOverride = dataDir
+	app.fileKeychainOverride = true
+	_, st, err := app.initStores(context.Background())
+	if err != nil {
+		t.Fatalf("initStores: %v", err)
+	}
+	defer closeChecked(t, "store", st)
+	if app.logger != nil {
+		defer closeChecked(t, "logger", app.logger)
+	}
+
+	raw, err := app.GetClientPreferences(callerCtx(clientID))
+	if err != nil {
+		t.Fatalf("GetClientPreferences after boot: %v", err)
+	}
+	var prefs map[string]any
+	if err := json.Unmarshal([]byte(raw), &prefs); err != nil {
+		t.Fatalf("unmarshal booted client:preferences (%q): %v", raw, err)
+	}
+	if prefs["fontSize"] != float64(17) || prefs["sansFont"] != "hack-nerd" ||
+		prefs["monoFont"] != "system" || prefs["paneDensity"] != "spacious" ||
+		prefs["confirmDelete"] != false || prefs["projectSortMode"] != "manual" {
+		t.Fatalf("booted client:preferences = %v, missing migrated v0.0.22 values", prefs)
+	}
+	// Surviving Go setting (notificationsEnabled: false) was seeded by AttachTierStore.
+	gotSettings, err := app.GetSettings(callerCtx(clientID))
+	if err != nil {
+		t.Fatalf("GetSettings after boot: %v", err)
+	}
+	if gotSettings.NotificationsEnabled {
+		t.Fatal("surviving TierDevice setting notificationsEnabled=false was lost on boot")
 	}
 }

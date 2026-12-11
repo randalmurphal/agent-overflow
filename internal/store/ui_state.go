@@ -179,7 +179,7 @@ func (s *Store) ClearUIState() error {
 // ListUIStateScopes returns every distinct scope that currently holds at least
 // one row in ui_state, sorted lexicographically.
 func (s *Store) ListUIStateScopes() (_ []string, err error) {
-	rows, err := s.db.Query(`SELECT DISTINCT scope FROM ui_state ORDER BY scope`)
+	rows, err := s.reader().Query(`SELECT DISTINCT scope FROM ui_state ORDER BY scope`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list ui state scopes: %w", err)
 	}
@@ -195,6 +195,42 @@ func (s *Store) ListUIStateScopes() (_ []string, err error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: list ui state scopes: %w", err)
+	}
+	return scopes, nil
+}
+
+// ListUIStateScopesWithKeys returns every distinct scope holding at least one
+// of the named keys, sorted lexicographically. Used by boot migrations to stay
+// free once legacy rows are gone.
+func (s *Store) ListUIStateScopesWithKeys(keys []string) (_ []string, err error) {
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	placeholders := make([]string, len(keys))
+	args := make([]any, len(keys))
+	for i, k := range keys {
+		placeholders[i] = "?"
+		args[i] = k
+	}
+	rows, err := s.reader().Query(
+		`SELECT DISTINCT scope FROM ui_state WHERE key IN (`+strings.Join(placeholders, ",")+`) ORDER BY scope`,
+		args...,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("store: list ui state scopes with keys: %w", err)
+	}
+	defer closeRows(rows, "store: list ui state scopes with keys", &err)
+
+	var scopes []string
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, fmt.Errorf("store: list ui state scopes with keys: scan: %w", err)
+		}
+		scopes = append(scopes, scope)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list ui state scopes with keys: %w", err)
 	}
 	return scopes, nil
 }

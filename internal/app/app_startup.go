@@ -521,7 +521,9 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	backendBucket := "client:" + EnsureClientIDIn(dbDir)
 	a.settings.AttachTierStore(st, backendBucket)
 	a.settingsAttached.Store(true)
-	migrateClientPreferencesFromLegacy(dbDir, st, backendBucket)
+	if err := migrateClientPreferencesFromLegacy(dbDir, st, backendBucket); err != nil {
+		a.bootPhaseFailed(err)
+	}
 	// Assistants turned off stay paused from the first read on: their loops
 	// are not recovered and nothing of theirs starts.
 	a.initAssistantsPause(st)

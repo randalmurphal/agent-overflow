@@ -56,7 +56,7 @@ export type BuiltinNotifyCue = "swoosh" | "marimba" | "chord" | "knock" | "pop" 
  * The custom arm is `custom:${string}` rather than a union of the ids in the
  * listing: the legal set changes whenever the user adds or deletes a cue, so
  * no type could enumerate it. The exact rule — including the id grammar — is
- * `FRONTEND_SETTING_PATTERNS` in the generated defaults, which carries the
+ * `BACKEND_SETTING_PATTERNS` in the generated defaults, which carries the
  * regular expression Go validates against.
  */
 export type NotifyCue = BuiltinNotifyCue | `custom:${string}`;
@@ -511,7 +511,7 @@ export interface BackendSettings {
    * (headless and claude-tui) when Claude asks for a long timeout,
    * background commands included. Exported at spawn as BASH_MAX_TIMEOUT_MS
    * unless the custom environment names it. Range in
-   * FRONTEND_SETTING_RANGES; spawn-only.
+   * BACKEND_SETTING_RANGES; spawn-only.
    */
   claudeMaxCommandTimeoutHours: number;
   /**
@@ -584,7 +584,7 @@ export interface BackendSettings {
    * (docs/specs/account-auto-switch.md). The strategy is the preferred
    * order when switching; the thresholds are the usage percents at which an
    * account is past threshold for 5-hour/session and weekly windows (ranges in
-   * FRONTEND_SETTING_RANGES).
+   * BACKEND_SETTING_RANGES).
    */
   accountAutoSwitchStrategy: AccountAutoSwitchStrategy;
   accountAutoSwitchThreshold: number;

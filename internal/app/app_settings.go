@@ -72,9 +72,9 @@ func (a *App) currentSettings() settings.Settings {
 // the device tier comes out of the calling connection's own ui_state bucket
 // over its DEVICE-CLASS defaults (docs/specs/remote-access.md §6,
 // internal/settings/classdefaults.go), so two screens attached to one backend
-// see two font sizes and one shared set of confirmations, and a paired phone
-// that never touched lowPowerMode reads it on. A caller with no device behind
-// it — a background saga, a test — reads the desktop class's defaults.
+// keep independent notification preferences while sharing host and user
+// settings. A caller with no device behind it — a background saga, a test —
+// reads the desktop class's defaults.
 //
 //ao:scope settings:read
 //ao:route home
@@ -145,9 +145,8 @@ func (a *App) settingsForCaller(ctx context.Context, current settings.Settings) 
 // wherever it ends up.
 //
 // The patch is applied over the caller's CLASS-RESOLVED view, which is what
-// lets a device write the opposite of its class default: a phone patching
-// lowPowerMode to false is a change from the true its class resolves to, so
-// it persists a row and outranks the table from then on.
+// lets a device write the opposite of any class default and persist a row
+// that outranks the table from then on.
 //
 // The returned snapshot is projected like GetSettings': the frontend store
 // re-seeds from it, and the two read paths must not disagree about whether the

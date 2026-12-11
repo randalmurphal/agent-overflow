@@ -27,6 +27,28 @@ export function frontendClientFlow(): void {
       await expect(page.getByTestId('settings-theme-mode')).toHaveValue('dark');
       const allSettings = page.getByRole('button', { name: 'All settings', exact: true });
       if (await allSettings.isVisible()) await allSettings.click();
+      await page.getByRole('tab', { name: 'Typography', exact: true }).click();
+      await page.getByTestId('settings-font-size').selectOption('16');
+      await expect(page.getByTestId('settings-font-size')).toHaveValue('16');
+      // Wait for SetClientPreferences to persist, then simulate a moved origin
+      // (empty localStorage) and verify the controller restores fontSize = 16.
+      await expect.poll(async () => {
+        const fs = await import('node:fs/promises');
+        try {
+          const raw = await fs.readFile(join(root, 'frontend', 'client-preferences.json'), 'utf8');
+          return JSON.parse(raw).fontSize;
+        } catch {
+          return undefined;
+        }
+      }).toBe(16);
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.getByRole('button', { name: 'Settings', exact: true }).click();
+      const allSettingsAfterReload = page.getByRole('button', { name: 'All settings', exact: true });
+      if (await allSettingsAfterReload.isVisible()) await allSettingsAfterReload.click();
+      await page.getByRole('tab', { name: 'Typography', exact: true }).click();
+      await expect(page.getByTestId('settings-font-size')).toHaveValue('16');
+      if (await allSettingsAfterReload.isVisible()) await allSettingsAfterReload.click();
       await page.getByRole('tab', { name: 'Computers', exact: true }).click();
       await expect(page.getByTestId('attached-system')).toHaveCount(0);
       await expect(page.getByRole('textbox', { name: /^(Computer address or pairing link|Pairing link)$/ })).toBeVisible();

@@ -78,18 +78,16 @@ func (s *Service) changeObserver() ChangeObserver {
 // device-tier value that did not move is not reported as if it had.
 //
 // class names the kind of screen behind that bucket, and the pre-read applies
-// its defaults (classdefaults.go) the same way getFor does. It has to: change
-// detection compares the patched struct against what this caller was ALREADY
-// reading, and a phone reading lowPowerMode=true from its class while mutate
-// probed the global false would see a patch to false move nothing, persist
-// nothing, and read back as true — the device would be unable to turn the
-// class default off at all.
+// its defaults (classdefaults.go) the same way getFor does. Change detection
+// compares the patched struct against what this caller was already reading, so
+// writing the opposite of a class default registers as a real change and
+// persists into the caller's bucket.
 //
 // apply owns its own validation. mutate deliberately does NOT validate on its
 // behalf: Update and the provider-environment mutators validate the whole
-// struct, while AddRecentWorkspace and the remote-endpoint CRUD validate only
-// the fields they touch, and hoisting whole-struct validation here would make
-// a hand-edited out-of-range value block writes that succeed today.
+// struct, while targeted mutators validate only the fields they touch, and
+// hoisting whole-struct validation here would make a hand-edited out-of-range
+// value block unrelated writes.
 //
 // An apply that reports an error leaves every store, the cache, and the
 // observer untouched. A write spanning two stores is not one transaction —
@@ -199,11 +197,10 @@ func (s *Service) mutate(bucket string, class DeviceClass, apply func(current Se
 		s.removePromptFiles(promptRemoves)
 
 		// Cache the SHARED half only. next carries one caller's device slice
-		// AND its class defaults, and handing that to every later Get would
-		// make one screen's font size the backend's answer for all of them —
-		// or, since the class layer arrived, put a phone's lowPowerMode in
-		// front of a desktop. Resetting to defaultKeyValues strips both,
-		// because both are re-applied per caller on the way out (getFor).
+		// and its class defaults, and handing that to every later Get would
+		// leak one screen's notification settings onto every other screen.
+		// Resetting to defaultKeyValues strips both, because both are
+		// re-applied per caller on the way out (getFor).
 		snapshot := next
 		if s.store != nil {
 			applyRows(&snapshot, defaultKeyValues(), TierDevice)

@@ -38,8 +38,6 @@ export const FRONTEND_SETTINGS_KEYS = [
   ...DEVICE_SETTINGS_KEYS,
 ] as const satisfies readonly (keyof Settings)[];
 
-export const FRONTEND_DEVICE_SETTINGS_KEYS = DEVICE_SETTINGS_KEYS;
-
 const deviceKeys = new Set<string>(DEVICE_SETTINGS_KEYS);
 const allFrontendKeys = new Set<string>(FRONTEND_SETTINGS_KEYS);
 
@@ -141,10 +139,29 @@ export function validatedFrontendPreferences(value: object): Partial<Settings> {
   };
 }
 
+interface PersistState {
+  hydratedTarget: unknown;
+  inFlightLoad: { target: unknown; token: symbol; promise: Promise<boolean> } | null;
+  running: boolean;
+  dirty: boolean;
+  retryOnReconnect: boolean;
+}
+
 const store = createStore();
 // Re-read at reset, so a test starts from the storage the reset wiped.
 const preferences = store.raw<Partial<Settings>>(read);
-const persistState = store.value(() => ({ running: false, dirty: false, retryOnReconnect: false }));
+const persistState = store.value<PersistState>(() => ({
+  hydratedTarget: null,
+  inFlightLoad: null,
+  running: false,
+  dirty: false,
+  retryOnReconnect: false,
+}));
+
+export function isClientPreferencesHydrated(): boolean {
+  const target = backendById(HOME_BACKEND);
+  return target !== null && persistState.current.hydratedTarget === target;
+}
 
 export function isFrontendPreference(key: string): key is (typeof FRONTEND_SETTINGS_KEYS)[number] {
   return allFrontendKeys.has(key);
@@ -154,25 +171,31 @@ export function frontendPreferences(): Partial<Settings> {
   return preferences.current;
 }
 
-function clientPreferencesSnapshot(): Partial<ClientPreferences> {
+function clientPreferencesSnapshot(source: Partial<Settings> = preferences.current): Partial<ClientPreferences> {
   const out: Record<string, unknown> = {};
   for (const key of CLIENT_PREFERENCE_KEYS) {
-    if (Object.hasOwn(preferences.current, key)) {
-      out[key] = preferences.current[key];
+    if (Object.hasOwn(source, key) && source[key] !== undefined) {
+      out[key] = source[key];
     }
   }
   return out as Partial<ClientPreferences>;
 }
 
+function canonicalClientPreferencesJSON(prefs: Partial<ClientPreferences>): string {
+  return JSON.stringify(clientPreferencesSnapshot(prefs));
+}
+
 /**
  * Queues a coalesced, non-blocking write of this screen's TS-owned UI
  * preferences to the home backend's opaque `client:preferences` blob so
- * preferences survive webview origin/port moves.
+ * preferences survive webview origin/port moves. Never writes before the first
+ * successful hydrate on the current home backend, so an early edit on a fresh
+ * origin cannot clobber the rest of the durable blob.
  */
 function persistClientPreferencesToHome(): void {
   const target = backendById(HOME_BACKEND);
   const state = persistState.current;
-  if (!target) {
+  if (!target || state.hydratedTarget !== target) {
     state.retryOnReconnect = true;
     return;
   }
@@ -211,26 +234,35 @@ function persistClientPreferencesToHome(): void {
 /**
  * Hydrates missing TS-owned UI preferences from the home backend's durable
  * `client:preferences` blob (for moved webview origins, fresh browsers, or
- * v0.0.x -> v0.1.0 boot-migrated installs). If localStorage already holds
- * preferences and the backend has none yet, pushes the local copy up once.
+ * v0.0.x -> v0.1.0 boot-migrated installs). Single-flighted per home backend.
+ * After a successful read, pushes the local snapshot up whenever it differs
+ * from the backend blob (including empty blobs, stale boot-migrated user keys,
+ * and edits made before hydrate or while offline).
  */
 export async function loadClientPreferences(): Promise<boolean> {
   const signal = store.lifetime.signal;
   const target = backendById(HOME_BACKEND);
   if (!target) return false;
-  try {
-    const raw = await withBackendTarget(HOME_BACKEND, () => GetClientPreferences());
-    if (signal.aborted || backendById(HOME_BACKEND) !== target) return false;
-    if (typeof raw === 'string' && raw.trim() !== '') {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(raw);
-      } catch (err) {
-        console.warn('Ignored malformed client preferences blob from home backend:', err);
-        reportFrontendDiagnostic('Ignored malformed client preferences blob from home backend', errString(err));
+  const state = persistState.current;
+  if (state.inFlightLoad && state.inFlightLoad.target === target) {
+    return state.inFlightLoad.promise;
+  }
+  const token = Symbol('client-prefs-load');
+  const promise = (async (): Promise<boolean> => {
+    try {
+      const raw = await withBackendTarget(HOME_BACKEND, () => GetClientPreferences());
+      if (signal.aborted || persistState.current !== state || backendById(HOME_BACKEND) !== target) {
         return false;
       }
-      const fromBackend = validatedClientPreferences(parsed);
+      let fromBackend: Partial<ClientPreferences> = {};
+      if (typeof raw === 'string' && raw.trim() !== '') {
+        try {
+          fromBackend = validatedClientPreferences(JSON.parse(raw));
+        } catch (err) {
+          console.warn('Ignored malformed client preferences blob from home backend:', err);
+          reportFrontendDiagnostic('Ignored malformed client preferences blob from home backend', errString(err));
+        }
+      }
       const missing: Record<string, unknown> = {};
       for (const [key, value] of Object.entries(fromBackend)) {
         if (!Object.hasOwn(preferences.current, key)) {
@@ -241,35 +273,53 @@ export async function loadClientPreferences(): Promise<boolean> {
         preferences.current = { ...missing, ...preferences.current };
         writeFrontendValue(KEY, preferences.current);
       }
-      if (persistState.current.retryOnReconnect && Object.keys(clientPreferencesSnapshot()).length > 0) {
+      state.hydratedTarget = target;
+      const localSnapshot = clientPreferencesSnapshot();
+      if (
+        Object.keys(localSnapshot).length > 0
+        && (state.retryOnReconnect || canonicalClientPreferencesJSON(localSnapshot) !== canonicalClientPreferencesJSON(fromBackend))
+      ) {
         persistClientPreferencesToHome();
       }
       return true;
+    } catch (err) {
+      if (signal.aborted || persistState.current !== state || backendById(HOME_BACKEND) !== target) {
+        return false;
+      }
+      if (!isPassiveConnectionFailure(err)) {
+        console.warn('Failed to load client preferences from home backend:', err);
+        reportFrontendDiagnostic('Failed to load client preferences from home backend', errString(err));
+      }
+      return false;
+    } finally {
+      if (state.inFlightLoad?.token === token) {
+        state.inFlightLoad = null;
+      }
     }
-    // Home backend has no blob yet; seed it from localStorage if we have any.
-    if (Object.keys(clientPreferencesSnapshot()).length > 0) {
-      persistClientPreferencesToHome();
-    }
-    return true;
-  } catch (err) {
-    if (signal.aborted || backendById(HOME_BACKEND) !== target) return false;
-    if (!isPassiveConnectionFailure(err)) {
-      console.warn('Failed to load client preferences from home backend:', err);
-      reportFrontendDiagnostic('Failed to load client preferences from home backend', errString(err));
-    }
-    return false;
-  }
+  })();
+  state.inFlightLoad = { target, token, promise };
+  return promise;
 }
 
-export function seedFrontendPreferences(settings: Partial<Settings>): void {
-  const missing = Object.fromEntries(FRONTEND_SETTINGS_KEYS
-    .filter((key) => !Object.hasOwn(preferences.current, key) && Object.hasOwn(settings, key))
-    .map((key) => [key, settings[key]]));
+export function seedFrontendPreferences(
+  rawWireSettings: Partial<Settings>,
+  options: { includeClientPreferences?: boolean } = {},
+): void {
+  const allowClient = options.includeClientPreferences === true;
+  const keysToCheck = allowClient ? FRONTEND_SETTINGS_KEYS : DEVICE_SETTINGS_KEYS;
+  const missing = Object.fromEntries(keysToCheck
+    .filter((key) => !Object.hasOwn(preferences.current, key)
+      && Object.hasOwn(rawWireSettings, key)
+      && rawWireSettings[key] !== undefined)
+    .map((key) => [key, rawWireSettings[key]]));
   if (Object.keys(missing).length === 0) return;
   const validated = validatedFrontendPreferences(missing);
   if (Object.keys(validated).length === 0) return;
   preferences.current = { ...validated, ...preferences.current };
   writeFrontendValue(KEY, preferences.current);
+  if (allowClient && Object.keys(validated).some((key) => isClientPreference(key))) {
+    persistClientPreferencesToHome();
+  }
 }
 
 export function updateFrontendPreferences(patch: Partial<Settings>): void {
