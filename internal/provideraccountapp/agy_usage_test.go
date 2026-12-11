@@ -275,8 +275,9 @@ func TestSameAccountAgyTokenRefreshDoesNotAdvanceGeneration(t *testing.T) {
 	rig.noSlotFile(t, listed[0].ID)
 }
 
-// Single-account Antigravity refuses every multi-account vault RPC and keeps
-// AutoSwitchPool empty.
+// Single-account Antigravity refuses every multi-account vault RPC, and
+// AutoSwitchPool lists its one account as selected and out of the pool, so
+// auto-continue can wait on it and auto-switch never acts.
 func TestSingleAccountAgyRefusesMultiAccountVaultOperations(t *testing.T) {
 	rig := newAgyReadingRig(t)
 	agyName := string(provider.Agy)
@@ -299,8 +300,10 @@ func TestSingleAccountAgyRefusesMultiAccountVaultOperations(t *testing.T) {
 	wantSingleAccount(t, "SetProviderAccountAutoSwitch", rig.manager.SetProviderAccountAutoSwitch(agyName, rig.devID, true))
 	wantSingleAccount(t, "RemoveProviderAccount", rig.manager.RemoveProviderAccount(agyName, rig.devID))
 
-	if pool := rig.manager.AutoSwitchPool(agyName); len(pool.Accounts) != 0 || pool.SelectedID != "" {
-		t.Fatalf("AutoSwitchPool(agy) = %+v, want empty pool", pool)
+	pool := rig.manager.AutoSwitchPool(agyName)
+	if pool.SelectedID != rig.devID || len(pool.Accounts) != 1 || pool.Accounts[0].ID != rig.devID ||
+		pool.Accounts[0].InPool || pool.Accounts[0].Label != "dev@example.com" {
+		t.Fatalf("AutoSwitchPool(agy) = %+v, want %s selected and out of the pool", pool, rig.devID)
 	}
 }
 

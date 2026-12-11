@@ -123,9 +123,9 @@ const PROVIDER_FIELDS = [
     slug: 'auto-continue',
     heading: 'Accounts',
     label: 'Continue threads after a usage limit',
-    hint: 'When a usage limit stops a thread, send it "Continue" once another account takes over or the limit resets.',
+    hint: 'Applies to every provider. When a usage limit stops a thread, send it "Continue" once another account takes over or the limit resets.',
     keywords: ['auto-continue', 'resume', 'restart', 'rate limit', 'spawned', 'agents', 'auto-switch'],
-    feature: 'multiAccount',
+    feature: 'accounts',
   },
   {
     slug: 'auto-compact',

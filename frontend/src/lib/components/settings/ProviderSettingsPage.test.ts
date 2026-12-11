@@ -467,6 +467,7 @@ describe("provider page — provider accounts", () => {
     expect(queryByRole("button", { name: "Remove user@gmail.com" })).toBeNull();
     expect(queryByTestId("settings-auto-switch-strategy")).toBeNull();
     expect(queryByTestId("settings-auto-switch-threshold")).toBeNull();
+    expect(queryByTestId("settings-auto-switch-weekly-threshold")).toBeNull();
     expect(getByRole("button", { name: "Refresh usage for user@gmail.com" })).toBeTruthy();
   });
 
@@ -584,6 +585,7 @@ describe("provider page: account auto-switch pool", () => {
 });
 
 describe("provider page: auto-switch settings", () => {
+  const AUTO_CONTINUE_HINT = "Applies to every provider. When a usage limit stops a thread, send it \"Continue\" once another account takes over or the limit resets.";
   const patches = () =>
     (getBindingMock("UpdateSettings")?.mock.calls ?? []).map((call) => call[0] as Record<string, unknown>);
 
@@ -600,9 +602,25 @@ describe("provider page: auto-switch settings", () => {
       expect((view.getByTestId("settings-auto-switch-weekly-threshold") as HTMLInputElement).value).toBe("98");
       expect(view.getByRole("switch", { name: "Continue threads after a usage limit" }).getAttribute("aria-checked")).toBe("true");
       expect(view.getByText(/apply to the accounts of every provider/)).toBeTruthy();
+      expect(view.getByText(AUTO_CONTINUE_HINT)).toBeTruthy();
       expect(view.getByTestId("settings-auto-continue-warning").className).toContain("text-warning");
       view.unmount();
     }
+  });
+
+  it("shows Antigravity only the continue toggle and writes it", async () => {
+    await seed({ accountAutoContinue: false });
+    const view = render(AgySettings);
+    const toggle = view.getByRole("switch", { name: "Continue threads after a usage limit" });
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(view.getByTestId("settings-auto-continue-warning").textContent?.trim()).toBe("This also restarts threads that agents spawned.");
+    expect(view.getByText(AUTO_CONTINUE_HINT)).toBeTruthy();
+    expect(view.queryByTestId("settings-auto-switch-strategy")).toBeNull();
+    expect(view.queryByTestId("settings-auto-switch-threshold")).toBeNull();
+    expect(view.queryByTestId("settings-auto-switch-weekly-threshold")).toBeNull();
+    expect(view.queryByText(/apply to the accounts of every provider/)).toBeNull();
+    await fireEvent.click(toggle);
+    await waitFor(() => expect(patches().at(-1)).toEqual({ accountAutoContinue: true }));
   });
 
   it("writes each setting under its own key", async () => {
