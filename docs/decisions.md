@@ -1331,6 +1331,10 @@ and anti-changes that live only here:
 - Markdown tables take their content width: one that fits does not stretch
   across the pane. In a cell, inline code of 32 characters or fewer stays on
   one line and longer code wraps; a table whose short code cannot fit pans.
+- Ctrl+wheel steps Interface scale like Ctrl+= and Ctrl+-, at most one step
+  per 70ms, everywhere but the diagram viewer and image lightbox, which zoom
+  their own picture. A trackpad pinch (a Ctrl wheel with no Ctrl key down)
+  stays with the platform.
 - Rejected from the t3-code survey, do not re-propose: hard steer, codex
   shadow homes, workspace file browser, changed-files card, global word
   wrap (per-block opt-in only), top-edge fade, favicon fetching, settled

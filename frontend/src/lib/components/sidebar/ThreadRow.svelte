@@ -78,9 +78,10 @@
     type ThreadDragPayload,
   } from '../../utils/threadDragPayload';
   import {
-    GROUP_MEMBER_PIN_SLOT_LEFT_PX,
-    sidebarGroupMemberPaddingLeftPx,
-    sidebarRowPaddingLeftPx,
+    GROUP_MEMBER_PIN_SLOT_LEFT,
+    sidebarGroupMemberPaddingLeft,
+    sidebarRowInset,
+    sidebarRowPaddingLeft,
     sidebarTimeLabel,
   } from '../../stores/sidebarRowMetrics';
   import { threadBackend } from '../../transport/entityIndex';
@@ -448,11 +449,11 @@
 
   // Indent + pin gutter come from stores/sidebarRowMetrics so a group row and
   // the member rows under it line up to the pixel.
-  let rowPaddingLeftPx = $derived(
-    inGroup ? sidebarGroupMemberPaddingLeftPx(indent) : sidebarRowPaddingLeftPx(indent),
+  let rowPaddingLeft = $derived(
+    inGroup ? sidebarGroupMemberPaddingLeft(indent) : sidebarRowPaddingLeft(indent),
   );
   // Inside a group the pin centres under the group's folder glyph.
-  let pinSlotLeftPx = $derived(inGroup ? GROUP_MEMBER_PIN_SLOT_LEFT_PX : 0);
+  let pinSlotLeft = $derived(inGroup ? GROUP_MEMBER_PIN_SLOT_LEFT : '0');
 
   // A thread on an attached machine this client has not reached for a
   // while dims in place and stays readable from the replica (spec §10); a
@@ -465,7 +466,7 @@
     unreachableMachine !== null ? lastKnownThreadStatusPill(ownPill, unreachableMachine) : ownPill,
   );
   const WORKTREE_META_OFFSET_PX = 14;
-  let worktreeIndentPx = $derived(rowPaddingLeftPx + WORKTREE_META_OFFSET_PX);
+  let worktreeIndent = $derived(sidebarRowInset(rowPaddingLeft, WORKTREE_META_OFFSET_PX));
   let hasWorkerBadges = $derived(workers.needYou > 0 || workers.open + workers.background > 0);
   let hasSublabel = $derived(
     Boolean(thread.worktreePath) || hasMultipleBackends() || Boolean(thread.ticketLink),
@@ -541,7 +542,7 @@
     class="group/thread-row relative flex items-center gap-1.5 h-6 pr-1 compact:h-9 compact:select-none rounded-[var(--radius-field)] cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40
       {selected || isOpen ? 'text-fg' : 'text-fg-muted group-hover/thread-item:text-fg'}
       {machineUnreachable ? 'opacity-50' : ''}"
-    style="padding-left: {rowPaddingLeftPx}px"
+    style="padding-left: {rowPaddingLeft}"
     data-testid="thread-row"
     data-sidebar-thread-id={thread.id}
     data-sidebar-jump-target={isJumpTarget ? '' : undefined}
@@ -552,12 +553,12 @@
   >
   <!--
     Leading pin slot. Absolutely positioned inside the row's reserved
-    pin gutter (PIN_SLOT_PX of padding-left) so the pin sits in the
+    pin gutter (its padding-left, sidebarRowMetrics) so the pin sits in the
     gap between the project rail and the row content without
     contributing a flex gap of its own. The wrapper is non-interactive;
     the button inside opts back in to pointer events when visible.
   -->
-  <div class="absolute inset-y-0 flex items-center justify-center w-6 pointer-events-none" style="left: {pinSlotLeftPx}px">
+  <div class="absolute inset-y-0 flex items-center justify-center w-6 pointer-events-none" style="left: {pinSlotLeft}">
     {#if isAgent}
       <span
         class="inline-flex items-center text-accent"
@@ -761,23 +762,23 @@
 
   {#if hasBottomLines}
     {#if editing && renameError}
-      <p role="alert" class="px-2 pb-1 text-[0.625rem] text-error" style="padding-left: {worktreeIndentPx}px" data-testid="thread-row-rename-error">{renameError}</p>
+      <p role="alert" class="px-2 pb-1 text-[0.625rem] text-error" style="padding-left: {worktreeIndent}" data-testid="thread-row-rename-error">{renameError}</p>
     {:else}
       <!-- The lines under the row: the first tucks under the row's own
            bottom padding, and each later one under the line above it, so
            any of them may be absent. -->
       <div class="thread-row-lines" data-testid="thread-row-lines">
         {#if attention && !editing}
-          <ThreadAttentionLine {attention} indentPx={worktreeIndentPx} />
+          <ThreadAttentionLine {attention} indent={worktreeIndent} />
         {/if}
         {#if isAgent}
           <!-- An assistant's lines start under its title: its glyph sits in
                the pin column, so nothing stands before the title to clear. -->
-          <AgentStateLine threadId={thread.id} indentPx={rowPaddingLeftPx} />
+          <AgentStateLine threadId={thread.id} indent={rowPaddingLeft} />
           {#if agentProjects != null}
             <div
               class="thread-row-line relative flex h-3.5 items-center pr-1 text-[0.625rem] leading-none text-fg-hint"
-              style="padding-left: {rowPaddingLeftPx}px"
+              style="padding-left: {rowPaddingLeft}"
               title={agentProjects}
               data-testid="thread-row-agent-projects"
             >
@@ -785,7 +786,7 @@
             </div>
           {/if}
         {:else if !editing && hasSublabel}
-          <ThreadRowSublabel {thread} indentPx={worktreeIndentPx} />
+          <ThreadRowSublabel {thread} indent={worktreeIndent} />
         {/if}
       </div>
     {/if}

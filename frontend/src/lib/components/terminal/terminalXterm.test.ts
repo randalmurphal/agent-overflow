@@ -116,6 +116,7 @@ const mocks = vi.hoisted(() => {
       this.element = el;
     }
     attachCustomKeyEventHandler(): void {}
+    attachCustomWheelEventHandler(): void {}
     onWriteParsed(listener: () => void): void {
       this.writeParsed.push(listener);
     }

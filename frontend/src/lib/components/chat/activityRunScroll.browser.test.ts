@@ -240,6 +240,28 @@ describe('activity run — prepend compensation', () => {
 
     expect(clip.scrollTop).toBe(mid);
   });
+
+  it('keeps following through a Ctrl + wheel, which zooms rather than scrolls', async () => {
+    const { scrollEl } = await mountTimeline(THREAD_ID, items(), QUIET_BOTTOM);
+    await expandActivityRuns(scrollEl);
+    const run = scrollEl.querySelectorAll('[data-testid="activity-run"]')[0] as HTMLElement;
+    const clip = run.querySelector('[data-testid="activity-run-clip"]') as HTMLElement;
+    const content = clip.firstElementChild as HTMLElement;
+    expect(clip.scrollHeight).toBeGreaterThan(clip.clientHeight);
+    expect(clip.scrollHeight - clip.scrollTop - clip.clientHeight).toBeLessThanOrEqual(DRIFT_PX);
+
+    // The zoom's reflow moves the clip's position; the reader did not.
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, ctrlKey: true, bubbles: true }));
+    clip.scrollTop = Math.round((clip.scrollHeight - clip.clientHeight) / 2);
+    await raf();
+    const grown = document.createElement('div');
+    grown.style.height = '400px';
+    content.appendChild(grown);
+    await raf();
+    await raf();
+
+    expect(clip.scrollHeight - clip.scrollTop - clip.clientHeight).toBeLessThanOrEqual(DRIFT_PX);
+  });
 });
 
 describe('activity run: an earlier chunk fetched from the server', () => {

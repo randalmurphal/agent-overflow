@@ -162,6 +162,7 @@
           const svg = diagramSvg();
           if (svg) onContextMenu?.(e, svg);
         }}
+        data-owns-wheel-zoom
         onwheel={(e) => view.onWheel(e)}
         onpointerdown={(e) => view.onPointerDown(e)}
         onpointermove={(e) => view.onPointerMove(e)}

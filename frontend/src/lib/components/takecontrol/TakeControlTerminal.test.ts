@@ -62,6 +62,7 @@ const mocks = vi.hoisted(() => {
     attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
       this.keyEventHandler = handler;
     }
+    attachCustomWheelEventHandler(): void {}
     // Parsed on a later task, in order, as real xterm does; an empty write
     // only waits for the writes before it.
     write(data: Uint8Array | string, parsed?: () => void): void {

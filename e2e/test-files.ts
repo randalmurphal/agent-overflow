@@ -28,7 +28,8 @@ export const PROJECT_FILES = {
   desktop: { testIgnore: [MANUAL_SPEC, /[\\/]compact-[^\\/]*\.spec\.ts$/] },
   compact: { testMatch: /[\\/]compact-[^\\/]*\.spec\.ts$/ },
   // The stalled-page capture spec runs its WebKit case here, the one
-  // project whose hosts provide WebKit.
+  // project whose hosts provide WebKit. The interface-scale spec runs its
+  // phone case here.
   'mobile-webkit': {
     testMatch: [
       /[\\/]compact-browser-lock\.spec\.ts$/,
@@ -36,6 +37,7 @@ export const PROJECT_FILES = {
       /[\\/]compact-pan-x-fade\.spec\.ts$/,
       /[\\/]compact-protocol-mismatch\.spec\.ts$/,
       /[\\/]compact-reader-stop-scroll\.spec\.ts$/,
+      /[\\/]interface-scale\.spec\.ts$/,
       /[\\/]scroll-dpr\.spec\.ts$/,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],

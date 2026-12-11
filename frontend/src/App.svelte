@@ -90,7 +90,7 @@
   import { startIdleMemoryTrim } from './lib/stores/idleMemoryTrim';
   import { snapAllTimelinesToReceived } from './lib/stores/eventsItemStream';
   import { trimColdCaches } from './lib/stores/idleCacheTrim';
-  import { applyFontScale, installZoomKeybindings } from './lib/stores/zoom';
+  import { applyFontScale, installZoomKeybindings, installZoomWheel } from './lib/stores/zoom';
   import Sidebar from './lib/components/sidebar/Sidebar.svelte';
   import GroupJumpOverlay from './lib/components/sidebar/GroupJumpOverlay.svelte';
   import PaneHost from './lib/components/panes/PaneHost.svelte';
@@ -656,6 +656,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
     setStepBackTerminalToggle(runTerminalToggle);
     const cleanupCompactHistoryBack = installCompactHistoryBack();
     const cleanupZoomKeys = installZoomKeybindings();
+    const cleanupZoomWheel = installZoomWheel();
     const cleanupScreenPresence = installScreenPresence();
     const cleanupActivityRecorder = installActivityRecorder();
     const cleanupDictationSources = installDictationSourcesRefresh();
@@ -740,6 +741,7 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
       cleanupLongPress();
       cleanupCompactHistoryBack();
       cleanupZoomKeys();
+      cleanupZoomWheel();
       cleanupScreenPresence();
       cleanupActivityRecorder();
       cleanupDictationSources();

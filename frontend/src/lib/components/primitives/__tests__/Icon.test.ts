@@ -1,6 +1,6 @@
 // Verifies the Icon primitive's contract:
 //   - renders the @lucide/svelte component it's handed via `icon`
-//   - forwards size (as inline px) and strokeWidth (into the sprite mask)
+//   - forwards size (as inline rem, size / 16) and strokeWidth (into the sprite mask)
 //   - merges opacity-80 default with caller's additional classes
 //   - swaps icon when the prop changes (via re-render)
 //
@@ -40,12 +40,12 @@ describe('<Icon>', () => {
 
   it.each([
     { name: 'defaults to size=16', props: { icon: Search }, px: 16 },
-    { name: 'forwards a custom size as inline px width/height', props: { icon: Search, size: 12 }, px: 12 },
+    { name: 'forwards a custom size as inline rem width/height', props: { icon: Search, size: 12 }, px: 12 },
   ])('$name', ({ props, px }) => {
     const { container } = render(Icon, { props });
     const style = container.querySelector('span.lucide-icon')!.getAttribute('style') ?? '';
-    expect(style).toContain(`width:${px}px`);
-    expect(style).toContain(`height:${px}px`);
+    expect(style).toContain(`width:${px / 16}rem`);
+    expect(style).toContain(`height:${px / 16}rem`);
   });
 
   it('forwards a custom strokeWidth into the registered sprite mask', () => {

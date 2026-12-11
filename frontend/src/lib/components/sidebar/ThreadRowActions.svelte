@@ -5,7 +5,8 @@
   // renders the matching button, so the row stays a thin shell.
   import Archive from '@lucide/svelte/icons/archive';
   import X from '@lucide/svelte/icons/x';
-  import { maskIconStyle, resolveLucideMask } from '../primitives/lucideIconMask';
+  import { iconBoxStyle } from '../primitives/iconBox';
+  import { resolveLucideMask } from '../primitives/lucideIconMask';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import type { EntityScopeGrant } from '../../transport/scopes';
 
@@ -45,7 +46,7 @@
     {#if iconMask}
       <span
         aria-hidden="true"
-        style={maskIconStyle(12)}
+        style={iconBoxStyle(12)}
         class="lucide-icon lucide {iconMask?.maskClass ?? ''} {iconMask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
       ></span>
     {:else if isDelete}

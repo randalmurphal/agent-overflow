@@ -56,8 +56,9 @@ it.each([
     await tick();
     const icon = view.getByTestId('thread-row-provider').getBoundingClientRect();
     const time = view.getByTestId('thread-row-time').getBoundingClientRect();
-    expect(icon.height).toBe(12);
-    expect(icon.width).toBe(12);
+    // A 12px icon at the default 16px root, in rem.
+    expect(icon.height).toBe((12 * fontSize) / 16);
+    expect(icon.width).toBe((12 * fontSize) / 16);
     expect(icon.top).toBeGreaterThanOrEqual(row.getBoundingClientRect().top);
     expect(icon.bottom).toBeLessThanOrEqual(row.getBoundingClientRect().bottom);
     expect(icon.left - title.getBoundingClientRect().right).toBeCloseTo(fontSize / 4);

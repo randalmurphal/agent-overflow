@@ -65,3 +65,10 @@ export const STALE_CHECK_INTERVAL_MS = 10_000;
 export const REPLAY_TIMEOUT_MS = RPC_TIMEOUT_MS;
 /** What the staleness check logs when it retires a replay past REPLAY_TIMEOUT_MS. */
 export const REPLAY_RETIRED_WARNING = 'wsClient: replay did not complete; forcing reconnect';
+
+/**
+ * The shortest time between two Ctrl+wheel Interface scale steps
+ * (stores/zoom.ts), so a momentum flick or a free-spinning wheel walks the
+ * range instead of jumping to its edge.
+ */
+export const WHEEL_ZOOM_MIN_INTERVAL_MS = 70;

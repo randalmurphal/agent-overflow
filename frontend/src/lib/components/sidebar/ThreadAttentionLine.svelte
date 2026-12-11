@@ -20,11 +20,11 @@
 
   interface Props {
     attention: ThreadAttention;
-    /** Left edge of the line, in px. */
-    indentPx: number;
+    /** CSS length the line's text starts at (sidebarRowMetrics). */
+    indent: string;
   }
 
-  let { attention, indentPx }: Props = $props();
+  let { attention, indent }: Props = $props();
 
   let kind = $derived(attentionKindOf(attention));
   let shown = $derived(ATTENTION_KINDS[kind]);
@@ -32,7 +32,7 @@
 
 <div
   class="thread-row-line relative flex h-3.5 items-center gap-1 pr-1 text-[0.625rem] leading-none {shown.textClass}"
-  style="padding-left: {indentPx}px"
+  style="padding-left: {indent}"
   title="{shown.label}: {attention.reason}"
   data-testid="thread-row-attention"
   data-kind={kind}
