@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/triage"
@@ -147,16 +148,25 @@ func (t threadToolsApp) Loop(_ context.Context, caller threadtools.Caller, call 
 
 // Watch registers or replaces one watch of the caller's thread. Only an
 // assistant's current thread may: a watch runs a script with the
-// assistant's home, and no other thread has one.
+// assistant's home, and no other thread has one. A Read-only thread may
+// not: the app runs the script itself, outside every provider permission
+// check, so the thread's own runtime mode is the only gate it has.
 func (t threadToolsApp) Watch(_ context.Context, caller threadtools.Caller, call threadtools.WatchCall) (threadtools.WakeState, error) {
-	if _, err := t.localThread(caller.ThreadID); err != nil {
+	thread, err := t.localThread(caller.ThreadID)
+	if err != nil {
 		return threadtools.WakeState{}, err
 	}
-	if _, standing, err := t.app.store.GetStandingAgent(caller.ThreadID); err != nil {
+	_, standing, err := t.app.store.GetStandingAgent(caller.ThreadID)
+	if err != nil {
 		return threadtools.WakeState{}, err
-	} else if !standing {
+	}
+	if !standing {
 		return threadtools.WakeState{}, errorsx.Public(threadtools.CodeInvalidRequest,
 			"thread_watch is for assistants, and this thread is not an assistant's current thread: a watch runs a script with the assistant's own home directory. Use thread_loop, which any thread may register, or ask the user to create an assistant for this work.", nil)
+	}
+	if provider.NormalizeRuntimeMode(thread.RuntimeMode) == provider.RuntimeReadOnly {
+		return threadtools.WakeState{}, errorsx.Public(threadtools.CodeInvalidRequest,
+			"thread_watch cannot create or replace a watch while this thread's access mode is Read-only: a watch runs its command as a shell script on this computer, outside the permission checks Read-only relies on. You can still stop a watch (thread_watch stop or thread_cancel label), list them with thread_status, and schedule text with thread_loop or thread_remind. If this work needs a watch, ask the user to change this thread's access mode.", nil)
 	}
 	row := store.AgentWake{
 		ThreadID: caller.ThreadID, Kind: store.AgentWakeWatch, Label: call.Label,

@@ -2056,7 +2056,12 @@ switch is never applied as the server flag: the effective state of a
 thread is "switch on, or an open request from another computer targets
 this thread", and the composer toggle is the per-thread flag on top of
 that. Read-only means the responder's own runtime, not what it may
-delegate: a read-only thread can still spawn, send and organize.
+delegate: a read-only thread can still spawn, send, reply and organize,
+and register loops and reminders, which only send text. It cannot create
+or replace a `thread_watch` watch: the app runs a watch's command as a
+shell script on this computer, outside every provider permission check.
+It can still stop one. A watch registered before the switch to
+Read-only keeps running.
 
 Workflow phase sessions don't get it; their CLI stays grant-scoped.
 The tools never raise a permission prompt, in any runtime mode, on
