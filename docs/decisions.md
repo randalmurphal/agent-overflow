@@ -1331,6 +1331,12 @@ and anti-changes that live only here:
 - Markdown tables take their content width: one that fits does not stretch
   across the pane. In a cell, inline code of 32 characters or fewer stays on
   one line and longer code wraps; a table whose short code cannot fit pans.
+- Chat width is a client preference stored in px at 100% Interface scale
+  and rendered in rem, so the column scales with the text: Narrow 740,
+  Standard 920 (default), Wide 1200, Full, or Custom 480 to 2400 (owner
+  ruling 2026-12-11). Timeline rows, the cards above the composer and the
+  composer share that column. Full removes the cap and keeps the message
+  rail's px gutter (40px left, 32px right).
 - Ctrl+wheel steps Interface scale like Ctrl+= and Ctrl+-, at most one step
   per 70ms, everywhere but the diagram viewer and image lightbox, which zoom
   their own picture. A trackpad pinch (a Ctrl wheel with no Ctrl key down)

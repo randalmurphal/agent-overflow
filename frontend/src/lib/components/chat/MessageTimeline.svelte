@@ -25,7 +25,7 @@
   import { installTimelineReconciliation } from './timelineReconciliation.svelte';
   import { installTimelineReconnect } from './timelineReconnect';
   import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
-  import { getSettings, typographySignature } from '../../stores/settings.svelte';
+  import { getChatContentWidthPx, getSettings, typographySignature } from '../../stores/settings.svelte';
   import { getProject } from '../../stores/projects.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import {
@@ -54,11 +54,7 @@
   import { getActiveTurn } from '../../stores/threadStatuses.svelte';
   import Button from '../primitives/Button.svelte';
   import MessageNavRail from './MessageNavRail.svelte';
-  import {
-    NAV_RAIL_ROW_LEFT_PADDING_PX,
-    NAV_RAIL_ROW_MAX_WIDTH_PX,
-    NAV_RAIL_ROW_RIGHT_PADDING_PX,
-  } from './messageNavRail';
+  import { chatColumnStyle } from './chatColumn';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -585,21 +581,14 @@
   // flash overlay. Routes through the restore session's scrollToItem, so
   // load-until-item, run reveal, and escape semantics stay in one place.
   // Row column shell, shared by every row-aligned surface (rows, the
-  // load-older/newer chips, and the landing flash). Its left padding is
-  // derived from the nav rail's hit width plus an 8px dead gutter, so an
-  // invisible jump target can never overlap selectable transcript text.
-  // The 62rem outer cap and asymmetric padding preserve the previous 920px
-  // wide-pane content bounds exactly while giving narrow panes 8px more
-  // clearance on each side. One style definition keeps every copy aligned.
-  // Compact has no rail (a desktop affordance, per the phone design), so
-  // the left gutter it reserves goes too and the row is symmetric.
+  // load-older/newer chips, and the landing flash): the chat column's `row`
+  // box (chatColumn.ts), whose left padding keeps the nav rail's hit strip
+  // off selectable transcript text. One style string keeps every copy
+  // aligned. Compact has no rail (a desktop affordance, per the phone
+  // design), so the left gutter it reserves goes too.
   const ROW_SHELL_CLASSES = 'mx-auto w-full';
   let compact = $derived(isCompactLayout());
-  let rowShellStyle = $derived([
-    `max-width: ${NAV_RAIL_ROW_MAX_WIDTH_PX}px`,
-    `padding-left: ${compact ? NAV_RAIL_ROW_RIGHT_PADDING_PX : NAV_RAIL_ROW_LEFT_PADDING_PX}px`,
-    `padding-right: ${NAV_RAIL_ROW_RIGHT_PADDING_PX}px`,
-  ].join('; '));
+  let rowShellStyle = $derived(chatColumnStyle('row', getChatContentWidthPx(), compact));
 
   const jump = createTimelineJump({
     getPane: () => pane,

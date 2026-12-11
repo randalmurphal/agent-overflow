@@ -407,6 +407,7 @@ describe('settings store', () => {
       ['monoFont', 'system'],
       ['collapseDiffPreviews', false],
       ['diffWordWrap', false],
+      ['chatWidth', 'wide'],
     ] as const)('moves for the height-affecting display setting %s', async (key, value) => {
       const before = typographySignature();
       await updateSetting(key, value as never);
@@ -419,7 +420,16 @@ describe('settings store', () => {
       await updateSetting('streamingEnabled', false);
       await updateSetting('paneDensity', 'spacious');
       await updateSetting('timestampFormat', '24-hour');
+      // The custom width is kept for later but only shows while Custom is chosen.
+      await updateSetting('chatWidthCustomPx', 1500);
       expect(typographySignature()).toBe(before);
+    });
+
+    it('moves when the custom chat width changes while Custom is chosen', async () => {
+      await updateSetting('chatWidth', 'custom');
+      const before = typographySignature();
+      await updateSetting('chatWidthCustomPx', 1500);
+      expect(typographySignature()).not.toBe(before);
     });
   });
 

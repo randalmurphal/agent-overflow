@@ -4,10 +4,7 @@ import type { TimelineNode } from '../../utils/subagentGrouping';
 import {
   NAV_RAIL_HIT_WIDTH_PX,
   NAV_TICK_SPACING_PX,
-  NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX,
   NAV_RAIL_ROW_LEFT_PADDING_PX,
-  NAV_RAIL_ROW_MAX_WIDTH_PX,
-  NAV_RAIL_ROW_RIGHT_PADDING_PX,
   NAV_RAIL_TEXT_GAP_PX,
   NAV_RAIL_TICK_LEFT_PX,
   deriveNavTicks,
@@ -203,12 +200,6 @@ describe('rail geometry', () => {
     expect(NAV_RAIL_ROW_LEFT_PADDING_PX - NAV_RAIL_HIT_WIDTH_PX)
       .toBe(NAV_RAIL_TEXT_GAP_PX);
     expect(NAV_RAIL_TEXT_GAP_PX).toBe(8);
-    expect(
-      NAV_RAIL_ROW_MAX_WIDTH_PX
-      - NAV_RAIL_ROW_LEFT_PADDING_PX
-      - NAV_RAIL_ROW_RIGHT_PADDING_PX,
-    ).toBe(NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX);
-    expect(NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX).toBe(920);
   });
 
   it('grows by the spacing constant until the column caps the window', () => {

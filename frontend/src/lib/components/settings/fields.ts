@@ -233,6 +233,14 @@ const STATIC_FIELDS = [
     keywords: ['file edits', 'expand', 'fold'],
   },
   {
+    id: 'chat.chat-width',
+    section: 'chat',
+    heading: 'Chat width',
+    label: 'Chat width',
+    hint: 'The widest the conversation column grows in a wide pane. Narrower panes always fill.',
+    keywords: ['column', 'max width', 'reading width', 'narrow', 'wide', 'full width', 'custom', 'layout'],
+  },
+  {
     id: 'chat.pane-density',
     section: 'chat',
     heading: 'Pane density',

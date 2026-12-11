@@ -100,6 +100,53 @@ describe('<ChatSettings> — Pane density', () => {
   });
 });
 
+describe('<ChatSettings> — Chat width', () => {
+  beforeEach(async () => {
+    await seed();
+  });
+
+  it('picks a preset as a local preference and reads out its width', async () => {
+    const { getByRole, getByTestId, queryByTestId } = render(ChatSettings);
+    const group = getByRole('radiogroup', { name: 'Chat width' });
+    expect(getByRole('radio', { name: 'Standard' }).getAttribute('aria-checked')).toBe('true');
+    expect(getByTestId('chat-width-readout').textContent).toContain('920px');
+    expect(queryByTestId('chat-width-custom')).toBeNull();
+
+    await fireEvent.click(getByRole('radio', { name: 'Wide' }));
+    expect(getSettings().chatWidth).toBe('wide');
+    expect(getByTestId('chat-width-readout').textContent).toContain('1200px');
+    await fireEvent.click(getByRole('radio', { name: 'Full' }));
+    expect(getByTestId('chat-width-readout').textContent).toBe('Fills the pane');
+    expect(group.querySelectorAll('[role="radio"]')).toHaveLength(5);
+
+    const mock = getBindingMock('SetClientPreferences')!;
+    await waitFor(() => expect(JSON.parse(String(mock.mock.calls.at(-1)![0])).chatWidth).toBe('full'));
+    expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
+  });
+
+  it('shows the px field only for Custom, clamps it, and keeps the value across presets', async () => {
+    const { getByRole, getByTestId, queryByTestId } = render(ChatSettings);
+    await fireEvent.click(getByRole('radio', { name: 'Custom' }));
+    const input = getByTestId('chat-width-custom') as HTMLInputElement;
+    expect(input.value).toBe(String(getSettings().chatWidthCustomPx));
+
+    input.value = '1500';
+    await fireEvent.change(input);
+    expect(getSettings().chatWidthCustomPx).toBe(1500);
+    expect(getByTestId('chat-width-readout').textContent).toContain('1500px');
+
+    input.value = '10';
+    await fireEvent.change(input);
+    expect(getSettings().chatWidthCustomPx).toBe(480);
+    expect(input.value).toBe('480');
+
+    await fireEvent.click(getByRole('radio', { name: 'Narrow' }));
+    expect(queryByTestId('chat-width-custom')).toBeNull();
+    expect(getSettings().chatWidthCustomPx).toBe(480);
+  });
+});
+
 describe('<ChatSettings> — Activity runs', () => {
   beforeEach(async () => {
     await seed();
