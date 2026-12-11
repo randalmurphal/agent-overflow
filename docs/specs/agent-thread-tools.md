@@ -1734,8 +1734,9 @@ reply needs a final successful read begun at or after the reply deadline.
 The durable acknowledgement collector reconciles acknowledgements and
 late replies.
 
-On an older destination an open request is polled every five seconds, or every two while a wait
-is parked on it. A poll for a due request also asks about the other
+While a destination's owner-updates session is not yet ready, or for an
+unconfirmed request on its own clock, an open request is polled every five
+seconds, or every two while a wait is parked on it. A poll for a due request also asks about the other
 requests the same thread still has open on that computer, so answers
 one turn or one restart wrote there are normally collected in one pass
 and told to their caller in one message; a poll that lands while that

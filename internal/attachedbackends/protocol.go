@@ -115,7 +115,6 @@ func (c *carrier) invalidateProtocolVerdict() {
 	c.protoProbeDelay = 0
 	c.reachMu.Unlock()
 	c.client.ClearLastHealth()
-	c.peers.dropIdle()
 }
 
 // checkProtocolBeforeDial classifies a paired peer through /healthz before
