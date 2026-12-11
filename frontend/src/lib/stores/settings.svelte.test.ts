@@ -407,6 +407,7 @@ describe('settings store', () => {
       ['monoFont', 'system'],
       ['collapseDiffPreviews', false],
       ['diffWordWrap', false],
+      ['chatFullWidth', true],
     ] as const)('moves for the height-affecting display setting %s', async (key, value) => {
       const before = typographySignature();
       await updateSetting(key, value as never);

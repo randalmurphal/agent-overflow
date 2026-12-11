@@ -13,7 +13,13 @@
   } from '../../stores/paneDensity.svelte';
   import { clampToRange } from '../../utils/settingRange';
   import SettingsHeader from './SettingsHeader.svelte';
+  import SettingsField from './SettingsField.svelte';
+  import ToggleSwitch from '../shared/ToggleSwitch.svelte';
+  import { settingsComputer } from './settingsComputer';
+  import { linkSidebarZoomToPanes } from '../../stores/zoom';
   import { INPUT_CLASS } from './styles';
+
+  const { getSettings, updateSetting } = settingsComputer();
 
   const OPTIONS: Array<{
     mode: PaneDensityMode;
@@ -151,4 +157,29 @@
       {/if}
     </div>
   </div>
+  <SettingsField
+    id="chat.full-width"
+    label="Full-width chat"
+    hint="Let the transcript fill the pane with 16px margins instead of capping it at the reading width."
+  >
+    <ToggleSwitch
+      checked={getSettings().chatFullWidth}
+      ariaLabel="Toggle Full-Width Chat"
+      onToggle={(value) => updateSetting('chatFullWidth', value)}
+    />
+  </SettingsField>
+  <SettingsField
+    id="chat.separate-sidebar-zoom"
+    label="Separate sidebar zoom"
+    hint="Ctrl+scroll and Ctrl+0 zoom only the sidebar or the panes, whichever is under the pointer."
+  >
+    <ToggleSwitch
+      checked={getSettings().separateSidebarZoom}
+      ariaLabel="Toggle Separate Sidebar Zoom"
+      onToggle={(value) => {
+        if (!value) linkSidebarZoomToPanes();
+        void updateSetting('separateSidebarZoom', value);
+      }}
+    />
+  </SettingsField>
 </section>

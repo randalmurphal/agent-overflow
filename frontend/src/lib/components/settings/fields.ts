@@ -241,6 +241,22 @@ const STATIC_FIELDS = [
     keywords: ['pane width', 'min width', 'custom', 'compact', 'comfortable', 'columns', 'layout'],
   },
   {
+    id: 'chat.full-width',
+    section: 'chat',
+    heading: 'Pane density',
+    label: 'Full-width chat',
+    hint: 'Let the transcript fill the pane with 16px margins instead of capping it at the reading width.',
+    keywords: ['content width', 'stretch', 'wide', 'margins', 'max width'],
+  },
+  {
+    id: 'chat.separate-sidebar-zoom',
+    section: 'chat',
+    heading: 'Pane density',
+    label: 'Separate sidebar zoom',
+    hint: 'Ctrl+scroll and Ctrl+0 zoom only the sidebar or the panes, whichever is under the pointer.',
+    keywords: ['zoom', 'ctrl scroll', 'ctrl wheel', 'magnify', 'linked zoom', 'per pane'],
+  },
+  {
     id: 'chat.activity-run-default',
     section: 'chat',
     heading: 'Activity runs',

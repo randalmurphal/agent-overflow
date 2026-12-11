@@ -84,6 +84,47 @@ export const NAV_RAIL_ROW_MAX_WIDTH_PX =
   NAV_RAIL_ROW_LEFT_PADDING_PX
   + NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX
   + NAV_RAIL_ROW_RIGHT_PADDING_PX;
+/** Side margin of the full-width row column; the rail gutter still applies on the left. */
+export const FULL_WIDTH_ROW_SIDE_PADDING_PX = 16;
+
+/**
+ * Inline style of the row column shell, drawn at `zoom` without the zoom
+ * itself: the reading cap grows with the text, the side margins stay put.
+ */
+export function rowShellStyle(compact: boolean, fullWidth: boolean, zoom = 1): string {
+  const side = fullWidth ? FULL_WIDTH_ROW_SIDE_PADDING_PX : NAV_RAIL_ROW_RIGHT_PADDING_PX;
+  return [
+    fullWidth ? 'max-width: none' : `max-width: ${NAV_RAIL_ROW_MAX_WIDTH_PX * zoom}px`,
+    `padding-left: ${compact ? side : NAV_RAIL_ROW_LEFT_PADDING_PX}px`,
+    `padding-right: ${side}px`,
+  ].join('; ');
+}
+
+/**
+ * The same shell when it carries the CSS `zoom` that scales its rows: its
+ * own lengths are divided back out so the screen margins match rowShellStyle.
+ */
+export function zoomedRowShellStyle(compact: boolean, fullWidth: boolean, zoom: number): string {
+  if (zoom === 1) return rowShellStyle(compact, fullWidth);
+  const side = fullWidth ? FULL_WIDTH_ROW_SIDE_PADDING_PX : NAV_RAIL_ROW_RIGHT_PADDING_PX;
+  return [
+    `zoom: ${zoom}`,
+    fullWidth ? 'max-width: none' : `max-width: ${NAV_RAIL_ROW_MAX_WIDTH_PX}px`,
+    `padding-left: ${(compact ? side : NAV_RAIL_ROW_LEFT_PADDING_PX) / zoom}px`,
+    `padding-right: ${side / zoom}px`,
+  ].join('; ');
+}
+
+/** Full-width composer column: the row column's insets, so both share edges. None keeps the default box. */
+export function composerColumnStyle(compact: boolean, fullWidth: boolean): string | undefined {
+  return fullWidth ? rowShellStyle(compact, true) : undefined;
+}
+
+/** Composer card box: zoom scales the card and its text, inside the column's fixed margins. */
+export function composerCardStyle(fullWidth: boolean, zoom: number): string | undefined {
+  const parts = [fullWidth ? 'max-width: none' : '', zoom === 1 ? '' : `zoom: ${zoom}`].filter(Boolean);
+  return parts.length ? parts.join('; ') : undefined;
+}
 
 /**
  * User messages are always TOP-LEVEL leaves: the projection never wraps

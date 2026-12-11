@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Item } from '../../types/models';
 import type { TimelineNode } from '../../utils/subagentGrouping';
+import { PANE_DENSITY_MIN_WIDTHS } from '../../utils/paneWidths';
 import {
   NAV_RAIL_HIT_WIDTH_PX,
   NAV_TICK_SPACING_PX,
@@ -10,6 +11,10 @@ import {
   NAV_RAIL_ROW_RIGHT_PADDING_PX,
   NAV_RAIL_TEXT_GAP_PX,
   NAV_RAIL_TICK_LEFT_PX,
+  rowShellStyle,
+  zoomedRowShellStyle,
+  composerCardStyle,
+  composerColumnStyle,
   deriveNavTicks,
   itemWindowBounds,
   mergeNavTicks,
@@ -209,6 +214,65 @@ describe('rail geometry', () => {
       - NAV_RAIL_ROW_RIGHT_PADDING_PX,
     ).toBe(NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX);
     expect(NAV_RAIL_ROW_CONTENT_MAX_WIDTH_PX).toBe(920);
+  });
+
+  it('caps the row column at the reading width by default', () => {
+    expect(rowShellStyle(false, false))
+      .toBe('max-width: 992px; padding-left: 40px; padding-right: 32px');
+    expect(rowShellStyle(true, false))
+      .toBe('max-width: 992px; padding-left: 32px; padding-right: 32px');
+  });
+
+  it('lets the full-width row column fill the pane with 16px margins', () => {
+    // The rail gutter stays on desktop so the text never sits under the rail.
+    expect(rowShellStyle(false, true))
+      .toBe('max-width: none; padding-left: 40px; padding-right: 16px');
+    expect(rowShellStyle(true, true))
+      .toBe('max-width: none; padding-left: 16px; padding-right: 16px');
+  });
+
+  it('stretches the composer column to the full-width row edges, and only when on', () => {
+    expect(composerColumnStyle(false, false)).toBeUndefined();
+    expect(composerColumnStyle(true, false)).toBeUndefined();
+    expect(composerColumnStyle(false, true)).toBe(rowShellStyle(false, true));
+    expect(composerColumnStyle(true, true)).toBe(rowShellStyle(true, true));
+  });
+
+  // Screen geometry of a zoomed shell in a pane of the given width.
+  function screenShell(style: string, paneWidth: number) {
+    const px = (name: string) => {
+      const m = new RegExp(`${name}: ([\\d.]+)px`).exec(style);
+      return m ? Number(m[1]) : Infinity;
+    };
+    const zoom = Number(/zoom: ([\d.]+)/.exec(style)?.[1] ?? 1);
+    const width = Math.min(paneWidth, px('max-width') * zoom);
+    const left = px('padding-left') * zoom;
+    const right = px('padding-right') * zoom;
+    return { zoom, left, right, content: width - left - right };
+  }
+
+  describe.each(Object.entries(PANE_DENSITY_MIN_WIDTHS))('zoom in a %s pane', (_density, paneWidth) => {
+    it.each([
+      [0.62, false], [1, false], [2, false],
+      [0.62, true], [1, true], [2, true],
+    ])('at %s (full width %s) scales the text and keeps the margins', (zoom, fullWidth) => {
+      const shell = screenShell(zoomedRowShellStyle(false, fullWidth, zoom), paneWidth);
+      const plain = screenShell(rowShellStyle(false, fullWidth), paneWidth);
+      expect(shell.zoom).toBe(zoom);
+      expect(shell.left).toBeCloseTo(plain.left, 6);
+      expect(shell.right).toBeCloseTo(plain.right, 6);
+      expect(shell.right).toBe(fullWidth ? 16 : 32);
+      // The unzoomed copies (header, flash) share the zoomed rows' edges.
+      const frame = screenShell(rowShellStyle(false, fullWidth, zoom), paneWidth);
+      expect(frame.content).toBeCloseTo(shell.content, 6);
+    });
+  });
+
+  it('zooms the composer card and leaves the default box alone at 100%', () => {
+    expect(composerCardStyle(false, 1)).toBeUndefined();
+    expect(composerCardStyle(false, 2)).toBe('zoom: 2');
+    expect(composerCardStyle(true, 1)).toBe('max-width: none');
+    expect(composerCardStyle(true, 0.62)).toBe('max-width: none; zoom: 0.62');
   });
 
   it('grows by the spacing constant until the column caps the window', () => {

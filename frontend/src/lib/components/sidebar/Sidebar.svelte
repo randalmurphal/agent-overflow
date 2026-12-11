@@ -14,6 +14,7 @@
     setSidebarShownWidthLive,
   } from '../../stores/sidebarLayout.svelte';
   import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { getSectionZoom } from '../../stores/zoom';
   import SidebarToggleButton from './SidebarToggleButton.svelte';
   import SidebarSearch from './SidebarSearch.svelte';
   import ProjectsSection from './ProjectsSection.svelte';
@@ -58,6 +59,13 @@
   // cleared, so a window widened back honours the user's choice.
   let collapsed = $derived(isSidebarCollapsed() && !compact);
   let listInert = $derived(compact && getCompactScreen() !== 'list');
+  // CSS zoom scales the width too, so divide it back out to keep the fitted width on screen.
+  let sidebarStyle = $derived.by(() => {
+    const zoom = getSectionZoom('sidebar');
+    const parts = compact ? [] : [`width: ${getSidebarShownWidth() / zoom}px`];
+    if (zoom !== 1) parts.push(`zoom: ${zoom}`);
+    return parts.length ? parts.join('; ') : undefined;
+  });
 </script>
 
 <!--
@@ -85,9 +93,10 @@
 {:else}
   <aside
     class="compact-screen compact-screen-list relative shrink-0 border-r border-border-subtle bg-transparent flex flex-col h-full compact:border-r-0"
-    style={compact ? undefined : `width: ${getSidebarShownWidth()}px`}
+    style={sidebarStyle}
     inert={listInert}
     data-testid="sidebar"
+    data-zoom-section="sidebar"
     data-transport-tap-hold
     use:trackSidebarJumpRows
   >

@@ -51,6 +51,9 @@
     registerComposerDictation,
   } from '../../stores/dictation.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
+  import { composerCardStyle, composerColumnStyle } from '../chat/messageNavRail';
+  import { getSectionZoom } from '../../stores/zoom';
   import { deriveComposerSendState } from './composerSendState';
   import { dispatchSend } from './composerSend';
   import { runInterrupt } from '../../stores/threadInterrupt.svelte';
@@ -165,6 +168,8 @@
     (scope) => threadScopeGrant(scope, pane.threadId, pane.thread?.projectId),
   ));
   let compactLayout = $derived(isCompactLayout());
+  let columnStyle = $derived(composerColumnStyle(compactLayout, getSettings().chatFullWidth));
+  let cardStyle = $derived(composerCardStyle(getSettings().chatFullWidth, getSectionZoom('main')));
 
   // Dictation records here and transcribes on the computer the thread runs
   // on. A session belongs to one thread on one computer: switching either
@@ -1142,7 +1147,7 @@
   });
 </script>
 
-<div class="relative px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none">
+<div class="relative px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))] pointer-events-none" style={columnStyle}>
   {#if !railVisible}
     <!--
       Reserve the ActivityRail's single-row height here, ABOVE the card and
@@ -1163,7 +1168,7 @@
   <!-- The caption floats above the card from this box, which carries the
        card's width so the two share their edges; the card itself clips
        (overflow-hidden) and could not host it. -->
-  <div class="pointer-events-none relative mx-auto w-full max-w-[68rem]">
+  <div class="pointer-events-none relative mx-auto w-full max-w-[68rem]" style={cardStyle}>
   {#if showDictation && dictation}
     <ComposerDictationCaption session={dictation} />
   {/if}

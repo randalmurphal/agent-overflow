@@ -217,6 +217,8 @@ export function getSavedSettings(backend: BackendKey = HOME_BACKEND): Settings {
  *   - `diffWordWrap` wraps vs horizontally scrolls tool-result and diff
  *                    text (ToolResultCard), which changes line count at a
  *                    fixed width.
+ *   - `chatFullWidth` lifts the transcript column's width cap, so rows wrap
+ *                    at a new point while the surface width stays the same.
  *
  * Add a new height-affecting display setting HERE, not at a call site: a
  * partial list silently replays wrong heights for whatever it omits.
@@ -234,6 +236,7 @@ export function typographySignature(): string {
     `m${settings.monoFont}`,
     `c${settings.collapseDiffPreviews ? 1 : 0}`,
     `w${settings.diffWordWrap ? 1 : 0}`,
+    `x${settings.chatFullWidth ? 1 : 0}`,
   ].join('/');
 }
 

@@ -263,6 +263,10 @@ export interface ClientPreferences {
   streamingEnabled: boolean;
   lowPowerMode: boolean;
   paneDensity: PaneDensityMode;
+  /** Transcript column fills the pane instead of capping at the reading width. */
+  chatFullWidth: boolean;
+  /** Ctrl+wheel zooms the sidebar and the panes apart; off, one zoom drives both. */
+  separateSidebarZoom: boolean;
   activityRunLiveDefault: ActivityRunDefaultMode;
   activityRunWindowRows: number;
   usagePeriod: string;

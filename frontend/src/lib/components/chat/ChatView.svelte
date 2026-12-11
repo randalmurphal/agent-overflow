@@ -35,6 +35,8 @@
   import { createEditResendFlow } from './editResendFlow.svelte';
   import UserMessageEditor from './UserMessageEditor.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
+  import { composerColumnStyle } from './messageNavRail';
   import { isFocusedPaneAttended } from '../../stores/screenPresence';
   import { providerSupports } from '../../providers/catalog';
   import {
@@ -123,6 +125,7 @@
   // already fits: the timeline row would sit behind it. The composer stays
   // mounted underneath, hidden, so its draft and prompts survive the edit.
   const editSheetSession = $derived(isCompactLayout() ? editResend.editSession : null);
+  const composerColumn = $derived(composerColumnStyle(isCompactLayout(), getSettings().chatFullWidth));
   const userMessageActions = $derived<UserMessageActions>({
     onForkMessage: supportsMessageAnchorActions ? forkFromUserMessage : undefined,
     forkingItemId: forkingMessageItemId,
@@ -455,7 +458,7 @@
         data-testid="composer-overlay"
         {@attach publishComposerHeight}
       >
-        <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6">
+        <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6" style={composerColumn}>
           <SendQueuePreview {pane} />
           <ShellRunCard {pane} />
         </div>
@@ -481,7 +484,7 @@
           </div>
         {/if}
         {#if assistantsOff}
-          <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]">
+          <div class="pointer-events-auto mx-auto w-full max-w-[62rem] px-6 pb-4 compact:pb-[max(1rem,env(safe-area-inset-bottom))]" style={composerColumn}>
             <p class="rounded-[var(--radius-field)] border border-border-subtle bg-surface-1 px-3 py-2 text-xs text-fg-muted" data-testid="assistants-off-note">
               {assistantsOffNote(threadComputer(pane.thread?.id ?? ''))}
             </p>

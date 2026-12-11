@@ -54,11 +54,8 @@
   import { getActiveTurn } from '../../stores/threadStatuses.svelte';
   import Button from '../primitives/Button.svelte';
   import MessageNavRail from './MessageNavRail.svelte';
-  import {
-    NAV_RAIL_ROW_LEFT_PADDING_PX,
-    NAV_RAIL_ROW_MAX_WIDTH_PX,
-    NAV_RAIL_ROW_RIGHT_PADDING_PX,
-  } from './messageNavRail';
+  import { rowShellStyle as buildRowShellStyle, zoomedRowShellStyle } from './messageNavRail';
+  import { getSectionZoom } from '../../stores/zoom';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -522,7 +519,8 @@
     getListRef: () => listRef,
     getRevealedNodes: () => revealedNodes,
     getScrollSurfaceContentWidth: () => scrollSurfaceContentWidth,
-    getTypographySignature: () => typographySignature(),
+    // Row zoom changes row heights like a font setting does.
+    getTypographySignature: () => `${typographySignature()}/z${getSectionZoom('main')}`,
     getRestoredThreadId: () => restore.restoredThreadId,
   });
 
@@ -593,13 +591,13 @@
   // clearance on each side. One style definition keeps every copy aligned.
   // Compact has no rail (a desktop affordance, per the phone design), so
   // the left gutter it reserves goes too and the row is symmetric.
+  // The chatFullWidth setting lifts the cap and slims the side margins.
+  // Ctrl+wheel zoom scales only the transcript rows; the margins stay.
   const ROW_SHELL_CLASSES = 'mx-auto w-full';
   let compact = $derived(isCompactLayout());
-  let rowShellStyle = $derived([
-    `max-width: ${NAV_RAIL_ROW_MAX_WIDTH_PX}px`,
-    `padding-left: ${compact ? NAV_RAIL_ROW_RIGHT_PADDING_PX : NAV_RAIL_ROW_LEFT_PADDING_PX}px`,
-    `padding-right: ${NAV_RAIL_ROW_RIGHT_PADDING_PX}px`,
-  ].join('; '));
+  let paneZoom = $derived(getSectionZoom('main'));
+  let rowShellStyle = $derived(buildRowShellStyle(compact, getSettings().chatFullWidth, paneZoom));
+  let rowZoomShellStyle = $derived(zoomedRowShellStyle(compact, getSettings().chatFullWidth, paneZoom));
 
   const jump = createTimelineJump({
     getPane: () => pane,
@@ -1233,7 +1231,7 @@
               <div data-row-geometry-content>
                 <!-- Row column: see rowShellStyle for the rail clearance
                      contract shared by every row-aligned surface. -->
-                <div class={ROW_SHELL_CLASSES} style={rowShellStyle}>
+                <div class={ROW_SHELL_CLASSES} style={rowZoomShellStyle}>
                   {#if rows.rowDecorations.responseDividerIndexes.has(index)}
                     <ResponseDivider
                       final={rows.rowDecorations.responsePillIndexes.has(index)}

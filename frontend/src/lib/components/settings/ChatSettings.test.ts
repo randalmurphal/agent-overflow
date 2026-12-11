@@ -72,6 +72,32 @@ describe('<ChatSettings> — Pane density', () => {
     expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
+  it('dispatches chatFullWidth patch from the full-width toggle, off by default', async () => {
+    const { getByRole } = render(ChatSettings);
+    const toggle = getByRole('switch', { name: 'Toggle Full-Width Chat' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    await fireEvent.click(toggle);
+
+    expect(getSettings().chatFullWidth).toBe(true);
+    const mock = getBindingMock('SetClientPreferences')!;
+    await waitFor(() => expect(mock.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock.mock.calls.at(-1)![0])).chatFullWidth).toBe(true);
+  });
+
+  it('dispatches separateSidebarZoom patch from its toggle, off by default', async () => {
+    const { getByRole } = render(ChatSettings);
+    const toggle = getByRole('switch', { name: 'Toggle Separate Sidebar Zoom' });
+    expect(toggle.getAttribute('aria-checked')).toBe('false');
+
+    await fireEvent.click(toggle);
+
+    expect(getSettings().separateSidebarZoom).toBe(true);
+    const mock = getBindingMock('SetClientPreferences')!;
+    await waitFor(() => expect(mock.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock.mock.calls.at(-1)![0])).separateSidebarZoom).toBe(true);
+  });
+
   it('activates custom min-width in frontend storage, clamps invalid input, and exits cleanly back to a preset', async () => {
     const { getByTestId, queryByTestId } = render(ChatSettings);
     expect(queryByTestId('pane-density-custom-width')).toBeNull();

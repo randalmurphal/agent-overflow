@@ -593,6 +593,7 @@
   bind:this={stripEl}
   class="compact-screen compact-screen-thread relative flex flex-1 min-w-0 min-h-0"
   data-testid="pane-strip"
+  data-zoom-section="main"
   ondragover={drag.onHostDragOver}
   ondrop={drag.onHostDrop}
   ondragleave={drag.onHostDragLeave}
