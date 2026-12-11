@@ -44,31 +44,11 @@ const (
 // the same ProtocolVersion.
 const ProtocolVersion = 2
 
-// serverCapabilities is the set every connection is told about.
-//
-// A capability says the backend HAS a behavior, never that the caller is
-// allowed to use it: authorization is re-checked per RPC, and hello flags
-// are compatibility hints only (spec §5, frontend capability model).
-// Deliberately not per-connection for the same reason — anything that
-// varies by who is asking is authorization, and belongs in the scope
-// table rather than here.
-//
-// Rules for a name, which apply from the first entry:
-//
-//   - It is a stable string that never changes meaning once shipped. A
-//     client on an older bundle may still be asking about it. Retiring
-//     one means the backend stops advertising it, never that it starts
-//     meaning something else.
-//   - It names a BEHAVIOR a client can degrade around, not a version, a
-//     build flag, or a deployment mode.
-//   - Order is fixed so the frame bytes are stable across boots: a
-//     diffable log line, and nothing downstream has to sort.
-//
-// A flag must ship in the SAME release as the behavior it names. Added
-// later, it lies about every build in between: those advertise nothing
-// while having the behavior, and a client asking the question gets the
-// wrong answer forever. That is why the list is not deferred until
-// something reads it — the reader can come later, the flag cannot.
+// Deployment capabilities (CapabilityBrowser, CapabilityConversationTransfer,
+// CapabilityDraftProjectTransferV2, CapabilityFilePreview) report what this
+// runtime deployment is configured to host; authorization is always re-checked
+// per RPC. Capability slice order is fixed so hello frames stay diffable.
+
 // CapabilityDeviceName supports installation names and authenticated client self-name updates.
 const CapabilityDeviceName = "device-name.v1"
 
@@ -154,8 +134,9 @@ const CapabilityGapOmitsData = "gap-omits-data.v1"
 // nothing.
 const CapabilityWorkflowRemote = "workflow.remote.v1"
 
-// Frozen compatibility flags read by stale v0.0.19..v0.0.22 browser tabs
-// before they reload onto v0.1.0 (plus Go peer flags pending Slice 6 removal).
+// Frozen compatibility flags retained for stale v0.0.19..v0.0.22 browser tabs
+// until they reload onto v0.1.0, plus current SPA and Go peer flag readers
+// that Slice 6 removes (leaving only the 18 stale-tab flags until v0.1.2).
 //
 //ao:compat-expire v0.1.2
 var serverCapabilities = []string{

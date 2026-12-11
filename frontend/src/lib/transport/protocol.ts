@@ -3,7 +3,6 @@
 // from internal/transport/frame.go so the SPA and Go stay in lockstep.
 
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
-import { harnessPageProtocolVersion } from './harnessMode';
 
 export type ProtocolCompatibility = 'compatible' | 'peer-outdated' | 'self-outdated';
 export type ProtocolMismatchKind = 'peer-outdated' | 'self-outdated';
@@ -35,7 +34,7 @@ export function normalizeProtocolVersion(value: unknown): number {
 
 /** The wire protocol dialect this page expects from connected backends. */
 export function expectedProtocolVersion(): number {
-  return harnessPageProtocolVersion() ?? PROTOCOL_VERSION;
+  return PROTOCOL_VERSION;
 }
 
 /** Classify a backend's advertised protocol version against local. */

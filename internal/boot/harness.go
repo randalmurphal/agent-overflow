@@ -110,10 +110,6 @@ func runHarness(flags cliFlags) {
 	if err != nil {
 		fatalf("harness: %v", err)
 	}
-	harnessPageProtocolVersion, err := parseHarnessProtocolVersion(diagenv.HarnessPageProtocolVersion, diagenv.Value(diagenv.HarnessPageProtocolVersion))
-	if err != nil {
-		fatalf("harness: %v", err)
-	}
 	paths, err := prepareHarness(flags)
 	if err != nil {
 		fatalf("harness: %v", err)
@@ -161,16 +157,15 @@ func runHarness(flags cliFlags) {
 	appservice.SetForgeAPI(appService, appservice.ForgeAPI{BaseURL: forgeAPI.BaseURL, Token: forgeAPI.Token})
 	defer forgeAPIServer.Shutdown()
 	srv := bootTransport(appService, flags.listenAddr, bootTransportOptions{
-		IgnorePersistedNetwork:     true,
-		HarnessReceiver:            h,
-		HarnessNonActivity:         harnessrpc.NonActivityMethods(),
-		HarnessPageMarker:          harnessrpc.PageMarker(h),
-		HarnessMethodsSink:         func(names []string) { harnessrpc.SetWireMethods(h, names) },
-		AllowDevServerAssets:       true,
-		HarnessTiming:              timing,
-		HarnessOlderComputer:       isolation.OlderComputer,
-		HarnessProtocolVersion:     harnessProtocolVersion,
-		HarnessPageProtocolVersion: harnessPageProtocolVersion,
+		IgnorePersistedNetwork: true,
+		HarnessReceiver:        h,
+		HarnessNonActivity:     harnessrpc.NonActivityMethods(),
+		HarnessPageMarker:      harnessrpc.PageMarker(h),
+		HarnessMethodsSink:     func(names []string) { harnessrpc.SetWireMethods(h, names) },
+		AllowDevServerAssets:   true,
+		HarnessTiming:          timing,
+		HarnessOlderComputer:   isolation.OlderComputer,
+		HarnessProtocolVersion: harnessProtocolVersion,
 	})
 	log.Printf("transport: harness mode (data dir %s)", paths.DataDir)
 

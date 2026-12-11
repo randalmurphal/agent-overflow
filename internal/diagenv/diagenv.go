@@ -79,11 +79,6 @@ const (
 	// both directions.
 	HarnessProtocolVersion = "AO_HARNESS_PROTOCOL_VERSION"
 
-	// HarnessPageProtocolVersion overrides the wire protocol version a
-	// harness boot's SPA expects (served via Bootstrap.HarnessPageProtocolVersion).
-	// Test isolation only: honored solely by a harness boot.
-	HarnessPageProtocolVersion = "AO_HARNESS_PAGE_PROTOCOL_VERSION"
-
 	// ShellOriginExtra names one additional page origin the transport
 	// admits as the shell's, so an end-to-end test can serve the bundle
 	// from an ephemeral port (internal/transport ShellOriginExtraEnv).

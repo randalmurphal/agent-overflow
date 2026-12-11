@@ -116,11 +116,6 @@ export interface Bootstrap {
    * with `harness`.
    */
   harnessTiming?: unknown;
-  /**
-   * A harness boot's expected wire protocol version override for the SPA.
-   * Read only with `harness`.
-   */
-  harnessPageProtocolVersion?: unknown;
   /** This page is the host's own window (./pageHost.ts isHostWindow). */
   hostWindow?: boolean;
   pageMarker?: string;

@@ -122,47 +122,6 @@ func TestHealthzAndHelloReportProtocolVersion(t *testing.T) {
 	}
 }
 
-func TestHarnessPageProtocolVersionRequiresHarness(t *testing.T) {
-	d := NewDispatcher()
-	bus := NewEventBus(16)
-	if _, err := New(Config{
-		Dispatcher:                 d,
-		EventBus:                   bus,
-		HarnessPageProtocolVersion: 2,
-	}); err == nil {
-		t.Fatal("expected New to refuse HarnessPageProtocolVersion when Harness is false")
-	}
-	srv, err := New(Config{
-		Dispatcher:                 d,
-		EventBus:                   bus,
-		Harness:                    true,
-		HarnessPageProtocolVersion: 2,
-	})
-	if err != nil {
-		t.Fatalf("New with Harness=true failed: %v", err)
-	}
-	if err := srv.Start(); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
-	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/bootstrap.json", nil)
-	req.Host = srv.Addr()
-	req.RemoteAddr = "127.0.0.1:54321"
-	req.Header.Set("Authorization", "Bearer "+srv.Token())
-	srv.handleBootstrap(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("/bootstrap.json status = %d, want 200 (body %s)", rec.Code, rec.Body.String())
-	}
-	var boot Bootstrap
-	if err := json.Unmarshal(rec.Body.Bytes(), &boot); err != nil {
-		t.Fatalf("decode /bootstrap.json: %v", err)
-	}
-	if boot.HarnessPageProtocolVersion != 2 {
-		t.Fatalf("Bootstrap.HarnessPageProtocolVersion = %d, want 2", boot.HarnessPageProtocolVersion)
-	}
-}
-
 func TestGeneratedBridgeMethodsAllowlist(t *testing.T) {
 	want := map[string]bool{
 		"BeginDeviceStepUp":       true,

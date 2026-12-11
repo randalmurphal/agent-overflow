@@ -2056,9 +2056,11 @@ Prerequisite sweep, valuable standalone:
     A breaking change (removing or retyping a method/field, or changing the
     meaning of an existing request/frame) increments `ProtocolVersion`.
   - **Stale `v0.0.x` browser tabs**: until `v0.1.2` (`//ao:compat-expire v0.1.2`),
-    `hello` keeps a frozen 18-flag literal and `UpdateSettings` strips retired
-    UI-preference keys so tabs left open during the `v0.0.22 -> v0.1.0` upgrade
-    continue functioning until reloaded.
+    `hello` keeps a frozen compatibility flag list (reduced to the 18 flags
+    read by stale `v0.0.19..v0.0.22` tabs once Slice 6 removes the SPA and Go
+    peer readers) and `UpdateSettings` strips retired UI-preference keys so
+    tabs left open during the `v0.0.22 -> v0.1.0` upgrade continue functioning
+    until reloaded.
 - **The phone app is the same app.** Capacitor shell around the
   existing SPA: same Svelte code, same TS transport client and
   generated bindings, same IndexedDB replica. No Swift/Kotlin
@@ -2098,8 +2100,10 @@ Prerequisite sweep, valuable standalone:
   if distribution ever widens. With this, the SPA layer is effectively
   skew-free for the single-backend common case. Multi-backend selects
   the newest attached release, adopting only a version strictly newer
-  than both the executing bundle and APK-packaged bundle; older peers
-  remain usable through capability flags. Release order comes from
+  than both the executing bundle and APK-packaged bundle; peers on an older
+  wire protocol enter the update-required bridge state (only `//ao:bridge`
+  service-update and step-up RPCs stay callable), while peers on the same
+  protocol interoperate additively. Release order comes from
   SemVer in hashed `bundle-release.json`, never hash or arrival order.
   A release build (`AO_RELEASE_BUILD=1`, set by `scripts/build-release.sh`
   and the release workflow) stamps the package version; every other
