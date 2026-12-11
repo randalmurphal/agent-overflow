@@ -12,7 +12,8 @@ export type ReasoningEffort =
   | "high"
   | "xhigh"
   | "max"
-  | "ultra";
+  | "ultra"
+  | "persistent";
 
 export type RuntimeMode =
   | "read-only"

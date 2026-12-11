@@ -287,6 +287,28 @@ func TestANewerListedModelMovesAFamilyProfileOnly(t *testing.T) {
 	}
 }
 
+// Astra follows Codex's list to gpt-6.3-astra once it is listed, and the
+// persistent tier only 6.3 advertises runs there, while the same effort on
+// a computer whose newest Astra is 6.2 is that computer's lack.
+func TestAstraRunsTheNewestListedAstraWithItsTiers(t *testing.T) {
+	astra := AgentProfile{Name: "Astra", UseFor: "x", Provider: "codex", Model: model("codex", "gpt-astra"), Effort: "persistent"}
+	roster := Roster{Profiles: []AgentProfile{astra}}
+	newer := liveCodex
+	newer.Models = append([]ModelOption{{Slug: "gpt-6.3-astra",
+		Efforts: []string{"low", "medium", "high", "xhigh", "max", "ultra", "persistent"}, DefaultEffort: "low"}}, liveCodex.Models...)
+	defaults := SpawnDefaults{Provider: "codex"}
+	if got := listedModels(ListProfiles(roster, []ProviderOption{newer}, defaults)); got["Astra"] != "gpt-6.3-astra" {
+		t.Fatalf("Astra runs %q with 6.3 listed, want gpt-6.3-astra", got["Astra"])
+	}
+	resolved, err := ResolveSpawn(defaults, SpawnChoice{Model: astra.Model, Effort: "persistent"}, []ProviderOption{newer}, "here")
+	if err != nil || resolved.Model != "gpt-6.3-astra" || resolved.Effort != "persistent" {
+		t.Fatalf("ResolveSpawn = %+v, %v; want gpt-6.3-astra at persistent", resolved, err)
+	}
+	if check := ProfileProblem(astra, []ProviderOption{liveCodex}); check.Missing == "" || check.Problem != "" {
+		t.Errorf("persistent Astra on a 6.2-only computer = %+v, want a Missing note", check)
+	}
+}
+
 // A family with no listed member on a computer leaves the profile out of
 // what that computer lists, even when it keeps an older member for
 // threads already on it, and the settings check says why.

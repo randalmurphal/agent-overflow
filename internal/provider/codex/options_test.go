@@ -21,6 +21,7 @@ func TestCodexEffortFromOption(t *testing.T) {
 		{provider.EffortXHigh, "xhigh"},
 		{provider.EffortMax, "max"},
 		{provider.EffortUltra, "ultra"},
+		{provider.EffortPersistent, "persistent"},
 		{"", ""}, // unknown / unset
 	}
 	for _, tc := range cases {

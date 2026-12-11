@@ -26,6 +26,8 @@ func TestClaudeEffortFromOption(t *testing.T) {
 		{provider.EffortMax, "max"},
 		{provider.EffortNone, ""},
 		{provider.EffortMinimal, ""},
+		{provider.EffortUltra, ""},
+		{provider.EffortPersistent, ""},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.effort), func(t *testing.T) {

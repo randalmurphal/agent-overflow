@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"agent-overflow/internal/provider"
 )
 
 // The agent roster: the profiles an agent spawns a sub-thread by, the notes
@@ -16,9 +18,9 @@ import (
 // through the app and resolves each profile against the catalog of the
 // computer a spawn targets; nothing here knows what a computer offers.
 //
-// Provider ids, efforts and runtime modes are restated here, as the
-// text-generation efforts are, because this package stays free of
-// internal/provider; internal/app's tests pin them to the provider sets.
+// Efforts and runtime modes are internal/provider's canonical sets. Provider
+// ids are restated: a profile names one of the providers a spawn can start,
+// not every provider kind.
 
 // AgentProfile is one agent the person set up for spawning. Every setting
 // but Name and UseFor is optional: empty inherits the spawner's.
@@ -78,14 +80,10 @@ const (
 )
 
 var (
-	agentProfileProviders = map[string]struct{}{"": {}, "claude": {}, "codex": {}, "agy": {}}
-	agentProfileEfforts   = map[string]struct{}{
-		"": {}, "none": {}, "minimal": {}, "low": {}, "medium": {}, "high": {}, "xhigh": {}, "max": {}, "ultra": {},
-	}
-	agentProfileRuntimeModes = map[string]struct{}{
-		"": {}, "read-only": {}, "approval-required": {}, "auto-accept-edits": {}, "auto": {}, "full-access": {},
-	}
-	agentNoteWhens = map[string]struct{}{
+	agentProfileProviders    = map[string]struct{}{"": {}, "claude": {}, "codex": {}, "agy": {}}
+	agentProfileEfforts      = withEmpty(provider.AllReasoningEfforts)
+	agentProfileRuntimeModes = withEmpty(provider.AllRuntimeModes)
+	agentNoteWhens           = map[string]struct{}{
 		AgentNoteAlways: {}, AgentNoteBothProviders: {}, AgentNoteOneProvider: {},
 	}
 	// agentProfileName is a word or a few: letters, digits, spaces, dots,
@@ -94,11 +92,20 @@ var (
 )
 
 // AgentProfileProviders, AgentProfileEfforts and AgentProfileRuntimeModes
-// list the non-empty values a profile may name, for the tests that pin them
-// to internal/provider.
+// list the non-empty values a profile may name.
 func AgentProfileProviders() []string    { return sortedNonEmpty(agentProfileProviders) }
 func AgentProfileEfforts() []string      { return sortedNonEmpty(agentProfileEfforts) }
 func AgentProfileRuntimeModes() []string { return sortedNonEmpty(agentProfileRuntimeModes) }
+
+// withEmpty is the set of values, plus "" for inherit.
+func withEmpty[T ~string](values []T) map[string]struct{} {
+	out := make(map[string]struct{}, len(values)+1)
+	out[""] = struct{}{}
+	for _, value := range values {
+		out[string(value)] = struct{}{}
+	}
+	return out
+}
 
 func sortedNonEmpty(values map[string]struct{}) []string {
 	out := make([]string, 0, len(values))

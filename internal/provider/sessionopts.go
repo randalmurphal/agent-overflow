@@ -2,19 +2,20 @@ package provider
 
 // ReasoningEffort identifies a provider reasoning tier. Claude exposes
 // low/medium/high plus model-specific top tiers; Codex exposes its native
-// none/minimal/low/medium/high/xhigh/max/ultra set through app-server model
+// none/minimal/low/medium/high/xhigh/max/ultra/persistent set through app-server model
 // metadata.
 type ReasoningEffort string
 
 const (
-	EffortNone    ReasoningEffort = "none"
-	EffortMinimal ReasoningEffort = "minimal"
-	EffortLow     ReasoningEffort = "low"
-	EffortMedium  ReasoningEffort = "medium"
-	EffortHigh    ReasoningEffort = "high"
-	EffortXHigh   ReasoningEffort = "xhigh"
-	EffortMax     ReasoningEffort = "max"
-	EffortUltra   ReasoningEffort = "ultra"
+	EffortNone       ReasoningEffort = "none"
+	EffortMinimal    ReasoningEffort = "minimal"
+	EffortLow        ReasoningEffort = "low"
+	EffortMedium     ReasoningEffort = "medium"
+	EffortHigh       ReasoningEffort = "high"
+	EffortXHigh      ReasoningEffort = "xhigh"
+	EffortMax        ReasoningEffort = "max"
+	EffortUltra      ReasoningEffort = "ultra"
+	EffortPersistent ReasoningEffort = "persistent"
 )
 
 // AllReasoningEfforts is the canonical ordered list used by validation and
@@ -28,6 +29,7 @@ var AllReasoningEfforts = []ReasoningEffort{
 	EffortXHigh,
 	EffortMax,
 	EffortUltra,
+	EffortPersistent,
 }
 
 // DefaultReasoningEffort is the seed value for new threads when a caller
@@ -38,7 +40,7 @@ const DefaultReasoningEffort = EffortHigh
 // so a stale client cannot plant a value outside the enum.
 func NormalizeReasoningEffort(effort string) ReasoningEffort {
 	switch ReasoningEffort(effort) {
-	case EffortNone, EffortMinimal, EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax, EffortUltra:
+	case EffortNone, EffortMinimal, EffortLow, EffortMedium, EffortHigh, EffortXHigh, EffortMax, EffortUltra, EffortPersistent:
 		return ReasoningEffort(effort)
 	default:
 		return DefaultReasoningEffort

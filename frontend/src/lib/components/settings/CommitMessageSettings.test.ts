@@ -71,7 +71,7 @@ describe("<CommitMessageSettings>", () => {
   });
 
   it.each([
-    ["codex", ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]],
+    ["codex", ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]],
     ["claude", ["low", "medium", "high", "xhigh", "max"]],
   ] as const)("lists %s reasoning-effort tiers", async (provider, tiers) => {
     await seed({ textGenerationProvider: provider });

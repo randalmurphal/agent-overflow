@@ -150,6 +150,17 @@ func TestARosterTheSpawnCouldNotUseIsRefused(t *testing.T) {
 	}
 }
 
+// A profile takes a Codex-only top tier: the profile check is the union of
+// the provider efforts, and the spawn checks the tier against its model.
+func TestAProfileTakesThePersistentEffort(t *testing.T) {
+	t.Parallel()
+	if _, err := NewService(t.TempDir()).Update(map[string]any{"agentProfiles": []map[string]any{
+		{"name": "Long", "useFor": "x", "provider": "codex", "model": "gpt-astra", "effort": "persistent"},
+	}}); err != nil {
+		t.Fatalf("a persistent-effort profile was refused: %v", err)
+	}
+}
+
 // The lenient half: a hand-edited file loads with what validation would
 // refuse dropped, and the rest kept.
 func TestAHandEditedRosterLoadsWithTheUnusableEntriesDropped(t *testing.T) {

@@ -19,14 +19,15 @@ import (
 type EffortTier string
 
 const (
-	EffortNone    EffortTier = "none"
-	EffortMinimal EffortTier = "minimal"
-	EffortLow     EffortTier = "low"
-	EffortMedium  EffortTier = "medium"
-	EffortHigh    EffortTier = "high"
-	EffortXHigh   EffortTier = "xhigh"
-	EffortMax     EffortTier = "max"
-	EffortUltra   EffortTier = "ultra"
+	EffortNone       EffortTier = "none"
+	EffortMinimal    EffortTier = "minimal"
+	EffortLow        EffortTier = "low"
+	EffortMedium     EffortTier = "medium"
+	EffortHigh       EffortTier = "high"
+	EffortXHigh      EffortTier = "xhigh"
+	EffortMax        EffortTier = "max"
+	EffortUltra      EffortTier = "ultra"
+	EffortPersistent EffortTier = "persistent"
 )
 
 // effortTiers is the vocabulary in ascending order. Order is part of the
@@ -42,6 +43,7 @@ var effortTiers = []EffortTier{
 	EffortXHigh,
 	EffortMax,
 	EffortUltra,
+	EffortPersistent,
 }
 
 // EffortTiers returns an isolated copy of the closed tier vocabulary, in

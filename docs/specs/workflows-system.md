@@ -94,7 +94,7 @@ declares:
   provision). Deterministic work is a first-class phase, not "an agent
   babysitting a script." **Both drivers are in scope; neither is optional.**
 - an optional **`effort:`** on an agent turn, the reasoning tier, from the
-  closed none/minimal/low/medium/high/xhigh/max/ultra set. Unset means the
+  closed none/minimal/low/medium/high/xhigh/max/ultra/persistent set. Unset means the
   model's catalog default. It is legal exactly where `provider:`/`model:` are
   (an agent phase, an agent fan-out unit, an agent join) and a validation error
   anywhere else. The *name* is validated statically; whether a **given model**

@@ -77,7 +77,7 @@
     },
     "effort": {
       "description": "Reasoning tier for an agent turn. Which tiers a given model actually advertises is provider-owned and partly live, so a tier the model does not support is coerced to its default at run time rather than rejected here.",
-      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+      "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]
     },
     "phase": {
       "type": "object", "additionalProperties": false, "required": ["id", "gate"],

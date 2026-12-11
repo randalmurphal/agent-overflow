@@ -176,21 +176,22 @@ const (
 )
 
 var legalEfforts = map[string]struct{}{
-	"none":    {},
-	"minimal": {},
-	"low":     {},
-	"medium":  {},
-	"high":    {},
-	"xhigh":   {},
-	"max":     {},
-	"ultra":   {},
+	"none":       {},
+	"minimal":    {},
+	"low":        {},
+	"medium":     {},
+	"high":       {},
+	"xhigh":      {},
+	"max":        {},
+	"ultra":      {},
+	"persistent": {},
 }
 
 func legalEffortForProvider(providerName, effort string) bool {
 	switch providerName {
 	case "codex":
 		switch effort {
-		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
+		case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent":
 			return true
 		default:
 			return false

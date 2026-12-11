@@ -2,9 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"fmt"
-	"slices"
-	"strings"
 )
 
 // Migrations v126 and v127 make a parked agent stop (agent_stops.go) a
@@ -31,65 +28,17 @@ const itemsStatusCheckOpen = "CHECK(status IN ("
 // itemsStatusesBeforeV126 is the status set the CHECK admits before v126.
 var itemsStatusesBeforeV126 = []string{"'streaming'", "'running'", "'completed'", "'errored'", "'declined'", "'killed'"}
 
-// widenItemsStatusCheck adds 'parked' to the items status CHECK by
-// rewriting the table's stored DDL (SQLite's writable_schema procedure
-// for loosening a constraint) and bumping schema_version, so every
-// connection reloads the schema. It fails unless the CHECK lists exactly
-// the statuses before v126.
+// widenItemsStatusCheck adds 'parked' to the items status CHECK in place
+// (rewriteTableDDL). It fails unless the CHECK lists exactly the statuses
+// before v126.
 func widenItemsStatusCheck(tx *sql.Tx) error {
-	var ddl string
-	if err := tx.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'items'`).Scan(&ddl); err != nil {
-		return fmt.Errorf("read the items DDL: %w", err)
-	}
-	widened, err := widenStatusCheckDDL(ddl)
-	if err != nil {
-		return err
-	}
-	var version int64
-	if err := tx.QueryRow(`PRAGMA schema_version`).Scan(&version); err != nil {
-		return fmt.Errorf("read schema_version: %w", err)
-	}
-	if _, err := tx.Exec(`PRAGMA writable_schema = ON`); err != nil {
-		return fmt.Errorf("enable writable_schema: %w", err)
-	}
-	_, updateErr := tx.Exec(`UPDATE sqlite_master SET sql = ? WHERE type = 'table' AND name = 'items'`, widened)
-	var bumpErr error
-	if updateErr == nil {
-		_, bumpErr = tx.Exec(fmt.Sprintf(`PRAGMA schema_version = %d`, version+1))
-	}
-	if _, err := tx.Exec(`PRAGMA writable_schema = OFF`); err != nil {
-		return fmt.Errorf("disable writable_schema: %w", err)
-	}
-	if updateErr != nil {
-		return fmt.Errorf("rewrite the items DDL: %w", updateErr)
-	}
-	if bumpErr != nil {
-		return fmt.Errorf("bump schema_version: %w", bumpErr)
-	}
-	return nil
+	return rewriteTableDDL(tx, func(_, ddl string) (string, error) { return widenStatusCheckDDL(ddl) }, "items")
 }
 
 // widenStatusCheckDDL returns the items DDL with 'parked' appended to its
 // status CHECK list.
 func widenStatusCheckDDL(ddl string) (string, error) {
-	if n := strings.Count(ddl, itemsStatusCheckOpen); n != 1 {
-		return "", fmt.Errorf("the items DDL has %d status CHECKs, want 1", n)
-	}
-	start := strings.Index(ddl, itemsStatusCheckOpen) + len(itemsStatusCheckOpen)
-	end := strings.Index(ddl[start:], ")")
-	if end < 0 {
-		return "", fmt.Errorf("the items status CHECK is not closed")
-	}
-	list := ddl[start : start+end]
-	var statuses []string
-	for _, status := range strings.Split(list, ",") {
-		statuses = append(statuses, strings.TrimSpace(status))
-	}
-	if !slices.Equal(statuses, itemsStatusesBeforeV126) {
-		return "", fmt.Errorf("the items status CHECK admits %v, want %v", statuses, itemsStatusesBeforeV126)
-	}
-	body := strings.TrimRight(list, " \t\r\n")
-	return ddl[:start] + body + ",\n        '" + ItemStatusParked + "'" + list[len(body):] + ddl[start+end:], nil
+	return widenCheckListDDL(ddl, itemsStatusCheckOpen, itemsStatusesBeforeV126, "'"+ItemStatusParked+"'", ",\n        ")
 }
 
 // parkedAgentStopsV127SQL converts the bells builds before v127 rang for

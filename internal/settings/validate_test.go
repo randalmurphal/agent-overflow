@@ -180,6 +180,13 @@ func TestTextGenerationReasoningEffortIsProviderSpecific(t *testing.T) {
 	}
 
 	if _, err := svc.Update(map[string]any{
+		"textGenerationProvider":        "codex",
+		"textGenerationReasoningEffort": "persistent",
+	}); err != nil {
+		t.Fatalf("codex persistent effort should be valid: %v", err)
+	}
+
+	if _, err := svc.Update(map[string]any{
 		"textGenerationProvider":        "claude",
 		"textGenerationReasoningEffort": "max",
 	}); err != nil {
@@ -199,9 +206,18 @@ func TestTextGenerationReasoningEffortIsProviderSpecific(t *testing.T) {
 	}); err == nil {
 		t.Fatal("claude ultra effort should be invalid")
 	}
+
+	for _, providerName := range []string{"claude", "agy"} {
+		if _, err := svc.Update(map[string]any{
+			"textGenerationProvider":        providerName,
+			"textGenerationReasoningEffort": "persistent",
+		}); err == nil {
+			t.Fatalf("%s persistent effort should be invalid", providerName)
+		}
+	}
 }
 
-func TestTextGenerationReasoningEffortErrorListsUltraForCodex(t *testing.T) {
+func TestTextGenerationReasoningEffortErrorListsTheCodexTopTiers(t *testing.T) {
 	svc := NewService(t.TempDir())
 	_, err := svc.Update(map[string]any{
 		"textGenerationProvider":        "codex",
@@ -210,8 +226,8 @@ func TestTextGenerationReasoningEffortErrorListsUltraForCodex(t *testing.T) {
 	if err == nil {
 		t.Fatal("invalid Codex effort should fail")
 	}
-	if !strings.Contains(err.Error(), "ultra") {
-		t.Fatalf("validation error = %q, want allowed values to include ultra", err)
+	if !strings.Contains(err.Error(), "max, ultra, persistent") {
+		t.Fatalf("validation error = %q, want allowed values to end with max, ultra, persistent", err)
 	}
 }
 

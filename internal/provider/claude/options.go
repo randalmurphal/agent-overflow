@@ -40,7 +40,7 @@ func claudeEffortFromOption(effort provider.ReasoningEffort) string {
 		return "xhigh"
 	case provider.EffortMax:
 		return "max"
-	case provider.EffortNone, provider.EffortMinimal, provider.EffortUltra:
+	case provider.EffortNone, provider.EffortMinimal, provider.EffortUltra, provider.EffortPersistent:
 		fallthrough
 	default:
 		return ""

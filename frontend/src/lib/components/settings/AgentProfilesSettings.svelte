@@ -49,7 +49,7 @@
   ];
   const EFFORTS: { value: AgentProfile['effort']; label: string }[] = [
     { value: '', label: 'Inherit' },
-    ...(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const).map((value) => ({
+    ...(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const).map((value) => ({
       value,
       label: value,
     })),

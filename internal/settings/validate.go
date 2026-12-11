@@ -761,7 +761,7 @@ func joinAllowedValues(values map[string]struct{}) string {
 		"system", "light", "dark",
 		"locale", "12-hour", "24-hour",
 		"claude", "codex", "agy",
-		"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra",
+		"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent",
 		"local", "worktree",
 		"compact", "comfortable", "spacious",
 		"geist", "hack-nerd",
