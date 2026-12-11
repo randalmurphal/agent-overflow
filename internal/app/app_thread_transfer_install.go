@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	gitops "agent-overflow/internal/git"
+	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claude/sessionfork"
 	"agent-overflow/internal/provider/codex/rollout"
@@ -138,7 +139,7 @@ func (installer appTransferInstaller) Prepare(ctx context.Context, row store.Thr
 	if err := validateTransferredHistory(ctx, stage, target, manifest.Attachments, a.store); err != nil {
 		return nil, err
 	}
-	roots, err := a.transferInstallRoots(target.ID)
+	roots, err := a.transferInstallRoots(target)
 	if err != nil {
 		return nil, err
 	}
@@ -221,7 +222,7 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	if !gitops.SameFilesystemPath(project.Path, plan.Thread.ProjectPath) {
 		return errors.New("The destination project moved while the conversation was transferring.") //nolint:staticcheck // ST1005: the user sees this sentence as written.
 	}
-	roots, err := a.transferInstallRoots(plan.Thread.ID)
+	roots, err := a.transferInstallRoots(plan.Thread)
 	if err != nil {
 		return err
 	}
@@ -255,14 +256,29 @@ func (installer appTransferInstaller) Install(ctx context.Context, row store.Thr
 	return err
 }
 
-func (a *App) transferInstallRoots(threadID string) (map[string]string, error) {
-	account, err := a.threadAccount(threadID)
+// transferInstallRoots are the directories an incoming thread's files are
+// installed under. The incoming thread's own provider root is in the
+// thread's home; every other root is the main home's, which the activation
+// rechecks as a fence.
+func (a *App) transferInstallRoots(thread store.Thread) (map[string]string, error) {
+	mainHome, err := a.canonicalHome()
+	if err != nil {
+		return nil, err
+	}
+	claudeHome, codexHome := mainHome, mainHome
+	switch provider.CapabilitiesForProvider(thread.Provider).ThreadHome {
+	case provider.NoThreadHome:
+	case provider.ClaudeThreadHome:
+		claudeHome, err = a.threadHome(thread.ID, thread.Provider)
+	case provider.CodexThreadHome:
+		codexHome, err = a.threadHome(thread.ID, thread.Provider)
+	}
 	if err != nil {
 		return nil, err
 	}
 	roots := map[string]string{
-		"claude":      claudeProjectsDir(account.Home),
-		"codex":       codexHomeDir(account.Home),
+		"claude":      claudeProjectsDir(claudeHome),
+		"codex":       codexHomeDir(codexHome),
 		"agy":         a.agyAppDataDir(),
 		"attachments": a.attachments.Root(),
 	}

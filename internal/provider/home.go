@@ -6,16 +6,17 @@ import (
 	"path/filepath"
 )
 
-// Home is the provider home a provider process runs under and its native
-// files live beneath: `<Dir>/.claude`, `<Dir>/.claude.json` and
-// `<Dir>/.codex`. The application resolves one for each operation it admits
-// and passes it down; a session config carries it so that no session starts
-// in a home nobody chose.
+// Home is the provider home Agent Overflow reads and writes a session's
+// files under: `<Dir>/.claude`, `<Dir>/.claude.json` and `<Dir>/.codex`.
+// The application resolves one for each operation it admits and passes it
+// down; a session config carries it so that no session starts without one
+// having been chosen.
 //
-// Every home is the canonical one: the user's own provider home, which a
-// spawned process inherits from its environment (HOME), so carrying it sets
-// nothing on the process. Dir is where Agent Overflow itself resolves that
-// home's files; under an isolated boot it is the pinned harness home.
+// A Home does not choose the home a spawned process runs under. The process
+// inherits that from its environment (HOME), and nothing here sets it.
+// Every home is the canonical one, the user's own provider home, so in an
+// ordinary boot the two are the same directory. An isolated boot pins Dir to
+// its harness home, and a keep-home boot leaves the child on the real HOME.
 //
 // The zero value names no home, and every API that takes a Home refuses it
 // (ErrNoHome).

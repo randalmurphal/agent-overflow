@@ -135,7 +135,7 @@ func TestCodexPoolSharesOneAppServerAcrossThreadsAndDrainsCleanly(t *testing.T) 
 }
 
 // A resume that the shared app-server cannot unload the thread for falls
-// back to a dedicated app-server, which runs under the thread's provider
+// back to a dedicated app-server, which carries the thread's provider
 // home like the shared one.
 func TestCodexResumeTheSharedAppServerCannotUnloadStartsADedicatedOne(t *testing.T) {
 	t.Parallel()

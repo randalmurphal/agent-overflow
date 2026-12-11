@@ -3,7 +3,9 @@ package codex
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -35,7 +37,7 @@ func TestCodexLaunchesRefuseAConfigWithNoHome(t *testing.T) {
 	}
 }
 
-// A shared app-server opens only sessions of the home it runs under, and a
+// A shared app-server opens only sessions of the home it carries, and a
 // refused open hands the pooled connection back.
 func TestConnRefusesASessionOfAnotherHome(t *testing.T) {
 	t.Parallel()
@@ -58,6 +60,9 @@ func TestConnRefusesASessionOfAnotherHome(t *testing.T) {
 		if err == nil {
 			t.Fatalf("OpenPooled with %s: opened, want a refusal", name)
 		}
+		if noHome := errors.Is(err, provider.ErrNoHome); noHome != home.IsZero() {
+			t.Fatalf("OpenPooled with %s: error = %v; provider.ErrNoHome is for no home only", name, err)
+		}
 		if got := released.Load(); got != 1 {
 			t.Fatalf("OpenPooled with %s: released the connection %d times, want 1", name, got)
 		}
@@ -67,4 +72,50 @@ func TestConnRefusesASessionOfAnotherHome(t *testing.T) {
 		t.Fatalf("OpenPooled with the app-server's own home: %v", err)
 	}
 	_ = sess.Close()
+}
+
+// The app-server inherits its home from the environment: ConnConfig.Home
+// chooses where Agent Overflow reads and writes the connection's files, not
+// the home the process runs under. In an ordinary boot the two are one
+// directory; in a keep-home boot HOME stays elsewhere and the child follows
+// HOME. A later change that launches the child on ConnConfig.Home changes
+// this on purpose.
+func TestAppServerChildInheritsHOME(t *testing.T) {
+	filesHome, err := provider.CanonicalHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := strings.Replace(multiThreadFakeCodexScript, "import json, sys, os\n", `import json, sys, os
+with open(os.environ["CAPTURE_FILE"], "w") as f:
+    f.write(os.environ.get("HOME", "") + "|" + os.environ.get("CODEX_HOME", "unset") + "\n")
+`, 1)
+	for name, processHome := range map[string]string{
+		"ordinary boot":  filesHome.Dir(),
+		"keep-home boot": t.TempDir(),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HOME", processHome)
+			capture := filepath.Join(t.TempDir(), "child-home")
+			conn, err := Dial(t.Context(), ConnConfig{
+				Home:    filesHome,
+				Binary:  writeFakeMultiplexCodex(t, script),
+				WorkDir: t.TempDir(),
+				Reaper:  procutiltest.Reaper(),
+				Env:     provider.EnvInput{Custom: map[string]string{"CAPTURE_FILE": capture}},
+			})
+			if err != nil {
+				t.Fatalf("Dial: %v", err)
+			}
+			defer func() { _ = conn.Close() }()
+			// Dial returns after the initialize answer, which the child sends
+			// only after it wrote the capture file.
+			got, err := os.ReadFile(capture)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := processHome + "|unset\n"; string(got) != want {
+				t.Fatalf("child HOME|CODEX_HOME = %q, want %q", got, want)
+			}
+		})
+	}
 }

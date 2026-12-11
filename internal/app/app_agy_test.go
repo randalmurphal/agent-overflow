@@ -253,7 +253,7 @@ func TestAgyNativeSQLiteForkClonesConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	forkState, err := app.resolveForkResumeState(context.Background(), source, threadAccount{Home: testHome(t, app)}, "", nil, nil, nil, "")
+	forkState, err := app.resolveForkResumeState(context.Background(), source, provider.Home{}, "", nil, nil, nil, "")
 	if err != nil {
 		t.Fatalf("resolveForkResumeState(agy): %v", err)
 	}

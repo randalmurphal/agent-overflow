@@ -12,21 +12,30 @@ import (
 )
 
 // The MCP settings this service reads and writes are the main home's; with
-// no main home it refuses rather than finding a home of its own.
+// no main home, whether no resolver or a resolver that answers with none,
+// it refuses before building a path rather than finding a home of its own.
 func TestMCPSettingsRefuseWithoutTheMainHome(t *testing.T) {
 	t.Parallel()
-	service := New(Deps{Context: t.Context})
-	for _, providerName := range []string{mcpProviderClaude, mcpProviderCodex, mcpProviderAgy} {
-		if _, err := service.ListWorkspaceMcpServers(providerName, ""); !errors.Is(err, provider.ErrNoHome) {
-			t.Errorf("ListWorkspaceMcpServers(%s) error = %v, want provider.ErrNoHome", providerName, err)
+	for name, deps := range map[string]Deps{
+		"no resolver": {Context: t.Context},
+		"a resolver that answers with no home": {
+			Context:  t.Context,
+			MainHome: func() (provider.Home, error) { return provider.Home{}, nil },
+		},
+	} {
+		service := New(deps)
+		for _, providerName := range []string{mcpProviderClaude, mcpProviderCodex, mcpProviderAgy} {
+			if _, err := service.ListWorkspaceMcpServers(providerName, ""); !errors.Is(err, provider.ErrNoHome) {
+				t.Errorf("%s: ListWorkspaceMcpServers(%s) error = %v, want provider.ErrNoHome", name, providerName, err)
+			}
 		}
 	}
 }
 
-// A Claude MCP sign-in runs under the main home. The binary does not exist,
+// A Claude MCP sign-in carries the main home. The binary does not exist,
 // so a sign-in given the home fails to spawn, and one without it would be
 // refused before the spawn.
-func TestClaudeWorkspaceAuthRunsUnderTheMainHome(t *testing.T) {
+func TestClaudeWorkspaceAuthCarriesTheMainHome(t *testing.T) {
 	t.Parallel()
 	home, err := provider.CanonicalHome(t.TempDir())
 	if err != nil {

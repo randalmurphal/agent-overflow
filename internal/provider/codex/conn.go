@@ -36,8 +36,10 @@ var _ provider.Connection = (*Conn)(nil)
 // multiplex many Codex sessions.
 type ConnConfig struct {
 	Binary string
-	// Home is the provider home the app-server runs under. Required: Dial
-	// refuses the zero value (provider.ErrNoHome).
+	// Home is the provider home Agent Overflow reads and writes this
+	// app-server's files under. The process still inherits its own home from
+	// the environment (provider.Home). Required: Dial refuses the zero value
+	// (provider.ErrNoHome).
 	Home        provider.Home
 	WorkDir     string
 	Env         provider.EnvInput
@@ -74,8 +76,8 @@ type Conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	binary string
-	// home is the provider home the app-server runs under; open refuses a
-	// session config naming another.
+	// home is ConnConfig.Home; open refuses a session config naming
+	// another.
 	home    provider.Home
 	workers workgroup.Group
 	done    chan struct{}
@@ -360,6 +362,18 @@ func (c *Conn) OpenOwned(ctx context.Context, threadID string, cfg Config, onEve
 	return c.open(ctx, threadID, cfg, onEvent, true, nil)
 }
 
+// checkSessionHome refuses a session config that names no home
+// (provider.ErrNoHome) or another home than the app-server's.
+func (c *Conn) checkSessionHome(home provider.Home) error {
+	if err := home.Require(); err != nil {
+		return fmt.Errorf("codex: %w", err)
+	}
+	if home != c.home {
+		return fmt.Errorf("codex: session home %q does not match the app-server's home %q", home.Dir(), c.home.Dir())
+	}
+	return nil
+}
+
 func (c *Conn) open(
 	ctx context.Context,
 	threadID string,
@@ -368,11 +382,11 @@ func (c *Conn) open(
 	ownsConn bool,
 	releaseConn func(),
 ) (*Session, error) {
-	if cfg.Home != c.home {
+	if err := c.checkSessionHome(cfg.Home); err != nil {
 		if releaseConn != nil {
 			releaseConn()
 		}
-		return nil, fmt.Errorf("codex: session home %q does not match the app-server's home %q", cfg.Home.Dir(), c.home.Dir())
+		return nil, err
 	}
 	sessionStart, err := provider.NewSessionStartDelivery(cfg.SessionStartHook, cfg.SessionStartForget)
 	if err != nil {

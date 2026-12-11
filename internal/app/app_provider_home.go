@@ -14,16 +14,18 @@
 // against the developer's real home.
 //
 // AppLayerResolvesProviderHomesThroughOneSeam
-// (internal/treecheck/provider_home_seam_test.go) is the enforcement: a bare
-// os.UserHomeDir() in the trees that build provider paths fails the build's
-// test run unless its file is on the allowlist there, and so does a call to
-// canonicalHome from a file not listed as needing the main home.
+// (internal/treecheck/provider_home_seam_test.go) is the enforcement: an
+// os.UserHomeDir or home environment read in the trees that build provider
+// paths, and a canonicalHome reference here, fails the test run unless its
+// file and function are listed there with the reason.
 package app
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 
 	"agent-overflow/internal/claudeconfig"
 	"agent-overflow/internal/codexconfig"
@@ -38,7 +40,7 @@ import (
 //
 // It is the explicit choice for what must always mean the main home: global
 // provider settings, the external session import scan, and the account
-// manager. Work on a thread takes its home from threadAccount instead.
+// manager. Work on a thread takes its home from threadHome instead.
 // AppLayerResolvesProviderHomesThroughOneSeam lists the files that may call
 // it, with the reason for each.
 //
@@ -49,6 +51,10 @@ import (
 // downstream writer a path INTO them (sessionfork writes beside the
 // transcript it located), so "read-only widening" is not a property the
 // backend can hold one call at a time.
+//
+// A relative home resolves against the working directory the first
+// resolution found (homeBase), the directory a relative path named for the
+// backend before; a provider child still inherits HOME unchanged.
 func (a *App) canonicalHome() (provider.Home, error) {
 	dir := a.credentialHomeOverride
 	if dir == "" {
@@ -58,26 +64,54 @@ func (a *App) canonicalHome() (provider.Home, error) {
 		}
 		dir = home
 	}
+	if !filepath.IsAbs(dir) {
+		base, err := a.homeBase.dir()
+		if err != nil {
+			return provider.Home{}, fmt.Errorf("resolve relative provider home %q: %w", dir, err)
+		}
+		dir = filepath.Join(base, dir)
+	}
 	return provider.CanonicalHome(dir)
 }
 
-// threadAccount is the account and provider home an admitted operation runs
-// a thread's provider work on. It is resolved once, where the operation is
-// admitted, and passed to everything below it; nothing below resolves a home
-// for itself. Every thread uses the main account pool, so the account is
-// implied and the home is the canonical one.
-type threadAccount struct {
-	Home provider.Home
+// homeBase reads the working directory once.
+type homeBase struct {
+	once sync.Once
+	path string
+	err  error
 }
 
-// threadAccount resolves the account and provider home for work on the
-// thread threadID.
-func (a *App) threadAccount(threadID string) (threadAccount, error) {
+func (b *homeBase) dir() (string, error) {
+	b.once.Do(func() { b.path, b.err = os.Getwd() })
+	return b.path, b.err
+}
+
+// errNoThreadHome refuses a thread-home lookup for a provider whose threads
+// have no home of their own.
+var errNoThreadHome = errors.New("this provider's threads have no provider home of their own")
+
+// providerHasThreadHome reports whether threads of providerName have a
+// provider home of their own (provider.Capabilities.ThreadHome). Antigravity
+// is single-account and keeps its data in the main home, so its sessions and
+// MCP configuration never take a thread's home.
+func providerHasThreadHome(providerName string) bool {
+	return provider.CapabilitiesForProvider(providerName).ThreadHome != provider.NoThreadHome
+}
+
+// threadHome is the provider home an admitted operation runs the provider
+// work of thread threadID, of providerName, in. It is resolved once, where
+// the operation is admitted, and passed to everything below it; nothing
+// below resolves a home for itself. Every thread's home is the canonical
+// one. A provider without thread homes is refused (errNoThreadHome).
+func (a *App) threadHome(threadID, providerName string) (provider.Home, error) {
+	if !providerHasThreadHome(providerName) {
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", threadID, errNoThreadHome)
+	}
 	home, err := a.canonicalHome()
 	if err != nil {
-		return threadAccount{}, fmt.Errorf("resolve the provider home of thread %s: %w", threadID, err)
+		return provider.Home{}, fmt.Errorf("resolve the provider home of thread %s: %w", threadID, err)
 	}
-	return threadAccount{Home: home}, nil
+	return home, nil
 }
 
 // claudeConfigJSONPath is `<home>/.claude.json`, the file Claude Code and

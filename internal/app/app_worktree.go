@@ -950,11 +950,11 @@ func (a *App) copyClaudeSessionForWorkspaceChange(t store.Thread, fromWorkspace 
 	if !provider.CapabilitiesForProvider(t.Provider).UsesClaudeProjectsDir() {
 		return nil, nil
 	}
-	account, err := a.threadAccount(t.ID)
+	home, err := a.threadHome(t.ID, t.Provider)
 	if err != nil {
 		return nil, err
 	}
-	projectsDir := claudeProjectsDir(account.Home)
+	projectsDir := claudeProjectsDir(home)
 	var purge []string
 	for _, ref := range claudeSessionRefs(t) {
 		src, dest, err := sessionfork.RelocateSession(projectsDir, ref, fromWorkspace, t.WorkspacePath)

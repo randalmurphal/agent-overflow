@@ -1226,6 +1226,10 @@ type App struct {
 	credentialHomeOverride string
 	// postsHooks is the live turn-end grants (app_posts_hooks.go).
 	postsHooks postsHooks
+	// homeBase is the working directory a relative provider home resolves
+	// against: the one canonicalHome first found, so every later resolution
+	// names the same directory.
+	homeBase homeBase
 	// backgroundFetchDisabled suppresses the background `git fetch`
 	// cadence entirely. Harness mode sets it: e2e runs must be
 	// deterministic and offline, and the harness's fixture repositories

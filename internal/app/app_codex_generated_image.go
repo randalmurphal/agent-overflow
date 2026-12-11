@@ -52,11 +52,11 @@ func (a *App) importCodexGeneratedImage(threadID, savedPath string) (triage.Gene
 			return triage.GeneratedImage{}, lastErr
 		}
 	}
-	account, err := a.threadAccount(threadID)
+	home, err := a.threadHome(threadID, string(provider.Codex))
 	if err != nil {
 		return triage.GeneratedImage{}, err
 	}
-	record, err := a.attachments.ImportImageFromDir(threadID, codexGeneratedImagesDir(account.Home), savedPath, now)
+	record, err := a.attachments.ImportImageFromDir(threadID, codexGeneratedImagesDir(home), savedPath, now)
 	if err != nil {
 		return triage.GeneratedImage{}, err
 	}

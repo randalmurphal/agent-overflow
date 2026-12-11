@@ -58,9 +58,11 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	if err != nil {
 		return completed, err
 	}
-	account, err := a.threadAccount(thread.ID)
-	if err != nil {
-		return completed, err
+	var home provider.Home
+	if providerHasThreadHome(thread.Provider) {
+		if home, err = a.threadHome(thread.ID, thread.Provider); err != nil {
+			return completed, err
+		}
 	}
 	if err := a.checkTransferIdle(thread); err != nil {
 		return completed, err
@@ -117,7 +119,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 	if private.DraftToConsume != nil {
 		manifest.DraftMCP = details.DraftMCP
 	}
-	native, refs, err := a.collectTransferNative(ctx, thread, account.Home, scratch, manifest.NativePaths)
+	native, refs, err := a.collectTransferNative(ctx, thread, home, scratch, manifest.NativePaths)
 	if err != nil {
 		return completed, err
 	}
@@ -161,7 +163,7 @@ func (a *App) snapshotThreadTransfer(ctx context.Context, row store.ThreadTransf
 		case "claude":
 			cursor := ""
 			if thread.PendingForkResumeAt != "" {
-				cut, err := claude.ResolveForkResumeCursor(claudeProjectsDir(account.Home), manifest.SessionRef, thread.WorkspacePath, thread.PendingForkResumeAt)
+				cut, err := claude.ResolveForkResumeCursor(claudeProjectsDir(home), manifest.SessionRef, thread.WorkspacePath, thread.PendingForkResumeAt)
 				if err != nil {
 					return completed, err
 				}

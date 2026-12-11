@@ -129,9 +129,11 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 	if err := a.store.CheckThreadExecutionAccess(args.thread); err != nil {
 		return cut, err
 	}
-	account, err := a.threadAccount(args.thread.ID)
-	if err != nil {
-		return cut, fmt.Errorf("%s: %w", args.errorPrefix, err)
+	var home provider.Home
+	if providerHasThreadHome(args.thread.Provider) {
+		if home, err = a.threadHome(args.thread.ID, args.thread.Provider); err != nil {
+			return cut, fmt.Errorf("%s: %w", args.errorPrefix, err)
+		}
 	}
 	// Confirmed background-task kill runs before the provider rollback:
 	// the Codex terminal-clean RPC needs the session still live, and the
@@ -152,7 +154,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 				return revertedConversationCut{}, err
 			}
 		}
-		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, account.Home, args.anchor); err != nil {
+		if err := a.rollbackCodexThreadToMessage(ctx, args.thread, home, args.anchor); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Claude):
@@ -173,7 +175,7 @@ func (a *App) rollbackConversationLocked(args rollbackConversationLockedArgs) (c
 		if err := a.stopSessionLocked(args.thread.ID); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: stop session: %w", args.errorPrefix, err)
 		}
-		if err := a.rollbackClaudeThreadToMessage(args.thread, account.Home, args.anchor, args.userItem); err != nil {
+		if err := a.rollbackClaudeThreadToMessage(args.thread, home, args.anchor, args.userItem); err != nil {
 			return revertedConversationCut{}, fmt.Errorf("%s: %w", args.errorPrefix, err)
 		}
 	case string(provider.Agy):
