@@ -150,14 +150,55 @@ func TestARosterTheSpawnCouldNotUseIsRefused(t *testing.T) {
 	}
 }
 
-// A profile takes a Codex-only top tier: the profile check is the union of
-// the provider efforts, and the spawn checks the tier against its model.
-func TestAProfileTakesThePersistentEffort(t *testing.T) {
+// A profile's effort is checked against its provider's own set: a profile
+// that names a provider and an effort it does not take could never spawn.
+// An inherited provider takes any known effort; the spawn checks it
+// against the model it resolves to.
+func TestAProfileEffortIsOneItsProviderTakes(t *testing.T) {
 	t.Parallel()
-	if _, err := NewService(t.TempDir()).Update(map[string]any{"agentProfiles": []map[string]any{
-		{"name": "Long", "useFor": "x", "provider": "codex", "model": "gpt-astra", "effort": "persistent"},
-	}}); err != nil {
-		t.Fatalf("a persistent-effort profile was refused: %v", err)
+	for _, tc := range []struct {
+		provider, effort string
+		ok               bool
+	}{
+		{"", "persistent", true},
+		{"codex", "persistent", true},
+		{"codex", "none", true},
+		{"claude", "max", true},
+		{"claude", "persistent", false},
+		{"claude", "ultra", false},
+		{"claude", "minimal", false},
+		{"agy", "xhigh", true},
+		{"agy", "persistent", false},
+		{"agy", "max", false},
+	} {
+		t.Run(tc.provider+"/"+tc.effort, func(t *testing.T) {
+			t.Parallel()
+			_, err := NewService(t.TempDir()).Update(map[string]any{"agentProfiles": []map[string]any{
+				{"name": "P", "useFor": "x", "provider": tc.provider, "effort": tc.effort},
+			}})
+			if tc.ok && err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+			if !tc.ok && (err == nil || !strings.Contains(err.Error(), "effort must be one "+tc.provider+" takes")) {
+				t.Fatalf("Update = %v, want the provider's effort refusal", err)
+			}
+		})
+	}
+}
+
+// A profile saved before the provider's own set was checked loads with its
+// effort cleared to inherit, not dropped with its name and instructions.
+func TestAProfileWithAnEffortItsProviderLacksLoadsInheriting(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := `{"agentProfiles":[{"name":"Deep","useFor":"x","provider":"claude","effort":"persistent","instructions":"keep"},` +
+		`{"name":"Long","useFor":"x","provider":"codex","effort":"persistent"}]}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := NewService(dir).Get().AgentProfiles
+	if len(got) != 2 || got[0].Name != "Deep" || got[0].Effort != "" || got[0].Instructions != "keep" || got[1].Effort != "persistent" {
+		t.Fatalf("profiles = %+v, want Deep kept inheriting and Long at persistent", got)
 	}
 }
 

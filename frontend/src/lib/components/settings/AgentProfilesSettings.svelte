@@ -31,7 +31,9 @@
     MAX_PROFILE_NAME_CHARS,
     MAX_PROFILE_USE_FOR_CHARS,
     noteProblems,
+    profileEffortChoices,
     profileProblems,
+    providerChange,
   } from './agentRoster';
   import { RosterEditor, checkKey, type ProfileCheck, type Roster } from './rosterEditor.svelte';
   import { AgentRosterSeeds, CheckAgentProfiles } from '../../stores/bindings';
@@ -46,13 +48,6 @@
     { value: 'claude', label: 'Claude' },
     { value: 'codex', label: 'Codex' },
     { value: 'agy', label: 'Antigravity' },
-  ];
-  const EFFORTS: { value: AgentProfile['effort']; label: string }[] = [
-    { value: '', label: 'Inherit' },
-    ...(['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const).map((value) => ({
-      value,
-      label: value,
-    })),
   ];
   const MODES: { value: AgentProfile['runtimeMode']; label: string }[] = [
     { value: '', label: 'Inherit' },
@@ -200,7 +195,7 @@
               id="agent-profile-provider-{index}"
               title="Provider"
               value={profile.provider}
-              onchange={(e) => chooseProfile(index, { provider: inputValue(e) as AgentProfile['provider'] })}
+              onchange={(e) => chooseProfile(index, providerChange(profile, inputValue(e) as AgentProfile['provider']))}
               class={SELECT_CLASS}
             >
               {#each PROVIDERS as option (option.value)}
@@ -227,8 +222,9 @@
               onchange={(e) => chooseProfile(index, { effort: inputValue(e) as AgentProfile['effort'] })}
               class={SELECT_CLASS}
             >
-              {#each EFFORTS as option (option.value)}
-                <option value={option.value}>{option.value === '' ? 'Inherit effort' : option.label}</option>
+              <option value="">Inherit effort</option>
+              {#each profileEffortChoices(profile) as effort (effort)}
+                <option value={effort}>{effort}</option>
               {/each}
             </select>
             <label class="sr-only" for="agent-profile-mode-{index}">Runtime mode</label>
