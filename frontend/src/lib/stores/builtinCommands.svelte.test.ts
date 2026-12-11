@@ -255,7 +255,7 @@ describe('review.toggle command', () => {
     clearCommandRegistry();
   });
 
-  it('toggles the review companion on the command context pane', () => {
+  it('toggles the review companion on the command context pane', async () => {
     const pane = readyPane({ projectId: 'project-1' });
     // Opening review reads the workspace diff: no changes.
     setReviewDiffMock('OpenWorkspaceDiff', () => '');
@@ -268,6 +268,10 @@ describe('review.toggle command', () => {
 
     expect(runCommand('review.toggle', makeCommandContext(pane, {}))).toBe(true);
     expect(pane.showReviewPane).toBe(false);
+    // Opening review kicks off a lazy import of reviewPane.svelte via
+    // threadPaneCompanions.ts; await it so the isolated worker does not close
+    // its Vite module runner while the import is still in flight.
+    await import('./reviewPane.svelte');
   });
 
   it('says so when the thread has no workspace to review', () => {
