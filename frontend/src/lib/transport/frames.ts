@@ -83,9 +83,7 @@ export interface ServerReplayFrame {
 
 // Server keepalive heartbeat (internal/transport/conn.go keepalive
 // loop). Carries no payload; its arrival — like any frame's — refreshes
-// the staleness watchdog, and seeing the first one marks the connection
-// as heartbeat-backed so the watchdog can arm (see the wsClient's
-// serverSendsHeartbeats).
+// the staleness watchdog and settles any in-flight resume probe.
 export interface ServerPingFrame {
   type: 'ping';
 }

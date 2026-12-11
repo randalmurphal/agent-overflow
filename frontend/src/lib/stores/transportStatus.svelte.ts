@@ -269,7 +269,7 @@ export function anyBackendStarting(): boolean {
 export function getTransportHelloFor(
   backendId: BackendKey = HOME_BACKEND,
 ): TransportHello | null {
-  return helloByBackend.get(backendId);
+  return helloByBackend.get(backendId) ?? (backendId === HOME_BACKEND ? hello.current : null);
 }
 
 /**

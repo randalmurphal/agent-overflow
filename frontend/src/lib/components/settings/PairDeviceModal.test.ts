@@ -664,19 +664,27 @@ describe('<PairDeviceModal> across a hello refresh', () => {
     __setTransportHelloForTest(null);
   });
 
-  it('keeps the shared link when a reconnect republishes the hello', async () => {
+  it('keeps the shared link and chosen network when a reconnect republishes hello', async () => {
     __setTransportHelloForTest(HELLO);
     setBindingMock('MintOwnDevicePairingOnNetwork', async () => INVITE);
     setBindingMock('DevicePairingStatus', async () => ({ linkId: 'link-1', state: 'pending', expiresAtMs: INVITE.expiresAtMs }));
-    const networks = setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));
+    const networks = setBindingMock('GetNetworkSettings', async () => ({ bindAll: true, tailnet: { running: true, dnsName: 'mac.ts.net' } }));
     const view = renderModal();
+    const lan = await view.findByRole('radio', { name: 'Local network' });
+    await fireEvent.click(lan);
+    expect(lan.getAttribute('aria-checked')).toBe('true');
+    expect(networks).toHaveBeenCalledTimes(1);
+    // Reconnect republishes hello: the modal neither reloads networks nor
+    // resets the user's selected network.
+    __setTransportHelloForTest({ ...HELLO, serverTimeMs: 1 });
+    await Promise.resolve();
+    expect(networks).toHaveBeenCalledTimes(1);
+    expect(lan.getAttribute('aria-checked')).toBe('true');
     await clickEnabledPhone(view);
     await view.findByLabelText('Pairing link');
+    __setTransportHelloForTest({ ...HELLO, serverTimeMs: 2 });
+    await Promise.resolve();
     expect(networks).toHaveBeenCalledTimes(1);
-    // Reconnect republishes hello: networks reload, and the link somebody may
-    // already be scanning does not disappear.
-    __setTransportHelloForTest({ ...HELLO, serverTimeMs: 1 });
-    await waitFor(() => expect(networks).toHaveBeenCalledTimes(2));
     expect(view.getByLabelText('Pairing link')).toBeTruthy();
   });
 });

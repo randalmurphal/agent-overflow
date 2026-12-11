@@ -12,8 +12,8 @@
   //     are disabled here; workspace selection belongs to EnvPicker.
   //
   // Rows carry wire refs (utils/gitRef.ts), so a tag travels as its tag ref
-  // to every binding and into the intent and MRU. Tags load only from a
-  // Tags are loaded lazily only while the menu is open.
+  // to every binding and into the intent and MRU. Tags are loaded lazily only
+  // while the menu is open.
   //
   // A staged base of '' is the current checkout: the trigger names it and
   // its row is the selected one.

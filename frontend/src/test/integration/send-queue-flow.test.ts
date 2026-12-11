@@ -30,7 +30,6 @@ import {
 import {
   getFlushedForThread,
   getQueueForThread,
-  hasQueueItems,
   replaceQueueForThread,
 } from '../../lib/stores/sendQueue.svelte';
 import { clearThreadStatus } from '../../lib/stores/threadStatuses.svelte';
@@ -670,7 +669,6 @@ describe('App integration — send-queue flow (Phases G1–G10)', () => {
     ]);
     await flush();
 
-    expect(hasQueueItems('thread-1')).toBe(true);
     expect(getQueueForThread('thread-1')).toHaveLength(1);
     expect(getFlushedForThread('thread-1')).toHaveLength(1);
 

@@ -327,7 +327,7 @@
     if (!unavailable && pairOnOpen !== null) openPairing(pairOnOpen);
   });
 
-  // The capability can land after mount; the verdict follows it.
+  // Hello can land after mount; the enrollment verdict follows it.
   $effect(() => {
     if (!unavailable && helloReady) untrack(() => void loadOwnEnrollment());
   });

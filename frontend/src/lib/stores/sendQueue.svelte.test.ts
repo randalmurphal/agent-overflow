@@ -12,7 +12,6 @@ import {
   getFlushedForThread,
   getQueueRevisionForThread,
   getQueueForThread,
-  hasQueueItems,
   markItemsFlushed,
   personPendingMessages,
   removeRestoredQueueItems,
@@ -278,22 +277,6 @@ describe('sendQueue store', () => {
     });
   });
 
-  describe('hasQueueItems combined predicate', () => {
-    it('returns true when only Zone 1 has items', () => {
-      replaceQueueForThread('t1', [makeItem({ threadId: 't1', message: 'a' })]);
-      expect(hasQueueItems('t1')).toBe(true);
-    });
-
-    it('returns true when only Zone 2 has items', () => {
-      markItemsFlushed('t1', [{ queueItemId: 'q:0', userItemId: 'u:0', message: 'a' }]);
-      expect(hasQueueItems('t1')).toBe(true);
-    });
-
-    it('returns false when both zones empty', () => {
-      expect(hasQueueItems('t1')).toBe(false);
-    });
-  });
-
   describe('clearForThread sweeps both zones', () => {
     it('drops Zone 1 + Zone 2 for the cleared thread only', () => {
       replaceQueueForThread('t1', [makeItem({ threadId: 't1', message: 'a' })]);
@@ -442,7 +425,8 @@ describe('pending submission visibility', () => {
     confirmFlushedByUserItemId('t1', 'user:flush:1');
     reply(accepted);
     await pending;
-    expect(hasQueueItems('t1')).toBe(false);
+    expect(getQueueForThread('t1')).toEqual([]);
+    expect(getFlushedForThread('t1')).toEqual([]);
   });
 
   it.each(['preparation', 'admission'])('removes only its provisional message when %s fails', async (phase) => {
@@ -481,6 +465,7 @@ describe('pending submission visibility', () => {
     confirmFlushedByUserItemId('t1', 'user:flush:joined');
     replies.forEach((reply, index) => reply({ id: `queue:${index}`, threadId: 't1', sendId: options[index].sendId, message: `message ${index}`, enqueuedAt: 1 }));
     await Promise.all(sends);
-    expect(hasQueueItems('t1')).toBe(false);
+    expect(getQueueForThread('t1')).toEqual([]);
+    expect(getFlushedForThread('t1')).toEqual([]);
   });
 });

@@ -962,11 +962,8 @@ describe('WSClient', () => {
   it('records the hello frame and answers capability questions from it', async () => {
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
 
-    // Before any hello: every capability question answers false, so a
-    // feature degrades rather than being attempted against a backend
-    // that may not have it.
+    // Before any hello: no hello snapshot is known yet.
     expect(client.getHello()).toBeNull();
-    expect(client.hasCapability('anything')).toBe(false);
 
     const p = client.callByID(1, []);
     await flushMicrotasks();
@@ -984,9 +981,7 @@ describe('WSClient', () => {
 
     expect(client.getHello()?.backendId).toBe('backend-uuid-1');
     expect(client.getHello()?.protocolVersion).toBe(PROTOCOL_VERSION);
-    expect(client.hasCapability('demo.feature')).toBe(true);
-    // An unrecognised name is false, never a guess from the version.
-    expect(client.hasCapability('some.future.feature')).toBe(false);
+    expect(client.getHello()?.capabilities).toEqual(['demo.feature']);
 
     const id = ws.sent.find((f) => f.type === 'rpc')!.id as string;
     ws.pushFrame({ type: 'rpc', id, result: 'ok' });
@@ -1016,9 +1011,9 @@ describe('WSClient', () => {
     first.pushFrame(hello);
 
     first.triggerClose(1006);
-    // The ladder is trying to reach the SAME backend, so the capability
-    // answer must not flap to "unsupported" for the length of an outage.
-    expect(client.hasCapability('demo.feature')).toBe(true);
+    // The ladder is trying to reach the SAME backend, so the hello snapshot
+    // must not flap to null for the length of an outage.
+    expect(client.getHello()?.capabilities).toEqual(['demo.feature']);
 
     await vi.advanceTimersByTimeAsync(300);
     const second = MockWebSocket.instances[1]!;
@@ -1081,7 +1076,6 @@ describe('WSClient', () => {
     expect(hello.bundleVersion).toBe('');
     expect(hello.minShellBuild).toBe(0);
     expect(hello.shellBuild).toBe(0);
-    expect(client.hasCapability('demo.feature')).toBe(true);
 
     client.close();
   });
@@ -1289,7 +1283,7 @@ describe('WSClient', () => {
     expect(client.getHello()?.backendId).toBe('backend-uuid-1');
     expect(client.getHello()?.bundleId).toBe('a'.repeat(64));
     expect(client.getHello()?.minShellBuild).toBe(1);
-    expect(client.hasCapability('demo.feature')).toBe(true);
+    expect(client.getHello()?.capabilities).toEqual(['demo.feature']);
 
     // Everything unaddressable was COUNTED, never thrown on.
     const stats = client.getUnknownInputStats();
@@ -2019,7 +2013,16 @@ describe('WSClient', () => {
     // Non-nullable channel with data: null still suppresses data dispatch.
     ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 3, data: null, gap: true });
     expect(threads).toEqual([]);
-    expect(gaps).toHaveLength(8);
+    expect(gaps).toEqual([
+      { channel: 'updater:error', seq: 5 },
+      { channel: 'keybindings:updated', seq: 5 },
+      { channel: 'updater:ready', seq: 1 },
+      { channel: 'updater:ready', seq: 0 },
+      { channel: 'updater:error', seq: 6 },
+      { channel: 'keybindings:updated', seq: 7 },
+      { channel: 'updater:ready', seq: 2 },
+      { channel: 'thread:updated', seq: 3 },
+    ]);
 
     client.close();
   });
@@ -3416,29 +3419,40 @@ describe('WSClient', () => {
     client.close();
   });
 
-  it('arms from the current hello even when the first heartbeat never arrives', async () => {
+  it('arms from hello with no capabilities or prior ping, and re-arms across reconnect', async () => {
     vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     client.subscribe('x', () => {});
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
-    first.acceptOpen();
-    first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now() });
+    first.acceptOpen(false);
+    first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], serverTimeMs: Date.now() });
     first.pushFrame({ type: 'replay' });
     await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS + STALE_CHECK_INTERVAL_MS);
     expect(first.readyState).toBe(3);
+
+    // Reconnect opens socket #2; the watchdog re-arms on its hello too.
+    await vi.advanceTimersByTimeAsync(1_000);
+    const second = MockWebSocket.instances.at(-1)!;
+    expect(second).not.toBe(first);
+    second.acceptOpen(false);
+    second.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], serverTimeMs: Date.now() });
+    second.pushFrame({ type: 'replay' });
+    await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS + STALE_CHECK_INTERVAL_MS);
+    expect(second.readyState).toBe(3);
     client.close();
   });
 
-  it('probes a capable resumed socket once and clears verification on its reply', async () => {
+  it('probes a resumed socket once and clears verification on its reply', async () => {
     vi.useFakeTimers();
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     client.subscribe('x', () => {});
     await vi.advanceTimersByTimeAsync(0);
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
-    ws.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now() });
+    ws.acceptOpen(false);
+    ws.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], serverTimeMs: Date.now() });
     ws.pushFrame({ type: 'replay' });
     client.setLease('background');
     window.dispatchEvent(new Event('online'));

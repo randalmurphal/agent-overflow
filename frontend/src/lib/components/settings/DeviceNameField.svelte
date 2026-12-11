@@ -6,7 +6,7 @@
   import { hasPairedSession } from '../../transport/deviceSession';
   import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
   import { withBackendTarget } from '../../transport/backends';
-  import { getTransportHelloFor } from '../../stores/transportStatus.svelte';
+  import { getTransportHello, getTransportHelloFor } from '../../stores/transportStatus.svelte';
   import { scopeGrant } from '../../transport/scopes';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
   import { errString } from '../../utils/errors';
@@ -48,7 +48,7 @@
     endMessage = messageLife.timeout(clearMessage, SAVED_MESSAGE_MS);
   }
   onDestroy(messageLife.dispose);
-  let ready = $derived(clientOwned || getTransportHelloFor(target) !== null);
+  let ready = $derived(clientOwned || (target === HOME_BACKEND ? getTransportHello() : getTransportHelloFor(target)) !== null);
   let grant = $derived(clientOwned ? 'granted' : scopeGrant('access:admin', target));
   let canEdit = $derived(grant === 'granted');
 

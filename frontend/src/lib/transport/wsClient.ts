@@ -997,8 +997,8 @@ interface TerminalLatch {
 // compute: the clock skew between the two machines.
 //
 // Null until a hello arrives. Consumers classify wire compatibility from
-// `protocolVersion` (via `protocolMismatchFromHello`) and check additive
-// features via `hasCapability`.
+// `protocolVersion` (via `protocolMismatchFromHello`) and check deployment
+// capabilities on `hello.capabilities`.
 export interface TransportHello {
   /** Sequence numbers belong to this server process. */
   launchId?: string;
@@ -1838,20 +1838,6 @@ export class WSClient {
   }
 
   /**
-   * Whether the attached backend advertises `capability`.
-   *
-   * Additive feature check within the current wire protocol version; wire
-   * dialect compatibility is gated on `hello.protocolVersion` before any
-   * non-bridge traffic leaves the socket.
-   *
-   * Never an authorization check. The backend re-checks every RPC; a
-   * flag says the behavior EXISTS, not that this caller may use it.
-   */
-  hasCapability(capability: string): boolean {
-    return this.helloSnapshot?.capabilities.includes(capability) ?? false;
-  }
-
-  /**
    * Subscribe to hello changes. Fires synchronously with the current
    * value, then whenever a connection reports a different one.
    */
@@ -2138,8 +2124,8 @@ export class WSClient {
     }
   }
 
-  // One open-socket watchdog checks both replay completion and traffic.
-  // Only the traffic verdict requires a proven heartbeat floor.
+  // One open-socket watchdog checks hello arrival, replay completion, and
+  // traffic staleness after handshake.
   private checkStaleness(): void {
     // A hidden renderer may throttle both this interval and WebSocket message
     // delivery, so silence there says nothing about the socket. The visibility

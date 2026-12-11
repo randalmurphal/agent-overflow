@@ -156,6 +156,7 @@
   let turn: PairingTurn = turns.begin();
   const networkLoads = pairingTurns();
   const hello = $derived(backend === HOME_BACKEND ? getTransportHello() : getTransportHelloFor(backend));
+  const helloReady = $derived(hello !== null);
   // The host allows personal enrollment only from its own window or an
   // active member (`ownPairingAdmin`); a passkey-signed browser or an
   // ordinary full-access device is neither, and used to be offered a
@@ -240,9 +241,10 @@
     return () => { turns.end(); networkLoads.end(); stopTimers(); };
   });
   // The network list waits for hello, which can land after the modal opened;
-  // the stage does not move with it.
+  // tracking the boolean avoids reloading (and resetting networkChoice) when
+  // a reconnect republishes hello while the modal is open.
   $effect(() => {
-    if (open && hello && !passkeyMode) untrack(() => void loadNetworks());
+    if (open && helloReady && !passkeyMode) untrack(() => void loadNetworks());
   });
 
   // No network reaches this computer yet: turning the local network on
