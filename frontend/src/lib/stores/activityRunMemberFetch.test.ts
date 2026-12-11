@@ -333,3 +333,29 @@ it('mounts nothing for a navigation that ended while the members loaded', async 
   expect(f.onStubApplied).not.toHaveBeenCalled();
   f.fetcher.dispose();
 });
+
+it('stops refreshing a run whose span stays stale after a window reload', async () => {
+  const f = fixture();
+  const rpc = vi.fn(async () => { throw stale(); });
+  setBindingMock('ListActivityRunMembers', rpc);
+  f.record.dirty = true;
+  f.fetcher.scheduleRefresh();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.reloadWindow).toHaveBeenCalledOnce();
+  expect(rpc).toHaveBeenCalledTimes(1);
+
+  // Reload resolved without changing the span; the next stale refusal
+  // marks the span unreconciled and stops further refreshes.
+  f.fetcher.scheduleRefresh();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(f.reloadWindow).toHaveBeenCalledOnce();
+  expect(rpc).toHaveBeenCalledTimes(2);
+  expect(f.reportFailure.mock.calls.filter(call => call[2] === false))
+    .toEqual([['Activity history could not be reconciled with this computer', expect.anything(), false]]);
+
+  // Further refresh schedules do not issue another RPC while unreconciled.
+  f.fetcher.scheduleRefresh();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(rpc).toHaveBeenCalledTimes(2);
+  f.fetcher.dispose();
+});

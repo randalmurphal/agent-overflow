@@ -9,7 +9,6 @@ import { refreshBrowserCompanionStates } from './browserCompanion.svelte';
 // Refresh computer-owned snapshots on reconnect and first attachment. Each
 // read is pinned; one offline or ungranted computer cannot block the others.
 import { refreshSidebarProjections } from './eventsThreadRows';
-import { refreshTimelineSurfaces } from './timelineSurfaces';
 import type { BackendKey } from '../transport/backendKey';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { isFrontendOnly } from '../transport/runMode';
@@ -64,9 +63,6 @@ export function installComputerHydration(): () => void {
   function hydrate(backend: BackendKey): void {
     mirrorFrontendPreferences(backend);
     resyncDraftsForBackend(backend);
-    // Refresh scoped timelines owned by this computer (agent panes, agent cards)
-    // alongside the main panes below when its connection comes back.
-    if (hasScope('threads:read', backend)) refreshTimelineSurfaces({ backend });
     for (const pane of iterPanes()) {
       const threadId = pane.threadId;
       if (!threadId || threadBackend(threadId) !== backend || !hasScope('threads:read', backend)) continue;

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -389,5 +390,25 @@ func TestHistoryReadsGroupAgentMessagesOnSight(t *testing.T) {
 		RunFirstItemID: "t2", Direction: store.ActivityRunMembersBefore,
 	}); !errors.Is(err, store.ErrActivityRunStale) {
 		t.Errorf("members starting at non-leading row t2: err = %v, want stale", err)
+	}
+}
+
+// Stale v0.0.20..v0.0.22 tabs still serialize `"membersOnSight": true` on
+// page and sync requests until they reload; the server accepts and ignores it.
+func TestRetiredMembersOnSightFieldDecodesCleanly(t *testing.T) {
+	t.Parallel()
+	var opts TimelinePageOptions
+	if err := json.Unmarshal([]byte(`{"runWindowRows":12,"membersOnSight":true}`), &opts); err != nil {
+		t.Fatalf("TimelinePageOptions: %v", err)
+	}
+	if opts.RunWindowRows != 12 {
+		t.Errorf("RunWindowRows = %d, want 12", opts.RunWindowRows)
+	}
+	var req SyncThreadWindowRequest
+	if err := json.Unmarshal([]byte(`{"itemBudget":50,"membersOnSight":true}`), &req); err != nil {
+		t.Fatalf("SyncThreadWindowRequest: %v", err)
+	}
+	if req.ItemBudget != 50 {
+		t.Errorf("ItemBudget = %d, want 50", req.ItemBudget)
 	}
 }

@@ -42,7 +42,7 @@ classification happens in Go over a narrow scan, never in SQL alone.
 Runs are identified by `firstItemId`. New rows land at the write head, so
 a run grows at its newer end. The one row that can land ahead of a run's
 first member is an agent message placed at the head of its turn, which
-under the member rule joins the run there; the old `firstItemId` then no longer starts a run,
+joins the run there; the old `firstItemId` then no longer starts a run,
 `ListActivityRunMembers` refuses it as stale, and the pane reloads its
 window (§3).
 
@@ -331,7 +331,7 @@ Rules:
   the pane refreshes it (`ListActivityRunMembers` with `Limit` 0,
   debounced per run). A run also grows past the newer edge its stub read:
   while the stub counts members after the loaded span, a pushed member
-  or absorbed row past that edge is a new member unless a row that ends a run
+  past that edge is a new member unless a row that ends a run
   lies between the edge and it, among the rows the pane holds and the
   rows of the same batch. It is refused the same way; prose there ends
   the run and appends. A page stub for a run the pane already holds whose

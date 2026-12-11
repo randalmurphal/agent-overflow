@@ -119,17 +119,17 @@ func errRunTooLong(threadID string, first activityScanRow) error {
 // nextOlderUnit consumes the unit immediately older than the walk's
 // position. ok=false means the walk reached the start of history.
 func nextOlderUnit(w *activityScanWalk) (pageUnit, bool, error) {
-	first, ok, err := w.peekAt(0)
+	first, ok, err := w.peek()
 	if err != nil || !ok {
 		return pageUnit{}, false, err
 	}
-	w.take(1)
+	w.take()
 	if !first.isMember() {
 		return pageUnit{rows: []activityScanRow{first}}, true, nil
 	}
 	members := []activityScanRow{first}
 	for {
-		row, ok, err := w.peekAt(0)
+		row, ok, err := w.peek()
 		if err != nil {
 			return pageUnit{}, false, err
 		}
@@ -137,7 +137,7 @@ func nextOlderUnit(w *activityScanWalk) (pageUnit, bool, error) {
 			break
 		}
 		members = append(members, row)
-		w.take(1)
+		w.take()
 		if len(members) > maxActivityRunScanRows {
 			return pageUnit{}, false, errRunTooLong(w.threadID, first)
 		}
@@ -149,11 +149,11 @@ func nextOlderUnit(w *activityScanWalk) (pageUnit, bool, error) {
 // nextNewerUnit consumes the unit immediately newer than the walk's
 // position.
 func nextNewerUnit(w *activityScanWalk) (pageUnit, bool, error) {
-	first, ok, err := w.peekAt(0)
+	first, ok, err := w.peek()
 	if err != nil || !ok {
 		return pageUnit{}, false, err
 	}
-	w.take(1)
+	w.take()
 	if !first.isMember() {
 		return pageUnit{rows: []activityScanRow{first}}, true, nil
 	}
@@ -168,7 +168,7 @@ func nextNewerUnit(w *activityScanWalk) (pageUnit, bool, error) {
 // row or the end of history.
 func absorbNewerMembers(w *activityScanWalk, unit *pageUnit) error {
 	for {
-		row, ok, err := w.peekAt(0)
+		row, ok, err := w.peek()
 		if err != nil {
 			return err
 		}
@@ -176,7 +176,7 @@ func absorbNewerMembers(w *activityScanWalk, unit *pageUnit) error {
 			return nil
 		}
 		unit.rows = append(unit.rows, row)
-		w.take(1)
+		w.take()
 		if len(unit.rows) > maxActivityRunScanRows {
 			return errRunTooLong(w.threadID, unit.rows[0])
 		}
@@ -226,12 +226,12 @@ func firstNewerUnit(
 	scope timelineScope,
 ) (unit pageUnit, newer *activityScanWalk, found bool, err error) {
 	newer = newActivityScanWalk(q, threadID, after, true, scope)
-	first, ok, err := newer.peekAt(0)
+	first, ok, err := newer.peek()
 	if err != nil || !ok {
 		return pageUnit{}, nil, false, err
 	}
 	if !first.isMember() {
-		newer.take(1)
+		newer.take()
 		return pageUnit{rows: []activityScanRow{first}}, newer, true, nil
 	}
 	older := newActivityScanWalk(q, threadID, inclusiveOlderBound(after), false, scope)

@@ -304,26 +304,28 @@ func newActivityScanWalk(q sqlQueryer, threadID string, from TimelineCursor, new
 	return &activityScanWalk{q: q, threadID: threadID, newer: newer, from: from, scope: scope, chunkRows: activityScanChunkRows}
 }
 
-// peekAt returns the k-th unconsumed row in walk order without consuming
-// anything. ok=false means the walk reached the end of history.
-func (w *activityScanWalk) peekAt(k int) (activityScanRow, bool, error) {
-	for len(w.buf)-w.at <= k {
+// peek returns the next unconsumed row in walk order without consuming it.
+// ok=false means the walk reached the end of history.
+func (w *activityScanWalk) peek() (activityScanRow, bool, error) {
+	if w.at >= len(w.buf) {
 		if w.exhausted {
 			return activityScanRow{}, false, nil
 		}
 		if err := w.fill(); err != nil {
 			return activityScanRow{}, false, err
 		}
+		if w.at >= len(w.buf) {
+			return activityScanRow{}, false, nil
+		}
 	}
-	return w.buf[w.at+k], true, nil
+	return w.buf[w.at], true, nil
 }
 
-// take consumes the next n rows in walk order. The caller must have
-// peeked them.
-func (w *activityScanWalk) take(n int) {
-	w.at += n
+// take consumes the next row in walk order. The caller must have peeked it.
+func (w *activityScanWalk) take() {
+	w.at++
 	if w.at == len(w.buf) {
-		w.buf, w.at = w.buf[:0], 0
+		w.buf, w.at = nil, 0
 	}
 }
 
@@ -349,15 +351,7 @@ func (w *activityScanWalk) fill() error {
 		reverseActivityScanRows(chunk)
 	}
 	w.from = chunk[len(chunk)-1].cursor()
-	if w.at > 0 {
-		w.buf = append(w.buf[:0], w.buf[w.at:]...)
-		w.at = 0
-	}
-	if len(w.buf) == 0 {
-		w.buf = chunk
-	} else {
-		w.buf = append(w.buf, chunk...)
-	}
+	w.buf, w.at = chunk, 0
 	if len(chunk) < w.chunkRows {
 		w.exhausted = true
 	} else if w.chunkRows < maxActivityScanChunkRows {

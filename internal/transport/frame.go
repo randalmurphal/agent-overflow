@@ -113,8 +113,8 @@ const CapabilityPRSuggestionsReactions = "pr-suggestions-reactions.v1"
 const CapabilityGitTags = "git-tags.v1"
 
 // CapabilityRunMembersOnSight is retained in serverCapabilities for stale
-// v0.0.22 browser tabs so they apply the current on-sight grouping rule until
-// they reload onto v0.1.0.
+// v0.0.20..v0.0.22 browser tabs so they apply the current on-sight grouping
+// rule until they reload onto v0.1.0 (v0.0.19 predated this capability).
 const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 
 // CapabilityGapOmitsData guarantees that standalone gap markers omit the JSON
