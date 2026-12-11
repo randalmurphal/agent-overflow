@@ -15,6 +15,7 @@
     contextChip?: string;
     titleDetail?: string;
     onClick: () => void;
+    onPreload?: () => void;
   }
 
   let {
@@ -27,6 +28,7 @@
     contextChip = '',
     titleDetail = '',
     onClick,
+    onPreload,
   }: Props = $props();
 
   let modelChordHint = $derived(chordHintForCommand('composer.picker.model'));
@@ -45,6 +47,8 @@
   bind:this={buttonEl}
   type="button"
   onclick={onClick}
+  onpointerenter={onPreload}
+  onfocus={onPreload}
   {disabled}
   aria-haspopup="menu"
   aria-expanded={open}
