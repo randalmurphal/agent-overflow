@@ -366,3 +366,34 @@ func TestAFireDoesNotClaimARowWhoseRunIsRegistered(t *testing.T) {
 		t.Fatalf("the row = %+v, %v, %v; want it armed and due as it was", row, found, err)
 	}
 }
+
+// A loop that came due while the app was closed fires once at boot, its
+// wake saying how many fires it stands in for: an hourly loop 150 minutes
+// overdue counts 3. The fire moves the loop past now, so the sweep that
+// follows does not fire it again.
+func TestALoopDueWhileTheAppWasClosedFiresOnceAtBoot(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	resumeFlushDispatch(f.app)
+	sent := f.mockClaudeRecording(t, "ok")
+	loop := registerTestWake(t, f.app, store.AgentWake{
+		ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board", Note: "check the board",
+		IntervalSeconds: 3600, NextAt: time.Now().Add(-150 * time.Minute).UnixMilli(),
+	})
+	t.Cleanup(func() { f.app.stopAgentWakeRunsForThread(f.caller.ID) })
+
+	f.app.recoverAgentWakesAtBoot()
+	fired := agentWake(t, f.app, loop.ID)
+	if fired.Missed != 3 || fired.LastRunAt == 0 || fired.NextAt <= time.Now().UnixMilli() {
+		t.Fatalf("the loop after the boot = %+v; want it fired standing in for 3, next due after now", fired)
+	}
+	awaitSent(t, sent, func(text string) bool {
+		return strings.Contains(text, "check the board") && strings.Contains(text, "missed 3 while the app was closed")
+	})
+	awaitNoAgentWakeRun(t, f.app, loop.ID)
+
+	f.app.fireDueAgentWakes(time.Now())
+	if row := agentWake(t, f.app, loop.ID); agentWakeRunning(f.app, loop.ID) || row.LastRunAt != fired.LastRunAt {
+		t.Fatalf("the sweep after the boot fired the loop again: %+v", row)
+	}
+}

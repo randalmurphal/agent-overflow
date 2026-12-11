@@ -2234,6 +2234,72 @@ func TestThreadReminderFiresAfterARestart(t *testing.T) {
 	}
 }
 
+// A reminder that came due while the app was closed is fired by the boot:
+// its request sweep leaves the reminder open for its clock, and the request
+// sweep the boot starts fires it as a reminder's wake.
+func TestAReminderDueWhileTheAppWasClosedFiresAtBoot(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.mockClaude(t, "noted")
+	f.holdCallerTurn(t)
+	ack, err := f.adapter().Remind(t.Context(), f.callerIdentity(), threadtools.RemindCall{
+		DueAtUnixMs: time.Now().Add(-time.Minute).UnixMilli(), Note: "check whether the deploy finished",
+	})
+	if err != nil {
+		t.Fatalf("Remind: %v", err)
+	}
+
+	after := f.restart(t)
+	after.app.sweepThreadRequestsAtBoot()
+	after.app.finishThreadRequestSweepAtBoot()
+	if row := after.request(t, ack.Token); row.State != store.ThreadRequestAccepted {
+		t.Fatalf("after the boot's request sweep the reminder is %q, want it still accepted", row.State)
+	}
+	after.runSweeps()
+
+	after.awaitRequestState(t, ack.Token, store.ThreadRequestFinished)
+	wake := awaitQueuedWake(t, after.app, f.caller.ID, "thread-wake:"+ack.Token)
+	if !strings.Contains(wake.Message, "deploy finished") {
+		t.Fatalf("reminder message = %q, want the note", wake.Message)
+	}
+}
+
+// thread_cancel on a reminder that has not fired drops it: the report says
+// the reminder was dropped and is cancelled, the row is gone, and its due
+// time passing wakes nothing.
+func TestCancellingAReminderDropsItAndNothingFires(t *testing.T) {
+	t.Parallel()
+	f := newRequestFixture(t)
+	f.mockClaude(t, "noted")
+	f.holdCallerTurn(t)
+	ack, err := f.adapter().Remind(t.Context(), f.callerIdentity(), threadtools.RemindCall{
+		DueAtUnixMs: time.Now().Add(time.Hour).UnixMilli(), Note: "check whether the deploy finished",
+	})
+	if err != nil {
+		t.Fatalf("Remind: %v", err)
+	}
+
+	report, err := f.adapter().Cancel(t.Context(), f.callerIdentity(), threadtools.CancelCall{Token: ack.Token})
+	if err != nil {
+		t.Fatalf("Cancel: %v", err)
+	}
+	if report.Effect != threadtools.EffectReminderDropped || report.State != threadtools.RequestCancelled {
+		t.Fatalf("cancel report = %+v, want the reminder dropped and cancelled", report)
+	}
+
+	f.app.fireDueThreadReminders(time.Now().Add(2 * time.Hour))
+	// A fired reminder's wake is delivered off the sweep; wait it out.
+	f.app.threadRequestSettling.Wait()
+	for _, queued := range durableQueueRows(t, f.app, f.caller.ID) {
+		if queued.SendID == threadWakeSendID(ack.Token) {
+			t.Fatalf("the cancelled reminder queued a wake: %+v", queued)
+		}
+	}
+	if _, found, err := f.app.store.GetThreadRequest(ack.Token); err != nil || found {
+		t.Fatalf("the cancelled reminder's row: found=%v err=%v, want it gone", found, err)
+	}
+}
+
 // awaitQueuedWake polls for a request's wake in its caller's durable queue.
 // A wake is delivered off the sweep's goroutine because it takes the caller
 // thread's own lock and can start its session, so the sweep returning is not
@@ -2256,14 +2322,17 @@ func awaitQueuedWake(t *testing.T, app *App, threadID, sendID string) store.Flus
 // Reading a request is a delivery only when there is an answer to deliver.
 // A reminder stores its note the moment it is armed, and listing the
 // thread's requests must not count that as the wake the reminder still owes.
+// The listing shows the reminder accepted, under its token, with its due
+// time.
 func TestListingRequestsDoesNotDisarmAPendingReminder(t *testing.T) {
 	t.Parallel()
 	f := newRequestFixture(t)
 	f.mockClaude(t, "noted")
 	f.holdCallerTurn(t)
 
+	due := time.Now().Add(time.Hour).UnixMilli()
 	ack, err := f.adapter().Remind(t.Context(), f.callerIdentity(), threadtools.RemindCall{
-		DueAtUnixMs: time.Now().Add(time.Hour).UnixMilli(), Note: "check whether the deploy finished",
+		DueAtUnixMs: due, Note: "check whether the deploy finished",
 	})
 	if err != nil {
 		t.Fatalf("Remind: %v", err)
@@ -2275,10 +2344,21 @@ func TestListingRequestsDoesNotDisarmAPendingReminder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListRequests: %v", err)
 	}
+	listed := false
 	for _, request := range listing.Requests {
-		if request.Token == ack.Token && request.Delivered != "" {
+		if request.Token != ack.Token {
+			continue
+		}
+		listed = true
+		if request.Delivered != "" {
 			t.Fatalf("listing an armed reminder reported it delivered %q", request.Delivered)
 		}
+		if request.Kind != store.ThreadRequestRemind || request.State != threadtools.RequestAccepted || request.DueAt != due {
+			t.Fatalf("listed reminder = kind %q state %q due %d, want remind, accepted and due %d", request.Kind, request.State, request.DueAt, due)
+		}
+	}
+	if !listed {
+		t.Fatalf("the listing %+v leaves out the armed reminder %s", listing.Requests, ack.Token)
 	}
 	if row := f.request(t, ack.Token); row.DeliveredAt != 0 {
 		t.Fatalf("listing an armed reminder marked it delivered at %d", row.DeliveredAt)

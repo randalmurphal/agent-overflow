@@ -11,6 +11,7 @@ import (
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/store/storetest"
+	"agent-overflow/internal/usermessage"
 )
 
 // quietTurnRouter is a router with cfg's dependencies whose classifier
@@ -165,7 +166,7 @@ func TestQuietTurnLaterRoundStaysRead(t *testing.T) {
 }
 
 // A loop's or watch's wake row is not activity when it is persisted, and a
-// person's message joined to one is.
+// person's message joined to one, or a reminder's wake, is.
 func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -176,6 +177,7 @@ func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
 		{name: "wakes joined", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","agent-wake:w2:1"],"origin":"agent-wake"}`},
 		{name: "a person's message joined to a wake", meta: `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`, bumps: true},
 		{name: "an outside send", meta: `{"sendId":"agent-send:s1","origin":"agent-wake"}`, bumps: true},
+		{name: "a reminder's wake", meta: `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`, bumps: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, st, _ := newTestRouter(t)
@@ -194,6 +196,61 @@ func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
 			}
 			if got := readThreadUpdatedAt(t, st, "t1"); got != want {
 				t.Errorf("updated_at = %d, want %d", got, want)
+			}
+		})
+	}
+}
+
+// A queued wake the provider confirms is placed in the turn that took it
+// without becoming the thread's activity; a person's queued message placed
+// the same way is activity.
+func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		sendID string
+		bumps  bool
+	}{
+		{name: "a loop's wake", sendID: "agent-wake:w1:1"},
+		{name: "a person's message", sendID: "send-1", bumps: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, st, emissions := newTestRouter(t)
+			createTestThread(t, st, "t1")
+			seedOpenTurn(t, router, st, "t1", 3)
+			meta, err := usermessage.Marshal(usermessage.Input{SendID: tc.sendID})
+			if err != nil {
+				t.Fatal(err)
+			}
+			now := time.Now().UnixMilli()
+			row := store.Item{
+				ID: "user:3:flush:0", ThreadID: "t1", TurnIndex: 3, Kind: "user_text", Role: "user",
+				Status: "completed", Summary: "queued", Meta: meta, CreatedAt: now, UpdatedAt: now,
+			}
+			if err := router.PersistItemQuiet(row, nil); err != nil {
+				t.Fatalf("quiet persist: %v", err)
+			}
+			router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:a", row, 4, now, PendingSendExpectation{ProviderItemID: "uuid-1"})
+			before := readThreadUpdatedAt(t, st, "t1")
+			emissions.reset()
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventUserText, ThreadID: "t1", Content: "queued",
+				Meta: json.RawMessage(`{"provider_item_id":"uuid-1"}`), Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("echo: %v", err)
+			}
+			if stamped := mustGetItem(t, st, "t1", row.ID); usermessage.ReadProviderItemID(stamped.Meta) != "uuid-1" {
+				t.Fatalf("the echo did not confirm the row: %s", stamped.Meta)
+			}
+			patches := threadActivityPatches(t, emissions.snapshot())
+			after := readThreadUpdatedAt(t, st, "t1")
+			if !tc.bumps {
+				if len(patches) != 0 || after != before {
+					t.Fatalf("activity patches = %+v, updated_at %d -> %d; want neither", patches, before, after)
+				}
+				return
+			}
+			if len(patches) != 1 || *patches[0].UpdatedAt != after || after < before {
+				t.Fatalf("activity patches = %+v, updated_at %d -> %d; want one patch naming the new updated_at", patches, before, after)
 			}
 		})
 	}

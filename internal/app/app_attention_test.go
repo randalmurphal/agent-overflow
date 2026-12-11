@@ -490,13 +490,15 @@ const (
 	personMeta        = `{"sendId":"send-1"}`
 	idlessPersonJoin  = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1"],"origin":"agent-wake","joinedParts":[{"bytes":4},{"sendId":"agent-wake:w1:1","bytes":4,"origin":"agent-wake"}]}`
 	personWithWakeIDs = `{"sendId":"agent-wake:w1:1","joinedSendIds":["agent-wake:w1:1","send-1"],"origin":"agent-wake"}`
+	reminderWakeMeta  = `{"sendId":"thread-wake:tok-1","origin":"agent-thread"}`
 )
 
 // A turn is a tick by what it took in, whichever turn its rows show in and
 // in whichever order Claude writes `started`, init and echo: queued wakes
 // taken in make it their pickup, a turn that took nothing in is the
 // provider's own and never one, and a person's message in it makes it
-// theirs, an id-less one joined to a wake included. The start's mark
+// theirs, an id-less one joined to a wake included. A reminder's wake is not
+// a loop's or a watch's, so the turn it wakes is no tick. The start's mark
 // follows what the turn took in before it opened.
 func TestATurnIsATickByWhatItTookIn(t *testing.T) {
 	t.Parallel()
@@ -550,6 +552,11 @@ func TestATurnIsATickByWhatItTookIn(t *testing.T) {
 			h.init(provider.TurnOpenerCommand)
 			h.echo(uuid)
 		}},
+		{name: "a reminder's wake", meta: reminderWakeMeta, turn: 1, pickup: func(h *tickTurnHarness, uuid string) {
+			h.lifecycle(uuid, provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo(uuid)
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -570,6 +577,39 @@ func TestATurnIsATickByWhatItTookIn(t *testing.T) {
 			if got := h.app.agentTurnIsTick(h.thread, tc.turn); got != tc.tick {
 				t.Fatalf("turn %d tick = %v, want %v", tc.turn, got, tc.tick)
 			}
+		})
+	}
+}
+
+// A turn a loop's wake opens says nothing: its start withdraws no
+// notification and its clean end announces no completion. A turn a
+// reminder's wake opens is the agent's ordinary turn, and does both.
+func TestOnlyALoopsWakeTurnIsSilent(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name   string
+		meta   string
+		silent bool
+	}{
+		{name: "a loop's wake", meta: wakeMeta, silent: true},
+		{name: "a reminder's wake", meta: reminderWakeMeta},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			h := newTickTurnHarness(t, "silent-"+strings.ReplaceAll(tc.name, " ", "-"))
+			rest := "thread:" + h.thread
+			h.send("user:1", "uuid-1", tc.meta)
+			h.end()
+			n := h.expectSends(0, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
+			h.lifecycle("uuid-1", provider.CommandStarted)
+			h.init(provider.TurnOpenerCommand)
+			h.echo("uuid-1")
+			h.end()
+			if tc.silent {
+				h.expectSends(n)
+				return
+			}
+			h.expectSends(n, "retract "+rest, string(notify.KindTurnComplete)+" "+rest)
 		})
 	}
 }

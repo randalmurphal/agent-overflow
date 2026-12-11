@@ -646,6 +646,9 @@ func TestInFlightRetiredBoundaryDoesNotSendTheReplacementsQueue(t *testing.T) {
 		{"turn complete", false, []provider.ProviderEvent{
 			{Kind: provider.EventTurnStart, TurnID: "turn-a"},
 		}, provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnID: "turn-a", TurnComplete: normalTurnCompleteMeta()}},
+		{"soft round close", false, []provider.ProviderEvent{
+			{Kind: provider.EventTurnStart, TurnID: "turn-a"},
+		}, provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnID: "turn-a", TurnComplete: &provider.SoftRoundCloseMeta{StopReason: "end_turn"}}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
