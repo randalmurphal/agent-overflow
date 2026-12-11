@@ -57,67 +57,77 @@ export type ScrollWriteCaller =
   | 'overlayScrollbar'
   | 'activityRun.prepend';
 
+export type ScrollWriteTransport = 'relative' | 'absolute';
+
 /**
- * Physics class of every write caller:
+ * Classification of every programmatic write caller (`physics`, `kind`,
+ * `followOnly`, and `transport`):
  *
- * - `'program'`: one step of continuous motion — bounded per frame by
+ * - `physics: 'program'`: one step of continuous motion, bounded per frame by
  *   the spring's step envelope (velocity cap × catch-up steps), or a
  *   sub-band arrival correction. These may fire on any frame while a
  *   program runs.
- * - `'placement'`: a one-shot absolute placement. Legitimate at the
+ * - `physics: 'placement'`: a one-shot placement. Legitimate at the
  *   moment an operation or delivery authors it; a placement landing on
  *   an arbitrary later frame is the "deferred one-shot write inside a
  *   continuous program" defect class the arbitration work eliminated.
  *
- * Exhaustive over `ScrollWriteCaller` BY TYPE — adding a caller to the
- * union without classifying it here is a compile error. That is the
- * point: the interleaving invariant suite
- * (`scrollInterleavings.test.ts`) derives its bounded-motion set from
- * this record, and without the exhaustiveness a new write path would
- * silently default to the exempt class and escape the frame checks.
- * Only tests import this today; production code keys behavior off the
- * caller value itself, never off this classification.
+ * Exhaustive over `ScrollWriteCaller` BY TYPE: adding a caller to the
+ * union without classifying it here is a compile error. Production code
+ * (`chokepoint.ts`) reads `kind` and `transport` from `SCROLL_WRITE_CALLER_META`;
+ * the interleaving invariant suite (`scrollInterleavings.test.ts`) derives its
+ * bounded-motion set from `physics`.
  */
 export interface ScrollWriteCallerMeta {
   readonly physics: 'program' | 'placement';
   readonly kind: ScrollWriteKind;
   /** C3: autonomous follow callers forbidden while escaped. */
   readonly followOnly: boolean;
+  /**
+   * DOM write transport:
+   * - `'relative'`: `scrollBy({ top, behavior: 'instant' })` so macOS WKWebView's
+   *   RemoteScrollingTree composes the write additively onto live reader travel.
+   * - `'absolute'`: direct `scrollTop = value`, confined to explicit
+   *   reader-asked or consented-restore placements (`forceStick`,
+   *   `requestBottom`, `overlayScrollbar`).
+   */
+  readonly transport: ScrollWriteTransport;
 }
 
 /**
  * Exhaustive classification of every programmatic write caller.
  *
  * Adding a new member to `ScrollWriteCaller` without classifying it here is a
- * compile error. Both runtime chokepoint checks (`kind` and C3 `followOnly`)
- * and the interleaving invariant suite (`physics`) derive from this single table.
+ * compile error. Both runtime chokepoint checks (`kind`, `transport`, and C3
+ * `followOnly`) and the interleaving invariant suite (`physics`) derive from
+ * this single table.
  */
 export const SCROLL_WRITE_CALLER_META = {
-  'contentRO.firstFire': { physics: 'placement', kind: 'place', followOnly: true },
-  'contentRO.overshoot': { physics: 'placement', kind: 'place', followOnly: true },
-  'contentRO.positiveDelta': { physics: 'placement', kind: 'place', followOnly: true },
-  'contentRO.negativeDelta': { physics: 'placement', kind: 'place', followOnly: true },
-  'contentRO.negativeDeltaReflow': { physics: 'placement', kind: 'place', followOnly: true },
-  'contentRO.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true },
-  'engine.compensation': { physics: 'placement', kind: 'shift', followOnly: false },
-  'engine.anchorRedirect': { physics: 'placement', kind: 'place', followOnly: true },
-  'virtualizer.scrollTarget': { physics: 'placement', kind: 'place', followOnly: false },
-  'spring.tick': { physics: 'program', kind: 'follow', followOnly: true },
-  'spring.overshoot': { physics: 'program', kind: 'follow', followOnly: true },
-  'spring.arrive': { physics: 'program', kind: 'follow', followOnly: true },
-  'spring.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true },
-  'spring.catchupSnap': { physics: 'placement', kind: 'place', followOnly: true },
-  notifyContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true },
-  notifyLiveContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true },
-  'notifyLiveContentMaybeGrew.arrive': { physics: 'program', kind: 'follow', followOnly: true },
-  forceStick: { physics: 'placement', kind: 'place', followOnly: false },
-  preserveScrollAnchor: { physics: 'placement', kind: 'shift', followOnly: false },
-  'pauseAutoScroll.release': { physics: 'placement', kind: 'place', followOnly: true },
-  requestBottom: { physics: 'placement', kind: 'place', followOnly: false },
-  'requestBottom.yield': { physics: 'placement', kind: 'place', followOnly: true },
-  'reconnect.catchup': { physics: 'placement', kind: 'place', followOnly: true },
-  overlayScrollbar: { physics: 'placement', kind: 'reader', followOnly: false },
-  'activityRun.prepend': { physics: 'placement', kind: 'shift', followOnly: false },
+  'contentRO.firstFire': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'contentRO.overshoot': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'contentRO.positiveDelta': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'contentRO.negativeDelta': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'contentRO.negativeDeltaReflow': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'contentRO.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'engine.compensation': { physics: 'placement', kind: 'shift', followOnly: false, transport: 'relative' },
+  'engine.anchorRedirect': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'virtualizer.scrollTarget': { physics: 'placement', kind: 'place', followOnly: false, transport: 'relative' },
+  'spring.tick': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
+  'spring.overshoot': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
+  'spring.arrive': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
+  'spring.oscillationSnap': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'spring.catchupSnap': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  notifyContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  notifyLiveContentMaybeGrew: { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'notifyLiveContentMaybeGrew.arrive': { physics: 'program', kind: 'follow', followOnly: true, transport: 'relative' },
+  forceStick: { physics: 'placement', kind: 'place', followOnly: false, transport: 'absolute' },
+  preserveScrollAnchor: { physics: 'placement', kind: 'shift', followOnly: false, transport: 'relative' },
+  'pauseAutoScroll.release': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  requestBottom: { physics: 'placement', kind: 'place', followOnly: false, transport: 'absolute' },
+  'requestBottom.yield': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  'reconnect.catchup': { physics: 'placement', kind: 'place', followOnly: true, transport: 'relative' },
+  overlayScrollbar: { physics: 'placement', kind: 'reader', followOnly: false, transport: 'absolute' },
+  'activityRun.prepend': { physics: 'placement', kind: 'shift', followOnly: false, transport: 'relative' },
 } as const satisfies Record<ScrollWriteCaller, ScrollWriteCallerMeta>;
 
 type ScrollWriteCallerMetaMap = typeof SCROLL_WRITE_CALLER_META;
@@ -132,7 +142,12 @@ export type ShiftWriteCaller = {
   [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['kind'] extends 'shift' ? K : never;
 }[ScrollWriteCaller];
 
-/** Explicit placement and reader-driven absolute write callers. */
+/** Explicit reader-asked or consented-restore absolute placement callers (`scrollTop =`). */
+export type AbsolutePlacementCaller = {
+  [K in ScrollWriteCaller]: ScrollWriteCallerMetaMap[K]['transport'] extends 'absolute' ? K : never;
+}[ScrollWriteCaller];
+
+/** Non-follow, non-shift placement callers (transport selected from `SCROLL_WRITE_CALLER_META`). */
 export type PlacementWriteCaller = Exclude<ScrollWriteCaller, FollowWriteCaller | ShiftWriteCaller>;
 
 /** Discriminated outcome returned by chokepoint / port writes so virtualizers
@@ -195,7 +210,7 @@ export type RequestBottomOptions =
        * Trace attribution for the default placement write. Ignored when
        * `write` is supplied (the callback's own writes carry their tags).
        */
-      caller?: PlacementWriteCaller;
+      caller?: AbsolutePlacementCaller;
       /**
        * Custom placement for surfaces whose bottom is not a raw scrollTop
        * write — chat's virtualized timeline places via

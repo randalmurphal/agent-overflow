@@ -51,13 +51,17 @@ Contracts C1 through C27 provide stable review references. See
 
 - **C9.** Controller writes flow through the single position ledger
   (`utils/scroll/ledger.ts`) and are invisible to the intent model.
-  Coordinate-frame shifts use relative `scrollBy({ top, behavior: 'instant' })`
-  so simultaneous compositor momentum is preserved; spring ticks, placements,
-  and snaps use absolute `scrollTop = value` so they follow the `grid.ts`
-  calibration lattice and macOS WKWebView's synchronous `setScrollTop` path. A programmatic write must never trigger
-  windowing buffer-drop remount churn: the streaming settle flicker,
-  `./settle-flicker-analysis.md` 2026-07-01 (`streamingOutcome.browser.test.ts`
-  pins the outcome).
+  Follow writes (`writeFollow`), coordinate-frame shifts (`writeShift`),
+  and virtualizer target placements (`writePlacement` with relative
+  transport) use relative `scrollBy({ top, behavior: 'instant' })` so
+  simultaneous compositor scrolling-tree travel is preserved without
+  overwriting unobserved reader motion. Absolute `scrollTop = value` writes are
+  confined to explicit reader/restore placements (`forceStick`,
+  `requestBottom`, `overlayScrollbar`). `grid.ts` calibrates the scroll
+  lattice through the same relative write path (`probeRelativeScrollTop`).
+  A programmatic write must never trigger windowing buffer-drop remount
+  churn: the streaming settle flicker, `./settle-flicker-analysis.md`
+  2026-07-01 (`streamingOutcome.browser.test.ts` pins the outcome).
 - **C10.** During active animated follow the controller is the sole
   scrollTop writer; escaped / paused / mount-cascade / post-restore /
   dormant / instant / viewport-scale corrections pass through untouched;

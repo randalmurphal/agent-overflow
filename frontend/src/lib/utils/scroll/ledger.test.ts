@@ -1384,7 +1384,7 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
       /scroll C3 violation/,
     );
 
-    // Non-follow callers (shifts, reader placements, scrollbar) are allowed while escaped.
+    // Non-follow callers (shifts, relative/absolute placements, scrollbar) are allowed while escaped.
     expect(chokepoint.writeShift('engine.compensation', 50, 400)).toBeDefined();
     expect(chokepoint.writePlacement('virtualizer.scrollTarget', 300)).toBe(300);
     expect(chokepoint.writePlacement('overlayScrollbar', 250)).toBe(250);
@@ -1478,5 +1478,236 @@ describe('createWriteChokepoint C3 and typed write-class enforcement', () => {
     chokepoint.writePlacement('overlayScrollbar', 1200);
 
     expect(kinds).toEqual(['follow', 'follow', 'place', 'place', 'place', 'shift', 'reader']);
+  });
+});
+
+/**
+ * Two-position async scrolling fake modeling macOS WKWebView's main thread and
+ * UIProcess RemoteScrollingTree:
+ * - `scrollBy({ top: delta })` advances `mainTop` synchronously and queues a
+ *   relative `DeltaUpdate(delta)` that composes additively onto `treeTop`.
+ * - `scrollTop = value` sets `mainTop` synchronously and queues an absolute
+ *   `Programmatic(value)` that overwrites `treeTop` on commit (erasing any
+ *   un-synced `userScrollOnTree` travel).
+ */
+function createAsyncScrollingTreeSurface(initial: {
+  scrollHeight: number;
+  clientHeight: number;
+  scrollTop: number;
+}) {
+  const el = document.createElement('div');
+  const pending: Array<{ kind: 'relative'; delta: number } | { kind: 'absolute'; value: number }> = [];
+  const surface = {
+    el,
+    mainTop: initial.scrollTop,
+    treeTop: initial.scrollTop,
+    scrollHeight: initial.scrollHeight,
+    clientHeight: initial.clientHeight,
+    absoluteWrites: 0,
+    relativeWrites: 0,
+    userScrollOnTree(delta: number) {
+      const max = Math.max(0, surface.scrollHeight - surface.clientHeight);
+      surface.treeTop = Math.max(0, Math.min(max, surface.treeTop + delta));
+    },
+    commitPendingToTree() {
+      const max = Math.max(0, surface.scrollHeight - surface.clientHeight);
+      for (const op of pending.splice(0)) {
+        const raw = op.kind === 'relative' ? surface.treeTop + op.delta : op.value;
+        surface.treeTop = Math.max(0, Math.min(max, raw));
+      }
+      surface.mainTop = surface.treeTop;
+    },
+  };
+  const clampMain = (v: number): number => {
+    const max = Math.max(0, surface.scrollHeight - surface.clientHeight);
+    return Math.max(0, Math.min(max, v));
+  };
+  Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => surface.scrollHeight });
+  Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => surface.clientHeight });
+  Object.defineProperty(el, 'scrollTop', {
+    configurable: true,
+    get: () => surface.mainTop,
+    set: (v: number) => {
+      surface.absoluteWrites += 1;
+      const landed = clampMain(v);
+      surface.mainTop = landed;
+      pending.push({ kind: 'absolute', value: landed });
+    },
+  });
+  Object.defineProperty(el, 'scrollBy', {
+    configurable: true,
+    value: (arg: ScrollToOptions | number, y?: number) => {
+      const top = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+      surface.relativeWrites += 1;
+      const before = surface.mainTop;
+      const landed = clampMain(before + top);
+      surface.mainTop = landed;
+      pending.push({ kind: 'relative', delta: landed - before });
+    },
+  });
+  return surface;
+}
+
+describe('async RemoteScrollingTree relative transport and regression pins', () => {
+  it('writeFollow composes relatively on the scrolling tree and never erases unobserved upward reader travel', () => {
+    const surface = createAsyncScrollingTreeSurface({
+      scrollHeight: 6000,
+      clientHeight: 600,
+      scrollTop: 5000,
+    });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(5000);
+
+    // Reader swipes up -450 px on the compositor scrolling tree while the main thread
+    // is stalled in a streaming frame (main thread still reads 5000).
+    surface.userScrollOnTree(-450);
+    expect(surface.treeTop).toBe(4550);
+    expect(surface.mainTop).toBe(5000);
+
+    // Streaming appends +25 px; spring issues a follow write to 5025 before the
+    // tree's swipe reaches the main thread.
+    surface.scrollHeight = 6025;
+    const follow = ledger.writeFollow(surface.el, 5025, 5425, UNIT_GRID);
+    expect(follow.written).toBe(true);
+    expect(surface.absoluteWrites).toBe(0);
+    expect(surface.relativeWrites).toBe(1);
+
+    // Commit pending updates from main thread to the scrolling tree:
+    // the tree composes the +25 follow delta with the -450 swipe instead of snapping
+    // back to 5025 (losing 450 px of reader travel).
+    surface.commitPendingToTree();
+    expect(surface.treeTop).toBe(4575);
+    expect(surface.mainTop).toBe(4575);
+  });
+
+  it('virtualizer.scrollTarget uses relative transport through chokepoint without an absolute scrollTop write', () => {
+    const surface = createAsyncScrollingTreeSurface({
+      scrollHeight: 6000,
+      clientHeight: 600,
+      scrollTop: 4000,
+    });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(4000);
+    const chokepoint = createWriteChokepoint({
+      getScrollEl: () => surface.el,
+      ledger,
+      scrollGrid: () => UNIT_GRID,
+      scrollTopIsAtTarget: (target) => Math.abs(surface.el.scrollTop - target) <= 1,
+      setIsNearBottomFromDistance: () => {},
+      noteProgrammaticWrite: () => {},
+      traceState: () => ({
+        isAtBottomState: false,
+        escapedFromLockState: true,
+        pauseDepth: 0,
+        isNearBottomState: false,
+      }),
+    });
+
+    surface.userScrollOnTree(-300);
+    expect(chokepoint.writePlacement('virtualizer.scrollTarget', 4050, 5400)).toBe(4050);
+    expect(surface.absoluteWrites).toBe(0);
+    expect(surface.relativeWrites).toBe(1);
+
+    surface.commitPendingToTree();
+    expect(surface.treeTop).toBe(3750);
+    expect(surface.mainTop).toBe(3750);
+
+    // Explicit reader/restore placements stay on absolute transport.
+    surface.userScrollOnTree(-200);
+    expect(chokepoint.writePlacement('forceStick', 5400, 5400)).toBe(5400);
+    expect(surface.absoluteWrites).toBe(1);
+    surface.commitPendingToTree();
+    expect(surface.treeTop).toBe(5400);
+  });
+
+  it('handles bottom and top rubber-band overscroll accurately in relative follow and placement writes', () => {
+    const { el, state } = makeScroller({ scrollHeight: 5000, clientHeight: 600, scrollTop: 4400 });
+    const ledger = createScrollLedger();
+    ledger.writePlacement(el, 4400, 4400);
+
+    // Bottom overscroll (+20 px past maxScroll 4400): writeFollow(4400) lands at 4400
+    // and keeps knownTop === 4400 so the next tick never scrolls upward.
+    state.scrollTop = 4420;
+    const first = ledger.writeFollow(el, 4400, 4400, UNIT_GRID);
+    expect(first.written).toBe(true);
+    expect(state.scrollTop).toBe(4400);
+    expect(ledger.knownTop()).toBe(4400);
+
+    state.scrollHeight = 5002;
+    const next = ledger.writeFollow(el, 4402, 4402, UNIT_GRID);
+    expect(next.written).toBe(true);
+    expect(state.scrollTop).toBe(4402);
+    expect(ledger.knownTop()).toBe(4402);
+
+    // Top overscroll (-30 px above 0): relative placement to 200 lands DOM and knownTop at 200.
+    state.scrollTop = -30;
+    const topRes = ledger.writePlacement(el, 200, 4402, 'relative');
+    expect(state.scrollTop).toBe(200);
+    expect(topRes.after).toBe(200);
+    expect(ledger.knownTop()).toBe(200);
+  });
+
+  it('clears pending shift on writeFollow so a -3 px upward nudge after shift + follow yields unambiguously', () => {
+    const { el, state } = makeScroller({ scrollHeight: 3000, clientHeight: 600, scrollTop: 2000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(2000);
+
+    // Above-viewport shift precedes a follow write in the same frame (#467).
+    ledger.writeShift(el, 40);
+    expect(ledger.unackedShift()).toBe(40);
+    const follow = ledger.writeFollow(el, 2060, 2400, UNIT_GRID);
+    expect(follow.written).toBe(true);
+    expect(state.scrollTop).toBe(2060);
+    expect(ledger.unackedShift()).toBe(0);
+
+    // Reader nudges up 3 px immediately after: guard must yield and observe() must be unambiguous.
+    state.scrollTop = 2057;
+    const blocked = ledger.writeFollow(el, 2080, 2400, UNIT_GRID);
+    expect(blocked.written).toBe(false);
+    expect(state.scrollTop).toBe(2057);
+
+    const obs = ledger.observe(2057, el, UNIT_GRID);
+    expect(obs.kind).toBe('moved');
+    if (obs.kind === 'moved') {
+      expect(obs.delta).toBe(-3);
+      expect(obs.ambiguousShift).toBe(false);
+    }
+  });
+
+  it('bounds knownTop against DOM while scrolling up against repeated above-viewport row growth', () => {
+    const { el, state } = makeScroller({ scrollHeight: 12000, clientHeight: 600, scrollTop: 6000 });
+    const ledger = createScrollLedger();
+    ledger.writePlacement(el, 6000, 11400);
+
+    for (let frame = 0; frame < 60; frame += 1) {
+      state.scrollHeight += 24;
+      ledger.writeShift(el, 24);
+      state.scrollTop -= 20;
+      ledger.observe(state.scrollTop, el, UNIT_GRID);
+    }
+
+    expect(Math.abs((ledger.knownTop() ?? 0) - state.scrollTop)).toBeLessThanOrEqual(24);
+    expect(Math.abs((ledger.liveTopForMutation(el) ?? 0) - state.scrollTop)).toBeLessThanOrEqual(24);
+  });
+
+  it('performs zero scrollHeight/clientHeight layout reads across steady-state writeFollow and observe cycles', () => {
+    const { el, state } = makeScroller({ scrollHeight: 4000, clientHeight: 600, scrollTop: 3000 });
+    const ledger = createScrollLedger();
+    ledger.seedIfUnset(3000);
+    state.heightReads = 0;
+    state.clientReads = 0;
+
+    for (let i = 1; i <= 30; i += 1) {
+      const target = 3000 + i * 10;
+      const maxScroll = 3400 + i * 10;
+      state.scrollHeight = 4000 + i * 10;
+      const res = ledger.writeFollow(el, target, maxScroll, UNIT_GRID);
+      expect(res.written).toBe(true);
+      const obs = ledger.observe(state.scrollTop, el, UNIT_GRID);
+      expect(obs.kind).toBe('authored');
+    }
+
+    expect(state.heightReads).toBe(0);
+    expect(state.clientReads).toBe(0);
   });
 });

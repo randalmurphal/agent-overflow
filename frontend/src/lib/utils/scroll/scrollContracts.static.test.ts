@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import lifetimeBaseline from '../../../test/lifetimeRatchetBaseline.json';
+import { SCROLL_WRITE_CALLER_META } from './types';
 
 const scrollSources = import.meta.glob<string>('./*.ts', {
   query: '?raw',
@@ -152,22 +153,50 @@ describe('scroll architecture static contracts', () => {
     expect(lifetimeBaseline.filter((key) => key.startsWith('lib/utils/scroll/'))).toEqual([]);
   });
 
-  it('keeps grid calibration and spring motion bound to writeCalibratedScrollTop and off scrollBy/writeShift', () => {
+  it('confines absolute scrollTop = writes to writePlacement and binds follow + calibration to writeRelativeScrollTop', () => {
     const byName = new Map(productionEntries(scrollSources).map((e) => [e.name, stripComments(e.source)]));
-    const gridCode = byName.get('grid.ts');
-    const ledgerCode = byName.get('ledger.ts');
-    const springCode = byName.get('spring.ts');
-    const chokepointCode = byName.get('chokepoint.ts');
+    const gridCode = byName.get('grid.ts')!;
+    const ledgerCode = byName.get('ledger.ts')!;
+    const springCode = byName.get('spring.ts')!;
+    const chokepointCode = byName.get('chokepoint.ts')!;
     expect(gridCode).toBeDefined();
     expect(ledgerCode).toBeDefined();
     expect(springCode).toBeDefined();
     expect(chokepointCode).toBeDefined();
 
-    expect(gridCode).toContain('writeCalibratedScrollTop(');
-    expect(ledgerCode).toMatch(/function writePlacement[\s\S]*?writeCalibratedScrollTop\(/);
-    expect(ledgerCode).toMatch(/function writeFollow[\s\S]*?writePlacement\(/);
+    // Exactly one `.scrollTop =` across all of utils/scroll/ (inside writeAbsoluteScrollTop),
+    // and no `.scrollTop +=` fallback anywhere.
+    expect(count(ledgerCode, /\.scrollTop\s*=(?!=)/)).toBe(1);
+    expect(count(ledgerCode, /\.scrollTop\s*[+-]=/)).toBe(0);
+    expect(functionBody(ledgerCode, 'writeAbsoluteScrollTop')).toMatch(/\.scrollTop\s*=/);
+
+    // Only commitPlacementWrite (gated by transport === 'relative' ? ... : writeAbsoluteScrollTop)
+    // and probeRelativeScrollTop (private offscreen calibration reset) may reach writeAbsoluteScrollTop.
+    expect(count(ledgerCode, /\bwriteAbsoluteScrollTop\(/)).toBe(3);
+    expect(functionBody(ledgerCode, 'commitPlacementWrite')).toMatch(/\bwriteAbsoluteScrollTop\(/);
+    expect(functionBody(ledgerCode, 'commitPlacementWrite')).toMatch(/\bwriteRelativeScrollTop\(/);
+    expect(functionBody(ledgerCode, 'probeRelativeScrollTop')).toMatch(/\bwriteAbsoluteScrollTop\(/);
+
+    // Follow writes always pass literal 'relative' and never call writeAbsoluteScrollTop directly.
+    expect(functionBody(ledgerCode, 'writeFollow')).toMatch(/\bcommitPlacementWrite\([^)]*'relative'/);
+    expect(functionBody(ledgerCode, 'writeFollow')).not.toMatch(/\bwriteAbsoluteScrollTop\(/);
+
+    // Chokepoint reads transport from SCROLL_WRITE_CALLER_META at runtime.
+    expect(functionBody(chokepointCode, 'writePlacement')).toMatch(/SCROLL_WRITE_CALLER_META\[caller\]\.transport/);
+
+    // Grid calibration exercises the exact same writeRelativeScrollTop primitive.
+    expect(gridCode).toContain('probeRelativeScrollTop(');
+    expect(functionBody(ledgerCode, 'probeRelativeScrollTop')).toMatch(/\bwriteRelativeScrollTop\(/);
+
+    // Only the three explicit reader/restore callers have absolute transport in the closed caller table.
+    const absoluteCallers = Object.entries(SCROLL_WRITE_CALLER_META)
+      .filter(([, meta]) => meta.transport === 'absolute')
+      .map(([caller]) => caller)
+      .sort();
+    expect(absoluteCallers).toEqual(['forceStick', 'overlayScrollbar', 'requestBottom']);
+
     expect(ledgerCode).not.toMatch(/from\s+['"]\.\/(?:resolver|overlayScrollbar)['"]/);
-    expect(springCode).not.toMatch(/\b(?:writeShift|writeRelativeStep|scrollBy)\b/);
+    expect(springCode).not.toMatch(/\b(?:writeShift|writePlacement|writeRelativeStep|scrollBy)\b/);
     expect(chokepointCode).not.toMatch(/\bwriteRelativeStep\b/);
   });
 

@@ -36,6 +36,7 @@ export const PROJECT_FILES = {
       /[\\/]compact-pan-x-fade\.spec\.ts$/,
       /[\\/]compact-protocol-mismatch\.spec\.ts$/,
       /[\\/]compact-reader-stop-scroll\.spec\.ts$/,
+      /[\\/]scroll-dpr\.spec\.ts$/,
       /[\\/]stalled-page-capture\.spec\.ts$/,
     ],
   },

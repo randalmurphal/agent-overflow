@@ -37,12 +37,20 @@ describe('scroll grid measurement', () => {
     let visualScale = 1;
     const vvListeners: Array<() => void> = [];
     const origScrollTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+    const origScrollByDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollBy');
     let probeTop = 0;
     Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
       configurable: true,
       get: () => probeTop,
       set: (v: number) => {
         probeTop = Math.round(v / quantum) * quantum;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollBy', {
+      configurable: true,
+      value: (arg: ScrollToOptions | number, y?: number) => {
+        const top = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+        probeTop = Math.round((probeTop + top) / quantum) * quantum;
       },
     });
     const fakeVisualViewport = {
@@ -80,6 +88,8 @@ describe('scroll grid measurement', () => {
     } finally {
       document.documentElement.style.zoom = '';
       if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
+      if (origScrollByDesc) Object.defineProperty(HTMLElement.prototype, 'scrollBy', origScrollByDesc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollBy;
       if (origVV) Object.defineProperty(window, 'visualViewport', origVV);
       else delete (window as unknown as Record<string, unknown>).visualViewport;
     }
@@ -101,12 +111,20 @@ describe('scroll grid measurement', () => {
     let quantum = 1;
     let zoom = '1';
     const origScrollTopDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTop');
+    const origScrollByDesc = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollBy');
     let probeTop = 0;
     Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
       configurable: true,
       get: () => probeTop,
       set: (v: number) => {
         probeTop = Math.round(v / quantum) * quantum;
+      },
+    });
+    Object.defineProperty(HTMLElement.prototype, 'scrollBy', {
+      configurable: true,
+      value: (arg: ScrollToOptions | number, y?: number) => {
+        const top = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+        probeTop = Math.round((probeTop + top) / quantum) * quantum;
       },
     });
     const computed = vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ zoom }) as CSSStyleDeclaration);
@@ -123,6 +141,8 @@ describe('scroll grid measurement', () => {
     } finally {
       computed.mockRestore();
       if (origScrollTopDesc) Object.defineProperty(HTMLElement.prototype, 'scrollTop', origScrollTopDesc);
+      if (origScrollByDesc) Object.defineProperty(HTMLElement.prototype, 'scrollBy', origScrollByDesc);
+      else delete (HTMLElement.prototype as unknown as Record<string, unknown>).scrollBy;
     }
   });
 });

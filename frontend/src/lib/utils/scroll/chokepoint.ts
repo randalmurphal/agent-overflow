@@ -56,13 +56,18 @@ export interface WriteChokepoint {
    * a caller's own write callback asks it directly.
    */
   followBlocked(caller: FollowWriteCaller): boolean;
-  /** Autonomous bottom-follow `scrollTop = value` write (spring ticks, contentRO, anchorRedirect, reconnect). */
+  /** Autonomous bottom-follow relative `scrollBy` write (spring ticks, contentRO, anchorRedirect, reconnect). */
   writeFollow(
     caller: FollowWriteCaller,
     value: number,
     bottomTarget?: number,
   ): ScrollWriteOutcome;
-  /** Explicit absolute `scrollTop = value` placement (restores, scrollToIndex, scrollbar drag, forceStick). */
+  /**
+   * Non-follow placement write: reads `SCROLL_WRITE_CALLER_META[caller].transport`
+   * so explicit reader/restore callers (`forceStick`, `requestBottom`,
+   * `overlayScrollbar`) use absolute `scrollTop = value` while
+   * `virtualizer.scrollTarget` uses relative `scrollBy`.
+   */
   writePlacement(
     caller: PlacementWriteCaller,
     value: number,
@@ -282,7 +287,8 @@ export function createWriteChokepoint(deps: WriteChokepointDeps): WriteChokepoin
       beforeClient = scrollEl.clientHeight;
     }
 
-    const result = ledger.writePlacement(scrollEl, value, bottomTarget);
+    const transport = SCROLL_WRITE_CALLER_META[caller].transport;
+    const result = ledger.writePlacement(scrollEl, value, bottomTarget, transport);
     const target = bottomTarget ?? ledger.targetScrollTop(scrollEl, false);
     deps.setIsNearBottomFromDistance(target - result.after);
     deps.noteProgrammaticWrite(result.after, kind, result.actualDelta);

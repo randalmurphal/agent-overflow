@@ -42,6 +42,8 @@ import {
   setUiRenderTraceEnabled,
 } from '../uiRenderTrace';
 import { MockResizeObserver, stubGeometry, type Geometry } from './testGeometry';
+import { createScrollLedger } from './ledger';
+import type { ScrollGrid } from './grid';
 
 // Callers whose writes are continuous-program motion, bounded by the
 // spring's step envelope. Everything else appearing in a drained frame
@@ -668,4 +670,109 @@ describe('scroll interleavings — ops × states frame invariants', () => {
     fireScroll(scrollEl);
     expect(controller.escapedFromLock).toBe(false);
   });
+});
+
+describe('relative vs absolute ledger equivalence invariant', () => {
+  const UNIT_GRID: ScrollGrid = { quantum: 1, writeOffset: 0, readbackError: 0 };
+
+  function makePlainScroller(scrollHeight: number, clientHeight: number, scrollTop: number) {
+    const el = document.createElement('div');
+    const state = { scrollHeight, clientHeight, scrollTop };
+    Object.defineProperty(el, 'scrollHeight', { configurable: true, get: () => state.scrollHeight });
+    Object.defineProperty(el, 'clientHeight', { configurable: true, get: () => state.clientHeight });
+    Object.defineProperty(el, 'scrollTop', {
+      configurable: true,
+      get: () => state.scrollTop,
+      set: (v: number) => {
+        const max = Math.max(0, state.scrollHeight - state.clientHeight);
+        state.scrollTop = Math.max(0, Math.min(max, v));
+      },
+    });
+    Object.defineProperty(el, 'scrollBy', {
+      configurable: true,
+      value: (arg: ScrollToOptions | number, y?: number) => {
+        const top = typeof arg === 'number' ? (y ?? 0) : (arg?.top ?? 0);
+        el.scrollTop = state.scrollTop + top;
+      },
+    });
+    return { el, state };
+  }
+
+  it.each(Array.from({ length: SEEDS }, (_, seed) => seed + 1))(
+    'seed %i: relative writeFollow and relative writePlacement stay identical to absolute on plain scrollers',
+    (seed) => {
+      const rng = seededFraction(seed * 7919 + 17);
+      const rel = makePlainScroller(10000, 600, 6000);
+      const abs = makePlainScroller(10000, 600, 6000);
+      const relLedger = createScrollLedger();
+      const absLedger = createScrollLedger();
+      relLedger.writePlacement(rel.el, 6000, 9400);
+      absLedger.writePlacement(abs.el, 6000, 9400);
+
+      for (let step = 0; step < 80; step += 1) {
+        const roll = rng();
+        const maxScroll = Math.max(0, rel.state.scrollHeight - rel.state.clientHeight);
+        if (roll < 0.22) {
+          // Reader travel (up or down).
+          const delta = Math.floor((rng() - 0.5) * 320);
+          const next = Math.max(0, Math.min(maxScroll, rel.state.scrollTop + delta));
+          rel.state.scrollTop = next;
+          abs.state.scrollTop = next;
+        } else if (roll < 0.34) {
+          // Bottom or top elastic rubber-band overscroll.
+          const overscroll = rng() < 0.5
+            ? maxScroll + 1 + Math.floor(rng() * 40)
+            : -(1 + Math.floor(rng() * 40));
+          rel.state.scrollTop = overscroll;
+          abs.state.scrollTop = overscroll;
+        } else if (roll < 0.52) {
+          // Positive or negative above-viewport compensation shift.
+          const delta = Math.floor((rng() - 0.45) * 400);
+          const nextHeight = Math.max(700, rel.state.scrollHeight + delta);
+          const actualDelta = nextHeight - rel.state.scrollHeight;
+          const nextMax = nextHeight - rel.state.clientHeight;
+          rel.state.scrollHeight = nextHeight;
+          abs.state.scrollHeight = nextHeight;
+          if (rel.state.scrollTop > nextMax) rel.state.scrollTop = nextMax;
+          if (abs.state.scrollTop > nextMax) abs.state.scrollTop = nextMax;
+          relLedger.writeShift(rel.el, actualDelta);
+          absLedger.writeShift(abs.el, actualDelta);
+        } else if (roll < 0.72) {
+          // Autonomous follow write: relative transport vs absolute reference.
+          const grow = Math.floor(rng() * 80);
+          rel.state.scrollHeight += grow;
+          abs.state.scrollHeight += grow;
+          const nextMax = rel.state.scrollHeight - rel.state.clientHeight;
+          const target = Math.min(nextMax, Math.max(0, Math.floor(rng() * (nextMax + 1))));
+          const relRes = relLedger.writeFollow(rel.el, target, nextMax, UNIT_GRID);
+          const absUnobserved = absLedger.detectUnobservedUpwardTravel(abs.el, UNIT_GRID);
+          if (absUnobserved) {
+            expect(relRes.written, `seed ${seed} step ${step} follow yield`).toBe(false);
+          } else {
+            expect(relRes.written, `seed ${seed} step ${step} follow write`).toBe(true);
+            absLedger.writePlacement(abs.el, target, nextMax, 'absolute');
+          }
+        } else if (roll < 0.84) {
+          // Relative non-follow placement (`virtualizer.scrollTarget`) vs absolute reference.
+          const target = Math.floor(rng() * (maxScroll + 1));
+          relLedger.writePlacement(rel.el, target, maxScroll, 'relative');
+          absLedger.writePlacement(abs.el, target, maxScroll, 'absolute');
+        } else {
+          // Scroll event observation.
+          const relObs = relLedger.observe(rel.state.scrollTop, rel.el, UNIT_GRID);
+          const absObs = absLedger.observe(abs.state.scrollTop, abs.el, UNIT_GRID);
+          expect(relObs, `seed ${seed} step ${step} observe`).toEqual(absObs);
+        }
+
+        const label = `seed ${seed} step ${step}`;
+        expect(rel.state.scrollTop, `${label}: DOM scrollTop`).toBe(abs.state.scrollTop);
+        expect(relLedger.knownTop(), `${label}: knownTop`).toBe(absLedger.knownTop());
+        expect(relLedger.unackedShift(), `${label}: unackedShift`).toBe(absLedger.unackedShift());
+        expect(relLedger.clampSeq(), `${label}: clampSeq`).toBe(absLedger.clampSeq());
+        expect(relLedger.liveTopForMutation(rel.el), `${label}: liveTopForMutation`).toBe(
+          absLedger.liveTopForMutation(abs.el),
+        );
+      }
+    },
+  );
 });
