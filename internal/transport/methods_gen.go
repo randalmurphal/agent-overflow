@@ -209,6 +209,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetClaudeSkills", ID: 1573335127, Scope: "threads:operate", Route: "selected"},                                                   // main.App.GetClaudeSkills
 	{Name: "GetClaudeSlashCommands", ID: 2854892544, Scope: "threads:read", Route: "selected"},                                               // main.App.GetClaudeSlashCommands
 	{Name: "GetClaudeTranscriptRetention", ID: 1092327307, Scope: "settings:read", Route: "home"},                                            // main.App.GetClaudeTranscriptRetention
+	{Name: "GetClientPreferences", ID: 2448702810, Scope: "session", Route: "home"},                                                          // main.App.GetClientPreferences
 	{Name: "GetCodexAccountUsage", ID: 1110466608, Scope: "access:admin", Route: "home"},                                                     // main.App.GetCodexAccountUsage
 	{Name: "GetCodexSkills", ID: 1018032480, Scope: "threads:operate", Route: "selected"},                                                    // main.App.GetCodexSkills
 	{Name: "GetComputerRoutes", ID: 873893084, Scope: "session", Route: "selected"},                                                          // main.App.GetComputerRoutes
@@ -550,6 +551,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "SetAppearance", ID: 3167202905, Scope: "host", Route: "home"},                                                                    // main.App.SetAppearance
 	{Name: "SetAssistantProjects", ID: 2249378563, Scope: "threads:autonomy", Route: "thread"},                                               // main.App.SetAssistantProjects
 	{Name: "SetAsyncQuestionDismissed", ID: 4291273674, Scope: "threads:operate", Route: "thread"},                                           // main.App.SetAsyncQuestionDismissed
+	{Name: "SetClientPreferences", ID: 342710046, Scope: "session", Route: "home"},                                                           // main.App.SetClientPreferences
 	{Name: "SetDeviceName", ID: 2755315818, Scope: "access:admin", Route: "home"},                                                            // main.App.SetDeviceName
 	{Name: "SetEditorSettings", ID: 3655340267, Scope: "settings:write", Route: "selected"},                                                  // main.App.SetEditorSettings
 	{Name: "SetHostNetworkAccess", ID: 56544811, Scope: "host", Route: "home", Remote: true},                                                 // main.App.SetHostNetworkAccess

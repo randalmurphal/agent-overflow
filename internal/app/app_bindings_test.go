@@ -61,7 +61,7 @@ func TestGetSettingsReturnsCurrentServiceState(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	svc := settings.NewService(dir)
-	if _, err := svc.Update(map[string]any{"timestampFormat": "24-hour"}); err != nil {
+	if _, err := svc.Update(map[string]any{"notifyQuietWhen": "never"}); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -70,8 +70,8 @@ func TestGetSettingsReturnsCurrentServiceState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings() error = %v", err)
 	}
-	if got.TimestampFormat != "24-hour" {
-		t.Fatalf("TimestampFormat = %q, want 24-hour", got.TimestampFormat)
+	if got.NotifyQuietWhen != "never" {
+		t.Fatalf("NotifyQuietWhen = %q, want never", got.NotifyQuietWhen)
 	}
 }
 
@@ -81,25 +81,25 @@ func TestUpdateSettingsPersistsPatch(t *testing.T) {
 	app := &App{settings: settings.NewService(dir)}
 
 	got, err := app.UpdateSettings(context.Background(), map[string]any{
-		"timestampFormat": "24-hour",
-		"paneDensity":     "spacious",
+		"notifyQuietWhen":    "never",
+		"commitMessageStyle": "repo",
 	})
 	if err != nil {
 		t.Fatalf("UpdateSettings() error = %v", err)
 	}
-	if got.TimestampFormat != "24-hour" {
-		t.Fatalf("TimestampFormat = %q, want 24-hour", got.TimestampFormat)
+	if got.NotifyQuietWhen != "never" {
+		t.Fatalf("NotifyQuietWhen = %q, want never", got.NotifyQuietWhen)
 	}
-	if got.PaneDensity != "spacious" {
-		t.Fatalf("PaneDensity = %q, want spacious", got.PaneDensity)
+	if got.CommitMessageStyle != "repo" {
+		t.Fatalf("CommitMessageStyle = %q, want repo", got.CommitMessageStyle)
 	}
 
 	reloaded := settings.NewService(dir).Get()
-	if reloaded.TimestampFormat != "24-hour" {
-		t.Fatalf("reloaded TimestampFormat = %q, want 24-hour", reloaded.TimestampFormat)
+	if reloaded.NotifyQuietWhen != "never" {
+		t.Fatalf("reloaded NotifyQuietWhen = %q, want never", reloaded.NotifyQuietWhen)
 	}
-	if reloaded.PaneDensity != "spacious" {
-		t.Fatalf("reloaded PaneDensity = %q, want spacious", reloaded.PaneDensity)
+	if reloaded.CommitMessageStyle != "repo" {
+		t.Fatalf("reloaded CommitMessageStyle = %q, want repo", reloaded.CommitMessageStyle)
 	}
 }
 
@@ -113,12 +113,12 @@ func TestUpdateSettingsRefusesTheWorkflowPauseKey(t *testing.T) {
 	app := newTestAppWithStore(t)
 	previous := app.currentSettings()
 	if _, err := app.UpdateSettings(context.Background(), map[string]any{
-		"timestampFormat": "24-hour", "workflowPaused": true,
+		"notifyQuietWhen": "never", "workflowPaused": true,
 	}); err == nil {
 		t.Fatal("UpdateSettings wrote workflowPaused through the generic patch")
 	}
 	current := app.currentSettings()
-	if current.TimestampFormat != previous.TimestampFormat || current.WorkflowPaused != previous.WorkflowPaused {
+	if current.NotifyQuietWhen != previous.NotifyQuietWhen || current.WorkflowPaused != previous.WorkflowPaused {
 		t.Fatalf("a refused patch still moved something: got %+v, previous %+v", current, previous)
 	}
 }
@@ -427,29 +427,6 @@ func TestCreateThreadDetectsGitProjectPath(t *testing.T) {
 	}
 	if !samePath(stored.ProjectPath, repo) {
 		t.Fatalf("stored ProjectPath = %q, want %q", stored.ProjectPath, repo)
-	}
-}
-
-func TestCreateThreadAddsRecentWorkspace(t *testing.T) {
-	t.Parallel()
-	app := newTestAppWithStore(t)
-	app.settings = settings.NewService(t.TempDir())
-
-	workspace := filepath.Join(t.TempDir(), "workspace")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
-	}
-
-	if _, err := createTestThread(t, app, string(provider.Codex), workspace, "gpt-5.4", ""); err != nil {
-		t.Fatalf("CreateThread() error = %v", err)
-	}
-
-	got := app.settings.Get()
-	if len(got.RecentWorkspaces) != 1 {
-		t.Fatalf("len(RecentWorkspaces) = %d, want 1", len(got.RecentWorkspaces))
-	}
-	if !samePath(got.RecentWorkspaces[0], workspace) {
-		t.Fatalf("RecentWorkspaces[0] = %q, want %q", got.RecentWorkspaces[0], workspace)
 	}
 }
 

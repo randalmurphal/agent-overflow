@@ -17,7 +17,7 @@ func observedService(t *testing.T) (*Service, *[][]TierChange) {
 
 func TestUpdateAnnouncesChangedKeysWithTheirTier(t *testing.T) {
 	svc, seen := observedService(t)
-	if _, err := svc.Update(map[string]any{"fontSize": 17, "confirmDelete": false}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false, "backgroundGitFetch": false}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if len(*seen) != 1 {
@@ -27,10 +27,10 @@ func TestUpdateAnnouncesChangedKeysWithTheirTier(t *testing.T) {
 	if len(changes) != 2 {
 		t.Fatalf("changes = %+v, want one entry per tier touched", changes)
 	}
-	if changes[0].Tier != TierUser || !slices.Equal(changes[0].Keys, []string{"confirmDelete"}) {
+	if changes[0].Tier != TierUser || !slices.Equal(changes[0].Keys, []string{"backgroundGitFetch"}) {
 		t.Errorf("changes[0] = %+v", changes[0])
 	}
-	if changes[1].Tier != TierDevice || !slices.Equal(changes[1].Keys, []string{"fontSize"}) {
+	if changes[1].Tier != TierDevice || !slices.Equal(changes[1].Keys, []string{"notificationsEnabled"}) {
 		t.Errorf("changes[1] = %+v", changes[1])
 	}
 }
@@ -39,13 +39,13 @@ func TestUpdateAnnouncesChangedKeysWithTheirTier(t *testing.T) {
 // client re-reads settings for nothing.
 func TestUpdateWithNoChangeAnnouncesNothing(t *testing.T) {
 	svc, seen := observedService(t)
-	if _, err := svc.Update(map[string]any{"fontSize": 17}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if len(*seen) != 1 {
 		t.Fatalf("first Update fired %d times, want 1", len(*seen))
 	}
-	if _, err := svc.Update(map[string]any{"fontSize": 17}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false}); err != nil {
 		t.Fatalf("repeat Update: %v", err)
 	}
 	if len(*seen) != 1 {
@@ -58,8 +58,8 @@ func TestUpdateWithNoChangeAnnouncesNothing(t *testing.T) {
 // backend does not hold.
 func TestRejectedUpdateAnnouncesNothing(t *testing.T) {
 	svc, seen := observedService(t)
-	if _, err := svc.Update(map[string]any{"sansFont": "not-a-font"}); err == nil {
-		t.Fatal("Update accepted an invalid font")
+	if _, err := svc.Update(map[string]any{"notifyQuietWhen": "not-a-mode"}); err == nil {
+		t.Fatal("Update accepted an invalid notifyQuietWhen value")
 	}
 	if len(*seen) != 0 {
 		t.Fatalf("observer fired on a rejected patch: %+v", *seen)
@@ -87,21 +87,6 @@ func TestProviderEnvMutatorsAnnounceTheirTier(t *testing.T) {
 	}
 }
 
-func TestAddRecentWorkspaceAnnouncesOnceThenStaysSilent(t *testing.T) {
-	svc, seen := observedService(t)
-	svc.AddRecentWorkspace("/tmp/one")
-	if len(*seen) != 1 {
-		t.Fatalf("first add announced %+v", *seen)
-	}
-	if got := (*seen)[0][0]; got.Tier != TierDevice || !slices.Equal(got.Keys, []string{"recentWorkspaces"}) {
-		t.Fatalf("first add announced %+v", got)
-	}
-	svc.AddRecentWorkspace("/tmp/one")
-	if len(*seen) != 1 {
-		t.Fatalf("re-adding the head workspace announced again: %+v", *seen)
-	}
-}
-
 // The observer runs with the write lock released, so reading settings back
 // from inside it must not deadlock — the settings:updated broadcast's own
 // consumers do exactly that.
@@ -109,11 +94,11 @@ func TestObserverMayReadSettingsBack(t *testing.T) {
 	svc := NewService(t.TempDir())
 	var readBack Settings
 	svc.SetChangeObserver(func([]TierChange) { readBack = svc.Get() })
-	if _, err := svc.Update(map[string]any{"fontSize": 19}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if readBack.FontSize != 19 {
-		t.Fatalf("observer read fontSize %d, want 19", readBack.FontSize)
+	if readBack.NotificationsEnabled {
+		t.Fatalf("observer read notificationsEnabled %v, want false", readBack.NotificationsEnabled)
 	}
 }
 
@@ -124,7 +109,7 @@ func TestEachChangingWriteTakesTheNextRevision(t *testing.T) {
 	if got := svc.Revision(); got != 0 {
 		t.Fatalf("a fresh service's revision = %d", got)
 	}
-	if _, err := svc.Update(map[string]any{"fontSize": 19, "dictationAPIEnabled": true}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false, "dictationAPIEnabled": true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := svc.Revision(); got != 1 {
@@ -135,7 +120,7 @@ func TestEachChangingWriteTakesTheNextRevision(t *testing.T) {
 			t.Fatalf("change %+v carries revision %d, want 1", change, change.Revision)
 		}
 	}
-	if _, err := svc.Update(map[string]any{"fontSize": 19}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false}); err != nil {
 		t.Fatal(err)
 	}
 	if got := svc.Revision(); got != 1 {

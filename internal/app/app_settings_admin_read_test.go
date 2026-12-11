@@ -67,7 +67,7 @@ func settingsReads(t *testing.T, app *App, ctx context.Context) map[string]setti
 	}
 	read("GetSettings", func() (settings.Settings, error) { return app.GetSettings(ctx) })
 	read("UpdateSettings", func() (settings.Settings, error) {
-		return app.UpdateSettings(ctx, map[string]any{"fontSize": 15})
+		return app.UpdateSettings(ctx, map[string]any{"notificationsEnabled": false})
 	})
 	read("SetProviderCustomEnvVar", func() (settings.Settings, error) {
 		return app.SetProviderCustomEnvVar(ctx, "claude", "ADMIN_READ_VAR", "v", false)

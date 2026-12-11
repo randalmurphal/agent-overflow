@@ -54,7 +54,7 @@ func TestAnUnreadableDeviceClassResolvesToDesktop(t *testing.T) {
 }
 
 // End to end through the RPC the frontend actually calls: a paired PHONE
-// starts in normal power mode without any stored override.
+// reads its class defaults without writing any stored override into its bucket.
 func TestAPairedPhoneReadsItsClassDefaultThroughGetSettings(t *testing.T) {
 	t.Parallel()
 	app := withTierStore(t, identityApp(t))
@@ -64,11 +64,8 @@ func TestAPairedPhoneReadsItsClassDefaultThroughGetSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("phone GetSettings: %v", err)
 	}
-	if got.LowPowerMode {
-		t.Fatal("a paired phone must start with lowPowerMode off")
-	}
-	if settings.DefaultSettings.LowPowerMode {
-		t.Fatal("the global default is already on; this test proves nothing")
+	if !got.NotificationsEnabled {
+		t.Fatal("a paired phone must start with notificationsEnabled on")
 	}
 
 	// Resolved at read: nothing was written into the phone's bucket to make
@@ -77,63 +74,59 @@ func TestAPairedPhoneReadsItsClassDefaultThroughGetSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read the phone's bucket: %v", err)
 	}
-	if _, written := rows["lowPowerMode"]; written {
+	if _, written := rows["notificationsEnabled"]; written {
 		t.Errorf("the class default was persisted into the phone's bucket: %v", rows)
 	}
 
-	// A paired BROWSER on the same backend is unaffected: the class is the
-	// discriminator, not the fact of being paired.
+	// A paired BROWSER on the same backend is unaffected.
 	_, browserSession := pairDevice(t, app, "A browser", "thumb-browser-defaults")
 	browser, err := app.GetSettings(sessionCtx(browserSession.ID, ""))
 	if err != nil {
 		t.Fatalf("browser GetSettings: %v", err)
 	}
-	if browser.LowPowerMode {
-		t.Error("a paired browser picked up the phone class's default")
+	if !browser.NotificationsEnabled {
+		t.Error("a paired browser lost the default notificationsEnabled")
 	}
 }
 
-// Opting into low power persists; clearing the override restores normal power.
-func TestAPairedPhoneCanOptIntoLowPowerMode(t *testing.T) {
+// Changing a device preference persists; clearing the override restores the default.
+func TestAPairedPhoneCanOverrideAndClearDevicePreference(t *testing.T) {
 	t.Parallel()
 	app := withTierStore(t, identityApp(t))
 	device, session := pairDeviceOfClass(t, app, identity.DevicePhone, "A phone", "thumb-phone-optout")
 	ctx := sessionCtx(session.ID, "")
 
-	next, err := app.UpdateSettings(ctx, map[string]any{"lowPowerMode": true})
+	next, err := app.UpdateSettings(ctx, map[string]any{"notificationsEnabled": false})
 	if err != nil {
 		t.Fatalf("phone UpdateSettings: %v", err)
 	}
-	if !next.LowPowerMode {
-		t.Fatal("the write's own return value still reports the class default")
+	if next.NotificationsEnabled {
+		t.Fatal("the write's own return value still reports the default")
 	}
 	got, err := app.GetSettings(ctx)
 	if err != nil {
 		t.Fatalf("phone GetSettings: %v", err)
 	}
-	if !got.LowPowerMode {
-		t.Fatal("the phone's explicit true did not outrank its class default")
+	if got.NotificationsEnabled {
+		t.Fatal("the phone's explicit false did not outrank its class default")
 	}
 	rows, err := app.store.GetUIState("device:" + device.ID)
 	if err != nil {
 		t.Fatalf("read the phone's bucket: %v", err)
 	}
-	if rows["lowPowerMode"] != "true" {
-		t.Fatalf("phone bucket[lowPowerMode] = %q, want an explicit true", rows["lowPowerMode"])
+	if rows["notificationsEnabled"] != "false" {
+		t.Fatalf("phone bucket[notificationsEnabled] = %q, want an explicit false", rows["notificationsEnabled"])
 	}
 
-	// And clearing the row returns the phone to its CLASS default, not to the
-	// global one. Settings rows share the bucket, spelled as the settings
-	// JSON key; the device tier is read per call, so nothing is cached.
-	if err := app.store.DeleteUIState("device:"+device.ID, []string{"lowPowerMode"}); err != nil {
+	if err := app.store.DeleteUIState("device:"+device.ID, []string{"notificationsEnabled"}); err != nil {
 		t.Fatalf("DeleteUIState: %v", err)
 	}
 	cleared, err := app.GetSettings(ctx)
 	if err != nil {
 		t.Fatalf("phone GetSettings after clear: %v", err)
 	}
-	if cleared.LowPowerMode {
-		t.Fatal("clearing the override did not restore normal power mode")
+	if !cleared.NotificationsEnabled {
+		t.Fatal("clearing the override did not restore notificationsEnabled")
 	}
 }
 
@@ -153,9 +146,9 @@ func TestLocalScreensAndSessionlessCallersResolveAsDesktop(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s GetSettings: %v", name, err)
 		}
-		if got.LowPowerMode != settings.DefaultSettings.LowPowerMode {
-			t.Errorf("%s read lowPowerMode = %t, want the global default %t",
-				name, got.LowPowerMode, settings.DefaultSettings.LowPowerMode)
+		if got.NotificationsEnabled != settings.DefaultSettings.NotificationsEnabled {
+			t.Errorf("%s read notificationsEnabled = %t, want the global default %t",
+				name, got.NotificationsEnabled, settings.DefaultSettings.NotificationsEnabled)
 		}
 	}
 }
@@ -163,8 +156,7 @@ func TestLocalScreensAndSessionlessCallersResolveAsDesktop(t *testing.T) {
 // §6: "a device-tier frame prompts each client to re-read and each gets its
 // own values". The frame names keys and never values, so what each device
 // gets back is decided entirely by its own re-read — which is now
-// class-resolved. One phone's write must not move the browser beside it, and
-// the phone's class default must survive the write.
+// class-resolved. One phone's write must not move the browser beside it.
 func TestADeviceTierFrameLetsEachDeviceReadItsOwnClassResolvedValues(t *testing.T) {
 	t.Parallel()
 	app := withTierStore(t, identityApp(t))
@@ -175,14 +167,14 @@ func TestADeviceTierFrameLetsEachDeviceReadItsOwnClassResolvedValues(t *testing.
 	phone := sessionCtx(phoneSession.ID, "")
 	browser := sessionCtx(browserSession.ID, "")
 
-	if _, err := app.UpdateSettings(phone, map[string]any{"fontSize": 17}); err != nil {
+	if _, err := app.UpdateSettings(phone, map[string]any{"notifyQuietWhen": "never"}); err != nil {
 		t.Fatalf("phone UpdateSettings: %v", err)
 	}
 	if len(broadcasts.events) != 1 {
 		t.Fatalf("emitted %d frames, want one: %+v", len(broadcasts.events), broadcasts.events)
 	}
-	if got := broadcasts.events[0]; got.Tier != "device" || !slices.Equal(got.Keys, []string{"fontSize"}) {
-		t.Fatalf("frame = %+v, want the device tier naming fontSize", got)
+	if got := broadcasts.events[0]; got.Tier != "device" || !slices.Equal(got.Keys, []string{"notifyQuietWhen"}) {
+		t.Fatalf("frame = %+v, want the device tier naming notifyQuietWhen", got)
 	}
 
 	// Each device re-reads for itself, exactly as the frame asks it to.
@@ -194,17 +186,11 @@ func TestADeviceTierFrameLetsEachDeviceReadItsOwnClassResolvedValues(t *testing.
 	if err != nil {
 		t.Fatalf("browser re-read: %v", err)
 	}
-	if phoneAfter.FontSize != 17 {
-		t.Errorf("phone FontSize = %d, want its own 17", phoneAfter.FontSize)
+	if phoneAfter.NotifyQuietWhen != "never" {
+		t.Errorf("phone NotifyQuietWhen = %q, want its own never", phoneAfter.NotifyQuietWhen)
 	}
-	if browserAfter.FontSize != settings.DefaultSettings.FontSize {
-		t.Errorf("browser FontSize = %d, want the default %d — the phone's write reached it",
-			browserAfter.FontSize, settings.DefaultSettings.FontSize)
-	}
-	if phoneAfter.LowPowerMode {
-		t.Error("the phone lost its class default across an unrelated device-tier write")
-	}
-	if browserAfter.LowPowerMode {
-		t.Error("the browser gained the phone class's default")
+	if browserAfter.NotifyQuietWhen != settings.DefaultSettings.NotifyQuietWhen {
+		t.Errorf("browser NotifyQuietWhen = %q, want the default %q — the phone's write reached it",
+			browserAfter.NotifyQuietWhen, settings.DefaultSettings.NotifyQuietWhen)
 	}
 }

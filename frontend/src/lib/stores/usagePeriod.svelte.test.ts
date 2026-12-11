@@ -42,19 +42,17 @@ describe('usage period store', () => {
     }
   });
 
-  it('setUsagePeriod writes through to Go settings (localStorage is not durable)', async () => {
-    // The webview origin changes every launch (ephemeral transport
-    // port), so localStorage alone silently resets the period; the Go
-    // settings patch is the durable copy. A device preference reaches the
-    // computer once its settings answer names the key.
-    setBindingMock('GetSettings', async () => ({ usagePeriod: 'month' }));
+  it('setUsagePeriod persists to home SetClientPreferences (localStorage is not durable)', async () => {
+    // The webview origin can move when the transport port changes, so
+    // localStorage alone is not durable; SetClientPreferences persists the
+    // UI preferences blob to the home backend.
+    const saveMock = setBindingMock('SetClientPreferences', async () => {});
     const syncMock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     setUsagePeriod('day');
+    await vi.waitFor(() => expect(saveMock).toHaveBeenCalled());
+    const payload = JSON.parse(String(saveMock.mock.calls.at(-1)![0]));
+    expect(payload.usagePeriod).toBe('day');
     expect(syncMock).not.toHaveBeenCalled();
-    await loadSettings();
-    await vi.waitFor(() => expect(syncMock).toHaveBeenCalledWith(
-      expect.objectContaining({ usagePeriod: 'day' }),
-    ));
     expect(getUsagePeriod()).toBe('day');
   });
 

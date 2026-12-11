@@ -157,6 +157,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1573335127: 'selected', // GetClaudeSkills
 	2854892544: 'selected', // GetClaudeSlashCommands
 	1092327307: 'home', // GetClaudeTranscriptRetention
+	2448702810: 'home', // GetClientPreferences
 	1110466608: 'home', // GetCodexAccountUsage
 	1018032480: 'selected', // GetCodexSkills
 	873893084: 'selected', // GetComputerRoutes
@@ -498,6 +499,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3167202905: 'home', // SetAppearance
 	2249378563: 'thread', // SetAssistantProjects
 	4291273674: 'thread', // SetAsyncQuestionDismissed
+	342710046: 'home', // SetClientPreferences
 	2755315818: 'home', // SetDeviceName
 	3655340267: 'selected', // SetEditorSettings
 	56544811: 'home', // SetHostNetworkAccess

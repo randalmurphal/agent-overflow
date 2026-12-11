@@ -227,3 +227,32 @@ func TestUIState_ClearRemovesEveryScope(t *testing.T) {
 		}
 	}
 }
+
+func TestUIState_ListScopes(t *testing.T) {
+	s := newTestStore(t)
+	empty, err := s.ListUIStateScopes()
+	if err != nil {
+		t.Fatalf("ListUIStateScopes empty: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("empty scopes = %v, want none", empty)
+	}
+	for _, scope := range []string{"user:default", "device:p1", "client:c1"} {
+		if err := s.SetUIState(scope, map[string]string{"k": "1"}); err != nil {
+			t.Fatalf("SetUIState(%s): %v", scope, err)
+		}
+	}
+	got, err := s.ListUIStateScopes()
+	if err != nil {
+		t.Fatalf("ListUIStateScopes: %v", err)
+	}
+	want := []string{"client:c1", "device:p1", "user:default"}
+	if len(got) != len(want) {
+		t.Fatalf("scopes = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("scopes = %v, want %v", got, want)
+		}
+	}
+}

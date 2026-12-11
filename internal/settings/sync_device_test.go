@@ -21,7 +21,7 @@ func TestSyncDeviceAppliesValidKeysAndSkipsUnknownAndInvalid(t *testing.T) {
 		"notifyError":          "not-a-bool",
 		"someFutureSetting":    true,
 		"claudeBinaryPath":     "/tmp/evil",
-		"confirmDelete":        false,
+		"backgroundGitFetch":   false,
 		"notifyTurnComplete":   false,
 	})
 	if err != nil {
@@ -29,8 +29,8 @@ func TestSyncDeviceAppliesValidKeysAndSkipsUnknownAndInvalid(t *testing.T) {
 	}
 
 	wantSkipped := []SkippedDeviceSetting{
+		{Key: "backgroundGitFetch", Reason: SkipReasonUnknown},
 		{Key: "claudeBinaryPath", Reason: SkipReasonUnknown},
-		{Key: "confirmDelete", Reason: SkipReasonUnknown},
 		{Key: "notifyError", Reason: SkipReasonInvalid},
 		{Key: "notifyQuietWhen", Reason: SkipReasonInvalid},
 		{Key: "someFutureSetting", Reason: SkipReasonUnknown},
@@ -52,8 +52,8 @@ func TestSyncDeviceAppliesValidKeysAndSkipsUnknownAndInvalid(t *testing.T) {
 	if got.ClaudeBinaryPath != DefaultSettings.ClaudeBinaryPath {
 		t.Errorf("host key claudeBinaryPath was mutated: %q", got.ClaudeBinaryPath)
 	}
-	if got.ConfirmDelete != DefaultSettings.ConfirmDelete {
-		t.Errorf("user key confirmDelete was mutated: %v", got.ConfirmDelete)
+	if got.BackgroundGitFetch != DefaultSettings.BackgroundGitFetch {
+		t.Errorf("user key backgroundGitFetch was mutated: %v", got.BackgroundGitFetch)
 	}
 }
 

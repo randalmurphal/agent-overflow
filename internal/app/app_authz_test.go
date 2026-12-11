@@ -513,14 +513,14 @@ func settingsTierApp(t *testing.T) (app *App, full, limited string) {
 			[]identity.Scope{identity.ScopeThreadsRead}).ID
 }
 
-// TestDeviceTierSettingRidesAnyValidSession: a font size is a property of the
-// screen in front of the person. Refusing it would mean a phone cannot set
+// TestDeviceTierSettingRidesAnyValidSession: notification preferences belong to
+// the screen in front of the person. Refusing it would mean a phone cannot set
 // its own.
 func TestDeviceTierSettingRidesAnyValidSession(t *testing.T) {
 	t.Parallel()
 	app, _, limited := settingsTierApp(t)
 
-	patch := map[string]any{"fontSize": 15}
+	patch := map[string]any{"notificationsEnabled": false}
 	if err := app.requireSettingsTier(callFrom(limited, false), patch); err != nil {
 		t.Fatalf("a device-tier key from a session with no settings grant: %v", err)
 	}
@@ -531,7 +531,7 @@ func TestDeviceTierSettingRidesAnyValidSession(t *testing.T) {
 func TestUserTierSettingNeedsSettingsWrite(t *testing.T) {
 	t.Parallel()
 	app, full, limited := settingsTierApp(t)
-	patch := map[string]any{"confirmDelete": false}
+	patch := map[string]any{"backgroundGitFetch": false}
 
 	wantScopeRefusal(t, app.requireSettingsTier(callFrom(limited, false), patch),
 		transport.ScopeSettingsWrite)

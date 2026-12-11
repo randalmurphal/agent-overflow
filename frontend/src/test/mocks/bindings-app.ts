@@ -218,6 +218,8 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // nothing (app_activity.go RecordActivity).
   RecordActivity: async () => undefined,
   // Device settings mirror (stores/settings.svelte.ts).
+  GetClientPreferences: async () => '',
+  SetClientPreferences: async () => undefined,
   SyncDeviceSettings: async () => ({ skipped: [] }),
   // A thread the pane opens, as the backend holds an idle thread with no
   // history: resuming it does nothing (app_session_bindings.go), and its
@@ -540,6 +542,8 @@ export const FinishProviderAccountReset = dispatch('FinishProviderAccountReset')
 
 export const GetSettings = dispatch('GetSettings');
 export const UpdateSettings = dispatch('UpdateSettings');
+export const GetClientPreferences = dispatch('GetClientPreferences');
+export const SetClientPreferences = dispatch('SetClientPreferences');
 export const SyncDeviceSettings = dispatch('SyncDeviceSettings');
 export const GetClaudeTranscriptRetention = dispatch('GetClaudeTranscriptRetention');
 export const ClearBrowserSiteData = dispatch('ClearBrowserSiteData');

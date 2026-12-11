@@ -42,16 +42,16 @@ func TestUpdateSettingsBroadcastsOneFramePerTier(t *testing.T) {
 	app := newTestApp(t)
 	broadcasts := captureSettingsBroadcasts(t, app)
 
-	if _, err := app.UpdateSettings(context.Background(), map[string]any{"fontSize": 17, "confirmDelete": false}); err != nil {
+	if _, err := app.UpdateSettings(context.Background(), map[string]any{"notifyQuietWhen": "never", "backgroundGitFetch": false}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	if len(broadcasts.events) != 2 {
 		t.Fatalf("emitted %d frames, want one per tier touched: %+v", len(broadcasts.events), broadcasts.events)
 	}
-	if got := broadcasts.events[0]; got.Tier != "user" || !slices.Equal(got.Keys, []string{"confirmDelete"}) {
+	if got := broadcasts.events[0]; got.Tier != "user" || !slices.Equal(got.Keys, []string{"backgroundGitFetch"}) {
 		t.Errorf("frame 0 = %+v", got)
 	}
-	if got := broadcasts.events[1]; got.Tier != "device" || !slices.Equal(got.Keys, []string{"fontSize"}) {
+	if got := broadcasts.events[1]; got.Tier != "device" || !slices.Equal(got.Keys, []string{"notifyQuietWhen"}) {
 		t.Errorf("frame 1 = %+v", got)
 	}
 }
@@ -59,11 +59,11 @@ func TestUpdateSettingsBroadcastsOneFramePerTier(t *testing.T) {
 func TestUpdateSettingsWithNoChangeBroadcastsNothing(t *testing.T) {
 	t.Parallel()
 	app := newTestApp(t)
-	if _, err := app.UpdateSettings(context.Background(), map[string]any{"fontSize": 17}); err != nil {
+	if _, err := app.UpdateSettings(context.Background(), map[string]any{"notifyQuietWhen": "never"}); err != nil {
 		t.Fatalf("UpdateSettings: %v", err)
 	}
 	broadcasts := captureSettingsBroadcasts(t, app)
-	if _, err := app.UpdateSettings(context.Background(), map[string]any{"fontSize": 17}); err != nil {
+	if _, err := app.UpdateSettings(context.Background(), map[string]any{"notifyQuietWhen": "never"}); err != nil {
 		t.Fatalf("repeat UpdateSettings: %v", err)
 	}
 	if len(broadcasts.events) != 0 {

@@ -126,14 +126,14 @@ func TestBootAssetLibrariesSeedsModeFromRetiredSettingsField(t *testing.T) {
 	t.Parallel()
 	configDir := t.TempDir()
 	settingsPath := filepath.Join(configDir, "settings.json")
-	if err := os.WriteFile(settingsPath, []byte(`{"theme":"light","timestampFormat":"24-hour"}`), 0o600); err != nil {
+	if err := os.WriteFile(settingsPath, []byte(`{"theme":"light","notifyQuietWhen":"never"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
 	svc := settings.NewService(configDir)
 	// The typed read cannot see it any more, which is exactly why the
 	// migration goes through the raw accessor.
-	if svc.Get().TimestampFormat != "24-hour" {
+	if svc.Get().NotifyQuietWhen != "never" {
 		t.Fatalf("sanity: settings file did not load")
 	}
 
@@ -159,7 +159,7 @@ func TestBootAssetLibrariesSeedsModeFromRetiredSettingsField(t *testing.T) {
 	// on the boot path, before any Update can reach the file, so the value is
 	// consumed before it is dropped. Pinned here because the reverse order
 	// would silently lose an upgrading user's choice.
-	if _, err := svc.Update(map[string]any{"timestampFormat": "12-hour"}); err != nil {
+	if _, err := svc.Update(map[string]any{"notifyQuietWhen": "threadVisible"}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	if got := svc.RetiredString("theme"); got != "" {

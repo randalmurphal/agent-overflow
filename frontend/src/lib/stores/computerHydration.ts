@@ -16,6 +16,7 @@ import { isFrontendOnly } from '../transport/runMode';
 import { attachedBackends } from '../transport/backends';
 import { hasScope } from '../transport/scopes';
 import { getTransportHelloFor, getTransportStatusFor, onBackendHelloChange, onBackendStatusChange } from './transportStatus.svelte';
+import { loadClientPreferences } from './frontendPreferences.svelte';
 import { loadSettings, getSettings, mirrorFrontendPreferences } from './settings.svelte';
 import { preloadProviderModelsForSettings } from './providerModels.svelte';
 import { loadProviderAccounts, hydrateProviderLogins } from './providerAccounts.svelte';
@@ -66,6 +67,7 @@ export function installComputerHydration(): () => void {
         }
       }));
     }
+    if (backend === HOME_BACKEND) void loadClientPreferences();
     if (backend === HOME_BACKEND && hasScope('settings:read', backend)) void resyncKeybindings();
     // The browser's state channel has no replay: what changed while away is
     // read again.

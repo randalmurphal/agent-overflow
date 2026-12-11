@@ -453,7 +453,7 @@ var resultlessAtV0019 = []string{"ArchiveThread", "DeleteThread"}
 
 // settingsAfterV0019 are the non-omitempty Settings keys v0.0.19's Settings does not have.
 var settingsAfterV0019 = []string{
-	"accountAutoSwitchWeeklyThreshold", "activityRunLiveDefault", "agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
+	"accountAutoSwitchWeeklyThreshold", "agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
 	"assistantsEnabled", "claudeOwnMemoryOff",
 	"codexOwnMemoryOff", "issueTrackersEnabled", "notifyThreadAttention", "sharedMemoryEnabled", "subThreadLevels",
 }

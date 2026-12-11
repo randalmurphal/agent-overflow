@@ -1004,8 +1004,8 @@ test('new pairings preserve a legacy first computer and removing it preserves th
     await expect(lock).toBeVisible({ timeout: PAIRED_MOUNT_MS });
     await passCredentialPrompt(device, lock);
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).fontSize)).toBe(updatedSize);
-    const hostSettings = await second.rpc<{ fontSize: number }>('GetSettings');
-    expect(hostSettings.fontSize).toBe(13);
+    const hostPrefs = await second.rpc<string>('GetClientPreferences');
+    expect(hostPrefs).toBe('');
   } finally {
     await run(adbPath(), ['-s', device.serial(), 'reverse', '--remove', `tcp:${port}`]).catch(() => undefined);
     await second.close();

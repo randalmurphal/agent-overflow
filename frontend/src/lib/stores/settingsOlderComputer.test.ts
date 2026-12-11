@@ -64,9 +64,9 @@ describe('a computer on v0.0.19, by its settings answer', () => {
     expect(computerHasSetting('claudeEnabled', 'laptop')).toBe(true);
     // Go's omitempty leaves an empty value out of every answer, this build's too.
     const empty = settingsAsV0019();
-    delete empty.spinnerCustomVerbs;
+    delete empty.claudeOutputStyle;
     applySettingsSnapshot(empty, 'laptop');
-    expect(computerHasSetting('spinnerCustomVerbs', 'laptop')).toBe(true);
+    expect(computerHasSetting('claudeOutputStyle', 'laptop')).toBe(true);
     // Home is decided by its own answer too: an installed app's home can be older.
     applySettingsSnapshot(settingsAsV0019());
     for (const key of SETTINGS_AFTER_V0_0_19) expect(computerHasSetting(key, HOME_BACKEND), key).toBe(false);
@@ -79,7 +79,7 @@ describe('a computer on v0.0.19, by its settings answer', () => {
     expect(sentTo('laptop')).toEqual([{ claudeEnabled: false }]);
   });
 
-  it('mirrors this window\'s preferences there once it has read what the computer has, less the keys it lacks', async () => {
+  it('mirrors this window\'s device notification preferences there once it has read what the computer has, less the keys it lacks', async () => {
     mirrorFrontendPreferences('laptop');
     await settle();
     expect(sentTo('laptop'), 'mirrored before the computer answered what it has').toEqual([]);
@@ -87,34 +87,13 @@ describe('a computer on v0.0.19, by its settings answer', () => {
     await settle();
     expect(sentTo('laptop')).toHaveLength(1);
     expect(sentTo('laptop')[0]).not.toHaveProperty('notifyThreadAttention');
-    expect(sentTo('laptop')[0]).toHaveProperty('fontSize');
+    expect(sentTo('laptop')[0]).toHaveProperty('notificationsEnabled');
+    expect(sentTo('laptop')[0]).not.toHaveProperty('fontSize');
     // A change of a preference it lacks reaches the computers that have it.
     await updateSetting('notifyThreadAttention', false);
     await settle();
     expect(sentTo('laptop')).toHaveLength(1);
     expect(sentTo(HOME_BACKEND).at(-1)).toEqual({ notifyThreadAttention: false });
-  });
-
-  it('drops a widened fontSize rejected by an older computer so other mirrored preferences still land', async () => {
-    await loadSettings('laptop');
-    setBindingMock('UpdateSettings', async (patch: unknown) => {
-      const p = patch as Partial<Settings>;
-      sent.push({ backend: getPinnedBackend() ?? HOME_BACKEND, patch: p });
-      if (getPinnedBackend() === 'laptop' && typeof p.fontSize === 'number' && (p.fontSize < 10 || p.fontSize > 20)) {
-        throw new Error('fontSize must be between 10 and 20');
-      }
-      return getPinnedBackend() === 'laptop' ? settingsAsV0019() : makeSettings(p);
-    });
-    sent = [];
-
-    await updateSettingsPatch({ fontSize: 24, paneDensity: 'spacious' });
-    await settle();
-
-    expect(sentTo('laptop')).toEqual([
-      { fontSize: 24, paneDensity: 'spacious' },
-      { paneDensity: 'spacious' },
-    ]);
-    expect(sentTo(HOME_BACKEND)).toEqual([{ fontSize: 24, paneDensity: 'spacious' }]);
   });
 });
 

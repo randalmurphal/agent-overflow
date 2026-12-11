@@ -51,19 +51,23 @@ describe('computer ownership', () => {
     });
     const loading = loadSettings(MAC);
     const loadingThere = loadSettings(GPU);
-    await updateSetting('fontSize', 17, GPU);
-    expect(getSettings(MAC).fontSize).toBe(17);
+    await updateSetting('notifyQuietWhen', 'never', GPU);
+    expect(getSettings(MAC).notifyQuietWhen).toBe('never');
     // Each computer is mirrored once its answer says what it has.
     expect(sent).toEqual([]);
-    // Frontend-only defaults do not overwrite either computer's user settings.
+    // Frontend-only UI preferences persist to home blob and never mirror via SyncDeviceSettings.
     await updateSetting('defaultThreadEnvMode', 'worktree', GPU);
     expect(sent).toEqual([]);
     mirror.resolve({ skipped: [] });
     read.resolve(makeSettings());
     await Promise.all([loading, loadingThere]);
-    await vi.waitFor(() => expect(sent).toEqual([
-      { backend: MAC, patch: { fontSize: 17 } }, { backend: GPU, patch: { fontSize: 17 } },
-    ]));
+    await vi.waitFor(() => {
+      expect(sent).toHaveLength(2);
+      expect(sent).toEqual(expect.arrayContaining([
+        { backend: MAC, patch: { notifyQuietWhen: 'never' } },
+        { backend: GPU, patch: { notifyQuietWhen: 'never' } },
+      ]));
+    });
   });
 
   it('lets a second computer save while the first is slow, without redirecting either', async () => {

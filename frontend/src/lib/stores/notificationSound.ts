@@ -32,7 +32,7 @@
 //     event it is, and the defaults come from the generated mirror of
 //     DefaultSettings, so nothing here consults what the user chose.
 
-import { SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
+import { BACKEND_SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
 import chimeCue from '../assets/sounds/chime.wav?url';
 import chordCue from '../assets/sounds/chord.wav?url';
 import humCue from '../assets/sounds/hum.wav?url';
@@ -71,9 +71,9 @@ const CUSTOM_PREFIX = 'custom:';
  * screen's listing does not have — never to decide what to play.
  */
 const EVENT_DEFAULT_CUE: Readonly<Record<string, string>> = {
-  'turn-complete': SETTINGS_DEFAULTS.notifySoundCueTurnComplete,
-  'input-needed': SETTINGS_DEFAULTS.notifySoundCueInputNeeded,
-  attention: SETTINGS_DEFAULTS.notifySoundCueAttention,
+  'turn-complete': BACKEND_SETTINGS_DEFAULTS.notifySoundCueTurnComplete,
+  'input-needed': BACKEND_SETTINGS_DEFAULTS.notifySoundCueInputNeeded,
+  attention: BACKEND_SETTINGS_DEFAULTS.notifySoundCueAttention,
 };
 
 /**

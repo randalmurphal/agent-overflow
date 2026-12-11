@@ -1422,6 +1422,8 @@ import {
   MarkThreadReadShown as MarkThreadReadShownRaw,
   MarkThreadsRead as MarkThreadsReadRaw,
   ResolveForgeFacts as ResolveForgeFactsRaw,
+  GetClientPreferences as GetClientPreferencesRaw,
+  SetClientPreferences as SetClientPreferencesRaw,
   SyncDeviceSettings as SyncDeviceSettingsRaw,
   WorkflowPauseItemAndEndSessions as WorkflowPauseItemAndEndSessionsRaw,
 } from '../../../bindings/agent-overflow/app.js';
@@ -1509,6 +1511,20 @@ export function SyncDeviceSettings(values: { [_ in string]?: unknown }): Promise
       await same(() => UpdateSettings(values));
       return { skipped: [] };
     },
+  );
+}
+
+export function GetClientPreferences(): Promise<string> {
+  return orOlder(
+    () => GetClientPreferencesRaw(),
+    async () => '',
+  );
+}
+
+export function SetClientPreferences(raw: string): Promise<void> {
+  return orOlder(
+    () => SetClientPreferencesRaw(raw),
+    async () => {},
   );
 }
 

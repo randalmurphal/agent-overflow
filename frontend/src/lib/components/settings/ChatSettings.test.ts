@@ -1,8 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import ChatSettings from './ChatSettings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
+import { getSettings } from '../../stores/settings.svelte';
 import {
   CUSTOM_MIN_PANE_WIDTH_MIN_PX,
   getMinPaneWidth,
@@ -36,9 +37,12 @@ describe('<ChatSettings> — Messages', () => {
 
     await fireEvent.click(toggle);
 
-    const mock = getBindingMock('SyncDeviceSettings');
+    expect(getSettings().collapseDiffPreviews).toBe(false);
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ collapseDiffPreviews: false });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).collapseDiffPreviews).toBe(false);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
   it('renders the collapse toggle unchecked when the setting is off', async () => {
@@ -60,9 +64,12 @@ describe('<ChatSettings> — Pane density', () => {
     const input = option.querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(input);
 
-    const mock = getBindingMock('SyncDeviceSettings');
+    expect(getSettings().paneDensity).toBe('spacious');
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ paneDensity: 'spacious' });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).paneDensity).toBe('spacious');
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
   it('activates custom min-width in frontend storage, clamps invalid input, and exits cleanly back to a preset', async () => {
@@ -110,8 +117,11 @@ describe('<ChatSettings> — Activity runs', () => {
 
     await fireEvent.click(collapsedInput);
 
-    const mock = getBindingMock('SyncDeviceSettings');
+    expect(getSettings().activityRunLiveDefault).toBe('collapsed');
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ activityRunLiveDefault: 'collapsed' });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).activityRunLiveDefault).toBe('collapsed');
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 });

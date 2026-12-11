@@ -1086,7 +1086,7 @@ it beside `host` as a method property no session can be granted, in
 its own `TierSession` below observe (a floor call is not read-only; a
 device-tier settings write rides it), and `AuthorizeSessionMethod`
 admits it on session presence alone, liveness re-read per call.
-`UpdateSettings`, `SyncDeviceSettings` and `GetUIState` carry it; the frozen
+`UpdateSettings`, `SyncDeviceSettings`, `GetUIState`, `GetClientPreferences` and `SetClientPreferences` carry it; the frozen
 floor set, "never a grant", and the event-filter bit are each pinned
 by test. `GetSettings` deliberately stays `settings:read` — it answers
 the merged host+user+device view, more than the caller's own bucket.

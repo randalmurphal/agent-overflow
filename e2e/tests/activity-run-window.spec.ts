@@ -8,6 +8,7 @@
 // its tail, and a live run a switch-back sync ships mid-run counts the
 // members it gained during the sync.
 import { test, expect, type SeedResult } from './fixtures.js';
+import { getClientPreferences, setClientPreferences } from './client-preferences-helpers.js';
 import { advance, claudeScenario, emit, listItems, startMock, textLines, toolResultLine, toolUseLine, waitForGate } from './agent-visibility-helpers.js';
 import { trackPageCalls } from './offhost-helpers.js';
 
@@ -602,7 +603,7 @@ test('two-state activity run default toggles live runs without hiding lone warni
     await collapsedRadio.click();
     await expect(collapsedRadio).toBeChecked();
     await expect
-      .poll(async () => (await harness.rpc<{ activityRunLiveDefault: string }>('GetSettings')).activityRunLiveDefault)
+      .poll(async () => (await getClientPreferences(harness)).activityRunLiveDefault)
       .toBe('collapsed');
     await page.keyboard.press('Escape');
 
@@ -620,6 +621,6 @@ test('two-state activity run default toggles live runs without hiding lone warni
     await expect(runs.nth(3)).toHaveAttribute('data-collapsed', 'false');
     await expect(runs.nth(3).getByTestId('activity-run-clip')).toBeVisible();
   } finally {
-    await harness.rpc('UpdateSettings', { activityRunLiveDefault: 'expanded' });
+    await setClientPreferences(harness, { activityRunLiveDefault: 'expanded' });
   }
 });

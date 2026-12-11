@@ -23,7 +23,6 @@ import { resetRegistry } from '../../test/resetRegistry';
 
 const FULL_SETTINGS: Settings = makeSettings({
   timestampFormat: 'locale',
-  recentWorkspaces: ['/tmp/a'],
   diffWordWrap: true,
   claudeBinaryPath: '/usr/local/bin/claude',
   codexBinaryPath: '/usr/local/bin/codex',
@@ -174,13 +173,12 @@ describe('settings store', () => {
         return { skipped: [] };
       });
 
-      const promise = updateSetting('timestampFormat', '24-hour');
+      const promise = updateSetting('notifyQuietWhen', 'never');
       // Optimistic: visible before RPC resolves.
-      expect(getSettings().timestampFormat).toBe('24-hour');
+      expect(getSettings().notifyQuietWhen).toBe('never');
       await promise;
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      expect(getSettings().timestampFormat).toBe('24-hour');
-      expect(synced).toEqual([{ timestampFormat: '24-hour' }]);
+      await vi.waitFor(() => expect(synced).toEqual([{ notifyQuietWhen: 'never' }]));
+      expect(getSettings().notifyQuietWhen).toBe('never');
     });
 
     it('keeps frontend preferences when an offline host cannot mirror them', async () => {
@@ -703,6 +701,87 @@ describe('settings store', () => {
       } finally {
         setFrontendDiagnosticObserverForTest(() => {});
         warn.mockRestore();
+      }
+    });
+
+    it('restores UI preferences from home GetClientPreferences when localStorage is empty (moved webview origin)', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      setBindingMock('GetClientPreferences', async () => JSON.stringify({
+        fontSize: 17,
+        sansFont: 'hack-nerd',
+        paneDensity: 'compact',
+        confirmDelete: false,
+        projectSortMode: 'manual',
+        lowPowerMode: true,
+      }));
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+
+      await loadSettings(HOME_BACKEND);
+
+      expect(getSettings().fontSize).toBe(17);
+      expect(getSettings().sansFont).toBe('hack-nerd');
+      expect(getSettings().paneDensity).toBe('compact');
+      expect(getSettings().confirmDelete).toBe(false);
+      expect(getSettings().projectSortMode).toBe('manual');
+      expect(getSettings().lowPowerMode).toBe(true);
+    });
+
+    it('persists UI preference edits through SetClientPreferences and never mirrors them through SyncDeviceSettings', async () => {
+      stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+      const savedBlobs: string[] = [];
+      const mirrored: Array<{ backend: BackendKey | null; values: unknown }> = [];
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      setBindingMock('GetClientPreferences', async () => '');
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        mirrored.push({ backend: getPinnedBackend(), values });
+        return { skipped: [] };
+      });
+      try {
+        await loadSettings(HOME_BACKEND);
+        await loadSettings('nexus');
+        savedBlobs.length = 0;
+        mirrored.length = 0;
+
+        await updateSetting('fontSize', 16);
+        await updateSetting('confirmDelete', false);
+        await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+        const latest = JSON.parse(savedBlobs.at(-1) ?? '{}');
+        expect(latest.fontSize).toBe(16);
+        expect(latest.confirmDelete).toBe(false);
+        expect(mirrored).toEqual([]);
+
+        // Notification keys (TierDevice) still mirror via SyncDeviceSettings.
+        await updateSetting('notificationsEnabled', false);
+        await vi.waitFor(() => expect(mirrored).toEqual([
+          { backend: HOME_BACKEND, values: { notificationsEnabled: false } },
+          { backend: 'nexus', values: { notificationsEnabled: false } },
+        ]));
+
+        // A transient SetClientPreferences failure retries on the next loadSettings/reconnect.
+        let failSave = true;
+        savedBlobs.length = 0;
+        setBindingMock('GetClientPreferences', async () => JSON.stringify({ fontSize: 16 }));
+        setBindingMock('SetClientPreferences', async (raw: unknown) => {
+          if (failSave) throw new TransportError('temporarily_unavailable', 'socket closed');
+          savedBlobs.push(String(raw));
+        });
+        await updateSetting('fontSize', 18);
+        await vi.waitFor(() => expect(getSettings().fontSize).toBe(18));
+        expect(savedBlobs).toEqual([]);
+        failSave = false;
+        await loadSettings(HOME_BACKEND);
+        await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+        expect(JSON.parse(savedBlobs.at(-1) ?? '{}').fontSize).toBe(18);
+      } finally {
+        resetStagedBackends();
       }
     });
   });

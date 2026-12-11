@@ -169,6 +169,18 @@ func TestFrontendOpensAndManagesItsComputersWithoutContactingThem(t *testing.T) 
 	if result := call("HighlightCode", map[string]string{"lang": "go", "source": "func answer() int { return 42 }"}); result.Error != nil || !strings.Contains(string(result.Result), `"lang":"go"`) || !strings.Contains(string(result.Result), `"r":`) {
 		t.Fatalf("local stateless highlighting: %+v", result)
 	}
+	if result := call("GetClientPreferences"); result.Error != nil || string(result.Result) != `""` {
+		t.Fatalf("initial client preferences: %+v", result)
+	}
+	if result := call("SetClientPreferences", `{"fontSize":15,"paneDensity":"compact"}`); result.Error != nil {
+		t.Fatalf("set client preferences: %+v", result)
+	}
+	if result := call("GetClientPreferences"); result.Error != nil || string(result.Result) != `"{\"fontSize\":15,\"paneDensity\":\"compact\"}"` {
+		t.Fatalf("round-tripped client preferences: %+v", result)
+	}
+	if result := call("SetClientPreferences", `[]`); result.Error == nil {
+		t.Fatalf("expected error for non-object client preferences: %+v", result)
+	}
 	if result := call("GetThread", "irrelevant"); result.Error == nil || result.Error.Code != transport.ErrCodeMethodNotFound {
 		t.Fatalf("controller exposed execution: %+v", result)
 	}

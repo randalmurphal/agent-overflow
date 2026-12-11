@@ -176,4 +176,27 @@ func (s *Store) ClearUIState() error {
 	return nil
 }
 
+// ListUIStateScopes returns every distinct scope that currently holds at least
+// one row in ui_state, sorted lexicographically.
+func (s *Store) ListUIStateScopes() (_ []string, err error) {
+	rows, err := s.db.Query(`SELECT DISTINCT scope FROM ui_state ORDER BY scope`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list ui state scopes: %w", err)
+	}
+	defer closeRows(rows, "store: list ui state scopes", &err)
+
+	var scopes []string
+	for rows.Next() {
+		var scope string
+		if err := rows.Scan(&scope); err != nil {
+			return nil, fmt.Errorf("store: list ui state scopes: scan: %w", err)
+		}
+		scopes = append(scopes, scope)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("store: list ui state scopes: %w", err)
+	}
+	return scopes, nil
+}
+
 var _ = sql.ErrNoRows // keep database/sql imported alongside future single-row reads

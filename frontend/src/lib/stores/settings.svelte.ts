@@ -6,7 +6,7 @@ import { DisconnectedError, TransportError, type TransportHello } from '../trans
 import { installLowPowerModeReader } from '../utils/reducedMotion';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { FRONTEND_DEVICE_SETTINGS_KEYS, SETTINGS_DEFAULTS, SETTINGS_KEYS_OMITTED_WHEN_EMPTY } from '../generated/settingsDefaults';
+import { BACKEND_SETTINGS_DEFAULTS, DEVICE_SETTINGS_KEYS, SETTINGS_KEYS_OMITTED_WHEN_EMPTY } from '../generated/settingsDefaults';
 import type { Settings } from '../types/settings';
 import { GetSettings, SyncDeviceSettings, UpdateSettings } from './bindings';
 import { addErrorToast } from './toast.svelte';
@@ -17,7 +17,7 @@ import { isFrontendOnly } from '../transport/runMode';
 import { attachedBackends, backendById, onBackendDetached, withBackendTarget } from '../transport/backends';
 import { backendDisplayName, getAttachedBackends } from './attachedBackends.svelte';
 import {
-  frontendPreferences, seedFrontendPreferences, updateFrontendPreferences,
+  frontendPreferences, loadClientPreferences, seedFrontendPreferences, updateFrontendPreferences,
   isFrontendPreference, validatedFrontendPreferences,
   LEGACY_HIDDEN_MODELS_KEYS, readLegacyHiddenModels,
 } from './frontendPreferences.svelte';
@@ -36,7 +36,7 @@ const EMPTY: ComputerSettings = { saved: defaultSettings(), pending: [], named: 
 // The keys an answer of this build always names and this frontend keeps a
 // default for: the ones an answer without them says a release lacks.
 const omittedWhenEmpty = new Set<string>(SETTINGS_KEYS_OMITTED_WHEN_EMPTY);
-const alwaysNamed = new Set(Object.keys(SETTINGS_DEFAULTS).filter((key) => !omittedWhenEmpty.has(key)));
+const alwaysNamed = new Set(Object.keys(BACKEND_SETTINGS_DEFAULTS).filter((key) => !omittedWhenEmpty.has(key)));
 // A read or write begun before a reset ends as a no-op: its lifetime's
 // signal has aborted.
 const store = createStore();
@@ -47,7 +47,7 @@ const projections = store.collection(new Map<BackendKey, {
   source: ComputerSettings; preferences: Partial<Settings>; value: Settings;
 }>());
 
-const mirroredKeys = new Set<string>(FRONTEND_DEVICE_SETTINGS_KEYS);
+const mirroredKeys = new Set<string>(DEVICE_SETTINGS_KEYS);
 interface PreferenceMirror { pending: Partial<Settings>; running: boolean }
 interface SkippedDeviceCache {
   hello: TransportHello | null;
@@ -149,17 +149,6 @@ function flushMirror(backend: BackendKey): void {
             }
           }
         } catch (err) {
-          // Temporary v0.0.x fallback compatibility (deleted in Slice 6):
-          // older releases without SyncDeviceSettings validate fontSize within 10..20.
-          if (
-            !isTransientMirrorFailure(err)
-            && typeof next.fontSize === 'number'
-            && (next.fontSize < 10 || next.fontSize > 20)
-          ) {
-            const { fontSize: _dropped, ...rest } = next;
-            if (Object.keys(rest).length) held.pending = { ...rest, ...held.pending };
-            continue;
-          }
           // Transient transport drop: preserve newest values for reconnect retry.
           if (isTransientMirrorFailure(err)) {
             held.pending = { ...next, ...held.pending };
@@ -349,7 +338,11 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
       computers.set(backend, {
         saved, pending: computers.get(backend).pending, named,
       });
-      if (migrate && backend === HOME_BACKEND) seedFrontendPreferences(saved);
+      if (migrate && backend === HOME_BACKEND) {
+        await loadClientPreferences();
+        if (signal.aborted || backendById(backend) !== target) return false;
+        seedFrontendPreferences(saved);
+      }
       if (migrate) {
         const migrated = await migrateLegacyHiddenModels(backend, saved);
         if (signal.aborted || backendById(backend) !== target) return false;

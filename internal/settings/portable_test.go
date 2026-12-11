@@ -45,7 +45,7 @@ func TestPortableExcludesPrivateAndMachineKeys(t *testing.T) {
 			t.Errorf("exported non-portable key %s", key)
 		}
 	}
-	for _, key := range []string{"editor", "commitMessageStyleCustom", "agentNotes", "agentProfiles", "claudePromptOverrides", "claudeCustomEnv", "network", "confirmDelete"} {
+	for _, key := range []string{"editor", "commitMessageStyleCustom", "agentNotes", "agentProfiles", "claudePromptOverrides", "claudeCustomEnv", "network", "backgroundGitFetch"} {
 		if _, ok := got.Values[key]; ok {
 			t.Errorf("exported %s", key)
 		}
@@ -75,7 +75,7 @@ func TestPortableWithholdsCustomCommitStyle(t *testing.T) {
 }
 
 func TestPortablePatchRefusesKnownNonPortableKeys(t *testing.T) {
-	for _, key := range []string{"editor", "network", "claudeCustomEnv", "agentProfiles", "commitMessageStyleCustom", "lowPowerMode"} {
+	for _, key := range []string{"editor", "network", "claudeCustomEnv", "agentProfiles", "commitMessageStyleCustom", "notificationsEnabled"} {
 		_, _, err := PortablePatch(map[string]any{"agentGuideEnabled": true, key: "x"})
 		if err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("%s: err = %v, want a refusal naming it", key, err)

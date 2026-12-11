@@ -12,7 +12,31 @@ import (
 //
 //ao:compat-expire v0.1.2
 var retiredWireKeys = map[string]struct{}{
-	"activityRunDefault": {},
+	"activityRunDefault":          {},
+	"timestampFormat":             {},
+	"sansFont":                    {},
+	"monoFont":                    {},
+	"fontSize":                    {},
+	"diffWordWrap":                {},
+	"collapseDiffPreviews":        {},
+	"streamingEnabled":            {},
+	"lowPowerMode":                {},
+	"paneDensity":                 {},
+	"activityRunLiveDefault":      {},
+	"activityRunWindowRows":       {},
+	"usagePeriod":                 {},
+	"spinnerVerbsEnabled":         {},
+	"spinnerAnimationsEnabled":    {},
+	"spinnerCustomVerbs":          {},
+	"spinnerBuiltinVerbsDisabled": {},
+	"spinnerDisabledAnimations":   {},
+	"spinnerCompactionAnimation":  {},
+	"confirmArchive":              {},
+	"confirmDelete":               {},
+	"autoPinNewThreads":           {},
+	"defaultThreadEnvMode":        {},
+	"projectSortMode":             {},
+	"recentWorkspaces":            {},
 }
 
 // StripRetiredWireKeys returns patch without any retired wire-compatibility

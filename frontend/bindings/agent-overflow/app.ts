@@ -1898,6 +1898,15 @@ export function GetClaudeTranscriptRetention(retentionDays: number): $Cancellabl
 }
 
 /**
+ * GetClientPreferences returns the calling screen's opaque frontend
+ * preferences JSON object from its own ui_state bucket, or "" if none has been
+ * persisted yet.
+ */
+export function GetClientPreferences(): $CancellablePromise<string> {
+    return $Call.ByID(2448702810);
+}
+
+/**
  * GetCodexAccountUsage returns Codex's account-level usage report, or nil
  * when there is nothing to report.
  * 
@@ -6341,6 +6350,15 @@ export function SetAssistantProjects(threadID: string, all: boolean, projectIDs:
  */
 export function SetAsyncQuestionDismissed(threadID: string, itemID: string, index: number, dismissed: boolean): $CancellablePromise<void> {
     return $Call.ByID(4291273674, threadID, itemID, index, dismissed);
+}
+
+/**
+ * SetClientPreferences stores the calling screen's opaque, size-bounded
+ * frontend preferences JSON object in its own ui_state bucket. Go validates
+ * only size and JSON-object syntax and never interprets individual keys.
+ */
+export function SetClientPreferences(raw: string): $CancellablePromise<void> {
+    return $Call.ByID(342710046, raw);
 }
 
 /**

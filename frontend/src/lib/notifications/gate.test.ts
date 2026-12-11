@@ -12,7 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import gateCases from '../../../../internal/notify/testdata/gate_cases.json?raw';
 
-import { SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
+import { BACKEND_SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
 import { defaultSettings } from '../stores/settingsDefaults';
 import {
   notificationRefusal,
@@ -75,7 +75,7 @@ function parseCase(raw: unknown, index: number): GateCase {
     // The generated mirror of Go's DefaultSettings is the key list: a patch
     // naming something outside it would silently test the defaults instead
     // of the preference it names.
-    if (!Object.hasOwn(SETTINGS_DEFAULTS, key)) {
+    if (!Object.hasOwn(BACKEND_SETTINGS_DEFAULTS, key)) {
       throw new Error(`${name} patches ${key}, which is not a settings key this build has`);
     }
   }
@@ -139,7 +139,7 @@ describe('the shared gate table', () => {
       'provider-signed-out', 'workflow-attention', 'app-update', 'thread-attention',
     ]) expect(kinds, `no case sends ${kind}`).toContain(kind);
 
-    const readings = new Set(cases.map((entry) => entry.settings.notifyQuietWhen ?? SETTINGS_DEFAULTS.notifyQuietWhen));
+    const readings = new Set(cases.map((entry) => entry.settings.notifyQuietWhen ?? BACKEND_SETTINGS_DEFAULTS.notifyQuietWhen));
     for (const reading of ['never', 'focused', 'threadVisible', 'focusedAndThreadVisible']) {
       expect(readings, `no case reads quiet-when ${reading}`).toContain(reading);
     }

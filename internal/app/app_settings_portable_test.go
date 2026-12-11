@@ -24,7 +24,7 @@ func TestExportPortableSettingsReturnsOnlyTheAllowlist(t *testing.T) {
 	if got.Values["accountAutoSwitchThreshold"] != float64(77) {
 		t.Fatalf("threshold = %v", got.Values["accountAutoSwitchThreshold"])
 	}
-	for _, key := range []string{"commitMessageStyleCustom", "editor", "network", "claudeCustomEnv", "confirmDelete"} {
+	for _, key := range []string{"commitMessageStyleCustom", "editor", "network", "claudeCustomEnv", "backgroundGitFetch"} {
 		if _, ok := got.Values[key]; ok {
 			t.Errorf("exported %s", key)
 		}

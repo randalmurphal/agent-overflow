@@ -72,38 +72,11 @@ type Settings struct {
 	// CurrentSchemaVersion on any save via writeSparse.
 	SchemaVersion int `json:"$schemaVersion,omitempty"`
 
-	// NOTE: "theme" used to live here and is RETIRED (see
-	// retiredSettingsFieldNames and docs/architecture/theme-system.md §6.2). The
-	// light/dark mode is a property of the CLIENT MACHINE, not of a backend,
-	// so it moved to <configDir>/themes/appearance.json. The old value is
-	// CONSUMED ONCE at boot (initThemeDirectory reads it raw via
-	// RetiredString) and DROPPED by the next sparse write — a retired field
-	// is excluded from unknown-field preservation, so nothing republishes
-	// it. Boot ordering is what makes that safe, and it is load-bearing.
-	TimestampFormat string `json:"timestampFormat"`
-	// SansFont and MonoFont select the typefaces wired into the
-	// `--font-sans` and `--font-mono` CSS variables on the frontend.
-	// Each is one of {"geist", "hack-nerd", "system"}. "geist" is the
-	// eagerly-bundled default; "hack-nerd" lazy-loads a separate woff2
-	// chunk so users on the default never pay its bundle cost; "system"
-	// falls through to the OS fallback chain and adds zero weight.
-	SansFont         string   `json:"sansFont"`
-	MonoFont         string   `json:"monoFont"`
-	FontSize         int      `json:"fontSize"`
-	RecentWorkspaces []string `json:"recentWorkspaces"`
-	DiffWordWrap     bool     `json:"diffWordWrap"`
-	// CollapseDiffPreviews starts chat-timeline file-edit diff cards
-	// collapsed (header row only). It controls the default state, not
-	// capability: cards stay individually expandable either way.
-	CollapseDiffPreviews bool `json:"collapseDiffPreviews"`
-	StreamingEnabled     bool `json:"streamingEnabled"`
-	// LowPowerMode minimizes rendering work for GPU-constrained
-	// environments (weak machines, or a game/GPU-heavy app running
-	// alongside): scroll placement is instant instead of spring-gliding,
-	// streamed text reveals per wire chunk instead of animating, and the
-	// activity shimmer is suppressed. Display-only — content and timing
-	// are unaffected.
-	LowPowerMode bool `json:"lowPowerMode"`
+	// NOTE: "theme" and the 23 purely frontend UI preferences (fonts, fontSize,
+	// density, working indicator, confirmations, etc.) live in client storage
+	// (`client:preferences` blob + localStorage) and are listed in
+	// retiredSettingsFieldNames so old settings.json files drop them on the
+	// next sparse write after boot migration consumes them.
 	// BrowserEnabled exposes Agent Overflow's built-in browser MCP tools and
 	// companion pane to Claude and Codex sessions. BrowserPersistSiteData
 	// checkpoints encrypted cookies and local storage per workspace. Both
@@ -197,9 +170,6 @@ type Settings struct {
 	// neither uses memories nor is mined for them (OwnMemoryOff*).
 	// Spawn-only; a loaded thread keeps the memory mode it was loaded with.
 	CodexOwnMemoryOff string `json:"codexOwnMemoryOff"`
-	ConfirmArchive    bool   `json:"confirmArchive"`
-	ConfirmDelete     bool   `json:"confirmDelete"`
-	AutoPinNewThreads bool   `json:"autoPinNewThreads"`
 	ClaudeBinaryPath  string `json:"claudeBinaryPath"`
 	CodexBinaryPath   string `json:"codexBinaryPath"`
 	AgyBinaryPath     string `json:"agyBinaryPath"`
@@ -368,34 +338,11 @@ type Settings struct {
 	// prompt override off (docs/specs/prompt-tool-overrides.md).
 	ClaudeThinking ClaudeThinking `json:"claudeThinking"`
 
-	// DefaultThreadEnvMode seeds the workspace mode for new draft threads.
-	// Accepts "local" or "worktree"; unknown values fall back to "local"
-	// when settings are loaded.
-	DefaultThreadEnvMode string `json:"defaultThreadEnvMode"`
-
 	// WorktreeBranchPrefix is prepended to auto-generated temporary and
 	// semantic worktree branch names. It is intentionally flat (default
 	// "ao-") rather than namespace-like ("ao/") so generated branches
 	// read like normal feature branches.
 	WorktreeBranchPrefix string `json:"worktreeBranchPrefix"`
-
-	// PaneDensity controls the minimum workspace pane width before the pane
-	// host starts horizontal scrolling. One of {"compact", "comfortable",
-	// "spacious"}.
-	PaneDensity string `json:"paneDensity"`
-
-	// ActivityRunLiveDefault controls whether live/tail activity runs (tool calls,
-	// thinking, agent messages, notifications) open automatically while working.
-	// One of {"expanded", "collapsed"}. "expanded" (default) opens the live/tail
-	// run while working and auto-collapses it once scrolled off, while historical
-	// runs start collapsed. "collapsed" keeps every run collapsed by default,
-	// including live/streaming runs, until the user opens it.
-	ActivityRunLiveDefault string `json:"activityRunLiveDefault"`
-
-	// ActivityRunWindowRows is how many of a run's newest rows stay mounted.
-	// Sized to overfill the run's height cap so its tail always has content
-	// below the fold; older rows mount on demand behind an "N earlier" line.
-	ActivityRunWindowRows int `json:"activityRunWindowRows"`
 
 	// TextGenerationProvider selects which CLI drives non-chat text
 	// generation (commit messages today; PR bodies and thread titles
@@ -503,47 +450,6 @@ type Settings struct {
 	// app makes no background check. See app_git_background_fetch.go for
 	// the cadence.
 	BackgroundGitFetch bool `json:"backgroundGitFetch"`
-
-	// ProjectSortMode controls sidebar project ordering. One of
-	// {"lastActivity", "createdAt", "manual"}. Persisted here rather
-	// than in the webview's localStorage because localStorage is
-	// ephemeral on some platforms (WebKit2GTK / WSL2).
-	ProjectSortMode string `json:"projectSortMode"`
-
-	// UsagePeriod is the selected time period for the usage surfaces
-	// (sidebar usage footer + usage modal). One of {"day", "week",
-	// "month", "all"} — calendar periods, not rolling windows. Same
-	// persistence rationale as ProjectSortMode.
-	UsagePeriod string `json:"usagePeriod"`
-
-	// The composer's working-indicator knobs: rotating status labels and
-	// optional animated sprites, plus their curation lists. Wire JSON keys
-	// stay `spinner*` for persisted-file and older-release compatibility.
-	//
-	// WorkingLabelsEnabled turns rotating per-turn labels on. Default true,
-	// so it lives in DefaultSettings to preserve the default for absent keys.
-	WorkingLabelsEnabled bool `json:"spinnerVerbsEnabled"`
-
-	// WorkingAnimationsEnabled turns the animated sprite on. Opt-in (zero
-	// value false), so it stays out of DefaultSettings.
-	WorkingAnimationsEnabled bool `json:"spinnerAnimationsEnabled,omitempty"`
-
-	// WorkingCustomLabels are the user's own labels, added to the draw pool.
-	// Trimmed and deduped; bounds live in working_indicator.go.
-	WorkingCustomLabels []string `json:"spinnerCustomVerbs,omitempty"`
-
-	// WorkingBuiltinLabelsDisabled removes the built-in labels from the pool,
-	// leaving only WorkingCustomLabels.
-	WorkingBuiltinLabelsDisabled bool `json:"spinnerBuiltinVerbsDisabled,omitempty"`
-
-	// WorkingDisabledAnimations lists animation ids unchecked from the random
-	// pool. Exclusion lets new built-in or custom sprites join automatically.
-	WorkingDisabledAnimations []string `json:"spinnerDisabledAnimations,omitempty"`
-
-	// WorkingCompactionAnimation pins one sprite to auto-compaction: ""
-	// resolves to the frontend default, "none" falls back to the random pool,
-	// and any other valid id selects that sprite.
-	WorkingCompactionAnimation string `json:"spinnerCompactionAnimation,omitempty"`
 
 	// WorkflowPaused is the global workflow kill switch: while set, no
 	// workflow phase starts anywhere and in-flight turns finish. It is
@@ -705,14 +611,6 @@ type Settings struct {
 
 // DefaultSettings provides sane defaults for all settings fields.
 var DefaultSettings = Settings{
-	TimestampFormat:        "locale",
-	SansFont:               "geist",
-	MonoFont:               "geist",
-	FontSize:               13,
-	DiffWordWrap:           true,
-	CollapseDiffPreviews:   true,
-	StreamingEnabled:       true,
-	LowPowerMode:           false,
 	BrowserEnabled:         true,
 	BrowserPersistSiteData: true,
 	ThreadToolsEnabled:     true,
@@ -722,22 +620,13 @@ var DefaultSettings = Settings{
 	SubThreadLevels:        DefaultSubThreadLevels,
 	ClaudeOwnMemoryOff:     OwnMemoryOffWhereAgentOverflowMemory,
 	CodexOwnMemoryOff:      OwnMemoryOffWhereAgentOverflowMemory,
-	ConfirmArchive:         true,
-	ConfirmDelete:          true,
-	AutoPinNewThreads:      true,
 	ClaudeBinaryPath:       "claude",
 	CodexBinaryPath:        "codex",
 	AgyBinaryPath:          "agy",
 	ClaudeEnabled:          true,
 	CodexEnabled:           true,
 	AgyEnabled:             true,
-	DefaultThreadEnvMode:   "local",
 	WorktreeBranchPrefix:   "ao-",
-	PaneDensity:            "compact",
-	// Expanded opens the live activity run while working and auto-collapses
-	// it once scrolled off, while historical runs start collapsed.
-	ActivityRunLiveDefault: "expanded",
-	ActivityRunWindowRows:  DefaultActivityRunWindowRows,
 	// Not zero-valued: AO always exports a ceiling (claudesession.go), so
 	// an absent key has to read as the default rather than as "none".
 	ClaudeMaxCommandTimeoutHours: DefaultClaudeMaxCommandTimeoutHours,
@@ -774,14 +663,7 @@ var DefaultSettings = Settings{
 	// behind-count, and the cost is one `git fetch` per repository per
 	// five minutes. Users who can't afford that turn it off.
 	BackgroundGitFetch: true,
-	ProjectSortMode:    "lastActivity",
-	UsagePeriod:        "month",
 	WorkflowPaused:     false,
-	// Rotating working labels default on, so an absent key reads true.
-	// WorkingAnimationsEnabled is opt-in (false) and WorkingCompactionAnimation
-	// defaults to "" ("never chosen", resolved by the frontend), so both stay
-	// at their zero values.
-	WorkingLabelsEnabled: true,
 	// The screen axis of "keep awake" defaults ON so the phrase means what
 	// a user expects when they flip the master switch; the master switch
 	// itself (KeepAwakeEnabled) is the zero value and deliberately NOT
@@ -1140,82 +1022,6 @@ func (s *Service) SetWorkflowPaused(paused bool) (Settings, error) {
 	})
 }
 
-// AddRecentWorkspace pushes a workspace path to the front of the BACKEND's
-// own recent list, deduplicating and capping at 10 entries. The list is
-// device tier, so an RPC-driven caller should reach it through
-// `For(bucket, class).AddRecentWorkspace` instead: this spelling is the one
-// for a call with no connection behind it.
-func (s *Service) AddRecentWorkspace(path string) {
-	s.addRecentWorkspace("", DeviceDesktop, path)
-}
-
-func recentWorkspacesAlreadyHead(recent []string, path string) bool {
-	if len(recent) == 0 || len(recent) > 10 || recent[0] != path {
-		return false
-	}
-	for i := 1; i < len(recent); i++ {
-		if recent[i] == path {
-			return false
-		}
-		for j := 1; j < i; j++ {
-			if recent[j] == recent[i] {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func (s *Service) addRecentWorkspace(bucket string, class DeviceClass, path string) {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return
-	}
-
-	// Fast no-op check under s.mu.RLock so concurrent AddRecentWorkspace calls
-	// cannot race a pre-commit UI state read against an active s.mutate write.
-	// Matches TestAddRecentWorkspaceAnnouncesOnceThenStaysSilent.
-	s.mu.RLock()
-	alreadyHead := false
-	deviceScope := bucket
-	if deviceScope == "" {
-		deviceScope = s.backendBucket
-	}
-	if s.store != nil && deviceScope != "" {
-		if rows, err := s.store.GetUIState(deviceScope); err == nil {
-			if raw, ok := rows["recentWorkspaces"]; ok {
-				var recent []string
-				if json.Unmarshal([]byte(raw), &recent) == nil && recentWorkspacesAlreadyHead(recent, path) {
-					alreadyHead = true
-				}
-			}
-		}
-	}
-	s.mu.RUnlock()
-	if alreadyHead {
-		return
-	}
-
-	if _, err := s.mutate(bucket, class, func(current Settings) (Settings, error) {
-		// Build new list: path first, then existing entries minus duplicates.
-		seen := map[string]bool{path: true}
-		recent := []string{path}
-		for _, ws := range current.RecentWorkspaces {
-			if !seen[ws] {
-				seen[ws] = true
-				recent = append(recent, ws)
-			}
-		}
-		if len(recent) > 10 {
-			recent = recent[:10]
-		}
-		current.RecentWorkspaces = recent
-		return current, nil
-	}); err != nil {
-		log.Printf("settings: persist recent workspace: %v", err)
-	}
-}
-
 // loadFromFile reads the settings file and merges over defaults.
 // Returns DefaultSettings if the file is missing or malformed. Must be called
 // with s.mu held (either read or write). Captures any unknown top-level keys
@@ -1396,6 +1202,34 @@ func retiredSettingsFieldNames() map[string]struct{} {
 		// so retiring it keeps upgrading installs and older paired computers on
 		// their expected defaults.
 		"activityRunDefault": {},
+		// Moved to the frontend-owned client-preferences document
+		// (GetClientPreferences / SetClientPreferences) or dropped (recentWorkspaces).
+		// Boot migration folds any existing settings.json values into each screen's
+		// client:preferences blob before the next sparse write drops these keys.
+		"timestampFormat":             {},
+		"sansFont":                    {},
+		"monoFont":                    {},
+		"fontSize":                    {},
+		"diffWordWrap":                {},
+		"collapseDiffPreviews":        {},
+		"streamingEnabled":            {},
+		"lowPowerMode":                {},
+		"paneDensity":                 {},
+		"activityRunLiveDefault":      {},
+		"activityRunWindowRows":       {},
+		"usagePeriod":                 {},
+		"spinnerVerbsEnabled":         {},
+		"spinnerAnimationsEnabled":    {},
+		"spinnerCustomVerbs":          {},
+		"spinnerBuiltinVerbsDisabled": {},
+		"spinnerDisabledAnimations":   {},
+		"spinnerCompactionAnimation":  {},
+		"confirmArchive":              {},
+		"confirmDelete":               {},
+		"autoPinNewThreads":           {},
+		"defaultThreadEnvMode":        {},
+		"projectSortMode":             {},
+		"recentWorkspaces":            {},
 	}
 }
 
@@ -1561,7 +1395,6 @@ func applyPatch(base Settings, patch map[string]any) (Settings, error) {
 // callers can append without aliasing package-level defaults.
 func copyDefaults() Settings {
 	d := DefaultSettings
-	d.RecentWorkspaces = nil
 	// The seeds are cloned so an edit made in place never reaches them.
 	d.AgentProfiles = slices.Clone(DefaultSettings.AgentProfiles)
 	d.AgentNotes = slices.Clone(DefaultSettings.AgentNotes)

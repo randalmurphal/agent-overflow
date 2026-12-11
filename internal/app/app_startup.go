@@ -518,8 +518,10 @@ func (a *App) initStores(ctx context.Context) (string, *store.Store, error) {
 	// pre-migration snapshot, and writes no settings file — which is what
 	// keeps it clear of bootAssetLibraries' one-shot read of the retired
 	// `theme` key further down the boot.
-	a.settings.AttachTierStore(st, "client:"+EnsureClientIDIn(dbDir))
+	backendBucket := "client:" + EnsureClientIDIn(dbDir)
+	a.settings.AttachTierStore(st, backendBucket)
 	a.settingsAttached.Store(true)
+	migrateClientPreferencesFromLegacy(dbDir, st, backendBucket)
 	// Assistants turned off stay paused from the first read on: their loops
 	// are not recovered and nothing of theirs starts.
 	a.initAssistantsPause(st)

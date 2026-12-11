@@ -4,11 +4,15 @@ import (
 	"context"
 	"errors"
 	"log"
+	"os"
+	"path/filepath"
+	"sync"
 	"time"
 
 	"agent-overflow/internal/appidentity"
 	"agent-overflow/internal/appupdate"
 	"agent-overflow/internal/assetwatch"
+	"agent-overflow/internal/atomicfile"
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/eventchan"
@@ -18,6 +22,7 @@ import (
 	"agent-overflow/internal/highlightapp"
 	"agent-overflow/internal/keybindings"
 	"agent-overflow/internal/secret"
+	"agent-overflow/internal/settings"
 	"agent-overflow/internal/soundlib"
 	"agent-overflow/internal/sshsetup"
 	"agent-overflow/internal/theme"
@@ -54,7 +59,8 @@ type service struct {
 	soundWatch         *assetwatch.SoundWatcher
 	// jobs joins the attachment settlements; close stops it before it
 	// cancels ctx, so a job either starts before close or is refused.
-	jobs workgroup.Group
+	jobs    workgroup.Group
+	prefsMu sync.Mutex
 }
 
 func newService(ctx context.Context, cancel context.CancelFunc, cfg Config, computers *attachedbackends.Manager, bus *transport.EventBus) (*service, error) {
@@ -299,7 +305,47 @@ func (s *service) RequestWebviewMemoryTrim(_ bool) (string, error) { return "uns
 
 // No backend layout exists to migrate. Subsequent layout writes stay in this
 // frontend's storage, just as they do in the ordinary desktop and phone.
-func (s *service) GetUIState() map[string]string       { return map[string]string{} }
+func (s *service) GetUIState() map[string]string { return map[string]string{} }
+
+func (s *service) clientPreferencesPath() string {
+	return filepath.Join(s.cfg.ConfigDir, "client-preferences.json")
+}
+
+// GetClientPreferences returns the local frontend's persisted UI preferences
+// JSON object, or "" when none has been written yet.
+func (s *service) GetClientPreferences() (string, error) {
+	if s.cfg.ConfigDir == "" {
+		return "", nil
+	}
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
+	data, err := os.ReadFile(s.clientPreferencesPath())
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", nil
+		}
+		return "", err
+	}
+	return string(data), nil
+}
+
+// SetClientPreferences atomically persists the local frontend's validated UI
+// preferences JSON object into ConfigDir so preferences survive webview port
+// changes in standalone frontend mode too.
+func (s *service) SetClientPreferences(raw string) error {
+	if err := settings.ValidateClientPreferencesJSON(raw); err != nil {
+		return err
+	}
+	if s.cfg.ConfigDir == "" {
+		return errors.New("client preferences: config dir unavailable")
+	}
+	s.prefsMu.Lock()
+	defer s.prefsMu.Unlock()
+	if err := os.MkdirAll(s.cfg.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	return atomicfile.Write(s.clientPreferencesPath(), []byte(raw))
+}
 func (s *service) GetThemeFiles() (theme.Files, error) { return s.theme.Files(), nil }
 func (s *service) SetAppearance(value theme.Appearance) error {
 	s.themeWatch.Suppress(s.theme.AppearancePath())
