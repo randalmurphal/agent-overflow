@@ -171,6 +171,15 @@ per-token root style writes. Theme architecture is documented in
   band in `scripts/eagerBudget.json` (`scripts/eagerBudget.ts`).
 - Key global CSS selectors on a class, id, element, or attribute. Avoid
   featureless selector compounds that broaden style invalidation.
+- Keep WebKit style and animation caches bounded: start Web Animations through
+  `utils/releaseAnimation.ts#animateAndRelease` rather than direct
+  `el.animate()`, apply same-document `mask-image: url(#...)` through shared
+  stylesheet classes (`utils/maskSprite.ts` or the `@lucide/svelte` patch)
+  rather than inline styles, and avoid `style:` directives and inline CSS
+  custom properties (`--*`) on hot pane, timeline, and virtualizer surfaces in
+  favor of static classes, single `style="..."` attributes, or bounded shared
+  stylesheets (`utils/composerHeightClass.ts`). `src/lib/architecture.test.ts`
+  enforces all four rules.
 - Random identifiers come from `utils/randomId.ts`; plain HTTP remote clients
   cannot rely on `crypto.randomUUID`.
 - Build sends with `utils/sendOptions.ts#buildSendOptions` so retries retain one

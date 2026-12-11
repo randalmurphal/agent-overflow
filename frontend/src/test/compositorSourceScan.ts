@@ -297,3 +297,290 @@ export function findInlineMaskImageFindings(source: string): CompositorSourceFin
   }
   return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
 }
+
+function blankMatches(source: string, pattern: RegExp): string {
+  return source.replace(pattern, (block) => block.replace(/[^\r\n]/g, ' '));
+}
+
+function normalizedLine(lines: readonly string[], line: number): string {
+  return (lines[line - 1] ?? '').trim().replace(/\s+/g, ' ');
+}
+
+/**
+ * Scan a TypeScript/JavaScript slice for direct `.animate(` (or `?.animate(` /
+ * `.animate?.(`) calls using the TypeScript scanner so comments, strings,
+ * regexes, and template text are ignored while `${...}` expressions are scanned.
+ */
+function scanTsSliceForDirectAnimateCalls(
+  code: string,
+  baseOffset: number,
+  fullSource: string,
+  lines: readonly string[],
+  findings: CompositorSourceFinding[],
+): void {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    code,
+  );
+  const substitutions: number[] = [];
+  let depth = 0;
+  let previous: ts.SyntaxKind = ts.SyntaxKind.Unknown;
+  let animateOffset: number | null = null;
+  let afterAnimateDot = false;
+
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    if (
+      (token === ts.SyntaxKind.SlashToken || token === ts.SyntaxKind.SlashEqualsToken)
+      && !ENDS_OPERAND.has(previous)
+    ) {
+      token = scanner.reScanSlashToken();
+    }
+
+    if (animateOffset !== null) {
+      if (token === ts.SyntaxKind.OpenParenToken) {
+        const line = lineNumberAt(fullSource, animateOffset);
+        findings.push({
+          kind: 'direct .animate() call',
+          line,
+          source: normalizedLine(lines, line),
+        });
+        animateOffset = null;
+        afterAnimateDot = false;
+      } else if (!afterAnimateDot && token === ts.SyntaxKind.QuestionDotToken) {
+        afterAnimateDot = true;
+      } else {
+        animateOffset = null;
+        afterAnimateDot = false;
+      }
+    }
+
+    if (
+      (previous === ts.SyntaxKind.DotToken || previous === ts.SyntaxKind.QuestionDotToken)
+      && token === ts.SyntaxKind.Identifier
+      && scanner.getTokenValue() === 'animate'
+    ) {
+      animateOffset = baseOffset + scanner.getTokenStart();
+      afterAnimateDot = false;
+    }
+
+    previous = token;
+    if (token === ts.SyntaxKind.TemplateHead) {
+      substitutions.push(depth);
+    } else if (token === ts.SyntaxKind.OpenBraceToken) {
+      depth += 1;
+    } else if (token === ts.SyntaxKind.CloseBraceToken) {
+      if (substitutions.at(-1) === depth) {
+        if (scanner.reScanTemplateToken(false) === ts.SyntaxKind.TemplateTail) substitutions.pop();
+      } else {
+        depth -= 1;
+      }
+    }
+  }
+}
+
+/**
+ * Advance from an opening `{` at `openIndex` in Svelte markup to the matching
+ * `}`, skipping quoted strings, template literals, and JS comments inside.
+ */
+function findMatchingBrace(source: string, openIndex: number): number {
+  let depth = 1;
+  let i = openIndex + 1;
+  while (i < source.length && depth > 0) {
+    const ch = source[i];
+    if (ch === '\'' || ch === '"') {
+      const quote = ch;
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === quote) {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '`') {
+      i += 1;
+      while (i < source.length) {
+        if (source[i] === '\\') {
+          i += 2;
+          continue;
+        }
+        if (source[i] === '$' && source[i + 1] === '{') {
+          const endExpr = findMatchingBrace(source, i + 1);
+          i = endExpr + 1;
+          continue;
+        }
+        if (source[i] === '`') {
+          i += 1;
+          break;
+        }
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '/') {
+      const nl = source.indexOf('\n', i + 2);
+      i = nl === -1 ? source.length : nl + 1;
+      continue;
+    }
+    if (ch === '/' && source[i + 1] === '*') {
+      const end = source.indexOf('*/', i + 2);
+      i = end === -1 ? source.length : end + 2;
+      continue;
+    }
+    if (ch === '{') depth += 1;
+    else if (ch === '}') depth -= 1;
+    if (depth === 0) return i;
+    i += 1;
+  }
+  return source.length - 1;
+}
+
+/**
+ * Finds direct Web Animations `.animate(...)` calls in TypeScript or Svelte
+ * source, ignoring comments, string/template/regex literals, HTML text, and
+ * `<style>` blocks.
+ */
+export function findDirectAnimateCalls(
+  source: string,
+  options: { svelte?: boolean } = {},
+): CompositorSourceFinding[] {
+  if (!source.includes('animate')) return [];
+  const lines = source.split(/\r?\n/);
+  const findings: CompositorSourceFinding[] = [];
+
+  if (!options.svelte) {
+    scanTsSliceForDirectAnimateCalls(source, 0, source, lines, findings);
+    return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
+  }
+
+  let stripped = blankMatches(source, /<!--[\s\S]*?-->/g);
+  stripped = blankMatches(stripped, /<style\b[^>]*>[\s\S]*?<\/style>/gi);
+
+  // Scan every `<script>` block as TypeScript.
+  for (const match of stripped.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
+    const openTagEnd = match[0].indexOf('>') + 1;
+    const bodyStart = match.index + openTagEnd;
+    scanTsSliceForDirectAnimateCalls(match[1], bodyStart, source, lines, findings);
+  }
+
+  // Scan every `{...}` mustache expression in the remaining markup.
+  const markup = blankMatches(stripped, /<script\b[^>]*>[\s\S]*?<\/script>/gi);
+  for (let i = 0; i < markup.length; i += 1) {
+    if (markup[i] !== '{') continue;
+    const close = findMatchingBrace(markup, i);
+    scanTsSliceForDirectAnimateCalls(markup.slice(i + 1, close), i + 1, source, lines, findings);
+    i = close;
+  }
+
+  return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
+}
+
+const INLINE_CUSTOM_PROP_DECL = /(?:^|[;\s{"'`])(--[a-zA-Z0-9_-]+)\s*:/g;
+const SVELTE_CUSTOM_PROP_DIRECTIVE = /(?:^|(?<=[\s<]))style:--[a-zA-Z0-9_-]+(?:\|[a-zA-Z0-9_-]+)*(?=\s*(?:=|[\s/>]))/g;
+const SET_CUSTOM_PROP_CALL = /\.setProperty\(\s*['"`]--[a-zA-Z0-9_-]+/g;
+const INLINE_STYLE_ATTR_START = /(?<![\w:-])style\s*=\s*/g;
+
+/**
+ * Finds inline CSS custom-property (`--*`) writes on elements:
+ * - Svelte `style:--name` directives
+ * - inline `style="...--name:..."` or `style={...--name:...}` attributes
+ * - imperative `.setProperty('--name', ...)` calls
+ *
+ * Ignores comments, `<style>` blocks, and reads such as `var(--name)`.
+ */
+export function findInlineCustomPropertyFindings(source: string): CompositorSourceFinding[] {
+  if (!source.includes('--')) return [];
+  const withoutStyleBlocks = blankMatches(source, /<style\b[^>]*>[\s\S]*?<\/style>/gi);
+  const searchable = withoutComments(withoutStyleBlocks);
+  const lines = source.split(/\r?\n/);
+  const findings: CompositorSourceFinding[] = [];
+
+  for (const match of searchable.matchAll(SVELTE_CUSTOM_PROP_DIRECTIVE)) {
+    const line = lineNumberAt(source, match.index);
+    findings.push({
+      kind: 'Svelte custom-property style directive',
+      line,
+      source: normalizedLine(lines, line),
+    });
+  }
+
+  for (const match of searchable.matchAll(SET_CUSTOM_PROP_CALL)) {
+    const line = lineNumberAt(source, match.index);
+    findings.push({
+      kind: 'DOM custom-property setProperty',
+      line,
+      source: normalizedLine(lines, line),
+    });
+  }
+
+  for (const match of searchable.matchAll(INLINE_STYLE_ATTR_START)) {
+    const valueStart = match.index + match[0].length;
+    const opener = searchable[valueStart];
+    let valueEnd = valueStart;
+    if (opener === '"' || opener === '\'') {
+      let i = valueStart + 1;
+      while (i < searchable.length) {
+        if (searchable[i] === '{') {
+          i = findMatchingBrace(searchable, i) + 1;
+          continue;
+        }
+        if (searchable[i] === opener) {
+          valueEnd = i + 1;
+          break;
+        }
+        i += 1;
+      }
+    } else if (opener === '{') {
+      valueEnd = findMatchingBrace(searchable, valueStart) + 1;
+    } else {
+      continue;
+    }
+
+    const attrValue = searchable.slice(valueStart, valueEnd);
+    for (const decl of attrValue.matchAll(INLINE_CUSTOM_PROP_DECL)) {
+      const offset = valueStart + decl.index + decl[0].indexOf(decl[1]);
+      const line = lineNumberAt(source, offset);
+      findings.push({
+        kind: 'inline style attribute custom property',
+        line,
+        source: normalizedLine(lines, line),
+      });
+    }
+  }
+
+  return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
+}
+
+const SVELTE_STYLE_DIRECTIVE = /(?:^|(?<=[\s<]))style:(?:--)?[a-zA-Z_-][a-zA-Z0-9_-]*(?:\|[a-zA-Z0-9_-]+)*(?=\s*(?:=|[\s/>]))/g;
+
+/**
+ * Finds Svelte `style:<prop>` directives in component markup, ignoring
+ * `<script>`, `<style>`, and HTML comments.
+ */
+export function findStyleDirectiveFindings(source: string): CompositorSourceFinding[] {
+  if (!source.includes('style:')) return [];
+  let markup = blankMatches(source, /<!--[\s\S]*?-->/g);
+  markup = blankMatches(markup, /<script\b[^>]*>[\s\S]*?<\/script>/gi);
+  markup = blankMatches(markup, /<style\b[^>]*>[\s\S]*?<\/style>/gi);
+  const lines = source.split(/\r?\n/);
+  const findings: CompositorSourceFinding[] = [];
+
+  for (const match of markup.matchAll(SVELTE_STYLE_DIRECTIVE)) {
+    const line = lineNumberAt(source, match.index);
+    findings.push({
+      kind: 'Svelte style directive',
+      line,
+      source: normalizedLine(lines, line),
+    });
+  }
+
+  return findings.sort((a, b) => a.line - b.line || a.kind.localeCompare(b.kind));
+}
