@@ -11,7 +11,7 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import { UsageQuery } from '../../stores/bindings';
   import { createUsageStats, type UsageStats } from '../../stores/usageQuery.svelte';
-  import { formatResetCountdown, formatTokens } from '../../utils/format';
+  import { formatCountdownSpan, formatTokens } from '../../utils/format';
   import { compositeKey } from '../../utils/compositeKey';
   import { displayUsageModelLabel } from '../../utils/modelLabels';
   import { formatUsageCostOrNull } from '../../utils/usageDisplay';
@@ -51,7 +51,7 @@
 
   let triggerEl: HTMLButtonElement | undefined = $state(undefined);
   let open = $state(false);
-  let countdownGeneration = $state(0);
+  let openedAtMs = $state(0);
 
   // Both queries subscribe to reported usage while mounted. The chip's own
   // lifetime query stays null (no fetch) while a host supplies `stats`.
@@ -77,7 +77,7 @@
 
   function togglePopover(): void {
     open = !open;
-    if (open) countdownGeneration += 1;
+    if (open) openedAtMs = Date.now();
   }
 
   function closePopover(): void {
@@ -136,7 +136,7 @@
 
   let railLimitSections = $derived.by(() => {
     if (!showPopoverMeters || !open || !railMeterTarget) return [];
-    void countdownGeneration;
+    const nowMs = openedAtMs;
     return railMeterTarget.limitWindows.map((windowMins) => {
       const group = getProviderRateLimitsForWindow(
         railMeterTarget.providerID ?? undefined,
@@ -156,13 +156,14 @@
         title: `${base} ${group.limits.length > 1 ? 'limits' : 'limit'}`,
         entries: group.limits.map((limit) => {
           const pct = clampPercent(limit.usedPercent);
+          const span = formatCountdownSpan(limit.resetsAt * 1000, nowMs);
           return {
             key: compositeKey(limit.limitId, limit.windowMins),
             name: group.limits.length > 1 ? rateLimitDisplayName(limit) : `${base} limit`,
             percentage: pct,
             displayPct: Math.round(pct),
             fillClass: meterFillClass(pct),
-            countdown: formatResetCountdown(limit.resetsAt),
+            countdown: span && span !== 'now' ? `Resets in ${span}` : '',
           };
         }),
       };

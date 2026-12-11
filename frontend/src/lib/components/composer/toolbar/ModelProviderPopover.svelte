@@ -98,7 +98,7 @@
     onClose,
   }: Props = $props();
 
-  let effortFocused = $state(false);
+  let effortFocused = $derived(focusSection === 'effort');
   let favorites = $derived(peekChatBarFavorites());
   let favoritesError = $derived(peekChatBarFavoritesError());
 
@@ -107,10 +107,6 @@
   let headerChordHint = $derived(
     [modelChordHint, effortChordHint].filter(Boolean).join(' / '),
   );
-
-  $effect(() => {
-    effortFocused = focusSection === 'effort';
-  });
 
   $effect(() => {
     if (activeProvider) void ensureModels(activeProvider);
