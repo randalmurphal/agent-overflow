@@ -81,6 +81,7 @@ describe('subagentEffortLabel', () => {
   it('shows the effort Codex reported as is', () => {
     expect(subagentEffortLabel('codex', 'xhigh', haiku)).toBe('xHigh');
     expect(subagentEffortLabel('codex', 'ultra', undefined)).toBe('Ultra');
+    expect(subagentEffortLabel('codex', 'persistent', undefined)).toBe('Persistent');
   });
 
   it('shows nothing when no effort is known', () => {

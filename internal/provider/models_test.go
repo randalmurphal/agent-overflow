@@ -292,6 +292,31 @@ func TestModelInfoReasoningEffortHelpersIgnoreUnknownLiveSlugs(t *testing.T) {
 	}
 }
 
+// A Codex model that advertises the persistent tier keeps it: the tier is
+// in the persisted enum, Codex's set and the label table, and stays outside
+// every other provider's set.
+func TestALiveCodexModelKeepsThePersistentTier(t *testing.T) {
+	model := ModelInfo{Provider: string(Codex), ReasoningEfforts: []ReasoningEffortOption{
+		NewReasoningEffortOption("ultra", true),
+		NewReasoningEffortOption("persistent", false),
+	}}
+	if !ModelInfoSupportsReasoningEffort(model, "persistent") {
+		t.Fatal("a live Codex model advertising persistent does not support it")
+	}
+	if got := CoerceReasoningEffortForModelInfo(model, EffortPersistent); got != EffortPersistent {
+		t.Fatalf("CoerceReasoningEffortForModelInfo(persistent) = %q", got)
+	}
+	if got := model.ReasoningEfforts[1].Label; got != "Persistent" {
+		t.Errorf("persistent label = %q, want Persistent", got)
+	}
+	for _, kind := range AllProviders() {
+		want := kind == Codex
+		if got := slices.Contains(ReasoningEffortsForProvider(string(kind)), EffortPersistent); got != want {
+			t.Errorf("%s accepts persistent = %v, want %v", kind, got, want)
+		}
+	}
+}
+
 func TestNormalizeModelSlugFoldsSpellingsNotAliases(t *testing.T) {
 	tests := []struct{ provider, input, want string }{
 		{"claude", "claude-fable-5", "claude-fable-5"},

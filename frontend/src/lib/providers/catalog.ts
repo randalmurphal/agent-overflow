@@ -282,6 +282,7 @@ export const PROVIDER_DEFINITIONS: Record<ProviderID, ProviderDefinition> = {
       { value: 'xhigh', label: 'xHigh' },
       { value: 'max', label: 'Max' },
       { value: 'ultra', label: 'Ultra' },
+      { value: 'persistent', label: 'Persistent' },
     ],
     contextLabels: {
       standard: '272k',

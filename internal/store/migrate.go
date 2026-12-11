@@ -1799,6 +1799,7 @@ CREATE INDEX idx_import_history_items_joined_send_ids
 	{Version: deviceStepUpKeyMigrationVersion, Name: "device_step_up_key", SQL: deviceStepUpKeyV182SQL},
 	{Version: workflowRemotePlacementMigrationVersion, Name: "workflow_remote_placement", SQL: workflowRemotePlacementV183SQL, Rebuild: true},
 	{Version: redundantSchemaDropMigrationVersion, Name: "drop_redundant_schema", SQL: redundantSchemaDropV184SQL},
+	{Version: persistentEffortMigrationVersion, Name: "persistent_reasoning_effort", Fix: widenReasoningEffortChecks},
 }
 
 // MigrationStep describes one pending migration as it begins, or a

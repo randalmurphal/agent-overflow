@@ -2,7 +2,8 @@
 // (agentProfileProblem, agentNoteProblem and the list bounds) so the page
 // never sends an edit the strict update path refuses.
 
-import type { AgentNote, AgentProfile } from '../../types/settings';
+import { getProviderDefinition, providerLabel } from '../../providers/catalog';
+import type { AgentNote, AgentProfile, ReasoningEffort } from '../../types/settings';
 
 export const MAX_AGENT_PROFILES = 24;
 export const MAX_PROFILE_NAME_CHARS = 32;
@@ -13,6 +14,35 @@ export const MAX_AGENT_NOTES = 8;
 export const MAX_AGENT_NOTE_CHARS = 800;
 
 const PROFILE_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u;
+
+const ALL_EFFORTS: readonly ReasoningEffort[] = [
+  'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent',
+];
+
+/**
+ * The efforts a profile may name: its provider's own, or every effort when
+ * it inherits the provider, for the spawn to check against the model.
+ */
+export function profileEfforts(provider: AgentProfile['provider']): readonly ReasoningEffort[] {
+  return getProviderDefinition(provider)?.textGenerationEffortOptions.map((option) => option.value) ?? ALL_EFFORTS;
+}
+
+/**
+ * The effort picker's rows for a profile: its provider's efforts, and the
+ * effort it names when that is not one of them, so the picker shows the
+ * value the problem line names rather than a blank.
+ */
+export function profileEffortChoices(profile: AgentProfile): readonly ReasoningEffort[] {
+  const efforts = profileEfforts(profile.provider);
+  return profile.effort === '' || efforts.includes(profile.effort) ? efforts : [...efforts, profile.effort];
+}
+
+/** A provider change, with the effort cleared to inherit when the new provider does not take it. */
+export function providerChange(profile: AgentProfile, provider: AgentProfile['provider']): Partial<AgentProfile> {
+  return profile.effort === '' || profileEfforts(provider).includes(profile.effort)
+    ? { provider }
+    : { provider, effort: '' };
+}
 
 function chars(value: string): number {
   return [...value].length;
@@ -65,6 +95,9 @@ function profileProblem(profile: AgentProfile, seen: ReadonlySet<string>): strin
   }
   if (profile.model !== '' && profile.provider === '') {
     return 'A model needs the provider that runs it.';
+  }
+  if (profile.effort !== '' && !profileEfforts(profile.provider).includes(profile.effort)) {
+    return `${providerLabel(profile.provider)} does not take effort ${profile.effort}.`;
   }
   if (new TextEncoder().encode(profile.instructions).length > MAX_PROFILE_INSTRUCTIONS_BYTES) {
     return `Instructions are at most ${MAX_PROFILE_INSTRUCTIONS_BYTES} bytes.`;

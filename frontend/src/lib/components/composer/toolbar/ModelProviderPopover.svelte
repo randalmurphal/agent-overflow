@@ -5,6 +5,7 @@
   import type {
     ContextWindowOption,
     ModelInfo,
+    ReasoningEffort,
     ReasoningEffortOption,
   } from '../../../types/settings';
   import type { ChatBarFavorite } from '../../../stores/bindings';
@@ -51,7 +52,7 @@
   import type { PopoverCloseReason } from '../../../utils/popoverOwnership';
   import { chordHintForCommand } from '../../../stores/keybindings.svelte';
 
-  export type Effort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+  export type Effort = ReasoningEffort;
   export type ModelFocusSection = 'model' | 'effort' | 'fast';
 
   interface Props {

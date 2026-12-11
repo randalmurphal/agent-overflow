@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"log"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"agent-overflow/internal/provider"
 )
 
 // The agent roster: the profiles an agent spawns a sub-thread by, the notes
@@ -16,9 +19,9 @@ import (
 // through the app and resolves each profile against the catalog of the
 // computer a spawn targets; nothing here knows what a computer offers.
 //
-// Provider ids, efforts and runtime modes are restated here, as the
-// text-generation efforts are, because this package stays free of
-// internal/provider; internal/app's tests pin them to the provider sets.
+// Efforts and runtime modes are internal/provider's canonical sets. Provider
+// ids are restated: a profile names one of the providers a spawn can start,
+// not every provider kind.
 
 // AgentProfile is one agent the person set up for spawning. Every setting
 // but Name and UseFor is optional: empty inherits the spawner's.
@@ -78,14 +81,10 @@ const (
 )
 
 var (
-	agentProfileProviders = map[string]struct{}{"": {}, "claude": {}, "codex": {}, "agy": {}}
-	agentProfileEfforts   = map[string]struct{}{
-		"": {}, "none": {}, "minimal": {}, "low": {}, "medium": {}, "high": {}, "xhigh": {}, "max": {}, "ultra": {},
-	}
-	agentProfileRuntimeModes = map[string]struct{}{
-		"": {}, "read-only": {}, "approval-required": {}, "auto-accept-edits": {}, "auto": {}, "full-access": {},
-	}
-	agentNoteWhens = map[string]struct{}{
+	agentProfileProviders    = map[string]struct{}{"": {}, "claude": {}, "codex": {}, "agy": {}}
+	agentProfileEfforts      = withEmpty(provider.AllReasoningEfforts)
+	agentProfileRuntimeModes = withEmpty(provider.AllRuntimeModes)
+	agentNoteWhens           = map[string]struct{}{
 		AgentNoteAlways: {}, AgentNoteBothProviders: {}, AgentNoteOneProvider: {},
 	}
 	// agentProfileName is a word or a few: letters, digits, spaces, dots,
@@ -94,11 +93,20 @@ var (
 )
 
 // AgentProfileProviders, AgentProfileEfforts and AgentProfileRuntimeModes
-// list the non-empty values a profile may name, for the tests that pin them
-// to internal/provider.
+// list the non-empty values a profile may name.
 func AgentProfileProviders() []string    { return sortedNonEmpty(agentProfileProviders) }
 func AgentProfileEfforts() []string      { return sortedNonEmpty(agentProfileEfforts) }
 func AgentProfileRuntimeModes() []string { return sortedNonEmpty(agentProfileRuntimeModes) }
+
+// withEmpty is the set of values, plus "" for inherit.
+func withEmpty[T ~string](values []T) map[string]struct{} {
+	out := make(map[string]struct{}, len(values)+1)
+	out[""] = struct{}{}
+	for _, value := range values {
+		out[string(value)] = struct{}{}
+	}
+	return out
+}
 
 func sortedNonEmpty(values map[string]struct{}) []string {
 	out := make([]string, 0, len(values))
@@ -230,7 +238,8 @@ func validateAgentRoster(current *Settings) error {
 }
 
 // sanitizeAgentRoster is the lenient load path: whatever validation would
-// refuse is dropped, and logged.
+// refuse is dropped, and logged. An effort the profile's provider does not
+// take is cleared rather than dropping the profile.
 func sanitizeAgentRoster(current *Settings) {
 	if current.SubThreadLevels < MinSubThreadLevels || current.SubThreadLevels > MaxSubThreadLevels {
 		log.Printf("settings: subThreadLevels %d outside %d to %d, using %d", current.SubThreadLevels, MinSubThreadLevels, MaxSubThreadLevels, DefaultSubThreadLevels)
@@ -243,6 +252,14 @@ func sanitizeAgentRoster(current *Settings) {
 		seen := make(map[string]bool, len(current.AgentProfiles))
 		for index, profile := range current.AgentProfiles {
 			profile = trimAgentProfile(profile)
+			// A profile saved before the provider's own effort set was
+			// checked may name an effort its provider does not take: the
+			// effort is cleared to inherit, and the profile kept.
+			if inSet(agentProfileEfforts, profile.Effort) && inSet(agentProfileProviders, profile.Provider) &&
+				!providerTakesEffort(profile.Provider, profile.Effort) {
+				log.Printf("settings: agentProfiles[%d] %q: %s does not take effort %q, inheriting instead", index, profile.Name, profile.Provider, profile.Effort)
+				profile.Effort = ""
+			}
 			problem := agentProfileProblem(profile)
 			if problem == "" && seen[strings.ToLower(profile.Name)] {
 				problem = "repeats a name"
@@ -310,12 +327,35 @@ func agentProfileProblem(profile AgentProfile) string {
 		return fmt.Sprintf("%q names a model, so it needs the provider that runs it", profile.Name)
 	case !inSet(agentProfileEfforts, profile.Effort):
 		return fmt.Sprintf("%q effort must be one of %s, or empty to inherit", profile.Name, strings.Join(AgentProfileEfforts(), ", "))
+	case !providerTakesEffort(profile.Provider, profile.Effort):
+		return fmt.Sprintf("%q effort must be one %s takes (%s), or empty to inherit",
+			profile.Name, profile.Provider, strings.Join(providerEfforts(profile.Provider), ", "))
 	case !inSet(agentProfileRuntimeModes, profile.RuntimeMode):
 		return fmt.Sprintf("%q runtime mode must be one of %s, or empty to inherit", profile.Name, strings.Join(AgentProfileRuntimeModes(), ", "))
 	case len(profile.Instructions) > MaxAgentProfileInstructionsBytes:
 		return fmt.Sprintf("%q instructions must be at most %d bytes", profile.Name, MaxAgentProfileInstructionsBytes)
 	}
 	return ""
+}
+
+// providerTakesEffort reports whether a profile on providerName may name
+// effort: any known effort when the provider is inherited, else one of the
+// provider's own. A profile whose provider does not take its effort could
+// never be spawned.
+func providerTakesEffort(providerName, effort string) bool {
+	if providerName == "" || effort == "" {
+		return true
+	}
+	return slices.Contains(providerEfforts(providerName), effort)
+}
+
+func providerEfforts(providerName string) []string {
+	efforts := provider.ReasoningEffortsForProvider(providerName)
+	out := make([]string, 0, len(efforts))
+	for _, effort := range efforts {
+		out = append(out, string(effort))
+	}
+	return out
 }
 
 func agentNoteProblem(note AgentNote) string {

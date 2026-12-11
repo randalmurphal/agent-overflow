@@ -13,7 +13,7 @@ var today = time.Date(2026, 9, 12, 12, 0, 0, 0, time.UTC)
 func TestPublishedStandardRates(t *testing.T) {
 	// One million tokens in each of the four billing classes.
 	for model, want := range map[string]float64{
-		"gpt-6.2-astra": 58.4, "gpt-6.2-sol": 14.6, "gpt-6.1-terra": 7.3,
+		"gpt-6.3-astra": 58.4, "gpt-6.2-astra": 58.4, "gpt-6.2-sol": 14.6, "gpt-6.1-terra": 7.3,
 		"gpt-6-astra": 73.5, "gpt-6.1-sol": 14.6, "gpt-6-sol": 14.7, "gpt-6-luna": 0.735,
 		"gpt-5.6-sol": 29.4, "gpt-daybreak-blue-latest": 29.4,
 		"gpt-5.6-terra": 16.7, "gpt-5.6-luna": 1.67,

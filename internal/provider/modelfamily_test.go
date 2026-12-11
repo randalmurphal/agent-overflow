@@ -23,6 +23,8 @@ func TestResolveModelPicksTheNewestVersionOfAFamily(t *testing.T) {
 		{"claude", "claude-haiku", []string{"claude-haiku-4-5", "claude-haiku-5-5", "claude-opus-6"}, "claude-haiku-5-5"},
 		{"claude-tui", "claude-fable", []string{"claude-fable-5", "claude-fable-5-2", "claude-fable-5-1"}, "claude-fable-5-2"},
 		{"codex", "gpt-sol", []string{"gpt-5.6-sol", "gpt-6-sol", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.2-astra"}, "gpt-6.2-sol"},
+		{"codex", "gpt-astra", []string{"gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.2-sol"}, "gpt-6.3-astra"},
+		{"codex", "gpt-astra", []string{"gpt-6.3-astra", "gpt-6.2-astra", "gpt-6-astra"}, "gpt-6.3-astra"},
 		{"codex", "gpt-luna", []string{"gpt-5.6-luna", "gpt-6-luna"}, "gpt-6-luna"},
 		{"codex", "gpt-sol", []string{"gpt-5.10-sol", "gpt-5.6-sol"}, "gpt-5.10-sol"},
 		{"codex", "gpt", []string{"gpt-5.4", "gpt-5.5", "gpt-5.4-mini", "gpt-5"}, "gpt-5.5"},

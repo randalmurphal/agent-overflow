@@ -345,7 +345,7 @@ func TestThreadsReasoningEffortCheck(t *testing.T) {
 			t.Errorf("INSERT claude reasoning_effort=%q: %v", eff, err)
 		}
 	}
-	for _, eff := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"} {
+	for _, eff := range []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"} {
 		if _, err := s.db.Exec(`
 			INSERT INTO threads (id, project_id, title, provider, workspace_path, model,
 				created_at, updated_at, archived, mode, reasoning_effort)

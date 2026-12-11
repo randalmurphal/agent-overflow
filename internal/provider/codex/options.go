@@ -26,6 +26,8 @@ func codexEffortFromOption(effort provider.ReasoningEffort) string {
 		return "max"
 	case provider.EffortUltra:
 		return "ultra"
+	case provider.EffortPersistent:
+		return "persistent"
 	default:
 		// Empty / unknown — let Codex pick its own default by omitting the
 		// parameter upstream.

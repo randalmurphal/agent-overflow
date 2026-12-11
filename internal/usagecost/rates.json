@@ -215,6 +215,14 @@
         "cacheWrite": 1.6
       }
     ],
+    "gpt-6.3-astra": [
+      {
+        "input": 8,
+        "output": 40,
+        "cacheRead": 0.4,
+        "cacheWrite": 10
+      }
+    ],
     "gpt-6.2-astra": [
       {
         "input": 8,

@@ -763,7 +763,7 @@ describe('<ModelProviderMenu>', () => {
     await waitFor(() => expect(setCtx).toHaveBeenCalledWith('thread-1', 200_000));
   });
 
-  it('surfaces fast-mode contradiction states, silent eager preload failure, no-effort models, Codex Max/Ultra, and catalog refresh', async () => {
+  it('surfaces fast-mode contradiction states, silent eager preload failure, no-effort models, Codex Max/Ultra/Persistent, and catalog refresh', async () => {
     // 1. Eager preload failure does not toast.
     setBindingMock('GetModelsForProvider', async () => {
       throw new Error('catalog offline');
@@ -792,7 +792,7 @@ describe('<ModelProviderMenu>', () => {
     applyFastModeState({ threadId: 'thread-fast', state: 'on' });
     await waitFor(() => expect(zapBtn).not.toHaveAttribute('data-contradicted'));
 
-    // 3. Codex Max/Ultra efforts and refreshed context options appear after catalog invalidation;
+    // 3. Codex Max/Ultra/Persistent efforts and refreshed context options appear after catalog invalidation;
     //    fast OFF stays offered even when the model drops the `fast_mode` capability.
     setBindingMock('GetModelsForProvider', async () =>
       modelCatalog([
@@ -805,6 +805,7 @@ describe('<ModelProviderMenu>', () => {
             { slug: 'high', label: 'High' },
             { slug: 'max', label: 'Max' },
             { slug: 'ultra', label: 'Ultra' },
+            { slug: 'persistent', label: 'Persistent' },
           ],
           contextWindows: [
             { tokens: 272_000, label: '272k', tier: 'standard', default: true },
@@ -825,6 +826,7 @@ describe('<ModelProviderMenu>', () => {
     await waitFor(() => {
       expect(getByTestId('composer-effort-option-max')).toBeInTheDocument();
       expect(getByTestId('composer-effort-option-ultra')).toBeInTheDocument();
+      expect(getByTestId('composer-effort-option-persistent')).toHaveTextContent('Persistent');
       expect(getByTestId('composer-fast-toggle')).toBeInTheDocument();
       expect(getByTestId('composer-context-option-1050000')).toBeInTheDocument();
     });

@@ -440,6 +440,54 @@ describe('<AgentProfilesSettings>', () => {
     expect(within(pinned).queryByTestId('agent-profile-unreadable')).toBeNull();
   });
 
+  it("offers the efforts the profile's provider takes, every one when it inherits the provider", async () => {
+    await seed({
+      agentProfiles: [
+        { ...PROFILE, name: 'Codex', provider: 'codex' },
+        { ...PROFILE, name: 'Claude', provider: 'claude', model: '' },
+        { ...PROFILE, name: 'Agy', provider: 'agy', model: '' },
+        { ...PROFILE, name: 'Any', provider: '', model: '' },
+      ],
+    });
+    const view = render(AgentProfilesSettings);
+    await settle();
+
+    const efforts = view
+      .getAllByLabelText('Effort')
+      .map((select) => Array.from((select as HTMLSelectElement).options).map((option) => option.value));
+    const all = ['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'];
+    expect(efforts).toEqual([all, ['', 'low', 'medium', 'high', 'xhigh', 'max'], ['', 'low', 'medium', 'high', 'xhigh'], all]);
+  });
+
+  it('clears an effort the new provider does not take when the provider changes', async () => {
+    await seed({ agentProfiles: [{ ...PROFILE, model: '', effort: 'persistent' }] });
+    const view = render(AgentProfilesSettings);
+    await settle();
+
+    await fireEvent.change(view.getByLabelText('Provider'), { target: { value: 'claude' } });
+    await settle();
+    expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, model: '', provider: 'claude', effort: '' }] });
+
+    await fireEvent.change(view.getByLabelText('Effort'), { target: { value: 'max' } });
+    await settle();
+    await fireEvent.change(view.getByLabelText('Provider'), { target: { value: 'codex' } });
+    await settle();
+    expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, model: '', provider: 'codex', effort: 'max' }] });
+  });
+
+  it('shows a saved effort its provider does not take, and says so', async () => {
+    await seed({});
+    const view = render(AgentProfilesSettings);
+    await settle();
+    savedElsewhere({ agentProfiles: [{ ...PROFILE, provider: 'claude', model: '', effort: 'persistent' }] });
+    await settle();
+
+    const select = view.getByLabelText('Effort') as HTMLSelectElement;
+    expect(select.value).toBe('persistent');
+    expect(Array.from(select.options).map((option) => option.value)).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max', 'persistent']);
+    expect(view.getByTestId('agent-profile-error').textContent).toBe('Claude does not take effort persistent.');
+  });
+
   it('holds back an effort the model does not offer and says why', async () => {
     const problem = 'claude-haiku-4 takes no effort setting; leave effort unset.';
     await seed({ agentProfiles: [PROFILE] }, (profile) => (profile.effort === 'max' ? { problem } : {}));

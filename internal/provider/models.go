@@ -572,7 +572,7 @@ func CoerceReasoningEffortForModel(providerName, model string, effort ReasoningE
 // server-driven and per model).
 //
 // The two differ because the CLIs differ: Codex's app-server enum runs
-// none -> ultra (codex-rs/protocol/src/openai_models.rs `ReasoningEffort`),
+// none -> persistent (codex-rs/protocol/src/openai_models.rs `ReasoningEffort`),
 // while the claude binary's `--effort` has no none/minimal tier and stops at
 // `max`. claude-tui drives the same claude binary, so it shares claude's set.
 //
@@ -600,7 +600,7 @@ var (
 	}
 	codexReasoningEfforts = []ReasoningEffort{
 		EffortNone, EffortMinimal, EffortLow, EffortMedium, EffortHigh,
-		EffortXHigh, EffortMax, EffortUltra,
+		EffortXHigh, EffortMax, EffortUltra, EffortPersistent,
 	}
 	agyReasoningEfforts = []ReasoningEffort{
 		EffortLow, EffortMedium, EffortHigh, EffortXHigh,
@@ -817,6 +817,8 @@ func effortLabel(slug string) string {
 		return "Max"
 	case "ultra":
 		return "Ultra"
+	case "persistent":
+		return "Persistent"
 	default:
 		return slug
 	}

@@ -75,11 +75,18 @@ func (f *fixture) reopen(t *testing.T, between func()) {
 
 // upgradedFrom171 makes the store's file the v171 database its mirror
 // would have been, v172's table, column and record and the later
-// migrations' tables, columns, triggers, index and records taken out, and opens it
+// migrations' tables, columns, CHECKs, triggers, index and records taken out, and opens it
 // again, so v172 runs on it as it runs on an upgrade.
 func (s *fakeScenario) upgradedFrom171(t *testing.T) {
 	t.Helper()
 	s.reopen(t, func() {
+		// v185 widens the effort CHECKs in place; the lists it expects
+		// are put back so its rewrite runs on the reopen.
+		s.sqlOnStore(t, `PRAGMA writable_schema = ON;
+			UPDATE sqlite_master SET sql = replace(sql, ',''persistent''', '')
+			 WHERE type = 'table' AND name IN ('threads', 'chat_model_profiles');
+			PRAGMA writable_schema = OFF`)
+		s.sqlOnStore(t, `DELETE FROM migration_versions WHERE version = 185`)
 		// v184 drops these; stand-ins of the same names keep its drops
 		// valid on the reopen.
 		s.sqlOnStore(t, `CREATE INDEX idx_import_history_items_timeline ON import_history_items(chunk_id, turn_index, item_index)`)
