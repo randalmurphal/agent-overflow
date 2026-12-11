@@ -264,7 +264,7 @@ func TestCreateRepoShapes(t *testing.T) {
 				{[]string{"log", "--format=%s"}, shape.log},
 				{[]string{"status", "--porcelain"}, shape.status},
 				{[]string{"log", "-1", "--format=%an <%ae>|%cn <%ce>"}, "Agent Overflow Harness <harness@agent-overflow.invalid>|Agent Overflow Harness <harness@agent-overflow.invalid>\n"},
-				{[]string{"config", "--local", "--get-regexp", "^(user|commit)\\."}, "user.name Agent Overflow Harness\nuser.email harness@agent-overflow.invalid\ncommit.gpgsign false\n"},
+				{[]string{"config", "--local", "--get-regexp", "^(user|commit|maintenance|gc)\\."}, "user.name Agent Overflow Harness\nuser.email harness@agent-overflow.invalid\ncommit.gpgsign false\nmaintenance.auto false\ngc.auto 0\n"},
 			} {
 				if got := gitOut(t, dir, check.args...); got != check.want {
 					t.Errorf("git %s = %q, want %q", strings.Join(check.args, " "), got, check.want)

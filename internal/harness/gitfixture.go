@@ -184,6 +184,8 @@ func buildRepoTemplate() (_ *repoTemplate, err error) {
 		{"config", "user.name", "Agent Overflow Harness"},
 		{"config", "user.email", "harness@agent-overflow.invalid"},
 		{"config", "commit.gpgsign", "false"},
+		{"config", "maintenance.auto", "false"},
+		{"config", "gc.auto", "0"},
 	} {
 		if err := runGit(dir, args...); err != nil {
 			return nil, err
@@ -333,7 +335,11 @@ func fixtureGitEnv(dir string) []string {
 }
 
 func runGit(dir string, args ...string) error {
-	cmd := exec.Command("git", args...)
+	// Disable auto-maintenance and auto-gc so fixture git commands never detach
+	// a background `git maintenance run --auto` that races readGitDir or
+	// os.RemoveAll with `.git/objects/maintenance.lock`.
+	fullArgs := append([]string{"-c", "maintenance.auto=false", "-c", "gc.auto=0"}, args...)
+	cmd := exec.Command("git", fullArgs...)
 	cmd.Dir = dir
 	cmd.Env = fixtureGitEnv(dir)
 	out, err := cmd.CombinedOutput()

@@ -192,7 +192,7 @@ func seedIconScrollThread(t *testing.T, bin, dataRoot string) string {
 		{Kind: "tool_call", ToolName: "WebFetch", Summary: "https://example.com/step-%d", Status: "completed"},
 		{Kind: "tool_call", ToolName: "Bash", Summary: "Bash: inspect workspace step %d", Status: "completed"},
 		{Kind: "thinking", Summary: "Thinking through step %d alongside global style rules reveals that layout parameters differ across frames and backing store tiles."},
-		{Kind: "tool_call", ToolName: "Write", Summary: "frontend/src/file-%d.ts", Status: "completed"},
+		{Kind: "tool_call", ToolName: "Write", Summary: "workspace/file-%d.txt", Status: "completed"},
 	}
 	// 24 rows stay well under element limit=64 while still overflowing the clip.
 	items := make([]seedItem, 24)
