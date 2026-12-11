@@ -21,10 +21,11 @@ const hello = (id: string): TransportHello => ({
 beforeEach(() => { resetBindingMocks(); resetStagedBackends(); resetToLocalPage(); __setTransportHelloForTest(hello(mac)); __setBackendStatusForTest('', { status: 'connected', nextAttemptAt: null }); });
 afterEach(() => { cleanup(); __setTransportHelloForTest(null); resetToLocalPage(); });
 
-it('says agent remote access is unavailable on an unsupported host without issuing its RPCs', () => {
-  __setTransportHelloForTest({ ...hello(mac), capabilities: [] });
+it('says agent remote access is unavailable without terminal:operate permission and issues no RPCs', async () => {
+  stageBackend({ id: gpu, backendId: gpu, name: 'GPU', hello: hello(gpu) });
+  await grantBackendScopes(gpu, ['threads:read']);
   const read = setBindingMock('ListAgentComputers', async () => []);
-  const view = render(AgentComputersSection, { backend: '' });
+  const view = render(AgentComputersSection, { backend: gpu });
   expect(view.getByTestId('agent-computers-unavailable').textContent).toContain('Unavailable on this connection');
   expect(view.queryByRole('switch')).toBeNull();
   expect(read).not.toHaveBeenCalled();

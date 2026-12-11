@@ -1090,7 +1090,7 @@ on arrival, which is also what lets the sidebar's working indicator settle.
 
 **Release without a row.** A thread this client does not watch is sent no
 rows, so nothing above confirms its entries. The backend confirms them
-instead (capability `flush-settlement.v1`): an answer that none of a thread's
+instead: an answer that none of a thread's
 sends is pending, as of a `provider:queue_flushed` sequence, settles every
 message the thread flushed up to that sequence. The answer and the sequence
 are read under the dispatch bookkeeping lock that `queue_flushed` is emitted

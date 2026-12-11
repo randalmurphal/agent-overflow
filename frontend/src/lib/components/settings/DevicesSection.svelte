@@ -158,10 +158,10 @@
   // member, so a passkey-signed browser or an ordinary full-access device
   // is offered ordinary pairing instead of an option that always fails.
   // Read here, ahead of the modal, so it opens with the answer; unknown
-  // (an old backend, a failed read) keeps the modal's default offer.
+  // (before hello, or a failed read) keeps the modal's default offer.
   let canEnrollOwnDevice = $state<boolean | null>(null);
-  const ownDevicesCapable = $derived(
-    (backend === HOME_BACKEND ? getTransportHello() : getTransportHelloFor(backend))?.capabilities.includes('own-devices.v1') ?? false,
+  const helloReady = $derived(
+    (backend === HOME_BACKEND ? getTransportHello() : getTransportHelloFor(backend)) !== null,
   );
   async function loadOwnEnrollment(): Promise<void> {
     try {
@@ -178,7 +178,7 @@
     remoteReachable = true;
     pairOpen = true;
     void loadReachability();
-    if (ownDevicesCapable) void loadOwnEnrollment();
+    if (helloReady) void loadOwnEnrollment();
   }
 
   function armOrRun(id: string, run: () => Promise<void>): void {
@@ -329,7 +329,7 @@
 
   // The capability can land after mount; the verdict follows it.
   $effect(() => {
-    if (!unavailable && ownDevicesCapable) untrack(() => void loadOwnEnrollment());
+    if (!unavailable && helloReady) untrack(() => void loadOwnEnrollment());
   });
 
   $effect(() => {

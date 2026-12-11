@@ -58,8 +58,7 @@ async function refreshRoutes(entry: BackendEntry, backendId: string, current: ()
  * during a listener move while WebSocket remains connected, `GetComputerRoutes`
  * supplies current candidates. Native clients admit them through the captured
  * pairing; desktop proxies use certificate-verified address repair before
- * refreshing bootstrap. Missing `computer-routes.v1` means the host keeps its
- * existing route behavior.
+ * refreshing bootstrap.
  */
 export function installComputerRouteUpdates(): () => void {
   type Watch = { entry: BackendEntry; stop(): void; dirty: boolean; busy: boolean; scheduled: boolean; epoch: number;
@@ -69,7 +68,7 @@ export function installComputerRouteUpdates(): () => void {
   let stopped = false;
   const connected = (watch: Watch) => !stopped && backendById(watch.entry.id)?.client === watch.entry.client
     && watch.entry.client.getStatus().status === 'connected'
-    && !!watch.entry.client.getHello()?.capabilities.includes('computer-routes.v1');
+    && watch.entry.client.getHello() !== null;
 
   async function refresh(watch: Watch): Promise<void> {
     if (watch.busy || !watch.dirty || !connected(watch)) return;

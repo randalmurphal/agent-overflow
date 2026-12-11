@@ -53,7 +53,7 @@ func TestWhoRefusedIsReadFromTheField(t *testing.T) {
 		{"another code", "method_error", "method not registered", nil, "method not registered"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := Message(tc.code, tc.message, tc.field); got != tc.want {
+			if got := Message(tc.message, tc.field); got != tc.want {
 				t.Fatalf("Message = %q, want %q", got, tc.want)
 			}
 		})
@@ -125,14 +125,14 @@ func TestTheFrontendReadsEveryFrameAsThisPackageDoes(t *testing.T) {
 		t.Fatal("no cases")
 	}
 	for _, tc := range cases {
-		got := Read(tc.Code, tc.Message, tc.Dispatch)
+		got := Read(tc.Dispatch)
 		switch {
 		case tc.Kind == nil && got != nil:
 			t.Errorf("%s: read as %q, want a method's own failure", tc.Name, got.Kind)
 		case tc.Kind != nil && (got == nil || got.Kind != *tc.Kind):
 			t.Errorf("%s: read as %+v, want %q", tc.Name, got, *tc.Kind)
-		case tc.Kind == nil && Message(tc.Code, tc.Message, tc.Dispatch) != tc.Message:
-			t.Errorf("%s: shown as %q, want the message as sent", tc.Name, Message(tc.Code, tc.Message, tc.Dispatch))
+		case tc.Kind == nil && Message(tc.Message, tc.Dispatch) != tc.Message:
+			t.Errorf("%s: shown as %q, want the message as sent", tc.Name, Message(tc.Message, tc.Dispatch))
 		}
 	}
 }

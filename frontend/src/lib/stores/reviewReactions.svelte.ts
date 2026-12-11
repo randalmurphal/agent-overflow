@@ -17,8 +17,7 @@ import type { CommentReaction, ReviewComment, ReviewThread } from '../types/mode
 // in the diff at once and only one copy may hold the popover.
 
 export interface ReviewReactions {
-  /** The backend reads and writes reactions (pr-suggestions-reactions.v1)
-   * and the pane is on a PR: the chips show. */
+  /** The pane is on a PR: the reaction chips show. */
   readonly available: boolean;
   /** Add reaction is offered: available, and the forge's reactions read
    * answered (a reaction added while they cannot be read could not show). */
@@ -44,7 +43,6 @@ export interface ReviewReactions {
 
 export interface ReviewReactionsHost {
   readonly ops: ForgeOps;
-  capable(): boolean;
   onPR(): boolean;
   withheld(): string | null;
   /** Why the comments carry no reactions now, or null. */
@@ -62,7 +60,7 @@ export function reactionOpKey(thread: ReviewThread, comment: ReviewComment, name
 }
 
 export function createReviewReactions(host: ReviewReactionsHost): ReviewReactions {
-  const available = $derived(host.capable() && host.onPR());
+  const available = $derived(host.onPR());
   const canAdd = $derived(available && host.unavailable() === null);
   // The open popover, its owner, and the PR epoch it opened in: a PR
   // change closes it.

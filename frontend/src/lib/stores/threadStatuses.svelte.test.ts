@@ -244,16 +244,16 @@ describe('threadStatuses store', () => {
   it('clears interrupted even when a higher-priority visible status masks it', () => {
     projectTurnStarted('thread-1', 'turn-1', 0, 0);
     projectTurnCompleted('thread-1', 'turn-1', { aborted: true });
-    // Queue-only working is the mask: unlike an approval request it does
+    // Sends-pending working is the mask: unlike an approval request it does
     // not clear the interrupt itself, so this proves the VIEW cleared it
     // underneath rather than the mask having done it.
-    seedQueueItem('thread-1', { message: 'queued follow-up' });
+    applySendsPendingFrame({ threadId: 'thread-1', pending: true }, '', 1);
     expect(getThreadStatus('thread-1')).toBe('running');
 
     projectThreadViewed('thread-1');
     expect(getThreadStatus('thread-1')).toBe('running');
 
-    replaceQueueForThread('thread-1', []);
+    applySendsPendingFrame({ threadId: 'thread-1', pending: false }, '', 2);
     expect(getThreadStatus('thread-1')).toBe('idle');
   });
 
@@ -275,34 +275,34 @@ describe('threadStatuses store', () => {
       expect(getThreadStatus('thread-1')).toBe('running');
     });
 
-    it('treats queued messages as the same working bridge the composer uses', () => {
-      seedQueueItem('thread-1', { message: 'queued follow-up' });
+    it('treats sends-pending as the working bridge between send and turn_started', () => {
+      applySendsPendingFrame({ threadId: 'thread-1', pending: true }, '', 1);
 
       expect(isThreadWorking('thread-1')).toBe(true);
       expect(getThreadStatus('thread-1')).toBe('running');
 
-      replaceQueueForThread('thread-1', []);
+      applySendsPendingFrame({ threadId: 'thread-1', pending: false }, '', 2);
       expect(isThreadWorking('thread-1')).toBe(false);
       expect(getThreadStatus('thread-1')).toBe('idle');
     });
 
-    it('reveals an error that was masked by queue-only working after the queue clears', () => {
-      seedQueueItem('thread-1', { message: 'queued follow-up' });
+    it('reveals an error that was masked by sends-pending working after it clears', () => {
+      applySendsPendingFrame({ threadId: 'thread-1', pending: true }, '', 1);
 
       projectThreadError('thread-1');
       expect(getThreadStatus('thread-1')).toBe('running');
 
-      replaceQueueForThread('thread-1', []);
+      applySendsPendingFrame({ threadId: 'thread-1', pending: false }, '', 2);
       expect(getThreadStatus('thread-1')).toBe('error');
     });
 
-    it('reveals interrupted that was masked by queue-only working after the queue clears', () => {
-      seedQueueItem('thread-1', { message: 'queued follow-up' });
+    it('reveals interrupted that was masked by sends-pending working after it clears', () => {
+      applySendsPendingFrame({ threadId: 'thread-1', pending: true }, '', 1);
 
       projectTurnCompleted('thread-1', 'turn-1', { aborted: true });
       expect(getThreadStatus('thread-1')).toBe('running');
 
-      replaceQueueForThread('thread-1', []);
+      applySendsPendingFrame({ threadId: 'thread-1', pending: false }, '', 2);
       expect(getThreadStatus('thread-1')).toBe('interrupted');
     });
   });
@@ -689,7 +689,7 @@ describe('threadStatuses store', () => {
         flushSync();
         expect(working.evaluations).toBe(baseline);
 
-        seedQueueItem('thread-probe', { id: 'queue:2', message: 'mine' });
+        applySendsPendingFrame({ threadId: 'thread-probe', pending: true }, '', 1);
         flushSync();
         expect(working.latest).toBe(true);
       } finally {

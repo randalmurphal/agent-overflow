@@ -77,6 +77,7 @@ describe('<BranchPicker>', () => {
   beforeEach(() => {
     // Opening the picker fetches stale remotes first; these are fresh.
     setBindingMock('GitMaybeFetchRemotes', async () => false);
+    setBindingMock('GitListTags', async () => []);
   });
 
   it('renders the current branch on the trigger', async () => {
@@ -538,7 +539,7 @@ describe('<BranchPicker>', () => {
     await fireEvent.click(getByTestId('branch-picker-trigger'));
     await findByRole('menuitem', { name: /feature\/searchable/ });
 
-    await fireEvent.input(getByPlaceholderText('Search Branches'), { target: { value: 'searchable' } });
+    await fireEvent.input(getByPlaceholderText('Search branches and tags'), { target: { value: 'searchable' } });
 
     expect(queryByRole('menuitem', { name: /^main/ })).toBeNull();
     expect(await findByRole('menuitem', { name: /feature\/searchable/ })).toBeTruthy();

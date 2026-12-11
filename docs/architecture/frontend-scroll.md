@@ -1878,9 +1878,8 @@ target's bar after any overlay above it, so a find off screen is never
 Back's rung. A pane's find state is dropped when the pane
 leaves the layout.
 
-A pane that renders a thread timeline uses `stores/threadFind.svelte.ts`,
-and only for an owner advertising `thread-find.v1`: `SearchThreadItems` and
-`SearchTimelineItems` return the candidate rows of the transcript the pane
+A pane that renders a thread timeline uses `stores/threadFind.svelte.ts`:
+`SearchThreadItems` and `SearchTimelineItems` return the candidate rows of the transcript the pane
 shows (main top-level rows, or an agent scope's direct children) in
 document order, walking the timeline arms on the call's context. A
 candidate's stored candidate text (`items.find_text`,

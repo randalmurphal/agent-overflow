@@ -258,11 +258,9 @@ polling.
   row). Drafts batch across files; one submit action with target picker:
   - *Linked agent*: extends the existing `SendDiffReviewComments` saga.
   - *The PR*: `SubmitReview` with Comment / Approve / Request changes.
-    On a backend with capability `pr-review-drafts.v1`, `SubmitPRReview`
-    takes the draft ids, posts their stored text and marks the posted
-    ones sent in the same call, one submit per PR at a time
-    (`internal/app/app_pr_review_submit.go` owns the contract). An older
-    backend gets the comments and the pane marks them after.
+    `SubmitPRReview` takes the draft ids, posts their stored text and marks
+    the posted ones sent in the same call, one submit per PR at a time
+    (`internal/app/app_pr_review_submit.go` owns the contract).
   Drafts clear only on confirmed success; failures surface in the pane and
   keep drafts (errors are user-facing state). Only the backend says what a
   submit did: its answer, or after a lost answer its record of the
@@ -288,7 +286,7 @@ polling.
   (fresh thread, or any PR scope), the prompt includes per-comment anchored
   hunk excerpts plus the diff source reference (PR number/URL or checkpoint
   range) so the agent can fetch the rest itself via `gh`/`git`.
-- **Send now or hold.** With `pr-comment-actions.v1` in the PR scope, a
+- **Send now or hold.** In the PR scope, a
   new comment and a reply each post now or are held as a draft, the
   primary following whether the pane holds drafts; a held reply is a
   draft of its thread and goes with the batch. The gates, the reply
@@ -300,8 +298,7 @@ polling.
   sit at its foot as on the forges: a reply field that opens the composer,
   **Copy** (the location and every comment as text, for pasting into an
   agent composer) and **Resolve** / **Unresolve**.
-- **Suggestions, reactions and preview.** With
-  `pr-suggestions-reactions.v1`, `stores/reviewCommentExtras.svelte.ts`
+- **Suggestions, reactions and preview.** `stores/reviewCommentExtras.svelte.ts`
   composes the pane's slice: Apply and reaction chips run through one
   operation runner (`stores/reviewForgeOps.svelte.ts`) that keys each
   write by the PR and its chip or suggestion, settles it by the pump's

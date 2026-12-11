@@ -460,18 +460,6 @@ describe('<BranchPicker> tags', () => {
     expect(getByTestId('branch-picker-list').contains(getByTestId('branch-picker-refresh-tags'))).toBe(true);
   });
 
-  it('says "No branches" when the backend lists no tags', async () => {
-    hello([]);
-    const pane = await buildPane('main');
-    mockLists();
-    setBindingMock('GitListBranches', async () => []);
-    const { getByTestId, findByTestId, queryByTestId } = render(BranchPicker, { props: { pane } });
-    await fireEvent.click(getByTestId('branch-picker-trigger'));
-
-    expect((await findByTestId('branch-picker-empty')).textContent?.trim()).toBe('No branches');
-    expect(queryByTestId('branch-picker-list')).toBeNull();
-  });
-
   it('reports a failed tag refresh as a toast and keeps the rows', async () => {
     __seedGitStatusForTest('/repo', status());
     const pane = await buildPane('main');
@@ -497,43 +485,6 @@ describe('<BranchPicker> tags', () => {
     mockLists();
     const { queryByTestId } = await openWithTags(pane);
     expect(queryByTestId('branch-picker-refresh-tags')).toBeNull();
-  });
-
-  it('makes no tag calls and offers no tag rows against a backend without tags', async () => {
-    hello([]);
-    __seedGitStatusForTest('/repo', status());
-    const pane = await buildPane('main');
-    mockLists();
-    const { getByTestId, findByRole, queryByTestId, getByPlaceholderText } = render(BranchPicker, {
-      props: { pane },
-    });
-    await fireEvent.click(getByTestId('branch-picker-trigger'));
-    await findByRole('menuitem', { name: /^feat\/new/ });
-
-    expect(getBindingMock('GitListTags')).toHaveBeenCalledTimes(0);
-    expect(queryByTestId('branch-picker-tag-row')).toBeNull();
-    expect(queryByTestId('branch-picker-refresh-tags')).toBeNull();
-    expect(getByPlaceholderText('Search Branches')).toBeTruthy();
-  });
-
-  it('drops the held tags, and a read still in flight, when the backend stops serving tags', async () => {
-    const pane = await buildPane('main');
-    mockLists();
-    const { queryByTestId, findByRole } = await openWithTags(pane);
-
-    hello([]);
-    await waitFor(() => expect(queryByTestId('branch-picker-tag-row')).toBeNull());
-
-    // A read that answers after support is lost again must not list its tags.
-    let answer: (tags: unknown) => void = () => {};
-    setBindingMock('GitListTags', () => new Promise((resolve) => { answer = resolve; }));
-    hello(['git-tags.v1']);
-    await waitFor(() => expect(getBindingMock('GitListTags')).toHaveBeenCalledTimes(1));
-    hello([]);
-    answer(TAGS);
-    await findByRole('menuitem', { name: /^feat\/new/ });
-    await Promise.resolve();
-    expect(queryByTestId('branch-picker-tag-row')).toBeNull();
   });
 
   it('keeps branches usable when the tag list fails', async () => {

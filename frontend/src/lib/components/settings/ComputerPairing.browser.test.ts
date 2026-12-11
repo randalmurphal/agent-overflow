@@ -16,7 +16,7 @@ it.each([360, 1280])('keeps computer verification readable and approval reachabl
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: false, tailnet: { running: true, dnsName: 'workstation.ts.net' } }));
-  setBindingMock('OpenComputerPairing', async () => ({ id: 'window', address: 'https://workstation.ts.net', expiresAtMs: Date.now() + 300_000 }));
+  setBindingMock('OpenOwnComputerPairing', async () => ({ id: 'window', address: 'https://workstation.ts.net', expiresAtMs: Date.now() + 300_000 }));
   setBindingMock('CloseComputerPairing', async () => {});
   setBindingMock('ComputerPairingStatus', async () => ({ state: 'ready', verificationNumber: '135 791', deviceLabel: 'My other development workstation', linkId: 'link', expiresAtMs: Date.now() + 300_000 }));
   const confirm = setBindingMock('ConfirmDevicePairing', async () => {});

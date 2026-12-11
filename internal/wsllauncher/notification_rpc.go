@@ -81,7 +81,7 @@ func (c *NotificationClient) Shutdown(ctx context.Context) error {
 // Error names the method and code, and words a dispatcher refusal as
 // dispatchrefusal does whatever text the backend's release sent.
 func (e *RPCRefusedError) Error() string {
-	return fmt.Sprintf("%s RPC %s: %s", e.Method, e.Code, dispatchrefusal.Message(e.Code, e.Message, e.Dispatch))
+	return fmt.Sprintf("%s RPC %s: %s", e.Method, e.Code, dispatchrefusal.Message(e.Message, e.Dispatch))
 }
 
 // Activate posts the validated target back to the backend's local-only

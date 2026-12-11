@@ -49,103 +49,31 @@ const ProtocolVersion = 2
 // runtime deployment is configured to host; authorization is always re-checked
 // per RPC. Capability slice order is fixed so hello frames stay diffable.
 
-// CapabilityDeviceName supports installation names and authenticated client self-name updates.
-const CapabilityDeviceName = "device-name.v1"
-
-// CapabilityComputerRoutes supports live invalidation and authenticated route snapshots.
-const CapabilityComputerRoutes = "computer-routes.v1"
-
-// CapabilityHeartbeat promises client-visible keepalives and replies to client pings.
-const CapabilityHeartbeat = "transport.heartbeat.v1"
-
-// CapabilityTimelineScopes supports selected transcript pages, members and sync.
-const CapabilityTimelineScopes = "timeline.scopes.v1"
-
-// CapabilityTimelineDigests supports execution-bounded inline agent pages.
-const CapabilityTimelineDigests = "timeline.digests.v1"
-
-// CapabilitySendsPending publishes provider:sends_pending, the sendsPending
-// field of ListThreadLiveActivity and RegisterQueueItem's sendsPending
-// answer. A client reading a backend without it keeps a thread running on
-// its own send-queue mirror.
-const CapabilitySendsPending = "sends-pending.v1"
-
-// CapabilityFlushSettlement reports which queue_flushed frames an answer
-// that nothing is pending covers: flushedThrough on provider:sends_pending
-// and GetThreadLiveState, and ListUnsettledFlushes. A client reading a
-// backend without it keeps a flushed message until it sees the row.
-const CapabilityFlushSettlement = "flush-settlement.v1"
-
-// CapabilityThreadFind names the find bar's search contract:
-// SearchTimelineItems for an agent transcript, and SearchThreadItems
-// answering only the main transcript's visible top-level rows, both
-// answering the candidate rows the bar counts in and the incremental
-// refresh (store.ThreadFindAnswer). A client offers no find for the
-// threads of a backend without it.
-const CapabilityThreadFind = "thread-find.v1"
-
-// CapabilityPRReviewDrafts names SubmitPRReview's draft submit: a request
-// naming stored drafts posts them from the store and marks the ones the
-// forge received sent in the same call, one submit per PR at a time. A
-// client reading a backend without it posts the comments itself and marks
-// them sent with a second call.
-const CapabilityPRReviewDrafts = "pr-review-drafts.v1"
-
-// CapabilityPRCommentActions names the review pane's comment actions:
-// PostPRLineComment, PostPRComment, EditPRComment and DeletePRComment,
-// ReplyToPRThread answering PRActionResult, and drafts that carry a line
-// range or are a held reply to a thread. A client reading a backend
-// without it offers no comment now, hold, range, edit or delete.
-const CapabilityPRCommentActions = "pr-comment-actions.v1"
-
-// CapabilityPRSuggestionsReactions names the review pane's suggested
-// changes and reactions: ReviewComment's suggestions and reactions, the
-// PR read's reactionsUnavailable, ApplyPRSuggestion, SetPRCommentReaction
-// and ParseCommentSuggestions. A client reading a backend without it
-// offers no Apply, no reaction controls and no Suggest change.
-const CapabilityPRSuggestionsReactions = "pr-suggestions-reactions.v1"
-
-// CapabilityGitTags names tag checkout: GitListTags, GitRefreshTags, a
-// "refs/tags/<name>" ref wherever a branch name travels, the tag and
-// headCommit of GitStatus, GitWorkspaceState's status and
-// leftBehind, WorktreeStatus.orphanCommits and WorktreeListItem.tag. A
-// client reading a backend without it offers no tags.
-const CapabilityGitTags = "git-tags.v1"
-
-// CapabilityRunMembersOnSight is retained in serverCapabilities for stale
-// v0.0.20..v0.0.22 browser tabs so they apply the current on-sight grouping
-// rule until they reload onto v0.1.0 (v0.0.19 predated this capability).
-const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
-
-// CapabilityGapOmitsData guarantees that standalone gap markers omit the JSON
-// `data` key entirely, so a `gap: true` frame carrying literal `data: null` on
-// a nullable channel (Signal or pointer-typed payload) is unambiguously a real
-// piggybacked emission rather than a legacy standalone marker.
-const CapabilityGapOmitsData = "gap-omits-data.v1"
-
 // Frozen 18-flag compatibility list retained for stale v0.0.19..v0.0.22 browser
-// tabs until they reload onto v0.1.0.
+// tabs until they reload onto v0.1.0 (v0.0.19 predated activity-runs.members-on-sight.v1
+// and gets mismatched run grouping until it reloads). No v0.1.0 client or Go peer
+// reads any of these flags; only the four deployment capabilities below remain live.
 //
 //ao:compat-expire v0.1.2
 var serverCapabilities = []string{
-	CapabilityRemoteCommands,
-	CapabilityPairingNetworks,
-	CapabilityNearbyPairing,
-	CapabilityOwnDevices,
-	CapabilityDeviceName,
-	CapabilityComputerRoutes,
-	CapabilityHeartbeat,
-	CapabilityTimelineScopes,
-	CapabilityTimelineDigests,
-	CapabilitySendsPending,
-	CapabilityFlushSettlement,
-	CapabilityThreadFind,
-	CapabilityPRReviewDrafts,
-	CapabilityPRCommentActions,
-	CapabilityPRSuggestionsReactions,
-	CapabilityGitTags,
-	CapabilityRunMembersOnSight,
-	CapabilityGapOmitsData,
+	"commands.remote.v1",
+	"pairing.networks.v1",
+	"pairing.nearby.v1",
+	"own-devices.v1",
+	"device-name.v1",
+	"computer-routes.v1",
+	"transport.heartbeat.v1",
+	"timeline.scopes.v1",
+	"timeline.digests.v1",
+	"sends-pending.v1",
+	"flush-settlement.v1",
+	"thread-find.v1",
+	"pr-review-drafts.v1",
+	"pr-comment-actions.v1",
+	"pr-suggestions-reactions.v1",
+	"git-tags.v1",
+	"activity-runs.members-on-sight.v1",
+	"gap-omits-data.v1",
 }
 
 // serverCapabilitiesWithBrowser is that list plus the one flag whose
@@ -163,12 +91,6 @@ const CapabilityConversationTransfer = "conversation.transfer.v1"
 
 // CapabilityDraftProjectTransferV2 names draft project transfer with exact operation status and per-thread MCP choices.
 const CapabilityDraftProjectTransferV2 = "draft.project-transfer.v2"
-
-const CapabilityRemoteCommands = "commands.remote.v1"
-
-// CapabilityPairingNetworks allows an invitation to name LAN or Tailscale
-// explicitly, without changing the host's enabled network listeners.
-const CapabilityPairingNetworks = "pairing.networks.v1"
 
 // CapabilityFilePreview names confined HTML-directory previews through the
 // preview ticket/grant boundary. Only execution hosts with Config.FilePreviews
@@ -733,9 +655,3 @@ type batchFrame struct {
 // batchFramePrefix is the fixed opening of a spliced batch frame; the
 // splice appends comma-joined event envelopes and closes with "]}".
 const batchFramePrefix = `{"type":"` + frameTypeBatch + `","events":[`
-
-// CapabilityNearbyPairing supports discovering and pairing computers without transferring a link.
-const CapabilityNearbyPairing = "pairing.nearby.v1"
-
-// CapabilityOwnDevices supports explicit personal membership and independent introductions.
-const CapabilityOwnDevices = "own-devices.v1"

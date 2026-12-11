@@ -3,24 +3,12 @@
 // that lands after a clear or a newer read is dropped. The list belongs to
 // one workspace: a read for another workspace supersedes everything in
 // flight, so a reply for one repository never lands as another's tags.
-// A backend without `git-tags.v1` is never asked and holds no list, also
-// when it loses the capability while the picker is open.
 
 import { GitListTags, GitRefreshTags } from '../../../stores/bindings';
 import { addErrorToast } from '../../../stores/toast.svelte';
-import { getTransportHelloFor } from '../../../stores/transportStatus.svelte';
 import type { GitTag, WorkspaceRef } from '../../../types/git';
 import { userFacingError } from '../../../utils/userFacingError';
-import { workspaceKeyBackend, workspaceKeyForRef } from '../../../utils/workspaceKey';
-
-const GIT_TAGS_CAPABILITY = 'git-tags.v1';
-
-/** Whether the backend that owns `ws` serves `GitListTags` and `GitRefreshTags`. Reactive. */
-export function workspaceHasTags(ws: WorkspaceRef | null): boolean {
-  const key = workspaceKeyForRef(ws);
-  if (!ws || key === null) return false;
-  return getTransportHelloFor(workspaceKeyBackend(key))?.capabilities.includes(GIT_TAGS_CAPABILITY) ?? false;
-}
+import { workspaceKeyForRef } from '../../../utils/workspaceKey';
 
 export interface PickerTags {
   readonly tags: readonly GitTag[];
@@ -60,16 +48,8 @@ export function createPickerTags(): PickerTags {
     heldKey = key;
   }
 
-  // Whether `ws`'s backend serves tags. One that does not holds none: the
-  // list and any read in flight are dropped, whichever workspace they were for.
-  function supported(ws: WorkspaceRef): boolean {
-    if (workspaceHasTags(ws)) return true;
-    if (heldKey !== null) clear();
-    return false;
-  }
-
   async function read(ws: WorkspaceRef): Promise<void> {
-    if (!supported(ws)) return;
+    if (workspaceKeyForRef(ws) === null) return;
     bind(ws);
     // A refresh in flight for this workspace answers with a fresher list.
     if (refreshing) return;
@@ -97,14 +77,15 @@ export function createPickerTags(): PickerTags {
       return refreshing;
     },
     ensure(ws) {
-      if (!supported(ws) || workspaceKeyForRef(ws) === heldKey) return;
+      const key = workspaceKeyForRef(ws);
+      if (key === null || key === heldKey) return;
       void read(ws);
     },
     reload(ws) {
       void read(ws);
     },
     async refresh(ws) {
-      if (!supported(ws)) return;
+      if (workspaceKeyForRef(ws) === null) return;
       bind(ws);
       if (refreshing) return;
       refreshing = true;

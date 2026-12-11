@@ -16,9 +16,8 @@ import { getToasts, removeToast } from '../../stores/toast.svelte';
 import { applyCompactingState } from '../../stores/compactingState.svelte';
 import { BUILTIN_WORKING_LABELS } from '../../workingIndicator/builtinLabels';
 import { BUILTIN_SPRITES } from '../../workingIndicator/catalog';
-import { replaceQueueForThread } from '../../stores/sendQueue.svelte';
+import { applySendsPendingFrame } from '../../stores/threadStatuses.svelte';
 import { LIVE_TODO_AUTOHIDE_MS } from '../../stores/liveTodoState.svelte';
-import type { QueueItem } from '../../stores/sendQueue.svelte';
 import { applyItemStreamEvent, flushItemEventQueue } from '../../stores/eventsItemStream';
 import { applyBackgroundTrayEvent } from '../../stores/eventsBackgroundTray';
 import { setCompactLayoutForTest } from '../../stores/layoutMode.svelte';
@@ -42,19 +41,6 @@ function backgroundLaunch(overrides = {}) {
     updatedAt: Date.now() - 1_000,
     ...overrides,
   });
-}
-
-function enqueueSimple(threadId: string, message: string): void {
-  const item: QueueItem = {
-    id: `queue:${message}-${Math.random()}`,
-    threadId,
-    message,
-    attachmentIds: [],
-    sourceProposedPlan: null,
-    revisionSourceProposedPlan: null,
-    enqueuedAt: Date.now(),
-  };
-  replaceQueueForThread(threadId, [item]);
 }
 
 describe('<ActivityRail>', () => {
@@ -98,9 +84,9 @@ describe('<ActivityRail>', () => {
     expect(leds.querySelectorAll('.working-led')).toHaveLength(3);
   });
 
-  it('mounts the hairline and LEDs in the bridge state too (queue item, no active turn)', async () => {
+  it('mounts the hairline and LEDs in the bridge state too (sends pending, no active turn)', async () => {
     const pane = await buildPane();
-    enqueueSimple(pane.threadId!, 'queued bridge');
+    applySendsPendingFrame({ threadId: pane.threadId!, pending: true }, '', 1);
     const { findByTestId } = render(ActivityRailHost, { props: { pane } });
     await tick();
     expect(await findByTestId('activity-rail-hairline')).toBeInTheDocument();
@@ -352,7 +338,7 @@ describe('<ActivityRail>', () => {
 
   it('keeps one width-reserved label when the pending-send bridge becomes an active turn', async () => {
     const pane = await buildPane();
-    enqueueSimple(pane.threadId!, 'queued follow-up');
+    applySendsPendingFrame({ threadId: pane.threadId!, pending: true }, '', 1);
 
     const { findByTestId } = render(ActivityRailHost, { props: { pane } });
     await tick();

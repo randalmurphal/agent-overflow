@@ -27,7 +27,7 @@
     return entry ? backendDisplayName(entry) : 'this computer';
   });
   let admin = $derived(scopeGrant('access:admin', backend) === 'granted');
-  let usable = $derived(computers.capable() && scopeGrant('terminal:operate', backend) === 'granted');
+  let usable = $derived(scopeGrant('terminal:operate', backend) === 'granted');
   // The paired computer behind a row, when this window has it attached.
   function attached(row: AgentComputer) {
     return getAttachedBackends().find((entry) => computers.identity(entry.id) === row.id);
@@ -107,7 +107,7 @@
     {/if}
   {:else}
     <p class="text-xs text-fg-muted" data-testid="agent-computers-unavailable">
-      Unavailable on this connection. Update the app on {sourceName} and connect with permission to run commands.
+      Unavailable on this connection. Connect with permission to run commands.
     </p>
   {/if}
 </section>

@@ -58,7 +58,6 @@
   import { isClientMode } from '../../transport/runMode';
   import { scopeGrant } from '../../transport/scopes';
   import { computersManagedHere, requestAddDeviceFlow, takeAddDeviceFlow } from '../../stores/addDevice.svelte';
-  import { backendHasCapability } from '../../stores/transportStatus.svelte';
   import { isNativeShell } from '../../native/platform';
   import {
     enrollBiometricStepUp,
@@ -98,10 +97,6 @@
   let hostList = $derived(computersManagedHere() === 'host');
   let unavailable = $derived(!hostList && !nativeShell);
   let canAdd = $derived(hostList || nativeShell);
-  // Computers belongs to the local controller, which is not an execution
-  // backend entry in frontend-only mode.
-  let nearbyPairing = $derived(hostList && backendHasCapability('pairing.nearby.v1'));
-  let ownDevices = $derived(hostList && backendHasCapability('own-devices.v1'));
   let home = $derived(getAttachedBackends().find((entry) => entry.home));
   // A phone, or another computer finding this one, pairs on this
   // computer's Access & network, which needs its admin grant. A window
@@ -503,13 +498,13 @@
   <div class="mt-5 rounded-xl border border-border-subtle bg-surface-0 p-4" bind:this={connectBlock}>
     <SettingsHeader title="Connect another computer" description={nativeShell
       ? `On that computer, open ${accessPage} and choose Allow a device to connect → Phone or tablet. Scan its QR code here.`
-      : nearbyPairing
+      : hostList
         ? `On that computer, open ${accessPage} and choose Allow a device to connect → Another computer.`
         : `On that computer, open ${accessPage} and choose Allow a device to connect. Paste its pairing link here.`} />
 
     {#if canAdd}
-      {#if nearbyPairing}<NearbyComputers connecting={adding} onConnect={submitLink} />{/if}
-      {#if ownDevices}<p class="mb-3 text-xs text-fg-muted">Pair your own computers once to connect them in both directions. Their existing devices join too.</p>{/if}
+      {#if hostList}<NearbyComputers connecting={adding} onConnect={submitLink} />{/if}
+      {#if hostList}<p class="mb-3 text-xs text-fg-muted">Pair your own computers once to connect them in both directions. Their existing devices join too.</p>{/if}
       <form
         class="mt-3 flex flex-wrap items-center gap-2"
         onsubmit={(e) => {
@@ -521,8 +516,8 @@
           bind:this={linkInput}
           type="text"
           class="{INPUT_CLASS} min-w-0 flex-1 compact:basis-full"
-          placeholder={nearbyPairing ? 'Computer address or pairing link' : 'Pairing link'}
-          aria-label={nearbyPairing ? 'Computer address or pairing link' : 'Pairing link'}
+          placeholder={hostList ? 'Computer address or pairing link' : 'Pairing link'}
+          aria-label={hostList ? 'Computer address or pairing link' : 'Pairing link'}
           bind:value={link}
           disabled={adding}
           autocomplete="off"
@@ -543,11 +538,11 @@
           Connect
         </Button>
       </form>
-      {#if nearbyPairing}
+      {#if hostList}
         <p class="mt-2 text-xs text-fg-muted">An address works while that computer has Allow a device to connect open. A pairing link works any time.</p>
       {/if}
       {#if connectionError}<p class="mt-2 text-xs text-error" role="alert">{connectionError}</p>{/if}
-      {#if nearbyPairing && pairsHere}
+      {#if hostList && pairsHere}
         <Button variant="ghost" size="sm" class="mt-2" onclick={() => requestAddDeviceFlow('computer')}>Let another computer find this one →</Button>
       {/if}
     {:else}

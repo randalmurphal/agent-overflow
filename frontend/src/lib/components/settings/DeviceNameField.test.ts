@@ -6,7 +6,6 @@ import DeviceNameField from './DeviceNameField.svelte';
 import { clientDeviceName, saveClientDeviceName } from '../../stores/clientDeviceName.svelte';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
-import type { TransportHello } from '../../transport/wsClient';
 import { setBackendIdentityFromBootstrap } from '../../transport/backendIdentity';
 import { emitWailsEvent } from '../../../test/mocks/wailsio-runtime';
 import { stageBackend } from '../../../test/helpers/backends';
@@ -139,8 +138,8 @@ describe('Device name field', () => {
     expect(view.getByRole('button', { name: 'Save' })).toBeDisabled();
   });
 
-  it('does not call a host that lacks support', () => {
-    __setTransportHelloForTest({ capabilities: [] } as unknown as TransportHello);
+  it('does not call a host before hello arrives', () => {
+    __setTransportHelloForTest(null);
     const get = setBindingMock('GetDeviceName', vi.fn());
     const view = render(DeviceNameField);
     expect(view.getByRole('button', { name: 'Save' })).toBeDisabled();

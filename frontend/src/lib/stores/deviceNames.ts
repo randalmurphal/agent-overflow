@@ -36,11 +36,6 @@ export function installDeviceNameSync(): () => void {
     }
     const hello = entry.client.getHello();
     if (!hello) return;
-    if (!hello.capabilities.includes('device-name.v1')) {
-      watch.issue = 'Saved here. Update older computers to share this device name with them.';
-      report();
-      return;
-    }
     const name = clientDeviceName();
     if (watch.busy || watch.attempted === name) return;
     watch.busy = true;

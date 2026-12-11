@@ -147,13 +147,13 @@ type Error struct {
 // refusal its dispatcher gave before any method ran, which reads as
 // dispatchrefusal words it whatever release that computer runs. Message
 // keeps the wire text for logs and diagnosis.
-func (e *Error) Error() string { return dispatchrefusal.Message(e.Code, e.Message, e.Dispatch) }
+func (e *Error) Error() string { return dispatchrefusal.Message(e.Message, e.Dispatch) }
 
 // DispatchRefusal is the far side's dispatcher refusing the call before
 // any method ran (it does not have the method, or could not read its
 // arguments), or nil for any other answer. Such a call did not run there.
 func (e *Error) DispatchRefusal() *dispatchrefusal.Refusal {
-	return dispatchrefusal.Read(e.Code, e.Message, e.Dispatch)
+	return dispatchrefusal.Read(e.Dispatch)
 }
 
 // NotSentError marks a failed call whose request frame never reached the

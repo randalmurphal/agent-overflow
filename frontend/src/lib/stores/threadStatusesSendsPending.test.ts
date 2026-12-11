@@ -282,12 +282,3 @@ describe('a backend that publishes provider:sends_pending', () => {
     }
   });
 });
-
-describe('a backend that predates provider:sends_pending', () => {
-  beforeEach(() => __setTransportHelloForTest(hello([]), 'gpu'));
-
-  it('keeps reading the queue mirror', () => {
-    strandFlushedEntry('remote');
-    expect(getThreadStatus('remote')).toBe('running');
-  });
-});

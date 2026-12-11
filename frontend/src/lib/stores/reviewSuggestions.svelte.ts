@@ -17,7 +17,7 @@ import type { CommentSuggestion, ReviewComment, ReviewThread } from '../types/mo
 // takes over; nothing here shows the change before the forge does.
 
 export interface ReviewSuggestions {
-  /** The backend reads and applies suggestions (pr-suggestions-reactions.v1). */
+  /** The pane is on a PR: suggestions can be read and applied. */
   readonly available: boolean;
   /** Why Apply is withheld now (the now writes' reason), or null. */
   readonly withheld: string | null;
@@ -50,7 +50,6 @@ export function threadNewSideLines(thread: Pick<ReviewThread, 'path' | 'line' | 
 
 export interface ReviewSuggestionsHost {
   readonly ops: ForgeOps;
-  capable(): boolean;
   onPR(): boolean;
   withheld(): string | null;
   /** The head the pane's diff was loaded at. */
@@ -85,7 +84,7 @@ function movedOn(err: unknown): boolean {
 }
 
 export function createReviewSuggestions(host: ReviewSuggestionsHost): ReviewSuggestions {
-  const available = $derived(host.capable() && host.onPR());
+  const available = $derived(host.onPR());
   const filesByPath = $derived.by(() => {
     if (!host.diffIsCurrentHead()) return null;
     const out = new Map<string, ReviewFile>();

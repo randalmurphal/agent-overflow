@@ -198,19 +198,12 @@ describe('a reader scrolled into the Conversation feed', () => {
   });
 
   it('keeps the top card where it was when the reactions notice shows above the feed', async () => {
-    // The forge's reactions read failed, on a backend that does not serve
-    // reactions yet: no notice. The backend gains them (a reconnect to a
-    // newer one) with the feed unchanged, and the notice shows.
-    __setTransportHelloForTest({ ...HELLO, capabilities: ['pr-review-drafts.v1', 'pr-comment-actions.v1'] });
     await openConversation();
-    seq += 1;
-    applyPRUpdatedEvent({ prKey: KEY, detail: detail(), threads, headSHA: 'sha-a', seq, reactionsUnavailable: 'GitHub did not answer the reactions.' });
-    flushSync();
-    await frames(2);
     expect(testid('review-reactions-unavailable')).toBeNull();
     const top = await scrollIntoFeed();
     const before = offsetOf(top);
-    __setTransportHelloForTest(HELLO);
+    seq += 1;
+    applyPRUpdatedEvent({ prKey: KEY, detail: detail(), threads, headSHA: 'sha-a', seq, reactionsUnavailable: 'GitHub did not answer the reactions.' });
     flushSync();
     await frames(3);
     expect(testid('review-reactions-unavailable')).not.toBeNull();

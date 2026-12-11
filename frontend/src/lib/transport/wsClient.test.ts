@@ -1692,9 +1692,12 @@ describe('WSClient', () => {
     third.pushFrame({ type: 'replay' });
     expect(items).toEqual(['before', 'missed', 'live']);
     expect(recovery).toEqual(['start', 'complete', 'start', 'cancel', 'start', 'complete']);
-    // Completing recovery disarms its deadline, including on legacy servers
-    // without heartbeats. There is no stale timer from the retired socket.
-    await vi.advanceTimersByTimeAsync(REPLAY_TIMEOUT_MS * 2);
+    // Completing recovery disarms its replay deadline while ordinary heartbeats
+    // keep the socket alive. There is no stale timer from the retired socket.
+    for (let elapsed = 0; elapsed < REPLAY_TIMEOUT_MS * 2; elapsed += 15_000) {
+      await vi.advanceTimersByTimeAsync(15_000);
+      third.pushFrame({ type: 'ping' });
+    }
     expect(third.readyState).toBe(1);
     expect(MockWebSocket.instances).toHaveLength(3);
     client.close();
@@ -1973,7 +1976,7 @@ describe('WSClient', () => {
     client.close();
   });
 
-  it('routes standalone vs piggybacked gap frames according to gap-omits-data.v1 and payload nullability', async () => {
+  it('routes standalone vs piggybacked gap frames according to seq and payload nullability', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
     const gaps: unknown[] = [];
@@ -1991,53 +1994,24 @@ describe('WSClient', () => {
     ws.acceptOpen();
     await flushMicrotasks();
 
-    // Legacy backend (no `gap-omits-data.v1`): both seq:0 and positive-seq standalone
-    // markers carrying `data: null` or omitting `data` fire only `transport:gap`.
-    ws.pushFrame({
-      type: 'hello',
-      protocolVersion: PROTOCOL_VERSION,
-      capabilities: [],
-      backendId: 'home-id',
-      backendName: 'Home',
-      serverTimeMs: 0,
-      launchId: 'launch-legacy',
-    });
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 0, data: null, gap: true });
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 5, data: null, gap: true });
+    // Omitted-data standalone markers suppress channel dispatch; explicit
+    // `data: null` with seq > 0 on nullable channels IS a real piggybacked emission.
     ws.pushFrame({ type: 'event', channel: 'updater:error', seq: 5, gap: true });
-    expect(ready).toEqual([]);
+    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 5, gap: true });
+    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 1, gap: true });
+    // seq: 0 with data: null is a ring-absent marker, not a real emission.
+    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 0, data: null, gap: true });
     expect(errors).toEqual([]);
-    expect(gaps).toEqual([
-      { channel: 'updater:ready', seq: 0 },
-      { channel: 'updater:ready', seq: 5 },
-      { channel: 'updater:error', seq: 5 },
-    ]);
+    expect(keybindings).toEqual([]);
+    expect(ready).toEqual([]);
 
     // Piggybacked gap with real payload dispatches both; ordinary non-gap null Signal dispatches.
     ws.pushFrame({ type: 'event', channel: 'updater:error', seq: 6, data: { stage: 'download', message: 'boom' }, gap: true });
-    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 1, data: null });
+    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 6, data: null });
     expect(errors).toEqual([{ stage: 'download', message: 'boom' }]);
     expect(keybindings).toEqual([null]);
 
-    // Modern backend (`gap-omits-data.v1`): omitted-data standalone markers suppress channel dispatch;
-    // explicit `data: null` with seq > 0 on nullable channels IS a real piggybacked emission.
-    ws.pushFrame({
-      type: 'hello',
-      protocolVersion: PROTOCOL_VERSION,
-      capabilities: ['gap-omits-data.v1'],
-      backendId: 'home-id',
-      backendName: 'Home',
-      serverTimeMs: 0,
-      launchId: 'launch-modern',
-    });
-    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 5, gap: true });
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 1, gap: true });
-    // Even on a modern backend, seq: 0 with data: null is a ring-absent marker, not a real emission.
-    ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 0, data: null, gap: true });
-    expect(keybindings).toEqual([null]);
-    expect(ready).toEqual([]);
-
-    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 6, data: null, gap: true });
+    ws.pushFrame({ type: 'event', channel: 'keybindings:updated', seq: 7, data: null, gap: true });
     ws.pushFrame({ type: 'event', channel: 'updater:ready', seq: 2, data: null, gap: true });
     expect(keybindings).toEqual([null, null]);
     expect(ready).toEqual([null]);
@@ -2045,7 +2019,7 @@ describe('WSClient', () => {
     // Non-nullable channel with data: null still suppresses data dispatch.
     ws.pushFrame({ type: 'event', channel: 'thread:updated', seq: 3, data: null, gap: true });
     expect(threads).toEqual([]);
-    expect(gaps).toHaveLength(10);
+    expect(gaps).toHaveLength(8);
 
     client.close();
   });
@@ -2541,15 +2515,25 @@ describe('WSClient', () => {
     ws.pushFrame({ type: 'replay' });
     await vi.advanceTimersByTimeAsync(0);
 
+    const advanceWithPings = async (ms: number) => {
+      let left = ms;
+      while (left > 0) {
+        const step = Math.min(left, 15_000);
+        await vi.advanceTimersByTimeAsync(step);
+        left -= step;
+        if (ws.readyState === 1) ws.pushFrame({ type: 'ping' });
+      }
+    };
+
     let longSettled = false;
     void long.then(() => { longSettled = true; });
-    await vi.advanceTimersByTimeAsync(RPC_TIMEOUT_MS + 1);
+    await advanceWithPings(RPC_TIMEOUT_MS + 1);
     const ordinaryCaught = await ordinary;
     expect(ordinaryCaught).toBeInstanceOf(TransportError);
     expect((ordinaryCaught as TransportError).code).toBe('timeout');
     expect(longSettled).toBe(false);
 
-    await vi.advanceTimersByTimeAsync(rpcWaitMs(budgeted) - RPC_TIMEOUT_MS - 2);
+    await advanceWithPings(rpcWaitMs(budgeted) - RPC_TIMEOUT_MS - 2);
     expect(longSettled).toBe(false);
     await vi.advanceTimersByTimeAsync(2);
     const caught = (await long) as TransportError;
@@ -3487,7 +3471,7 @@ describe('WSClient', () => {
     expect(client.getStatus()).toMatchObject({ status: 'connected', checkingConnection: true });
     ws.pushFrame({ type: 'event', channel: 'x', seq: 1, data: {} });
     expect(client.getStatus().checkingConnection).toBe(false);
-    expect(ws.sent.filter((frame) => frame.type === 'ping')).toHaveLength(0);
+    expect(ws.sent.filter((frame) => frame.type === 'ping')).toHaveLength(1);
     expect(snapshots.every((state) => state.status === 'connected')).toBe(true);
     expect(snapshots.map((state) => state.checkingConnection ?? false)).toEqual([false, true, false]);
     client.close();
@@ -3554,70 +3538,6 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(ws.readyState).toBe(3);
     expect(MockWebSocket.instances).toHaveLength(2);
-    client.close();
-  });
-
-  it('never force-closes when the server has not sent a heartbeat (version skew guard)', async () => {
-    vi.useFakeTimers();
-    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
-    client.subscribe('x', () => {});
-    await vi.advanceTimersByTimeAsync(0);
-    const first = MockWebSocket.instances[0]!;
-    first.acceptOpen();
-    first.pushFrame({ type: 'replay' });
-    await vi.advanceTimersByTimeAsync(0);
-
-    // A heartbeat-less (older) server with an idle-but-healthy socket
-    // must not get reconnect-looped by the watchdog.
-    await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS * 3);
-    expect(first.readyState).toBe(1);
-    expect(MockWebSocket.instances).toHaveLength(1);
-
-    client.close();
-  });
-
-  it.each(['ping', 'hello'])('resets heartbeat proof and probe support per connection (%s)', async (proof) => {
-    vi.useFakeTimers();
-    vi.spyOn(Math, 'random').mockReturnValue(0.5);
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-
-    const client = createWSClient({ WebSocketCtor: FakeCtor, bootstrap });
-    client.subscribe('x', () => {});
-    await vi.advanceTimersByTimeAsync(0);
-    const first = MockWebSocket.instances[0]!;
-    first.acceptOpen();
-    first.pushFrame({ type: 'replay' });
-    await vi.advanceTimersByTimeAsync(0);
-
-    // Socket #1 proves heartbeats, goes silent, and is force-closed.
-    first.pushFrame(proof === 'ping' ? { type: 'ping' } : {
-      type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now(),
-    });
-    await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS + STALE_CHECK_INTERVAL_MS);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(first.readyState).toBe(3);
-    const second = MockWebSocket.instances.at(-1)!;
-    expect(second).not.toBe(first);
-    second.acceptOpen();
-    second.pushFrame({ type: 'replay' });
-    await vi.advanceTimersByTimeAsync(0);
-
-    // Socket #2 has NOT proven heartbeats — the proof is per
-    // connection, so a rolled-back (heartbeat-less) backend can't get
-    // reconnect-looped by evidence from the previous socket.
-    await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS * 3);
-    expect(second.readyState).toBe(1);
-
-    client.setLease('background');
-    client.setLease('active');
-    expect(second.sent.filter((frame) => frame.type === 'ping')).toHaveLength(0);
-
-    // And the watchdog re-arms cleanly: one ping on socket #2, silence,
-    // force-close again.
-    second.pushFrame({ type: 'ping' });
-    await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS + STALE_CHECK_INTERVAL_MS);
-    expect(second.readyState).toBe(3);
-
     client.close();
   });
 
@@ -5131,7 +5051,13 @@ describe('WSClient', () => {
       // force-reconnected at REPLAY_TIMEOUT_MS and would dial again.
       MockWebSocket.instances[0]!.pushFrame({ type: 'replay' });
 
-      await vi.advanceTimersByTimeAsync(SESSION_RENEWAL_CHECK_INTERVAL_MS);
+      // Keep the socket alive with server heartbeats while advancing to the renewal tick.
+      for (let left = SESSION_RENEWAL_CHECK_INTERVAL_MS; left > 0;) {
+        const step = Math.min(left, 15_000);
+        await vi.advanceTimersByTimeAsync(step);
+        left -= step;
+        if (MockWebSocket.instances[0]!.readyState === 1) MockWebSocket.instances[0]!.pushFrame({ type: 'ping' });
+      }
       await vi.waitFor(() => expect(calls).toEqual(['/auth/ticket', '/auth/token']));
       expect(client.getStatus().status).toBe(outcome === 'ended' ? 'pairing-required' : 'connected');
       expect(hasPairedSession()).toBe(outcome !== 'ended');
@@ -7040,7 +6966,12 @@ describe('pending RPC settlement', () => {
       // Completes replay, so its deadline does not retire the socket.
       ws.pushFrame({ type: 'replay' });
 
-      await vi.advanceTimersByTimeAsync(rpcWaitMs(1));
+      for (let left = rpcWaitMs(1); left > 0;) {
+        const step = Math.min(left, 15_000);
+        await vi.advanceTimersByTimeAsync(step);
+        left -= step;
+        if (ws.readyState === 1) ws.pushFrame({ type: 'ping' });
+      }
       expect(queued.error).toBeInstanceOf(TransportError);
       expect((queued.error as TransportError).code).toBe('timeout');
       expect((queued.error as Error).message).toMatch(/before it was sent$/);
@@ -7063,7 +6994,12 @@ describe('pending RPC settlement', () => {
 
       // Every call shares one deadline: each written call's timeout frees a
       // slot just before the queued calls' own timers fire.
-      await vi.advanceTimersByTimeAsync(rpcWaitMs(1));
+      for (let left = rpcWaitMs(1); left > 0;) {
+        const step = Math.min(left, 15_000);
+        await vi.advanceTimersByTimeAsync(step);
+        left -= step;
+        if (ws.readyState === 1) ws.pushFrame({ type: 'ping' });
+      }
       expect(rpcFrames(ws)).toHaveLength(MAX_WIRE_RPCS);
       for (const call of calls.slice(MAX_WIRE_RPCS)) {
         expect((call.error as TransportError).code).toBe('timeout');

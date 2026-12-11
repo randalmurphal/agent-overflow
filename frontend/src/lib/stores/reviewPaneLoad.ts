@@ -28,7 +28,7 @@ import { ReviewDiffSource } from './reviewDiffStream';
 import { withBackendTarget } from '../transport/backends';
 import type { BackendKey } from '../transport/backendKey';
 import type { BranchCommit, GitBranch, WorkspaceRef } from '../types/git';
-import type { DiffReviewComment, DiffReviewScope, ReviewLineComment } from '../types/models';
+import type { DiffReviewComment, DiffReviewScope } from '../types/models';
 import { seedPayloadPatchSpans } from './diffSpanCache.svelte';
 import { mergePatchFilesByPath } from '../utils/patchFiles';
 import { anchorRow, displayRowCount } from '../utils/patchRows';
@@ -428,27 +428,6 @@ export async function seedEditPatchSpans(
     }
     await seedPayloadPatchSpans(threadId, spans);
   }
-}
-
-// A draft as a review comment, as the backend's reviewLineCommentForDraft
-// (internal/app/app_pr_review_submit.go) builds it: an unchanged line, with
-// both numbers whichever half it was written on, on the right at its new
-// number with its old one beside it; a deleted line on the left; an added
-// line on the right.
-export function reviewLineCommentForDraft(comment: DiffReviewComment): ReviewLineComment | null {
-  if (comment.side === 'file') {
-    return { path: comment.filePath, body: comment.body, side: 'file' };
-  }
-  if (comment.oldLine && comment.newLine) {
-    return { path: comment.filePath, body: comment.body, line: comment.newLine, oldLine: comment.oldLine, side: 'right' };
-  }
-  if (comment.side === 'old' && comment.oldLine) {
-    return { path: comment.filePath, body: comment.body, line: comment.oldLine, side: 'left' };
-  }
-  if (comment.side === 'new' && comment.newLine) {
-    return { path: comment.filePath, body: comment.body, line: comment.newLine, side: 'right' };
-  }
-  return null;
 }
 
 export function draftAnchorExists(files: readonly ReviewFile[], comment: DiffReviewComment): boolean {

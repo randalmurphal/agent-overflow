@@ -7278,7 +7278,7 @@ export class SubmitPRReviewRequest {
 
     /**
      * Drafts names the stored pr-scope drafts the review carries; Comments
-     * is then ignored. Absent from a client older than pr-review-drafts.v1.
+     * is then ignored. When absent, Comments is posted directly.
      */
     "drafts"?: SubmitPRReviewDrafts | null;
 

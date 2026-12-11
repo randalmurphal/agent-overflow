@@ -240,8 +240,7 @@ base's rulesets (`allowedMergeMethods`).
 
 ### Sending and managing comments
 
-On a backend with capability `pr-comment-actions.v1`, in the PR scope
-with All commits picked, on both surfaces and both forges:
+In the PR scope with All commits picked, on both surfaces and both forges:
 
 - Send now or hold. A new comment's editor offers "Comment now" and "Add
   draft", a reply's "Reply now" and "Add draft". The primary is the "now"
@@ -254,7 +253,7 @@ with All commits picked, on both surfaces and both forges:
   or to an agent quoting the thread (`DiffReviewPRContextEntry.thread`).
   Reply on a thread that holds some edits the newest. A held reply whose
   thread is gone lists in the Conversation and is left out of the review.
-  Local scopes, the single-commit view and older backends keep a single
+  Local scopes and the single-commit view keep a single
   "Add comment" (a draft) and "Reply" (now).
 - Edit and delete a sent comment where the forge allows it
   (`viewerCanEdit`, `viewerCanDelete`), from icons at the right end of its
@@ -307,8 +306,7 @@ state, so it survives its row unmounting, and find skips an open edit.
 
 ### Suggestions, reactions and preview
 
-On a backend with capability `pr-suggestions-reactions.v1`, in the PR
-scope, on both surfaces and both forges:
+In the PR scope, on both surfaces and both forges:
 
 - Suggest change. A new comment's editor on a new-side line or range,
   where comments post now, offers `Suggest change`: it inserts a

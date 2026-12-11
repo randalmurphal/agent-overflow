@@ -192,7 +192,7 @@ status landed during the call.
 
 Live turn, approval, user-input, compacting and sends-pending state is
 backend state, never derived from items or rows. Sends pending
-(`provider:sends_pending`, capability `sends-pending.v1`) covers a queued or
+(`provider:sends_pending`) covers a queued or
 flushed message until its echo while the thread has a session live or
 starting, so every thread surface, the pane's own composer included, reads
 running from it rather than from the queue frames. `RegisterQueueItem`
@@ -207,8 +207,7 @@ one read per computer at a time; a pane additionally reads
 in flight wins over the snapshot.
 
 A flushed message of a thread with no pane leaves the send-queue mirror when
-the backend settles it (`flushSettlement.ts`, capability
-`flush-settlement.v1`): by the `flushedThrough` of a sends-pending frame, or
+the backend settles it (`flushSettlement.ts`): by the `flushedThrough` of a sends-pending frame, or
 by `ListUnsettledFlushes`, read on every connection edge and after a gap on
 `provider:sends_pending`. Both are facts about a `provider:queue_flushed`
 position, so they apply in any order. The contract is in

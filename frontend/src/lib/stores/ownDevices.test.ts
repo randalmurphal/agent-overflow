@@ -59,9 +59,9 @@ describe('own device connections', () => {
     expect(introduce).toHaveBeenCalledOnce();
   });
 
-  it('does not elevate ordinary full-access connections or unsupported hosts on its own', async () => {
+  it('does not elevate ordinary full-access connections or hosts before hello arrives', async () => {
     pair(A, false);
-    const old = pair(B); old.setHello({ ...HELLO, backendId: B, capabilities: [] });
+    const waiting = pair(B); waiting.setHello(null);
     const list = setBindingMock('ListOwnDevices', async () => group([C]));
     stop = installOwnDeviceSync();
     await Promise.resolve(); await Promise.resolve();

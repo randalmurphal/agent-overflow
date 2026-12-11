@@ -81,15 +81,15 @@ describe('device name publication', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
   });
 
-  it('does not call unsupported hosts and detaches subscriptions when removed', () => {
+  it('does not call hosts before hello arrives and detaches subscriptions when removed', () => {
     const send = vi.fn();
     setBindingMock('UpdateClientDeviceName', send);
-    pairSlot('old-host');
-    const backend = stageBackend({ id: 'old-host', hello: { ...HELLO, capabilities: [] } });
+    pairSlot('waiting-host');
+    const backend = stageBackend({ id: 'waiting-host', hello: null });
     saveClientDeviceName('Phone');
     stop = installDeviceNameSync();
-    expect(clientDeviceNameStatus()).toContain('Update older computers');
-    detachBackend('old-host');
+    expect(send).not.toHaveBeenCalled();
+    detachBackend('waiting-host');
     backend.setHello(HELLO);
     saveClientDeviceName('New phone');
     expect(send).not.toHaveBeenCalled();

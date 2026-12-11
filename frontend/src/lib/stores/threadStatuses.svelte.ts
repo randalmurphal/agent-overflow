@@ -7,12 +7,11 @@ import { createStore } from '../utils/store.svelte';
 import type { SendsPendingAnswer } from '../../../bindings/agent-overflow/internal/app/models';
 import {
   clearForThread as clearSendQueueForThread,
-  hasQueueItems,
   isRegisteringQueueItem,
   onRegistrationSendsPending,
 } from './sendQueue.svelte';
 import { getTransportHelloFor } from './transportStatus.svelte';
-import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import type { BackendKey } from '../transport/backendKey';
 import { onBackendDetached } from '../transport/backends';
 import { currentThreadEvent, onThreadOwnershipChanged, threadBackend } from '../transport/entityIndex';
 import {
@@ -483,8 +482,6 @@ export function isThreadWorking(threadId: string | null | undefined): boolean {
  */
 function showsThreadRunning(threadId: string): boolean {
   if (activeTurns.get(threadId) !== null || pendingSendThreads.get(threadId)) return true;
-  const hello = getTransportHelloFor(threadBackend(threadId) ?? HOME_BACKEND);
-  if (!hello?.capabilities.includes('sends-pending.v1')) return hasQueueItems(threadId);
   return sendsPendingThreads.get(threadId) || isRegisteringQueueItem(threadId);
 }
 

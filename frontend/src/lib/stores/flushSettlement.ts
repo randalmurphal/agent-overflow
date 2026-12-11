@@ -38,8 +38,6 @@ import { hasScope } from '../transport/scopes';
 import type { FlushSettlement } from '../../../bindings/agent-overflow/internal/app/models';
 import { createStore } from '../utils/store.svelte';
 
-const FLUSH_SETTLEMENT = 'flush-settlement.v1';
-
 interface SettlementFloor {
   at: FlushMark;
   unsettled: ReadonlySet<string>;
@@ -91,7 +89,7 @@ export function applySettlementToFlush(threadId: string, mark: FlushMark): void 
  */
 export async function reconcileSettledFlushes(backend: BackendKey): Promise<void> {
   const launchId = getTransportHelloFor(backend)?.launchId;
-  if (!launchId || !getTransportHelloFor(backend)?.capabilities?.includes(FLUSH_SETTLEMENT)) return;
+  if (!launchId) return;
   if (!hasScope('threads:operate', backend)) return;
   const answer = (await withBackendTarget(backend, () => ListUnsettledFlushes())) as FlushSettlement | null;
   const at = flushMarkAt(backend, answer?.flushedThrough);

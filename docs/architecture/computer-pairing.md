@@ -139,8 +139,7 @@ Agent command access remains a separate, directional opt-in.
 
 An ordinary invitation, including an older full-access pairing or a limited
 share, does not become personal membership. Joining those installations requires
-an explicit personal pairing. `own-devices.v1` advertises the new protocol;
-legacy hosts retain ordinary connections without participating in introductions.
+an explicit personal pairing.
 
 The durable catalog contains public device-key thumbprints, serving backend IDs,
 names, device classes, verified routes, and membership generations. It is bounded

@@ -62,6 +62,9 @@ async function seed(): Promise<void> {
     themes: [],
     appearance: { mode: 'system', uiTheme: 'default', codeTheme: 'github' },
   }));
+  setBindingMock('DiscoverComputers', async () => []);
+  setBindingMock('ListAgentComputers', async () => []);
+  setBindingMock('GetDeviceName', async () => ({ name: 'Mac', editable: true }));
   resetKeybindingsStore();
   await loadSettings();
 }

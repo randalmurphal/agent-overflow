@@ -46,7 +46,7 @@ presents a credential, and no repair changes the original pairing endpoint.
 
 ## Learning changes while connected
 
-`computer-routes.v1` adds an empty `computer-routes:changed` invalidation at
+The server emits an empty `computer-routes:changed` invalidation at
 the session floor. After listener rebinding, tailnet status/listener changes,
 domain certificate publication or Windows relay changes, the app compares its
 current usable routes with its last publication and emits only when they differ.
