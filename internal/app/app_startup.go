@@ -198,9 +198,9 @@ func (a *App) startBeforeClients() []bootStep {
 		// Every prompt file here belongs to a process that exited without
 		// closing its sessions.
 		a.reportedBootStep("", "", func() error { return sweepClaudePromptFiles(a.configDir) }),
-		// Every read-only agy guard folder here belongs to a process of an
-		// earlier run, which the reaper above has ended.
-		a.reportedBootStep("", "", func() error { return agy.SweepReadOnlyGates(agy.ReadOnlyGatesRoot(a.configDir)) }),
+		// Every agy hook folder here belongs to a process of an earlier
+		// run, which the reaper above has ended.
+		a.reportedBootStep("", "", func() error { return agy.SweepHookFolders(agy.HookFoldersRoot(a.configDir)) }),
 		// Before any provider process starts without them.
 		a.reportedBootStep("settings.reserved_provider_env", "Applying saved provider environment variables", a.reportReservedProviderEnv),
 	}

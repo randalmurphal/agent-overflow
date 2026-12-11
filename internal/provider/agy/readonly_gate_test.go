@@ -145,16 +145,13 @@ func TestRunReadOnlyGateFailsWhenItCannotAnswer(t *testing.T) {
 	}
 }
 
-// TestReadOnlyGateHooksRegistersOneFirstPreToolUseHook pins hooks.json: one
-// PreToolUse hook over every tool running the gate, named to sort before
-// ordinary hook names, and an executable that must be absolute.
-func TestReadOnlyGateHooksRegistersOneFirstPreToolUseHook(t *testing.T) {
+// TestReadOnlyGateHookRegistersOneFirstPreToolUseHook pins the gate's
+// hooks.json: one PreToolUse hook over every tool running the gate, named to
+// sort before ordinary hook names, and an executable that must be absolute.
+func TestReadOnlyGateHookRegistersOneFirstPreToolUseHook(t *testing.T) {
 	t.Parallel()
 	exe := filepath.Join(t.TempDir(), "agent overflow")
-	data, err := ReadOnlyGateHooks(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readOnlyGateHooksFile(t, exe)
 	var doc map[string]struct {
 		PreToolUse []struct {
 			Matcher string `json:"matcher"`
@@ -181,17 +178,17 @@ func TestReadOnlyGateHooksRegistersOneFirstPreToolUseHook(t *testing.T) {
 	if readOnlyGateHookName >= "0" || readOnlyGateHookName >= "A" || readOnlyGateHookName >= "a" {
 		t.Fatalf("hook name %q does not sort before ordinary names", readOnlyGateHookName)
 	}
-	if _, err := ReadOnlyGateHooks("relative/exe"); err == nil {
+	if _, err := ReadOnlyGateHook("relative/exe"); err == nil {
 		t.Fatal("a relative executable was accepted")
 	}
 }
 
-// TestReadOnlyGateHooksCommandRunsTheGateThroughAShell runs the command
+// TestReadOnlyGateHookCommandRunsTheGateThroughAShell runs the command
 // string from hooks.json through /bin/sh, as agy runs a command hook, with
 // this test binary as the gate executable at a path holding a space and a
 // single quote. The shell must reach the gate, and the gate must deny
 // write_file and allow read_file on stdout.
-func TestReadOnlyGateHooksCommandRunsTheGateThroughAShell(t *testing.T) {
+func TestReadOnlyGateHookCommandRunsTheGateThroughAShell(t *testing.T) {
 	t.Parallel()
 	self, err := os.Executable()
 	if err != nil {
@@ -205,10 +202,7 @@ func TestReadOnlyGateHooksCommandRunsTheGateThroughAShell(t *testing.T) {
 	if err := os.Symlink(self, exe); err != nil {
 		t.Fatal(err)
 	}
-	data, err := ReadOnlyGateHooks(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := readOnlyGateHooksFile(t, exe)
 	var doc map[string]struct {
 		PreToolUse []struct {
 			Hooks []struct {
@@ -244,4 +238,19 @@ func TestReadOnlyGateHooksCommandRunsTheGateThroughAShell(t *testing.T) {
 			t.Fatalf("%s: got %+v, want decision %q reason %q", tc.tool, out, tc.decision, tc.reason)
 		}
 	}
+}
+
+// readOnlyGateHooksFile is the hooks.json of a process whose only handler
+// is exe's gate.
+func readOnlyGateHooksFile(t *testing.T, exe string) []byte {
+	t.Helper()
+	gate, err := ReadOnlyGateHook(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := HooksFile([]HookHandler{gate})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return data
 }
