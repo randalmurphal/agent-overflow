@@ -273,3 +273,24 @@ func tagged(text string) string {
 	}
 	return out.String()
 }
+
+// Both setup messages keep only rules for the role in instructions.md, which
+// no other session receives, and leave what other sessions need to the
+// memory write rules, except what defines the role or limits a grant.
+func TestSetupSendsSharedRulesToMemory(t *testing.T) {
+	t.Parallel()
+	for name, text := range map[string]string{
+		"user created":      OpeningMessage("Ops", "/config/agents/a1"),
+		"assistant created": CreatedOpeningMessage("Scout", "/config/agents/a2", "Lead", "t1", "Watch CI."),
+	} {
+		if strings.Contains(text, "standing rules") || !strings.Contains(text, "rules for this role alone") {
+			t.Errorf("%s: instructions.md is not limited to rules for the role:\n%s", name, text)
+		}
+		if !strings.Contains(text, "Leave out cross-project preferences and project facts except where they define this role or limit a grant.") {
+			t.Errorf("%s: what is left out of instructions.md does not keep role sources and grant limits in:\n%s", name, text)
+		}
+		if !strings.Contains(text, "Your memory rules say whether and where to save them.") {
+			t.Errorf("%s: shared rules are not left to the memory rules:\n%s", name, text)
+		}
+	}
+}

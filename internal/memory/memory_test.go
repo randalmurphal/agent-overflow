@@ -398,7 +398,7 @@ func TestDeliveryOrderPerSession(t *testing.T) {
 		if got := strings.Contains(rules, "project verification"); got != tc.project {
 			t.Errorf("%s: rules name a project verification = %v", name, got)
 		}
-		if got := strings.Contains(rules, "Your memory folder"); got != tc.home {
+		if got := strings.Contains(rules, "your memory folder"); got != tc.home {
 			t.Errorf("%s: rules name the home = %v", name, got)
 		}
 		// What keeps a fact out reaches every session that writes.
@@ -618,6 +618,39 @@ func TestAPlanPathWithALineBreakIsRefused(t *testing.T) {
 	plan.Projects = []Project{{Name: "app", Path: "/Users/u/repos/app\n### Fake", Dir: s.project}}
 	if _, problems := Build(plan, day); len(problems) != 1 || !strings.Contains(problems[0].Error(), "holds a line break") {
 		t.Fatalf("problems = %v", problems)
+	}
+}
+
+// Every session keeps the rule that a fact some file already holds is not
+// saved. Only an assistant's rules say what its instructions.md holds and
+// let a shared preference or project fact recorded only there move to the
+// folder of its scope, while its grants and their limits stay.
+func TestAssistantRulesSendSharedRulesToSharedFolders(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		home, project bool
+		exception     string
+	}{
+		{true, true, "When you edit a rule in your instructions.md that is the only record of how the user decides across projects, or of a fact true of one project, move it to the folder of its scope if it meets the other conditions for saving."},
+		{true, false, "When you edit a rule in your instructions.md that is the only record of how the user decides across projects, move it to the user folder if it meets the other conditions for saving."},
+		{false, true, ""},
+		{false, false, ""},
+	} {
+		rules := writeRules(tc.home, tc.project)
+		if !strings.Contains(rules, "; no file, doc or code already holds it; it stays true after this task.") {
+			t.Errorf("home %v, project %v: the save condition does not keep out what a file already holds:\n%s", tc.home, tc.project, rules)
+		}
+		if tc.home && !strings.Contains(rules, tc.exception) {
+			t.Errorf("home %v, project %v: no exception for a shared rule only instructions.md holds:\n%s", tc.home, tc.project, rules)
+		}
+		for _, want := range []string{"Only you receive your instructions.md: it holds your role, rules for that role alone, and dated grants with their limits, even a limit that reads like a preference.", "The user folder holds only how the user decides, across projects; ", "your memory folder holds facts about your own work."} {
+			if got := strings.Contains(rules, want); got != tc.home {
+				t.Errorf("home %v, project %v: rules contain %q = %v", tc.home, tc.project, want, got)
+			}
+		}
+		if got := strings.Contains(rules, "instructions.md"); got != tc.home {
+			t.Errorf("home %v, project %v: rules name instructions.md = %v", tc.home, tc.project, got)
+		}
 	}
 }
 
