@@ -368,6 +368,45 @@ every later session that reads it
 An assistant's assigned projects' folders are additional directories too
 ([standing agents](standing-agents.md#standing-agent)).
 
+### agy
+
+agy has neither event. Its `PreInvocation` hook runs before every model
+call (`agent-overflow __agy-memory-context <configDir>`, registered on
+every agy process AO starts;
+[agy](../references/agy-wire.md#memory)), and each run delivers the
+plan's parts as the prompt's run of the other providers' hook does:
+every part whole the first time, then only what changed, nothing when
+nothing did, from the same records. One run sends every part with
+something to send, each as a system message of its own, and every
+message carries the delivery's time. The hook finds the thread from an
+index the app writes when agy opens the thread's session; any other
+conversation gets nothing.
+
+agy keeps each delivered message in the conversation's history, so a
+run checks the history before it trusts the records, and sends:
+
+- every part whole when the session has no state from an earlier run,
+  when its history cannot be read, or when the history holds a
+  compaction checkpoint since the last run, whose summary only
+  paraphrases what came before it;
+- a part whole when the history does not hold the last run's message
+  for it, as when the call it was for never happened.
+
+**Size on agy.** The model sees about the first 48,900 bytes of one
+message. A part, or its delivery of changes, over 40,000 bytes is sent
+as a pointer instead: its heading, its size, and the file or folder to
+read before acting. A part over 10,000 bytes still opens with the size
+notice the other providers need.
+
+A run that fails adds nothing and agy shows nothing: no row, no frame.
+Its records are not written, so the next call delivers what it would
+have.
+
+**Migration limit.** An agy conversation opened before memory moved to
+the hook keeps the copy of the memory its system prompt carried then,
+and receives the hook's copies after it. Each hook copy says it replaces
+any earlier one.
+
 ## Write rules
 
 The rules are a few lines at the end of the user part, the same for every

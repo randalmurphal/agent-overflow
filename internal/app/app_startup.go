@@ -201,6 +201,9 @@ func (a *App) startBeforeClients() []bootStep {
 		// Every agy hook folder here belongs to a process of an earlier
 		// run, which the reaper above has ended.
 		a.reportedBootStep("", "", func() error { return agy.SweepHookFolders(agy.HookFoldersRoot(a.configDir)) }),
+		// Every agy memory index entry here belongs to a session of an
+		// earlier run.
+		a.reportedBootStep("", "", func() error { return agy.SweepMemorySessions(agy.MemorySessionsRoot(a.configDir)) }),
 		// Before any provider process starts without them.
 		a.reportedBootStep("settings.reserved_provider_env", "Applying saved provider environment variables", a.reportReservedProviderEnv),
 	}

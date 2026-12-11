@@ -34,7 +34,8 @@ type readOnlyAgyFixture struct {
 }
 
 // readOnlyAgyBinary is the pool's fake agy plus: a launch line "<pid>
-// <cwd>" in cwdLog; each wire line prefixed with the pid that read it; for the session/new of a hook folder, an error when gate
+// <gated|open> <cwd>" in cwdLog, gated for a process whose hooks run the
+// read-only gate; each wire line prefixed with the pid that read it; for the session/new of a hook folder, an error when gate
 // is "fail" and a blank session id when it is "blank"; no answer to a prompt
 // that says "please hang", or "please steer" on a read-only process, until a
 // session/cancel ends it; an answer to "please wait" once release exists;
@@ -48,7 +49,9 @@ func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) stri
 		t.Fatal(err)
 	}
 	script := string(payload)
-	script = strings.Replace(script, "#!/bin/bash\n", "#!/bin/bash\nprintf '%s %s\\n' \"$$\" \"$PWD\" >> '"+cwdLog+"'\n", 1)
+	// Every process starts in its hook folder; a read-only one's hooks run
+	// the gate.
+	script = strings.Replace(script, "#!/bin/bash\n", "#!/bin/bash\nkind=open; /usr/bin/grep -q "+agy.ReadOnlyGateSubcommand+" .agents/hooks.json 2>/dev/null && kind=gated\nprintf '%s %s %s\\n' \"$$\" \"$kind\" \"$PWD\" >> '"+cwdLog+"'\n", 1)
 	// Each wire line names the process that read it, since a resumed session
 	// keeps the id it was opened under on another process.
 	logLine := `printf '%s\n' "$line" >> "$LOG_FILE"`
@@ -155,17 +158,38 @@ func (f readOnlyAgyFixture) thread(t *testing.T, mode provider.RuntimeMode) stri
 // launches maps the pid of every fake agy process to its working directory.
 func (f readOnlyAgyFixture) launches(t *testing.T) map[string]string {
 	t.Helper()
+	out := map[string]string{}
+	for pid, launch := range f.launchLines(t) {
+		out[pid] = launch.cwd
+	}
+	return out
+}
+
+// gated reports whether the fake agy process pid runs the read-only gate.
+func (f readOnlyAgyFixture) gated(t *testing.T, pid string) bool {
+	t.Helper()
+	return f.launchLines(t)[pid].gated
+}
+
+type readOnlyAgyLaunch struct {
+	gated bool
+	cwd   string
+}
+
+func (f readOnlyAgyFixture) launchLines(t *testing.T) map[string]readOnlyAgyLaunch {
+	t.Helper()
 	raw, err := os.ReadFile(f.cwdLog)
 	if errors.Is(err, fs.ErrNotExist) {
-		return map[string]string{}
+		return map[string]readOnlyAgyLaunch{}
 	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := map[string]string{}
+	out := map[string]readOnlyAgyLaunch{}
 	for line := range strings.SplitSeq(strings.TrimSpace(string(raw)), "\n") {
-		if pid, cwd, ok := strings.Cut(line, " "); ok {
-			out[pid] = cwd
+		parts := strings.SplitN(line, " ", 3)
+		if len(parts) == 3 {
+			out[parts[0]] = readOnlyAgyLaunch{gated: parts[1] == "gated", cwd: parts[2]}
 		}
 	}
 	return out
@@ -173,7 +197,7 @@ func (f readOnlyAgyFixture) launches(t *testing.T) map[string]string {
 
 func (f readOnlyAgyFixture) gatesRoot() string { return f.gatesDir }
 
-// gates lists the hook folders on disk.
+// gates lists the hook folders on disk whose hooks run the read-only gate.
 func (f readOnlyAgyFixture) gates(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(f.gatesRoot())
@@ -185,7 +209,11 @@ func (f readOnlyAgyFixture) gates(t *testing.T) []string {
 	}
 	var out []string
 	for _, e := range entries {
-		out = append(out, filepath.Join(f.gatesRoot(), e.Name()))
+		dir := filepath.Join(f.gatesRoot(), e.Name())
+		hooks, err := os.ReadFile(filepath.Join(dir, ".agents", "hooks.json"))
+		if err == nil && strings.Contains(string(hooks), agy.ReadOnlyGateSubcommand) {
+			out = append(out, dir)
+		}
 	}
 	return out
 }
@@ -351,7 +379,7 @@ func TestAgyChangeIntoReadOnlyNeverReachesTheOldProcess(t *testing.T) {
 	f := newReadOnlyAgyFixture(t, "")
 	threadID := f.thread(t, provider.RuntimeAuto)
 	before := f.send(t, threadID, "hello", "")
-	if f.launches(t)[before] == "" || strings.HasPrefix(f.launches(t)[before], f.gatesRoot()) {
+	if f.launches(t)[before] == "" || f.gated(t, before) {
 		t.Fatalf("auto reply from %s at %q", before, f.launches(t)[before])
 	}
 
@@ -362,7 +390,7 @@ func TestAgyChangeIntoReadOnlyNeverReachesTheOldProcess(t *testing.T) {
 		t.Fatal("the session on the unguarded process outlived the change into read-only")
 	}
 	after := f.send(t, threadID, "and now", "")
-	if after == before || !strings.HasPrefix(f.launches(t)[after], f.gatesRoot()) {
+	if after == before || !f.gated(t, after) {
 		t.Fatalf("read-only reply from %s at %q, want a gated process", after, f.launches(t)[after])
 	}
 
@@ -395,7 +423,7 @@ func TestAgyChangeIntoReadOnlyNeverReachesTheOldProcess(t *testing.T) {
 	other := f.thread(t, provider.RuntimeAuto)
 	first := f.send(t, other, "hello", "")
 	second := f.send(t, other, "read only now", provider.RuntimeReadOnly)
-	if second == first || !strings.HasPrefix(f.launches(t)[second], f.gatesRoot()) {
+	if second == first || !f.gated(t, second) {
 		t.Fatalf("send carrying read-only replied from %s at %q", second, f.launches(t)[second])
 	}
 }
@@ -407,7 +435,7 @@ func TestAgyChangeOutOfReadOnlyWaitsForTheRestart(t *testing.T) {
 	f := newReadOnlyAgyFixture(t, "")
 	threadID := f.thread(t, provider.RuntimeReadOnly)
 	ro := f.send(t, threadID, "hello", "")
-	if !strings.HasPrefix(f.launches(t)[ro], f.gatesRoot()) {
+	if !f.gated(t, ro) {
 		t.Fatalf("read-only reply from %s at %q", ro, f.launches(t)[ro])
 	}
 	token := f.liveToken(threadID)
@@ -419,7 +447,7 @@ func TestAgyChangeOutOfReadOnlyWaitsForTheRestart(t *testing.T) {
 	}
 	waitfor.Until(t, "the restart out of read-only", func() bool { return f.liveToken(threadID) != token })
 	auto := f.send(t, threadID, "write now", "")
-	if strings.HasPrefix(f.launches(t)[auto], f.gatesRoot()) {
+	if f.gated(t, auto) {
 		t.Fatalf("auto reply from the gated process %s", auto)
 	}
 }
@@ -462,12 +490,13 @@ func TestAgyAccessBreachRetiresTheProcess(t *testing.T) {
 		t.Fatal("the breach stopped another session on the process")
 	}
 	next := f.send(t, threadID, "again", "")
-	if next == first || !strings.HasPrefix(f.launches(t)[next], f.gatesRoot()) {
+	if next == first || !f.gated(t, next) {
 		t.Fatalf("after the breach the reply came from %s at %q, want a new gated process", next, f.launches(t)[next])
 	}
 }
 
-// The boot deletes the hook folders an earlier run left.
+// The boot deletes the hook folders and the memory index entries an
+// earlier run left.
 //
 // Serial: the boot fixture sets HOME.
 func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
@@ -489,6 +518,10 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	entry := agy.MemorySession{ThreadID: "earlier-thread", SessionID: "earlier-session"}
+	if err := agy.WriteMemorySession(agy.MemorySessionsRoot(a.configDir), entry); err != nil {
+		t.Fatal(err)
+	}
 	for i, step := range a.startBeforeClients() {
 		if err := step(); err != nil {
 			t.Fatalf("boot step %d: %v", i, err)
@@ -496,6 +529,9 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	}
 	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("leftover hook folder after the boot: stat err %v", err)
+	}
+	if _, ok, err := agy.ReadMemorySession(agy.MemorySessionsRoot(a.configDir), entry.SessionID); ok || err != nil {
+		t.Fatalf("leftover memory index entry after the boot: ok %v err %v", ok, err)
 	}
 }
 
@@ -579,7 +615,7 @@ func TestAgySendAfterLeavingReadOnlyRunsUnrestricted(t *testing.T) {
 	f := newReadOnlyAgyFixture(t, "")
 	threadID := f.thread(t, provider.RuntimeReadOnly)
 	ro := f.send(t, threadID, "hello", "")
-	if !strings.HasPrefix(f.launches(t)[ro], f.gatesRoot()) {
+	if !f.gated(t, ro) {
 		t.Fatalf("read-only reply from %s at %q", ro, f.launches(t)[ro])
 	}
 	// The row alone, as a change whose deferred restart has not run yet
@@ -588,7 +624,7 @@ func TestAgySendAfterLeavingReadOnlyRunsUnrestricted(t *testing.T) {
 		t.Fatal(err)
 	}
 	full := f.send(t, threadID, "write now", "")
-	if full == ro || strings.HasPrefix(f.launches(t)[full], f.gatesRoot()) {
+	if full == ro || f.gated(t, full) {
 		t.Fatalf("the send after leaving read-only ran on %s at %q, want an unrestricted process", full, f.launches(t)[full])
 	}
 	if sess, _ := f.app.sessionManager().get(threadID); sess.LaunchOptions.RuntimeMode != provider.RuntimeFullAccess {
@@ -680,7 +716,7 @@ func TestAgyQueuedFollowUpAfterWideningRunsUnrestricted(t *testing.T) {
 		return len(prompted) == 2
 	})
 	for text, pid := range prompted {
-		if pid == "" || strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
+		if pid == "" || f.gated(t, pid) {
 			t.Fatalf("%q was sent to process %q at %q, want an unrestricted process", text, pid, f.launches(t)[pid])
 		}
 	}
@@ -710,7 +746,7 @@ func TestAgyStopResendAfterWideningRunsUnrestricted(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitfor.Until(t, "the steered message to be sent again", func() bool { return len(f.promptPIDs(t, "please steer")) >= 2 })
-	if pid := f.promptPIDs(t, "please steer")[1]; strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
+	if pid := f.promptPIDs(t, "please steer")[1]; f.gated(t, pid) {
 		t.Fatalf("the resent prompt was read by process %q at %q, want an unrestricted process", pid, f.launches(t)[pid])
 	}
 	// A turn after the one the Stop cut: the cut turn completes too.
@@ -762,7 +798,7 @@ func (f readOnlyAgyFixture) steerIntoWidenedReadOnlyTurn(t *testing.T) string {
 		t.Fatal(err)
 	}
 	waitfor.Until(t, "the steer to reach agy", func() bool { return len(f.promptPIDs(t, "please steer")) == 1 })
-	if pid := f.promptPIDs(t, "please steer")[0]; !strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
+	if pid := f.promptPIDs(t, "please steer")[0]; !f.gated(t, pid) {
 		t.Fatalf("the steer reached process %q at %q, want the running read-only one", pid, f.launches(t)[pid])
 	}
 	return threadID

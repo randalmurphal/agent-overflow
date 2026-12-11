@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"agent-overflow/internal/atomicfile"
 )
 
 // The memory sessions index routes agy's PreInvocation hook to a thread's
@@ -75,4 +77,39 @@ func ReadMemorySession(root, sessionID string) (_ MemorySession, ok bool, err er
 		return MemorySession{}, false, fmt.Errorf("the memory session of agy session %s names session %q, thread %q", sessionID, entry.SessionID, entry.ThreadID)
 	}
 	return entry, true, nil
+}
+
+// WriteMemorySession indexes entry under root, replacing any entry of its
+// session. The app writes it once agy has opened the session, before the
+// session takes a send.
+func WriteMemorySession(root string, entry MemorySession) error {
+	if entry.SessionID == "" || entry.ThreadID == "" {
+		return fmt.Errorf("index the agy session %q of thread %q for its memory: an id is missing", entry.SessionID, entry.ThreadID)
+	}
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return fmt.Errorf("index the agy session %s for its memory: %w", entry.SessionID, err)
+	}
+	if err := atomicfile.WriteJSON(filepath.Join(root, memorySessionName(entry.SessionID)), entry); err != nil {
+		return fmt.Errorf("index the agy session %s for its memory: %w", entry.SessionID, err)
+	}
+	return nil
+}
+
+// RemoveMemorySession deletes sessionID's entry under root; one that is
+// not there is gone.
+func RemoveMemorySession(root, sessionID string) error {
+	if err := os.Remove(filepath.Join(root, memorySessionName(sessionID))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove the memory index entry of agy session %s: %w", sessionID, err)
+	}
+	return nil
+}
+
+// SweepMemorySessions deletes the index under root. It runs at boot, before
+// this run opens any agy session, so every entry belongs to a session of an
+// earlier run.
+func SweepMemorySessions(root string) error {
+	if err := os.RemoveAll(root); err != nil {
+		return fmt.Errorf("delete the agy memory sessions index: %w", err)
+	}
+	return nil
 }

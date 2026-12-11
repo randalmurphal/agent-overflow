@@ -63,11 +63,15 @@ func MemoryContextHook(exe, configDir string) (HookHandler, error) {
 }
 
 // preInvocationInput is what the memory hook reads of agy's PreInvocation
-// input: the conversation the call is for, and the conversation its
-// subagent tree started from.
+// input: the conversation the call is for, the conversation its subagent
+// tree started from, the conversation's artifact folder, from which its
+// history's database is found, and the history position the call's first
+// new step takes.
 type preInvocationInput struct {
-	ConversationID     string `json:"conversationId"`
-	RootConversationID string `json:"rootConversationId"`
+	ConversationID        string `json:"conversationId"`
+	RootConversationID    string `json:"rootConversationId"`
+	ArtifactDirectoryPath string `json:"artifactDirectoryPath"`
+	InitialNumSteps       *int   `json:"initialNumSteps"`
 }
 
 // preInvocationOutput is the PreInvocation output agy 1.5.28 reads: steps
@@ -87,11 +91,12 @@ type systemMessage struct {
 // RunMemoryContext is the entry point of MemoryContextSubcommand. Its one
 // argument is the app's config directory. It finds the thread of the
 // input's conversation in the memory sessions index and prints one system
-// message per part of the thread's memory that has something to send, then
-// records what it printed. A conversation the index does not hold, a
-// subagent's, or an input that names none prints {}. A refused argument, a
-// plan that cannot be read, a report stderr refuses or a panic exits 1
-// with nothing on stdout, which agy takes as a hook that did not answer.
+// message per part of the thread's memory that has something to send
+// (memoryBaseline says which go whole), then records what it printed. A
+// conversation the index does not hold, a subagent's, or an input that
+// names none prints {}. A refused argument, a plan that cannot be read, a
+// report stderr refuses or a panic exits 1 with nothing on stdout, which
+// agy takes as a hook that did not answer.
 func RunMemoryContext(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return runMemoryContextAt(args, stdin, stdout, stderr, time.Now())
 }
@@ -151,30 +156,38 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 		report.Printf("%v\n", err)
 		return none()
 	}
-	delivery, err := memory.DeliverToSession(planFile, entry.SessionID, false, now, report)
+	session, err := memory.OpenSession(planFile, entry.SessionID, report)
 	if err != nil {
 		report.Printf("%v\n", err)
 		return 1
 	}
+	whole, step := memoryBaseline(session, input, report)
+	delivery := session.Deliver(now, memory.DeliveryOptions{Whole: whole, MaxBytes: maxMemoryMessageBytes})
 	if report.Err() != nil {
 		return 1
 	}
-	if len(delivery.Texts) == 0 {
-		return none()
+	next := memoryDeliveryState{CheckedThrough: step}
+	if len(delivery.Parts) > 0 {
+		next.Pending = &pendingDelivery{Step: step, Stamp: delivery.Stamp}
 	}
 	var out preInvocationOutput
-	for _, text := range delivery.Texts {
-		out.InjectSteps = append(out.InjectSteps, injectStep{SystemMessage: systemMessage{SystemMessage: text}})
+	for _, part := range delivery.Parts {
+		out.InjectSteps = append(out.InjectSteps, injectStep{SystemMessage: systemMessage{SystemMessage: part.Text}})
+		next.Pending.Parts = append(next.Pending.Parts, part.Part)
 	}
-	encoded, err := json.Marshal(out)
-	if err != nil {
-		report.Printf("encode the output: %v\n", err)
-		return 1
+	encoded := []byte(noInjection)
+	if len(out.InjectSteps) > 0 {
+		if encoded, err = json.Marshal(out); err != nil {
+			report.Printf("encode the output: %v\n", err)
+			return 1
+		}
+		encoded = append(encoded, '\n')
 	}
-	if _, err := stdout.Write(append(encoded, '\n')); err != nil {
+	if _, err := stdout.Write(encoded); err != nil {
 		report.Printf("write the output: %v\n", err)
 		return 1
 	}
 	delivery.Record()
+	writeMemoryDeliveryState(session, next, step >= 0, report)
 	return 0
 }

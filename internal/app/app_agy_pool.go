@@ -67,14 +67,13 @@ func agyPoolKey(
 // dialing `agy acp` on first acquire. The canonical home is decided first,
 // with ctx, and is part of the key. In isolated harness boots, each thread
 // gets its own pool key to preserve single-engine mock isolation. A
-// read-only session gets a read-only process. A process that runs Agent
-// Overflow hooks starts in its own hook folder and registers them before any
-// session uses it (app_agy_hooks.go).
+// read-only session gets a read-only process. Every process starts in its
+// own hook folder and registers its hooks before any session uses it
+// (app_agy_hooks.go).
 func (a *App) acquireAgyConn(
 	ctx context.Context,
 	threadID string,
 	binary string,
-	workDir string,
 	env provider.EnvInput,
 	accountSelection *providerAccountSelection,
 	readOnly bool,
@@ -88,11 +87,9 @@ func (a *App) acquireAgyConn(
 	}
 	isolateThreadID := ""
 	idleGrace := agyConnIdleGrace
-	connWorkDir := providerProbeWorkDir()
 	if a.providerExtraEnv[control.EnvAddr] != "" {
 		isolateThreadID = threadID
 		idleGrace = 0
-		connWorkDir = workDir
 	}
 	resolvedBinary := agy.ResolveBinary(binary)
 	home, err := a.ensureProviderAccountManager().AgyCanonicalHome(ctx)
@@ -114,14 +111,10 @@ func (a *App) acquireAgyConn(
 			if err != nil {
 				return nil, err
 			}
-			dir := connWorkDir
-			if folder != "" {
-				dir = folder
-			}
 			conn, err := acp.Dial(dialCtx, acp.ConnConfig{
 				Binary:       resolvedBinary,
 				Args:         launch.ACPArgs(),
-				WorkDir:      dir,
+				WorkDir:      folder,
 				Env:          launch.Env,
 				EventLogger:  a.logger,
 				Reaper:       a.groupReaper("agy session"),
@@ -129,15 +122,10 @@ func (a *App) acquireAgyConn(
 				ProviderName: string(provider.Agy),
 			})
 			if err != nil {
-				if folder != "" {
-					err = errors.Join(err, agy.RemoveHookFolder(folder))
-				}
-				return nil, err
+				return nil, errors.Join(err, agy.RemoveHookFolder(folder))
 			}
-			if folder != "" {
-				if err := a.registerAgyHookFolder(dialCtx, conn, folder); err != nil {
-					return nil, errors.Join(err, conn.Close(), agy.RemoveHookFolder(folder))
-				}
+			if err := a.registerAgyHookFolder(dialCtx, conn, folder); err != nil {
+				return nil, errors.Join(err, conn.Close(), agy.RemoveHookFolder(folder))
 			}
 			return conn, nil
 		},

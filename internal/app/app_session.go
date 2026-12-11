@@ -8,6 +8,7 @@ import (
 	"log"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"agent-overflow/internal/aocli"
@@ -437,6 +438,13 @@ func (a *App) startSessionNow(threadID string) error {
 
 	if mem.Hook != nil {
 		newSess.MemoryPlan = mem.Plan
+	}
+	// agy's memory hook finds the thread by the id agy gave the session,
+	// which takes no send before it is registered below.
+	if newSess.Provider == string(provider.Agy) {
+		if err := a.indexAgyMemorySession(threadID, newSess.ACP.SessionID(), mem); err != nil {
+			mem.Problems = append(mem.Problems, memoryProblem{memoryUndelivered, err})
+		}
 	}
 	if !a.sessionManager().putIfOpen(threadID, newSess) {
 		if closeErr := a.closeProviderSession(threadID, newSess); closeErr != nil {
@@ -918,7 +926,6 @@ func (a *App) spawnProviderSession(
 			a.lifeCtx(),
 			threadID,
 			binary,
-			opts.WorkDir,
 			env,
 			&accountSelection,
 			readOnly,
@@ -934,7 +941,7 @@ func (a *App) spawnProviderSession(
 			InteractionMode:       opts.Mode,
 			RuntimeMode:           opts.RuntimeMode,
 			SystemPrompt:          opts.SystemPrompt,
-			AppendSystemPrompt:    joinPromptParts(prompts.withServerGuides, memoryPromptText(mem)),
+			AppendSystemPrompt:    prompts.withServerGuides,
 			AdditionalDirectories: mem.Dirs,
 			DisabledTools:         opts.DisabledTools,
 			MCPServers:            agy.TranslateMCPServers(mcpServers),
@@ -947,10 +954,20 @@ func (a *App) spawnProviderSession(
 				Denied:  agy.ReadOnlyGateDenied,
 			}
 		}
-		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, releaseConn)
+		// The session's memory index entry (indexAgyMemorySession) goes once
+		// the session closes, after the pool's release.
+		var opened atomic.Pointer[acp.Session]
+		release := func() {
+			releaseConn()
+			if closed := opened.Load(); closed != nil {
+				a.unindexAgyMemorySession(closed.SessionID())
+			}
+		}
+		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, release)
 		if err != nil {
 			return session{}, err
 		}
+		opened.Store(sess)
 		return session{
 			Provider:             string(provider.Agy),
 			Token:                sessionToken,

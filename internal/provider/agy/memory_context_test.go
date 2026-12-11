@@ -2,7 +2,9 @@ package agy
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,6 +26,9 @@ type memoryHookFixture struct {
 	sessionID  string
 	userDir    string
 	projectDir string
+	// appData holds the conversation's history as agy keeps it
+	// (agyHistory).
+	appData string
 }
 
 // newMemoryHookFixture writes a plan for a thread, with a project when
@@ -34,7 +39,7 @@ func newMemoryHookFixture(t *testing.T, configDir string, withProject bool) memo
 	if configDir == "" {
 		configDir = t.TempDir()
 	}
-	f := memoryHookFixture{configDir: configDir, threadID: "thread-1", sessionID: "agy-session-1", userDir: memory.UserDir(configDir)}
+	f := memoryHookFixture{configDir: configDir, threadID: "thread-1", sessionID: "agy-session-1", userDir: memory.UserDir(configDir), appData: t.TempDir()}
 	records, err := memory.RecordsDir(configDir, f.threadID)
 	if err != nil {
 		t.Fatal(err)
@@ -94,11 +99,11 @@ func writeFact(t *testing.T, dir, name, description string) {
 }
 
 // preInvocation is a PreInvocation input for conversation, a subagent's
-// when root differs.
+// when root differs, with no artifact folder or history position.
 func preInvocation(conversation, root string) string {
 	data, _ := json.Marshal(map[string]any{
 		"conversationId": conversation, "rootConversationId": root, "hookEventName": "PreInvocation",
-		"initialNumSteps": 1, "invocationNum": 0, "lastUserInput": "hello",
+		"invocationNum": 0, "lastUserInput": "hello",
 	})
 	return string(data)
 }
@@ -106,9 +111,113 @@ func preInvocation(conversation, root string) string {
 // run runs the memory hook on input with the fixture's config directory.
 func (f memoryHookFixture) run(t *testing.T, input string) (code int, stdout, stderr string) {
 	t.Helper()
+	return f.runAt(t, input, memoryHookDay)
+}
+
+// runAt is run at the time now.
+func (f memoryHookFixture) runAt(t *testing.T, input string, now time.Time) (code int, stdout, stderr string) {
+	t.Helper()
 	var out, errOut bytes.Buffer
-	code = runMemoryContextAt([]string{f.configDir}, strings.NewReader(input), &out, &errOut, memoryHookDay)
+	code = runMemoryContextAt([]string{f.configDir}, strings.NewReader(input), &out, &errOut, now)
 	return code, out.String(), errOut.String()
+}
+
+// agyHistory is the fixture session's history as agy 1.5.28 keeps it: a
+// steps table in <appData>/conversations/<id>.db, beside the artifact
+// folder <appData>/brain/<id> its hook input names.
+type agyHistory struct {
+	f  memoryHookFixture
+	db *sql.DB
+	// calls counts the model calls, so each runs a moment after the last.
+	calls int
+}
+
+// newAgyHistory makes the fixture session's history, empty.
+func newAgyHistory(t *testing.T, f memoryHookFixture) *agyHistory {
+	t.Helper()
+	for _, dir := range []string{filepath.Join(f.appData, "brain", f.sessionID), filepath.Join(f.appData, "conversations")} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite", filepath.Join(f.appData, "conversations", f.sessionID+".db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, error_details BLOB, step_payload BLOB)`); err != nil {
+		t.Fatal(err)
+	}
+	return &agyHistory{f: f, db: db}
+}
+
+// next is the position the next step takes.
+func (h *agyHistory) next(t *testing.T) int {
+	t.Helper()
+	var n int
+	if err := h.db.QueryRow(`SELECT COUNT(*) FROM steps`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// add appends a step of stepType holding payload.
+func (h *agyHistory) add(t *testing.T, stepType int, payload string) {
+	t.Helper()
+	if _, err := h.db.Exec(`INSERT INTO steps (idx, step_type, step_payload) VALUES (?, ?, ?)`, h.next(t), stepType, []byte(payload)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// input is the PreInvocation input of the session's next call.
+func (h *agyHistory) input(t *testing.T) string {
+	t.Helper()
+	data, _ := json.Marshal(map[string]any{
+		"conversationId": h.f.sessionID, "rootConversationId": h.f.sessionID, "hookEventName": "PreInvocation",
+		"artifactDirectoryPath": filepath.Join(h.f.appData, "brain", h.f.sessionID),
+		"initialNumSteps":       h.next(t), "invocationNum": 0, "lastUserInput": "hello",
+	})
+	return string(data)
+}
+
+// call is one model call of a prompt as agy makes it: the hook runs, agy
+// stores the first keep of its system messages (all when keep < 0) as
+// steps, and the model's response follows. It returns the messages the
+// hook printed.
+func (h *agyHistory) call(t *testing.T, keep int) []string {
+	t.Helper()
+	h.calls++
+	code, stdout, stderr := h.f.runAt(t, h.input(t), memoryHookDay.Add(time.Duration(h.calls)*time.Second))
+	if code != 0 {
+		t.Fatalf("call %d: exit %d: %s", h.calls, code, stderr)
+	}
+	messages := injectedMessages(t, stdout)
+	for i, message := range messages {
+		if keep >= 0 && i >= keep {
+			break
+		}
+		h.add(t, cortexStepTypeSystemMessage, message)
+	}
+	h.add(t, cortexStepTypePlannerResponse, "response")
+	return messages
+}
+
+// prompt is a prompt's user step and its one model call.
+func (h *agyHistory) prompt(t *testing.T) []string {
+	t.Helper()
+	h.add(t, cortexStepTypeUserInput, "prompt")
+	return h.call(t, -1)
+}
+
+// wholeParts are the messages that carry a whole part.
+func wholeParts(messages []string) []string {
+	var whole []string
+	for _, m := range messages {
+		if strings.HasPrefix(m, memory.Heading) {
+			whole = append(whole, m)
+		}
+	}
+	return whole
 }
 
 // injectedMessages decodes stdout as agy does, refusing any field agy does
@@ -142,19 +251,15 @@ func injectedMessages(t *testing.T, stdout string) []string {
 
 // The first call of a session gets each part whole, one system message per
 // part; an unchanged call gets {}; a change reaches only the part it is in,
-// as a delivery of changes.
+// as a delivery of changes that carries its stamp.
 func TestRunMemoryContextDeliversWholeThenChangesThenNothing(t *testing.T) {
 	t.Parallel()
 	f := newMemoryHookFixture(t, "", true)
 	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
 	writeFact(t, f.projectDir, "gamma.md", "Canary fact gamma.")
-	input := preInvocation(f.sessionID, f.sessionID)
+	h := newAgyHistory(t, f)
 
-	code, stdout, stderr := f.run(t, input)
-	if code != 0 {
-		t.Fatalf("first call exit %d: %s", code, stderr)
-	}
-	first := injectedMessages(t, stdout)
+	first := h.prompt(t)
 	if len(first) != 2 || !strings.Contains(first[0], "Canary fact gamma.") || !strings.Contains(first[1], "Canary fact alpha.") {
 		t.Fatalf("first call messages = %q, want the project part then the user part", first)
 	}
@@ -163,26 +268,174 @@ func TestRunMemoryContextDeliversWholeThenChangesThenNothing(t *testing.T) {
 			t.Fatalf("a first call's part is not a stamped whole part: %q", message)
 		}
 	}
-
-	code, stdout, stderr = f.run(t, input)
-	if code != 0 || len(injectedMessages(t, stdout)) != 0 {
-		t.Fatalf("unchanged call = exit %d, %q (%s), want {}", code, stdout, stderr)
+	if got := h.call(t, -1); len(got) != 0 {
+		t.Fatalf("an unchanged call in the same prompt got %q", got)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("an unchanged prompt got %q", got)
 	}
 
 	writeFact(t, f.userDir, "beta.md", "Canary fact beta.")
-	code, stdout, stderr = f.run(t, input)
-	changed := injectedMessages(t, stdout)
-	if code != 0 || len(changed) != 1 {
-		t.Fatalf("changed call = exit %d, %q (%s), want one message", code, changed, stderr)
+	changed := h.prompt(t)
+	if len(changed) != 1 {
+		t.Fatalf("changed call messages = %q, want one", changed)
 	}
-	if !strings.HasPrefix(changed[0], memory.ChangesHeading) || !strings.Contains(changed[0], "Canary fact beta.") ||
+	if !strings.HasPrefix(changed[0], memory.ChangesHeading+"\n"+memory.StampPrefix) || !strings.Contains(changed[0], "Canary fact beta.") ||
 		strings.Contains(changed[0], "Canary fact alpha.") {
-		t.Fatalf("changed call message = %q, want only the change", changed[0])
+		t.Fatalf("changed call message = %q, want only the change, stamped", changed[0])
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("the call after the change got %q", got)
+	}
+}
+
+// A checkpoint in the history since the last call sends every part whole
+// again, since its summary only paraphrases what came before it; the call
+// after that sends nothing.
+func TestRunMemoryContextSendsWholeAfterACheckpoint(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", true)
+	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+	h := newAgyHistory(t, f)
+	h.prompt(t)
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("an unchanged prompt got %q", got)
+	}
+	h.add(t, cortexStepTypeUserInput, "/compact")
+	h.add(t, cortexStepTypeCheckpoint, "summary")
+	whole := h.prompt(t)
+	if len(whole) != 2 || len(wholeParts(whole)) != 2 || !strings.Contains(whole[1], "Canary fact alpha.") {
+		t.Fatalf("the call after a checkpoint got %q, want both parts whole", whole)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("the call after the whole delivery got %q", got)
+	}
+}
+
+// A part of the last delivery that the history does not hold at its place,
+// or holds without the delivery's stamp, goes whole at the next call; a
+// part the history holds sends only its changes.
+func TestRunMemoryContextResendsAPartTheHistoryLacks(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", true)
+	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+	writeFact(t, f.projectDir, "gamma.md", "Canary fact gamma.")
+	h := newAgyHistory(t, f)
+	// agy stored the project part only.
+	h.add(t, cortexStepTypeUserInput, "prompt")
+	if got := h.call(t, 1); len(got) != 2 {
+		t.Fatalf("first call messages = %q", got)
+	}
+	again := h.prompt(t)
+	if len(again) != 1 || !strings.HasPrefix(again[0], memory.Heading) || !strings.Contains(again[0], "Canary fact alpha.") {
+		t.Fatalf("the call after a lost user part got %q, want the user part whole", again)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("the call after the resend got %q", got)
 	}
 
-	code, stdout, _ = f.run(t, input)
-	if code != 0 || len(injectedMessages(t, stdout)) != 0 {
-		t.Fatalf("call after the change = exit %d, %q, want {}", code, stdout)
+	// The step at the delivery's place is another delivery's.
+	writeFact(t, f.userDir, "beta.md", "Canary fact beta.")
+	h.add(t, cortexStepTypeUserInput, "prompt")
+	h.calls++
+	code, stdout, stderr := f.runAt(t, h.input(t), memoryHookDay.Add(time.Duration(h.calls)*time.Second))
+	if code != 0 || len(injectedMessages(t, stdout)) != 1 {
+		t.Fatalf("changed call: exit %d, %q (%s)", code, stdout, stderr)
+	}
+	h.add(t, cortexStepTypeSystemMessage, "an earlier copy "+memory.DeliveryStamp(memoryHookDay))
+	h.add(t, cortexStepTypePlannerResponse, "response")
+	resent := h.prompt(t)
+	if len(resent) != 1 || !strings.HasPrefix(resent[0], memory.Heading) || !strings.Contains(resent[0], "Canary fact beta.") {
+		t.Fatalf("the call after a stampless step got %q, want the user part whole", resent)
+	}
+}
+
+// The records alone are never trusted: without the state of the last run,
+// or at a history position before the last run's, as after a rewind of the
+// history, every part goes whole.
+func TestRunMemoryContextSendsWholeWithoutItsBaseline(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", false)
+	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+	h := newAgyHistory(t, f)
+	h.prompt(t)
+	records, err := memory.RecordsDir(f.configDir, f.threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	states, err := filepath.Glob(filepath.Join(records, "*-"+memoryStateName+".json"))
+	if err != nil || len(states) != 1 {
+		t.Fatalf("state files = %v (%v), want one", states, err)
+	}
+	if err := os.Remove(states[0]); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.prompt(t); len(wholeParts(got)) != 1 {
+		t.Fatalf("a call without the last run's state got %q, want the memory whole", got)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("an unchanged prompt got %q", got)
+	}
+	if _, err := h.db.Exec(`DELETE FROM steps WHERE idx >= 2`); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.prompt(t); len(wholeParts(got)) != 1 {
+		t.Fatalf("a call before the last run's position got %q, want the memory whole", got)
+	}
+}
+
+// Without a history the hook can read, every call sends the whole memory:
+// an artifact folder of another shape, even beside a history the hook
+// could read, or none.
+func TestRunMemoryContextSendsWholeWithoutAHistory(t *testing.T) {
+	t.Parallel()
+	for name, artifact := range map[string]func(f memoryHookFixture) string{
+		"another shape": func(f memoryHookFixture) string { return filepath.Join(f.appData, "artifacts", f.sessionID) },
+		"none":          func(memoryHookFixture) string { return "" },
+	} {
+		f := newMemoryHookFixture(t, "", false)
+		writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+		h := newAgyHistory(t, f)
+		for call := range 3 {
+			h.add(t, cortexStepTypeUserInput, "prompt")
+			data, _ := json.Marshal(map[string]any{
+				"conversationId": f.sessionID, "artifactDirectoryPath": artifact(f), "initialNumSteps": h.next(t),
+			})
+			code, stdout, stderr := f.runAt(t, string(data), memoryHookDay.Add(time.Duration(call)*time.Second))
+			got := injectedMessages(t, stdout)
+			if code != 0 || len(wholeParts(got)) != 1 {
+				t.Fatalf("%s, call %d: exit %d, %q (%s), want the whole memory", name, call, code, got, stderr)
+			}
+			for _, message := range got {
+				h.add(t, cortexStepTypeSystemMessage, message)
+			}
+			h.add(t, cortexStepTypePlannerResponse, "response")
+		}
+	}
+}
+
+// A part over the message bound goes as a pointer to its folder, stamped;
+// the other parts are untouched.
+func TestRunMemoryContextPointsToAPartOverTheBound(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", true)
+	writeFact(t, f.projectDir, "gamma.md", "Canary fact gamma.")
+	for i := range 200 {
+		writeFact(t, f.userDir, fmt.Sprintf("fact-%03d.md", i), strings.Repeat("Canary filler é ", 15))
+	}
+	h := newAgyHistory(t, f)
+	messages := h.prompt(t)
+	if len(messages) != 2 || !strings.Contains(messages[0], "Canary fact gamma.") {
+		t.Fatalf("messages = %d, want the project part whole and the user part", len(messages))
+	}
+	pointer := messages[1]
+	if len(pointer) > maxMemoryMessageBytes || !strings.HasPrefix(pointer, memory.Heading) || !strings.Contains(pointer, memory.StampPrefix) ||
+		!strings.Contains(pointer, "Read the user memory index from "+f.userDir+"/") || strings.Contains(pointer, "Canary filler") ||
+		!strings.HasSuffix(pointer, memory.Ending) {
+		t.Fatalf("the user part over the bound is %d bytes:\n%.600s", len(pointer), pointer)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("an unchanged prompt got %q", got)
 	}
 }
 
@@ -280,15 +533,13 @@ func TestMemoryContextHookCommandRunsThroughAShell(t *testing.T) {
 	}
 	var doc map[string]struct {
 		PreInvocation []struct {
-			Hooks []struct {
-				Command string `json:"command"`
-			} `json:"hooks"`
+			Command string `json:"command"`
 		}
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	command := doc[memoryContextHookName].PreInvocation[0].Hooks[0].Command
+	command := doc[memoryContextHookName].PreInvocation[0].Command
 	cmd := exec.CommandContext(t.Context(), "/bin/sh", "-c", command)
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(preInvocation(f.sessionID, f.sessionID))

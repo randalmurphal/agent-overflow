@@ -587,7 +587,12 @@ Mechanism in
   form is left out of the index (ruling 2026-11-18). On Codex the thread's config
   trusts only the hook commands it registers. A delivery that did not
   arrive is a non-fatal error row, not a failed turn
-  ([memory](specs/memory.md#delivery)).
+  ([memory](specs/memory.md#delivery)). agy has neither hook event: its
+  PreInvocation hook delivers the same parts before each model call, and
+  sends a part whole again when the conversation's history holds a
+  compaction checkpoint since the last delivery or lacks that delivery,
+  never trusting the records alone; its system prompt carries no memory
+  ([memory](specs/memory.md#agy)).
 - Assistants live above projects: an assistant serves projects it is
   assigned, runs in its home, keeps helpers to its own work under it
   and puts project work in the project; deleting it deletes what lives
