@@ -1408,11 +1408,6 @@ export {
   CloneProjects,
   RefreshInstalledTools,
 } from '../../../bindings/agent-overflow/app.js';
-export {
-  ArchiveThreadResult,
-  DeleteDependents,
-  DeleteThreadResult,
-} from '../../../bindings/agent-overflow/internal/app/models.js';
 export type {
   TrackerConnection,
   NewTrackerConnection,
@@ -1430,5 +1425,4 @@ export type {
   ProjectView as TrackerProjectView,
   BoardInfoView as TrackerBoardInfo,
 } from '../../../bindings/agent-overflow/internal/trackerapp/models.js';
-export type { PortableSettings } from '../../../bindings/agent-overflow/internal/settings/models.js';
-export type { CloneRequest, CloneResult } from '../../../bindings/agent-overflow/internal/projectapp/models.js';
+export type { CloneResult } from '../../../bindings/agent-overflow/internal/projectapp/models.js';
