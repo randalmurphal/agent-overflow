@@ -2916,3 +2916,188 @@ describe('pure effect mirrors', () => {
     expect(findPureEffectMirrors(`<script>let value = $state(null); $effect(() => { value = acquire(); });</script>{value}`)).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// v0.1.0 compatibility guardrails (docs/specs/remote-access.md §9).
+//
+// After the v0.1.0 clean reset:
+//   - Wire dialect mismatches are gated once on `hello.protocolVersion` at the
+//     inert protocol gate (`transport/protocol.ts`), never by retired pre-0.1.0
+//     helpers (`orOlder`, `isMethodUnavailableError`, `olderComputer`, etc.) or
+//     new version-skew capability flags.
+//   - Only the 4 live deployment capabilities (`browser`,
+//     `conversation.transfer.v1`, `draft.project-transfer.v2`,
+//     `preview.files.v1`) may be checked against transport `hello.capabilities`.
+//   - Production source under `frontend/src/` must never call `Call.ByID(`
+//     directly; all RPC calls go through generated typed bindings.
+// ---------------------------------------------------------------------------
+describe('v0.1.0 compatibility guardrails', () => {
+  const RETIRED_COMPAT_TOKENS = [
+    'orOlder',
+    'isMethodUnavailableError',
+    'olderComputer',
+    'SettingsOlderComputer',
+    'computerHasSetting',
+    'backendHasCapability',
+    'AO_HARNESS_OLDER_COMPUTER',
+    'AO_HARNESS_PAGE_PROTOCOL_VERSION',
+  ] as const;
+
+  const RETIRED_CAPABILITY_LITERALS = new Set<string>([
+    'commands.remote.v1',
+    'pairing.networks.v1',
+    'pairing.nearby.v1',
+    'own-devices.v1',
+    'device-name.v1',
+    'computer-routes.v1',
+    'transport.heartbeat.v1',
+    'timeline.scopes.v1',
+    'timeline.digests.v1',
+    'sends-pending.v1',
+    'flush-settlement.v1',
+    'thread-find.v1',
+    'pr-review-drafts.v1',
+    'pr-comment-actions.v1',
+    'pr-suggestions-reactions.v1',
+    'git-tags.v1',
+    'activity-runs.members-on-sight.v1',
+    'gap-omits-data.v1',
+  ]);
+
+  const LIVE_DEPLOYMENT_CAPABILITIES = new Set<string>([
+    'browser',
+    'conversation.transfer.v1',
+    'draft.project-transfer.v2',
+    'preview.files.v1',
+  ]);
+
+  function scriptTextOf(file: string): string {
+    const raw = SCANNED.text(file);
+    if (!file.endsWith('.svelte')) return raw;
+    const chunks: string[] = [];
+    const re = /<script\b[^>]*>([\s\S]*?)<\/script>/g;
+    for (const match of raw.matchAll(re)) chunks.push(match[1] ?? '');
+    return chunks.join('\n');
+  }
+
+  function scanSourceAST(file: string): ts.SourceFile {
+    return ts.createSourceFile(file, scriptTextOf(file), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  }
+
+  it('bans retired pre-0.1.0 compatibility helpers and capability literals in production sources', () => {
+    const retiredIdents = new Set<string>(RETIRED_COMPAT_TOKENS);
+    const findings: string[] = [];
+    for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
+      const sf = scanSourceAST(file);
+      const visit = (node: ts.Node): void => {
+        if (ts.isIdentifier(node) && retiredIdents.has(node.text)) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          findings.push(`${repoPath(file)}:${line}: retired compatibility identifier "${node.text}"`);
+        } else if (ts.isStringLiteralLike(node)) {
+          if (retiredIdents.has(node.text)) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            findings.push(`${repoPath(file)}:${line}: retired compatibility string "${node.text}"`);
+          } else if (RETIRED_CAPABILITY_LITERALS.has(node.text)) {
+            const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+            findings.push(`${repoPath(file)}:${line}: retired pre-0.1.0 capability flag "${node.text}"`);
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+    expect(findings).toEqual([]);
+  });
+
+  it('restricts transport hello.capabilities checks to the 4 live deployment flags', () => {
+    // Model/provider capability reads (`model.capabilities`, `info.capabilities`,
+    // `definition.capabilities`) are distinct from transport `hello.capabilities`.
+    const TRANSPORT_CAPABILITY_FILES = new Set([
+      'lib/stores/browserTools.ts',
+      'lib/stores/browserCompanion.svelte.ts',
+      'lib/stores/conversationTransfers.svelte.ts',
+      'lib/stores/draftProjectTransfer.ts',
+      'lib/stores/filePreviews.ts',
+    ]);
+    const findings: string[] = [];
+    let checked = 0;
+
+    for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
+      const sf = scanSourceAST(file);
+      // Track top-level string constants in the file so `includes(BROWSER_CAPABILITY)` resolves.
+      const stringConsts = new Map<string, string>();
+      const collectConsts = (node: ts.Node): void => {
+        if (
+          ts.isVariableDeclaration(node)
+          && ts.isIdentifier(node.name)
+          && node.initializer
+          && ts.isStringLiteralLike(node.initializer)
+        ) {
+          stringConsts.set(node.name.text, node.initializer.text);
+        }
+        ts.forEachChild(node, collectConsts);
+      };
+      collectConsts(sf);
+
+      const isHelloCapabilitiesExpr = (expr: ts.Expression): boolean => {
+        if (!ts.isPropertyAccessExpression(expr) || expr.name.text !== 'capabilities') return false;
+        const text = expr.expression.getText(sf);
+        return text.includes('hello') || text.includes('Hello') || text.includes('getTransportHello');
+      };
+
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node)
+          && ts.isPropertyAccessExpression(node.expression)
+          && (node.expression.name.text === 'includes' || node.expression.name.text === 'has')
+          && isHelloCapabilitiesExpr(node.expression.expression)
+        ) {
+          checked += 1;
+          const arg = node.arguments[0];
+          const resolved = arg && ts.isStringLiteralLike(arg)
+            ? arg.text
+            : arg && ts.isIdentifier(arg)
+              ? stringConsts.get(arg.text)
+              : undefined;
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          if (!resolved || !LIVE_DEPLOYMENT_CAPABILITIES.has(resolved)) {
+            findings.push(
+              `${repoPath(file)}:${line}: hello.capabilities check for ${resolved ? JSON.stringify(resolved) : arg?.getText(sf) ?? 'unknown'} is not one of the 4 live deployment flags`,
+            );
+          } else if (!TRANSPORT_CAPABILITY_FILES.has(repoPath(file))) {
+            findings.push(
+              `${repoPath(file)}:${line}: unexpected hello.capabilities reader (register or use ProtocolVersion per docs/specs/remote-access.md §9)`,
+            );
+          }
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+
+    expect(checked, 'expected to find the 5 deployment capability checks').toBeGreaterThanOrEqual(5);
+    expect(findings).toEqual([]);
+  });
+
+  it('forbids raw Call.ByID calls in frontend/src/ production sources', () => {
+    const findings: string[] = [];
+    for (const file of SCANNED.files(/\.(ts|svelte)$/)) {
+      const sf = scanSourceAST(file);
+      const visit = (node: ts.Node): void => {
+        if (
+          ts.isCallExpression(node)
+          && ts.isPropertyAccessExpression(node.expression)
+          && ts.isIdentifier(node.expression.expression)
+          && node.expression.expression.text === 'Call'
+          && node.expression.name.text === 'ByID'
+        ) {
+          const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+          findings.push(`${repoPath(file)}:${line}: raw Call.ByID(...) outside generated frontend/bindings/`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(sf);
+    }
+    expect(findings).toEqual([]);
+  });
+});
