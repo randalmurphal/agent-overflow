@@ -46,6 +46,7 @@ const (
 	vtContextMap               = 14
 	vtContextUnmap             = 15
 	vtContextCopySubresourceRg = 46
+	vtContextFlush             = 111
 )
 
 func comCall(obj uintptr, slot int, args ...uintptr) uintptr {
@@ -102,6 +103,7 @@ type duplStats struct {
 	MergedPresents int     `json:"framesWithMergedPresents"`
 	MaxAccumulated uint32  `json:"maxAccumulatedFrames"`
 	MaxProcessMs   float64 `json:"maxProcessMs"`
+	MeanProcessMs  float64 `json:"meanProcessMs"`
 	MeanIntervalMs float64 `json:"meanPresentIntervalMs"`
 	AccessLost     int     `json:"accessLost"`
 	Error          string  `json:"error,omitempty"`
@@ -148,9 +150,10 @@ func (c *duplCapture) run(x, y, w, h int, started chan<- error) (err error) {
 			started <- err
 		}
 	}()
-	var factory, adapter, output, output1, device, context, dupl, staging uintptr
+	var factory, adapter, output, output1, device, context, dupl uintptr
+	var staging [2]uintptr
 	defer func() {
-		for _, o := range []uintptr{staging, dupl, context, device, output1, output, adapter, factory} {
+		for _, o := range []uintptr{staging[0], staging[1], dupl, context, device, output1, output, adapter, factory} {
 			comRelease(o)
 		}
 	}()
@@ -177,22 +180,59 @@ func (c *duplCapture) run(x, y, w, h int, started chan<- error) (err error) {
 	}
 	desc := texture2DDesc{Width: uint32(w), Height: uint32(h), MipLevels: 1, ArraySize: 1, Format: dxgiFormatB8G8R8A8Unorm,
 		SampleCount: 1, Usage: 3 /* STAGING */, CPUAccessFlags: 0x20000 /* READ */}
-	if err := hrErr("CreateTexture2D", comCall(device, vtDeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&staging)))); err != nil {
-		return err
+	for i := range staging {
+		if err := hrErr("CreateTexture2D", comCall(device, vtDeviceCreateTexture2D, uintptr(unsafe.Pointer(&desc)), 0, uintptr(unsafe.Pointer(&staging[i])))); err != nil {
+			return err
+		}
 	}
 	signalled = true
 	started <- nil
 
+	// Two staging textures in turn: frame N's copy is issued and the
+	// desktop frame released at once, and frame N-1's copy, finished by
+	// then, is read back, so one loop stays within a refresh interval.
 	box := d3dBox{Left: uint32(x), Top: uint32(y), Front: 0, Right: uint32(x + w), Bottom: uint32(y + h), Back: 1}
 	dw, dh := w/2, h/2
 	var prev []byte
 	var firstPresent, lastPresent int64
 	presents := 0
+	pending := -1 // staging index holding a copied, unread frame
+	var pendingTs int64
+	var processTotal float64
+	readBack := func(idx int, ts int64) error {
+		var mapped d3dMapped
+		if err := hrErr("Map", comCall(context, vtContextMap, staging[idx], 0, 1 /* READ */, 0, uintptr(unsafe.Pointer(&mapped)))); err != nil {
+			return err
+		}
+		rgb := make([]byte, dw*dh*3)
+		j := 0
+		for yy := 0; yy < dh; yy++ {
+			row := unsafe.Slice((*byte)(unsafe.Pointer(mapped.Data+uintptr(2*yy)*uintptr(mapped.RowPitch))), w*4)
+			for xx := 0; xx < dw; xx++ {
+				i := 2 * xx * 4
+				rgb[j], rgb[j+1], rgb[j+2] = row[i+2], row[i+1], row[i]
+				j += 3
+			}
+		}
+		comCall(context, vtContextUnmap, staging[idx], 0)
+		if prev == nil || !bytes.Equal(prev, rgb) {
+			c.frames = append(c.frames, flashFrame{TsUs: ts, W: dw, H: dh, RGB: rgb})
+			c.stats.Kept++
+			prev = rgb
+		}
+		return nil
+	}
 	for {
 		select {
 		case <-c.stop:
 			if presents > 1 {
 				c.stats.MeanIntervalMs = float64(lastPresent-firstPresent) / float64(qpcFreq) * 1000 / float64(presents-1)
+			}
+			if c.stats.Acquired > 0 {
+				c.stats.MeanProcessMs = processTotal / float64(c.stats.Acquired)
+			}
+			if pending >= 0 {
+				return readBack(pending, pendingTs)
 			}
 			return nil
 		default:
@@ -212,56 +252,50 @@ func (c *duplCapture) run(x, y, w, h int, started chan<- error) (err error) {
 		if err := hrErr("AcquireNextFrame", hr); err != nil {
 			return err
 		}
-		t0 := nowUs()
-		if info.LastPresentTime != 0 {
-			c.stats.Acquired++
-			if info.AccumulatedFrames > 1 {
-				c.stats.MergedPresents++
-			}
-			if info.AccumulatedFrames > c.stats.MaxAccumulated {
-				c.stats.MaxAccumulated = info.AccumulatedFrames
-			}
-			if firstPresent == 0 {
-				firstPresent = info.LastPresentTime
-			}
-			lastPresent = info.LastPresentTime
-			presents++
-			var tex uintptr
-			if err := hrErr("QueryInterface(ID3D11Texture2D)", comCall(resource, vtQueryInterface, uintptr(unsafe.Pointer(&iidID3D11Texture2D)), uintptr(unsafe.Pointer(&tex)))); err != nil {
-				comRelease(resource)
-				comCall(dupl, vtDuplReleaseFrame)
-				return err
-			}
-			comCall(context, vtContextCopySubresourceRg, staging, 0, 0, 0, 0, tex, 0, uintptr(unsafe.Pointer(&box)))
-			comRelease(tex)
-			var mapped d3dMapped
-			if err := hrErr("Map", comCall(context, vtContextMap, staging, 0, 1 /* READ */, 0, uintptr(unsafe.Pointer(&mapped)))); err != nil {
-				comRelease(resource)
-				comCall(dupl, vtDuplReleaseFrame)
-				return err
-			}
-			rgb := make([]byte, dw*dh*3)
-			j := 0
-			for yy := 0; yy < dh; yy++ {
-				row := unsafe.Slice((*byte)(unsafe.Pointer(mapped.Data+uintptr(2*yy)*uintptr(mapped.RowPitch))), w*4)
-				for xx := 0; xx < dw; xx++ {
-					i := 2 * xx * 4
-					rgb[j], rgb[j+1], rgb[j+2] = row[i+2], row[i+1], row[i]
-					j += 3
-				}
-			}
-			comCall(context, vtContextUnmap, staging, 0)
-			if prev == nil || !bytes.Equal(prev, rgb) {
-				ts := info.LastPresentTime/qpcFreq*1_000_000 + (info.LastPresentTime%qpcFreq)*1_000_000/qpcFreq
-				c.frames = append(c.frames, flashFrame{TsUs: ts, W: dw, H: dh, RGB: rgb})
-				c.stats.Kept++
-				prev = rgb
-			}
-			if ms := float64(nowUs()-t0) / 1000; ms > c.stats.MaxProcessMs {
-				c.stats.MaxProcessMs = ms
-			}
+		if info.LastPresentTime == 0 { // pointer-only update
+			comRelease(resource)
+			comCall(dupl, vtDuplReleaseFrame)
+			continue
 		}
+		t0 := nowUs()
+		c.stats.Acquired++
+		if info.AccumulatedFrames > 1 {
+			c.stats.MergedPresents++
+		}
+		if info.AccumulatedFrames > c.stats.MaxAccumulated {
+			c.stats.MaxAccumulated = info.AccumulatedFrames
+		}
+		if firstPresent == 0 {
+			firstPresent = info.LastPresentTime
+		}
+		lastPresent = info.LastPresentTime
+		presents++
+		var tex uintptr
+		if err := hrErr("QueryInterface(ID3D11Texture2D)", comCall(resource, vtQueryInterface, uintptr(unsafe.Pointer(&iidID3D11Texture2D)), uintptr(unsafe.Pointer(&tex)))); err != nil {
+			comRelease(resource)
+			comCall(dupl, vtDuplReleaseFrame)
+			return err
+		}
+		cur := 0
+		if pending == 0 {
+			cur = 1
+		}
+		comCall(context, vtContextCopySubresourceRg, staging[cur], 0, 0, 0, 0, tex, 0, uintptr(unsafe.Pointer(&box)))
+		comCall(context, vtContextFlush)
+		comRelease(tex)
 		comRelease(resource)
 		comCall(dupl, vtDuplReleaseFrame)
+		if pending >= 0 {
+			if err := readBack(pending, pendingTs); err != nil {
+				return err
+			}
+		}
+		pending = cur
+		pendingTs = info.LastPresentTime/qpcFreq*1_000_000 + (info.LastPresentTime%qpcFreq)*1_000_000/qpcFreq
+		ms := float64(nowUs()-t0) / 1000
+		processTotal += ms
+		if ms > c.stats.MaxProcessMs {
+			c.stats.MaxProcessMs = ms
+		}
 	}
 }

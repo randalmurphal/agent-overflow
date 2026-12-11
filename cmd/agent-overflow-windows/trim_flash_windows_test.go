@@ -162,6 +162,9 @@ type methodResult struct {
 	AfterMaxFlash2  float64  `json:"afterMaxFlash2"`
 	AfterFlash2At   int      `json:"afterMaxFlash2Frame"`
 	OutlierContexts []string `json:"outlierContexts,omitempty"`
+	// BackgroundFrames are frames that are the window background colour
+	// and nothing else (no page content), with when they were shown.
+	BackgroundFrames []string `json:"backgroundFrames,omitempty"`
 }
 
 type captureResult struct {
@@ -296,10 +299,10 @@ func (p *probe) capture(seq string, rep int, keyMark string, body func()) captur
 	writeJSON(p.t, filepath.Join(dir, "metrics.json"), map[string]any{
 		"cdp": res.CDP.Metrics, "os": res.OS.Metrics, "goMarks": res.GoMarks, "cdpMarks": res.CDPMarks,
 	})
-	p.t.Logf("%s #%d: cdp %d frames flash1 %.4f@%d flash2 %.4f@%d after %.4f/%.4f | os %d frames flash1 %.4f@%d flash2 %.4f@%d after %.4f/%.4f | planted cdp %v os %v | os stats %+v | outliers cdp %v os %v | notes %v %s",
+	p.t.Logf("%s #%d: cdp %d frames flash1 %.4f@%d flash2 %.4f@%d after %.4f/%.4f | os %d frames flash1 %.4f@%d flash2 %.4f@%d after %.4f/%.4f | planted cdp %v os %v | os stats %+v | background cdp %v os %v | outliers cdp %v os %v | notes %v %s",
 		seq, rep, res.CDP.Frames, res.CDP.MaxFlash1, res.CDP.MaxFlash1Frame, res.CDP.MaxFlash2, res.CDP.MaxFlash2Frame, res.CDP.AfterMaxFlash1, res.CDP.AfterMaxFlash2,
 		res.OS.Frames, res.OS.MaxFlash1, res.OS.MaxFlash1Frame, res.OS.MaxFlash2, res.OS.MaxFlash2Frame, res.OS.AfterMaxFlash1, res.OS.AfterMaxFlash2,
-		res.CDP.PlantedRuns, res.OS.PlantedRuns, osStats, res.CDP.OutlierContexts, res.OS.OutlierContexts, res.Notes, res.Error)
+		res.CDP.PlantedRuns, res.OS.PlantedRuns, osStats, res.CDP.BackgroundFrames, res.OS.BackgroundFrames, res.CDP.OutlierContexts, res.OS.OutlierContexts, res.Notes, res.Error)
 	return res
 }
 
@@ -331,6 +334,23 @@ func waitPageReady(ctx context.Context, c *cdpClient) error {
 	}
 }
 
+func absF(v float64) float64 {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func markContext(ts int64, marks []goMark) string {
+	ctx := "before first mark"
+	for _, m := range marks {
+		if m.TsUs <= ts {
+			ctx = fmt.Sprintf("%s+%.1fms", m.Name, float64(ts-m.TsUs)/1000)
+		}
+	}
+	return ctx
+}
+
 // annotate names the mark each outlier follows and computes maxima from the
 // key mark on.
 func annotate(r *methodResult, frames []flashFrame, marks []goMark, keyMark string) {
@@ -351,6 +371,17 @@ func annotate(r *methodResult, frames []flashFrame, marks []goMark, keyMark stri
 				r.AfterMaxFlash2, r.AfterFlash2At = m.Flash2, m.Index
 			}
 		}
+	}
+	for i, f := range frames {
+		m := r.Metrics[i]
+		if m.Uniform < 0.97 || absF(m.MeanR-22) > 6 || absF(m.MeanG-22) > 6 || absF(m.MeanB-30) > 6 {
+			continue
+		}
+		shown := "until end"
+		if i+1 < len(frames) {
+			shown = fmt.Sprintf("%.1fms", float64(frames[i+1].TsUs-f.TsUs)/1000)
+		}
+		r.BackgroundFrames = append(r.BackgroundFrames, fmt.Sprintf("#%d %s shown %s", i, markContext(f.TsUs, marks), shown))
 	}
 	for _, o := range r.Outliers {
 		ts := frames[o.Index].TsUs
@@ -712,6 +743,15 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 			time.Sleep(3 * time.Second)
 			p.update()
 		}},
+		// Control for c: the same minimise and restore without suspending.
+		{"c0-minimise-restore-no-suspend", "unminimise", func() {
+			p.mark("minimise")
+			p.main.Minimise()
+			time.Sleep(4 * time.Second)
+			p.mark("unminimise")
+			p.main.UnMinimise()
+			p.update()
+		}},
 		{"c-suspend-resume-update", "unminimise", func() {
 			p.mark("minimise")
 			p.main.Minimise()
@@ -827,6 +867,12 @@ func renderReport(r trimFlashReport) string {
 			c.OS.AfterMaxFlash1, c.OS.AfterMaxFlash2, merged, c.WebviewMB)
 		if strings.HasPrefix(c.Sequence, "calibration") {
 			continue
+		}
+		for _, o := range c.CDP.BackgroundFrames {
+			flagged = append(flagged, fmt.Sprintf("%s #%d cdp background-only frame %s", c.Sequence, c.Rep, o))
+		}
+		for _, o := range c.OS.BackgroundFrames {
+			flagged = append(flagged, fmt.Sprintf("%s #%d os background-only frame %s", c.Sequence, c.Rep, o))
 		}
 		for _, o := range c.CDP.OutlierContexts {
 			flagged = append(flagged, fmt.Sprintf("%s #%d cdp %s", c.Sequence, c.Rep, o))
