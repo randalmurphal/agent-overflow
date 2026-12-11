@@ -416,10 +416,10 @@ describe('<RateLimitMeter>', () => {
     });
     // The account-wide ring stays subtle at 40% while the scoped ring is in error.
     expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('class')).toContain('stroke-fg-subtle');
-    expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('r')).toBe('12');
+    expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('r')).toBe('9.5');
     const inner = container.querySelector('[data-meter-arc="inner"]')!;
     expect(inner.getAttribute('class')).toContain('stroke-error');
-    expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 9 * 0.03, 6);
+    expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 7 * 0.03, 6);
     expect(getByRole('button').getAttribute('aria-label')).toBe('7-day limits: 40% used, Fable 97% used');
   });
 
@@ -438,7 +438,7 @@ describe('<RateLimitMeter>', () => {
       props: { windowMins: 10080, provider: 'claude' as const },
     });
     expect(container.querySelector('[data-meter-arc="inner"]')).toBeNull();
-    expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('r')).toBe('11.375');
+    expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('r')).toBe('9');
     expect(getByRole('button').getAttribute('aria-label')).toBe('7-day limit: 40% used');
   });
 
@@ -455,7 +455,7 @@ describe('<RateLimitMeter>', () => {
     // A complete reading without the scoped bucket (a weekly reset) drops it.
     seedWeekly([]);
     await vi.waitFor(() => expect(container.querySelector('[data-meter-arc="inner"]')).toBeNull());
-    expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('r')).toBe('11.375');
+    expect(container.querySelector('[data-meter-arc="main"]')!.getAttribute('r')).toBe('9');
   });
 
   it('uses the most-used scoped limit for the inner ring and keeps the hover card in name order', async () => {
@@ -464,7 +464,7 @@ describe('<RateLimitMeter>', () => {
       props: { windowMins: 10080, provider: 'claude' as const },
     });
     const inner = container.querySelector('[data-meter-arc="inner"]')!;
-    expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 9 * 0.3, 6);
+    expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 7 * 0.3, 6);
     expect(getByRole('button').getAttribute('aria-label')).toContain('Fable 70% used');
 
     await fireEvent.mouseEnter(getByRole('button'));

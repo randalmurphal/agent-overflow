@@ -651,8 +651,9 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
   const composerPickers: Array<[ComposerPickerId, string]> = [
     ['model', 'Composer: Toggle Model Picker'],
     ['effort', 'Composer: Toggle Effort Picker'],
-    ['access', 'Composer: Toggle Access Toggle'],
+    ['access', 'Composer: Toggle Access Mode'],
     ['branch', 'Composer: Toggle Branch Picker'],
+    ['options', 'Composer: Toggle Thread Options'],
   ];
   for (const [pickerId, label] of composerPickers) {
     registerCommand({

@@ -3,7 +3,7 @@
   import Icon from '../../primitives/Icon.svelte';
   import { composerTriggerClasses } from '../triggerClasses';
   import ProviderIcon from '../../shared/ProviderIcon.svelte';
-  import { chordHintSuffix } from '../../../stores/keybindings.svelte';
+  import { chordHintForCommand } from '../../../stores/keybindings.svelte';
 
   interface Props {
     buttonEl: HTMLButtonElement | undefined;
@@ -11,7 +11,11 @@
     disabled: boolean;
     provider: string;
     modelLabel: string;
+    effortLabel?: string;
+    contextChip?: string;
+    titleDetail?: string;
     onClick: () => void;
+    onPreload?: () => void;
   }
 
   let {
@@ -20,28 +24,55 @@
     disabled,
     provider,
     modelLabel,
+    effortLabel = '',
+    contextChip = '',
+    titleDetail = '',
     onClick,
+    onPreload,
   }: Props = $props();
 
-  let pickerChordSuffix = $derived(chordHintSuffix('composer.picker.model'));
+  let modelChordHint = $derived(chordHintForCommand('composer.picker.model'));
+  let effortChordHint = $derived(chordHintForCommand('composer.picker.effort'));
+  let fullTitle = $derived.by(() => {
+    const parts = [`Model: ${modelLabel}`];
+    if (effortLabel) parts.push(`Effort: ${effortLabel}`);
+    if (contextChip) parts.push(`Context: ${contextChip}`);
+    if (titleDetail) parts.push(titleDetail);
+    const chords = [modelChordHint, effortChordHint].filter(Boolean).join(' / ');
+    return chords ? `${parts.join(' · ')} (${chords})` : parts.join(' · ');
+  });
 </script>
 
 <button
   bind:this={buttonEl}
   type="button"
   onclick={onClick}
+  onpointerenter={onPreload}
+  onfocus={onPreload}
   {disabled}
   aria-haspopup="menu"
   aria-expanded={open}
-  title={`Model: ${modelLabel}${pickerChordSuffix}`}
+  title={fullTitle}
   data-provider={provider}
   data-composer-toolbar-model
   data-testid="composer-model-menu-trigger"
-  class={composerTriggerClasses}
+  class="{composerTriggerClasses} pl-1 compact:pl-1.5"
 >
   <ProviderIcon {provider} size={13} />
   <span class="truncate max-w-[200px] text-fg">{modelLabel}</span>
-  <span class="flex" data-composer-toolbar-model-chevron>
+  {#if effortLabel}
+    <span
+      class="shrink-0 text-fg-muted"
+      data-testid="composer-effort-label"
+    >{effortLabel}</span>
+  {/if}
+  {#if contextChip}
+    <span
+      class="shrink-0 rounded-[var(--radius-field)] bg-surface-2/80 px-1 py-px text-[0.625rem] font-medium leading-tight text-fg-muted"
+      data-testid="composer-context-chip"
+    >{contextChip}</span>
+  {/if}
+  <span class="flex shrink-0" data-composer-toolbar-model-chevron>
     <Icon icon={ChevronDown} size={12} strokeWidth={2} class="opacity-60" />
   </span>
 </button>

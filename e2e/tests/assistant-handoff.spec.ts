@@ -108,11 +108,11 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
     // The person picks the model and effort, as on any new thread.
     const picked = PICKED[provider];
     await page.getByTestId('composer-model-menu-trigger').click();
-    await page.getByRole('menu', { name: 'Model and Provider' }).getByRole('menuitem', { name: picked.menu, exact: true }).hover();
+    await page.getByRole('menu', { name: 'Model and Effort' }).getByRole('menuitem', { name: picked.menu, exact: true }).hover();
     await page.locator('[data-popover]').getByRole('menuitem').filter({ hasText: picked.label }).first().click();
     await expect.poll(async () => (await threadRows(harness)).find((r) => r.id === second)?.model).toBe(picked.slug);
-    await page.getByTestId('composer-effort-trigger').click();
-    await page.getByRole('menuitem', { name: 'Low', exact: true }).click();
+    await page.getByTestId('composer-model-menu-trigger').click();
+    await page.getByTestId('composer-effort-option-low').click();
     await expect.poll(async () => (await threadRows(harness)).find((r) => r.id === second)?.reasoningEffort).toBe('low');
     await captureAgentMessage(page, `${provider}-assistant-next-thread.png`, page.getByTestId('composer-root').first());
 

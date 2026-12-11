@@ -60,6 +60,15 @@ var (
 		"expanded":  {},
 		"collapsed": {},
 	}
+	allowedComposerMeterStyles = map[string]struct{}{
+		"rings": {},
+		"bars":  {},
+	}
+	allowedComposerMeterLabels = map[string]struct{}{
+		"window":       {},
+		"percent":      {},
+		"icon-percent": {},
+	}
 	// The four readings of "quiet when"; see the NotifyQuiet* constants.
 	allowedNotifyQuietWhen = map[string]struct{}{
 		NotifyQuietNever:                       {},
@@ -151,6 +160,16 @@ func validateSettings(current Settings) (Settings, error) {
 
 	current.PaneDensity = strings.TrimSpace(current.PaneDensity)
 	if err := validateOption("paneDensity", current.PaneDensity, allowedPaneDensities); err != nil {
+		return Settings{}, err
+	}
+
+	current.ComposerMeterStyle = strings.TrimSpace(current.ComposerMeterStyle)
+	if err := validateOption("composerMeterStyle", current.ComposerMeterStyle, allowedComposerMeterStyles); err != nil {
+		return Settings{}, err
+	}
+
+	current.ComposerMeterLabel = strings.TrimSpace(current.ComposerMeterLabel)
+	if err := validateOption("composerMeterLabel", current.ComposerMeterLabel, allowedComposerMeterLabels); err != nil {
 		return Settings{}, err
 	}
 
@@ -448,6 +467,18 @@ func sanitizeLoadedSettings(current Settings) Settings {
 		current.PaneDensity,
 		DefaultSettings.PaneDensity,
 		allowedPaneDensities,
+	)
+	current.ComposerMeterStyle = sanitizeOption(
+		"composerMeterStyle",
+		current.ComposerMeterStyle,
+		DefaultSettings.ComposerMeterStyle,
+		allowedComposerMeterStyles,
+	)
+	current.ComposerMeterLabel = sanitizeOption(
+		"composerMeterLabel",
+		current.ComposerMeterLabel,
+		DefaultSettings.ComposerMeterLabel,
+		allowedComposerMeterLabels,
 	)
 	current.ActivityRunLiveDefault = sanitizeOption(
 		"activityRunLiveDefault",

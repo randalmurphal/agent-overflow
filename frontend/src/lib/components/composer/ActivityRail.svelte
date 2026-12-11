@@ -49,8 +49,10 @@
   import type { ThreadPane } from '../../stores/thread.svelte';
   import type { UserInputRequest } from '../../types/events';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
+  import { getSettings } from '../../stores/settings.svelte';
   import { watchDensity } from './densityLadder';
   import { measureActivityRailDensity, type ActivityRailDensity } from './activityRailDensity';
+  import ContextWindowMeter from '../chat/ContextWindowMeter.svelte';
   import UsageChip from './UsageChip.svelte';
   import { getActiveTurn, isThreadWorking } from '../../stores/threadStatuses.svelte';
   import { isThreadCompacting } from '../../stores/compactingState.svelte';
@@ -175,6 +177,9 @@
   // working hairline/LEDs/timer are suppressed and only the "Input requested"
   // chip shows. `showWorking` gates every working-segment render below.
   let showWorking = $derived(isWorking && inputRequest === null);
+  let showCompactContextMeter = $derived(
+    isCompactLayout() && getSettings().composerShowMeterContext && !!pane.contextWindow,
+  );
 
   let rowEl: HTMLDivElement | undefined = $state(undefined);
   let density = $state<ActivityRailDensity>('full');
@@ -312,7 +317,18 @@
     {/if}
 
     {#if isCompactLayout()}
-      <span class="ml-auto flex shrink-0 items-center" data-testid="activity-rail-usage">
+      <span class="ml-auto flex shrink-0 items-center gap-1" data-activity-rail-usage data-testid="activity-rail-usage">
+        {#if showCompactContextMeter}
+          <span class="flex shrink-0 items-center" data-composer-meter data-testid="composer-context-meter">
+            <ContextWindowMeter
+              data={pane.contextWindow!}
+              thread={pane.thread}
+              threadId={pane.threadId}
+              style="rings"
+              showIcon={false}
+            />
+          </span>
+        {/if}
         <UsageChip {pane} variant="rail" stats={usage} />
       </span>
     {/if}
@@ -362,7 +378,7 @@
     column-gap: 0.25rem;
   }
   /* The densest rung: the running pulse goes (the body says what runs),
-     and the segments and the row's edges close up. */
+     and the row's edges close up so every segment keeps its icon and count. */
   :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-pulse]),
   :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-separator]),
   :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-name]),
@@ -372,6 +388,12 @@
   }
   :global([data-activity-rail-row][data-density='tight']) {
     column-gap: 0.125rem;
-    padding-inline: 0.375rem;
+    padding-inline: 0.25rem;
+  }
+  :global([data-activity-rail-row][data-density='tight'] button) {
+    padding-inline: 0.125rem;
+  }
+  :global([data-activity-rail-row][data-density='tight'] [data-activity-rail-usage]) {
+    gap: 0.125rem;
   }
 </style>

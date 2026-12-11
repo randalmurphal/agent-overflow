@@ -2603,7 +2603,7 @@ describe('<Composer>', () => {
     const { findByTestId } = render(Composer, { props: { pane, draft } });
     const button = await findByTestId('composer-plan-sidebar-toggle');
 
-    expect(button.textContent?.trim()).toBe('Plan');
+    expect(button).toHaveAttribute('aria-label', 'Toggle Plan Sidebar');
   });
 
   it.each([

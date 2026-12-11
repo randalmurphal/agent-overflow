@@ -39,6 +39,14 @@ func TestUpdateRejectsInvalidEnumeratedValues(t *testing.T) {
 			patch: map[string]any{"paneDensity": "wide"},
 		},
 		{
+			name:  "composerMeterStyle",
+			patch: map[string]any{"composerMeterStyle": "gauges"},
+		},
+		{
+			name:  "composerMeterLabel",
+			patch: map[string]any{"composerMeterLabel": "emoji"},
+		},
+		{
 			name:  "worktreeBranchPrefixSlash",
 			patch: map[string]any{"worktreeBranchPrefix": "ao/"},
 		},
@@ -106,6 +114,8 @@ func TestGetSanitizesInvalidLoadedValues(t *testing.T) {
   "codexBinaryPath": "   ",
   "defaultThreadEnvMode": "remote",
   "paneDensity": "wide",
+  "composerMeterStyle": "gauges",
+  "composerMeterLabel": "emoji",
   "worktreeBranchPrefix": "bad/prefix",
   "fontSize": 99,
   "recentWorkspaces": ["", " /tmp/one ", "/tmp/one", "/tmp/two"]
@@ -137,6 +147,12 @@ func TestGetSanitizesInvalidLoadedValues(t *testing.T) {
 	}
 	if got.PaneDensity != DefaultSettings.PaneDensity {
 		t.Fatalf("PaneDensity = %q, want %q", got.PaneDensity, DefaultSettings.PaneDensity)
+	}
+	if got.ComposerMeterStyle != DefaultSettings.ComposerMeterStyle {
+		t.Fatalf("ComposerMeterStyle = %q, want %q", got.ComposerMeterStyle, DefaultSettings.ComposerMeterStyle)
+	}
+	if got.ComposerMeterLabel != DefaultSettings.ComposerMeterLabel {
+		t.Fatalf("ComposerMeterLabel = %q, want %q", got.ComposerMeterLabel, DefaultSettings.ComposerMeterLabel)
 	}
 	if got.WorktreeBranchPrefix != DefaultSettings.WorktreeBranchPrefix {
 		t.Fatalf("WorktreeBranchPrefix = %q, want %q", got.WorktreeBranchPrefix, DefaultSettings.WorktreeBranchPrefix)

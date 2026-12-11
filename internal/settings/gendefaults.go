@@ -259,6 +259,7 @@ func emitFrontendConstraints(b *strings.Builder) {
 		"timestampFormat": allowedTimestampFormats, "sansFont": allowedFonts,
 		"monoFont": allowedFonts, "defaultThreadEnvMode": allowedThreadEnvModes,
 		"paneDensity": allowedPaneDensities, "activityRunLiveDefault": allowedActivityRunLiveDefaults,
+		"composerMeterStyle": allowedComposerMeterStyles, "composerMeterLabel": allowedComposerMeterLabels,
 		"notifyQuietWhen": allowedNotifyQuietWhen, "projectSortMode": allowedProjectSortModes,
 		"usagePeriod":               allowedUsagePeriods,
 		"accountAutoSwitchStrategy": allowedAccountAutoSwitchStrategies,

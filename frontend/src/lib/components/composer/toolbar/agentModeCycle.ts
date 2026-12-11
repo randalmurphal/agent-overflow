@@ -21,20 +21,20 @@ export function currentAgentMode(pane: ThreadPane): CycleMode {
 }
 
 /**
- * Advance the pane's thread to the next agent mode. A draft placeholder
- * changes locally; a persisted thread goes through the RPC and syncs the
- * row it answers with. Failures surface as a toast.
+ * Set the pane's thread to an explicit agent mode (`chat` or `plan`). A draft
+ * placeholder changes locally; a persisted thread goes through the RPC and
+ * syncs the row it answers with. Failures surface as a toast.
  */
-export async function cycleAgentMode(pane: ThreadPane): Promise<void> {
+export async function setAgentMode(pane: ThreadPane, next: CycleMode): Promise<void> {
   if (!pane.thread) return;
   // A side chat's mode is `scratch` until Keep restores the one recorded at
   // the fork; UpdateThreadMode refuses to move it, and the toolbar hides the
   // toggle. This is the same refusal for any other caller.
   if (isScratchThreadMode(pane.thread.mode)) return;
+  if (currentAgentMode(pane) === next) return;
   // Applied wherever the emptied draft's in-flight delete leaves the pane.
   if (isEmptyDraftCleanupPending(pane.threadId)) await settleEmptyDraftCleanup(pane.threadId);
   if (!pane.thread) return;
-  const next = cycleMode(currentAgentMode(pane));
   if (pane.hasDraftPlaceholder) {
     pane.setDraftPlaceholderMode(next);
     return;
@@ -49,4 +49,12 @@ export async function cycleAgentMode(pane: ThreadPane): Promise<void> {
     console.error('agent mode toggle: UpdateThreadMode failed', err);
     addErrorToast(`Failed to switch mode: ${errString(err)}`, err);
   }
+}
+
+/**
+ * Advance the pane's thread to the next agent mode.
+ */
+export async function cycleAgentMode(pane: ThreadPane): Promise<void> {
+  if (!pane.thread) return;
+  await setAgentMode(pane, cycleMode(currentAgentMode(pane)));
 }

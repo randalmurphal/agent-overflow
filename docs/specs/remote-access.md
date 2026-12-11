@@ -2655,24 +2655,24 @@ text above was deviated from:
   is re-pushed while there is still somewhere to go back to. At the
   list with nothing open there is no sentinel, so Back leaves the page,
   as the shell exits. Nothing is pushed off compact or in the native
-  shell; URL scrubs use `replaceState` and are untouched. The
-  composer's densest rung folds every picker but the model into a
-  roll-up and keeps the model, the rate-limit and context meters, and
-  Send (owner ruling, same day). The header is two rows (owner ruling,
+  shell; URL scrubs use `replaceState` and are untouched. The composer
+  toolbar keeps Thread Options (icon-only sliders plus non-default status
+  icons), the combined Model + Effort trigger, and Send on one
+  non-overlapping row. The header is two rows (owner ruling,
   2026-09-13): the title, which fades at its edge and swipes rather
   than wrapping, the diff badge and the menu; then a full-width facts
   line, `machine · project · branch · worktree`, each segment a direct
   tap into its picker (`chat/ChatHeaderFactsLine.svelte`), the branch
   the only segment that ellipsizes and the worktree an icon pinned at
   the end. The composer's workspace strip does not mount under compact;
-  the usage chip takes the right end of the activity rail, which steps
-  down its own measured density ladder so nothing clips. On every
+  the compact context ring and `UsageChip` take the right end of the activity
+  rail, with 5h/7d rate limits surfaced inside `UsageChip`'s tap popover so
+  active working, todos, background, and agents segments never crowd on phone
+  widths. On every
   platform the project is the header's crumb before the title.
   Popovers anchor to their trigger as on desktop (`Popover` has no sheet
-  mode; a picker opened from the toolbar roll-up anchors to the roll-up
-  button, the one control of its that is on screen), overlays fill the
-  screen, Return inserts a newline (`enterSends`), the nav rail and its
-  gutter are gone. Deviation from the design text above: the terminal is
+  mode), overlays fill the screen, Return inserts a newline (`enterSends`),
+  the nav rail and its gutter are gone. Deviation from the design text above: the terminal is
   a stacked screen over the chat column rather than a route of its own,
   and "settings, devices, workflows, git as stacked screens" is met by
   the existing overlays filling the screen, not by new screens.
