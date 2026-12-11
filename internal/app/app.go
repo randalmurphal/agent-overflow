@@ -751,6 +751,9 @@ type App struct {
 	// runtimeModeLockAttemptedForTest, when set, runs as a direct
 	// runtime-mode update reaches the per-thread action lock.
 	runtimeModeLockAttemptedForTest func(threadID string)
+	// agyMemoryRouteRemovalForTest, when set, runs as an agy session's
+	// release is about to remove its memory index entry.
+	agyMemoryRouteRemovalForTest func(sessionID string)
 	// pendingConfigReconnectLockForTest, when set, runs as the pending-config
 	// reconnect watcher is about to block on the thread's action lock.
 	pendingConfigReconnectLockForTest func(threadID string)

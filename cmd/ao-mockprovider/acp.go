@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -156,8 +158,15 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 			},
 		})
 	case "session/new":
-		a.noteSessionOpen(params, false)
 		vars := a.e.currentVars()
+		// The session the app opens in a process's hook folder only
+		// registers the folder's hooks (agy-wire.md, "Read-only sessions"):
+		// it takes no session id a scenario names and reports no config.
+		if hookFolderSession(params) {
+			a.writeResult(id, map[string]any{"sessionId": vars["SESSION_ID"] + "-hooks"})
+			return
+		}
+		a.noteSessionOpen(params, false)
 		sessionID := vars["SESSION_ID"]
 		if seq := a.sessionSeq.Add(1); seq > 1 {
 			sessionID = fmt.Sprintf("%s-%d", sessionID, seq)
@@ -266,6 +275,25 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 	default:
 		a.writeResult(id, map[string]any{})
 	}
+}
+
+// hookFolderSession reports whether a session/new opens in one of the
+// app's hook folders, <configDir>/agy-hooks/process-* with its hooks.json
+// (agy.CreateHookFolder). A workspace that holds hooks of its own opens a
+// thread's session.
+func hookFolderSession(params json.RawMessage) bool {
+	var req struct {
+		CWD string `json:"cwd"`
+	}
+	if json.Unmarshal(params, &req) != nil || req.CWD == "" {
+		return false
+	}
+	dir := filepath.Clean(req.CWD)
+	if filepath.Base(filepath.Dir(dir)) != "agy-hooks" || !strings.HasPrefix(filepath.Base(dir), "process-") {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, ".agents", "hooks.json"))
+	return err == nil
 }
 
 func (a *acpAdapter) handleNotification(method string, _ json.RawMessage) {

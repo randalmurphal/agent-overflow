@@ -96,9 +96,11 @@ func TestCreateHookFolderLeavesNothingWhenItFails(t *testing.T) {
 	}
 }
 
-// Every handler gets its own name in hooks.json, a matcher only when it
-// has one, and a second handler with a taken name is refused rather than
-// replacing the first.
+// Every handler gets its own name in hooks.json. A tool event's handler
+// sits in a group under its matcher and any other event's directly in the
+// event's list, as agy 1.5.28 reads them: written the other way, agy
+// refuses the whole file. A second handler with a taken name, and a
+// matcher where it does not belong or missing where it does, are refused.
 func TestHooksFileKeysEachHandlerByName(t *testing.T) {
 	t.Parallel()
 	gate := HookHandler{Name: "!!a", Event: "PreToolUse", Matcher: ".*", Command: "'/x' a", Timeout: 5}
@@ -114,13 +116,21 @@ func TestHooksFileKeysEachHandlerByName(t *testing.T) {
 	if len(doc) != 2 || len(doc["!!a"]["PreToolUse"]) != 1 || len(doc["b"]["PreInvocation"]) != 1 {
 		t.Fatalf("hooks.json = %s", data)
 	}
-	if doc["!!a"]["PreToolUse"][0]["matcher"] != ".*" {
-		t.Fatalf("the tool hook lost its matcher: %s", data)
+	group := doc["!!a"]["PreToolUse"][0]
+	if group["matcher"] != ".*" || len(group) != 2 {
+		t.Fatalf("the tool hook is not a matcher group: %s", data)
 	}
-	if _, ok := doc["b"]["PreInvocation"][0]["matcher"]; ok {
-		t.Fatalf("a hook without tools got a matcher: %s", data)
+	flat := doc["b"]["PreInvocation"][0]
+	if flat["type"] != "command" || flat["command"] != "'/x' b" || flat["timeout"] != float64(7) || len(flat) != 3 {
+		t.Fatalf("the PreInvocation hook is not a flat handler: %s", data)
 	}
-	if _, err := HooksFile([]HookHandler{gate, {Name: "!!a", Event: "PreInvocation"}}); err == nil {
-		t.Fatal("two handlers with one name were accepted")
+	for name, bad := range map[string][]HookHandler{
+		"a taken name":               {gate, {Name: "!!a", Event: "PreInvocation"}},
+		"a matcher on a flat event":  {{Name: "c", Event: "PreInvocation", Matcher: ".*"}},
+		"no matcher on a tool event": {{Name: "c", Event: "PreToolUse"}},
+	} {
+		if _, err := HooksFile(bad); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
 	}
 }

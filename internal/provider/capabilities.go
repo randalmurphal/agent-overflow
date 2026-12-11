@@ -142,6 +142,11 @@ type Capabilities struct {
 	// SupportsOwnMemory reports whether the provider has a native memory
 	// feature that AO can toggle off for assistants.
 	SupportsOwnMemory bool
+	// MemoryHookLeavesNotes reports that the provider's memory hook can
+	// leave notes beside a thread's memory records for the app to take at
+	// the end of a turn (agy: delivery running without confirmation from
+	// its history, agy.MemoryUnconfirmedNote).
+	MemoryHookLeavesNotes bool
 	// MaxMCPWaitSeconds caps wait_seconds on AO's built-in MCP tools when the
 	// provider enforces a shorter per-call timeout that AO cannot raise via
 	// session config (for example, agy 1.5.16's hardcoded 180s MCP call
@@ -287,11 +292,12 @@ func CapabilitiesForProvider(providerName string) Capabilities {
 			// agy 1.5.16 hardcodes a 180s MCP tool call timeout when ACP
 			// session/new has no timeoutSeconds override; keep 30s headroom
 			// so AO returns a backgrounded receipt before agy aborts the call.
-			MaxMCPWaitSeconds:   150,
-			AccountMode:         AccountModeSingle,
-			RollbackGranularity: RollbackItem,
-			SteersActiveTurn:    true,
-			EchoesUserMessageID: true,
+			MaxMCPWaitSeconds:     150,
+			AccountMode:           AccountModeSingle,
+			RollbackGranularity:   RollbackItem,
+			SteersActiveTurn:      true,
+			EchoesUserMessageID:   true,
+			MemoryHookLeavesNotes: true,
 		}
 	default:
 		return Capabilities{}

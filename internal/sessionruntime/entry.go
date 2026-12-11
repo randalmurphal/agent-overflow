@@ -36,6 +36,9 @@ type Entry struct {
 	// MemoryPlan is the memory the session's SessionStart hook delivers,
 	// which a compaction delivers again; nil for none.
 	MemoryPlan *memory.Plan
+	// MemoryUndelivered is why the session started without its memory, as
+	// its provider found it while starting; nil when nothing stopped it.
+	MemoryUndelivered error
 }
 
 // ProviderSession returns the provider-agnostic live handle.

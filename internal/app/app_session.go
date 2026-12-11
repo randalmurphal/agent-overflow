@@ -438,6 +438,9 @@ func (a *App) startSessionNow(threadID string) error {
 	if mem.Hook != nil {
 		newSess.MemoryPlan = mem.Plan
 	}
+	if newSess.MemoryUndelivered != nil {
+		mem.Problems = append(mem.Problems, memoryProblem{memoryUndelivered, newSess.MemoryUndelivered})
+	}
 	if !a.sessionManager().putIfOpen(threadID, newSess) {
 		if closeErr := a.closeProviderSession(threadID, newSess); closeErr != nil {
 			log.Printf("start session: close late provider session for %s during shutdown: %v", threadID, closeErr)
@@ -934,7 +937,7 @@ func (a *App) spawnProviderSession(
 			InteractionMode:       opts.Mode,
 			RuntimeMode:           opts.RuntimeMode,
 			SystemPrompt:          opts.SystemPrompt,
-			AppendSystemPrompt:    joinPromptParts(prompts.withServerGuides, memoryPromptText(mem)),
+			AppendSystemPrompt:    prompts.withServerGuides,
 			AdditionalDirectories: mem.Dirs,
 			DisabledTools:         opts.DisabledTools,
 			MCPServers:            agy.TranslateMCPServers(mcpServers),
@@ -947,11 +950,21 @@ func (a *App) spawnProviderSession(
 				Denied:  agy.ReadOnlyGateDenied,
 			}
 		}
-		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, releaseConn)
+		// The session's memory route goes once the session closes, after the
+		// pool's release.
+		route := &agyMemoryRoute{app: a}
+		release := func() {
+			releaseConn()
+			route.close()
+		}
+		sess, err := conn.OpenPooled(a.lifeCtx(), threadID, sessCfg, onEvent, release)
 		if err != nil {
 			return session{}, err
 		}
+		// agy's memory hook finds the thread by the id agy gave the session,
+		// which takes no send before the route is published.
 		return session{
+			MemoryUndelivered:    route.publish(conn, threadID, sess.SessionID(), mem),
 			Provider:             string(provider.Agy),
 			Token:                sessionToken,
 			CredentialGeneration: accountSelection.Generation,

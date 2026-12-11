@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"testing"
@@ -21,12 +22,31 @@ import (
 // gate exit 1 with no output, as a crashed hook does.
 const brokenAgyReadOnlyGateEnv = "AO_TEST_BREAK_AGY_READ_ONLY_GATE"
 
+// brokenAgyMemoryHookEnv, set to "1", makes this test binary's agy memory
+// hook write a line to stderr and exit 1, as a failed run does.
+const brokenAgyMemoryHookEnv = "AO_TEST_BREAK_AGY_MEMORY_HOOK"
+
 func TestMain(m *testing.M) {
 	// A session that receives memory runs this binary as its SessionStart
 	// hook (os.Executable in readSessionMemory), as main() handles in the
 	// shipped binary.
 	if len(os.Args) > 1 && os.Args[1] == memory.HookSubcommand {
 		os.Exit(memory.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+	// The agy memory tests run this binary as agy (runFakeAgyMemory).
+	if len(os.Args) > 1 && os.Args[1] == fakeAgyMemorySubcommand {
+		os.Exit(runFakeAgyMemory(os.Args[2:]))
+	}
+	// An agy process runs this binary as its memory hook
+	// (agyProcessHooks), as main() handles in the shipped binary.
+	if len(os.Args) > 1 && os.Args[1] == agy.MemoryContextSubcommand {
+		// A provider smoke breaks the hook to prove agy fails open
+		// (TestProviderSmokeAgyMemoryHookFailsOpen).
+		if os.Getenv(brokenAgyMemoryHookEnv) == "1" {
+			_, _ = os.Stderr.WriteString(agy.MemoryContextSubcommand + ": broken for the smoke\n")
+			os.Exit(1)
+		}
+		os.Exit(agy.RunMemoryContext(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	// A read-only agy process runs this binary as its read-only gate
 	// (agyProcessHooks), as main() handles in the shipped binary.

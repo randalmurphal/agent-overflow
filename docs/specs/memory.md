@@ -368,6 +368,104 @@ every later session that reads it
 An assistant's assigned projects' folders are additional directories too
 ([standing agents](standing-agents.md#standing-agent)).
 
+### agy
+
+agy has neither event. Its `PreInvocation` hook runs before every model
+call (`agent-overflow __agy-memory-context <configDir> <index>`,
+registered on every agy process AO starts;
+[agy](../references/agy-wire.md#memory)). One run sends every part with
+something to send, each as a system message of its own, and every
+message carries the delivery's time. The hook finds the thread from the
+index of the process it runs on, which the app writes when agy opens the
+thread's session; any other conversation gets nothing.
+
+agy keeps each delivered message in the conversation's history, and
+only the history says what the model received. So the hook keeps, per
+session, what the history has confirmed of each part (its baseline), and
+the name of every part it ever sent. A run stages what it sends; the
+next run confirms a message only when the history holds it, with the
+delivery's time, at the place agy gave it, and only then makes it the
+part's baseline.
+
+| State of the part | What the next run sends |
+|---|---|
+| Never sent | The part whole if it fits in 40,000 bytes, else a notice in its place. |
+| Received whole | Nothing when unchanged; else the changes if they fit, the whole if it fits, else a notice. |
+| Received as a notice | The part whole once it fits; nothing while its text is unchanged; a new notice when it changed. |
+| Sent, not yet confirmed | Confirmed, the part takes the sent state; not confirmed, it keeps the state it had, and the run works it out again. |
+| Named, and no longer in the plan | A removal naming it, in a message of its own, until a removal is confirmed. |
+
+The history can also say the model lost what it held: a compaction
+checkpoint since the last run, or a position before the last run's. Then
+every baseline is dropped and each part goes whole once; the names stay,
+so a part that left the plan is still named as gone. A checkpoint is
+found once, since each run reads the history from the last run's
+position on.
+
+**When the history cannot confirm.** The hook runs without confirmation
+when the input names no history position, the history cannot be read,
+or the history held none of two deliveries in a row. The first such run
+drops every baseline and sends each part whole; every later run trusts
+what the last one printed, as the other providers' hooks do, and sends
+only changes, and a removal sent once counts as received. The run that
+next reads the history and finds it holding a delivery, or that reads it
+again after it could not be read, returns to confirmation; the history
+is then read from the last position read, so a checkpoint stored
+meanwhile still sends each part whole. Until then a compaction the hook
+cannot see leaves the model without the memory it held. AO's own
+compaction signal for agy comes from the same history, so it cannot
+cover this. The thread gets one warning row, at the end of the turn in
+which delivery started running without confirmation.
+
+A run that dies or cannot save its state leaves the last saved state, so
+the next run sends the same delivery again.
+
+**Size on agy.** The model sees about the first 48,900 bytes of one
+message. The standing instructions over 40,000 bytes go as a notice that
+names `instructions.md`, which the model reads by name; any change sends
+the notice again. Every other part over 40,000 bytes is cut at a line
+under the bound. An index keeps its facts in its own order, by type and
+then by file name, so the facts shown are the first ones, each with its
+file name, and a notice says how many more facts are files in which
+folder; the user part keeps its write rules after the cut. An
+assistant's list of projects and the maintenance warnings are cut with a
+notice that they were cut. A cut part is sent again only when what it
+shows changes: a change to a fact it shows, or a fact added or removed,
+which changes its count. A change to a fact it leaves out sends nothing.
+A read-only session cannot reach the facts left out: it reads files by
+name, and it cannot list the folder. A whole part over 10,000 bytes
+still opens with the size notice the other providers need.
+
+A run that fails adds nothing and agy shows nothing: no row, no frame,
+and nothing is confirmed, so the next call delivers what it would have.
+The thread is not told when the plan is gone after the session opened,
+an index entry cannot be read, or the hook cannot start or times out;
+these are silent. A process whose hook folder or index cannot be made,
+or whose hooks cannot be registered, runs without the memory hook, and
+each thread with memory that starts a session on it gets the warning
+row; a `read-only` process does not start without its gate.
+
+**Known limits on agy.** These are accepted, not handled:
+
+- After the history could not be read, the first run that reads it
+  again trusts the delivery made meanwhile, even when the history shows
+  a message of it missing.
+- The count of deliveries the history held none of resets when it holds
+  any message of one, so a part whose message never lands while others
+  do is sent again at every call.
+- An index folder can stay until the next boot, empty, when its process
+  exits while a session publishes its entry.
+- Two turn ends that read the hook's note at once can each post the
+  warning row.
+- A run that sends a part and cannot save its state forgets that it
+  sent it, so if the part leaves the plan before a later save, its
+  removal is not sent.
+
+**Migration limit.** An agy conversation opened before memory moved to
+the hook keeps the copy of the memory its system prompt carried then,
+and receives the hook's copies after it. Each hook copy says it replaces
+any earlier one.
+
 ## Write rules
 
 The rules are a few lines at the end of the user part, the same for every

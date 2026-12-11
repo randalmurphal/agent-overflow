@@ -118,6 +118,9 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 		}
 		a.dispatchTurnObservers(threadID, evt)
 		a.noteProviderWorkerLiveness(threadID, evt)
+		if topLevelTurn && provider.CapabilitiesForProvider(providerType).MemoryHookLeavesNotes {
+			a.reportAgyMemoryUnconfirmed(threadID)
+		}
 		// A compaction runs the memory hook again.
 		if evt.Kind == provider.EventCompactBoundary && strings.TrimSpace(evt.ParentToolUseID) == "" {
 			a.reportMemoryCompactionProblems(threadID)

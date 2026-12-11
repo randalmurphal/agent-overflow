@@ -1,16 +1,17 @@
 package app
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
 	"os"
 	"runtime/debug"
-	"strings"
 	"time"
 
 	"agent-overflow/internal/memory"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 )
@@ -60,6 +61,7 @@ const (
 	memoryUnread      = "Part of this conversation's memory could not be read, and its sessions receive a notice about it"
 	memoryUnprepared  = "A memory folder of this conversation could not be prepared, so its sessions may not write it"
 	memoryUndelivered = "This conversation's session started without its memory, because the hook that delivers it could not be set up"
+	memoryUnconfirmed = "This conversation's memory reaches agy without confirmation from agy's history, so after a compaction the hook cannot see, the model may hold only part of it"
 	memoryUnrecorded  = "Agent Overflow could not prepare the folder where it records what this conversation's sessions were shown as memory, so a prompt may deliver the whole memory again"
 	memoryUnforgotten = "Agent Overflow could not forget what earlier sessions of this conversation were shown as memory, so a later prompt may deliver only what changed although the model no longer holds the rest"
 	memoryOversize    = "Part of this conversation's memory is longer than a provider may show the model of one hook output, so its sessions may see only that part's start and the path of a file holding all of it"
@@ -325,22 +327,6 @@ func (a *App) forgetMemoryRecordsAfterCut(threadID string) {
 	}
 }
 
-// memoryPromptText renders a session's AO memory plan into plain text suitable
-// for providers without SessionStart CLI hooks (ACP / Antigravity).
-func memoryPromptText(mem sessionMemory) string {
-	if mem.Plan == nil {
-		return ""
-	}
-	outputs, _ := memory.Build(*mem.Plan, time.Now())
-	parts := make([]string, 0, len(outputs))
-	for _, out := range outputs {
-		if text := strings.TrimSpace(out.Text); text != "" {
-			parts = append(parts, text)
-		}
-	}
-	return strings.Join(parts, "\n\n")
-}
-
 // reportSessionMemory reports mem's problems once its session's start has
 // happened or failed: the delivery is read for its failures, and a fresh
 // start's for its size, off the start's path, as the hook reads it.
@@ -375,6 +361,35 @@ func (a *App) reportMemoryCompactionProblems(threadID string) {
 	a.goMemoryReport(threadID, func() {
 		outputs, read := memory.Build(plan, time.Now())
 		a.reportMemoryProblems(threadID, append(readProblems(read), sizeProblems(outputs)...))
+	})
+}
+
+// reportAgyMemoryUnconfirmed warns threadID, once its agy turn ended, for
+// each note the memory hook left when delivery started running without
+// confirmation (agy.MemoryUnconfirmedNote). It reads off the provider event
+// worker.
+func (a *App) reportAgyMemoryUnconfirmed(threadID string) {
+	live, ok := a.sessionManager().get(threadID)
+	if !ok || !provider.CapabilitiesForProvider(live.Provider).MemoryHookLeavesNotes || live.MemoryPlan == nil {
+		return
+	}
+	records := live.MemoryPlan.Records
+	a.goMemoryReport(threadID, func() {
+		notes, err := memory.TakeNotes(records, agy.MemoryUnconfirmedNote)
+		if err != nil {
+			log.Printf("memory %s: %v", threadID, err)
+		}
+		var problems []memoryProblem
+		for _, note := range notes {
+			var body struct {
+				Reason string `json:"reason"`
+			}
+			if err := json.Unmarshal(note, &body); err != nil || body.Reason == "" {
+				body.Reason = "the hook's note gives no reason"
+			}
+			problems = append(problems, memoryProblem{memoryUnconfirmed, errors.New(body.Reason)})
+		}
+		a.reportMemoryProblems(threadID, problems)
 	})
 }
 
