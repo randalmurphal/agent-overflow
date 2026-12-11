@@ -119,17 +119,24 @@ func (c *session) loop(ctx context.Context, raw json.RawMessage) (any, error) {
 	if utf8.RuneCountInString(note) > MaxNoteRunes {
 		return nil, invalidf("note must be at most %d characters.", MaxNoteRunes)
 	}
-	if err := checkInterval(args.EverySeconds, c.wakeFloor, true); err != nil {
+	return c.registerLoop(ctx, LoopCall{Label: label, Note: note, EverySeconds: args.EverySeconds})
+}
+
+// registerLoop registers a repeating wake whose label and note are already
+// checked: it checks the interval, registers the loop with the app and says
+// when it fires. It is the one registration every repeating wake takes.
+func (c *session) registerLoop(ctx context.Context, call LoopCall) (any, error) {
+	if err := checkInterval(call.EverySeconds, c.wakeFloor, true); err != nil {
 		return nil, err
 	}
-	state, err := c.app.Loop(ctx, c.caller, LoopCall{Label: label, Note: note, EverySeconds: args.EverySeconds})
+	state, err := c.app.Loop(ctx, c.caller, call)
 	if err != nil {
 		return nil, err
 	}
 	state = state.stamped()
 	return wakeResult{WakeState: state, Note: fmt.Sprintf(
 		"Loop %q fires next at %s and every %d seconds after, each fire a message in this thread. End your turn: the fire starts a new one. Stop it with thread_cancel label %q or thread_loop stop.",
-		label, state.NextFire, args.EverySeconds, label)}, nil
+		call.Label, state.NextFire, call.EverySeconds, call.Label)}, nil
 }
 
 func (c *session) watch(ctx context.Context, raw json.RawMessage) (any, error) {
