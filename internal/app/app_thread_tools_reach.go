@@ -133,14 +133,9 @@ func (p threadPeerClient) Invoke(ctx context.Context, name string, args json.Raw
 }
 
 // Watch forwards a thread_status wait through the caller-bound
-// ThreadToolWatch, so the wait there ends when this call does. A computer
-// on v0.0.19 does not serve it and runs the wait through ThreadToolQuery.
+// ThreadToolWatch, so the wait there ends when this call does.
 func (p threadPeerClient) Watch(ctx context.Context, args json.RawMessage) (json.RawMessage, error) {
-	raw, err := p.forward(ctx, "ThreadToolWatch", "thread_status", args)
-	if older := (*rpcclient.Error)(nil); errors.As(err, &older) && older.Unsupported() {
-		return p.Query(ctx, "thread_status", args)
-	}
-	return raw, err
+	return p.forward(ctx, "ThreadToolWatch", "thread_status", args)
 }
 
 func (p threadPeerClient) forward(ctx context.Context, method, name string, args json.RawMessage) (json.RawMessage, error) {

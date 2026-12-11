@@ -11,7 +11,6 @@ import (
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/transport"
 )
 
 // The collection half of the request ledger: one status call to a paired
@@ -83,7 +82,6 @@ func (a *App) pollThreadRequestsOn(now time.Time, computerID string, rows []stor
 	unlock := a.lockComputerPairing(computerID)
 	err = read.commit(origin, "", nil, func() error {
 		a.clearThreadRequestAcks(acks)
-		heard := threadPeerHearing{at: now, v2: origin.ProvedGeneration()}
 		answers := make(map[string]ThreadPeerRequest, len(reply.Requests))
 		for _, answer := range reply.Requests {
 			answers[answer.Token] = answer
@@ -97,7 +95,7 @@ func (a *App) pollThreadRequestsOn(now time.Time, computerID string, rows []stor
 				a.rescheduleThreadRequest(row, threadPollErrorDelay, "The other computer did not report this request.")
 				continue
 			}
-			owed, err := a.applyCurrentPeerRow(row.Token, computerID, answer, heard)
+			owed, err := a.applyCurrentPeerRow(row.Token, computerID, answer, now)
 			wakes = append(wakes, owed...)
 			if err != nil {
 				logThreadRequestSweep("apply request "+row.Token, err)
@@ -221,15 +219,11 @@ func (a *App) withOpenThreadRequestsOn(computerID string, due []store.ThreadRequ
 	return due
 }
 
-// callThreadRequestStatusProving is callThreadRequestStatus that also
-// reports whether the destination that answered is on thread-tools.v2,
-// whose answer marks a token a handler there may still admit.
 func (a *App) readThreadRequestStatus(computerID string, poll ThreadPeerPoll) (ThreadPeerPollReply, attachedbackends.PeerRead, error) {
 	ctx, cancel := context.WithTimeout(a.lifeCtx(), threadPollCallTimeout)
 	defer cancel()
 	var reply ThreadPeerPollReply
-	origin, err := a.backends.ReadThreadPeer(ctx, computerID, transport.CapabilityThreadTools, transport.CapabilityThreadToolsV2,
-		"ThreadToolRequestStatus", &reply, poll)
+	origin, err := a.backends.ReadThreadPeer(ctx, computerID, "ThreadToolRequestStatus", &reply, poll)
 	if err != nil {
 		return ThreadPeerPollReply{}, origin, a.threadOperationError("status", computerID, "", err)
 	}
@@ -377,28 +371,28 @@ func (a *App) retireThreadRequestPoll(token string) {
 // computer's fence, and only while a pairing with that computer is saved:
 // an answer that arrives after the pairing's end is the end's to answer,
 // and changes nothing here.
-func (a *App) applyThreadPeerRequest(token, computerID string, answer ThreadPeerRequest, heard threadPeerHearing) ([]threadWakeRef, error) {
+func (a *App) applyThreadPeerRequest(token, computerID string, answer ThreadPeerRequest, at time.Time) ([]threadWakeRef, error) {
 	unlock := a.lockComputerPairing(computerID)
 	defer unlock()
 	paired, err := a.pairingSaved(computerID)
 	if err != nil || !paired {
 		return nil, err
 	}
-	return a.applyCurrentPeerRow(token, computerID, answer, heard)
+	return a.applyCurrentPeerRow(token, computerID, answer, at)
 }
 
-func (a *App) applyCurrentPeerRow(token, computerID string, answer ThreadPeerRequest, heard threadPeerHearing) ([]threadWakeRef, error) {
+func (a *App) applyCurrentPeerRow(token, computerID string, answer ThreadPeerRequest, at time.Time) ([]threadWakeRef, error) {
 	row, found, err := a.store.GetThreadRequest(token)
 	if err != nil || !found || row.TargetComputerID != computerID {
 		return nil, err
 	}
-	return a.applyKnownPeerRow(row, answer, heard)
+	return a.applyKnownPeerRow(row, answer, at)
 }
 
-func (a *App) applyKnownPeerRow(row store.ThreadRequest, answer ThreadPeerRequest, heard threadPeerHearing) ([]threadWakeRef, error) {
+func (a *App) applyKnownPeerRow(row store.ThreadRequest, answer ThreadPeerRequest, at time.Time) ([]threadWakeRef, error) {
 	token, computerID := row.Token, row.TargetComputerID
 	if !answer.Known {
-		return a.settleUnknownRemoteRequest(row, answer, heard)
+		return a.settleUnknownRemoteRequest(row, answer, at)
 	}
 	a.noteRemoteRequestBlocked(token, remoteBlocked{
 		blocked: answer.Blocked, routedTo: answer.BlockedRoutedTo, routedToCaller: answer.BlockedRoutedToCaller,
@@ -451,7 +445,7 @@ func (a *App) applyKnownPeerRow(row store.ThreadRequest, answer ThreadPeerReques
 func (a *App) collectThreadPeerReply(token, computerID string, answer ThreadPeerRequest) error {
 	// A call's own reply marks no admission, so an unknown token in it is
 	// judged by the deadline alone.
-	wakes, err := a.applyThreadPeerRequest(token, computerID, answer, threadPeerHearing{at: time.Now()})
+	wakes, err := a.applyThreadPeerRequest(token, computerID, answer, time.Now())
 	a.deliverThreadWakes(wakes)
 	if err != nil {
 		return err
@@ -488,21 +482,13 @@ func threadPeerTarget(row store.ThreadRequest, answer ThreadPeerRequest) string 
 	return ""
 }
 
-// threadPeerHearing is how an answer was heard: at, the moment it is judged
-// at, and v2, whether the destination that gave it is on thread-tools.v2,
-// whose status answer marks a token a handler there may still admit.
-type threadPeerHearing struct {
-	at time.Time
-	v2 bool
-}
-
 // threadRequestNeverStarted reports whether an answer that the destination
 // holds no receipt for an unconfirmed row's token is conclusive: no attempt
-// started the request there and none still can. Either the destination is
-// on thread-tools.v2 and has no handler in flight for it, or the last
-// moment any attempt's handler could admit it has passed.
-func threadRequestNeverStarted(row store.ThreadRequest, answer ThreadPeerRequest, heard threadPeerHearing) bool {
-	return (heard.v2 && !answer.Admitting) || heard.at.UnixMilli() >= row.AdmitUntil
+// started the request there and none still can. Either the destination has no
+// handler in flight for it, or the last moment any attempt's handler could
+// admit it has passed.
+func threadRequestNeverStarted(row store.ThreadRequest, answer ThreadPeerRequest, at time.Time) bool {
+	return !answer.Admitting || at.UnixMilli() >= row.AdmitUntil
 }
 
 // settleUnknownRemoteRequest answers a token the destination does not hold.
@@ -513,7 +499,7 @@ func threadRequestNeverStarted(row store.ThreadRequest, answer ThreadPeerRequest
 // acceptance, the destination lost a receipt it had: swept past the
 // retention floor, or restored from a backup. Neither can be collected, and
 // the two read differently to the agent that is waiting.
-func (a *App) settleUnknownRemoteRequest(row store.ThreadRequest, answer ThreadPeerRequest, heard threadPeerHearing) ([]threadWakeRef, error) {
+func (a *App) settleUnknownRemoteRequest(row store.ThreadRequest, answer ThreadPeerRequest, at time.Time) ([]threadWakeRef, error) {
 	if threadRequestSettled(row) {
 		// Nothing left to settle, and nothing left to ask: a destination
 		// that no longer holds the receipt cannot take the late reply this
@@ -527,7 +513,7 @@ func (a *App) settleUnknownRemoteRequest(row store.ThreadRequest, answer ThreadP
 		AnswerKind: store.ThreadAnswerError,
 	}
 	if row.State == store.ThreadRequestUnconfirmed {
-		if !threadRequestNeverStarted(row, answer, heard) {
+		if !threadRequestNeverStarted(row, answer, at) {
 			return nil, nil
 		}
 		settlement.State = store.ThreadRequestRefused

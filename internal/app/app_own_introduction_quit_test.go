@@ -78,7 +78,6 @@ func newIntroducingComputer(t *testing.T, host ownConnectionHost, mode introduci
 			}
 			return
 		}
-		w.Header().Set(deviceclient.RefreshRecoveryHeader, "1")
 		switch r.URL.Path {
 		case "/healthz":
 			c.probes.Add(1)

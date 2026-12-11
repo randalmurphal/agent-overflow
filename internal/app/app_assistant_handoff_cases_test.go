@@ -347,7 +347,7 @@ func TestASendThatFindsTheSessionGoneCarriesItsText(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = f.app.SendMessageWithOptions(t.Context(), thread.ID, "Anything new?", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString()})
+	_, err = f.app.SendMessageWithOptions(t.Context(), thread.ID, "Anything new?", SendMessageOptions{SendID: uuid.NewString()})
 	if code, _, ok := errorsx.PublicDetails(err); !ok || code != transport.ErrCodeAssistantSessionGone {
 		t.Fatalf("send = %v, want %s", err, transport.ErrCodeAssistantSessionGone)
 	}

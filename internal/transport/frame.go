@@ -125,18 +125,8 @@ const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 // piggybacked emission rather than a legacy standalone marker.
 const CapabilityGapOmitsData = "gap-omits-data.v1"
 
-// CapabilityWorkflowRemote names remote workflow execution: a paired
-// computer may send this backend one workflow element to run
-// (WorkflowRemoteDispatch, WorkflowRemoteStatus, WorkflowRemoteStop,
-// WorkflowRemoteCollect, WorkflowRemoteObjects, WorkflowRemoteDownload).
-// A computer whose run places an element on a backend without it parks
-// the run naming that computer and asking for it to be updated, and sends
-// nothing.
-const CapabilityWorkflowRemote = "workflow.remote.v1"
-
-// Frozen compatibility flags retained for stale v0.0.19..v0.0.22 browser tabs
-// until they reload onto v0.1.0, plus current SPA and Go peer flag readers
-// that Slice 6 removes (leaving only the 18 stale-tab flags until v0.1.2).
+// Frozen 18-flag compatibility list retained for stale v0.0.19..v0.0.22 browser
+// tabs until they reload onto v0.1.0.
 //
 //ao:compat-expire v0.1.2
 var serverCapabilities = []string{
@@ -147,8 +137,6 @@ var serverCapabilities = []string{
 	CapabilityDeviceName,
 	CapabilityComputerRoutes,
 	CapabilityHeartbeat,
-	CapabilityThreadTools,
-	CapabilityThreadToolsV2,
 	CapabilityTimelineScopes,
 	CapabilityTimelineDigests,
 	CapabilitySendsPending,
@@ -160,7 +148,6 @@ var serverCapabilities = []string{
 	CapabilityGitTags,
 	CapabilityRunMembersOnSight,
 	CapabilityGapOmitsData,
-	CapabilityWorkflowRemote,
 }
 
 // serverCapabilitiesWithBrowser is that list plus the one flag whose
@@ -180,28 +167,6 @@ const CapabilityConversationTransfer = "conversation.transfer.v1"
 const CapabilityDraftProjectTransferV2 = "draft.project-transfer.v2"
 
 const CapabilityRemoteCommands = "commands.remote.v1"
-
-// CapabilityThreadTools names the ao-thread-tools peer surface: thread
-// resolution, the read tools, the write tools that mint a request, the
-// request status poll and the export chunk reader. A destination without
-// it answers thread_unsupported rather than method_not_found. The
-// caller-bound thread wait (ThreadToolWatch) came later under the same
-// capability; a v0.0.19 destination answers it method_not_found.
-const CapabilityThreadTools = "thread-tools.v1"
-
-// CapabilityThreadToolsV2 names the second generation of the thread peer
-// protocol, advertised beside CapabilityThreadTools, and peer behavior
-// newer than v1 is keyed on it. A destination that advertises it answers a
-// ThreadToolCall whose token it already holds from that receipt, never
-// settling it, so a source may send a request that may have arrived again
-// with the same token, and its ThreadToolRequestStatus marks a token it
-// holds no receipt for while a handler for it is still running, so an
-// unmarked one was never started there.
-const CapabilityThreadToolsV2 = "thread-tools.v2"
-
-// threadToolsGenerations are the thread peer protocol generations, oldest
-// first.
-var threadToolsGenerations = []string{CapabilityThreadTools, CapabilityThreadToolsV2}
 
 // CapabilityPairingNetworks allows an invitation to name LAN or Tailscale
 // explicitly, without changing the host's enabled network listeners.
@@ -223,16 +188,8 @@ const CapabilityFilePreview = "preview.files.v1"
 //
 // A nil hook means the same thing false does: no browser tools here.
 //
-// threadToolsOlderThan and omitRunMembersOnSight are the two
-// subtractions, and both are test isolation only: an isolated boot
-// standing in for a build that predates a thread peer protocol generation
-// drops it and every later one, and one standing in for a build before
-// CapabilityRunMembersOnSight or CapabilityWorkflowRemote drops those named
-// in omit, so a caller takes the path an older destination gives it.
-// Config.ThreadToolsOlderThan, Config.OmitRunMembersOnSight and
-// Config.OmitWorkflowRemote say when, and only a test or a harness boot sets
-// them.
-func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, threadToolsOlderThan string, omit []string) []string {
+// omit is test isolation only (Config.OmitRunMembersOnSight).
+func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, omit []string) []string {
 	var capabilities []string
 	if browserAvailable != nil && browserAvailable() {
 		if transfers {
@@ -248,18 +205,11 @@ func advertisedCapabilities(browserAvailable func() bool, transfers, filePreview
 	if filePreviews {
 		capabilities = append(slices.Clone(capabilities), CapabilityFilePreview)
 	}
-	var omitted []string
-	if first := slices.Index(threadToolsGenerations, threadToolsOlderThan); first >= 0 {
-		omitted = threadToolsGenerations[first:]
-	}
-	if len(omit) > 0 {
-		omitted = append(slices.Clone(omitted), omit...)
-	}
-	if len(omitted) == 0 {
+	if len(omit) == 0 {
 		return capabilities
 	}
 	return slices.DeleteFunc(slices.Clone(capabilities), func(name string) bool {
-		return slices.Contains(omitted, name)
+		return slices.Contains(omit, name)
 	})
 }
 

@@ -25,9 +25,8 @@ func TestOwnDeviceReconcilerRetriesOnlyAfterAFailedPass(t *testing.T) {
 	manager, dir := newManager(t)
 	dead := httptest.NewServer(http.NotFoundHandler())
 	dead.Close()
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		OwnDevice: true, RefreshRecovery: &legacy,
+		OwnDevice: true,
 		BackendID: "peer", Endpoint: dead.URL, SessionID: "session", Credential: "credential",
 		ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), RefreshSecret: "refresh",
 	})
@@ -109,7 +108,7 @@ func ownPeer(t *testing.T, catalog owndevices.List) *httptest.Server {
 		}()
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		hello := map[string]any{"type": "hello", "backendId": "peer", "protocolVersion": transport.ProtocolVersion, "capabilities": []string{owndevices.Capability}}
+		hello := map[string]any{"type": "hello", "backendId": "peer", "protocolVersion": transport.ProtocolVersion}
 		if wsjson.Write(ctx, conn, hello) != nil {
 			return
 		}

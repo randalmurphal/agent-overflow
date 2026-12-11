@@ -278,13 +278,11 @@ func (a *App) sweepThreadRequestsBefore(floor int64) (swept int64, released []st
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for id, p := range o.peers {
-		if p.legacy || p.ready {
-			if !p.legacy {
-				select {
-				case <-p.disconnected:
-					continue
-				default:
-				}
+		if p.ready {
+			select {
+			case <-p.disconnected:
+				continue
+			default:
 			}
 			rest.ReconciledComputers = append(rest.ReconciledComputers, id)
 			for token := range p.owed {

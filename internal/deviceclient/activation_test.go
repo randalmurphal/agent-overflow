@@ -23,59 +23,43 @@ func shortenProbeInterval(t *testing.T) {
 
 func TestAwaitActivationWaitsWithoutTicketsOrSuccessfulRotations(t *testing.T) {
 	shortenProbeInterval(t)
-	for _, recoverable := range []bool{false, true} {
-		name := "legacy"
-		if recoverable {
-			name = "recoverable"
+	client, rotations := recoveryClient(t)
+	old := client.Session()
+	underlying := client.http.Transport
+	var approved atomic.Bool
+	pending := make(chan struct{}, 1)
+	var tickets atomic.Int32
+	client.http.Transport = renewalTestTransport(func(r *http.Request) (*http.Response, error) {
+		if r.URL.Path == authTicketPath {
+			tickets.Add(1)
 		}
-		t.Run(name, func(t *testing.T) {
-			var client *Client
-			var rotations *atomic.Int32
-			if recoverable {
-				client, rotations = recoveryClient(t)
-			} else {
-				be := newBackend(t)
-				client, _ = openAgainst(t, be, nil)
-				rotations = &be.rotations
-			}
-			old := client.Session()
-			underlying := client.http.Transport
-			var approved atomic.Bool
-			pending := make(chan struct{}, 1)
-			var tickets atomic.Int32
-			client.http.Transport = renewalTestTransport(func(r *http.Request) (*http.Response, error) {
-				if r.URL.Path == authTicketPath {
-					tickets.Add(1)
-				}
-				if (r.URL.Path == authTokenPath || r.URL.Path == authTokenRecoverPath) && !approved.Load() {
-					select {
-					case pending <- struct{}{}:
-					default:
-					}
-					return &http.Response{StatusCode: 401, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"reason":"pending_confirmation"}`))}, nil
-				}
-				return underlying.RoundTrip(r)
-			})
-			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-			defer cancel()
-			done := make(chan error, 1)
-			go func() { done <- client.AwaitActivation(ctx) }()
+		if r.URL.Path == authTokenRecoverPath && !approved.Load() {
 			select {
-			case <-pending:
-			case <-ctx.Done():
-				t.Fatal("confirmation renewal was never attempted")
+			case pending <- struct{}{}:
+			default:
 			}
-			if rotations.Load() != 0 || client.Session().RefreshSecret != old.RefreshSecret {
-				t.Fatal("pending poll rotated credentials")
-			}
-			approved.Store(true)
-			if err := <-done; err != nil {
-				t.Fatal(err)
-			}
-			if rotations.Load() != 1 || tickets.Load() != 0 {
-				t.Fatalf("activation used %d rotations and %d tickets", rotations.Load(), tickets.Load())
-			}
-		})
+			return &http.Response{StatusCode: 401, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"reason":"pending_confirmation"}`))}, nil
+		}
+		return underlying.RoundTrip(r)
+	})
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- client.AwaitActivation(ctx) }()
+	select {
+	case <-pending:
+	case <-ctx.Done():
+		t.Fatal("confirmation renewal was never attempted")
+	}
+	if rotations.Load() != 0 || client.Session().RefreshSecret != old.RefreshSecret {
+		t.Fatal("pending poll rotated credentials")
+	}
+	approved.Store(true)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if rotations.Load() != 1 || tickets.Load() != 0 {
+		t.Fatalf("activation used %d rotations and %d tickets", rotations.Load(), tickets.Load())
 	}
 }
 

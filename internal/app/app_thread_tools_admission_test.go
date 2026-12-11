@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -15,7 +14,6 @@ import (
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/transport"
 )
 
 // Admission of a request on the computer that runs it: a retry of one token
@@ -84,77 +82,6 @@ func TestARetryWhileTheFirstAttemptMakesItsThreadGetsThePendingAcceptance(t *tes
 	}
 }
 
-// newReleasedReceiverPair stands the destination up as v0.0.19: its hello
-// advertises thread-tools.v1 alone, and a spawn or ask sent again while its
-// thread is being made settles the receipt interrupted as that release does.
-func newReleasedReceiverPair(t *testing.T) (*reachPair, *peerFaults) {
-	t.Helper()
-	var faults *peerFaults
-	pair := newReachPairServedBy(t, func(t *testing.T, app *App) *pairedBackend {
-		wire, injected := serveFaultyApp(t, app, func(cfg *transport.Config) {
-			cfg.ThreadToolsOlderThan = transport.CapabilityThreadToolsV2
-		})
-		faults = injected
-		return wire
-	})
-	faults.released.Store(true)
-	return pair, faults
-}
-
-// A spawn whose answer is lost on its way back from v0.0.19 is never sent
-// there again, which would settle a receipt its first attempt may still be
-// writing: the caller is given the token unconfirmed, and the poll follows
-// it. Here the first attempt's handler has not admitted the token yet, so
-// the destination's status answers that it is unknown, which from v0.0.19
-// says nothing before the request's admission deadline: the row stays
-// unconfirmed, no second send follows, and the receipt the handler writes
-// later is collected.
-func TestALostSpawnIsNeverSentAgainToAReleasedReceiver(t *testing.T) {
-	t.Parallel()
-	remotetest.Require(t)
-	pair, faults := newReleasedReceiverPair(t)
-	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
-	faults.creating = make(chan struct{})
-	close(faults.creating)
-	faults.admit = make(chan struct{})
-	faults.detachFirst.Store(true)
-	admitted := sync.OnceFunc(func() { close(faults.admit) })
-	t.Cleanup(func() {
-		admitted()
-		faults.detached.Wait()
-	})
-
-	ack := pair.spawnThere(t, "admitted after its answer was lost", nil)
-	returned := time.Now()
-	if ack.Token == "" || ack.State != store.ThreadRequestUnconfirmed || ack.Outcome != threadtools.OutcomeUnconfirmed {
-		t.Fatalf("ack = %+v, want the token unconfirmed", ack)
-	}
-	if attempts := faults.attempts.Load(); attempts != 1 {
-		t.Fatalf("the released receiver was sent the spawn %d times, want once", attempts)
-	}
-	if _, found, err := pair.dest.store.GetThreadRequestReceipt(ack.Token); err != nil || found {
-		t.Fatalf("the destination holds the token before its handler admitted it: found=%v err=%v", found, err)
-	}
-	pair.pollAt(t, pair.source, returned.Add(pair.source.threadPollNormal()))
-	if row := pair.request(t, ack.Token); row.State != store.ThreadRequestUnconfirmed {
-		t.Fatalf("a poll before the admission deadline settled the request %q %q", row.State, row.Answer)
-	}
-
-	admitted()
-	faults.detached.Wait()
-	if attempts := faults.attempts.Load(); attempts != 1 {
-		t.Fatalf("the released receiver was sent the spawn %d times, want once", attempts)
-	}
-	receipt := pair.receipt(t, ack.Token)
-	if receipt.TargetThreadID == "" || store.ThreadReceiptSettled(receipt.State) {
-		t.Fatalf("receipt the first attempt wrote = %+v, want it naming a running thread", receipt)
-	}
-	pair.poll(t)
-	if row := pair.request(t, ack.Token); row.TargetThreadID != receipt.TargetThreadID || threadRequestSettled(row) {
-		t.Fatalf("source row = %+v, want it naming %s and open", row, receipt.TargetThreadID)
-	}
-}
-
 // Each retry is a dispatch of its own and records it on the row before it
 // is sent: a poll while the retry is still out leaves the request alone,
 // even once the first attempt's deadline has passed, instead of reading the
@@ -206,103 +133,6 @@ func TestARetryRecordsItsOwnDispatch(t *testing.T) {
 	released()
 	if got := <-spawned; got.err != nil || got.ack.ThreadID == "" || got.ack.State == store.ThreadRequestUnconfirmed {
 		t.Fatalf("spawn = %+v, %v; want the retry's acceptance with its thread", got.ack, got.err)
-	}
-}
-
-// A lost spawn whose v0.0.19 destination is still making its thread is
-// followed, not sent again: the poll reads the receipt that names no thread
-// yet as accepted and never settles it, and collects the thread once the
-// first attempt names it.
-func TestALostSpawnFollowsAReleasedReceiversUnnamedReceipt(t *testing.T) {
-	t.Parallel()
-	remotetest.Require(t)
-	pair, faults := newReleasedReceiverPair(t)
-	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
-	faults.creating = make(chan struct{})
-	faults.detachFirst.Store(true)
-	release := make(chan struct{})
-	var held sync.Once
-	pair.dest.spawnNamingForTest = func(string) {
-		held.Do(func() {
-			close(faults.creating)
-			<-release
-		})
-	}
-	released := sync.OnceFunc(func() { close(release) })
-	t.Cleanup(func() {
-		released()
-		faults.detached.Wait()
-	})
-
-	ack := pair.spawnThere(t, "made while the source recovers", nil)
-	if ack.Token == "" || ack.State != store.ThreadRequestUnconfirmed {
-		t.Fatalf("ack = %+v, want the token unconfirmed", ack)
-	}
-	if attempts := faults.attempts.Load(); attempts != 1 {
-		t.Fatalf("the released receiver was sent the spawn %d times, want once", attempts)
-	}
-	pair.poll(t)
-	if row := pair.request(t, ack.Token); row.State != store.ThreadRequestAccepted || row.TargetThreadID != "" {
-		t.Fatalf("source row while the thread is made = %+v, want it accepted with no thread yet", row)
-	}
-	if receipt := pair.receipt(t, ack.Token); store.ThreadReceiptSettled(receipt.State) {
-		t.Fatalf("the receipt was settled while its thread was made: %q %q", receipt.State, receipt.Answer)
-	}
-
-	released()
-	faults.detached.Wait()
-	receipt := pair.receipt(t, ack.Token)
-	if receipt.TargetThreadID == "" || store.ThreadReceiptSettled(receipt.State) {
-		t.Fatalf("receipt after its thread was made = %+v, want it naming a running thread", receipt)
-	}
-	pair.poll(t)
-	if row := pair.request(t, ack.Token); row.TargetThreadID != receipt.TargetThreadID || threadRequestSettled(row) {
-		t.Fatalf("source row = %+v, want it naming %s and open", row, receipt.TargetThreadID)
-	}
-	if attempts := faults.attempts.Load(); attempts != 1 {
-		t.Fatalf("the released receiver was sent the spawn %d times, want once", attempts)
-	}
-}
-
-// Against v0.0.19 only a call that makes no thread is sent again after an
-// attempt that may have reached it. A spawn that failed there unread is
-// left to the poll, which settles it as never started once its admission
-// deadline has passed; a send whose answer was lost is sent again and
-// answered from the receipt it holds.
-func TestAReleasedReceiverIsSentAgainOnlyWhatMakesNoThread(t *testing.T) {
-	t.Parallel()
-	remotetest.Require(t)
-	pair, faults := newReleasedReceiverPair(t)
-	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
-
-	faults.unread.Store(1)
-	lost := pair.spawnThere(t, "unread there", nil)
-	if lost.State != store.ThreadRequestUnconfirmed {
-		t.Fatalf("spawn = %+v, want the token unconfirmed", lost)
-	}
-	if attempts := faults.attempts.Load(); attempts != 0 {
-		t.Fatalf("the unread spawn reached the handler %d times, want it sent once and never read", attempts)
-	}
-	pair.poll(t)
-	if row := pair.request(t, lost.Token); row.State != store.ThreadRequestRefused || !strings.Contains(string(row.Answer), "never accepted") {
-		t.Fatalf("the poll past the deadline settled the spawn %q %q, want it never started", row.State, row.Answer)
-	}
-
-	spawn := pair.spawnThere(t, "answered", nil)
-	if spawn.ThreadID == "" {
-		t.Fatalf("spawn = %+v, want it accepted with its thread", spawn)
-	}
-	faults.dropReplies.Store(faults.calls.Load() + 1)
-	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
-	defer cancel()
-	send, err := pair.adapter().Send(ctx, pair.callerIdentity(), threadtools.SendCall{
-		ThreadID: spawn.ThreadID, ComputerID: pair.computer, Message: "and this",
-	})
-	if err != nil || send.ThreadID != spawn.ThreadID {
-		t.Fatalf("send = %+v, %v; want it accepted into %s", send, err, spawn.ThreadID)
-	}
-	if answered := faults.calls.Load(); answered != 3 {
-		t.Fatalf("the destination answered %d calls, want the spawn and the send twice", answered)
 	}
 }
 

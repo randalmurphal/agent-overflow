@@ -54,7 +54,6 @@ frontend/.vitest/
 /agent-overflow
 /ao-harness
 /ao-mockprovider
-/db-rebake
 /dump-schema
 
 # Freeze-replay corpus. A verbatim capture of one real session's streamed

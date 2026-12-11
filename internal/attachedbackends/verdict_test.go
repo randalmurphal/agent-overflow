@@ -86,7 +86,11 @@ func (p *peer) route(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(map[string]string{"ticket": "ticket"})
-	case "/auth/token":
+	case "/auth/token/recover":
+		var req struct {
+			NextRefreshSecret string `json:"nextRefreshSecret"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
 		if p.held != nil {
 			p.held <- struct{}{}
 			<-p.release
@@ -104,11 +108,15 @@ func (p *peer) route(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"reason": refusal})
 			return
 		}
+		secret := req.NextRefreshSecret
+		if secret == "" {
+			secret = "refresh-" + strconv.Itoa(issued)
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"sessionId":          "session",
 			"credential":         credential,
 			"expiresAtMs":        time.Now().Add(window).UnixMilli(),
-			"refreshSecret":      "refresh-" + strconv.Itoa(issued),
+			"refreshSecret":      secret,
 			"refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
 		})
 	default:
@@ -120,9 +128,8 @@ func (p *peer) route(w http.ResponseWriter, r *http.Request) {
 // p no longer honours.
 func seedPeer(t *testing.T, dir string, p *peer, own bool) {
 	t.Helper()
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		OwnDevice: own, RefreshRecovery: &legacy,
+		OwnDevice: own,
 		BackendID: "peer", Endpoint: p.URL, SessionID: "session", Credential: "credential-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),

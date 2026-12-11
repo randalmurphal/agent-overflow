@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"agent-overflow/internal/chatmodel"
-	"agent-overflow/internal/dispatchrefusal"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/triage"
 )
@@ -141,14 +140,7 @@ func (a *App) SendMessageWithOptions(ctx context.Context, threadID string, conte
 // the page's composer through SendMessageWithOptions, and the harness's
 // HarnessSend. It answers the user row, or the zero item when the message
 // was queued. onPlaced is sendMessageOptions.onPlaced.
-//
-// A client finds its row by send id. A window older than v0.0.15 does not
-// say so, and predicts its row as user:<nextTurn>: it is refused before
-// anything else, a repeat of a send it made before an upgrade included.
 func (a *App) sendClientMessage(ctx context.Context, threadID string, content string, opts SendMessageOptions, admission sendAdmission, onPlaced func()) (store.Item, error) {
-	if !opts.ReconcileBySendID {
-		return store.Item{}, errors.New(dispatchrefusal.Unreadable) //nolint:staticcheck // ST1005: the user sees this sentence as written.
-	}
 	if a.shuttingDown.Load() {
 		return store.Item{}, ErrShuttingDown
 	}

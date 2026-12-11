@@ -520,7 +520,6 @@ func TestProposedPlanStateChangesBroadcastTheThreadRow(t *testing.T) {
 
 		if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", SendMessageOptions{
 			SendID:             uuid.NewString(),
-			ReconcileBySendID:  true,
 			SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 		}); err == nil {
 			t.Fatal("SendMessageWithOptions() error = nil, want session-has-no-provider failure")

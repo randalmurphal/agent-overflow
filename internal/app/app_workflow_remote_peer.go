@@ -14,6 +14,7 @@ import (
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/rpcclient"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workflowhost"
 )
 
@@ -196,10 +197,13 @@ func classifyWorkflowPeerError(err error) error {
 	if publicCode, public, ok := errorsx.PublicDetails(err); ok {
 		message, code = public, publicCode
 	}
-	switch {
-	case attachedbackends.Unsupported(err):
-		return &workflowhost.RemoteCallError{Kind: workflowhost.RemoteUnsupported, Message: message, Err: err}
-	case rpcclient.NotSent(err) && (code == "remote_not_paired" || code == "remote_pairing_expired"):
+	if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+		if mismatch.Compatibility == transport.ProtocolPeerOutdated {
+			return &workflowhost.RemoteCallError{Kind: workflowhost.RemoteUnsupported, Message: message, Err: err}
+		}
+		return &workflowhost.RemoteCallError{Kind: workflowhost.RemoteRefused, Code: "protocol_mismatch", Message: message, Err: err}
+	}
+	if rpcclient.NotSent(err) && (code == "remote_not_paired" || code == "remote_pairing_expired") {
 		return &workflowhost.RemoteCallError{Kind: workflowhost.RemoteNotPaired, Code: code, Message: message, Err: err}
 	}
 	var answered *rpcclient.Error

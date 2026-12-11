@@ -184,17 +184,6 @@ func testConversationTransfer(t *testing.T, kind string, fork, initiallyUnavaila
 	if again, err := destination.CreateThreadTransferOffer(ctx, intent, destProject.ID, workspace, "copied-history"); err != nil || again != offer {
 		t.Fatalf("lost offer reply retry: %+v %v", again, err)
 	}
-	if !offer.SpawnInstructions {
-		t.Fatal("the destination's offer does not say it keeps spawn instructions")
-	}
-	// A destination from before spawn instructions would drop them, so the
-	// source refuses it before anything is uploaded.
-	older := offer
-	older.SpawnInstructions = false
-	_, err = source.BindThreadTransferDestination(ctx, thread.ID, older)
-	if _, message, public := errorsx.PublicDetails(err); !public || !strings.Contains(message, "runs an older version that would drop the instructions") {
-		t.Fatalf("binding a destination that predates spawn instructions = %v", err)
-	}
 	frontend, cancel := context.WithCancel(ctx)
 	if _, err := source.BindThreadTransferDestination(frontend, thread.ID, offer); err != nil {
 		t.Fatal(err)

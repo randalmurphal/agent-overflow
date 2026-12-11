@@ -5,6 +5,5 @@
     "attachmentIds": [],
     "terminalChips": [],
     "sourceProposedPlan": null
-  },
-  "reconcileBySendId": true
+  }
 }

@@ -116,7 +116,7 @@ func TestRevokingAWatchingDeviceDiscardsItsActivity(t *testing.T) {
 	spawn, _ := remoteRestedWorker(t, p)
 	owner := p.receipt(t, spawn.Token).OwnerDeviceID
 	var answer OwnerChanges
-	if err := p.manager.CallThreadPeerOn(t.Context(), p.computer, transport.CapabilityThreadToolsV2, "ThreadOwnerChanges", &answer, OwnerCursor{}); err != nil {
+	if err := p.manager.CallThreadPeer(t.Context(), p.computer, "ThreadOwnerChanges", &answer, OwnerCursor{}); err != nil {
 		t.Fatal(err)
 	}
 	feed := &p.dest.ownerActivity
@@ -223,27 +223,6 @@ func TestOwnerRetriesSupersededReadBeforeReportingSuccess(t *testing.T) {
 	release()
 	if err := <-done; err != nil || server.linkCalls.Load() != before+2 {
 		t.Fatalf("read completed after %d calls: %v", server.linkCalls.Load()-before, err)
-	}
-}
-
-func TestOwnerWaitNeverReachesAPeerWithoutV2(t *testing.T) {
-	p, server := newReleasedReceiverPair(t)
-	installMockClaudeTurns(t, p.dest, [][]string{{mockClaudeInitLine}})
-	p.spawnThere(t, "work", nil)
-	if err := p.source.refreshOwnerPeers(); err != nil {
-		t.Fatal(err)
-	}
-	o := &p.source.ownerUpdates
-	o.mu.Lock()
-	peer := o.peers[p.computer]
-	o.mu.Unlock()
-	if peer == nil {
-		t.Fatal("no capability probe")
-	}
-	t.Cleanup(func() { peer.cancel(); <-peer.done })
-	waitUntil(t, 5*time.Second, func() bool { o.mu.Lock(); defer o.mu.Unlock(); return peer.legacy || server.ownerWaitCalls.Load() > 0 })
-	if got := server.ownerWaitCalls.Load(); got != 0 {
-		t.Fatalf("v1 connection received %d owner waits", got)
 	}
 }
 

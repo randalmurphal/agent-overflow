@@ -13,7 +13,6 @@ import (
 	"agent-overflow/internal/entityid"
 )
 
-const Capability = "own-devices.v1"
 const MaxMembers = 128
 
 type Member struct {

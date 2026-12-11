@@ -421,7 +421,7 @@ func TestASendRacingTheDraftMoveLandsOnce(t *testing.T) {
 				// the refusal reads.
 				at(moved)
 			}
-			_, sendErr = f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "typed note", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "typed note"}})
+			_, sendErr = f.app.SendMessageWithOptions(t.Context(), f.caller.ID, "typed note", SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "typed note"}})
 		}()
 		switch {
 		case before:
@@ -506,7 +506,7 @@ func TestSendsDuringAFailedReturnAreEachKeptOnce(t *testing.T) {
 	f.app.assistantHandOffEndedForTest = func(string) {
 		once.Do(func() {
 			go func() {
-				_, err := f.app.SendMessageWithOptions(t.Context(), threadID, "third message", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "third message"}})
+				_, err := f.app.SendMessageWithOptions(t.Context(), threadID, "third message", SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "third message"}})
 				third <- err
 			}()
 			close(thirdSent)
@@ -529,7 +529,7 @@ func TestSendsDuringAFailedReturnAreEachKeptOnce(t *testing.T) {
 	})
 	second := make(chan error, 1)
 	go func() {
-		_, err := f.app.SendMessageWithOptions(t.Context(), threadID, "second message", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString()})
+		_, err := f.app.SendMessageWithOptions(t.Context(), threadID, "second message", SendMessageOptions{SendID: uuid.NewString()})
 		second <- err
 	}()
 	select {
@@ -638,7 +638,7 @@ func TestASendFromAPastThreadAfterAnotherClientsSaveIsSent(t *testing.T) {
 	if err := f.app.SaveDraft(t.Context(), past, "client two text", nil, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.app.SendMessageWithOptions(t.Context(), past, "client one text", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "client one text"}}); err != nil {
+	if _, err := f.app.SendMessageWithOptions(t.Context(), past, "client one text", SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "client one text"}}); err != nil {
 		t.Fatalf("send = %v, want it sent", err)
 	}
 	if n := sentTexts(t, f.app, past, "client one text"); n != 1 {
@@ -648,7 +648,7 @@ func TestASendFromAPastThreadAfterAnotherClientsSaveIsSent(t *testing.T) {
 		t.Fatalf("past thread's draft = %q, want client two's", got)
 	}
 	// The text the handoff moved is still refused from the past thread.
-	_, err = f.app.SendMessageWithOptions(t.Context(), past, "moved note", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "moved note"}})
+	_, err = f.app.SendMessageWithOptions(t.Context(), past, "moved note", SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "moved note"}})
 	if code, _, _ := errorsx.PublicDetails(err); code != transport.ErrCodeAssistantDraftMoved {
 		t.Fatalf("send of the moved text = %v, want %s", err, transport.ErrCodeAssistantDraftMoved)
 	}
@@ -695,7 +695,7 @@ func TestASessionLossDuringAManualHandOffIsCarriedOnce(t *testing.T) {
 		// takes the old thread's action lock.
 		var sendErr error
 		f.app.handOffSuccessorMadeForTest = func(old, _ string) {
-			_, sendErr = f.app.SendMessageWithOptions(t.Context(), old, "lost-session message", SendMessageOptions{ReconcileBySendID: true, SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "lost-session message"}})
+			_, sendErr = f.app.SendMessageWithOptions(t.Context(), old, "lost-session message", SendMessageOptions{SendID: uuid.NewString(), ConsumeDraft: &DraftSnapshot{Content: "lost-session message"}})
 		}
 		successor, err := f.app.handOffNowForTest(t.Context(), threadID)
 		if err != nil {
@@ -762,8 +762,7 @@ func handedOffDraft(t *testing.T, content string, attachments int) (f *requestFi
 func sendConsuming(t *testing.T, a *App, threadID, text string, ids []string) string {
 	t.Helper()
 	_, err := a.SendMessageWithOptions(t.Context(), threadID, text, SendMessageOptions{
-		ReconcileBySendID: true,
-		SendID:            uuid.NewString(), AttachmentIDs: ids, ConsumeDraft: &DraftSnapshot{Content: text, AttachmentIDs: ids},
+		SendID: uuid.NewString(), AttachmentIDs: ids, ConsumeDraft: &DraftSnapshot{Content: text, AttachmentIDs: ids},
 	})
 	if err == nil {
 		return ""

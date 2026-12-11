@@ -126,14 +126,11 @@ type ownerOpPair struct {
 	token, worker, device string
 }
 
-func newOwnerOpPair(t *testing.T, older bool) *ownerOpPair {
+func newOwnerOpPair(t *testing.T) *ownerOpPair {
 	t.Helper()
 	var peer *ownerOpPeer
 	pair := newReachPairServedBy(t, func(t *testing.T, app *App) *pairedBackend {
 		peer = &ownerOpPeer{App: app}
-		// An older computer answers as a build before owner operations
-		// does, as a harness boot stands one up (IsolationConfig.OmitOwnerOps).
-		app.ownerOpsOmitted = older
 		return serveAppAs(t, app, peer)
 	})
 	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
@@ -203,7 +200,7 @@ func archivedThere(t *testing.T, p *ownerOpPair, threadID string) bool {
 // row there is left alone.
 func TestArchivingASpawnerArchivesItsWorkersOnAnotherComputer(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	child := p.spawnBelowThere(t, p.worker)
 	standalone := p.receipt(t, p.spawnThere(t, "for the user", map[string]any{"placement": threadtools.PlacementStandalone}).Token).TargetThreadID
 
@@ -228,7 +225,7 @@ func TestArchivingASpawnerArchivesItsWorkersOnAnotherComputer(t *testing.T) {
 // pending, naming the computer, and is delivered once it answers.
 func TestAnUnansweredArchiveIsPendingUntilTheComputerAnswers(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	p.peer.asleep.Store(true)
 	result, err := p.source.ArchiveThread(p.caller.ID)
 	if err != nil {
@@ -279,7 +276,7 @@ func TestAnUnansweredArchiveIsPendingUntilTheComputerAnswers(t *testing.T) {
 // with the computer's other workers.
 func TestAWorkerBelowThatIsNotArchivedYetNamesItsComputer(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	p.peer.answering.Store(&threadOwnerOpAnswer{Outcome: ownerOpUnfinished,
 		Failures: []WorkerFailure{{ThreadID: "below", Title: "Below", Error: "it is busy"}}})
 	result, err := p.source.ArchiveThread(p.caller.ID)
@@ -300,7 +297,7 @@ func TestAWorkerBelowThatIsNotArchivedYetNamesItsComputer(t *testing.T) {
 // it once that computer answers.
 func TestThreadUpdateNamesAPendingWorkerAndTheSweepDeliversIt(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	other, err := createTestThread(t, p.source, p.caller.Provider, t.TempDir(), p.caller.Model, p.caller.Mode)
 	if err != nil {
 		t.Fatal(err)
@@ -382,7 +379,7 @@ func TestTheSweepWakesForAnOwedOperation(t *testing.T) {
 // keeps the worker there open.
 func TestReopeningASpawnerBeforeItsArchiveLandsKeepsTheWorkerOpen(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	p.peer.asleep.Store(true)
 	if _, err := p.source.ArchiveThread(p.caller.ID); err != nil {
 		t.Fatal(err)
@@ -404,7 +401,7 @@ func TestReopeningASpawnerBeforeItsArchiveLandsKeepsTheWorkerOpen(t *testing.T) 
 // after the reopen's supersede, changes nothing.
 func TestASupersedeOvertakesAnArchiveHeldOnTheWay(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	p.peer.asleep.Store(true)
 	if _, err := p.source.ArchiveThread(p.caller.ID); err != nil {
 		t.Fatal(err)
@@ -456,7 +453,7 @@ func TestASupersedeOvertakesAnArchiveHeldOnTheWay(t *testing.T) {
 // the worker's own archive.
 func TestArchivingAnOwnerReachesTheRemoteWorkerOfItsArchivedWorker(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	installMockClaudeTurns(t, p.source, [][]string{{mockClaudeInitLine}})
 	sourceID, _ := p.source.backendIdentity()
 	local, err := p.adapter().Spawn(t.Context(), p.callerIdentity(), threadtools.SpawnCall{Prompt: "lead it", Title: "Local", ProjectID: p.caller.ProjectID})
@@ -496,7 +493,7 @@ func TestArchivingAnOwnerReachesTheRemoteWorkerOfItsArchivedWorker(t *testing.T)
 // there: the link took its sequence.
 func TestAnArchiveAdmittedWhoseAnswerWasLostIsNotAppliedTwice(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	child := p.spawnBelowThere(t, p.worker)
 	p.peer.asleep.Store(true)
 	if _, err := p.source.ArchiveThread(p.caller.ID); err != nil {
@@ -539,7 +536,7 @@ func TestAnArchiveAdmittedWhoseAnswerWasLostIsNotAppliedTwice(t *testing.T) {
 // claimed, then committed.
 func TestDeletingASpawnerDeletesItsWorkersOnAnotherComputer(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	child := p.spawnBelowThere(t, p.worker)
 	var claimed, committed []string
 	p.dest.deleteClaimedForTest = func(ids []string) { claimed = append(claimed, ids...) }
@@ -572,7 +569,7 @@ func TestDeletingASpawnerDeletesItsWorkersOnAnotherComputer(t *testing.T) {
 // connected, not pending.
 func TestDeletingASpawnerAfterItsWorkersComputerWasForgottenSettles(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	if err := p.source.RemoveBackend(p.computer, true); err != nil {
 		t.Fatalf("forget the computer: %v", err)
 	}
@@ -595,7 +592,7 @@ func TestDeletingASpawnerAfterItsWorkersComputerWasForgottenSettles(t *testing.T
 // computer is forgotten.
 func TestForgettingAComputerDropsTheDeleteOwedToIt(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	p.peer.asleep.Store(true)
 	result, err := p.source.DeleteThread(p.caller.ID)
 	if err != nil || len(result.WorkersNotDeleted) != 1 || !result.WorkersNotDeleted[0].Pending {
@@ -617,7 +614,7 @@ func TestForgettingAComputerDropsTheDeleteOwedToIt(t *testing.T) {
 // once the transfer committed the worker is no longer there to delete.
 func TestADeleteTheOtherComputerRefusesIsSentUntilItAnswers(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	transfer, err := p.dest.store.CreateThreadTransfer(store.ThreadTransfer{
 		ID: entityid.New(), ThreadID: p.worker, PeerBackendID: entityid.New(), Kind: "move", Direction: "outgoing",
 		ActivationHash: strings.Repeat("a", 64), PrivateState: []byte(`{}`),
@@ -653,7 +650,7 @@ func TestADeleteTheOtherComputerRefusesIsSentUntilItAnswers(t *testing.T) {
 // ends its link: nothing can make it its deleted spawner's worker again.
 func TestADeleteKeepsAWorkerGivenASidebarRowAndEndsItsLink(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	if _, err := p.dest.SetThreadPlacement([]string{p.worker}, store.PlacementStandalone); err != nil {
 		t.Fatal(err)
 	}
@@ -671,31 +668,6 @@ func TestADeleteKeepsAWorkerGivenASidebarRowAndEndsItsLink(t *testing.T) {
 	}
 	if owed := p.owed(t); len(owed) != 0 {
 		t.Fatalf("still owed %+v", owed)
-	}
-}
-
-// A computer from before owner operations is not asked again: the archive
-// and the delete say it runs an older version.
-func TestAnOlderComputerIsReportedAndNotAskedAgain(t *testing.T) {
-	t.Parallel()
-	p := newOwnerOpPair(t, true)
-	result, err := p.source.ArchiveThread(p.caller.ID)
-	if err != nil || len(result.WorkersNotArchived) != 1 {
-		t.Fatalf("ArchiveThread = %+v, %v", result, err)
-	}
-	if failure := result.WorkersNotArchived[0]; failure.Pending || !strings.Contains(failure.Error, "runs an older version") {
-		t.Fatalf("the worker there is reported %+v, want an older version, not pending", failure)
-	}
-	if owed := p.owed(t); len(owed) != 0 {
-		t.Fatalf("an older computer is still owed %+v", owed)
-	}
-	deleted, err := p.source.DeleteThread(p.caller.ID)
-	if err != nil || len(deleted.WorkersNotDeleted) != 1 || deleted.WorkersNotDeleted[0].Pending ||
-		!strings.Contains(deleted.WorkersNotDeleted[0].Error, "runs an older version") {
-		t.Fatalf("DeleteThread = %+v, %v", deleted, err)
-	}
-	if owed := p.owed(t); len(owed) != 0 {
-		t.Fatalf("an older computer is still owed %+v", owed)
 	}
 }
 
@@ -761,40 +733,24 @@ func TestADoorReportsItsOperationWhenTheSweepReachesItFirst(t *testing.T) {
 			return result.WorkersNotDeleted, err
 		},
 	}
-	for _, tc := range []struct {
-		name string
-		// older stands up a computer from before owner operations; asleep
-		// one that does not answer.
-		older, asleep bool
-		// answered: the sweep's attempt had its answer before the door went
-		// on; otherwise it was still on its way.
-		answered bool
-		pending  bool
-		want     string
-	}{
-		{name: "an older computer, the sweep's attempt answered", older: true, answered: true, want: "runs an older version"},
-		{name: "an older computer, the sweep's attempt on its way", older: true, want: "runs an older version"},
-		{name: "a computer that does not answer", asleep: true, answered: true, pending: true, want: "did not answer in time"},
-	} {
-		for door, run := range doors {
-			t.Run(door+", "+tc.name, func(t *testing.T) {
-				t.Parallel()
-				p := newOwnerOpPair(t, tc.older)
-				p.peer.asleep.Store(tc.asleep)
-				done := p.sweepAtTheDoor(t, tc.answered)
-				failures, err := run(p)
-				done()
-				if err != nil || len(failures) != 1 {
-					t.Fatalf("the %s reported %+v, %v; want the worker there", door, failures, err)
-				}
-				if failure := failures[0]; failure.ThreadID != p.worker || failure.Pending != tc.pending || !strings.Contains(failure.Error, tc.want) {
-					t.Fatalf("the worker there is reported %+v, want %q, pending %v", failure, tc.want, tc.pending)
-				}
-				if calls := p.peer.ownerOpCalls.Load(); calls != 1 {
-					t.Fatalf("the operation was sent %d times, want once", calls)
-				}
-			})
-		}
+	for door, run := range doors {
+		t.Run(door+", a computer that does not answer", func(t *testing.T) {
+			t.Parallel()
+			p := newOwnerOpPair(t)
+			p.peer.asleep.Store(true)
+			done := p.sweepAtTheDoor(t, true)
+			failures, err := run(p)
+			done()
+			if err != nil || len(failures) != 1 {
+				t.Fatalf("the %s reported %+v, %v; want the worker there", door, failures, err)
+			}
+			if failure := failures[0]; failure.ThreadID != p.worker || !failure.Pending || !strings.Contains(failure.Error, "did not answer in time") {
+				t.Fatalf("the worker there is reported %+v, want did not answer in time, pending", failure)
+			}
+			if calls := p.peer.ownerOpCalls.Load(); calls != 1 {
+				t.Fatalf("the operation was sent %d times, want once", calls)
+			}
+		})
 	}
 }
 
@@ -846,56 +802,38 @@ func (p *ownerOpPair) sweepAnArchiveOnItsWay(t *testing.T) (release func(), pass
 
 // A delete that owes the spawn an operation while the sweep's attempt at an
 // earlier one is on its way waits for that attempt, then makes its own: its
-// report is how the computer answered, not a timeout, and a computer that
-// answered the earlier one as an older version is not asked again.
+// report is how the computer answered, not a timeout.
 func TestADoorWaitsForAnEarlierOperationOnItsWay(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		older bool
-		calls int32
-		want  string
-	}{
-		{name: "a computer that takes both", calls: 2},
-		{name: "a computer on an older version", older: true, calls: 1, want: "runs an older version"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			p := newOwnerOpPair(t, tc.older)
-			release, passed := p.sweepAnArchiveOnItsWay(t)
-			var waited atomic.Bool
-			p.source.ownerOpWaitingForTest = func(string) {
-				if waited.CompareAndSwap(false, true) {
-					release()
-				}
-			}
-			result, err := p.source.DeleteThread(p.caller.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			switch {
-			case tc.want == "" && len(result.WorkersNotDeleted) != 0:
-				t.Fatalf("the delete reported %+v, want nothing left undone", result.WorkersNotDeleted)
-			case tc.want != "" && (len(result.WorkersNotDeleted) != 1 || result.WorkersNotDeleted[0].Pending ||
-				!strings.Contains(result.WorkersNotDeleted[0].Error, tc.want)):
-				t.Fatalf("the delete reported %+v, want %q", result.WorkersNotDeleted, tc.want)
-			}
-			if !waited.Load() {
-				t.Fatal("the delete did not wait for the archive on its way")
-			}
-			within(t, "the sweep's pass", passed)
-			if calls := p.peer.ownerOpCalls.Load(); calls != tc.calls {
-				t.Fatalf("the computer was sent %d operations, want %d", calls, tc.calls)
-			}
-			if _, err := p.dest.store.GetThread(p.worker); tc.want == "" && !threadGone(err) {
-				t.Fatalf("the worker there outlived the delete: %v", err)
-			}
-			if owed := p.owed(t); len(owed) != 0 {
-				t.Fatalf("still owed %+v", owed)
-			}
-			p.heldNothing(t)
-		})
+	p := newOwnerOpPair(t)
+	release, passed := p.sweepAnArchiveOnItsWay(t)
+	var waited atomic.Bool
+	p.source.ownerOpWaitingForTest = func(string) {
+		if waited.CompareAndSwap(false, true) {
+			release()
+		}
 	}
+	result, err := p.source.DeleteThread(p.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.WorkersNotDeleted) != 0 {
+		t.Fatalf("the delete reported %+v, want nothing left undone", result.WorkersNotDeleted)
+	}
+	if !waited.Load() {
+		t.Fatal("the delete did not wait for the archive on its way")
+	}
+	within(t, "the sweep's pass", passed)
+	if calls := p.peer.ownerOpCalls.Load(); calls != 2 {
+		t.Fatalf("the computer was sent %d operations, want 2", calls)
+	}
+	if _, err := p.dest.store.GetThread(p.worker); !threadGone(err) {
+		t.Fatalf("the worker there outlived the delete: %v", err)
+	}
+	if owed := p.owed(t); len(owed) != 0 {
+		t.Fatalf("still owed %+v", owed)
+	}
+	p.heldNothing(t)
 }
 
 // A door whose wait for an earlier attempt runs out reports the computer
@@ -903,7 +841,7 @@ func TestADoorWaitsForAnEarlierOperationOnItsWay(t *testing.T) {
 // operation, which it delivers once the computer answers.
 func TestADoorWhoseWaitRunsOutLeavesItsOperationToTheSweep(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	// Its subject is the bound running out.
 	p.source.ownerOpReachOverride = time.Second
 	release, passed := p.sweepAnArchiveOnItsWay(t)
@@ -1027,7 +965,7 @@ func TestADoorWhoseCallIsNotAnsweredInTimeReportsItPending(t *testing.T) {
 	} {
 		t.Run(tc.door, func(t *testing.T) {
 			t.Parallel()
-			p := newOwnerOpPair(t, false)
+			p := newOwnerOpPair(t)
 			// Its subject is the bound: the fixture's minute would hide it.
 			const bound = time.Second
 			p.source.ownerOpReachOverride = bound
@@ -1174,7 +1112,7 @@ func TestADoorHoldsNothingOnceItEnds(t *testing.T) {
 	}
 	t.Run("a delete whose commit fails", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		allow := refuseOwing(t, p)
 		if _, err := p.source.DeleteThread(p.caller.ID); err == nil || !strings.Contains(err.Error(), "injected owe failure") {
 			t.Fatalf("DeleteThread = %v, want the injected failure", err)
@@ -1190,7 +1128,7 @@ func TestADoorHoldsNothingOnceItEnds(t *testing.T) {
 	})
 	t.Run("an archive whose end fails to owe", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		allow := refuseOwing(t, p)
 		if result, err := p.source.ArchiveThread(p.caller.ID); err != nil || !strings.Contains(result.CleanupError, "were not sent the archive") {
 			t.Fatalf("ArchiveThread = %+v, %v; want the failed end said", result, err)
@@ -1206,7 +1144,7 @@ func TestADoorHoldsNothingOnceItEnds(t *testing.T) {
 	})
 	t.Run("a delete that panics before its attempt", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		p.source.ownerOpsDeliveringForTest = func(context.Context) { panic("the door fails") }
 		func() {
 			defer func() {
@@ -1224,7 +1162,7 @@ func TestADoorHoldsNothingOnceItEnds(t *testing.T) {
 	})
 	t.Run("the app stopping during a delete's attempt", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		p.source.ownerOpsDeliveringForTest = func(context.Context) { p.source.appCancel() }
 		if _, err := p.source.DeleteThread(p.caller.ID); err != nil {
 			t.Fatal(err)
@@ -1240,7 +1178,7 @@ func TestADoorHoldsNothingOnceItEnds(t *testing.T) {
 // here to a sidebar row there, announced there, and deletes nothing.
 func TestTheCleanupOfASpawnerMovedAwayReleasesItsWorkers(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	listedThere := recordListedFrames(p.dest)
 	transfer, err := p.source.store.CreateThreadTransfer(store.ThreadTransfer{
 		ID: entityid.New(), ThreadID: p.caller.ID, PeerBackendID: entityid.New(), Kind: "move", Direction: "outgoing",
@@ -1274,7 +1212,7 @@ func TestTheCleanupOfASpawnerMovedAwayReleasesItsWorkers(t *testing.T) {
 // spawner's reach: its archive is answered there as gone, and settled.
 func TestAnArchiveForAWorkerMovedOnIsSettled(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	transfer, err := p.dest.store.CreateThreadTransfer(store.ThreadTransfer{
 		ID: entityid.New(), ThreadID: p.worker, PeerBackendID: entityid.New(), Kind: "move", Direction: "outgoing",
 		ActivationHash: strings.Repeat("a", 64), PrivateState: []byte(`{}`),
@@ -1303,7 +1241,7 @@ func TestAnArchiveForAWorkerMovedOnIsSettled(t *testing.T) {
 // sidebar row there, announced to every window.
 func TestRevokingTheSpawnersDeviceGivesItsWorkerASidebarRow(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	listedThere := recordListedFrames(p.dest)
 	if _, err := p.dest.RevokeAccessDevice(p.device); err != nil {
 		t.Fatal(err)
@@ -1319,7 +1257,7 @@ func TestRevokingTheSpawnersDeviceGivesItsWorkerASidebarRow(t *testing.T) {
 // source thread made, finds nothing.
 func TestAnOwnerOpForASpawnWithoutAThread(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	token := entityid.New()
 	source := p.caller.ID
 	if _, _, err := p.dest.store.AcceptThreadRequestReceipt(store.ThreadRequestReceipt{
@@ -1359,7 +1297,7 @@ func TestAnOwnerOpForASpawnWithoutAThread(t *testing.T) {
 // computers.
 func TestTheDeleteConfirmationSaysWhenWorkersOnOtherComputersGoToo(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	got, err := p.source.GetDeleteDependents([]string{p.caller.ID})
 	if err != nil || !got.RemoteWorkers {
 		t.Fatalf("GetDeleteDependents = %+v, %v; want workers on other computers", got, err)
@@ -1403,7 +1341,7 @@ func TestTheDeleteConfirmationLeavesOutAWorkerWithASidebarRowThere(t *testing.T)
 // operations are ordered by their sequence, not by a clock.
 func TestADeleteAfterAnAnsweredArchiveApplies(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	if _, err := p.source.ArchiveThread(p.caller.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -1423,7 +1361,7 @@ func TestADeleteAfterAnAnsweredArchiveApplies(t *testing.T) {
 // worker starts nothing.
 func TestALinkedDeleteHoldsTheWorkersStartsUntilItCommits(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	// A worker with no session: what the app queues for it starts one.
 	if err := p.dest.StopSession(p.worker); err != nil {
 		t.Fatal(err)
@@ -1473,7 +1411,7 @@ func TestALinkedDeleteHoldsTheWorkersStartsUntilItCommits(t *testing.T) {
 // the spawn made there, and deletes it.
 func TestASpawnOnItsWayWhenItsSpawnerIsDeletedIsDeletedThere(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	held, release := make(chan struct{}), make(chan struct{})
 	var hold sync.Once
 	p.dest.spawnNamingForTest = func(id string) {

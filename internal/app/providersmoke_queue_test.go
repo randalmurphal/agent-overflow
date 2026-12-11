@@ -84,7 +84,7 @@ func TestProviderSmokeQueueVisibility(t *testing.T) {
 				if err != nil || live.ActiveTurn == nil {
 					t.Fatalf("send %d missed the active turn: %+v, %v", i, live, err)
 				}
-				if _, err := app.RegisterQueueItem(ctx, thread.ID, message, SendMessageOptions{SendID: sendIDs[i], ReconcileBySendID: true}); err != nil {
+				if _, err := app.RegisterQueueItem(ctx, thread.ID, message, SendMessageOptions{SendID: sendIDs[i]}); err != nil {
 					t.Fatal(err)
 				}
 				live, err = app.GetThreadLiveState(thread.ID)

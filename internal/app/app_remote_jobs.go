@@ -302,10 +302,7 @@ func (a *App) probeAgentComputers(ctx context.Context, rows []AgentComputer) []A
 			if err := a.backends.CallAgentPeer(probe, out[i].ID, "RemoteCommandEnvironment", &environment); err == nil {
 				out[i].Environment = &environment
 			} else {
-				var remote *rpcclient.Error
-				if !errors.As(err, &remote) || !remote.Unsupported() {
-					out[i].EnvironmentError = remoteErrorText(a.remoteOperationError("inspect environment", out[i].ID, "", err))
-				}
+				out[i].EnvironmentError = remoteErrorText(a.remoteOperationError("inspect environment", out[i].ID, "", err))
 			}
 		})
 	}

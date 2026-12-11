@@ -80,7 +80,6 @@ func newIntroducedPeer(t *testing.T, configure func(*introducedPeer)) *introduce
 			}
 			return
 		}
-		w.Header().Set(deviceclient.RefreshRecoveryHeader, "1")
 		switch r.URL.Path {
 		case "/healthz":
 			if p.holdHealth != nil && healthOnce.CompareAndSwap(false, true) {

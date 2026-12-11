@@ -34,9 +34,8 @@ const (
 )
 
 type idlePeerConn struct {
-	capability string
-	rpc        *rpcclient.Client
-	since      time.Time
+	rpc   *rpcclient.Client
+	since time.Time
 }
 
 // peerConns is every connection one carrier opened that is still open: the
@@ -100,11 +99,11 @@ func (p *peerConns) verdict() error {
 	return p.ended
 }
 
-// take hands out the most recently used live connection proven for
-// capability that answers a ping, or nil.
-func (p *peerConns) take(ctx context.Context, capability string) *rpcclient.Client {
+// take hands out the most recently used live connection that answers a ping,
+// or nil.
+func (p *peerConns) take(ctx context.Context) *rpcclient.Client {
 	for {
-		rpc := p.takeIdle(capability)
+		rpc := p.takeIdle()
 		if rpc == nil {
 			return nil
 		}
@@ -121,16 +120,13 @@ func (p *peerConns) take(ctx context.Context, capability string) *rpcclient.Clie
 	}
 }
 
-func (p *peerConns) takeIdle(capability string) *rpcclient.Client {
+func (p *peerConns) takeIdle() *rpcclient.Client {
 	p.mu.Lock()
 	ended := p.pruneLocked()
 	var found *rpcclient.Client
-	for i := len(p.idle) - 1; i >= 0; i-- {
-		if p.idle[i].capability == capability {
-			found = p.idle[i].rpc
-			p.idle = slices.Delete(p.idle, i, i+1)
-			break
-		}
+	if n := len(p.idle); n > 0 {
+		found = p.idle[n-1].rpc
+		p.idle = p.idle[:n-1]
 	}
 	p.mu.Unlock()
 	closeAll(ended)
@@ -139,14 +135,14 @@ func (p *peerConns) takeIdle(capability string) *rpcclient.Client {
 
 // put keeps a connection whose last call ended with an answer. It is
 // closed instead once the carrier has left or enough are already idle.
-func (p *peerConns) put(capability string, rpc *rpcclient.Client) {
+func (p *peerConns) put(rpc *rpcclient.Client) {
 	p.mu.Lock()
 	if p.ended != nil || p.launch != rpc.LaunchID() || len(p.idle) >= maxIdlePeerConns || !live(rpc) {
 		p.mu.Unlock()
 		rpc.Close()
 		return
 	}
-	p.idle = append(p.idle, idlePeerConn{capability: capability, rpc: rpc, since: time.Now()})
+	p.idle = append(p.idle, idlePeerConn{rpc: rpc, since: time.Now()})
 	if p.expiry == nil {
 		p.expiry = time.AfterFunc(peerConnIdle, p.expire)
 	}

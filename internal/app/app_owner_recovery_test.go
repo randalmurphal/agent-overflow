@@ -133,7 +133,7 @@ func TestRecoveryPagesEveryActiveTokenUnderAnArchivedParent(t *testing.T) {
 	seen := map[string]bool{}
 	for key := (&OwnerPageKey{Phase: "active"}); key != nil && key.Phase == "active"; {
 		var page OwnerRecoveryPage
-		err := pair.manager.CallThreadPeerOn(t.Context(), pair.computer, transport.CapabilityThreadToolsV2, "ThreadOwnerRecovery", &page, pair.destWire.srv.LaunchID(), *key)
+		err := pair.manager.CallThreadPeer(t.Context(), pair.computer, "ThreadOwnerRecovery", &page, pair.destWire.srv.LaunchID(), *key)
 		if err != nil {
 			t.Fatal(err)
 		}

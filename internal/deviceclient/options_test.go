@@ -114,7 +114,7 @@ type probeCounter struct {
 }
 
 func (p *probeCounter) RoundTrip(r *http.Request) (*http.Response, error) {
-	if r.URL.Path == authTokenPath || r.URL.Path == authTokenRecoverPath {
+	if r.URL.Path == authTokenRecoverPath {
 		p.count.Add(1)
 	}
 	return p.next.RoundTrip(r)

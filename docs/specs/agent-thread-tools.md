@@ -2117,18 +2117,11 @@ transition writes from the computer's last name onto records that kept
 none.
 
 The peer methods are `ThreadToolCall` (tool name, arguments, and the
-caller's thread identity) and `ThreadToolRequestStatus`, added to the
-`CallAgentPeer` allowlist and advertised as the `thread-tools.v1`
-capability in the hello so an older destination fails as
-`thread_unsupported` ("Update Agent Overflow on that computer") rather
-than with a confusing method error. Each later generation of the thread
-peer protocol is advertised beside it as `thread-tools.v2` and so on,
-and peer behavior newer than v1 is keyed on that capability. An isolated boot with `AO_HARNESS_OLD_THREAD_TOOLS_PEER=1`
-leaves that capability out of its hello, which is how an end-to-end test
-stands up such a destination; no other boot honors it. A `thread_ids`
-wait is forwarded over `ThreadToolWatch`, which ends there when the
-caller's call ends here; a computer on v0.0.19 does not serve it and is
-asked through its read call instead. The destination
+caller's thread identity), `ThreadToolQuery`, `ThreadToolWatch` and
+`ThreadToolRequestStatus`, gated on wire protocol equality (`transport.ProtocolVersion`)
+so an older destination fails with `protocol_mismatch` before sending the call.
+A `thread_ids` wait is forwarded over `ThreadToolWatch`, which ends there when
+the caller's call ends here. The destination
 authorizes every call with the
 authenticated device of the originating computer (the same principal
 that owns remote jobs there) and runs the handler with a caller scope

@@ -78,7 +78,7 @@ func TestAnOwnerOpReachesALinkKeptAsLineage(t *testing.T) {
 	}
 	t.Run("archive", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		lineageOnly(t, p)
 		if result, err := p.source.ArchiveThread(p.caller.ID); err != nil || len(result.WorkersNotArchived) != 0 {
 			t.Fatalf("ArchiveThread = %+v, %v", result, err)
@@ -89,7 +89,7 @@ func TestAnOwnerOpReachesALinkKeptAsLineage(t *testing.T) {
 	})
 	t.Run("delete", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		lineageOnly(t, p)
 		if result, err := p.source.DeleteThread(p.caller.ID); err != nil || len(result.WorkersNotDeleted) != 0 {
 			t.Fatalf("DeleteThread = %+v, %v", result, err)
@@ -100,7 +100,7 @@ func TestAnOwnerOpReachesALinkKeptAsLineage(t *testing.T) {
 	})
 	t.Run("release", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		lineageOnly(t, p)
 		if got := admit(t, p, store.OwnerOpRelease, 1); got != ownerOpApplied {
 			t.Fatalf("the release = %s, want applied", got)
@@ -111,7 +111,7 @@ func TestAnOwnerOpReachesALinkKeptAsLineage(t *testing.T) {
 	})
 	t.Run("supersede", func(t *testing.T) {
 		t.Parallel()
-		p := newOwnerOpPair(t, false)
+		p := newOwnerOpPair(t)
 		lineageOnly(t, p)
 		if got := admit(t, p, store.OwnerOpSupersede, 1); got != ownerOpApplied {
 			t.Fatalf("the supersede = %s, want applied", got)
@@ -126,7 +126,7 @@ func TestAnOwnerOpReachesALinkKeptAsLineage(t *testing.T) {
 // receipt, and takes the thread back.
 func TestASpawnSettledWhileItsThreadIsMadeKeepsNoThread(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	captured := make(chan ThreadPeerCall, 1)
 	capture := func(call ThreadPeerCall) {
 		select {
@@ -220,7 +220,7 @@ func moveOutThere(t *testing.T, p *ownerOpPair, threadID string) func() {
 // once it can: the spawner's ledger is the one retry.
 func TestARemoteArchiveIsOwedUntilEveryWorkerBelowIsArchived(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	child := p.spawnBelowThere(t, p.worker)
 	cancel := moveOutThere(t, p, child)
 	result, err := p.source.ArchiveThread(p.caller.ID)
@@ -259,7 +259,7 @@ func TestARemoteArchiveIsOwedUntilEveryWorkerBelowIsArchived(t *testing.T) {
 // names that worker pending, and the delete sent again finishes it.
 func TestARemoteDeleteIsOwedUntilEveryWorkerBelowIsDeleted(t *testing.T) {
 	t.Parallel()
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	child := p.spawnBelowThere(t, p.worker)
 	var failing atomic.Bool
 	failing.Store(true)

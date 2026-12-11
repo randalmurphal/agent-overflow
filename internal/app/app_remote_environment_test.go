@@ -7,10 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/testutil"
-	"agent-overflow/internal/transport"
 	"github.com/google/uuid"
 )
 
@@ -101,49 +98,5 @@ func TestRemoteProjectDiscoveryReturnsLiveRegisteredWorktreesAndSurvivesScanFail
 		if row.ID == project.ID && (row.Path != repo || row.WorktreesError == "") {
 			t.Fatalf("failed optional scan erased project or hid failure: %#v", row)
 		}
-	}
-}
-
-type legacyRemoteDiscovery struct{}
-
-func (*legacyRemoteDiscovery) RemoteCommandProjects() []RemoteCommandProject {
-	return []RemoteCommandProject{{ID: "94b695e8-7a4d-4d2b-b54d-80b43f56a7e2", Name: "legacy repo", Path: "/legacy/repo"}}
-}
-
-func TestRemoteDiscoveryKeepsProjectsFromPeerWithoutEnvironmentRPC(t *testing.T) {
-	t.Parallel()
-	remotetest.Require(t)
-	backend := newPairedBackend(t, func(cfg *transport.Config) {
-		dispatcher := transport.NewDispatcher()
-		if _, err := dispatcher.Register(&legacyRemoteDiscovery{}, transport.RegisterOptions{Package: "main", TypeName: "App", AllowList: map[string]bool{"RemoteCommandProjects": true}}); err != nil {
-			t.Fatal(err)
-		}
-		cfg.Dispatcher = dispatcher
-	})
-	source := identityApp(t)
-	manager, err := newTestBackends(t, t.TempDir(), "source", "linux")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source.backends = manager
-	invite, _ := backend.mintLink(t, "full")
-	ctx, cancel := context.WithTimeout(context.Background(), testutil.WaitBudget(t))
-	defer cancel()
-	peer, err := manager.Add(ctx, invite.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := backend.app.ConfirmDevicePairing(context.Background(), invite.LinkID); err != nil {
-		t.Fatal(err)
-	}
-	if err := manager.Await(ctx, peer.ID, peer.SessionID); err != nil {
-		t.Fatal(err)
-	}
-	if err := source.SetAgentComputerEnabled(ctx, peer.ID, true); err != nil {
-		t.Fatal(err)
-	}
-	rows := source.probeAgentComputers(ctx, []AgentComputer{{ID: peer.ID, Enabled: true}})
-	if len(rows) != 1 || rows[0].Error != "" || rows[0].EnvironmentError != "" || rows[0].Environment != nil || len(rows[0].Projects) != 1 {
-		t.Fatalf("legacy discovery: %#v", rows)
 	}
 }

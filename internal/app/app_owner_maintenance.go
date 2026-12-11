@@ -7,14 +7,13 @@ import (
 	"time"
 
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/transport"
 )
 
 // Peer maintenance renews held prompts independently of recovery and proves overdue links.
 func (o *ownerUpdates) contact(id string) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if p := o.peers[id]; p != nil && p.legacy {
+	if p := o.peers[id]; p != nil && !p.ready {
 		select {
 		case p.reprobe <- struct{}{}:
 		default:
@@ -76,9 +75,9 @@ func (a *App) maintainOwnerPeer(ctx context.Context, id string, p *ownerPeer) {
 		case <-timer.C:
 		}
 		a.ownerUpdates.mu.Lock()
-		launch, legacy, origin := p.launch, p.legacy, p.origin
+		launch, origin := p.launch, p.origin
 		a.ownerUpdates.mu.Unlock()
-		if launch == "" || legacy {
+		if launch == "" {
 			continue
 		}
 		readCtx := a.ownerReads.start(ctx, id, nil).bind(origin.Bind(ctx))
@@ -106,7 +105,7 @@ func (a *App) proveDueLinks(ctx context.Context, id, launch string, now time.Tim
 	}
 	call, cancel := context.WithTimeout(ctx, threadPollCallTimeout)
 	defer cancel()
-	origin, err := a.backends.ReadThreadPeer(call, id, transport.CapabilityThreadToolsV2, "", "ThreadToolRequestStatus", &ThreadPeerPollReply{}, poll)
+	origin, err := a.backends.ReadThreadPeer(call, id, "ThreadToolRequestStatus", &ThreadPeerPollReply{}, poll)
 	if err != nil {
 		return err
 	}
@@ -123,7 +122,7 @@ func (o *ownerUpdates) capable() []string {
 	defer o.mu.Unlock()
 	var ids []string
 	for id, p := range o.peers {
-		if p.launch != "" && !p.legacy {
+		if p.launch != "" {
 			ids = append(ids, id)
 		}
 	}

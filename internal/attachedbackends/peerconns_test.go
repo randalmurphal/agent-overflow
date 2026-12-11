@@ -79,7 +79,7 @@ func (p *threadPeer) route(w http.ResponseWriter, r *http.Request) {
 	p.conns = append(p.conns, conn)
 	p.mu.Unlock()
 	ctx := context.Background()
-	if wsjson.Write(ctx, conn, map[string]any{"type": "hello", "backendId": p.id, "protocolVersion": transport.ProtocolVersion, "capabilities": []string{transport.CapabilityThreadTools, transport.CapabilityRemoteCommands}}) != nil {
+	if wsjson.Write(ctx, conn, map[string]any{"type": "hello", "backendId": p.id, "protocolVersion": transport.ProtocolVersion}) != nil {
 		return
 	}
 	for {

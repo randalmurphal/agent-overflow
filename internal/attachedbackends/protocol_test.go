@@ -26,9 +26,7 @@ func seedPairedProtocolHost(t *testing.T, peerID string, handler http.Handler) (
 	t.Cleanup(srv.Close)
 
 	m, dir := newManager(t)
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery:    &legacy,
 		BackendID:          peerID,
 		BackendName:        "Nexus",
 		Endpoint:           srv.URL,
@@ -85,7 +83,6 @@ func TestProtocolMismatchClassifiedViaHealthzBeforeTicketAndRecovers(t *testing.
 				"backendId":       peerID,
 				"backendName":     "Nexus",
 				"launchId":        "launch-1",
-				"capabilities":    []string{transport.CapabilityRemoteCommands},
 			})
 			_ = conn.Write(r.Context(), websocket.MessageText, hello)
 			_, reqBytes, err := conn.Read(r.Context())
@@ -191,7 +188,6 @@ func TestProtocolMismatchSelfOutdatedAndHelloFallback(t *testing.T) {
 				"backendName":     "Nexus",
 				"bundleVersion":   "v0.2.0",
 				"launchId":        "launch-1",
-				"capabilities":    []string{transport.CapabilityRemoteCommands},
 			})
 			_ = conn.Write(r.Context(), websocket.MessageText, hello)
 		default:

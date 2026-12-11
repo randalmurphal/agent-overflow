@@ -29,9 +29,8 @@ func TestSetActivationProbePacesAwait(t *testing.T) {
 	defer server.Close()
 	manager, dir := newManager(t)
 	manager.SetActivationProbe(20 * time.Millisecond)
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy, BackendID: "aaa", Endpoint: server.URL, SessionID: "s1", Credential: "c1",
+		BackendID: "aaa", Endpoint: server.URL, SessionID: "s1", Credential: "c1",
 		ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), RefreshSecret: "r1",
 		RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})

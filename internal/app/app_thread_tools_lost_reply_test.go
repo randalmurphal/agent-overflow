@@ -31,35 +31,25 @@ func newFaultyReachPair(t *testing.T) (*reachPair, *peerFaults) {
 }
 
 // A spawn the destination admitted whose every answer was lost is accepted
-// on the caller by the first poll at the normal pace, for a destination on
-// thread-tools.v2 and for one on v0.0.19.
+// on the caller by the first poll at the normal pace.
 func TestALostSpawnAnswerIsCollectedWithinOneNormalPoll(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
-	for name, older := range map[string]bool{"thread-tools.v2": false, "v0.0.19": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			newPair := newFaultyReachPair
-			if older {
-				newPair = newReleasedReceiverPair
-			}
-			pair, faults := newPair(t)
-			installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
-			faults.dropReplies.Store(threadPeerAdmissionAttempts)
+	pair, faults := newFaultyReachPair(t)
+	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
+	faults.dropReplies.Store(threadPeerAdmissionAttempts)
 
-			ack := pair.spawnThere(t, "admitted, its answer lost", nil)
-			returned := time.Now()
-			if ack.Token == "" || ack.State != store.ThreadRequestUnconfirmed {
-				t.Fatalf("ack = %+v, want the token unconfirmed", ack)
-			}
-			receipt := pair.receipt(t, ack.Token)
-			pair.pollAt(t, pair.source, returned.Add(pair.source.threadPollNormal()))
-			row := pair.request(t, ack.Token)
-			if (row.State != store.ThreadRequestAccepted && row.State != store.ThreadRequestRunning) || row.TargetThreadID != receipt.TargetThreadID {
-				t.Fatalf("the caller's row after one normal poll = %q naming %q, want it accepted naming %s",
-					row.State, row.TargetThreadID, receipt.TargetThreadID)
-			}
-		})
+	ack := pair.spawnThere(t, "admitted, its answer lost", nil)
+	returned := time.Now()
+	if ack.Token == "" || ack.State != store.ThreadRequestUnconfirmed {
+		t.Fatalf("ack = %+v, want the token unconfirmed", ack)
+	}
+	receipt := pair.receipt(t, ack.Token)
+	pair.pollAt(t, pair.source, returned.Add(pair.source.threadPollNormal()))
+	row := pair.request(t, ack.Token)
+	if (row.State != store.ThreadRequestAccepted && row.State != store.ThreadRequestRunning) || row.TargetThreadID != receipt.TargetThreadID {
+		t.Fatalf("the caller's row after one normal poll = %q naming %q, want it accepted naming %s",
+			row.State, row.TargetThreadID, receipt.TargetThreadID)
 	}
 }
 
@@ -176,86 +166,6 @@ func TestAV2DestinationSaysItIsStillAdmittingALostSpawn(t *testing.T) {
 				t.Fatalf("after the handler exited, the row = %q %q, want it never started", row.State, row.Answer)
 			}
 		})
-	}
-}
-
-// A lost spawn v0.0.19 never got to stays unconfirmed until the request's
-// admission deadline, one call's wait after its one attempt was sent,
-// which a restart of the calling computer keeps, and then settles as never
-// started.
-func TestALostSpawnAReleasedReceiverNeverGotSettlesAtItsDeadline(t *testing.T) {
-	t.Parallel()
-	remotetest.Require(t)
-	pair, faults := newReleasedReceiverPair(t)
-	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
-	// The attempt is held at the destination's door while the source still
-	// waits on it, then dropped there without reaching the handler.
-	faults.held, faults.hold = make(chan struct{}), make(chan struct{})
-	faults.detachFirst.Store(true)
-	faults.creating = make(chan struct{})
-	close(faults.creating)
-	faults.admit = make(chan struct{})
-	released := sync.OnceFunc(func() { close(faults.hold) })
-	t.Cleanup(func() {
-		released()
-		close(faults.admit)
-		faults.detached.Wait()
-	})
-
-	sent := time.Now()
-	type result struct {
-		ack threadtools.RequestAck
-		err error
-	}
-	spawned := make(chan result, 1)
-	go func() {
-		ack, err := pair.adapter().Spawn(t.Context(), pair.callerIdentity(), threadtools.SpawnCall{
-			Prompt: "never got there", ComputerID: pair.computer, ProjectID: pair.project,
-		})
-		spawned <- result{ack, err}
-	}()
-	select {
-	case <-faults.held:
-	case got := <-spawned:
-		t.Fatalf("the spawn returned before its attempt reached the destination: %+v, %v", got.ack, got.err)
-	}
-	// The attempt is out; whatever the source does from here, the deadline
-	// is its attempt's.
-	out := time.Now()
-	released()
-	got := <-spawned
-	returned := time.Now()
-	ack := got.ack
-	if got.err != nil || ack.State != store.ThreadRequestUnconfirmed {
-		t.Fatalf("spawn = %+v, %v; want the token unconfirmed", ack, got.err)
-	}
-	window := threadPeerCallWait("ThreadToolCall")
-	pair.pollAt(t, pair.source, returned.Add(pair.source.threadPollNormal()))
-	if row := pair.request(t, ack.Token); row.State != store.ThreadRequestUnconfirmed || row.Issue != "" {
-		t.Fatalf("a poll before the deadline left %q %q issue %q, want it unconfirmed with nothing reported", row.State, row.Answer, row.Issue)
-	}
-
-	// The calling computer restarts: a second App over the same database,
-	// with nothing of the first one's call.
-	restarted, _ := setupE2EAppOn(t, pair.dbPath, pair.settingsDir)
-	restarted.configDir = pair.source.configDir
-	restarted.backends = pair.manager
-	publishReachIdentity(t, restarted, pair.sourceID)
-	request := func() store.ThreadRequest {
-		t.Helper()
-		row, found, err := restarted.store.GetThreadRequest(ack.Token)
-		if err != nil || !found {
-			t.Fatalf("the restarted caller lost the request: found=%v err=%v", found, err)
-		}
-		return row
-	}
-	pair.pollAt(t, restarted, sent.Add(window-time.Millisecond))
-	if row := request(); row.State != store.ThreadRequestUnconfirmed {
-		t.Fatalf("a poll just before the deadline settled the request %q %q", row.State, row.Answer)
-	}
-	pair.pollAt(t, restarted, out.Add(window))
-	if row := request(); row.State != store.ThreadRequestRefused || !strings.Contains(string(row.Answer), "never accepted") {
-		t.Fatalf("a poll at the deadline left %q %q, want it never started", row.State, row.Answer)
 	}
 }
 

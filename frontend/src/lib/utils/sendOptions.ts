@@ -36,8 +36,6 @@ export interface OutgoingSendOptions {
    * ship without one by forgetting.
    */
   sendId: string;
-  /** This frontend finds its message's row by send ID, not by a predicted `user:<turn>` id. */
-  reconcileBySendId: true;
 }
 
 /**
@@ -82,7 +80,6 @@ export function buildSendOptions(input: SendOptionsInput): OutgoingSendOptions {
       sourceProposedPlan: input.consumeDraft?.sourceProposedPlan ? { ...input.consumeDraft.sourceProposedPlan } : null,
     },
     sendId: randomId(),
-    reconcileBySendId: true,
   };
   if (input.runtimeMode) out.runtimeMode = input.runtimeMode;
   if (input.revisionSourceProposedPlan) {

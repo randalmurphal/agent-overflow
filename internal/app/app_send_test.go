@@ -231,9 +231,8 @@ func TestSendMessageWithOptionsAppliesRuntimeModeBeforeLazyStart(t *testing.T) {
 	})
 
 	_, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Hello", SendMessageOptions{
-		SendID:            uuid.NewString(),
-		ReconcileBySendID: true,
-		RuntimeMode:       string(provider.RuntimeFullAccess),
+		SendID:      uuid.NewString(),
+		RuntimeMode: string(provider.RuntimeFullAccess),
 	})
 	if err == nil {
 		t.Fatal("SendMessageWithOptions() error = nil, want fake provider send failure")
@@ -309,7 +308,6 @@ func TestSendMessageWithOptionsImplementSendFailureKeepsPlanAccepted(t *testing.
 
 	_, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", SendMessageOptions{
 		SendID:             "implement-plan",
-		ReconcileBySendID:  true,
 		SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 	})
 	if err == nil {
@@ -401,7 +399,7 @@ func TestSendMessageWithOptionsPersistsSourceProposedPlan(t *testing.T) {
 	app.sessionManager().put(thread.ID, session{Provider: string(provider.Claude), Token: "test-token", Claude: sess})
 
 	updated, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan.", SendMessageOptions{
-		SendID: "first-implementation", ReconcileBySendID: true,
+		SendID:             "first-implementation",
 		SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 	})
 	if err != nil {
@@ -470,7 +468,7 @@ func TestSendMessageWithOptionsPersistsSourceProposedPlan(t *testing.T) {
 	// queue admission while the first implementation is still pending.
 	acknowledgeMockClaudeSend(t, app, thread.ID)
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "Implement the plan again.", SendMessageOptions{
-		SendID: "second-implementation", ReconcileBySendID: true,
+		SendID:             "second-implementation",
 		SourceProposedPlan: &SourceProposedPlan{ItemID: "plan-item"},
 	}); err != nil {
 		t.Fatalf("second SendMessageWithOptions() error = %v", err)
@@ -580,7 +578,6 @@ func TestSendMessageWithOptionsPersistsCrossThreadSourceProposedPlan(t *testing.
 
 	_, err = app.SendMessageWithOptions(context.Background(), targetThread.ID, "Implement the plan.", SendMessageOptions{
 		SendID:             "implement-plan",
-		ReconcileBySendID:  true,
 		SourceProposedPlan: &SourceProposedPlan{ThreadID: sourceThread.ID, ItemID: "plan-item"},
 	})
 	if err != nil {

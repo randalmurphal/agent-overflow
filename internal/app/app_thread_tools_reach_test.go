@@ -568,10 +568,6 @@ type peerFaults struct {
 	// answered, when set, sees each ThreadToolCall this computer answered
 	// before its reply leaves, and can hold the reply there.
 	answered atomic.Pointer[func(ThreadPeerCall)]
-	// released answers a spawn or ask whose token holds a receipt naming no
-	// thread yet as v0.0.19 does: it settles the receipt interrupted and
-	// refuses, while the attempt making the thread runs on.
-	released atomic.Bool
 	// watchEnded, when set, is told each time a forwarded thread_status
 	// wait returns here, whichever peer method carried it.
 	watchEnded chan struct{}
@@ -625,23 +621,6 @@ func (p *peerFaults) ThreadToolCall(ctx context.Context, call ThreadPeerCall) (T
 	}
 	if p.attempts.Add(1) > 1 && p.refuseRetries.Load() {
 		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest, "This attempt is refused.", nil)
-	}
-	if p.released.Load() && (call.Tool == "thread_spawn" || call.Tool == "thread_ask") {
-		receipt, found, err := p.store.GetThreadRequestReceipt(call.Token)
-		if err != nil {
-			return ThreadPeerReply{}, err
-		}
-		if found && receipt.TargetThreadID == "" {
-			// The sentence v0.0.19 stored, as text with no cause.
-			const neverStarted = "That request was accepted but its thread was never created."
-			if err := p.settleThreadReceipt(call.Token, store.ThreadReceiptOpenStates(), store.ThreadRequestSettlement{
-				State: store.ThreadReceiptInterrupted, Answer: []byte(neverStarted), AnswerKind: store.ThreadAnswerError,
-			}); err != nil {
-				return ThreadPeerReply{}, err
-			}
-			return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest,
-				neverStarted+" It is settled as interrupted; make the request again.", nil)
-		}
 	}
 	if p.detachFirst.CompareAndSwap(true, false) {
 		p.detached.Go(func() {

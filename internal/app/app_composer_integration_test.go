@@ -301,7 +301,7 @@ func TestComposer_SendMessageWithAttachmentPersistsOnItem(t *testing.T) {
 	})
 
 	msg := "please review this image"
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, msg, SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, AttachmentIDs: []string{record.ID}}); err != nil {
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, msg, SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: []string{record.ID}}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
 
@@ -350,7 +350,7 @@ func TestComposer_SendMessageRejectsAttachmentFromDifferentThread(t *testing.T) 
 
 	record := uploadTestAttachment(t, app, sourceThread.ID, "cover.png", "image/png", tinyPNG())
 
-	_, err := app.SendMessageWithOptions(context.Background(), targetThread.ID, "please review this image", SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, AttachmentIDs: []string{record.ID}})
+	_, err := app.SendMessageWithOptions(context.Background(), targetThread.ID, "please review this image", SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: []string{record.ID}})
 	if err == nil {
 		t.Fatal("SendMessage error = nil, want cross-thread attachment rejection")
 	}
@@ -408,7 +408,7 @@ func TestComposer_SendMessageWithTerminalChipFormatsAsFencedCodeBlock(t *testing
 	})
 
 	outgoing := "initial question\n\n```terminal shell\n$ ls\nREADME.md\n```"
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, outgoing, SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, AttachmentIDs: []string{record.ID}}); err != nil {
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, outgoing, SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: []string{record.ID}}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
 

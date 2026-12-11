@@ -444,7 +444,7 @@ func TestSelectingAnAutonomousModeStillNeedsAutonomy(t *testing.T) {
 		call func() error
 	}{
 		{"SendMessageWithOptions", func() error {
-			_, err := app.SendMessageWithOptions(ctx, gated.ID, "hi", SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, RuntimeMode: auto})
+			_, err := app.SendMessageWithOptions(ctx, gated.ID, "hi", SendMessageOptions{SendID: uuid.NewString(), RuntimeMode: auto})
 			return err
 		}},
 		{"RegisterQueueItem", func() error {

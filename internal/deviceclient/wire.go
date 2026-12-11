@@ -13,8 +13,7 @@ const (
 	// authPairPath spends a pairing link. The one route whose caller
 	// holds nothing at all.
 	authPairPath = "/auth/pair"
-	// authTokenPath rotates the credential pair.
-	authTokenPath        = "/auth/token"
+	// authTokenRecoverPath rotates the credential pair idempotently.
 	authTokenRecoverPath = "/auth/token/recover"
 	// authTicketPath mints the single-use ticket the WebSocket upgrade
 	// names its session with.

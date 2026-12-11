@@ -22,7 +22,6 @@ import (
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 )
 
@@ -384,71 +383,6 @@ func TestThreadAgentRowsDoNotWaitOnAComputerThatDoesNotAnswer(t *testing.T) {
 	}
 	if took := time.Since(start); took >= threadAgentPeerListTimeout {
 		t.Fatalf("the Stop took %v: it waited on a listing", took)
-	}
-}
-
-// olderAgentsPeer is a destination that predates the forwarded Agents
-// calls: it answers them as its switch answers any unknown tool.
-type olderAgentsPeer struct{ *App }
-
-func (p *olderAgentsPeer) ThreadToolQuery(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
-	if call.Tool == threadAgentPeerRows {
-		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest, call.Tool+" is not a thread tools read call.", nil)
-	}
-	return p.App.ThreadToolQuery(ctx, call)
-}
-
-func (p *olderAgentsPeer) ThreadToolCall(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
-	if call.Tool == threadAgentPeerStop {
-		return ThreadPeerReply{}, errorsx.Public(threadtools.CodeInvalidRequest, call.Tool+" is not a thread tools write call.", nil)
-	}
-	// It predates the user Stop too, and words every cancel as the sender's.
-	call.UserStop = false
-	return p.App.ThreadToolCall(ctx, call)
-}
-
-func serveOlderAgentsPeer(t *testing.T, app *App) *pairedBackend {
-	t.Helper()
-	return servePairedApp(t, app, func(cfg *transport.Config) {
-		dispatcher := transport.NewDispatcher()
-		if _, err := dispatcher.Register(&olderAgentsPeer{App: app}, transport.RegisterOptions{
-			Package: "main", TypeName: "App", AllowList: transport.NewMethodAllowList(),
-		}); err != nil {
-			t.Fatalf("register the older destination: %v", err)
-		}
-		cfg.Dispatcher = dispatcher
-	})
-}
-
-// An older computer degrades to the request and the turn, and says so on
-// the row and in the Stop's report; the caller's wake still says the user
-// stopped it, whatever that computer wrote.
-func TestThreadAgentRowsSayWhenAPairedComputerIsOlder(t *testing.T) {
-	t.Parallel()
-	pair := newAgentPeerPair(t, serveOlderAgentsPeer)
-
-	listing := pair.listRowsUntil(t, func(rows ThreadAgentRows) bool {
-		parent, _ := agentRowByToken(rows.Rows, pair.spawn.Token)
-		return parent.NestedUnavailable != ""
-	})
-	parent, _ := agentRowByToken(listing.Rows, pair.spawn.Token)
-	if want := parent.Computer + " runs an older version: its agents are not shown or stopped from here"; parent.NestedUnavailable != want {
-		t.Fatalf("the spawn row says %q, want %q", parent.NestedUnavailable, want)
-	}
-	if _, nested := agentRowByToken(listing.Rows, pair.grand); nested {
-		t.Fatal("an older computer's nested row is listed")
-	}
-
-	stop, err := pair.source.StopThreadAgentRow(t.Context(), pair.caller.ID, pair.spawn.Token)
-	if err != nil {
-		t.Fatalf("StopThreadAgentRow: %v", err)
-	}
-	if stop.Outcome != threadAgentStopped || len(stop.Failures) != 1 || !strings.Contains(stop.Failures[0], errThreadAgentPeerOlder.Error()) {
-		t.Fatalf("stop = %+v, want the request stopped and the older computer named", stop)
-	}
-	if row := pair.request(t, pair.spawn.Token); row.State != store.ThreadRequestCancelled ||
-		!strings.Contains(string(row.Answer), threadRequestUserStop) || !row.Notify {
-		t.Fatalf("the spawn is %s %q notify %v, want cancelled by the user with its wake armed", row.State, row.Answer, row.Notify)
 	}
 }
 

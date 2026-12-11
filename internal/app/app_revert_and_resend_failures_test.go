@@ -328,7 +328,7 @@ func TestRevertAndResendSerializesConcurrentSendAfterReplacement(t *testing.T) {
 		}
 		once.Do(func() {
 			go func() {
-				_, err := app.SendMessageWithOptions(t.Context(), thread.ID, "concurrent follow-up", SendMessageOptions{SendID: "concurrent-follow-up", ReconcileBySendID: true})
+				_, err := app.SendMessageWithOptions(t.Context(), thread.ID, "concurrent follow-up", SendMessageOptions{SendID: "concurrent-follow-up"})
 				sendErr <- err
 			}()
 			// Blocks until the racing send is provably parked on this

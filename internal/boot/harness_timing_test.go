@@ -141,7 +141,6 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`HarnessTiming:\s+timing,`,
 			`HarnessNonActivity:\s+harnessrpc\.NonActivityMethods\(\),`,
 			`config := opts\.Timing\.Isolation`,
-			`config\.OmitOwnerOps = opts\.OlderComputer`,
 			`config\.OmitRunMembersOnSight = opts\.OlderComputer`,
 			`isolation\.OlderComputer = envTruthy\(diagenv\.Value\(diagenv\.HarnessOlderComputer\)\)`,
 			`HarnessOlderComputer:\s+isolation\.OlderComputer,`,

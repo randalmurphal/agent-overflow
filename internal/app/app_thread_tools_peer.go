@@ -109,9 +109,7 @@ func (a *App) ThreadToolCall(ctx context.Context, call ThreadPeerCall) (ThreadPe
 	case threadAgentPeerStop:
 		return a.serveThreadAgentPeer(ctx, owner, call)
 	case threadOwnerOpTool:
-		if !a.ownerOpsOmitted {
-			return a.serveThreadOwnerOp(ctx, owner, call)
-		}
+		return a.serveThreadOwnerOp(ctx, owner, call)
 	case threadAgentPeerPromptReply, threadAgentPeerPromptReturn:
 		return a.servePeerPrompt(ctx, owner, call)
 	}

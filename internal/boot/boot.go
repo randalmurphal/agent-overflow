@@ -431,19 +431,9 @@ func applyBootReadiness(cfg *transport.Config) {
 	cfg.StartupMethods = []string{wsllauncher.RPCShutdownBackend}
 }
 
-// registerAppMethods registers the App's wire surface, with the retired
-// methods windows on the previous release still call
-// (transport.ReleasedMethods) under the App's labels.
+// registerAppMethods registers the App's wire surface.
 func registerAppMethods(dispatcher *transport.Dispatcher, appService *appservice.App, opts transport.RegisterOptions) ([]*transport.Method, error) {
-	methods, err := dispatcher.Register(appService, opts)
-	if err != nil {
-		return nil, err
-	}
-	released, err := dispatcher.Register(&transport.ReleasedMethods{}, transport.RegisterOptions{Package: "main", TypeName: "App"})
-	if err != nil {
-		return nil, fmt.Errorf("register the previous release's retired methods: %w", err)
-	}
-	return append(methods, released...), nil
+	return dispatcher.Register(appService, opts)
 }
 
 func bootTransport(appService *appservice.App, listenAddr string, opts bootTransportOptions) *transport.Server {
@@ -556,11 +546,9 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		// build advertises the thread peer protocol generations that build
 		// had. Gated on the harness receiver, so an ordinary boot cannot be
 		// talked out of a capability it has.
-		ThreadToolsOlderThan: harnessThreadToolsOlderThan(opts),
 		// The same boot's App groups by the absorbed rule
 		// (app.IsolationConfig.OmitRunMembersOnSight).
 		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		OmitWorkflowRemote:    opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
 		WatermarkInterval:     opts.HarnessTiming.Watermark,
 		FrontendTiming:        opts.HarnessTiming.Frontend,
 		ProtocolVersion:       harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessProtocolVersion),
@@ -1161,22 +1149,6 @@ func logBootPhase(phase string, started time.Time) {
 // envTruthy treats "1"/"true" (any case) as enabled; everything else,
 // including empty, is off. Deliberately narrower than strconv.ParseBool
 // so a typo'd value reads as off rather than a surprise opt-in.
-// harnessThreadToolsOlderThan is the thread peer protocol generation a
-// harness boot standing in for an older build predates: thread-tools.v1
-// for one older than the agent thread tools, so a paired computer calling
-// it gets thread_unsupported, and thread-tools.v2 for one on v0.0.19.
-func harnessThreadToolsOlderThan(opts bootTransportOptions) string {
-	switch {
-	case opts.HarnessReceiver == nil:
-		return ""
-	case envTruthy(diagenv.Value(diagenv.HarnessOldPeer)):
-		return transport.CapabilityThreadTools
-	case opts.HarnessOlderComputer:
-		return transport.CapabilityThreadToolsV2
-	}
-	return ""
-}
-
 func harnessProtocolOverride(isHarness bool, v int) int {
 	if !isHarness || v <= 0 {
 		return 0

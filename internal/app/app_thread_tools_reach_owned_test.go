@@ -157,11 +157,9 @@ func TestARemoteOwnedSpawnIsOwnedThere(t *testing.T) {
 // olderOwnershipPeer is a computer from before ownership across computers,
 // or one reached by such a computer's spawn. dropLevel strips the level a
 // spawn carries, as a source that predates it sends none; predates also
-// strips the placement, which such a destination never reads, and leaves
-// the placement out of its answers.
+// olderOwnershipPeer strips the level from an incoming spawn.
 type olderOwnershipPeer struct {
 	*App
-	predates bool
 }
 
 func (p *olderOwnershipPeer) ThreadToolCall(ctx context.Context, call ThreadPeerCall) (ThreadPeerReply, error) {
@@ -173,19 +171,12 @@ func (p *olderOwnershipPeer) ThreadToolCall(ctx context.Context, call ThreadPeer
 		return ThreadPeerReply{}, err
 	}
 	delete(args, "level")
-	if p.predates {
-		delete(args, "placement")
-	}
 	stripped, err := json.Marshal(args)
 	if err != nil {
 		return ThreadPeerReply{}, err
 	}
 	call.Args = stripped
-	reply, err := p.App.ThreadToolCall(ctx, call)
-	if p.predates && reply.Request != nil {
-		reply.Request.Placement = ""
-	}
-	return reply, err
+	return p.App.ThreadToolCall(ctx, call)
 }
 
 // A spawn that arrives without its level is not owned there: a source from
@@ -195,41 +186,23 @@ func (p *olderOwnershipPeer) ThreadToolCall(ctx context.Context, call ThreadPeer
 func TestAnOwnedSpawnWithoutItsLevelIsAPlainRowThere(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
-	for _, tc := range []struct {
-		name     string
-		predates bool
-	}{
-		{name: "the source sends no level"},
-		{name: "the destination predates ownership", predates: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			pair := newReachPairServedBy(t, func(t *testing.T, app *App) *pairedBackend {
-				return serveAppAs(t, app, &olderOwnershipPeer{App: app, predates: tc.predates})
-			})
-			installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
-			// As the agent calls it and reads its result.
-			result := pair.call(t, "thread_spawn", `{"prompt":"work over there","computer_id":"`+pair.computer+`","project_id":"`+pair.project+`"}`)
-			token, _ := result["token"].(string)
-			receipt := pair.receipt(t, token)
-			thread, err := pair.dest.store.GetThread(receipt.TargetThreadID)
-			if err != nil || thread.Placement != store.PlacementStandalone || receipt.SpawnLink {
-				t.Fatalf("the thread there is %s, linked %v, %v; want a plain row", thread.Placement, receipt.SpawnLink, err)
-			}
-			if err := pair.dest.RenameThread(thread.ID, "renamed standalone"); err != nil {
-				t.Fatal(err)
-			}
-			if changes, err := pair.dest.store.PendingSpawnRevisions(receipt.OwnerDeviceID, "", 1); err != nil || len(changes) != 0 {
-				t.Fatalf("legacy spawn owed structural revisions: %+v, %v", changes, err)
-			}
-			note, _ := result["note"].(string)
-			// The notice opens the note, naming the computer as this one does.
-			first, _, _ := strings.Cut(note, ". ")
-			older := strings.HasSuffix(first, " runs an older version, so the thread has a sidebar row there")
-			if older != tc.predates {
-				t.Fatalf("the spawn's note is %q; want it to open naming the older version: %v", note, tc.predates)
-			}
-		})
+	// A spawn that arrives without its level is not owned there.
+	pair := newReachPairServedBy(t, func(t *testing.T, app *App) *pairedBackend {
+		return serveAppAs(t, app, &olderOwnershipPeer{App: app})
+	})
+	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
+	result := pair.call(t, "thread_spawn", `{"prompt":"work over there","computer_id":"`+pair.computer+`","project_id":"`+pair.project+`"}`)
+	token, _ := result["token"].(string)
+	receipt := pair.receipt(t, token)
+	thread, err := pair.dest.store.GetThread(receipt.TargetThreadID)
+	if err != nil || thread.Placement != store.PlacementStandalone || receipt.SpawnLink {
+		t.Fatalf("the thread there is %s, linked %v, %v; want a plain row", thread.Placement, receipt.SpawnLink, err)
+	}
+	if err := pair.dest.RenameThread(thread.ID, "renamed standalone"); err != nil {
+		t.Fatal(err)
+	}
+	if changes, err := pair.dest.store.PendingSpawnRevisions(receipt.OwnerDeviceID, "", 1); err != nil || len(changes) != 0 {
+		t.Fatalf("legacy spawn owed structural revisions: %+v, %v", changes, err)
 	}
 }
 

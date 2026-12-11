@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/rpcclient"
-	"agent-overflow/internal/transport"
 
 	"github.com/google/uuid"
 )
@@ -91,27 +89,6 @@ func TestThreadPeerCallsAreTheirOwnSurfaceAndNeedNoOptIn(t *testing.T) {
 	}
 	if code, _, public := errorsx.PublicDetails(err); public && code == "remote_access_disabled" {
 		t.Fatal("thread tools were refused for want of the agent commands opt-in")
-	}
-}
-
-// TestUnsupportedPeerErrorNamesTheSurfaceItAskedFor proves an older
-// destination, which advertises no thread-tools capability, refuses with
-// the thread tools code rather than the remote commands one.
-func TestUnsupportedPeerErrorNamesTheSurfaceItAskedFor(t *testing.T) {
-	err := unsupportedPeerError(transport.CapabilityThreadTools, errUnsupportedPeerOperation)
-	code, message, public := errorsx.PublicDetails(err)
-	if !public || code != "thread_unsupported" || !strings.Contains(message, "agent thread tools") {
-		t.Fatalf("an older destination refused a thread call as %q %q", code, message)
-	}
-	if !errors.Is(err, errUnsupportedPeerOperation) {
-		t.Fatal("the refusal dropped its cause")
-	}
-	if code, _, public := errorsx.PublicDetails(unsupportedPeerError(transport.CapabilityRemoteCommands, errUnsupportedPeerOperation)); !public || code != "remote_unsupported" {
-		t.Fatalf("an older destination refused a command as %q", code)
-	}
-	code, message, public = errorsx.PublicDetails(unsupportedPeerError(transport.CapabilityWorkflowRemote, errUnsupportedPeerOperation))
-	if !public || code != "workflow_remote_unsupported" || !strings.Contains(message, "Update Agent Overflow on that computer") {
-		t.Fatalf("an older destination refused a workflow element as %q %q", code, message)
 	}
 }
 
