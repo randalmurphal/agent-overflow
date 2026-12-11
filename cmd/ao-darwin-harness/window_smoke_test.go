@@ -203,6 +203,8 @@ func TestBackgroundWindowHarnessRendersUnseen(t *testing.T) {
 		t.Fatalf("reveal on the background window: err = %v, output %s; want the --foreground refusal", err, out)
 	}
 
+	verifyFractionalZoomScrollIconPixels(t, bin, dataRoot)
+
 	backend := serialNumber(t, info.Info.PID)
 	if appType := applicationType(t, backend); appType != "UIElement" {
 		t.Fatalf("the backend app type is %q, want UIElement (the accessory policy)", appType)
@@ -308,11 +310,22 @@ func applicationType(t *testing.T, asn string) string {
 	if err != nil {
 		t.Fatalf("lsappinfo info: %v", err)
 	}
-	_, value, ok := strings.Cut(strings.TrimSpace(string(out)), "=")
-	if !ok {
-		t.Fatalf("lsappinfo info printed %q", out)
+	if appType, ok := parseApplicationType(string(out)); ok {
+		return appType
 	}
-	return strings.Trim(value, `"`)
+	t.Fatalf("lsappinfo info printed %q", out)
+	return ""
+}
+
+// appTypePattern matches both older macOS (`"ApplicationType"="UIElement"`)
+// and macOS 27+ (`... type="UIElement" ...`) lsappinfo output.
+var appTypePattern = regexp.MustCompile(`(?:"ApplicationType"|type)="([^"]+)"`)
+
+func parseApplicationType(out string) (string, bool) {
+	if m := appTypePattern.FindStringSubmatch(out); len(m) == 2 {
+		return m[1], true
+	}
+	return "", false
 }
 
 // lockedBuffer collects the launcher's output from its two pipes.

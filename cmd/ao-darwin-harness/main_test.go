@@ -263,3 +263,30 @@ func TestSuperviseRunningStopsBackendOnPostStartErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestParseApplicationType(t *testing.T) {
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "legacy single-field format",
+			input: "\"ApplicationType\"=\"UIElement\"\n",
+			want:  "UIElement",
+		},
+		{
+			name:  "macos 27 multi-line format",
+			input: "\"agent-overflow\" ASN:0x0-0x2cb2cb:\n    bundleID=[ NULL ]\n    type=\"UIElement\" flavor=3\n",
+			want:  "UIElement",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := parseApplicationType(tc.input)
+			if !ok || got != tc.want {
+				t.Fatalf("parseApplicationType(%q) = (%q, %v), want (%q, true)", tc.input, got, ok, tc.want)
+			}
+		})
+	}
+}

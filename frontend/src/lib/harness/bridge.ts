@@ -42,6 +42,7 @@ import {
 import {
   DEFAULT_ELEMENT_TEXT_CAP,
   DEFAULT_SETTLED_MS,
+  MAX_ELEMENT_MATCHES,
   readElement,
   readViewport,
 } from './snapshot';
@@ -107,6 +108,18 @@ async function dispatch(spec: Record<string, unknown>): Promise<unknown> {
     case 'element': {
       const selector = str(spec, 'selector');
       if (!selector) return fail('element query requires a selector');
+      let limit: number | undefined;
+      if (spec.limit !== undefined) {
+        if (
+          typeof spec.limit !== 'number' ||
+          !Number.isInteger(spec.limit) ||
+          spec.limit < 1 ||
+          spec.limit > MAX_ELEMENT_MATCHES
+        ) {
+          return fail(`element limit must be an integer between 1 and ${MAX_ELEMENT_MATCHES}`);
+        }
+        limit = spec.limit;
+      }
       try {
         return readElement(
           document,
@@ -114,6 +127,7 @@ async function dispatch(spec: Record<string, unknown>): Promise<unknown> {
           {
             textCap: num(spec, 'textCap', DEFAULT_ELEMENT_TEXT_CAP),
             includeScroll: spec.includeScroll === true,
+            limit,
           },
         );
       } catch (err) {
@@ -139,6 +153,10 @@ async function dispatch(spec: Record<string, unknown>): Promise<unknown> {
       return dispatchOpen(str(spec, 'threadId'), spec.newPane === true);
     case 'review-diff-memory':
       return dispatchReviewDiffMemory(spec);
+    case 'scroll':
+      return dispatchScroll(spec);
+    case 'zoom':
+      return dispatchZoom(spec);
     case '':
       return fail('query spec has no kind');
     default:
@@ -238,6 +256,94 @@ async function dispatchReviewDiffMemory(spec: Record<string, unknown>): Promise<
     heldBytes: memory.patchTextHeldBytes(),
     pinnedBytes: memory.patchTextPinnedBytes(),
     evictableChunks: memory.patchTextEvictableChunks(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// scroll
+//
+// Steps `scrollTop` by `deltaY` once per animation frame for `frames` frames
+// on the first element matching `selector`. Stalls on a hidden or covered
+// page where `requestAnimationFrame` is paused.
+
+const MAX_SCROLL_FRAMES = 120;
+
+async function dispatchScroll(spec: Record<string, unknown>): Promise<unknown> {
+  const selector = str(spec, 'selector');
+  if (!selector) return fail('scroll query requires a selector');
+  const rawDeltaY = spec.deltaY;
+  if (typeof rawDeltaY !== 'number' || !Number.isFinite(rawDeltaY)) {
+    return fail('scroll query requires a finite numeric deltaY');
+  }
+  const rawFrames = spec.frames !== undefined ? spec.frames : 1;
+  if (typeof rawFrames !== 'number' || !Number.isInteger(rawFrames) || rawFrames < 1 || rawFrames > MAX_SCROLL_FRAMES) {
+    return fail(`scroll frames must be an integer between 1 and ${MAX_SCROLL_FRAMES}`);
+  }
+  let el: Element | null;
+  try {
+    el = document.querySelector(selector);
+  } catch (err) {
+    return fail(`invalid selector ${JSON.stringify(selector)}: ${String(err)}`);
+  }
+  if (!(el instanceof HTMLElement)) {
+    return fail(`no element matches selector ${JSON.stringify(selector)}`);
+  }
+  const startTop = Math.round(el.scrollTop);
+  const maxTop = Math.max(0, el.scrollHeight - el.clientHeight);
+  await new Promise<void>((resolve) => {
+    let remaining = rawFrames;
+    const step = () => {
+      const next = Math.min(maxTop, Math.max(0, el.scrollTop + rawDeltaY));
+      el.scrollTop = next;
+      remaining--;
+      if (remaining > 0) {
+        requestAnimationFrame(step);
+      } else {
+        // Wait one frame after the final scrollTop write so the browser paints it.
+        requestAnimationFrame(() => resolve());
+      }
+    };
+    requestAnimationFrame(step);
+  });
+  return {
+    v: 1,
+    scrolled: true,
+    selector,
+    frames: rawFrames,
+    startTop,
+    endTop: Math.round(el.scrollTop),
+    scrollHeight: Math.round(el.scrollHeight),
+    clientHeight: Math.round(el.clientHeight),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// zoom
+//
+// Applies the production fontSize preference (`stores/settings.svelte` +
+// `stores/zoom.ts`), letting native-window smoke tests exercise non-100%
+// fractional `rem` scaling through the same path as Cmd+/Cmd-.
+
+async function dispatchZoom(spec: Record<string, unknown>): Promise<unknown> {
+  const fontSize = spec.fontSize;
+  if (typeof fontSize !== 'number' || !Number.isInteger(fontSize)) {
+    return fail('zoom query requires an integer fontSize');
+  }
+  const [zoom, settings] = await Promise.all([
+    import('../stores/zoom'),
+    import('../stores/settings.svelte'),
+  ]);
+  if (fontSize < zoom.MIN_FONT_SIZE || fontSize > zoom.MAX_FONT_SIZE) {
+    return fail(`zoom fontSize ${fontSize} is out of range (${zoom.MIN_FONT_SIZE}..${zoom.MAX_FONT_SIZE})`);
+  }
+  await settings.updateSetting('fontSize', fontSize);
+  // Apply synchronously so the reply's rootFontSize reflects the update before
+  // App.svelte's reactive effect flushes.
+  zoom.applyFontScale(fontSize);
+  return {
+    v: 1,
+    fontSize,
+    rootFontSize: getComputedStyle(document.documentElement).fontSize,
   };
 }
 

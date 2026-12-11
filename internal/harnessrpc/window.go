@@ -1,6 +1,9 @@
 package harnessrpc
 
-import "errors"
+import (
+	"context"
+	"errors"
+)
 
 // WindowRect is one device-independent-pixel rectangle in desktop screen
 // coordinates. It deliberately mirrors neither Wails nor windowgeom so the
@@ -64,6 +67,16 @@ func (c WindowCommand) validate() error {
 	}
 }
 
+// WindowSnapshot is a PNG capture of the shell webview alongside its logical
+// DIP bounds. On macOS this comes from -[WKWebView takeSnapshotWithConfiguration:]
+// (a web-process software snapshot paint), so it captures render-tree, layout,
+// style and mask paint defects, not GPU compositor-only tile corruption.
+type WindowSnapshot struct {
+	PNG    []byte `json:"pngBase64"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
 // WindowController is implemented by the executable shell, which alone owns
 // the Wails window. The receiver is constructed before that window exists, so
 // implementations must resolve it lazily and return an error while headless or
@@ -71,6 +84,7 @@ func (c WindowCommand) validate() error {
 type WindowController interface {
 	State() (WindowState, error)
 	Command(WindowCommand) error
+	Snapshot(context.Context) (WindowSnapshot, error)
 }
 
 // HarnessWindowState reports the real native window's outer bounds, state, and
@@ -93,4 +107,14 @@ func (h *Harness) HarnessWindowCommand(command WindowCommand) error {
 		return err
 	}
 	return h.config.Window.Command(command)
+}
+
+// HarnessWindowSnapshot captures the shell webview as a PNG alongside its
+// logical DIP bounds. Available only on a windowed isolated boot on macOS;
+// uses WKWebView's software snapshot paint rather than raw compositor readback.
+func (h *Harness) HarnessWindowSnapshot(ctx context.Context) (WindowSnapshot, error) {
+	if h == nil || h.config.Window == nil {
+		return WindowSnapshot{}, errors.New("native window unavailable: start the harness with --window")
+	}
+	return h.config.Window.Snapshot(ctx)
 }

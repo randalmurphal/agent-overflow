@@ -330,6 +330,7 @@ func NonActivityMethods() map[string]bool {
 		"HarnessPerfStatus":       true,
 		"HarnessStoreStatus":      true,
 		"HarnessUpdateWorkReason": true,
+		"HarnessWindowSnapshot":   true,
 		"HarnessWindowState":      true,
 	}
 }

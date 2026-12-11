@@ -490,9 +490,10 @@ body::selection {
    deduplicated in WebKit's inlineStyleCache; color stays in the cascade via
    currentColor.
 
-   size/position/repeat are inert for a mask-element reference (the mask's
-   own objectBoundingBox units do that job) but keep any image mask a
-   future caller passes rendering the same way.
+   `100% 100%`, not `contain`: macOS WKWebView mis-sizes a `contain` mask on
+   fractional-px boxes across repaints (see icon_render_smoke_test.go). Every
+   masked icon span is square and its `<mask>` uses objectBoundingBox units,
+   so `100% 100%` produces the exact same fit.
 
    The forced-colors block is load-bearing, not polish: High Contrast mode
    strips background-color, so without it every icon in the app renders as
@@ -501,7 +502,7 @@ body::selection {
 .mask-icon {
   display: inline-block;
   background-color: currentColor;
-  mask-size: contain;
+  mask-size: 100% 100%;
   mask-position: center;
   mask-repeat: no-repeat;
 }

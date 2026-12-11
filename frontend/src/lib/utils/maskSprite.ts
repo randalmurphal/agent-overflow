@@ -21,8 +21,8 @@
  * Mechanics: masks are `mask-type: alpha` (same semantics the data URIs had
  * under mask-mode: match-source), with maskUnits + maskContentUnits both
  * objectBoundingBox and the content wrapped in `scale(1/viewBox)` so the
- * shape stretches to the span's box. The spans are square, so this matches
- * the old `mask-size: contain` rendering.
+ * shape stretches to the span's box. The spans are square and app.css uses
+ * `mask-size: 100% 100%` to avoid a macOS WKWebView `contain` sizing bug.
  */
 
 interface SpriteEntry {

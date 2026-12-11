@@ -435,7 +435,8 @@ Query kinds (the spec is a tagged union, versioned `v:1`):
   300ms). Stable field order, text-first, built to be diffed and read
   in a terminal, not parsed from pixels.
 - `element`: CSS selector → `{count, first: {rect, visible, clipped,
-  textContent (capped), aria}}`.
+  textContent (capped), aria}}`, plus bounded `matches` when `limit` (1..64)
+  is set.
 - `globals`: whitelisted read of the existing diagnostic globals
   (`__aoMemoryReport`, `__paneGeometry`, `__agentOverflowTimelineMemoryStats`,
   `__stickState`, ui-trace `recent(n)`). The whitelist lives in the
@@ -443,6 +444,9 @@ Query kinds (the spec is a tagged union, versioned `v:1`):
 - `perf`: meter control (§5).
 - `review-diff-memory`: lowers the review diff text budget for the page
   (`budgetBytes`) and reads what it holds, so a spec can evict diff text.
+- `scroll`: steps `scrollTop` by `deltaY` across `frames` (1..120) animation
+  frames on the first matching element.
+- `zoom`: updates the production `fontSize` preference within its valid range.
 
 The bridge is also the place future inspection kinds land (a11y tree
 walk, computed-style probes); one union, one version field.

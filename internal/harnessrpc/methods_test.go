@@ -125,7 +125,7 @@ func TestHarnessCapabilitiesCatalogIsVersionedAndDefensive(t *testing.T) {
 			t.Errorf("actions omit %q: %v", name, caps.Actions)
 		}
 	}
-	for _, name := range []string{"viewport", "element", "globals", "monitor", "perf", "open", "reload", "review-diff-memory"} {
+	for _, name := range []string{"viewport", "element", "globals", "monitor", "perf", "open", "reload", "review-diff-memory", "scroll", "zoom"} {
 		if !slices.Contains(caps.Queries, name) {
 			t.Errorf("queries omit %q: %v", name, caps.Queries)
 		}
@@ -167,9 +167,10 @@ func TestHarnessNonActivityMethodsAreRegisteredAndDoNotStampLastCall(t *testing.
 			t.Errorf("NonActivityMethods names %q, which is not a registered Harness method", name)
 			continue
 		}
-		// HarnessWindowState requires a native window; test invocation on methods
-		// that succeed against the fake host and verify the registration exists for all.
-		if name == "HarnessWindowState" {
+		// HarnessWindowState and HarnessWindowSnapshot require a native window;
+		// test invocation on methods that succeed against the fake host and
+		// verify the registration exists for all.
+		if name == "HarnessWindowState" || name == "HarnessWindowSnapshot" {
 			continue
 		}
 		if _, fe := dispatcher.Invoke(t.Context(), m, nil); fe != nil {

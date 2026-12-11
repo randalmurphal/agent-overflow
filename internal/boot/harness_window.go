@@ -13,6 +13,7 @@
 package boot
 
 import (
+	"context"
 	"errors"
 	"log"
 	"os"
@@ -70,11 +71,14 @@ func runWindowedShell(appService *appservice.App, srv *transport.Server, title s
 		// (it wins selection first) and on WSL (the launcher-hosted engine
 		// wins before the native one).
 		withWindow: func(getWindow func() *application.WebviewWindow) {
-			nativeWindow.publish(
-				nativeWindowPointer(getWindow),
-				func() (harnessrpc.WindowState, error) { return harnessWindowState(getWindow()) },
-				harnessWindowCommander(background, getWindow),
-			)
+			nativeWindow.publish(isolatedWindowTarget{
+				handle:  nativeWindowPointer(getWindow),
+				state:   func() (harnessrpc.WindowState, error) { return harnessWindowState(getWindow()) },
+				command: harnessWindowCommander(background, getWindow),
+				snapshot: func(ctx context.Context) (harnessrpc.WindowSnapshot, error) {
+					return harnessWindowSnapshot(ctx, getWindow())
+				},
+			})
 		},
 		// Raw URL on purpose: webviewShell.run threads the client id on
 		// (its `withClientID`), and it is the one place that rule lives for
@@ -166,6 +170,18 @@ func driveHarnessWindow(window *application.WebviewWindow, command harnessrpc.Wi
 		return errors.New("unknown window action: use maximize, unmaximize, fullscreen, unfullscreen, minimize, unminimize, or reveal")
 	}
 	return nil
+}
+
+func harnessWindowSnapshot(ctx context.Context, window *application.WebviewWindow) (harnessrpc.WindowSnapshot, error) {
+	snap, err := uiwindow.Snapshot(ctx, window)
+	if err != nil {
+		return harnessrpc.WindowSnapshot{}, err
+	}
+	return harnessrpc.WindowSnapshot{
+		PNG:    snap.PNG,
+		Width:  snap.Width,
+		Height: snap.Height,
+	}, nil
 }
 
 func harnessWindowRect(rect application.Rect) harnessrpc.WindowRect {

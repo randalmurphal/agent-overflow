@@ -137,7 +137,8 @@ describe('app.css as emitted by the build pipeline', () => {
     const rules = leafRules(await emittedCss([])).filter((r) => r.selector === '.lucide-icon,.mask-icon');
     expect(rules.length).toBeGreaterThan(0);
     const body = rules.map((r) => r.body).join(';');
-    expect(body).toContain('mask-size:contain');
+    // `100% 100%` rather than `contain` avoids a macOS WKWebView fractional-px mask bug.
+    expect(body).toContain('mask-size:100% 100%');
     expect(body).not.toContain('var(--mask-icon)');
     expect(body).not.toMatch(/(^|;)(-webkit-)?mask:/);
   });

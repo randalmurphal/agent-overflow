@@ -595,8 +595,8 @@ const TICKET_FIRST_USE_MODULES = [
 // call kept on purpose, with the number of calls and why.
 const INEFFECTIVE_DYNAMIC_IMPORT_ALLOWLIST: Record<string, { count: number; reason: string }> = {
   'lib/harness/bridge.ts': {
-    count: 3,
-    reason: 'a static import would pull the pane and thread stores into every unit test that loads the bridge',
+    count: 5,
+    reason: 'a static import would pull the pane, thread, settings, zoom and patch-memory stores into every unit test that loads the bridge',
   },
   'lib/stores/revealDrainProbe.ts': {
     count: 1,
