@@ -242,9 +242,13 @@ func (a *App) restThreadHere(ctx context.Context, threadID string, by restStop, 
 	// does not start it again (pauseRunsOfRestingThread).
 	a.pauseRunsOfRestingThread(threadID, result)
 	// Every request on it settles before its session ends, so the teardown
-	// gives none of their messages back to the queue.
+	// gives none of their messages back to the queue. Every interrupt from
+	// here to the teardown is followed by it (threadRestFence.endSession).
+	endSession := a.resting.endSession(threadID)
+	defer endSession()
 	a.stopRequestsOnRestingThread(ctx, threadID, by, result)
 	background, err := a.endRestingThreadSession(threadID, by, result)
+	endSession()
 	result.Background += background
 	fail("end its session", err)
 	// Its async questions outlive the session, and close with the rest as
