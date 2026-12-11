@@ -153,8 +153,8 @@ type goMark struct {
 
 type methodResult struct {
 	captureAnalysis
-	PlantedRuns []int           `json:"plantedRuns,omitempty"`
-	OSStats     *osCaptureStats `json:"osStats,omitempty"`
+	PlantedRuns []int      `json:"plantedRuns,omitempty"`
+	OSStats     *duplStats `json:"osStats,omitempty"`
 	// After* are the maxima over frames at or after the sequence's key mark.
 	AfterMark       string   `json:"afterMark,omitempty"`
 	AfterMaxFlash1  float64  `json:"afterMaxFlash1"`
@@ -255,7 +255,13 @@ func (p *probe) capture(seq string, rep int, keyMark string, body func()) captur
 		p.t.Errorf("%s #%d: %s", seq, rep, res.Error)
 		return res
 	}
-	osCap := startOSCapture(p.rect[0], p.rect[1], p.rect[2], p.rect[3])
+	osCap, err := startDuplCapture(p.rect[0], p.rect[1], p.rect[2], p.rect[3])
+	if err != nil {
+		_, _ = p.cdp.stopTrace(p.ctx)
+		res.Error = "desktop duplication: " + err.Error()
+		p.t.Errorf("%s #%d: %s", seq, rep, res.Error)
+		return res
+	}
 	time.Sleep(400 * time.Millisecond)
 	p.mark("start")
 	body()
@@ -610,6 +616,20 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 		"browserArgs":         browserArgs(appidentity.ModeHarness, true, false),
 		"webviewWorkingSetMB": webviewWorkingSetMB(),
 	}}
+	pageState := `(async () => {
+		const a = document.getElementById('sprite').getAnimations()[0];
+		const t0 = a ? a.currentTime : null;
+		await new Promise((r) => setTimeout(r, 500));
+		const c = document.getElementById('composer').getBoundingClientRect();
+		return { visibility: document.visibilityState, viewport: [innerWidth, innerHeight, devicePixelRatio],
+			composer: [c.top, c.bottom], spriteAnimationAdvancedMs: a ? a.currentTime - t0 : null,
+			reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches };
+	})()`
+	if v, err := p.cdp.eval(ctx, pageState); err == nil {
+		report.Environment["page"] = v
+	} else {
+		report.Environment["page"] = err.Error()
+	}
 	envJSON, _ := json.Marshal(report.Environment)
 	t.Logf("environment: %s", envJSON)
 	defer func() {
@@ -775,7 +795,7 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 func renderReport(r trimFlashReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# WebView2 memory target flash experiment\n\n")
-	fmt.Fprintf(&b, "Scores are the fraction of frame pixels in a one-frame (flash1) or two-frame (flash2) excursion; a frame is flagged at >= %.2f. `cdp` is the CDP trace screenshot stream (compositor output inside Chromium); `os` is the window's composed pixels read from the screen after each DWM composition.\n\n", flashFlagScore)
+	fmt.Fprintf(&b, "Scores are the fraction of frame pixels in a one-frame (flash1) or two-frame (flash2) excursion; a frame is flagged at >= %.2f. `cdp` is the CDP trace screenshot stream (compositor output inside Chromium); `os` is the window's composed pixels from DXGI desktop duplication (every frame DWM composed; a frame with merged presents means the capture fell behind and an intermediate composition was not seen).\n\n", flashFlagScore)
 	keys := make([]string, 0, len(r.Environment))
 	for k := range r.Environment {
 		keys = append(keys, k)
@@ -793,18 +813,18 @@ func renderReport(r trimFlashReport) string {
 	for _, c := range r.Calibration {
 		fmt.Fprintf(&b, "| %d | %d | %v | %v | %.4f | %v | %v | %.4f |\n", c.Frames, c.Planted, c.CDPRuns, c.CDPCaught, c.CDPFlash, c.OSRuns, c.OSCaught, c.OSFlash)
 	}
-	b.WriteString("\n## Repetitions\n\nmax over the whole capture `score@frame`; `after` is the max from the sequence's key mark on.\n\n| sequence | rep | cdp frames | cdp flash1 | cdp flash2 | cdp after f1/f2 | os frames | os flash1 | os flash2 | os after f1/f2 | os mean interval ms | webview WS MB |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
+	b.WriteString("\n## Repetitions\n\nmax over the whole capture `score@frame`; `after` is the max from the sequence's key mark on.\n\n| sequence | rep | cdp frames | cdp flash1 | cdp flash2 | cdp after f1/f2 | os frames | os flash1 | os flash2 | os after f1/f2 | os frames with merged presents | webview WS MB |\n|---|---|---|---|---|---|---|---|---|---|---|---|\n")
 	var flagged []string
 	for _, c := range r.Captures {
-		interval := 0.0
+		merged := "-"
 		if c.OS.OSStats != nil {
-			interval = c.OS.OSStats.MeanIntervalMs
+			merged = fmt.Sprintf("%d/%d (max %d)", c.OS.OSStats.MergedPresents, c.OS.OSStats.Acquired, c.OS.OSStats.MaxAccumulated)
 		}
-		fmt.Fprintf(&b, "| %s | %d | %d | %.4f@%d | %.4f@%d | %.4f/%.4f | %d | %.4f@%d | %.4f@%d | %.4f/%.4f | %.1f | %v |\n",
+		fmt.Fprintf(&b, "| %s | %d | %d | %.4f@%d | %.4f@%d | %.4f/%.4f | %d | %.4f@%d | %.4f@%d | %.4f/%.4f | %s | %v |\n",
 			c.Sequence, c.Rep, c.CDP.Frames, c.CDP.MaxFlash1, c.CDP.MaxFlash1Frame, c.CDP.MaxFlash2, c.CDP.MaxFlash2Frame,
 			c.CDP.AfterMaxFlash1, c.CDP.AfterMaxFlash2,
 			c.OS.Frames, c.OS.MaxFlash1, c.OS.MaxFlash1Frame, c.OS.MaxFlash2, c.OS.MaxFlash2Frame,
-			c.OS.AfterMaxFlash1, c.OS.AfterMaxFlash2, interval, c.WebviewMB)
+			c.OS.AfterMaxFlash1, c.OS.AfterMaxFlash2, merged, c.WebviewMB)
 		if strings.HasPrefix(c.Sequence, "calibration") {
 			continue
 		}
