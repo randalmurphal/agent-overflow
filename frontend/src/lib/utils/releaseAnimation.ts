@@ -28,8 +28,11 @@ export function releaseAnimation(animation: Animation): void {
 
 /**
  * Start a Web Animations `Animation` on `target` and guarantee it is fully
- * released via {@link releaseAnimation} when it finishes or when `release()`
- * is called. `release()` is idempotent and invokes `onDone` at most once.
+ * released via {@link releaseAnimation} when it finishes, is cancelled
+ * externally, or when `release()` is called. Release calls `cancel()`, so
+ * `fill: 'forwards'` end states are dropped on finish; callers must still
+ * invoke `release()` on component teardown. `release()` is idempotent and
+ * invokes `onDone` at most once.
  */
 export function animateAndRelease(
   target: Animatable,
@@ -46,5 +49,6 @@ export function animateAndRelease(
     onDone?.(animation);
   };
   animation.onfinish = release;
+  animation.oncancel = release;
   return { animation, release };
 }

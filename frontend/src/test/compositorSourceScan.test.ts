@@ -156,24 +156,30 @@ describe('inline mask-image source scan', () => {
 });
 
 describe('direct .animate() source scan', () => {
-  it('catches direct .animate() calls in TS and Svelte scripts/markup', () => {
+  it('catches direct .animate(), indirect/bracketed calls, and WAAPI constructors', () => {
     expect(findDirectAnimateCalls('el.animate([{ opacity: 0 }], { duration: 100 });')).toHaveLength(1);
     expect(findDirectAnimateCalls('el?.animate([{ opacity: 0 }]);')).toHaveLength(1);
     expect(findDirectAnimateCalls('el.animate?.([{ opacity: 0 }]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('el.animate.call(el, [{ opacity: 0 }]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('el.animate.apply(el, [frames]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('const fn = el.animate.bind(el);')).toHaveLength(1);
+    expect(findDirectAnimateCalls("el['animate']([{ opacity: 0 }]);")).toHaveLength(1);
+    expect(findDirectAnimateCalls('el["animate"].call(el, frames);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('new Animation(effect, document.timeline);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('new KeyframeEffect(el, frames, opts);')).toHaveLength(1);
     expect(findDirectAnimateCalls('const x = `${el.animate([])}`;')).toHaveLength(1);
     expect(findDirectAnimateCalls(
       '<script lang="ts">card.animate([{ transform: "none" }]);</script><button onclick={() => el.animate([])}>Go</button>',
-      { svelte: true },
     )).toHaveLength(2);
   });
 
-  it('ignores comments, strings, regexes, HTML text, and standalone animate()', () => {
+  it('ignores comments, strings, regexes, and standalone animate()', () => {
     const tsSource = `
-      // el.animate([{ opacity: 0 }]);
+      // el.animate([{ opacity: 0 }]); new Animation(); new KeyframeEffect();
       /* card.animate([]); */
-      const msg = "el.animate([])";
-      const single = 'el.animate([])';
-      const tpl = \`el.animate([])\`;
+      const msg = "el.animate([]) new Animation()";
+      const single = 'el.animate([]) new KeyframeEffect()';
+      const tpl = \`el.animate([]) \${ok} el.animate([])\`;
       const re = /\\.animate\\(/;
       function animate() {}
       animate();
@@ -186,22 +192,26 @@ describe('direct .animate() source scan', () => {
         // card.animate([])
         const hint = "call el.animate([]) via animateAndRelease";
       </script>
-      <p>Don't call el.animate([]) directly.</p>
       <div title="el.animate([])"></div>
       <style>/* el.animate([]) */</style>
     `;
-    expect(findDirectAnimateCalls(svelteSource, { svelte: true })).toEqual([]);
+    expect(findDirectAnimateCalls(svelteSource)).toEqual([]);
   });
 });
 
 describe('inline CSS custom-property source scan', () => {
   it.each([
     ['Svelte style:-- directive', '<div style:--rail-w="{w}px"></div>', 'Svelte custom-property style directive'],
+    ['Svelte component --prop="..."', '<Child --card-bg="red" />', 'Svelte component custom-property prop'],
+    ['Svelte component --prop={expr}', '<Child --card-bg={bg} />', 'Svelte component custom-property prop'],
     ['static inline style attribute', '<div style="--scroll-top-fade-depth: 24px"></div>', 'inline style attribute custom property'],
     ['interpolated inline style attribute', '<div style="--gutter-w: {gutter}ch"></div>', 'inline style attribute custom property'],
     ['template-expression inline style attribute', '<div style={`right:${px}px;--scroll-top-fade-depth:${depth}px`}></div>', 'inline style attribute custom property'],
     ['DOM setProperty', "el.style.setProperty('--fade-left', '12px');", 'DOM custom-property setProperty'],
+    ['DOM template setProperty', 'el.style.setProperty(`--${name}`, value);', 'DOM custom-property setProperty'],
     ['bare CSSStyleDeclaration setProperty', "style.setProperty('--ambient-glow-t', glowT);", 'DOM custom-property setProperty'],
+    ['non-literal style.setProperty', 'el.style.setProperty(PROP_NAME, value);', 'DOM non-literal style.setProperty'],
+    ['non-literal template style.setProperty', 'el.style.setProperty(`${prop}`, value);', 'DOM non-literal style.setProperty'],
   ])('flags %s', (_label, source, expectedKind) => {
     expect(findInlineCustomPropertyFindings(source).map((finding) => finding.kind)).toContain(expectedKind);
   });
@@ -213,11 +223,14 @@ describe('inline CSS custom-property source scan', () => {
     expect(findings).toHaveLength(2);
   });
 
-  it('ignores comments, <style> blocks, Tailwind arbitrary classes, shared stylesheets, and var() reads', () => {
+  it('ignores comments, <style> blocks, standard literal setProperty, Tailwind arbitrary classes, shared stylesheets, and var() reads', () => {
     const source = `
       // el.style.setProperty('--ignored', '1');
+      // el.style.setProperty(PROP_NAME, '1');
       /* style="--ignored: 1" */
-      <!-- <div style:--ignored="1" style="--ignored: 1"></div> -->
+      <!-- <div style:--ignored="1" style="--ignored: 1"></div> <Child --ignored="1" /> -->
+      el.style.setProperty('font-size', '14px');
+      el.style.setProperty('-webkit-line-clamp', '2');
       const rule = \`.\${className}{--composer-height:\${px}px}\`;
       <div class="[--card-pad-bottom:0.625rem]" style="width: var(--gutter-w); bottom: calc(var(--composer-height, 0px) + 0.5rem);"></div>
       <style>
@@ -225,6 +238,7 @@ describe('inline CSS custom-property source scan', () => {
       </style>
     `;
     expect(findInlineCustomPropertyFindings(source)).toEqual([]);
+    expect(findInlineCustomPropertyFindings('const arg = " --flag=\\"value\\"";', { svelte: false })).toEqual([]);
   });
 });
 

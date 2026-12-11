@@ -20,6 +20,9 @@ function makeFakeAnimation(target: unknown): FakeAnimation {
     cancelled: 0,
     cancel() {
       this.cancelled += 1;
+      if (typeof this.oncancel === 'function') {
+        this.oncancel.call(this as unknown as Animation, new Event('cancel'));
+      }
     },
     finish() {
       if (typeof this.onfinish === 'function') {
@@ -106,6 +109,28 @@ describe('animateAndRelease', () => {
     anim.finish();
     handle.release();
     expect(anim.cancelled).toBe(1);
+    expect(onDone).toHaveBeenCalledTimes(1);
+  });
+
+  it('releases and calls onDone once when cancelled externally', () => {
+    const anim = makeFakeAnimation({});
+    const target = {
+      animate: vi.fn(() => anim as unknown as Animation),
+    } as unknown as Animatable;
+    const onDone = vi.fn();
+
+    const handle = animateAndRelease(target, [{ opacity: 1 }], 50, onDone);
+    anim.cancel();
+    expect(anim.effect).toBeNull();
+    expect(anim.timeline).toBeNull();
+    expect(anim.onfinish).toBeNull();
+    expect(anim.oncancel).toBeNull();
+    expect(onDone).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledWith(anim);
+
+    // Subsequent release() or finish() is a no-op.
+    handle.release();
+    anim.finish();
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 });

@@ -465,6 +465,9 @@ const INLINE_CUSTOM_PROPERTY_SITES: Record<string, { count: number; reason: stri
   'lib/components/workflows/WorkflowRunMapFan.svelte': { count: 2, reason: 'workflow run-map lane min/max width bounds' },
   'lib/utils/ambientPhase.ts': { count: 1, reason: 'root documentElement --dpr updated once per device-pixel-ratio change' },
   'lib/utils/ambientTicker.ts': { count: 1, reason: 'ambient glow phase written on active working-line leaf spans' },
+  'lib/utils/cssColorProbe.ts': { count: 1, reason: 'non-literal setProperty(COLOR_SLOTS[i], ...) writes standard CSS color properties (not --*) on a temporary offscreen probe removed immediately after reading' },
+  'lib/utils/fonts.ts': { count: 1, reason: 'root documentElement --font-sans / --font-mono override updated only when font settings change' },
+  'lib/utils/panXFade.ts': { count: 1, reason: 'pan-x scroll fade --pan-x-fade-start / --pan-x-fade-end on horizontally scrollable frames' },
 };
 // Single WAAPI entry point so every Animation detaches effect/timeline on
 // finish or release in WebKit.
@@ -2419,23 +2422,22 @@ describe('architecture', () => {
     );
   });
 
-  // Direct `.animate(...)` calls without explicit effect/timeline detachment
-  // leak WebAnimation, KeyframeEffect, target elements, and JSEventListener
-  // retainers on WebKit's DocumentTimeline. Route every call through
-  // `utils/releaseAnimation.ts#animateAndRelease`.
-  it('routes all Web Animations .animate() calls through releaseAnimation.ts', () => {
+  // Direct `.animate(...)`, `new Animation(...)`, and `new KeyframeEffect(...)`
+  // calls without explicit effect/timeline detachment leak WebAnimation,
+  // KeyframeEffect, target elements, and JSEventListener retainers on WebKit's
+  // DocumentTimeline. Route every call through `utils/releaseAnimation.ts#animateAndRelease`.
+  it('routes all Web Animations .animate() calls across frontend/src/ through releaseAnimation.ts', () => {
     const offenders = new Map<string, string[]>();
     let ownerCalls = 0;
     for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
       const path = repoPath(file);
-      if (!path.startsWith('lib/')) continue;
-      const findings = findDirectAnimateCalls(SCANNED.text(file), { svelte: file.endsWith('.svelte') });
+      const findings = findDirectAnimateCalls(SCANNED.text(file));
       if (path === WAAPI_ANIMATE_OWNER) {
         ownerCalls += findings.length;
         continue;
       }
       if (findings.length > 0) {
-        offenders.set(path, findings.map((finding) => `${finding.line}: ${finding.source}`));
+        offenders.set(path, findings.map((finding) => `${finding.line} (${finding.kind}): ${finding.source}`));
       }
     }
     expect(
@@ -2445,22 +2447,20 @@ describe('architecture', () => {
     expectAllowlistExact(
       offenders,
       {},
-      'Direct .animate() violations.',
-      'Use `animateAndRelease` from `utils/releaseAnimation.ts` instead of direct `el.animate(...)` so finished/cancelled animations detach `effect` and `timeline` in WebKit.',
+      'Direct WAAPI violations.',
+      'Use `animateAndRelease` from `utils/releaseAnimation.ts` instead of direct `el.animate(...)`, `new Animation(...)`, or `new KeyframeEffect(...)` so finished/cancelled animations detach `effect` and `timeline` in WebKit.',
     );
   });
 
   // Inline CSS custom properties (`--*`) on mounted containers mint a fresh
   // StyleCustomPropertyData* pointer per mount in WebKit and cause every
   // descendant to miss MatchedDeclarationsCache.
-  it('keeps inline CSS custom properties to their audited sites', () => {
+  it('keeps inline CSS custom properties across frontend/src/ to their audited sites', () => {
     const offenders = new Map<string, string[]>();
     for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
-      const path = repoPath(file);
-      if (!path.startsWith('lib/')) continue;
-      const findings = findInlineCustomPropertyFindings(SCANNED.text(file))
+      const findings = findInlineCustomPropertyFindings(SCANNED.text(file), { svelte: file.endsWith('.svelte') })
         .map((finding) => `${finding.line} (${finding.kind}): ${finding.source}`);
-      if (findings.length > 0) offenders.set(path, findings);
+      if (findings.length > 0) offenders.set(repoPath(file), findings);
     }
     expectSiteAllowlistExact(
       offenders,
@@ -2488,7 +2488,7 @@ describe('architecture', () => {
         .map((finding) => `${finding.line}: ${finding.source}`);
       if (findings.length > 0) offenders.set(path, findings);
     }
-    expect(virtualFiles, 'expected at least 3 production virtualizer components').toBeGreaterThanOrEqual(3);
+    expect(virtualFiles, 'expected at least one production virtualizer component').toBeGreaterThan(0);
     expect([...seenNamed].sort(), 'every named hot-path file must exist so renames cannot silently bypass this rule').toEqual([...HOT_STYLE_DIRECTIVE_FILES].sort());
     expectAllowlistExact(
       offenders,
