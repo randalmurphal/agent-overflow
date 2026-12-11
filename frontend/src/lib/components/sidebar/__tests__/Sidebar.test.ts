@@ -1,12 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { isSidebarRail, setSidebarRail } from '../../../../test/helpers/sidebarLayout';
 import { tick } from 'svelte';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import Sidebar from '../Sidebar.svelte';
-import {
-  isSidebarCollapsed,
-  setSidebarCollapsed,
-  setSidebarWidth,
-} from '../../../stores/sidebarLayout.svelte';
+import { setSidebarWidth } from '../../../stores/sidebarLayout.svelte';
 import {
   formatChord,
   resetKeybindingsStore,
@@ -140,7 +137,7 @@ describe('<Sidebar> collapse toggle', () => {
 
     await fireEvent.click(getByTestId('sidebar-collapse-toggle'));
 
-    expect(isSidebarCollapsed()).toBe(true);
+    expect(isSidebarRail()).toBe(true);
     expect(queryByTestId('sidebar')).toBeNull();
     expect(queryByTestId('sidebar-thread-search')).toBeNull();
     expect(queryByTestId('sidebar-resizer')).toBeNull();
@@ -158,7 +155,7 @@ describe('<Sidebar> collapse toggle', () => {
     await fireEvent.click(getByTestId('sidebar-collapse-toggle'));
     await fireEvent.click(getByTestId('sidebar-collapse-toggle'));
 
-    expect(isSidebarCollapsed()).toBe(false);
+    expect(isSidebarRail()).toBe(false);
     expect(getByTestId('sidebar').getAttribute('style')).toContain('width: 330px');
     expect(getByTestId('sidebar-resizer')).toBeInTheDocument();
   });
@@ -177,9 +174,9 @@ describe('<Sidebar> collapse toggle', () => {
     });
     await tick();
 
-    setSidebarCollapsed(true);
+    setSidebarRail(true);
     await tick();
-    setSidebarCollapsed(false);
+    setSidebarRail(false);
     await tick();
 
     // This is the ordering `withSidebarVisible` relies on: by the time a

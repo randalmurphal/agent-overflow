@@ -5,17 +5,21 @@ import {
   getSidebarMinWidth,
   getSidebarShownWidth,
   getSidebarWidth,
-  isSidebarCollapsed,
+  isSidebarNarrow,
   persistSidebarWidth,
+  pruneSidebarNarrowPin,
   readPersistedCollapsed,
   readPersistedWidth,
-  setSidebarCollapsed,
+  revealSidebar,
   setSidebarShownWidthLive,
   setSidebarWidth,
   setSidebarWidthLive,
+  sidebarPresentation,
   syncSidebarLayoutFromAppStorage,
   toggleSidebarCollapsed,
 } from './sidebarLayout.svelte';
+import { setCompactLayoutForTest } from './layoutMode.svelte';
+import { setCustomMinPaneWidth, setPaneDensityMode } from './paneDensity.svelte';
 import { appStorageGet, appStorageSet, reinitAppStorageForTest } from './appStorage';
 import { setAppShellWidth } from './layoutMetrics.svelte';
 import { applySettingsSnapshot } from './settings.svelte';
@@ -46,10 +50,16 @@ describe('sidebar layout store', () => {
     expect(getSidebarWidth()).toBe(SIDEBAR_MIN_WIDTH);
   });
 
-  it('clamps above the main-content reserve', () => {
-    const max = getSidebarMaxWidth();
-    setSidebarWidth(max + 500);
-    expect(getSidebarWidth()).toBe(max);
+  it.each([
+    ['compact', 560],
+    ['comfortable', 880],
+    ['spacious', 1400],
+  ] as const)('clamps so a %s pane keeps its minimum width', (density, minPane) => {
+    setPaneDensityMode(density);
+    setAppShellWidth(2000);
+    expect(getSidebarMaxWidth()).toBe(2000 - minPane);
+    setSidebarWidth(2000);
+    expect(getSidebarWidth()).toBe(2000 - minPane);
   });
 
   it('rounds fractional input to a whole pixel', () => {
@@ -113,82 +123,144 @@ describe('sidebar layout store', () => {
     });
   });
 
-  describe('collapse / expand', () => {
-    it('starts expanded', () => {
-      expect(isSidebarCollapsed()).toBe(false);
+  describe('presentation', () => {
+    // Compact density: the floor (200px at 100%) beside a 560px pane.
+    const NARROW_BELOW = SIDEBAR_MIN_WIDTH + 560;
+
+    function arrange(opts: { collapsed?: boolean; narrow?: boolean; pinned?: boolean; compact?: boolean }): void {
+      if (opts.collapsed) appStorageSet(COLLAPSED_KEY, '1');
+      syncSidebarLayoutFromAppStorage();
+      setAppShellWidth(opts.narrow || opts.pinned ? NARROW_BELOW - 1 : 1600);
+      if (opts.pinned) revealSidebar();
+      if (opts.compact) setCompactLayoutForTest(true);
+    }
+
+    it.each([
+      ['expanded in a wide window', {}, 'docked'],
+      ['collapsed in a wide window', { collapsed: true }, 'rail'],
+      ['expanded in a narrow window', { narrow: true }, 'rail'],
+      ['collapsed in a narrow window', { collapsed: true, narrow: true }, 'rail'],
+      ['pinned open in a narrow window', { pinned: true }, 'docked'],
+      ['collapsed under compact', { collapsed: true, compact: true }, 'docked'],
+      ['narrow under compact', { narrow: true, compact: true }, 'docked'],
+    ] as const)('%s is %s', (_title, opts, expected) => {
+      arrange(opts);
+      expect(sidebarPresentation()).toBe(expected);
     });
 
-    it('collapsing hides the sidebar without touching the stored width', () => {
-      setSidebarWidth(340);
-      setSidebarCollapsed(true);
-      expect(isSidebarCollapsed()).toBe(true);
-      expect(getSidebarWidth()).toBe(340);
+    it('is never narrow before the shell is measured', () => {
+      setPaneDensityMode('spacious');
+      expect(isSidebarNarrow()).toBe(false);
+      setAppShellWidth(SIDEBAR_MIN_WIDTH + 1400 - 1);
+      expect(isSidebarNarrow()).toBe(true);
     });
 
-    it('expanding restores the previous width, not the minimum', () => {
-      setSidebarWidth(340);
-      setSidebarCollapsed(true);
-      setSidebarCollapsed(false);
-      expect(isSidebarCollapsed()).toBe(false);
-      expect(getSidebarWidth()).toBe(340);
+    it.each([
+      ['compact', 560],
+      ['comfortable', 880],
+      ['spacious', 1400],
+    ] as const)('collapses exactly where a %s pane would start to scroll', (density, minPane) => {
+      setPaneDensityMode(density);
+      setAppShellWidth(SIDEBAR_MIN_WIDTH + minPane);
+      expect(sidebarPresentation()).toBe('docked');
+      // The sidebar squeezes to its floor first: one pane keeps its minimum.
+      expect(getSidebarShownWidth()).toBe(SIDEBAR_MIN_WIDTH);
+      setAppShellWidth(SIDEBAR_MIN_WIDTH + minPane - 1);
+      expect(sidebarPresentation()).toBe('rail');
     });
 
-    it('survives a collapse → expand → collapse round trip', () => {
-      setSidebarWidth(320);
+    it('uses the custom pane width and the zoom-scaled floor', () => {
+      void setCustomMinPaneWidth(400);
+      setAppShellWidth(SIDEBAR_MIN_WIDTH + 400 - 1);
+      expect(isSidebarNarrow()).toBe(true);
+      setAppShellWidth(SIDEBAR_MIN_WIDTH + 400);
+      expect(isSidebarNarrow()).toBe(false);
+      applySettingsSnapshot(makeSettings({ fontSize: 20, paneDensity: 'custom', paneDensityCustomPx: 400 }));
+      const floor = Math.round((SIDEBAR_MIN_WIDTH * 20) / BODY_TEXT_PX);
+      setAppShellWidth(floor + 400 - 1);
+      expect(isSidebarNarrow()).toBe(true);
+      setAppShellWidth(floor + 400);
+      expect(isSidebarNarrow()).toBe(false);
+    });
+
+    it('auto-collapse never writes the stored flag, and widening restores the sidebar', () => {
+      arrange({ narrow: true });
+      expect(sidebarPresentation()).toBe('rail');
+      setAppShellWidth(1600);
+      expect(sidebarPresentation()).toBe('docked');
+      expect(appStorageGet(COLLAPSED_KEY)).toBeNull();
+    });
+
+    it('expanding while narrow pins and persists expanded; collapsing while narrow only unpins', () => {
+      arrange({ collapsed: true, narrow: true });
       toggleSidebarCollapsed();
-      expect(isSidebarCollapsed()).toBe(true);
+      expect(sidebarPresentation()).toBe('docked');
+      expect(appStorageGet(COLLAPSED_KEY)).toBe('0');
       toggleSidebarCollapsed();
-      expect(isSidebarCollapsed()).toBe(false);
-      toggleSidebarCollapsed();
-      expect(isSidebarCollapsed()).toBe(true);
-      expect(getSidebarWidth()).toBe(320);
+      expect(sidebarPresentation()).toBe('rail');
+      expect(appStorageGet(COLLAPSED_KEY)).toBe('0');
+      setAppShellWidth(1600);
+      expect(sidebarPresentation()).toBe('docked');
     });
 
-    it('persists both directions', () => {
-      setSidebarCollapsed(true);
+    it('collapsing while wide persists, and expanding persists back', () => {
+      arrange({});
+      toggleSidebarCollapsed();
+      expect(sidebarPresentation()).toBe('rail');
       expect(appStorageGet(COLLAPSED_KEY)).toBe('1');
-      setSidebarCollapsed(false);
+      toggleSidebarCollapsed();
+      expect(sidebarPresentation()).toBe('docked');
       expect(appStorageGet(COLLAPSED_KEY)).toBe('0');
     });
 
-    it('collapsing flushes an unpersisted drag width so expanding restores it', () => {
+    it('toggles the stored flag under compact, where a phone-width window is not narrow', () => {
+      arrange({ narrow: true, compact: true });
+      expect(isSidebarNarrow()).toBe(false);
+      toggleSidebarCollapsed();
+      expect(appStorageGet(COLLAPSED_KEY)).toBe('1');
+    });
+
+    it('a pin lasts until the window is wide again', () => {
+      arrange({ pinned: true });
+      pruneSidebarNarrowPin();
+      expect(sidebarPresentation()).toBe('docked');
+      setAppShellWidth(1600);
+      pruneSidebarNarrowPin();
+      setAppShellWidth(NARROW_BELOW - 1);
+      expect(sidebarPresentation()).toBe('rail');
+    });
+
+    it('revealSidebar shows the rail-hidden sidebar wherever it was hidden', () => {
+      for (const opts of [{ collapsed: true }, { narrow: true }]) {
+        arrange(opts);
+        revealSidebar();
+        expect(sidebarPresentation()).toBe('docked');
+        appStorageSet(COLLAPSED_KEY, '0');
+      }
+    });
+
+    it('collapsing flushes an unpersisted drag width and keeps the preferred width', () => {
+      arrange({});
       // The live setter is what a drag calls; collapsing mid-drag tears
       // the resizer down before its pointerup flush ever runs.
       setSidebarWidthLive(410);
       expect(appStorageGet(WIDTH_KEY)).toBeNull();
-      setSidebarCollapsed(true);
+      toggleSidebarCollapsed();
       expect(appStorageGet(WIDTH_KEY)).toBe('410');
-      setSidebarCollapsed(false);
+      toggleSidebarCollapsed();
       expect(getSidebarWidth()).toBe(410);
     });
 
-    it('re-collapsing an already-collapsed sidebar still flushes the width', () => {
-      setSidebarCollapsed(true);
-      setSidebarWidthLive(360);
-      setSidebarCollapsed(true);
-      expect(appStorageGet(WIDTH_KEY)).toBe('360');
-    });
-
-    it('expanding in a shrunk window clamps displayed width without overwriting preferred width', () => {
+    it('expanding in a shrunk window clamps the shown width without overwriting the preferred width', () => {
       setAppShellWidth(1600);
       setSidebarWidth(600);
-      expect(getSidebarWidth()).toBe(600);
-      setSidebarCollapsed(true);
+      toggleSidebarCollapsed();
       setAppShellWidth(900);
-      setSidebarCollapsed(false);
+      toggleSidebarCollapsed();
       expect(getSidebarShownWidth()).toBe(getSidebarMaxWidth());
       expect(getSidebarWidth()).toBe(600);
-      expect(appStorageGet(WIDTH_KEY)).toBe('600');
       setAppShellWidth(1600);
       expect(getSidebarShownWidth()).toBe(600);
-    });
-
-    it('expanding leaves a still-valid width alone', () => {
-      setAppShellWidth(1600);
-      setSidebarWidth(400);
-      setSidebarCollapsed(true);
-      setSidebarCollapsed(false);
-      expect(getSidebarWidth()).toBe(400);
     });
   });
 
@@ -212,14 +284,14 @@ describe('sidebar layout store', () => {
     it('adopts the durable collapsed flag', () => {
       appStorageSet(COLLAPSED_KEY, '1');
       syncSidebarLayoutFromAppStorage();
-      expect(isSidebarCollapsed()).toBe(true);
+      expect(sidebarPresentation()).toBe('rail');
     });
 
     it('adopts a durable expanded flag over a collapsed in-memory state', () => {
-      setSidebarCollapsed(true);
+      toggleSidebarCollapsed();
       appStorageSet(COLLAPSED_KEY, '0');
       syncSidebarLayoutFromAppStorage();
-      expect(isSidebarCollapsed()).toBe(false);
+      expect(sidebarPresentation()).toBe('docked');
     });
 
     it('still adopts the durable width', () => {
@@ -234,7 +306,7 @@ describe('sidebar layout store', () => {
       reinitAppStorageForTest();
       syncSidebarLayoutFromAppStorage();
       expect(getSidebarWidth()).toBe(330);
-      expect(isSidebarCollapsed()).toBe(false);
+      expect(sidebarPresentation()).toBe('docked');
     });
 
     it('preserves a wide stored width when reading or hydrating in a narrow window or before zoom loads', () => {

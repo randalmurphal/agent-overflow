@@ -487,6 +487,13 @@ Mechanism in
   pruning when clicked: a forced fetch replaces a local tag of the same name,
   and an unforced one stores no tags at all once any tag has moved upstream.
 - Workflows take branches only: a run merges its work back into its base.
+- The desktop sidebar shows its rail when the window cannot hold the
+  sidebar's floor at the current Interface scale beside one pane at the
+  minimum pane width, exactly where the pane strip would start to scroll
+  (owner ruling 2026-12-11). This auto-collapse is never saved. Expanding
+  while narrow pins the sidebar open and saves it expanded; collapsing while
+  narrow only drops the pin, so widening the window restores the sidebar.
+  The rule is `isSidebarNarrow` in `frontend/src/lib/stores/sidebarLayout.svelte.ts`.
 
 ## Subagents and background work
 

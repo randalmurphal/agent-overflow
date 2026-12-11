@@ -26,7 +26,9 @@ export type ThreadEnvMode = "local" | "worktree";
 
 export type SansFont = "geist" | "hack-nerd" | "system";
 export type MonoFont = "geist" | "hack-nerd" | "system";
-export type PaneDensityMode = "compact" | "comfortable" | "spacious";
+export type PaneDensityPreset = "compact" | "comfortable" | "spacious";
+/** A preset, or `custom` for `paneDensityCustomPx`. */
+export type PaneDensityMode = PaneDensityPreset | "custom";
 export type ChatWidthMode = "narrow" | "standard" | "wide" | "full" | "custom";
 export type ActivityRunDefaultMode = "expanded" | "collapsed";
 export type ComposerMeterStyle = "rings" | "bars";
@@ -265,6 +267,8 @@ export interface ClientPreferences {
   streamingEnabled: boolean;
   lowPowerMode: boolean;
   paneDensity: PaneDensityMode;
+  /** Custom minimum pane width in px, used while `paneDensity` is `custom`. */
+  paneDensityCustomPx: number;
   /** Transcript column width: a preset, Full (no cap) or `chatWidthCustomPx`. */
   chatWidth: ChatWidthMode;
   /** Custom content width in px at 100% Interface scale. */

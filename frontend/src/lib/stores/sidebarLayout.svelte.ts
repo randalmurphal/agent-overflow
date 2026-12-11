@@ -11,13 +11,23 @@
 // currently showing it or temporarily clamped by a narrow window.
 // Collapsing or shrinking the window never overwrites `width`, so
 // expanding or widening the window restores the width the user chose.
+//
+// What the desktop sidebar shows is one derived value,
+// `sidebarPresentation()`, from the persisted `collapsed` choice and two
+// in-memory facts: `narrow` (the window cannot fit the sidebar's floor
+// beside one pane at the minimum pane width, where the strip would start
+// to scroll) and `narrowPinned` (the person expanded it while narrow).
+// A narrow window shows the rail without writing `collapsed`, so widening
+// it back restores the sidebar.
 
 import {
   appStorageAdoptLegacyKey,
   appStorageGet,
   appStorageSet,
 } from './appStorage';
-import { getAppShellWidth } from './layoutMetrics.svelte';
+import { getAppShellWidth, isAppShellWidthMeasured } from './layoutMetrics.svelte';
+import { isCompactLayout } from './layoutMode.svelte';
+import { getMinPaneWidth } from './paneDensity.svelte';
 import { getSettings } from './settings.svelte';
 import { BODY_TEXT_PX } from './zoom';
 import { createStore } from '../utils/store.svelte';
@@ -27,9 +37,6 @@ const COLLAPSED_KEY = 'sidebar:collapsed';
 const LEGACY_STORAGE_KEY = 'agent-overflow:sidebar:width';
 const DEFAULT_WIDTH = 280;
 export const SIDEBAR_MIN_WIDTH = 200;
-/** Main pane reserve — keeps the composer + chat legible no matter how
- *  the user drags. */
-const MAIN_RESERVE = 560;
 
 function zoomScale(): number {
   const size = getSettings().fontSize;
@@ -80,17 +87,49 @@ export function readPersistedCollapsed(): boolean {
 const store = createStore();
 const width = store.state(readPersistedWidth);
 const collapsed = store.state(readPersistedCollapsed);
+const narrowPinned = store.state(() => false);
 
 /** Stored preferred width at 100% zoom. */
 export function getSidebarWidth(): number {
   return width.current;
 }
 
-/** Minimum on-screen width: scales with zoom above 100% so sidebar chrome
- *  keeps its 12.5rem floor, capped to what the current window allows. */
+/** The sidebar's on-screen floor before the window caps it: 12.5rem
+ *  above 100% zoom so its chrome keeps fitting, 200px below. */
+function sidebarUncappedFloor(): number {
+  return Math.round(SIDEBAR_MIN_WIDTH * Math.max(1, zoomScale()));
+}
+
+/** Minimum on-screen width: the floor, capped to what the window allows. */
 export function getSidebarMinWidth(): number {
-  const scaled = Math.round(SIDEBAR_MIN_WIDTH * Math.max(1, zoomScale()));
-  return Math.min(getSidebarMaxWidth(), scaled);
+  return Math.min(getSidebarMaxWidth(), sidebarUncappedFloor());
+}
+
+/**
+ * The desktop window cannot hold the sidebar at its floor beside a pane at
+ * the minimum pane width: the point where the pane strip would start to
+ * scroll. False until the shell is measured and under compact.
+ */
+export function isSidebarNarrow(): boolean {
+  return !isCompactLayout()
+    && isAppShellWidthMeasured()
+    && getAppShellWidth() < sidebarUncappedFloor() + getMinPaneWidth();
+}
+
+/** Hidden to the rail on desktop: collapsed by choice, or narrow and not pinned. */
+function hiddenToRail(): boolean {
+  return collapsed.current || (isSidebarNarrow() && !narrowPinned.current);
+}
+
+export type SidebarPresentation = 'docked' | 'rail';
+
+/**
+ * What the sidebar shows. Compact always shows the list (it is a screen
+ * there, never a rail), whatever the desktop choice.
+ */
+export function sidebarPresentation(): SidebarPresentation {
+  if (isCompactLayout()) return 'docked';
+  return hiddenToRail() ? 'rail' : 'docked';
 }
 
 /** Displayed width on screen: the stored 100%-zoom preference scaled by
@@ -101,29 +140,52 @@ export function getSidebarShownWidth(): number {
   );
 }
 
-export function isSidebarCollapsed(): boolean {
-  return collapsed.current;
-}
-
-/**
- * Collapse to the rail or expand back to the fitted width.
- *
- * Collapsing flushes the current preferred width first: collapsing while a
- * resize drag is live tears the resizer down, and
- * `createResizeGesture.destroy()` deliberately does not call `onResizeEnd`.
- * Expanding never mutates `width.current` because `getSidebarShownWidth()`
- * already clamps the displayed width non-destructively to the window.
- */
-export function setSidebarCollapsed(next: boolean): void {
-  if (next) {
-    persistSidebarWidth();
-  }
+function setPersistedCollapsed(next: boolean): void {
+  if (collapsed.current === next) return;
   collapsed.current = next;
   appStorageSet(COLLAPSED_KEY, next ? '1' : '0');
 }
 
+/**
+ * Expand from the rail to the fitted width. While narrow the sidebar is
+ * pinned open, and the expanded choice is persisted too, so it stays
+ * open once the window widens. Never mutates `width.current`:
+ * `getSidebarShownWidth()` already fits the shown width to the window.
+ */
+export function revealSidebar(): void {
+  if (isSidebarNarrow()) narrowPinned.current = true;
+  setPersistedCollapsed(false);
+}
+
+/**
+ * Collapse to the rail. While narrow this only drops the pin: the window
+ * is what hides the sidebar, and widening it back restores the sidebar.
+ *
+ * Flushes the current preferred width first: collapsing while a resize
+ * drag is live tears the resizer down, and `createResizeGesture.destroy()`
+ * deliberately does not call `onResizeEnd`.
+ */
+function collapseSidebar(): void {
+  persistSidebarWidth();
+  if (isSidebarNarrow()) {
+    narrowPinned.current = false;
+    return;
+  }
+  setPersistedCollapsed(true);
+}
+
+/** Mod+B and the rail button: collapse what is shown, reveal what is not. */
 export function toggleSidebarCollapsed(): void {
-  setSidebarCollapsed(!collapsed.current);
+  if (hiddenToRail()) revealSidebar();
+  else collapseSidebar();
+}
+
+/**
+ * Drops the narrow pin once the window is no longer narrow, so the next
+ * narrowing collapses again. A pruning effect in `Sidebar.svelte` calls it.
+ */
+export function pruneSidebarNarrowPin(): void {
+  if (narrowPinned.current && !isSidebarNarrow()) narrowPinned.current = false;
 }
 
 /**
@@ -180,8 +242,8 @@ export function syncSidebarLayoutFromAppStorage(): void {
   if (nextCollapsed !== collapsed.current) collapsed.current = nextCollapsed;
 }
 
-/** Viewport-derived maximum — callers use this to render a resize-cap
- *  visual cue or to refuse a drag that would eat the main pane. */
+/** Viewport-derived maximum: the width that leaves one pane its minimum
+ *  width, so the sidebar squeezes before the pane strip scrolls. */
 export function getSidebarMaxWidth(): number {
-  return Math.max(SIDEBAR_MIN_WIDTH, getAppShellWidth() - MAIN_RESERVE);
+  return Math.max(SIDEBAR_MIN_WIDTH, getAppShellWidth() - getMinPaneWidth());
 }

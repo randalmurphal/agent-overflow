@@ -9,9 +9,10 @@
   import { subscribeJumpHints, trackSidebarJumpRows } from '../../stores/keyboardModifiers.svelte';
   import {
     getSidebarShownWidth,
-    isSidebarCollapsed,
     persistSidebarWidth,
+    pruneSidebarNarrowPin,
     setSidebarShownWidthLive,
+    sidebarPresentation,
   } from '../../stores/sidebarLayout.svelte';
   import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
   import SidebarToggleButton from './SidebarToggleButton.svelte';
@@ -54,9 +55,15 @@
 
   let compact = $derived(isCompactLayout());
   // Compact has no rail and no resizer: the list IS the root screen, so
-  // collapsing it would leave nothing. The stored flag is kept, not
-  // cleared, so a window widened back honours the user's choice.
-  let collapsed = $derived(isSidebarCollapsed() && !compact);
+  // collapsing it would leave nothing (sidebarPresentation is `docked`
+  // there). The stored flag is kept, not cleared, so a window widened
+  // back honours the user's choice. A narrow desktop window shows the
+  // rail without touching the stored flag.
+  let collapsed = $derived(sidebarPresentation() === 'rail');
+  // A pin made while narrow lasts until the window is wide again.
+  $effect(() => {
+    pruneSidebarNarrowPin();
+  });
   let listInert = $derived(compact && getCompactScreen() !== 'list');
 </script>
 

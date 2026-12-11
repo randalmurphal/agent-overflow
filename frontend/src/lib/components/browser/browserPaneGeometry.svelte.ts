@@ -4,7 +4,7 @@ import { promotedLayerClip, promotedLayerFrame } from '../../utils/panePromotion
 import { rgbChannels, toConcreteColor } from '../../utils/cssColorProbe';
 import { getPaneLayoutItems } from '../../stores/paneLayout.svelte';
 import { getCompactScreen, isCompactLayout } from '../../stores/layoutMode.svelte';
-import { getSidebarShownWidth, isSidebarCollapsed } from '../../stores/sidebarLayout.svelte';
+import { getSidebarShownWidth, sidebarPresentation } from '../../stores/sidebarLayout.svelte';
 import { getAppliedTheme } from '../../theme/themeApply.svelte';
 import { createLifetime, type Lifetime } from '../../utils/lifetime';
 
@@ -220,7 +220,7 @@ export function createBrowserPaneGeometry(options: BrowserPaneGeometryOptions): 
   $effect(() => {
     for (const item of getPaneLayoutItems()) void item.widthPx;
     void getSidebarShownWidth();
-    void isSidebarCollapsed();
+    void sidebarPresentation();
     scheduleRect();
   });
 

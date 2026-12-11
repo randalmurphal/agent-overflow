@@ -82,8 +82,8 @@ import {
   stepSidebarCursor,
 } from './sidebarCursor.svelte';
 import {
-  isSidebarCollapsed,
-  setSidebarCollapsed,
+  revealSidebar,
+  sidebarPresentation,
   toggleSidebarCollapsed,
 } from './sidebarLayout.svelte';
 import {
@@ -193,11 +193,11 @@ function openWorkspaceReview(pane: ThreadPane): void {
  * so both need the expand to have flushed.
  */
 function withSidebarVisible(run: () => void): void {
-  if (!isSidebarCollapsed()) {
+  if (sidebarPresentation() !== 'rail') {
     run();
     return;
   }
-  setSidebarCollapsed(false);
+  revealSidebar();
   void tick().then(run);
 }
 
@@ -1241,7 +1241,7 @@ export function makeCommandContext(pane: ThreadPane | null, extra: Partial<Comma
     // the user left it for when the sidebar comes back, while making
     // the activate chords inert — they would otherwise open a thread
     // chosen by a selection nobody can see.
-    sidebarCursorActive: getSidebarCursorThreadId() !== null && !isSidebarCollapsed(),
+    sidebarCursorActive: getSidebarCursorThreadId() !== null && sidebarPresentation() !== 'rail',
     jumpModifierHeld: isJumpModifierHeld(),
     anyPickerOpen: false,
     // The settings overlay and the tool panes scope their chords off these.

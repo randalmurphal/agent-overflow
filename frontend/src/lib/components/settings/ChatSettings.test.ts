@@ -7,7 +7,7 @@ import { getSettings } from '../../stores/settings.svelte';
 import {
   CUSTOM_MIN_PANE_WIDTH_MIN_PX,
   getMinPaneWidth,
-  isCustomMinPaneWidthActive,
+  getPaneDensityMode,
 } from '../../stores/paneDensity.svelte';
 import type { Settings } from '../../types/settings';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -72,13 +72,13 @@ describe('<ChatSettings> — Pane density', () => {
     expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
-  it('activates custom min-width in frontend storage, clamps invalid input, and exits cleanly back to a preset', async () => {
+  it('activates custom min-width as a client preference, clamps invalid input, and exits cleanly back to a preset', async () => {
     const { getByTestId, queryByTestId } = render(ChatSettings);
     expect(queryByTestId('pane-density-custom-width')).toBeNull();
 
     const customRadio = getByTestId('pane-density-option-custom').querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(customRadio);
-    expect(isCustomMinPaneWidthActive()).toBe(true);
+    expect(getPaneDensityMode()).toBe('custom');
     expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
     expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
 
@@ -95,7 +95,7 @@ describe('<ChatSettings> — Pane density', () => {
 
     const compactRadio = getByTestId('pane-density-option-compact').querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(compactRadio);
-    expect(isCustomMinPaneWidthActive()).toBe(false);
+    expect(getPaneDensityMode()).toBe('compact');
     expect(getMinPaneWidth()).toBe(560);
   });
 });

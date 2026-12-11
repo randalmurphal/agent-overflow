@@ -1,5 +1,5 @@
-import { getSettings, updateSetting } from './settings.svelte';
-import { onFrontendValueChanged, readFrontendValue, writeFrontendValue } from './frontendStorage';
+import { getSettings, updateSetting, updateSettingsPatch } from './settings.svelte';
+import { onFrontendValueChanged, readFrontendValue, removeFrontendValue } from './frontendStorage';
 import {
   CUSTOM_MIN_PANE_WIDTH_MAX_PX,
   CUSTOM_MIN_PANE_WIDTH_MIN_PX,
@@ -18,35 +18,19 @@ export {
   PANE_DENSITY_MIN_WIDTHS,
 };
 
+// Pane density and its custom width are client preferences
+// (`paneDensity`, `paneDensityCustomPx`), so they survive a native
+// relaunch with the rest of them.
 const DEFAULT_PANE_DENSITY: PaneDensityMode = 'compact';
-const CUSTOM_STORAGE_KEY = 'pane-density-custom';
 const PREFERENCES_STORAGE_KEY = 'preferences';
-
-interface CustomPaneWidthPreference {
-  readonly active: boolean;
-  readonly widthPx: number;
-}
-
-const DEFAULT_CUSTOM: CustomPaneWidthPreference = {
-  active: false,
-  widthPx: DEFAULT_CUSTOM_MIN_PANE_WIDTH_PX,
-};
-
-function readCustomPreference(): CustomPaneWidthPreference {
-  const raw = readFrontendValue(CUSTOM_STORAGE_KEY);
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return DEFAULT_CUSTOM;
-  const record = raw as Record<string, unknown>;
-  const active = record.active === true;
-  const widthPx = typeof record.widthPx === 'number'
-    ? clampCustomMinPaneWidth(record.widthPx)
-    : DEFAULT_CUSTOM_MIN_PANE_WIDTH_PX;
-  return { active, widthPx };
-}
+// The custom width once lived in its own localStorage record, which a
+// native relaunch (a new webview origin) loses.
+//ao:compat-expire v0.1.2
+const LEGACY_CUSTOM_STORAGE_KEY = 'pane-density-custom';
 
 type MinPaneWidthListener = (prev: number, next: number) => void;
 
 const store = createStore();
-const custom = store.raw<CustomPaneWidthPreference>(readCustomPreference);
 const lastMin = store.value(() => getMinPaneWidth());
 const listeners = store.registry(new Set<MinPaneWidthListener>());
 
@@ -57,19 +41,34 @@ function syncMinPaneWidth(prev = lastMin.current): void {
   for (const listener of listeners) listener(prev, next);
 }
 
-function saveCustom(next: CustomPaneWidthPreference): void {
-  custom.current = next;
-  writeFrontendValue(CUSTOM_STORAGE_KEY, next);
+/**
+ * Moves a legacy custom width into the client preferences once: the width
+ * always, and the mode when the legacy record had it active. The record
+ * is removed after, so a later choice is never overwritten by it.
+ */
+//ao:compat-expire v0.1.2
+function adoptLegacyCustomWidth(): void {
+  const raw = readFrontendValue(LEGACY_CUSTOM_STORAGE_KEY);
+  if (raw === null) return;
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const record = raw as Record<string, unknown>;
+    if (typeof record.widthPx === 'number') {
+      void updateSettingsPatch({
+        paneDensityCustomPx: clampCustomMinPaneWidth(record.widthPx),
+        ...(record.active === true ? { paneDensity: 'custom' as const } : {}),
+      });
+    }
+  }
+  removeFrontendValue(LEGACY_CUSTOM_STORAGE_KEY);
 }
 
 const wiring = store.wiring((life) => {
+  if (typeof window === 'undefined') {
+    lastMin.current = getMinPaneWidth();
+    return;
+  }
+  adoptLegacyCustomWidth();
   lastMin.current = getMinPaneWidth();
-  if (typeof window === 'undefined') return;
-  life.add(onFrontendValueChanged(CUSTOM_STORAGE_KEY, () => {
-    const prev = getMinPaneWidth();
-    custom.current = readCustomPreference();
-    syncMinPaneWidth(prev);
-  }));
   life.add(onFrontendValueChanged(PREFERENCES_STORAGE_KEY, () => {
     syncMinPaneWidth();
   }));
@@ -91,45 +90,32 @@ export function getPaneDensityMode(): PaneDensityMode {
   // persisted value would otherwise flow through as an undefined min width
   // ("min-width:undefinedpx", silently dropped) instead of falling back.
   const mode = getSettings().paneDensity;
-  return mode != null && mode in PANE_DENSITY_MIN_WIDTHS ? mode : DEFAULT_PANE_DENSITY;
-}
-
-export function isCustomMinPaneWidthActive(): boolean {
-  return custom.current.active;
+  return mode === 'custom' || (mode != null && mode in PANE_DENSITY_MIN_WIDTHS) ? mode : DEFAULT_PANE_DENSITY;
 }
 
 export function getCustomMinPaneWidth(): number {
-  return custom.current.widthPx;
+  return clampCustomMinPaneWidth(getSettings().paneDensityCustomPx);
 }
 
 export function getMinPaneWidth(): number {
-  return custom.current.active
-    ? custom.current.widthPx
-    : PANE_DENSITY_MIN_WIDTHS[getPaneDensityMode()];
+  const mode = getPaneDensityMode();
+  return mode === 'custom' ? getCustomMinPaneWidth() : PANE_DENSITY_MIN_WIDTHS[mode];
 }
 
 export async function setPaneDensityMode(mode: PaneDensityMode): Promise<void> {
+  if (mode === getPaneDensityMode()) return;
   const prev = getMinPaneWidth();
-  if (custom.current.active) {
-    saveCustom({ active: false, widthPx: custom.current.widthPx });
-  }
-  if (mode !== getPaneDensityMode()) {
-    await updateSetting('paneDensity', mode);
-  }
+  const write = updateSetting('paneDensity', mode);
   syncMinPaneWidth(prev);
+  await write;
 }
 
-export function setCustomMinPaneWidthActive(active: boolean): void {
-  if (custom.current.active === active) return;
-  const prev = getMinPaneWidth();
-  saveCustom({ active, widthPx: custom.current.widthPx });
-  syncMinPaneWidth(prev);
-}
-
-export function setCustomMinPaneWidth(widthPx: number): void {
+/** Sets the custom width and selects it. */
+export async function setCustomMinPaneWidth(widthPx: number): Promise<void> {
   const clamped = clampCustomMinPaneWidth(widthPx);
-  if (custom.current.active && custom.current.widthPx === clamped) return;
+  if (getPaneDensityMode() === 'custom' && getCustomMinPaneWidth() === clamped) return;
   const prev = getMinPaneWidth();
-  saveCustom({ active: true, widthPx: clamped });
+  const write = updateSettingsPatch({ paneDensity: 'custom', paneDensityCustomPx: clamped });
   syncMinPaneWidth(prev);
+  await write;
 }

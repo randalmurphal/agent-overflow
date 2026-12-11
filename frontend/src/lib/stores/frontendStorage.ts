@@ -4,7 +4,7 @@
 import { addErrorToast } from './toast.svelte';
 import { createStore, type Cell } from '../utils/store.svelte';
 import { createLifetime } from '../utils/lifetime';
-import { readStorageValue } from '../utils/webStorage';
+import { readStorageValue, removeStorageValue } from '../utils/webStorage';
 
 const PREFIX = 'agent-overflow:frontend:';
 const store = createStore();
@@ -42,6 +42,11 @@ export function readFrontendValue(key: string): unknown {
 export function writeFrontendValue(key: string, value: unknown): boolean {
   return saveReported(failureShown, 'This device could not save its preferences. Changes may be lost when the app closes.',
     (storage) => storage.setItem(PREFIX + key, JSON.stringify(value)));
+}
+
+/** Answers whether the key is gone; refused storage answers false. */
+export function removeFrontendValue(key: string): boolean {
+  return removeStorageValue(PREFIX + key);
 }
 
 /** Other windows of this frontend share preferences through the browser. */

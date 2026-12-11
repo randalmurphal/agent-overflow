@@ -11,6 +11,11 @@ import {
   ACTIVITY_RUN_WINDOW_ROWS_MIN,
 } from './activityRunWindow';
 import {
+  CUSTOM_MIN_PANE_WIDTH_MAX_PX,
+  CUSTOM_MIN_PANE_WIDTH_MIN_PX,
+  DEFAULT_CUSTOM_MIN_PANE_WIDTH_PX,
+} from './paneWidths';
+import {
   CHAT_WIDTH_CUSTOM_MAX_PX,
   CHAT_WIDTH_CUSTOM_MIN_PX,
   DEFAULT_CHAT_WIDTH_CUSTOM_PX,
@@ -43,6 +48,7 @@ export const CLIENT_PREFERENCE_DEFAULTS = {
   streamingEnabled: true,
   lowPowerMode: false,
   paneDensity: 'compact',
+  paneDensityCustomPx: DEFAULT_CUSTOM_MIN_PANE_WIDTH_PX,
   chatWidth: 'standard',
   chatWidthCustomPx: DEFAULT_CHAT_WIDTH_CUSTOM_PX,
   activityRunLiveDefault: 'expanded',
@@ -84,6 +90,7 @@ export const CLIENT_PREFERENCE_KEYS = [
   'lowPowerMode',
   'monoFont',
   'paneDensity',
+  'paneDensityCustomPx',
   'projectSortMode',
   'sansFont',
   'spinnerAnimationsEnabled',
@@ -108,7 +115,7 @@ export const CLIENT_PREFERENCE_OPTIONS: Partial<Record<keyof ClientPreferences, 
   sansFont: ['geist', 'hack-nerd', 'system'],
   monoFont: ['geist', 'hack-nerd', 'system'],
   defaultThreadEnvMode: ['local', 'worktree'],
-  paneDensity: ['comfortable', 'compact', 'spacious'],
+  paneDensity: ['comfortable', 'compact', 'spacious', 'custom'],
   chatWidth: ['narrow', 'standard', 'wide', 'full', 'custom'],
   composerMeterStyle: ['rings', 'bars'],
   composerMeterLabel: ['window', 'percent', 'icon-percent'],
@@ -121,6 +128,7 @@ export const CLIENT_PREFERENCE_RANGES: Partial<Record<keyof ClientPreferences, r
   fontSize: [MIN_FONT_SIZE, MAX_FONT_SIZE],
   activityRunWindowRows: [ACTIVITY_RUN_WINDOW_ROWS_MIN, ACTIVITY_RUN_WINDOW_ROWS_MAX],
   chatWidthCustomPx: [CHAT_WIDTH_CUSTOM_MIN_PX, CHAT_WIDTH_CUSTOM_MAX_PX],
+  paneDensityCustomPx: [CUSTOM_MIN_PANE_WIDTH_MIN_PX, CUSTOM_MIN_PANE_WIDTH_MAX_PX],
 };
 
 function hasControlChar(value: string): boolean {
