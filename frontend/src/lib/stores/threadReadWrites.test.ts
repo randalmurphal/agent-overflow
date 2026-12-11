@@ -97,7 +97,7 @@ describe('threadReadWrites', () => {
       duringRpc = pendingLocalReadMarker('thread-1');
     });
 
-    await markThreadRead('thread-1', 1_234);
+    await markThreadRead('thread-1', 1_234, 1_234);
 
     expect(duringRpc).toEqual({ held: true, lastReadAt: 1_234 });
     expect(pendingLocalReadMarker('thread-1').held).toBe(false);
@@ -111,7 +111,7 @@ describe('threadReadWrites', () => {
     noteThread('t-moved', 'home', 1);
     let settle!: () => void;
     setBindingMock('MarkThreadReadShown', () => new Promise<void>((resolve) => { settle = resolve; }));
-    const read = markThreadRead('t-moved', 1_234);
+    const read = markThreadRead('t-moved', 1_234, 1_234);
     expect(pendingLocalReadMarker('t-moved')).toEqual({ held: true, lastReadAt: 1_234 });
 
     noteThread('t-moved', 'laptop', 2);
@@ -130,7 +130,7 @@ describe('threadReadWrites', () => {
       throw new Error('offline');
     });
 
-    await expect(markThreadRead('thread-1', 1_234)).resolves.toBeUndefined();
+    await expect(markThreadRead('thread-1', 1_234, 1_234)).resolves.toBeUndefined();
     expect(pendingLocalReadMarker('thread-1').held).toBe(false);
   });
   it('splits Mark All Read into calls the backend takes, and keeps the rows of a call that worked when another fails', async () => {

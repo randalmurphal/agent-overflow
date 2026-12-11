@@ -192,10 +192,14 @@
   let lastReadPersistStartedAt = 0;
   let readPersistInFlight = false;
   let queuedReadThreadId: string | null = null;
-  // The read stamp travels with its thread id through the debounce: the
-  // store claims the marker at that value while the RPC is in flight, so
-  // a queued persist that lost its value would claim the wrong one.
+  // A read travels with its thread id through the debounce as two values:
+  // the local marker, which the store claims while the RPC is in flight,
+  // and the target the screen showed, which the computer stamps through.
+  // The marker can be ahead of the target (a forced read keeps a newer
+  // marker), and a claim at the target would let a row arriving mid-call
+  // merge the marker down.
   let queuedReadAt = 0;
+  let queuedShownAt = 0;
   // Owns the queued read-persist timer; disposed in onDestroy.
   const readPersistLife = createLifetime();
   let queuedReadTimer: (() => void) | null = null;
@@ -209,7 +213,7 @@
     void draft.setThread(current);
   });
 
-  function startPersistThreadRead(threadId: string, readAt: number): void {
+  function startPersistThreadRead(threadId: string, readAt: number, shownAt: number): void {
     lastReadPersistStartedAt = Date.now();
     readPersistInFlight = true;
     // markThreadRead, not the raw RPC: the store holds a claim on this
@@ -217,11 +221,11 @@
     // is what stops a thread:updated row that another client's
     // mark-unread produced from winning against a stamp the backend has
     // not been told about yet.
-    void markThreadRead(threadId, readAt)
+    void markThreadRead(threadId, readAt, shownAt)
       .finally(() => {
         readPersistInFlight = false;
         if (queuedReadThreadId && queuedReadTimer === null) {
-          schedulePersistThreadRead(queuedReadThreadId, queuedReadAt);
+          schedulePersistThreadRead(queuedReadThreadId, queuedReadAt, queuedShownAt);
         }
       });
   }
@@ -230,14 +234,13 @@
     queuedReadTimer = null;
     if (readPersistInFlight) return;
     const threadId = queuedReadThreadId;
-    const readAt = queuedReadAt;
     queuedReadThreadId = null;
     if (threadId) {
-      startPersistThreadRead(threadId, readAt);
+      startPersistThreadRead(threadId, queuedReadAt, queuedShownAt);
     }
   }
 
-  function schedulePersistThreadRead(threadId: string, readAt: number): void {
+  function schedulePersistThreadRead(threadId: string, readAt: number, shownAt: number): void {
     // MarkThreadRead rides `threads:operate` — the read stamp is a write
     // on the thread row. Reading a thread is the most ordinary thing a
     // view-only device does, so a session without that grant would issue
@@ -251,12 +254,13 @@
       && queuedReadThreadId === null
       && elapsed >= READ_PERSIST_DEBOUNCE_MS;
     if (canPersistNow) {
-      startPersistThreadRead(threadId, readAt);
+      startPersistThreadRead(threadId, readAt, shownAt);
       return;
     }
 
     queuedReadThreadId = threadId;
     queuedReadAt = readAt;
+    queuedShownAt = shownAt;
     queuedReadTimer?.();
     const delay = Math.max(READ_PERSIST_DEBOUNCE_MS - elapsed, 0);
     queuedReadTimer = readPersistLife.timeout(flushQueuedThreadRead, delay);
@@ -338,7 +342,7 @@
       // nothing to read yet gets its baseline from its computer, so the
       // first news after the person looked shows as unread. Nothing local
       // changes.
-      if (thread.lastReadAt === undefined) schedulePersistThreadRead(pane.threadId, 0);
+      if (thread.lastReadAt === undefined) schedulePersistThreadRead(pane.threadId, 0, 0);
       return;
     }
     if (!forceReadNow && thread.lastReadAt !== undefined && thread.lastReadAt >= readTarget) {
@@ -361,7 +365,7 @@
       // dot correctly clears.
       pane.replaceThread({ ...thread, ...readPatch });
     });
-    schedulePersistThreadRead(pane.threadId, readTarget);
+    schedulePersistThreadRead(pane.threadId, readAt, readTarget);
   });
 
   // Error and Interrupted pills are attention state, like Completed. Once
@@ -477,9 +481,8 @@
     readPersistLife.dispose();
     if (queuedReadThreadId && !readPersistInFlight) {
       const threadId = queuedReadThreadId;
-      const readAt = queuedReadAt;
       queuedReadThreadId = null;
-      startPersistThreadRead(threadId, readAt);
+      startPersistThreadRead(threadId, queuedReadAt, queuedShownAt);
     }
   });
 </script>

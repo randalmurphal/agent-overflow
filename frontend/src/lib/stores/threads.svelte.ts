@@ -390,10 +390,12 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
 }
 
 /**
- * Persist the read stamp this client just applied locally, at `shownAt`:
- * the read target the screen showed, which the thread's computer stamps
- * through and no further (MarkThreadReadShown), so a write that runs late
- * never reads news the person did not see.
+ * Persist the read this client just applied locally. `lastReadAt` is the
+ * local marker it patched, which the claim holds; `shownAt` is the newest
+ * time the pane held, which the thread's computer stamps through and no
+ * further (MarkThreadReadShown). The two differ when a forced read keeps a
+ * marker ahead of its target: a claim at the target would merge a row that
+ * arrives mid-call down to it.
  *
  * The RPC and the claim are one call because they have to be: the claim
  * is what tells `mergeThreadRowWithLocal` that a row arriving mid-flight
@@ -405,11 +407,11 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * that lingers, not something to interrupt anyone over — so the caller
  * gets the promise and the rejection is logged here.
  */
-export function markThreadRead(id: string, shownAt: number): Promise<void> {
-  // A shown target of 0 is a never-tracked thread's baseline, which patches
+export function markThreadRead(id: string, lastReadAt: number, shownAt: number): Promise<void> {
+  // A marker of 0 is a never-tracked thread's baseline, which patches
   // nothing locally, so there is no local write for a claim to protect.
-  const write = shownAt > 0
-    ? withLocalReadMarker(id, shownAt, () => MarkThreadReadShown(id, shownAt))
+  const write = lastReadAt > 0
+    ? withLocalReadMarker(id, lastReadAt, () => MarkThreadReadShown(id, shownAt))
     : MarkThreadReadShown(id, shownAt);
   return write
     .catch((err) => {

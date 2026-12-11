@@ -21,6 +21,7 @@ import { createThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { getThreads } from '../../stores/threads.svelte';
 import { pendingLocalReadMarker } from '../../stores/threadReadWrites';
+import { syncThreadRow } from '../../stores/eventsThreadRows';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
   getThreadStatus,
@@ -1020,6 +1021,29 @@ describe('<ChatView>', () => {
     expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
     expect(pane.thread?.lastReadAt).toBe(1_500);
     expect(pane.thread?.hasFailedTurn).toBe(false);
+  });
+
+  // The claim holds the marker the pane kept, not the target it sent: a
+  // full row arriving mid-call with an older marker must not merge the
+  // marker down to the target and bring back a flag the person saw.
+  it('holds the kept marker, not the forced read\'s older target, against a row arriving mid-call', async () => {
+    const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_500, hasFailedTurn: true };
+    setBindingMock('ListThreads', async () => [thread]);
+    await loadSidebarCatalogs();
+    const pane = await buildPane(thread);
+    let settle!: () => void;
+    const markRead = setBindingMock('MarkThreadReadShown', () => new Promise<void>((resolve) => { settle = resolve; }));
+    render(ChatView, { props: { pane } });
+    await tick();
+
+    expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_000);
+    expect(pendingLocalReadMarker('thread-1')).toEqual({ held: true, lastReadAt: 1_500 });
+    const row = getThreads().find((t) => t.id === 'thread-1')!;
+    syncThreadRow({ ...row, lastReadAt: 1_000, updatedAt: 1_300, attention: { kind: 'decision', reason: 'r', at: 1_300 } });
+    const merged = getThreads().find((t) => t.id === 'thread-1')!;
+    expect(merged.lastReadAt).toBe(1_500);
+    expect(pendingAttention(merged)).toBeNull();
+    settle();
   });
 
   it('reads an attention flag raised after the last read when the thread is opened', async () => {
