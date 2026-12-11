@@ -328,121 +328,172 @@ func TestHandleTurnStart_PendingSendTurnIndex_MultiEntryFIFO_HeadWins(t *testing
 // multi-echo settle (R2): when Claude drains TWO queued messages in the
 // same wire round, the round's single `result` will settle only the last
 // open turn; the first queued turn would stay open forever. The second
-// echo must settle its predecessor: streaming rows complete, turns row
-// closed at the successor's start with stop_reason end_turn, and no
-// provider:turn_completed emission (the successor's turn_started replaces
-// the round snapshot in place).
+// echo settles its predecessor with a store-only subset of a turn end:
+// streaming rows complete and the turns row closes at the successor's
+// start with stop_reason end_turn and no message id, usage or error.
+// Nothing is announced or charged, a running foreground tool stays for its
+// own result, and a queued message stays queued; the successor's
+// turn_started, with a fresh round id, replaces the round snapshot in
+// place. After a soft close the predecessor is no longer open: the echo
+// settles nothing and the row keeps what the soft close wrote.
 func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
-	router, st, emissions := newTestRouter(t)
-	createTestThread(t, st, "t1")
+	softAt := time.Now().Add(time.Second)
+	// A running tool holds any queue flush, so each settle case holds one
+	// of them.
+	for _, tc := range []struct {
+		name                            string
+		queued, runningTool, softClosed bool
+	}{
+		{name: "a queued message", queued: true},
+		{name: "a running foreground tool", runningTool: true},
+		{name: "after a soft close", softClosed: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			router, st, emissions := newTestRouter(t)
+			createTestThread(t, st, "t1")
+			rec := &recordingDispatcher{}
+			router.SetFlushDispatcher(rec.dispatch)
 
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("turn 0 start: %v", err)
-	}
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
+				Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("turn 0 start: %v", err)
+			}
 
-	// Turn 0 is still running. First queued message consumed mid-loop.
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
-		ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "first queued",
-	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
+			// Turn 0 is still running. First queued message consumed mid-loop.
+			router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
+				ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
+				Kind: "user_text", Role: "user", Status: "completed", Summary: "first queued",
+			}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
 
-	emissions.reset()
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "first queued",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-		Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("first echo: %v", err)
-	}
-	// Its response starts streaming and is still mid-flight when the CLI
-	// drains the next queued message: no settle, no wire result.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTextDelta, ThreadID: "t1",
-		Content: "response to first", Timestamp: time.Now(),
-	}); err != nil {
-		t.Fatalf("first response text: %v", err)
-	}
+			emissions.reset()
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventUserText, ThreadID: "t1", Content: "first queued",
+				Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
+				Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("first echo: %v", err)
+			}
+			if started := startedTurnIndexes(emissions); len(started) != 1 || started[0] != 1 {
+				t.Fatalf("turn_started indexes at the first echo = %v, want [1]", started)
+			}
+			roundOne := router.openRoundID("t1")
+			// Its response starts streaming and is still mid-flight when the
+			// CLI drains the next queued message: no wire result.
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventTextDelta, ThreadID: "t1",
+				Content: "response to first", Timestamp: time.Now(),
+			}); err != nil {
+				t.Fatalf("first response text: %v", err)
+			}
+			switch {
+			case tc.queued:
+				router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next question"))
+			case tc.runningTool:
+				handleEvents(t, router, makeToolStartEvent("t1", "tool-fg"))
+			case tc.softClosed:
+				handleEvents(t, router, softCloseEvent("msg_soft", softAt))
+			}
 
-	// Second queued message consumed in the same round.
-	router.RegisterPendingFlushSendWithExpectation("t1", "queue:q2", store.Item{
-		ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
-		Kind: "user_text", Role: "user", Status: "completed", Summary: "second queued",
-	}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
+			// Second queued message consumed in the same round.
+			router.RegisterPendingFlushSendWithExpectation("t1", "queue:q2", store.Item{
+				ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
+				Kind: "user_text", Role: "user", Status: "completed", Summary: "second queued",
+			}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
 
-	echo2At := time.Now().Add(3 * time.Second)
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventUserText, ThreadID: "t1", Content: "second queued",
-		Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-2"}`),
-		Timestamp: echo2At,
-	}); err != nil {
-		t.Fatalf("second echo: %v", err)
-	}
-	router.WaitForPendingSettles()
+			emissions.reset()
+			echo2At := time.Now().Add(3 * time.Second)
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventUserText, ThreadID: "t1", Content: "second queued",
+				Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-2"}`),
+				Timestamp: echo2At,
+			}); err != nil {
+				t.Fatalf("second echo: %v", err)
+			}
+			router.WaitForPendingSettles()
 
-	if openTurn, ok := router.openTurnIndex("t1"); !ok || openTurn != 2 {
-		t.Fatalf("openTurnIndex = %d ok=%v, want 2", openTurn, ok)
-	}
-	// Predecessor turn 1: settled at the second echo's timestamp.
-	turn1, found, err := st.GetTurn("t1:1")
-	if err != nil || !found {
-		t.Fatalf("turns row t1:1: found=%v err=%v", found, err)
-	}
-	if turn1.CompletedAt == nil || *turn1.CompletedAt != echo2At.UnixMilli() {
-		t.Fatalf("turn 1 completed_at = %v, want second echo time %d", turn1.CompletedAt, echo2At.UnixMilli())
-	}
-	if turn1.StopReason != "end_turn" {
-		t.Errorf("turn 1 stop_reason = %q, want end_turn", turn1.StopReason)
-	}
-	// Its still-streaming response row settled as completed.
-	text1, found, err := st.GetThreadItem("t1", "text:1:0")
-	if err != nil || !found {
-		t.Fatalf("text:1:0: found=%v err=%v", found, err)
-	}
-	if text1.Status != "completed" {
-		t.Errorf("text:1:0 status = %q, want completed (predecessor settle must close streaming rows)", text1.Status)
-	}
-	// Turn 2 is open, not settled.
-	turn2, found, err := st.GetTurn("t1:2")
-	if err != nil || !found {
-		t.Fatalf("turns row t1:2: found=%v err=%v", found, err)
-	}
-	if turn2.CompletedAt != nil {
-		t.Errorf("turn 2 completed_at set at open")
-	}
+			if openTurn, ok := router.openTurnIndex("t1"); !ok || openTurn != 2 {
+				t.Fatalf("openTurnIndex = %d ok=%v, want 2", openTurn, ok)
+			}
+			turn1, found, err := st.GetTurn("t1:1")
+			if err != nil || !found {
+				t.Fatalf("turns row t1:1: found=%v err=%v", found, err)
+			}
+			if tc.softClosed {
+				if completedAt(turn1) != softAt.UnixMilli() || turn1.StopReason != "end_turn" || turn1.AssistantMessageID != "msg_soft" {
+					t.Fatalf("turn 1 = completed_at %d stop %q amid %q, want the soft close's %d end_turn msg_soft",
+						completedAt(turn1), turn1.StopReason, turn1.AssistantMessageID, softAt.UnixMilli())
+				}
+			} else {
+				// Predecessor turn 1: settled at the second echo's timestamp,
+				// with nothing a wire result carries.
+				if completedAt(turn1) != echo2At.UnixMilli() || turn1.StopReason != "end_turn" {
+					t.Fatalf("turn 1 = completed_at %d stop %q, want second echo time %d end_turn", completedAt(turn1), turn1.StopReason, echo2At.UnixMilli())
+				}
+				if turn1.AssistantMessageID != "" || turn1.TokenUsageJSON != "" || turn1.ErrorMessage != "" {
+					t.Fatalf("turn 1 = amid %q usage %q error %q, want all empty", turn1.AssistantMessageID, turn1.TokenUsageJSON, turn1.ErrorMessage)
+				}
+			}
+			if buckets, err := st.QueryUsage(store.UsageQuery{}); err != nil || len(buckets) != 0 {
+				t.Fatalf("usage ledger = %+v (%v), want no rows", buckets, err)
+			}
+			// Its response row settled as completed.
+			text1, found, err := st.GetThreadItem("t1", "text:1:0")
+			if err != nil || !found || text1.Status != statusCompleted {
+				t.Fatalf("text:1:0 = (%+v, %v, %v), want completed", text1, found, err)
+			}
+			if tc.runningTool {
+				if tool, found, err := st.GetThreadItem("t1", "tool-fg"); err != nil || !found || tool.Status != statusRunning {
+					t.Fatalf("turn 1 tool = (%+v, %v, %v), want still running", tool, found, err)
+				}
+			}
+			if calls := rec.snapshot(); tc.queued && (len(calls) != 0 || !router.HasQueuedFlushItems("t1")) {
+				t.Fatalf("dispatcher calls = %+v, want the queue kept", calls)
+			}
+			// Turn 2 is open, not settled.
+			turn2, found, err := st.GetTurn("t1:2")
+			if err != nil || !found {
+				t.Fatalf("turns row t1:2: found=%v err=%v", found, err)
+			}
+			if turn2.CompletedAt != nil {
+				t.Errorf("turn 2 completed_at set at open")
+			}
 
-	// Emissions: turn_started for 1 and 2, and NO turn_completed; the
-	// successor's turn_started replaces the round snapshot.
-	var startedIdx []int
-	completedCount := 0
-	for _, e := range emissions.snapshot() {
-		switch e.eventName {
-		case "provider:turn_started":
-			startedIdx = append(startedIdx, e.data.(TurnStartedEvent).TurnIndex)
-		case "provider:turn_completed":
-			completedCount++
-		}
-	}
-	if len(startedIdx) != 2 || startedIdx[0] != 1 || startedIdx[1] != 2 {
-		t.Fatalf("turn_started indexes = %v, want [1 2]", startedIdx)
-	}
-	if completedCount != 0 {
-		t.Fatalf("turn_completed emissions = %d, want 0 (predecessor settle is store-only)", completedCount)
-	}
+			// The successor's turn_started replaces the round snapshot; the
+			// predecessor settle announces nothing.
+			if completed := filterEmissions(emissions.snapshot(), "provider:turn_completed"); len(completed) != 0 {
+				t.Fatalf("turn_completed emissions = %d, want 0 (predecessor settle is store-only)", len(completed))
+			}
+			started := filterEmissions(emissions.snapshot(), "provider:turn_started")
+			if len(started) != 1 {
+				t.Fatalf("turn_started emissions = %d, want the successor's", len(started))
+			}
+			if next := started[0].data.(TurnStartedEvent); next.TurnIndex != 2 || next.TurnID == "" || next.TurnID == roundOne {
+				t.Fatalf("successor round = %+v, want turn 2 with a fresh round id (not %q)", next, roundOne)
+			}
 
-	// The round's single wire result settles the LAST turn.
-	if err := router.Handle(provider.ProviderEvent{
-		Kind: provider.EventTurnComplete, ThreadID: "t1",
-		TurnComplete: normalTurnCompleteMeta(), Timestamp: echo2At.Add(4 * time.Second),
-	}); err != nil {
-		t.Fatalf("round result: %v", err)
+			// The round's single wire result settles the LAST turn.
+			if err := router.Handle(provider.ProviderEvent{
+				Kind: provider.EventTurnComplete, ThreadID: "t1",
+				TurnComplete: normalTurnCompleteMeta(), Timestamp: echo2At.Add(4 * time.Second),
+			}); err != nil {
+				t.Fatalf("round result: %v", err)
+			}
+			settled, found, err := st.GetTurn("t1:2")
+			if err != nil || !found || settled.CompletedAt == nil {
+				t.Fatalf("turns row t1:2 not settled by the round result: found=%v completedAt=%v err=%v", found, settled.CompletedAt, err)
+			}
+		})
 	}
-	settled, found, err := st.GetTurn("t1:2")
-	if err != nil || !found || settled.CompletedAt == nil {
-		t.Fatalf("turns row t1:2 not settled by the round result: found=%v completedAt=%v err=%v", found, settled.CompletedAt, err)
+}
+
+func startedTurnIndexes(emissions *emissionLog) []int {
+	var out []int
+	for _, e := range filterEmissions(emissions.snapshot(), "provider:turn_started") {
+		out = append(out, e.data.(TurnStartedEvent).TurnIndex)
 	}
+	return out
 }
 
 // TestOpenQueuedEchoTurn_RefusesBackwardAndSettledIndexes pins the

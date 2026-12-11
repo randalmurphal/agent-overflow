@@ -544,6 +544,81 @@ func TestExitWorktreeKeepIsNotAPendingRemoval(t *testing.T) {
 	}
 }
 
+// A pending ExitWorktree that a sweep left its thread to is settled by the
+// turn's end, whether it succeeded, failed or closed softly, and by the
+// session's "disconnected"; each settlement sweeps the project again, which
+// reattaches the thread. A session's "error" status settles nothing. Once
+// settled, a later turn end finds no call and sweeps nothing.
+func TestATurnEndSettlesAPendingExitWorktreeAndSweepsOnce(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		frames  func(t *testing.T, threadID string) []provider.ProviderEvent
+		settles bool
+	}{
+		{"claude result", func(t *testing.T, threadID string) []provider.ProviderEvent {
+			return claudeWireFrames(t, threadID, mockClaudeResultLine)
+		}, true},
+		{"claude error result", func(t *testing.T, threadID string) []provider.ProviderEvent {
+			return claudeWireFrames(t, threadID, claudeErrorResultLine)
+		}, true},
+		{"claude soft close", func(t *testing.T, threadID string) []provider.ProviderEvent {
+			return claudeWireFrames(t, threadID, softCloseLine)
+		}, true},
+		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent { return sessionDisconnection }, true},
+		{"session error status", func(*testing.T, string) []provider.ProviderEvent { return sessionErrorStatus }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newWatchFixture(t)
+			worktree := f.worktree(t, "feature-exit-turn-end")
+			exiting := f.thread(t, "thread-exit-turn-end", worktree, "feature-exit-turn-end")
+			const token = "token-exit-turn-end"
+			f.app.sessionManager().put(exiting.ID, session{Provider: string(provider.Claude), Token: token})
+			f.app.stopSessionFn = func(string) error { return nil }
+			handle := startedSessionEventHandler(f.app, exiting.ID, token, string(provider.Claude))
+			send := func(frames []provider.ProviderEvent) {
+				for _, evt := range frames {
+					evt.ThreadID = exiting.ID
+					evt.Timestamp = time.Now()
+					handle(evt)
+				}
+				waitProviderEvents(t, f.app, exiting.ID)
+				f.app.configReconnectLoops.Wait()
+			}
+			send([]provider.ProviderEvent{exitWorktreeStart(exiting.ID, "toolu_exit_turn_end", "remove")})
+			testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
+			f.app.reconcileProjectWorktrees(f.repo, []string{worktree})
+			if row := f.row(t, exiting.ID); !samePath(row.WorkspacePath, worktree) {
+				t.Fatalf("exiting thread moved while its call was pending: %+v", row)
+			}
+
+			send(tc.frames(t, exiting.ID))
+			_, pending := f.app.pendingWorktreeExits.toolUseID(exiting.ID, token)
+			row := f.row(t, exiting.ID)
+			if !tc.settles {
+				if !pending || !samePath(row.WorkspacePath, worktree) {
+					t.Fatalf("pending = %v, row on %q; want the call still pending and the thread left on its worktree", pending, row.WorkspacePath)
+				}
+				return
+			}
+			if pending || !samePath(row.WorkspacePath, f.repo) {
+				t.Fatalf("pending = %v, row on %q; want the call settled and the thread swept to the project root", pending, row.WorkspacePath)
+			}
+
+			// A thread left on a removed worktree that no sweep has seen: a
+			// sweep would reattach it.
+			other := f.worktree(t, "feature-exit-turn-end-other")
+			bystander := f.thread(t, "thread-exit-turn-end-bystander", other, "feature-exit-turn-end-other")
+			testutil.RunGit(t, f.repo, "worktree", "remove", "--force", other)
+			send(claudeWireFrames(t, exiting.ID, mockClaudeResultLine))
+			if row := f.row(t, bystander.ID); !samePath(row.WorkspacePath, other) {
+				t.Fatalf("a turn end after the settlement swept the project again: bystander on %q", row.WorkspacePath)
+			}
+		})
+	}
+}
+
 // A removal that moves no thread never reads the project's branch: nothing
 // needs it.
 func TestReattachWithNothingToMoveSkipsTheBranchRead(t *testing.T) {

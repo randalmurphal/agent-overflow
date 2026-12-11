@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
 )
 
@@ -367,33 +368,48 @@ func TestAFireDoesNotClaimARowWhoseRunIsRegistered(t *testing.T) {
 	}
 }
 
-// A loop that came due while the app was closed fires once at boot, its
+// A loop overdue at startup fires once from the boot's unattended work, its
 // wake saying how many fires it stands in for: an hourly loop 150 minutes
-// overdue counts 3. The fire moves the loop past now, so the sweep that
-// follows does not fire it again.
-func TestALoopDueWhileTheAppWasClosedFiresOnceAtBoot(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	resumeFlushDispatch(f.app)
-	sent := f.mockClaudeRecording(t, "ok")
-	loop := registerTestWake(t, f.app, store.AgentWake{
-		ThreadID: f.caller.ID, Kind: store.AgentWakeLoop, Label: "board", Note: "check the board",
-		IntervalSeconds: 3600, NextAt: time.Now().Add(-150 * time.Minute).UnixMilli(),
+// overdue counts 3, which only the boot's recovery says happened while the
+// app was closed. The fire moves the loop past now, so a later pass does not
+// fire it again. Serial: bootOverAThread sets HOME.
+func TestALoopOverdueAtStartupFiresOnceFromTheBootsRecovery(t *testing.T) {
+	const loopID = "wake-overdue-loop"
+	a, threadID := bootOverAThread(t, func(st *store.Store, threadID string) {
+		if _, err := st.RegisterAgentWake(store.AgentWake{
+			ID: loopID, ThreadID: threadID, Kind: store.AgentWakeLoop, Label: "board", Note: "check the board",
+			IntervalSeconds: 3600, NextAt: time.Now().Add(-150 * time.Minute).UnixMilli(),
+		}); err != nil {
+			t.Fatalf("register loop: %v", err)
+		}
 	})
-	t.Cleanup(func() { f.app.stopAgentWakeRunsForThread(f.caller.ID) })
-
-	f.app.recoverAgentWakesAtBoot()
-	fired := agentWake(t, f.app, loop.ID)
-	if fired.Missed != 3 || fired.LastRunAt == 0 || fired.NextAt <= time.Now().UnixMilli() {
-		t.Fatalf("the loop after the boot = %+v; want it fired standing in for 3, next due after now", fired)
+	isWake := func(sendID string) bool {
+		id, _, ok := agentWakeFromSendID(sendID)
+		return ok && id == loopID
 	}
-	awaitSent(t, sent, func(text string) bool {
-		return strings.Contains(text, "check the board") && strings.Contains(text, "missed 3 while the app was closed")
-	})
-	awaitNoAgentWakeRun(t, f.app, loop.ID)
+	if row := agentWake(t, a, loopID); row.LastRunAt != 0 {
+		t.Fatalf("the loop fired before the unattended work ran: %+v", row)
+	}
 
-	f.app.fireDueAgentWakes(time.Now())
-	if row := agentWake(t, f.app, loop.ID); agentWakeRunning(f.app, loop.ID) || row.LastRunAt != fired.LastRunAt {
-		t.Fatalf("the sweep after the boot fired the loop again: %+v", row)
+	ActivateUnattendedWork(a, ServiceUpdateOutcome{})
+	waitfor.Until(t, "the loop's wake to be queued", func() bool { return len(queuedWakes(t, a, threadID, isWake)) > 0 })
+	awaitNoAgentWakeRun(t, a, loopID)
+	fired := agentWake(t, a, loopID)
+	if fired.Missed != 3 || fired.LastOutcome != agentWakeOutcomeDelivered || fired.NextAt <= time.Now().UnixMilli() {
+		t.Fatalf("the loop after the boot = %+v; want it delivered standing in for 3, next due after now", fired)
+	}
+	wakes := queuedWakes(t, a, threadID, isWake)
+	if len(wakes) != 1 || !strings.Contains(wakes[0].Message, "check the board") ||
+		!strings.Contains(wakes[0].Message, "missed 3 while the app was closed") {
+		t.Fatalf("queued wakes = %+v; want one, standing in for the 3 missed while the app was closed", wakes)
+	}
+
+	a.fireDueAgentWakes(time.Now())
+	awaitNoAgentWakeRun(t, a, loopID)
+	if row := agentWake(t, a, loopID); row.LastRunAt != fired.LastRunAt || row.LastOutcome != fired.LastOutcome || row.Missed != fired.Missed {
+		t.Fatalf("a later pass fired the loop again: %+v, was %+v", row, fired)
+	}
+	if wakes := queuedWakes(t, a, threadID, isWake); len(wakes) != 1 {
+		t.Fatalf("after a later pass the queued wakes = %+v, want still one", wakes)
 	}
 }

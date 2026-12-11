@@ -201,9 +201,12 @@ func TestTickUserTextDoesNotBumpThreadActivity(t *testing.T) {
 	}
 }
 
-// A queued wake the provider confirms is placed in the turn that took it
-// without becoming the thread's activity; a person's queued message placed
-// the same way is activity.
+// A queued wake the provider confirms is stamped with the echo's provider id
+// without becoming the thread's activity; a person's queued message or a
+// reminder's wake confirmed the same way is activity, stamped at the echo's
+// time in the thread row and in its activity patch. The row is persisted in
+// turn 3 with turn 4 reserved for the response; this checks the confirmation
+// stamp and the activity, not where the row is placed.
 func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -212,6 +215,7 @@ func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 	}{
 		{name: "a loop's wake", sendID: "agent-wake:w1:1"},
 		{name: "a person's message", sendID: "send-1", bumps: true},
+		{name: "a reminder's wake", sendID: "thread-wake:tok-1", bumps: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			router, st, emissions := newTestRouter(t)
@@ -231,10 +235,13 @@ func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 			}
 			router.RegisterPendingQuietFlushSendWithExpectation("t1", "queue:a", row, 4, now, PendingSendExpectation{ProviderItemID: "uuid-1"})
 			before := readThreadUpdatedAt(t, st, "t1")
+			// Later than anything stored, so a bump is told apart from the
+			// persist's own stamp.
+			echoAt := before + 5_000
 			emissions.reset()
 			if err := router.Handle(provider.ProviderEvent{
 				Kind: provider.EventUserText, ThreadID: "t1", Content: "queued",
-				Meta: json.RawMessage(`{"provider_item_id":"uuid-1"}`), Timestamp: time.Now(),
+				Meta: json.RawMessage(`{"provider_item_id":"uuid-1"}`), Timestamp: millis(echoAt),
 			}); err != nil {
 				t.Fatalf("echo: %v", err)
 			}
@@ -249,8 +256,11 @@ func TestAWakeConfirmedFromTheQueueDoesNotBumpThreadActivity(t *testing.T) {
 				}
 				return
 			}
-			if len(patches) != 1 || *patches[0].UpdatedAt != after || after < before {
-				t.Fatalf("activity patches = %+v, updated_at %d -> %d; want one patch naming the new updated_at", patches, before, after)
+			if after != echoAt {
+				t.Errorf("updated_at = %d, want the echo's %d (was %d)", after, echoAt, before)
+			}
+			if len(patches) != 1 || *patches[0].UpdatedAt != echoAt {
+				t.Errorf("activity patches = %+v, want one naming the echo's %d", patches, echoAt)
 			}
 		})
 	}

@@ -1,26 +1,23 @@
 package app
 
 // What the app runs when a provider turn ends, per kind of end: which frames
-// reach the turn observers, how many receipt settlement passes run, and which
-// turn ends retry an echo, drop a held read mark, converge a Claude peer
-// rename and settle a pending ExitWorktree. Every frame goes through the
-// session's own event handler, as production delivers it.
+// reach the turn observers, how many receipt settlement passes run and what
+// they settle, which turn ends retry an echo, and which drop a held read
+// mark. Every frame goes through the session's own event handler, as
+// production delivers it.
 
 import (
-	"context"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"agent-overflow/internal/procutil/procutiltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
+	"agent-overflow/internal/provider/codex"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadmode"
 )
@@ -43,23 +40,25 @@ func claudeWireFrames(t *testing.T, threadID string, lines ...string) []provider
 	return out
 }
 
-// codexTurnCompleted is Codex's turn/completed as its parser emits it: a
-// failed turn is an error and then the turn's completion, both marked fatal.
-func codexTurnCompleted(failed bool) []provider.ProviderEvent {
-	if !failed {
-		return []provider.ProviderEvent{{Kind: provider.EventTurnComplete, TurnID: "codex-turn", TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}}}
+// codexTurnCompleted is what the Codex parser emits for app-server's
+// turn/completed notification closing turnID with status.
+func codexTurnCompleted(t *testing.T, threadID, turnID, status string) []provider.ProviderEvent {
+	t.Helper()
+	turnError := "null"
+	if status == "failed" {
+		turnError = `{"message":"the model failed"}`
 	}
-	return []provider.ProviderEvent{
-		{Kind: provider.EventError, TurnID: "codex-turn", Content: "the model failed",
-			Failure: &provider.FailureMeta{Class: provider.FailureFatal, Boundary: provider.FailureBoundaryTurn}},
-		{Kind: provider.EventTurnComplete, TurnID: "codex-turn",
-			TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "error", ErrorMessage: "the model failed"},
-			Failure:      &provider.FailureMeta{Class: provider.FailureFatal}},
+	params := fmt.Sprintf(`{"threadId":"codex-thread-1","turn":{"id":%q,"items":[],"status":%q,"error":%s}}`, turnID, status, turnError)
+	events := codex.ClassifyNotification(threadID, "turn/completed", []byte(params))
+	if len(events) == 0 {
+		t.Fatalf("turn/completed %s classified to no frames", params)
 	}
+	return events
 }
 
 // sessionDeath is what a session's read loop emits when its process exits
-// without the host closing it.
+// without the host closing it. Tests hand these statuses to the handler
+// directly: they are inputs here, not a parser's output.
 func sessionDeath() []provider.ProviderEvent {
 	return []provider.ProviderEvent{
 		{Kind: provider.EventSessionStatus, Content: "error"},
@@ -68,61 +67,125 @@ func sessionDeath() []provider.ProviderEvent {
 }
 
 // turnEndKind is one way a provider turn or session ends, as the frames the
-// provider emits for it.
+// provider emits for it. turnID is the open turn a Codex completion closes;
+// Claude frames carry no turn id.
 type turnEndKind struct {
 	name     string
 	provider provider.ProviderKind
-	frames   func(t *testing.T, threadID string) []provider.ProviderEvent
+	frames   func(t *testing.T, threadID, turnID string) []provider.ProviderEvent
 }
 
 func claudeTurnEnd(name string, lines ...string) turnEndKind {
-	return turnEndKind{name: name, provider: provider.Claude, frames: func(t *testing.T, threadID string) []provider.ProviderEvent {
+	return turnEndKind{name: name, provider: provider.Claude, frames: func(t *testing.T, threadID, _ string) []provider.ProviderEvent {
 		return claudeWireFrames(t, threadID, lines...)
 	}}
 }
 
+func codexTurnEnd(name, status string) turnEndKind {
+	return turnEndKind{name: name, provider: provider.Codex, frames: func(t *testing.T, threadID, turnID string) []provider.ProviderEvent {
+		return codexTurnCompleted(t, threadID, turnID, status)
+	}}
+}
+
+func sessionDeathEnd(name string, kind provider.ProviderKind) turnEndKind {
+	return turnEndKind{name: name, provider: kind, frames: func(*testing.T, string, string) []provider.ProviderEvent { return sessionDeath() }}
+}
+
 var (
-	claudeResultEnd    = claudeTurnEnd("claude result", mockClaudeResultLine)
-	claudeErrorEnd     = claudeTurnEnd("claude error result", claudeErrorResultLine)
-	claudeSoftCloseEnd = claudeTurnEnd("claude soft close then result", softCloseLine, mockClaudeResultLine)
-	claudeDeathEnd     = turnEndKind{name: "claude session death", provider: provider.Claude, frames: func(*testing.T, string) []provider.ProviderEvent { return sessionDeath() }}
-	codexCompletedEnd  = turnEndKind{name: "codex completed turn", provider: provider.Codex, frames: func(*testing.T, string) []provider.ProviderEvent { return codexTurnCompleted(false) }}
-	codexFailedEnd     = turnEndKind{name: "codex failed turn", provider: provider.Codex, frames: func(*testing.T, string) []provider.ProviderEvent { return codexTurnCompleted(true) }}
-	codexDeathEnd      = turnEndKind{name: "codex session death", provider: provider.Codex, frames: func(*testing.T, string) []provider.ProviderEvent { return sessionDeath() }}
+	claudeResultEnd      = claudeTurnEnd("claude result", mockClaudeResultLine)
+	claudeErrorEnd       = claudeTurnEnd("claude error result", claudeErrorResultLine)
+	claudeSoftCloseEnd   = claudeTurnEnd("claude soft close then result", softCloseLine, mockClaudeResultLine)
+	claudeDeathEnd       = sessionDeathEnd("claude session death", provider.Claude)
+	codexCompletedEnd    = codexTurnEnd("codex completed turn", "completed")
+	codexFailedEnd       = codexTurnEnd("codex failed turn", "failed")
+	codexInterruptedEnd  = codexTurnEnd("codex interrupted turn", "interrupted")
+	codexDeathEnd        = sessionDeathEnd("codex session death", provider.Codex)
+	sessionErrorStatus   = []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "error"}}
+	sessionDisconnection = []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "disconnected"}}
 )
 
 // observedFrame is what a test compares of a frame a turn observer saw.
 type observedFrame struct {
 	kind    provider.EventKind
+	turn    string
 	content string
-	end     string
+	// end is the turn end's meta type, and stop its wire stop reason.
+	end  string
+	stop string
 }
 
 func observe(evt provider.ProviderEvent) observedFrame {
-	end := ""
+	f := observedFrame{kind: evt.Kind, turn: evt.TurnID, content: evt.Content}
 	if evt.TurnComplete != nil {
-		end = fmt.Sprintf("%T", evt.TurnComplete)
+		f.end = fmt.Sprintf("%T", evt.TurnComplete)
 	}
-	return observedFrame{kind: evt.Kind, content: evt.Content, end: end}
+	if wire, ok := evt.TurnComplete.(*provider.WireTurnCompleteMeta); ok {
+		f.stop = wire.StopReason
+	}
+	return f
 }
 
-// Every frame a current session emits reaches the turn observers exactly
-// once and in order, and nothing else does: a Claude soft close and the
-// result after it are two turn ends, a Codex failure is an error and then a
-// turn end, and a session death is its two status frames with no turn end,
-// although triage closes the open turn with a truncated end of its own.
+const (
+	wireEnd = "*provider.WireTurnCompleteMeta"
+	softEnd = "*provider.SoftRoundCloseMeta"
+)
+
+// Every frame a current session emits for these ends reaches the turn
+// observers exactly once and in order, and nothing else does: a Claude soft
+// close and the result after it are two turn ends, a Codex failure is an
+// error and then a turn end, a Codex interruption is one turn end, and a
+// session death is its two status frames with no turn end, although triage
+// closes the open turn with a truncated end of its own.
 func TestTurnObserversSeeEachTurnEndFrameOnce(t *testing.T) {
 	t.Parallel()
-	for _, kind := range []turnEndKind{claudeResultEnd, claudeErrorEnd, claudeSoftCloseEnd, claudeDeathEnd, codexCompletedEnd, codexFailedEnd, codexDeathEnd} {
-		t.Run(kind.name, func(t *testing.T) {
+	const threadID = "thread-observed-ends"
+	// openCodexTurn opens this turn.
+	const codexTurn = "turn-" + threadID
+	for _, tc := range []struct {
+		kind turnEndKind
+		want []observedFrame
+		// truncated counts the ends triage writes for the open turn itself.
+		truncated int
+	}{
+		// mockClaudeResultLine carries no stop_reason.
+		{claudeResultEnd, []observedFrame{
+			{kind: provider.EventTurnComplete, end: wireEnd},
+		}, 0},
+		{claudeErrorEnd, []observedFrame{
+			{kind: provider.EventTurnComplete, end: wireEnd, stop: "error"},
+		}, 0},
+		{claudeSoftCloseEnd, []observedFrame{
+			{kind: provider.EventTurnComplete, end: softEnd},
+			{kind: provider.EventTurnComplete, end: wireEnd},
+		}, 0},
+		{claudeDeathEnd, []observedFrame{
+			{kind: provider.EventSessionStatus, content: "error"},
+			{kind: provider.EventSessionStatus, content: "disconnected"},
+		}, 1},
+		{codexCompletedEnd, []observedFrame{
+			{kind: provider.EventTurnComplete, turn: codexTurn, end: wireEnd, stop: "end_turn"},
+		}, 0},
+		{codexFailedEnd, []observedFrame{
+			{kind: provider.EventError, turn: codexTurn, content: "the model failed"},
+			{kind: provider.EventTurnComplete, turn: codexTurn, end: wireEnd, stop: "error"},
+		}, 0},
+		{codexInterruptedEnd, []observedFrame{
+			{kind: provider.EventTurnComplete, turn: codexTurn, end: wireEnd, stop: "interrupted"},
+		}, 0},
+		{codexDeathEnd, []observedFrame{
+			{kind: provider.EventSessionStatus, content: "error"},
+			{kind: provider.EventSessionStatus, content: "disconnected"},
+		}, 1},
+	} {
+		t.Run(tc.kind.name, func(t *testing.T) {
 			t.Parallel()
 			app := newTestAppWithTriage(t)
-			thread := testThread("thread-observed-ends")
-			thread.Provider = string(kind.provider)
+			thread := testThread(threadID)
+			thread.Provider = string(tc.kind.provider)
 			if err := app.store.CreateThread(thread); err != nil {
 				t.Fatal(err)
 			}
-			if kind.provider == provider.Claude {
+			if tc.kind.provider == provider.Claude {
 				openClaudeTurn(t, app, thread.ID)
 			} else {
 				openCodexTurn(t, app, thread.ID)
@@ -137,8 +200,8 @@ func TestTurnObserversSeeEachTurnEndFrameOnce(t *testing.T) {
 					mu.Unlock()
 				}
 			})
-			t.Cleanup(app.subscribeGlobalTurnObserver(func(threadID string, evt provider.ProviderEvent) {
-				if threadID != thread.ID {
+			t.Cleanup(app.subscribeGlobalTurnObserver(func(id string, evt provider.ProviderEvent) {
+				if id != thread.ID {
 					return
 				}
 				mu.Lock()
@@ -146,57 +209,48 @@ func TestTurnObserversSeeEachTurnEndFrameOnce(t *testing.T) {
 				mu.Unlock()
 			}))
 
-			frames := kind.frames(t, thread.ID)
-			handle := startedSessionEventHandler(app, thread.ID, "tok-observed", string(kind.provider))
-			want := make([]observedFrame, 0, len(frames))
-			for _, evt := range frames {
+			handle := startedSessionEventHandler(app, thread.ID, "tok-observed", string(tc.kind.provider))
+			for _, evt := range tc.kind.frames(t, thread.ID, codexTurn) {
 				evt.ThreadID = thread.ID
 				evt.Timestamp = time.Now()
 				handle(evt)
-				want = append(want, observe(evt))
 			}
 			waitProviderEvents(t, app, thread.ID)
 
 			mu.Lock()
 			defer mu.Unlock()
-			if !slices.Equal(seen, want) {
-				t.Fatalf("turn observers saw %+v, want each frame once: %+v", seen, want)
+			if !slices.Equal(seen, tc.want) {
+				t.Fatalf("turn observers saw %+v, want %+v", seen, tc.want)
 			}
-			ends := slices.DeleteFunc(slices.Clone(seen), func(f observedFrame) bool { return f.kind != provider.EventTurnComplete })
-			switch kind.name {
-			case claudeSoftCloseEnd.name:
-				if len(ends) != 2 || ends[0].end != "*provider.SoftRoundCloseMeta" || ends[1].end != "*provider.WireTurnCompleteMeta" {
-					t.Fatalf("turn ends = %+v, want the soft close and then the result", ends)
-				}
-			case claudeDeathEnd.name, codexDeathEnd.name:
-				if len(ends) != 0 || truncated != 1 {
-					t.Fatalf("turn ends observed = %+v with %d truncated ends in triage, want none observed and one in triage", ends, truncated)
-				}
-			default:
-				if len(ends) != 1 || ends[0].end != "*provider.WireTurnCompleteMeta" {
-					t.Fatalf("turn ends = %+v, want the one wire completion", ends)
-				}
+			if truncated != tc.truncated {
+				t.Fatalf("triage wrote %d truncated ends, want %d", truncated, tc.truncated)
 			}
 		})
 	}
 }
 
 // Each top-level turn end runs one receipt settlement pass on a thread with a
-// running request, whatever its outcome, so a Claude soft close and its
-// result run two. A session death runs none: its "error" runs nothing, and
-// its "disconnected" settles the request through the session's end instead.
+// running request, whatever its outcome, and the request it answered
+// settles once with one wake to its caller. A soft close settles the request
+// on its own, so the result after it finds nothing running and runs no pass.
+// A Codex failure's error frame runs none. A session death runs no pass:
+// its "error" runs nothing, and its "disconnected" settles the request
+// through the session's end instead.
 func TestEachTurnEndRunsOneReceiptSettlementPass(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		kind   turnEndKind
-		passes int32
+		kind turnEndKind
+		// passes is how many passes each frame of the end runs, in order.
+		passes  []int32
+		receipt string
 	}{
-		{claudeResultEnd, 1},
-		{claudeErrorEnd, 1},
-		{claudeSoftCloseEnd, 2},
-		{claudeDeathEnd, 0},
-		{codexCompletedEnd, 1},
-		{codexFailedEnd, 1},
+		{claudeResultEnd, []int32{1}, store.ThreadReceiptFinished},
+		{claudeErrorEnd, []int32{1}, store.ThreadReceiptErrored},
+		{claudeSoftCloseEnd, []int32{1, 0}, store.ThreadReceiptFinished},
+		{claudeDeathEnd, []int32{0, 0}, store.ThreadReceiptInterrupted},
+		{codexCompletedEnd, []int32{1}, store.ThreadReceiptFinished},
+		{codexFailedEnd, []int32{0, 1}, store.ThreadReceiptErrored},
+		{codexInterruptedEnd, []int32{1}, store.ThreadReceiptInterrupted},
 	} {
 		t.Run(tc.kind.name, func(t *testing.T) {
 			t.Parallel()
@@ -215,11 +269,20 @@ func TestEachTurnEndRunsOneReceiptSettlementPass(t *testing.T) {
 					// session's end, not a restore, settles it.
 					h.turnComplete(t)
 					h.lifecycle(t, uuid, provider.CommandStarted)
+				} else {
+					// Drained into the open turn, which answers it.
+					h.lifecycle(t, uuid, provider.CommandStarted)
+					h.echo(t, uuid, "check the changelog")
+					h.text(t, "a-turn0", "The changelog lists the fix.")
 				}
 			} else {
 				c := newCodexRequestTarget(t, f)
-				token, _ = c.steer(t)
+				steered, head := c.steer(t)
+				// Echoed inside the open turn, which answers it.
+				c.echo(t, head)
+				token = steered
 				threadID, frame = c.thread.ID, c.frame
+				c.frame(t, provider.ProviderEvent{Kind: provider.EventTextDelta, TurnID: "codex-turn-0", ItemID: "codex-agent-1", Content: "The changelog lists the fix."})
 			}
 			f.app.threadRequestsWG.Wait()
 			var passes atomic.Int32
@@ -229,14 +292,22 @@ func TestEachTurnEndRunsOneReceiptSettlementPass(t *testing.T) {
 				}
 			}
 
-			for _, evt := range tc.kind.frames(t, threadID) {
+			// newCodexRequestTarget opens codex-turn-0.
+			var got []int32
+			for _, evt := range tc.kind.frames(t, threadID, "codex-turn-0") {
 				frame(t, evt)
+				got = append(got, passes.Swap(0))
 			}
-			if got := passes.Load(); got != tc.passes {
-				t.Fatalf("settlement passes = %d, want %d", got, tc.passes)
+			if !slices.Equal(got, tc.passes) {
+				t.Fatalf("settlement passes per frame = %v, want %v", got, tc.passes)
 			}
-			if tc.kind.name == claudeDeathEnd.name {
-				f.awaitRequestState(t, token, store.ThreadRequestInterrupted)
+			if receipt := f.receipt(t, token); receipt.State != tc.receipt {
+				t.Fatalf("receipt = %q, want %q", receipt.State, tc.receipt)
+			}
+			waitfor.Until(t, "the request's wake", func() bool { return f.request(t, token).DeliveredAt != 0 })
+			f.app.threadRequestsWG.Wait()
+			if wakes := f.wakes(t, token); len(wakes) != 1 || wakes[0].SendID != threadWakeSendID(token) {
+				t.Fatalf("wakes = %+v, want exactly one", wakes)
 			}
 		})
 	}
@@ -252,16 +323,14 @@ func TestATurnEndRetriesAnEchoWhoseConfirmationFailed(t *testing.T) {
 		frames  func(t *testing.T, threadID string) []provider.ProviderEvent
 		retried bool
 	}{
-		{"claude result", claudeResultEnd.frames, true},
+		{"claude result", func(t *testing.T, threadID string) []provider.ProviderEvent {
+			return claudeWireFrames(t, threadID, mockClaudeResultLine)
+		}, true},
 		{"claude soft close", func(t *testing.T, threadID string) []provider.ProviderEvent {
 			return claudeWireFrames(t, threadID, softCloseLine)
 		}, true},
-		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "disconnected"}}
-		}, true},
-		{"session error status", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "error"}}
-		}, false},
+		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent { return sessionDisconnection }, true},
+		{"session error status", func(*testing.T, string) []provider.ProviderEvent { return sessionErrorStatus }, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -295,23 +364,23 @@ func TestATurnEndRetriesAnEchoWhoseConfirmationFailed(t *testing.T) {
 	}
 }
 
-// A read mark held for a turn that has not completed stays through a turn
-// end that did not complete it and through a session's "error" status; the
-// session's "disconnected" drops it, since nothing will complete that turn.
+// A read mark held for a turn that has not completed stays through the end
+// of another turn and through a session's "error" status; the session's
+// "disconnected" drops it, since nothing will complete that turn.
 func TestASessionDisconnectDropsAHeldReadMark(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name    string
-		frames  func(t *testing.T, threadID string) []provider.ProviderEvent
-		dropped bool
+		name string
+		// otherTurnEnds opens turn 0 and ends it with frames.
+		otherTurnEnds bool
+		frames        func(t *testing.T, threadID string) []provider.ProviderEvent
+		dropped       bool
 	}{
-		{"claude result of another turn", claudeResultEnd.frames, false},
-		{"session error status", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "error"}}
+		{"claude result of another turn", true, func(t *testing.T, threadID string) []provider.ProviderEvent {
+			return claudeWireFrames(t, threadID, mockClaudeResultLine)
 		}, false},
-		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "disconnected"}}
-		}, true},
+		{"session error status", false, func(*testing.T, string) []provider.ProviderEvent { return sessionErrorStatus }, false},
+		{"session disconnected", false, func(*testing.T, string) []provider.ProviderEvent { return sessionDisconnection }, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -320,7 +389,11 @@ func TestASessionDisconnectDropsAHeldReadMark(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create thread: %v", err)
 			}
-			f.app.holdAnsweredRead(thread.ID, 3)
+			if tc.otherTurnEnds {
+				openClaudeTurn(t, f.app, thread.ID)
+			}
+			// The held mark is for turn 1, which never starts here.
+			f.app.holdAnsweredRead(thread.ID, 1)
 			handle := startedSessionEventHandler(f.app, thread.ID, "tok-read", string(provider.Claude))
 			for _, evt := range tc.frames(t, thread.ID) {
 				evt.ThreadID = thread.ID
@@ -329,215 +402,14 @@ func TestASessionDisconnectDropsAHeldReadMark(t *testing.T) {
 			}
 			waitProviderEvents(t, f.app, thread.ID)
 			f.app.threadRequestsWG.Wait()
+			if tc.otherTurnEnds {
+				turn, found, err := f.app.store.GetTurnByThreadIndex(thread.ID, 0)
+				if err != nil || !found || turn.CompletedAt == nil {
+					t.Fatalf("turn 0 = %+v (found %v, err %v), want the result to have completed it", turn, found, err)
+				}
+			}
 			if held := f.app.hasAnsweredReads(thread.ID); held == tc.dropped {
 				t.Fatalf("read mark still held = %v, want dropped = %v", held, tc.dropped)
-			}
-		})
-	}
-}
-
-// peerRenameTarget is a Claude thread whose live session joined the peer
-// network under a stale name and records what it is sent.
-type peerRenameTarget struct {
-	app      *App
-	thread   store.Thread
-	sess     *claude.Session
-	handle   func(provider.ProviderEvent)
-	stdinLog string
-	// sentinels counts the sentinels sent wrote.
-	sentinels int
-}
-
-func newPeerRenameTarget(t *testing.T) *peerRenameTarget {
-	t.Helper()
-	app := newTestAppWithTriage(t)
-	thread := testThread("thread-peer-rename")
-	thread.Provider = string(provider.Claude)
-	thread.Title = "Release notes"
-	if err := app.store.CreateThread(thread); err != nil {
-		t.Fatal(err)
-	}
-	stdinLog := filepath.Join(t.TempDir(), "claude-stdin.jsonl")
-	sess, err := claude.NewSession(context.Background(), thread.ID, claude.Config{
-		Reaper: procutiltest.Reaper(), Retention: claude.UserHomeRetention(0),
-		Binary: writeClaudeStdinRecorderBinary(t, stdinLog), WorkDir: t.TempDir(),
-		CrossSessionEnabled: true, PeerSessionName: "old-name",
-	}, func(provider.ProviderEvent) {})
-	if err != nil {
-		t.Fatalf("claude.NewSession: %v", err)
-	}
-	t.Cleanup(func() { closeSessionChecked(t, sess) })
-	app.sessionManager().put(thread.ID, session{
-		Provider: string(provider.Claude), Token: "tok-peer", Claude: sess, Liveness: newSessionLiveness(time.Now()),
-	})
-	return &peerRenameTarget{
-		app: app, thread: thread, sess: sess, stdinLog: stdinLog,
-		handle: startedSessionEventHandler(app, thread.ID, "tok-peer", string(provider.Claude)),
-	}
-}
-
-func (p *peerRenameTarget) frames(t *testing.T, frames []provider.ProviderEvent) {
-	t.Helper()
-	for _, evt := range frames {
-		evt.ThreadID = p.thread.ID
-		evt.Timestamp = time.Now()
-		p.handle(evt)
-	}
-	waitProviderEvents(t, p.app, p.thread.ID)
-	p.app.bgLoops.Wait()
-}
-
-// sent returns the text of every message the session was written, up to a
-// sentinel it writes last: stdin is ordered, so the sentinel's arrival means
-// every message written before it has arrived too.
-func (p *peerRenameTarget) sent(t *testing.T) []string {
-	t.Helper()
-	if err := p.sess.Send(t.Context(), "sentinel", provider.SendOptions{}); err != nil {
-		t.Fatalf("send the sentinel: %v", err)
-	}
-	p.sentinels++
-	var texts []string
-	waitfor.Until(t, "the sentinel recorded", func() bool {
-		texts = texts[:0]
-		sentinels := 0
-		for _, envelope := range recordedUserEnvelopes(t, p.stdinLog) {
-			text, _ := envelopeText(t, envelope)
-			texts = append(texts, text)
-			if text == "sentinel" {
-				sentinels++
-			}
-		}
-		return sentinels == p.sentinels
-	})
-	return texts
-}
-
-// A Claude session in the peer network is renamed to its thread's name by a
-// top-level turn end, whether the turn succeeded, failed or closed softly,
-// and only once however many turn ends follow while the rename is pending.
-// A session death renames nothing.
-func TestAClaudeTurnEndConvergesThePeerSessionName(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		frames  func(t *testing.T, threadID string) []provider.ProviderEvent
-		renamed bool
-	}{
-		{"claude result", claudeResultEnd.frames, true},
-		{"claude error result", claudeErrorEnd.frames, true},
-		{"claude soft close", func(t *testing.T, threadID string) []provider.ProviderEvent {
-			return claudeWireFrames(t, threadID, softCloseLine)
-		}, true},
-		{"session error status", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "error"}}
-		}, false},
-		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "disconnected"}}
-		}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			p := newPeerRenameTarget(t)
-			p.frames(t, tc.frames(t, p.thread.ID))
-			want := []string{"sentinel"}
-			if tc.renamed {
-				// A second turn end finds the rename already asked for.
-				p.frames(t, claudeResultEnd.frames(t, p.thread.ID))
-				want = []string{"/rename Release notes", "sentinel"}
-			}
-			if got := p.sent(t); !slices.Equal(got, want) {
-				t.Fatalf("session was sent %q, want %q", got, want)
-			}
-		})
-	}
-}
-
-// A peer rename is not sent while a turn is open, where it would land as a
-// steer of that turn; the turn's end sends it.
-func TestAPeerRenameWaitsForTheOpenTurnToEnd(t *testing.T) {
-	t.Parallel()
-	p := newPeerRenameTarget(t)
-	openClaudeTurn(t, p.app, p.thread.ID)
-	p.app.syncPeerSessionName(p.thread.ID)
-	if got := p.sent(t); !slices.Equal(got, []string{"sentinel"}) {
-		t.Fatalf("session was sent %q mid-turn, want only the sentinel", got)
-	}
-	p.frames(t, claudeResultEnd.frames(t, p.thread.ID))
-	if got, want := p.sent(t), []string{"sentinel", "/rename Release notes", "sentinel"}; !slices.Equal(got, want) {
-		t.Fatalf("session was sent %q, want the rename after the turn's end: %q", got, want)
-	}
-}
-
-// A pending ExitWorktree that a sweep left its thread to is settled by the
-// turn's end, whether it succeeded, failed or closed softly, and by the
-// session's "disconnected"; each settlement sweeps the project again, which
-// reattaches the thread. A session's "error" status settles nothing. Once
-// settled, a later turn end finds no call and sweeps nothing.
-func TestATurnEndSettlesAPendingExitWorktreeAndSweepsOnce(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		frames  func(t *testing.T, threadID string) []provider.ProviderEvent
-		settles bool
-	}{
-		{"claude result", claudeResultEnd.frames, true},
-		{"claude error result", claudeErrorEnd.frames, true},
-		{"claude soft close", func(t *testing.T, threadID string) []provider.ProviderEvent {
-			return claudeWireFrames(t, threadID, softCloseLine)
-		}, true},
-		{"session disconnected", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "disconnected"}}
-		}, true},
-		{"session error status", func(*testing.T, string) []provider.ProviderEvent {
-			return []provider.ProviderEvent{{Kind: provider.EventSessionStatus, Content: "error"}}
-		}, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := newWatchFixture(t)
-			worktree := f.worktree(t, "feature-exit-turn-end")
-			exiting := f.thread(t, "thread-exit-turn-end", worktree, "feature-exit-turn-end")
-			const token = "token-exit-turn-end"
-			f.app.sessionManager().put(exiting.ID, session{Provider: string(provider.Claude), Token: token})
-			f.app.stopSessionFn = func(string) error { return nil }
-			handle := startedSessionEventHandler(f.app, exiting.ID, token, string(provider.Claude))
-			send := func(frames []provider.ProviderEvent) {
-				for _, evt := range frames {
-					evt.ThreadID = exiting.ID
-					evt.Timestamp = time.Now()
-					handle(evt)
-				}
-				waitProviderEvents(t, f.app, exiting.ID)
-				f.app.configReconnectLoops.Wait()
-			}
-			send([]provider.ProviderEvent{exitWorktreeStart(exiting.ID, "toolu_exit_turn_end", "remove")})
-			testutil.RunGit(t, f.repo, "worktree", "remove", "--force", worktree)
-			f.app.reconcileProjectWorktrees(f.repo, []string{worktree})
-			if row := f.row(t, exiting.ID); !samePath(row.WorkspacePath, worktree) {
-				t.Fatalf("exiting thread moved while its call was pending: %+v", row)
-			}
-
-			send(tc.frames(t, exiting.ID))
-			_, pending := f.app.pendingWorktreeExits.toolUseID(exiting.ID, token)
-			row := f.row(t, exiting.ID)
-			if !tc.settles {
-				if !pending || !samePath(row.WorkspacePath, worktree) {
-					t.Fatalf("pending = %v, row on %q; want the call still pending and the thread left on its worktree", pending, row.WorkspacePath)
-				}
-				return
-			}
-			if pending || !samePath(row.WorkspacePath, f.repo) {
-				t.Fatalf("pending = %v, row on %q; want the call settled and the thread swept to the project root", pending, row.WorkspacePath)
-			}
-
-			// A thread left on a removed worktree that no sweep has seen: a
-			// sweep would reattach it.
-			other := f.worktree(t, "feature-exit-turn-end-other")
-			bystander := f.thread(t, "thread-exit-turn-end-bystander", other, "feature-exit-turn-end-other")
-			testutil.RunGit(t, f.repo, "worktree", "remove", "--force", other)
-			send(claudeResultEnd.frames(t, exiting.ID))
-			if row := f.row(t, bystander.ID); !samePath(row.WorkspacePath, other) {
-				t.Fatalf("a turn end after the settlement swept the project again: bystander on %q", row.WorkspacePath)
 			}
 		})
 	}

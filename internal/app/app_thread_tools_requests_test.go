@@ -2234,33 +2234,107 @@ func TestThreadReminderFiresAfterARestart(t *testing.T) {
 	}
 }
 
-// A reminder that came due while the app was closed is fired by the boot:
-// its request sweep leaves the reminder open for its clock, and the request
-// sweep the boot starts fires it as a reminder's wake.
-func TestAReminderDueWhileTheAppWasClosedFiresAtBoot(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	f.mockClaude(t, "noted")
-	f.holdCallerTurn(t)
-	ack, err := f.adapter().Remind(t.Context(), f.callerIdentity(), threadtools.RemindCall{
-		DueAtUnixMs: time.Now().Add(-time.Minute).UnixMilli(), Note: "check whether the deploy finished",
-	})
+// bootOverAThread starts an App through Start over a database that holds
+// one chat thread and the rows seed writes for it. The boot parks its
+// unattended work, so the test reads what the steps before it left and then
+// runs the rest with ActivateUnattendedWork. A session start spawns
+// nothing, so a wake stays in the thread's durable queue where the test can
+// count it. Its callers are serial: newBootTestApp sets HOME.
+func bootOverAThread(t *testing.T, seed func(st *store.Store, threadID string)) (*App, string) {
+	t.Helper()
+	a := newBootTestApp(t)
+	dbPath := filepath.Join(a.dataDirOverride, "agent-overflow", databaseFileName)
+	migratedDatabaseAt(t, dbPath)
+	st, err := store.New(dbPath)
 	if err != nil {
-		t.Fatalf("Remind: %v", err)
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	workspace := t.TempDir()
+	if _, err := st.CreateProject(store.Project{ID: defaultTestProjectID, Path: workspace, Name: "Project", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	const threadID = "thread-booted"
+	if err := st.CreateThread(store.Thread{
+		ID: threadID, ProjectID: defaultTestProjectID, Title: "Booted", Provider: string(provider.Claude),
+		WorkspacePath: workspace, Model: "claude-opus-4-7", Mode: threadmode.ModeChat, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seed(st, threadID)
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	a.setStartSessionFn(func(string) error { return nil })
+	ParkUnattendedWork(a)
+	t.Cleanup(func() {
+		if err := a.Shutdown(context.Background()); err != nil {
+			t.Errorf("Shutdown: %v", err)
+		}
+	})
+	if err := a.Start(t.Context()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return a, threadID
+}
+
+// queuedWakes returns the rows of the thread's durable queue whose send id
+// match accepts.
+func queuedWakes(t *testing.T, a *App, threadID string, match func(sendID string) bool) []store.FlushQueueItem {
+	t.Helper()
+	var out []store.FlushQueueItem
+	for _, row := range durableQueueRows(t, a, threadID) {
+		if match(row.SendID) {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// A reminder overdue at startup is fired by the request sweep that the
+// boot's unattended work starts: the boot's request sweep before it leaves
+// the reminder for its clock. Its wake is queued once, and a later pass
+// queues no second one. Serial: bootOverAThread sets HOME.
+func TestAReminderOverdueAtStartupFiresOnceFromTheBootsSweep(t *testing.T) {
+	const token = "tok-overdue-remind"
+	a, threadID := bootOverAThread(t, func(st *store.Store, threadID string) {
+		if err := st.InsertThreadRequest(store.ThreadRequest{
+			Token: token, CallerThreadID: threadID, Kind: store.ThreadRequestRemind, DueAt: time.Now().Add(-time.Minute).UnixMilli(),
+			Answer: []byte("check whether the deploy finished"), AnswerKind: store.ThreadAnswerNote, Notify: true, State: store.ThreadRequestAccepted,
+		}); err != nil {
+			t.Fatalf("insert reminder: %v", err)
+		}
+	})
+	// Either wake a request can owe, its answer's or a late reply's.
+	isWake := func(sendID string) bool {
+		of, _, ok := store.ParseThreadWakeSendID(sendID)
+		return ok && of == token
+	}
+	if row, found, err := a.store.GetThreadRequest(token); err != nil || !found || row.State != store.ThreadRequestAccepted {
+		t.Fatalf("after the boot's request sweep the reminder = %+v found=%v err=%v, want it still accepted", row, found, err)
+	}
+	if wakes := queuedWakes(t, a, threadID, isWake); len(wakes) != 0 {
+		t.Fatalf("queued before the unattended work ran: %+v", wakes)
 	}
 
-	after := f.restart(t)
-	after.app.sweepThreadRequestsAtBoot()
-	after.app.finishThreadRequestSweepAtBoot()
-	if row := after.request(t, ack.Token); row.State != store.ThreadRequestAccepted {
-		t.Fatalf("after the boot's request sweep the reminder is %q, want it still accepted", row.State)
-	}
-	after.runSweeps()
-
-	after.awaitRequestState(t, ack.Token, store.ThreadRequestFinished)
-	wake := awaitQueuedWake(t, after.app, f.caller.ID, "thread-wake:"+ack.Token)
+	ActivateUnattendedWork(a, ServiceUpdateOutcome{})
+	wake := awaitQueuedWake(t, a, threadID, threadWakeSendID(token))
 	if !strings.Contains(wake.Message, "deploy finished") {
 		t.Fatalf("reminder message = %q, want the note", wake.Message)
+	}
+	a.threadRequestSettling.Wait()
+	if row, _, _ := a.store.GetThreadRequest(token); row.State != store.ThreadRequestFinished || row.DeliveredHow != store.ThreadWakeQueued {
+		t.Fatalf("reminder = %+v, want it finished with its wake queued", row)
+	}
+	if wakes := queuedWakes(t, a, threadID, isWake); len(wakes) != 1 {
+		t.Fatalf("queued wakes = %+v, want one", wakes)
+	}
+
+	a.fireDueThreadReminders(time.Now())
+	a.retryUndeliveredThreadWakes(time.Now())
+	a.threadRequestSettling.Wait()
+	if wakes := queuedWakes(t, a, threadID, isWake); len(wakes) != 1 {
+		t.Fatalf("after a later pass the queued wakes = %+v, want still one", wakes)
 	}
 }
 

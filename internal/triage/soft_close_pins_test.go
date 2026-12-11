@@ -12,9 +12,10 @@ import (
 // The tests in this file pin how a Claude soft round close (the parent
 // message's stop reason, before the CLI turn's `result`) settles an ordinary
 // thread's turn, and the turn-end paths beside it: the queue flush at that
-// boundary, a plain `result` with no soft close before it, a queued echo
-// that replaces an open turn, and a session end after the soft close
-// (docs/architecture/turn-lifecycle.md §Rounds and turns).
+// boundary, a plain `result` with no soft close before it and a session
+// end after the soft close (docs/architecture/turn-lifecycle.md §Rounds and
+// turns). TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn pins a
+// queued echo after a soft close.
 
 // softCloseEvent is a soft round close for thread t1 carrying amid.
 func softCloseEvent(amid string, at time.Time) provider.ProviderEvent {
@@ -95,6 +96,8 @@ func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 			type seen struct {
 				completed     int
 				turnCompleted bool
+				// toolStatus is the forceClosed tool row's status.
+				toolStatus string
 			}
 			var dispatched []seen
 			router.SetFlushDispatcher(func(threadID string, items []QueuedFlushItem) {
@@ -105,10 +108,18 @@ func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 				if err != nil {
 					t.Errorf("turns row at dispatch: %v", err)
 				}
-				dispatched = append(dispatched, seen{
+				at := seen{
 					completed:     len(filterEmissions(emissions.snapshot(), "provider:turn_completed")),
 					turnCompleted: turn.CompletedAt != nil,
-				})
+				}
+				if tc.forceClosed != "" {
+					tool, found, err := st.GetThreadItem("t1", tc.forceClosed)
+					if err != nil || !found {
+						t.Errorf("tool %s at dispatch: found=%v err=%v", tc.forceClosed, found, err)
+					}
+					at.toolStatus = tool.Status
+				}
+				dispatched = append(dispatched, at)
 			})
 
 			handleEvents(t, router, provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0, Timestamp: time.Now()})
@@ -132,11 +143,8 @@ func TestSoftCloseFlushesTheQueueAtItsBoundary(t *testing.T) {
 				t.Fatalf("at dispatch: turn_completed emissions = %d, turns row completed = %v; want the round announced and the row settled first",
 					dispatched[0].completed, dispatched[0].turnCompleted)
 			}
-			if tc.forceClosed != "" {
-				tool, found, err := st.GetThreadItem("t1", tc.forceClosed)
-				if err != nil || !found || tool.Status != statusErrored {
-					t.Fatalf("tool %s after the soft close = (%+v, %v, %v), want errored", tc.forceClosed, tool, found, err)
-				}
+			if tc.forceClosed != "" && dispatched[0].toolStatus != statusErrored {
+				t.Fatalf("tool %s at dispatch = %q, want errored before the queue flushed", tc.forceClosed, dispatched[0].toolStatus)
 			}
 		})
 	}
@@ -201,101 +209,6 @@ func TestParentContentAfterAPlainResultDoesNotReopenTheTurn(t *testing.T) {
 	}
 	if open, ok := router.openTurnIndex("t1"); !ok || open != 1 {
 		t.Fatalf("open turn = %d/%v, want a provider-started turn 1", open, ok)
-	}
-}
-
-// A queued echo that replaces an open turn settles it with a store-only
-// subset: the row closes at the echo's time with end_turn and no message
-// id, usage or error, nothing is announced or charged, a running
-// foreground tool stays for its own result, and a queued message stays
-// queued. The successor opens with a fresh round.
-// TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn pins the same
-// settle through the echo itself.
-func TestQueuedEchoSettlesItsOpenPredecessorWithoutTheTurnEndSideEffects(t *testing.T) {
-	t.Parallel()
-	// A running tool holds any queue flush, so each case holds one of them.
-	for _, runningTool := range []bool{false, true} {
-		name := "a queued message"
-		if runningTool {
-			name = "a running foreground tool"
-		}
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			router, st, emissions := newTestRouter(t)
-			createTestThread(t, st, "t1")
-			rec := &recordingDispatcher{}
-			router.SetFlushDispatcher(rec.dispatch)
-			seedOpenTurn(t, router, st, "t1", 0)
-			roundZero := router.openRoundID("t1")
-			handleEvents(t, router, provider.ProviderEvent{Kind: provider.EventTextDelta, ThreadID: "t1", Content: "answer so far", Timestamp: time.Now()})
-			if runningTool {
-				handleEvents(t, router, makeToolStartEvent("t1", "tool-fg"))
-			} else {
-				router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next question"))
-			}
-			emissions.reset()
-
-			echoAt := time.UnixMilli(1_700_000_005_000)
-			router.openQueuedEchoTurn("t1", 1, echoAt.UnixMilli(), -1, "")
-			router.WaitForPendingSettles()
-
-			turn := turnZeroRow(t, st)
-			if completedAt(turn) != echoAt.UnixMilli() || turn.StopReason != "end_turn" {
-				t.Fatalf("turn 0 = completed_at %d stop %q, want %d end_turn", completedAt(turn), turn.StopReason, echoAt.UnixMilli())
-			}
-			if turn.AssistantMessageID != "" || turn.TokenUsageJSON != "" || turn.ErrorMessage != "" {
-				t.Fatalf("turn 0 = amid %q usage %q error %q, want all empty", turn.AssistantMessageID, turn.TokenUsageJSON, turn.ErrorMessage)
-			}
-			if buckets, err := st.QueryUsage(store.UsageQuery{}); err != nil || len(buckets) != 0 {
-				t.Fatalf("usage ledger = %+v (%v), want no rows", buckets, err)
-			}
-			if text, found, err := st.GetThreadItem("t1", "text:0:0"); err != nil || !found || text.Status != statusCompleted {
-				t.Fatalf("turn 0 text = (%+v, %v, %v), want completed", text, found, err)
-			}
-			if runningTool {
-				if tool, found, err := st.GetThreadItem("t1", "tool-fg"); err != nil || !found || tool.Status != statusRunning {
-					t.Fatalf("turn 0 tool = (%+v, %v, %v), want still running", tool, found, err)
-				}
-			} else if calls := rec.snapshot(); len(calls) != 0 || !router.HasQueuedFlushItems("t1") {
-				t.Fatalf("dispatcher calls = %+v, want the queue kept", calls)
-			}
-			if completed := filterEmissions(emissions.snapshot(), "provider:turn_completed"); len(completed) != 0 {
-				t.Fatalf("turn_completed emissions = %d, want none", len(completed))
-			}
-			started := filterEmissions(emissions.snapshot(), "provider:turn_started")
-			if len(started) != 1 {
-				t.Fatalf("turn_started emissions = %d, want the successor's", len(started))
-			}
-			if next := started[0].data.(TurnStartedEvent); next.TurnIndex != 1 || next.TurnID == "" || next.TurnID == roundZero {
-				t.Fatalf("successor round = %+v, want turn 1 with a fresh round id (not %q)", next, roundZero)
-			}
-		})
-	}
-}
-
-// After a soft close the turn is no longer open, so a queued echo opens its
-// successor without settling it again: the row keeps what the soft close
-// wrote.
-func TestQueuedEchoAfterASoftCloseLeavesTheSoftClosedTurn(t *testing.T) {
-	t.Parallel()
-	router, st, _ := newTestRouter(t)
-	createTestThread(t, st, "t1")
-	softAt := time.UnixMilli(1_700_000_001_000)
-	handleEvents(t, router,
-		provider.ProviderEvent{Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0, Timestamp: softAt.Add(-time.Second)},
-		softCloseEvent("msg_soft", softAt),
-	)
-
-	router.openQueuedEchoTurn("t1", 1, softAt.Add(4*time.Second).UnixMilli(), -1, "")
-	router.WaitForPendingSettles()
-
-	if open, ok := router.openTurnIndex("t1"); !ok || open != 1 {
-		t.Fatalf("open turn = %d/%v, want the successor 1", open, ok)
-	}
-	turn := turnZeroRow(t, st)
-	if completedAt(turn) != softAt.UnixMilli() || turn.StopReason != "end_turn" || turn.AssistantMessageID != "msg_soft" {
-		t.Fatalf("turn 0 = completed_at %d stop %q amid %q, want the soft close's %d end_turn msg_soft",
-			completedAt(turn), turn.StopReason, turn.AssistantMessageID, softAt.UnixMilli())
 	}
 }
 
