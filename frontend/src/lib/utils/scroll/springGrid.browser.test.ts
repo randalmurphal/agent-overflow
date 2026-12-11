@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { createSpringChase, __resetSpringFrameBatcherForTest } from './spring';
 import { documentScrollGrid } from './grid';
+import { createScrollLedger } from './ledger';
 import { SpringMotion } from './motion';
 
 const originalZoom = document.documentElement.style.zoom;
@@ -13,7 +14,7 @@ afterEach(() => {
 it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
   [30, 60, 90, 120, 144, 165, 220, 240, 360, 480].flatMap((hz) =>
     [false, true].map((streaming) => ({ zoom, hz, streaming }))),
-))('a real scroller at $zoom scale / $hz Hz samples the continuous path (streaming=$streaming)', ({ zoom, hz, streaming }) => {
+))('a real scroller at $zoom scale / $hz Hz samples the continuous path through the real relative follow ledger (streaming=$streaming)', ({ zoom, hz, streaming }) => {
   document.documentElement.style.zoom = String(zoom);
   window.dispatchEvent(new Event('resize'));
   const scroller = document.createElement('div');
@@ -35,9 +36,10 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
   const continuousGrid = { quantum: 1e-8, writeOffset: 0, readbackError: 0 };
   const accept = (_: number, position: number) => position;
   const grid = documentScrollGrid(document);
+  const ledger = createScrollLedger();
   let target = 160;
   let nextGrowth = 1000 / 7.5;
-  scroller.scrollTop = 96;
+  ledger.writePlacement(scroller, 96, target);
   referenceTop = scroller.scrollTop;
   const spring = createSpringChase({
     getScrollEl: () => scroller, isPaused: () => false, isAtBottom: () => true,
@@ -46,20 +48,20 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
     arrival: {
       matches: () => false, record: () => {}, shouldWriteExact: (top) => scroller.scrollTop !== top,
       writeExact: (_, top) => {
-        const before = scroller.scrollTop;
-        scroller.scrollTop = top;
-        return { status: 'applied', kind: 'follow', top: scroller.scrollTop, actualDelta: scroller.scrollTop - before };
+        const res = ledger.writeFollow(scroller, top, target, grid);
+        if (!res.written) return { status: 'declined', reason: 'unobserved-travel' };
+        return { status: 'applied', kind: 'follow', top: res.after, actualDelta: res.actualDelta };
       },
       clear: () => {}, invalidateStale: () => {},
     },
-    writeFollow: (_, top) => {
-      const before = scroller.scrollTop;
-      scroller.scrollTop = top;
-      return { status: 'applied', kind: 'follow', top: scroller.scrollTop, actualDelta: scroller.scrollTop - before };
+    writeFollow: (_, top, bottomTarget) => {
+      const res = ledger.writeFollow(scroller, top, bottomTarget, grid);
+      if (!res.written) return { status: 'declined', reason: 'unobserved-travel' };
+      return { status: 'applied', kind: 'follow', top: res.after, actualDelta: res.actualDelta };
     },
     liveContentActive: () => true, prefersReducedMotion: () => false,
     scrollGrid: () => grid, forceNextSpringTickTrace: () => {},
-    clampSeq: () => 0,
+    clampSeq: () => ledger.clampSeq(),
     reportWriteRefusal: () => { throw new Error('A calibrated scrollable element refused motion'); },
   });
   try {
@@ -79,6 +81,7 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
       expect(Math.abs(scroller.scrollTop - referenceTop), `frame ${frameIndex}`).toBeLessThanOrEqual(grid.quantum / 2 + grid.readbackError + 1e-3);
     }
     expect(scroller.scrollTop).toBe(target);
+    expect(ledger.unackedShift()).toBe(0);
   } finally {
     spring.cancel();
     scroller.remove();

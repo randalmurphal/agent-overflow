@@ -1,4 +1,4 @@
-import { writeCalibratedScrollTop } from './ledger';
+import { probeRelativeScrollTop } from './ledger';
 import { createStore } from '../store.svelte';
 
 // The engine's actual scroll lattice is not necessarily a CSS or device
@@ -16,9 +16,9 @@ export interface ScrollGrid {
 const TRANSITIONS = 16;
 const SEARCH_STEPS = 24;
 
-/** Pure calibration seam; read writes an isolated scroller and returns its readback. */
-export function measureScrollGrid(read: (requested: number) => number): ScrollGrid {
-  if (read(0) !== 0) throw new Error('Scroll grid calibration must start at zero');
+/** Pure calibration seam; read steps an isolated scroller from `from` to `requested` and returns its readback. */
+export function measureScrollGrid(read: (requested: number, from: number) => number): ScrollGrid {
+  if (read(0, 0) !== 0) throw new Error('Scroll grid calibration must start at zero');
   let previous = 0;
   let boundary = 0;
   let searchWidth = 1;
@@ -28,23 +28,23 @@ export function measureScrollGrid(read: (requested: number) => number): ScrollGr
   for (let event = 0; event <= TRANSITIONS; event++) {
     let low = boundary;
     let high = low + searchWidth;
-    let accepted = read(high);
+    let accepted = read(high, previous);
     while (accepted <= previous && high < 4096) {
       searchWidth *= 2;
       high = low + searchWidth;
-      accepted = read(high);
+      accepted = read(high, previous);
     }
     if (!Number.isFinite(accepted) || accepted <= previous) {
       throw new Error('Scroll grid calibration could not advance its private scroller');
     }
     for (let step = 0; step < SEARCH_STEPS; step++) {
       const middle = (low + high) / 2;
-      const value = read(middle);
+      const value = read(middle, previous);
       if (value > previous) high = middle;
       else low = middle;
     }
     boundary = high;
-    const position = read(high);
+    const position = read(high, previous);
     positions.push(position);
     if (event === 0) firstPosition = position;
     offsetSum += boundary - position;
@@ -125,7 +125,7 @@ export function documentScrollGrid(doc: Document): ScrollGrid {
   scroller.appendChild(content);
   doc.documentElement.appendChild(scroller);
   try {
-    const grid = measureScrollGrid((requested) => writeCalibratedScrollTop(scroller, requested));
+    const grid = measureScrollGrid((requested, from) => probeRelativeScrollTop(scroller, requested, from));
     state.grid = grid;
     state.ratio = ratio;
     state.visualScale = visualScale;

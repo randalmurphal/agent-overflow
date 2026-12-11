@@ -93,13 +93,18 @@ scroll controller (`utils/scroll/`).
     travel), pending FIFO `scrollBy` shifts (multi-epoch commit decoding
     shared by `observe()` and `liveTopForMutation()`), monotonic `clampSeq`
     and cumulative `totalClampDelta` (`captureShiftMark()`), and cached
-    post-layout metrics. Coordinate-frame shifts write via
-    `scrollBy({ top, behavior: 'instant' })`; spring ticks, placements,
-    snaps, and `grid.ts` calibration probes share `writeCalibratedScrollTop`
-    (`scrollTop = value`) so calibration and runtime spring writes cannot
-    diverge onto different DOM scroll APIs. Pending-epoch decoding and
-    shift-clamp deduction are pure functions in `ledgerMath.ts`, called
-    with an explicit snapshot of ledger state.
+    post-layout metrics. Follow writes (`writeFollow`), coordinate-frame
+    shifts (`writeShift`), virtualizer target placements (`writePlacement`
+    with `transport: 'relative'`), and `grid.ts` calibration probes
+    (`probeRelativeScrollTop`) all step via relative
+    `scrollBy({ top, behavior: 'instant' })` (`writeRelativeScrollTop`) so
+    calibration and runtime writes share the same DOM scroll API and compose
+    with compositor scrolling-tree travel. Absolute `scrollTop = value`
+    (`writeAbsoluteScrollTop`) is confined to explicit reader/restore
+    placements (`forceStick`, `requestBottom`, `overlayScrollbar`) and
+    resetting the private offscreen calibration scroller. Pending-epoch
+    decoding and shift-clamp deduction are pure functions in `ledgerMath.ts`,
+    called with an explicit snapshot of ledger state.
   - `chokepoint.ts` wraps `ledger.ts` with typed write classes
     (`writeFollow`, `writePlacement`, `writeShift`), C3 enforcement
     (follow-only writers throw in dev/test and decline in production while
@@ -960,15 +965,20 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
 - Pending FIFO `scrollBy` shifts (`unackedShifts`, O(1) bounded): coordinate
   shifts (`writeShift`) use `scrollBy({ top, behavior: 'instant' })` so macOS
   WKWebView preserves native ScrollingTree momentum during above-viewport
-  compensations. Autonomous follow writes (`writeFollow`) and explicit
-  placements (`writePlacement`) assign `scrollTop = request` directly through
-  `writeCalibratedScrollTop` so they match `grid.ts` lattice calibration and
-  macOS WKWebView's synchronous `setScrollTop` presentation path. `writeFollow`
-  checks live `scrollTop` through the ledger classifier first and refuses
-  without mutating DOM or ledger state if unobserved non-clamp upward travel is
-  already visible on the main thread. A single
-  non-mutating `resolvePendingEpoch` decoder is shared by `observe()` and
-  `liveTopForMutation()`, handling pre-commit drain events, partial prefix
+  compensations. Autonomous follow writes (`writeFollow`) and virtualizer
+  target placements (`writePlacement` with `transport: 'relative'`) also step
+  via relative `scrollBy({ top, behavior: 'instant' })`
+  (`writeRelativeScrollTop`) from the raw `scrollTop` readback, while keeping
+  the same ledger commit semantics as absolute `writePlacement` (clearing
+  pending shifts so subsequent reader travel stays unambiguous and identical
+  to absolute writes on synchronous surfaces). `writeFollow` still checks live
+  `scrollTop` through the ledger classifier first and refuses without mutating
+  DOM or ledger state if unobserved non-clamp upward travel is already visible
+  on the main thread. Explicit reader/restore placements (`forceStick`,
+  `requestBottom`, `overlayScrollbar`) remain on absolute `scrollTop = value`,
+  selected at runtime from `SCROLL_WRITE_CALLER_META[caller].transport`. A
+  single non-mutating `resolvePendingEpoch` decoder is shared by `observe()`
+  and `liveTopForMutation()`, handling pre-commit drain events, partial prefix
   commits (with or without coalesced motion), and full commits consistently.
 - Monotonic `clampSeq`, cumulative `totalClampDelta`, and `knownTopSeq`:
   `clampSeq` increments whenever the live DOM range shrinks beneath `knownTop`
@@ -986,10 +996,14 @@ position ledger (`utils/scroll/ledger.ts`), which owns:
 
 Architectural guardrails:
 
-- Enforced statically by `scrollContracts.static.test.ts`: never write
-  `.scrollTop =` or `.scrollBy(...)` outside `ledger.ts` in `utils/scroll/`
-  (except `grid.ts`'s detached calibration probe) or inside
-  `TimelineVirtualizer` / `LongListVirtualizer`; register every scrollable
+- Enforced statically by `scrollContracts.static.test.ts`: keep a single
+  `.scrollTop =` site in `utils/scroll/` (`writeAbsoluteScrollTop` in
+  `ledger.ts`), ban `.scrollTop +=` and `.scrollBy(...)` outside `ledger.ts`
+  in `utils/scroll/` or inside `TimelineVirtualizer` / `LongListVirtualizer`,
+  keep `writeFollow` on literal `'relative'` transport, read
+  `SCROLL_WRITE_CALLER_META[caller].transport` in `chokepoint.ts`, and
+  restrict `transport: 'absolute'` to `forceStick`, `requestBottom`, and
+  `overlayScrollbar`; register every scrollable
   transcript container under `components/chat/` with `use:nestedScroll`;
   clear a reader's escape only in intent's `restickFromUserInput` (called
   only from its three arrival proofs) and the controller's `markAtBottom`;

@@ -1,5 +1,6 @@
 import { afterEach, expect, it } from 'vitest';
 import { documentScrollGrid } from './grid';
+import { writeRelativeScrollTop } from './ledger';
 
 const originalZoom = document.documentElement.style.zoom;
 afterEach(() => {
@@ -31,9 +32,23 @@ it('calibrates the real engine across scale changes without moving an existing s
       for (const direction of [1, -1, 1]) {
         for (let step = 0; step < 30; step++) {
           const current = scroller.scrollTop;
-          scroller.scrollTop = current + direction * grid.quantum + grid.writeOffset;
-          expect((scroller.scrollTop - current) * direction).toBeCloseTo(grid.quantum, 3);
+          const after = writeRelativeScrollTop(
+            scroller,
+            current + direction * grid.quantum + grid.writeOffset,
+            current,
+          );
+          expect((after - current) * direction).toBeCloseTo(grid.quantum, 3);
         }
+      }
+      // Multi-quantum relative steps land cleanly on exact lattice multiples.
+      for (const k of [3, -3, 7, -7]) {
+        const current = scroller.scrollTop;
+        const after = writeRelativeScrollTop(
+          scroller,
+          current + k * grid.quantum + grid.writeOffset,
+          current,
+        );
+        expect(after - current).toBeCloseTo(k * grid.quantum, 3);
       }
     }
   } finally {

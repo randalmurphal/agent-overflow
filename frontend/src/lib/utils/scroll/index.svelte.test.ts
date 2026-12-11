@@ -1443,12 +1443,40 @@ describe('createUseStickToBottomController', () => {
       expect(controller.autoScrollInFlight()).toBe(false);
     });
 
-    it('spring chase writes via direct scrollTop assignment and never invokes scrollBy', async () => {
+    it('spring chase writes via relative scrollBy without direct scrollTop assignment', async () => {
       const ro = getRO();
       ro.fire(contentEl, 800);
       controller.skipWarmup();
 
-      const scrollBySpy = vi.spyOn(scrollEl, 'scrollBy');
+      const origScrollBy = scrollEl.scrollBy.bind(scrollEl);
+      const scrollByCalls: Array<ScrollToOptions | number> = [];
+      const directSets: number[] = [];
+      const origDesc = Object.getOwnPropertyDescriptor(scrollEl, 'scrollTop')!;
+      let insideScrollBy = false;
+      Object.defineProperty(scrollEl, 'scrollBy', {
+        configurable: true,
+        value: (arg: ScrollToOptions | number, y?: number) => {
+          scrollByCalls.push(arg);
+          insideScrollBy = true;
+          try {
+            if (typeof arg === 'number') {
+              origScrollBy(arg, y ?? 0);
+            } else {
+              origScrollBy(arg);
+            }
+          } finally {
+            insideScrollBy = false;
+          }
+        },
+      });
+      Object.defineProperty(scrollEl, 'scrollTop', {
+        configurable: true,
+        get: () => origDesc.get!.call(scrollEl),
+        set: (v: number) => {
+          if (!insideScrollBy) directSets.push(v);
+          origDesc.set!.call(scrollEl, v);
+        },
+      });
 
       geom.scrollHeight = 1400;
       geom.contentHeight = 1200;
@@ -1459,7 +1487,12 @@ describe('createUseStickToBottomController', () => {
         await nextFrameAfter(16.67);
       }
       expect(geom.scrollTop).toBeGreaterThan(400);
-      expect(scrollBySpy).not.toHaveBeenCalled();
+      expect(scrollByCalls.length).toBeGreaterThan(0);
+      expect(directSets).toEqual([]);
+      // Every spring tick uses behavior: 'instant' relative deltas.
+      for (const arg of scrollByCalls) {
+        expect(arg).toMatchObject({ behavior: 'instant' });
+      }
     });
 
     it('short non-scrollable window keeps nested upward wheel continuity without emitting outer reader input', () => {
