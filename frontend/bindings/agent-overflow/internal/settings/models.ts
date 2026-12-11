@@ -650,62 +650,11 @@ export class Settings {
     "$schemaVersion"?: number;
 
     /**
-     * NOTE: "theme" used to live here and is RETIRED (see
-     * retiredSettingsFieldNames and docs/architecture/theme-system.md §6.2). The
-     * light/dark mode is a property of the CLIENT MACHINE, not of a backend,
-     * so it moved to <configDir>/themes/appearance.json. The old value is
-     * CONSUMED ONCE at boot (initThemeDirectory reads it raw via
-     * RetiredString) and DROPPED by the next sparse write — a retired field
-     * is excluded from unknown-field preservation, so nothing republishes
-     * it. Boot ordering is what makes that safe, and it is load-bearing.
-     */
-    "timestampFormat": string;
-
-    /**
-     * SansFont and MonoFont select the typefaces wired into the
-     * `--font-sans` and `--font-mono` CSS variables on the frontend.
-     * Each is one of {"geist", "hack-nerd", "system"}. "geist" is the
-     * eagerly-bundled default; "hack-nerd" lazy-loads a separate woff2
-     * chunk so users on the default never pay its bundle cost; "system"
-     * falls through to the OS fallback chain and adds zero weight.
-     */
-    "sansFont": string;
-    "monoFont": string;
-    "fontSize": number;
-    "recentWorkspaces": string[];
-    "diffWordWrap": boolean;
-
-    /**
-     * CollapseDiffPreviews starts chat-timeline file-edit diff cards
-     * collapsed (header row only). It controls the default state, not
-     * capability: cards stay individually expandable either way.
-     */
-    "collapseDiffPreviews": boolean;
-
-    /**
-     * Composer usage/context meter presentation (device-tier display settings).
-     */
-    "composerMeterStyle": string;
-    "composerMeterLabel": string;
-    "composerMeterContextIcon": boolean;
-    "composerShowMeter5h": boolean;
-    "composerShowMeter7d": boolean;
-    "composerShowMeterContext": boolean;
-    "composerShowUsageTokens": boolean;
-    "composerShowUsageCost": boolean;
-    "streamingEnabled": boolean;
-
-    /**
-     * LowPowerMode minimizes rendering work for GPU-constrained
-     * environments (weak machines, or a game/GPU-heavy app running
-     * alongside): scroll placement is instant instead of spring-gliding,
-     * streamed text reveals per wire chunk instead of animating, and the
-     * activity shimmer is suppressed. Display-only — content and timing
-     * are unaffected.
-     */
-    "lowPowerMode": boolean;
-
-    /**
+     * NOTE: "theme" and the 23 purely frontend UI preferences (fonts, fontSize,
+     * density, working indicator, confirmations, etc.) live in client storage
+     * (`client:preferences` blob + localStorage) and are listed in
+     * retiredSettingsFieldNames so old settings.json files drop them on the
+     * next sparse write after boot migration consumes them.
      * BrowserEnabled exposes Agent Overflow's built-in browser MCP tools and
      * companion pane to Claude and Codex sessions. BrowserPersistSiteData
      * checkpoints encrypted cookies and local storage per workspace. Both
@@ -851,9 +800,6 @@ export class Settings {
      * Spawn-only; a loaded thread keeps the memory mode it was loaded with.
      */
     "codexOwnMemoryOff": string;
-    "confirmArchive": boolean;
-    "confirmDelete": boolean;
-    "autoPinNewThreads": boolean;
     "claudeBinaryPath": string;
     "codexBinaryPath": string;
     "agyBinaryPath": string;
@@ -1050,43 +996,12 @@ export class Settings {
     "claudeThinking": ClaudeThinking;
 
     /**
-     * DefaultThreadEnvMode seeds the workspace mode for new draft threads.
-     * Accepts "local" or "worktree"; unknown values fall back to "local"
-     * when settings are loaded.
-     */
-    "defaultThreadEnvMode": string;
-
-    /**
      * WorktreeBranchPrefix is prepended to auto-generated temporary and
      * semantic worktree branch names. It is intentionally flat (default
      * "ao-") rather than namespace-like ("ao/") so generated branches
      * read like normal feature branches.
      */
     "worktreeBranchPrefix": string;
-
-    /**
-     * PaneDensity controls the minimum workspace pane width before the pane
-     * host starts horizontal scrolling. One of {"compact", "comfortable",
-     * "spacious"}.
-     */
-    "paneDensity": string;
-
-    /**
-     * ActivityRunLiveDefault controls whether live/tail activity runs (tool calls,
-     * thinking, agent messages, notifications) open automatically while working.
-     * One of {"expanded", "collapsed"}. "expanded" (default) opens the live/tail
-     * run while working and auto-collapses it once scrolled off, while historical
-     * runs start collapsed. "collapsed" keeps every run collapsed by default,
-     * including live/streaming runs, until the user opens it.
-     */
-    "activityRunLiveDefault": string;
-
-    /**
-     * ActivityRunWindowRows is how many of a run's newest rows stay mounted.
-     * Sized to overfill the run's height cap so its tail always has content
-     * below the fold; older rows mount on demand behind an "N earlier" line.
-     */
-    "activityRunWindowRows": number;
 
     /**
      * TextGenerationProvider selects which CLI drives non-chat text
@@ -1218,63 +1133,6 @@ export class Settings {
      * the cadence.
      */
     "backgroundGitFetch": boolean;
-
-    /**
-     * ProjectSortMode controls sidebar project ordering. One of
-     * {"lastActivity", "createdAt", "manual"}. Persisted here rather
-     * than in the webview's localStorage because localStorage is
-     * ephemeral on some platforms (WebKit2GTK / WSL2).
-     */
-    "projectSortMode": string;
-
-    /**
-     * UsagePeriod is the selected time period for the usage surfaces
-     * (sidebar usage footer + usage modal). One of {"day", "week",
-     * "month", "all"} — calendar periods, not rolling windows. Same
-     * persistence rationale as ProjectSortMode.
-     */
-    "usagePeriod": string;
-
-    /**
-     * The composer's working-indicator knobs: rotating status labels and
-     * optional animated sprites, plus their curation lists. Wire JSON keys
-     * stay `spinner*` for persisted-file and older-release compatibility.
-     * 
-     * WorkingLabelsEnabled turns rotating per-turn labels on. Default true,
-     * so it lives in DefaultSettings to preserve the default for absent keys.
-     */
-    "spinnerVerbsEnabled": boolean;
-
-    /**
-     * WorkingAnimationsEnabled turns the animated sprite on. Opt-in (zero
-     * value false), so it stays out of DefaultSettings.
-     */
-    "spinnerAnimationsEnabled"?: boolean;
-
-    /**
-     * WorkingCustomLabels are the user's own labels, added to the draw pool.
-     * Trimmed and deduped; bounds live in working_indicator.go.
-     */
-    "spinnerCustomVerbs"?: string[];
-
-    /**
-     * WorkingBuiltinLabelsDisabled removes the built-in labels from the pool,
-     * leaving only WorkingCustomLabels.
-     */
-    "spinnerBuiltinVerbsDisabled"?: boolean;
-
-    /**
-     * WorkingDisabledAnimations lists animation ids unchecked from the random
-     * pool. Exclusion lets new built-in or custom sprites join automatically.
-     */
-    "spinnerDisabledAnimations"?: string[];
-
-    /**
-     * WorkingCompactionAnimation pins one sprite to auto-compaction: ""
-     * resolves to the frontend default, "none" falls back to the random pool,
-     * and any other valid id selects that sprite.
-     */
-    "spinnerCompactionAnimation"?: string;
 
     /**
      * WorkflowPaused is the global workflow kill switch: while set, no
@@ -1478,57 +1336,6 @@ export class Settings {
 
     /** Creates a new Settings instance. */
     constructor($$source: Partial<Settings> = {}) {
-        if (!("timestampFormat" in $$source)) {
-            this["timestampFormat"] = "";
-        }
-        if (!("sansFont" in $$source)) {
-            this["sansFont"] = "";
-        }
-        if (!("monoFont" in $$source)) {
-            this["monoFont"] = "";
-        }
-        if (!("fontSize" in $$source)) {
-            this["fontSize"] = 0;
-        }
-        if (!("recentWorkspaces" in $$source)) {
-            this["recentWorkspaces"] = [];
-        }
-        if (!("diffWordWrap" in $$source)) {
-            this["diffWordWrap"] = false;
-        }
-        if (!("collapseDiffPreviews" in $$source)) {
-            this["collapseDiffPreviews"] = false;
-        }
-        if (!("composerMeterStyle" in $$source)) {
-            this["composerMeterStyle"] = "";
-        }
-        if (!("composerMeterLabel" in $$source)) {
-            this["composerMeterLabel"] = "";
-        }
-        if (!("composerMeterContextIcon" in $$source)) {
-            this["composerMeterContextIcon"] = false;
-        }
-        if (!("composerShowMeter5h" in $$source)) {
-            this["composerShowMeter5h"] = false;
-        }
-        if (!("composerShowMeter7d" in $$source)) {
-            this["composerShowMeter7d"] = false;
-        }
-        if (!("composerShowMeterContext" in $$source)) {
-            this["composerShowMeterContext"] = false;
-        }
-        if (!("composerShowUsageTokens" in $$source)) {
-            this["composerShowUsageTokens"] = false;
-        }
-        if (!("composerShowUsageCost" in $$source)) {
-            this["composerShowUsageCost"] = false;
-        }
-        if (!("streamingEnabled" in $$source)) {
-            this["streamingEnabled"] = false;
-        }
-        if (!("lowPowerMode" in $$source)) {
-            this["lowPowerMode"] = false;
-        }
         if (!("browserEnabled" in $$source)) {
             this["browserEnabled"] = false;
         }
@@ -1565,15 +1372,6 @@ export class Settings {
         if (!("codexOwnMemoryOff" in $$source)) {
             this["codexOwnMemoryOff"] = "";
         }
-        if (!("confirmArchive" in $$source)) {
-            this["confirmArchive"] = false;
-        }
-        if (!("confirmDelete" in $$source)) {
-            this["confirmDelete"] = false;
-        }
-        if (!("autoPinNewThreads" in $$source)) {
-            this["autoPinNewThreads"] = false;
-        }
         if (!("claudeBinaryPath" in $$source)) {
             this["claudeBinaryPath"] = "";
         }
@@ -1607,20 +1405,8 @@ export class Settings {
         if (!("claudeThinking" in $$source)) {
             this["claudeThinking"] = (new ClaudeThinking());
         }
-        if (!("defaultThreadEnvMode" in $$source)) {
-            this["defaultThreadEnvMode"] = "";
-        }
         if (!("worktreeBranchPrefix" in $$source)) {
             this["worktreeBranchPrefix"] = "";
-        }
-        if (!("paneDensity" in $$source)) {
-            this["paneDensity"] = "";
-        }
-        if (!("activityRunLiveDefault" in $$source)) {
-            this["activityRunLiveDefault"] = "";
-        }
-        if (!("activityRunWindowRows" in $$source)) {
-            this["activityRunWindowRows"] = 0;
         }
         if (!("textGenerationProvider" in $$source)) {
             this["textGenerationProvider"] = "";
@@ -1678,15 +1464,6 @@ export class Settings {
         }
         if (!("backgroundGitFetch" in $$source)) {
             this["backgroundGitFetch"] = false;
-        }
-        if (!("projectSortMode" in $$source)) {
-            this["projectSortMode"] = "";
-        }
-        if (!("usagePeriod" in $$source)) {
-            this["usagePeriod"] = "";
-        }
-        if (!("spinnerVerbsEnabled" in $$source)) {
-            this["spinnerVerbsEnabled"] = false;
         }
         if (!("workflowPaused" in $$source)) {
             this["workflowPaused"] = false;
@@ -1759,108 +1536,153 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField5_0 = $$createType0;
-        const $$createField26_0 = $$createType0;
-        const $$createField27_0 = $$createType0;
-        const $$createField34_0 = $$createType4;
-        const $$createField35_0 = $$createType6;
-        const $$createField49_0 = $$createType0;
-        const $$createField50_0 = $$createType0;
-        const $$createField51_0 = $$createType0;
-        const $$createField52_0 = $$createType8;
-        const $$createField53_0 = $$createType8;
-        const $$createField54_0 = $$createType8;
-        const $$createField55_0 = $$createType10;
-        const $$createField56_0 = $$createType10;
-        const $$createField57_0 = $$createType10;
-        const $$createField58_0 = $$createType0;
-        const $$createField59_0 = $$createType0;
-        const $$createField63_0 = $$createType11;
-        const $$createField64_0 = $$createType12;
-        const $$createField66_0 = $$createType13;
-        const $$createField88_0 = $$createType14;
-        const $$createField89_0 = $$createType15;
-        const $$createField90_0 = $$createType16;
-        const $$createField96_0 = $$createType0;
-        const $$createField98_0 = $$createType0;
-        const $$createField120_0 = $$createType17;
+        const $$createField9_0 = $$createType0;
+        const $$createField10_0 = $$createType0;
+        const $$createField17_0 = $$createType4;
+        const $$createField18_0 = $$createType6;
+        const $$createField29_0 = $$createType0;
+        const $$createField30_0 = $$createType0;
+        const $$createField31_0 = $$createType0;
+        const $$createField32_0 = $$createType8;
+        const $$createField33_0 = $$createType8;
+        const $$createField34_0 = $$createType8;
+        const $$createField35_0 = $$createType10;
+        const $$createField36_0 = $$createType10;
+        const $$createField37_0 = $$createType10;
+        const $$createField38_0 = $$createType0;
+        const $$createField39_0 = $$createType0;
+        const $$createField43_0 = $$createType11;
+        const $$createField44_0 = $$createType12;
+        const $$createField46_0 = $$createType13;
+        const $$createField64_0 = $$createType14;
+        const $$createField65_0 = $$createType15;
+        const $$createField66_0 = $$createType16;
+        const $$createField88_0 = $$createType17;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        if ("recentWorkspaces" in $$parsedSource) {
-            $$parsedSource["recentWorkspaces"] = $$createField5_0($$parsedSource["recentWorkspaces"]);
-        }
         if ("dictationAPILanguages" in $$parsedSource) {
-            $$parsedSource["dictationAPILanguages"] = $$createField26_0($$parsedSource["dictationAPILanguages"]);
+            $$parsedSource["dictationAPILanguages"] = $$createField9_0($$parsedSource["dictationAPILanguages"]);
         }
         if ("dictationAPIKeywords" in $$parsedSource) {
-            $$parsedSource["dictationAPIKeywords"] = $$createField27_0($$parsedSource["dictationAPIKeywords"]);
+            $$parsedSource["dictationAPIKeywords"] = $$createField10_0($$parsedSource["dictationAPIKeywords"]);
         }
         if ("agentProfiles" in $$parsedSource) {
-            $$parsedSource["agentProfiles"] = $$createField34_0($$parsedSource["agentProfiles"]);
+            $$parsedSource["agentProfiles"] = $$createField17_0($$parsedSource["agentProfiles"]);
         }
         if ("agentNotes" in $$parsedSource) {
-            $$parsedSource["agentNotes"] = $$createField35_0($$parsedSource["agentNotes"]);
+            $$parsedSource["agentNotes"] = $$createField18_0($$parsedSource["agentNotes"]);
         }
         if ("claudeHiddenModels" in $$parsedSource) {
-            $$parsedSource["claudeHiddenModels"] = $$createField49_0($$parsedSource["claudeHiddenModels"]);
+            $$parsedSource["claudeHiddenModels"] = $$createField29_0($$parsedSource["claudeHiddenModels"]);
         }
         if ("codexHiddenModels" in $$parsedSource) {
-            $$parsedSource["codexHiddenModels"] = $$createField50_0($$parsedSource["codexHiddenModels"]);
+            $$parsedSource["codexHiddenModels"] = $$createField30_0($$parsedSource["codexHiddenModels"]);
         }
         if ("agyHiddenModels" in $$parsedSource) {
-            $$parsedSource["agyHiddenModels"] = $$createField51_0($$parsedSource["agyHiddenModels"]);
+            $$parsedSource["agyHiddenModels"] = $$createField31_0($$parsedSource["agyHiddenModels"]);
         }
         if ("claudeCustomEnv" in $$parsedSource) {
-            $$parsedSource["claudeCustomEnv"] = $$createField52_0($$parsedSource["claudeCustomEnv"]);
+            $$parsedSource["claudeCustomEnv"] = $$createField32_0($$parsedSource["claudeCustomEnv"]);
         }
         if ("codexCustomEnv" in $$parsedSource) {
-            $$parsedSource["codexCustomEnv"] = $$createField53_0($$parsedSource["codexCustomEnv"]);
+            $$parsedSource["codexCustomEnv"] = $$createField33_0($$parsedSource["codexCustomEnv"]);
         }
         if ("agyCustomEnv" in $$parsedSource) {
-            $$parsedSource["agyCustomEnv"] = $$createField54_0($$parsedSource["agyCustomEnv"]);
+            $$parsedSource["agyCustomEnv"] = $$createField34_0($$parsedSource["agyCustomEnv"]);
         }
         if ("claudePromptOverrides" in $$parsedSource) {
-            $$parsedSource["claudePromptOverrides"] = $$createField55_0($$parsedSource["claudePromptOverrides"]);
+            $$parsedSource["claudePromptOverrides"] = $$createField35_0($$parsedSource["claudePromptOverrides"]);
         }
         if ("codexPromptOverrides" in $$parsedSource) {
-            $$parsedSource["codexPromptOverrides"] = $$createField56_0($$parsedSource["codexPromptOverrides"]);
+            $$parsedSource["codexPromptOverrides"] = $$createField36_0($$parsedSource["codexPromptOverrides"]);
         }
         if ("agyPromptOverrides" in $$parsedSource) {
-            $$parsedSource["agyPromptOverrides"] = $$createField57_0($$parsedSource["agyPromptOverrides"]);
+            $$parsedSource["agyPromptOverrides"] = $$createField37_0($$parsedSource["agyPromptOverrides"]);
         }
         if ("claudeDisabledTools" in $$parsedSource) {
-            $$parsedSource["claudeDisabledTools"] = $$createField58_0($$parsedSource["claudeDisabledTools"]);
+            $$parsedSource["claudeDisabledTools"] = $$createField38_0($$parsedSource["claudeDisabledTools"]);
         }
         if ("codexDisabledTools" in $$parsedSource) {
-            $$parsedSource["codexDisabledTools"] = $$createField59_0($$parsedSource["codexDisabledTools"]);
+            $$parsedSource["codexDisabledTools"] = $$createField39_0($$parsedSource["codexDisabledTools"]);
         }
         if ("claudeCrossSession" in $$parsedSource) {
-            $$parsedSource["claudeCrossSession"] = $$createField63_0($$parsedSource["claudeCrossSession"]);
+            $$parsedSource["claudeCrossSession"] = $$createField43_0($$parsedSource["claudeCrossSession"]);
         }
         if ("claudeSubagentLimits" in $$parsedSource) {
-            $$parsedSource["claudeSubagentLimits"] = $$createField64_0($$parsedSource["claudeSubagentLimits"]);
+            $$parsedSource["claudeSubagentLimits"] = $$createField44_0($$parsedSource["claudeSubagentLimits"]);
         }
         if ("claudeThinking" in $$parsedSource) {
-            $$parsedSource["claudeThinking"] = $$createField66_0($$parsedSource["claudeThinking"]);
+            $$parsedSource["claudeThinking"] = $$createField46_0($$parsedSource["claudeThinking"]);
         }
         if ("network" in $$parsedSource) {
-            $$parsedSource["network"] = $$createField88_0($$parsedSource["network"]);
+            $$parsedSource["network"] = $$createField64_0($$parsedSource["network"]);
         }
         if ("editor" in $$parsedSource) {
-            $$parsedSource["editor"] = $$createField89_0($$parsedSource["editor"]);
+            $$parsedSource["editor"] = $$createField65_0($$parsedSource["editor"]);
         }
         if ("retention" in $$parsedSource) {
-            $$parsedSource["retention"] = $$createField90_0($$parsedSource["retention"]);
-        }
-        if ("spinnerCustomVerbs" in $$parsedSource) {
-            $$parsedSource["spinnerCustomVerbs"] = $$createField96_0($$parsedSource["spinnerCustomVerbs"]);
-        }
-        if ("spinnerDisabledAnimations" in $$parsedSource) {
-            $$parsedSource["spinnerDisabledAnimations"] = $$createField98_0($$parsedSource["spinnerDisabledAnimations"]);
+            $$parsedSource["retention"] = $$createField66_0($$parsedSource["retention"]);
         }
         if ("window" in $$parsedSource) {
-            $$parsedSource["window"] = $$createField120_0($$parsedSource["window"]);
+            $$parsedSource["window"] = $$createField88_0($$parsedSource["window"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
+    }
+}
+
+/**
+ * SkippedDeviceSetting records one key that SyncDeviceSettings did not apply.
+ */
+export class SkippedDeviceSetting {
+    "key": string;
+    "reason": string;
+
+    /** Creates a new SkippedDeviceSetting instance. */
+    constructor($$source: Partial<SkippedDeviceSetting> = {}) {
+        if (!("key" in $$source)) {
+            this["key"] = "";
+        }
+        if (!("reason" in $$source)) {
+            this["reason"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SkippedDeviceSetting instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SkippedDeviceSetting {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SkippedDeviceSetting($$parsedSource as Partial<SkippedDeviceSetting>);
+    }
+}
+
+/**
+ * SyncDeviceResult reports which keys SyncDeviceSettings skipped. Every other
+ * key in the caller's patch was applied to the calling screen's device bucket.
+ */
+export class SyncDeviceResult {
+    "skipped": SkippedDeviceSetting[];
+
+    /** Creates a new SyncDeviceResult instance. */
+    constructor($$source: Partial<SyncDeviceResult> = {}) {
+        if (!("skipped" in $$source)) {
+            this["skipped"] = [];
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SyncDeviceResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SyncDeviceResult {
+        const $$createField0_0 = $$createType19;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("skipped" in $$parsedSource) {
+            $$parsedSource["skipped"] = $$createField0_0($$parsedSource["skipped"]);
+        }
+        return new SyncDeviceResult($$parsedSource as Partial<SyncDeviceResult>);
     }
 }
 
@@ -1883,3 +1705,5 @@ const $$createType14 = NetworkSettings.createFrom;
 const $$createType15 = EditorSettings.createFrom;
 const $$createType16 = RetentionSettings.createFrom;
 const $$createType17 = windowgeom$0.Geometry.createFrom;
+const $$createType18 = SkippedDeviceSetting.createFrom;
+const $$createType19 = $Create.Array($$createType18);

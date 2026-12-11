@@ -280,8 +280,11 @@ func TestSessionFloorAdmitsASessionThatWasGrantedNothing(t *testing.T) {
 // beside them.
 func TestSessionFloorMethodsAreTheSpecSet(t *testing.T) {
 	want := map[string]string{
-		"UpdateSettings": "all three settings tiers on one method; requireSettingsTier decides per key",
-		"GetUIState":     "reads the calling connection's own bucket and no other",
+		"UpdateSettings":       "all three settings tiers on one method; requireSettingsTier decides per key",
+		"SyncDeviceSettings":   "writes only valid TierDevice keys into the calling connection's own device bucket; never touches host or user tiers",
+		"GetUIState":           "reads the calling connection's own bucket and no other",
+		"GetClientPreferences": "reads the calling connection's own client-preferences blob and no other",
+		"SetClientPreferences": "writes the calling connection's own bounded client-preferences blob and no other",
 		// The two step-up ceremony calls. The floor is not a relaxation
 		// here, it is the only scope that works: this pair is how a session
 		// SATISFIES the gate that just refused it, so any grant requirement

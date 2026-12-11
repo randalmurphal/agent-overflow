@@ -83,19 +83,19 @@ describe('SettingsFooter notification-sound toggle', () => {
   });
 
   it('writes the one device-tier key through the settings binding', async () => {
-    setBindingMock('UpdateSettings', async () => undefined);
+    setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     const view = render(SettingsFooter, { onOpenSettings: () => {} });
     await fireEvent.click(view.getByTestId('sidebar-sound-toggle'));
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ notificationSoundsEnabled: false });
+    await vi.waitFor(() => expect(mock!.mock.calls[0]?.[0]).toEqual({ notificationSoundsEnabled: false }));
   });
 
   // The muted reading is the non-default one, so it is what the icon, the
   // pressed state and the label all have to announce.
   it('reads as muted once the setting is off, and offers the unmute', async () => {
-    setBindingMock('UpdateSettings', async () => undefined);
+    setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     await updateSetting('notificationSoundsEnabled', false);
     const view = render(SettingsFooter, { onOpenSettings: () => {} });
     const button = view.getByTestId('sidebar-sound-toggle');
@@ -108,13 +108,14 @@ describe('SettingsFooter notification-sound toggle', () => {
   });
 
   it('reverses the setting from the muted state', async () => {
-    const mock = setBindingMock('UpdateSettings', async () => undefined);
+    const mock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     await updateSetting('notificationSoundsEnabled', false);
+    await vi.waitFor(() => expect(mock).toHaveBeenCalledWith({ notificationSoundsEnabled: false }));
     mock.mockClear();
 
     const view = render(SettingsFooter, { onOpenSettings: () => {} });
     await fireEvent.click(view.getByTestId('sidebar-sound-toggle'));
-    expect(mock.mock.calls.at(-1)?.[0]).toEqual({ notificationSoundsEnabled: true });
+    await vi.waitFor(() => expect(mock.mock.calls.at(-1)?.[0]).toEqual({ notificationSoundsEnabled: true }));
   });
 
   it('renders in a standalone frontend, where the host-tier keep-awake does not', () => {

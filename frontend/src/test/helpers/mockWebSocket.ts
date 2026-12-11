@@ -7,6 +7,8 @@
 // actually send". No `ws` package and no other dependency — the fake is
 // small enough that adding one would cost more than it saves.
 
+import { PROTOCOL_VERSION } from '../../lib/generated/transportConstants';
+
 // MockWebSocket is a hand-rolled fake that exposes the same shape as
 // the WSLike interface the wsClient depends on. Tests drive it via
 // `acceptOpen`, `pushFrame`, and `triggerClose`.
@@ -82,10 +84,13 @@ export class MockWebSocket {
 
   // Test-driver helpers ----------------------------------------------------
 
-  acceptOpen(): void {
+  acceptOpen(hello?: Record<string, unknown> | false): void {
     this.readyState = 1; // OPEN
     const ev = new Event('open');
     for (const fn of Array.from(this.listeners.open)) fn(ev);
+    if (hello !== false) {
+      this.pushFrame(hello ?? { type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [] });
+    }
   }
 
   pushFrame(frame: unknown): void {

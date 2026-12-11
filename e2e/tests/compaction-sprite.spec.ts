@@ -7,6 +7,7 @@
 // compacting state, real SPA. The unit suites mock bindings with plain
 // objects, which genuinely omit keys, and cannot see this class of bug.
 import { test, expect, type HarnessMockEvent, type SeedResult } from './fixtures.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 
 const scenario = {
   version: 1,
@@ -37,7 +38,7 @@ test('compaction shows the default compaction sprite with field settings', async
   harness,
   page,
 }) => {
-  await harness.rpc('UpdateSettings', {
+  await setClientPreferences(harness, {
     spinnerAnimationsEnabled: true,
     spinnerDisabledAnimations: [
       'nyan-cat',

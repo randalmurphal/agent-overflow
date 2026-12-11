@@ -210,7 +210,6 @@ func TestSanitizeClearsPromptOverrideIDsThatCannotNameAFile(t *testing.T) {
 	var sanitized Settings
 	logged := captureLog(t, func() {
 		sanitized = sanitizeLoadedSettings(Settings{
-			TimestampFormat:                  DefaultSettings.TimestampFormat,
 			ClaudeAutoCompactStandardPercent: 90,
 			ClaudePromptOverrides: []PromptOverride{
 				{ID: "../../etc/passwd"},

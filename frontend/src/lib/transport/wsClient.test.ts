@@ -73,6 +73,7 @@
 //     replays what it actually missed across a reconnect
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { BootstrapRejectedError } from './bootstrap';
 import {
   BACKOFF_RESET_AFTER_MS,
@@ -1003,7 +1004,7 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
-    first.acceptOpen();
+    first.acceptOpen(false);
     await vi.advanceTimersByTimeAsync(0);
     const hello = {
       type: 'hello',
@@ -1021,7 +1022,7 @@ describe('WSClient', () => {
 
     await vi.advanceTimersByTimeAsync(300);
     const second = MockWebSocket.instances[1]!;
-    second.acceptOpen();
+    second.acceptOpen(false);
     await vi.advanceTimersByTimeAsync(0);
     // Same backend, same answer but a fresh clock: waking every consumer
     // for a few milliseconds of skew would turn a routine reconnect into
@@ -1143,7 +1144,7 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
+    ws.acceptOpen(false);
     await flushMicrotasks();
 
     const hello = {
@@ -1176,7 +1177,7 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
+    ws.acceptOpen(false);
     await flushMicrotasks();
 
     const failed = { phase: 'app.recover_crashed_turns', detail: 'Settling interrupted turns', error: 'database is locked' };
@@ -1220,11 +1221,11 @@ describe('WSClient', () => {
     await flushMicrotasks();
     const id = ws.sent.find((f) => f.type === 'rpc')!.id as string;
 
-    // A hello carrying fields this build has never seen, alongside the
-    // ones it has.
+    // A hello carrying additive fields this build has never seen (within the
+    // same wire protocol), alongside the ones it has.
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 2,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: ['demo.feature'],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),

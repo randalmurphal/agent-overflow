@@ -3,6 +3,7 @@ import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
 import ModelProviderMenu from './ModelProviderMenu.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../../test/helpers/settingsFixture';
+import { loadSettings as loadComputerSettings } from '../../../stores/settings.svelte';
 import type { Item, Thread } from '../../../types/models';
 import {
   getBindingMock,
@@ -25,6 +26,11 @@ import { applyFastModeState } from '../../../stores/fastModeState.svelte';
 import { invalidateProviderModels } from '../../../stores/providerModels.svelte';
 import { getToasts } from '../../../stores/toast.svelte';
 import { settingsAsV0019 } from '../../../../test/helpers/olderComputer';
+import { resetStagedBackends, stageBackend } from '../../../../test/helpers/backends';
+import { getPinnedBackend } from '../../../transport/backends';
+import { HOME_BACKEND } from '../../../transport/backendKey';
+import { noteThread } from '../../../transport/entityIndex';
+import { setCarriedSessionScopes } from '../../../transport/scopes';
 
 function makeFixtureThread(overrides: Partial<Thread> = {}): Thread {
   return makeBaseThread({
@@ -569,6 +575,42 @@ describe('<ModelProviderMenu>', () => {
 
     await findByRole('menuitem', { name: /^Claude$/ });
     expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
+  });
+
+  it('filters the provider submenu using the thread computer’s hidden models rather than home’s', async () => {
+    stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+    setCarriedSessionScopes('nexus', ['threads:operate', 'settings:read']);
+    noteThread('thread-remote', 'nexus');
+    setBindingMock('GetSettings', async () => {
+      if (getPinnedBackend() === 'nexus') {
+        return makeSettings({ claudeHiddenModels: ['claude-opus-4-7'] });
+      }
+      return makeSettings({ claudeHiddenModels: ['claude-opus-4-8'] });
+    });
+    setBindingMock('GetModelsForProvider', async () => modelCatalog([
+      { slug: 'claude-opus-4-8', name: 'Claude Opus 4.8', provider: 'claude', capabilities: [] },
+      { slug: 'claude-opus-4-7', name: 'Claude Opus 4.7', provider: 'claude', capabilities: [] },
+      { slug: 'claude-sonnet-4-6', name: 'Claude Sonnet 4.6', provider: 'claude', capabilities: [] },
+    ]));
+    try {
+      await loadComputerSettings(HOME_BACKEND);
+      await loadComputerSettings('nexus');
+
+      const pane = await buildPane(makeFixtureThread({
+        id: 'thread-remote',
+        provider: 'claude',
+        model: 'claude-sonnet-4-6',
+      }));
+      const { getByTestId, findByRole, queryByRole } = render(ModelProviderMenu, { props: { pane } });
+      await fireEvent.click(getByTestId('composer-model-menu-trigger'));
+      await fireEvent.click(await findByRole('menuitem', { name: /^Claude$/ }));
+
+      // Nexus hides Opus 4.7 and keeps Opus 4.8 visible (opposite of home).
+      await findByRole('menuitem', { name: /Opus 4\.8/i });
+      expect(queryByRole('menuitem', { name: /Opus 4\.7/i })).toBeNull();
+    } finally {
+      resetStagedBackends();
+    }
   });
 
   it('shows effort label on the trigger, context chip only when non-default, and monochrome Zap indicator when fast mode is on', async () => {

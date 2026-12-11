@@ -15,36 +15,16 @@ func TestUpdateRejectsInvalidEnumeratedValues(t *testing.T) {
 		patch map[string]any
 	}{
 		{
-			name:  "timestampFormat",
-			patch: map[string]any{"timestampFormat": "iso8601"},
+			name:  "notifyQuietWhen",
+			patch: map[string]any{"notifyQuietWhen": "sometimes"},
 		},
 		{
 			name:  "textGenerationProvider",
 			patch: map[string]any{"textGenerationProvider": "anthropic"},
 		},
 		{
-			name:  "activityRunLiveDefault",
-			patch: map[string]any{"activityRunLiveDefault": "windowed"},
-		},
-		{
 			name:  "textGenerationReasoningEffort",
 			patch: map[string]any{"textGenerationReasoningEffort": "turbo"},
-		},
-		{
-			name:  "defaultThreadEnvMode",
-			patch: map[string]any{"defaultThreadEnvMode": "remote"},
-		},
-		{
-			name:  "paneDensity",
-			patch: map[string]any{"paneDensity": "wide"},
-		},
-		{
-			name:  "composerMeterStyle",
-			patch: map[string]any{"composerMeterStyle": "gauges"},
-		},
-		{
-			name:  "composerMeterLabel",
-			patch: map[string]any{"composerMeterLabel": "emoji"},
 		},
 		{
 			name:  "worktreeBranchPrefixSlash",
@@ -57,30 +37,6 @@ func TestUpdateRejectsInvalidEnumeratedValues(t *testing.T) {
 		{
 			name:  "worktreeBranchPrefixDot",
 			patch: map[string]any{"worktreeBranchPrefix": ".ao-"},
-		},
-		{
-			name:  "sansFont",
-			patch: map[string]any{"sansFont": "comicsans"},
-		},
-		{
-			name:  "monoFont",
-			patch: map[string]any{"monoFont": "wingdings"},
-		},
-		{
-			name:  "fontSizeTooLow",
-			patch: map[string]any{"fontSize": 5},
-		},
-		{
-			name:  "fontSizeTooHigh",
-			patch: map[string]any{"fontSize": MaxFontSize + 5},
-		},
-		{
-			name:  "fontSizeJustBelowMin",
-			patch: map[string]any{"fontSize": MinFontSize - 1},
-		},
-		{
-			name:  "fontSizeJustAboveMax",
-			patch: map[string]any{"fontSize": MaxFontSize + 1},
 		},
 		{
 			name:  "retentionNegative",
@@ -107,18 +63,10 @@ func TestGetSanitizesInvalidLoadedValues(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
 	data := []byte(`{
-  "timestampFormat": "iso8601",
-  "sansFont": "comicsans",
-  "monoFont": "wingdings",
+  "notifyQuietWhen": "sometimes",
   "claudeBinaryPath": " /custom/claude ",
   "codexBinaryPath": "   ",
-  "defaultThreadEnvMode": "remote",
-  "paneDensity": "wide",
-  "composerMeterStyle": "gauges",
-  "composerMeterLabel": "emoji",
-  "worktreeBranchPrefix": "bad/prefix",
-  "fontSize": 99,
-  "recentWorkspaces": ["", " /tmp/one ", "/tmp/one", "/tmp/two"]
+  "worktreeBranchPrefix": "bad/prefix"
 }
 `)
 	if err := os.WriteFile(path, data, 0o644); err != nil {
@@ -127,14 +75,8 @@ func TestGetSanitizesInvalidLoadedValues(t *testing.T) {
 
 	got := NewService(dir).Get()
 
-	if got.TimestampFormat != DefaultSettings.TimestampFormat {
-		t.Fatalf("TimestampFormat = %q, want %q", got.TimestampFormat, DefaultSettings.TimestampFormat)
-	}
-	if got.SansFont != DefaultSettings.SansFont {
-		t.Fatalf("SansFont = %q, want %q", got.SansFont, DefaultSettings.SansFont)
-	}
-	if got.MonoFont != DefaultSettings.MonoFont {
-		t.Fatalf("MonoFont = %q, want %q", got.MonoFont, DefaultSettings.MonoFont)
+	if got.NotifyQuietWhen != DefaultSettings.NotifyQuietWhen {
+		t.Fatalf("NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, DefaultSettings.NotifyQuietWhen)
 	}
 	if got.ClaudeBinaryPath != "/custom/claude" {
 		t.Fatalf("ClaudeBinaryPath = %q, want /custom/claude", got.ClaudeBinaryPath)
@@ -142,75 +84,8 @@ func TestGetSanitizesInvalidLoadedValues(t *testing.T) {
 	if got.CodexBinaryPath != DefaultSettings.CodexBinaryPath {
 		t.Fatalf("CodexBinaryPath = %q, want %q", got.CodexBinaryPath, DefaultSettings.CodexBinaryPath)
 	}
-	if got.DefaultThreadEnvMode != DefaultSettings.DefaultThreadEnvMode {
-		t.Fatalf("DefaultThreadEnvMode = %q, want %q", got.DefaultThreadEnvMode, DefaultSettings.DefaultThreadEnvMode)
-	}
-	if got.PaneDensity != DefaultSettings.PaneDensity {
-		t.Fatalf("PaneDensity = %q, want %q", got.PaneDensity, DefaultSettings.PaneDensity)
-	}
-	if got.ComposerMeterStyle != DefaultSettings.ComposerMeterStyle {
-		t.Fatalf("ComposerMeterStyle = %q, want %q", got.ComposerMeterStyle, DefaultSettings.ComposerMeterStyle)
-	}
-	if got.ComposerMeterLabel != DefaultSettings.ComposerMeterLabel {
-		t.Fatalf("ComposerMeterLabel = %q, want %q", got.ComposerMeterLabel, DefaultSettings.ComposerMeterLabel)
-	}
 	if got.WorktreeBranchPrefix != DefaultSettings.WorktreeBranchPrefix {
 		t.Fatalf("WorktreeBranchPrefix = %q, want %q", got.WorktreeBranchPrefix, DefaultSettings.WorktreeBranchPrefix)
-	}
-	if got.FontSize != DefaultSettings.FontSize {
-		t.Fatalf("FontSize = %d, want %d", got.FontSize, DefaultSettings.FontSize)
-	}
-	if len(got.RecentWorkspaces) != 2 {
-		t.Fatalf("len(RecentWorkspaces) = %d, want 2", len(got.RecentWorkspaces))
-	}
-	if got.RecentWorkspaces[0] != "/tmp/one" || got.RecentWorkspaces[1] != "/tmp/two" {
-		t.Fatalf("RecentWorkspaces = %v, want [/tmp/one /tmp/two]", got.RecentWorkspaces)
-	}
-}
-
-func TestUpdateNormalizesRecentWorkspaces(t *testing.T) {
-	svc := NewService(t.TempDir())
-
-	updated, err := svc.Update(map[string]any{
-		"recentWorkspaces": []string{
-			"",
-			" /tmp/one ",
-			"/tmp/one",
-			"/tmp/two",
-			"/tmp/three",
-			"/tmp/four",
-			"/tmp/five",
-			"/tmp/six",
-			"/tmp/seven",
-			"/tmp/eight",
-			"/tmp/nine",
-			"/tmp/ten",
-			"/tmp/eleven",
-		},
-	})
-	if err != nil {
-		t.Fatalf("Update() error = %v", err)
-	}
-
-	if len(updated.RecentWorkspaces) != 10 {
-		t.Fatalf("len(RecentWorkspaces) = %d, want 10", len(updated.RecentWorkspaces))
-	}
-	if updated.RecentWorkspaces[0] != "/tmp/one" {
-		t.Fatalf("RecentWorkspaces[0] = %q, want /tmp/one", updated.RecentWorkspaces[0])
-	}
-	if updated.RecentWorkspaces[9] != "/tmp/ten" {
-		t.Fatalf("RecentWorkspaces[9] = %q, want /tmp/ten", updated.RecentWorkspaces[9])
-	}
-}
-
-func TestAddRecentWorkspaceIgnoresEmptyPaths(t *testing.T) {
-	svc := NewService(t.TempDir())
-
-	svc.AddRecentWorkspace("")
-	svc.AddRecentWorkspace("   ")
-
-	if got := svc.Get(); len(got.RecentWorkspaces) != 0 {
-		t.Fatalf("RecentWorkspaces = %v, want empty list", got.RecentWorkspaces)
 	}
 }
 
@@ -448,46 +323,24 @@ func TestRetentionClampsOnLoad(t *testing.T) {
 	}
 }
 
-func TestFontSizeUpdateRoundTrip(t *testing.T) {
-	if MinFontSize != 8 || MaxFontSize != 26 {
-		t.Fatalf("fontSize bounds = [%d, %d], want [8, 26]", MinFontSize, MaxFontSize)
-	}
-	svc := NewService(t.TempDir())
-
-	got, err := svc.Update(map[string]any{"fontSize": 16})
-	if err != nil {
-		t.Fatalf("fontSize=16: %v", err)
-	}
-	if got.FontSize != 16 {
-		t.Fatalf("fontSize=16 round-trip: got %d, want 16", got.FontSize)
-	}
-
-	got, err = svc.Update(map[string]any{"fontSize": MinFontSize})
-	if err != nil {
-		t.Fatalf("fontSize=%d: %v", MinFontSize, err)
-	}
-	if got.FontSize != MinFontSize {
-		t.Fatalf("fontSize=%d round-trip: got %d, want %d", MinFontSize, got.FontSize, MinFontSize)
-	}
-
-	got, err = svc.Update(map[string]any{"fontSize": MaxFontSize})
-	if err != nil {
-		t.Fatalf("fontSize=%d: %v", MaxFontSize, err)
-	}
-	if got.FontSize != MaxFontSize {
-		t.Fatalf("fontSize=%d round-trip: got %d, want %d", MaxFontSize, got.FontSize, MaxFontSize)
-	}
-}
-
-func TestFontSizeSanitizesZeroOnLoad(t *testing.T) {
+func TestRetiredUIKeysIgnoredAndDroppedOnWrite(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, []byte(`{"fontSize": 0}`), 0o644); err != nil {
-		t.Fatalf("WriteFile: %v", err)
+	if err := os.WriteFile(path, []byte(`{"activityRunDefault": "collapsed", "fontSize": 16, "recentWorkspaces": ["/tmp/a"]}`), 0o644); err != nil {
+		t.Fatalf("write: %v", err)
 	}
-	got := NewService(dir).Get()
-	if got.FontSize != DefaultSettings.FontSize {
-		t.Fatalf("FontSize = %d, want %d (reset from 0)", got.FontSize, DefaultSettings.FontSize)
+	svc := NewService(dir)
+	if _, err := svc.Update(map[string]any{"notifyQuietWhen": "never"}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	for _, retired := range []string{"activityRunDefault", "fontSize", "recentWorkspaces"} {
+		if strings.Contains(string(raw), retired) {
+			t.Fatalf("retired %s republished after sparse write: %s", retired, raw)
+		}
 	}
 }
 
@@ -512,12 +365,12 @@ func TestRetiredGitLabSelfHostedHostsIgnoredOnLoad(t *testing.T) {
 	store := newFakeTierStore()
 	store.scopes[UserScope] = map[string]string{
 		"gitlabSelfHostedHosts": `["gitlab.corp.test"]`,
-		"confirmDelete":         `false`,
+		"backgroundGitFetch":    `false`,
 	}
 	svc.AttachTierStore(store, testBackendBucket)
 	got := svc.Get()
-	if got.WorktreeBranchPrefix != "team-" || got.ConfirmDelete {
-		t.Fatalf("user-tier load with retired key = (prefix=%q, confirmDelete=%v), want (\"team-\", false)", got.WorktreeBranchPrefix, got.ConfirmDelete)
+	if got.WorktreeBranchPrefix != "team-" || got.BackgroundGitFetch {
+		t.Fatalf("user-tier load with retired key = (prefix=%q, backgroundGitFetch=%v), want (\"team-\", false)", got.WorktreeBranchPrefix, got.BackgroundGitFetch)
 	}
 
 	// Sparse writes to settings.json must drop the retired key rather than republishing it.
@@ -558,95 +411,6 @@ func TestUpdateRequiresAnAbsoluteBrowserChromiumPath(t *testing.T) {
 	}
 	if got := svc.Get().BrowserChromiumPath; got != "" {
 		t.Fatalf("BrowserChromiumPath = %q after clearing", got)
-	}
-}
-
-func TestActivityRunSettingsRoundTrip(t *testing.T) {
-	svc := NewService(t.TempDir())
-
-	for _, mode := range []string{"collapsed", "expanded"} {
-		got, err := svc.Update(map[string]any{"activityRunLiveDefault": mode})
-		if err != nil {
-			t.Fatalf("activityRunLiveDefault=%s: %v", mode, err)
-		}
-		if got.ActivityRunLiveDefault != mode {
-			t.Fatalf("ActivityRunLiveDefault = %q, want %q", got.ActivityRunLiveDefault, mode)
-		}
-	}
-
-	for _, rows := range []int{MinActivityRunWindowRows, 55, MaxActivityRunWindowRows} {
-		got, err := svc.Update(map[string]any{"activityRunWindowRows": rows})
-		if err != nil {
-			t.Fatalf("activityRunWindowRows=%d: %v", rows, err)
-		}
-		if got.ActivityRunWindowRows != rows {
-			t.Fatalf("ActivityRunWindowRows = %d, want %d", got.ActivityRunWindowRows, rows)
-		}
-	}
-}
-
-func TestActivityRunWindowRowsRejectsOutOfRange(t *testing.T) {
-	svc := NewService(t.TempDir())
-
-	for _, rows := range []int{0, MinActivityRunWindowRows - 1, MaxActivityRunWindowRows + 1} {
-		if _, err := svc.Update(map[string]any{"activityRunWindowRows": rows}); err == nil {
-			t.Fatalf("activityRunWindowRows=%d: expected error, got nil", rows)
-		}
-	}
-}
-
-// Hand-edited files clamp toward the nearest legal value rather than
-// snapping back to the default: an out-of-range row count still expresses
-// a direction, unlike an out-of-range font size.
-func TestActivityRunWindowRowsClampsOnLoad(t *testing.T) {
-	for _, tc := range []struct {
-		raw  string
-		want int
-	}{
-		{raw: `{"activityRunWindowRows": 5}`, want: MinActivityRunWindowRows},
-		{raw: `{"activityRunWindowRows": 9999}`, want: MaxActivityRunWindowRows},
-		{raw: `{"activityRunWindowRows": 0}`, want: MinActivityRunWindowRows},
-	} {
-		dir := t.TempDir()
-		if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.raw), 0o644); err != nil {
-			t.Fatalf("write: %v", err)
-		}
-		if got := NewService(dir).Get(); got.ActivityRunWindowRows != tc.want {
-			t.Fatalf("%s: ActivityRunWindowRows = %d, want %d", tc.raw, got.ActivityRunWindowRows, tc.want)
-		}
-	}
-}
-
-func TestActivityRunLiveDefaultSanitizesOnLoad(t *testing.T) {
-	dir := t.TempDir()
-	raw := []byte(`{"activityRunLiveDefault": "windowed"}`)
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), raw, 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if got := NewService(dir).Get(); got.ActivityRunLiveDefault != DefaultSettings.ActivityRunLiveDefault {
-		t.Fatalf("ActivityRunLiveDefault = %q, want %q", got.ActivityRunLiveDefault, DefaultSettings.ActivityRunLiveDefault)
-	}
-}
-
-func TestRetiredActivityRunDefaultIgnoredAndDroppedOnWrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "settings.json")
-	if err := os.WriteFile(path, []byte(`{"activityRunDefault": "collapsed"}`), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	svc := NewService(dir)
-	if got := svc.Get(); got.ActivityRunLiveDefault != "expanded" {
-		t.Fatalf("ActivityRunLiveDefault = %q with retired activityRunDefault=collapsed, want %q", got.ActivityRunLiveDefault, "expanded")
-	}
-	if _, err := svc.Update(map[string]any{"timestampFormat": "24-hour"}); err != nil {
-		t.Fatalf("update: %v", err)
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if strings.Contains(string(raw), "activityRunDefault") {
-		t.Fatalf("retired activityRunDefault republished after sparse write: %s", raw)
 	}
 }
 

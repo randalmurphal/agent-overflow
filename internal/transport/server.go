@@ -71,6 +71,10 @@ type Bootstrap struct {
 	// (Config.FrontendTiming), in milliseconds by name. Served only with
 	// Harness; frontend/src/lib/transport/harnessMode.ts reads it.
 	HarnessTiming map[string]int64 `json:"harnessTiming,omitempty"`
+	// HarnessPageProtocolVersion overrides the SPA's expected wire protocol
+	// version during a harness boot (diagenv.HarnessPageProtocolVersion).
+	// Served only with Harness; never present in production boots.
+	HarnessPageProtocolVersion int `json:"harnessPageProtocolVersion,omitempty"`
 	// BackendID and ReplicaGeneration identify the backend's history
 	// store for the client-side thread replica
 	// (docs/architecture/thread-replica-sync.md §3.3): the first keys the
@@ -361,6 +365,14 @@ type Config struct {
 	// refuses it without Harness, so no other boot can put a page into
 	// shortened timing.
 	FrontendTiming map[string]int64
+	// ProtocolVersion overrides the wire protocol version this server
+	// advertises in /healthz and hello frames. Zero defaults to
+	// ProtocolVersion. Test and harness knob only.
+	ProtocolVersion int
+	// HarnessPageProtocolVersion overrides the expected wire protocol
+	// version served to the SPA in Bootstrap.HarnessPageProtocolVersion.
+	// New refuses it without Harness.
+	HarnessPageProtocolVersion int
 	// CoalesceWindow overrides DefaultCoalesceWindow. Zero defaults to it.
 	// Test knob, like KeepaliveInterval.
 	CoalesceWindow time.Duration
@@ -717,6 +729,15 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.FrontendTiming != nil && !cfg.Harness {
 		return nil, fmt.Errorf("transport: Config.FrontendTiming is served only by a harness boot (Config.Harness)")
+	}
+	if cfg.ProtocolVersion < 0 {
+		return nil, fmt.Errorf("transport: Config.ProtocolVersion must be non-negative, got %d", cfg.ProtocolVersion)
+	}
+	if cfg.HarnessPageProtocolVersion < 0 {
+		return nil, fmt.Errorf("transport: Config.HarnessPageProtocolVersion must be non-negative, got %d", cfg.HarnessPageProtocolVersion)
+	}
+	if cfg.HarnessPageProtocolVersion != 0 && !cfg.Harness {
+		return nil, fmt.Errorf("transport: Config.HarnessPageProtocolVersion is served only by a harness boot (Config.Harness)")
 	}
 	for name, ms := range cfg.FrontendTiming {
 		if strings.TrimSpace(name) == "" || ms <= 0 || ms > MaxFrontendTimingMs {
@@ -2108,17 +2129,18 @@ bootstrapAuthed:
 		LaunchID: s.launchID,
 		// Matches handleWS's admitted hostPresent so a paired browser
 		// behind a same-host reverse proxy sees Remote=true.
-		Remote:            !localHost,
-		Harness:           s.cfg.Harness,
-		HostWindow:        s.hostWindow(r, pageAuthed && localHost, windowAuthed),
-		PageMarker:        s.cfg.PageMarker,
-		HarnessTiming:     s.cfg.FrontendTiming,
-		BackendID:         backendID,
-		BackendName:       s.backendName(),
-		ReplicaGeneration: replicaGeneration,
-		PasskeysAvailable: s.passkeysAvailableFor(r, true),
-		Backends:          attached,
-		Routes:            routes,
+		Remote:                     !localHost,
+		Harness:                    s.cfg.Harness,
+		HostWindow:                 s.hostWindow(r, pageAuthed && localHost, windowAuthed),
+		PageMarker:                 s.cfg.PageMarker,
+		HarnessTiming:              s.cfg.FrontendTiming,
+		HarnessPageProtocolVersion: s.cfg.HarnessPageProtocolVersion,
+		BackendID:                  backendID,
+		BackendName:                s.backendName(),
+		ReplicaGeneration:          replicaGeneration,
+		PasskeysAvailable:          s.passkeysAvailableFor(r, true),
+		Backends:                   attached,
+		Routes:                     routes,
 	})
 }
 
@@ -2191,6 +2213,19 @@ type Health struct {
 	// party configured, so a bare browser that received 404 from
 	// /bootstrap.json can still offer "Sign in with a passkey".
 	PasskeysAvailable bool `json:"passkeysAvailable,omitempty"`
+	// ProtocolVersion is the wire protocol dialect this backend speaks.
+	// Omitted by releases before this field existed, which callers read as 1
+	// (NormalizeProtocolVersion).
+	ProtocolVersion int `json:"protocolVersion,omitempty"`
+}
+
+// advertisedProtocolVersion returns the wire protocol version this server
+// announces on /healthz and every hello frame.
+func (s *Server) advertisedProtocolVersion() int {
+	if s.cfg.ProtocolVersion > 0 {
+		return s.cfg.ProtocolVersion
+	}
+	return ProtocolVersion
 }
 
 // requestPasskeyHost extracts the normalized host label a passkey ceremony or
@@ -2342,6 +2377,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		Version:           s.cfg.Version,
 		BackendID:         backendID,
 		PasskeysAvailable: s.healthPasskeysAvailable(r),
+		ProtocolVersion:   s.advertisedProtocolVersion(),
 	})
 }
 
@@ -2694,7 +2730,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		sessionRecheck:    s.cfg.SessionRecheckInterval,
 		maxLifetime:       s.cfg.MaxRemoteConnLifetime,
 		hello: helloFrame{
-			Routes: routes,
+			ProtocolVersion: s.advertisedProtocolVersion(),
+			Routes:          routes,
 			// Resolved per accept, not at boot: the browser Manager picks
 			// its engine during the App's startup, which runs after this
 			// Config is built.

@@ -157,6 +157,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	1573335127: 'selected', // GetClaudeSkills
 	2854892544: 'selected', // GetClaudeSlashCommands
 	1092327307: 'home', // GetClaudeTranscriptRetention
+	2448702810: 'home', // GetClientPreferences
 	1110466608: 'home', // GetCodexAccountUsage
 	1018032480: 'selected', // GetCodexSkills
 	873893084: 'selected', // GetComputerRoutes
@@ -498,6 +499,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3167202905: 'home', // SetAppearance
 	2249378563: 'thread', // SetAssistantProjects
 	4291273674: 'thread', // SetAsyncQuestionDismissed
+	342710046: 'home', // SetClientPreferences
 	2755315818: 'home', // SetDeviceName
 	3655340267: 'selected', // SetEditorSettings
 	56544811: 'home', // SetHostNetworkAccess
@@ -563,6 +565,7 @@ export const METHOD_ROUTES: Readonly<Record<number, MethodRoute>> = {
 	3193179933: 'home', // SubscribeTrackerTicket
 	1249964095: 'home', // SwitchProviderAccount
 	3897387725: 'thread', // SwitchThread
+	2803452393: 'home', // SyncDeviceSettings
 	1289411773: 'home', // SyncOwnDevices
 	3841902986: 'thread', // SyncThreadWindow
 	870653875: 'thread', // TerminateCodexBackgroundTerminal
@@ -901,3 +904,40 @@ export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: Id
 	2006703348: 'workflowItem', // WorkflowUnbindThread
 	146795716: 'terminal', // WriteTerminal
 };
+
+/** Methods allowed across a peer-outdated protocol mismatch (//ao:bridge), by id. */
+export const BRIDGE_METHOD_IDS: ReadonlySet<number> = new Set([
+	1636383463, // BeginDeviceStepUp
+	3214812657, // BeginPasskeyStepUp
+	3773103567, // CancelServiceUpdate
+	639991547, // CheckServiceUpdate
+	2458746978, // CloseTerminalsForUpdate
+	3310838678, // DeviceStepUpStatus
+	1264610035, // FinishDeviceStepUp
+	1569276637, // FinishPasskeyStepUp
+	2230314013, // GetServiceUpdateStatus
+	4211718354, // ListServiceReleases
+	3093237072, // RequestServiceUpdate
+]);
+
+/** Methods allowed across a peer-outdated protocol mismatch (//ao:bridge), by name. */
+export const BRIDGE_METHOD_NAMES: ReadonlySet<string> = new Set([
+	'BeginDeviceStepUp',
+	'BeginPasskeyStepUp',
+	'CancelServiceUpdate',
+	'CheckServiceUpdate',
+	'CloseTerminalsForUpdate',
+	'DeviceStepUpStatus',
+	'FinishDeviceStepUp',
+	'FinishPasskeyStepUp',
+	'GetServiceUpdateStatus',
+	'ListServiceReleases',
+	'RequestServiceUpdate',
+]);
+
+/** Whether an RPC belongs to the //ao:bridge allowlist. */
+export function isBridgeMethod(methodId?: number, method?: string): boolean {
+	if (typeof methodId === 'number' && methodId !== 0) return BRIDGE_METHOD_IDS.has(methodId);
+	if (typeof method === 'string') return BRIDGE_METHOD_NAMES.has(method);
+	return false;
+}

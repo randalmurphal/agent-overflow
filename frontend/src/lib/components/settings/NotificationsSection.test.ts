@@ -58,6 +58,7 @@ async function pickFile(input: HTMLInputElement, file: File): Promise<void> {
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -128,7 +129,7 @@ describe('<NotificationsSection>', () => {
     const { getByRole } = render(NotificationsSection);
     await fireEvent.click(getByRole('switch', { name }));
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ [key]: false });
   });
@@ -144,7 +145,7 @@ describe('<NotificationsSection>', () => {
     const { container } = render(NotificationsSection);
     await fireEvent.click(quietWhenRadio(container, 'focusedAndThreadVisible'));
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ notifyQuietWhen: 'focusedAndThreadVisible' });
   });
@@ -173,7 +174,7 @@ describe('<NotificationsSection>', () => {
     expect(toggle.getAttribute('aria-checked')).toBe('false');
     await fireEvent.click(toggle);
 
-    const mock = getBindingMock('UpdateSettings');
+    const mock = getBindingMock('SyncDeviceSettings');
     expect(mock).toBeDefined();
     expect(mock!.mock.calls[0][0]).toEqual({ notifyHiddenThreads: true });
   });
@@ -212,7 +213,7 @@ describe('<NotificationsSection>', () => {
       const { getByRole } = render(NotificationsSection);
       await fireEvent.click(getByRole('switch', { name }));
 
-      const mock = getBindingMock('UpdateSettings');
+      const mock = getBindingMock('SyncDeviceSettings');
       expect(mock!.mock.calls[0][0]).toEqual({ [key]: false });
     });
 
@@ -221,7 +222,7 @@ describe('<NotificationsSection>', () => {
       const select = getByTestId(`settings-sound-cue-${testid}`) as HTMLSelectElement;
       await fireEvent.change(select, { target: { value: 'chime' } });
 
-      const mock = getBindingMock('UpdateSettings');
+      const mock = getBindingMock('SyncDeviceSettings');
       expect(mock!.mock.calls[0][0]).toEqual({ [cueKey]: 'chime' });
     });
 
@@ -339,7 +340,7 @@ describe('<NotificationsSection>', () => {
         target: { value: 'custom:desk-bell' },
       });
 
-      const mock = getBindingMock('UpdateSettings');
+      const mock = getBindingMock('SyncDeviceSettings');
       expect(mock!.mock.calls[0][0]).toEqual({ notifySoundCueAttention: 'custom:desk-bell' });
     });
 

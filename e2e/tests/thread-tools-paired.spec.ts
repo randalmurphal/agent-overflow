@@ -53,6 +53,7 @@ import { join } from 'node:path';
 import { HARNESS_TIMING, launchHarness, type HarnessApp, type HarnessMockEventData } from '../src/harness.js';
 import { headlessPairing, pairOwnDevice } from './headless-pairing-helpers.js';
 import { launchFrontendClient } from './frontend-client-helpers.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 import { startTogether } from './launch-helpers.js';
 import { primeTransferRecipient } from './conversation-transfer-helpers.js';
 import { centerInTimeline } from './standing-agent-home-contents-helpers.js';
@@ -1864,7 +1865,7 @@ test('an accepted send shows the approval blocking a busy ordinary thread on the
 
 test('a reconnected owner sees resting worker edits and confirms only surviving workers', async ({ page }) => {
   test.setTimeout(240_000);
-  await home.rpc('UpdateSettings', { confirmDelete: true });
+  await setClientPreferences(home, { confirmDelete: true });
   const kept = await spawnOwnedThere('reconcile-kept', 'Recovered caller', 'Worker before rename');
   const gone = await spawnOwnedThere('reconcile-gone', 'Recent caller', 'Worker to remove');
   const old = await spawnOwnedThere('reconcile-old', 'Older caller', 'Older worker to remove');
@@ -1907,7 +1908,7 @@ test('a reconnected owner sees resting worker edits and confirms only surviving 
 test('archiving and deleting the spawner archive and delete its worker over there', async ({ page, browser }) => {
   test.setTimeout(300_000);
   page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false, confirmDelete: true });
+  await setClientPreferences(home, { confirmArchive: false, confirmDelete: true });
   const archived = await spawnOwnedThere('owner-archive', 'Archived owner', 'Archived worker');
   const deleted = await spawnOwnedThere('owner-delete', 'Deleted owner', 'Deleted worker');
   const dialog = page.getByRole('dialog').or(page.getByRole('alertdialog'));
@@ -1945,7 +1946,7 @@ test('archiving and deleting the spawner archive and delete its worker over ther
 test('archiving and deleting the spawner while the other computer is stopped say so, and land when it is back', async ({ page }) => {
   test.setTimeout(300_000);
   page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false, confirmDelete: false });
+  await setClientPreferences(home, { confirmArchive: false, confirmDelete: false });
   const archived = await spawnOwnedThere('pending-archive', 'Pending archive owner', 'Pending archive worker');
   const deleted = await spawnOwnedThere('pending-delete', 'Pending delete owner', 'Pending delete worker');
   await home.open(page);
@@ -1989,7 +1990,7 @@ test('archiving and deleting the spawner while the other computer is stopped say
 test('a computer on v0.0.19: its threads archive and delete from this window, and a spawner here names it once', async ({ page, browser }) => {
   test.setTimeout(300_000);
   page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false, confirmDelete: false });
+  await setClientPreferences(home, { confirmArchive: false, confirmDelete: false });
   // A computer that answers as v0.0.19 does: the methods added since are
   // missing, archive and delete answer null, and owner operations are an
   // unknown write (diagenv.HarnessOlderComputer).
@@ -2023,14 +2024,14 @@ test('a computer on v0.0.19: its threads archive and delete from this window, an
     });
     // Confirmed, so the confirmation reads what the delete takes: that
     // release has no such read, and its answer is nothing more.
-    await home.rpc('UpdateSettings', { confirmDelete: true });
+    await setClientPreferences(home, { confirmDelete: true });
     await home.open(phone);
     await rowMenuItem(phone, 'compact', phoneDelete, 'Delete');
     const confirmDelete = phone.getByRole('button', { name: 'Delete', exact: true });
     await expect(confirmDelete).toBeEnabled();
     await expect(phone.getByText('This will permanently delete this thread and all its messages. This action cannot be undone.', { exact: true })).toBeVisible();
     await confirmDelete.tap();
-    await home.rpc('UpdateSettings', { confirmDelete: false });
+    await setClientPreferences(home, { confirmDelete: false });
     await expect(sidebarRow(phone, phoneDelete)).toHaveCount(0);
     await expect.poll(() => archivedThere(older, phoneDelete)).toBeNull();
     // Opening a thread there reads no Agents segment and fails nothing.

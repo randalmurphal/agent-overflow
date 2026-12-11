@@ -9,6 +9,7 @@
 // unit suites cannot see HTTP caching or image resource lifetime.
 import { readdirSync } from 'node:fs';
 import { test, expect, type HarnessMockEvent, type SeedResult } from './fixtures.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 
 const SPRITE = 'party-parrot';
 // One sprite in the pool, so both turns show the same strip: every other
@@ -49,7 +50,7 @@ const scenario = {
 };
 
 test('the working sprite strip is fetched once across turns', async ({ harness, page, context }) => {
-  await harness.rpc('UpdateSettings', {
+  await setClientPreferences(harness, {
     spinnerAnimationsEnabled: true,
     spinnerDisabledAnimations: OTHER_SPRITE_IDS,
     spinnerCompactionAnimation: 'none',

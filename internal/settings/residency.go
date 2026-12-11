@@ -178,11 +178,6 @@ func (c Caller) Update(patch map[string]any) (Settings, error) {
 	return c.svc.update(c.bucket, c.class, patch)
 }
 
-// AddRecentWorkspace pushes a workspace path onto this caller's recent list.
-func (c Caller) AddRecentWorkspace(path string) {
-	c.svc.addRecentWorkspace(c.bucket, c.class, path)
-}
-
 // getFor is Get plus the caller's class defaults and then its device overlay.
 // The host+user half is the cached in-memory snapshot; the class half is a
 // table lookup; the device half is one `ui_state` read.

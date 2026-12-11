@@ -43,6 +43,7 @@ var modules = []module{
 			stringConst("DEVICE_KEY_HEADER", "The header that carries a device's public key.", "internal/transport", "DeviceKeyHeader"),
 			stringConst("REFRESH_RECOVERY_HEADER", "The header that marks a token refresh as a recovery.", "internal/transport", "RefreshRecoveryHeader"),
 			stringConst("PAIRING_FRAGMENT_PREFIX", "What a minted pairing URL's fragment starts with.", "internal/app", "pairingFragmentPrefix"),
+			intConst("PROTOCOL_VERSION", "The wire protocol dialect this build speaks.", "internal/transport", "ProtocolVersion"),
 			intConst("SERVER_MAX_CONCURRENT_RPCS", "The calls one connection may have in flight before the server refuses the next.", "internal/transport", "DefaultMaxConcurrentRPCs"),
 			intConst("PAGE_MESSAGE_LIMIT", "The characters of an RPC error's message a page shows: a remote error is shortened so its remedy fits.", "internal/app", "pageMessageLimit"),
 			intConst("MAX_FRONTEND_TIMING_MS", "The longest harness timer override, in milliseconds: the longest delay setTimeout arms as given.", "internal/transport", "MaxFrontendTimingMs"),

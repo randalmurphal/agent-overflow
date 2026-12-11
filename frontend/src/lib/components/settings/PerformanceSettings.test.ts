@@ -9,12 +9,13 @@ import { setPageGrantsFromBootstrap } from '../../transport/scopes';
 import { HOST_TIER_REASON } from './settingsComputer';
 import PerformanceSettingsOnComputer from './__tests__/PerformanceSettingsOnComputer.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
-import { applySettingsSnapshot } from '../../stores/settings.svelte';
+import { applySettingsSnapshot, getSettings } from '../../stores/settings.svelte';
 import { resetWSLSectionCache } from './WSLSection.svelte';
 
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -31,19 +32,29 @@ describe('<PerformanceSettings>', () => {
   });
 
   it.each([
-    ['Low Power Mode', 'lowPowerMode', false],
-    ['Streaming', 'streamingEnabled', true],
-    ['Keep-Awake Screen', 'keepAwakeScreen', true],
-  ] as const)('dispatches the patch for %s from its default state', async (label, key, on) => {
+    ['Low Power Mode', 'lowPowerMode', false, 'SetClientPreferences'],
+    ['Streaming', 'streamingEnabled', true, 'SetClientPreferences'],
+    ['Keep-Awake Screen', 'keepAwakeScreen', true, 'UpdateSettings'],
+  ] as const)('dispatches the patch for %s from its default state', async (label, key, on, method) => {
     const { getByRole } = render(PerformanceSettings);
     const toggle = getByRole('switch', { name: `Toggle ${label}` });
     expect(toggle.getAttribute('aria-checked')).toBe(String(on));
 
     await fireEvent.click(toggle);
 
-    const mock = getBindingMock('UpdateSettings');
-    expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ [key]: !on });
+    if (method === 'SetClientPreferences') {
+      expect(getSettings()[key]).toBe(!on);
+      const mock = getBindingMock('SetClientPreferences');
+      expect(mock).toBeDefined();
+      await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+      const payload = JSON.parse(String(mock!.mock.calls.at(-1)![0]));
+      expect(payload[key]).toBe(!on);
+      expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
+    } else {
+      const mock = getBindingMock(method);
+      expect(mock).toBeDefined();
+      expect(mock!.mock.calls[0][0]).toEqual({ [key]: !on });
+    }
   });
 
   it('renders keep-awake inert, saying why, off the host while the device keys stay live', async () => {

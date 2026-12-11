@@ -1422,6 +1422,9 @@ import {
   MarkThreadReadShown as MarkThreadReadShownRaw,
   MarkThreadsRead as MarkThreadsReadRaw,
   ResolveForgeFacts as ResolveForgeFactsRaw,
+  GetClientPreferences as GetClientPreferencesRaw,
+  SetClientPreferences as SetClientPreferencesRaw,
+  SyncDeviceSettings as SyncDeviceSettingsRaw,
   WorkflowPauseItemAndEndSessions as WorkflowPauseItemAndEndSessionsRaw,
 } from '../../../bindings/agent-overflow/app.js';
 import {
@@ -1447,7 +1450,11 @@ import {
   type ThreadRecurringJob as ThreadRecurringJobRow,
   type ThreadRequestState as ThreadRequestStateRow,
 } from '../../../bindings/agent-overflow/internal/app/models.js';
-import type { AgentProfile, Settings as SettingsSnapshot } from '../../../bindings/agent-overflow/internal/settings/models.js';
+import type {
+  AgentProfile,
+  Settings as SettingsSnapshot,
+  SyncDeviceResult,
+} from '../../../bindings/agent-overflow/internal/settings/models.js';
 import type { PastAgentRowsCursor, StandingAgent as StandingAgentRow, Thread as StoreThread } from '../../../bindings/agent-overflow/internal/store/models.js';
 import { methodId } from '../transport/methodId';
 import { orOlder, ThreadsPartlyDeleted, withNote } from './olderComputer';
@@ -1495,6 +1502,30 @@ export async function GetSettings(): Promise<SettingsSnapshot> {
 
 export async function UpdateSettings(patch: { [_ in string]?: unknown }): Promise<SettingsSnapshot> {
   return await Call.ByID(UPDATE_SETTINGS, patch) as SettingsSnapshot;
+}
+
+export function SyncDeviceSettings(values: { [_ in string]?: unknown }): Promise<SyncDeviceResult> {
+  return orOlder(
+    () => SyncDeviceSettingsRaw(values),
+    async (same) => {
+      await same(() => UpdateSettings(values));
+      return { skipped: [] };
+    },
+  );
+}
+
+export function GetClientPreferences(): Promise<string> {
+  return orOlder(
+    () => GetClientPreferencesRaw(),
+    async () => '',
+  );
+}
+
+export function SetClientPreferences(raw: string): Promise<void> {
+  return orOlder(
+    () => SetClientPreferencesRaw(raw),
+    async () => {},
+  );
 }
 
 /** Dedicated mutator rather than an UpdateSettings key: GetSettings redacts sensitive values (app_provider_env.go). */

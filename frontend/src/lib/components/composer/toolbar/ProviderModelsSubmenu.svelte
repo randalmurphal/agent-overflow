@@ -63,7 +63,7 @@
   // pickerVisibleModels so the two see the same list.
   let models = $derived(
     pickerVisibleModels(
-      getSettings(),
+      getSettings(backend),
       provider,
       getModels(provider),
       isActiveProvider ? currentModel : undefined,

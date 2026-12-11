@@ -204,7 +204,7 @@ func TestStoredThinkingOffLoadsAsTheDefault(t *testing.T) {
 	if got := svc.Get().ClaudeThinking; got != (ClaudeThinking{}) {
 		t.Fatalf("ClaudeThinking = %+v, want the default for a stored \"off\"", got)
 	}
-	if _, err := svc.Update(map[string]any{"confirmDelete": false}); err != nil {
+	if _, err := svc.Update(map[string]any{"backgroundGitFetch": false}); err != nil {
 		t.Fatalf("an unrelated write failed beside a stored \"off\": %v", err)
 	}
 	if got := svc.Get().ClaudeThinking; got != (ClaudeThinking{}) {

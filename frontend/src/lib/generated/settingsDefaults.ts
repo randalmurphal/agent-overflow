@@ -6,26 +6,9 @@
 // Fields the TS Settings type leaves optional and the frontend deliberately
 // leaves undefined are on the generator's deny-list, not missing by accident.
 
-import type { Settings } from '../types/settings';
+import type { BackendSettings } from '../types/settings';
 
-export const SETTINGS_DEFAULTS = {
-  timestampFormat: "locale",
-  sansFont: "geist",
-  monoFont: "geist",
-  fontSize: 13,
-  recentWorkspaces: [],
-  diffWordWrap: true,
-  collapseDiffPreviews: true,
-  composerMeterStyle: "rings",
-  composerMeterLabel: "window",
-  composerMeterContextIcon: false,
-  composerShowMeter5h: true,
-  composerShowMeter7d: true,
-  composerShowMeterContext: true,
-  composerShowUsageTokens: true,
-  composerShowUsageCost: true,
-  streamingEnabled: true,
-  lowPowerMode: false,
+export const BACKEND_SETTINGS_DEFAULTS = {
   browserEnabled: true,
   browserPersistSiteData: true,
   browserAllowOutsideWorkspace: false,
@@ -47,9 +30,6 @@ export const SETTINGS_DEFAULTS = {
   subThreadLevels: 2,
   claudeOwnMemoryOff: "agentOverflowMemory",
   codexOwnMemoryOff: "agentOverflowMemory",
-  confirmArchive: true,
-  confirmDelete: true,
-  autoPinNewThreads: true,
   claudeBinaryPath: "claude",
   codexBinaryPath: "codex",
   agyBinaryPath: "agy",
@@ -64,11 +44,7 @@ export const SETTINGS_DEFAULTS = {
   codexCustomEnv: [],
   agyCustomEnv: [],
   claudeMaxCommandTimeoutHours: 5,
-  defaultThreadEnvMode: "local",
   worktreeBranchPrefix: "ao-",
-  paneDensity: "compact",
-  activityRunLiveDefault: "expanded",
-  activityRunWindowRows: 30,
   textGenerationProvider: "codex",
   textGenerationModel: "",
   textGenerationReasoningEffort: "low",
@@ -100,14 +76,6 @@ export const SETTINGS_DEFAULTS = {
     days: 30,
   },
   backgroundGitFetch: true,
-  projectSortMode: "lastActivity",
-  usagePeriod: "month",
-  spinnerVerbsEnabled: true,
-  spinnerAnimationsEnabled: false,
-  spinnerCustomVerbs: [],
-  spinnerBuiltinVerbsDisabled: false,
-  spinnerDisabledAnimations: [],
-  spinnerCompactionAnimation: "",
   workflowPaused: false,
   keepAwakeEnabled: false,
   keepAwakeScreen: true,
@@ -128,32 +96,11 @@ export const SETTINGS_DEFAULTS = {
   notifySoundCueTurnComplete: "swoosh",
   notifySoundCueInputNeeded: "knock",
   notifySoundCueAttention: "hum",
-} satisfies Settings;
+} satisfies BackendSettings;
 
-// Frontend-owned preferences. Backend persistence remains a migration/notification mirror.
-export const FRONTEND_SETTINGS_KEYS = [
-  "activityRunLiveDefault",
-  "activityRunWindowRows",
-  "agyHiddenModels",
-  "autoPinNewThreads",
-  "claudeHiddenModels",
-  "codexHiddenModels",
-  "collapseDiffPreviews",
-  "composerMeterContextIcon",
-  "composerMeterLabel",
-  "composerMeterStyle",
-  "composerShowMeter5h",
-  "composerShowMeter7d",
-  "composerShowMeterContext",
-  "composerShowUsageCost",
-  "composerShowUsageTokens",
-  "confirmArchive",
-  "confirmDelete",
-  "defaultThreadEnvMode",
-  "diffWordWrap",
-  "fontSize",
-  "lowPowerMode",
-  "monoFont",
+// Backend-consumed device-tier keys (notifications and sound cues) mirrored
+// to each connection's device-scoped backend bucket via SyncDeviceSettings.
+export const DEVICE_SETTINGS_KEYS = [
   "notificationSoundsEnabled",
   "notificationsEnabled",
   "notifyAppUpdate",
@@ -171,68 +118,7 @@ export const FRONTEND_SETTINGS_KEYS = [
   "notifyThreadAttention",
   "notifyTurnComplete",
   "notifyWorkflowAttention",
-  "paneDensity",
-  "projectSortMode",
-  "recentWorkspaces",
-  "sansFont",
-  "spinnerAnimationsEnabled",
-  "spinnerBuiltinVerbsDisabled",
-  "spinnerCompactionAnimation",
-  "spinnerCustomVerbs",
-  "spinnerDisabledAnimations",
-  "spinnerVerbsEnabled",
-  "streamingEnabled",
-  "timestampFormat",
-  "usagePeriod",
-] as const satisfies readonly (keyof Settings)[];
-
-// Keys mirrored to each connection's device-scoped backend bucket.
-export const FRONTEND_DEVICE_SETTINGS_KEYS = [
-  "activityRunLiveDefault",
-  "activityRunWindowRows",
-  "collapseDiffPreviews",
-  "composerMeterContextIcon",
-  "composerMeterLabel",
-  "composerMeterStyle",
-  "composerShowMeter5h",
-  "composerShowMeter7d",
-  "composerShowMeterContext",
-  "composerShowUsageCost",
-  "composerShowUsageTokens",
-  "diffWordWrap",
-  "fontSize",
-  "lowPowerMode",
-  "monoFont",
-  "notificationSoundsEnabled",
-  "notificationsEnabled",
-  "notifyAppUpdate",
-  "notifyApprovalNeeded",
-  "notifyError",
-  "notifyHiddenThreads",
-  "notifyProviderSignedOut",
-  "notifyQuietWhen",
-  "notifySoundAttention",
-  "notifySoundCueAttention",
-  "notifySoundCueInputNeeded",
-  "notifySoundCueTurnComplete",
-  "notifySoundInputNeeded",
-  "notifySoundTurnComplete",
-  "notifyThreadAttention",
-  "notifyTurnComplete",
-  "notifyWorkflowAttention",
-  "paneDensity",
-  "recentWorkspaces",
-  "sansFont",
-  "spinnerAnimationsEnabled",
-  "spinnerBuiltinVerbsDisabled",
-  "spinnerCompactionAnimation",
-  "spinnerCustomVerbs",
-  "spinnerDisabledAnimations",
-  "spinnerVerbsEnabled",
-  "streamingEnabled",
-  "timestampFormat",
-  "usagePeriod",
-] as const satisfies readonly (keyof Settings)[];
+] as const satisfies readonly (keyof BackendSettings)[];
 
 // Keys a settings answer leaves out while empty (`omitempty`). Every other key is in
 // every answer of this build, so an answer without one is from a release without it.
@@ -262,43 +148,26 @@ export const SETTINGS_KEYS_OMITTED_WHEN_EMPTY = [
   "dictationAPIPrompt",
   "dictationSubscriptionEnabled",
   "readAloudAPIEnabled",
-  "spinnerAnimationsEnabled",
-  "spinnerBuiltinVerbsDisabled",
-  "spinnerCompactionAnimation",
-  "spinnerCustomVerbs",
-  "spinnerDisabledAnimations",
 ] as const;
 
 // The model family text generation runs the newest listed model of when
 // textGenerationModel is blank, per provider (settings.TextGenerationDefaultFamily).
 export const TEXT_GENERATION_DEFAULT_FAMILIES: Readonly<Record<string, string>> = {"agy":"gemini-4-hydrogen","claude":"claude-haiku","codex":"gpt-luna"};
 
-export const FRONTEND_SETTING_OPTIONS: Partial<Record<keyof Settings, readonly string[]>> = {
+export const BACKEND_SETTING_OPTIONS: Partial<Record<keyof BackendSettings, readonly string[]>> = {
   "accountAutoSwitchStrategy": ["account-order","soonest-reset"],
-  "activityRunLiveDefault": ["collapsed","expanded"],
   "claudeOwnMemoryOff": ["agentOverflowMemory","always","never"],
   "codexOwnMemoryOff": ["agentOverflowMemory","always","never"],
-  "composerMeterLabel": ["icon-percent","percent","window"],
-  "composerMeterStyle": ["bars","rings"],
-  "defaultThreadEnvMode": ["local","worktree"],
-  "monoFont": ["geist","hack-nerd","system"],
   "notifyQuietWhen": ["focused","focusedAndThreadVisible","never","threadVisible"],
-  "paneDensity": ["comfortable","compact","spacious"],
-  "projectSortMode": ["createdAt","lastActivity","manual"],
-  "sansFont": ["geist","hack-nerd","system"],
-  "timestampFormat": ["12-hour","24-hour","locale"],
-  "usagePeriod": ["all","day","month","week"],
 };
 
-export const FRONTEND_SETTING_PATTERNS: Partial<Record<keyof Settings, string>> = {
+export const BACKEND_SETTING_PATTERNS: Partial<Record<keyof BackendSettings, string>> = {
   "notifySoundCueTurnComplete": "^(?:swoosh|marimba|chord|knock|pop|hum|chime|system|custom:[a-z0-9][a-z0-9-]{0,63})$",
   "notifySoundCueInputNeeded": "^(?:swoosh|marimba|chord|knock|pop|hum|chime|system|custom:[a-z0-9][a-z0-9-]{0,63})$",
   "notifySoundCueAttention": "^(?:swoosh|marimba|chord|knock|pop|hum|chime|system|custom:[a-z0-9][a-z0-9-]{0,63})$",
 };
 
-export const FRONTEND_SETTING_RANGES: Partial<Record<keyof Settings, readonly [number, number]>> = {
-  fontSize: [8, 26],
-  activityRunWindowRows: [10, 200],
+export const BACKEND_SETTING_RANGES: Partial<Record<keyof BackendSettings, readonly [number, number]>> = {
   claudeMaxCommandTimeoutHours: [2, 168],
   accountAutoSwitchThreshold: [50, 100],
   accountAutoSwitchWeeklyThreshold: [50, 100],

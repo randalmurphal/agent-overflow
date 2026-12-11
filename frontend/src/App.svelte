@@ -29,6 +29,7 @@
   import { installCompanionPanes } from './lib/stores/companionPanes.svelte';
   import { installCompanionStash } from './lib/stores/companionStash';
   import { flushAppStorage, hydrateAppStorage } from './lib/stores/appStorage';
+  import { loadClientPreferences } from './lib/stores/frontendPreferences.svelte';
   import { loadSettings, getSettings } from './lib/stores/settings.svelte';
   import { selectedBackend } from './lib/stores/selectedBackend.svelte';
   import { HOME_BACKEND } from './lib/transport/backendKey';
@@ -361,6 +362,9 @@ import BackgroundKillConfirmationHost from './lib/components/composer/Background
   }
 
   async function loadSettingsAndWarmModelCatalogs(): Promise<void> {
+    await loadClientPreferences();
+    syncSidebarFromSettings();
+    syncUsagePeriodFromSettings();
     const backend = selectedBackend();
     // Its independent connection hydrates settings when it becomes ready.
     // An offline launch computer does not make this frontend's boot fail.

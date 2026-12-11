@@ -28,12 +28,13 @@ import {
 import { awaitSidebarSettled, capture } from './wake-rows-helpers.js';
 import { listWorktrees, samePath } from './worktree-removal-helpers.js';
 import { chooseRowMenuItem, projectItem, projectRow, rowIn, type Layout } from './sidebar-sections-helpers.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 
 const turn = (text: string) => [{ userText: text, items: [{ kind: 'assistant_text', summary: 'ready' }] }];
 
 export async function runOwnedWorkersDelete(harness: HarnessApp, page: Page, layout: Layout): Promise<void> {
   const tag = layout === 'desktop' ? 'delete-owned' : 'compact-delete-owned';
-  await harness.rpc('UpdateSettings', { confirmDelete: true });
+  await setClientPreferences(harness, { confirmDelete: true });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
       {

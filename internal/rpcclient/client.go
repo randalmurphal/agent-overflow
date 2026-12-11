@@ -104,6 +104,7 @@ type Hello struct {
 	Routes          []computerroute.Route `json:"routes"`
 	Type            string                `json:"type"`
 	BackendID       string                `json:"backendId"`
+	BundleVersion   string                `json:"bundleVersion,omitempty"`
 	ProtocolVersion int                   `json:"protocolVersion"`
 	Capabilities    []string              `json:"capabilities"`
 }

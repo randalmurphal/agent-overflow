@@ -33,12 +33,11 @@ const (
 	// hand-editable when the UI is unreachable."
 	TierHost Tier = "host"
 	// TierUser is the person's working preference; it should follow them to
-	// whatever machine they are driving: confirmations, commit-message style,
+	// whatever machine they are driving: commit-message style,
 	// text-generation routing, hidden models, agent behaviour axes.
 	TierUser Tier = "user"
-	// TierDevice is a property of the screen in front of the user: fonts,
-	// density, motion, sort order, the recent list, and the working
-	// indicator's appearance.
+	// TierDevice is a backend-consumed property of the screen in front of the
+	// user: notification toggles, quiet rules, and sound cues.
 	TierDevice Tier = "device"
 )
 
@@ -114,9 +113,6 @@ var tierByKey = map[string]Tier{
 	"window": TierHost,
 
 	// ---- user: the person's working preferences -------------------------
-	"confirmArchive":                   TierUser,
-	"confirmDelete":                    TierUser,
-	"autoPinNewThreads":                TierUser,
 	"commitMessageStyle":               TierUser,
 	"commitMessageStyleCustom":         TierUser,
 	"textGenerationProvider":           TierUser,
@@ -125,7 +121,6 @@ var tierByKey = map[string]Tier{
 	"claudeHiddenModels":               TierUser,
 	"codexHiddenModels":                TierUser,
 	"agyHiddenModels":                  TierUser,
-	"defaultThreadEnvMode":             TierUser,
 	"worktreeBranchPrefix":             TierUser,
 	"claudeAutoCompactStandardPercent": TierUser,
 	"claudeAutoCompactExtendedPercent": TierUser,
@@ -183,33 +178,8 @@ var tierByKey = map[string]Tier{
 	//     like.
 	"backgroundGitFetch": TierUser,
 	"editor":             TierUser,
-	// How a person likes their project list ordered is a preference about
-	// their own work, not about the screen showing it, so a phone and a
-	// laptop sort alike.
-	"projectSortMode": TierUser,
 
-	// ---- device: this screen and this installation ----------------------
-	"lowPowerMode":             TierDevice,
-	"sansFont":                 TierDevice,
-	"monoFont":                 TierDevice,
-	"fontSize":                 TierDevice,
-	"paneDensity":              TierDevice,
-	"activityRunWindowRows":    TierDevice,
-	"activityRunLiveDefault":   TierDevice,
-	"streamingEnabled":         TierDevice,
-	"diffWordWrap":             TierDevice,
-	"collapseDiffPreviews":     TierDevice,
-	"composerMeterStyle":       TierDevice,
-	"composerMeterLabel":       TierDevice,
-	"composerMeterContextIcon": TierDevice,
-	"composerShowMeter5h":      TierDevice,
-	"composerShowMeter7d":      TierDevice,
-	"composerShowMeterContext": TierDevice,
-	"composerShowUsageTokens":  TierDevice,
-	"composerShowUsageCost":    TierDevice,
-	"timestampFormat":          TierDevice,
-	"usagePeriod":              TierDevice,
-	"recentWorkspaces":         TierDevice,
+	// ---- device: this screen's backend-consumed notification preferences -
 	// OS notifications are a property of the SCREEN they interrupt: a
 	// laptop at the desk wants approval alerts, a phone in a pocket wants
 	// only the ones that block work, and a wall display wants none. §9
@@ -248,20 +218,12 @@ var tierByKey = map[string]Tier{
 	"notifySoundCueTurnComplete": TierDevice,
 	"notifySoundCueInputNeeded":  TierDevice,
 	"notifySoundCueAttention":    TierDevice,
-	// Working indicator appearance is display, like fonts and motion.
-	"spinnerVerbsEnabled":         TierDevice,
-	"spinnerAnimationsEnabled":    TierDevice,
-	"spinnerBuiltinVerbsDisabled": TierDevice,
-	"spinnerCustomVerbs":          TierDevice,
-	"spinnerDisabledAnimations":   TierDevice,
-	"spinnerCompactionAnimation":  TierDevice,
 }
 
 // TierForKey reports the tier a settings key belongs to. An unknown key
-// answers TierHost and false: the caller learns the key was never classified
-// rather than silently receiving a plausible-looking answer, and the
-// fail-closed default is the most restrictive of the three (§6 gives host-tier
-// writes the step-up requirement).
+// answers TierHost and false so callers learn the key was never classified;
+// UpdateSettings refuses unknown keys with unknown_setting before tier
+// authorization runs, and SyncDevice skips them.
 func TierForKey(key string) (Tier, bool) {
 	tier, ok := tierByKey[key]
 	if !ok {

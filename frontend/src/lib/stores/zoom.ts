@@ -3,15 +3,13 @@
 // 0.8125rem = 13px at that default. All text-[Npx] classes have been
 // converted to rem equivalents so they respond to this.
 
-import { SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
+import { CLIENT_PREFERENCE_DEFAULTS } from '../utils/clientPreferencesSchema';
 import { settingRange } from '../utils/settingRange';
 import { getSettings, updateSetting } from './settings.svelte';
 import { createStore } from '../utils/store.svelte';
 import { createLifetime } from '../utils/lifetime';
 
-// Mirrors internal/settings.DefaultSettings.FontSize and
-// internal/settings.{Min,Max}FontSize through the generated settings defaults.
-export const BODY_TEXT_PX = SETTINGS_DEFAULTS.fontSize;
+export const BODY_TEXT_PX = CLIENT_PREFERENCE_DEFAULTS.fontSize;
 export const [MIN_FONT_SIZE, MAX_FONT_SIZE] = settingRange('fontSize');
 const BROWSER_DEFAULT_ROOT_PX = 16;
 

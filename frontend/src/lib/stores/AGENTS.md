@@ -307,8 +307,12 @@ loaded. The transform carries the change's whole meaning over any answer: a
 answer it replays over may lack a row the client already held.
 
 Frontend preferences and appearance libraries remain local to the frontend and
-survive host removal. Mirror only generated `FRONTEND_DEVICE_SETTINGS_KEYS` to
-computer device buckets, without holding a local save open for an unavailable
+survive host removal. UI-only preferences (`CLIENT_PREFERENCE_KEYS` in
+`utils/clientPreferencesSchema.ts`) are persisted to the home backend as an
+opaque JSON blob via `GetClientPreferences` / `SetClientPreferences` so they
+survive webview origin moves; only generated `DEVICE_SETTINGS_KEYS` (the
+backend-consumed notification/sound keys) mirror to computer device buckets via
+`SyncDeviceSettings`, without holding a local save open for an unavailable
 computer. Appearance file locality is decided only after grants resolve.
 
 Thread and project catalogs from several computers merge by repository identity,

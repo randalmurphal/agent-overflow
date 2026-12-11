@@ -66,7 +66,9 @@ through `stores/layoutMode.svelte.ts`.
   has, a read of a feature it lacks answers empty. A settings key it lacks is
   one its settings answer does not name (`computerHasSetting` in
   `stores/settings.svelte.ts`): nothing writes that key there, and a page for
-  it shows `SettingsOlderComputer` instead of its editors. Tests answer as
+  it shows `SettingsOlderComputer` instead of its editors. Device-tier
+  preference mirroring uses `SyncDeviceSettings`, which skips unknown or
+  invalid keys per computer instead of rejecting sibling keys. Tests answer as
   v0.0.19 with `test/helpers/olderComputer.ts`. Any other call it lacks, or
   whose arguments it cannot read, fails with a message that already says
   which computer refused, what the page knows about the two versions, and

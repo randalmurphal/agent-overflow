@@ -1464,7 +1464,9 @@ func (h *connHandler) writeFrame(ctx context.Context, frame ServerFrame) {
 // client has been told what it is talking to.
 func (h *connHandler) writeHello(ctx context.Context, hello helloFrame) error {
 	hello.Type = frameTypeHello
-	hello.ProtocolVersion = ProtocolVersion
+	if hello.ProtocolVersion <= 0 {
+		hello.ProtocolVersion = ProtocolVersion
+	}
 	if hello.Capabilities == nil {
 		// Never `null` on the wire: an empty array says "advertises
 		// nothing", which a client reads without a nil check, while null

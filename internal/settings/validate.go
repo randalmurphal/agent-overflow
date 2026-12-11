@@ -10,15 +10,9 @@ import (
 	"unicode/utf8"
 
 	"agent-overflow/internal/provider"
-	"agent-overflow/internal/runwindow"
 )
 
 var (
-	allowedTimestampFormats = map[string]struct{}{
-		"locale":  {},
-		"12-hour": {},
-		"24-hour": {},
-	}
 	// allowedTextGenerationProviders enumerates the commit-message /
 	// text-generation backend. Mirrors t3-code's RoutingTextGeneration —
 	// only the Claude and Codex CLIs have the structured-output flags
@@ -47,28 +41,6 @@ var (
 		"custom":       {},
 		"repo":         {},
 	}
-	allowedThreadEnvModes = map[string]struct{}{
-		"local":    {},
-		"worktree": {},
-	}
-	allowedPaneDensities = map[string]struct{}{
-		"compact":     {},
-		"comfortable": {},
-		"spacious":    {},
-	}
-	allowedActivityRunLiveDefaults = map[string]struct{}{
-		"expanded":  {},
-		"collapsed": {},
-	}
-	allowedComposerMeterStyles = map[string]struct{}{
-		"rings": {},
-		"bars":  {},
-	}
-	allowedComposerMeterLabels = map[string]struct{}{
-		"window":       {},
-		"percent":      {},
-		"icon-percent": {},
-	}
 	// The four readings of "quiet when"; see the NotifyQuiet* constants.
 	allowedNotifyQuietWhen = map[string]struct{}{
 		NotifyQuietNever:                       {},
@@ -76,29 +48,10 @@ var (
 		NotifyQuietWhenThreadVisible:           {},
 		NotifyQuietWhenFocusedAndThreadVisible: {},
 	}
-	allowedProjectSortModes = map[string]struct{}{
-		"lastActivity": {},
-		"createdAt":    {},
-		"manual":       {},
-	}
-	allowedUsagePeriods = map[string]struct{}{
-		"day":   {},
-		"week":  {},
-		"month": {},
-		"all":   {},
-	}
 	allowedOwnMemoryOff = map[string]struct{}{
 		OwnMemoryOffWhereAgentOverflowMemory: {},
 		OwnMemoryOffAlways:                   {},
 		OwnMemoryOffNever:                    {},
-	}
-	// allowedFonts enumerates the typefaces selectable for --font-sans
-	// and --font-mono. "geist" is the eager default, "hack-nerd" lazy-
-	// loads, and "system" uses the OS fallback chain.
-	allowedFonts = map[string]struct{}{
-		"geist":     {},
-		"hack-nerd": {},
-		"system":    {},
 	}
 )
 
@@ -111,35 +64,10 @@ func TextGenerationDefaultFamily(providerName string) (string, bool) {
 }
 
 func validateSettings(current Settings) (Settings, error) {
-	current.TimestampFormat = strings.TrimSpace(current.TimestampFormat)
-	if err := validateOption("timestampFormat", current.TimestampFormat, allowedTimestampFormats); err != nil {
-		return Settings{}, err
-	}
-
-	current.SansFont = strings.TrimSpace(current.SansFont)
-	if err := validateOption("sansFont", current.SansFont, allowedFonts); err != nil {
-		return Settings{}, err
-	}
-
-	current.MonoFont = strings.TrimSpace(current.MonoFont)
-	if err := validateOption("monoFont", current.MonoFont, allowedFonts); err != nil {
-		return Settings{}, err
-	}
-
 	current.ClaudeBinaryPath = normalizeBinaryPath(current.ClaudeBinaryPath, DefaultSettings.ClaudeBinaryPath)
 	current.CodexBinaryPath = normalizeBinaryPath(current.CodexBinaryPath, DefaultSettings.CodexBinaryPath)
 	current.AgyBinaryPath = normalizeBinaryPath(current.AgyBinaryPath, DefaultSettings.AgyBinaryPath)
-	current.RecentWorkspaces = normalizeRecentWorkspaces(current.RecentWorkspaces)
 	current.ObservabilityOtlpEndpoint = strings.TrimSpace(current.ObservabilityOtlpEndpoint)
-
-	current.DefaultThreadEnvMode = strings.TrimSpace(current.DefaultThreadEnvMode)
-	if err := validateOption(
-		"defaultThreadEnvMode",
-		current.DefaultThreadEnvMode,
-		allowedThreadEnvModes,
-	); err != nil {
-		return Settings{}, err
-	}
 
 	var err error
 	current.WorktreeBranchPrefix, err = validateWorktreeBranchPrefix(current.WorktreeBranchPrefix)
@@ -158,29 +86,6 @@ func validateSettings(current Settings) (Settings, error) {
 		return Settings{}, err
 	}
 
-	current.PaneDensity = strings.TrimSpace(current.PaneDensity)
-	if err := validateOption("paneDensity", current.PaneDensity, allowedPaneDensities); err != nil {
-		return Settings{}, err
-	}
-
-	current.ComposerMeterStyle = strings.TrimSpace(current.ComposerMeterStyle)
-	if err := validateOption("composerMeterStyle", current.ComposerMeterStyle, allowedComposerMeterStyles); err != nil {
-		return Settings{}, err
-	}
-
-	current.ComposerMeterLabel = strings.TrimSpace(current.ComposerMeterLabel)
-	if err := validateOption("composerMeterLabel", current.ComposerMeterLabel, allowedComposerMeterLabels); err != nil {
-		return Settings{}, err
-	}
-
-	current.ActivityRunLiveDefault = strings.TrimSpace(current.ActivityRunLiveDefault)
-	if err := validateOption(
-		"activityRunLiveDefault",
-		current.ActivityRunLiveDefault,
-		allowedActivityRunLiveDefaults,
-	); err != nil {
-		return Settings{}, err
-	}
 	current.NotifyQuietWhen = strings.TrimSpace(current.NotifyQuietWhen)
 	if err := validateOption("notifyQuietWhen", current.NotifyQuietWhen, allowedNotifyQuietWhen); err != nil {
 		return Settings{}, err
@@ -201,9 +106,6 @@ func validateSettings(current Settings) (Settings, error) {
 		if err := validateNotifyCue(cue.key, *cue.value); err != nil {
 			return Settings{}, err
 		}
-	}
-	if err := validateActivityRunWindowRows(current.ActivityRunWindowRows); err != nil {
-		return Settings{}, err
 	}
 
 	current.TextGenerationProvider = strings.TrimSpace(current.TextGenerationProvider)
@@ -274,18 +176,6 @@ func validateSettings(current Settings) (Settings, error) {
 		return Settings{}, err
 	}
 	if err := ValidateRetentionDays(current.Retention.Days); err != nil {
-		return Settings{}, err
-	}
-	if err := validateFontSize("fontSize", current.FontSize); err != nil {
-		return Settings{}, err
-	}
-
-	current.ProjectSortMode = strings.TrimSpace(current.ProjectSortMode)
-	if err := validateOption("projectSortMode", current.ProjectSortMode, allowedProjectSortModes); err != nil {
-		return Settings{}, err
-	}
-	current.UsagePeriod = strings.TrimSpace(current.UsagePeriod)
-	if err := validateOption("usagePeriod", current.UsagePeriod, allowedUsagePeriods); err != nil {
 		return Settings{}, err
 	}
 	if len(current.ClaudeHiddenModels) > MaxHiddenModels {
@@ -385,24 +275,6 @@ func validateSettings(current Settings) (Settings, error) {
 		return Settings{}, err
 	}
 
-	current.WorkingCustomLabels, err = validateWorkingCustomLabels("spinnerCustomVerbs", current.WorkingCustomLabels)
-	if err != nil {
-		return Settings{}, err
-	}
-	current.WorkingDisabledAnimations, err = validateWorkingDisabledAnimations(
-		"spinnerDisabledAnimations",
-		current.WorkingDisabledAnimations,
-	)
-	if err != nil {
-		return Settings{}, err
-	}
-	current.WorkingCompactionAnimation, err = validateWorkingCompactionAnimation(
-		"spinnerCompactionAnimation",
-		current.WorkingCompactionAnimation,
-	)
-	if err != nil {
-		return Settings{}, err
-	}
 	if err := validateDictationAPI(&current); err != nil {
 		return Settings{}, err
 	}
@@ -414,24 +286,6 @@ func validateSettings(current Settings) (Settings, error) {
 }
 
 func sanitizeLoadedSettings(current Settings) Settings {
-	current.TimestampFormat = sanitizeOption(
-		"timestampFormat",
-		current.TimestampFormat,
-		DefaultSettings.TimestampFormat,
-		allowedTimestampFormats,
-	)
-	current.SansFont = sanitizeOption(
-		"sansFont",
-		current.SansFont,
-		DefaultSettings.SansFont,
-		allowedFonts,
-	)
-	current.MonoFont = sanitizeOption(
-		"monoFont",
-		current.MonoFont,
-		DefaultSettings.MonoFont,
-		allowedFonts,
-	)
 	current.ClaudeBinaryPath = sanitizeBinaryPath(
 		"claudeBinaryPath",
 		current.ClaudeBinaryPath,
@@ -447,7 +301,6 @@ func sanitizeLoadedSettings(current Settings) Settings {
 		current.AgyBinaryPath,
 		DefaultSettings.AgyBinaryPath,
 	)
-	current.RecentWorkspaces = normalizeRecentWorkspaces(current.RecentWorkspaces)
 	current.BrowserChromiumPath = sanitizeChromiumPath(current.BrowserChromiumPath)
 	current.Network = sanitizeNetwork(current.Network)
 	current.ClaudeHiddenModels = dedupeTrimmed(current.ClaudeHiddenModels, MaxHiddenModels)
@@ -455,37 +308,7 @@ func sanitizeLoadedSettings(current Settings) Settings {
 	current.AgyHiddenModels = dedupeTrimmed(current.AgyHiddenModels, MaxHiddenModels)
 	current.ObservabilityOtlpEndpoint = strings.TrimSpace(current.ObservabilityOtlpEndpoint)
 
-	current.DefaultThreadEnvMode = sanitizeOption(
-		"defaultThreadEnvMode",
-		current.DefaultThreadEnvMode,
-		DefaultSettings.DefaultThreadEnvMode,
-		allowedThreadEnvModes,
-	)
 	current.WorktreeBranchPrefix = sanitizeWorktreeBranchPrefix(current.WorktreeBranchPrefix)
-	current.PaneDensity = sanitizeOption(
-		"paneDensity",
-		current.PaneDensity,
-		DefaultSettings.PaneDensity,
-		allowedPaneDensities,
-	)
-	current.ComposerMeterStyle = sanitizeOption(
-		"composerMeterStyle",
-		current.ComposerMeterStyle,
-		DefaultSettings.ComposerMeterStyle,
-		allowedComposerMeterStyles,
-	)
-	current.ComposerMeterLabel = sanitizeOption(
-		"composerMeterLabel",
-		current.ComposerMeterLabel,
-		DefaultSettings.ComposerMeterLabel,
-		allowedComposerMeterLabels,
-	)
-	current.ActivityRunLiveDefault = sanitizeOption(
-		"activityRunLiveDefault",
-		current.ActivityRunLiveDefault,
-		DefaultSettings.ActivityRunLiveDefault,
-		allowedActivityRunLiveDefaults,
-	)
 	current.NotifyQuietWhen = sanitizeOption(
 		"notifyQuietWhen",
 		current.NotifyQuietWhen,
@@ -499,7 +322,6 @@ func sanitizeLoadedSettings(current Settings) Settings {
 	for _, cue := range notifyCueFields(&current) {
 		*cue.value = sanitizeNotifyCue(cue.key, *cue.value, cue.fallback)
 	}
-	current.ActivityRunWindowRows = sanitizeActivityRunWindowRows(current.ActivityRunWindowRows)
 
 	current.TextGenerationProvider = sanitizeOption(
 		"textGenerationProvider",
@@ -550,23 +372,6 @@ func sanitizeLoadedSettings(current Settings) Settings {
 		DefaultSettings.CodexAutoCompactExtendedPercent,
 	)
 	current.Retention.Days = sanitizeRetentionDays(current.Retention.Days)
-	current.FontSize = sanitizeFontSize(
-		"fontSize",
-		current.FontSize,
-		DefaultSettings.FontSize,
-	)
-	current.ProjectSortMode = sanitizeOption(
-		"projectSortMode",
-		current.ProjectSortMode,
-		DefaultSettings.ProjectSortMode,
-		allowedProjectSortModes,
-	)
-	current.UsagePeriod = sanitizeOption(
-		"usagePeriod",
-		current.UsagePeriod,
-		DefaultSettings.UsagePeriod,
-		allowedUsagePeriods,
-	)
 	current.ClaudeCustomEnv = sanitizeProviderEnvVars("claude", current.ClaudeCustomEnv)
 	current.CodexCustomEnv = sanitizeProviderEnvVars("codex", current.CodexCustomEnv)
 	current.AgyCustomEnv = sanitizeProviderEnvVars("agy", current.AgyCustomEnv)
@@ -599,15 +404,6 @@ func sanitizeLoadedSettings(current Settings) Settings {
 		current.AccountAutoSwitchWeeklyThreshold,
 	)
 	current.ClaudeThinking = sanitizeClaudeThinking("claudeThinking", current.ClaudeThinking)
-	current.WorkingCustomLabels = sanitizeWorkingCustomLabels("spinnerCustomVerbs", current.WorkingCustomLabels)
-	current.WorkingDisabledAnimations = sanitizeWorkingDisabledAnimations(
-		"spinnerDisabledAnimations",
-		current.WorkingDisabledAnimations,
-	)
-	current.WorkingCompactionAnimation = sanitizeWorkingCompactionAnimation(
-		"spinnerCompactionAnimation",
-		current.WorkingCompactionAnimation,
-	)
 	sanitizeDictationAPI(&current)
 	sanitizeAgentRoster(&current)
 	return current
@@ -667,67 +463,6 @@ func sanitizeRetentionDays(value int) int {
 		return MaxRetentionDays
 	}
 	return value
-}
-
-const (
-	MinFontSize = 8
-	MaxFontSize = 26
-)
-
-// Bounds for ActivityRunWindowRows (internal/runwindow).
-const (
-	MinActivityRunWindowRows     = runwindow.Min
-	MaxActivityRunWindowRows     = runwindow.Max
-	DefaultActivityRunWindowRows = runwindow.Default
-)
-
-func validateActivityRunWindowRows(value int) error {
-	if value < MinActivityRunWindowRows || value > MaxActivityRunWindowRows {
-		return fmt.Errorf(
-			"activityRunWindowRows must be between %d and %d",
-			MinActivityRunWindowRows,
-			MaxActivityRunWindowRows,
-		)
-	}
-	return nil
-}
-
-// sanitizeActivityRunWindowRows clamps rather than falling back to the
-// default: an out-of-range value still expresses a direction (the user
-// wanted more or fewer rows), and the nearest legal value honors that.
-// Matches sanitizeRetentionDays; contrast sanitizeFontSize, where an
-// out-of-range point size carries no usable intent.
-func sanitizeActivityRunWindowRows(value int) int {
-	if value < MinActivityRunWindowRows {
-		log.Printf(
-			"settings: activityRunWindowRows %d below %d, clamping",
-			value, MinActivityRunWindowRows,
-		)
-		return MinActivityRunWindowRows
-	}
-	if value > MaxActivityRunWindowRows {
-		log.Printf(
-			"settings: activityRunWindowRows %d exceeds %d, clamping",
-			value, MaxActivityRunWindowRows,
-		)
-		return MaxActivityRunWindowRows
-	}
-	return value
-}
-
-func validateFontSize(field string, value int) error {
-	if value < MinFontSize || value > MaxFontSize {
-		return fmt.Errorf("%s must be between %d and %d", field, MinFontSize, MaxFontSize)
-	}
-	return nil
-}
-
-func sanitizeFontSize(field string, value, fallback int) int {
-	if value >= MinFontSize && value <= MaxFontSize {
-		return value
-	}
-	log.Printf("settings: invalid %s %d, using default %d", field, value, fallback)
-	return fallback
 }
 
 func validateOption(field, value string, allowed map[string]struct{}) error {
@@ -952,33 +687,6 @@ func validateBareHostname(host string) error {
 		}
 	}
 	return nil
-}
-
-func normalizeRecentWorkspaces(paths []string) []string {
-	if len(paths) == 0 {
-		return nil
-	}
-
-	recent := make([]string, 0, min(len(paths), 10))
-	seen := make(map[string]struct{}, len(paths))
-	for _, path := range paths {
-		trimmed := strings.TrimSpace(path)
-		if trimmed == "" {
-			continue
-		}
-		if _, ok := seen[trimmed]; ok {
-			continue
-		}
-		seen[trimmed] = struct{}{}
-		recent = append(recent, trimmed)
-		if len(recent) == 10 {
-			break
-		}
-	}
-	if len(recent) == 0 {
-		return nil
-	}
-	return recent
 }
 
 // MaxHiddenModels caps the per-provider hidden-model lists. Catalogs

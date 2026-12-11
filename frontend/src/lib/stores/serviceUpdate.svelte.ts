@@ -59,6 +59,7 @@ import {
   getTransportHelloFor,
   getTransportStatusFor,
   isMethodUnavailableError,
+  isProtocolMismatchError,
   onBackendHelloChange,
   onBackendStatusChange,
 } from './transportStatus.svelte';
@@ -306,7 +307,7 @@ export async function loadMachineUpdate(key: BackendKey): Promise<void> {
     applyServiceUpdateStatus(key, status);
   } catch (err) {
     if (statusReads.get(key) !== request) return;
-    if (isScopeRefusal(err)) return;
+    if (isScopeRefusal(err) || isProtocolMismatchError(err)) return;
     if (isMethodUnavailableError(err)) patch(key, { unsupported: true });
     else patch(key, { loadError: userFacingError(err, 'Could not read the update status.') });
   } finally {

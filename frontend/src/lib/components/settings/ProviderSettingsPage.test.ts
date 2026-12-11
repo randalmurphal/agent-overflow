@@ -74,7 +74,7 @@ describe("provider page — model visibility toggles", () => {
   it.each([
     ["hides", [], ["claude-opus-4-8"]],
     ["unhides", ["claude-opus-4-8"], []],
-  ])("%s a model on this frontend when clicking its chip", async (_verb, before, after) => {
+  ])("%s a model on this computer when clicking its chip", async (_verb, before, after) => {
     await seed({ claudeHiddenModels: before });
     setBindingMock("GetModelsForProvider", async () => modelCatalog(CLAUDE_CATALOG));
     const { findByTestId } = render(ClaudeSettings);
@@ -85,7 +85,7 @@ describe("provider page — model visibility toggles", () => {
 
     expect(getSettings().claudeHiddenModels).toEqual(after);
     expect(chip.getAttribute("data-hidden")).toBe(String(after.length > 0));
-    expect(getBindingMock("UpdateSettings")).not.toHaveBeenCalled();
+    expect(getBindingMock("UpdateSettings")).toHaveBeenCalledWith({ claudeHiddenModels: after });
   });
 
   it("refuses to hide the last visible model", async () => {

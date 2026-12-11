@@ -56,6 +56,10 @@ type Client struct {
 	// session is the stored pair, held in memory because it is read on
 	// every request and written only on rotation.
 	session Session
+	// lastHealth is the most recent verified /healthz answer observed for
+	// this paired computer (routes.go, refresh_recovery.go).
+	lastHealth HealthInfo
+	hasHealth  bool
 	// Retired clients cannot write a replacement profile or authorize a
 	// request. This fences late renewals after removal or re-pairing.
 	retired bool

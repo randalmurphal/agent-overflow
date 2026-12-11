@@ -924,17 +924,19 @@ to migrate legacy view state into its own storage.
   (embedded webview, WSL relay, `--connect` stub) presents the same
   channel session and one shared bucket would regress multi-screen.
   The user tier and typed validation remain phase-4 work.
-- Device tier (defaults per device class; `lowPowerMode` is opt-in
-  on every class, including phones): `lowPowerMode`, fonts + `fontSize`, `paneDensity`,
-  `activityRunWindowRows`, `activityRunLiveDefault`, `streamingEnabled`,
-  `diffWordWrap`, `collapseDiffPreviews`, `timestampFormat`,
-  `editor.preference`, `backgroundGitFetch`, `usagePeriod`,
-  `recentWorkspaces`, plus the six spinner-appearance keys the taxonomy
-  wave classified device (display, like fonts and motion).
-  `projectSortMode` was device here until 2026-09-03 and is user tier
-  now (how a person orders their projects follows the person); its
-  value is promoted out of the screen bucket on first read
-  (`retieredKeys`, internal/settings/residency.go).
+- Device tier (per-screen notification and sound settings read by the backend
+  notification gate, mirrored via `SyncDeviceSettings` and resolved per caller
+  bucket): `notificationsEnabled`, `notifyTurnComplete`, `notifyInputNeeded`,
+  `notifyError`, `notifyAppUpdate`, `notifyHiddenThreads`,
+  `notifyThreadAttention`, `notifyQuietWhen`, and the `notifySound*` keys.
+  Purely frontend UI preferences (`fontSize`, `sansFont`, `monoFont`,
+  `paneDensity`, `activityRunWindowRows`, `activityRunLiveDefault`,
+  `streamingEnabled`, `diffWordWrap`, `collapseDiffPreviews`,
+  `timestampFormat`, `lowPowerMode`, `usagePeriod`, spinner-appearance keys,
+  `confirmArchive`, `confirmDelete`, `autoPinNewThreads`,
+  `defaultThreadEnvMode`, `projectSortMode`) live in the frontend-owned
+  `ClientPreferences` document persisted per screen as an opaque JSON blob
+  via `GetClientPreferences` / `SetClientPreferences` (`client:preferences`).
 
   Adjudicated OUT of this list (2026-08-31, phase-4 design):
   - **Theme** is client-file-resident by design (appearance.json on a
@@ -1007,9 +1009,7 @@ waves:
   `client:<id>`); other devices start from device-class defaults.
   Moved keys join `retiredSettingsFieldNames`. Never-overwrite,
   log-and-continue — the pattern `migrateUIStateFromSettings` set.
-- **Backend-initiated writers**: `recentWorkspaces` is written on
-  thread creation, which is an RPC and therefore has a caller to
-  attribute the write to. Window geometry has no caller and stays a
+- **Backend-initiated writers**: window geometry has no caller and stays a
   host-tier file value (adjudication above).
 - **The session floor** lands as a scope value meaning "any named
   session" carried by `UpdateSettings` (and `GetUIState`),
@@ -1086,7 +1086,7 @@ it beside `host` as a method property no session can be granted, in
 its own `TierSession` below observe (a floor call is not read-only; a
 device-tier settings write rides it), and `AuthorizeSessionMethod`
 admits it on session presence alone, liveness re-read per call.
-`UpdateSettings` and `GetUIState` carry it; the frozen
+`UpdateSettings`, `SyncDeviceSettings`, `GetUIState`, `GetClientPreferences` and `SetClientPreferences` carry it; the frozen
 floor set, "never a grant", and the event-filter bit are each pinned
 by test. `GetSettings` deliberately stays `settings:read` — it answers
 the merged host+user+device view, more than the caller's own bucket.

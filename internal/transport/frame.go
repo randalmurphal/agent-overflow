@@ -756,6 +756,10 @@ const (
 	// client-side cap code (wsClient.ts), so a caller branching on it
 	// reads one answer whichever side ran out of slots first.
 	ErrCodeClientOverloaded = "client_overloaded"
+	// ErrCodeUnknownSetting refuses a settings patch that names a key this
+	// backend does not define, for every caller (host-present and remote
+	// alike), before tier authorization runs.
+	ErrCodeUnknownSetting = "unknown_setting"
 )
 
 // AuthFailure builds the refusal envelope for a caller whose session

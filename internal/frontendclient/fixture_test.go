@@ -51,7 +51,7 @@ func runFrontendFixture() error {
 	// host network.
 	s, err := Serve(Config{Profiles: profiles, ConfigDir: config, ComputerID: os.Getenv("AO_TEST_FRONTEND_COMPUTER"),
 		ClientID: "frontend-fixture", Assets: os.DirFS(assets), Port: port, Version: "test", ActivationProbe: 500 * time.Millisecond,
-		LoopbackOnly: network.IsolatedReach().LoopbackOnly()})
+		LoopbackOnly: network.IsolatedReach().LoopbackOnly(), SSHConfigIsolated: true})
 	if err != nil {
 		return err
 	}

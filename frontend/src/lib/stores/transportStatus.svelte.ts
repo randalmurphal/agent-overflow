@@ -30,13 +30,16 @@ import {
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { harnessInterval } from '../transport/harnessMode';
 import { dispatchRefusalKind, parseDispatchMark } from '../transport/dispatchRefusal';
+import { protocolMismatchFromHello, sameProtocolMismatch } from '../transport/protocol';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import {
   DisconnectedError,
   TransportError,
   UNREACHABLE_SETTLE_MS,
+  isProtocolMismatchError,
   isTransportOutage,
   wsClient,
+  type ProtocolMismatch,
   type TransportHello,
   type TransportStatusSnapshot,
 } from '../transport/wsClient';
@@ -77,12 +80,14 @@ export function getTransportStatus(): TransportStatusSnapshot {
 // fact per connection, and the shell's bundle sync reads every attached
 // backend's rather than home's alone.
 const helloByBackend = createKeyedSignalRegistry<TransportHello | null>(null);
+const protocolMismatchByBackend = createKeyedSignalRegistry<ProtocolMismatch | null>(null);
 // Mirrors the attached backends through the onBackendsChanged wiring below,
 // which outlives a reset: clearing it would orphan a live socket's
 // subscription that nothing makes again.
 const backendStatusSubscriptions = new Map<BackendKey, () => void>();
 
 type BackendHelloListener = (backendId: BackendKey, hello: TransportHello | null) => void;
+type BackendProtocolMismatchListener = (backendId: BackendKey, mismatch: ProtocolMismatch | null) => void;
 
 // Declared here rather than beside `onBackendHelloChange` below, because
 // the module-load sweep publishes into it: a `const` further down the
@@ -90,6 +95,7 @@ type BackendHelloListener = (backendId: BackendKey, hello: TransportHello | null
 // the status listeners are filled by other modules' wiring and by surfaces
 // while they listen.
 const helloEdgeListeners = store.registry(new Set<BackendHelloListener>());
+const protocolMismatchEdgeListeners = store.registry(new Set<BackendProtocolMismatchListener>());
 type BackendStatusListener = (backend: BackendKey, status: TransportStatusSnapshot) => void;
 const backendStatusListeners = store.registry(new Set<BackendStatusListener>());
 
@@ -117,6 +123,7 @@ store.onReset(() => {
   statusByBackend.reset();
   statusByBackend.set(HOME_BACKEND, home);
   helloByBackend.reset();
+  protocolMismatchByBackend.reset();
   unreachableSettled.reset();
 });
 
@@ -173,6 +180,16 @@ function publishHello(id: BackendKey, next: TransportHello | null): void {
   }
 }
 
+function publishProtocolMismatch(id: BackendKey, next: ProtocolMismatch | null): void {
+  for (const listener of protocolMismatchEdgeListeners) {
+    try {
+      listener(id, next);
+    } catch (err) {
+      console.warn('transportStatus: a protocol mismatch listener threw', err);
+    }
+  }
+}
+
 function watchBackendStatus(id: BackendKey): void {
   if (backendStatusSubscriptions.has(id)) return;
   const client = backendById(id)?.client;
@@ -181,7 +198,13 @@ function watchBackendStatus(id: BackendKey): void {
     publishBackendStatus(id, next);
   });
   const cancelHello = client.onHelloChange((next) => {
+    const prevMismatch = protocolMismatchByBackend.get(id);
+    const nextMismatch = protocolMismatchFromHello(next);
+    protocolMismatchByBackend.set(id, nextMismatch);
     helloByBackend.set(id, next);
+    if (!sameProtocolMismatch(prevMismatch, nextMismatch)) {
+      publishProtocolMismatch(id, nextMismatch);
+    }
     publishHello(id, next);
   });
   backendStatusSubscriptions.set(id, () => {
@@ -206,6 +229,8 @@ function syncBackendStatusSubscriptions(): void {
     statusByBackend.drop(id);
     helloByBackend.drop(id);
     publishHello(id, null);
+    protocolMismatchByBackend.drop(id);
+    publishProtocolMismatch(id, null);
   }
 }
 
@@ -270,6 +295,34 @@ export function onBackendHelloChange(listener: BackendHelloListener): () => void
     helloEdgeListeners.delete(listener);
   };
 }
+
+/**
+ * One backend's wire protocol mismatch verdict, or null when compatible or
+ * before hello has arrived. Reactive on that backend's box alone.
+ */
+export function getProtocolMismatchFor(
+  backendId: BackendKey = HOME_BACKEND,
+): ProtocolMismatch | null {
+  return protocolMismatchByBackend.get(backendId);
+}
+
+/**
+ * Subscribe to wire protocol mismatch changes for every attached backend.
+ * Fires synchronously with each backend's current verdict, then on every change.
+ */
+export function onBackendProtocolMismatchChange(
+  listener: BackendProtocolMismatchListener,
+): () => void {
+  for (const backend of attachedBackends()) {
+    listener(backend.id, protocolMismatchByBackend.get(backend.id));
+  }
+  protocolMismatchEdgeListeners.add(listener);
+  return () => {
+    protocolMismatchEdgeListeners.delete(listener);
+  };
+}
+
+export { isProtocolMismatchError, type ProtocolMismatch };
 
 // The hello frame's contents, mirrored into runes for the same reason as
 // the status snapshot: it changes on a connection edge, and consumers

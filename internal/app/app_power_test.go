@@ -94,7 +94,7 @@ func TestUpdateSettingsFansOutKeepAwake(t *testing.T) {
 	t.Run("an unrelated patch does not touch the inhibitor", func(t *testing.T) {
 		app, rec := newKeepAwakeApp(t)
 
-		if _, err := app.UpdateSettings(context.Background(), map[string]any{"fontSize": 15}); err != nil {
+		if _, err := app.UpdateSettings(context.Background(), map[string]any{"notificationsEnabled": false}); err != nil {
 			t.Fatalf("UpdateSettings() error = %v", err)
 		}
 		assertModes(t, rec.applied)

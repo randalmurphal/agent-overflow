@@ -322,16 +322,33 @@ func (r admittedTransferRunner) Run(ctx context.Context, id string) (store.Threa
 	switch row, err := r.app.store.GetThreadTransfer(id); {
 	case err != nil:
 		log.Printf("thread links: read transfer %s before its attempt: %v; a link it ends stays shown in the views of its ticket until their board is read again", id, err)
-	case row.Direction == "outgoing" && row.Kind == "move":
-		links, endsAt = r.app.threadLinksEnding([]string{row.ThreadID}), "committed"
-	case row.Direction == "outgoing" && row.Kind == "copy" && transferConsumesDraft(row):
-		links, endsAt = r.app.threadLinksEnding([]string{row.ThreadID}), "complete"
+	case row.Direction == "outgoing":
+		if mismatchErr := r.app.checkTransferPeerProtocol(ctx, row.PeerBackendID); mismatchErr != nil {
+			return row, mismatchErr
+		}
+		if row.Kind == "move" {
+			links, endsAt = r.app.threadLinksEnding([]string{row.ThreadID}), "committed"
+		} else if row.Kind == "copy" && transferConsumesDraft(row) {
+			links, endsAt = r.app.threadLinksEnding([]string{row.ThreadID}), "complete"
+		}
 	}
 	row, err := r.runner.Run(ctx, id)
 	if len(links) > 0 && (row.Phase == endsAt || row.Phase == "complete") {
 		r.app.endThreadLinks(links, []string{row.ThreadID})
 	}
 	return row, err
+}
+
+func (a *App) checkTransferPeerProtocol(ctx context.Context, peerID string) error {
+	if a.backends == nil || peerID == "" {
+		return nil
+	}
+	if err := a.backends.CheckPeerProtocol(ctx, peerID); err != nil {
+		if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+			return errorsx.Public("protocol_mismatch", mismatch.Error(), mismatch)
+		}
+	}
+	return nil
 }
 
 // transferConsumesDraft reports whether outgoing transfer row is a draft's

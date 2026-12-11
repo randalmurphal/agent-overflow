@@ -221,6 +221,7 @@ func (a *App) claimTerminalsForUpdate() (terminal.Batch, func(), error) {
 //
 //ao:scope access:admin
 //ao:route selected
+//ao:bridge
 func (a *App) CloseTerminalsForUpdate(ctx context.Context) (int, error) {
 	if err := a.requireScope(ctx, transport.ScopeTerminalOperate, "close terminals for an update"); err != nil {
 		return 0, err

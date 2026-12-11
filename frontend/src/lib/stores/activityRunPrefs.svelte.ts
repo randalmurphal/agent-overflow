@@ -5,7 +5,7 @@
 // client can be handed settings from an older or newer peer.
 
 import { getSettings, updateSetting } from './settings.svelte';
-import { SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
+import { CLIENT_PREFERENCE_DEFAULTS } from '../utils/clientPreferencesSchema';
 import {
   ACTIVITY_RUN_WINDOW_ROWS_DEFAULT,
   ACTIVITY_RUN_WINDOW_ROWS_MAX,
@@ -15,10 +15,7 @@ import type { ActivityRunDefaultMode } from '../types/settings';
 
 export type { ActivityRunDefaultMode };
 
-// Generated from internal/settings.DefaultSettings.ActivityRunLiveDefault, so
-// the fallback for an out-of-range persisted value is the shipped default
-// rather than a second opinion about it.
-const DEFAULT_MODE: ActivityRunDefaultMode = SETTINGS_DEFAULTS.activityRunLiveDefault;
+const DEFAULT_MODE: ActivityRunDefaultMode = CLIENT_PREFERENCE_DEFAULTS.activityRunLiveDefault;
 
 export function getActivityRunDefaultMode(): ActivityRunDefaultMode {
   const mode = getSettings().activityRunLiveDefault;

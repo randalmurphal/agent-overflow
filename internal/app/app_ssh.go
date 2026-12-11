@@ -111,19 +111,7 @@ func (a *App) ProbeSSHHost(ctx context.Context, request sshsetup.Request) (sshse
 //ao:route home
 //ao:remote
 func (a *App) ListSSHConfigHosts(ctx context.Context) ([]string, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	home := a.sshSetup.configHome
-	if !a.sshSetup.configIsolated {
-		var err error
-		if home, err = sshsetup.UserHome(); err != nil {
-			return nil, err
-		}
-	} else if home == "" {
-		return []string{}, nil
-	}
-	return sshsetup.ConfigHosts(ctx, home)
+	return sshsetup.ConfigHostsFor(ctx, a.sshSetup.configIsolated, a.sshSetup.configHome)
 }
 
 // StartSSHConnection sets up and connects a host over SSH with full

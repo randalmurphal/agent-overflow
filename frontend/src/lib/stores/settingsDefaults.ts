@@ -1,5 +1,11 @@
 import type { Settings } from "../types/settings";
-import { SETTINGS_DEFAULTS } from "../generated/settingsDefaults";
+import { BACKEND_SETTINGS_DEFAULTS } from "../generated/settingsDefaults";
+import { CLIENT_PREFERENCE_DEFAULTS } from "../utils/clientPreferencesSchema";
+
+export const SETTINGS_DEFAULTS = {
+  ...BACKEND_SETTINGS_DEFAULTS,
+  ...CLIENT_PREFERENCE_DEFAULTS,
+} satisfies Settings;
 
 /**
  * The defaults are GENERATED from internal/settings.DefaultSettings
@@ -18,7 +24,6 @@ export function defaultSettings(): Settings {
   // generated object is module-level shared state.
   return {
     ...SETTINGS_DEFAULTS,
-    recentWorkspaces: [...SETTINGS_DEFAULTS.recentWorkspaces],
     network: { ...SETTINGS_DEFAULTS.network },
     retention: { ...SETTINGS_DEFAULTS.retention },
     claudeHiddenModels: [...SETTINGS_DEFAULTS.claudeHiddenModels],
@@ -60,9 +65,6 @@ export function mergeSettingsWithDefaults(raw: Partial<Settings>): Settings {
   return {
     ...defaults,
     ...result,
-    recentWorkspaces: result.recentWorkspaces
-      ? [...result.recentWorkspaces]
-      : defaults.recentWorkspaces,
     network: {
       ...defaults.network,
       ...result.network,

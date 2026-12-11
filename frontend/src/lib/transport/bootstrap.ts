@@ -26,7 +26,14 @@ import {
   readBackendDescriptors,
   setBackendManifestFetcher,
 } from './manifestBackends';
-import { readHarnessTimingFromBootstrap, setHarnessPageMarkerFromBootstrap, setHarnessSessionFromBootstrap, setHarnessTimingFromBootstrap } from './harnessMode';
+import {
+  readHarnessPageProtocolVersionFromBootstrap,
+  readHarnessTimingFromBootstrap,
+  setHarnessPageMarkerFromBootstrap,
+  setHarnessPageProtocolVersionFromBootstrap,
+  setHarnessSessionFromBootstrap,
+  setHarnessTimingFromBootstrap,
+} from './harnessMode';
 import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap } from './passkey';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';
@@ -385,6 +392,7 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   // Every check that can refuse the manifest runs before the first thing is
   // published from it, so a refused manifest leaves the page as it was.
   const harnessTiming = readHarnessTimingFromBootstrap(data.harness === true, data.harnessTiming);
+  const harnessPageProtocol = readHarnessPageProtocolVersionFromBootstrap(data.harness === true, data.harnessPageProtocolVersion);
   await observePairedComputerBootstrap(HOME_BACKEND, data.backendId, data.routes, binding.stillBound);
   binding.assertStillBound();
   data.remote = data.remote === true;
@@ -405,6 +413,7 @@ async function fetchManifest(ticket: string): Promise<Bootstrap> {
   // flips. Publish the marker first so that first-load registration cannot
   // race with the waiter callback.
   setHarnessTimingFromBootstrap(harnessTiming);
+  setHarnessPageProtocolVersionFromBootstrap(harnessPageProtocol);
   setHarnessSessionFromBootstrap(data.harness === true);
   // Re-validated on every manifest resolution, which is what makes a
   // mid-session generation re-mint (a restored backend) observable on

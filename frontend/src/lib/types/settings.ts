@@ -58,7 +58,7 @@ export type BuiltinNotifyCue = "swoosh" | "marimba" | "chord" | "knock" | "pop" 
  * The custom arm is `custom:${string}` rather than a union of the ids in the
  * listing: the legal set changes whenever the user adds or deletes a cue, so
  * no type could enumerate it. The exact rule — including the id grammar — is
- * `FRONTEND_SETTING_PATTERNS` in the generated defaults, which carries the
+ * `BACKEND_SETTING_PATTERNS` in the generated defaults, which carries the
  * regular expression Go validates against.
  */
 export type NotifyCue = BuiltinNotifyCue | `custom:${string}`;
@@ -232,33 +232,17 @@ export interface ClaudeThinking {
   display?: ClaudeThinkingDisplay | '';
 }
 
-export interface Settings {
-  // NOTE: `theme` used to live here and is RETIRED (docs/architecture/theme-system.md
-  // §6.2). The light/dark mode is a property of the client machine, not of a
-  // backend, so it lives in `<configDir>/themes/appearance.json` and is read
-  // through `stores/appearance.svelte.ts`. The Go field is retired the same
-  // way (`retiredSettingsFieldNames`), so an old settings.json keeps its value
-  // on disk without being republished.
+/**
+ * Purely frontend UI preferences owned by TypeScript (`utils/clientPreferencesSchema.ts`).
+ * Persisted in localStorage for instant boot and backed up per screen as an opaque
+ * JSON document on the home backend (`GetClientPreferences` / `SetClientPreferences`).
+ */
+export interface ClientPreferences {
   timestampFormat: "locale" | "12-hour" | "24-hour";
-  /**
-   * Sans typeface for the `--font-sans` CSS variable. Default `geist`
-   * is eagerly bundled; `hack-nerd` lazy-loads its unicode-range woff2
-   * slices on demand; `system` uses the OS fallback chain.
-   */
   sansFont: SansFont;
-  /**
-   * Mono typeface for the `--font-mono` CSS variable. Same option set
-   * and load behaviour as `sansFont`.
-   */
   monoFont: MonoFont;
   fontSize: number;
-  recentWorkspaces: string[];
   diffWordWrap: boolean;
-  /**
-   * Start chat-timeline file-edit diff cards collapsed (header row
-   * only). Controls the default state, not capability — cards stay
-   * individually expandable either way.
-   */
   collapseDiffPreviews: boolean;
   /** Visual style for composer usage/context meters: mini rings or mini bars. */
   composerMeterStyle: ComposerMeterStyle;
@@ -277,13 +261,32 @@ export interface Settings {
   /** Show thread cost in the composer usage chip. */
   composerShowUsageCost: boolean;
   streamingEnabled: boolean;
-  /**
-   * Minimize rendering work for GPU-constrained environments (weak
-   * machines, or a game running alongside): instant scroll placement
-   * instead of spring glides, per-wire-chunk text reveal instead of
-   * animated streaming, activity shimmer suppressed. Display-only.
-   */
   lowPowerMode: boolean;
+  paneDensity: PaneDensityMode;
+  activityRunLiveDefault: ActivityRunDefaultMode;
+  activityRunWindowRows: number;
+  usagePeriod: string;
+  spinnerVerbsEnabled: boolean;
+  spinnerAnimationsEnabled: boolean;
+  spinnerCustomVerbs?: string[];
+  spinnerBuiltinVerbsDisabled: boolean;
+  spinnerDisabledAnimations?: string[];
+  spinnerCompactionAnimation: string;
+  confirmArchive: boolean;
+  confirmDelete: boolean;
+  autoPinNewThreads: boolean;
+  defaultThreadEnvMode: ThreadEnvMode;
+  projectSortMode: ProjectSortMode;
+}
+
+/**
+ * Backend-owned settings matching Go's `internal/settings.Settings` struct.
+ * Every field here is consumed by Go (host config, user-tier backend settings,
+ * or the 17 device-tier notification/sound settings).
+ */
+export interface BackendSettings {
+  // NOTE: `theme` and the 23 purely frontend UI preferences in ClientPreferences
+  // are NOT part of Go's Settings struct (`retiredSettingsFieldNames`).
   /** Expose Agent Overflow's built-in browser tools to Claude and Codex. */
   browserEnabled: boolean;
   /** Persist encrypted cookies and local storage per workspace. */
@@ -444,35 +447,6 @@ export interface Settings {
   notifySoundCueInputNeeded: NotifyCue;
   /** Which built-in cue the attention event plays. */
   notifySoundCueAttention: NotifyCue;
-  /**
-   * Working-indicator rotating labels: replace the rail's "Working" label
-   * with one label per turn, drawn from the built-in list plus
-   * `spinnerCustomVerbs`. Wire JSON keys stay `spinner*` for persisted and
-   * older-release compatibility.
-   */
-  spinnerVerbsEnabled: boolean;
-  /**
-   * Working-indicator sprite animations: replace the LED chase with a
-   * per-turn random sprite from the pool. Opt-in (default false).
-   */
-  spinnerAnimationsEnabled: boolean;
-  /** User-added working labels, appended to the built-in pool. */
-  spinnerCustomVerbs?: string[];
-  /** Draw working labels from `spinnerCustomVerbs` only. */
-  spinnerBuiltinVerbsDisabled: boolean;
-  /**
-   * Animation ids unchecked from the random pool. Exclusion list so a newly
-   * dropped custom sprite joins the pool without a settings write.
-   */
-  spinnerDisabledAnimations?: string[];
-  /**
-   * Sprite shown while compacting: "" = the built-in default (crt-bot-compact),
-   * "none" = no override, else a sprite id.
-   */
-  spinnerCompactionAnimation: string;
-  confirmArchive: boolean;
-  confirmDelete: boolean;
-  autoPinNewThreads: boolean;
   claudeBinaryPath: string;
   codexBinaryPath: string;
   agyBinaryPath: string;
@@ -555,7 +529,7 @@ export interface Settings {
    * (headless and claude-tui) when Claude asks for a long timeout,
    * background commands included. Exported at spawn as BASH_MAX_TIMEOUT_MS
    * unless the custom environment names it. Range in
-   * FRONTEND_SETTING_RANGES; spawn-only.
+   * BACKEND_SETTING_RANGES; spawn-only.
    */
   claudeMaxCommandTimeoutHours: number;
   /**
@@ -588,14 +562,8 @@ export interface Settings {
    * form and lands on the deferred-restart path.
    */
   claudeThinking?: ClaudeThinking;
-  /** Seeds whether new draft threads start on the current checkout or a new worktree. */
-  defaultThreadEnvMode: ThreadEnvMode;
   /** Prefix used for auto-generated worktree branch names. */
   worktreeBranchPrefix: string;
-  /** Minimum pane width preset used by the workspace pane host. */
-  paneDensity: PaneDensityMode;
-  activityRunLiveDefault: ActivityRunDefaultMode;
-  activityRunWindowRows: number;
   /**
    * Text generation: which CLI writes commit messages / PR bodies /
    * thread titles. Independent of the chat provider so a user on Claude
@@ -634,7 +602,7 @@ export interface Settings {
    * (docs/specs/account-auto-switch.md). The strategy is the preferred
    * order when switching; the thresholds are the usage percents at which an
    * account is past threshold for 5-hour/session and weekly windows (ranges in
-   * FRONTEND_SETTING_RANGES).
+   * BACKEND_SETTING_RANGES).
    */
   accountAutoSwitchStrategy: AccountAutoSwitchStrategy;
   accountAutoSwitchThreshold: number;
@@ -671,29 +639,18 @@ export interface Settings {
    */
   backgroundGitFetch: boolean;
 
-  /** Sidebar project sort order. Persisted in Go settings for cross-restart durability. */
-  projectSortMode: ProjectSortMode;
-
-  /**
-   * Usage-surface time period (sidebar usage footer + usage modal):
-   * 'day' | 'week' | 'month' | 'all'. Persisted in Go settings because
-   * webview localStorage is not durable (the transport's ephemeral
-   * port changes the origin every launch).
-   *
-   * Per-client view state (pane layout, collapsed projects, sidebar
-   * width, …) deliberately does NOT live in Settings — it persists
-   * through stores/appStorage.ts (the ui_state table) keyed per
-   * client, so two clients of the same backend keep independent view
-   * state.
-   */
-  usagePeriod: string;
-
   /**
    * Global workflow kill switch. While paused no phase starts anywhere; live
    * turns finish and their runs rest at the next phase boundary.
    */
   workflowPaused: boolean;
 }
+
+/**
+ * Unified settings projection exposed by `stores/settings.svelte.ts`: one
+ * computer's backend settings overlaid with this screen's frontend preferences.
+ */
+export type Settings = BackendSettings & ClientPreferences;
 
 export interface NetworkPersistedSettings {
   /** When true, the transport server binds to 0.0.0.0 instead of 127.0.0.1. */

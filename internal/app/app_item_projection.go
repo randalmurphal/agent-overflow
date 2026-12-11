@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"agent-overflow/internal/itemwire"
-	"agent-overflow/internal/settings"
+	"agent-overflow/internal/runwindow"
 	"agent-overflow/internal/slicesx"
 	"agent-overflow/internal/store"
 )
@@ -84,13 +84,13 @@ func (a *App) activityRunRule(shape PageShape) store.ActivityRunRule {
 // bytes than another.
 func (s PageShape) normalize() PageShape {
 	if s.RunWindowRows == 0 {
-		s.RunWindowRows = settings.DefaultActivityRunWindowRows
+		s.RunWindowRows = runwindow.Default
 	}
-	if s.RunWindowRows < settings.MinActivityRunWindowRows {
-		s.RunWindowRows = settings.MinActivityRunWindowRows
+	if s.RunWindowRows < runwindow.Min {
+		s.RunWindowRows = runwindow.Min
 	}
-	if s.RunWindowRows > settings.MaxActivityRunWindowRows {
-		s.RunWindowRows = settings.MaxActivityRunWindowRows
+	if s.RunWindowRows > runwindow.Max {
+		s.RunWindowRows = runwindow.Max
 	}
 	if s.MaxBytes <= 0 || s.MaxBytes > itemWindowMaxBytes {
 		s.MaxBytes = itemWindowMaxBytes

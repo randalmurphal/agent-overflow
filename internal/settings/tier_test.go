@@ -105,11 +105,11 @@ func TestChangedKeysIgnoresTheSchemaStamp(t *testing.T) {
 }
 
 func TestGroupByTierSplitsAWriteAcrossTiers(t *testing.T) {
-	got := groupByTier([]string{"confirmDelete", "fontSize", "network"})
+	got := groupByTier([]string{"backgroundGitFetch", "notificationsEnabled", "network"})
 	want := []TierChange{
 		{Tier: TierHost, Keys: []string{"network"}},
-		{Tier: TierUser, Keys: []string{"confirmDelete"}},
-		{Tier: TierDevice, Keys: []string{"fontSize"}},
+		{Tier: TierUser, Keys: []string{"backgroundGitFetch"}},
+		{Tier: TierDevice, Keys: []string{"notificationsEnabled"}},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("groupByTier = %+v, want %+v", got, want)

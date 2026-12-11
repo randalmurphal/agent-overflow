@@ -24,7 +24,7 @@
     backendReachable,
     backendStarting,
   } from '../../stores/attachedBackends.svelte';
-  import { getTransportHelloFor, getTransportStatusFor } from '../../stores/transportStatus.svelte';
+  import { getProtocolMismatchFor, getTransportHelloFor, getTransportStatusFor } from '../../stores/transportStatus.svelte';
   import { isTerminalConnectionStatus } from '../../transport/connectionRefusal';
   import { computerConnectionDetailsAvailable } from '../../stores/computerConnectionDetails';
   import { computerSSH } from '../../stores/computerSSH.svelte';
@@ -73,30 +73,41 @@
   let reachable = $derived(backendReachable(backend));
   let starting = $derived(backendStarting(backend));
   let connecting = $derived(backendConnecting(backend));
+  let mismatch = $derived(getProtocolMismatchFor(backend));
   // A refused credential or a pairing to redo is not an outage: no
   // address check or service start helps it, so the row offers neither.
   let refused = $derived(isTerminalConnectionStatus(getTransportStatusFor(backend).status));
   let offline = $derived(!reachable && !starting && !connecting && !refused);
   let statusText = $derived(
-    reachable
-      ? 'Connected'
-      : starting
-        ? 'Starting…'
-        : connecting
-          ? 'Connecting…'
-          : refused
-            ? 'Not connected'
-            : backendOfflineLabel(backend, status?.lastReachedMs ?? 0),
+    reachable && mismatch !== null
+      ? (mismatch.compatibility === 'peer-outdated' ? 'Update required' : 'App update required')
+      : reachable
+        ? 'Connected'
+        : starting
+          ? 'Starting…'
+          : connecting
+            ? 'Connecting…'
+            : refused
+              ? 'Not connected'
+              : backendOfflineLabel(backend, status?.lastReachedMs ?? 0),
   );
-  let dotClass = $derived(reachable ? 'bg-success' : offline || refused ? 'bg-warning' : 'bg-fg-hint');
+  let dotClass = $derived(reachable && mismatch === null ? 'bg-success' : offline || refused || mismatch !== null ? 'bg-warning' : 'bg-fg-hint');
 
   // The computer's own updater answers for the window it runs on; every
   // other computer answers over the wire.
   let local = $derived(here && getUpdateState().supported ? getUpdateState() : null);
   let version = $derived(local?.currentVersion || machineUpdate(backend).status?.currentVersion || getTransportHelloFor(backend)?.bundleVersion || '');
   // What Settings → Updates offers for this computer, so the pill always
-  // lands on its card.
+  // lands on its card. A peer-outdated computer that can update over the
+  // wire shows the pill even before its latestVersion finishes checking.
   let update = $derived(local ? local.latestVersion : machineUpdateOffer(backend));
+  let mismatchUpdateBridge = $derived(
+    mismatch?.compatibility === 'peer-outdated'
+      && (() => {
+        const s = machineUpdate(backend).status;
+        return s !== null && (s.supervised || s.remoteUpdatable === true);
+      })(),
+  );
 
   let profile = $derived(computerSSH(backend));
   let canStartSSH = $derived(offline && backend !== HOME_BACKEND && hasScope('host') && profile !== undefined);
@@ -178,14 +189,14 @@
         <Icon icon={ChevronRight} size={14} strokeWidth={2} />
       </span>
     </button>
-    {#if update && quickAction === null}
+    {#if (update || mismatchUpdateBridge) && quickAction === null}
       <button
         type="button"
         class="inline-flex shrink-0 cursor-pointer items-center whitespace-nowrap rounded-full bg-accent/10 px-2 py-0.5 text-[0.6875rem] font-medium text-accent hover:bg-accent/20 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/40 compact:min-h-9"
         data-testid="computer-row-update"
         onclick={() => openComputerUpdates(backend)}
       >
-        Update {versionLabel(update)} →
+        {update ? `Update ${versionLabel(update)} →` : 'Update →'}
       </button>
     {/if}
     {#if quickAction === 'ssh'}

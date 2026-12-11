@@ -72,9 +72,9 @@ func (a *App) currentSettings() settings.Settings {
 // the device tier comes out of the calling connection's own ui_state bucket
 // over its DEVICE-CLASS defaults (docs/specs/remote-access.md §6,
 // internal/settings/classdefaults.go), so two screens attached to one backend
-// see two font sizes and one shared set of confirmations, and a paired phone
-// that never touched lowPowerMode reads it on. A caller with no device behind
-// it — a background saga, a test — reads the desktop class's defaults.
+// keep independent notification preferences while sharing host and user
+// settings. A caller with no device behind it — a background saga, a test —
+// reads the desktop class's defaults.
 //
 //ao:scope settings:read
 //ao:route home
@@ -145,9 +145,8 @@ func (a *App) settingsForCaller(ctx context.Context, current settings.Settings) 
 // wherever it ends up.
 //
 // The patch is applied over the caller's CLASS-RESOLVED view, which is what
-// lets a device write the opposite of its class default: a phone patching
-// lowPowerMode to false is a change from the true its class resolves to, so
-// it persists a row and outranks the table from then on.
+// lets a device write the opposite of any class default and persist a row
+// that outranks the table from then on.
 //
 // The returned snapshot is projected like GetSettings': the frontend store
 // re-seeds from it, and the two read paths must not disagree about whether the
@@ -170,6 +169,27 @@ func (a *App) UpdateSettings(ctx context.Context, patch map[string]any) (setting
 	return a.settingsForCaller(ctx, next), nil
 }
 
+// SyncDeviceSettings applies valid TierDevice entries in values to the calling
+// screen's device bucket and reports any unknown, non-device, or invalid entry
+// in Skipped without failing sibling keys. Because only TierDevice keys are
+// accepted, it never triggers step-up.
+//
+//ao:scope session
+//ao:route home
+func (a *App) SyncDeviceSettings(ctx context.Context, values map[string]any) (settings.SyncDeviceResult, error) {
+	if a.settings == nil {
+		return settings.SyncDeviceResult{Skipped: []settings.SkippedDeviceSetting{}}, fmt.Errorf("settings service unavailable")
+	}
+	if _, refusal, hasSession := a.callerGrants(ctx); hasSession && refusal != "" {
+		return settings.SyncDeviceResult{Skipped: []settings.SkippedDeviceSetting{}}, transport.AuthRefused(refusal)
+	}
+	caller, err := a.settingsCaller(ctx)
+	if err != nil {
+		return settings.SyncDeviceResult{Skipped: []settings.SkippedDeviceSetting{}}, err
+	}
+	return caller.SyncDevice(values)
+}
+
 // writeSettingsPatch is the ordinary settings write every bound method that
 // takes a patch goes through: per-key tier authorization, one validated
 // mutation, then the live reconciliation each touched key needs. It returns
@@ -178,14 +198,18 @@ func (a *App) writeSettingsPatch(ctx context.Context, patch map[string]any) (set
 	if a.settings == nil {
 		return settings.Settings{}, fmt.Errorf("settings service unavailable")
 	}
+	patch, stripped := settings.StripRetiredWireKeys(patch)
 	if err := a.requireSettingsTier(ctx, patch); err != nil {
-		return settings.Settings{}, err
-	}
-	if err := a.refuseUnrunnableProfiles(ctx, patch); err != nil {
 		return settings.Settings{}, err
 	}
 	caller, err := a.settingsCaller(ctx)
 	if err != nil {
+		return settings.Settings{}, err
+	}
+	if stripped > 0 && len(patch) == 0 {
+		return caller.Get(), nil
+	}
+	if err := a.refuseUnrunnableProfiles(ctx, patch); err != nil {
 		return settings.Settings{}, err
 	}
 	prev := a.settings.Get()

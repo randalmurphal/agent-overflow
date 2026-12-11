@@ -207,7 +207,6 @@ func (a *App) createThreadRow(ctx context.Context, opts CreateThreadOptions, rem
 func (a *App) createThreadRowCutting(
 	ctx context.Context, opts CreateThreadOptions, cut *threadapp.WorktreeCut, rememberDefaults bool,
 ) (store.Thread, threadapp.CutWorktree, error) {
-	settingsBucket, settingsClass := a.callerSettingsScreen(ctx)
 	thread, made, err := a.threadApplication().CreateWithWorktree(threadapp.CreateOptions{
 		ProjectID:                  opts.ProjectID,
 		GroupID:                    opts.GroupID,
@@ -230,8 +229,6 @@ func (a *App) createThreadRowCutting(
 		SpawnInstructions:          opts.spawnInstructions,
 		SpawnLevel:                 opts.spawnLevel,
 		CreatedByDevice:            creatingDevice(ctx),
-		SettingsBucket:             settingsBucket,
-		SettingsClass:              string(settingsClass),
 		// Judged on the RESOLVED mode, inside Create, where an omitted
 		// argument has already become whatever the seed profile says.
 		AuthorizeRuntimeMode: func(mode string) error {

@@ -227,3 +227,53 @@ func TestUIState_ClearRemovesEveryScope(t *testing.T) {
 		}
 	}
 }
+
+func TestUIState_ListScopes(t *testing.T) {
+	s := newTestStore(t)
+	empty, err := s.ListUIStateScopes()
+	if err != nil {
+		t.Fatalf("ListUIStateScopes empty: %v", err)
+	}
+	if len(empty) != 0 {
+		t.Fatalf("empty scopes = %v, want none", empty)
+	}
+	for _, scope := range []string{"user:default", "device:p1", "client:c1"} {
+		if err := s.SetUIState(scope, map[string]string{"k": "1"}); err != nil {
+			t.Fatalf("SetUIState(%s): %v", scope, err)
+		}
+	}
+	got, err := s.ListUIStateScopes()
+	if err != nil {
+		t.Fatalf("ListUIStateScopes: %v", err)
+	}
+	want := []string{"client:c1", "device:p1", "user:default"}
+	if len(got) != len(want) {
+		t.Fatalf("scopes = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("scopes = %v, want %v", got, want)
+		}
+	}
+
+	if err := s.SetUIState("client:c1", map[string]string{"fontSize": "16"}); err != nil {
+		t.Fatalf("SetUIState(client:c1): %v", err)
+	}
+	if err := s.SetUIState("device:p1", map[string]string{"fontSize": "14"}); err != nil {
+		t.Fatalf("SetUIState(device:p1): %v", err)
+	}
+	matching, err := s.ListUIStateScopesWithKeys([]string{"fontSize", "missing"})
+	if err != nil {
+		t.Fatalf("ListUIStateScopesWithKeys: %v", err)
+	}
+	if len(matching) != 2 || matching[0] != "client:c1" || matching[1] != "device:p1" {
+		t.Fatalf("ListUIStateScopesWithKeys = %v, want [client:c1 device:p1]", matching)
+	}
+	none, err := s.ListUIStateScopesWithKeys([]string{"noSuchKey"})
+	if err != nil {
+		t.Fatalf("ListUIStateScopesWithKeys(none): %v", err)
+	}
+	if len(none) != 0 {
+		t.Fatalf("ListUIStateScopesWithKeys(none) = %v, want empty", none)
+	}
+}

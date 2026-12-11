@@ -47,3 +47,70 @@ export async function launchFrontendClient(profiles: string, config: string, com
     };
   } catch (error) { await close(); throw error; }
 }
+
+export interface ControllerSocketWatch {
+  readonly methodNotFound: string[];
+  waitForReply(method: string, methodId: number): Promise<{ result?: unknown; error?: unknown }>;
+}
+
+/** Observes the standalone frontend controller's /ws traffic for method_not_found
+ * refusals and allows waiting for a specific RPC reply by method name or ID. */
+export function watchControllerSocket(page: Page, origin: string): ControllerSocketWatch {
+  const host = new URL(origin).host;
+  const methodNotFound: string[] = [];
+  const pendingByID = new Map<string, { method?: string; methodId?: number }>();
+  const replies: Array<{ method?: string; methodId?: number; frame: { result?: unknown; error?: unknown } }> = [];
+  const waiters: Array<{
+    match: (entry: { method?: string; methodId?: number }) => boolean;
+    resolve: (frame: { result?: unknown; error?: unknown }) => void;
+  }> = [];
+
+  page.on('websocket', (ws) => {
+    const parsed = new URL(ws.url());
+    if (parsed.host !== host || parsed.pathname !== '/ws') return;
+    ws.on('framesent', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      try {
+        const frame = JSON.parse(payload) as { type?: string; id?: string; method?: string; methodId?: number };
+        if (frame.type === 'rpc' && frame.id) {
+          pendingByID.set(frame.id, { method: frame.method, methodId: frame.methodId });
+        }
+      } catch { /* ignore non-JSON frames */ }
+    });
+    ws.on('framereceived', ({ payload }) => {
+      if (typeof payload !== 'string') return;
+      if (payload.includes('"method_not_found"')) methodNotFound.push(payload);
+      try {
+        const frame = JSON.parse(payload) as { type?: string; id?: string; result?: unknown; error?: unknown };
+        if (frame.type !== 'rpc' || !frame.id) return;
+        const sent = pendingByID.get(frame.id);
+        if (!sent) return;
+        pendingByID.delete(frame.id);
+        const entry = { ...sent, frame: { result: frame.result, error: frame.error } };
+        const waiterIndex = waiters.findIndex((w) => w.match(entry));
+        if (waiterIndex >= 0) {
+          const [waiter] = waiters.splice(waiterIndex, 1);
+          waiter.resolve(entry.frame);
+        } else {
+          replies.push(entry);
+        }
+      } catch { /* ignore non-JSON frames */ }
+    });
+  });
+
+  return {
+    methodNotFound,
+    waitForReply(method: string, methodId: number): Promise<{ result?: unknown; error?: unknown }> {
+      const matches = (entry: { method?: string; methodId?: number }): boolean =>
+        entry.method === method || entry.methodId === methodId;
+      const existingIndex = replies.findIndex(matches);
+      if (existingIndex >= 0) {
+        const [entry] = replies.splice(existingIndex, 1);
+        return Promise.resolve(entry.frame);
+      }
+      return new Promise((resolve) => {
+        waiters.push({ match: matches, resolve });
+      });
+    },
+  };
+}
