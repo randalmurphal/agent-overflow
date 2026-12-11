@@ -5,12 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"path/filepath"
 	"strings"
 	"unicode/utf8"
 
 	"agent-overflow/internal/provider/acp"
-	"agent-overflow/internal/stringsx"
 )
 
 // The read-only gate is how a read-only agy session is kept from changing
@@ -203,28 +201,21 @@ func readOnlyGateVerdict(args []string, stdin io.Reader) ReadOnlyVerdict {
 	return ReadOnlyVerdictFor(input.ToolCall.Name)
 }
 
-// ReadOnlyGateHooks is the hooks.json of a read-only agy process: one
-// PreToolUse hook matching every tool, which runs exe's gate. exe must be
-// absolute and valid UTF-8, since agy runs it from the hooks.json folder and
-// reads it from JSON.
-func ReadOnlyGateHooks(exe string) ([]byte, error) {
-	if !filepath.IsAbs(exe) {
-		return nil, fmt.Errorf("the read-only guard's executable %q is not an absolute path", exe)
+// ReadOnlyGateHook is the gate's handler in a read-only agy process's
+// hooks.json: one PreToolUse hook matching every tool, which runs exe's
+// gate.
+func ReadOnlyGateHook(exe string) (HookHandler, error) {
+	command, err := HookCommand(exe, ReadOnlyGateSubcommand)
+	if err != nil {
+		return HookHandler{}, err
 	}
-	if !utf8.ValidString(exe) {
-		return nil, fmt.Errorf("the read-only guard's executable %q is not valid UTF-8", exe)
-	}
-	handler := map[string]any{
-		"type":    "command",
-		"command": stringsx.ShellQuote(exe) + " " + ReadOnlyGateSubcommand,
-		"timeout": readOnlyGateTimeoutSeconds,
-	}
-	hooks := map[string]any{
-		readOnlyGateHookName: map[string]any{
-			"PreToolUse": []any{map[string]any{"matcher": ".*", "hooks": []any{handler}}},
-		},
-	}
-	return json.MarshalIndent(hooks, "", "  ")
+	return HookHandler{
+		Name:    readOnlyGateHookName,
+		Event:   "PreToolUse",
+		Matcher: ".*",
+		Command: command,
+		Timeout: readOnlyGateTimeoutSeconds,
+	}, nil
 }
 
 // classifyReadOnlyPermission answers a permission request in a read-only

@@ -316,10 +316,10 @@ func (a *App) Shutdown(ctx context.Context) error {
 	// A memory report writes warning rows, so it is joined before the
 	// store is closed; the session starts that begin them are done.
 	a.stopMemoryReports()
-	// appCtx is cancelled, so a gate folder watch returns at once and leaves
+	// appCtx is cancelled, so a hook folder watch returns at once and leaves
 	// its folder to the next boot's sweep; a session stop after a breach
 	// ends with its teardown.
-	a.stopAgyReadOnlyGates()
+	a.stopAgyProcessWork()
 	// The project identity refresh writes project rows. appCtx is already
 	// cancelled, which kills its git read and stops the pass unrecorded.
 	a.projectIdentityWG.Close()

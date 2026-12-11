@@ -67,8 +67,9 @@ func agyPoolKey(
 // dialing `agy acp` on first acquire. The canonical home is decided first,
 // with ctx, and is part of the key. In isolated harness boots, each thread
 // gets its own pool key to preserve single-engine mock isolation. A
-// read-only session gets a read-only process, which starts in its own gate
-// folder and registers the read-only gate before any session uses it.
+// read-only session gets a read-only process. A process that runs Agent
+// Overflow hooks starts in its own hook folder and registers them before any
+// session uses it (app_agy_hooks.go).
 func (a *App) acquireAgyConn(
 	ctx context.Context,
 	threadID string,
@@ -109,12 +110,13 @@ func (a *App) acquireAgyConn(
 			if err != nil {
 				return nil, err
 			}
-			dir, gate := connWorkDir, ""
-			if readOnly {
-				if gate, err = a.prepareAgyReadOnlyGate(); err != nil {
-					return nil, err
-				}
-				dir = gate
+			folder, err := a.prepareAgyHookFolder(readOnly)
+			if err != nil {
+				return nil, err
+			}
+			dir := connWorkDir
+			if folder != "" {
+				dir = folder
 			}
 			conn, err := acp.Dial(dialCtx, acp.ConnConfig{
 				Binary:       resolvedBinary,
@@ -127,14 +129,14 @@ func (a *App) acquireAgyConn(
 				ProviderName: string(provider.Agy),
 			})
 			if err != nil {
-				if gate != "" {
-					err = errors.Join(err, agy.RemoveReadOnlyGate(gate))
+				if folder != "" {
+					err = errors.Join(err, agy.RemoveHookFolder(folder))
 				}
 				return nil, err
 			}
-			if gate != "" {
-				if err := a.registerAgyReadOnlyGate(dialCtx, conn, gate); err != nil {
-					return nil, errors.Join(err, conn.Close(), agy.RemoveReadOnlyGate(gate))
+			if folder != "" {
+				if err := a.registerAgyHookFolder(dialCtx, conn, folder); err != nil {
+					return nil, errors.Join(err, conn.Close(), agy.RemoveHookFolder(folder))
 				}
 			}
 			return conn, nil

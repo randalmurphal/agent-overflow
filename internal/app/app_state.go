@@ -210,11 +210,11 @@ type appMemoryReportsState struct {
 	wg workgroup.Group
 }
 
-// appAgyReadOnlyState joins the work read-only agy processes start off the
-// session path: the watches that remove a gate folder once its process
-// exits, and the stop of a session whose guard failed
+// appAgyProcessState joins the work agy processes start off the session
+// path: the watches that remove a hook folder once its process exits
+// (app_agy_hooks.go), and the stop of a session whose read-only guard failed
 // (app_agy_read_only.go). Close is shutdown's refusal.
-type appAgyReadOnlyState struct {
+type appAgyProcessState struct {
 	work workgroup.Group
 }
 

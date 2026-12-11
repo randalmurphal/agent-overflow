@@ -1,18 +1,12 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"os"
-	"strings"
-	"time"
 
 	"agent-overflow/internal/provider"
-	"agent-overflow/internal/provider/acp"
-	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store"
 )
 
@@ -25,63 +19,10 @@ import (
 // borrow the other processes. A change of a thread's access into or out of
 // read-only moves its session to the other kind of process.
 
-// agyReadOnlyRegisterTimeout bounds the session that registers the gate on
-// a new read-only process.
-const agyReadOnlyRegisterTimeout = 30 * time.Second
-
 // readOnlyAgySession reports whether a session in mode runs on a read-only
 // agy process.
 func readOnlyAgySession(providerName string, mode provider.RuntimeMode) bool {
 	return mode == provider.RuntimeReadOnly && provider.CapabilitiesForProvider(providerName).ReadOnlyOnOwnProcess
-}
-
-// prepareAgyReadOnlyGate makes the gate folder a new read-only process
-// starts in.
-func (a *App) prepareAgyReadOnlyGate() (string, error) {
-	exe, err := os.Executable()
-	if err != nil {
-		return "", fmt.Errorf("locate this executable for the read-only guard: %w", err)
-	}
-	return agy.CreateReadOnlyGate(agy.ReadOnlyGatesRoot(a.configDir), exe)
-}
-
-// registerAgyReadOnlyGate registers the gate folder's hooks on a new
-// read-only process before any thread uses it: agy registers the hooks of a
-// session's working directory when it opens the session, for every session
-// the process opens after, and keeps them when the session closes. It
-// then removes the folder once the process exits.
-func (a *App) registerAgyReadOnlyGate(ctx context.Context, conn *acp.Conn, gate string) error {
-	ctx, cancel := context.WithTimeout(ctx, agyReadOnlyRegisterTimeout)
-	defer cancel()
-	opened, err := conn.NewRawSession(ctx, acp.SessionNewParams{CWD: gate})
-	if err != nil {
-		return fmt.Errorf("register the read-only guard with agy: %w", err)
-	}
-	if strings.TrimSpace(opened.SessionID) == "" {
-		return errors.New("register the read-only guard with agy: agy opened the guard's session without an id")
-	}
-	if err := conn.CloseRawSession(ctx, opened.SessionID); err != nil {
-		return fmt.Errorf("register the read-only guard with agy: close its session: %w", err)
-	}
-	life := a.lifeCtx()
-	if !a.agyReadOnly.work.Go(func() {
-		select {
-		case <-conn.Done():
-			if err := agy.RemoveReadOnlyGate(gate); err != nil {
-				log.Printf("agy: %v", err)
-			}
-		case <-life.Done():
-			// The next boot sweeps the folder (agy.SweepReadOnlyGates).
-		}
-	}) {
-		return errors.New("register the read-only guard with agy: the app is shutting down")
-	}
-	return nil
-}
-
-// stopAgyReadOnlyGates joins the watches that remove gate folders.
-func (a *App) stopAgyReadOnlyGates() {
-	a.agyReadOnly.work.Close()
 }
 
 // agyReadOnlyCrossing reports whether a change of an agy session from mode
@@ -168,7 +109,7 @@ func (a *App) handleAccessBreach(threadID, sessionToken string, evt provider.Pro
 	}
 	a.emitWireErrorToThread(threadID, ran+" The turn was stopped, and the next message starts a new agy process.")
 	// The stop waits for this handler's events to drain, so it runs off it.
-	if !a.agyReadOnly.work.Go(func() { a.stopSessionAfterBreach(threadID, sessionToken) }) {
+	if !a.agyProcesses.work.Go(func() { a.stopSessionAfterBreach(threadID, sessionToken) }) {
 		log.Printf("thread %s: the session after an access breach was not stopped: the app is shutting down", threadID)
 	}
 }

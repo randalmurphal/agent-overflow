@@ -29,7 +29,7 @@ func TestMain(m *testing.M) {
 		os.Exit(memory.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 	// A read-only agy process runs this binary as its read-only gate
-	// (prepareAgyReadOnlyGate), as main() handles in the shipped binary.
+	// (agyProcessHooks), as main() handles in the shipped binary.
 	if len(os.Args) > 1 && os.Args[1] == agy.ReadOnlyGateSubcommand {
 		// A provider smoke breaks the gate to prove the audit catches a call
 		// it let through (TestProviderSmokeAgyReadOnlyBrokenGateIsReported).

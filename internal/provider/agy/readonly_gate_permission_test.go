@@ -1,11 +1,6 @@
 package agy
 
 import (
-	"errors"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
 	"testing"
 
 	"agent-overflow/internal/provider/acp"
@@ -71,63 +66,6 @@ func TestReadOnlyPermissionWithoutTheGateKeepsTheDefaultPolicy(t *testing.T) {
 	}
 }
 
-// A gate folder holds the gate's hooks, read-only on disk; removing it, or a
-// sweep of the root, deletes it whole.
-func TestReadOnlyGateFolderLifecycle(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join(t.TempDir(), "gates")
-	exe := filepath.Join(t.TempDir(), "agent overflow")
-	first, err := CreateReadOnlyGate(root, exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := CreateReadOnlyGate(root, exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first == second || filepath.Dir(first) != root || filepath.Dir(second) != root {
-		t.Fatalf("gate folders %q and %q, want two under %q", first, second, root)
-	}
-	hooksPath := filepath.Join(first, ".agents", "hooks.json")
-	hooks, err := os.ReadFile(hooksPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want, err := ReadOnlyGateHooks(exe)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(hooks) != string(want) || !strings.Contains(string(hooks), ReadOnlyGateSubcommand) {
-		t.Fatalf("hooks.json = %s, want %s", hooks, want)
-	}
-	info, err := os.Stat(hooksPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Mode().Perm()&0o222 != 0 {
-		t.Errorf("hooks.json mode %v is writable", info.Mode().Perm())
-	}
-
-	if err := RemoveReadOnlyGate(first); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(first); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("removed gate folder: stat err %v", err)
-	}
-	if err := RemoveReadOnlyGate(first); err != nil {
-		t.Fatalf("removing a gone gate folder: %v", err)
-	}
-	if err := SweepReadOnlyGates(root); err != nil {
-		t.Fatal(err)
-	}
-	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
-		t.Fatalf("after the sweep: entries %v err %v", entries, err)
-	}
-	if err := SweepReadOnlyGates(filepath.Join(t.TempDir(), "never-made")); err != nil {
-		t.Fatalf("sweeping a missing root: %v", err)
-	}
-}
-
 // The gate's denial is recognized only at the start of the raw output agy
 // gives a denied call, and nothing else passes for it.
 func TestReadOnlyGateDeniedRecognizesOnlyTheGatesDenial(t *testing.T) {
@@ -147,18 +85,5 @@ func TestReadOnlyGateDeniedRecognizesOnlyTheGatesDenial(t *testing.T) {
 		if ReadOnlyGateDenied(out) {
 			t.Errorf("%q passed for the gate's denial", out)
 		}
-	}
-}
-
-// A gate folder whose hooks cannot be written is removed.
-func TestCreateReadOnlyGateLeavesNothingWhenItFails(t *testing.T) {
-	t.Parallel()
-	root := filepath.Join(t.TempDir(), "gates")
-	failing := func(string, []byte) error { return errors.New("disk full") }
-	if dir, err := createReadOnlyGate(root, "/opt/ao/agent-overflow", failing); err == nil || dir != "" {
-		t.Fatalf("createReadOnlyGate = %q, %v; want a failure", dir, err)
-	}
-	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
-		t.Fatalf("after the failure: entries %v err %v", entries, err)
 	}
 }

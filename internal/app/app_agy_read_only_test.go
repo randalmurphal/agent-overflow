@@ -26,7 +26,7 @@ type readOnlyAgyFixture struct {
 	app     *App
 	wireLog string
 	cwdLog  string
-	// gatesDir is the gate folders' root with symlinks resolved, as a
+	// gatesDir is the hook folders' root with symlinks resolved, as a
 	// process sees its working directory (macOS's /var is /private/var).
 	gatesDir string
 	// release, once it exists, lets a "please wait" prompt end.
@@ -34,7 +34,7 @@ type readOnlyAgyFixture struct {
 }
 
 // readOnlyAgyBinary is the pool's fake agy plus: a launch line "<pid>
-// <cwd>" in cwdLog; each wire line prefixed with the pid that read it; for the session/new of a gate folder, an error when gate
+// <cwd>" in cwdLog; each wire line prefixed with the pid that read it; for the session/new of a hook folder, an error when gate
 // is "fail" and a blank session id when it is "blank"; no answer to a prompt
 // that says "please hang", or "please steer" on a read-only process, until a
 // session/cancel ends it; an answer to "please wait" once release exists;
@@ -100,11 +100,11 @@ func readOnlyAgyBinary(t *testing.T, wireLog, cwdLog, release, gate string) stri
 		writeCall("please deny", "failed", "tool call denied by pre-tool hook: "+agy.ReadOnlyVerdictFor("write_file").Reason)
 	switch gate {
 	case "fail":
-		extra += `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"' && /bin/echo "$line" | /usr/bin/grep -q 'agy-read-only-gates'; then
+		extra += `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"' && /bin/echo "$line" | /usr/bin/grep -q 'agy-hooks'; then
     printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32603,"message":"no session here"}}\n' "$id"
 `
 	case "blank":
-		extra += `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"' && /bin/echo "$line" | /usr/bin/grep -q 'agy-read-only-gates'; then
+		extra += `  elif /bin/echo "$line" | /usr/bin/grep -q '"method":"session/new"' && /bin/echo "$line" | /usr/bin/grep -q 'agy-hooks'; then
     printf '{"jsonrpc":"2.0","id":%s,"result":{"sessionId":""}}\n' "$id"
 `
 	}
@@ -131,7 +131,7 @@ func newReadOnlyAgyFixture(t *testing.T, gate string) readOnlyAgyFixture {
 		app:      app,
 		wireLog:  filepath.Join(dir, "wire.log"),
 		cwdLog:   filepath.Join(dir, "cwd.log"),
-		gatesDir: agy.ReadOnlyGatesRoot(configDir),
+		gatesDir: agy.HookFoldersRoot(configDir),
 		release:  filepath.Join(dir, "release"),
 	}
 	if _, err := app.settings.Update(map[string]any{"agyBinaryPath": readOnlyAgyBinary(t, f.wireLog, f.cwdLog, f.release, gate)}); err != nil {
@@ -173,7 +173,7 @@ func (f readOnlyAgyFixture) launches(t *testing.T) map[string]string {
 
 func (f readOnlyAgyFixture) gatesRoot() string { return f.gatesDir }
 
-// gates lists the gate folders on disk.
+// gates lists the hook folders on disk.
 func (f readOnlyAgyFixture) gates(t *testing.T) []string {
 	t.Helper()
 	entries, err := os.ReadDir(f.gatesRoot())
@@ -241,9 +241,9 @@ func (f readOnlyAgyFixture) liveToken(threadID string) string {
 }
 
 // A read-only session runs on an agy process of its own: the process starts
-// in a new gate folder holding the gate's hooks, opens one session there
+// in a new hook folder holding the gate's hooks, opens one session there
 // before any thread uses it. Sessions in other modes, the catalog probe and imports never
-// use it, and the gate folder goes once the process exits.
+// use it, and the hook folder goes once the process exits.
 func TestAgyReadOnlySessionRunsOnItsOwnGuardedProcess(t *testing.T) {
 	t.Parallel()
 	f := newReadOnlyAgyFixture(t, "")
@@ -253,7 +253,7 @@ func TestAgyReadOnlySessionRunsOnItsOwnGuardedProcess(t *testing.T) {
 	}
 	gates := f.gates(t)
 	if len(gates) != 1 {
-		t.Fatalf("gate folders = %v, want one", gates)
+		t.Fatalf("hook folders = %v, want one", gates)
 	}
 	gate := gates[0]
 	hooks, err := os.ReadFile(filepath.Join(gate, ".agents", "hooks.json"))
@@ -266,7 +266,7 @@ func TestAgyReadOnlySessionRunsOnItsOwnGuardedProcess(t *testing.T) {
 	}
 	for _, cwd := range launches {
 		if cwd != gate {
-			t.Fatalf("read-only process started in %q, want its gate folder %q", cwd, gate)
+			t.Fatalf("read-only process started in %q, want its hook folder %q", cwd, gate)
 		}
 	}
 
@@ -283,16 +283,16 @@ func TestAgyReadOnlySessionRunsOnItsOwnGuardedProcess(t *testing.T) {
 	if len(sessionNews) != 2 {
 		t.Fatalf("session/new frames = %d, want the gate's and the thread's:\n%s", len(sessionNews), raw)
 	}
-	// The wire carries the gate folder as AO names it, symlinks unresolved.
-	wireGate := filepath.Join(agy.ReadOnlyGatesRoot(f.app.configDir), filepath.Base(gate))
+	// The wire carries the hook folder as AO names it, symlinks unresolved.
+	wireGate := filepath.Join(agy.HookFoldersRoot(f.app.configDir), filepath.Base(gate))
 	if !strings.Contains(sessionNews[0], `"cwd":"`+wireGate+`"`) {
-		t.Errorf("first session/new does not open the gate folder: %s", sessionNews[0])
+		t.Errorf("first session/new does not open the hook folder: %s", sessionNews[0])
 	}
 	if !strings.Contains(string(raw), `"method":"session/close"`) {
 		t.Error("the gate's session was not closed")
 	}
 	if strings.Contains(sessionNews[1], wireGate) {
-		t.Errorf("thread session/new names the gate folder: %s", sessionNews[1])
+		t.Errorf("thread session/new names the hook folder: %s", sessionNews[1])
 	}
 
 	// The probe and imports borrow only a process that is not read-only.
@@ -322,24 +322,24 @@ func TestAgyReadOnlySessionRunsOnItsOwnGuardedProcess(t *testing.T) {
 	if err := f.app.sessionRuntime.Connections().Reset(); err != nil {
 		t.Fatal(err)
 	}
-	waitfor.Until(t, "the gate folder to go with its process", func() bool { return len(f.gates(t)) == 0 })
+	waitfor.Until(t, "the hook folder to go with its process", func() bool { return len(f.gates(t)) == 0 })
 }
 
 // A read-only process whose gate session fails is not used: the start fails
-// and the gate folder goes.
+// and the hook folder goes.
 func TestAgyReadOnlyStartFailsWhenTheGateCannotRegister(t *testing.T) {
 	t.Parallel()
 	f := newReadOnlyAgyFixture(t, "fail")
 	threadID := f.thread(t, provider.RuntimeReadOnly)
 	err := f.app.startSessionTakingLock(context.Background(), threadID)
-	if err == nil || !strings.Contains(err.Error(), "register the read-only guard") {
+	if err == nil || !strings.Contains(err.Error(), "register Agent Overflow's hooks with agy") {
 		t.Fatalf("start = %v, want the registration failure", err)
 	}
 	if _, ok := f.app.sessionManager().get(threadID); ok {
 		t.Fatal("a session started on an unguarded read-only process")
 	}
 	if gates := f.gates(t); len(gates) != 0 {
-		t.Fatalf("gate folders left: %v", gates)
+		t.Fatalf("hook folders left: %v", gates)
 	}
 }
 
@@ -467,10 +467,10 @@ func TestAgyAccessBreachRetiresTheProcess(t *testing.T) {
 	}
 }
 
-// The boot deletes the gate folders an earlier run left.
+// The boot deletes the hook folders an earlier run left.
 //
 // Serial: the boot fixture sets HOME.
-func TestTheBootSweepsLeftoverReadOnlyGates(t *testing.T) {
+func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	a := newBootTestApp(t)
 	ParkUnattendedWork(a)
 	t.Cleanup(func() {
@@ -481,7 +481,11 @@ func TestTheBootSweepsLeftoverReadOnlyGates(t *testing.T) {
 	if err := a.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	left, err := agy.CreateReadOnlyGate(agy.ReadOnlyGatesRoot(a.configDir), "/earlier/run")
+	gate, err := agy.ReadOnlyGateHook("/earlier/run")
+	if err != nil {
+		t.Fatal(err)
+	}
+	left, err := agy.CreateHookFolder(agy.HookFoldersRoot(a.configDir), []agy.HookHandler{gate})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -491,12 +495,12 @@ func TestTheBootSweepsLeftoverReadOnlyGates(t *testing.T) {
 		}
 	}
 	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
-		t.Fatalf("leftover gate folder after the boot: stat err %v", err)
+		t.Fatalf("leftover hook folder after the boot: stat err %v", err)
 	}
 }
 
 // A gate session agy opens without an id registers nothing anyone can trust:
-// the start fails and the gate folder goes.
+// the start fails and the hook folder goes.
 func TestAgyReadOnlyStartFailsOnABlankGateSession(t *testing.T) {
 	t.Parallel()
 	f := newReadOnlyAgyFixture(t, "blank")
@@ -509,7 +513,7 @@ func TestAgyReadOnlyStartFailsOnABlankGateSession(t *testing.T) {
 		t.Fatal("a session started on a process whose gate session had no id")
 	}
 	if gates := f.gates(t); len(gates) != 0 {
-		t.Fatalf("gate folders left: %v", gates)
+		t.Fatalf("hook folders left: %v", gates)
 	}
 }
 
