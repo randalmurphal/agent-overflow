@@ -485,8 +485,11 @@ export function persistThreadRead(id: string, readAt: number, shownAt: number, p
     owedReads.set(id, entry);
   } else {
     entry.projectId = projectId ?? entry.projectId;
-    entry.readAt = Math.max(entry.readAt, readAt);
-    entry.shownAt = Math.max(entry.shownAt, shownAt);
+    // Only a read still owed takes the newer of the two. An entry owing
+    // nothing (a write in flight, or a read Mark unread dropped) holds an
+    // earlier read's times, which this read must not inherit.
+    entry.readAt = entry.owed ? Math.max(entry.readAt, readAt) : readAt;
+    entry.shownAt = entry.owed ? Math.max(entry.shownAt, shownAt) : shownAt;
     entry.owed = true;
   }
   sendOwedRead(id, entry);

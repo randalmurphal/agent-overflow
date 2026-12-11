@@ -247,16 +247,20 @@ describe('persistThreadRead', () => {
     resetToLocalPage();
   });
 
-  // Each write's thread, held in flight until the test settles it.
+  // Each write's thread and shown time, held in flight until the test
+  // settles it.
   function heldWrites() {
     const targets: string[] = [];
+    const calls: Array<[string, number]> = [];
     const settles: Array<() => void> = [];
-    setBindingMock('MarkThreadReadShown', (id: string) => {
+    setBindingMock('MarkThreadReadShown', (id: string, shownAt: number) => {
       targets.push(id);
+      calls.push([id, shownAt]);
       return new Promise<void>((settle) => { settles.push(settle); });
     });
     return {
       targets,
+      calls,
       async settleAll() {
         while (settles.length > 0) {
           settles.shift()!();
@@ -308,6 +312,24 @@ describe('persistThreadRead', () => {
     persistThreadRead('t-unread', 1_200, 1_200);
     expect(writes.targets).toEqual(['t-unread', 't-unread']);
     await writes.settleAll();
+  });
+
+  // The read Mark unread dropped (a flag at 1_300) does not come back with
+  // a later read whose target is smaller (the flag lowered meanwhile): that
+  // read is sent with its own times.
+  it('sends a read earned after Mark unread with its own target, not the dropped one', async () => {
+    noteThread('t-lowered', HOME_BACKEND, 1);
+    const writes = heldWrites();
+    setBindingMock('MarkThreadUnread', async () => undefined);
+
+    persistThreadRead('t-lowered', 1_000, 1_000);
+    persistThreadRead('t-lowered', 1_300, 1_300);
+    await markThreadUnread('t-lowered');
+    persistThreadRead('t-lowered', 1_100, 1_100);
+    expect(writes.calls).toEqual([['t-lowered', 1_000]]);
+
+    await writes.settleAll();
+    expect(writes.calls).toEqual([['t-lowered', 1_000], ['t-lowered', 1_100]]);
   });
 
   // A placeholder routes through the project its id names, so with that
