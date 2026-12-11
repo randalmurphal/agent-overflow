@@ -105,7 +105,7 @@ func TestHealthzAndHelloReportProtocolVersion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial ws: %v", err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 	_, raw, err := conn.Read(ctx)
 	if err != nil {
 		t.Fatalf("read hello: %v", err)

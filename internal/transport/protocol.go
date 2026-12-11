@@ -61,6 +61,8 @@ func (e *ProtocolMismatchError) Error() string {
 		return fmt.Sprintf("the paired computer runs an older incompatible version of Agent Overflow%s; update Agent Overflow on that computer", release)
 	case ProtocolSelfOutdated:
 		return fmt.Sprintf("the paired computer runs a newer incompatible version of Agent Overflow%s; update Agent Overflow on this computer", release)
+	case ProtocolCompatible:
+		return fmt.Sprintf("wire protocol compatible (local %d, peer %d%s)", e.LocalVersion, e.PeerVersion, release)
 	default:
 		return fmt.Sprintf("wire protocol mismatch (local %d, peer %d%s)", e.LocalVersion, e.PeerVersion, release)
 	}

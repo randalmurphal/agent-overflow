@@ -285,7 +285,7 @@ func (c *carrier) runProbeLoop(ctx context.Context, gen uint64) {
 		if err == nil {
 			// Update protocol compatibility from the fresh /healthz response so
 			// an upgraded peer is unblocked immediately upon coming back online.
-			c.recordHealthFromClient()
+			_ = c.recordHealthFromClient()
 			// Advance probeDelay before marking reachable so a flapping peer
 			// that answers /healthz but immediately fails real traffic resumes
 			// at the next backoff rung rather than looping at probeRetryMin.

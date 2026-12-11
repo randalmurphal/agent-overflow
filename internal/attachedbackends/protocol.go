@@ -38,12 +38,6 @@ func (m *Manager) SetLocalProtocolVersion(v int) {
 	}
 }
 
-func (m *Manager) localProtocol() int {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.localProtocolLocked()
-}
-
 func (m *Manager) localProtocolLocked() int {
 	if m.localProtocolVersion > 0 {
 		return m.localProtocolVersion
@@ -61,15 +55,6 @@ func (m *Manager) CheckPeerProtocol(ctx context.Context, id string) error {
 		return nil
 	}
 	return held.checkProtocolBeforeDial(ctx)
-}
-
-func (c *carrier) localProtocol() int {
-	c.reachMu.Lock()
-	defer c.reachMu.Unlock()
-	if c.localProto > 0 {
-		return c.localProto
-	}
-	return transport.ProtocolVersion
 }
 
 // recordProtocol classifies peerVersion against this carrier's local protocol

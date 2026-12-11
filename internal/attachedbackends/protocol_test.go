@@ -78,7 +78,7 @@ func TestProtocolMismatchClassifiedViaHealthzBeforeTicketAndRecovers(t *testing.
 			if err != nil {
 				return
 			}
-			defer conn.Close(websocket.StatusNormalClosure, "")
+			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 			hello, _ := json.Marshal(map[string]any{
 				"type":            "hello",
 				"protocolVersion": int(peerProto.Load()),
@@ -183,7 +183,7 @@ func TestProtocolMismatchSelfOutdatedAndHelloFallback(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.Close(websocket.StatusNormalClosure, "")
+			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 			hello, _ := json.Marshal(map[string]any{
 				"type":            "hello",
 				"protocolVersion": transport.ProtocolVersion + 1,
@@ -248,7 +248,7 @@ func TestCarryUpgradeStaysOpenAcrossProtocolMismatch(t *testing.T) {
 			if err != nil {
 				return
 			}
-			defer conn.Close(websocket.StatusNormalClosure, "")
+			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 			hello, _ := json.Marshal(map[string]any{
 				"type":            "hello",
 				"protocolVersion": 1,
@@ -283,7 +283,7 @@ func TestCarryUpgradeStaysOpenAcrossProtocolMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CarryUpgrade dial failed on mismatched peer: %v", err)
 	}
-	defer conn.Close(websocket.StatusNormalClosure, "")
+	defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 	_, raw, err := conn.Read(context.Background())
 	if err != nil {
 		t.Fatalf("read hello over CarryUpgrade: %v", err)
@@ -317,7 +317,7 @@ func TestCompatibleVerdictInvalidatedOnCarryUpgradeForcesFreshProbe(t *testing.T
 			if err != nil {
 				return
 			}
-			defer conn.Close(websocket.StatusNormalClosure, "")
+			defer func() { _ = conn.Close(websocket.StatusNormalClosure, "") }()
 			hello, _ := json.Marshal(map[string]any{
 				"type":            "hello",
 				"protocolVersion": int(peerProto.Load()),
