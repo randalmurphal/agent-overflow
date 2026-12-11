@@ -20,7 +20,7 @@
   import {
     ForkThreadFromMessage,
   } from '../../stores/bindings';
-  import { markThreadRead, prependThreadReply, updateThreadReadState } from '../../stores/threads.svelte';
+  import { persistThreadRead, prependThreadReply, updateThreadReadState } from '../../stores/threads.svelte';
   import { threadRowFrameMark } from '../../stores/threadRowFrames';
   import { getFocusedThreadPaneId, openThreadInPane } from '../../stores/panes.svelte';
   import { revealProject } from '../../stores/sidebarEntryContinuity.svelte';
@@ -193,23 +193,6 @@
   }
   let lastHydratedThreadId: string | null = null;
   let lastReadMarker: string | null = null;
-  let lastReadPersistStartedAt = 0;
-  let readPersistInFlight = false;
-  let queuedReadThreadId: string | null = null;
-  // A read travels with its thread id through the debounce as two values:
-  // the local marker, which the store claims while the RPC is in flight,
-  // and the newest time the pane held, which the computer's stamp never
-  // passes.
-  // The marker can be ahead of the target (a forced read keeps a newer
-  // marker), and a claim at the target would let a row arriving mid-call
-  // merge the marker down.
-  let queuedReadAt = 0;
-  let queuedShownAt = 0;
-  // Owns the queued read-persist timer; disposed in onDestroy.
-  const readPersistLife = createLifetime();
-  let queuedReadTimer: (() => void) | null = null;
-
-  const READ_PERSIST_DEBOUNCE_MS = 100;
 
   $effect(() => {
     const current = pane.threadId;
@@ -217,59 +200,6 @@
     lastHydratedThreadId = current;
     void draft.setThread(current);
   });
-
-  function startPersistThreadRead(threadId: string, readAt: number, shownAt: number): void {
-    lastReadPersistStartedAt = Date.now();
-    readPersistInFlight = true;
-    // markThreadRead, not the raw RPC: the store holds a claim on this
-    // thread's read marker for as long as the write is in flight, which
-    // is what stops a thread:updated row that another client's
-    // mark-unread produced from winning against a stamp the backend has
-    // not been told about yet.
-    void markThreadRead(threadId, readAt, shownAt)
-      .finally(() => {
-        readPersistInFlight = false;
-        if (queuedReadThreadId && queuedReadTimer === null) {
-          schedulePersistThreadRead(queuedReadThreadId, queuedReadAt, queuedShownAt);
-        }
-      });
-  }
-
-  function flushQueuedThreadRead(): void {
-    queuedReadTimer = null;
-    if (readPersistInFlight) return;
-    const threadId = queuedReadThreadId;
-    queuedReadThreadId = null;
-    if (threadId) {
-      startPersistThreadRead(threadId, queuedReadAt, queuedShownAt);
-    }
-  }
-
-  function schedulePersistThreadRead(threadId: string, readAt: number, shownAt: number): void {
-    // MarkThreadRead rides `threads:operate` — the read stamp is a write
-    // on the thread row. Reading a thread is the most ordinary thing a
-    // view-only device does, so a session without that grant would issue
-    // one refused RPC per thread open and per settling turn. The local
-    // read state below still updates; only the durable stamp is skipped.
-    if (threadScopeGrant('threads:operate', pane.threadId, pane.thread?.projectId) !== 'granted') return;
-    const elapsed = Date.now() - lastReadPersistStartedAt;
-    const canPersistNow =
-      !readPersistInFlight
-      && queuedReadTimer === null
-      && queuedReadThreadId === null
-      && elapsed >= READ_PERSIST_DEBOUNCE_MS;
-    if (canPersistNow) {
-      startPersistThreadRead(threadId, readAt, shownAt);
-      return;
-    }
-
-    queuedReadThreadId = threadId;
-    queuedReadAt = readAt;
-    queuedShownAt = shownAt;
-    queuedReadTimer?.();
-    const delay = Math.max(READ_PERSIST_DEBOUNCE_MS - elapsed, 0);
-    queuedReadTimer = readPersistLife.timeout(flushQueuedThreadRead, delay);
-  }
 
   // Keep the active thread stamped as read — both on switch and as turns
   // settle. Without this, the active thread would light up its own
@@ -346,7 +276,7 @@
       // nothing to read yet gets its baseline from its computer, so the
       // first news after the person looked shows as unread. Nothing local
       // changes.
-      if (thread.lastReadAt === undefined) schedulePersistThreadRead(pane.threadId, 0, 0);
+      if (thread.lastReadAt === undefined) untrack(() => persistThreadRead(thread.id, 0, 0, thread.projectId));
       return;
     }
     if (!forceReadNow && thread.lastReadAt !== undefined && thread.lastReadAt >= readTarget) {
@@ -368,8 +298,8 @@
       // stale "Completed" dot for the active thread while the sidebar
       // dot correctly clears.
       pane.replaceThread({ ...thread, ...readPatch });
+      persistThreadRead(thread.id, readAt, readTarget, thread.projectId);
     });
-    schedulePersistThreadRead(pane.threadId, readAt, readTarget);
   });
 
   // Error and Interrupted pills are attention state, like Completed. Once
@@ -481,13 +411,6 @@
     releaseComposerDraft = null;
     void draft.flushPending();
     editResend.destroy();
-    queuedReadTimer = null;
-    readPersistLife.dispose();
-    if (queuedReadThreadId && !readPersistInFlight) {
-      const threadId = queuedReadThreadId;
-      queuedReadThreadId = null;
-      startPersistThreadRead(threadId, queuedReadAt, queuedShownAt);
-    }
   });
 </script>
 

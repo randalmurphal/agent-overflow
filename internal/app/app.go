@@ -658,9 +658,6 @@ type App struct {
 	// sessionImport is the session-import concern
 	// (`app_session_import*.go`): the scan cache and the one live run.
 	sessionImport appSessionImportState
-	// markThreadRead joins the background thread read-state stamps
-	// (`app_session_bindings.go`).
-	markThreadRead appMarkThreadReadState
 	// threadTitleApp owns title-generation singleflight, store coordination,
 	// and automatic/heal/regeneration policy. This shell injects the provider CLI
 	// adapter and projects callbacks onto the stable Wails event shapes.

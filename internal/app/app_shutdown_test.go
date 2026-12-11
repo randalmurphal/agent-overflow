@@ -209,10 +209,6 @@ func TestShutdownWalksDocumentedOrder(t *testing.T) {
 		// import run writes threads, items and turns straight into SQLite.
 		// Same slot as the other background work for the same reason.
 		"stop session imports",
-		// "stop thread read stamps" MUST appear before "close store":
-		// SwitchThread's read-state stamp runs off the RPC path, so an
-		// in-flight one is a SQLite write with nobody holding it open.
-		"stop thread read stamps",
 		// "stop provider logins" MUST appear before "close store": a
 		// sign-in that completes writes the account's metadata row, and
 		// joining here is also what removes its temporary credential home

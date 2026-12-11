@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -164,83 +162,24 @@ func TestAttachThreadWorktreeFrameCarriesALaterReadStamp(t *testing.T) {
 	}
 }
 
-// The focus read stamp's own frame carries a move that landed after the
-// stamp: the CI flake's other half, where the stamp's frame overtook the
-// merged-PR cleanup's.
-func TestSwitchThreadReadStampFrameCarriesALaterMove(t *testing.T) {
-	t.Parallel()
-	f := newFollowFixture(t, "thread-switch-announce")
-	completeTurnForAnnounce(t, f.app, f.thread.ID)
-	elsewhere := filepath.Join(f.repo, "elsewhere")
-	announceRace(t, f.app, f.thread.ID, f.rows, func() error {
-		if _, err := f.app.SwitchThread(f.thread.ID); err != nil {
-			return err
-		}
-		f.app.waitMarkThreadReads()
-		return nil
-	}, func() error {
-		write, err := f.app.store.UpdateThreadCheckout(f.thread.ID, elsewhere, elsewhere, "feature-elsewhere")
-		if err == nil && !write.Changed {
-			err = fmt.Errorf("the move to %s changed nothing", elsewhere)
-		}
-		return err
-	})
+// stampReadInBackground runs MarkThreadRead, which announces holding no
+// thread lock, and delivers its result.
+func stampReadInBackground(app *App, threadID string) <-chan error {
+	done := make(chan error, 1)
+	go func() { done <- app.MarkThreadRead(threadID) }()
+	return done
 }
 
-// A focus stamp whose announcement waits past the stamp's own deadline still
-// reaches clients: only the app context ending drops it.
-func TestSwitchThreadReadStampAnnouncesAfterItsWriteDeadline(t *testing.T) {
-	t.Parallel()
-	f := newFollowFixture(t, "thread-switch-late-frame")
-	completeTurnForAnnounce(t, f.app, f.thread.ID)
-	release := sync.OnceFunc(f.app.threadAnnouncer().Hold(f.thread.ID))
-	t.Cleanup(release)
-	if _, err := f.app.SwitchThread(f.thread.ID); err != nil {
-		t.Fatalf("SwitchThread: %v", err)
-	}
-	waitAnnounceWaiter(t, f.app, f.thread.ID)
-	// The stamp's deadline is a context timeout nothing outside it observes,
-	// so the hold outlasts it on the real clock.
-	time.Sleep(markThreadReadTimeout + time.Second)
-	release()
-	f.app.waitMarkThreadReads()
-	frames := f.rows.rowFramesFor(f.thread.ID)
-	if len(frames) != 1 || frames[0].LastReadAt == nil {
-		t.Fatalf("frames = %d, want the stamped row once the announce lock is free", len(frames))
-	}
-}
-
-// Shutdown cancels the app context before it joins the stamps, which ends an
-// announcement still waiting, so the join is bounded.
-func TestSwitchThreadReadStampAnnouncementEndsWithTheApp(t *testing.T) {
-	t.Parallel()
-	f := newFollowFixture(t, "thread-switch-shutdown")
-	completeTurnForAnnounce(t, f.app, f.thread.ID)
-	release := f.app.threadAnnouncer().Hold(f.thread.ID)
-	defer release()
-	if _, err := f.app.SwitchThread(f.thread.ID); err != nil {
-		t.Fatalf("SwitchThread: %v", err)
-	}
-	waitAnnounceWaiter(t, f.app, f.thread.ID)
-	f.app.appCancel()
-	joined := make(chan struct{})
-	go func() {
-		f.app.waitMarkThreadReads()
-		close(joined)
-	}()
-	select {
-	case <-joined:
-	case <-time.After(10 * time.Second):
-		t.Fatal("the read stamp still waits to announce after the app context ended")
-	}
-	if frames := f.rows.rowFramesFor(f.thread.ID); len(frames) != 0 {
-		t.Fatalf("frames = %d after the app context ended, want 0", len(frames))
-	}
-}
-
-func waitAnnounceWaiter(t *testing.T, app *App, threadID string) {
+// awaitStampAnnounceRead returns once the stamp's announcement has read the
+// row, and fails at the call if MarkThreadRead returned first: a stamp that
+// changed nothing or failed never reaches the gated read.
+func awaitStampAnnounceRead(t *testing.T, read <-chan struct{}, stamped <-chan error) {
 	t.Helper()
-	waitfor.Until(t, "an announcement to wait on the announce lock", func() bool { return app.threadAnnouncer().Refs(threadID) >= 2 })
+	select {
+	case <-read:
+	case err := <-stamped:
+		t.Fatalf("MarkThreadRead returned (%v) before its announcement read the row", err)
+	}
 }
 
 // gateAnnounceReads replaces the app's announcer with one whose reads of
@@ -317,7 +256,7 @@ func awaitAnnounceWaiterOr(app *App, threadID string, done <-chan error) (bool, 
 	return false, nil
 }
 
-// The verifier's probe: the focus stamp's row frame read before a rename
+// The verifier's probe: a read stamp's row frame read before a rename
 // must not leave after the rename's patch, or every client keeps the old
 // title.
 func TestRenamePatchDoesNotLeaveBeforeARowReadEarlier(t *testing.T) {
@@ -326,10 +265,8 @@ func TestRenamePatchDoesNotLeaveBeforeARowReadEarlier(t *testing.T) {
 	completeTurnForAnnounce(t, f.app, f.thread.ID)
 	read, release := gateAnnounceReads(f.app, f.thread.ID)
 	defer release()
-	if _, err := f.app.SwitchThread(f.thread.ID); err != nil {
-		t.Fatalf("SwitchThread: %v", err)
-	}
-	<-read
+	stamped := stampReadInBackground(f.app, f.thread.ID)
+	awaitStampAnnounceRead(t, read, stamped)
 	const title = "Renamed while the stamp's frame waited"
 	renamed := make(chan error, 1)
 	go func() { renamed <- f.app.RenameThread(f.thread.ID, title) }()
@@ -341,7 +278,9 @@ func TestRenamePatchDoesNotLeaveBeforeARowReadEarlier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RenameThread: %v", err)
 	}
-	f.app.waitMarkThreadReads()
+	if err := <-stamped; err != nil {
+		t.Fatalf("MarkThreadRead: %v", err)
+	}
 	row, have := replayedThread(f.rows.snapshot(), f.thread.ID, true)
 	if !have || row.Title != title {
 		t.Fatalf("client keeps title %q (have %v), want the rename", row.Title, have)
@@ -377,7 +316,7 @@ func TestPatchFramesCarryTheStoredValueNotTheCallers(t *testing.T) {
 }
 
 // A row frame read before a delete must not leave after the deleted frame:
-// the client would hold a row for a thread that no longer exists. The focus
+// the client would hold a row for a thread that no longer exists. A read
 // stamp announces holding no thread lock, so a delete can land while its
 // frame waits.
 func TestDeletedFrameIsNotFollowedByARowReadEarlier(t *testing.T) {
@@ -386,10 +325,8 @@ func TestDeletedFrameIsNotFollowedByARowReadEarlier(t *testing.T) {
 	completeTurnForAnnounce(t, f.app, f.thread.ID)
 	read, release := gateAnnounceReads(f.app, f.thread.ID)
 	defer release()
-	if _, err := f.app.SwitchThread(f.thread.ID); err != nil {
-		t.Fatalf("SwitchThread: %v", err)
-	}
-	<-read
+	stamped := stampReadInBackground(f.app, f.thread.ID)
+	awaitStampAnnounceRead(t, read, stamped)
 	deleted := make(chan error, 1)
 	go func() { deleted <- f.app.deleteThread(f.thread.ID) }()
 	finished, err := awaitAnnounceWaiterOr(f.app, f.thread.ID, deleted)
@@ -400,7 +337,10 @@ func TestDeletedFrameIsNotFollowedByARowReadEarlier(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DeleteThread: %v", err)
 	}
-	f.app.waitMarkThreadReads()
+	// The stamp's write landed before the delete; only its frame waited.
+	if err := <-stamped; err != nil {
+		t.Fatalf("MarkThreadRead: %v", err)
+	}
 	sawDeleted := false
 	for _, evt := range f.rows.snapshot() {
 		switch {
