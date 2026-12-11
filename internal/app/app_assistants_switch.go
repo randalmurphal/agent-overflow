@@ -264,10 +264,15 @@ func (a *App) pauseAssistantThread(threadID string) []string {
 	if err := a.pauseAgentWakeRuns(threadID); err != nil {
 		result.Failures = append(result.Failures, "stop its loops and watches: "+err.Error())
 	}
+	// Every interrupt from here to the teardown is followed by it
+	// (threadRestFence.endSession).
+	endSession := a.resting.endSession(threadID)
+	defer endSession()
 	a.stopPausedAssistantRequests(threadID, result)
 	if err := a.endPausedAssistantSession(threadID); err != nil {
 		result.Failures = append(result.Failures, "end its session: "+err.Error())
 	}
+	endSession()
 	// A prompt its workers routed to it goes to the user now.
 	a.reroutePromptsFrom(threadID)
 	return result.Failures

@@ -2,9 +2,11 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -179,5 +181,39 @@ func TestATurnStopResendsAnUnconfirmedSteer(t *testing.T) {
 	}
 	if got := codexTurnStartTexts(t, capture); len(got) != 1 || !strings.Contains(got[0], "steered mid-turn") {
 		t.Fatalf("turn/start texts = %q, want the steer once", got)
+	}
+}
+
+// A delete closes a thread's admission before it knows it will delete it.
+// The composer's Stop in that window ends only the turn: if the delete is
+// then refused, the session lives on, so the steer is sent again as for any
+// Stop of a turn, and is not left pending with nothing to settle it.
+func TestATurnStopDuringARefusedDeleteResendsAnUnconfirmedSteer(t *testing.T) {
+	t.Parallel()
+	app, _ := newAppForFlushQueueRPC(t)
+	thread := providerQueueReconcileThread(t, app, "steer-refused-delete")
+	capture := steerIntoRunningCodexTurn(t, app, thread, "steered mid-turn")
+
+	var stopErr error
+	var once sync.Once
+	app.deleteVerifiedForTest = func(id string) {
+		once.Do(func() { stopErr = app.InterruptTurn(id, nil) })
+	}
+	refused := errors.New("refused at the verify")
+	if _, err := app.deleteThreads(deleteRequest{
+		seeds:    []string{thread.ID},
+		verified: func([]store.DeleteMember) error { return refused },
+	}); !errors.Is(err, refused) {
+		t.Fatalf("deleteThreads = %v, want it refused at its verify", err)
+	}
+	if stopErr != nil {
+		t.Fatalf("InterruptTurn during the delete: %v", stopErr)
+	}
+
+	if _, live := app.sessionManager().get(thread.ID); !live {
+		t.Fatal("the refused delete ended the session")
+	}
+	if got := codexTurnStartTexts(t, capture); len(got) != 1 || !strings.Contains(got[0], "steered mid-turn") {
+		t.Fatalf("turn/start texts = %q, want the steer sent again once", got)
 	}
 }
