@@ -698,6 +698,10 @@ func TestAgyStopResendAfterWideningRunsUnrestricted(t *testing.T) {
 	t.Parallel()
 	f := newReadOnlyAgyFixture(t, "")
 	threadID := f.steerIntoWidenedReadOnlyTurn(t)
+	cut, err := f.app.store.ListRecentTurns(threadID, 1)
+	if err != nil || len(cut) != 1 || cut[0].CompletedAt != nil {
+		t.Fatalf("open turn before the Stop: %v %+v", err, cut)
+	}
 	if err := f.app.InterruptTurn(threadID, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -705,9 +709,10 @@ func TestAgyStopResendAfterWideningRunsUnrestricted(t *testing.T) {
 	if pid := f.promptPIDs(t, "please steer")[1]; strings.HasPrefix(f.launches(t)[pid], f.gatesRoot()) {
 		t.Fatalf("the resent prompt was read by process %q at %q, want an unrestricted process", pid, f.launches(t)[pid])
 	}
+	// A turn after the one the Stop cut: the cut turn completes too.
 	waitfor.Until(t, "the resent prompt to finish", func() bool {
 		turns, err := f.app.store.ListRecentTurns(threadID, 1)
-		return err == nil && len(turns) == 1 && turns[0].CompletedAt != nil
+		return err == nil && len(turns) == 1 && turns[0].TurnIndex > cut[0].TurnIndex && turns[0].CompletedAt != nil
 	})
 	if pids := f.promptPIDs(t, "please steer"); len(pids) != 2 {
 		t.Fatalf("the steered message went to agy %d times, want the steer and one resend", len(pids))
