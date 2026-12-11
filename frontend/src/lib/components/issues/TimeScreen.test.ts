@@ -7,7 +7,7 @@ import { tick, type ComponentProps } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PostTimeView, TimeEntryView, WorklogView, WriteView } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import TimeScreen from './TimeScreen.svelte';
-import { methodNotFound } from '../../../test/helpers/olderComputer';
+import { TransportError } from '../../transport/wsClient';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { applyTrackerConnectionsChanged } from '../../stores/trackerConnections.svelte';
 import { trackerSetupUpdated, trackerTimeEntriesUpdated } from '../../stores/trackerBoardEvents';
@@ -74,7 +74,9 @@ describe('where the week would be', () => {
   }
 
   it('shows a read the computer refused as the computer\'s own message', async () => {
-    const refused = methodNotFound();
+    const refused = new TransportError('method_not_found', 'This computer does not support this action.', {
+      dispatch: { refusal: 'unsupported' },
+    });
     setBindingMock('TrackerWorklogs', async () => { throw refused; });
     setBindingMock('RefreshTrackerWorklogs', async () => { throw refused; });
     const view = render(TimeScreen, BASE);

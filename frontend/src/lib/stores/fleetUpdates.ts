@@ -62,7 +62,7 @@ function mutedReason(key: BackendKey): MutedReason {
   if (isTerminalConnectionStatus(getTransportStatusFor(key).status)) return 'refused';
   if (backendUnreachableSettled(key)) return 'offline';
   const m = machineUpdate(key);
-  if (m.status !== null || m.unsupported) return 'unavailable';
+  if (m.status !== null) return 'unavailable';
   if (scopeGrant('access:admin', key) === 'refused') return 'admin';
   if (getTransportStatusFor(key).status !== 'connected') return 'connecting';
   return m.loadError ? 'unavailable' : 'checking';

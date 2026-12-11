@@ -12,7 +12,7 @@ import {
   LOCAL_TRIM_MAX_WAIT_MS,
 } from './idleMemoryTrim';
 import { noteCacheActivity } from '../utils/cacheActivity';
-import { methodNotFound } from '../../test/helpers/olderComputer';
+import { TransportError } from '../transport/wsClient';
 import { __resetRunModeForTest } from '../transport/runMode';
 import { registerIdleCacheTrimmer } from './idleCacheTrim';
 
@@ -229,12 +229,12 @@ describe('idleMemoryTrim', () => {
     expect(trimCalls()).toBe(2);
   });
 
-  it.each(['unsupported', 'method_not_found'])(
+  it.each(['unsupported', 'scope_required'])(
     '%s stops the GC request and keeps the passive cache trim armed',
     async (outcome) => {
       setBindingMock('RequestWebviewMemoryTrim', () => outcome === 'unsupported'
         ? Promise.resolve(outcome)
-        : Promise.reject(methodNotFound()),
+        : Promise.reject(new TransportError('scope_required', 'host required', { scope: 'host' })),
       );
       const cacheTrimmer = vi.fn();
       const unregister = registerIdleCacheTrimmer(cacheTrimmer);

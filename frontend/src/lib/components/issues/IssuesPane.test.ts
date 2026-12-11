@@ -53,7 +53,6 @@ import { focusPane, getFocusedPaneId } from '../../stores/panes.svelte';
 import TicketPane from '../panes/TicketPane.svelte';
 import { closeTicketPane, openTicketPane, restoreTicketPane, ticketPaneCarrier, ticketPaneRecord } from '../../stores/ticketPanes.svelte';
 import { makeCommandContext } from '../../stores/builtinCommands.svelte';
-import { methodNotFound, SCOPES_AT_V0_0_19 } from '../../../test/helpers/olderComputer';
 import { noteProject } from '../../transport/entityIndex';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { HOME_BACKEND } from '../../transport/backendKey';
@@ -4501,17 +4500,6 @@ describe('the Dashboards screen in the pane', () => {
     view.unmount();
   });
 
-  it("says that the board's computer's version has no dashboards, and counts nothing", async () => {
-    install();
-    // A release before dashboards has no such method.
-    setBindingMock('TrackerDashboards', async () => { throw methodNotFound(); });
-    const view = mount();
-    await view.findAllByTestId('issues-card');
-    await switchTo(view, 'Dashboards');
-    expect(await view.findByTestId('dashboard-older')).toHaveTextContent("This computer's version of the app has no dashboards.");
-    expect(getBindingMock('EvaluateTrackerDashboard')?.mock.calls ?? []).toHaveLength(0);
-    view.unmount();
-  });
 });
 
 describe('a ticket in a pane of its own', () => {
@@ -4959,7 +4947,7 @@ describe('a ticket in a pane of its own', () => {
     expect(await within(gone.container).findByTestId('ticket-computer-gone')).toHaveTextContent('cannot be shown');
     gone.unmount();
 
-    await pairWithScopes([...SCOPES_AT_V0_0_19]);
+    await pairWithScopes(['threads:read', 'settings:read']);
     try {
       restoreTicketPane('ticket-o', { backend: HOME_BACKEND, connection: 'c1', issue: '5' });
       setPaneLayoutItemsForTest([{ id: 'ticket-o', paneId: 'ticket-o', kind: 'ticket', widthPx: 600 }]);
@@ -4996,7 +4984,7 @@ describe('a ticket in a pane of its own', () => {
       resetStagedBackends();
     }
 
-    await pairWithScopes([...SCOPES_AT_V0_0_19]);
+    await pairWithScopes(['threads:read', 'settings:read']);
     try {
       restoreTicketPane('ticket-o', { backend: HOME_BACKEND, connection: 'c1', issue: '5' });
       await closes('ticket-o', 'ticket-computer-gone');

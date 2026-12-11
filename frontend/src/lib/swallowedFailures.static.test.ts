@@ -26,6 +26,11 @@ const sources = scannedSources(import.meta.glob<string>(
   ['/src/**/*.{ts,svelte}', '!/src/test/**', '!**/*.{test,spec}.{ts,js}', '!**/*.manual.ts'],
   { query: '?raw', import: 'default', eager: true },
 ));
+const bindingSources = new Map(
+  Object.entries(
+    import.meta.glob<string>(['/bindings/**/*.ts'], { query: '?raw', import: 'default', eager: true }),
+  ).map(([file, text]) => [file.replace(/^\//, '../'), text]),
+);
 
 type Rule = 'rejection' | 'catch';
 type Finding = { rule: Rule; line: number };
@@ -233,7 +238,9 @@ function staticImports(path: string, source: string, exists: (path: string) => b
       if (!specifier || !ts.isStringLiteral(specifier)) continue;
       const base = localSpecifier(path, specifier.text.split('?')[0]);
       if (base === null) continue;
-      const resolved = [base, `${base}.ts`, `${base}/index.ts`].find(exists);
+      const candidates = [base, `${base}.ts`, `${base}/index.ts`];
+      if (base.endsWith('.js')) candidates.push(`${base.slice(0, -3)}.ts`);
+      const resolved = candidates.find(exists);
       if (resolved) out.push(resolved);
     }
   }
@@ -310,7 +317,8 @@ describe('reportedAction import cycle', () => {
     const scanned = new Map(sources.files(/\.(?:ts|svelte)$/).map((file) => [repoPath(file), file]));
     const read = (path: string): string | undefined => {
       const file = scanned.get(path);
-      return file === undefined ? undefined : sources.text(file);
+      if (file !== undefined) return sources.text(file);
+      return bindingSources.get(path);
     };
     const { loaded, closing } = importCycle(REPORTED_ACTION, read);
     // The walk reaches the transport through the toast and diagnostic

@@ -25,7 +25,6 @@ import {
 import { applyFastModeState } from '../../../stores/fastModeState.svelte';
 import { invalidateProviderModels } from '../../../stores/providerModels.svelte';
 import { getToasts } from '../../../stores/toast.svelte';
-import { settingsAsV0019 } from '../../../../test/helpers/olderComputer';
 import { resetStagedBackends, stageBackend } from '../../../../test/helpers/backends';
 import { getPinnedBackend } from '../../../transport/backends';
 import { HOME_BACKEND } from '../../../transport/backendKey';
@@ -561,19 +560,6 @@ describe('<ModelProviderMenu>', () => {
     await findByRole('menuitem', { name: /Codex/i });
     expect(queryByRole('menuitem', { name: /^Claude$/ })).toBeNull();
     expect(queryByRole('menuitem', { name: 'Claude TUI' })).toBeNull();
-    expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
-  });
-
-  it('hides Antigravity on an older v0.0.19 computer that lacks agyEnabled', async () => {
-    const pane = await buildPane(makeFixtureThread({ provider: 'claude', model: 'claude-sonnet-4-6' }));
-    setBindingMock('GetSettings', async () => settingsAsV0019());
-    await loadSettings();
-    setBindingMock('GetModelsForProvider', async () => modelCatalog([], 'shipped'));
-
-    const { getByTestId, findByRole, queryByRole } = render(ModelProviderMenu, { props: { pane } });
-    await fireEvent.click(getByTestId('composer-model-menu-trigger'));
-
-    await findByRole('menuitem', { name: /^Claude$/ });
     expect(queryByRole('menuitem', { name: /Antigravity/i })).toBeNull();
   });
 

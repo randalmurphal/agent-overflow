@@ -26,7 +26,6 @@ import { setCarriedSessionScopes } from '../transport/scopes';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
-import { answerAsV0019 } from '../../test/helpers/olderComputer';
 import { resetToLocalPage } from '../../test/helpers/scopes';
 import { resetRegistry } from '../../test/resetRegistry';
 
@@ -209,14 +208,6 @@ describe('the boards the pane picks from', () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it('lists no board of a computer on a release without the method', async () => {
-    answerAsV0019();
-    hold();
-    await settle();
-    expect(trackerBoardChoices()).toEqual([]);
-    expect(trackerBoardChoicesOf(HOME_BACKEND)).toEqual({ kind: 'answered', rows: [] });
   });
 
   it('opens no board whose connection is turned off', () => {

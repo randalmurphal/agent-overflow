@@ -38,7 +38,6 @@ import { addErrorToast, addToast } from './toast.svelte';
 import { copyToClipboard } from '../utils/clipboard';
 import { asSentence, userFacingError } from '../utils/userFacingError';
 import { isAssistantNameTaken } from './assistants.svelte';
-import { ThreadsPartlyDeleted } from './olderComputer';
 import { reportThreadCleanupError } from './threadCleanupReport';
 import type { ArchiveThreadResult, DeleteThreadResult, Thread, WorkerFailure } from '../types/models';
 import { autoPinNewThread } from './threadAutoPin';
@@ -347,19 +346,7 @@ export async function deleteThreadsAction(
     } catch (err) {
       console.error('Failed to delete threads:', err);
       complete = false;
-      if (!(err instanceof ThreadsPartlyDeleted)) {
-        reportError(userFacingError(err), err);
-        continue;
-      }
-      // A computer without DeleteThreads deleted them one at a time.
-      for (const id of err.deleted) {
-        removeDeletedThread(id);
-        closePanesShowingThread(id);
-      }
-      for (const { threadId, error } of err.failures) {
-        const title = group.find((thread) => thread.id === threadId)?.title || 'Untitled';
-        reportError(`Could not delete "${title}": ${userFacingError(error)}`, error);
-      }
+      reportError(userFacingError(err), err);
     }
   }
   return complete;

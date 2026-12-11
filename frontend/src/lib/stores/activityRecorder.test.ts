@@ -6,7 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applySettingsSnapshot } from './settings.svelte';
 import { makeSettings } from '../../test/helpers/settings';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { methodNotFound } from '../../test/helpers/olderComputer';
 import { TransportError } from '../transport/wsClient';
 import { REPORT_EVERY_MS, installActivityRecorder, noteActivityFocus } from './activityRecorder';
 
@@ -213,12 +212,12 @@ describe('activity recorder', () => {
     dispose = installActivityRecorder();
   });
 
-  it('records a failed report as a diagnostic, and nothing for a dropped connection or an older computer', async () => {
+  it('records a failed report as a diagnostic, and nothing for passive connection failures', async () => {
     record.mockRejectedValueOnce(new TransportError('forbidden', 'scope threads:read is required'));
     input();
     await settle();
     expect(diagnostics).toEqual([['An activity report failed', 'Scope threads:read is required.']]);
-    for (const refusal of [methodNotFound(), new TransportError('auth_failed', 'session expired')]) {
+    for (const refusal of [new TransportError('protocol_mismatch', 'older peer'), new TransportError('auth_failed', 'session expired')]) {
       record.mockRejectedValueOnce(refusal);
       await vi.advanceTimersByTimeAsync(REPORT_EVERY_MS);
       input();

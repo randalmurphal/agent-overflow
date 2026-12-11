@@ -1,4 +1,4 @@
-.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen constgen older-release forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
+.PHONY: help vitest-unit vitest-browser vitest-test-selection vitest-stall-watchdog vitest-browser-files script-tests go-test-noremote ao-harness-docs methodgen eventgen constgen forge-schemas linear-schema go-lint go-lint-host-files go-vet fmt-check go-vuln bindings-check frontend-lint frontend-deadcode svelte-check frontend-build frontend-build-prod-deps affected affected-plan install dev dev-wsl launch-wsl harness-wsl perf-wsl soak soak-check soak-contract build build-wsl test check verify release release-wsl-noremote release-macos go-build netns-tool gocache-trim gocache-trim-tool go-test test-race provider-smoke-compile provider-smoke provider-smoke-revert import-corpus-smoke mockprovider mockforge harness-build e2e-browsers harness harness-window harness-window-smoke soak-window e2e e2e-mobile-browser release-upgrade-check apk apk-release e2e-android
 
 # Print the supported build, test, harness, and smoke targets. Keep this
 # short enough to use from an unfamiliar checkout. `make e2e` is the
@@ -20,7 +20,7 @@ help:
 		'Release: make release-upgrade-check [PREVIOUS_RELEASE=vX.Y.Z] [RELEASE_UPGRADE_BOOTSTRAP=1 RELEASE_UPGRADE_SCALE=0.02] [RELEASE_UPGRADE_ARCHIVE_OUT=FILE] [RELEASE_UPGRADE_CORPUS=/data-root]' \
 		'Import:  make import-corpus-smoke AO_IMPORT_CORPUS_CLAUDE=/copy AO_IMPORT_CORPUS_CODEX=/copy' \
 		'Docs:    make ao-harness-docs' \
-		'Codegen: make methodgen | make eventgen | make constgen | make older-release TAG=<tag> | make forge-schemas | make linear-schema'
+		'Codegen: make methodgen | make eventgen | make constgen | make forge-schemas | make linear-schema'
 
 ao-harness-docs:
 	go generate ./cmd/ao-harness
@@ -46,12 +46,6 @@ eventgen:
 # `make go-test`'s TestConstGen_InSync fails on any being stale.
 constgen:
 	go run ./internal/constgen
-
-# Write internal/olderrelease/methods.txt, the bound App methods of the
-# release a paired computer may still run, from that release's tag.
-older-release:
-	@test -n "$(TAG)" || { echo "usage: make older-release TAG=<tag>" >&2; exit 2; }
-	go run -trimpath ./internal/olderrelease/gen $(TAG)
 
 # Refresh the GitHub and gitlab.com GraphQL schemas that internal/git's
 # documents and the fake forge's answers are checked against

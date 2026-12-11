@@ -11,7 +11,7 @@ import type { NewThreadDefaultsChangedEvent } from '../generated/eventContracts'
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
 import { hasScope } from '../transport/scopes';
-import { getTransportHelloFor, isMethodUnavailableError } from './transportStatus.svelte';
+import { getTransportHelloFor } from './transportStatus.svelte';
 import { threadMachine } from './attachedBackends.svelte';
 import { createStore } from '../utils/store.svelte';
 
@@ -710,13 +710,6 @@ function resyncProjectDefaults(backend: BackendKey, projectId: string): Promise<
       }
     });
   }).catch((err: unknown) => {
-    if (isMethodUnavailableError(err)) {
-      forEachDraftPlaceholderPane(projectId, (target) => {
-        if (threadMachine('', projectId) !== backend) return;
-        clearDraftFailureIfCurrent(target);
-      });
-      return;
-    }
     console.warn(`newThreadDefaults: refresh project defaults for ${projectId} after gap:`, err);
     if (backendLaunchEpoch(backend) === epochAtStart && coversLatestGap()) {
       forEachDraftPlaceholderPane(projectId, (target) => {

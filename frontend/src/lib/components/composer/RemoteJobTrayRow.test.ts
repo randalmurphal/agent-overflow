@@ -11,7 +11,6 @@ import { getToasts } from '../../stores/toast.svelte';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import { setBackendIdentityFromBootstrap } from '../../transport/backendIdentity';
 import { HOME_BACKEND } from '../../transport/backendKey';
-import { FORWARDED_ADVICE } from '../../transport/dispatchRefusal';
 import forwardedFrames from '../../../test/fixtures/forwardedRefusalFrames.json';
 import { transportErrorFromFrame } from '../../transport/wsClient';
 
@@ -128,14 +127,11 @@ describe('remote jobs in the background tray', () => {
   // This page's computer (Desk) ran ReadThreadRemoteLog and Nexus refused
   // it. The refusal is Desk's method's answer and names Nexus; the page
   // shows it as Desk sent it and never words it as Desk's own refusal. The
-  // current frames are the ones Desk's forwarder produces, held by
-  // internal/app's TestAForwardedRefusalIsNotThisComputersOwn; the v0.0.16
-  // frame is that release's, which carried no detail.
-  const legacyForwarded = 'Could not read the log of "python train.py" on Nexus: The destination could not complete the request. Its reported error: method not registered. If it is running an older AO build, update it for detailed command errors.';
-  it.each([
-    ...forwardedFrames.map((frame) => [`this release, ${frame.name}`, { ...frame, detail: { ref: 'ref-1', at: 1, ...frame.detail } }, frame.message] as const),
-    ['v0.0.16', { code: 'method_not_found', message: legacyForwarded }, `${legacyForwarded} ${FORWARDED_ADVICE}`] as const,
-  ])('shows a refusal forwarded by a computer on %s as that computer sent it', async (_release, frame, shown) => {
+  // frames are the ones Desk's forwarder produces, held by internal/app's
+  // TestAForwardedRefusalIsNotThisComputersOwn.
+  it.each(
+    forwardedFrames.map((frame) => [frame.name, { ...frame, detail: { ref: 'ref-1', at: 1, ...frame.detail } }, frame.message] as const),
+  )('shows a refusal forwarded by a computer (%s) as that computer sent it', async (_name, frame, shown) => {
     setBackendIdentityFromBootstrap('11111111-2222-4333-8444-555555555555', 'g1', 'Desk');
     __setTransportHelloForTest({
       protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: 'Desk', serverTimeMs: 0, clockSkewMs: 0,

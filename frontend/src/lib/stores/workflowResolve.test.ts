@@ -15,8 +15,7 @@ import {
   setWorkflowArmedAction,
 } from './workflowsOverlay.svelte';
 import { getToasts, removeToast } from './toast.svelte';
-import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
-import { answerAsV0019, methodNotFound } from '../../test/helpers/olderComputer';
+import { setBindingMock } from '../../test/mocks/bindings-app';
 
 function item(id: string, endedAt: number): WorkItem {
   return { id, projectId: 'p', state: 'needs-human', reason: 'gate', endedAt, createdAt: endedAt } as WorkItem;
@@ -109,18 +108,6 @@ describe('resolveWorkflowRun', () => {
     expect(getToasts().at(-1)).toMatchObject({ type: 'warning', message: expect.stringContaining('/wt/run-1') });
     vi.advanceTimersByTime(WORKFLOW_AUTO_ADVANCE_MS * 2);
     expect(getWorkflowsOverlayRunId()).toBe('run-1');
-  });
-
-  // A computer on v0.0.19 cannot end sessions: the person reads its
-  // refusal, not that they ended, and nothing is paused in their place.
-  it('says a computer on v0.0.19 cannot end sessions when asked to pause and end them', async () => {
-    answerAsV0019();
-    expect(await resolveWorkflowRun(parked[0], { kind: 'pause', endSessions: true }, 0)).toBe(false);
-    expect(getToasts().at(-1)).toMatchObject({
-      type: 'error',
-      message: `${methodNotFound().message} Pause still pauses the run.`,
-    });
-    expect(getBindingMock('WorkflowPauseItem')).not.toHaveBeenCalled();
   });
 
   it('auto-advances the sweep after the receipt has had time to read', async () => {

@@ -3,7 +3,7 @@
 // an entity lives on, mirroring `assistants.svelte.ts`.
 
 import { backendDisplayName, getAttachedBackends } from './attachedBackends.svelte';
-import { computerHasSetting, getSavedSettings, getSettings, olderComputerNote } from './settings.svelte';
+import { getSavedSettings, getSettings } from './settings.svelte';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { threadBackend } from '../transport/entityIndex';
 
@@ -15,7 +15,6 @@ import { threadBackend } from '../transport/entityIndex';
  */
 export function trackersOn(backend: BackendKey): boolean {
   return (
-    computerHasSetting('issueTrackersEnabled', backend) &&
     getSavedSettings(backend).issueTrackersEnabled &&
     getSettings(backend).issueTrackersEnabled
   );
@@ -33,7 +32,6 @@ export function threadTrackersOn(threadId: string): boolean {
 
 /** Why issue trackers are unavailable on `backend` while turned off. */
 export function trackersOffOn(backend: BackendKey): string {
-  if (!computerHasSetting('issueTrackersEnabled', backend)) return olderComputerNote(backend, 'issue trackers');
   const entry = getAttachedBackends().find((candidate) => candidate.id === backend);
   const named = entry && getAttachedBackends().length > 1 ? backendDisplayName(entry) : '';
   return named

@@ -7,7 +7,6 @@ import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { pairWithScopes, resetToLocalPage } from '../../../test/helpers/scopes';
 import { KeyFileState, trackerConnection, trackerProblem } from '../../../test/helpers/trackerConnections';
-import { SCOPES_AT_V0_0_19, answerAsV0019 } from '../../../test/helpers/olderComputer';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
 import { setCarriedSessionScopes } from '../../transport/scopes';
@@ -401,14 +400,6 @@ describe('<TrackerConnectionsSettings>', () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
-  it('says a home computer on v0.0.19 has no issue trackers, with the grants that release gives', async () => {
-    await pairWithScopes(SCOPES_AT_V0_0_19);
-    answerAsV0019();
-    render(TrackerConnectionsSettings);
-    expect((await screen.findByTestId('settings-older-computer')).textContent).toBe('This computer runs an older version: it has no issue trackers.');
-    expect(screen.queryByTestId('settings-tracker-connections-refused')).toBeNull();
-  });
-
   it('shows a failed read with Try again', async () => {
     const answers: (() => Promise<TrackerConnection[]>)[] = [
       async () => { throw new TransportError('method_error', 'store: disk I/O error', { detail: { ref: 'r', method: 'TrackerConnections', at: 1, chain: ['store: disk I/O error'] } }); },
@@ -434,19 +425,8 @@ describe('<TrackerConnectionsSettings>', () => {
       resetStagedBackends();
     });
 
-    // v0.0.19 grants a full-access device every scope it has, none of
-    // them a tracker scope, and answers the tracker methods as missing.
-    it('says a computer on v0.0.19 has no issue trackers, not that this device may not read them', async () => {
-      setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
-      answerAsV0019();
-      const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: TrackerConnectionsSettings, needsComputer: false } });
-      expect((await view.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no issue trackers.');
-      expect(view.queryByTestId('settings-tracker-connections-refused')).toBeNull();
-      expect(view.queryByTestId('tracker-connection-add')).toBeNull();
-    });
-
     it('shows an unreachable computer whose grant lacks the tracker scopes as a failure with Try again', async () => {
-      setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
+      setCarriedSessionScopes('laptop', ['threads:read']);
       const answers: (() => Promise<TrackerConnection[] | null>)[] = [
         async () => { throw new DisconnectedError('socket closed'); },
         async () => [trackerConnection()],
@@ -466,7 +446,6 @@ describe('<TrackerConnectionsSettings>', () => {
       });
       const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: TrackerConnectionsSettings, needsComputer: false } });
       await view.findByTestId('settings-tracker-connections-refused');
-      expect(view.queryByTestId('settings-older-computer')).toBeNull();
     });
   });
 });

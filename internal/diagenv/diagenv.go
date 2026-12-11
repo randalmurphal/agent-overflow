@@ -35,12 +35,6 @@ const (
 	// variable in a WSL shell on the other side of two WSLENV hops.
 	HarnessRealBrowser = "AO_HARNESS_REAL_BROWSER"
 
-	// HarnessOlderComputer makes an isolated boot answer as a computer on
-	// v0.0.19: an App method added since answers method_not_found and
-	// ArchiveThread and DeleteThread answer a success with null. Test
-	// isolation only: honored solely by a harness boot.
-	HarnessOlderComputer = "AO_HARNESS_OLDER_COMPUTER"
-
 	// HarnessHoldStartup holds a harness boot before App.Start until the
 	// file it names exists. Meanwhile the backend serves the page and
 	// answers its bootstrap with a starting report, which is how an

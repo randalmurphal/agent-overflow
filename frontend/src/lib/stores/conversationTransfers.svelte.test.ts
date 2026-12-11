@@ -18,7 +18,6 @@ import {
   recoverConversationTransfer, refreshComputerTransfers,
   submitConversationTransfer, type ConversationTransfer,
 } from './conversationTransfers.svelte';
-import { methodNotFound } from '../../test/helpers/olderComputer';
 
 vi.mock('./eventsThreadRows', () => ({ refreshSidebarProjections: vi.fn() }));
 const SOURCE = '11111111-2222-4333-8444-555555555555';
@@ -291,17 +290,11 @@ it('asks the source whether the conversation is a standing agent when the dialog
 });
 
 it.each([
-  ['reports a failed recurring-job check and stays quiet for a source without the method', 'ListThreadRecurringJobs', 'recurringJobs', []],
-  ['reports a failed standing-agent check and stays quiet for a source without the method', 'GetStandingAgent', 'standingAgent', false],
-] as const)('%s', async (_name, binding, field, quiet) => {
+  ['reports a failed recurring-job check', 'ListThreadRecurringJobs', 'recurringJobs'],
+  ['reports a failed standing-agent check', 'GetStandingAgent', 'standingAgent'],
+] as const)('%s', async (_name, binding, field) => {
   setBindingMock(binding, async () => { throw new Error('Database is locked'); });
   openConversationTransfer(thread);
   await tick();
   expect(pendingConversationTransfer()?.[`${field}Error`]).toContain('Database is locked');
-
-  setBindingMock(binding, async () => { throw methodNotFound(); });
-  openConversationTransfer(thread);
-  await tick();
-  expect(pendingConversationTransfer()?.[field]).toEqual(quiet);
-  expect(pendingConversationTransfer()?.[`${field}Error`]).toBeUndefined();
 });

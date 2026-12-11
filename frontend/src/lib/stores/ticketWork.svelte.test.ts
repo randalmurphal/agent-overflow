@@ -28,7 +28,6 @@ import { getToasts } from './toast.svelte';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { DisconnectedError, TransportError } from '../transport/wsClient';
 import { setBindingMock } from '../../test/mocks/bindings-app';
-import { methodNotFound } from '../../test/helpers/olderComputer';
 import { resetToLocalPage } from '../../test/helpers/scopes';
 import { resetRegistry } from '../../test/resetRegistry';
 import type { Thread } from '../types/models';
@@ -186,18 +185,13 @@ describe('the Work read', () => {
     ticket.release();
   });
 
-  it('keeps the stored answer when the search fails, says so, and says nothing when the computer has no search', async () => {
+  it('keeps the stored answer when the search fails and says so', async () => {
     const { ticket } = await openTicket();
     setBindingMock('GetTicketWork', async () => stored);
     setBindingMock('SearchTicketWork', async () => { throw new TransportError('internal', 'the store is closed'); });
     await loadTicketWork(ticket.key, REF);
     expect(ticketWork(ticket.key)).toMatchObject({ searching: false, error: null });
     expect((ticketWork(ticket.key)!.searchError as Error).message).toContain('the store is closed');
-    expect(ticketWork(ticket.key)?.work?.branches.map((b) => b.name)).toEqual(['WEB-1-cache']);
-
-    setBindingMock('SearchTicketWork', async () => { throw methodNotFound(); });
-    await loadTicketWork(ticket.key, REF);
-    expect(ticketWork(ticket.key)).toMatchObject({ searching: false, error: null, searchError: null });
     expect(ticketWork(ticket.key)?.work?.branches.map((b) => b.name)).toEqual(['WEB-1-cache']);
     ticket.release();
   });

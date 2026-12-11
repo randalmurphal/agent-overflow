@@ -11,7 +11,6 @@ import {
 } from "../../../test/mocks/bindings-app";
 import type { Settings } from "../../types/settings";
 import { makeSettings } from "../../../test/helpers/settings";
-import { settingsAsV0019 } from "../../../test/helpers/olderComputer";
 
 const BASE_SETTINGS: Settings = makeSettings();
 
@@ -104,7 +103,7 @@ describe("<CommitMessageSettings>", () => {
     });
   });
 
-  it("hides uninstalled providers unless currently selected, and hides Antigravity on v0.0.19", async () => {
+  it("hides uninstalled providers unless currently selected", async () => {
     await seed({ textGenerationProvider: "claude" });
     applyProviderStatusesSnapshot([
       { provider: "claude", status: "ready" },
@@ -126,22 +125,5 @@ describe("<CommitMessageSettings>", () => {
     ).map((o) => o.value);
     expect(values2.sort()).toEqual(["claude", "codex"]);
     view2.unmount();
-
-    // Older v0.0.19 backend omits agyEnabled, so Antigravity is hidden even if status is ready.
-    applyProviderStatusesSnapshot([
-      { provider: "claude", status: "ready" },
-      { provider: "codex", status: "ready" },
-      { provider: "agy", status: "ready" },
-    ]);
-    setBindingMock("GetSettings", async () =>
-      settingsAsV0019({ textGenerationProvider: "claude" }),
-    );
-    await loadSettings();
-    const view3 = render(CommitMessageSettings);
-    const values3 = Array.from(
-      (view3.getByTestId("settings-textgen-provider") as HTMLSelectElement).options,
-    ).map((o) => o.value);
-    expect(values3.sort()).toEqual(["claude", "codex"]);
-    view3.unmount();
   });
 });

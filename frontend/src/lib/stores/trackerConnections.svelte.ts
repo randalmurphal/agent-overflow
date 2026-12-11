@@ -16,17 +16,11 @@
 // ID names a connection on the computer that answered it, and nothing
 // else says which computer that is.
 //
-// Whether a computer has trackers, and whether this device may read them,
-// are its answer's to say, so every computer is asked whatever its grant,
-// the page's own included (a phone's packaged bundle can be newer than its
-// home computer). A release before trackers (v0.0.19) has no tracker
-// scope to grant and answers a method it lacks before it checks a grant:
-// the wrapper answers null, and the answer is `older`. A typed
-// scope_required is `refused`. Either holds until the computer connects
-// again, its only way to another release or another grant, so neither an
-// event nor the window's return asks again; the reconnect forgets it
-// before it asks. Any other failure is a
-// failure, never a refusal (trackerReadGate).
+// Whether this device may read a computer's trackers is its answer's to say:
+// a typed scope_required sets the answer to `refused`, which holds until the
+// computer connects again (its only way to another grant), so neither an event
+// nor the window's return asks again; the reconnect forgets it before asking.
+// Any other failure is a failure, never a refusal (trackerReadGate).
 
 import {
   AddTrackerConnection,
@@ -85,9 +79,9 @@ class HeldConnections {
     return run;
   }
 
-  /** The computer said no (no trackers, or a refusal) and has not connected again since. */
+  /** The computer refused this device and has not connected again since. */
   get saidNo(): boolean {
-    return this.answer === 'older' || this.answer === 'refused';
+    return this.answer === 'refused';
   }
 
   private async fetch(): Promise<void> {
@@ -95,7 +89,7 @@ class HeldConnections {
     try {
       const list = await withBackendTarget(this.backend, () => TrackerConnections());
       if (this.dropped) return;
-      this.settle(list ?? [], list === null ? 'older' : 'list');
+      this.settle(list ?? [], 'list');
     } catch (err) {
       if (this.dropped) return;
       if (isScopeRefusal(err)) {
@@ -163,7 +157,7 @@ const held = store.collection(createTrackerHolds<BackendKey, HeldConnections>({
 }));
 
 /** What a computer answered when asked for its connections. */
-export type TrackerReadAnswer = 'none' | 'list' | 'older' | 'refused';
+export type TrackerReadAnswer = 'none' | 'list' | 'refused';
 
 /** What a surface shows for a computer's connections. */
 export interface TrackerConnectionsView {
@@ -177,13 +171,12 @@ const NONE: TrackerConnectionsView = { list: [], loaded: false, error: null, ans
 
 /**
  * What a tracker page shows for its computer, from its answer alone:
- * `older` when its release has no trackers, `refused` when it refused this
- * device, `failed` when no answer came and the ask failed (shown with Try
- * again, never as a refusal), `waiting` before any answer, otherwise
- * `open` (a later failure shows beside the list).
+ * `refused` when it refused this device, `failed` when no answer came and
+ * the ask failed (shown with Try again, never as a refusal), `waiting`
+ * before any answer, otherwise `open` (a later failure shows beside the list).
  */
-export function trackerReadGate(view: TrackerConnectionsView): 'older' | 'refused' | 'failed' | 'waiting' | 'open' {
-  if (view.answer === 'older' || view.answer === 'refused') return view.answer;
+export function trackerReadGate(view: TrackerConnectionsView): 'refused' | 'failed' | 'waiting' | 'open' {
+  if (view.answer === 'refused') return 'refused';
   if (view.answer === 'list') return 'open';
   return view.error !== null ? 'failed' : 'waiting';
 }

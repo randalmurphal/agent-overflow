@@ -538,16 +538,6 @@ backend side. `kill -USR1` (goroutine dump) and the pprof listener
 - Windowed boots are NOT in `make e2e` (CI/headless machines have no
   display); a `windowed.manual.spec` + `make harness-window` cover them
   where a display exists.
-- `AO_HARNESS_OLDER_COMPUTER=1` boots a computer that answers as one on
-  v0.0.19 (`olderComputerSurface` in `internal/boot/harness.go`): the App methods
-  added since, this build's less those frozen from the tag in
-  `internal/olderrelease` (`make older-release TAG=<tag>` writes them),
-  answer `method_not_found`, `ArchiveThread` and `DeleteThread`
-  answer a success with `null`, and a settings snapshot names none of the keys
-  added since. It serves this
-  build's code otherwise, so it stands in for the release's answers, not
-  for its binary: a save of a key the release lacks, which v0.0.19 refuses
-  without a step-up and then drops, is taken. Only a harness boot honors it.
 - `make e2e` stays required when touching harness, transport, mock, or
   provider parsing. `ao-harness` gets Go unit tests (client frames,
   registry, db guard, scenario validate) under `make go-test`.

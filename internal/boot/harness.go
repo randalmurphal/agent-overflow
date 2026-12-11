@@ -34,7 +34,6 @@ import (
 	"agent-overflow/internal/diagenv"
 	"agent-overflow/internal/harness/instanceinfo"
 	"agent-overflow/internal/harnessrpc"
-	"agent-overflow/internal/olderrelease"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/transport"
 )
@@ -127,7 +126,6 @@ func runHarness(flags cliFlags) {
 
 	isolation := isolationOptionsFor(flags)
 	isolation.Timing = timing
-	isolation.OlderComputer = envTruthy(diagenv.Value(diagenv.HarnessOlderComputer))
 	// The fake trackers, served once a spec seeds them; closed after the
 	// App has shut down.
 	trackers := harnessrpc.NewTrackerFake()
@@ -164,7 +162,6 @@ func runHarness(flags cliFlags) {
 		HarnessMethodsSink:     func(names []string) { harnessrpc.SetWireMethods(h, names) },
 		AllowDevServerAssets:   true,
 		HarnessTiming:          timing,
-		HarnessOlderComputer:   isolation.OlderComputer,
 		HarnessProtocolVersion: harnessProtocolVersion,
 	})
 	log.Printf("transport: harness mode (data dir %s)", paths.DataDir)
@@ -431,61 +428,6 @@ type isolationOptions struct {
 	// boot's fake trackers (harnessrpc.TrackerFake). Nil refuses every
 	// tracker.
 	TrackerOrigin func(kind, site string) (string, error)
-	// OlderComputer makes this computer answer as one on v0.0.19: its
-	// window's calls (olderComputerSurface) and a paired spawner's archive
-	// or delete of a worker here. Only a harness boot sets it
-	// (diagenv.HarnessOlderComputer); the zero value is this build.
-	OlderComputer bool
-}
-
-// olderComputerSurface is how v0.0.19 answers this build's window: the
-// App methods this build binds and the release does not
-// (olderrelease.Frozen) are absent, so a call answers method_not_found;
-// the methods in resultlessAtV0019, which returned only an error then,
-// answer a success with null; and a settings snapshot names none of the
-// keys added since (internal/settings at the tag and at head). It
-// reproduces the answers, not the release's write path: a save of a key
-// the release lacks is taken here.
-func olderComputerSurface() (absent map[string]bool, reshape map[string]func(json.RawMessage) (json.RawMessage, error)) {
-	released := olderrelease.Frozen()
-	absent = map[string]bool{}
-	for _, m := range transport.GeneratedMethods {
-		if !released.Has(m.Name) {
-			absent[m.Name] = true
-		}
-	}
-	answerNull := func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`null`), nil }
-	reshape = map[string]func(json.RawMessage) (json.RawMessage, error){}
-	for _, name := range resultlessAtV0019 {
-		reshape[name] = answerNull
-	}
-	for _, name := range []string{"GetSettings", "UpdateSettings", "SetProviderCustomEnvVar", "DeleteProviderCustomEnvVar"} {
-		reshape[name] = settingsWithoutNewerKeys
-	}
-	return absent, reshape
-}
-
-// resultlessAtV0019 are the methods v0.0.19 bound that returned only an
-// error, so its answer to each is a success with null.
-var resultlessAtV0019 = []string{"ArchiveThread", "DeleteThread"}
-
-// settingsAfterV0019 are the non-omitempty Settings keys v0.0.19's Settings does not have.
-var settingsAfterV0019 = []string{
-	"accountAutoSwitchWeeklyThreshold", "agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
-	"assistantsEnabled", "claudeOwnMemoryOff",
-	"codexOwnMemoryOff", "issueTrackersEnabled", "notifyThreadAttention", "sharedMemoryEnabled", "subThreadLevels",
-}
-
-// settingsWithoutNewerKeys is a settings snapshot as v0.0.19 encodes it.
-func settingsWithoutNewerKeys(answer json.RawMessage) (json.RawMessage, error) {
-	var snapshot map[string]json.RawMessage
-	if err := json.Unmarshal(answer, &snapshot); err != nil {
-		return nil, fmt.Errorf("older computer: read settings answer: %w", err)
-	}
-	for _, key := range settingsAfterV0019 {
-		delete(snapshot, key)
-	}
-	return json.Marshal(snapshot)
 }
 
 // isolationOptionsFor is the one mapping from boot flags to isolation

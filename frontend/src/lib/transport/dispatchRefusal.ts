@@ -4,38 +4,31 @@ import { errString } from '../utils/errors';
 // read (`bad_params`). Neither ran, and the page and the computer were often
 // built from different releases.
 //
-// Who refused is never inferred from the code. A current dispatcher marks
-// its own refusal with the frame's `dispatch` field (internal/
-// dispatchrefusal's Refusal); a failure a method returned never carries it,
-// whatever its code. A field whose kind this page does not know reads as
-// no field. A frame without the field comes from a release before it
-// (v0.0.14 to v0.0.19) and is that release's dispatcher speaking only when
-// its whole message is one of `LEGACY_DISPATCH_REFUSALS`. A computer
-// passing on another computer's refusal (`forwardedRefusal`) keeps its
-// message, and an older release's gains advice after it. Anything else is
-// shown as it was sent.
+// Who refused is never inferred from the code. A dispatcher marks its own
+// refusal with the frame's `dispatch` field (internal/dispatchrefusal's
+// Refusal); a failure a method returned never carries it, whatever its code.
+// A field whose kind this page does not know reads as no field. A computer
+// passing on another computer's refusal (`forwardedRefusal`) sends
+// `remote_unsupported` and keeps its message. Anything else is shown as sent.
 //
 // Every RPC refusal becomes a `TransportError` (./wsClient.ts). For a
 // dispatcher refusal it captures the refusing computer's facts when the
 // frame is accepted (`captureRefusingComputer`), and its message is the
 // sentence `dispatchRefusalMessage` builds from them when the message is
-// first read. What did not fit, or the older release's own text, stays as
-// the error's `cause`, which Details and a copied report list.
+// first read. What did not fit stays as the error's `cause`, which Details
+// and a copied report list.
 //
 // The two sentences here are complete on their own, so an entry point,
 // worker or test that never installs a wording still says what happened.
-// They are the Go side's sentences, which a current computer sends as the
-// refusal's message, and the legacy table is the Go side's, both generated
-// from internal/dispatchrefusal. The app installs a wording
-// (stores/versionMismatch.ts) that names the computer and says what the
-// page knows about the versions.
+// They are generated from internal/dispatchrefusal. The app installs a
+// wording (stores/versionMismatch.ts) that names the computer and says what
+// the page knows about the versions.
 
 import type { BackendKey } from './backendKey';
 import { createStore } from '../utils/store.svelte';
 import {
   DISPATCH_REFUSAL_UNREADABLE,
   DISPATCH_REFUSAL_UNSUPPORTED,
-  LEGACY_DISPATCH_REFUSALS as GENERATED_LEGACY_DISPATCH_REFUSALS,
 } from '../generated/dispatchRefusalConstants';
 
 export const UNSUPPORTED_SENTENCE = DISPATCH_REFUSAL_UNSUPPORTED;
@@ -80,32 +73,12 @@ export function dispatchDiagnostic(mark: DispatchMark): string {
 }
 
 /**
- * Every text a dispatcher of v0.0.14 to v0.0.19 sent before a method ran,
- * each the whole message; no method of those releases sent one as its own.
- * internal/dispatchrefusal's `legacy` table. Not exported: everything else
- * reads the transport's verdict (lib/architecture.test.ts), and the
- * annotation holds the generated kinds to DispatchRefusalKind.
+ * Which dispatcher refusal a wire error carries, or null for a method's own
+ * failure (or an unknown refusal kind from a later release).
  */
-const LEGACY_DISPATCH_REFUSALS: readonly { code: string; kind: DispatchRefusalKind; text: RegExp }[] =
-  GENERATED_LEGACY_DISPATCH_REFUSALS;
-
-/**
- * Which dispatcher refusal a wire error is: its `dispatch` mark, else an
- * older release's exact text, else null for a method's own failure.
- */
-export function dispatchRefusalKind(code: unknown, message: string, mark: DispatchMark | undefined): DispatchRefusalKind | null {
-  if (mark !== undefined) return mark.kind;
-  for (const entry of LEGACY_DISPATCH_REFUSALS) {
-    if (entry.code === code && entry.text.test(message)) return entry.kind;
-  }
-  return null;
+export function dispatchRefusalKind(mark: DispatchMark | undefined): DispatchRefusalKind | null {
+  return mark?.kind ?? null;
 }
-
-// How v0.0.15 to v0.0.19 forward a downstream refusal they cannot word
-// (internal/app/app_remote_errors.go's remoteErrorDetails, default case),
-// after a prefix that names the job and the computer.
-const FORWARDED_LEAD = ': The destination could not complete the request. Its reported error: ';
-const FORWARDED_TAIL = '. If it is running an older AO build, update it for detailed command errors.';
 
 /**
  * The code a computer answers when the computer it called for this page
@@ -117,25 +90,12 @@ export const REMOTE_UNSUPPORTED_CODE = 'remote_unsupported';
 
 /**
  * Whether a frame without the `dispatch` mark is a computer passing on
- * another computer's refusal of the call, and in which form: `current` is
- * REMOTE_UNSUPPORTED_CODE, whose message is whole; `legacy` is a computer
- * on v0.0.15 to v0.0.19 passing on a dispatcher refusal it could not word,
- * recognized by an older release's exact text inside its forwarding
- * sentence, which FORWARDED_ADVICE follows. Null for anything else.
+ * another computer's refusal of the call (`remote_unsupported`), whose
+ * message is already complete.
  */
-export function forwardedRefusal(code: unknown, message: string, mark: DispatchMark | undefined): 'current' | 'legacy' | null {
-  if (mark !== undefined) return null;
-  if (code === REMOTE_UNSUPPORTED_CODE) return 'current';
-  if (!message.endsWith(FORWARDED_TAIL)) return null;
-  const lead = message.lastIndexOf(FORWARDED_LEAD);
-  if (lead <= 0) return null;
-  const reported = message.slice(lead + FORWARDED_LEAD.length, message.length - FORWARDED_TAIL.length);
-  return dispatchRefusalKind(code, reported, undefined) === null ? null : 'legacy';
+export function forwardedRefusal(code: unknown, mark: DispatchMark | undefined): boolean {
+  return mark === undefined && code === REMOTE_UNSUPPORTED_CODE;
 }
-
-/** What follows a forwarded refusal from an older release (`forwardedRefusal`). */
-export const FORWARDED_ADVICE =
-  'This can happen when the computers involved run different versions of Agent Overflow. If so, update the older one.';
 
 /** The computer that refused, as it was when its refusal arrived. */
 export interface RefusingComputer {

@@ -1,6 +1,6 @@
 import { makeThread as makeBaseThread } from '../../test/helpers/chat';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { methodNotFound } from '../../test/helpers/olderComputer';
+import { TransportError } from '../transport/wsClient';
 import { render, waitFor } from '@testing-library/svelte';
 
 import Harness from './WorkspaceChangeLockHarness.svelte';
@@ -427,8 +427,11 @@ describe('createWorkspaceChangeLockState', () => {
   // A computer that does not register GetWorkspaceActivity runs a different
   // release. The fail-safe posture holds (unverified is locked) and the
   // reason says why, in the transport's version mismatch sentence.
-  it('reads as locked and names the version mismatch when the computer lacks the call', async () => {
-    setBindingMock('GetWorkspaceActivity', async () => { throw methodNotFound(); });
+  it('reads as locked and names the refusal when the computer refuses the call', async () => {
+    const refused = new TransportError('method_not_found', 'This computer does not support this action.', {
+      dispatch: { refusal: 'unsupported' },
+    });
+    setBindingMock('GetWorkspaceActivity', async () => { throw refused; });
     const pane = await buildPane();
 
     const { getByTestId } = render(Harness, { props: { pane } });
@@ -437,7 +440,7 @@ describe('createWorkspaceChangeLockState', () => {
     await waitFor(() => {
       expect(state).toHaveAttribute('data-locked', 'true');
       expect(state.getAttribute('data-reason') ?? '').toBe(
-        `Cannot check for running background tasks: ${methodNotFound().message}`,
+        `Cannot check for running background tasks: ${refused.message}`,
       );
     });
   });

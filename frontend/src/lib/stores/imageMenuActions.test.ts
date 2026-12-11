@@ -17,7 +17,7 @@ import { buildLocalImageHref } from '../utils/pathLinkExtension';
 import { getPinnedBackend } from '../transport/backends';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { mockAttachmentDownload, mockGitBlobImage, mockLocalImage } from '../../test/mocks/attachmentTransfer';
-import { answerAsV0019, methodNotFound } from '../../test/helpers/olderComputer';
+import { TransportError } from '../transport/wsClient';
 import { buildRepositoryImageHref, type RepositoryImageClaim } from '../utils/repositoryImageHref';
 import { acquireRepositoryImage, repositoryImageCacheKey } from './repositoryImages';
 import { noteForgeFactsWorkspace } from './forgeFacts.svelte';
@@ -887,7 +887,7 @@ describe('repository images', () => {
       expect(toasts).toEqual([]);
     });
 
-    it('surfaces a refused save, a failed download and a computer too old to save', async () => {
+    it('surfaces a refused save, a failed download and a dispatcher refusal', async () => {
       scopes.host = true;
       setBindingMock('SaveGitBlobImage', async () => {
         throw new Error('save git blob image: a Git LFS pointer');
@@ -899,12 +899,17 @@ describe('repository images', () => {
       });
       await saveMenuImage(REPOSITORY);
       scopes.host = true;
-      answerAsV0019();
+      const refused = new TransportError('method_not_found', 'This computer does not support this action.', {
+        dispatch: { refusal: 'unsupported' },
+      });
+      setBindingMock('SaveGitBlobImage', async () => {
+        throw refused;
+      });
       await saveMenuImage(REPOSITORY);
       expect(toasts).toEqual([
         ['error', 'save git blob image: a Git LFS pointer'],
         ['error', 'read git blob image: no such blob in this repository'],
-        ['error', methodNotFound().message],
+        ['error', refused.message],
       ]);
       expect(toastErrors).toHaveLength(3);
     });

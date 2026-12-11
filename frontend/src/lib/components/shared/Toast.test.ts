@@ -44,7 +44,7 @@ describe('<Toast> error reports', () => {
   // messages" used to leave after five seconds, its remedy under Details).
   it('shows a computer\'s refusal beside the headline and keeps it up', async () => {
     vi.useFakeTimers();
-    const refusal = new TransportError('bad_params', 'bad parameter 3');
+    const refusal = new TransportError('bad_params', 'could not read request', { dispatch: { refusal: 'unreadable', method: 'ListItemsBeforeCursor', param: 3 } });
     addErrorToast('Failed to load older messages', refusal);
     const { getByTestId } = render(Toast);
     expect(getByTestId('toast-message').textContent).toBe('Failed to load older messages');
@@ -54,7 +54,7 @@ describe('<Toast> error reports', () => {
   });
 
   it('shows a refusal passed as its own headline once, whole', () => {
-    const refusal = new TransportError('method_not_found', 'method not registered');
+    const refusal = new TransportError('method_not_found', 'unsupported', { dispatch: { refusal: 'unsupported' } });
     addErrorToast(refusal.message, refusal);
     const { getByTestId, queryByTestId } = render(Toast);
     expect(getByTestId('toast-message').textContent).toBe(refusal.message);
@@ -82,12 +82,12 @@ describe('<Toast> error reports', () => {
   // It stays until dismissed, so a caller that reports the same refusal
   // again (a retry, a refresh that fails each time) must not stack it.
   it('shows the same refusal under the same headline once, until it is dismissed', () => {
-    const refusal = () => new TransportError('bad_params', 'bad parameter 3');
+    const refusal = () => new TransportError('bad_params', 'could not read request', { dispatch: { refusal: 'unreadable', method: 'ListItemsBeforeCursor', param: 3 } });
     const first = addErrorToast('Failed to load older messages', refusal());
     expect(addErrorToast('Failed to load older messages', refusal())).toBe(first);
     expect(getToasts()).toHaveLength(1);
     addErrorToast('Failed to load newer messages', refusal());
-    addErrorToast('Failed to load older messages', new TransportError('method_not_found', 'method not registered'));
+    addErrorToast('Failed to load older messages', new TransportError('method_not_found', 'unsupported', { dispatch: { refusal: 'unsupported' } }));
     expect(getToasts()).toHaveLength(3);
     removeToast(first);
     const again = addErrorToast('Failed to load older messages', refusal());

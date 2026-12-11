@@ -17,7 +17,6 @@
     type ProviderID,
   } from '../../providers/catalog';
   import { providerBinaryInstalled } from '../../stores/providerStatus.svelte';
-  import { computerHasSetting } from '../../stores/settings.svelte';
   import SettingsField from './SettingsField.svelte';
   import { INPUT_CLASS, SELECT_CLASS } from './styles';
   import { TEXT_GENERATION_DEFAULT_FAMILIES } from '../../generated/settingsDefaults';
@@ -36,8 +35,7 @@
   let providers = $derived(
     PROVIDERS.filter(
       (provider) =>
-        (computerHasSetting(provider.settings.enabledKey, backend)
-          && providerBinaryInstalled(provider.id, backend))
+        providerBinaryInstalled(provider.id, backend)
         || provider.id === settings.textGenerationProvider,
     ),
   );

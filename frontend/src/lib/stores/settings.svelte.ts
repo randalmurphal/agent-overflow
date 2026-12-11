@@ -6,7 +6,7 @@ import { DisconnectedError, TransportError, type TransportHello } from '../trans
 import { installLowPowerModeReader } from '../utils/reducedMotion';
 import { errString } from '../utils/errors';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
-import { BACKEND_SETTINGS_DEFAULTS, DEVICE_SETTINGS_KEYS, SETTINGS_KEYS_OMITTED_WHEN_EMPTY } from '../generated/settingsDefaults';
+import { DEVICE_SETTINGS_KEYS } from '../generated/settingsDefaults';
 import type { Settings } from '../types/settings';
 import { GetSettings, SyncDeviceSettings, UpdateSettings } from './bindings';
 import { addErrorToast } from './toast.svelte';
@@ -21,7 +21,6 @@ import {
   isFrontendPreference, validatedFrontendPreferences,
   LEGACY_HIDDEN_MODELS_KEYS, readLegacyHiddenModels,
 } from './frontendPreferences.svelte';
-import { isMethodUnavailableError } from './transportStatus.svelte';
 import { createStore } from '../utils/store.svelte';
 import { readStorageValue, writeStorageValue } from '../utils/webStorage';
 
@@ -29,14 +28,8 @@ type PendingPatch = { patch: Partial<Settings> };
 interface ComputerSettings {
   saved: Settings;
   pending: readonly PendingPatch[];
-  /** The keys the computer's last settings answer named; null before one. */
-  named: ReadonlySet<string> | null;
 }
-const EMPTY: ComputerSettings = { saved: defaultSettings(), pending: [], named: null };
-// The keys an answer of this build always names and this frontend keeps a
-// default for: the ones an answer without them says a release lacks.
-const omittedWhenEmpty = new Set<string>(SETTINGS_KEYS_OMITTED_WHEN_EMPTY);
-const alwaysNamed = new Set(Object.keys(BACKEND_SETTINGS_DEFAULTS).filter((key) => !omittedWhenEmpty.has(key)));
+const EMPTY: ComputerSettings = { saved: defaultSettings(), pending: [] };
 // A read or write begun before a reset ends as a no-op: its lifetime's
 // signal has aborted.
 const store = createStore();
@@ -106,7 +99,6 @@ const PERMANENT_MIGRATION_CODES = new Set([
 ]);
 
 function isPermanentMigrationRefusal(error: unknown): boolean {
-  if (isMethodUnavailableError(error)) return true;
   return error instanceof TransportError && PERMANENT_MIGRATION_CODES.has(error.code);
 }
 
@@ -116,7 +108,7 @@ function flushMirror(backend: BackendKey): void {
   if (!target || !mirror || mirror.running) return;
   if (target.status.status !== 'connected' && (!target.home || target.client.getHello?.())) return;
   // readSettings flushes again once the answer lands.
-  if (computers.get(backend).named === null) return;
+  if (!hasComputerSettings(backend)) return;
   const held = mirror;
   const signal = store.lifetime.signal;
   held.running = true;
@@ -125,7 +117,6 @@ function flushMirror(backend: BackendKey): void {
       while (!signal.aborted && mirrors.get(backend) === held && backendById(backend) === target && Object.keys(held.pending).length) {
         const skipped = skippedCacheFor(backend, target.client.getHello?.() ?? null);
         const next = Object.fromEntries(Object.entries(held.pending).filter(([key, value]) => {
-          if (!computerHasSetting(key as keyof Settings, backend)) return false;
           if (skipped.unknown.has(key)) return false;
           if (skipped.invalidValues.get(key) === JSON.stringify(value)) return false;
           return true;
@@ -170,27 +161,6 @@ export function hasComputerSettings(backend: BackendKey): boolean {
 }
 
 /**
- * Whether the computer's release has the setting `key`, from its own
- * settings answer: this build's answer names every key in `alwaysNamed`, so
- * an answer without one is from a release without it. True until the
- * computer's settings are read. Home is no exception: an installed app's
- * home can run an older release. Nothing writes a key there that this says
- * it lacks (updateSettingsPatch, the preference mirror); older releases class
- * an unknown key host tier (step-up), and current releases reject unknown
- * keys with unknown_setting.
- */
-export function computerHasSetting(key: keyof Settings, backend: BackendKey = HOME_BACKEND): boolean {
-  if (!alwaysNamed.has(key)) return true;
-  const named = computers.get(backend).named;
-  return named === null || named.has(key);
-}
-
-/** What a page or control for settings `lacks` says on a computer whose release has none. */
-export function olderComputerNote(backend: BackendKey, lacks: string): string {
-  return `${settingsComputerName(backend) || 'This computer'} runs an older version: it has no ${lacks}.`;
-}
-
-/**
  * The name a settings page gives its computer: empty when only one
  * computer is attached, where the page says "this computer".
  */
@@ -198,10 +168,6 @@ export function settingsComputerName(backend: BackendKey): string {
   const attached = getAttachedBackends();
   const entry = attached.find((candidate) => candidate.id === backend);
   return entry && attached.length > 1 ? backendDisplayName(entry) : '';
-}
-
-function namedKeys(result: object): ReadonlySet<string> {
-  return new Set(Object.keys(result));
 }
 
 /** Stable per-computer projection; reads allocate only after an actual change. */
@@ -304,7 +270,7 @@ async function migrateLegacyHiddenModels(backend: BackendKey, saved: Settings): 
   const patch: Partial<Settings> = {};
   for (const key of LEGACY_HIDDEN_MODELS_KEYS) {
     const local = legacy[key];
-    if (local && local.length > 0 && !(saved[key]?.length) && computerHasSetting(key, backend)) {
+    if (local && local.length > 0 && !(saved[key]?.length)) {
       patch[key] = local;
     }
   }
@@ -334,9 +300,8 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
     if (signal.aborted || backendById(backend) !== target) return false;
     if (result) {
       let saved = mergeSettingsWithDefaults(result as Partial<Settings>);
-      const named = namedKeys(result);
       computers.set(backend, {
-        saved, pending: computers.get(backend).pending, named,
+        saved, pending: computers.get(backend).pending,
       });
       if (migrate && backend === HOME_BACKEND) {
         const hydrated = isClientPreferencesHydrated() ? true : await loadClientPreferences();
@@ -351,7 +316,7 @@ async function readSettings(backend: BackendKey, migrate: boolean): Promise<bool
         if (migrated !== saved) {
           saved = migrated;
           computers.set(backend, {
-            saved, pending: computers.get(backend).pending, named,
+            saved, pending: computers.get(backend).pending,
           });
         }
       }
@@ -386,8 +351,7 @@ export function updateSetting<K extends keyof Settings>(
  * with an error toast); the result tells a caller that must know which.
  *
  * - `local`: nothing for the computer to store; every key is a frontend
- *   preference (saved before the call returns) or one the computer's release
- *   lacks (computerHasSetting).
+ *   preference (saved before the call returns).
  * - `saved`: the computer stored the patch; `saved` is its settings after.
  * - `refused`: the computer refused the patch; `saved` is its settings,
  *   unchanged by it.
@@ -408,9 +372,8 @@ export function updateSettingsPatch(
   if (Object.keys(frontend).length) {
     for (const entry of attachedBackends()) mirrorFrontendPreferences(entry.id, frontend);
   }
-  // A key the computer's release lacks is not written there (computerHasSetting).
   const host = Object.fromEntries(Object.entries(patch).filter(([key]) =>
-    !isFrontendPreference(key) && computerHasSetting(key as keyof Settings, backend))) as Partial<Settings>;
+    !isFrontendPreference(key))) as Partial<Settings>;
   // A local preference is fully saved before returning. A sleeping host's
   // optional device-bucket mirror cannot hold a toggle or block host edits.
   if (!Object.keys(host).length) return Promise.resolve({ status: 'local' });
@@ -430,7 +393,7 @@ export function updateSettingsPatch(
       const saved = result
         ? mergeSettingsWithDefaults(result as Partial<Settings>)
         : { ...state.saved, ...pending.patch };
-      computers.set(backend, { ...state, saved, named: result ? namedKeys(result) : state.named });
+      computers.set(backend, { ...state, saved });
       outcome = { status: 'saved', saved };
     } catch (err) {
       if (signal.aborted || backendById(backend) !== target) return;
@@ -459,7 +422,6 @@ export function applySettingsSnapshot(
 ): void {
   computers.set(backend, {
     saved: mergeSettingsWithDefaults(result), pending: computers.get(backend).pending,
-    named: namedKeys(result),
   });
 }
 

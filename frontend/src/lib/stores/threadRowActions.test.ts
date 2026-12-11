@@ -1,12 +1,10 @@
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
-import { answerAsV0019 } from '../../test/helpers/olderComputer';
+import { setBindingMock } from '../../test/mocks/bindings-app';
 import {
   archiveThreadAction,
   deleteThreadAction,
   deleteThreadsAction,
   forkThreadAction,
-  markAllReadAction,
   nextAssistantThreadAction,
   pinThreadAction,
   setThreadPinGroupAction,
@@ -386,80 +384,6 @@ describe('deleteThreadAction', () => {
       resetStagedBackends();
       __resetEntityIndexForTest();
     }
-  });
-});
-
-// A thread on a computer on v0.0.19 (test/helpers/olderComputer.ts): the
-// archive and delete answer null, and DeleteThreads and MarkThreadsRead are
-// not there. Each action goes through the method that release has and
-// reports nothing when it went.
-describe('thread actions on a computer on v0.0.19', () => {
-  beforeEach(() => {
-    clearThreadsForTest();
-    for (const toast of getToasts()) removeToast(toast.id);
-    stageBackend();
-    noteThread('thread-1', 'laptop');
-    answerAsV0019();
-  });
-
-  it('archives it there and says nothing more', async () => {
-    prependThread(makeCtx({}).thread);
-    const ctx = makeCtx({});
-    await archiveThreadAction(ctx);
-    expect(ctx.reportError).not.toHaveBeenCalled();
-    expect(getBindingMock('ArchiveThread')).toHaveBeenCalledWith('thread-1');
-    expect(getThreadById('thread-1')).toBeUndefined();
-    expect(getToasts()).toEqual([]);
-  });
-
-  it('deletes it there with DeleteThread and says nothing more', async () => {
-    const pins: (string | null)[] = [];
-    setBindingMock('DeleteThread', async () => { pins.push(getPinnedBackend()); return null; });
-    prependThread(makeCtx({}).thread);
-    const ctx = makeCtx({});
-    await deleteThreadAction(ctx);
-    expect(ctx.reportError).not.toHaveBeenCalled();
-    expect(pins).toEqual(['laptop']);
-    expect(getThreadById('thread-1')).toBeUndefined();
-    expect(getToasts()).toEqual([]);
-  });
-
-  it('keeps the row and says why when that release refuses the delete', async () => {
-    setBindingMock('DeleteThread', async () => { throw new Error('thread is busy'); });
-    prependThread(makeCtx({}).thread);
-    const ctx = makeCtx({});
-    await deleteThreadAction(ctx);
-    expect(getThreadById('thread-1')).toBeDefined();
-    expect((ctx.reportError as ReturnType<typeof vi.fn>).mock.calls.map(([message]) => message)).toEqual(['Thread is busy.']);
-  });
-
-  it('deletes a selection one thread at a time, keeping the deleted ones gone and naming each it could not delete', async () => {
-    noteThread('thread-2', 'laptop');
-    noteThread('thread-3', 'laptop');
-    setBindingMock('DeleteThread', async (id: string) => {
-      if (id === 'thread-2') throw new Error('thread is busy');
-      return null;
-    });
-    for (const id of ['thread-1', 'thread-2', 'thread-3']) prependThread(makeCtx({ id }).thread);
-    const reportError = vi.fn();
-    const complete = await deleteThreadsAction([
-      { id: 'thread-1', title: 'One' }, { id: 'thread-2', title: 'Two' }, { id: 'thread-3', title: 'Three' },
-    ], reportError);
-    expect(complete).toBe(false);
-    expect(getBindingMock('DeleteThread')!.mock.calls).toEqual([['thread-1'], ['thread-2'], ['thread-3']]);
-    expect(getThreadById('thread-1')).toBeUndefined();
-    expect(getThreadById('thread-2')).toBeDefined();
-    expect(getThreadById('thread-3')).toBeUndefined();
-    expect(reportError.mock.calls.map(([message]) => message)).toEqual(['Could not delete "Two": Thread is busy.']);
-  });
-
-  it('marks a group read there one thread at a time', async () => {
-    noteThread('thread-2', 'laptop');
-    const unread = (id: string) => ({ ...makeCtx({ id }).thread, latestTurnCompletedAt: 50, lastReadAt: 10 });
-    for (const id of ['thread-1', 'thread-2']) prependThread(unread(id));
-    await markAllReadAction([unread('thread-1'), unread('thread-2')]);
-    expect(getBindingMock('MarkThreadRead')!.mock.calls).toEqual([['thread-1'], ['thread-2']]);
-    expect(getToasts()).toEqual([]);
   });
 });
 

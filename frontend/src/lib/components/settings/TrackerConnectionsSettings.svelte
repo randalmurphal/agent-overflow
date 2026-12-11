@@ -6,7 +6,6 @@
   import { untrack } from 'svelte';
   import { settingsComputer } from './settingsComputer';
   import { grantBlockedTitle } from '../../transport/scopeRefusal';
-  import { computerHasSetting } from '../../stores/settings.svelte';
   import { trackersOffOn, trackersOn } from '../../stores/trackers.svelte';
   import {
     acquireTrackerConnections,
@@ -17,12 +16,10 @@
   import { userFacingError } from '../../utils/userFacingError';
   import TrackerConnectionAdd from './TrackerConnectionAdd.svelte';
   import TrackerConnectionRow from './TrackerConnectionRow.svelte';
-  import SettingsOlderComputer from './SettingsOlderComputer.svelte';
   import { GHOST_BUTTON_CLASS } from './styles';
 
   const { backend, onHost, scopeGrant } = settingsComputer();
 
-  let hasTrackerSetting = $derived(computerHasSetting('issueTrackersEnabled', backend));
   let trackersEnabled = $derived(trackersOn(backend));
   $effect(() => {
     if (!trackersEnabled) return;
@@ -44,9 +41,7 @@
 </script>
 
 <div class="settings-sections flex flex-col gap-4" data-testid="settings-tracker-connections">
-  {#if !hasTrackerSetting || gate === 'older'}
-    <SettingsOlderComputer {backend} lacks="issue trackers" />
-  {:else if !trackersEnabled}
+  {#if !trackersEnabled}
     <p class="text-[0.75rem] text-fg-muted" data-testid="settings-tracker-connections-disabled">
       {trackersOffOn(backend)}
     </p>

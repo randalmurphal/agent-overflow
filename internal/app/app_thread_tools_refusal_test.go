@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"agent-overflow/internal/buildvariant/remotetest"
+	"agent-overflow/internal/dispatchrefusal"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/rpcclient"
@@ -253,8 +254,8 @@ func TestWhetherAFailedPeerAttemptMayHaveStartedTheRequest(t *testing.T) {
 	}{
 		{"the destination refuses it", &rpcclient.Error{Code: threadtools.CodeInvalidRequest, Message: "That request could not be started: not a git repository."}, false},
 		{"the destination's transport refuses the pairing", &rpcclient.Error{Code: transport.ErrCodeScopeRequired, Message: "scope missing"}, false},
-		{"the destination does not have the method", &rpcclient.Error{Code: transport.ErrCodeMethodNotFound, Message: "method not registered"}, false},
-		{"the destination cannot read the arguments", &rpcclient.Error{Code: transport.ErrCodeBadParams, Message: "main.App.ThreadToolsSpawn: expected 3 params, got 4"}, false},
+		{"the destination does not have the method", &rpcclient.Error{Code: transport.ErrCodeMethodNotFound, Message: dispatchrefusal.Unsupported, Dispatch: dispatchrefusal.UnsupportedRefusal()}, false},
+		{"the destination cannot read the arguments", &rpcclient.Error{Code: transport.ErrCodeBadParams, Message: dispatchrefusal.Unreadable, Dispatch: dispatchrefusal.CountRefusal("ThreadToolsSpawn", 3, 4, false, false)}, false},
 		{"the destination fails in a way this computer cannot read", &rpcclient.Error{Code: transport.ErrCodeMethodError, Message: "method failed (id: trace)"}, true},
 		{"the reply is lost", errors.New("the answer was lost on the way back"), true},
 		{"the wait for the reply ends", context.DeadlineExceeded, true},

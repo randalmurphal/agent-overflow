@@ -12,7 +12,6 @@ import { getPinnedBackend } from '../../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../../transport/backendKey';
 import { DisconnectedError, TransportError } from '../../transport/wsClient';
 import { setCarriedSessionScopes } from '../../transport/scopes';
-import { SCOPES_AT_V0_0_19, answerAsV0019, methodNotFound } from '../../../test/helpers/olderComputer';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { addProjectLocal } from '../../stores/projects.svelte';
 import { openTrackerBoardsSettings } from '../../stores/settingsOverlay.svelte';
@@ -409,24 +408,8 @@ describe('<TrackerBoardsSettings>', () => {
       resetStagedBackends();
     });
 
-    // v0.0.19 grants a full-access device every scope it has, none of
-    // them a tracker scope, and answers the tracker methods as missing.
-    it('says a computer on v0.0.19 has no issue trackers, not that this device may not read them', async () => {
-      setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
-      answerAsV0019();
-      let refuse!: (err: unknown) => void;
-      setBindingMock('TrackerConnections', () => new Promise<never>((_resolve, reject) => (refuse = reject)));
-      const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: TrackerBoardsSettings, needsComputer: false } });
-      // Until the computer answers, its grant alone cannot say which it is.
-      await view.findByTestId('settings-tracker-boards-waiting');
-      expect(view.queryByTestId('settings-tracker-boards-refused')).toBeNull();
-      refuse(methodNotFound());
-      expect((await view.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no issue trackers.');
-      expect(view.queryByTestId('settings-tracker-boards-refused')).toBeNull();
-    });
-
     it('shows an unreachable computer whose grant lacks the tracker scopes as a failure with Try again', async () => {
-      setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
+      setCarriedSessionScopes('laptop', ['threads:read']);
       setBindingMock('TrackerConnections', async () => { throw new DisconnectedError('socket closed'); });
       const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: TrackerBoardsSettings, needsComputer: false } });
       await view.findByTestId('settings-tracker-boards-connections-error');
@@ -441,7 +424,6 @@ describe('<TrackerBoardsSettings>', () => {
       });
       const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: TrackerBoardsSettings, needsComputer: false } });
       await view.findByTestId('settings-tracker-boards-refused');
-      expect(view.queryByTestId('settings-older-computer')).toBeNull();
     });
   });
 });

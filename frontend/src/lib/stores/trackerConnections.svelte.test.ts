@@ -18,7 +18,6 @@ import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { deferred } from '../../test/helpers/providerAccounts';
 import { REMOTE_BACKEND_UUID, stageBackend } from '../../test/helpers/backends';
 import { trackerConnection } from '../../test/helpers/trackerConnections';
-import { SCOPES_AT_V0_0_19, answerAsV0019 } from '../../test/helpers/olderComputer';
 import { pairWithScopes, resetToLocalPage } from '../../test/helpers/scopes';
 import { __resetBackendsForTest, getPinnedBackend } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
@@ -185,27 +184,6 @@ describe('a held connection list', () => {
     expect(trackerConnectionsOf(HOME_BACKEND).list).toHaveLength(1);
   });
 
-  it('reads as empty, and says so, on a computer whose release has no trackers', async () => {
-    answerAsV0019();
-    acquireTrackerConnections(HOME_BACKEND);
-    await vi.waitFor(() => expect(trackerConnectionsOf(HOME_BACKEND).loaded).toBe(true));
-    expect(trackerConnectionsOf(HOME_BACKEND)).toMatchObject({ list: [], error: null, answer: 'older' });
-    expect(trackerReadGate(trackerConnectionsOf(HOME_BACKEND))).toBe('older');
-  });
-
-  // A phone's packaged bundle can be newer than its home computer: the
-  // page's own computer is asked as any other, its grant regardless.
-  it('says a home computer on v0.0.19 lacks trackers, with the grants that release gives', async () => {
-    await pairWithScopes(SCOPES_AT_V0_0_19);
-    try {
-      answerAsV0019();
-      acquireTrackerConnections(HOME_BACKEND);
-      await vi.waitFor(() => expect(trackerReadGate(trackerConnectionsOf(HOME_BACKEND))).toBe('older'));
-    } finally {
-      resetToLocalPage();
-    }
-  });
-
   it('says a typed refusal is a refusal, and asks no more until the computer connects again', async () => {
     await pairWithScopes(['threads:read']);
     try {
@@ -331,20 +309,10 @@ describe('two computers', () => {
     expect(readTargets).toBe(2 + 3);
   });
 
-  // v0.0.19 has no tracker scopes, so its grant never holds tracker:read,
-  // and it answers a method it lacks before it checks a grant.
-  it('says a computer on v0.0.19 lacks trackers, with the grants that release gives', async () => {
-    setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
-    answerAsV0019();
-    acquireTrackerConnections('laptop');
-    await vi.waitFor(() => expect(trackerConnectionsOf('laptop').loaded).toBe(true));
-    expect(trackerConnectionsOf('laptop')).toMatchObject({ answer: 'older', list: [], error: null });
-  });
-
   // Its grant, cached from an earlier session, holds no tracker scope; the
   // failed ask says nothing about whether it may.
   it('shows an unreachable computer whose grant lacks tracker:read as a failure, never as a refusal', async () => {
-    setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
+    setCarriedSessionScopes('laptop', ['threads:read']);
     setBindingMock('TrackerConnections', async () => { throw new DisconnectedError('socket closed'); });
     acquireTrackerConnections('laptop');
     await vi.waitFor(() => expect(trackerConnectionsOf('laptop').error).toBeInstanceOf(DisconnectedError));

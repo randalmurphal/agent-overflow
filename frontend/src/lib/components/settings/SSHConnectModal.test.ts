@@ -4,7 +4,6 @@ import SSHConnectModal from './SSHConnectModal.svelte';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { resetToLocalPage } from '../../../test/helpers/scopes';
 import { computerSSH, SSH_SETUP_POLL_MS } from '../../stores/computerSSH.svelte';
-import { methodNotFound } from '../../../test/helpers/olderComputer';
 
 beforeEach(() => {
   resetToLocalPage();
@@ -279,20 +278,6 @@ it('fills the host from an SSH config alias without checking it', async () => {
   await fireEvent.click(view.getByText('Back'));
   expect(aliasChips()).toEqual(['gpu', 'gpu-old', 'db', 'user@box']);
   expect(list).toHaveBeenCalledOnce();
-});
-
-it('offers no aliases on a computer without them, and typing still works', async () => {
-  setBindingMock('ListSSHConfigHosts', async () => { throw methodNotFound(); });
-  const probe = setBindingMock('ProbeSSHHost', async () => ready);
-  const view = render(SSHConnectModal, { onClose: vi.fn() });
-  await fireEvent.input(view.getByLabelText('SSH host'), { target: { value: 'gpu' } });
-  await fireEvent.click(view.getByText('Continue'));
-  await view.findByTestId('ssh-review');
-  expect(probe).toHaveBeenCalledWith({ target: 'gpu', binary: 'agent-overflow' });
-  await fireEvent.click(view.getByText('Back'));
-  expect(view.queryByTestId('ssh-config-hosts')).toBeNull();
-  expect(view.queryByTestId('ssh-config-hosts-error')).toBeNull();
-  expect(view.queryByRole('alert')).toBeNull();
 });
 
 it('says quietly when the SSH config cannot be read', async () => {

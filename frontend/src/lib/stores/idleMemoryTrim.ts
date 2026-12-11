@@ -52,7 +52,7 @@
 // assignment, and one comparison every few seconds. No per-event
 // allocation, no reactive state.
 import { RequestWebviewMemoryTrim } from './bindings';
-import { isMethodUnavailableError } from './transportStatus.svelte';
+import { isScopeRefusal } from '../transport/scopeRefusal';
 import { runMode } from '../transport/runMode';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { revealDrainStats } from './revealDrainProbe';
@@ -302,9 +302,7 @@ function installIdleMemoryTrim(life: Lifetime, gc: GcLeg): void {
       },
       (err: unknown) => {
         inFlight = false;
-        if (isMethodUnavailableError(err)) {
-          // Not the desktop webview after all (or an old backend). Final
-          // for the GC leg; the passive leg stays armed.
+        if (isScopeRefusal(err)) {
           gc.state = 'off';
           return;
         }

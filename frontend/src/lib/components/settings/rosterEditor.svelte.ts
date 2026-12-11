@@ -81,10 +81,8 @@ export interface RosterDeps {
   check(profiles: AgentProfile[]): Promise<ProfileCheck[]>;
   /** Why a check that threw could not tell. */
   checkFailure(err: unknown): string;
-  /** The roster the computer starts with; null when its release has none. */
-  seeds(): Promise<Roster | null>;
-  /** Why a computer with no starting roster cannot restore one. */
-  noSeeds(): string;
+  /** The roster the computer starts with. */
+  seeds(): Promise<Roster>;
   /** Reports that the starting roster could not be read. */
   seedsFailed(err: unknown): void;
   /** Writes through the store, which shows the patch at once, and says how it ended. */
@@ -281,13 +279,13 @@ export class RosterEditor {
 
   /**
    * Restore writes back the roster the computer itself starts with, which
-   * only it knows; one that cannot say keeps its roster and says why.
+   * only it knows.
    */
   async restore(): Promise<void> {
     const gesture = Symbol('restore');
     this.#restore = gesture;
     this.#restoreRefusal = '';
-    let seeds: Roster | null;
+    let seeds: Roster;
     try {
       seeds = await this.#deps.seeds();
     } catch (err) {
@@ -298,10 +296,6 @@ export class RosterEditor {
     }
     if (this.#restore !== gesture) return;
     this.#restore = null;
-    if (seeds === null) {
-      this.#restoreRefusal = this.#deps.noSeeds();
-      return;
-    }
     this.#replace('profiles');
     this.#replace('notes');
     // The starting roster as an unsaved edit of the saved one: every entry

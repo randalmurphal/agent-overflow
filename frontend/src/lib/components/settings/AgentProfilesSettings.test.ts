@@ -5,10 +5,8 @@ import pageSource from './AgentProfilesSettings.svelte?raw';
 import { applySettingsSnapshot, loadSettings } from '../../stores/settings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
-import { methodNotFound, settingsAsV0019 } from '../../../test/helpers/olderComputer';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeSettings } from '../../../test/helpers/settings';
-import { TransportError } from '../../transport/wsClient';
 import { takePinnedBackend } from '../../transport/backends';
 import type { AgentNote, AgentProfile, Settings } from '../../types/settings';
 import { RESTORE_OVERTAKEN } from './rosterEditor.svelte';
@@ -367,80 +365,6 @@ describe('<AgentProfilesSettings>', () => {
     });
   });
 
-  // A computer with a roster but without AgentRosterSeeds predates model
-  // families: Restore there writes nothing and says why, and a family typed
-  // there that it does not offer is held back with the reason. An exact
-  // model it lacks is still only a note, and the same family saves on a
-  // computer that reads families.
-  describe('on a computer that predates model families', () => {
-    const LACKS = 'Claude Code does not offer model "claude-opus" on this computer. It offers: claude-opus-4-8.';
-    async function olderThere() {
-      await seed({ agentProfiles: [PROFILE], agentNotes: [] });
-      stageBackend();
-      applySettingsSnapshot(makeSettings({ agentProfiles: [PROFILE], agentNotes: [] }), 'laptop');
-      setBindingMock('AgentRosterSeeds', async () => {
-        if (takePinnedBackend() === 'laptop') throw methodNotFound();
-        return SEEDS;
-      });
-      // There, a model it does not list is missing; here, the version
-      // rules say which models are families.
-      setBindingMock('CheckAgentProfiles', async (profiles: AgentProfile[]) => {
-        const there = takePinnedBackend() === 'laptop';
-        return profiles.map((profile) =>
-          there
-            ? profile.model.startsWith('claude-opus') && profile.model !== 'claude-opus-4-8' ? { missing: LACKS } : {}
-            : { family: profile.model === 'claude-opus' },
-        );
-      });
-      const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: AgentProfilesSettings, needsComputer: false } });
-      await settle();
-      return view;
-    }
-
-    it('refuses Restore and says why', async () => {
-      try {
-        const view = await olderThere();
-        await fireEvent.click(view.getByTestId('agent-profiles-restore'));
-        await settle();
-        expect(view.getByTestId('agent-profiles-restore-refusal').textContent).toBe(
-          'Laptop runs an older version: it has no starting roster of its own to restore.',
-        );
-        expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
-        expect(view.getAllByTestId('agent-profile').map((row) => row.dataset.profileName)).toEqual([PROFILE.name]);
-      } finally {
-        resetStagedBackends();
-      }
-    });
-
-    it('holds back a family it does not offer and says why, and saves an exact model', async () => {
-      try {
-        const view = await olderThere();
-        await fireEvent.change(view.getByLabelText('Provider'), { target: { value: 'claude' } });
-        const model = view.getByLabelText('Model') as HTMLInputElement;
-        await fireEvent.input(model, { target: { value: 'claude-opus' } });
-        await fireEvent.change(model);
-        await settle();
-        expect(view.getByTestId('agent-profile-error').textContent).toBe(
-          `Laptop runs an older version: it has no model families. ${LACKS}`,
-        );
-        const writes = getBindingMock('UpdateSettings')!.mock.calls.filter((call) => {
-          const profiles = (call[0] as Partial<Settings>).agentProfiles;
-          return profiles?.some((profile) => profile.model === 'claude-opus');
-        });
-        expect(writes).toHaveLength(0);
-
-        await fireEvent.input(model, { target: { value: 'claude-opus-5' } });
-        await fireEvent.change(model);
-        await settle();
-        expect(view.queryByTestId('agent-profile-error')).toBeNull();
-        expect(view.getByTestId('agent-profile-unavailable').textContent).toContain(LACKS);
-        expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, provider: 'claude', model: 'claude-opus-5' }] });
-      } finally {
-        resetStagedBackends();
-      }
-    });
-  });
-
   it('saves a family a computer that reads families does not list, with the note', async () => {
     await seed({ agentProfiles: [PROFILE], agentNotes: [] }, (profile) =>
       profile.model === 'claude-opus' ? { missing: 'Claude Code offers no claude-opus model on this computer.', family: true } : {},
@@ -534,38 +458,24 @@ describe('<AgentProfilesSettings>', () => {
     expect(lastPatch()).toEqual({ agentProfiles: [PROFILE] });
   });
 
-  // Whether a family runs on a computer takes up to three lookups: that
-  // computer's check, whether it reads families (AgentRosterSeeds), and
-  // which models are families (this window's own check). When one the
-  // answer needs fails, or has no answer where one is needed, the profiles
-  // stay unsaved and the page says why; a later check that answers clears
-  // it.
-  describe('when a lookup the check needs fails', () => {
-    type Lookup = 'answers' | 'rejects' | 'older';
-    const LACKS = 'Claude Code does not offer model "claude-opus" on this computer.';
+  // When the computer's CheckAgentProfiles lookup fails, the profiles stay
+  // unsaved and the page says why; a later check that answers clears it.
+  describe('when the check lookup fails', () => {
     const familyWrites = () =>
       getBindingMock('UpdateSettings')!.mock.calls.filter((call) =>
         (call[0] as Partial<Settings>).agentProfiles?.some((profile) => profile.model === 'claude-opus'),
       );
 
-    async function typeFamily(lookups: { check?: Lookup; seeds?: Lookup; families?: Lookup }) {
+    async function typeFamily(state: { fails: boolean }) {
       await seed({ agentProfiles: [PROFILE], agentNotes: [] });
       stageBackend();
       applySettingsSnapshot(makeSettings({ agentProfiles: [PROFILE], agentNotes: [] }), 'laptop');
-      const answer = (lookup: Lookup | undefined) => {
-        if (lookup === 'rejects') throw new Error('the connection dropped');
-        if (lookup === 'older') throw methodNotFound();
-      };
-      setBindingMock('AgentRosterSeeds', async () => {
-        if (takePinnedBackend() === 'laptop') answer(lookups.seeds ?? 'older');
-        return SEEDS;
-      });
+      setBindingMock('AgentRosterSeeds', async () => SEEDS);
       setBindingMock('CheckAgentProfiles', async (profiles: AgentProfile[]) => {
-        const there = takePinnedBackend() === 'laptop';
-        answer(there ? lookups.check : lookups.families);
-        return profiles.map((profile) =>
-          there ? (profile.model === 'claude-opus' ? { missing: LACKS } : {}) : { family: profile.model === 'claude-opus' },
-        );
+        if (takePinnedBackend() === 'laptop' && state.fails) {
+          throw new Error('the connection dropped');
+        }
+        return profiles.map((profile) => ({ family: profile.model === 'claude-opus' }));
       });
       const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: AgentProfilesSettings, needsComputer: false } });
       await settle();
@@ -577,36 +487,25 @@ describe('<AgentProfilesSettings>', () => {
       return view;
     }
 
-    const cases: { lookups: { check?: Lookup; seeds?: Lookup; families?: Lookup }; says: string }[] = [
-      { lookups: { check: 'rejects' }, says: 'the connection dropped' },
-      { lookups: { seeds: 'rejects' }, says: 'the connection dropped' },
-      { lookups: { seeds: 'older', families: 'rejects' }, says: 'the connection dropped' },
-      { lookups: { seeds: 'older', families: 'older' }, says: 'cannot tell which models are families' },
-      { lookups: { check: 'older', families: 'rejects' }, says: 'the connection dropped' },
-      { lookups: { check: 'older', families: 'older' }, says: 'cannot tell which models are families' },
-    ];
-    for (const { lookups, says } of cases) {
-      it(`keeps the family unsaved and says why (${JSON.stringify(lookups)})`, async () => {
-        try {
-          const view = await typeFamily(lookups);
-          expect(familyWrites()).toHaveLength(0);
-          const failure = view.getByTestId('agent-profiles-check-failure').textContent ?? '';
-          expect(failure).toContain('Could not check the profiles against Laptop');
-          expect(failure).toContain(says);
-          expect((view.getByLabelText('Model') as HTMLInputElement).value).toBe('claude-opus');
-        } finally {
-          resetStagedBackends();
-        }
-      });
-    }
+    it('keeps the family unsaved and says why', async () => {
+      try {
+        const view = await typeFamily({ fails: true });
+        expect(familyWrites()).toHaveLength(0);
+        const failure = view.getByTestId('agent-profiles-check-failure').textContent ?? '';
+        expect(failure).toContain('Could not check the profiles against Laptop');
+        expect(failure).toContain('the connection dropped');
+        expect((view.getByLabelText('Model') as HTMLInputElement).value).toBe('claude-opus');
+      } finally {
+        resetStagedBackends();
+      }
+    });
 
     it('saves once the check answers again, and stops saying it could not check', async () => {
       try {
-        const lookups: { check?: Lookup; seeds?: Lookup } = { check: 'rejects' };
-        const view = await typeFamily(lookups);
+        const state = { fails: true };
+        const view = await typeFamily(state);
         expect(view.getByTestId('agent-profiles-check-failure')).toBeTruthy();
-        lookups.check = 'answers';
-        lookups.seeds = 'answers';
+        state.fails = false;
         await fireEvent.change(view.getByLabelText('Model'));
         await settle();
         expect(view.queryByTestId('agent-profiles-check-failure')).toBeNull();
@@ -615,45 +514,6 @@ describe('<AgentProfilesSettings>', () => {
         resetStagedBackends();
       }
     });
-
-    it('holds back a family on a computer with no check, and saves an exact model there', async () => {
-      try {
-        const view = await typeFamily({ check: 'older', families: 'answers' });
-        expect(familyWrites()).toHaveLength(0);
-        expect(view.queryByTestId('agent-profiles-check-failure')).toBeNull();
-        expect(view.getByTestId('agent-profile-error').textContent).toBe('Laptop runs an older version: it has no model families.');
-
-        const model = view.getByLabelText('Model') as HTMLInputElement;
-        await fireEvent.input(model, { target: { value: 'claude-opus-5' } });
-        await fireEvent.change(model);
-        await settle();
-        expect(view.queryByTestId('agent-profile-error')).toBeNull();
-        expect(lastPatch()).toEqual({ agentProfiles: [{ ...PROFILE, provider: 'claude', model: 'claude-opus-5' }] });
-      } finally {
-        resetStagedBackends();
-      }
-    });
-  });
-
-  // v0.0.19's settings name no profiles, notes or levels: the page says
-  // the computer runs an older version, offers no editor and checks nothing.
-  it('offers no agent profiles on a computer whose release has none', async () => {
-    await seed();
-    setBindingMock('CheckAgentProfiles', vi.fn(async () => { throw new TransportError('method_not_found', 'unknown method'); }));
-    stageBackend();
-    try {
-      applySettingsSnapshot(settingsAsV0019(), 'laptop');
-      const view = render(ComputerSettingsPage, { props: { backend: 'laptop', Page: AgentProfilesSettings, needsComputer: false } });
-      expect((await view.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no agent profiles.');
-      await settle();
-      const editors = view.container.querySelectorAll('input, textarea, select, button');
-      expect(editors, 'an editor for a key the computer lacks').toHaveLength(0);
-      expect(getBindingMock('CheckAgentProfiles')).not.toHaveBeenCalled();
-      expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
-      expect(view.queryByTestId('agent-profile-error')).toBeNull();
-    } finally {
-      resetStagedBackends();
-    }
   });
 
   describe('each list keeps its own draft', () => {

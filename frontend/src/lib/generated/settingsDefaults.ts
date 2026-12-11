@@ -120,36 +120,6 @@ export const DEVICE_SETTINGS_KEYS = [
   "notifyWorkflowAttention",
 ] as const satisfies readonly (keyof BackendSettings)[];
 
-// Keys a settings answer leaves out while empty (`omitempty`). Every other key is in
-// every answer of this build, so an answer without one is from a release without it.
-export const SETTINGS_KEYS_OMITTED_WHEN_EMPTY = [
-  "$schemaVersion",
-  "accountAutoContinue",
-  "agyCustomEnv",
-  "agyHiddenModels",
-  "agyPromptOverrides",
-  "browserAllowOutsideWorkspace",
-  "browserChromiumPath",
-  "claudeCustomEnv",
-  "claudeDisabledTools",
-  "claudeHiddenModels",
-  "claudeOutputStyle",
-  "claudePromptOverrides",
-  "claudeTodoRemindersDisabled",
-  "claudeToolMemoryLimit",
-  "codexCustomEnv",
-  "codexDisabledTools",
-  "codexHiddenModels",
-  "codexPromptOverrides",
-  "dictationAPIDelay",
-  "dictationAPIEnabled",
-  "dictationAPIKeywords",
-  "dictationAPILanguages",
-  "dictationAPIPrompt",
-  "dictationSubscriptionEnabled",
-  "readAloudAPIEnabled",
-] as const;
-
 // The model family text generation runs the newest listed model of when
 // textGenerationModel is blank, per provider (settings.TextGenerationDefaultFamily).
 export const TEXT_GENERATION_DEFAULT_FAMILIES: Readonly<Record<string, string>> = {"agy":"gemini-4-hydrogen","claude":"claude-haiku","codex":"gpt-luna"};

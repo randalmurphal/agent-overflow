@@ -9,7 +9,7 @@
 import { GetDeleteDependents, GetStandingAgent } from './bindings';
 import { backendDisplayName, getAttachedBackends } from './attachedBackends.svelte';
 import { getThreads } from './threads.svelte';
-import { computerHasSetting, getSettings, olderComputerNote } from './settings.svelte';
+import { getSettings } from './settings.svelte';
 import { withBackendTarget } from '../transport/backends';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { threadBackend } from '../transport/entityIndex';
@@ -24,11 +24,10 @@ import { TransportError } from '../transport/wsClient';
  * an assistant by the computer it lives on, so a window attached to one
  * computer with them off and another with them on shows the second one's
  * and not the first one's. Nothing of theirs is deleted, and turning the
- * setting on shows them again. A computer on a release before assistants
- * has none, and nothing offers to make one there.
+ * setting on shows them again.
  */
 export function assistantsOn(backend: BackendKey): boolean {
-  return computerHasSetting('assistantsEnabled', backend) && getSettings(backend).assistantsEnabled;
+  return getSettings(backend).assistantsEnabled;
 }
 
 /** The computer a thread lives on. */
@@ -62,7 +61,6 @@ export function hiddenAssistantThread(thread: Pick<Thread, 'id' | 'agentId' | 'p
 
 /** Why something of a computer's assistants is unavailable while it has them off. */
 export function assistantsOffOn(backend: BackendKey): string {
-  if (!computerHasSetting('assistantsEnabled', backend)) return olderComputerNote(backend, 'assistants');
   const entry = getAttachedBackends().find((candidate) => candidate.id === backend);
   const named = entry && getAttachedBackends().length > 1 ? backendDisplayName(entry) : '';
   return named ? `Assistants are turned off in Settings on ${named}.` : 'Assistants are turned off in Settings.';

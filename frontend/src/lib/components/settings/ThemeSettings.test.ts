@@ -9,7 +9,7 @@ import {
 import { applyTheme } from '../../theme/themeApply.svelte';
 import { BUILTIN_UI_THEME_ID, BUILTIN_CODE_THEME_ID } from '../../theme/builtins';
 import { getBindingMock, setBindingMock } from '../../../test/mocks/bindings-app';
-import { methodNotFound } from '../../../test/helpers/olderComputer';
+import { TransportError } from '../../transport/wsClient';
 
 interface ThemeFile {
   id: string;
@@ -273,7 +273,7 @@ describe('<ThemeSettings> — degraded session', () => {
 
   it('says so, and keeps the built-ins selectable, when the RPCs are refused', async () => {
     setBindingMock('GetThemeFiles', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'settings:read required', { scope: 'settings:read' });
     });
     await loadAppearance();
     const { container, getByTestId, queryByTestId } = render(ThemeSettings);
@@ -287,7 +287,7 @@ describe('<ThemeSettings> — degraded session', () => {
     // The LAN posture: the read is allowed, both writes are local-only.
     await loadAppearance();
     setBindingMock('SetAppearance', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'host required', { scope: 'host' });
     });
     await setAppearance({ mode: 'dark' });
 
@@ -300,7 +300,7 @@ describe('<ThemeSettings> — degraded session', () => {
 
   it('still applies the selection locally in a refused session', async () => {
     setBindingMock('GetThemeFiles', async () => {
-      throw methodNotFound();
+      throw new TransportError('scope_required', 'settings:read required', { scope: 'settings:read' });
     });
     await loadAppearance();
     const { getByTestId } = render(ThemeSettings);

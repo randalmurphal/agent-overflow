@@ -398,10 +398,6 @@ type bootTransportOptions struct {
 	// transport and attached-computer ones are applied here. Only harness
 	// mode sets it.
 	HarnessTiming harnessTiming
-	// HarnessOlderComputer serves the App surface as v0.0.19 did
-	// (olderComputerSurface). Only harness mode sets it
-	// (diagenv.HarnessOlderComputer).
-	HarnessOlderComputer bool
 	// HarnessProtocolVersion overrides the wire protocol version advertised
 	// in /healthz and hello frames and expected from paired peers. Only
 	// harness mode sets it (diagenv.HarnessProtocolVersion).
@@ -467,9 +463,6 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		Package:   "main",
 		TypeName:  "App",
 		AllowList: transport.NewMethodAllowList(),
-	}
-	if opts.HarnessOlderComputer {
-		appOptions.Skip, appOptions.Reshape = olderComputerSurface()
 	}
 	methods, err := registerAppMethods(dispatcher, appService, appOptions)
 	if err != nil {

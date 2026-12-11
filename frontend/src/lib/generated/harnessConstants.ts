@@ -2,8 +2,7 @@
 // Regenerate with `make constgen`.
 
 /**
- * What ao-harness and the harness boot accept, for the page's harness code
- * and the tests that answer as an older computer.
+ * What ao-harness accepts, for the page's harness code.
  */
 
 /**
@@ -12,31 +11,3 @@
  * From `cmd/ao-harness.monitorCompatibilityLegs`.
  */
 export const MONITOR_COMPATIBILITY_LEGS = ['clean-renderer', 'instrumented-renderer', 'functional'] as const;
-
-/**
- * The methods the harness's v0.0.19 computer serves and answers with null.
- *
- * From `internal/boot.resultlessAtV0019`.
- */
-export const OLDER_COMPUTER_RESULTLESS = ['ArchiveThread', 'DeleteThread'] as const;
-
-/**
- * The non-omitempty settings keys the harness's v0.0.19 computer leaves out
- * of every settings answer.
- *
- * From `internal/boot.settingsAfterV0019`.
- */
-export const OLDER_COMPUTER_SETTINGS_AFTER = [
-  'accountAutoSwitchWeeklyThreshold',
-  'agentNotes',
-  'agentProfiles',
-  'agyBinaryPath',
-  'agyEnabled',
-  'assistantsEnabled',
-  'claudeOwnMemoryOff',
-  'codexOwnMemoryOff',
-  'issueTrackersEnabled',
-  'notifyThreadAttention',
-  'sharedMemoryEnabled',
-  'subThreadLevels',
-] as const;

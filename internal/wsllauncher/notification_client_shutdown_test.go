@@ -80,11 +80,11 @@ func TestNotificationClientShutdownSurfacesRefusal(t *testing.T) {
 		refusal notificationFrameError
 		want    string
 	}{
-		// A backend still sending the old text reads as the version sentence.
-		{"a release before the dispatch mark", notificationFrameError{Code: "method_not_found", Message: "method not registered"},
+		// A marked unsupported refusal reads as the version sentence.
+		{"unsupported", notificationFrameError{Code: "method_not_found", Message: dispatchrefusal.Unsupported, Dispatch: dispatchrefusal.UnsupportedRefusal()},
 			RPCShutdownBackend + " RPC method_not_found: " + dispatchrefusal.Unsupported},
-		// A current backend says what did not fit beside it.
-		{"this release", notificationFrameError{Code: "bad_params", Message: dispatchrefusal.Unreadable, Dispatch: dispatchrefusal.CountRefusal(RPCShutdownBackend, 0, 1, false, false)},
+		// A marked unreadable refusal says what did not fit beside it.
+		{"unreadable", notificationFrameError{Code: "bad_params", Message: dispatchrefusal.Unreadable, Dispatch: dispatchrefusal.CountRefusal(RPCShutdownBackend, 0, 1, false, false)},
 			RPCShutdownBackend + " RPC bad_params: " + dispatchrefusal.Unreadable + " (ShutdownBackend: expected 0 arguments, got 1)"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

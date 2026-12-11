@@ -45,7 +45,6 @@ import {
   sharedPreviewPorts,
 } from './devServers.svelte';
 import { forgetThread, noteThread } from '../transport/entityIndex';
-import { methodNotFound } from '../../test/helpers/olderComputer';
 
 function server(port: number, overrides: Partial<DevServer> = {}): DevServer {
   return {
@@ -108,19 +107,13 @@ describe('devServers store', () => {
       expect(read).toHaveBeenCalledTimes(1);
     });
 
-    it('is silent on a refusal and on an older backend, and loud on anything else', async () => {
-      setBindingMock('GetDevServers', async () => {
-        throw methodNotFound();
-      });
-      await loadDevServers(HOME_BACKEND);
-      expect(machineDevServers(HOME_BACKEND).loadError).toBe('');
-      expect(machineDevServers(HOME_BACKEND).loading).toBe(false);
-
+    it('is silent on a scope refusal, and loud on anything else', async () => {
       setBindingMock('GetDevServers', async () => {
         throw new TransportError('scope_required', 'refused', { scope: 'preview:open' });
       });
       await loadDevServers(HOME_BACKEND);
       expect(machineDevServers(HOME_BACKEND).loadError).toBe('');
+      expect(machineDevServers(HOME_BACKEND).loading).toBe(false);
 
       setBindingMock('GetDevServers', async () => {
         throw new Error('socket closed');

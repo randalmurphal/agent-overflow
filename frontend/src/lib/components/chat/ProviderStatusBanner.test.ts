@@ -542,7 +542,7 @@ describe('<ProviderStatusBanner>', () => {
   // refusal's reason can, so the row shows it without opening anything.
   it('shows a computer\'s refusal of the call beside the headline, whole', async () => {
     const pane = await buildPane();
-    const refusal = new TransportError('method_not_found', 'method not registered');
+    const refusal = new TransportError('method_not_found', 'unsupported', { dispatch: { refusal: 'unsupported' } });
     pane.setGeneralError('Could not fork the thread', refusal);
     const { getByTestId } = render(ProviderStatusBanner, { props: { pane } });
     const shown = getByTestId('pane-error-refusal');
@@ -552,7 +552,7 @@ describe('<ProviderStatusBanner>', () => {
 
   it('shows a refusal passed as its own headline once, whole', async () => {
     const pane = await buildPane();
-    const refusal = new TransportError('method_not_found', 'method not registered');
+    const refusal = new TransportError('method_not_found', 'unsupported', { dispatch: { refusal: 'unsupported' } });
     pane.setGeneralError(refusal.message, refusal);
     const { getByTestId, queryByTestId } = render(ProviderStatusBanner, { props: { pane } });
     const row = getByTestId('pane-error-banner');

@@ -11,7 +11,6 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/sve
 import type { Setup, SetupView, SiteStatuses } from '../../../../bindings/agent-overflow/internal/trackerapp/models';
 import TrackerStatusesSettings from './TrackerStatusesSettings.svelte';
 import ComputerSettingsPage from './ComputerSettingsPage.svelte';
-import { SCOPES_AT_V0_0_19, answerAsV0019 } from '../../../test/helpers/olderComputer';
 import { resetStagedBackends, stageBackend } from '../../../test/helpers/backends';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
@@ -210,11 +209,5 @@ describe('<TrackerStatusesSettings>', () => {
       expect(groupOf('10000').title).toBe("This device may not change a project's status groups on this computer.");
     });
 
-    it('says a computer on v0.0.19 has no issue trackers', async () => {
-      setCarriedSessionScopes('laptop', SCOPES_AT_V0_0_19);
-      answerAsV0019();
-      render(ComputerSettingsPage, { props: { backend: 'laptop', Page: TrackerStatusesSettings, needsComputer: false } });
-      expect((await screen.findByTestId('settings-older-computer')).textContent).toBe('Laptop runs an older version: it has no issue trackers.');
-    });
   });
 });
