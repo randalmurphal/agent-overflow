@@ -162,26 +162,37 @@ func RunHook(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return runHookAt(args, stdin, stdout, stderr, time.Now())
 }
 
-// hookStderr writes a run's reports to stderr and keeps the first write
-// that failed, which fails the run: stderr is where the provider shows why
-// a run went wrong, and a run that cannot say so does not pass as clean.
-type hookStderr struct {
-	w   io.Writer
-	err error
+// HookReport writes a hook run's reports to stderr, each prefixed with the
+// run's subcommand, and keeps the first write that failed, which fails the
+// run: stderr is where the provider shows why a run went wrong, and a run
+// that cannot say so does not pass as clean.
+type HookReport struct {
+	w      io.Writer
+	prefix string
+	err    error
 }
 
-func (s *hookStderr) printf(format string, args ...any) {
-	if _, err := fmt.Fprintf(s.w, "%s: "+format, append([]any{HookSubcommand}, args...)...); err != nil && s.err == nil {
+// NewHookReport is the report of a run of subcommand to stderr.
+func NewHookReport(stderr io.Writer, subcommand string) *HookReport {
+	return &HookReport{w: stderr, prefix: subcommand}
+}
+
+// Printf writes one report.
+func (s *HookReport) Printf(format string, args ...any) {
+	if _, err := fmt.Fprintf(s.w, "%s: "+format, append([]any{s.prefix}, args...)...); err != nil && s.err == nil {
 		s.err = err
 	}
 }
 
+// Err is the first report stderr refused, nil when every one was written.
+func (s *HookReport) Err() error { return s.err }
+
 // runHookAt is RunHook at the time now.
 func runHookAt(args []string, stdin io.Reader, stdout, stderr io.Writer, now time.Time) (code int) {
-	report := &hookStderr{w: stderr}
+	report := NewHookReport(stderr, HookSubcommand)
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			report.printf("%v\n%s", recovered, debug.Stack())
+			report.Printf("%v\n%s", recovered, debug.Stack())
 			code = 1
 		}
 		if report.err != nil {
@@ -193,34 +204,34 @@ func runHookAt(args []string, stdin io.Reader, stdout, stderr io.Writer, now tim
 		inputErr = err
 	}
 	if inputErr != nil {
-		report.printf("read the hook input: %v\n", inputErr)
+		report.Printf("read the hook input: %v\n", inputErr)
 	}
 	if len(args) != 3 {
-		report.printf("want the event, the part and the memory plan's file, got %d arguments\n", len(args))
+		report.Printf("want the event, the part and the memory plan's file, got %d arguments\n", len(args))
 		return 1
 	}
 	event := HookEvent(args[0])
 	if _, ok := hookEventName[event]; !ok {
-		report.printf("%q is not a hook event\n", args[0])
+		report.Printf("%q is not a hook event\n", args[0])
 		return 1
 	}
 	part := Part(args[1])
 	var session hookInput
 	if err := json.Unmarshal(input, &session); err != nil {
-		report.printf("the hook input names no session, so nothing is recorded: %v\n", err)
+		report.Printf("the hook input names no session, so nothing is recorded: %v\n", err)
 		session = hookInput{}
 	} else if session.AgentID != "" {
 		return 0
 	} else if session.SessionID == "" {
-		report.printf("the hook input names no session, so nothing is recorded\n")
+		report.Printf("the hook input names no session, so nothing is recorded\n")
 	}
 	plan, err := readPlan(args[2])
 	if err != nil {
-		report.printf("%v\n", err)
+		report.Printf("%v\n", err)
 		return 1
 	}
 	if err := plan.validateFor(event, part); err != nil {
-		report.printf("%v\n", err)
+		report.Printf("%v\n", err)
 		return 1
 	}
 	d := readDelivery(plan, now, part)
@@ -228,31 +239,67 @@ func runHookAt(args []string, stdin io.Reader, stdout, stderr io.Writer, now tim
 	// reports its failures.
 	if part != PartWarnings {
 		for _, problem := range d.errs {
-			report.printf("%v\n", problem)
+			report.Printf("%v\n", problem)
 		}
 	}
-	sections := d.sectionsOf(part)
-	// The user part, which every delivery has, speaks for the parts an
-	// earlier session's plan had and this one does not: a prompt names
-	// their sections as gone, and their records go once it has printed.
-	var absent []Part
-	if part == PartUser && plan.Records != "" && session.SessionID != "" {
-		absent = plan.absentParts()
+	sent := deliverPart(plan, d, event, part, session.SessionID, now, report)
+	if sent.text == "" {
+		return 0
 	}
-	context := ""
-	if event == AtPrompt && session.SessionID != "" {
-		prior, err := readRecord(plan.Records, session.SessionID, part)
+	if report.err != nil {
+		return 1
+	}
+	data, err := json.Marshal(hookOutput{HookSpecificOutput: hookSpecificOutput{HookEventName: hookEventName[event], AdditionalContext: sent.text}})
+	if err != nil {
+		report.Printf("encode the output: %v\n", err)
+		return 1
+	}
+	if _, err := stdout.Write(append(data, '\n')); err != nil {
+		report.Printf("write the output: %v\n", err)
+		return 1
+	}
+	sent.record(plan, session.SessionID, now, report)
+	return 0
+}
+
+// partDelivery is what a run sends a provider session of one part, and what
+// it records once the provider has it.
+type partDelivery struct {
+	part Part
+	// text is what the run sends, "" when nothing changed since the
+	// session's record.
+	text string
+	// sections are the part as it reads now, which the record keeps.
+	sections []section
+	// absent are the parts whose records go once text is sent.
+	absent []Part
+}
+
+// deliverPart is part's delivery to session as d reads it at event: the
+// stamped whole part at a start, and at a prompt with no record of it;
+// what changed since the record at a prompt that has one, "" when nothing
+// did. A run with no session sends the whole part and records nothing. The
+// user part, which every delivery has, speaks for the parts an earlier
+// session's plan had and this one does not: a prompt names their sections
+// as gone, and their records go once it has sent.
+func deliverPart(plan Plan, d *delivery, event HookEvent, part Part, session string, now time.Time, report *HookReport) partDelivery {
+	out := partDelivery{part: part, sections: d.sectionsOf(part)}
+	if part == PartUser && plan.Records != "" && session != "" {
+		out.absent = plan.absentParts()
+	}
+	if event == AtPrompt && session != "" {
+		prior, err := readRecord(plan.Records, session, part)
 		if err != nil {
-			report.printf("%v; the whole memory is delivered\n", err)
+			report.Printf("%v; the whole memory is delivered\n", err)
 		}
 		// The sections of a part the plan no longer has are named as gone
 		// whether or not this part has a record: with none, its own
 		// sections are shown whole beside them.
 		var gone []section
-		for _, absentPart := range absent {
-			record, err := readRecord(plan.Records, session.SessionID, absentPart)
+		for _, absentPart := range out.absent {
+			record, err := readRecord(plan.Records, session, absentPart)
 			if err != nil {
-				report.printf("%v\n", err)
+				report.Printf("%v\n", err)
 			}
 			if record != nil {
 				gone = append(gone, record.Sections...)
@@ -263,35 +310,27 @@ func runHookAt(args []string, stdin io.Reader, stdout, stderr io.Writer, now tim
 			if prior != nil {
 				before = prior.Sections
 			}
-			if context = changes(append(before, gone...), sections); context == "" {
-				return 0
-			}
+			out.text = changes(append(before, gone...), out.sections)
+			return out
 		}
 	}
-	if report.err != nil {
-		return 1
+	out.text = Stamp(d.render(part), now)
+	return out
+}
+
+// record writes what p sent to session's records, once the provider has
+// it: a record that could not be written sends the change again rather
+// than losing it.
+func (p partDelivery) record(plan Plan, session string, now time.Time, report *HookReport) {
+	if plan.Records == "" || session == "" {
+		return
 	}
-	if context == "" {
-		context = Stamp(d.render(part), now)
+	if err := writeRecord(plan.Records, session, p.part, p.sections, now); err != nil {
+		report.Printf("%v\n", err)
 	}
-	data, err := json.Marshal(hookOutput{HookSpecificOutput: hookSpecificOutput{HookEventName: hookEventName[event], AdditionalContext: context}})
-	if err != nil {
-		report.printf("encode the output: %v\n", err)
-		return 1
-	}
-	if _, err := stdout.Write(append(data, '\n')); err != nil {
-		report.printf("write the output: %v\n", err)
-		return 1
-	}
-	if plan.Records != "" && session.SessionID != "" {
-		if err := writeRecord(plan.Records, session.SessionID, part, sections, now); err != nil {
-			report.printf("%v\n", err)
+	for _, gone := range p.absent {
+		if err := removeRecord(plan.Records, session, gone); err != nil {
+			report.Printf("%v\n", err)
 		}
 	}
-	for _, gone := range absent {
-		if err := removeRecord(plan.Records, session.SessionID, gone); err != nil {
-			report.printf("%v\n", err)
-		}
-	}
-	return 0
 }
