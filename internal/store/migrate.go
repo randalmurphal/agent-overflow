@@ -109,10 +109,9 @@ type Migration struct {
 }
 
 // migrations is the ordered list of all schema migrations. Squashed
-// for v0.0.1: the prior 51-migration chain produced this schema; old
-// databases were rebaked into a single (1, 'initial_schema') row by
-// cmd/db-rebake. New columns / indexes / CHECKs from this point on
-// append a new Migration entry — never edit v1.
+// for v0.0.1: the prior 51-migration chain produced this schema. New
+// columns / indexes / CHECKs from this point on append a new Migration
+// entry — never edit v1.
 var migrations = []Migration{
 	{
 		Version: 1,

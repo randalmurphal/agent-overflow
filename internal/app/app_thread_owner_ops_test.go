@@ -15,6 +15,7 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/transport"
 )
 
 // Archiving and deleting a thread reach the workers it spawned on paired
@@ -1466,5 +1467,39 @@ func TestASpawnOnItsWayWhenItsSpawnerIsDeletedIsDeletedThere(t *testing.T) {
 	}
 	if owed := p.owed(t); len(owed) != 0 {
 		t.Fatalf("still owed %+v", owed)
+	}
+}
+
+// Archiving a spawner whose worker lives on a computer running an incompatible
+// wire protocol reports the worker pending with the protocol-mismatch reason,
+// never dials the peer, keeps the operation queued, and delivers it once both
+// computers match again.
+func TestArchiveOwnerOpStaysPendingOnProtocolMismatch(t *testing.T) {
+	t.Parallel()
+	p := newOwnerOpPair(t)
+	p.source.backends.SetLocalProtocolVersion(transport.ProtocolVersion + 1)
+
+	result, err := p.source.ArchiveThread(p.caller.ID)
+	if err != nil {
+		t.Fatalf("ArchiveThread: %v", err)
+	}
+	if p.peer.ownerOpCalls.Load() != 0 {
+		t.Fatalf("ownerOpCalls = %d, want 0 while peer protocol mismatches", p.peer.ownerOpCalls.Load())
+	}
+	if len(result.WorkersNotArchived) != 1 || !result.WorkersNotArchived[0].Pending || !strings.Contains(result.WorkersNotArchived[0].Error, "older incompatible version") {
+		t.Fatalf("WorkersNotArchived = %+v, want one pending failure citing older incompatible version", result.WorkersNotArchived)
+	}
+	if owed := p.owed(t); len(owed) != 1 || owed[0].Op != store.OwnerOpArchive {
+		t.Fatalf("owed = %+v, want the archive retained for retry", owed)
+	}
+
+	// Once both computers speak the same protocol again, the queued op lands.
+	p.source.backends.SetLocalProtocolVersion(transport.ProtocolVersion)
+	p.drain(t)
+	if !archivedThere(t, p, p.worker) {
+		t.Fatal("worker was not archived after protocol compatibility was restored")
+	}
+	if owed := p.owed(t); len(owed) != 0 {
+		t.Fatalf("still owed after recovery: %+v", owed)
 	}
 }

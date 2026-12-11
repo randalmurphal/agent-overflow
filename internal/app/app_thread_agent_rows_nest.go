@@ -278,7 +278,10 @@ func threadAgentPeerUnavailable(computer string, err error) string {
 		computer = "That computer"
 	}
 	if mismatch, ok := transport.AsProtocolMismatch(err); ok {
-		return mismatch.Error()
+		if mismatch.Compatibility == transport.ProtocolPeerOutdated {
+			return computer + " runs an older version of Agent Overflow; update it to view its agents"
+		}
+		return computer + " runs a newer version of Agent Overflow; update this computer to view its agents"
 	}
 	if errors.Is(err, errThreadAgentPeerUnpaired) {
 		return computer + " is no longer paired"

@@ -542,12 +542,10 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		// has no harness methods on it.
 		Harness:    opts.HarnessReceiver != nil,
 		PageMarker: opts.HarnessPageMarker,
-		// Test isolation: a harness backend that stands in for an older
-		// build advertises the thread peer protocol generations that build
-		// had. Gated on the harness receiver, so an ordinary boot cannot be
-		// talked out of a capability it has.
-		// The same boot's App groups by the absorbed rule
-		// (app.IsolationConfig.OmitRunMembersOnSight).
+		// Test isolation: when standing in for an older build, omit the
+		// members-on-sight capability so App groups by the absorbed rule
+		// (app.IsolationConfig.OmitRunMembersOnSight). Gated on the harness
+		// receiver so an ordinary boot cannot be talked out of a capability.
 		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
 		WatermarkInterval:     opts.HarnessTiming.Watermark,
 		FrontendTiming:        opts.HarnessTiming.Frontend,

@@ -276,3 +276,61 @@ func TestRemoteSpawnReturnsItsWorkerAfterAnOwnerChangeDuringDispatch(t *testing.
 		t.Fatalf("spawn returned worker %q, stored %q, after the peer confirmed %q", ack.ThreadID, current.TargetThreadID, receipt.TargetThreadID)
 	}
 }
+
+// Cancelling an unconfirmed spawn whose destination handler is still before
+// admission gets back a call reply with Known:false and no Admitting mark.
+// Because a call reply never marks admission, the source must keep the row
+// unconfirmed (rather than settling it refused) so the subsequent poll
+// collects the worker once the handler admits.
+func TestCancelUnconfirmedSpawnBeforeAdmissionKeepsRowUnconfirmed(t *testing.T) {
+	t.Parallel()
+	remotetest.Require(t)
+	pair, faults := newFaultyReachPair(t)
+	installMockClaudeTurns(t, pair.dest, [][]string{{mockClaudeInitLine}})
+	faults.detachFirst.Store(true)
+	faults.creating = make(chan struct{})
+	faults.unreadRetries.Store(true)
+	release := make(chan struct{})
+	var held sync.Once
+	pair.dest.peerAdmissionForTest = func(string) {
+		held.Do(func() {
+			close(faults.creating)
+			<-release
+		})
+	}
+	released := sync.OnceFunc(func() { close(release) })
+	t.Cleanup(func() {
+		released()
+		faults.detached.Wait()
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	ack, err := pair.adapter().Spawn(ctx, pair.callerIdentity(), threadtools.SpawnCall{
+		Prompt: "held before admission", ComputerID: pair.computer, ProjectID: pair.project,
+	})
+	if err != nil || ack.State != store.ThreadRequestUnconfirmed {
+		t.Fatalf("spawn = %+v, %v; want the token unconfirmed", ack, err)
+	}
+	faults.unreadRetries.Store(false)
+
+	// thread_cancel reaches the destination before admission; cancelPeerThreadRequest
+	// replies Request{Known:false} without Admitting.
+	_, err = pair.adapter().Cancel(ctx, pair.callerIdentity(), threadtools.CancelCall{Token: ack.Token})
+	if err != nil {
+		t.Fatalf("cancel before admission: %v", err)
+	}
+	if row := pair.request(t, ack.Token); row.State != store.ThreadRequestUnconfirmed {
+		t.Fatalf("cancel reply settled an in-flight admission as %q (%q); want unconfirmed", row.State, row.Answer)
+	}
+
+	released()
+	faults.detached.Wait()
+	pair.pollAt(t, pair.source, time.Now().Add(2*pair.source.threadPollNormal()))
+	receipt := pair.receipt(t, ack.Token)
+	row := pair.request(t, ack.Token)
+	if (row.State != store.ThreadRequestAccepted && row.State != store.ThreadRequestRunning) || row.TargetThreadID != receipt.TargetThreadID {
+		t.Fatalf("after admission, row = %q naming %q; want accepted/running naming %s",
+			row.State, row.TargetThreadID, receipt.TargetThreadID)
+	}
+}

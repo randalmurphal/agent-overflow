@@ -156,13 +156,6 @@ func (e *Error) DispatchRefusal() *dispatchrefusal.Refusal {
 	return dispatchrefusal.Read(e.Code, e.Message, e.Dispatch)
 }
 
-// Unsupported reports whether the far side does not have the method: the
-// answer an older release gives for a call it predates.
-func (e *Error) Unsupported() bool {
-	refusal := e.DispatchRefusal()
-	return refusal != nil && refusal.Kind == dispatchrefusal.KindUnsupported
-}
-
 // NotSentError marks a failed call whose request frame never reached the
 // socket, so the far side cannot have acted on it. Every other failure of
 // a call may have been read and run there.

@@ -221,7 +221,7 @@ func TestAnAnswerAppliesOnlyWhileAPairingIsSaved(t *testing.T) {
 	}
 	unchanged := func(token, why string) {
 		t.Helper()
-		if wakes, err := f.app.applyThreadPeerRequest(token, computer, answer(token), time.Now()); err != nil || len(wakes) != 0 {
+		if wakes, err := f.app.applyThreadPeerRequest(token, computer, answer(token), threadPeerHearing{at: time.Now(), admissionMarked: true}); err != nil || len(wakes) != 0 {
 			t.Fatalf("%s: wakes %+v, %v", why, wakes, err)
 		}
 		if row := f.request(t, token); row.State != store.ThreadRequestRunning || row.Revision != 0 || row.AckOwed != 0 {
@@ -231,7 +231,7 @@ func TestAnAnswerAppliesOnlyWhileAPairingIsSaved(t *testing.T) {
 	unchanged(seed(), "an answer with no pairing held")
 	holdPairing(t, f.app, computer)
 	token := seed()
-	if _, err := f.app.applyThreadPeerRequest(token, computer, answer(token), time.Now()); err != nil {
+	if _, err := f.app.applyThreadPeerRequest(token, computer, answer(token), threadPeerHearing{at: time.Now(), admissionMarked: true}); err != nil {
 		t.Fatal(err)
 	}
 	if row := f.request(t, token); row.State != store.ThreadRequestFinished || row.AckOwed != 1 {

@@ -87,9 +87,6 @@ func TestADispatcherRefusalReadsAsTheSentence(t *testing.T) {
 			if kind != tc.refused || refused.Message != tc.refusal.Message || refused.Code != tc.refusal.Code {
 				t.Fatalf("refusal = %+v kind %q, want the wire code and text kept and kind %q", refused, kind, tc.refused)
 			}
-			if refused.Unsupported() != (tc.refused == "unsupported") {
-				t.Fatalf("Unsupported = %v", refused.Unsupported())
-			}
 		})
 	}
 }

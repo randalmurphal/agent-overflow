@@ -24,11 +24,10 @@ type ownerUpdates struct {
 }
 
 type ownerPeer struct {
-	origin  attachedbackends.PeerRead
-	cancel  context.CancelFunc
-	done    chan struct{}
-	reprobe chan struct{}
-	ready   bool
+	origin attachedbackends.PeerRead
+	cancel context.CancelFunc
+	done   chan struct{}
+	ready  bool
 	// owed holds one entry per token the peer reported, until a reader's batch
 	// has applied it.
 	owed         map[string]ownerObligation
@@ -86,7 +85,7 @@ func (a *App) refreshOwnerPeers() error {
 		p := o.peers[id]
 		if p == nil {
 			ctx, cancel := context.WithCancel(a.lifeCtx())
-			p = &ownerPeer{cancel: cancel, done: make(chan struct{}), reprobe: make(chan struct{}, 1)}
+			p = &ownerPeer{cancel: cancel, done: make(chan struct{})}
 			o.peers[id] = p
 			if !o.workers.Go(func() {
 				defer close(p.done)
@@ -135,8 +134,6 @@ func (a *App) runOwnerPeer(ctx context.Context, id string, p *ownerPeer) {
 		case <-ctx.Done():
 			timer.Stop()
 			return
-		case <-p.reprobe:
-			timer.Stop()
 		case <-timer.C:
 		}
 		delay = min(2*delay, threadAgentPeerBackoffMax)

@@ -369,7 +369,6 @@ func SetAttachedBackends(a *App, manager *attachedbackends.Manager) {
 func (a *App) observePairedComputers(manager *attachedbackends.Manager) {
 	manager.SetPeerInvalidationObserver(a.invalidateOwnerTrees)
 	manager.SetChanged(a.backendSetChanged)
-	manager.SetContactObserver(a.ownerUpdates.contact)
 }
 
 // backendSetChanged is the attached-machine set's one observer: a removed

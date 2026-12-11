@@ -18,10 +18,12 @@ import (
 	"agent-overflow/internal/buildvariant/remotetest"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/eventchan"
+	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil"
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 )
 
@@ -1291,5 +1293,24 @@ func TestARemoteWorkerThatRepliesAndKeepsWorkingStaysOpen(t *testing.T) {
 	past, err = pair.source.ListThreadPastAgentRows(t.Context(), pair.caller.ID, store.PastAgentRowsCursor{}, 8)
 	if err != nil || past.Total != 1 || past.Rows[0].Token != ack.Token || past.Rows[0].Answer != "The deploy started; I am watching it." {
 		t.Fatalf("past = %+v, %v; want the spawn with its reply", past, err)
+	}
+}
+
+func TestThreadAgentPeerUnavailableFormatsProtocolMismatch(t *testing.T) {
+	t.Parallel()
+	wrap := func(compat transport.ProtocolCompatibility) error {
+		mismatch := &transport.ProtocolMismatchError{
+			Compatibility: compat, LocalVersion: 2, PeerVersion: 1, PeerRelease: "0.0.22",
+		}
+		return rpcclient.NotSentError{Err: errorsx.Public("protocol_mismatch", mismatch.Error(), mismatch)}
+	}
+	if got := threadAgentPeerUnavailable("Nexus", wrap(transport.ProtocolPeerOutdated)); got != "Nexus runs an older version of Agent Overflow; update it to view its agents" {
+		t.Fatalf("peer outdated = %q", got)
+	}
+	if got := threadAgentPeerUnavailable("Nexus", wrap(transport.ProtocolSelfOutdated)); got != "Nexus runs a newer version of Agent Overflow; update this computer to view its agents" {
+		t.Fatalf("self outdated = %q", got)
+	}
+	if got := threadAgentPeerUnavailable("", wrap(transport.ProtocolPeerOutdated)); got != "That computer runs an older version of Agent Overflow; update it to view its agents" {
+		t.Fatalf("empty computer = %q", got)
 	}
 }

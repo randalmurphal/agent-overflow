@@ -120,8 +120,6 @@ func TestRemovingACarrierStopsItsRenewal(t *testing.T) {
 	}
 }
 
-// TestCloseJoinsRenewalsAndRefusesNewCarriers: Close is the shutdown join.
-// A rotation already sent runs to completion, because the far side may have
 // TestCloseJoinsRenewalsAndRefusesNewCarriers: Close cancels an in-flight
 // recoverable renewal (whose proposed successor is already saved on disk),
 // returns only after it and the renewal loop have ended, and refuses new

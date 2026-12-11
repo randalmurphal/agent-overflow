@@ -170,7 +170,7 @@ func TestSlowStep_HealthProbeLogsTheAnswersStatus(t *testing.T) {
 			t.Cleanup(server.Close)
 			logs := testutil.CaptureLogOutput(t)
 
-			status, _, _, err := healthProbe(context.Background(), stepRouteProbe, server.Client(), server.URL)
+			status, _, err := healthProbe(context.Background(), stepRouteProbe, server.Client(), server.URL)
 			if err != nil || status != tc.status {
 				t.Fatalf("healthProbe = %d, %v; want %d", status, err, tc.status)
 			}
@@ -188,7 +188,7 @@ func TestSlowStep_CancelledHealthProbeLogsTheCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(60*time.Millisecond, cancel)
-	if _, _, _, err := healthProbe(ctx, stepRouteProbe, server.Client(), server.URL); !errors.Is(err, context.Canceled) {
+	if _, _, err := healthProbe(ctx, stepRouteProbe, server.Client(), server.URL); !errors.Is(err, context.Canceled) {
 		t.Fatalf("healthProbe err = %v, want context.Canceled", err)
 	}
 	expectOneSlowStep(t, slowSteps(t, logs.String()), "route_probe", "canceled", 60*time.Millisecond)

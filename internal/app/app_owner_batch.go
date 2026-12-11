@@ -42,7 +42,7 @@ func (a *App) applyOwnerStatus(id string, answer ThreadPeerRequest, started time
 	if !answer.Known && row.State == store.ThreadRequestUnconfirmed {
 		return nil, nil
 	}
-	wakes, err := a.applyKnownPeerRow(row, answer, started)
+	wakes, err := a.applyKnownPeerRow(row, answer, threadPeerHearing{at: started, admissionMarked: true})
 	if err != nil || !answer.Known || !store.ThreadReceiptSettled(answer.State) {
 		return wakes, err
 	}

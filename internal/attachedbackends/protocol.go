@@ -35,6 +35,7 @@ func (m *Manager) SetLocalProtocolVersion(v int) {
 	m.mu.Unlock()
 	for _, c := range carriers {
 		c.client.ClearLastHealth()
+		c.peers.dropIdle()
 	}
 }
 
@@ -114,6 +115,7 @@ func (c *carrier) invalidateProtocolVerdict() {
 	c.protoProbeDelay = 0
 	c.reachMu.Unlock()
 	c.client.ClearLastHealth()
+	c.peers.dropIdle()
 }
 
 // checkProtocolBeforeDial classifies a paired peer through /healthz before

@@ -503,12 +503,12 @@ func (a *App) ownerOpTargets(ops []store.OwnerOp) map[string]store.ThreadRequest
 }
 
 // deliverOwnerOp makes one attempt at op: marked sent before its call, and
-// settled when its computer answered it for good, predates owner operations
-// or is no longer paired (threadPairingEnded), rescheduled on the retry
-// ladder otherwise. An attempt that may not begin (beginOwnerOpSend), or
-// finds op replaced by a newer operation, does nothing. A door's attempt
-// that waited for one that found the computer takes no owner operation
-// takes that answer without calling it again.
+// settled when its computer answered it for good or is no longer paired
+// (threadPairingEnded), rescheduled on the retry ladder otherwise (including
+// when the peer runs an incompatible wire protocol). An attempt that may not
+// begin (beginOwnerOpSend), or finds op replaced by a newer operation, does
+// nothing. A door's attempt that waited for one that found the computer no
+// longer paired takes that answer without calling it again.
 func (a *App) deliverOwnerOp(ctx context.Context, op store.OwnerOp, by ownerOpAttempter) ownerOpAttempt {
 	send, prior, ok := a.beginOwnerOpSend(ctx, op.Token, by)
 	if !ok {

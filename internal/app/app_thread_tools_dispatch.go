@@ -109,7 +109,7 @@ func (t threadToolsApp) dispatchedAck(
 ) (threadtools.RequestAck, error) {
 	var failed error
 	if sendErr == nil {
-		err := t.app.recordDispatchStatus(computer.ID, row.Token, read, reply)
+		err := t.app.recordDispatchStatus(computer.ID, row.Token, read, reply, false)
 		if errors.Is(err, errReadSuperseded) || errors.Is(err, errPeerReadInvalidated) {
 			ctx, cancel := context.WithTimeout(ctx, threadPollCallTimeout)
 			for (errors.Is(err, errReadSuperseded) || errors.Is(err, errPeerReadInvalidated)) && ctx.Err() == nil {
@@ -159,15 +159,15 @@ func (a *App) rereadDispatchStatus(ctx context.Context, computer, token string) 
 	if len(reply.Requests) != 1 || reply.Requests[0].Token != token || !reply.Requests[0].Known {
 		return fmt.Errorf("peer did not confirm the dispatched request %s", token)
 	}
-	return a.recordDispatchStatus(computer, token, read, peerDispatchReply{ThreadPeerRequest: reply.Requests[0], origin: origin})
+	return a.recordDispatchStatus(computer, token, read, peerDispatchReply{ThreadPeerRequest: reply.Requests[0], origin: origin}, true)
 }
 
-func (a *App) recordDispatchStatus(computer, token string, read ownerRead, reply peerDispatchReply) error {
+func (a *App) recordDispatchStatus(computer, token string, read ownerRead, reply peerDispatchReply, admissionMarked bool) error {
 	var wakes []threadWakeRef
 	unlock := a.lockComputerPairing(computer)
 	err := read.commit(reply.origin, "", nil, func() error {
 		var err error
-		wakes, err = a.applyCurrentPeerRow(token, computer, reply.ThreadPeerRequest, time.Now())
+		wakes, err = a.applyCurrentPeerRow(token, computer, reply.ThreadPeerRequest, threadPeerHearing{at: time.Now(), admissionMarked: admissionMarked})
 		return err
 	})
 	unlock()

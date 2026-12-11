@@ -10,17 +10,6 @@ import (
 )
 
 // Peer maintenance renews held prompts independently of recovery and proves overdue links.
-func (o *ownerUpdates) contact(id string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if p := o.peers[id]; p != nil && !p.ready {
-		select {
-		case p.reprobe <- struct{}{}:
-		default:
-		}
-	}
-}
-
 func (o *ownerUpdates) cancelPeer(id string) <-chan struct{} {
 	o.mu.Lock()
 	defer o.mu.Unlock()

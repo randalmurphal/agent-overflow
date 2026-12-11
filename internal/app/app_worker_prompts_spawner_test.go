@@ -453,7 +453,7 @@ func TestARemoteRowSaysWhenItsTargetsPromptWentToAThreadThere(t *testing.T) {
 		if err := json.Unmarshal(wire, &answer); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := here.app.applyThreadPeerRequest(token, computer, answer, time.Now()); err != nil {
+		if _, err := here.app.applyThreadPeerRequest(token, computer, answer, threadPeerHearing{at: time.Now(), admissionMarked: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

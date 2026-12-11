@@ -177,6 +177,23 @@ func (p *peerConns) pruneLocked() []*rpcclient.Client {
 	return ended
 }
 
+// dropIdle closes every idle pooled connection without ending the carrier,
+// so the next call re-dials and re-validates the peer's wire protocol.
+func (p *peerConns) dropIdle() {
+	p.mu.Lock()
+	var ended []*rpcclient.Client
+	for _, held := range p.idle {
+		ended = append(ended, held.rpc)
+	}
+	p.idle = nil
+	if p.expiry != nil {
+		p.expiry.Stop()
+		p.expiry = nil
+	}
+	p.mu.Unlock()
+	closeAll(ended)
+}
+
 // close ends every connection, idle or held, records verdict as the
 // reason and admits no other. It does not wait for the calls on them: each
 // fails on its own once its connection closes. Idempotent; the first

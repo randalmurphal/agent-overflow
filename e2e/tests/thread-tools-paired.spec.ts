@@ -1987,7 +1987,7 @@ test('archiving and deleting the spawner while the other computer is stopped say
   await expect.poll(() => archivedThere(remote, deleted.worker), { timeout: 150_000 }).toBeNull();
 });
 
-  test('a nested row on the other computer names the wake row its answer reached there', async () => {
+test('a nested row on the other computer names the wake row its answer reached there', async () => {
   test.setTimeout(240_000);
   const caller = await seed(home, 'agents-wake-caller', ['Agents wake caller']);
   const child = await seed(remote, 'agents-wake-child', []);
