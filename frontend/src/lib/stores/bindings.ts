@@ -70,7 +70,6 @@ export {
   GetThread,
   ListArchivedThreads,
   ListThreads,
-  MarkThreadRead,
   MarkThreadUnread,
   PinThread,
   SetThreadPinGroup,
