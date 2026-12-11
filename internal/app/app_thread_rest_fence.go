@@ -162,6 +162,13 @@ func (a *App) admitWork(threadID, session string) (func(), error) {
 	return done, nil
 }
 
+// closes reports whether threadID's admission is closed (close).
+func (f *threadRestFence) closes(threadID string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.closed[threadID] > 0
+}
+
 // holds reports whether threadID is being brought to rest.
 func (f *threadRestFence) holds(threadID string) bool {
 	f.mu.Lock()
