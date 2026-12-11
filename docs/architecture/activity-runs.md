@@ -67,18 +67,9 @@ so the notice is a run of one between two prose rows. A notification that
 lands mid-turn sits at the current write head
 (`backgroundCompletionTurnIndex`), inside the live run, and stays in it;
 breaking there minted a fresh tail id on every Monitor event and remounted
-its rows from a one-row unfaded clip.
-
-That is the member rule, the rule of a backend with the
-`activity-runs.members-on-sight.v1` capability. A thread whose backend
-lacks it is grouped by that backend's absorbed rule (v0.0.19), under which
-an agent message or a notification joins a run only when a member sits
-right before it (`isActivityRunAbsorbedRow`, applied by `isAbsorbedRow` in
-`activityRunGrouping.ts`) and renders standalone otherwise. An absorbed
-row that trails a run stays in it, so settling never pops it out. Every
-grouping pass takes the thread's rule explicitly (`ActivityRunRule`, from
-`threadActivityRunRule`); how the rule is chosen per connection is in
-[timeline-window-pages.md §1](timeline-window-pages.md#1-run-membership-on-the-server).
+its rows from a one-row unfaded clip. See
+[timeline-window-pages.md §1](timeline-window-pages.md#1-run-membership-on-the-server)
+for how the server and client share the exact same grouping vectors.
 
 The header line counts agent messages as `N agent message(s)` and
 notifications as `N notification(s)`, ranked in that order after tools and

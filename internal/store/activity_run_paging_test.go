@@ -140,7 +140,7 @@ func TestTrimShippedTracksSplitPairsInFoldOrder(t *testing.T) {
 	spec[2], spec[30] = 'c', 'c'
 	ids := seedRunThread(t, s, "t", string(spec))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, 30, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, 30, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -201,7 +201,7 @@ func TestTailPageShipsTheNewestMembersOfAWholeRun(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", "p"+strings.Repeat("t", 50))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, 10, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("tail slice: %v", err)
 	}
@@ -238,7 +238,7 @@ func TestAnchoredPageCentersTheAnchorRun(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", runSpec(50))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, 10, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -278,7 +278,7 @@ func TestCursorPagesResolveACursorOnAnUnshippedRow(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", runSpec(50))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, 10, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[26], 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -298,7 +298,7 @@ func TestCursorPagesResolveACursorOnAnUnshippedRow(t *testing.T) {
 		}
 	}
 
-	older, err := s.ListItemsBeforeCursor(context.Background(), "t", page.OldestCursor, 10, 10, TimelineSelection{}, MembersOnSight)
+	older, err := s.ListItemsBeforeCursor(context.Background(), "t", page.OldestCursor, 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("page before an unshipped cursor: %v", err)
 	}
@@ -309,7 +309,7 @@ func TestCursorPagesResolveACursorOnAnUnshippedRow(t *testing.T) {
 		t.Errorf("older page carries %d runs, want none", len(older.Runs))
 	}
 
-	newer, err := s.ListItemsAfterCursor(context.Background(), "t", page.NewestCursor, 10, 10, TimelineSelection{}, MembersOnSight)
+	newer, err := s.ListItemsAfterCursor(context.Background(), "t", page.NewestCursor, 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("page after an unshipped cursor: %v", err)
 	}
@@ -325,7 +325,7 @@ func TestCursorPagesAdmitWholeUnits(t *testing.T) {
 	ids := seedRunThread(t, s, "t", runSpec(40))
 	tail := TimelineCursor{TurnIndex: 0, ItemIndex: 41, ItemID: ids[41]}
 
-	older, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 5, 10, TimelineSelection{}, MembersOnSight)
+	older, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 5, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("older page: %v", err)
 	}
@@ -339,7 +339,7 @@ func TestCursorPagesAdmitWholeUnits(t *testing.T) {
 	assertPageAccounts(t, s, "t", older, ids[1:41])
 
 	head := TimelineCursor{TurnIndex: 0, ItemIndex: 0, ItemID: ids[0]}
-	newer, err := s.ListItemsAfterCursor(context.Background(), "t", head, 5, 10, TimelineSelection{}, MembersOnSight)
+	newer, err := s.ListItemsAfterCursor(context.Background(), "t", head, 5, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("newer page: %v", err)
 	}
@@ -352,225 +352,153 @@ func TestCursorPagesAdmitWholeUnits(t *testing.T) {
 
 // TestAbandonedBlocksRecordJoinsTheRunItFollows: the abandoned-blocks
 // record groups like any notification. After discarded thinking it joins
-// that run and the retry continues it, under either rule. After discarded
-// prose it stands alone under AbsorbedAfterMember, because the prose
-// already ended the run; under MembersOnSight it is a run of its own
-// (TestAgentMessagesAndNotificationsPageByTheCallersRule, "pkpap").
+// that run and the retry continues it; after discarded prose it is a run of
+// its own (TestAgentMessagesAndNotificationsPageOnSight, "pkpap").
 func TestAbandonedBlocksRecordJoinsTheRunItFollows(t *testing.T) {
-	both := []ActivityRunRule{MembersOnSight, AbsorbedAfterMember}
 	for _, tc := range []struct {
 		spec        string
-		rules       []ActivityRunRule
 		wantMembers int
 	}{
-		{spec: "pknp", rules: both, wantMembers: 2},
-		{spec: "pkakp", rules: both, wantMembers: 3},
-		{spec: "pkpap", rules: []ActivityRunRule{AbsorbedAfterMember}, wantMembers: 1},
+		{spec: "pknp", wantMembers: 2},
+		{spec: "pkakp", wantMembers: 3},
 	} {
-		for _, rule := range tc.rules {
-			s := newTestStore(t)
-			ids := seedRunThread(t, s, "t", tc.spec)
-			tail := TimelineCursor{TurnIndex: 0, ItemIndex: len(ids), ItemID: "after-tail"}
-			page, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 10, 10, TimelineSelection{}, rule)
-			if err != nil {
-				t.Fatalf("%s rule %d: page: %v", tc.spec, rule, err)
-			}
-			stub := onlyRun(t, page)
-			if stub.MemberCount != tc.wantMembers {
-				t.Errorf("%s rule %d: run members = %d, want %d", tc.spec, rule, stub.MemberCount, tc.wantMembers)
-			}
-			if stub.FirstItemID != ids[1] {
-				t.Errorf("%s rule %d: run starts at %s, want the thinking row %s", tc.spec, rule, stub.FirstItemID, ids[1])
-			}
-			if got := pageItemIDs(page); !reflect.DeepEqual(got, ids) {
-				t.Errorf("%s rule %d: shipped %v, want %v", tc.spec, rule, got, ids)
-			}
+		s := newTestStore(t)
+		ids := seedRunThread(t, s, "t", tc.spec)
+		tail := TimelineCursor{TurnIndex: 0, ItemIndex: len(ids), ItemID: "after-tail"}
+		page, err := s.ListItemsBeforeCursor(context.Background(), "t", tail, 10, 10, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("%s: page: %v", tc.spec, err)
+		}
+		stub := onlyRun(t, page)
+		if stub.MemberCount != tc.wantMembers {
+			t.Errorf("%s: run members = %d, want %d", tc.spec, stub.MemberCount, tc.wantMembers)
+		}
+		if stub.FirstItemID != ids[1] {
+			t.Errorf("%s: run starts at %s, want the thinking row %s", tc.spec, stub.FirstItemID, ids[1])
+		}
+		if got := pageItemIDs(page); !reflect.DeepEqual(got, ids) {
+			t.Errorf("%s: shipped %v, want %v", tc.spec, got, ids)
 		}
 	}
 }
 
-// TestAgentMessagesAndNotificationsPageByTheCallersRule: agent messages
-// and notifications group by the rule the caller names, and every
-// classifying read agrees under each: a page read backward from the tail,
-// forward from before the first row, centered on each such row and on the
-// tail, the sync's page, and the members read of every run. Under
-// MembersOnSight either is a member on sight; under AbsorbedAfterMember
-// it joins only the run before it.
-func TestAgentMessagesAndNotificationsPageByTheCallersRule(t *testing.T) {
+// TestAgentMessagesAndNotificationsPageOnSight: agent messages and
+// notifications are run members on sight, and every classifying read agrees:
+// a page read backward from the tail, forward from before the first row,
+// centered on each such row and on the tail, the sync's page, and the
+// members read of every run.
+func TestAgentMessagesAndNotificationsPageOnSight(t *testing.T) {
 	type run struct {
 		first, last string
 		members     int
 	}
-	type want struct {
-		members, absorbed []run
-	}
 	for _, tc := range []struct {
 		spec string
-		want want
+		want []run
 	}{
-		{spec: "pmp", want: want{members: []run{{"m1", "m1", 1}}, absorbed: []run{}}},
-		{spec: "pmtp", want: want{members: []run{{"m1", "t2", 2}}, absorbed: []run{{"t2", "t2", 1}}}},
-		{spec: "umtp", want: want{members: []run{{"m1", "t2", 2}}, absorbed: []run{{"t2", "t2", 1}}}},
-		{spec: "mtp", want: want{members: []run{{"m0", "t1", 2}}, absorbed: []run{{"t1", "t1", 1}}}},
-		{spec: "pm", want: want{members: []run{{"m1", "m1", 1}}, absorbed: []run{}}},
-		{spec: "pmmp", want: want{members: []run{{"m1", "m2", 2}}, absorbed: []run{}}},
-		{spec: "ptumtp", want: want{members: []run{{"t1", "t1", 1}, {"m3", "t4", 2}}, absorbed: []run{{"t1", "t1", 1}, {"t4", "t4", 1}}}},
-		{spec: "ptmtp", want: want{members: []run{{"t1", "t3", 3}}, absorbed: []run{{"t1", "t3", 3}}}},
-		{spec: "ptmmp", want: want{members: []run{{"t1", "m3", 3}}, absorbed: []run{{"t1", "m3", 3}}}},
-		{spec: "pmnp", want: want{members: []run{{"m1", "n2", 2}}, absorbed: []run{}}},
-		{spec: "pmptp", want: want{members: []run{{"m1", "m1", 1}, {"t3", "t3", 1}}, absorbed: []run{{"t3", "t3", 1}}}},
+		{spec: "pmp", want: []run{{"m1", "m1", 1}}},
+		{spec: "pmtp", want: []run{{"m1", "t2", 2}}},
+		{spec: "umtp", want: []run{{"m1", "t2", 2}}},
+		{spec: "mtp", want: []run{{"m0", "t1", 2}}},
+		{spec: "pm", want: []run{{"m1", "m1", 1}}},
+		{spec: "pmmp", want: []run{{"m1", "m2", 2}}},
+		{spec: "ptumtp", want: []run{{"t1", "t1", 1}, {"m3", "t4", 2}}},
+		{spec: "ptmtp", want: []run{{"t1", "t3", 3}}},
+		{spec: "ptmmp", want: []run{{"t1", "m3", 3}}},
+		{spec: "pmnp", want: []run{{"m1", "n2", 2}}},
+		{spec: "pmptp", want: []run{{"m1", "m1", 1}, {"t3", "t3", 1}}},
 		// A notification with prose on both sides, as an idle session's
 		// Monitor event lands: a run of one.
-		{spec: "pnp", want: want{members: []run{{"n1", "n1", 1}}, absorbed: []run{}}},
-		{spec: "pnpnp", want: want{members: []run{{"n1", "n1", 1}, {"n3", "n3", 1}}, absorbed: []run{}}},
-		{spec: "pntp", want: want{members: []run{{"n1", "t2", 2}}, absorbed: []run{{"t2", "t2", 1}}}},
-		{spec: "untp", want: want{members: []run{{"n1", "t2", 2}}, absorbed: []run{{"t2", "t2", 1}}}},
-		{spec: "ntp", want: want{members: []run{{"n0", "t1", 2}}, absorbed: []run{{"t1", "t1", 1}}}},
-		{spec: "pn", want: want{members: []run{{"n1", "n1", 1}}, absorbed: []run{}}},
-		{spec: "pnnp", want: want{members: []run{{"n1", "n2", 2}}, absorbed: []run{}}},
-		{spec: "ptnp", want: want{members: []run{{"t1", "n2", 2}}, absorbed: []run{{"t1", "n2", 2}}}},
-		{spec: "pnmp", want: want{members: []run{{"n1", "m2", 2}}, absorbed: []run{}}},
-		{spec: "pkpap", want: want{members: []run{{"k1", "k1", 1}, {"a3", "a3", 1}}, absorbed: []run{{"k1", "k1", 1}}}},
+		{spec: "pnp", want: []run{{"n1", "n1", 1}}},
+		{spec: "pnpnp", want: []run{{"n1", "n1", 1}, {"n3", "n3", 1}}},
+		{spec: "pntp", want: []run{{"n1", "t2", 2}}},
+		{spec: "untp", want: []run{{"n1", "t2", 2}}},
+		{spec: "ntp", want: []run{{"n0", "t1", 2}}},
+		{spec: "pn", want: []run{{"n1", "n1", 1}}},
+		{spec: "pnnp", want: []run{{"n1", "n2", 2}}},
+		{spec: "ptnp", want: []run{{"t1", "n2", 2}}},
+		{spec: "pnmp", want: []run{{"n1", "m2", 2}}},
+		{spec: "pkpap", want: []run{{"k1", "k1", 1}, {"a3", "a3", 1}}},
 	} {
-		for _, rule := range []ActivityRunRule{MembersOnSight, AbsorbedAfterMember} {
-			wantRuns := tc.want.members
-			if rule == AbsorbedAfterMember {
-				wantRuns = tc.want.absorbed
+		wantRuns := tc.want
+		name := tc.spec
+		s := newTestStore(t)
+		ids := seedRunThread(t, s, "t", tc.spec)
+		runsOf := func(page PagedItems) []run {
+			got := []run{}
+			for _, stub := range page.Runs {
+				got = append(got, run{stub.FirstItemID, stub.LastItemID, stub.MemberCount})
 			}
-			name := fmt.Sprintf("%s rule %d", tc.spec, rule)
-			s := newTestStore(t)
-			ids := seedRunThread(t, s, "t", tc.spec)
-			runsOf := func(page PagedItems) []run {
-				got := []run{}
-				for _, stub := range page.Runs {
-					got = append(got, run{stub.FirstItemID, stub.LastItemID, stub.MemberCount})
-				}
-				return got
+			return got
+		}
+		check := func(read string, page PagedItems) {
+			t.Helper()
+			if got := runsOf(page); !reflect.DeepEqual(got, wantRuns) {
+				t.Errorf("%s: %s runs = %v, want %v", name, read, got, wantRuns)
 			}
-			check := func(read string, page PagedItems) {
-				t.Helper()
-				if got := runsOf(page); !reflect.DeepEqual(got, wantRuns) {
-					t.Errorf("%s: %s runs = %v, want %v", name, read, got, wantRuns)
-				}
+		}
+		ctx := context.Background()
+		tail := TimelineCursor{TurnIndex: 0, ItemIndex: len(ids), ItemID: "after-tail"}
+		older, err := s.ListItemsBeforeCursor(ctx, "t", tail, 50, 10, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("%s: older page: %v", name, err)
+		}
+		check("older page", older)
+		assertPageAccounts(t, s, "t", older, ids)
+
+		head := TimelineCursor{TurnIndex: 0, ItemIndex: -1, ItemID: "before-head"}
+		newer, err := s.ListItemsAfterCursor(ctx, "t", head, 50, 10, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("%s: newer page: %v", name, err)
+		}
+		check("newer page", newer)
+		assertPageAccounts(t, s, "t", newer, ids)
+
+		for _, id := range append([]string{""}, ids...) {
+			if id != "" && id[0] != 'm' && id[0] != 'n' && id[0] != 'a' {
+				continue
 			}
-			ctx := context.Background()
-			tail := TimelineCursor{TurnIndex: 0, ItemIndex: len(ids), ItemID: "after-tail"}
-			older, err := s.ListItemsBeforeCursor(ctx, "t", tail, 50, 10, TimelineSelection{}, rule)
+			around, err := s.ListThreadSliceAround(ctx, "t", id, 50, 10, TimelineSelection{})
 			if err != nil {
-				t.Fatalf("%s: older page: %v", name, err)
+				t.Fatalf("%s: slice around %q: %v", name, id, err)
 			}
-			check("older page", older)
-			assertPageAccounts(t, s, "t", older, ids)
+			check("slice around "+id, around)
+		}
 
-			head := TimelineCursor{TurnIndex: 0, ItemIndex: -1, ItemID: "before-head"}
-			newer, err := s.ListItemsAfterCursor(ctx, "t", head, 50, 10, TimelineSelection{}, rule)
+		synced, err := s.SyncThreadWindow(ctx, "t", "", 50, 10, HistoryStamp{Epoch: -1, Rev: -1}, nil, TimelineSelection{})
+		if err != nil {
+			t.Fatalf("%s: sync: %v", name, err)
+		}
+		if synced.Page == nil {
+			t.Fatalf("%s: sync answered %s with no page", name, synced.Status)
+		}
+		check("sync page", *synced.Page)
+
+		for _, want := range wantRuns {
+			members, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
+				RunFirstItemID: want.first, Direction: ActivityRunMembersBefore,
+			})
 			if err != nil {
-				t.Fatalf("%s: newer page: %v", name, err)
+				t.Fatalf("%s: members of %s: %v", name, want.first, err)
 			}
-			check("newer page", newer)
-			assertPageAccounts(t, s, "t", newer, ids)
-
-			for _, id := range append([]string{""}, ids...) {
-				if id != "" && id[0] != 'm' && id[0] != 'n' && id[0] != 'a' {
-					continue
-				}
-				around, err := s.ListThreadSliceAround(ctx, "t", id, 50, 10, TimelineSelection{}, rule)
-				if err != nil {
-					t.Fatalf("%s: slice around %q: %v", name, id, err)
-				}
-				check("slice around "+id, around)
-			}
-
-			synced, err := s.SyncThreadWindow(ctx, "t", "", 50, 10, HistoryStamp{Epoch: -1, Rev: -1}, nil, TimelineSelection{}, rule)
-			if err != nil {
-				t.Fatalf("%s: sync: %v", name, err)
-			}
-			if synced.Page == nil {
-				t.Fatalf("%s: sync answered %s with no page", name, synced.Status)
-			}
-			check("sync page", *synced.Page)
-
-			for _, want := range wantRuns {
-				members, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
-					RunFirstItemID: want.first, Direction: ActivityRunMembersBefore,
-				}, rule)
-				if err != nil {
-					t.Fatalf("%s: members of %s: %v", name, want.first, err)
-				}
-				if members.Stub.MemberCount != want.members || members.Stub.LastItemID != want.last {
-					t.Errorf("%s: members of %s = %d ending %s, want %d ending %s", name, want.first,
-						members.Stub.MemberCount, members.Stub.LastItemID, want.members, want.last)
-				}
+			if members.Stub.MemberCount != want.members || members.Stub.LastItemID != want.last {
+				t.Errorf("%s: members of %s = %d ending %s, want %d ending %s", name, want.first,
+					members.Stub.MemberCount, members.Stub.LastItemID, want.members, want.last)
 			}
 		}
 	}
 }
 
-// TestActivityRunMembersRefuseARunOfTheOtherRule: a run the other rule
-// found is not this caller's run. A message that opens a run only under
-// MembersOnSight names no run to a caller grouping by
-// AbsorbedAfterMember, and the run a member-rule caller holds from the
-// message is not a span of the absorbed rule's run, so both are refused as
-// stale instead of answered with a stub the caller would fold into a
-// different span.
-func TestActivityRunMembersRefuseARunOfTheOtherRule(t *testing.T) {
+// TestActivityRunMembersRefusesNonLeadingRunID: asking for members starting
+// at a tool row preceded by an agent message is refused as stale, because
+// the run starts at the agent message.
+func TestActivityRunMembersRefusesNonLeadingRunID(t *testing.T) {
 	s := newTestStore(t)
 	seedRunThread(t, s, "t", "pmtp")
-	ctx := context.Background()
-	if _, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
-		RunFirstItemID: "m1", Direction: ActivityRunMembersBefore,
-	}, AbsorbedAfterMember); !errors.Is(err, ErrActivityRunStale) {
-		t.Fatalf("absorbed members of the message's run: err = %v, want ErrActivityRunStale", err)
-	}
-	if _, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
-		RunFirstItemID: "t2", LoadedFirstItemID: "m1", LoadedLastItemID: "t2", Direction: ActivityRunMembersBefore,
-	}, AbsorbedAfterMember); !errors.Is(err, ErrActivityRunStale) {
-		t.Fatalf("absorbed members over a member-rule span: err = %v, want ErrActivityRunStale", err)
-	}
-	if _, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
+	if _, err := s.ListActivityRunMembers(context.Background(), "t", ActivityRunMembersRequest{
 		RunFirstItemID: "t2", Direction: ActivityRunMembersBefore,
-	}, MembersOnSight); !errors.Is(err, ErrActivityRunStale) {
-		t.Fatalf("member-rule members of the absorbed rule's run: err = %v, want ErrActivityRunStale", err)
-	}
-}
-
-// TestClassifyingReadsRefuseNoRule: the rule has no default. Every read
-// that classifies refuses the zero rule rather than picking one.
-func TestClassifyingReadsRefuseNoRule(t *testing.T) {
-	s := newTestStore(t)
-	seedRunThread(t, s, "t", "pmtp")
-	ctx := context.Background()
-	var none ActivityRunRule
-	cursor := TimelineCursor{TurnIndex: 0, ItemIndex: 1, ItemID: "m1"}
-	reads := map[string]func() error{
-		"slice around": func() error {
-			_, err := s.ListThreadSliceAround(ctx, "t", "", 50, 10, TimelineSelection{}, none)
-			return err
-		},
-		"before cursor": func() error {
-			_, err := s.ListItemsBeforeCursor(ctx, "t", cursor, 50, 10, TimelineSelection{}, none)
-			return err
-		},
-		"after cursor": func() error {
-			_, err := s.ListItemsAfterCursor(ctx, "t", cursor, 50, 10, TimelineSelection{}, none)
-			return err
-		},
-		"sync": func() error {
-			_, err := s.SyncThreadWindow(ctx, "t", "", 50, 10, HistoryStamp{Epoch: -1, Rev: -1}, nil, TimelineSelection{}, none)
-			return err
-		},
-		"members": func() error {
-			// t2 starts a run under every reading, so only the rule check refuses it.
-			_, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{
-				RunFirstItemID: "t2", Direction: ActivityRunMembersBefore,
-			}, none)
-			return err
-		},
-	}
-	for name, read := range reads {
-		if err := read(); err == nil {
-			t.Errorf("%s with no rule: want an error", name)
-		}
+	}); !errors.Is(err, ErrActivityRunStale) {
+		t.Fatalf("members starting at non-leading row t2: err = %v, want ErrActivityRunStale", err)
 	}
 }
 
@@ -583,7 +511,7 @@ func TestForwardPageKeepsAGrownRunWhole(t *testing.T) {
 	ids := seedRunThread(t, s, "t", "p"+strings.Repeat("t", 20))
 	cursor := TimelineCursor{TurnIndex: 0, ItemIndex: 10, ItemID: ids[10]}
 
-	page, err := s.ListItemsAfterCursor(context.Background(), "t", cursor, 50, 10, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListItemsAfterCursor(context.Background(), "t", cursor, 50, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("forward page: %v", err)
 	}
@@ -608,7 +536,7 @@ func TestTrimShippedFoldsDroppedRowsIntoTheStub(t *testing.T) {
 	// The anchor unit spends the at-or-before budget on its own 20
 	// centered members, so the page is t5..t24 plus the prose row after
 	// the run, over a range of the whole run plus that row.
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 40, 20, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 40, 20, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -673,7 +601,7 @@ func TestTrimShippedDropsARunThatLosesItsWholeSpan(t *testing.T) {
 	s := newTestStore(t)
 	ids := seedRunThread(t, s, "t", "ttppp")
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, 10, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", "", 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("tail slice: %v", err)
 	}
@@ -751,7 +679,7 @@ func TestImportedRowsClassifyThroughTheirOwnArm(t *testing.T) {
 	}
 
 	const runWindow = 10
-	page, err := s.ListThreadSliceAround(context.Background(), "imp", "", 200, runWindow, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "imp", "", 200, runWindow, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("window: %v", err)
 	}
@@ -779,7 +707,7 @@ func TestImportedRowsClassifyThroughTheirOwnArm(t *testing.T) {
 	if err := s.UpdatePayloadMeta("imp", "pay-edit", `{"inlineDiff":{"totalFiles":7}}`); err != nil {
 		t.Fatalf("overlay the imported payload: %v", err)
 	}
-	page, err = s.ListThreadSliceAround(context.Background(), "imp", "", 200, runWindow, TimelineSelection{}, MembersOnSight)
+	page, err = s.ListThreadSliceAround(context.Background(), "imp", "", 200, runWindow, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("window after the overlay: %v", err)
 	}
@@ -818,7 +746,7 @@ func TestTrimShippedKeepsTheNewestRunningRowPerSide(t *testing.T) {
 	}
 	ids := seedRunThread(t, s, "t", string(spec))
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, 30, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", ids[15], 60, 30, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("anchored slice: %v", err)
 	}
@@ -872,7 +800,7 @@ func TestAnchoredPageCentersOnTheRowAChildAnchorRendersInside(t *testing.T) {
 		t.Fatalf("insert child: %v", err)
 	}
 
-	page, err := s.ListThreadSliceAround(context.Background(), "t", child.ID, 10, 10, TimelineSelection{}, MembersOnSight)
+	page, err := s.ListThreadSliceAround(context.Background(), "t", child.ID, 10, 10, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("slice around child: %v", err)
 	}

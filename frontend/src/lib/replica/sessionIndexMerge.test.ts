@@ -24,7 +24,6 @@ import {
   type ReplicaIndexEntry,
 } from './idb';
 import type { Item } from '../types/models';
-import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 
 installFakeIndexedDB();
 
@@ -102,7 +101,7 @@ function body(overrides: Partial<ReplicaBody> = {}): ReplicaBody {
     newestCursor: null,
     hasMoreOlder: false,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+    latestSettledTurn: null,
     runs: [],
     ...overrides,
   };

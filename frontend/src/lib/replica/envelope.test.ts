@@ -11,7 +11,6 @@ import {
   type ReplicaBody,
 } from './envelope';
 import type { Item } from '../types/models';
-import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 
 function item(overrides: Partial<Item> = {}): Item {
   return {
@@ -40,7 +39,7 @@ function body(overrides: Partial<ReplicaBody> = {}): ReplicaBody {
     newestCursor: { turnIndex: 0, itemIndex: 0, itemId: 'i-1' },
     hasMoreOlder: true,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+    latestSettledTurn: null,
     runs: [],
     ...overrides,
   };
@@ -115,15 +114,6 @@ describe('replica envelope', () => {
     const legacy = normalizeBody(body()) as unknown as { runs?: unknown };
     delete legacy.runs;
     expect(readEnvelope({ v: 1, cipher: 'none', body: legacy })).toBeNull();
-  });
-
-  it('keeps the activity-run rule and drops a body that names none', () => {
-    expect(readEnvelope(wrapEnvelope(normalizeBody(body({ activityRunRule: MEMBERS_ON_SIGHT_RULE }))))?.activityRunRule)
-      .toBe(MEMBERS_ON_SIGHT_RULE);
-    const unnamed = normalizeBody(body()) as unknown as { activityRunRule?: unknown };
-    delete unnamed.activityRunRule;
-    expect(readEnvelope({ v: 1, cipher: 'none', body: unnamed })).toBeNull();
-    expect(readEnvelope({ v: 1, cipher: 'none', body: { ...unnamed, activityRunRule: 'other' } })).toBeNull();
   });
 
   it('drops a body with a malformed stub', () => {

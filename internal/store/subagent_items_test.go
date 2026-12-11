@@ -107,7 +107,7 @@ func TestNestedSubagentRowsStayOutOfWindows(t *testing.T) {
 
 	// Windows carry only top-level rows; the anchor's collapsed card
 	// aggregates stand in for the unloaded subtree.
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestSubagentAggregateExcludesPlanUpdateChildren(t *testing.T) {
 	}
 	seedChildItem(t, s, "t", "c-real", 0, 2, "anchor", "real work", "completed")
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -179,7 +179,7 @@ func TestDecorateSubagentAnchors_PreviewIsTheNewestToolSummary(t *testing.T) {
 	seedToolChildItem(t, s, "t", "b-done", 1, 1, "anchor-b", "did the thing", "completed")
 	seedToolChildItem(t, s, "t", "b-run-empty", 1, 2, "anchor-b", "", "running")
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -246,7 +246,7 @@ func TestDecorateSubagentAnchors_StaleStoredSummaryKeyDropped(t *testing.T) {
 	}
 	seedChildItem(t, s, "t", "c-blank", 0, 1, "anchor", "", "running")
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -290,7 +290,7 @@ func TestDecorateSubagentAnchors_LeavesChildlessRowsUntouched(t *testing.T) {
 	seedItem(t, s, "t", "text-row", 1, 0, "")
 	seedItem(t, s, "t", "text-child", 1, 1, "text-row")
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestSubagentReadsResolveAResumeCarrierToItsTranscriptRoot(t *testing.T) {
 		t.Fatalf("seed carrier: %v", err)
 	}
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -526,7 +526,7 @@ func TestSubagentAnchorsAreDecoratedPerResumeRound(t *testing.T) {
 		t.Fatalf("seed plain tool call: %v", err)
 	}
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -632,7 +632,7 @@ func TestSubagentLaunchWithoutRoundsIsUnchanged(t *testing.T) {
 		t.Fatalf("seed plain tool call: %v", err)
 	}
 
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -826,7 +826,7 @@ func TestDecorateSubagentAnchors_CompletionSiblingCarriesTheLaunchAggregate(t *t
 	seedCompletionSibling(t, s, "t", "complete:bg-agent", "bg-agent", 3, 3000)
 
 	// Both rows in one window.
-	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err := s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}
@@ -874,7 +874,7 @@ func TestDecorateSubagentAnchors_CompletionSiblingCarriesTheLaunchAggregate(t *t
 	// left untouched, as its launch would be.
 	seedLaunchWithMeta(t, s, "t", "bg-bash", 4, `{}`)
 	seedCompletionSibling(t, s, "t", "complete:bg-bash", "bg-bash", 5, 5000)
-	paged, err = s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+	paged, err = s.ListThreadSliceAround(context.Background(), "t", "", 200, testRunWindowRows, TimelineSelection{})
 	if err != nil {
 		t.Fatalf("list slice: %v", err)
 	}

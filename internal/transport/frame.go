@@ -112,11 +112,9 @@ const CapabilityPRSuggestionsReactions = "pr-suggestions-reactions.v1"
 // client reading a backend without it offers no tags.
 const CapabilityGitTags = "git-tags.v1"
 
-// CapabilityRunMembersOnSight names agent messages and notifications as
-// activity-run members on sight: a page, members or sync request whose
-// shape sets membersOnSight groups them so, and one that does not groups
-// them by the v0.0.19 absorbed rule. A client reading a backend without it
-// groups both by the absorbed rule and does not set the field.
+// CapabilityRunMembersOnSight is retained in serverCapabilities for stale
+// v0.0.22 browser tabs so they apply the current on-sight grouping rule until
+// they reload onto v0.1.0.
 const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 
 // CapabilityGapOmitsData guarantees that standalone gap markers omit the JSON
@@ -187,9 +185,7 @@ const CapabilityFilePreview = "preview.files.v1"
 // and never from the caller.
 //
 // A nil hook means the same thing false does: no browser tools here.
-//
-// omit is test isolation only (Config.OmitRunMembersOnSight).
-func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, omit []string) []string {
+func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool) []string {
 	var capabilities []string
 	if browserAvailable != nil && browserAvailable() {
 		if transfers {
@@ -205,12 +201,7 @@ func advertisedCapabilities(browserAvailable func() bool, transfers, filePreview
 	if filePreviews {
 		capabilities = append(slices.Clone(capabilities), CapabilityFilePreview)
 	}
-	if len(omit) == 0 {
-		return capabilities
-	}
-	return slices.DeleteFunc(slices.Clone(capabilities), func(name string) bool {
-		return slices.Contains(omit, name)
-	})
+	return capabilities
 }
 
 // CapabilityBrowser says this backend can drive a web browser for an

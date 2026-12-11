@@ -13,12 +13,10 @@
 // every length regardless, because the rail is a collapse control on all
 // runs and the node is where collapse state lives.
 //
-// Membership is rail participation (`timelineRail.ts`) and, under the
-// thread's rule, agent messages and notifications
-// (`isActivityRunMemberRow`), read against the CURRENT item so a
-// late-arriving payloadKind is honored, plus the rows an open run absorbs
-// (`isAbsorbedRow`). Prose, the person's messages, errors, and every other
-// kind break runs.
+// Membership is rail participation (`timelineRail.ts`), agent messages,
+// and notifications (`isActivityRunMemberRow`), read against the CURRENT
+// item so a late-arriving payloadKind is honored. Prose, the person's
+// messages, errors, and every other kind break runs.
 //
 // That read needs no reactivity gate of its own: rail participation and
 // whether a user row is an agent's are part of `itemTimelineStructureKey`, so
@@ -39,7 +37,7 @@ import {
 import { completionEndsLaunch } from './parkedStop';
 import { isPotentialSubagentLaunch } from './subagentLaunch';
 import { timelineNodeHasRail } from './timelineRail';
-import { isActivityRunAbsorbedRow, isActivityRunMemberRow, type ActivityRunRule } from './activityRunSpans';
+import { isActivityRunMemberRow } from './activityRunSpans';
 
 /** What the registry resolves for one run, per projection pass. */
 export interface ActivityRunResolution {
@@ -108,8 +106,6 @@ export function activityRunSummaryFieldsChanged(previous: Item, next: Item): boo
  * so entries no longer present can be swept.
  */
 export interface ActivityRunIdentity {
-  /** Membership supplied by a history page, including leading absorbed rows. */
-  isLoadedMember(itemId: string): boolean;
   beginPass(): void;
   /**
    * Resolve a run's identity and its registry-owned render state in one
@@ -197,12 +193,6 @@ export interface GroupActivityRunsOptions {
    * live nor the one the reader is watching, so no run in it is stamped.
    */
   windowReachesTail: boolean;
-  /**
-   * How agent messages and notifications group: the rule of the backend
-   * that owns the thread (`threadActivityRunRule`), so the runs this pass
-   * builds are the runs that backend's stubs describe.
-   */
-  rule: ActivityRunRule;
 }
 
 function currentLeafItem(node: TimelineNode, getItem: (id: string) => Item | undefined): Item | null {
@@ -216,37 +206,10 @@ function isRunMember(node: TimelineNode, options: GroupActivityRunsOptions): boo
   if (node.kind === 'activity_run') return false;
   const item = currentLeafItem(node, options.getItem);
   // A group container sits on the rail; a leaf is a member by its row
-  // (`isActivityRunMemberRow`: a rail row, or an agent message or a
-  // notification under the member rule).
+  // (`isActivityRunMemberRow`: a rail row, an agent message, or a
+  // notification).
   if (item === null) return timelineNodeHasRail(node, null);
-  if (isActivityRunMemberRow(item, options.rule)) return true;
-  // A leading absorbed row whose member predecessor a history page did not
-  // ship: the page says it belongs to the run.
-  return options.identity.isLoadedMember(item.id) && isActivityRunAbsorbedRow(item, options.rule);
-}
-
-/**
- * A row an open run ABSORBS (`isActivityRunAbsorbedRow`): it joins the run
- * when a member precedes it, and stays standalone otherwise. That is an
- * agent message or a notification under `ABSORBED_AFTER_MEMBER_RULE`,
- * the rule of a backend without the member capability. Under
- * `MEMBERS_ON_SIGHT_RULE` both are members and nothing is absorbed.
- *
- * Under either rule a notification that lands at the write head mid-turn
- * (a Monitor event, a background launch;
- * `internal/triage/tool_lifecycle.go` `backgroundCompletionTurnIndex`)
- * stays inside the live run, which keeps the run's identity, controller,
- * and scroll state.
- *
- * Absorption is one-directional and stable: a TRAILING absorbed row
- * (nothing after it yet, the live-tail case) stays absorbed even once
- * prose settles the run, so membership never churns when the next node
- * arrives. The store applies the same rule (`isAbsorbed`,
- * internal/store/activity_runs.go).
- */
-function isAbsorbedRow(node: TimelineNode, options: GroupActivityRunsOptions): boolean {
-  const item = currentLeafItem(node, options.getItem);
-  return item !== null && isActivityRunAbsorbedRow(item, options.rule);
+  return isActivityRunMemberRow(item);
 }
 
 /** Every positional identity item one run row represents. */
@@ -609,10 +572,7 @@ export function groupActivityRuns(
       continue;
     }
     let j = i + 1;
-    while (
-      j < nodes.length
-      && (isRunMember(nodes[j], options) || isAbsorbedRow(nodes[j], options))
-    ) j += 1;
+    while (j < nodes.length && isRunMember(nodes[j], options)) j += 1;
     // Checked against the slice bounds BEFORE slicing, so a hit allocates
     // only the fresh run node.
     const cached = runBuildByFirstChild.get(nodes[i]);
@@ -638,9 +598,7 @@ export function groupActivityRuns(
   // is the tail, and it is not loaded.
   const tail = out[out.length - 1];
   if (tail?.kind === 'activity_run' && options.windowReachesTail) {
-    // An absorbable row behind the gate joins this very run when revealed,
-    // same as withheld activity: it must not read as closing prose.
-    tail.live = options.withheld.every((node) => isRunMember(node, options) || isAbsorbedRow(node, options));
+    tail.live = options.withheld.every((node) => isRunMember(node, options));
     // Tail-ness is the wider, reader-facing fact: this run is the newest
     // node ON SCREEN, whatever the wire holds behind the gate. It is what
     // collapse resolution keys on, and what the row's scroll controller

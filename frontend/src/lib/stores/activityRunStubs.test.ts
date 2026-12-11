@@ -26,7 +26,6 @@ import { groupActivityRunSpans } from '../utils/activityRunSpans';
 import { makeItem } from '../../test/helpers/chat';
 import type { Item } from '../types/models';
 import type { ActivityRunStub } from '../../../bindings/agent-overflow/internal/store/models';
-import { MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 
 function row(id: string, index: number, overrides: Partial<Item> = {}): Item {
   return makeItem({
@@ -41,7 +40,7 @@ function row(id: string, index: number, overrides: Partial<Item> = {}): Item {
 }
 
 function span(items: Item[]) {
-  return groupActivityRunSpans(items, MEMBERS_ON_SIGHT_RULE)[0];
+  return groupActivityRunSpans(items)[0];
 }
 
 function stub(overrides: Partial<ActivityRunStub> = {}): ActivityRunStub {

@@ -36,10 +36,8 @@ const (
 	HarnessRealBrowser = "AO_HARNESS_REAL_BROWSER"
 
 	// HarnessOlderComputer makes an isolated boot answer as a computer on
-	// v0.0.19: an App method added since answers method_not_found,
-	// ArchiveThread and DeleteThread answer a success with null, its hello
-	// omits activity-runs.members-on-sight.v1, and it groups agent messages
-	// and notifications by the absorbed rule whatever a request asks. Test
+	// v0.0.19: an App method added since answers method_not_found and
+	// ArchiveThread and DeleteThread answer a success with null. Test
 	// isolation only: honored solely by a harness boot.
 	HarnessOlderComputer = "AO_HARNESS_OLDER_COMPUTER"
 

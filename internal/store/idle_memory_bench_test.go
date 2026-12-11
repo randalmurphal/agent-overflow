@@ -15,7 +15,7 @@ func runReadFanOut(tb testing.TB, s *Store, threadID, itemID string) time.Durati
 	tb.Helper()
 	reads := []func() error{
 		func() error {
-			_, err := s.SyncThreadWindow(context.Background(), threadID, "", 100, testRunWindowRows, HistoryStamp{}, nil, TimelineSelection{}, MembersOnSight)
+			_, err := s.SyncThreadWindow(context.Background(), threadID, "", 100, testRunWindowRows, HistoryStamp{}, nil, TimelineSelection{})
 			return err
 		},
 		func() error { _, err := s.ListThreads(); return err },

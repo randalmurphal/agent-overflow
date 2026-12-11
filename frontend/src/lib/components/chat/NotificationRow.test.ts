@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { applySettingsSnapshot } from '../../stores/settings.svelte';
 import { makeSettings } from '../../../test/helpers/settings';
 import { fireEvent, render } from '@testing-library/svelte';
@@ -9,8 +9,7 @@ import NotificationRow from './NotificationRow.svelte';
 import '../issues/TimeDraftCard.svelte';
 import MessageTimeline from './MessageTimeline.svelte';
 import type { Item } from '../../types/models';
-import { buildPane, installRunMembersOnSightCapability, makeItem, makeThread } from '../../../test/helpers/chat';
-import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
+import { buildPane, makeItem, makeThread } from '../../../test/helpers/chat';
 
 function makeNotification(meta: Record<string, unknown>, summary: string): Item {
   return {
@@ -298,13 +297,6 @@ describe('<NotificationRow> time draft', () => {
 // renders inside the run's clip and folds with it wherever it lands; alone,
 // the collapsed run's header shows its line.
 describe('<NotificationRow> inside an activity run', () => {
-  beforeEach(() => {
-    installRunMembersOnSightCapability();
-  });
-  afterEach(() => {
-    __setTransportHelloForTest(null);
-  });
-
   const WAKE_LINE = 'Monitor event: "Playwright shard results"';
 
   /** A reply, then a Monitor event that wakes the idle session, then the woken turn's reply. */
@@ -404,15 +396,5 @@ describe('<NotificationRow> inside an activity run', () => {
     expect(counts.querySelector('[data-tool-term="notification"]')?.className).toContain('text-warning');
     expect(counts.querySelector('[data-tool-term="Bash"]')?.className).not.toContain('text-warning');
     expect(view.getByTestId('activity-run-header').getAttribute('aria-label')).toBe('Expand 2 activity rows, with a warning');
-  });
-
-  it('stands alone after prose on a backend without the member capability', async () => {
-    __setTransportHelloForTest(null);
-    const pane = await buildPane(makeThread(), idleWake());
-    const view = render(MessageTimeline, { props: { pane } });
-
-    const row = await vi.waitFor(() => view.getByTestId('notification-row'));
-    expect(row.textContent).toContain(WAKE_LINE);
-    expect(view.queryByTestId('activity-run')).toBeNull();
   });
 });

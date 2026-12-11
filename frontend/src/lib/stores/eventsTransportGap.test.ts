@@ -54,7 +54,6 @@ import { onBackendRecovery } from './transportRecovery';
 import { backendById, getPinnedBackend } from '../transport/backends';
 import { forgetThread, noteThread } from '../transport/entityIndex';
 import { manifestBackendDescriptors } from '../transport/manifestBackends';
-import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 import {
   computerTransfers,
 } from './conversationTransfers.svelte';
@@ -167,7 +166,7 @@ function snapshot(threadId: string, stamp: ThreadHistoryStamp): ThreadItemSnapsh
     newestLoadedTurnIndex: 0,
     hasMoreHistory: false,
     hasMoreNewer: false,
-    latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+    latestSettledTurn: null,
     historyStamp: stamp,
   };
 }

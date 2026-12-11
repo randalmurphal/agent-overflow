@@ -548,16 +548,11 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		// receiver are exactly the boots whose /bootstrap.json says
 		// harness, so the SPA's bridge can never load against a wire that
 		// has no harness methods on it.
-		Harness:    opts.HarnessReceiver != nil,
-		PageMarker: opts.HarnessPageMarker,
-		// Test isolation: when standing in for an older build, omit the
-		// members-on-sight capability so App groups by the absorbed rule
-		// (app.IsolationConfig.OmitRunMembersOnSight). Gated on the harness
-		// receiver so an ordinary boot cannot be talked out of a capability.
-		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		WatermarkInterval:     opts.HarnessTiming.Watermark,
-		FrontendTiming:        opts.HarnessTiming.Frontend,
-		ProtocolVersion:       harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessProtocolVersion),
+		Harness:           opts.HarnessReceiver != nil,
+		PageMarker:        opts.HarnessPageMarker,
+		WatermarkInterval: opts.HarnessTiming.Watermark,
+		FrontendTiming:    opts.HarnessTiming.Frontend,
+		ProtocolVersion:   harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessProtocolVersion),
 		// Late-bound for the same reason: the store opens during
 		// ServiceStartup, after this config is built. The transport only
 		// ever sees two strings.

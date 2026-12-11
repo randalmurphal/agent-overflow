@@ -105,15 +105,15 @@ func TestForkReadsKeepTheirShapeAtEveryDepth(t *testing.T) {
 			run  func() error
 		}{
 			{"window", func() error {
-				_, err := s.ListThreadSliceAround(ctx, threadID, "", 100, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+				_, err := s.ListThreadSliceAround(ctx, threadID, "", 100, testRunWindowRows, TimelineSelection{})
 				return err
 			}},
 			{"sync", func() error {
-				_, err := s.SyncThreadWindow(ctx, threadID, "", 100, testRunWindowRows, HistoryStamp{}, nil, TimelineSelection{}, MembersOnSight)
+				_, err := s.SyncThreadWindow(ctx, threadID, "", 100, testRunWindowRows, HistoryStamp{}, nil, TimelineSelection{})
 				return err
 			}},
 			{"agent scope", func() error {
-				_, err := s.ListThreadSliceAround(ctx, threadID, "", 100, testRunWindowRows, TimelineSelection{ScopeRootID: "A"}, MembersOnSight)
+				_, err := s.ListThreadSliceAround(ctx, threadID, "", 100, testRunWindowRows, TimelineSelection{ScopeRootID: "A"})
 				return err
 			}},
 			{"search", func() error {

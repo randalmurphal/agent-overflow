@@ -9,7 +9,6 @@ import {
 } from '../stores/threadActivityRuns.svelte';
 import type { Item } from '../types/models';
 import { makeItem } from '../../test/helpers/chat';
-import { MEMBERS_ON_SIGHT_RULE } from './activityRunSpans';
 
 // The activity run's window anchor rests on an unwritten cross-file contract:
 //
@@ -136,7 +135,6 @@ function capturingIdentity(): {
   rows(): readonly (readonly string[])[];
 } {
   const real = createThreadActivityRuns({
-    activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
     openLive: () => true,
     windowRows: () => 30,
     windowVerified: () => true,
@@ -166,7 +164,6 @@ function capturingIdentity(): {
 function projectRun(nodes: TimelineNode[], registry: ThreadActivityRuns): ActivityRunNode {
   const grouped = groupActivityRuns(nodes, {
     identity: registry,
-    rule: MEMBERS_ON_SIGHT_RULE,
     getItem: () => undefined,
     withheld: [],
     windowReachesTail: true,

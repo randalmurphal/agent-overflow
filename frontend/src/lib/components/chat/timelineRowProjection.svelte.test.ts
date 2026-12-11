@@ -19,7 +19,6 @@ import { flushSync, tick } from 'svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import {
-  installRunMembersOnSightCapability,
   installTimelineScopeCapability,
   buildPane,
   installPaneMocks,
@@ -309,7 +308,6 @@ it('shows a dispatched agent message at once and keeps its entry until the echo'
   const agent = makeItem({ id: 'user:0:flush:wake', kind: 'user_text', role: 'user', itemIndex: 1,
     meta: '{"pendingFlush":true,"origin":"agent-thread","originThread":{"threadId":"t-w","kind":"wake"}}' });
   const person = makeItem({ id: 'user:0:flush:mine', kind: 'user_text', role: 'user', itemIndex: 2, meta: '{"pendingFlush":true}' });
-  installRunMembersOnSightCapability();
   const pane = await buildPane(undefined, [agent, person]);
   markItemsFlushed(pane.threadId!, [
     { queueItemId: 'q-wake', userItemId: agent.id, message: agent.summary, agentMessage: true },
@@ -338,7 +336,6 @@ it('shows a dispatched agent message at once and keeps its entry until the echo'
 // one with prose on both sides is a run the pane renders no row of.
 it('renders no run for a notification the bell filter hides', async () => {
   const task = JSON.stringify({ task_id: 'T1' });
-  installRunMembersOnSightCapability();
   const pane = await buildPane(undefined, [
     makeItem({ id: 'bash', itemIndex: 1, kind: 'tool_call', toolName: 'Bash', status: 'completed', meta: task }),
     makeItem({ id: 'p1', itemIndex: 2, kind: 'assistant_text', summary: 'meanwhile' }),
@@ -360,7 +357,6 @@ it('renders no run for a notification the bell filter hides', async () => {
 // the bell shows later, its run takes the default like any settled run.
 it('does not open a run for a hidden live bell that renders later', async () => {
   const task = JSON.stringify({ task_id: 'T1' });
-  installRunMembersOnSightCapability();
   const pane = await buildPane(undefined, [makeItem({ id: 'p0', itemIndex: 0, kind: 'assistant_text', summary: 'start' })]);
   const threadId = pane.threadId!;
   const bell = makeItem({ id: 'bell', threadId, itemIndex: 3, kind: 'notification', role: 'system', toolName: 'Bash', meta: task });
@@ -427,7 +423,7 @@ it('forms a detached completion card before expanding or loading the old launch'
   }
 });
 
-it('reclassifies a leading notification from the authoritative run window without an item change', async () => {
+it('updates a run node from the authoritative run stub without an item change', async () => {
   const pane = await buildPane(undefined, [
     makeItem({ id: 'report', kind: 'notification', itemIndex: 50, summary: 'Agent report' }),
     makeItem({ id: 'bash', kind: 'tool_call', toolName: 'Bash', itemIndex: 51 }),
@@ -435,15 +431,16 @@ it('reclassifies a leading notification from the authoritative run window withou
   ]);
   const projection = mountProjection(pane);
   try {
-    pane.activityRuns.syncRunSpans(pane.items, { rule: pane.activityRuns.activityRunRule(), stubs: [new ActivityRunStub({
+    pane.activityRuns.syncRunSpans(pane.items, [new ActivityRunStub({
       firstItemId: 'earlier', firstTurnIndex: 0, firstItemIndex: 0,
       lastItemId: 'bash', lastTurnIndex: 0, lastItemIndex: 51,
       loadedFirstItemId: 'report', loadedLastItemId: 'bash', memberCount: 52,
       unshippedBefore: 50, unshippedAfter: 0, unshippedDigest: '0000000000000000',
-    })] });
+    })]);
     await tick();
     expect(projection.nodes.map(node => node.kind)).toEqual(['activity_run', 'leaf']);
     const run = projection.nodes[0];
+    expect(run.kind === 'activity_run' && run.unshippedBefore === 50).toBe(true);
     expect(run.kind === 'activity_run' && run.children.some(node => node.kind === 'leaf' && node.item.id === 'report')).toBe(true);
   } finally {
     projection.dispose();

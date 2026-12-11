@@ -453,13 +453,6 @@ type Config struct {
 	// ordinary boots, which do not expose the harness bridge.
 	PageMarker string
 
-	// OmitRunMembersOnSight leaves CapabilityRunMembersOnSight
-	// out of the hello frame, so this backend stands in for a build that
-	// predates it. Test isolation only: internal/boot sets it on a harness boot
-	// standing in for v0.0.19 (diagenv.HarnessOlderComputer), whose App
-	// also groups by the absorbed rule (app.IsolationConfig).
-	OmitRunMembersOnSight bool
-
 	// CrossOriginIsolate makes every asset response carry
 	// cross-origin isolation headers (COOP/COEP/CORP) so the SPA runs
 	// crossOriginIsolated and measureUserAgentSpecificMemory works.
@@ -2703,7 +2696,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			// Resolved per accept, not at boot: the browser Manager picks
 			// its engine during the App's startup, which runs after this
 			// Config is built.
-			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews, s.cfg.omittedCapabilities()),
+			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews),
 			BackendID:    backendID,
 			LaunchID:     s.launchID,
 			BackendName:  backendName,
@@ -2749,13 +2742,4 @@ func (s *Server) computerRoutes(backendID string) []computerroute.Route {
 		return nil
 	}
 	return computerroute.Merge(nil, s.cfg.ComputerRoutes())
-}
-
-// omittedCapabilities are the capabilities a harness boot standing in for an
-// older build leaves out of its hello frame.
-func (c Config) omittedCapabilities() []string {
-	if c.OmitRunMembersOnSight {
-		return []string{CapabilityRunMembersOnSight}
-	}
-	return nil
 }

@@ -64,9 +64,8 @@ export function installComputerHydration(): () => void {
   function hydrate(backend: BackendKey): void {
     mirrorFrontendPreferences(backend);
     resyncDraftsForBackend(backend);
-    // The scoped timelines this computer owns (agent panes, agent cards),
-    // as the panes below: a changed hello can change the activity-run rule
-    // their windows were read under (activityRunRule.ts).
+    // Refresh scoped timelines owned by this computer (agent panes, agent cards)
+    // alongside the main panes below when its connection comes back.
     if (hasScope('threads:read', backend)) refreshTimelineSurfaces({ backend });
     for (const pane of iterPanes()) {
       const threadId = pane.threadId;

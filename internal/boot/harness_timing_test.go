@@ -141,7 +141,6 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`HarnessTiming:\s+timing,`,
 			`HarnessNonActivity:\s+harnessrpc\.NonActivityMethods\(\),`,
 			`config := opts\.Timing\.Isolation`,
-			`config\.OmitRunMembersOnSight = opts\.OlderComputer`,
 			`isolation\.OlderComputer = envTruthy\(diagenv\.Value\(diagenv\.HarnessOlderComputer\)\)`,
 			`HarnessOlderComputer:\s+isolation\.OlderComputer,`,
 		},
@@ -154,7 +153,6 @@ func TestHarnessTimingOnlyInHarnessBoot(t *testing.T) {
 			`bootAttachedBackends\(opts\.HarnessTiming\.PairingProbe\)`,
 			`manager\.SetActivationProbe\(activationProbe\)`,
 			`if opts\.HarnessOlderComputer \{\s+appOptions\.Skip, appOptions\.Reshape = olderComputerSurface\(\)`,
-			`OmitRunMembersOnSight:\s+opts\.HarnessReceiver != nil && opts\.HarnessOlderComputer,`,
 			`NonActivity:\s+opts\.HarnessNonActivity,`,
 		},
 	} {

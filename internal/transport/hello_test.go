@@ -139,21 +139,6 @@ func TestServer_HelloIsTheFirstFrameOnEveryConnection(t *testing.T) {
 	}
 }
 
-// Config.OmitRunMembersOnSight reaches the hello a connection reads:
-// a backend standing in for an older build does not advertise the rule.
-func TestServer_HelloOmitsRunMembersOnSightWhenConfigured(t *testing.T) {
-	for _, omit := range []bool{false, true} {
-		f := newServerFixtureWith(t, func(cfg *Config) { cfg.OmitRunMembersOnSight = omit })
-		var hello helloFrame
-		if err := json.Unmarshal(readFirstFrame(t, f.dial(t)), &hello); err != nil {
-			t.Fatalf("decode hello: %v", err)
-		}
-		if got := slices.Contains(hello.Capabilities, CapabilityRunMembersOnSight); got == omit {
-			t.Fatalf("omit=%v: hello advertises %s = %v", omit, CapabilityRunMembersOnSight, got)
-		}
-	}
-}
-
 // A successful reconnect can reuse bootstrap indefinitely. The first frame
 // must therefore identify the live process's sequence space itself, including
 // when a restarted backend's new sequence numbers overlap the old ones.
@@ -224,8 +209,8 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 	assertCapabilities(t, serverCapabilities, want)
 	assertCapabilities(t, serverCapabilitiesWithBrowser, append(append([]string{}, want...), "browser"))
 	for _, browser := range []bool{false, true} {
-		base := advertisedCapabilities(func() bool { return browser }, false, false, nil)
-		withTransfers := advertisedCapabilities(func() bool { return browser }, true, false, nil)
+		base := advertisedCapabilities(func() bool { return browser }, false, false)
+		withTransfers := advertisedCapabilities(func() bool { return browser }, true, false)
 		assertCapabilities(t, withTransfers, append(slices.Clone(base), "conversation.transfer.v1", "draft.project-transfer.v2"))
 	}
 }
@@ -233,32 +218,14 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 func TestFilePreviewCapabilityRequiresExecutionHostSupport(t *testing.T) {
 	for _, browser := range []bool{false, true} {
 		for _, transfers := range []bool{false, true} {
-			base := advertisedCapabilities(func() bool { return browser }, transfers, false, nil)
+			base := advertisedCapabilities(func() bool { return browser }, transfers, false)
 			for _, flag := range base {
 				if flag == CapabilityFilePreview {
 					t.Fatal("frontend controller advertised file previews")
 				}
 			}
-			withFiles := advertisedCapabilities(func() bool { return browser }, transfers, true, nil)
+			withFiles := advertisedCapabilities(func() bool { return browser }, transfers, true)
 			assertCapabilities(t, withFiles, append(append([]string{}, base...), "preview.files.v1"))
-		}
-	}
-}
-
-func TestCapabilitiesCanBeOmittedForAnOlderBuildStandIn(t *testing.T) {
-	omit := Config{OmitRunMembersOnSight: true}.omittedCapabilities()
-	for _, browser := range []bool{false, true} {
-		for _, transfers := range []bool{false, true} {
-			for _, previews := range []bool{false, true} {
-				full := advertisedCapabilities(func() bool { return browser }, transfers, previews, nil)
-				if !slices.Contains(full, CapabilityRunMembersOnSight) {
-					t.Fatalf("an ordinary backend did not advertise %s", CapabilityRunMembersOnSight)
-				}
-				want := slices.DeleteFunc(slices.Clone(full), func(name string) bool {
-					return name == CapabilityRunMembersOnSight
-				})
-				assertCapabilities(t, advertisedCapabilities(func() bool { return browser }, transfers, previews, omit), want)
-			}
 		}
 	}
 }

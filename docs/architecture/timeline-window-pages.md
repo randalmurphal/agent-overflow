@@ -34,48 +34,10 @@ A row is a **rail row** when `kind` is `tool_call`, `tool_completion`,
 `terminal_interaction` or `thinking` and its payload kind is not
 `proposed_plan`. An **agent message** is a `user_text` row an agent wrote,
 not the person (`agentMessageRowExpr`, the reading of the client's
-`isAgentMessageItem`). A run is a maximal consecutive stretch of members,
-plus, under the absorbed rule, **absorbed** rows: an agent message or a
-`notification` with a run member immediately before it. Any other row ends
-the run. Payload kind is only known after the payload join, so
+`isAgentMessageItem`). A **run member** is a rail row, an agent message or a
+`notification`. A run is a maximal consecutive stretch of members; any other
+row ends the run. Payload kind is only known after the payload join, so
 classification happens in Go over a narrow scan, never in SQL alone.
-
-Which rows are members depends on the **membership rule**
-(`store.ActivityRunRule`, `ActivityRunRule` on the client), which every
-classifying read takes explicitly:
-
-- `MembersOnSight`: a rail row, an agent message or a notification is a
-  member. No row is absorbed.
-- `AbsorbedAfterMember`: only a rail row is; an agent message or a
-  notification is absorbed. This is the rule of a backend or client from
-  before the `activity-runs.members-on-sight.v1` capability.
-
-A backend with the capability groups by the member rule only for a request
-that asks for it: `membersOnSight` on `PageShape` (pages, the members
-call's `shape`) and on `SyncThreadWindowRequest`. A request without the
-field, which every older client sends, is grouped by the absorbed rule. The
-client groups a thread by the rule of its owning backend's hello
-(`threadActivityRunRule`) and sets the field exactly when that hello
-advertises the capability, so both sides of one connection apply one rule.
-Each classifying binding in `bindings.ts` reads the rule once
-(`requestActivityRunRule`), derives the field from it
-(`membersOnSightField`) and returns the answer labeled with it
-(`activityRunRule`), so an answer that lands after the hello changed is
-interpreted under the rule it asked for. Stubs read under one rule describe runs the
-other does not have: the run registry drops its records when the thread's
-rule changes, a cached window (L1 snapshot, replica body) records the rule
-it was read under and is not installed under the other, and the reconnect
-refresh a changed hello triggers reloads every timeline of that backend,
-root panes and scoped ones (agent panes, agent cards), under the new rule.
-The held-window check (§5) verifies physical rows and knows no rule, so the
-client never offers a window read under the other rule: the registry keeps
-the label of the page that installed the window (`noteWindowRead`; an edge
-page of another rule marks it read under neither), and while it differs
-from the thread's, `heldRunFold` and `snapshotStubs` answer null and the
-next read is a page. `SyncThreadWindow` sends held-window evidence only
-when its `heldRule` is the rule of the request. Stubs of an answer
-labeled with another rule are not folded, and a members answer labeled
-with another rule than the records' is dropped whole.
 
 Runs are identified by `firstItemId`. New rows land at the write head, so
 a run grows at its newer end. The one row that can land ahead of a run's
@@ -434,21 +396,11 @@ longer a fetch size.
 
 ## 8. Tests
 
-- Both membership rules: the shared vectors name the rules each case
-  holds under (`rules`); `TestAgentMessagesPageByTheCallersRule` reads
-  every classifying store entry point under each;
-  `TestHistoryReadsGroupAgentMessagesByTheRequestedRule` does the same
-  through the app RPCs; `threadActivityRunRule.svelte.test.ts` drives a
-  pane against each kind of backend, a hello that changes the rule (over
-  partial windows of a root pane, an agent pane and a completed agent's
-  card, a refresh that must not be answered `fresh`, and a window page or
-  members answer read under the old rule landing after the change), and a
-  disagreement no reload settles; `activity-run-older-computer.spec.ts`
-  does it across paired harness computers, a restart across the capability
-  included.
-- Go: classification and stub fixture; page composition (whole runs, anchor
-  run centered, byte trim folding into stubs, cursors on unshipped rows);
-  held-window verification with stubs; members RPC in each direction;
+- Go: classification and stub fixture (`activity_run_vectors.json`);
+  `TestAgentMessagesAndNotificationsPageOnSight` and
+  `TestHistoryReadsGroupAgentMessagesOnSight`; page composition (whole runs,
+  anchor run centered, byte trim folding into stubs, cursors on unshipped
+  rows); held-window verification with stubs; members RPC in each direction;
   the wire-budget test restated for the new shape.
 - Vitest: shared fixtures; registry stub/shed accounting; upsert routing;
   digest composition; header sums; boundary fetch states.

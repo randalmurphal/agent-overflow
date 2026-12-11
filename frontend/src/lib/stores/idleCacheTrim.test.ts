@@ -29,7 +29,6 @@ import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapt
 import { parsePatchFilesCached, parsePatchCacheStats } from '../utils/patchFiles';
 import { setThreadSizePriors, sizePriorsStats } from '../utils/virtual/priors';
 import { threadItemCache } from './threadItemCache';
-import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 import { patchTextEvictableChunks, setPatchTextBudgetForTest } from '../utils/patchMemory.svelte';
 import { streamPatch } from '../../test/helpers/streamedPatch';
 const reportFrontendDiagnostic = vi.fn();
@@ -190,7 +189,6 @@ describe('idleCacheTrim', () => {
           hasMoreHistory: false,
           hasMoreNewer: false,
           latestSettledTurn: null,
-          activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
         });
       }
     }

@@ -172,9 +172,7 @@ Mechanism in
   A collapsed run that holds a warning notification shows its
   notification term in the warning color. The reply that follows such a
   run takes the response divider, as a reply after any run does (ruling
-  2026-11-29). A thread on a computer without the
-  `activity-runs.members-on-sight.v1` capability keeps the earlier
-  grouping, where a notification joins only the run before it.
+  2026-11-29).
 
 ## Sidebar, threads, drafts
 

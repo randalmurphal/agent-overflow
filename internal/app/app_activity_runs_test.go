@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -326,27 +325,10 @@ func TestListActivityRunMembers_ReportsAStaleRun(t *testing.T) {
 }
 
 // Every history read that classifies runs groups agent messages and
-// notifications by the rule its request names: MembersOnSight set (a client that read
-// the capability) makes the message a member on sight, and a request
-// without it, which is an older client's, gets the absorbed rule that
-// client groups by.
-func TestHistoryReadsGroupAgentMessagesByTheRequestedRule(t *testing.T) {
-	t.Parallel()
-	checkHistoryReadsRule(t, newTestAppWithStore(t), false)
-}
-
-// A computer standing in for a build before the rule
-// (IsolationConfig.OmitRunMembersOnSight) reads no field: every read
-// groups by the absorbed rule, a request asking for members included.
-func TestHistoryReadsOfAnOlderBuildStandInAreAbsorbed(t *testing.T) {
+// notifications as run members on sight.
+func TestHistoryReadsGroupAgentMessagesOnSight(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
-	ConfigureIsolation(app, IsolationConfig{OmitRunMembersOnSight: true})
-	checkHistoryReadsRule(t, app, true)
-}
-
-func checkHistoryReadsRule(t *testing.T, app *App, omitted bool) {
-	t.Helper()
 	thread, err := createTestThread(t, app, "claude", "/tmp/w-agent-rule", "claude-sonnet-4-6", "")
 	if err != nil {
 		t.Fatalf("createTestThread: %v", err)
@@ -365,89 +347,47 @@ func checkHistoryReadsRule(t *testing.T, app *App, omitted bool) {
 		}
 	}
 	ctx := context.Background()
-	for _, tc := range []struct {
-		members   bool
-		wantFirst string
-		wantCount int
-	}{
-		{members: true, wantFirst: "m1", wantCount: 2},
-		{members: false, wantFirst: "t2", wantCount: 1},
-	} {
-		if omitted {
-			// A build before the field groups by the absorbed rule whatever
-			// the request says.
-			tc.wantFirst, tc.wantCount = "t2", 1
-		}
-		shape := PageShape{MembersOnSight: tc.members}
-		checkRuns := func(read string, runs []store.ActivityRunStub) {
-			t.Helper()
-			if len(runs) != 1 || runs[0].FirstItemID != tc.wantFirst || runs[0].MemberCount != tc.wantCount {
-				t.Errorf("omitted=%v members=%v: %s runs = %+v, want one run from %s of %d", omitted, tc.members, read, runs, tc.wantFirst, tc.wantCount)
-			}
-		}
-		slice, err := app.ListThreadSliceAround(ctx, thread.ID, "", 50, TimelinePageOptions{PageShape: shape})
-		if err != nil {
-			t.Fatalf("slice: %v", err)
-		}
-		checkRuns("slice", slice.Runs)
-		before, err := app.ListItemsBeforeCursor(ctx, thread.ID, store.TimelineCursor{TurnIndex: 0, ItemIndex: 4}, 50, TimelinePageOptions{PageShape: shape})
-		if err != nil {
-			t.Fatalf("before: %v", err)
-		}
-		checkRuns("before cursor", before.Runs)
-		after, err := app.ListItemsAfterCursor(ctx, thread.ID, store.TimelineCursor{TurnIndex: 0, ItemIndex: -1}, 50, TimelinePageOptions{PageShape: shape})
-		if err != nil {
-			t.Fatalf("after: %v", err)
-		}
-		checkRuns("after cursor", after.Runs)
-		synced, err := app.SyncThreadWindow(ctx, thread.ID, SyncThreadWindowRequest{
-			ItemBudget: 50, HaveEpoch: -1, HaveRev: -1, MembersOnSight: tc.members,
-		})
-		if err != nil {
-			t.Fatalf("sync: %v", err)
-		}
-		if synced.Page == nil {
-			t.Fatalf("sync answered %s with no page", synced.Status)
-		}
-		checkRuns("sync", synced.Page.Runs)
-		members, err := app.ListActivityRunMembers(ctx, thread.ID, ActivityRunMembersRequest{
-			RunFirstItemID: tc.wantFirst, Direction: store.ActivityRunMembersBefore, Shape: shape,
-		})
-		if err != nil {
-			t.Fatalf("members: %v", err)
-		}
-		checkRuns("members", []store.ActivityRunStub{members.Stub})
-		other := map[string]string{"m1": "t2", "t2": "m1"}[tc.wantFirst]
-		if _, err := app.ListActivityRunMembers(ctx, thread.ID, ActivityRunMembersRequest{
-			RunFirstItemID: other, Direction: store.ActivityRunMembersBefore, Shape: shape,
-		}); !errors.Is(err, store.ErrActivityRunStale) {
-			t.Errorf("omitted=%v members=%v: members of the other rule's run %s: err = %v, want stale", omitted, tc.members, other, err)
+	checkRuns := func(read string, runs []store.ActivityRunStub) {
+		t.Helper()
+		if len(runs) != 1 || runs[0].FirstItemID != "m1" || runs[0].MemberCount != 2 {
+			t.Errorf("%s runs = %+v, want one run from m1 of 2", read, runs)
 		}
 	}
-}
-
-// An older client's request carries no membersOnSight at all; it
-// must decode to the absorbed rule that client groups by.
-func TestPageShapeWithoutTheRuleFieldIsTheAbsorbedRule(t *testing.T) {
-	t.Parallel()
-	var options TimelinePageOptions
-	if err := json.Unmarshal([]byte(`{"inlinePreviews":true,"runWindowRows":30,"maxBytes":1024}`), &options); err != nil {
-		t.Fatalf("decode: %v", err)
+	slice, err := app.ListThreadSliceAround(ctx, thread.ID, "", 50, TimelinePageOptions{})
+	if err != nil {
+		t.Fatalf("slice: %v", err)
 	}
-	if got := options.PageShape.normalize().activityRunRule(); got != store.AbsorbedAfterMember {
-		t.Errorf("page options without the field = rule %d, want AbsorbedAfterMember", got)
+	checkRuns("slice", slice.Runs)
+	before, err := app.ListItemsBeforeCursor(ctx, thread.ID, store.TimelineCursor{TurnIndex: 0, ItemIndex: 4}, 50, TimelinePageOptions{})
+	if err != nil {
+		t.Fatalf("before: %v", err)
 	}
-	var sync SyncThreadWindowRequest
-	if err := json.Unmarshal([]byte(`{"anchorItemId":"","itemBudget":50,"haveEpoch":-1,"haveRev":-1}`), &sync); err != nil {
-		t.Fatalf("decode sync: %v", err)
+	checkRuns("before cursor", before.Runs)
+	after, err := app.ListItemsAfterCursor(ctx, thread.ID, store.TimelineCursor{TurnIndex: 0, ItemIndex: -1}, 50, TimelinePageOptions{})
+	if err != nil {
+		t.Fatalf("after: %v", err)
 	}
-	if got := sync.shape().activityRunRule(); got != store.AbsorbedAfterMember {
-		t.Errorf("sync request without the field = rule %d, want AbsorbedAfterMember", got)
+	checkRuns("after cursor", after.Runs)
+	synced, err := app.SyncThreadWindow(ctx, thread.ID, SyncThreadWindowRequest{
+		ItemBudget: 50, HaveEpoch: -1, HaveRev: -1,
+	})
+	if err != nil {
+		t.Fatalf("sync: %v", err)
 	}
-	if err := json.Unmarshal([]byte(`{"membersOnSight":true}`), &options); err != nil {
-		t.Fatalf("decode: %v", err)
+	if synced.Page == nil {
+		t.Fatalf("sync answered %s with no page", synced.Status)
 	}
-	if got := options.PageShape.normalize().activityRunRule(); got != store.MembersOnSight {
-		t.Errorf("page options with the field = rule %d, want MembersOnSight", got)
+	checkRuns("sync", synced.Page.Runs)
+	members, err := app.ListActivityRunMembers(ctx, thread.ID, ActivityRunMembersRequest{
+		RunFirstItemID: "m1", Direction: store.ActivityRunMembersBefore,
+	})
+	if err != nil {
+		t.Fatalf("members: %v", err)
+	}
+	checkRuns("members", []store.ActivityRunStub{members.Stub})
+	if _, err := app.ListActivityRunMembers(ctx, thread.ID, ActivityRunMembersRequest{
+		RunFirstItemID: "t2", Direction: store.ActivityRunMembersBefore,
+	}); !errors.Is(err, store.ErrActivityRunStale) {
+		t.Errorf("members starting at non-leading row t2: err = %v, want stale", err)
 	}
 }
