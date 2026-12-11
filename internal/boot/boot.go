@@ -169,6 +169,13 @@ func Main(cfg Config) {
 		os.Exit(agy.RunReadOnlyGate(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
 
+	// An agy process runs this binary as its PreInvocation hook before every
+	// model call; it prints the memory the session lacks as system messages.
+	// Same sidecar shape. See internal/provider/agy/memory_context.go.
+	if len(os.Args) > 1 && os.Args[1] == agy.MemoryContextSubcommand {
+		os.Exit(agy.RunMemoryContext(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
 	// A supervisor asks a staged binary what it is before it writes anything
 	// down. Short-circuit with the other internal re-execs: the answer is one
 	// JSON line and an exit, and a version being asked whether it can be
