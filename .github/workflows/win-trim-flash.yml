@@ -41,6 +41,10 @@ jobs:
         env:
           AO_WIN_TRIM_FLASH: "1"
           AO_WIN_TRIM_FLASH_OUT: ${{ runner.temp }}/trim-flash
+          # Focused run: restore after suspend against restore without it.
+          # Empty runs every sequence at 5 repetitions.
+          AO_WIN_TRIM_FLASH_ONLY: c
+          AO_WIN_TRIM_FLASH_REPS: "15"
         run: ../../trimflash.test.exe -test.run 'TestNativeWebView2TrimFlash' -test.v -test.count=1 -test.timeout 40m
       - name: Summary
         if: always()

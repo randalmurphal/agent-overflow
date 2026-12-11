@@ -50,6 +50,9 @@ const (
 	trimFlashOutEnv = "AO_WIN_TRIM_FLASH_OUT"
 	trimFlashHogEnv = "AO_WIN_TRIM_FLASH_HOG"
 	trimFlashRepEnv = "AO_WIN_TRIM_FLASH_REPS"
+	// trimFlashOnlyEnv limits the run to sequences whose names start with
+	// one of its comma-separated prefixes; calibration always runs.
+	trimFlashOnlyEnv = "AO_WIN_TRIM_FLASH_ONLY"
 )
 
 var (
@@ -767,7 +770,22 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 			p.update()
 		}},
 	}
+	selected := func(name string) bool {
+		only := os.Getenv(trimFlashOnlyEnv)
+		if only == "" {
+			return true
+		}
+		for _, prefix := range strings.Split(only, ",") {
+			if strings.HasPrefix(name, strings.TrimSpace(prefix)) {
+				return true
+			}
+		}
+		return false
+	}
 	for _, s := range sequences {
+		if !selected(s.name) {
+			continue
+		}
 		for rep := 1; rep <= reps; rep++ {
 			p.unfocusMain()
 			report.Captures = append(report.Captures, p.capture(s.name, rep, s.keyMark, s.body))
@@ -775,6 +793,9 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 		}
 	}
 
+	if !selected("a-pressure") && !selected("b-pressure") && !selected("d-pressure") {
+		return
+	}
 	// Pressure: a process holding nearly all free memory and touching it
 	// continuously, two writers saturating the disk, and the webview's
 	// working sets emptied while LOW, so the update has to page it back in.
@@ -824,6 +845,9 @@ func TestNativeWebView2TrimFlash(t *testing.T) {
 		}},
 	}
 	for _, s := range pressured {
+		if !selected(s.name) {
+			continue
+		}
 		for rep := 1; rep <= reps; rep++ {
 			p.unfocusMain()
 			report.Captures = append(report.Captures, p.capture(s.name, rep, s.keyMark, s.body))
