@@ -46,6 +46,7 @@
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
+  import { composerHeightClass } from '../../utils/composerHeightClass';
 
   interface Props {
     pane: ThreadPane;
@@ -151,29 +152,32 @@
             delta: next - composerHeight,
           });
         }
-        // Publish the layout-affecting CSS variable synchronously, in
-        // the same RO phase as the composer growth, so the user never
-        // sees a frame where padding has grown but scrollTop still
-        // targets the old bottom.
+        // Publish the layout-affecting `--composer-height` class synchronously,
+        // in the same RO phase as the composer growth, so the user never sees
+        // a frame where padding has grown but scrollTop still targets the old
+        // bottom.
         //
-        // The naive synchronous path (writing only `composerHeight =
-        // next`, then notifying the controller) reads stale
-        // `scrollEl.scrollHeight` because Svelte's reactive flush happens
-        // in a microtask AFTER this RO callback. The fix: write the CSS
-        // variable DIRECTLY on chatColumn, bypassing Svelte's microtask
-        // boundary for the layout-relevant change. When the controller
-        // reads scrollHeight, the browser forces layout, applies the new
-        // `--composer-height`, recomputes scrollEl's padding-bottom, and
-        // returns the post-grow scrollHeight before the next paint.
+        // The naive synchronous path (writing only `composerHeight = next`,
+        // then notifying the controller) reads stale `scrollEl.scrollHeight`
+        // because Svelte's reactive flush happens in a microtask AFTER this RO
+        // callback. Swapping the shared `ao-ch-N` class directly on chatColumn
+        // (via composerHeightClass, keeping `--composer-height` off inline
+        // styles) bypasses Svelte's microtask boundary for the layout-relevant
+        // change: when the controller reads scrollHeight, the browser forces
+        // layout, applies the new `--composer-height`, recomputes scrollEl's
+        // padding-bottom, and returns the post-grow scrollHeight before the
+        // next paint.
         //
-        // composerHeight is still written as Svelte state for the
-        // template's style binding; Svelte's microtask flush writes
-        // the same CSS variable value again (idempotent). Reading
-        // composerHeight before the assignment captures the previous
-        // value for the trace.
+        // composerHeight is still written as Svelte state for the template's
+        // class binding; Svelte's microtask flush resolves the same class name
+        // again (idempotent). Reading composerHeight before the assignment
+        // captures the previous class to remove.
+        const prevClass = composerHeightClass(composerHeight);
+        const nextClass = composerHeightClass(next);
         composerHeight = next;
         if (chatColumn) {
-          chatColumn.style.setProperty('--composer-height', `${next}px`);
+          chatColumn.classList.remove(prevClass);
+          chatColumn.classList.add(nextClass);
         }
         // The observation is escape-aware (bails on escapedFromLockState /
         // pauseDepth>0 / !isAtBottomState) so a user who scrolled up between
@@ -471,8 +475,7 @@
 {#snippet chatColumnBody()}
   <div
     bind:this={chatColumn}
-    class="relative flex flex-col min-h-0 flex-1 min-w-0"
-    style="--composer-height: {composerHeight}px;"
+    class="relative flex flex-col min-h-0 flex-1 min-w-0 {composerHeightClass(composerHeight)}"
   >
     <ChatHeader {pane} {onPaneDragStart} />
     <ThreadPaneFind

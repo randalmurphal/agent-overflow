@@ -40,8 +40,8 @@
     {#if mask}
       <span
         aria-hidden="true"
-        style={maskIconStyle(14, mask?.maskRef ?? '')}
-        class="lucide-icon lucide {mask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
+        style={maskIconStyle(14)}
+        class="lucide-icon lucide {mask?.maskClass ?? ''} {mask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
       ></span>
     {:else}
       <Ellipsis size={14} strokeWidth={2} class="inline-block shrink-0 opacity-90" />

@@ -6,12 +6,12 @@
 //
 // Since the mask-icons patch (frontend/patches, see frontend/AGENTS.md "Tests
 // and dependencies"), a lucide icon renders as a CSS-mask <span>, not an
-// <svg> root. The shape is an inline `mask-image: url(#ao-lucide-N)` into the
-// patch's hidden <svg data-mask-sprite="lucide"> of <mask> elements (a
-// data-URI image would cost an isolated SVG document per distinct URI) and
-// the box size is inline width/height. These assertions pin that patched
-// contract; if they fail against an unpatched @lucide/svelte, the patch was
-// dropped or failed to apply.
+// <svg> root. The shape is a stylesheet class (`ao-lucide-N` in
+// `<style data-mask-sprite-styles="lucide">`) referencing the patch's hidden
+// `<svg data-mask-sprite="lucide">` `<mask>` element, and the box size is
+// inline width/height (with zero inline `mask-image`). These assertions pin
+// that patched contract; if they fail against an unpatched @lucide/svelte,
+// the patch was dropped or failed to apply.
 
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/svelte';
@@ -19,14 +19,23 @@ import Search from '@lucide/svelte/icons/search';
 import X from '@lucide/svelte/icons/x';
 import Icon from '../Icon.svelte';
 
+function lucideMaskClassOf(span: Element): string | undefined {
+  return Array.from(span.classList).find((cls) => /^ao-lucide-\d+$/.test(cls));
+}
+
 describe('<Icon>', () => {
-  it('renders the passed lucide component as a mask span, not an svg root', () => {
+  it('renders the passed lucide component as a stylesheet-masked span with no inline mask-image', () => {
     const { container } = render(Icon, { props: { icon: Search } });
     expect(container.querySelector('svg')).toBeNull();
     const span = container.querySelector('span.lucide-icon');
     expect(span).not.toBeNull();
     expect(span!.classList.contains('lucide-search')).toBe(true);
-    expect(span!.getAttribute('style') ?? '').toMatch(/mask-image:\s*url\(/);
+    const maskClass = lucideMaskClassOf(span!);
+    expect(maskClass).toBeDefined();
+    expect(span!.getAttribute('style') ?? '').not.toMatch(/mask-image/i);
+    const sheet = document.querySelector('style[data-mask-sprite-styles="lucide"]');
+    expect(sheet).not.toBeNull();
+    expect(sheet!.textContent).toContain(`.${maskClass}{-webkit-mask-image:url(#${maskClass});mask-image:url(#${maskClass})}`);
   });
 
   it.each([
@@ -35,30 +44,39 @@ describe('<Icon>', () => {
   ])('$name', ({ props, px }) => {
     const { container } = render(Icon, { props });
     const style = container.querySelector('span.lucide-icon')!.getAttribute('style') ?? '';
-    expect(style).toContain(`width: ${px}px`);
-    expect(style).toContain(`height: ${px}px`);
+    expect(style).toContain(`width:${px}px`);
+    expect(style).toContain(`height:${px}px`);
   });
 
   it('forwards a custom strokeWidth into the registered sprite mask', () => {
     const { container } = render(Icon, { props: { icon: Search, strokeWidth: 1.5 } });
-    const style = container.querySelector('span.lucide-icon')!.getAttribute('style') ?? '';
-    const ref = /mask-image:\s*url\(\s*["']?#(ao-lucide-\d+)/.exec(style);
-    expect(ref).not.toBeNull();
-    const mask = document.getElementById(ref![1]);
+    const span = container.querySelector('span.lucide-icon')!;
+    const maskId = lucideMaskClassOf(span);
+    expect(maskId).toBeDefined();
+    const mask = document.getElementById(maskId!);
     expect(mask).not.toBeNull();
     expect(mask!.closest('[data-mask-sprite="lucide"]')).not.toBeNull();
     expect(mask!.querySelector('g')!.getAttribute('stroke-width')).toBe('1.5');
   });
 
-  it('reuses one sprite mask across mounts of the same icon', () => {
+  it('reuses one sprite mask class across mounts of the same icon', () => {
     const a = render(Icon, { props: { icon: Search } });
     const b = render(Icon, { props: { icon: Search } });
-    const refOf = (c: Element) =>
-      /mask-image:\s*url\(\s*["']?(#ao-lucide-\d+)/.exec(
-        c.querySelector('span.lucide-icon')!.getAttribute('style') ?? '',
-      )?.[1];
-    expect(refOf(a.container)).toBeDefined();
-    expect(refOf(a.container)).toBe(refOf(b.container));
+    const classOf = (c: Element) => lucideMaskClassOf(c.querySelector('span.lucide-icon')!);
+    expect(classOf(a.container)).toBeDefined();
+    expect(classOf(a.container)).toBe(classOf(b.container));
+  });
+
+  it('rebuilds the lucide stylesheet if detached from document.head', () => {
+    const first = render(Icon, { props: { icon: Search } });
+    const maskClass = lucideMaskClassOf(first.container.querySelector('span.lucide-icon')!)!;
+    document.querySelector('style[data-mask-sprite-styles="lucide"]')?.remove();
+    expect(document.querySelector('style[data-mask-sprite-styles="lucide"]')).toBeNull();
+
+    render(Icon, { props: { icon: Search } });
+    const rebuilt = document.querySelector('style[data-mask-sprite-styles="lucide"]');
+    expect(rebuilt).not.toBeNull();
+    expect(rebuilt!.textContent).toContain(`.${maskClass}{`);
   });
 
   it('applies opacity-80 by default and merges caller classes', () => {

@@ -1077,7 +1077,7 @@
           bind:this={clipEl}
           id={clipId}
           class="activity-run-clip pane-scroll-surface overflow-y-auto overflow-x-hidden [overflow-anchor:none]"
-          style:max-height={ACTIVITY_RUN_CAP_CSS}
+          style={`max-height:${ACTIVITY_RUN_CAP_CSS}`}
           use:nestedScroll
           use:readerGestures
           {@attach trackMeasuredClip}
@@ -1166,7 +1166,7 @@
           aria-hidden="true"
           class="scroll-top-fade right-0"
           class:opacity-0={!fadedTop}
-          style:--scroll-top-fade-depth="24px"
+          style="--scroll-top-fade-depth:24px"
           data-testid="activity-run-top-fade"
           data-faded={fadedTop ? 'true' : 'false'}
         ></div>

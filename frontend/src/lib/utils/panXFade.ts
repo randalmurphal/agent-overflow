@@ -83,6 +83,7 @@ let installs = 0;
 
 function write(el: HTMLElement, name: string, value: number): void {
   const text = value === 0 ? '' : String(Math.round(value * 1000) / 1000);
+  if (!text && !el.hasAttribute('style')) return;
   if (el.style.getPropertyValue(name) === text) return;
   if (text) el.style.setProperty(name, text);
   else el.style.removeProperty(name);
@@ -199,8 +200,10 @@ export function unobservePanX(el: HTMLElement): void {
   el.removeAttribute(PAN_X_FADE_ATTR);
   const frame = frameOf(el);
   if (frame) {
-    frame.style.removeProperty(PAN_X_FADE_START);
-    frame.style.removeProperty(PAN_X_FADE_END);
+    if (frame.hasAttribute('style')) {
+      frame.style.removeProperty(PAN_X_FADE_START);
+      frame.style.removeProperty(PAN_X_FADE_END);
+    }
     frame.removeAttribute(PAN_X_FADE_START_ATTR);
     frame.removeAttribute(PAN_X_FADE_END_ATTR);
   }

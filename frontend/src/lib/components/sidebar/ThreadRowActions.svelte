@@ -45,8 +45,8 @@
     {#if iconMask}
       <span
         aria-hidden="true"
-        style={maskIconStyle(12, iconMask?.maskRef ?? '')}
-        class="lucide-icon lucide {iconMask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
+        style={maskIconStyle(12)}
+        class="lucide-icon lucide {iconMask?.maskClass ?? ''} {iconMask?.nameClass ?? ''} inline-block shrink-0 opacity-90"
       ></span>
     {:else if isDelete}
       <X size={12} strokeWidth={2} class="inline-block shrink-0 opacity-90" />

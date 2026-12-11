@@ -22,7 +22,11 @@ import {
   repoPath,
   scannedSources,
 } from '../test/sourceScan';
-import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from '../test/compositorSourceScan';
+import {
+  findCompositorSourceFindings,
+  findInlineMaskImageFindings,
+  GPU_SURFACE_KINDS,
+} from '../test/compositorSourceScan';
 import { findContextMenuPropagationFindings } from '../test/contextMenuSourceScan';
 import { findPopoverSurfaceFindings, findPopoverUses } from '../test/popoverSurfaceSourceScan';
 import { wiringExports } from '../test/config/testResets';
@@ -384,8 +388,8 @@ const AUTHORIZED_SCROLL_PRESENTATION_STATE = [
   'lib/components/chat/ExpandedImageDialog.svelte|Svelte transform style directive|style:transform={view.transform}',
   'lib/components/chat/ExpandedImageDialog.svelte|Tailwind transform utility|class="absolute left-4 top-1/2 -translate-y-1/2 rounded-full bg-scrim-fg/10 p-2 text-scrim-fg transition hover:bg-scrim-fg/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-scrim-fg/70"',
   'lib/components/chat/ExpandedImageDialog.svelte|Tailwind transform utility|class="absolute right-4 top-1/2 -translate-y-1/2 rounded-full bg-scrim-fg/10 p-2 text-scrim-fg transition hover:bg-scrim-fg/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-scrim-fg/70"',
-  'lib/components/chat/MessageNavRail.svelte|Svelte transform style directive|style:transform={tickStyleTransform(i)}',
-  "lib/components/chat/MessageNavRail.svelte|Svelte transform style directive|style:transform={previewCard?.translateY ?? 'none'}",
+  'lib/components/chat/MessageNavRail.svelte|transform declaration or keyframe|return transform ? `${base};transform:${transform}` : base;',
+  "lib/components/chat/MessageNavRail.svelte|transform declaration or keyframe|return `left:${NAV_RAIL_HIT_WIDTH_PX}px;top:${card?.top ?? '0px'};transform:${card?.translateY ?? 'none'}`;",
   'lib/components/chat/MessageNavRail.svelte|Tailwind transform utility|class="absolute h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/75"',
   'lib/components/chat/ProposedPlanReviewSurface.svelte|Tailwind transform utility|class="pointer-events-none absolute left-1/2 top-full h-0 w-0 -translate-x-1/2 -translate-y-px border-x-[6px] border-t-[6px] border-x-transparent border-t-surface-2"',
   'lib/components/chat/ProposedPlanReviewSurface.svelte|Tailwind transform utility|class="pointer-events-none absolute left-1/2 top-full h-0 w-0 -translate-x-1/2 border-x-[7px] border-t-[7px] border-x-transparent border-t-border"',
@@ -422,9 +426,7 @@ const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'app.css|filter': { count: 1, reason: 'the light-theme outline of the working sprite, shown while a turn runs' },
   'app.css|scroll-driven animation': { count: 2, reason: 'the @supports and @supports not feature queries gating the pan-x fade and overscroll containment on engines with scroll-driven animations' },
   'lib/components/chat/DiagramModal.svelte|backdrop filter': { count: 1, reason: 'the diagram viewer scrim, mounted only while open' },
-  'lib/components/chat/ToolKindIcon.svelte|mask image': { count: 2, reason: 'the 13px sprite glyph mask, prefixed and unprefixed' },
   'lib/components/chat/UserMessageBody.svelte|mask image': { count: 2, reason: 'the collapsed long-message fade, prefixed and unprefixed' },
-  'lib/components/chat/markdown/staticCodeBlock.ts|mask image': { count: 8, reason: 'the 13px code action glyphs and their copied-state swap, prefixed and unprefixed' },
   'lib/components/issues/BacklogScreen.svelte|sticky position': { count: 1, reason: 'the zero-height backlog header anchor' },
   'lib/components/issues/TicketComments.svelte|sticky position': { count: 1, reason: 'the comment composer frame' },
   'lib/components/issues/listCarry.ts|3D transform function': { count: 1, reason: 'the card carried during a drag, removed on drop' },
@@ -433,15 +435,14 @@ const GPU_SURFACE_SITES: Record<string, { count: number; reason: string }> = {
   'lib/components/primitives/Modal.svelte|backdrop filter': { count: 1, reason: 'the open modal scrim' },
   'lib/components/primitives/OverlayShell.svelte|3D transform function': { count: 2, reason: 'the open overlay scrim and panel, isolated from the page' },
   'lib/components/primitives/OverlayShell.svelte|backdrop filter': { count: 1, reason: 'the open overlay scrim' },
-  'lib/components/primitives/brand/ClaudeIcon.svelte|mask image': { count: 2, reason: 'the brand glyph mask, prefixed and unprefixed' },
-  'lib/components/primitives/brand/OpenAIIcon.svelte|mask image': { count: 2, reason: 'the brand glyph mask, prefixed and unprefixed' },
-  'lib/components/primitives/lucideIconMask.ts|mask image': { count: 3, reason: 'the 10-16px sprite glyph mask builder (prefixed/unprefixed) and single-shot probe parser replacing 3-deep lucide component wrappers' },
   'lib/components/pulls/PullsListBody.svelte|sticky position': { count: 1, reason: 'the zero-height list header anchor' },
   'lib/components/shared/ToastItem.svelte|backdrop filter': { count: 1, reason: 'a shown toast, unmounted on dismiss' },
   'lib/components/workflows/WorkflowActionRow.svelte|sticky position': { count: 1, reason: 'the workflow action footer' },
   'lib/components/workflows/WorkflowRunMap.svelte|sticky position': { count: 1, reason: 'the run map corner controls' },
+  'lib/utils/maskSprite.ts|mask image': { count: 2, reason: 'the shared stylesheet rule generator for same-document sprite masks, prefixed and unprefixed' },
   'lib/utils/panXFade.ts|scroll-driven animation': { count: 1, reason: 'the app.css @supports condition the fade writes under, a feature query' },
 };
+const PATCH_SOURCES = import.meta.glob<string>('../../patches/**/*.patch', { query: '?raw', import: 'default', eager: true });
 const PERFPROBE_SOURCES = import.meta.glob<string>('../../../scripts/perfprobe/**/*.mjs', { query: '?raw', import: 'default', eager: true });
 
 // ---------------------------------------------------------------------------
@@ -2341,6 +2342,39 @@ describe('architecture', () => {
       'New GPU surface triggers.',
       'Each can allocate a backing store per element, and later overlapping content is composited with it.'
       + ' Measure the surface on WebKit (vmmap owned graphics) before adding a site, and keep it mounted only while shown.',
+    );
+  });
+
+  // Inline `mask-image: url(#...)` bypasses WebKit's inlineStyleCache and
+  // retains un-evicted Style::CachedImage / MatchedDeclarationsCache entries
+  // per mount. Every sprite mask must apply its shape via a generated CSS
+  // class in a shared `<style data-mask-sprite-styles>` sheet.
+  it('forbids inline mask-image declarations across production sources and dependency patches', () => {
+    const offenders = new Map<string, string[]>();
+    for (const file of SCANNED.files(/\.(svelte|ts)$/)) {
+      const findings = findInlineMaskImageFindings(SCANNED.text(file))
+        .map((finding) => `${finding.line} (${finding.kind}): ${finding.source}`);
+      if (findings.length > 0) offenders.set(repoPath(file), findings);
+    }
+    const patchFiles = Object.entries(PATCH_SOURCES);
+    expect(patchFiles.length, 'the patch scan found no files; it would pass vacuously').toBeGreaterThan(0);
+    for (const [file, text] of patchFiles) {
+      // Inspect only added lines in unified diffs (skipping `+++` headers).
+      const addedSource = text
+        .split(/\r?\n/)
+        .map((line) => (line.startsWith('+') && !line.startsWith('+++') ? line.slice(1) : ''))
+        .join('\n');
+      const findings = findInlineMaskImageFindings(addedSource)
+        .map((finding) => `${finding.line} (${finding.kind}): ${finding.source}`);
+      if (findings.length > 0) {
+        offenders.set(file.replace(/^(\.\.\/)+/, ''), findings);
+      }
+    }
+    expectAllowlistExact(
+      offenders,
+      {},
+      'Inline mask-image violations.',
+      'Register sprite masks in a shared `<style data-mask-sprite-styles>` class (`utils/maskSprite.ts` or the `@lucide/svelte` patch) instead of writing inline `mask-image` styles.',
     );
   });
 

@@ -39,9 +39,15 @@ function restoreAttributes(element: Element, attributes: Attributes): void {
   for (const [name, value] of attributes) element.setAttribute(name, value);
 }
 
-// A stylesheet Vite injects for a module the page loaded. The module stays
-// loaded for the page's later files, so its stylesheet stays too.
-const injectedStylesheet = (node: Node): boolean => node instanceof HTMLStyleElement && node.hasAttribute('data-vite-dev-id');
+// A stylesheet Vite injects for a module the page loaded, or a mask-sprite
+// stylesheet owned by a module that stays evaluated for the page's later files.
+const injectedStylesheet = (node: Node): boolean =>
+  node instanceof HTMLStyleElement
+  && (
+    node.hasAttribute('data-vite-dev-id')
+    || node.hasAttribute('data-mask-sprite-styles')
+    || node.hasAttribute('data-composer-height-styles')
+  );
 
 class BrowserFiles {
   private readonly files: WorkerFiles;

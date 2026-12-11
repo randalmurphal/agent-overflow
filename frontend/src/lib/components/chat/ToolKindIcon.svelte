@@ -1,5 +1,5 @@
 <script lang="ts" module>
-  import { maskSpriteRef } from '../../utils/maskSprite';
+  import { maskSpriteClass } from '../../utils/maskSprite';
 
   // Tiny icon dispatcher — maps a ToolKindIcon name to a same-document
   // sprite mask (see utils/maskSprite.ts for why NOT an inline <svg> root
@@ -36,9 +36,9 @@
     generic: '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
   };
 
-  function maskRefFor(kind: string): string {
+  function maskClassFor(kind: string): string {
     const known = kind in SHAPES ? kind : 'generic';
-    return maskSpriteRef(`tool:${known}`, 24, 24, STROKED, SHAPES[known]);
+    return maskSpriteClass(`tool:${known}`, 24, 24, STROKED, SHAPES[known]);
   }
 </script>
 
@@ -52,8 +52,7 @@
 </script>
 
 <span
-  class="mask-icon h-3.5 w-3.5 shrink-0 {colorClass}"
-  style="-webkit-mask-image:{maskRefFor(kind)};mask-image:{maskRefFor(kind)}"
+  class="mask-icon {maskClassFor(kind)} h-3.5 w-3.5 shrink-0 {colorClass}"
   role="img"
   aria-label={titleText}
   data-icon={kind}

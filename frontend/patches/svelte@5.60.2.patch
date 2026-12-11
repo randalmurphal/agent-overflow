@@ -797,6 +797,23 @@ index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..b064699c5162817d79d7933c97e053ed
  			}
  		},
  		deactivate: () => {
+diff --git a/src/internal/client/dom/operations.js b/src/internal/client/dom/operations.js
+index 306e813eaabb28fbb60b2c7bd2567a7cfde299af..303b94771e8fb85be7b5b969065a02292ef45b37 100644
+--- a/src/internal/client/dom/operations.js
++++ b/src/internal/client/dom/operations.js
+@@ -758,7 +758,11 @@ export function set_css_text(element, value) {
+ 		current_renderer.setAttribute(element, 'style', value);
+ 		return;
+ 	}
+-	element.style.cssText = value;
++	// PATCH(agent-overflow set-style-attr): write the style attribute directly
++	// instead of `element.style.cssText`. Reading `element.style` allocates a
++	// per-element InlineCSSStyleProperties wrapper and forces MutableStyleProperties
++	// in WebKit, bypassing inlineStyleCache and MatchedDeclarationsCache.
++	element.setAttribute('style', value);
+ }
+ 
+ /**
 diff --git a/src/internal/client/dom/task.js b/src/internal/client/dom/task.js
 index 8c513614672b07a41e4626dc041f8d216345e014..ad67cdacb8c293d850486481936a84262ecadea5 100644
 --- a/src/internal/client/dom/task.js

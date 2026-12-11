@@ -10,9 +10,15 @@ it('starts on a clean page that kept its modules, fonts, stylesheet and masks', 
   expect(document.fonts.check('400 12px "Geist Sans"')).toBe(true);
   expect(document.querySelectorAll('style[data-vite-dev-id$="/src/app.css"]')).toHaveLength(1);
 
-  // Markup a cache kept names the page's masks by id.
+  // Markup a cache kept names the page's masks by id and stylesheet class.
   expect(document.getElementById(fixtureState.mask)?.closest('svg[data-mask-sprite]')).toBeTruthy();
   expect(document.querySelectorAll('svg[data-mask-sprite=""]'), 'one root per sprite module').toHaveLength(1);
+  const spriteStyles = document.querySelectorAll('style[data-mask-sprite-styles=""]');
+  expect(spriteStyles, 'one stylesheet per sprite module').toHaveLength(1);
+  expect(spriteStyles[0]?.textContent).toContain(`.${fixtureState.mask}{`);
+  const composerHeightStyles = document.querySelectorAll('style[data-composer-height-styles=""]');
+  expect(composerHeightStyles, 'one shared composer-height stylesheet').toHaveLength(1);
+  expect(composerHeightStyles[0]?.textContent).toContain(`.${fixtureState.composerHeight}{`);
   expect(document.getElementById('ao-left')).toBeNull();
   expect(document.getElementById('ao-left-style')).toBeNull();
   expect(document.documentElement.hasAttribute('data-ao-left')).toBe(false);
