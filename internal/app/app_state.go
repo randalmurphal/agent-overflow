@@ -9,6 +9,7 @@ import (
 
 	appbrowser "agent-overflow/internal/browser"
 	"agent-overflow/internal/keybindings"
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/sessionimport"
 	"agent-overflow/internal/triage"
 	"agent-overflow/internal/workgroup"
@@ -211,11 +212,16 @@ type appMemoryReportsState struct {
 }
 
 // appAgyProcessState joins the work agy processes start off the session
-// path: the watches that remove a hook folder once its process exits
-// (app_agy_hooks.go), and the stop of a session whose read-only guard failed
-// (app_agy_read_only.go). Close is shutdown's refusal.
+// path: the watches that remove a hook folder or forget a memory error once
+// its process exits (app_agy_hooks.go), and the stop of a session whose
+// read-only guard failed (app_agy_read_only.go). Close is shutdown's
+// refusal.
 type appAgyProcessState struct {
 	work workgroup.Group
+	mu   sync.Mutex
+	// unhooked are the live processes that run without the memory hook,
+	// each with why (noteAgyMemorySetupError).
+	unhooked map[*acp.Conn]error
 }
 
 // appAgentNoticeWorkState joins what a notice runs after it is accepted

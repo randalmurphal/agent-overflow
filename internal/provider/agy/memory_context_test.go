@@ -103,7 +103,7 @@ func (f memoryHookFixture) index(t *testing.T, sessionID string, entry MemorySes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, memorySessionName(sessionID)), data, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(root, memorySessionName(sessionID, "test")), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -39,7 +39,8 @@ import (
 // A prompt holding "please compact" stores a checkpoint step instead of a
 // call; "please drop" makes the call but stores none of its system
 // messages; "please subagent" also runs the hooks for a subagent's
-// conversation and for one nobody indexed. Every call is a line in
+// conversation and for one nobody indexed; "please die" ends the process
+// before the call. Every call is a line in
 // <state>/calls.jsonl, every session open a line in <state>/opens.jsonl.
 const fakeAgyMemorySubcommand = "__fake-agy-memory"
 
@@ -269,6 +270,9 @@ func (f *fakeAgy) prompt(session, text string) error {
 	}
 	if strings.Contains(text, "please compact") {
 		return fakeAgyAdd(db, 23, "summary")
+	}
+	if strings.Contains(text, "please die") {
+		os.Exit(3)
 	}
 	if strings.Contains(text, "please subagent") {
 		for _, conversation := range []string{session + "-subagent", "agy-memory-unknown"} {

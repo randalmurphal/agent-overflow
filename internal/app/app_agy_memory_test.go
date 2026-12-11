@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/memory"
@@ -279,6 +282,143 @@ func TestAgyAssistantReceivesItsHomeFilesThroughTheHook(t *testing.T) {
 	if instructions < 0 || home < 0 || !strings.Contains(messages[instructions], "Canary standing instruction.") ||
 		!strings.Contains(messages[home], "Canary home fact.") {
 		t.Fatalf("the assistant's first prompt got %q", messages)
+	}
+}
+
+// memoryRoutes counts the index entries of session.
+func (f agyMemoryFixture) memoryRoutes(t *testing.T, session string) int {
+	t.Helper()
+	entries, err := os.ReadDir(agy.MemorySessionsRoot(f.app.configDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, entry := range entries {
+		data, err := os.ReadFile(filepath.Join(agy.MemorySessionsRoot(f.app.configDir), entry.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var route agy.MemorySession
+		if json.Unmarshal(data, &route) == nil && route.SessionID == session {
+			n++
+		}
+	}
+	return n
+}
+
+// The release of a session whose process died runs after agy's
+// "disconnected", which starts the resume of the same conversation; a
+// release that lands after the resumed session published its route
+// removes only its own, so the resumed session keeps its memory.
+func TestAgyLateReleaseKeepsTheResumedSessionsRoute(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	thread := f.thread(t, provider.RuntimeAuto)
+	writeUserFact(t, f.app, "alpha.md", "Canary fact alpha.")
+	held, letGo := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	var session string
+	f.app.agyMemoryRouteRemovalForTest = func(id string) {
+		if id == session && armed.CompareAndSwap(true, false) {
+			close(held)
+			<-letGo
+		}
+	}
+	session = f.send(t, thread, "hello")
+	dead, ok := f.app.sessionManager().get(thread.ID)
+	if !ok {
+		t.Fatal("no live session after the first prompt")
+	}
+	armed.Store(true)
+	opts := pageSendOptions(uuid.NewString())
+	// The process dies under the prompt, so the send may fail with it.
+	if _, err := f.app.SendMessageWithOptions(context.Background(), thread.ID, "please die", opts); err != nil {
+		t.Logf("send \"please die\": %v", err)
+	}
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the dead session's release did not reach its route")
+	}
+	waitfor.Until(t, "the dead session to leave the thread", func() bool {
+		live, ok := f.app.sessionManager().get(thread.ID)
+		return !ok || live.Token != dead.Token
+	})
+	writeUserFact(t, f.app, "beta.md", "Canary fact beta.")
+	if resumed := f.send(t, thread, "after the death"); resumed != session {
+		t.Fatalf("the restart opened %s, want a resume of %s", resumed, session)
+	}
+	if got := f.lastCall(t, session).Messages; len(got) != 1 || !strings.Contains(got[0], "Canary fact beta.") {
+		t.Fatalf("the resumed session got %q, want the change", got)
+	}
+	close(letGo)
+	waitfor.Until(t, "the dead session's route to go", func() bool { return f.memoryRoutes(t, session) < 2 })
+	writeUserFact(t, f.app, "gamma.md", "Canary fact gamma.")
+	if got := f.lastCall(t, f.send(t, thread, "after the release")).Messages; len(got) != 1 || !strings.Contains(got[0], "Canary fact gamma.") {
+		t.Fatalf("the resumed session got %q after the late release, want the change", got)
+	}
+}
+
+// A release that runs before its session's route is published leaves no
+// route: a closed route never publishes.
+func TestAgyMemoryRouteClosedBeforePublicationStaysClosed(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	route := &agyMemoryRoute{app: f.app}
+	route.close()
+	plan := memory.Plan{}
+	mem := sessionMemory{Plan: &plan, Hook: &provider.SessionStartHook{}}
+	if err := route.publish(nil, "thread-1", "agy-closed-1", mem); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.memoryRoutes(t, "agy-closed-1"); n != 0 {
+		t.Fatalf("a closed route published %d entries", n)
+	}
+}
+
+// A process whose memory hook cannot be set up still starts: a thread with
+// memory runs without it and says so, a thread without memory says
+// nothing, and a read-only thread, which needs its gate, does not start.
+func TestAgyMemorySetupFailureDoesNotStopTheStart(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	if err := os.WriteFile(agy.HookFoldersRoot(f.app.configDir), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	warned := func(thread store.Thread) bool {
+		items, err := f.app.store.ListItems(thread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return slices.ContainsFunc(items, func(item store.Item) bool { return strings.Contains(item.Summary, memoryUndelivered) })
+	}
+	withMemory := f.thread(t, provider.RuntimeAuto)
+	writeUserFact(t, f.app, "alpha.md", "Canary fact alpha.")
+	session := f.send(t, withMemory, "hello")
+	if got := f.indexed(t, session); got != "" {
+		t.Fatalf("a session on a process without the memory hook is routed to %q", got)
+	}
+	waitfor.Until(t, "the warning row", func() bool { return warned(withMemory) })
+	opens := readFakeAgyLines[fakeAgyOpen](t, f.state, "opens.jsonl")
+	if len(opens) != 1 || opens[0].Session != session {
+		t.Fatalf("opens = %+v, want only the thread's session, with no hooks' session", opens)
+	}
+
+	if _, err := f.app.settings.Update(map[string]any{"sharedMemoryEnabled": false}); err != nil {
+		t.Fatal(err)
+	}
+	without := f.thread(t, provider.RuntimeAuto)
+	f.send(t, without, "hello")
+	if warned(without) {
+		t.Fatal("a thread without memory was warned that its memory is missing")
+	}
+
+	readOnly := f.thread(t, provider.RuntimeReadOnly)
+	if err := f.app.startSessionTakingLock(context.Background(), readOnly.ID); err == nil || !strings.Contains(err.Error(), "agy-hooks") {
+		t.Fatalf("read-only start = %v, want the hook folder refused", err)
+	}
+	if _, ok := f.app.sessionManager().get(readOnly.ID); ok {
+		t.Fatal("a read-only thread started without its gate")
 	}
 }
 

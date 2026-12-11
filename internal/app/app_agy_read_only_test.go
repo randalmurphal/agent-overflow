@@ -519,7 +519,7 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	entry := agy.MemorySession{ThreadID: "earlier-thread", SessionID: "earlier-session"}
-	if err := agy.WriteMemorySession(agy.MemorySessionsRoot(a.configDir), entry); err != nil {
+	if _, err := agy.WriteMemorySession(agy.MemorySessionsRoot(a.configDir), entry); err != nil {
 		t.Fatal(err)
 	}
 	for i, step := range a.startBeforeClients() {
