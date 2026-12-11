@@ -10,9 +10,12 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+
+	"agent-overflow/internal/agenthome"
 )
 
 // Session is a provider session's memory as one hook run reads it, for a
@@ -21,26 +24,9 @@ import (
 // (agy.RunMemoryContext). What the model holds of each part is a baseline
 // in the session's state file beside its records, so it lives and dies
 // with them; the session's records of the other providers' kind are not
-// used. A run stages what it sends, and the next run promotes it to the
-// baseline only once the provider confirms it (Settle).
-//
-// A part is in one of these states (docs/specs/memory.md, "agy"):
-//
-//   - never sent: no baseline. A run sends it whole, or as a pointer when
-//     the whole is over the bound.
-//   - whole: the baseline holds the sections the model received. A run
-//     sends nothing when they are unchanged, the changes when they fit,
-//     the whole when only the whole fits, and a pointer when the whole is
-//     over the bound.
-//   - pointer: the baseline holds the hash of the text the pointer stood
-//     for, and its sections. A run sends the whole once it fits, nothing
-//     while the text is unchanged, and a new pointer when it changed.
-//   - staged: a run sent the part as one of the above. Confirmed, it
-//     becomes the part's baseline; not confirmed, it is dropped and the
-//     baseline is as before, so the next run works it out again.
-//   - removal staged: a part with a baseline that the plan no longer has
-//     is named as gone by one message. Confirmed, the baseline goes; not
-//     confirmed, it stays, so the next run names it again.
+// used. A run stages what it sends, and the next run makes it the baseline
+// only once the provider confirms it, or trusts it (Settle). The states a
+// part goes through are in docs/specs/memory.md, "agy".
 type Session struct {
 	plan    Plan
 	session string
@@ -58,16 +44,20 @@ type stagedState struct {
 	Provider json.RawMessage `json:"provider,omitempty"`
 	// Parts are the confirmed baselines.
 	Parts map[Part]*partBaseline `json:"parts,omitempty"`
+	// Named are the section headings of every part a run sent, confirmed
+	// or not, until a removal of the part is confirmed: a part named here
+	// that the plan no longer has is named as gone.
+	Named map[Part][]string `json:"named,omitempty"`
 	// Pending is the last run's delivery, one message each, in order.
 	Pending []stagedMessage `json:"pending,omitempty"`
 }
 
-// partBaseline is what the model holds of a part.
+// partBaseline is what the model holds of a part: its sections, or, for a
+// part over the budget, the hash of the text the notice in its place
+// stood for.
 type partBaseline struct {
-	// Pointer is the hash of the text a pointer stood for; "" when the
-	// model received the sections whole.
-	Pointer  string    `json:"pointer,omitempty"`
-	Sections []section `json:"sections"`
+	Notice   string    `json:"notice,omitempty"`
+	Sections []section `json:"sections,omitempty"`
 }
 
 // stagedMessage is one message of a delivery: a part's new baseline, or
@@ -108,6 +98,9 @@ func OpenSession(planFile, session, name string, report *HookReport) (*Session, 
 	if s.state.Parts == nil {
 		s.state.Parts = map[Part]*partBaseline{}
 	}
+	if s.state.Named == nil {
+		s.state.Named = map[Part][]string{}
+	}
 	return s, nil
 }
 
@@ -118,19 +111,17 @@ func (s *Session) ProviderState() json.RawMessage { return s.state.Provider }
 func (s *Session) Pending() int { return len(s.state.Pending) }
 
 // Settle resolves the last run's staged delivery: confirmed reports
-// whether the provider holds its message i. With reset, the provider's
-// history no longer shows what the baselines say, after a compaction or
-// when it cannot be read: every part the plan has loses its baseline and
-// the staged delivery is dropped. A part the plan no longer has keeps its
-// baseline, so its removal is named again.
+// whether the provider holds its message i, and a confirmed message is the
+// baseline from then on; a provider that cannot confirm trusts what it
+// printed by confirming every message, as the other providers' records do.
+// A confirmed removal forgets the parts it named. With reset, the
+// provider's history no longer shows what the baselines say, as after a
+// compaction: every baseline and the staged delivery are dropped, and the
+// parts' names stay, so a part that left the plan is still named as gone.
 func (s *Session) Settle(confirmed func(i int) bool, reset bool) {
 	defer func() { s.state.Pending = nil }()
 	if reset {
-		for part := range s.state.Parts {
-			if slices.Contains(s.plan.Parts(), part) {
-				delete(s.state.Parts, part)
-			}
-		}
+		clear(s.state.Parts)
 		return
 	}
 	for i, m := range s.state.Pending {
@@ -142,6 +133,7 @@ func (s *Session) Settle(confirmed func(i int) bool, reset bool) {
 		}
 		for _, part := range m.Removed {
 			delete(s.state.Parts, part)
+			delete(s.state.Named, part)
 		}
 	}
 }
@@ -164,16 +156,19 @@ type SessionDelivery struct {
 }
 
 // DeliveryStamp is the text every message of a delivery at at carries: a
-// whole part's stamp line opens with it, and a delivery of changes, a
-// removal or a pointer carries it on a line of its own.
+// whole part's stamp line opens with it, and a delivery of changes or a
+// removal carries it on a line of its own.
 func DeliveryStamp(at time.Time) string {
 	return StampPrefix + at.UTC().Format(stampLayout)
 }
 
-// Deliver works out this run's messages from the baselines as of now, as
-// the states above say, and stages them for the next run to settle. A part
-// whose message would be over maxBytes goes as a pointer to a file that
-// holds it whole, written before the run prints. A folder that cannot be
+// Deliver works out this run's messages from the baselines as of now and
+// stages them for the next run to settle. A part with a baseline of its
+// sections goes as its changes when they fit in maxBytes, else whole when
+// that fits, else as a notice in its place (overBudget); a part with no
+// baseline or a notice goes whole when it fits, else as a notice when its
+// text changed. A part the session named that the plan no longer has is
+// named as gone in a message of its own, last. A folder that cannot be
 // read goes to the report and the delivery goes on.
 func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 	d := readDelivery(s.plan, now, "")
@@ -190,37 +185,47 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 		sections := d.sectionsOf(part)
 		rendered := d.render(part)
 		whole := Stamp(rendered, now)
-		hash := sha256.Sum256([]byte(rendered))
-		fits := len(whole) <= maxBytes
+		sum := sha256.Sum256([]byte(rendered))
+		hash := hex.EncodeToString(sum[:])
 		base := s.state.Parts[part]
-		var text string
 		next := &partBaseline{Sections: sections}
+		var text string
 		switch {
-		case base == nil && fits, base != nil && base.Pointer != "" && fits:
-			text = whole
-		case !fits:
-			if base != nil && base.Pointer == hex.EncodeToString(hash[:]) {
-				continue
-			}
-			text = Stamp(s.pointerText(d, part, len(whole), s.writeSource(part, whole)), now)
-			next.Pointer = hex.EncodeToString(hash[:])
-		default:
+		case base != nil && base.Notice == "":
 			change := changes(base.Sections, sections)
 			if change == "" {
 				continue
 			}
-			if text = stampChanges(change); len(text) > maxBytes {
-				text = whole
+			if text = stampChanges(change); len(text) <= maxBytes {
+				break
 			}
+			fallthrough
+		default:
+			if len(whole) <= maxBytes {
+				text = whole
+				break
+			}
+			if base != nil && base.Notice == hash {
+				continue
+			}
+			text = Stamp(s.overBudget(d, part, rendered, maxBytes-stampSize(d.noun)), now)
+			next = &partBaseline{Notice: hash}
 		}
+		headings := make([]string, len(sections))
+		for i, sec := range sections {
+			headings[i] = sec.Heading
+		}
+		s.state.Named[part] = headings
 		out.Parts = append(out.Parts, SentPart{Part: part, Text: text})
 		staged = append(staged, stagedMessage{Part: part, Baseline: next})
 	}
 	var gone []section
 	var removed []Part
 	for _, part := range everyPart {
-		if base := s.state.Parts[part]; base != nil && !slices.Contains(s.plan.Parts(), part) {
-			gone = append(gone, base.Sections...)
+		if headings, named := s.state.Named[part]; named && !slices.Contains(s.plan.Parts(), part) {
+			for _, heading := range headings {
+				gone = append(gone, section{ID: string(part) + ":" + heading, Heading: heading})
+			}
 			removed = append(removed, part)
 		}
 	}
@@ -232,31 +237,36 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 	return out
 }
 
-// pointerText is a part of size bytes, too long for one message, as a
-// pointer to source, which holds it whole, without its stamp. The user
-// part keeps its write rules, which are short and which the model needs
-// before it writes.
-func (s *Session) pointerText(d *delivery, part Part, size int, source string) string {
-	text := s.plan.HeadingOf(part) + "\n\n" + fmt.Sprintf("[This part is %d bytes, more than one message reaches you whole, so it is not shown here. Read it whole from %s before you act.]", size, source)
-	if part == PartUser {
-		for _, sec := range d.sectionsOf(part) {
-			if sec.ID == "rules" {
-				text += "\n\n" + sec.text
-			}
-		}
+// overBudget is part, whose text rendered is too long for one message, as
+// a text of at most limit bytes without its stamp. A part read from one
+// place on disk is a notice that names that place, which always holds the
+// part as it is now: instructions.md for the standing instructions, the
+// memory folder for an index; the user part keeps its write rules, which
+// the model needs before it writes. A part generated from several places
+// (an assistant's list of projects, the maintenance warnings) is cut at a
+// line under limit, with a notice that it was cut.
+func (s *Session) overBudget(d *delivery, part Part, rendered string, limit int) string {
+	var source string
+	switch {
+	case part == PartInstructions:
+		source = filepath.Join(s.plan.Home, agenthome.InstructionsFile)
+	case part == PartHome:
+		source = folderShown(HomeDir(s.plan.Home))
+	case part == PartProject && d.project != nil:
+		source = folderShown(s.plan.Projects[0].Dir)
+	case part == PartUser:
+		source = folderShown(s.plan.User)
+	}
+	if source == "" {
+		cutNotice := fmt.Sprintf("\n[This part is %d bytes, more than one message reaches you whole, so it is cut here.]\n\n%s", len(rendered), Ending)
+		end := max(strings.LastIndexByte(rendered[:max(limit-len(cutNotice), 0)], '\n'), 0)
+		return rendered[:end] + cutNotice
+	}
+	text := s.plan.HeadingOf(part) + "\n\n" + fmt.Sprintf("[This part is %d bytes, more than one message reaches you whole, so it is not shown here. Read it from %s before you act.]", len(rendered), source)
+	if part == PartUser && d.rules != "" {
+		text += "\n\n" + escape(d.rules)
 	}
 	return text + "\n\n" + Ending
-}
-
-// writeSource writes whole, a part's whole text, to the session's source
-// file of part beside its records, and returns the file's path. A failure
-// goes to the report; the pointer still names the file.
-func (s *Session) writeSource(part Part, whole string) string {
-	name := strings.TrimSuffix(recordName(s.session, part), ".json") + ".md"
-	if err := s.writeFile(name, []byte(whole)); err != nil {
-		s.report.Printf("write the memory part %s for its pointer: %v\n", part, err)
-	}
-	return s.plan.Records + string(os.PathSeparator) + name
 }
 
 // Save publishes the run's state, provider its own part, in one atomic
@@ -278,6 +288,61 @@ func (s *Session) Save(provider json.RawMessage) (err error) {
 	}
 	defer closeInto(root, &err)
 	return pruneRecords(root, s.now)
+}
+
+// WriteNote replaces the session's note of name (lower-case letters)
+// beside its records with data, for the app to take (TakeNotes). It lives
+// and dies with the session's records.
+func (s *Session) WriteNote(name string, data []byte) error {
+	return s.writeFile(recordName(s.session, Part(name)), data)
+}
+
+// maxNoteBytes bounds a note TakeNotes reads.
+const maxNoteBytes = 4 << 10
+
+// TakeNotes reads and removes every session's note of name in the records
+// folder dir, in name order; none when the folder or the notes are not
+// there.
+func TakeNotes(dir, name string) (_ [][]byte, err error) {
+	root, err := os.OpenRoot(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open the memory records %s: %w", dir, err)
+	}
+	defer closeInto(root, &err)
+	folder, err := root.Open(".")
+	if err != nil {
+		return nil, fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	defer closeInto(folder, &err)
+	names, err := folder.Readdirnames(-1)
+	if err != nil {
+		return nil, fmt.Errorf("list the memory records %s: %w", dir, err)
+	}
+	slices.Sort(names)
+	var notes [][]byte
+	var errs []error
+	for _, file := range names {
+		match := recordFile.FindStringSubmatch(file)
+		if match == nil || match[2] != "" || file != match[1]+"-"+name+".json" {
+			continue
+		}
+		data, err := root.ReadFile(file)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			continue
+		case err != nil:
+			errs = append(errs, fmt.Errorf("read the memory note %s: %w", file, err))
+		case len(data) > maxNoteBytes:
+			errs = append(errs, fmt.Errorf("the memory note %s is over %d bytes", file, maxNoteBytes))
+		default:
+			notes = append(notes, data)
+		}
+		errs = append(errs, removeIfThere(root, file))
+	}
+	return notes, errors.Join(errs...)
 }
 
 // readState is the session's state file, nil when there is none.

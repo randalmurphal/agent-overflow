@@ -518,8 +518,12 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	index, err := agy.CreateMemorySessions(agy.MemorySessionsRoot(a.configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
 	entry := agy.MemorySession{ThreadID: "earlier-thread", SessionID: "earlier-session"}
-	if _, err := agy.WriteMemorySession(agy.MemorySessionsRoot(a.configDir), entry); err != nil {
+	if err := agy.WriteMemorySession(index, entry); err != nil {
 		t.Fatal(err)
 	}
 	for i, step := range a.startBeforeClients() {
@@ -530,8 +534,8 @@ func TestTheBootSweepsLeftoverAgyHookFolders(t *testing.T) {
 	if _, err := os.Stat(left); !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("leftover hook folder after the boot: stat err %v", err)
 	}
-	if _, ok, err := agy.ReadMemorySession(agy.MemorySessionsRoot(a.configDir), entry.SessionID); ok || err != nil {
-		t.Fatalf("leftover memory index entry after the boot: ok %v err %v", ok, err)
+	if _, err := os.Stat(index); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("leftover memory index after the boot: stat err %v", err)
 	}
 }
 

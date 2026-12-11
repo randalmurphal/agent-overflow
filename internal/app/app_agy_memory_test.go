@@ -17,6 +17,7 @@ import (
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/memory"
 	"agent-overflow/internal/provider"
+	"agent-overflow/internal/provider/acp"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/testutil/waitfor"
@@ -110,17 +111,35 @@ func (f agyMemoryFixture) lastCall(t *testing.T, conversation string) fakeAgyCal
 	return fakeAgyCall{}
 }
 
-// indexed is the thread the memory index routes session to, "" for none.
+// indexed is the thread the memory index of any live process routes
+// session to, "" for none.
 func (f agyMemoryFixture) indexed(t *testing.T, session string) string {
 	t.Helper()
-	entry, ok, err := agy.ReadMemorySession(agy.MemorySessionsRoot(f.app.configDir), session)
-	if err != nil {
+	thread := ""
+	for _, dir := range f.indexes(t) {
+		entry, ok, err := agy.ReadMemorySession(dir, session)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok {
+			thread = entry.ThreadID
+		}
+	}
+	return thread
+}
+
+// indexes are the index folders of the live agy processes.
+func (f agyMemoryFixture) indexes(t *testing.T) []string {
+	t.Helper()
+	entries, err := os.ReadDir(agy.MemorySessionsRoot(f.app.configDir))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
-	if !ok {
-		return ""
+	var dirs []string
+	for _, entry := range entries {
+		dirs = append(dirs, filepath.Join(agy.MemorySessionsRoot(f.app.configDir), entry.Name()))
 	}
-	return entry.ThreadID
+	return dirs
 }
 
 func writeUserFact(t *testing.T, app *App, name, description string) {
@@ -285,25 +304,113 @@ func TestAgyAssistantReceivesItsHomeFilesThroughTheHook(t *testing.T) {
 	}
 }
 
-// memoryRoutes counts the index entries of session.
+// memoryRoutes counts the index entries of session in every live
+// process's index.
 func (f agyMemoryFixture) memoryRoutes(t *testing.T, session string) int {
 	t.Helper()
-	entries, err := os.ReadDir(agy.MemorySessionsRoot(f.app.configDir))
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatal(err)
-	}
 	n := 0
-	for _, entry := range entries {
-		data, err := os.ReadFile(filepath.Join(agy.MemorySessionsRoot(f.app.configDir), entry.Name()))
-		if err != nil {
+	for _, dir := range f.indexes(t) {
+		if _, ok, err := agy.ReadMemorySession(dir, session); err != nil {
 			t.Fatal(err)
-		}
-		var route agy.MemorySession
-		if json.Unmarshal(data, &route) == nil && route.SessionID == session {
+		} else if ok {
 			n++
 		}
 	}
 	return n
+}
+
+// A session that resumes a dead process's conversation with memory off
+// gets nothing, even while the dead session's route is not yet removed:
+// the new process starts with an empty index.
+func TestAgyMemoryOffReplacementGetsNoMemory(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	thread := f.thread(t, provider.RuntimeAuto)
+	writeUserFact(t, f.app, "alpha.md", "Canary fact alpha.")
+	held, letGo := make(chan struct{}), make(chan struct{})
+	var armed atomic.Bool
+	var session string
+	f.app.agyMemoryRouteRemovalForTest = func(id string) {
+		if id == session && armed.CompareAndSwap(true, false) {
+			close(held)
+			<-letGo
+		}
+	}
+	defer func() {
+		if armed.Load() {
+			return
+		}
+		select {
+		case <-letGo:
+		default:
+			close(letGo)
+		}
+	}()
+	session = f.send(t, thread, "hello")
+	dead, ok := f.app.sessionManager().get(thread.ID)
+	if !ok {
+		t.Fatal("no live session after the first prompt")
+	}
+	armed.Store(true)
+	// The process dies under the prompt, so the send may fail with it.
+	if _, err := f.app.SendMessageWithOptions(context.Background(), thread.ID, "please die", pageSendOptions(uuid.NewString())); err != nil {
+		t.Logf("send \"please die\": %v", err)
+	}
+	select {
+	case <-held:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the dead session's release did not reach its route")
+	}
+	waitfor.Until(t, "the dead session to leave the thread", func() bool {
+		live, ok := f.app.sessionManager().get(thread.ID)
+		return !ok || live.Token != dead.Token
+	})
+	if _, err := f.app.settings.Update(map[string]any{"sharedMemoryEnabled": false}); err != nil {
+		t.Fatal(err)
+	}
+	writeUserFact(t, f.app, "beta.md", "Canary fact beta.")
+	if resumed := f.send(t, thread, "after the death"); resumed != session {
+		t.Fatalf("the restart opened %s, want a resume of %s", resumed, session)
+	}
+	if got := f.lastCall(t, session).Messages; len(got) != 0 {
+		t.Fatalf("the memory-off replacement got %q", got)
+	}
+	close(letGo)
+}
+
+// A history the hook cannot read tells the thread once, at the end of a
+// turn, that memory reaches agy without confirmation.
+func TestAgyUnconfirmedMemoryWarnsTheThreadOnce(t *testing.T) {
+	t.Parallel()
+	f := newAgyMemoryFixture(t)
+	thread := f.thread(t, provider.RuntimeAuto)
+	writeUserFact(t, f.app, "alpha.md", "Canary fact alpha.")
+	session := f.send(t, thread, "please hide")
+	if got := f.lastCall(t, session).Messages; len(got) != 2 {
+		t.Fatalf("the first hidden prompt got %q, want the memory whole", got)
+	}
+	warnings := func() int {
+		items, err := f.app.store.ListItems(thread.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, item := range items {
+			if strings.Contains(item.Summary, memoryUnconfirmed) && strings.Contains(item.Summary, "artifact folder") {
+				n++
+			}
+		}
+		return n
+	}
+	waitfor.Until(t, "the warning row", func() bool { return warnings() == 1 })
+	if got := f.lastCall(t, f.send(t, thread, "please hide again")).Messages; len(got) != 0 {
+		t.Fatalf("the second hidden prompt got %q, want nothing", got)
+	}
+	f.send(t, thread, "visible")
+	f.app.memoryReports.wg.Wait()
+	if n := warnings(); n != 1 {
+		t.Fatalf("warning rows = %d, want one", n)
+	}
 }
 
 // The release of a session whose process died runs after agy's
@@ -364,11 +471,19 @@ func TestAgyLateReleaseKeepsTheResumedSessionsRoute(t *testing.T) {
 func TestAgyMemoryRouteClosedBeforePublicationStaysClosed(t *testing.T) {
 	t.Parallel()
 	f := newAgyMemoryFixture(t)
+	index, err := agy.CreateMemorySessions(agy.MemorySessionsRoot(f.app.configDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn := &acp.Conn{}
+	f.app.agyProcesses.mu.Lock()
+	f.app.agyProcesses.memory = map[*acp.Conn]agyProcessMemory{conn: {index: index}}
+	f.app.agyProcesses.mu.Unlock()
 	route := &agyMemoryRoute{app: f.app}
 	route.close()
 	plan := memory.Plan{}
 	mem := sessionMemory{Plan: &plan, Hook: &provider.SessionStartHook{}}
-	if err := route.publish(nil, "thread-1", "agy-closed-1", mem); err != nil {
+	if err := route.publish(conn, "thread-1", "agy-closed-1", mem); err != nil {
 		t.Fatal(err)
 	}
 	if n := f.memoryRoutes(t, "agy-closed-1"); n != 0 {
@@ -422,8 +537,8 @@ func TestAgyMemorySetupFailureDoesNotStopTheStart(t *testing.T) {
 	}
 }
 
-// A session the app cannot index starts without its memory, and the thread
-// says so.
+// A process whose index folder cannot be made starts without the memory
+// hook, and a thread with memory on it says so.
 func TestAgyMemoryIndexFailureIsAWarning(t *testing.T) {
 	t.Parallel()
 	f := newAgyMemoryFixture(t)
@@ -431,17 +546,14 @@ func TestAgyMemoryIndexFailureIsAWarning(t *testing.T) {
 	if err := os.WriteFile(agy.MemorySessionsRoot(f.app.configDir), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session := f.send(t, thread, "hello")
-	if got := f.lastCall(t, session).Messages; len(got) != 0 {
-		t.Fatalf("an unindexed session got %q", got)
-	}
+	f.send(t, thread, "hello")
 	waitfor.Until(t, "the warning row", func() bool {
 		items, err := f.app.store.ListItems(thread.ID)
 		if err != nil {
 			return false
 		}
 		for _, item := range items {
-			if strings.Contains(item.Summary, memoryUndelivered) && strings.Contains(item.Summary, "index the agy session") {
+			if strings.Contains(item.Summary, memoryUndelivered) && strings.Contains(item.Summary, "create the agy memory sessions index") {
 				return true
 			}
 		}

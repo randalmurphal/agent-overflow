@@ -40,7 +40,8 @@ import (
 // call; "please drop" makes the call but stores none of its system
 // messages; "please subagent" also runs the hooks for a subagent's
 // conversation and for one nobody indexed; "please die" ends the process
-// before the call. Every call is a line in
+// before the call; "please hide" names an artifact folder the hook cannot
+// find the history from. Every call is a line in
 // <state>/calls.jsonl, every session open a line in <state>/opens.jsonl.
 const fakeAgyMemorySubcommand = "__fake-agy-memory"
 
@@ -355,9 +356,13 @@ func (f *fakeAgy) invoke(conversation, root string, db *sql.DB, text string) ([]
 	if err != nil {
 		return nil, err
 	}
+	artifacts := filepath.Join(f.state, "appData", "brain", conversation)
+	if strings.Contains(text, "please hide") {
+		artifacts = filepath.Join(f.state, "appData", "elsewhere", conversation)
+	}
 	input, err := json.Marshal(map[string]any{
 		"conversationId": conversation, "rootConversationId": root, "hookEventName": "PreInvocation",
-		"artifactDirectoryPath": filepath.Join(f.state, "appData", "brain", conversation),
+		"artifactDirectoryPath": artifacts,
 		"initialNumSteps":       next, "invocationNum": 0, "lastUserInput": text, "cwd": "/",
 	})
 	if err != nil {

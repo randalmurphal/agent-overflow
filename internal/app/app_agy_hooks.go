@@ -29,43 +29,56 @@ import (
 const agyHookRegisterTimeout = 30 * time.Second
 
 // agyProcessHooks returns the handlers a new agy process runs: the memory
-// hook, which sends each session the index routes to its thread's memory
-// (agy.RunMemoryContext), and the read-only gate when the process hosts
-// read-only sessions. A memory hook that cannot be built is memoryErr, and
-// the process runs without it; a gate that cannot be built is err, and the
-// read-only process does not start.
-func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, memoryErr, err error) {
+// hook, which sends each session its process's index routes to its
+// thread's memory (agy.RunMemoryContext), with that index folder, and the
+// read-only gate when the process hosts read-only sessions. A memory hook
+// that cannot be set up is memoryErr, and the process runs without it; a
+// gate that cannot be built is err, and the read-only process does not
+// start.
+func (a *App) agyProcessHooks(readOnly bool) (handlers []agy.HookHandler, index string, memoryErr, err error) {
 	exe, err := os.Executable()
 	if err != nil {
 		err = fmt.Errorf("locate this executable for the agy hooks: %w", err)
 		if readOnly {
-			return nil, nil, err
+			return nil, "", nil, err
 		}
-		return nil, err, nil
+		return nil, "", err, nil
 	}
-	if memoryHook, err := agy.MemoryContextHook(exe, a.configDir); err != nil {
-		memoryErr = err
-	} else {
-		handlers = append(handlers, memoryHook)
+	if index, memoryErr = agy.CreateMemorySessions(agy.MemorySessionsRoot(a.configDir)); memoryErr == nil {
+		memoryHook, err := agy.MemoryContextHook(exe, a.configDir, index)
+		if err != nil {
+			memoryErr = errors.Join(err, agy.RemoveMemorySessions(index))
+			index = ""
+		} else {
+			handlers = append(handlers, memoryHook)
+		}
 	}
 	if readOnly {
 		gate, err := agy.ReadOnlyGateHook(exe)
 		if err != nil {
-			return nil, nil, err
+			return nil, "", nil, errors.Join(err, removeAgyIndex(index))
 		}
 		handlers = append(handlers, gate)
 	}
-	return handlers, memoryErr, nil
+	return handlers, index, memoryErr, nil
+}
+
+// removeAgyIndex deletes a process's index folder, "" for none.
+func removeAgyIndex(index string) error {
+	if index == "" {
+		return nil
+	}
+	return agy.RemoveMemorySessions(index)
 }
 
 // dialAgyProcess starts a new agy process with its hooks, in a hook folder
 // of its own that registers them (dialAgyHookFolder). When the memory hook
 // cannot be set up, an unrestricted process starts without hooks in
-// fallback, and the error (agyMemorySetupError) warns each session on the
+// fallback, and the error (agyProcessMemory) warns each session on the
 // process that has memory. A read-only process does not start without its
 // gate.
 func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string, dial func(dir string) (*acp.Conn, error)) (*acp.Conn, error) {
-	handlers, memoryErr, err := a.agyProcessHooks(readOnly)
+	handlers, index, memoryErr, err := a.agyProcessHooks(readOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -73,19 +86,19 @@ func (a *App) dialAgyProcess(ctx context.Context, readOnly bool, fallback string
 		conn, setupErr, err := a.dialAgyHookFolder(ctx, handlers, dial)
 		switch {
 		case err != nil:
-			return nil, err
+			return nil, errors.Join(err, removeAgyIndex(index))
 		case setupErr == nil:
-			return conn, a.noteAgyMemorySetupError(conn, memoryErr)
+			return conn, a.trackAgyProcessMemory(conn, index, memoryErr)
 		case readOnly || ctx.Err() != nil:
-			return nil, setupErr
+			return nil, errors.Join(setupErr, removeAgyIndex(index))
 		}
-		memoryErr = setupErr
+		memoryErr = errors.Join(setupErr, removeAgyIndex(index))
 	}
 	conn, err := dial(fallback)
 	if err != nil {
 		return nil, err
 	}
-	return conn, a.noteAgyMemorySetupError(conn, memoryErr)
+	return conn, a.trackAgyProcessMemory(conn, "", memoryErr)
 }
 
 // dialAgyHookFolder starts a process in a new hook folder of handlers and
@@ -143,42 +156,49 @@ func (a *App) registerAgyHookFolder(ctx context.Context, conn *acp.Conn, folder 
 	return nil
 }
 
-// noteAgyMemorySetupError keeps err, nil for none, as why conn runs
-// without the memory hook, until the process exits. It closes conn and
+// agyProcessMemory is how a live agy process delivers memory: the index
+// folder its memory hook reads, or why it runs without the hook.
+type agyProcessMemory struct {
+	index string
+	err   error
+}
+
+// trackAgyProcessMemory keeps conn's index folder, or why it has none,
+// until the process exits, and then deletes the folder. It closes conn and
 // fails when the app is shutting down.
-func (a *App) noteAgyMemorySetupError(conn *acp.Conn, err error) error {
-	if err == nil {
-		return nil
-	}
+func (a *App) trackAgyProcessMemory(conn *acp.Conn, index string, memoryErr error) error {
 	p := &a.agyProcesses
 	p.mu.Lock()
-	if p.unhooked == nil {
-		p.unhooked = map[*acp.Conn]error{}
+	if p.memory == nil {
+		p.memory = map[*acp.Conn]agyProcessMemory{}
 	}
-	p.unhooked[conn] = err
+	p.memory[conn] = agyProcessMemory{index: index, err: memoryErr}
 	p.mu.Unlock()
 	life := a.lifeCtx()
 	if !p.work.Go(func() {
 		select {
 		case <-conn.Done():
+			if err := removeAgyIndex(index); err != nil {
+				log.Printf("agy: %v", err)
+			}
 		case <-life.Done():
+			// The next boot sweeps the folder (agy.SweepMemorySessions).
 		}
 		p.mu.Lock()
-		delete(p.unhooked, conn)
+		delete(p.memory, conn)
 		p.mu.Unlock()
 	}) {
-		return errors.Join(errors.New("start agy: the app is shutting down"), conn.Close())
+		return errors.Join(errors.New("start agy: the app is shutting down"), conn.Close(), removeAgyIndex(index))
 	}
 	return nil
 }
 
-// agyMemorySetupError is why conn runs without the memory hook, nil when
-// it runs it.
-func (a *App) agyMemorySetupError(conn *acp.Conn) error {
+// agyProcessMemoryOf is how conn delivers memory.
+func (a *App) agyProcessMemoryOf(conn *acp.Conn) agyProcessMemory {
 	p := &a.agyProcesses
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.unhooked[conn]
+	return p.memory[conn]
 }
 
 // stopAgyProcessWork joins the watches that remove hook folders, forget a
@@ -187,19 +207,17 @@ func (a *App) stopAgyProcessWork() {
 	a.agyProcesses.work.Close()
 }
 
-// agyMemoryRoute is one app session's entry in the memory sessions index,
-// which routes agy's memory hook to the thread's memory. The session's
-// release closes the route and removes only the entry it published, and a
-// route closed before it publishes never publishes, so neither the late
-// release of an earlier session of the same conversation nor a release
-// before publication leaves the index wrong.
+// agyMemoryRoute is one app session's entry in the index of the process it
+// runs on, which routes agy's memory hook to the thread's memory. The
+// session's release closes it, and a route closed before it is published
+// never publishes.
 type agyMemoryRoute struct {
 	app *App
 	mu  sync.Mutex
-	// sessionID and owner name the published entry; owner is "" until it
+	// index and sessionID name the published entry; index is "" until it
 	// is published.
+	index     string
 	sessionID string
-	owner     string
 	closed    bool
 }
 
@@ -211,35 +229,38 @@ func (r *agyMemoryRoute) publish(conn *acp.Conn, threadID, sessionID string, mem
 	if mem.Plan == nil || mem.Hook == nil {
 		return nil
 	}
-	if err := r.app.agyMemorySetupError(conn); err != nil {
-		return err
+	process := r.app.agyProcessMemoryOf(conn)
+	if process.index == "" {
+		if process.err == nil {
+			return errors.New("the agy process runs without the memory hook")
+		}
+		return process.err
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
 		return nil
 	}
-	owner, err := agy.WriteMemorySession(agy.MemorySessionsRoot(r.app.configDir), agy.MemorySession{ThreadID: threadID, SessionID: sessionID})
-	if err != nil {
+	if err := agy.WriteMemorySession(process.index, agy.MemorySession{ThreadID: threadID, SessionID: sessionID}); err != nil {
 		return err
 	}
-	r.sessionID, r.owner = sessionID, owner
+	r.index, r.sessionID = process.index, sessionID
 	return nil
 }
 
-// close removes the route's own entry once the session's release runs; a
-// failure is logged, and the next boot sweeps the entry.
+// close removes the route's entry once the session's release runs; a
+// failure is logged, and the folder goes with the process.
 func (r *agyMemoryRoute) close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
-	if r.owner == "" {
+	if r.index == "" {
 		return
 	}
 	if hold := r.app.agyMemoryRouteRemovalForTest; hold != nil {
 		hold(r.sessionID)
 	}
-	if err := agy.RemoveMemorySession(agy.MemorySessionsRoot(r.app.configDir), r.sessionID, r.owner); err != nil {
+	if err := agy.RemoveMemorySession(r.index, r.sessionID); err != nil {
 		log.Printf("agy: %v", err)
 	}
 }

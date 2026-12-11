@@ -43,11 +43,14 @@ const noInjection = "{}\n"
 
 // MemoryContextHook is the memory hook's handler in an agy process's
 // hooks.json: a PreInvocation hook that runs exe's memory hook with the
-// app's config directory. configDir must be absolute and valid UTF-8, as
-// exe must be (HookCommand).
-func MemoryContextHook(exe, configDir string) (HookHandler, error) {
-	if !filepath.IsAbs(configDir) || !utf8.ValidString(configDir) {
-		return HookHandler{}, fmt.Errorf("the config directory %q is not an absolute UTF-8 path", configDir)
+// app's config directory and the process's index folder
+// (CreateMemorySessions). Both must be absolute and valid UTF-8, as exe
+// must be (HookCommand).
+func MemoryContextHook(exe, configDir, indexDir string) (HookHandler, error) {
+	for _, dir := range []string{configDir, indexDir} {
+		if !filepath.IsAbs(dir) || !utf8.ValidString(dir) {
+			return HookHandler{}, fmt.Errorf("the folder %q is not an absolute UTF-8 path", dir)
+		}
 	}
 	command, err := HookCommand(exe, MemoryContextSubcommand)
 	if err != nil {
@@ -56,7 +59,7 @@ func MemoryContextHook(exe, configDir string) (HookHandler, error) {
 	return HookHandler{
 		Name:    memoryContextHookName,
 		Event:   "PreInvocation",
-		Command: command + " " + stringsx.ShellQuote(configDir),
+		Command: command + " " + stringsx.ShellQuote(configDir) + " " + stringsx.ShellQuote(indexDir),
 		Timeout: memoryContextTimeoutSeconds,
 	}, nil
 }
@@ -87,16 +90,16 @@ type systemMessage struct {
 	SystemMessage string `json:"systemMessage"`
 }
 
-// RunMemoryContext is the entry point of MemoryContextSubcommand. Its one
-// argument is the app's config directory. It finds the thread of the
-// input's conversation in the memory sessions index, settles the last
+// RunMemoryContext is the entry point of MemoryContextSubcommand. Its
+// arguments are the app's config directory and the process's index
+// folder. It finds the thread of the input's conversation in the index, settles the last
 // run's delivery against the history (settleMemory), prints one system
 // message per part of the thread's memory that has something to send, and
 // saves what it sent for the next run to settle. A
 // conversation the index does not hold, a subagent's, or an input that
-// names none prints {}. A refused argument, a plan that cannot be read, a
-// report stderr refuses or a panic exits 1 with nothing on stdout, which
-// agy takes as a hook that did not answer.
+// names none prints {}. A refused argument, an index entry or a plan that
+// cannot be read, a report stderr refuses or a panic exits 1 with nothing
+// on stdout, which agy takes as a hook that did not answer.
 func RunMemoryContext(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return runMemoryContextAt(args, stdin, stdout, stderr, time.Now())
 }
@@ -117,11 +120,11 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if _, err := io.Copy(io.Discard, stdin); err != nil && inputErr == nil {
 		inputErr = err
 	}
-	if len(args) != 1 || !filepath.IsAbs(args[0]) {
-		report.Printf("want the absolute config directory, got %q\n", args)
+	if len(args) != 2 || !filepath.IsAbs(args[0]) || !filepath.IsAbs(args[1]) {
+		report.Printf("want the absolute config directory and index folder, got %q\n", args)
 		return 1
 	}
-	configDir := args[0]
+	configDir, indexDir := args[0], args[1]
 	none := func() int {
 		if _, err := io.WriteString(stdout, noInjection); err != nil {
 			report.Printf("write the output: %v\n", err)
@@ -143,10 +146,10 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 	if input.ConversationID == "" || (input.RootConversationID != "" && input.RootConversationID != input.ConversationID) {
 		return none()
 	}
-	entry, ok, err := ReadMemorySession(MemorySessionsRoot(configDir), input.ConversationID)
+	entry, ok, err := ReadMemorySession(indexDir, input.ConversationID)
 	if err != nil {
 		report.Printf("%v\n", err)
-		return none()
+		return 1
 	}
 	if !ok {
 		return none()
@@ -161,7 +164,7 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 		report.Printf("%v\n", err)
 		return 1
 	}
-	step := settleMemory(session, input, report)
+	next := settleMemory(session, input, report)
 	delivery := session.Deliver(now, maxMemoryMessageBytes)
 	if report.Err() != nil {
 		return 1
@@ -182,7 +185,8 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 		report.Printf("write the output: %v\n", err)
 		return 1
 	}
-	state, err := json.Marshal(memoryHistoryState{CheckedThrough: max(step, 0), Step: step, Stamp: delivery.Stamp})
+	next.Stamp = delivery.Stamp
+	state, err := json.Marshal(next)
 	if err == nil {
 		err = session.Save(state)
 	}

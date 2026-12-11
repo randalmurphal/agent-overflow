@@ -1,7 +1,6 @@
 package agy
 
 import (
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -18,23 +17,48 @@ import (
 // The memory sessions index routes agy's PreInvocation hook to a thread's
 // memory. The hook input names only agy's conversation id, which is the ACP
 // session id, so the hook finds the thread, and through it the thread's
-// memory plan, from the index. Each live app session of an agy conversation
-// publishes an entry file of its own, named from a hash of the session id
-// and an owner id the publisher draws, holding the routing ids and nothing
-// else, and removes only that file when it closes: a resumed session's
-// entry survives the late cleanup of the session it replaced. The folder is
-// under the app's config directory, outside every folder agy is given as a
-// root.
+// memory plan, from the index. Each agy process has an index folder of its
+// own, made before the process starts and named on its memory hook's
+// command line, under the app's config directory and outside every folder
+// agy is given as a root. A session's entry lives in the folder of the
+// process it runs on, named from a hash of its session id and holding the
+// routing ids and nothing else, and the folder goes when the process
+// exits: a new process starts with an empty index, so no session of an
+// earlier process can be routed.
 
-// memorySessionsFolder holds the index under the app's config directory.
+// memorySessionsFolder holds the index folders under the app's config
+// directory.
 const memorySessionsFolder = "agy-memory-sessions"
 
 // maxMemorySessionBytes bounds an index file the hook reads.
 const maxMemorySessionBytes = 64 << 10
 
-// MemorySessionsRoot is the folder under configDir that holds the index.
+// MemorySessionsRoot is the folder under configDir that holds the index
+// folders.
 func MemorySessionsRoot(configDir string) string {
 	return filepath.Join(configDir, memorySessionsFolder)
+}
+
+// CreateMemorySessions makes a new process's empty index folder under
+// root.
+func CreateMemorySessions(root string) (string, error) {
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		return "", fmt.Errorf("create the agy memory sessions index: %w", err)
+	}
+	dir, err := os.MkdirTemp(root, "process-")
+	if err != nil {
+		return "", fmt.Errorf("create the agy memory sessions index: %w", err)
+	}
+	return dir, nil
+}
+
+// RemoveMemorySessions deletes a process's index folder once the process
+// has exited; one that is not there is gone.
+func RemoveMemorySessions(dir string) error {
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("delete the agy memory sessions index %s: %w", dir, err)
+	}
+	return nil
 }
 
 // MemorySession is one index entry: the agy session and the thread whose
@@ -44,47 +68,17 @@ type MemorySession struct {
 	SessionID string `json:"sessionId"`
 }
 
-// memorySessionPrefix opens the file name of every entry of sessionID.
-func memorySessionPrefix(sessionID string) string {
+// memorySessionName is the file of sessionID's entry in an index folder.
+func memorySessionName(sessionID string) string {
 	sum := sha256.Sum256([]byte(sessionID))
-	return hex.EncodeToString(sum[:]) + "-"
+	return hex.EncodeToString(sum[:]) + ".json"
 }
 
-// memorySessionName is the file of owner's entry of sessionID.
-func memorySessionName(sessionID, owner string) string {
-	return memorySessionPrefix(sessionID) + owner + ".json"
-}
-
-// ReadMemorySession is sessionID's entry in the index under root; ok is
-// false when there is none. An entry that names another session or no
-// thread, or entries of the session that name different threads, are an
-// error.
-func ReadMemorySession(root, sessionID string) (_ MemorySession, ok bool, err error) {
-	files, err := filepath.Glob(filepath.Join(root, memorySessionPrefix(sessionID)+"*.json"))
-	if err != nil {
-		return MemorySession{}, false, fmt.Errorf("list the memory sessions of agy session %s: %w", sessionID, err)
-	}
-	var found MemorySession
-	for _, path := range files {
-		entry, there, err := readMemorySessionFile(path, sessionID)
-		if err != nil {
-			return MemorySession{}, false, err
-		}
-		if !there {
-			continue
-		}
-		if ok && entry != found {
-			return MemorySession{}, false, fmt.Errorf("the memory sessions of agy session %s name threads %q and %q", sessionID, found.ThreadID, entry.ThreadID)
-		}
-		found, ok = entry, true
-	}
-	return found, ok, nil
-}
-
-// readMemorySessionFile is the entry of sessionID in the file at path; ok
-// is false when the file is gone.
-func readMemorySessionFile(path, sessionID string) (_ MemorySession, ok bool, err error) {
-	file, err := os.Open(path)
+// ReadMemorySession is sessionID's entry in the index folder dir; ok is
+// false when there is none. An entry that cannot be read, or that names
+// another session or no thread, is an error.
+func ReadMemorySession(dir, sessionID string) (_ MemorySession, ok bool, err error) {
+	file, err := os.Open(filepath.Join(dir, memorySessionName(sessionID)))
 	if errors.Is(err, fs.ErrNotExist) {
 		return MemorySession{}, false, nil
 	}
@@ -113,40 +107,32 @@ func readMemorySessionFile(path, sessionID string) (_ MemorySession, ok bool, er
 	return entry, true, nil
 }
 
-// WriteMemorySession publishes entry under root as a file of its own and
-// returns the owner id that names it, for RemoveMemorySession. The app
-// writes it once agy has opened the session, before the session takes a
-// send.
-func WriteMemorySession(root string, entry MemorySession) (string, error) {
+// WriteMemorySession indexes entry in the index folder dir of the process
+// its session runs on. The app writes it once agy has opened the session,
+// before the session takes a send; agy admits one session of a
+// conversation per process at a time.
+func WriteMemorySession(dir string, entry MemorySession) error {
 	if entry.SessionID == "" || entry.ThreadID == "" {
-		return "", fmt.Errorf("index the agy session %q of thread %q for its memory: an id is missing", entry.SessionID, entry.ThreadID)
+		return fmt.Errorf("index the agy session %q of thread %q for its memory: an id is missing", entry.SessionID, entry.ThreadID)
 	}
-	if err := os.MkdirAll(root, 0o700); err != nil {
-		return "", fmt.Errorf("index the agy session %s for its memory: %w", entry.SessionID, err)
+	if err := atomicfile.WriteJSON(filepath.Join(dir, memorySessionName(entry.SessionID)), entry); err != nil {
+		return fmt.Errorf("index the agy session %s for its memory: %w", entry.SessionID, err)
 	}
-	var id [8]byte
-	if _, err := rand.Read(id[:]); err != nil {
-		return "", fmt.Errorf("index the agy session %s for its memory: %w", entry.SessionID, err)
-	}
-	owner := hex.EncodeToString(id[:])
-	if err := atomicfile.WriteJSON(filepath.Join(root, memorySessionName(entry.SessionID, owner)), entry); err != nil {
-		return "", fmt.Errorf("index the agy session %s for its memory: %w", entry.SessionID, err)
-	}
-	return owner, nil
+	return nil
 }
 
-// RemoveMemorySession deletes owner's entry of sessionID under root, and
-// no other; one that is not there is gone.
-func RemoveMemorySession(root, sessionID, owner string) error {
-	if err := os.Remove(filepath.Join(root, memorySessionName(sessionID, owner))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+// RemoveMemorySession deletes sessionID's entry in the index folder dir;
+// one that is not there is gone.
+func RemoveMemorySession(dir, sessionID string) error {
+	if err := os.Remove(filepath.Join(dir, memorySessionName(sessionID))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("remove the memory index entry of agy session %s: %w", sessionID, err)
 	}
 	return nil
 }
 
-// SweepMemorySessions deletes the index under root. It runs at boot, before
-// this run opens any agy session, so every entry belongs to a session of an
-// earlier run.
+// SweepMemorySessions deletes every index folder under root. It runs at
+// boot, before this run opens any agy session, so every folder belongs to
+// a process of an earlier run.
 func SweepMemorySessions(root string) error {
 	if err := os.RemoveAll(root); err != nil {
 		return fmt.Errorf("delete the agy memory sessions index: %w", err)
