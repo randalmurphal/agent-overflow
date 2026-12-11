@@ -133,8 +133,9 @@ func writeUserFact(t *testing.T, app *App, name, description string) {
 
 // An agy thread receives its memory from the memory hook before each model
 // call, not in its system prompt: whole at the first prompt, nothing while
-// nothing changed, only a change after one, whole again after a checkpoint
-// or a delivery the history lost, and only the changes after a resume.
+// nothing changed, only a change after one, whole again after a checkpoint,
+// the change again after a delivery the history lost, and only the changes
+// after a resume.
 // Only the thread's own session is routed: the session that registers the
 // hooks, a subagent's conversation and an unknown one get nothing.
 func TestAgyMemoryArrivesThroughTheHook(t *testing.T) {
@@ -183,8 +184,8 @@ func TestAgyMemoryArrivesThroughTheHook(t *testing.T) {
 		t.Fatalf("the dropped prompt got %q, want the change", got)
 	}
 	resent := f.lastCall(t, f.send(t, thread, "after the drop")).Messages
-	if len(resent) != 1 || !strings.HasPrefix(resent[0], memory.Heading) || !strings.Contains(resent[0], "Canary fact gamma.") {
-		t.Fatalf("the prompt after a lost delivery got %q, want the user part whole", resent)
+	if len(resent) != 1 || !strings.HasPrefix(resent[0], memory.ChangesHeading) || !strings.Contains(resent[0], "Canary fact gamma.") {
+		t.Fatalf("the prompt after a lost delivery got %q, want the change again", resent)
 	}
 
 	f.send(t, thread, "please subagent")

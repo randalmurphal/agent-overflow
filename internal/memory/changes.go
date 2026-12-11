@@ -238,10 +238,10 @@ func recordName(session string, part Part) string {
 	return hex.EncodeToString(sum[:16]) + "-" + string(part) + ".json"
 }
 
-// recordFile matches the name of a record, its session's hash the first
-// group, and of the temporary file a write of one leaves when it fails
+// recordFile matches the name of a record, or of a session's state or
+// pointer source (Session), its session's hash the first group, and of the temporary file a write of one leaves when it fails
 // between writing and renaming, the second group.
-var recordFile = regexp.MustCompile(`^([0-9a-f]{32})-[a-z]+\.json(\.[0-9A-Za-z]+\.tmp)?$`)
+var recordFile = regexp.MustCompile(`^([0-9a-f]{32})-[a-z]+\.(?:json|md)(\.[0-9A-Za-z]+\.tmp)?$`)
 
 // readRecord is the record of session's part in dir, nil when there is
 // none.

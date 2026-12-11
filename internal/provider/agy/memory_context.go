@@ -17,9 +17,8 @@ import (
 // it before every model call of every session on the process
 // (PreInvocation), and adds each system message it prints to the
 // conversation before the call. Each run delivers what the session's
-// records say it lacks, as the Claude and Codex hook does at a prompt
-// (memory.DeliverToSession): every part whole the first time, then only
-// what changed, nothing when nothing did. agy parses the output strictly
+// confirmed baseline says it lacks (memory.Session): every part whole the
+// first time, then only what changed, nothing when nothing did. agy parses the output strictly
 // and runs the call without it when the hook fails, so every run prints a
 // payload agy takes, or fails.
 
@@ -90,9 +89,10 @@ type systemMessage struct {
 
 // RunMemoryContext is the entry point of MemoryContextSubcommand. Its one
 // argument is the app's config directory. It finds the thread of the
-// input's conversation in the memory sessions index and prints one system
-// message per part of the thread's memory that has something to send
-// (memoryBaseline says which go whole), then records what it printed. A
+// input's conversation in the memory sessions index, settles the last
+// run's delivery against the history (settleMemory), prints one system
+// message per part of the thread's memory that has something to send, and
+// saves what it sent for the next run to settle. A
 // conversation the index does not hold, a subagent's, or an input that
 // names none prints {}. A refused argument, a plan that cannot be read, a
 // report stderr refuses or a panic exits 1 with nothing on stdout, which
@@ -156,24 +156,19 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 		report.Printf("%v\n", err)
 		return none()
 	}
-	session, err := memory.OpenSession(planFile, entry.SessionID, report)
+	session, err := memory.OpenSession(planFile, entry.SessionID, memoryStateName, report)
 	if err != nil {
 		report.Printf("%v\n", err)
 		return 1
 	}
-	whole, step := memoryBaseline(session, input, report)
-	delivery := session.Deliver(now, memory.DeliveryOptions{Whole: whole, MaxBytes: maxMemoryMessageBytes})
+	step := settleMemory(session, input, report)
+	delivery := session.Deliver(now, maxMemoryMessageBytes)
 	if report.Err() != nil {
 		return 1
-	}
-	next := memoryDeliveryState{CheckedThrough: step}
-	if len(delivery.Parts) > 0 {
-		next.Pending = &pendingDelivery{Step: step, Stamp: delivery.Stamp}
 	}
 	var out preInvocationOutput
 	for _, part := range delivery.Parts {
 		out.InjectSteps = append(out.InjectSteps, injectStep{SystemMessage: systemMessage{SystemMessage: part.Text}})
-		next.Pending.Parts = append(next.Pending.Parts, part.Part)
 	}
 	encoded := []byte(noInjection)
 	if len(out.InjectSteps) > 0 {
@@ -187,7 +182,12 @@ func runMemoryContextAt(args []string, stdin io.Reader, stdout, stderr io.Writer
 		report.Printf("write the output: %v\n", err)
 		return 1
 	}
-	delivery.Record()
-	writeMemoryDeliveryState(session, next, step >= 0, report)
+	state, err := json.Marshal(memoryHistoryState{CheckedThrough: max(step, 0), Step: step, Stamp: delivery.Stamp})
+	if err == nil {
+		err = session.Save(state)
+	}
+	if err != nil {
+		report.Printf("%v; the next call settles the last saved delivery and sends what this one did again\n", err)
+	}
 	return 0
 }

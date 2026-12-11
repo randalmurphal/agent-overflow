@@ -29,6 +29,7 @@ type memoryHookFixture struct {
 	// appData holds the conversation's history as agy keeps it
 	// (agyHistory).
 	appData string
+	plan    memory.Plan
 }
 
 // newMemoryHookFixture writes a plan for a thread, with a project when
@@ -59,7 +60,17 @@ func newMemoryHookFixture(t *testing.T, configDir string, withProject bool) memo
 	if _, err := memory.Prepare(plan); err != nil {
 		t.Fatal(err)
 	}
-	planFile, err := memory.PlanFile(configDir, f.threadID)
+	f.plan = plan
+	f.writePlan(t, plan)
+	f.index(t, f.sessionID, MemorySession{ThreadID: f.threadID, SessionID: f.sessionID})
+	return f
+}
+
+// writePlan replaces the thread's plan file with plan, as a start of the
+// thread's session does.
+func (f memoryHookFixture) writePlan(t *testing.T, plan memory.Plan) {
+	t.Helper()
+	planFile, err := memory.PlanFile(f.configDir, f.threadID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +80,16 @@ func newMemoryHookFixture(t *testing.T, configDir string, withProject bool) memo
 	if err := memory.WritePlan(planFile, plan); err != nil {
 		t.Fatal(err)
 	}
-	f.index(t, f.sessionID, MemorySession{ThreadID: f.threadID, SessionID: f.sessionID})
-	return f
+}
+
+// records is the thread's records folder.
+func (f memoryHookFixture) records(t *testing.T) string {
+	t.Helper()
+	records, err := memory.RecordsDir(f.configDir, f.threadID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return records
 }
 
 // index writes entry as sessionID's entry in the index.
@@ -312,9 +331,10 @@ func TestRunMemoryContextSendsWholeAfterACheckpoint(t *testing.T) {
 	}
 }
 
-// A part of the last delivery that the history does not hold at its place,
-// or holds without the delivery's stamp, goes whole at the next call; a
-// part the history holds sends only its changes.
+// A message of the last delivery that the history does not hold at its
+// place, or holds without the delivery's stamp, is not confirmed, so the
+// next call works its part out from the part's confirmed baseline again:
+// whole for a part never confirmed, the change again for a confirmed one.
 func TestRunMemoryContextResendsAPartTheHistoryLacks(t *testing.T) {
 	t.Parallel()
 	f := newMemoryHookFixture(t, "", true)
@@ -345,8 +365,11 @@ func TestRunMemoryContextResendsAPartTheHistoryLacks(t *testing.T) {
 	h.add(t, cortexStepTypeSystemMessage, "an earlier copy "+memory.DeliveryStamp(memoryHookDay))
 	h.add(t, cortexStepTypePlannerResponse, "response")
 	resent := h.prompt(t)
-	if len(resent) != 1 || !strings.HasPrefix(resent[0], memory.Heading) || !strings.Contains(resent[0], "Canary fact beta.") {
-		t.Fatalf("the call after a stampless step got %q, want the user part whole", resent)
+	if len(resent) != 1 || !strings.HasPrefix(resent[0], memory.ChangesHeading) || !strings.Contains(resent[0], "Canary fact beta.") {
+		t.Fatalf("the call after a stampless step got %q, want the change again", resent)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("the call after the confirmed change got %q", got)
 	}
 }
 
@@ -414,28 +437,184 @@ func TestRunMemoryContextSendsWholeWithoutAHistory(t *testing.T) {
 	}
 }
 
-// A part over the message bound goes as a pointer to its folder, stamped;
-// the other parts are untouched.
+// fillUserIndex writes n facts into the user folder, which together put
+// the user part over the message bound when n is 200.
+func fillUserIndex(t *testing.T, f memoryHookFixture, n int) {
+	t.Helper()
+	for i := range n {
+		writeFact(t, f.userDir, fmt.Sprintf("fact-%03d.md", i), strings.Repeat("Canary filler é ", 15))
+	}
+}
+
+// A part over the message bound goes as a stamped pointer to a file that
+// holds it whole; the user part's pointer keeps the write rules. The other
+// parts are untouched. An unchanged part over the bound sends nothing, and
+// one that changed while still over the bound sends a new pointer, with
+// the file rewritten.
 func TestRunMemoryContextPointsToAPartOverTheBound(t *testing.T) {
 	t.Parallel()
 	f := newMemoryHookFixture(t, "", true)
 	writeFact(t, f.projectDir, "gamma.md", "Canary fact gamma.")
-	for i := range 200 {
-		writeFact(t, f.userDir, fmt.Sprintf("fact-%03d.md", i), strings.Repeat("Canary filler é ", 15))
-	}
+	fillUserIndex(t, f, 200)
 	h := newAgyHistory(t, f)
 	messages := h.prompt(t)
 	if len(messages) != 2 || !strings.Contains(messages[0], "Canary fact gamma.") {
 		t.Fatalf("messages = %d, want the project part whole and the user part", len(messages))
 	}
-	pointer := messages[1]
-	if len(pointer) > maxMemoryMessageBytes || !strings.HasPrefix(pointer, memory.Heading) || !strings.Contains(pointer, memory.StampPrefix) ||
-		!strings.Contains(pointer, "Read the user memory index from "+f.userDir+"/") || strings.Contains(pointer, "Canary filler") ||
-		!strings.HasSuffix(pointer, memory.Ending) {
-		t.Fatalf("the user part over the bound is %d bytes:\n%.600s", len(pointer), pointer)
+	source := requirePointer(t, f, messages[1])
+	data, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := string(data)
+	if !strings.HasPrefix(whole, memory.Heading) || !strings.Contains(whole, "Canary filler") || !strings.Contains(whole, memory.DeliveryStamp(memoryHookDay.Add(time.Second))) {
+		t.Fatalf("the pointer's file does not hold the whole user part:\n%.600s", whole)
 	}
 	if got := h.prompt(t); len(got) != 0 {
 		t.Fatalf("an unchanged prompt got %q", got)
+	}
+	writeFact(t, f.userDir, "beta.md", "Canary fact beta.")
+	again := h.prompt(t)
+	if len(again) != 1 || requirePointer(t, f, again[0]) != source {
+		t.Fatalf("a change over the bound got %q, want a new pointer", again)
+	}
+	if data, err := os.ReadFile(source); err != nil || !strings.Contains(string(data), "Canary fact beta.") {
+		t.Fatalf("the pointer's file was not rewritten with the change (%v)", err)
+	}
+}
+
+// requirePointer checks message is the user part as a pointer that keeps
+// the write rules, and returns the file it names.
+func requirePointer(t *testing.T, f memoryHookFixture, message string) string {
+	t.Helper()
+	if len(message) > maxMemoryMessageBytes || !strings.HasPrefix(message, memory.Heading) || !strings.Contains(message, memory.StampPrefix) ||
+		strings.Contains(message, "Canary filler") || !strings.Contains(message, "### Keeping memory") || !strings.HasSuffix(message, memory.Ending) {
+		t.Fatalf("the user part over the bound is %d bytes:\n%.2000s", len(message), message)
+	}
+	_, rest, ok := strings.Cut(message, "Read it whole from ")
+	source, _, _ := strings.Cut(rest, " before you act.")
+	if !ok || filepath.Dir(source) != f.records(t) || !strings.HasSuffix(source, "-user.md") {
+		t.Fatalf("the pointer names %q, want a file in the records %s:\n%.600s", source, f.records(t), message)
+	}
+	return source
+}
+
+// A part the model has only as a pointer goes whole once it fits again,
+// never as changes: the model may never have read the file the pointer
+// named, so the facts kept since and the write rules reach it only so.
+func TestRunMemoryContextSendsAPointedPartWholeOnceItFits(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", false)
+	writeFact(t, f.userDir, "kept.md", "Canary fact kept.")
+	fillUserIndex(t, f, 200)
+	h := newAgyHistory(t, f)
+	requirePointer(t, f, h.prompt(t)[0])
+	for i := range 190 {
+		if err := os.Remove(filepath.Join(f.userDir, fmt.Sprintf("fact-%03d.md", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := h.prompt(t)
+	if len(got) != 1 || !strings.HasPrefix(got[0], memory.Heading) || !strings.Contains(got[0], "Canary fact kept.") ||
+		!strings.Contains(got[0], "### Keeping memory") || strings.Contains(got[0], "Removed:") {
+		t.Fatalf("the call after the part fit again got %q, want it whole", got)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("an unchanged prompt got %q", got)
+	}
+}
+
+// A run that dies after it printed, before it replaced its state file,
+// leaves the last saved state, so the next call sends its change again whether or not agy kept
+// it: nothing is taken as delivered before the history confirms it.
+func TestRunMemoryContextSendsAgainWhatAnUnsavedRunSent(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", false)
+	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+	h := newAgyHistory(t, f)
+	h.prompt(t)
+	states, err := filepath.Glob(filepath.Join(f.records(t), "*-"+memoryStateName+".json"))
+	if err != nil || len(states) != 1 {
+		t.Fatalf("state files = %v (%v), want one", states, err)
+	}
+	saved, err := os.ReadFile(states[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFact(t, f.userDir, "beta.md", "Canary fact beta.")
+	h.add(t, cortexStepTypeUserInput, "prompt")
+	// agy discards the change, and the run died before it replaced its
+	// state file.
+	if got := h.call(t, 0); len(got) != 1 || !strings.Contains(got[0], "Canary fact beta.") {
+		t.Fatalf("the change got %q", got)
+	}
+	if err := os.WriteFile(states[0], saved, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again := h.prompt(t)
+	if len(again) != 1 || !strings.HasPrefix(again[0], memory.ChangesHeading) || !strings.Contains(again[0], "Canary fact beta.") {
+		t.Fatalf("the call after the unsaved run got %q, want the change again", again)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("the call after the confirmed change got %q", got)
+	}
+}
+
+// A run whose state cannot be saved still exits 0 with its delivery, and
+// says why on stderr, which agy does not take as a failure.
+func TestRunMemoryContextDeliversWhenItsStateCannotBeSaved(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", false)
+	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+	h := newAgyHistory(t, f)
+	h.prompt(t)
+	writeFact(t, f.userDir, "beta.md", "Canary fact beta.")
+	if err := os.Chmod(f.records(t), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.records(t), 0o700) })
+	h.add(t, cortexStepTypeUserInput, "prompt")
+	code, stdout, stderr := f.runAt(t, h.input(t), memoryHookDay.Add(time.Minute))
+	if got := injectedMessages(t, stdout); code != 0 || len(got) != 1 || !strings.Contains(got[0], "Canary fact beta.") ||
+		!strings.Contains(stderr, "sends what this one did again") {
+		t.Fatalf("exit %d, messages %q, stderr %q", code, got, stderr)
+	}
+}
+
+// A part the plan no longer has is named as gone by a message of its own;
+// when agy drops it, the next call names it again, and once agy keeps it,
+// never again.
+func TestRunMemoryContextNamesADroppedRemovalAgain(t *testing.T) {
+	t.Parallel()
+	f := newMemoryHookFixture(t, "", true)
+	writeFact(t, f.userDir, "alpha.md", "Canary fact alpha.")
+	writeFact(t, f.projectDir, "gamma.md", "Canary fact gamma.")
+	h := newAgyHistory(t, f)
+	if got := h.prompt(t); len(got) != 2 {
+		t.Fatalf("first call messages = %q", got)
+	}
+	plan := f.plan
+	plan.Projects = nil
+	f.writePlan(t, plan)
+	// The user part's write rules change too, since they name no project
+	// folder now; the removal is the last message.
+	isRemoval := func(messages []string) bool {
+		if len(messages) != 2 {
+			return false
+		}
+		removal := messages[1]
+		return strings.HasPrefix(removal, memory.ChangesHeading+"\n"+memory.StampPrefix) && strings.Contains(removal, "### Project memory: repo") &&
+			strings.Contains(removal, "[This is no longer part of your memory.]") && !strings.Contains(removal, "### Keeping memory")
+	}
+	h.add(t, cortexStepTypeUserInput, "prompt")
+	if got := h.call(t, 0); !isRemoval(got) {
+		t.Fatalf("the call after the project left got %q, want the removal", got)
+	}
+	if got := h.prompt(t); !isRemoval(got) {
+		t.Fatalf("the call after the dropped removal got %q, want the removal again", got)
+	}
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("the call after the kept removal got %q", got)
 	}
 }
 
