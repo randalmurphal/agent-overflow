@@ -2239,7 +2239,9 @@ Prerequisite sweep, valuable standalone:
   announce themselves); the client applies it WITHOUT a cached row,
   into the keyed live-activity box, never merged into the row object.
   The Failed pill rides a new `thread:error_notice` channel
-  (`{threadId, itemId}`, wildcard by design), emitted from the ONE
+  (`{threadId, itemId, errorAt}`, wildcard by design; `errorAt` is the
+  row's stored time, which the read that clears the pill carries),
+  emitted from the ONE
   persist funnel every error row crosses — the classes that never
   produce a `provider:turn_completed` (non-fatal wire errors, orphan
   error results, the ambiguous-turn-start timeout, flush-dispatch and

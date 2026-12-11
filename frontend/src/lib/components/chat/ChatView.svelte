@@ -196,10 +196,15 @@
   let lastReadPersistStartedAt = 0;
   let readPersistInFlight = false;
   let queuedReadThreadId: string | null = null;
-  // The read stamp travels with its thread id through the debounce: the
-  // store claims the marker at that value while the RPC is in flight, so
-  // a queued persist that lost its value would claim the wrong one.
+  // A read travels with its thread id through the debounce as two values:
+  // the local marker, which the store claims while the RPC is in flight,
+  // and the newest time the pane held, which the computer's stamp never
+  // passes.
+  // The marker can be ahead of the target (a forced read keeps a newer
+  // marker), and a claim at the target would let a row arriving mid-call
+  // merge the marker down.
   let queuedReadAt = 0;
+  let queuedShownAt = 0;
   // Owns the queued read-persist timer; disposed in onDestroy.
   const readPersistLife = createLifetime();
   let queuedReadTimer: (() => void) | null = null;
@@ -213,7 +218,7 @@
     void draft.setThread(current);
   });
 
-  function startPersistThreadRead(threadId: string, readAt: number): void {
+  function startPersistThreadRead(threadId: string, readAt: number, shownAt: number): void {
     lastReadPersistStartedAt = Date.now();
     readPersistInFlight = true;
     // markThreadRead, not the raw RPC: the store holds a claim on this
@@ -221,11 +226,11 @@
     // is what stops a thread:updated row that another client's
     // mark-unread produced from winning against a stamp the backend has
     // not been told about yet.
-    void markThreadRead(threadId, readAt)
+    void markThreadRead(threadId, readAt, shownAt)
       .finally(() => {
         readPersistInFlight = false;
         if (queuedReadThreadId && queuedReadTimer === null) {
-          schedulePersistThreadRead(queuedReadThreadId, queuedReadAt);
+          schedulePersistThreadRead(queuedReadThreadId, queuedReadAt, queuedShownAt);
         }
       });
   }
@@ -234,14 +239,13 @@
     queuedReadTimer = null;
     if (readPersistInFlight) return;
     const threadId = queuedReadThreadId;
-    const readAt = queuedReadAt;
     queuedReadThreadId = null;
     if (threadId) {
-      startPersistThreadRead(threadId, readAt);
+      startPersistThreadRead(threadId, queuedReadAt, queuedShownAt);
     }
   }
 
-  function schedulePersistThreadRead(threadId: string, readAt: number): void {
+  function schedulePersistThreadRead(threadId: string, readAt: number, shownAt: number): void {
     // MarkThreadRead rides `threads:operate` — the read stamp is a write
     // on the thread row. Reading a thread is the most ordinary thing a
     // view-only device does, so a session without that grant would issue
@@ -255,12 +259,13 @@
       && queuedReadThreadId === null
       && elapsed >= READ_PERSIST_DEBOUNCE_MS;
     if (canPersistNow) {
-      startPersistThreadRead(threadId, readAt);
+      startPersistThreadRead(threadId, readAt, shownAt);
       return;
     }
 
     queuedReadThreadId = threadId;
     queuedReadAt = readAt;
+    queuedShownAt = shownAt;
     queuedReadTimer?.();
     const delay = Math.max(READ_PERSIST_DEBOUNCE_MS - elapsed, 0);
     queuedReadTimer = readPersistLife.timeout(flushQueuedThreadRead, delay);
@@ -302,14 +307,15 @@
       thread.attention?.at ?? '',
       thread.hasIncompleteTurn ? 'interrupted' : '',
       thread.hasFailedTurn ? 'failed' : '',
+      thread.newestTurnErrorAt ?? '',
       pane.latestSettledTurn?.turnId ?? '',
       pane.latestSettledTurn?.completedAt ?? '',
     ].join(':');
     if (marker === lastReadMarker) return;
     lastReadMarker = marker;
-    // Interrupted and Failed are unseen read-state with no completion
-    // of their own to read up to (an orphan error has no turn at all),
-    // so they force a stamp at now.
+    // Interrupted and Failed are unseen read-state the local marker may
+    // already pass (an error the row has no time for), so they always
+    // clear locally and always send.
     const forceReadNow = thread.hasIncompleteTurn === true || thread.hasFailedTurn === true;
     // Completion knowledge lives in two places that advance
     // independently: the thread row (turn_completed push / sidebar
@@ -319,22 +325,36 @@
     // user was looking at, so the sidebar "Completed" pill could never
     // clear after the final turn_completed fell into a transport gap.
     // An attention flag its agent raised is read the same way, up to the
-    // time it was raised.
+    // time it was raised, and an error with no turn of its own up to its
+    // time. All of these are the computer's own times: the read carries
+    // the newest of them, and the computer's stamp never passes it
+    // (MarkThreadReadShown), so news timed after it stays unread when the
+    // write runs. Only a row from a computer that predates the error time
+    // can force a read with none; such a computer stamps through now
+    // whatever the read carries.
     const completions = [
       thread.latestTurnCompletedAt,
       pane.latestSettledTurn?.completedAt,
       thread.attention?.at,
+      thread.newestTurnErrorAt,
     ].filter((value): value is number => value !== undefined);
     const readTarget = completions.length > 0
       ? Math.max(...completions)
       : (forceReadNow ? Date.now() : undefined);
     if (readTarget === undefined) {
+      // A thread never tracked (a NULL marker, which reads as read) with
+      // nothing to read yet gets its baseline from its computer, so the
+      // first news after the person looked shows as unread. Nothing local
+      // changes.
+      if (thread.lastReadAt === undefined) schedulePersistThreadRead(pane.threadId, 0, 0);
       return;
     }
     if (!forceReadNow && thread.lastReadAt !== undefined && thread.lastReadAt >= readTarget) {
       return;
     }
-    const readAt = Math.max(Date.now(), readTarget);
+    // The local marker never moves back: a forced read whose target is
+    // behind it (an error the row has no time for) keeps it.
+    const readAt = Math.max(readTarget, thread.lastReadAt ?? 0);
     const readPatch = forceReadNow
       ? { lastReadAt: readAt, hasIncompleteTurn: false, hasFailedTurn: false }
       : { lastReadAt: readAt };
@@ -349,7 +369,7 @@
       // dot correctly clears.
       pane.replaceThread({ ...thread, ...readPatch });
     });
-    schedulePersistThreadRead(pane.threadId, readAt);
+    schedulePersistThreadRead(pane.threadId, readAt, readTarget);
   });
 
   // Error and Interrupted pills are attention state, like Completed. Once
@@ -465,9 +485,8 @@
     readPersistLife.dispose();
     if (queuedReadThreadId && !readPersistInFlight) {
       const threadId = queuedReadThreadId;
-      const readAt = queuedReadAt;
       queuedReadThreadId = null;
-      startPersistThreadRead(threadId, readAt);
+      startPersistThreadRead(threadId, queuedReadAt, queuedShownAt);
     }
   });
 </script>

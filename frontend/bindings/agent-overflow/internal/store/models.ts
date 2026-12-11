@@ -2097,6 +2097,14 @@ export class Thread {
     "hasFailedTurn": boolean;
 
     /**
+     * NewestTurnErrorAt is the time of the thread's newest turn error
+     * (newest_turn_error_at), the time HasFailedTurn compares with the read
+     * marker for an error that has no turn of its own. A pane's read
+     * carries it among the times it held (MarkThreadReadShown).
+     */
+    "newestTurnErrorAt"?: number | null;
+
+    /**
      * TicketLink is the tracker ticket the thread is linked to
      * (thread_tickets), nil for none. Its State and ConnectionID are
      * derived by the computer that reads the row; nothing stores them from
@@ -2204,7 +2212,7 @@ export class Thread {
         const $$createField28_0 = $$createType28;
         const $$createField36_0 = $$createType29;
         const $$createField43_0 = $$createType5;
-        const $$createField52_0 = $$createType31;
+        const $$createField53_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attention" in $$parsedSource) {
             $$parsedSource["attention"] = $$createField28_0($$parsedSource["attention"]);
@@ -2216,7 +2224,7 @@ export class Thread {
             $$parsedSource["agentProjectIds"] = $$createField43_0($$parsedSource["agentProjectIds"]);
         }
         if ("ticketLink" in $$parsedSource) {
-            $$parsedSource["ticketLink"] = $$createField52_0($$parsedSource["ticketLink"]);
+            $$parsedSource["ticketLink"] = $$createField53_0($$parsedSource["ticketLink"]);
         }
         return new Thread($$parsedSource as Partial<Thread>);
     }

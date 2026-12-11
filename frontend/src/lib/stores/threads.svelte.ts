@@ -14,7 +14,7 @@ import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
-import { ListThreads, MarkThreadRead, MarkThreadsRead, MarkThreadUnread } from './bindings';
+import { ListThreads, MarkThreadReadShown, MarkThreadsRead, MarkThreadUnread } from './bindings';
 import { dropActivityRailUiPrefs, dropLiveTodoUiPrefs } from './liveTodoState.svelte';
 import { threadItemCache } from './threadItemCache';
 import { removeReplicaWindow } from '../replica';
@@ -30,8 +30,9 @@ import { notifyStandingAgentEnded } from './standingAgentEnded';
 import { releaseThreadTerminalState } from './terminalStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
+import { threadOwner } from '../transport/threadOwner';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { claimLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
+import { claimLocalReadMarker, forgetLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
 import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 import { settleCatalogAnswers } from './catalogLoad.svelte';
 import { createStore } from '../utils/store.svelte';
@@ -115,7 +116,8 @@ function oneCurrentThreadPerAssistant(before: readonly Thread[], rows: readonly 
 // otherwise removing the destination could expose the old offline snapshot.
 // A read of the former owner still in flight needs nothing: admission
 // (currentThreadRow) drops the moved row from its answer.
-onThreadOwnershipChanged((_id, previousBackend) => {
+onThreadOwnershipChanged((id, previousBackend) => {
+  forgetLocalReadMarker(id);
   invalidateReplicaCatalog(previousBackend, 'threads');
   catalogWriter.changed(previousBackend);
 });
@@ -389,7 +391,12 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
 }
 
 /**
- * Persist the read stamp this client just applied locally.
+ * Persist the read this client just applied locally. `lastReadAt` is the
+ * local marker it patched, which the claim holds; `shownAt` is the newest
+ * time the pane held, which the thread's computer stamps through and no
+ * further (MarkThreadReadShown). The two differ when a forced read keeps a
+ * marker ahead of its target: a claim at the target would merge a row that
+ * arrives mid-call down to it.
  *
  * The RPC and the claim are one call because they have to be: the claim
  * is what tells `mergeThreadRowWithLocal` that a row arriving mid-flight
@@ -401,8 +408,27 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * that lingers, not something to interrupt anyone over — so the caller
  * gets the promise and the rejection is logged here.
  */
-export function markThreadRead(id: string, lastReadAt: number): Promise<void> {
-  return withLocalReadMarker(id, lastReadAt, () => MarkThreadRead(id))
+export function markThreadRead(id: string, lastReadAt: number, shownAt: number): Promise<void> {
+  // A lookup that throws (two computers claiming the thread) is the
+  // rejection logged below, never a throw out of this call: callers count
+  // a read in flight until the promise settles.
+  let write: Promise<void>;
+  try {
+    // Pinned to the thread's owner as the route names it now, so a
+    // computer without MarkThreadReadShown gets its MarkThreadRead
+    // fallback, not whichever computer the route names when the refusal
+    // returns. An owner not known yet is left to the route.
+    const owner = threadOwner(id);
+    const send = () => (owner === undefined
+      ? MarkThreadReadShown(id, shownAt)
+      : withBackendTarget(owner, () => MarkThreadReadShown(id, shownAt)));
+    // A marker of 0 is a never-tracked thread's baseline, which patches
+    // nothing locally, so there is no local write for a claim to protect.
+    write = lastReadAt > 0 ? withLocalReadMarker(id, lastReadAt, send) : send();
+  } catch (err) {
+    write = Promise.reject(err);
+  }
+  return write
     .catch((err) => {
       console.error('Failed to mark thread read:', err);
     });

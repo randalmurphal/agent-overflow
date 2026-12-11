@@ -4141,6 +4141,19 @@ export function MarkThreadRead(id: string): $CancellablePromise<void> {
 }
 
 /**
+ * MarkThreadReadShown is the read a pane makes while the person can see
+ * the thread. shownAt is the newest completion, attention flag or error
+ * time the pane held, all times this computer produced, and the stamp
+ * never passes it (store.MarkThreadReadShown). When the write runs, news
+ * timed after shownAt stays unread and a flag raised after it keeps its
+ * notification. A computer without this method takes
+ * MarkThreadRead instead (frontend/src/lib/stores/bindings.ts).
+ */
+export function MarkThreadReadShown(threadID: string, shownAt: number): $CancellablePromise<void> {
+    return $Call.ByID(2146852481, threadID, shownAt);
+}
+
+/**
  * MarkThreadUnread stamps last_read_at to zero. NULL is reserved for
  * "never tracked" rows that should not flood the sidebar as unread after
  * migration; explicit unread uses a concrete old timestamp.

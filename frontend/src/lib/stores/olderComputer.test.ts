@@ -34,6 +34,7 @@ import {
   ListThreadRecurringJobs,
   ListThreadWakes,
   ListThreadWorkerSummaries,
+  MarkThreadReadShown,
   MarkThreadsRead,
   WorkflowPauseItemAndEndSessions,
   GetGitBlobImage,
@@ -123,6 +124,16 @@ describe('the other actions v0.0.19 has', () => {
     expect(await withBackendTarget('laptop', () => MarkThreadsRead(['a', 'b']))).toEqual([]);
     expect(getBindingMock('MarkThreadRead')!.mock.calls).toEqual([['a'], ['b']]);
     expect(pins).toEqual(['laptop', 'laptop']);
+  });
+
+  // That release stamps a read through the news it holds when the write
+  // runs; it cannot take the target the screen showed.
+  it('marks a shown thread read with MarkThreadRead on the same computer', async () => {
+    const pins: (string | null)[] = [];
+    setBindingMock('MarkThreadRead', async () => { pins.push(getPinnedBackend()); return null; });
+    await withBackendTarget('laptop', () => MarkThreadReadShown('a', 1_000));
+    expect(getBindingMock('MarkThreadRead')!.mock.calls).toEqual([['a']]);
+    expect(pins).toEqual(['laptop']);
   });
 
   it('fails Mark All Read with the first thread\'s failure after trying every thread', async () => {

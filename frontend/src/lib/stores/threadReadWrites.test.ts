@@ -15,6 +15,10 @@ import {
   replaceThread,
 } from './threads.svelte';
 import { noteThreadRowFrame } from './threadRowFrames';
+import { noteThread } from '../transport/entityIndex';
+import { getPinnedBackend } from '../transport/backends';
+import { methodNotFound } from '../../test/helpers/olderComputer';
+import { syncThreadRow } from './eventsThreadRows';
 import type { Thread } from '../types/models';
 
 function mkThread(id: string, lastReadAt: number | undefined): Thread {
@@ -91,22 +95,58 @@ describe('threadReadWrites', () => {
 
   it('holds the claim at the stamp being persisted while mark-read is in flight', async () => {
     let duringRpc: ReturnType<typeof pendingLocalReadMarker> | undefined;
-    setBindingMock('MarkThreadRead', async () => {
+    setBindingMock('MarkThreadReadShown', async () => {
       duringRpc = pendingLocalReadMarker('thread-1');
     });
 
-    await markThreadRead('thread-1', 1_234);
+    await markThreadRead('thread-1', 1_234, 1_234);
 
     expect(duringRpc).toEqual({ held: true, lastReadAt: 1_234 });
     expect(pendingLocalReadMarker('thread-1').held).toBe(false);
   });
 
+  // After a transfer the new owner's rows are the authority: a read still
+  // in flight to the old owner does not hold the marker against them, and
+  // its release does not drop a claim a later write took.
+  it('lets a row from the thread\'s new owner win over a read in flight to the old one', async () => {
+    replaceAllThreads([mkThread('t-moved', 100)]);
+    noteThread('t-moved', 'home', 1);
+    let settle!: () => void;
+    setBindingMock('MarkThreadReadShown', () => new Promise<void>((resolve) => { settle = resolve; }));
+    const read = markThreadRead('t-moved', 1_234, 1_234);
+    expect(pendingLocalReadMarker('t-moved')).toEqual({ held: true, lastReadAt: 1_234 });
+
+    noteThread('t-moved', 'laptop', 2);
+    expect(pendingLocalReadMarker('t-moved').held).toBe(false);
+    expect(syncThreadRow({ ...mkThread('t-moved', 0), ownershipEpoch: 2 }).lastReadAt).toBe(0);
+
+    const release = claimLocalReadMarker('t-moved', 2_000);
+    settle();
+    await read;
+    expect(pendingLocalReadMarker('t-moved')).toEqual({ held: true, lastReadAt: 2_000 });
+    release();
+  });
+
+  // A computer without MarkThreadReadShown answers method_not_found; its
+  // MarkThreadRead fallback goes to that same computer.
+  it('sends the older computer\'s fallback read to the computer that refused', async () => {
+    replaceAllThreads([mkThread('t-laptop', 100)]);
+    noteThread('t-laptop', 'laptop', 1);
+    const pins: (string | null)[] = [];
+    setBindingMock('MarkThreadReadShown', async () => { throw methodNotFound(); });
+    setBindingMock('MarkThreadRead', async () => { pins.push(getPinnedBackend()); return null; });
+
+    await markThreadRead('t-laptop', 1_234, 1_234);
+
+    expect(pins).toEqual(['laptop']);
+  });
+
   it('swallows a failed read stamp and still releases the claim', async () => {
-    setBindingMock('MarkThreadRead', async () => {
+    setBindingMock('MarkThreadReadShown', async () => {
       throw new Error('offline');
     });
 
-    await expect(markThreadRead('thread-1', 1_234)).resolves.toBeUndefined();
+    await expect(markThreadRead('thread-1', 1_234, 1_234)).resolves.toBeUndefined();
     expect(pendingLocalReadMarker('thread-1').held).toBe(false);
   });
   it('splits Mark All Read into calls the backend takes, and keeps the rows of a call that worked when another fails', async () => {
