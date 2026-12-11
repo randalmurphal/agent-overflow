@@ -429,8 +429,8 @@ one real first task with a finish line before any recurring work; to
 write `instructions.md` (role line first, then the agreed result,
 sources, triggers and when to interrupt, grants with scope and date,
 rules for this role alone, who it reports to) only once the user agrees,
-leaving how the user decides across projects and facts true of one
-project to the memory write rules ([memory](memory.md#write-rules)), then
+leaving cross-project preferences and project facts, except where they
+define the role or limit a grant, to the memory write rules ([memory](memory.md#write-rules)), then
 build and test in its home only the scripts or tools the first task
 needs; to confirm in one short paragraph; and to have the same discussion and edit
 `instructions.md` whenever the user raises its role again. To learn
