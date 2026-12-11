@@ -316,6 +316,7 @@ func (s *Session) openTurnLocked(kind string) string {
 	s.activeTurnID = s.nextTurnID(kind)
 	s.turnOpen = true
 	s.spontaneousTurnOpen = kind == "wake"
+	s.compactionCheckPending = true
 	return s.activeTurnID
 }
 
@@ -3408,6 +3409,10 @@ func (s *Session) promoteBackgroundCommandWithClose(toolCallID, parentToolUseID,
 			}
 			if parentToolUseID == "" {
 				s.startedTools[toolCallID] = cur
+				// Backgrounding returns a tool result to the model without a
+				// terminal tool_call_update; the next planner step may
+				// auto-compact before emitting its reply.
+				s.compactionCheckPending = true
 				s.promoteStagedSteersLocked()
 				if checkSpontaneousClose && s.spontaneousTurnOpen && s.spontaneousWakeUsageSeen &&
 					s.inFlightPrompts == 0 && !s.hasForegroundStartedToolsLocked() &&
@@ -4208,14 +4213,19 @@ func (s *Session) maybeEmitCompaction(sessionID, turnID, defaultTrigger string, 
 		metaFields["summary"] = ev.Summary
 	}
 	meta, _ := json.Marshal(metaFields)
-	s.emitEvent(provider.ProviderEvent{
-		Kind:      provider.EventCompactBoundary,
-		ThreadID:  s.threadID,
-		TurnID:    turnID,
-		ItemID:    ev.ItemID,
-		Content:   "Context compacted",
-		Meta:      meta,
-		Timestamp: time.Now(),
+	// Flush and close any open text/thinking block under the chunk gate so a
+	// previous step's buffered tail never lands after the compaction divider.
+	s.chunks.Hold(func() {
+		s.chunks.closeBlockHeld()
+		s.emitEvent(provider.ProviderEvent{
+			Kind:      provider.EventCompactBoundary,
+			ThreadID:  s.threadID,
+			TurnID:    turnID,
+			ItemID:    ev.ItemID,
+			Content:   "Context compacted",
+			Meta:      meta,
+			Timestamp: time.Now(),
+		})
 	})
 }
 
@@ -4333,6 +4343,7 @@ func (s *Session) handleUsageUpdate(used, size int) {
 		size = s.lastContextSize
 	}
 	prevUsed := s.lastUsedTokens
+	turnOpen := s.turnOpen
 	wasCompact := s.compactionPendingCompact
 	preTokens := s.preCompactUsedTokens
 	sessionID := s.sessionID
@@ -4353,20 +4364,31 @@ func (s *Session) handleUsageUpdate(used, size int) {
 		s.reconcilePendingBackgroundCommands(sessionID)
 	}
 
-	// Detect out-of-band compaction (e.g. agy CHECKPOINT step_type=23) when
-	// context occupancy drops, on the first usage_update after cold resume
-	// (prevUsed == 0), or right after an explicit /compact.
-	if (used > 0 && (prevUsed == 0 || used < prevUsed)) || wasCompact {
+	// Detect out-of-band compaction (e.g. agy CHECKPOINT step_type=23) while a
+	// turn is open or an explicit /compact is pending. Do not require
+	// used < prevUsed: agy emits a usage_update for the CHECKPOINT step itself
+	// whose total is slightly higher than the preceding step, before the
+	// post-compaction planner response begins. When no turn is open, leave
+	// detection to the next turn open so a completed turn is never mutated.
+	if (turnOpen && used > 0) || wasCompact {
 		trigger := "auto"
 		if wasCompact {
 			trigger = "manual"
 		}
-		s.maybeEmitCompaction(sessionID, turnID, trigger, preTokens)
+		effectivePreTokens := preTokens
+		if effectivePreTokens <= 0 && prevUsed > 0 && used > prevUsed {
+			effectivePreTokens = used
+		}
+		s.maybeEmitCompaction(sessionID, turnID, trigger, effectivePreTokens)
 	}
 
 	if used > 0 {
 		s.mu.Lock()
 		s.lastUsedTokens = used
+		// usage_update marks a step boundary; arm a pre-chunk compaction check
+		// for the next planner step in case compaction occurs before its first
+		// chunk without emitting its own usage_update.
+		s.compactionCheckPending = true
 		s.mu.Unlock()
 	}
 

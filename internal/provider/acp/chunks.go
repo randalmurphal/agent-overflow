@@ -18,13 +18,13 @@ const (
 // chunkCoalescer batches streamed text and thinking chunks into fewer
 // events and tracks the open content block.
 //
-// mu is also the Session's emit gate: chunks, block stops and prompt
-// confirmations are emitted while it is held, so they reach the consumer in
-// stream order whichever goroutine emits them (the read loop, the coalesce
-// timer or a prompt waiter). Methods named *Held run with mu held and
-// emit; *Locked ones only change state. Lock order: chunkCoalescer.mu
-// before Session.mu. Code holding Session.mu reads BlockOpen and never takes
-// mu.
+// mu is also the Session's emit gate: chunks, block stops, prompt
+// confirmations and compaction boundaries are emitted while it is held, so
+// they reach the consumer in stream order whichever goroutine emits them (the
+// read loop, the coalesce timer or a prompt waiter). Methods named *Held run
+// with mu held and emit; *Locked ones only change state. Lock order:
+// chunkCoalescer.mu before Session.mu. Code holding Session.mu reads BlockOpen
+// and never takes mu.
 type chunkCoalescer struct {
 	threadID string
 	emit     func(provider.ProviderEvent)
