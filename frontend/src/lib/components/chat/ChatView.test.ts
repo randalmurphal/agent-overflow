@@ -21,7 +21,7 @@ import { createThreadPane } from '../../stores/thread.svelte';
 import { focusPane, registerPaneForTest } from '../../stores/panes.svelte';
 import { getThreads } from '../../stores/threads.svelte';
 import { pendingLocalReadMarker } from '../../stores/threadReadWrites';
-import { syncThreadRow } from '../../stores/eventsThreadRows';
+import { applyThreadErrorNotice, syncThreadRow } from '../../stores/eventsThreadRows';
 import { loadSidebarCatalogs } from '../../stores/sidebarCatalogs';
 import {
   getThreadStatus,
@@ -1044,6 +1044,71 @@ describe('<ChatView>', () => {
     expect(merged.lastReadAt).toBe(1_500);
     expect(pendingAttention(merged)).toBeNull();
     settle();
+  });
+
+  // A Failed pill that arrives live, from an error with no turn of its own,
+  // comes with the error's stored time, and the read that clears it
+  // carries that time: an older completion would leave the computer's
+  // Failed in place, and the browser's clock is not the computer's.
+  it('reads a live error notice through the error time it carries, past an older completion', async () => {
+    const thread = { ...seedThread(), latestTurnCompletedAt: 1_000, lastReadAt: 1_000 };
+    setBindingMock('ListThreads', async () => [thread]);
+    await loadSidebarCatalogs();
+    const pane = await buildPane(thread);
+    const markRead = setBindingMock('MarkThreadReadShown', async () => {});
+    render(ChatView, { props: { pane } });
+    await tick();
+    expect(markRead).not.toHaveBeenCalled();
+
+    applyThreadErrorNotice({ threadId: 'thread-1', itemId: 'error-1', errorAt: 1_500 });
+    await tick();
+
+    expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_500);
+    expect(pane.thread?.hasFailedTurn).toBe(false);
+  });
+
+  it('reads a second error that lands while Failed is already lit through its own time', async () => {
+    const thread = { ...seedThread(), id: 'thread-failed', latestTurnCompletedAt: 1_000, lastReadAt: 1_000, hasFailedTurn: true, newestTurnErrorAt: 1_500 };
+    setBindingMock('ListThreads', async () => [thread]);
+    await loadSidebarCatalogs();
+    registerPaneForTest('main', createThreadPane({ paneId: 'main' }));
+    const pane = await buildPane(thread, [], 'background');
+    focusPane('main');
+    const markRead = setBindingMock('MarkThreadReadShown', async () => {});
+    render(ChatView, { props: { pane } });
+    await tick();
+
+    applyThreadErrorNotice({ threadId: 'thread-failed', itemId: 'error-2', errorAt: 1_800 });
+    await tick();
+    expect(markRead).not.toHaveBeenCalled();
+    focusPane('background');
+    await tick();
+
+    expect(markRead).toHaveBeenCalledTimes(1);
+    expect(markRead).toHaveBeenLastCalledWith('thread-failed', 1_800);
+  });
+
+  it('sends the error notice\'s time, not a browser clock ahead of the computer', async () => {
+    vi.useFakeTimers();
+    try {
+      const thread = { ...seedThread(), lastReadAt: 500 };
+      setBindingMock('ListThreads', async () => [thread]);
+      await loadSidebarCatalogs();
+      const pane = await buildPane(thread);
+      const markRead = setBindingMock('MarkThreadReadShown', async () => {});
+      vi.setSystemTime(10_000_000);
+      render(ChatView, { props: { pane } });
+      await tick();
+      expect(markRead).not.toHaveBeenCalled();
+
+      applyThreadErrorNotice({ threadId: 'thread-1', itemId: 'error-1', errorAt: 1_500 });
+      await tick();
+
+      expect(markRead).toHaveBeenCalledTimes(1);
+      expect(markRead).toHaveBeenLastCalledWith('thread-1', 1_500);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads an attention flag raised after the last read when the thread is opened', async () => {

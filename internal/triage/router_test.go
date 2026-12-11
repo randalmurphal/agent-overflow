@@ -2915,6 +2915,18 @@ func TestProviderErrorEventEmitsErrorNotice(t *testing.T) {
 	if notices[0].ThreadID != "t1" {
 		t.Fatalf("notice thread = %q, want t1", notices[0].ThreadID)
 	}
+	// The notice carries the time the row stored for the error, so a
+	// client that lights Failed from it can read through the error.
+	row, err := st.GetThread("t1")
+	if err != nil {
+		t.Fatalf("get thread: %v", err)
+	}
+	if row.NewestTurnErrorAt == nil {
+		t.Fatal("thread row has no error time after an error row persisted")
+	}
+	if notices[0].ErrorAt != *row.NewestTurnErrorAt {
+		t.Fatalf("notice errorAt = %d, want the stored error time %d", notices[0].ErrorAt, *row.NewestTurnErrorAt)
+	}
 }
 
 func TestNonErrorPersistsEmitNoErrorNotice(t *testing.T) {

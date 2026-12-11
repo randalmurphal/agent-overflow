@@ -451,7 +451,27 @@ function patchMatchesThread(
 export function applyThreadErrorNotice(evt: ThreadErrorNoticeEvent): void {
   if (!evt?.threadId) return;
   projectThreadError(evt.threadId);
-  patchThreadDurableStatus(evt.threadId, { hasFailedTurn: true });
+  // Failed lights with the error's stored time, so the read that clears
+  // it carries a time that covers the error; a notice from a release
+  // that sends none lights Failed alone. The time only moves forward,
+  // including for a second error while Failed is already lit.
+  const failed = (thread: Thread): Thread | null => {
+    const errorAt = evt.errorAt === undefined
+      ? thread.newestTurnErrorAt
+      : Math.max(thread.newestTurnErrorAt ?? evt.errorAt, evt.errorAt);
+    if (thread.hasFailedTurn === true && thread.newestTurnErrorAt === errorAt) return null;
+    return errorAt === undefined
+      ? { ...thread, hasFailedTurn: true }
+      : { ...thread, hasFailedTurn: true, newestTurnErrorAt: errorAt };
+  };
+  const existing = getThreadById(evt.threadId);
+  const next = existing && failed(existing);
+  if (next) replaceThread(next);
+  for (const pane of ingestPanes()) {
+    if (pane.threadId !== evt.threadId || !pane.thread) continue;
+    const paneNext = failed(pane.thread);
+    if (paneNext) pane.replaceThread(paneNext);
+  }
 }
 
 /**
