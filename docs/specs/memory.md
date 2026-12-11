@@ -62,7 +62,7 @@ Rulings of 2026-10-21. Each is binding until the user changes it.
 
 | Scope | Folder | Holds | Read by | Written by |
 |---|---|---|---|---|
-| Home | `<configDir>/agents/<agent-id>/memory/` | Facts about the assistant's role and work | That assistant | That assistant |
+| Home | `<configDir>/agents/<agent-id>/memory/` | Facts about the assistant's own work. Its role, rules for that role alone and dated grants with their limits are in its `instructions.md` ([standing agents](standing-agents.md#agent-home-contents)) | That assistant | That assistant |
 | Project | `<configDir>/memory/projects/<key>/` | Facts true of the project whoever learned them | Assistants assigned to the project; every thread in it that works for an assistant, and every one when shared memory is on | The same sessions |
 | User | `<configDir>/memory/user/` | How the user decides, across projects. Small | Every assistant and every thread that works for one; every thread when shared memory is on | The same sessions |
 
@@ -370,8 +370,10 @@ An assistant's assigned projects' folders are additional directories too
 
 ## Write rules
 
-The rules are a few lines at the top of the delivery, the same for every
-session that writes, naming only the scopes that session may write:
+The rules are a few lines at the end of the user part, the same for every
+session that writes, naming only the scopes that session may write. The
+parts are separate hook outputs, so the rules name the folders without
+pointing above or below:
 
 - Most sessions save nothing.
 - A fact is written only after an event: the user gave a rule, a
@@ -392,8 +394,15 @@ session that writes, naming only the scopes that session may write:
   second one beside it. A fact is deleted the moment it is shown wrong.
   `confirmed` is set to today when a session relies on a fact and it
   holds.
-- Scope: the home for the assistant's role, the project for the
-  project, the user only for how the user decides. A user's correction
+- Scope: an assistant's `instructions.md`, which only it receives, for
+  its role, rules for that role alone and dated grants with their
+  limits, a limit that reads like a preference included; the home for
+  facts about the assistant's own work; the project for the project; the
+  user only for how the user decides. When an assistant edits a rule in
+  its `instructions.md` that is the only record of how the user decides
+  across projects or of a project fact, it moves the rule to that
+  scope's folder if it meets the other save conditions; this exception
+  is the assistant's alone. A user's correction
   is a project `ruling` or a user `preference`. A check that caught a
   problem, or a miss that got through, becomes a project `verification`.
 - A session names every fact it or its workers wrote, changed or
@@ -414,8 +423,10 @@ An assistant's delivery ends with the warnings of the scopes it is
 responsible for: its home, each project assigned to it, and the user
 scope. A warning names the file and what to do:
 
-- a part over the size limit: `instructions.md`, told to move detail
-  into files in the home that it points to; an index, told to merge or
+- a part over the size limit: `instructions.md`, told to keep its role
+  rules and dated grants, to move procedures into home files it points
+  to, and to move cross-project preferences and project facts into
+  memory where the write rules allow; an index, told to merge or
   delete facts, or move detail from their descriptions into their
   bodies; the project list, named alone;
 - an `instructions.md` over 64 KiB, named instead of shown;
@@ -496,7 +507,10 @@ path that deletes them; a start or compaction that misses one part, on
 Claude, claude-tui and Codex; each part's handler registered on Claude,
 claude-tui and Codex, and the Codex trust hash with and without
 `additionalContextLimit` by version; the write rules
-naming only writable scopes and left out in read-only mode; the project
+naming only writable scopes, keeping out what a file already holds for
+every session, and for an assistant alone what its `instructions.md`
+holds and the move of a shared rule recorded only there, and left out
+in read-only mode; the project
 list; warnings for
 assistants only; shared memory on and off, a helper's user-only
 delivery, and with shared memory off the delivery of an assistant's

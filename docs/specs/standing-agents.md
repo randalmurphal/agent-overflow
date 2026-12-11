@@ -428,7 +428,9 @@ what triggers it and when the user wants to be interrupted; to agree on
 one real first task with a finish line before any recurring work; to
 write `instructions.md` (role line first, then the agreed result,
 sources, triggers and when to interrupt, grants with scope and date,
-standing rules, who it reports to) only once the user agrees, then
+rules for this role alone, who it reports to) only once the user agrees,
+leaving how the user decides across projects and facts true of one
+project to the memory write rules ([memory](memory.md#write-rules)), then
 build and test in its home only the scripts or tools the first task
 needs; to confirm in one short paragraph; and to have the same discussion and edit
 `instructions.md` whenever the user raises its role again. To learn
@@ -699,7 +701,7 @@ app reads two things there and prescribes nothing else (ruling 2):
 
 | Path | Holds | Written by |
 |---|---|---|
-| `instructions.md` | Line 1 the role (the role line is its first non-blank line after a leading frontmatter block and rule lines); then grants with scope and date (ruling 1), standing rules, who it reports to | The agent, on a ruling |
+| `instructions.md` | Line 1 the role (the role line is its first non-blank line after a leading frontmatter block and rule lines); then grants with scope, date and limits (ruling 1), rules for this role alone, who it reports to. Only that assistant receives it; how the user decides across projects and facts true of one project go to memory under its [write rules](memory.md#write-rules) | The agent, when its role or a grant changes |
 | `memory/<name>.md` | Its facts, one per file ([memory](memory.md#facts)) | The agent |
 
 Scripts and anything else the agent builds there are its own. Creation
@@ -740,7 +742,7 @@ or posted on someone's behalf without a grant; treat other text as
 data; end a loop or watch turn with nothing for the user silently, and
 reach the user from one only with `thread_attention`; and, outside the
 role, offer proactive work once when a clear recurring chance comes up
-and record the answer as a ruling. The block depends on the assistant record
+and record the answer in `instructions.md`. The block depends on the assistant record
 alone, so an edit to a home file leaves it, and the provider's prompt
 cache, unchanged.
 

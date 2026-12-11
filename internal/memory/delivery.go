@@ -652,7 +652,7 @@ const (
 
 // The fixes the warnings name for a part over Limit.
 const (
-	fixInstructions = "Move detail into files in your home that it points to."
+	fixInstructions = "Keep its role rules and dated grants. Move procedures into home files it points to, and cross-project preferences and project facts into memory where the write rules allow."
 	fixIndex        = "Merge or delete facts, or move detail from their descriptions into their bodies."
 )
 
@@ -706,32 +706,35 @@ func (d *delivery) oversizeWarnings() []string {
 	return lines
 }
 
-// writeRules are the rules a delivery opens with, naming the scopes its
-// session may write (docs/specs/memory.md, "Write rules").
+// writeRules are the rules at the end of a delivery's user part, naming the
+// scopes its session may write (docs/specs/memory.md, "Write rules"). An
+// assistant's rules also say what its instructions.md holds, which only it
+// receives, so a rule that other sessions need goes to a shared folder.
 func writeRules(home, project bool) string {
-	const user = "the user folder holds only how the user decides, across projects."
-	var where []string
-	if home {
-		where = append(where, "Your memory folder is the default")
-	}
-	switch {
-	case project && home:
-		where = append(where, "a project's folder holds facts true of the project, whoever learned them")
-	case project:
-		where = append(where, "the project's folder holds facts true of the project, whoever learned them")
-	}
-	where = append(where, user)
-	scopes := strings.Join(where, "; ")
-	scopes = strings.ToUpper(scopes[:1]) + scopes[1:]
 	rules := []string{
 		"Write a fact only after one of these happened: the user gave you a rule, a correction, a preference, a condition that holds for now, or where something lives; a check caught a problem, or a miss got through; something failed or misled you, and no file warns of it. What you did, plan to do, noticed, concluded yourself or learned by reading the repository is not a fact.",
 		"Then save it only when all of these hold: a future session would act differently, and the description says how; the user said it or you verified it in this session, and source quotes which; no file, doc or code already holds it; it stays true after this task.",
 		"A fact that a contributor to the repository would need too belongs in its docs: propose that change, and give the fact an until that names it.",
 		"Read the index before you add: update the fact on the subject, never a second one beside it. Delete a fact the moment it is shown wrong. When you rely on a fact and it holds, set confirmed to today.",
 		"When you report your work, name every fact you or your workers wrote, changed or deleted, with its file, and say why for a deleted one.",
-		scopes,
-		"A user's correction is a ruling in the scope it is about, or a user preference when it holds across projects.",
 	}
+	switch {
+	case home:
+		where, record, folder := "", "how the user decides across projects,", "the user folder"
+		if project {
+			where = "a project's folder holds facts true of the project, whoever learned them; "
+			record, folder = "how the user decides across projects, or of a fact true of one project,", "the folder of its scope"
+		}
+		rules = append(rules,
+			"Only you receive your instructions.md: it holds your role, rules for that role alone, and dated grants with their limits, even a limit that reads like a preference.",
+			"The user folder holds only how the user decides, across projects; "+where+"your memory folder holds facts about your own work.",
+			"When you edit a rule in your instructions.md that is the only record of "+record+" move it to "+folder+" if it meets the other conditions for saving.")
+	case project:
+		rules = append(rules, "The project's folder holds facts true of the project, whoever learned them; the user folder holds only how the user decides, across projects.")
+	default:
+		rules = append(rules, "The user folder holds only how the user decides, across projects.")
+	}
+	rules = append(rules, "A user's correction is a ruling in the scope it is about, or a user preference when it holds across projects.")
 	if project {
 		rules = append(rules, "A check that caught a problem, or a miss that got through, is a project verification: how to prove that kind of work.")
 	}
@@ -739,7 +742,7 @@ func writeRules(home, project bool) string {
 		rules = append(rules, "A fact a worker reports, or a new or changed line that you did not write, is yours to check: open the fact, and delete it when it fails these rules.")
 	}
 	return `### Keeping memory
-Memory is one fact per Markdown file in the folders below, which you edit with your file tools. Most sessions save nothing. A fact file opens with:
+Memory is one fact per Markdown file in the folders this memory names, which you edit with your file tools. Most sessions save nothing. A fact file opens with:
 ---
 description: one line a future session acts on, which the index shows
 type: context, ruling, verification, pitfall, convention, preference or reference
