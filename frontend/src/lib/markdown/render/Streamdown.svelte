@@ -19,7 +19,7 @@
 	} from '../parser/index';
 	import { acquireCachedHtmlFragment } from './htmlFragmentCache';
 	import { renderStaticTokenHtml } from './staticHtml';
-	import { observePanXIn } from '../../utils/panXFade';
+	import { observePanXIn, unobservePanXIn } from '../../utils/panXFade';
 	import { reconcileParagraphGapsInRoot } from './paragraphSpacing';
 	import { onMount, untrack } from 'svelte';
 
@@ -502,6 +502,7 @@
 		root.append(fragment);
 		observePanXIn(inserted);
 		removeStaticHtml = () => {
+			unobservePanXIn(inserted);
 			for (let i = 0; i < inserted.length; i++) inserted[i].remove();
 		};
 	}

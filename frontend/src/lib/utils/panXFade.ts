@@ -124,10 +124,12 @@ function watch(state: Fader, target: Element): void {
 
 function release(state: Fader, block: HTMLElement): void {
   state.blocks.delete(block);
+  state.blockOf.delete(block);
   state.observer?.unobserve(block);
   const content = state.contentOf.get(block);
   if (content) {
     state.contentOf.delete(block);
+    state.blockOf.delete(content);
     state.observer?.unobserve(content);
   }
 }
@@ -211,6 +213,18 @@ export function observePanXIn(nodes: Iterable<Node>): void {
     if (!(node instanceof HTMLElement)) continue;
     if (node.matches(CANDIDATE_SELECTOR)) observePanX(node);
     for (const el of node.querySelectorAll<HTMLElement>(CANDIDATE_SELECTOR)) observePanX(el);
+  }
+}
+
+/** Stop observing every candidate block in nodes leaving the document.
+ *  Paired with `observePanXIn` so engines that do not deliver a post-detach
+ *  ResizeObserver callback (e.g. WebKit) still unobserve removed subtrees. */
+export function unobservePanXIn(nodes: Iterable<Node>): void {
+  if (!fader) return;
+  for (const node of nodes) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.matches(CANDIDATE_SELECTOR)) unobservePanX(node);
+    for (const el of node.querySelectorAll<HTMLElement>(CANDIDATE_SELECTOR)) unobservePanX(el);
   }
 }
 

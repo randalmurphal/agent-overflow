@@ -237,12 +237,12 @@ export class PerItemSmoother {
   private receivedCache: string | null;
   private revealedEnd: number;
   private revealedLastCodeUnit: number;
-  private readonly onReveal: (
+  private onReveal: ((
     delta: string,
     revealedEnd: number,
     previousCodeUnit: number,
-  ) => void;
-  private readonly revealImmediately: (() => boolean) | undefined;
+  ) => void) | null;
+  private revealImmediately: (() => boolean) | undefined;
   private readonly clock: SmoothingClock;
 
   // Absolute end offsets for each pending (word + trailing whitespace)
@@ -379,7 +379,7 @@ export class PerItemSmoother {
     return this.receivedLength - this.revealedEnd;
   }
 
-  /** Cancel pending rAF and drop pending word-boundary indices. Idempotent. */
+  /** Cancel pending rAF and release retained buffers and callbacks. Idempotent. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
@@ -388,6 +388,18 @@ export class PerItemSmoother {
       this.rafHandle = null;
     }
     this.clearPendingUnits();
+    this.receivedParts = [];
+    this.compactedPartCount = 0;
+    this.compactedLength = 0;
+    this.readPartIndex = 0;
+    this.readPartStart = 0;
+    this.receivedLength = 0;
+    this.receivedCache = '';
+    this.revealedEnd = 0;
+    this.revealedLastCodeUnit = -1;
+    this.revealBudget = 0;
+    this.onReveal = null;
+    this.revealImmediately = undefined;
   }
 
   private appendPendingUnitEnds(delta: string, absoluteStart: number): void {
@@ -427,7 +439,7 @@ export class PerItemSmoother {
   private emitReveal(delta: string): void {
     const previousCodeUnit = this.revealedLastCodeUnit;
     this.revealedLastCodeUnit = delta.charCodeAt(delta.length - 1);
-    this.onReveal(delta, this.revealedEnd, previousCodeUnit);
+    this.onReveal?.(delta, this.revealedEnd, previousCodeUnit);
   }
 
   private clearPendingUnits(): void {

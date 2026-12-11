@@ -9,7 +9,9 @@ import {
   PAN_X_FADE_SUPPORTS,
   installPanXFade,
   observePanX,
+  observePanXIn,
   panXFadeAt,
+  unobservePanXIn,
 } from './panXFade';
 
 setFlagsFromString('--expose-gc');
@@ -101,16 +103,18 @@ function engineSupports(value: boolean) {
   return vi.spyOn(Object.getPrototypeOf(window.CSS) as { supports(condition: string): boolean }, 'supports').mockReturnValue(value);
 }
 
-/** An observer that reports nothing, counting what it is given. */
-function silentObserver(): { observed: Element[] } {
-  const record = { observed: [] as Element[] };
+/** An observer that reports nothing, recording observe/unobserve calls. */
+function silentObserver(): { observed: Element[]; unobserved: Element[] } {
+  const record = { observed: [] as Element[], unobserved: [] as Element[] };
   vi.stubGlobal(
     'ResizeObserver',
     class {
       observe(target: Element): void {
         record.observed.push(target);
       }
-      unobserve(): void {}
+      unobserve(target: Element): void {
+        record.unobserved.push(target);
+      }
       disconnect(): void {}
     },
   );
@@ -165,6 +169,36 @@ describe('pan-x fade bookkeeping', () => {
         gc();
       }
       expect(ref.deref()).toBeUndefined();
+    } finally {
+      release();
+    }
+  });
+
+  it('unobservePanXIn synchronously unobserves candidate blocks and their content without waiting for a detach callback', () => {
+    engineSupports(true);
+    const record = silentObserver();
+    const release = installPanXFade();
+    try {
+      const container = document.body.appendChild(document.createElement('div'));
+      const frame = container.appendChild(document.createElement('div'));
+      frame.className = 'pan-x-frame';
+      const wrapper = frame.appendChild(document.createElement('div'));
+      wrapper.setAttribute('data-streamdown-table', 't');
+      const table = wrapper.appendChild(document.createElement('table'));
+
+      const direct = document.body.appendChild(document.createElement('div'));
+      direct.className = 'pan-x';
+      const directContent = direct.appendChild(document.createElement('div'));
+
+      observePanXIn([container, direct]);
+      expect(record.observed).toEqual([wrapper, table, direct, directContent]);
+      expect(record.unobserved).toEqual([]);
+
+      unobservePanXIn([container, direct]);
+      expect(record.unobserved).toEqual([wrapper, table, direct, directContent]);
+      // Repeated unobserve is a no-op.
+      unobservePanXIn([container, direct]);
+      expect(record.unobserved).toHaveLength(4);
     } finally {
       release();
     }
