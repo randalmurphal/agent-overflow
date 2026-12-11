@@ -92,14 +92,13 @@ export interface ServerPingFrame {
 
 // Server hello: the first frame on every connection
 // (internal/transport/frame.go helloFrame). States what backend this is,
-// what dialect it speaks, and what it can do, so a client seeds its
-// compatibility state before any other frame lands.
+// what wire dialect it speaks, and its deployment capabilities, so a client
+// classifies compatibility before any other frame leaves or is processed.
 //
-// Nothing gates on `protocolVersion` — features negotiate through
-// `capabilities`, which is why the version is typed as a plain number
-// with no comparison helper anywhere. A backend too old to send this
-// frame simply leaves the client with no hello, which reads as "no
-// capabilities" and degrades rather than guessing.
+// `WSClient.completeHandshake` gates every connection on `protocolVersion`
+// through `protocolMismatchFromHello` (./protocol.ts): compatible proceeds;
+// peer-outdated allows only the generated `//ao:bridge` update/step-up RPCs
+// and `BRIDGE_EVENT_CHANNELS`; self-outdated blocks all RPCs and events.
 export interface ServerHelloFrame {
   type: 'hello';
   /** Channel heads when this socket subscribed, including never-emitted channels. */

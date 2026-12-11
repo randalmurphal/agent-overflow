@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { waitFor } from '@testing-library/svelte';
 import {
@@ -495,7 +496,7 @@ describe('mod+click on an ordinary external link', () => {
     window.open = vi.fn();
     document.body.innerHTML = '';
     // The home backend has a browser engine; the browser is on by default.
-    __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['browser'],
+    __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: ['browser'],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
       bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     cleanup = installExternalLinkDelegate();
@@ -553,7 +554,7 @@ describe('mod+click on an ordinary external link', () => {
     ['in a page that is not the host window', () => setHostWindowFromBootstrap(false)],
     // No engine on the home backend, the browser turned off, or a compact
     // layout, which shows no browser pane.
-    ['with no browser engine', () => __setTransportHelloForTest({ protocolVersion: 1, capabilities: [],
+    ['with no browser engine', () => __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: [],
       backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
       bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 })],
     ['with the browser turned off', () => applySettingsSnapshot({ browserEnabled: false })],

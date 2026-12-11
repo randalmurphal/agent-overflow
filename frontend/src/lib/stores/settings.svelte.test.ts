@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
   getSettings,
@@ -427,7 +428,7 @@ describe('settings store', () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const calls: Array<{ backend: BackendKey; values: Partial<Settings> }> = [];
       let currentHello: TransportHello = {
-        protocolVersion: 1, capabilities: [], backendId: 'nexus-id', backendName: 'Nexus',
+        protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'nexus-id', backendName: 'Nexus',
         serverTimeMs: 0, clockSkewMs: 0, bundleId: 'b1', bundleVersion: '0.1.0', minShellBuild: 0, shellBuild: 0,
       };
       stageBackend({

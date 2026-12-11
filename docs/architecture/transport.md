@@ -472,8 +472,9 @@ bounded reconnect buffer. SQLite remains the authoritative history.
 
 The hello frame carries:
 
+- wire `protocolVersion`;
 - backend and launch identity;
-- capability flags;
+- deployment capability flags;
 - the visible channel heads as `replayBaseline`;
 - connection-specific authorization information; and
 - the boot phases that failed without stopping the boot, as `bootFailures`

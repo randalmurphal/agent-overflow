@@ -1,4 +1,5 @@
 // Tag rows, detached-HEAD labels and tag refs in the branch picker.
+import { PROTOCOL_VERSION } from '../../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 
@@ -27,7 +28,7 @@ const SHA = 'abc1234def5678900000000000000000000000000';
 
 function hello(capabilities: string[]): void {
   __setTransportHelloForTest({
-    protocolVersion: 1, capabilities, backendId: '', backendName: '',
+    protocolVersion: PROTOCOL_VERSION, capabilities, backendId: '', backendName: '',
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }

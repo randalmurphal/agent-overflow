@@ -152,7 +152,7 @@ export const PAIRING_FRAGMENT_PREFIX = '#pair=';
  *
  * From `internal/transport.ProtocolVersion`.
  */
-export const PROTOCOL_VERSION = 1;
+export const PROTOCOL_VERSION = 2;
 
 /**
  * The calls one connection may have in flight before the server refuses the

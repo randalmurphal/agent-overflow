@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../../generated/transportConstants';
 import { readSidebarCatalogs } from '../../../../test/helpers/sidebarCatalogs';
 import { takePinnedBackend } from '../../../transport/backends';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -375,7 +376,7 @@ describe('<MachinePicker>', () => {
     it('says nothing about a machine that has them', async () => {
       stageBackend({
         hello: {
-          protocolVersion: 1,
+          protocolVersion: PROTOCOL_VERSION,
           capabilities: ['browser'],
           backendId: REMOTE_BACKEND_UUID,
           backendName: 'Laptop',

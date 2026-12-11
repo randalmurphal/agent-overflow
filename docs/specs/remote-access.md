@@ -2016,44 +2016,51 @@ Prerequisite sweep, valuable standalone:
 
 ## 9. Wire evolution, phone, notifications
 
-- **Hello frame lands in phase 1** (not later): server states protocol
-  version, capability flags, and **server time** (phones behind captive
-  portals drift, and silent DPoP skew failures are undebuggable).
-  Additive-only discipline on frames and channels. An HTTP
-  `/healthz`-with-version endpoint doubles as the update watchdog probe
-  and the pre-WS compatibility check. LANDED 2026-08-31 (wave 4a):
-  `hello` is written synchronously before the pump goroutines exist, so
-  first-frame ordering is a contract; `serverTimeMs` samples at accept,
-  the client derives `clockSkewMs` at receipt; capabilities serialize
-  `[]`-never-`null` and are frozen by a test (`notifications.remote` is
-  the first); `/healthz` answers `{version, backendId}` with no
-  credential — both consumers run exactly when none is held — behind the
-  Host guard with no CORS read-back, and has its `internal/surfaces`
-  row. The client exposes `backendHasCapability()` and deliberately no
-  version accessor.
-- **Compatibility policy** (what the hello frame enforces): features
-  gate on capability flags, never version comparison. A client asks
-  "does the server have X", so mismatched pairs degrade instead of
-  guessing. Frames and channels evolve additively. With bundle sync
-  (below), the six-month support window is *not* a promise to lagging
-  everyday clients. They self-update. Its real consumers are old
-  native shells pinning old bundles, and federation peers: backends
-  on other people's machines, updating on other people's schedules,
-  where nobody can push code. Below the window a client gets a typed
-  `update-required` refusal at hello, not undefined behavior. The
-  swap window itself (an old bundle live against a just-updated
-  backend for minutes) requires one-step wire tolerance by
-  construction; the shared client is made and kept forward-tolerant
-  (unknown events, fields, and frame types ignored), tested with a
-  future-dialect fixture. Tolerance LANDED 2026-08-31 (wave 4a):
-  unknown input is counted (`noteUnknownInput`, bounded per-kind tally,
-  one `console.debug` per kind, never error-level), a `batch` missing
-  `events` drops whole rather than dispatching a prefix, and event
-  entries are shape-checked before they touch the replay cursor —
-  one `undefined`/NaN entry used to cost the session its entire gap
-  recovery. Fixtures at both levels: `wsClient.test.ts` (salted
-  future-dialect stream, exact counts, silent console) and
-  `e2e/tests/transport-forward-tolerance.spec.ts`.
+- **Hello frame and `/healthz` protocol advertisement**: server states
+  `protocolVersion`, deployment capability flags (`browser`, transfers,
+  `preview.files.v1`), and **server time** (phones behind captive portals
+  drift, and silent DPoP skew failures are undebuggable). `hello` is written
+  synchronously before the pump goroutines exist, so first-frame ordering is a
+  contract; `serverTimeMs` samples at accept, the client derives `clockSkewMs`
+  at receipt; capabilities serialize `[]`-never-`null`; `/healthz` answers
+  `{version, backendId, protocolVersion}` with no credential (absent
+  `protocolVersion` normalizes to 1) behind the Host guard with no CORS
+  read-back, and has its `internal/surfaces` row.
+- **Compatibility policy (wire protocol gate, ProtocolVersion = 2 in v0.1.0+)**:
+  each dialer classifies wire compatibility strictly from `protocolVersion`
+  (`equal` = compatible, `peer < local` = `peer-outdated`, `peer > local` =
+  `self-outdated`):
+  - **Go carriers (`internal/attachedbackends`)** probe credential-free
+    `/healthz` (falling back to `hello.protocolVersion`) before minting a
+    ticket, dialing a peer RPC, carrying transfers, or running durable outgoing
+    thread transfers. Incompatible peers fail with typed `protocol_mismatch`
+    without deleting pairings and re-probe on backoff (5s–30s, invalidated on
+    `CarryUpgrade` and network wake). `CarryUpgrade` stays open so the SPA can
+    read `hello` and drive the upgrade bridge.
+  - **Frontend `WSClient`** holds `watch`/`lease`/`presence`/`replay` and all
+    queued RPCs until each socket's opening `hello` is classified. On
+    `peer-outdated`, it narrows `watch` to `[]`, allows only the generated
+    `//ao:bridge` service-update and step-up RPCs and `service:update-*` event
+    channels, and blocks all other RPCs/events locally. On `self-outdated`, it
+    sends empty `watch` + `background` lease and blocks every RPC and event.
+    Served pages mismatched with their own home backend auto-reload once
+    (guarded fail-closed by `sessionStorage` and held while composers hold
+    unsaved drafts) and show a non-dismissible reload banner.
+  - **Within a protocol version**, frames, channels, RPC methods, and optional
+    result fields evolve additively. Unknown frame types, fields, and event
+    channels are ignored and counted (`noteUnknownInput`, bounded per-kind
+    tally, one `console.debug` per kind, never error-level), a `batch` missing
+    `events` drops whole rather than dispatching a prefix, and event entries
+    are shape-checked before touching the replay cursor. Fixtures at both
+    levels: `wsClient.test.ts` and `e2e/tests/transport-forward-tolerance.spec.ts`.
+    A breaking change (removing or retyping a method/field, or changing the
+    meaning of an existing request/frame) increments `ProtocolVersion`.
+  - **Stale `v0.0.x` browser tabs**: until `v0.1.2` (`//ao:compat-expire v0.1.2`),
+    `hello` keeps a frozen compatibility flag list (reduced to the 18 flags
+    read by stale `v0.0.19..v0.0.22` tabs once Slice 6 removes the SPA and Go
+    peer readers) and `UpdateSettings` strips retired UI-preference keys so
+    tabs left open during the `v0.0.22 -> v0.1.0` upgrade continue functioning
+    until reloaded.
 - **The phone app is the same app.** Capacitor shell around the
   existing SPA: same Svelte code, same TS transport client and
   generated bindings, same IndexedDB replica. No Swift/Kotlin
@@ -2093,8 +2100,10 @@ Prerequisite sweep, valuable standalone:
   if distribution ever widens. With this, the SPA layer is effectively
   skew-free for the single-backend common case. Multi-backend selects
   the newest attached release, adopting only a version strictly newer
-  than both the executing bundle and APK-packaged bundle; older peers
-  remain usable through capability flags. Release order comes from
+  than both the executing bundle and APK-packaged bundle; peers on an older
+  wire protocol enter the update-required bridge state (only `//ao:bridge`
+  service-update and step-up RPCs stay callable), while peers on the same
+  protocol interoperate additively. Release order comes from
   SemVer in hashed `bundle-release.json`, never hash or arrival order.
   A release build (`AO_RELEASE_BUILD=1`, set by `scripts/build-release.sh`
   and the release workflow) stamps the package version; every other

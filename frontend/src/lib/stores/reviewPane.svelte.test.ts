@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { getToasts } from './toast.svelte';
@@ -1442,7 +1443,7 @@ describe('reviewPane store — PR scope', () => {
   });
 
   it('waits for the pump\'s answer through a re-subscribe to the same backend and gives it up on a restart', async () => {
-    const hello = (launchId: string): TransportHello => ({ launchId, protocolVersion: 1, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    const hello = (launchId: string): TransportHello => ({ launchId, protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     __setTransportHelloForTest(hello('launch-1'));
     const { subscribe } = installPRMocks();
     const state = reviewStateForPane('pane-1', prSubject());
@@ -2366,7 +2367,7 @@ describe('reviewPane store — PR scope', () => {
   }
 
   function draftSubmitHello(capabilities: string[], launchId = 'l'): void {
-    __setTransportHelloForTest({ launchId, protocolVersion: 1, capabilities, backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId, protocolVersion: PROTOCOL_VERSION, capabilities, backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
   }
 
   async function prScopeWith(rows: DiffReviewComment[]): Promise<ReturnType<typeof reviewStateForPane>> {
@@ -6124,7 +6125,7 @@ describe('reviewPane store — open new-comment editors of the PR on screen', ()
   });
 
   it('excludes a saved draft with one number on an unchanged line from the review, as before', async () => {
-    __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     try {
       installPRMocks();
       setReviewDiffMock('OpenPRDiff', async () => ['diff --git a/src/app.ts b/src/app.ts', 'index 1111111..2222222 100644', '--- a/src/app.ts', '+++ b/src/app.ts', '@@ -1,3 +1,4 @@', ' keep 1', '-old 2', '+new 2', '+added', ' keep 3'].join('\n'));
@@ -6150,7 +6151,7 @@ describe('reviewPane store — open new-comment editors of the PR on screen', ()
   });
 
   it('saves both halves of a split context row with both numbers, and the review posts them as the unchanged line', async () => {
-    __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     try {
       installPRMocks();
       setReviewDiffMock('OpenPRDiff', async () => [
@@ -6337,7 +6338,7 @@ describe('reviewPane store — the PR under the pane changing', () => {
   }
 
   function hello(capabilities: string[]): void {
-    __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities, backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities, backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
   }
 
   function deferred<T>() {

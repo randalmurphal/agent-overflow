@@ -37,7 +37,6 @@ const FRONTEND_TIMERS: ReadonlySet<string> = new Set<HarnessFrontendTimer>(HARNE
 /** A manifest's frontend timer overrides, read by `readHarnessTimingFromBootstrap`. */
 export type HarnessTiming = ReadonlyMap<HarnessFrontendTimer, number>;
 let timing: HarnessTiming = new Map();
-let pageProtocolVersion: number | null = null;
 const waiting = new Set<() => void>();
 
 /** Whether this session is attached to a --harness / --soak backend. */
@@ -118,26 +117,6 @@ export function setHarnessPageMarkerFromBootstrap(value: unknown): void {
 }
 
 /**
- * Harness-only expected wire protocol version override, validated before
- * publishing. Ignored (returns null) outside a harness session.
- */
-export function readHarnessPageProtocolVersionFromBootstrap(isHarness: boolean, value: unknown): number | null {
-  if (!isHarness || value === undefined || value === null || value === 0) return null;
-  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) {
-    throw new Error(`bootstrap harnessPageProtocolVersion needs a positive integer, got ${JSON.stringify(value)}`);
-  }
-  return value;
-}
-
-export function setHarnessPageProtocolVersionFromBootstrap(value: number | null): void {
-  pageProtocolVersion = value;
-}
-
-export function harnessPageProtocolVersion(): number | null {
-  return pageProtocolVersion;
-}
-
-/**
  * Runs `arm` as soon as the session is known to be a harness session:
  * immediately when the manifest already resolved, otherwise on the
  * manifest that says so. Returns a canceller for the not-yet-armed case;
@@ -159,6 +138,5 @@ export function __resetHarnessModeForTest(): void {
   harness = false;
   pageMarker = '';
   timing = new Map();
-  pageProtocolVersion = null;
   waiting.clear();
 }

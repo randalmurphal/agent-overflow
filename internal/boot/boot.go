@@ -398,10 +398,6 @@ type bootTransportOptions struct {
 	// in /healthz and hello frames and expected from paired peers. Only
 	// harness mode sets it (diagenv.HarnessProtocolVersion).
 	HarnessProtocolVersion int
-	// HarnessPageProtocolVersion overrides the expected wire protocol version
-	// served to the SPA in Bootstrap.HarnessPageProtocolVersion. Only harness
-	// mode sets it (diagenv.HarnessPageProtocolVersion).
-	HarnessPageProtocolVersion int
 }
 
 // bootBrowserCDPRelay binds the loopback endpoint the Windows launcher's
@@ -563,12 +559,11 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		ThreadToolsOlderThan: harnessThreadToolsOlderThan(opts),
 		// The same boot's App groups by the absorbed rule
 		// (app.IsolationConfig.OmitRunMembersOnSight).
-		OmitRunMembersOnSight:      opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		OmitWorkflowRemote:         opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		WatermarkInterval:          opts.HarnessTiming.Watermark,
-		FrontendTiming:             opts.HarnessTiming.Frontend,
-		ProtocolVersion:            harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessProtocolVersion),
-		HarnessPageProtocolVersion: harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessPageProtocolVersion),
+		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
+		OmitWorkflowRemote:    opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
+		WatermarkInterval:     opts.HarnessTiming.Watermark,
+		FrontendTiming:        opts.HarnessTiming.Frontend,
+		ProtocolVersion:       harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessProtocolVersion),
 		// Late-bound for the same reason: the store opens during
 		// ServiceStartup, after this config is built. The transport only
 		// ever sees two strings.

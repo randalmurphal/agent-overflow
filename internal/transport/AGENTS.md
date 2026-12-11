@@ -191,10 +191,11 @@ writes. Empty identity is valid for in-process and background calls.
 
 ## Wire compatibility and validation
 
-All WebSocket messages are JSON text frames. Unknown additive fields remain
-compatible; malformed frames fail visibly. Preserve hello capability flags,
-backend and launch identity, replay baselines, and refusal codes across mixed
-client/backend versions.
+All WebSocket messages are JSON text frames. Within a wire `ProtocolVersion`,
+unknown additive fields and frame types remain compatible; malformed frames
+fail visibly. Preserve `protocolVersion`, backend and launch identity, bundle
+fields, replay baselines, `//ao:bridge` methods, and refusal codes across
+protocol bumps.
 
 Test policy boundaries through the real HTTP or WebSocket seam where practical:
 loopback versus off-host peers, every credential carrier, origin variants,

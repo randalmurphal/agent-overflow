@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { cleanup, render } from '@testing-library/svelte';
@@ -12,7 +13,7 @@ const homeHello: TransportHello = {
   backendId: '11111111-1111-4111-8111-111111111111',
   backendName: 'home',
   capabilities: ['commands.remote.v1'],
-  protocolVersion: 1,
+  protocolVersion: PROTOCOL_VERSION,
   serverTimeMs: 0,
   clockSkewMs: 0,
   bundleId: '',

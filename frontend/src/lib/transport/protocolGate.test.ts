@@ -6,11 +6,6 @@ import {
   BRIDGE_METHOD_NAMES,
   isBridgeMethod,
 } from './methodRoutes';
-import {
-  __resetHarnessModeForTest,
-  setHarnessPageProtocolVersionFromBootstrap,
-  setHarnessSessionFromBootstrap,
-} from './harnessMode';
 import { classifyProtocol, normalizeProtocolVersion, protocolMismatchFromHello } from './protocol';
 import { BEGIN_PASSKEY_STEP_UP_ID } from './stepUp';
 import { createWSClient, isProtocolMismatchError } from './wsClient';
@@ -18,7 +13,6 @@ import { createWSClient, isProtocolMismatchError } from './wsClient';
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
-  __resetHarnessModeForTest();
 });
 
 describe('protocol helpers & generated //ao:bridge allowlist', () => {
@@ -48,8 +42,6 @@ describe('protocol helpers & generated //ao:bridge allowlist', () => {
 
 describe('WSClient protocol gate', () => {
   it('holds all frames until hello, blocks pre-open non-bridge RPCs on peer-outdated, allows //ao:bridge, and gates inbound events', async () => {
-    setHarnessSessionFromBootstrap(true);
-    setHarnessPageProtocolVersionFromBootstrap(PROTOCOL_VERSION + 1);
     MockWebSocket.reset();
 
     const client = createWSClient({
@@ -81,10 +73,10 @@ describe('WSClient protocol gate', () => {
       expect(ws.sent).toEqual([]);
       expect(client.getStatus().status).not.toBe('connected');
 
-      // Peer sends outdated hello (PROTOCOL_VERSION < expected PROTOCOL_VERSION + 1).
+      // Peer sends outdated hello (PROTOCOL_VERSION - 1 < PROTOCOL_VERSION).
       ws.pushFrame({
         type: 'hello',
-        protocolVersion: PROTOCOL_VERSION,
+        protocolVersion: PROTOCOL_VERSION - 1,
         backendId: 'b-peer',
         backendName: 'Nexus',
         bundleVersion: 'v0.0.22',
@@ -96,8 +88,8 @@ describe('WSClient protocol gate', () => {
 
       expect(client.getProtocolMismatch()).toMatchObject({
         compatibility: 'peer-outdated',
-        localProtocol: PROTOCOL_VERSION + 1,
-        peerProtocol: PROTOCOL_VERSION,
+        localProtocol: PROTOCOL_VERSION,
+        peerProtocol: PROTOCOL_VERSION - 1,
         peerVersion: 'v0.0.22',
       });
       expect(seenVerdicts).toEqual([null, 'peer-outdated']);

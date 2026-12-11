@@ -1,6 +1,7 @@
 // Exercise the production bootstrap/auth/route/socket composition. Only native
 // bridge I/O and browser fetch/WebSocket are replaced; route selection, health
 // verification, HTTP streaming, renewal and URL validation remain real.
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { NetworkPlugin } from '../native/networkPlugin';
 
@@ -230,7 +231,7 @@ it('uses the surviving native socket to learn routes when the old HTTP listener 
   resetBindingMocks();
   const snapshot = setBindingMock('GetComputerRoutes', async () => [{ endpoint: TAIL }]);
   const backend = stageBackend({ ...descriptor, hello: { backendId: ID, backendName: 'Mac', capabilities: ['computer-routes.v1'],
-    protocolVersion: 1, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
+    protocolVersion: PROTOCOL_VERSION, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
   lanUp = false; routes = [{ endpoint: TAIL }];
   const { installComputerRouteUpdates } = await import('../stores/computerRouteUpdates');
   const stop = installComputerRouteUpdates();

@@ -87,13 +87,13 @@ export function protocolMismatchFlow(): void {
     test.setTimeout(90_000);
     let backend: HarnessApp | undefined;
     try {
-      backend = await launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '2' } });
+      backend = await launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '3' } });
       let loadCount = 0;
       page.on('load', () => { loadCount++; });
 
       await backend.open(page);
 
-      // The first load detects mismatch (peer 2 > page 1), records the
+      // The first load detects mismatch (peer 3 > page 2), records the
       // sessionStorage loop-guard token, and triggers one automatic reload.
       // After that single reload, the loop guard holds and the non-dismissible
       // reload banner stays visible.
@@ -107,7 +107,7 @@ export function protocolMismatchFlow(): void {
 
       await expect.poll(() => loadCount).toBe(2);
       const token = await page.evaluate(() => window.sessionStorage.getItem('ao:protocol-mismatch-reload'));
-      expect(token).toContain(':2');
+      expect(token).toContain(':3');
       // Confirm the loop guard did not trigger a third load.
       expect(loadCount).toBe(2);
     } finally {
@@ -120,15 +120,10 @@ export function protocolMismatchFlow(): void {
     let home: HarnessApp | undefined;
     let peer: HarnessApp | undefined;
     try {
-      // Home + its SPA agree on protocol 2; paired peer runs protocol 1 (peer-outdated).
+      // Home + its SPA run default protocol 2; paired peer runs protocol 1 (peer-outdated).
       [home, peer] = await startTogether(
-        launchHarness({
-          env: {
-            AO_HARNESS_PROTOCOL_VERSION: '2',
-            AO_HARNESS_PAGE_PROTOCOL_VERSION: '2',
-          },
-        }),
         launchHarness(),
+        launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '1' } }),
       );
       const peerId = await pairOwnDevice(home, peer, 'Legacy Peer');
       const wire = observePeerWebSocket(page, peerId);
@@ -166,18 +161,18 @@ export function protocolMismatchFlow(): void {
     let home: HarnessApp | undefined;
     let peer: HarnessApp | undefined;
     try {
-      // Home + its SPA run protocol 1; paired peer runs protocol 2 (self-outdated).
+      // Home + its SPA run default protocol 2; paired peer runs protocol 3 (self-outdated).
       [home, peer] = await startTogether(
         launchHarness(),
-        launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '2' } }),
+        launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '3' } }),
       );
       const peerId = await pairOwnDevice(home, peer, 'Future Peer');
       const wire = observePeerWebSocket(page, peerId);
 
       await home.open(page);
 
-      // Wait for the peer's hello (protocol 2).
-      await expect.poll(() => wire.helloProtocols.includes(2)).toBe(true);
+      // Wait for the peer's hello (protocol 3).
+      await expect.poll(() => wire.helloProtocols.includes(3)).toBe(true);
 
       // Settings → Computers shows "App update required" for the newer peer.
       await openComputersSettings(page);

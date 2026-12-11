@@ -71,10 +71,6 @@ type Bootstrap struct {
 	// (Config.FrontendTiming), in milliseconds by name. Served only with
 	// Harness; frontend/src/lib/transport/harnessMode.ts reads it.
 	HarnessTiming map[string]int64 `json:"harnessTiming,omitempty"`
-	// HarnessPageProtocolVersion overrides the SPA's expected wire protocol
-	// version during a harness boot (diagenv.HarnessPageProtocolVersion).
-	// Served only with Harness; never present in production boots.
-	HarnessPageProtocolVersion int `json:"harnessPageProtocolVersion,omitempty"`
 	// BackendID and ReplicaGeneration identify the backend's history
 	// store for the client-side thread replica
 	// (docs/architecture/thread-replica-sync.md §3.3): the first keys the
@@ -107,9 +103,7 @@ type Bootstrap struct {
 	// Here rather than in the hello frame's capability list because it is
 	// CONFIGURATION, not a dialect fact: it changes when the owner edits a
 	// setting, and it has to reach a page that holds no credential and has
-	// not opened a socket. The capability list answers the other half:
-	// whether this backend speaks the ceremonies at all
-	// (CapabilityPasskeys).
+	// not opened a socket.
 	//
 	// Omitted when false, and absent is safe to read as false: a backend
 	// too old to send it has no passkey surface either, so both answers
@@ -369,10 +363,6 @@ type Config struct {
 	// advertises in /healthz and hello frames. Zero defaults to
 	// ProtocolVersion. Test and harness knob only.
 	ProtocolVersion int
-	// HarnessPageProtocolVersion overrides the expected wire protocol
-	// version served to the SPA in Bootstrap.HarnessPageProtocolVersion.
-	// New refuses it without Harness.
-	HarnessPageProtocolVersion int
 	// CoalesceWindow overrides DefaultCoalesceWindow. Zero defaults to it.
 	// Test knob, like KeepaliveInterval.
 	CoalesceWindow time.Duration
@@ -732,12 +722,6 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.ProtocolVersion < 0 {
 		return nil, fmt.Errorf("transport: Config.ProtocolVersion must be non-negative, got %d", cfg.ProtocolVersion)
-	}
-	if cfg.HarnessPageProtocolVersion < 0 {
-		return nil, fmt.Errorf("transport: Config.HarnessPageProtocolVersion must be non-negative, got %d", cfg.HarnessPageProtocolVersion)
-	}
-	if cfg.HarnessPageProtocolVersion != 0 && !cfg.Harness {
-		return nil, fmt.Errorf("transport: Config.HarnessPageProtocolVersion is served only by a harness boot (Config.Harness)")
 	}
 	for name, ms := range cfg.FrontendTiming {
 		if strings.TrimSpace(name) == "" || ms <= 0 || ms > MaxFrontendTimingMs {
@@ -2129,18 +2113,17 @@ bootstrapAuthed:
 		LaunchID: s.launchID,
 		// Matches handleWS's admitted hostPresent so a paired browser
 		// behind a same-host reverse proxy sees Remote=true.
-		Remote:                     !localHost,
-		Harness:                    s.cfg.Harness,
-		HostWindow:                 s.hostWindow(r, pageAuthed && localHost, windowAuthed),
-		PageMarker:                 s.cfg.PageMarker,
-		HarnessTiming:              s.cfg.FrontendTiming,
-		HarnessPageProtocolVersion: s.cfg.HarnessPageProtocolVersion,
-		BackendID:                  backendID,
-		BackendName:                s.backendName(),
-		ReplicaGeneration:          replicaGeneration,
-		PasskeysAvailable:          s.passkeysAvailableFor(r, true),
-		Backends:                   attached,
-		Routes:                     routes,
+		Remote:            !localHost,
+		Harness:           s.cfg.Harness,
+		HostWindow:        s.hostWindow(r, pageAuthed && localHost, windowAuthed),
+		PageMarker:        s.cfg.PageMarker,
+		HarnessTiming:     s.cfg.FrontendTiming,
+		BackendID:         backendID,
+		BackendName:       s.backendName(),
+		ReplicaGeneration: replicaGeneration,
+		PasskeysAvailable: s.passkeysAvailableFor(r, true),
+		Backends:          attached,
+		Routes:            routes,
 	})
 }
 

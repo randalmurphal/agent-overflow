@@ -1,6 +1,7 @@
 // A backend's failed boot phases in the connection strip. Its own
 // `.svelte.ts` file because the cases change the snapshot while the
 // component is mounted (see TransportStatusBanner.reboot.svelte.test.ts).
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -36,7 +37,7 @@ const bothText = 'Settling interrupted turns failed at startup: triage: recover 
 
 function hello(launchId: string, bootFailures: BootFailure[]): TransportHello {
   return {
-    launchId, protocolVersion: 1, capabilities: [], backendId: 'backend-1', backendName: 'desk',
+    launchId, protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'backend-1', backendName: 'desk',
     serverTimeMs: 1, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, bootFailures,
   };
 }

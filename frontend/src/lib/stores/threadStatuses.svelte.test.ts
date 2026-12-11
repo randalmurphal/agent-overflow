@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterAll, describe, expect, it } from 'vitest';
 import { confirmBackgroundKill, pendingBackgroundKillConfirmation } from './backgroundKillConfirmation.svelte';
 import { flushSync } from 'svelte';
@@ -796,7 +797,7 @@ describe('threadStatuses store', () => {
 
 describe('the store between tests', () => {
   const sendsPendingHello: TransportHello = {
-    protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
+    protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: 'gpu', backendName: 'gpu', serverTimeMs: 0,
     clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId: 'launch-1',
   };
   let hydrationToken = 0;

@@ -3,6 +3,7 @@
 // hello the session holds `access:admin` for, and the request that the
 // backend answers with frames rather than a return value.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import {
@@ -74,7 +75,7 @@ function release(tag: string, overrides: Partial<ReleaseSummary> = {}): ReleaseS
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 const LAPTOP_HELLO = {
-  protocolVersion: 1,
+  protocolVersion: PROTOCOL_VERSION,
   capabilities: [],
   backendId: REMOTE_BACKEND_UUID,
   backendName: 'laptop',

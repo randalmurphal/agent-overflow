@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { BrowserCompanionEvent, BrowserDownload } from './bindings';
@@ -33,7 +34,7 @@ function state(seq: number, gen: number): BrowserCompanionEvent {
 }
 
 const hello = (launchId: string): TransportHello => ({
-  protocolVersion: 1, capabilities: [], backendId: 'home', backendName: 'home', serverTimeMs: 0,
+  protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'home', backendName: 'home', serverTimeMs: 0,
   clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
 });
 
