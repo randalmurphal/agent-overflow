@@ -2,6 +2,8 @@ package uiwindow
 
 import (
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -114,6 +116,37 @@ func (f *fakeTrimActions) snapshot() []string {
 	return out
 }
 
+// trimLog records every line the controller logs. Each test reads it after a
+// synchronous Reconcile, which waits on applyMu for any timer callback that
+// is still logging.
+type trimLog struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (l *trimLog) logf(format string, args ...any) {
+	l.mu.Lock()
+	l.lines = append(l.lines, fmt.Sprintf(format, args...))
+	l.mu.Unlock()
+}
+
+func assertTrimLog(t *testing.T, l *trimLog, want ...string) {
+	t.Helper()
+	l.mu.Lock()
+	got := slices.Clone(l.lines)
+	l.mu.Unlock()
+	if !slices.Equal(got, want) {
+		t.Fatalf("log lines = %q, want %q", got, want)
+	}
+}
+
+const (
+	logLow     = "webview trim: memory target level LOW"
+	logNormal  = "webview trim: memory target level NORMAL"
+	logSuspend = "webview trim: requested webview suspend"
+	logResume  = "webview trim: resumed webview"
+)
+
 func waitForTrimCall(t *testing.T, ch <-chan string, want string) {
 	t.Helper()
 	select {
@@ -139,7 +172,8 @@ func assertTimers(t *testing.T, c *TrimController, wantSuspend, wantLow bool) {
 
 func TestTrimControllerUnfocusedLowAndRestoreNormal(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8)}
-	c := NewTrimController(actions, 50*time.Millisecond, 15*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 50*time.Millisecond, 15*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	// Repeated Reconcile calls while unfocused keep the single LOW timer armed.
@@ -157,11 +191,44 @@ func TestTrimControllerUnfocusedLowAndRestoreNormal(t *testing.T) {
 	if got := actions.snapshot(); len(got) != 2 {
 		t.Fatalf("actions = %v, want [low normal]", got)
 	}
+	assertTrimLog(t, log, logLow, logNormal)
+}
+
+func TestTrimControllerLogsOneLinePerTransition(t *testing.T) {
+	actions := &fakeTrimActions{notifyC: make(chan string, 8)}
+	log := &trimLog{}
+	c := NewTrimController(actions, 15*time.Millisecond, 15*time.Millisecond, log.logf)
+	t.Cleanup(c.Stop)
+
+	c.Reconcile()
+	waitForTrimCall(t, actions.notifyC, "low")
+	actions.setFocused(true)
+	c.Reconcile()
+	waitForTrimCall(t, actions.notifyC, "normal")
+	assertTrimLog(t, log, logLow, logNormal)
+
+	actions.setMinimised(true)
+	c.Reconcile()
+	waitForTrimCall(t, actions.notifyC, "suspend")
+	// Further minimised notifications while suspended change nothing.
+	c.Reconcile()
+	assertTrimLog(t, log, logLow, logNormal, logSuspend)
+
+	actions.setMinimised(false)
+	c.Reconcile()
+	waitForTrimCall(t, actions.notifyC, "resume")
+	// The target was NORMAL before suspend, so restore issues only Resume.
+	c.Reconcile()
+	assertTrimLog(t, log, logLow, logNormal, logSuspend, logResume)
+	if got := actions.snapshot(); !slices.Equal(got, []string{"low", "normal", "suspend", "resume"}) {
+		t.Fatalf("actions = %v, want [low normal suspend resume]", got)
+	}
 }
 
 func TestTrimControllerBriefAltTabCancelsLowMemory(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8)}
-	c := NewTrimController(actions, 50*time.Millisecond, 40*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 50*time.Millisecond, 40*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
@@ -173,11 +240,13 @@ func TestTrimControllerBriefAltTabCancelsLowMemory(t *testing.T) {
 	if got := actions.snapshot(); len(got) != 0 {
 		t.Fatalf("brief inactive/active produced actions %v, want none", got)
 	}
+	assertTrimLog(t, log)
 }
 
 func TestTrimControllerMinimiseSupersedesLowMemory(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8), minimised: true}
-	c := NewTrimController(actions, 25*time.Millisecond, 10*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 25*time.Millisecond, 10*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	// Windows sends WM_ACTIVATE(WA_INACTIVE) and WM_SIZE(SIZE_MINIMIZED) together;
@@ -196,11 +265,13 @@ func TestTrimControllerMinimiseSupersedesLowMemory(t *testing.T) {
 	c.Reconcile()
 	waitForTrimCall(t, actions.notifyC, "resume")
 	assertTimers(t, c, false, false)
+	assertTrimLog(t, log, logSuspend, logResume)
 }
 
 func TestTrimControllerUnminimiseBeforeSuspendRestoresNormalWithoutSpuriousResume(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8)}
-	c := NewTrimController(actions, 80*time.Millisecond, 10*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 80*time.Millisecond, 10*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
@@ -216,6 +287,7 @@ func TestTrimControllerUnminimiseBeforeSuspendRestoresNormalWithoutSpuriousResum
 	if got := actions.snapshot(); len(got) != 2 || got[0] != "low" || got[1] != "normal" {
 		t.Fatalf("actions = %v, want [low normal]", got)
 	}
+	assertTrimLog(t, log, logLow, logNormal)
 }
 
 func TestTrimControllerLowMemoryErrorClearsActiveFlag(t *testing.T) {
@@ -223,33 +295,26 @@ func TestTrimControllerLowMemoryErrorClearsActiveFlag(t *testing.T) {
 		notifyC:     make(chan string, 8),
 		setErrQueue: []error{errors.New("too old")},
 	}
-	loggedC := make(chan struct{}, 4)
-	c := NewTrimController(actions, 80*time.Millisecond, 10*time.Millisecond, func(string, ...any) {
-		loggedC <- struct{}{}
-	})
+	log := &trimLog{}
+	c := NewTrimController(actions, 80*time.Millisecond, 10*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
 	waitForTrimCall(t, actions.notifyC, "low")
-	select {
-	case <-loggedC:
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for error log")
-	}
 
 	actions.setFocused(true)
 	c.Reconcile()
 	if got := actions.snapshot(); len(got) != 1 || got[0] != "low" {
 		t.Fatalf("actions = %v, want only failed [low] without redundant normal", got)
 	}
-	if len(loggedC) != 0 {
-		t.Fatalf("extra error logs recorded: %d", len(loggedC))
-	}
+	// The failed LOW logs its error and no transition.
+	assertTrimLog(t, log, "webview trim: set LOW memory target level: too old")
 }
 
 func TestTrimControllerDeclinedSuspendStillRestoresNormalOnUnminimise(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8), declineSuspend: true}
-	c := NewTrimController(actions, 15*time.Millisecond, 10*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 15*time.Millisecond, 10*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
@@ -269,12 +334,14 @@ func TestTrimControllerDeclinedSuspendStillRestoresNormalOnUnminimise(t *testing
 	if actions.isNativeLow() {
 		t.Fatal("native target remained LOW after foreground restore following declined suspend")
 	}
+	assertTrimLog(t, log, logLow, logSuspend, logResume, logNormal)
 }
 
 func TestTrimControllerBackgroundRestoreAfterSuspendReconcilesBothSuccessfulAndDeclined(t *testing.T) {
 	t.Run("successful suspend resets native target on Resume and controller rearms LOW", func(t *testing.T) {
 		actions := &fakeTrimActions{notifyC: make(chan string, 8)}
-		c := NewTrimController(actions, 15*time.Millisecond, 15*time.Millisecond, nil)
+		log := &trimLog{}
+		c := NewTrimController(actions, 15*time.Millisecond, 15*time.Millisecond, log.logf)
 		t.Cleanup(c.Stop)
 
 		// Unfocused -> LOW -> minimise -> suspend.
@@ -299,7 +366,8 @@ func TestTrimControllerBackgroundRestoreAfterSuspendReconcilesBothSuccessfulAndD
 
 	t.Run("declined suspend followed by background restore then focus restores NORMAL", func(t *testing.T) {
 		actions := &fakeTrimActions{notifyC: make(chan string, 8), declineSuspend: true}
-		c := NewTrimController(actions, 15*time.Millisecond, 200*time.Millisecond, nil)
+		log := &trimLog{}
+		c := NewTrimController(actions, 15*time.Millisecond, 200*time.Millisecond, log.logf)
 		t.Cleanup(c.Stop)
 
 		c.Reconcile()
@@ -334,7 +402,8 @@ func TestTrimControllerActivationRacingLowTimerNeverEndsAtLow(t *testing.T) {
 		onLowEnter:  make(chan struct{}, 1),
 		lowReleaseC: make(chan struct{}),
 	}
-	c := NewTrimController(actions, 100*time.Millisecond, 5*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 100*time.Millisecond, 5*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
@@ -374,11 +443,14 @@ func TestTrimControllerActivationRacingLowTimerNeverEndsAtLow(t *testing.T) {
 	if len(got) != 2 || got[0] != "low" || got[1] != "normal" {
 		t.Fatalf("actions = %v, want [low normal]", got)
 	}
+	// Two concurrent activations restore NORMAL once.
+	assertTrimLog(t, log, logLow, logNormal)
 }
 
 func TestTrimControllerFocusedVisibleWindowArmsNoTimers(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8), focused: true, minimised: false}
-	c := NewTrimController(actions, 15*time.Millisecond, 15*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 15*time.Millisecond, 15*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
@@ -387,6 +459,7 @@ func TestTrimControllerFocusedVisibleWindowArmsNoTimers(t *testing.T) {
 	if got := actions.snapshot(); len(got) != 0 {
 		t.Fatalf("focused visible window produced %v, want none", got)
 	}
+	assertTrimLog(t, log)
 }
 
 func TestTrimControllerFailedNormalRestoreRetriesOnNextActivation(t *testing.T) {
@@ -397,7 +470,8 @@ func TestTrimControllerFailedNormalRestoreRetriesOnNextActivation(t *testing.T) 
 		notifyC:     make(chan string, 8),
 		setErrQueue: []error{nil, errors.New("transient COM failure"), nil},
 	}
-	c := NewTrimController(actions, 80*time.Millisecond, 10*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 80*time.Millisecond, 10*time.Millisecond, log.logf)
 	t.Cleanup(c.Stop)
 
 	c.Reconcile()
@@ -415,11 +489,17 @@ func TestTrimControllerFailedNormalRestoreRetriesOnNextActivation(t *testing.T) 
 	if got := actions.snapshot(); len(got) != 3 {
 		t.Fatalf("actions = %v, want [low normal normal]", got)
 	}
+	assertTrimLog(t, log,
+		logLow,
+		"webview trim: restore NORMAL memory target level: transient COM failure",
+		logNormal,
+	)
 }
 
 func TestTrimControllerStopIsTerminal(t *testing.T) {
 	actions := &fakeTrimActions{notifyC: make(chan string, 8), minimised: true}
-	c := NewTrimController(actions, 10*time.Millisecond, 10*time.Millisecond, nil)
+	log := &trimLog{}
+	c := NewTrimController(actions, 10*time.Millisecond, 10*time.Millisecond, log.logf)
 
 	c.Stop()
 	// Late Wails listener goroutines after Stop must not rearm timers or call actions.
@@ -430,4 +510,5 @@ func TestTrimControllerStopIsTerminal(t *testing.T) {
 	if got := actions.snapshot(); len(got) != 0 {
 		t.Fatalf("events after Stop produced actions %v, want none", got)
 	}
+	assertTrimLog(t, log)
 }
