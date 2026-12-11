@@ -537,25 +537,24 @@ func realBrowserEngineRequested(flags cliFlags) bool {
 // lazily, when the first browser tool call starts the engine. So the
 // getter/controller cell is installed empty here and filled by
 // runWindowedShell, which cannot run until long after Start returned.
-type isolatedNativeWindow struct {
-	mu      sync.Mutex
-	handle  func() unsafe.Pointer
-	state   func() (harnessrpc.WindowState, error)
-	command func(harnessrpc.WindowCommand) error
+type isolatedWindowTarget struct {
+	handle   func() unsafe.Pointer
+	state    func() (harnessrpc.WindowState, error)
+	command  func(harnessrpc.WindowCommand) error
+	snapshot func(context.Context) (harnessrpc.WindowSnapshot, error)
 }
 
-// publish installs the live window accessor. Called once, by the windowed
+type isolatedNativeWindow struct {
+	mu     sync.Mutex
+	target isolatedWindowTarget
+}
+
+// publish installs the live window accessors. Called once, by the windowed
 // shell, before the app loop starts.
-func (w *isolatedNativeWindow) publish(
-	handle func() unsafe.Pointer,
-	state func() (harnessrpc.WindowState, error),
-	command func(harnessrpc.WindowCommand) error,
-) {
+func (w *isolatedNativeWindow) publish(target isolatedWindowTarget) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.handle = handle
-	w.state = state
-	w.command = command
+	w.target = target
 }
 
 // pointer is the getter the App holds. nil means "no window" (a headless
@@ -563,7 +562,7 @@ func (w *isolatedNativeWindow) publish(
 // which the engine reports as a bounded refusal, never a crash.
 func (w *isolatedNativeWindow) pointer() unsafe.Pointer {
 	w.mu.Lock()
-	handle := w.handle
+	handle := w.target.handle
 	w.mu.Unlock()
 	if handle == nil {
 		return nil
@@ -573,7 +572,7 @@ func (w *isolatedNativeWindow) pointer() unsafe.Pointer {
 
 func (w *isolatedNativeWindow) State() (harnessrpc.WindowState, error) {
 	w.mu.Lock()
-	state := w.state
+	state := w.target.state
 	w.mu.Unlock()
 	if state == nil {
 		return harnessrpc.WindowState{}, errors.New("native window unavailable: start the harness with --window")
@@ -583,12 +582,22 @@ func (w *isolatedNativeWindow) State() (harnessrpc.WindowState, error) {
 
 func (w *isolatedNativeWindow) Command(command harnessrpc.WindowCommand) error {
 	w.mu.Lock()
-	drive := w.command
+	drive := w.target.command
 	w.mu.Unlock()
 	if drive == nil {
 		return errors.New("native window unavailable: start the harness with --window")
 	}
 	return drive(command)
+}
+
+func (w *isolatedNativeWindow) Snapshot(ctx context.Context) (harnessrpc.WindowSnapshot, error) {
+	w.mu.Lock()
+	snap := w.target.snapshot
+	w.mu.Unlock()
+	if snap == nil {
+		return harnessrpc.WindowSnapshot{}, errors.New("native window unavailable: start the harness with --window")
+	}
+	return snap(ctx)
 }
 
 var _ harnessrpc.WindowController = (*isolatedNativeWindow)(nil)

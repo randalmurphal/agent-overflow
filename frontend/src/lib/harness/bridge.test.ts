@@ -265,6 +265,78 @@ describe('open kind', () => {
   });
 });
 
+describe('scroll and zoom kinds', () => {
+  it('validates element limit, scroll inputs, and zoom bounds', async () => {
+    const badLimit = (await answerHarnessQuery({
+      v: 1,
+      kind: 'element',
+      selector: 'div',
+      limit: 0,
+    })) as ErrorEnvelope;
+    expect(badLimit.error).toContain('between 1 and 64');
+
+    const overLimit = (await answerHarnessQuery({
+      v: 1,
+      kind: 'element',
+      selector: 'div',
+      limit: 65,
+    })) as ErrorEnvelope;
+    expect(overLimit.error).toContain('between 1 and 64');
+
+    const missingSel = (await answerHarnessQuery({
+      v: 1,
+      kind: 'scroll',
+      deltaY: 10,
+    })) as ErrorEnvelope;
+    expect(missingSel.error).toContain('requires a selector');
+
+    const badFrames = (await answerHarnessQuery({
+      v: 1,
+      kind: 'scroll',
+      selector: 'body',
+      deltaY: 10,
+      frames: 999,
+    })) as ErrorEnvelope;
+    expect(badFrames.error).toContain('between 1 and 120');
+
+    const noMatch = (await answerHarnessQuery({
+      v: 1,
+      kind: 'scroll',
+      selector: '[data-testid="does-not-exist"]',
+      deltaY: 10,
+    })) as ErrorEnvelope;
+    expect(noMatch.error).toContain('no element matches');
+
+    const badZoom = (await answerHarnessQuery({
+      v: 1,
+      kind: 'zoom',
+      fontSize: 999,
+    })) as ErrorEnvelope;
+    expect(badZoom.error).toContain('out of range');
+  });
+
+  it('steps scrollTop across animation frames', async () => {
+    const host = document.createElement('div');
+    host.setAttribute('data-testid', 'bridge-scroll-target');
+    Object.defineProperty(host, 'scrollHeight', { value: 500, configurable: true });
+    Object.defineProperty(host, 'clientHeight', { value: 100, configurable: true });
+    host.scrollTop = 100;
+    document.body.appendChild(host);
+    try {
+      const res = (await answerHarnessQuery({
+        v: 1,
+        kind: 'scroll',
+        selector: '[data-testid="bridge-scroll-target"]',
+        deltaY: -10,
+        frames: 3,
+      })) as { scrolled: boolean; startTop: number; endTop: number; frames: number };
+      expect(res).toMatchObject({ scrolled: true, startTop: 100, endTop: 70, frames: 3 });
+    } finally {
+      host.remove();
+    }
+  });
+});
+
 describe('perf ops', () => {
   it('refuses collect and stop with nothing armed', async () => {
     for (const op of ['collect', 'stop']) {

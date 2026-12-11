@@ -388,12 +388,18 @@ export interface HarnessElement {
   selector: string;
   count: number;
   first: HarnessElementMatch | null;
+  /** Present only when `limit` is passed; capped at MAX_ELEMENT_MATCHES. */
+  matches?: HarnessElementMatch[];
 }
+
+export const MAX_ELEMENT_MATCHES = 64;
 
 export interface HarnessElementOptions {
   textCap?: number;
   /** Include scroll geometry only when the caller needs a synchronous layout read. */
   includeScroll?: boolean;
+  /** Return up to `limit` matches in `matches` (1..MAX_ELEMENT_MATCHES). */
+  limit?: number;
 }
 
 /**
@@ -446,6 +452,30 @@ function controlState(doc: Document, el: Element): Pick<
   };
 }
 
+function readElementMatch(
+  doc: Document,
+  el: Element,
+  options: HarnessElementOptions,
+): HarnessElementMatch {
+  const rect = rectOf(el);
+  const clipper = clippingAncestor(el);
+  const text = readTextSummary(el, options.textCap ?? DEFAULT_ELEMENT_TEXT_CAP);
+  const state = controlState(doc, el);
+  return {
+    tag: el.tagName.toLowerCase(),
+    rect,
+    visible: isVisible(el, rect),
+    clipped: clipper ? !rectsOverlapVertically(rect, rectOf(clipper)) : false,
+    text: text.text,
+    textLength: text.textLength,
+    ...(options.includeScroll ? { scroll: readScroll(el) } : {}),
+    role: attr(el, 'role'),
+    ariaLabel: attr(el, 'aria-label'),
+    testId: attr(el, 'data-testid'),
+    ...state,
+  };
+}
+
 export function readElement(
   doc: Document,
   selector: string,
@@ -454,29 +484,16 @@ export function readElement(
   // An invalid selector is the caller's typo, and it must read as one
   // rather than as "no such element" — those get debugged very
   // differently.
-  const matches = doc.querySelectorAll(selector);
-  const el = matches[0];
-  if (!el) return { v: 1, selector, count: matches.length, first: null };
-  const rect = rectOf(el);
-  const clipper = clippingAncestor(el);
-  const text = readTextSummary(el, options.textCap ?? DEFAULT_ELEMENT_TEXT_CAP);
-  const state = controlState(doc, el);
-  return {
-    v: 1,
-    selector,
-    count: matches.length,
-    first: {
-      tag: el.tagName.toLowerCase(),
-      rect,
-      visible: isVisible(el, rect),
-      clipped: clipper ? !rectsOverlapVertically(rect, rectOf(clipper)) : false,
-      text: text.text,
-      textLength: text.textLength,
-      ...(options.includeScroll ? { scroll: readScroll(el) } : {}),
-      role: attr(el, 'role'),
-      ariaLabel: attr(el, 'aria-label'),
-      testId: attr(el, 'data-testid'),
-      ...state,
-    },
-  };
+  const nodes = doc.querySelectorAll(selector);
+  const first = nodes[0] ? readElementMatch(doc, nodes[0], options) : null;
+  const result: HarnessElement = { v: 1, selector, count: nodes.length, first };
+  if (options.limit !== undefined) {
+    const list: HarnessElementMatch[] = first ? [first] : [];
+    const bound = Math.min(nodes.length, Math.min(options.limit, MAX_ELEMENT_MATCHES));
+    for (let i = 1; i < bound; i++) {
+      list.push(readElementMatch(doc, nodes[i]!, options));
+    }
+    result.matches = list;
+  }
+  return result;
 }

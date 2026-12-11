@@ -1,15 +1,19 @@
 package harnessrpc
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"strings"
 	"testing"
 )
 
 type fakeWindowController struct {
-	state    WindowState
-	stateErr error
-	commands []WindowCommand
+	state       WindowState
+	stateErr    error
+	commands    []WindowCommand
+	snapshot    WindowSnapshot
+	snapshotErr error
 }
 
 func (f *fakeWindowController) State() (WindowState, error) { return f.state, f.stateErr }
@@ -19,6 +23,10 @@ func (f *fakeWindowController) Command(command WindowCommand) error {
 	return nil
 }
 
+func (f *fakeWindowController) Snapshot(context.Context) (WindowSnapshot, error) {
+	return f.snapshot, f.snapshotErr
+}
+
 func TestHarnessWindowStateRequiresWindowedBoot(t *testing.T) {
 	h := New(Config{})
 	if _, err := h.HarnessWindowState(); err == nil || !strings.Contains(err.Error(), "--window") {
@@ -26,6 +34,9 @@ func TestHarnessWindowStateRequiresWindowedBoot(t *testing.T) {
 	}
 	if err := h.HarnessWindowCommand(WindowCommand{Action: "maximize"}); err == nil || !strings.Contains(err.Error(), "--window") {
 		t.Fatalf("HarnessWindowCommand error = %v, want --window refusal", err)
+	}
+	if _, err := h.HarnessWindowSnapshot(t.Context()); err == nil || !strings.Contains(err.Error(), "--window") {
+		t.Fatalf("HarnessWindowSnapshot error = %v, want --window refusal", err)
 	}
 }
 
@@ -85,5 +96,28 @@ func TestHarnessWindowCommandValidatesBeforeDriving(t *testing.T) {
 	}
 	if len(controller.commands) != len(valid) {
 		t.Fatalf("controller received %d commands, want %d", len(controller.commands), len(valid))
+	}
+}
+
+func TestHarnessWindowSnapshotDelegatesAndPropagatesErrors(t *testing.T) {
+	want := WindowSnapshot{
+		PNG:    []byte("png-bytes"),
+		Width:  1280,
+		Height: 800,
+	}
+	controller := &fakeWindowController{snapshot: want}
+	h := New(Config{Window: controller})
+
+	got, err := h.HarnessWindowSnapshot(t.Context())
+	if err != nil {
+		t.Fatalf("HarnessWindowSnapshot: %v", err)
+	}
+	if !bytes.Equal(got.PNG, want.PNG) || got.Width != want.Width || got.Height != want.Height {
+		t.Fatalf("HarnessWindowSnapshot = %+v, want %+v", got, want)
+	}
+
+	controller.snapshotErr = errors.New("capture failed")
+	if _, err := h.HarnessWindowSnapshot(t.Context()); err == nil || err.Error() != "capture failed" {
+		t.Fatalf("HarnessWindowSnapshot propagated error = %v", err)
 	}
 }

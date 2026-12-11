@@ -315,4 +315,20 @@ describe('readElement', () => {
     expect(result?.textLength).toBe(doc.querySelector('#nested')!.textContent!.length);
     expect(result?.text).toBe(textHead(doc.querySelector('#nested')!.textContent!, 12));
   });
+
+  it('returns bounded matches only when limit is supplied', () => {
+    const doc = html('<span aria-label="a"></span><span aria-label="b"></span><span aria-label="c"></span>');
+    const withoutLimit = readElement(doc, 'span');
+    expect(withoutLimit.count).toBe(3);
+    expect(withoutLimit.matches).toBeUndefined();
+
+    const limited = readElement(doc, 'span', { limit: 2 });
+    expect(limited.count).toBe(3);
+    expect(limited.matches?.map((m) => m.ariaLabel)).toEqual(['a', 'b']);
+
+    const empty = readElement(doc, '.missing', { limit: 5 });
+    expect(empty.count).toBe(0);
+    expect(empty.first).toBeNull();
+    expect(empty.matches).toEqual([]);
+  });
 });

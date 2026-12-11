@@ -37,9 +37,9 @@ var harnessCapabilityMeters = []string{
 	"busy", "dom", "event", "frames", "layout-shift", "loaf", "longtask", "memory",
 }
 
-var harnessCapabilityActions = []string{"open", "reload"}
+var harnessCapabilityActions = []string{"open", "reload", "scroll", "zoom"}
 
-var harnessCapabilityQueries = []string{"element", "globals", "monitor", "open", "perf", "reload", "review-diff-memory", "viewport"}
+var harnessCapabilityQueries = []string{"element", "globals", "monitor", "open", "perf", "reload", "review-diff-memory", "scroll", "viewport", "zoom"}
 
 // HarnessCapabilities returns the protocol revision and all named controls
 // available on this instance. Slices are copied so callers cannot mutate the

@@ -4,13 +4,15 @@ export interface HarnessQueryError {
 
 const QUERY_KEYS: Readonly<Record<string, readonly string[]>> = {
   viewport: ['v', 'kind', 'pageId', 'settledMs', 'textHead'],
-  element: ['v', 'kind', 'pageId', 'selector', 'textCap', 'includeScroll'],
+  element: ['v', 'kind', 'pageId', 'selector', 'textCap', 'includeScroll', 'limit'],
   globals: ['v', 'kind', 'pageId', 'name', 'args'],
   perf: ['v', 'kind', 'pageId', 'op', 'longFrameMs', 'meters', 'budgetsMs', 'runId'],
   monitor: ['v', 'kind', 'pageId', 'op', 'runId', 'monitorIds', 'heartbeatTimeoutMs', 'atMs', 'compatibilityLeg', 'withRunId'],
   reload: ['v', 'kind', 'pageId', 'delayMs'],
   open: ['v', 'kind', 'pageId', 'threadId', 'newPane'],
   'review-diff-memory': ['v', 'kind', 'pageId', 'budgetBytes'],
+  scroll: ['v', 'kind', 'pageId', 'selector', 'deltaY', 'frames'],
+  zoom: ['v', 'kind', 'pageId', 'fontSize'],
 };
 
 function fail(message: string): HarnessQueryError {
