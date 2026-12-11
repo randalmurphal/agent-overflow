@@ -36,7 +36,7 @@ import {
 } from './companionPanes.svelte';
 import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import { getPaneLayoutItems, type PaneLayoutItem } from './paneLayout.svelte';
-import { parsePersistedAgentScope } from './paneLayoutPersistence';
+import { parsePersistedAgentScope } from './persistedPaneSubjects';
 import {
   addPaneThreadMountedObserver,
   createPane,

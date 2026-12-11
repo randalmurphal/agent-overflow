@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import AgentRow from './AgentRow.svelte';
 import GenericToolCallRow from './GenericToolCallRow.svelte';
+import { watchBrowserThreadForTest } from '../../../test/helpers/browserPane';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { buildPane, makeItem } from '../../../test/helpers/chat';
 import { createPayloadExpansion } from '../../stores/payloadExpansion.svelte';
@@ -926,6 +927,7 @@ describe('<GenericToolCallRow> AO tools', () => {
   });
 
   it('presents a browser tool by verb and target, naming a page by its label', () => {
+    watchBrowserThreadForTest(THREAD);
     applyBrowserCompanionState({
       kind: 'state', threadId: THREAD,
       pages: [{ id: 'page-1', label: 'Checkout', url: 'https://shop.test/checkout', title: 'Cart', canGoBack: false, canGoForward: false }],

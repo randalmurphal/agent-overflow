@@ -10,9 +10,9 @@ import {
   ITEM_EVENT_FLUSH_MAX_EVENTS,
   applyItemStreamEvent,
   flushItemEventQueue,
-  onItemUpsert,
   resetItemEventQueue,
 } from './eventsItemStream';
+import { onItemUpsert } from './itemUpserts';
 import { pendingItemEventsSettled } from './itemEventSettlement';
 import { registerTimelineSurface, type TimelineMutation } from './timelineSurfaces';
 import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';

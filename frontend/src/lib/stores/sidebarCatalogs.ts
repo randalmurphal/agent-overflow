@@ -91,6 +91,7 @@ import {
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { projectCatalogPart } from './projects.svelte';
 import { groupCatalogPart } from './threadGroups.svelte';
+import { reconcileThreadRows } from './threadRowMerge';
 import { getThreads, threadCatalogPart, threadRowsWith } from './threads.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { createStore } from '../utils/store.svelte';
@@ -628,7 +629,7 @@ export function loadSidebarCatalogs(only?: BackendKey): Promise<readonly Thread[
   };
   const parts: RoundParts = {
     projects: projectCatalogPart(),
-    threads: threadCatalogPart(),
+    threads: threadCatalogPart(reconcileThreadRows),
     groups: groupCatalogPart(),
   };
   const targets = untrack(() => attachedBackends()).filter((entry) => only === undefined || entry.id === only);

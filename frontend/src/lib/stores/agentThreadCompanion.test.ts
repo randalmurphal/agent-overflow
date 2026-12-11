@@ -27,7 +27,8 @@ import {
   openThreadInPane,
 } from './panes.svelte';
 import { getThreadById, removeThread, replaceAllThreads } from './threads.svelte';
-import { applyThreadUpdated, reconcileThreadRows } from './eventsThreadRows';
+import { applyThreadUpdated } from './eventsThreadRows';
+import { reconcileThreadRows } from './threadRowMerge';
 import type { Thread } from '../types/models';
 import { installPaneMocks, makeThread } from '../../test/helpers/chat';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';

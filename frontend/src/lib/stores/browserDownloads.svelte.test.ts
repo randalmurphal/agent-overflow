@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION } from '../generated/transportConstants';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { watchBrowserThreadForTest } from '../../test/helpers/browserPane';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import type { BrowserCompanionEvent, BrowserDownload } from './bindings';
 import { applyBrowserCompanionState } from './browserCompanion.svelte';
@@ -41,6 +42,8 @@ const hello = (launchId: string): TransportHello => ({
 const showInFolder = () => getToasts()[0]?.action?.label;
 
 describe('browser downloads', () => {
+  beforeEach(() => watchBrowserThreadForTest(THREAD));
+
   afterEach(() => {
     setHostWindowFromBootstrap(true);
     __setTransportHelloForTest(null);

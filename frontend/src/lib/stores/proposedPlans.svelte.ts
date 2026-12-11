@@ -1,7 +1,7 @@
 import type { Item, ProposedPlanComment } from '../types/models';
 import { comparePlanItemPosition, latestProposedPlanItem } from '../utils/proposedPlan';
 import { ListProposedPlanComments, ListThreadProposedPlans } from './bindings';
-import { onItemUpsert } from './eventsItemStream';
+import { onItemUpsert } from './itemUpserts';
 import { onThreadHistoryInvalidated } from './threadIdentityInvalidation';
 import { onWatchedThreadsComposed } from './watchedThreads';
 import { itemsAreEqual } from './threadItems';

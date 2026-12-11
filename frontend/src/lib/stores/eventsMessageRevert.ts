@@ -4,6 +4,7 @@ import { fenceRevertedItemEvents } from './eventsItemStream';
 // user_message:reverted (the edit-and-resend saga). Fan-in target of
 // events.ts's setupEventListeners.
 import type { UserMessageRevertedEvent } from '../types/messageRevert';
+import { onThreadLiveStateDropped } from './threads.svelte';
 import { ingestPanes } from './panes.svelte';
 import { projectSendStarted, projectThreadReverted } from './threadStatuses.svelte';
 
@@ -105,10 +106,18 @@ function clearResendRevertMarkersForThread(threadId: string): void {
   }
 }
 
-/** Drop pending resend markers and revert-revision bookkeeping for a permanently deleted thread. */
-export function forgetMessageRevertForThread(threadId: string): void {
-  clearResendRevertMarkersForThread(threadId);
-  appliedRevertRevByThread.delete(threadId);
+const wiring = store.wiring((life) => {
+  // Revert markers and revisions survive archive. History invalidation
+  // handles ownership changes and computer detachment.
+  life.add(onThreadLiveStateDropped((id, reason) => {
+    if (reason !== 'deleted') return;
+    clearResendRevertMarkersForThread(id);
+    appliedRevertRevByThread.delete(id);
+  }));
+});
+
+export function wireMessageRevert(): () => void {
+  return wiring();
 }
 
 /** A locked reconciliation has superseded earlier cut notifications. */

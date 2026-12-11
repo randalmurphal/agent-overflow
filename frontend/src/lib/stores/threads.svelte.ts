@@ -1,5 +1,3 @@
-import { dropOpenThreadSignal, getAllPanes } from './panes.svelte';
-import { reconcileThreadRows } from './eventsThreadRows';
 import { computerCatalogWriter } from './computerCatalogWriter';
 import { computerCatalog, retainUnavailableComputerRows, type CatalogPart, type ComputerRows } from './computerRows';
 import { currentThreadRow, noteThread, onThreadOwnershipChanged, threadBackend, threadGroupBackend } from '../transport/entityIndex';
@@ -24,7 +22,6 @@ import { invalidateReplicaCatalog } from '../replica/session';
 import { forgetLiveUsageSnapshot } from './threadContextWindow';
 import { clearThreadStatus } from './threadStatuses.svelte';
 import { forgetThreadWorkerSummary } from './threadWorkerSummaries.svelte';
-import { forgetMessageRevertForThread } from './eventsMessageRevert';
 import { forgetAddressFocusForThread } from './browserAddressFocus.svelte';
 import { forgetQueueForThread } from './sendQueue.svelte';
 import { notifyStandingAgentEnded } from './standingAgentEnded';
@@ -165,23 +162,20 @@ export function threadRowsWith(result: ComputerRows<Thread>): Thread[] {
   return currentRows(retainUnavailableComputerRows(threads.current, result, threadRowOwner));
 }
 
-// Every thread answer, on time, late or retried, merges with live local
-// state: a read mark or completion newer than the snapshot survives it.
-function commitThreadRows(result: ComputerRows<Thread>): void {
-  reconcileThreadRows(threadRowsWith(result));
-  settleCatalogAnswers('threads', result.answered);
-}
-
 /**
  * How the thread catalog is read from each computer and committed. The
  * sidebar reads it only beside the groups that gather these rows and the
  * projects they hang from, as one round (./sidebarCatalogs.ts).
  */
-export function threadCatalogPart(): CatalogPart<Thread> {
+export function threadCatalogPart(reconcile: (rows: Thread[]) => void): CatalogPart<Thread> {
   return {
     read: listThreadRows,
     note: noteThreadRow,
-    commit: commitThreadRows,
+    commit(result) {
+      // On-time, late and retried answers all merge with newer local state.
+      reconcile(threadRowsWith(result));
+      settleCatalogAnswers('threads', result.answered);
+    },
     catalog: computerCatalog('threads'),
     admit: currentThreadRow,
   };
@@ -199,7 +193,7 @@ function currentRows(rows: Thread[]): Thread[] {
 /**
  * Wholesale registry replacement for catalog answers. The caller owns the
  * merge policy — rows must already be reconciled against local state
- * (see eventsThreadRows.reconcileThreadRows); this setter stays dumb so
+ * (see threadRowMerge.reconcileThreadRows); this setter stays dumb so
  * that policy lives in one place. It writes no replica record: an answer
  * alone is no tree, and the round that answers all three catalogs writes the
  * tree (./sidebarCatalogs.ts).
@@ -273,18 +267,28 @@ export function addThreadRemovedObserver(observer: (id: string) => void): () => 
   };
 }
 
-function removeThreadInternal(id: string, permanent: boolean): void {
-  dropThreadRow(id);
+type ThreadDropReason = 'archived' | 'deleted' | 'detached';
+type ThreadLiveStateObserver = (id: string, reason: ThreadDropReason) => void;
+const threadLiveStateObservers = store.registry(new Set<ThreadLiveStateObserver>());
+
+/** Unlike removal, dropping live state includes a computer detaching. */
+export function onThreadLiveStateDropped(observer: ThreadLiveStateObserver): () => void {
+  threadLiveStateObservers.add(observer);
+  return () => { threadLiveStateObservers.delete(observer); };
+}
+
+function dropLiveThreadState(id: string, reason: ThreadDropReason): void {
   liveActivityAt.drop(id);
-  // Drop any live-status entry so the sidebar doesn't keep painting a
-  // dot for a thread that no longer exists in the list.
   clearThreadStatus(id);
   forgetQueueForThread(id);
-  dropOpenThreadSignal(id);
-  // Drop the live-todo UI prefs entry too so the module-scoped map
-  // doesn't accumulate dead-thread keys across long sessions.
+  for (const observer of threadLiveStateObservers) observer(id, reason);
   dropLiveTodoUiPrefs(id);
   dropActivityRailUiPrefs(id);
+}
+
+function removeThreadInternal(id: string, reason: 'archived' | 'deleted'): void {
+  dropThreadRow(id);
+  dropLiveThreadState(id, reason);
   // Symmetric eviction so a deleted thread doesn't leave a multi-MB
   // snapshot wedged in the LRU and so a fork-then-delete-then-fork
   // pattern can't surface stale items if a generated id ever recurs.
@@ -299,14 +303,12 @@ function removeThreadInternal(id: string, permanent: boolean): void {
   clearItemProjectionSourcesForThread(id);
   clearPayloadCacheForThread(id);
   forgetAddressFocusForThread(id);
-  if (permanent) {
+  if (reason === 'deleted') {
     // Durable review scope/base-branch preferences, whole-row frame tracking,
-    // worker summary watermarks, and revert-revision dedup must survive
-    // archive/unarchive and are cleared only on permanent deletion.
+    // and worker summary watermarks survive archive and unarchive.
     clearPersistedScope(id);
     forgetThreadRowFrames(id);
     forgetThreadWorkerSummary(id);
-    forgetMessageRevertForThread(id);
     dropOwedRead(id);
   }
   clearProposedPlansForThread(id);
@@ -322,7 +324,7 @@ function removeThreadInternal(id: string, permanent: boolean): void {
  * intact for unarchive.
  */
 export function removeThread(id: string): void {
-  removeThreadInternal(id, false);
+  removeThreadInternal(id, 'archived');
 }
 
 /**
@@ -330,7 +332,7 @@ export function removeThread(id: string): void {
  * durable per-thread preferences and frame bookkeeping.
  */
 export function removeDeletedThread(id: string): void {
-  removeThreadInternal(id, true);
+  removeThreadInternal(id, 'deleted');
 }
 
 export function updateThreadTitle(id: string, title: string): void {
@@ -676,6 +678,10 @@ export function updateThreadGroupState(
   }));
 }
 
+export function withoutThreadGroup(thread: Thread): Thread {
+  return { ...thread, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined };
+}
+
 /**
  * Drop a deleted group's membership from every cached row. A thread leaving
  * a group leaves its pin behind, so the pin goes with it, matching what
@@ -684,17 +690,11 @@ export function updateThreadGroupState(
  */
 export function clearThreadGroupMembership(groupId: string): void {
   if (!groupId) return;
-  // Empty placeholders have no catalog row but still carry the group intent.
-  for (const pane of getAllPanes().values()) {
-    if (pane.thread?.groupId === groupId) {
-      pane.replaceThread({ ...pane.thread, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined });
-    }
-  }
   // A group's members live on the group's computer; a read of it in flight
   // may carry members this client has not listed yet.
   const backends = [threadGroupBackend(groupId), ...threads.current.filter((t) => t.groupId === groupId).map((t) => threadBackend(t.id))];
   catalogWriter.mutate(backends, (rows) => rows.map((t) => t.groupId === groupId
-    ? { ...t, groupId: undefined, placement: 'standalone', pinnedAt: undefined, pinGroup: undefined }
+    ? withoutThreadGroup(t)
     : t));
 }
 
@@ -717,12 +717,7 @@ export function dropThreadsForDetachedBackend(ids: readonly string[]): void {
   // Every indexed thread, listed or not: live state can be held for a
   // thread that only a pane, a search or a snapshot named.
   for (const id of ids) {
-    liveActivityAt.drop(id);
-    clearThreadStatus(id);
-    forgetQueueForThread(id);
-    dropOpenThreadSignal(id);
-    dropLiveTodoUiPrefs(id);
-    dropActivityRailUiPrefs(id);
+    dropLiveThreadState(id, 'detached');
     releaseThreadTerminalState(id);
     dropOwedRead(id);
   }

@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
+import { buildPane, makeThread } from '../../test/helpers/chat';
+import { restartSidebarStores } from '../../test/helpers/sidebarCatalogs';
 import { resetRegistry } from '../../test/resetRegistry';
+import { applyUserMessageReverted, consumeResendRevertMarker } from './eventsMessageRevert';
+import { isThreadOpen } from './panes.svelte';
+import { dropThreadsForDetachedBackend, removeDeletedThread, removeThread } from './threads.svelte';
 import { addProjectLocal, deleteProjectLocal } from './projects.svelte';
 import { isSettingsOpen, openSettingsOverlay } from './settingsOverlay.svelte';
 import { openTool } from './toolPanes.svelte';
@@ -32,6 +37,39 @@ describe('wireAppStores', () => {
   it('is installed before a test as the app is at boot', () => {
     expect(openingAToolClosesSettings()).toBe(true);
     expect(deletingAProjectClearsTheFilter('booted')).toBe(true);
+  });
+
+  it.each([
+    ['archive', removeThread],
+    ['delete', removeDeletedThread],
+    ['detach', (id: string) => dropThreadsForDetachedBackend([id])],
+  ] as const)('drops pane signals on %s after a restart of just the thread registry', async (_, drop) => {
+    const id = 'open';
+    const pane = await buildPane(makeThread({ id }));
+    await restartSidebarStores('threads');
+    expect(isThreadOpen(id)).toBe(true);
+    expect(pane.isShowingThread(id)).toBe(true);
+    drop(id);
+    expect(isThreadOpen(id)).toBe(false);
+    expect(pane.isShowingThread(id)).toBe(false);
+  });
+
+  it('releases and reinstalls deletion cleanup for panes and resend markers', async () => {
+    const id = 'deleted';
+    const pane = await buildPane(makeThread({ id }));
+    const cut = { threadId: id, userItemId: 'anchor', turnIndex: 0, draftPendingResend: true };
+    applyUserMessageReverted(cut);
+    wireAppStores()();
+    removeDeletedThread(id);
+    expect(pane.isShowingThread(id)).toBe(true);
+    expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(true);
+
+    wireAppStores();
+    applyUserMessageReverted(cut);
+    await restartSidebarStores('threads');
+    removeDeletedThread(id);
+    expect(pane.isShowingThread(id)).toBe(false);
+    expect(consumeResendRevertMarker(id, cut.userItemId)).toBe(false);
   });
 
   it('installs nothing more when called again and returns the same release', () => {

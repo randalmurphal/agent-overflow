@@ -33,6 +33,7 @@ import {
   createRefreshScheduler,
   type RefreshToken,
 } from '../utils/refreshScheduler';
+import type { ItemWindowMutations } from './threadItemWindow.svelte';
 import { stashCompanions } from './companionStash';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { invalidateProposedPlansLoaded } from './proposedPlans.svelte';
@@ -187,7 +188,7 @@ export interface ThreadSwitchLoadOptions {
   liveStateHydration: ThreadLiveStateHydration;
 }
 
-export interface ThreadSwitchLoad {
+export interface ThreadSwitchLoad extends ItemWindowMutations {
   /** The switched thread's cached or replica window has not been verified yet. */
   readonly historyWindowPending: boolean;
   /**
@@ -237,12 +238,6 @@ export interface ThreadSwitchLoad {
    * row that changed after its read snapshot.
    */
   getLiveTouchedDuringSync(): Set<string> | null;
-  /** Record a row write against every in-flight backend snapshot. */
-  noteItemMutation(itemId: string): void;
-  /** Batch form for an upsert commit that already has its changed rows. */
-  noteItemMutations(items: readonly Item[]): void;
-  /** Record a wholesale window replacement against in-flight snapshots. */
-  noteItemWindowReplacement(previous: readonly Item[], next: readonly Item[]): void;
   /**
    * Release everything this module holds for the pane's current thread:
    * the in-flight sync ledger, the window attestation, the replica

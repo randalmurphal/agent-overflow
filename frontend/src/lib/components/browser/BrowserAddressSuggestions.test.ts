@@ -6,7 +6,7 @@ import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { applyBrowserCompanionState } from '../../stores/browserCompanion.svelte';
 import { airspaceSurfaces, resetAirspaceForTest } from '../../utils/paneAirspace.svelte';
 import { makeCommandContext } from '../../stores/builtinCommands.svelte';
-import { attachBrowserPaneForTest, paneForTest } from '../../../test/helpers/browserPane';
+import { attachBrowserPaneForTest, paneForTest, watchBrowserThreadForTest } from '../../../test/helpers/browserPane';
 import { actInPane, openBrowserTab } from '../../stores/browserActions';
 import { browserAction } from '../../stores/browserActionWire';
 import { forgetBackendEntities, forgetThread, noteThread } from '../../transport/entityIndex';
@@ -70,6 +70,7 @@ function rowText(): string[] {
 describe('<BrowserAddressSuggestions>', () => {
   let recent: ReturnType<typeof vi.fn>;
   beforeEach(async () => {
+    watchBrowserThreadForTest(THREAD);
     resetAirspaceForTest();
     recent = setBindingMock('BrowserCompanionRecentAddresses', vi.fn(async () => [
       { url: 'https://example.test/a', title: 'Page a' },
@@ -466,6 +467,7 @@ describe('<BrowserAddressSuggestions>', () => {
   it('reads again for the new thread when the pane changes thread under the focused field', async () => {
     recent.mockImplementation(async (thread: string) =>
       thread === THREAD ? [{ url: 'https://github.test/org/repo', title: 'Repo' }] : [{ url: 'https://two.test/', title: 'Two' }]);
+    watchBrowserThreadForTest('thread-2');
     applyBrowserCompanionState({ kind: 'state', threadId: 'thread-2', activePageId: 'c', visible: true, jar: 'worktree', pages: [page('c', 'https://c.test/')] } as never);
     await attachBrowserPaneForTest('thread-2', 'mount-2');
     const { view, input } = mount();

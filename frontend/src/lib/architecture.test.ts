@@ -119,7 +119,7 @@ const ENTITY_OWNED_BINDINGS: Record<string, EntityOwnedBinding> = {
   BrowserCompanionFind: owned(BROWSER_FIND_STORE, 'createBrowserFind()'),
   // The read marker is the one thread-row field where the newest value is
   // not the largest one (explicit unread persists as epoch 0), so the
-  // merge in eventsThreadRows.ts can only tell a local write from a stale
+  // merge in threadRowMerge.ts can only tell a local write from a stale
   // wire row by asking whether one is in flight. Both RPCs are made under
   // that claim (threadReadWrites.ts) and a caller that made either one
   // directly would produce exactly the row the claim exists to settle.
@@ -1343,42 +1343,23 @@ function importCycles(graph: ReadonlyMap<string, ReadonlySet<string>>): string[]
   return cycles;
 }
 
-// The lib/stores/ modules on an import cycle, over every import form. One
-// strongly connected component remains: the thread registry
-// (`threads.svelte.ts`) clears every per-thread store when a thread goes,
-// and the pane facade (`thread.svelte.ts`, `panes.svelte.ts`) is the type
-// the pane-level stores take. Shrink-only: a module that joins a cycle
-// fails, and so does a listed module that left one.
+// The remaining store cycle runs through the pane registry, the thread
+// facade and its draft and companion surfaces. Count every import form.
+// A module that joins a cycle fails, and so does a listed module that left.
 const STORE_CYCLE_MEMBERS: readonly string[] = [
   'lib/stores/agentPane.svelte.ts',
   'lib/stores/companionPanes.svelte.ts',
   'lib/stores/companionStash.ts',
   'lib/stores/deletedDraftThread.ts',
-  'lib/stores/eventsHighlight.ts',
-  'lib/stores/eventsItemStream.ts',
-  'lib/stores/eventsMessageRevert.ts',
-  'lib/stores/eventsThreadRows.ts',
-  'lib/stores/issuesPane.svelte.ts',
   'lib/stores/newThreadDefaults.ts',
-  'lib/stores/paneLayoutPersistence.ts',
   'lib/stores/panes.svelte.ts',
-  'lib/stores/proposedPlans.svelte.ts',
-  'lib/stores/reviewConversationFeed.svelte.ts',
   'lib/stores/reviewPane.svelte.ts',
-  'lib/stores/sideChatThread.ts',
-  'lib/stores/sidebarCatalogs.ts',
   'lib/stores/thread.svelte.ts',
   'lib/stores/threadDraftPlaceholder.svelte.ts',
-  'lib/stores/threadGroups.svelte.ts',
-  'lib/stores/threadItemWindow.svelte.ts',
   'lib/stores/threadPaneCompanions.ts',
-  'lib/stores/threadPaneRoles.ts',
   'lib/stores/threadSwitchLoad.svelte.ts',
-  'lib/stores/threadWakes.svelte.ts',
-  'lib/stores/threads.svelte.ts',
   'lib/stores/ticketPanes.svelte.ts',
   'lib/stores/toolPanes.svelte.ts',
-  'lib/stores/trackerTicketWrites.svelte.ts',
 ];
 
 describe('architecture', () => {

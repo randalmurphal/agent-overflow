@@ -1,10 +1,7 @@
 import type { Thread } from '../types/models';
 import type {
-  AgentPaneBreadcrumbEntry,
-  AgentPaneScopeSnapshot,
   PaneLayoutPersistedPane,
   PaneLayoutPersistedSettings,
-  PaneLayoutPersistedTicket,
 } from '../types/settings';
 import { debounce } from '../utils/debounce';
 import { createStore } from '../utils/store.svelte';
@@ -29,6 +26,7 @@ import { getMinPaneWidth } from './paneDensity.svelte';
 import { FALLBACK_PANE_WIDTH_PX, normalizePaneWidthPx } from '../utils/paneWidths';
 import { restoreCompanion, type PersistedCompanionKind } from './companionPanes.svelte';
 import { agentScopeForPane, seedAgentStateForPane } from './agentPane.svelte';
+import { parsePersistedAgentScope, parsePersistedTicket } from './persistedPaneSubjects';
 import { restoreTicketPane, ticketPaneCarrier } from './ticketPanes.svelte';
 import {
   focusPane,
@@ -60,9 +58,6 @@ const PANE_RESIZE_PERSIST_DELAY_MS = 200;
 const MAX_RESTORED_PANES = 24;
 const MAX_PANE_ID_LENGTH = 64;
 const MAX_THREAD_ID_LENGTH = 256;
-const MAX_ITEM_ID_LENGTH = 256;
-const MAX_BREADCRUMB_ENTRIES = 32;
-const MAX_BREADCRUMB_LABEL_LENGTH = 200;
 // Cap for pre-v3 persisted flex ratios during migration.
 const MAX_LEGACY_PANE_RATIO = 100;
 const SAFE_PANE_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
@@ -123,61 +118,6 @@ function isSafePersistedThreadId(threadId: string): boolean {
 // behind; an agent thread companion lasts the session).
 function isPersistedCompanionKind(kind: unknown): kind is PersistedCompanionKind {
   return kind === 'plan' || kind === 'review' || kind === 'agent';
-}
-
-/**
- * Validate an agent companion's persisted scope. Anything short of a
- * well-formed trail ending at a non-empty scope id answers null, and the
- * caller drops the PANE — an agent pane with no scope has nothing to render,
- * and guessing a scope would open a reader onto the wrong node's transcript.
- *
- * The scoped ROW is deliberately not required here: items load after the
- * layout does, so restore cannot know yet whether the row survives. The pane
- * body self-closes when it resolves the scope to nothing (spec Q5).
- */
-export function parsePersistedAgentScope(value: unknown): AgentPaneScopeSnapshot | null {
-  if (!value || typeof value !== 'object') return null;
-  const record = value as Record<string, unknown>;
-  const scopeItemId = record.scopeItemId;
-  if (typeof scopeItemId !== 'string') return null;
-  if (scopeItemId.length === 0 || scopeItemId.length > MAX_ITEM_ID_LENGTH) return null;
-  if (!Array.isArray(record.breadcrumb)) return null;
-  if (record.breadcrumb.length === 0 || record.breadcrumb.length > MAX_BREADCRUMB_ENTRIES) return null;
-  const breadcrumb: AgentPaneBreadcrumbEntry[] = [];
-  for (const entry of record.breadcrumb) {
-    if (!entry || typeof entry !== 'object') return null;
-    const hop = entry as Record<string, unknown>;
-    // The root hop is the thread itself and carries an empty itemId; every
-    // other hop names a launch row.
-    if (typeof hop.itemId !== 'string' || hop.itemId.length > MAX_ITEM_ID_LENGTH) return null;
-    if (typeof hop.label !== 'string') return null;
-    breadcrumb.push({ itemId: hop.itemId, label: hop.label.slice(0, MAX_BREADCRUMB_LABEL_LENGTH) });
-  }
-  // The trail must END at the scope, or the breadcrumb would describe an
-  // ancestry the pane is not actually showing.
-  if (breadcrumb[breadcrumb.length - 1].itemId !== scopeItemId) return null;
-  return { scopeItemId, breadcrumb };
-}
-
-function boundedString(value: unknown, max: number): value is string {
-  return typeof value === 'string' && value.length <= max;
-}
-
-/**
- * Validate a ticket pane's saved ticket: its computer, connection and
- * issue. Anything else answers null: the pane comes back with no ticket
- * and says so (components/panes/TicketPane.svelte). A layout saved with
- * the ticket's key, title, board and tracker (before they stopped being
- * saved) reads the same; those are not kept.
- */
-export function parsePersistedTicket(value: unknown): PaneLayoutPersistedTicket | null {
-  if (!value || typeof value !== 'object') return null;
-  const { backend, connection, issue } = value as Record<string, unknown>;
-  // The home computer's key is the empty string.
-  if (!boundedString(backend, MAX_ITEM_ID_LENGTH)) return null;
-  if (!boundedString(connection, MAX_ITEM_ID_LENGTH) || connection.length === 0) return null;
-  if (!boundedString(issue, MAX_ITEM_ID_LENGTH) || issue.length === 0) return null;
-  return { backend, connection, issue };
 }
 
 function companionPaneIdFor(sourcePaneId: string, kind: PersistedCompanionKind): string {

@@ -125,7 +125,6 @@ import type {
   PRDetail,
   ReviewEvent,
   ReviewThread,
-  ReviewVerdict,
   SubmitPRReviewResult,
   PRReviewSubmitOutcome,
   Thread,
@@ -187,7 +186,7 @@ import { sortFilesTreeOrder } from '../utils/reviewTree';
 import type { ReviewSectionId } from './reviewSectionSizes.svelte';
 import { REVIEW_COMMIT_CARD_ROW_KEY, REVIEW_OVERVIEW_ROW_KEY } from '../utils/reviewRows';
 import { createReviewCommentActions, type ReviewCommentActionsState } from './reviewCommentActions.svelte';
-import { createConversationFeed, type ConversationFeedAnchor } from './reviewConversationFeed.svelte';
+import { createConversationFeed, type ConversationFeedAnchor, type ConversationFeedItem } from './reviewConversationFeed.svelte';
 import { createHideResolved, hideResolvedPreference } from './reviewHideResolved.svelte';
 import { createReviewCommentExtras, type ReviewCommentExtrasState } from './reviewCommentExtras.svelte';
 import { EDITOR_PREVIEW_KEY } from './reviewEditorPreview.svelte';
@@ -199,6 +198,7 @@ import { buildPRLineIndex, type PRLineIndex } from '../utils/prLineIndex';
 import { lineCommentReason, lineCommentTarget, rangePROrphans, rangeSaveAnchor, rangeShownDrafts, type LineCommentTarget } from './reviewRangeComments';
 
 export type {
+  ConversationFeedItem,
   OpenReviewCompanionOpts,
   PinnedReviewPR,
   ReadIntent,
@@ -211,17 +211,6 @@ const utf8Encoder = new TextEncoder();
 function utf8ByteLength(value: string): number {
   return utf8Encoder.encode(value).byteLength;
 }
-
-/** One row of the Conversation section's chronological feed: a review
- * thread's card, a verdict one-liner, a forge event one-liner (an
- * approval, a merge, a draft flip), or one contiguous run of pushed
- * commits by one author. Ids are prefixed per kind (`t:`/`v:`/`e:`/`c:`)
- * so the held order can place all four at once. */
-export type ConversationFeedItem =
-  | { kind: 'thread'; id: string; thread: ReviewThread }
-  | { kind: 'verdict'; id: string; verdict: ReviewVerdict }
-  | { kind: 'event'; id: string; event: ReviewEvent }
-  | { kind: 'commits'; id: string; author: string; commits: readonly BranchCommit[] };
 
 /** A Merge section action in flight. */
 export type MergeActionKind = 'approve' | 'unapprove' | 'merge' | 'auto_merge' | 'cancel_auto_merge' | 'update_branch' | 'mark_ready';

@@ -21,7 +21,8 @@ import { createStore } from '../utils/store.svelte';
 
 import { ListThreadGroups } from './bindings';
 import { onBackendDetached } from '../transport/backends';
-import { clearThreadGroupMembership } from './threads.svelte';
+import { iterPanes } from './panes.svelte';
+import { clearThreadGroupMembership, withoutThreadGroup } from './threads.svelte';
 import { collapseThreadList } from './sidebar.svelte';
 import type { ThreadGroup } from '../types/models';
 import type { ThreadGroupUpdateEvent } from '../types/events';
@@ -154,6 +155,10 @@ export function deleteThreadGroupLocal(id: string): void {
   const backend = threadGroupBackend(id) ?? HOME_BACKEND;
   invalidateReplicaCatalog(backend, 'groups');
   catalogWriter.mutate(backend, (rows) => rows.filter((group) => group.id !== id));
+  // Empty placeholders have no catalog row but still carry the group intent.
+  for (const pane of iterPanes()) {
+    if (pane.thread?.groupId === id) pane.replaceThread(withoutThreadGroup(pane.thread));
+  }
   clearThreadGroupMembership(id);
   forgetThreadGroup(id);
 }

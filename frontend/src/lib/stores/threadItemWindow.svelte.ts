@@ -27,7 +27,6 @@ import type { ApplyItemUpsertsToWindowResult } from './threadItemUpserts';
 import type { ThreadStreamingReveal } from './threadStreamingReveal.svelte';
 import type { ThreadRowUiState } from './threadRowUiState.svelte';
 import type { ThreadActivityRuns } from './threadActivityRuns.svelte';
-import type { ThreadSwitchLoad } from './threadSwitchLoad.svelte';
 import { reportFrontendDiagnostic } from '../utils/frontendErrorCapture';
 import { isWindowedTimelineRow } from '../utils/activityRunSpans';
 import type { TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
@@ -38,6 +37,15 @@ const NO_ITEMS: readonly Item[] = Object.freeze([]);
 /** Shared empty error list for the successful commit path. */
 const NO_ERRORS: readonly unknown[] = Object.freeze([]);
 const EMPTY_DISCARDED_IDS: ReadonlySet<string> = Object.freeze(new Set<string>());
+
+export interface ItemWindowMutations {
+  /** Record a row write against every in-flight backend snapshot. */
+  noteItemMutation(itemId: string): void;
+  /** Batch form for an upsert commit that already has its changed rows. */
+  noteItemMutations(items: readonly Item[]): void;
+  /** Record a wholesale window replacement against in-flight snapshots. */
+  noteItemWindowReplacement(previous: readonly Item[], next: readonly Item[]): void;
+}
 
 export interface TimelineCommitOptions {
   disposeDropped?: boolean;
@@ -60,7 +68,7 @@ export interface ThreadItemWindowOptions {
   streamingReveal(): ThreadStreamingReveal;
   rowUiState(): ThreadRowUiState;
   activityRuns(): ThreadActivityRuns;
-  switchLoad(): Pick<ThreadSwitchLoad, 'noteItemMutation' | 'noteItemMutations' | 'noteItemWindowReplacement'>;
+  switchLoad(): ItemWindowMutations;
   /**
    * The rows a commit just put in the window: every row of a wholesale
    * replacement, the written rows of a merge. Both carry rows from history
