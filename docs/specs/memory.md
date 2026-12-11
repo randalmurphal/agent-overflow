@@ -421,14 +421,20 @@ A run that dies or cannot save its state leaves the last saved state, so
 the next run sends the same delivery again.
 
 **Size on agy.** The model sees about the first 48,900 bytes of one
-message. A part over 40,000 bytes goes as a notice that names where the
-part lives, which always holds it as it is now: `instructions.md` for
-the standing instructions, the memory folder for an index. The user
-part's notice keeps the write rules. A part generated from several
-places, an assistant's list of projects or the maintenance warnings, is
-cut at a line under the bound, with a notice that it was cut. A part
-over 10,000 bytes still opens with the size notice the other providers
-need.
+message. The standing instructions over 40,000 bytes go as a notice that
+names `instructions.md`, which the model reads by name; any change sends
+the notice again. Every other part over 40,000 bytes is cut at a line
+under the bound. An index keeps its facts in its own order, by type and
+then by file name, so the facts shown are the first ones, each with its
+file name, and a notice says how many more facts are files in which
+folder; the user part keeps its write rules after the cut. An
+assistant's list of projects and the maintenance warnings are cut with a
+notice that they were cut. A cut part is sent again only when what it
+shows changes: a change to a fact it shows, or a fact added or removed,
+which changes its count. A change to a fact it leaves out sends nothing.
+A read-only session cannot reach the facts left out: it reads files by
+name, and it cannot list the folder. A whole part over 10,000 bytes
+still opens with the size notice the other providers need.
 
 A run that fails adds nothing and agy shows nothing: no row, no frame,
 and nothing is confirmed, so the next call delivers what it would have.
@@ -438,6 +444,22 @@ these are silent. A process whose hook folder or index cannot be made,
 or whose hooks cannot be registered, runs without the memory hook, and
 each thread with memory that starts a session on it gets the warning
 row; a `read-only` process does not start without its gate.
+
+**Known limits on agy.** These are accepted, not handled:
+
+- After the history could not be read, the first run that reads it
+  again trusts the delivery made meanwhile, even when the history shows
+  a message of it missing.
+- The count of deliveries the history held none of resets when it holds
+  any message of one, so a part whose message never lands while others
+  do is sent again at every call.
+- An index folder can stay until the next boot, empty, when its process
+  exits while a session publishes its entry.
+- Two turn ends that read the hook's note at once can each post the
+  warning row.
+- A run that sends a part and cannot save its state forgets that it
+  sent it, so if the part leaves the plan before a later save, its
+  removal is not sent.
 
 **Migration limit.** An agy conversation opened before memory moved to
 the hook keeps the copy of the memory its system prompt carried then,

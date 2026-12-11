@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -600,12 +602,14 @@ func fillUserIndex(t *testing.T, f memoryHookFixture, n int) {
 	}
 }
 
-// A part over the message bound goes as a stamped notice that names the
-// part's own folder, which always holds it as it is now; the user part's
-// notice keeps the write rules, and nothing is written for the model to
-// read. The other parts are untouched. An unchanged part over the bound
-// sends nothing, and one that changed while still over sends a new notice.
-func TestRunMemoryContextNamesTheFolderOfAPartOverTheBound(t *testing.T) {
+// An index part over the message bound is cut at a line: its first facts
+// with their file names, which a read-only session can read, and how many
+// were left out in which folder; the user part keeps its write rules, and
+// nothing is written for the model to read. The other parts are untouched.
+// The cut goes again only when what it shows changes: a change to a fact
+// it shows, or a fact added past it, which changes its count, but not a
+// change to a fact it left out.
+func TestRunMemoryContextCutsAnIndexOverTheBound(t *testing.T) {
 	t.Parallel()
 	f := newMemoryHookFixture(t, "", true)
 	writeFact(t, f.projectDir, "gamma.md", "Canary fact gamma.")
@@ -615,7 +619,10 @@ func TestRunMemoryContextNamesTheFolderOfAPartOverTheBound(t *testing.T) {
 	if len(messages) != 2 || !strings.Contains(messages[0], "Canary fact gamma.") {
 		t.Fatalf("messages = %d, want the project part whole and the user part", len(messages))
 	}
-	requireNotice(t, f, messages[1])
+	left := requireCut(t, f, messages[1], 200)
+	if !strings.Contains(messages[1], "(fact-000.md") || strings.Contains(messages[1], "(fact-199.md") {
+		t.Fatalf("the cut does not show the first facts by file name:\n%.600s", messages[1])
+	}
 	files, err := os.ReadDir(f.records(t))
 	if err != nil || len(files) != 1 || !strings.HasSuffix(files[0].Name(), "-"+memoryStateName+".json") {
 		t.Fatalf("records = %v (%v), want only the state", files, err)
@@ -623,23 +630,40 @@ func TestRunMemoryContextNamesTheFolderOfAPartOverTheBound(t *testing.T) {
 	if got := h.prompt(t); len(got) != 0 {
 		t.Fatalf("an unchanged prompt got %q", got)
 	}
-	writeFact(t, f.userDir, "beta.md", "Canary fact beta.")
-	if again := h.prompt(t); len(again) != 1 {
-		t.Fatalf("a change over the bound got %q, want a new notice", again)
-	} else {
-		requireNotice(t, f, again[0])
+	writeFact(t, f.userDir, "fact-199.md", "Canary changed fact the cut leaves out.")
+	if got := h.prompt(t); len(got) != 0 {
+		t.Fatalf("a change to a fact the cut leaves out got %q, want nothing", got)
+	}
+	writeFact(t, f.userDir, "fact-000.md", "Canary changed fact the cut shows.")
+	got := h.prompt(t)
+	if len(got) != 1 || !strings.Contains(got[0], "Canary changed fact the cut shows.") {
+		t.Fatalf("a change to a fact the cut shows got %.300q, want the cut again with it", got)
+	}
+	left = requireCut(t, f, got[0], 200)
+	writeFact(t, f.userDir, "zz-new.md", "Canary fact past the cut.")
+	if got := h.prompt(t); len(got) != 1 || requireCut(t, f, got[0], 201) != left+1 {
+		t.Fatalf("a fact added past the cut got %.300q, want the cut again with one more left out", got)
 	}
 }
 
-// requireNotice checks message is the user part as a notice that names the
-// user folder and keeps the write rules.
-func requireNotice(t *testing.T, f memoryHookFixture, message string) {
+var cutNotice = regexp.MustCompile(`so it is cut here: ([0-9]+) more facts are files in (.+), each opening with a description line\.\]`)
+
+// requireCut checks message is the user part over the bound, cut, with its
+// write rules, and that the facts it shows and the count it gives add up
+// to facts; it returns the count left out.
+func requireCut(t *testing.T, f memoryHookFixture, message string, facts int) int {
 	t.Helper()
+	match := cutNotice.FindStringSubmatch(message)
 	if len(message) > maxMemoryMessageBytes || !strings.HasPrefix(message, memory.Heading) || !strings.Contains(message, memory.StampPrefix) ||
-		strings.Contains(message, "Canary filler") || !strings.Contains(message, "### Keeping memory") || !strings.HasSuffix(message, memory.Ending) ||
-		!strings.Contains(message, "Read it from "+f.userDir+string(filepath.Separator)+" before you act.") {
-		t.Fatalf("the user part over the bound is %d bytes:\n%.2000s", len(message), message)
+		!strings.Contains(message, "### Keeping memory") || !strings.HasSuffix(message, memory.Ending) || match == nil ||
+		match[2] != f.userDir+string(filepath.Separator) {
+		t.Fatalf("the user part over the bound is %d bytes:\n%.600s\n…\n%s", len(message), message, message[max(len(message)-3000, 0):])
 	}
+	left, _ := strconv.Atoi(match[1])
+	if shown := strings.Count(message, ".md;") + strings.Count(message, ".md)"); shown+left != facts || shown == 0 {
+		t.Fatalf("the cut shows %d facts and leaves out %d, want %d in all", shown, left, facts)
+	}
+	return left
 }
 
 // A confirmed part that grows past the bound sends its changes while they
@@ -675,7 +699,11 @@ func TestRunMemoryContextFollowsAPartPastTheBoundAndBack(t *testing.T) {
 		t.Fatalf("one short fact added to a confirmed part at the bound got %.300q, want the change", got)
 	}
 	fillUserIndex(t, f, 400)
-	requireNotice(t, f, h.prompt(t)[0])
+	facts, err := filepath.Glob(filepath.Join(f.userDir, "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireCut(t, f, h.prompt(t)[0], len(facts))
 	for i := range 400 {
 		if err := os.Remove(filepath.Join(f.userDir, fmt.Sprintf("fact-%03d.md", i))); err != nil {
 			t.Fatal(err)

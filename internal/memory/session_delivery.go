@@ -53,8 +53,8 @@ type stagedState struct {
 }
 
 // partBaseline is what the model holds of a part: its sections, or, for a
-// part over the budget, the hash of the text the notice in its place
-// stood for.
+// part over the budget, the hash of what its cut or notice stood for
+// (overBudget).
 type partBaseline struct {
 	Notice   string    `json:"notice,omitempty"`
 	Sections []section `json:"sections,omitempty"`
@@ -165,9 +165,9 @@ func DeliveryStamp(at time.Time) string {
 // Deliver works out this run's messages from the baselines as of now and
 // stages them for the next run to settle. A part with a baseline of its
 // sections goes as its changes when they fit in maxBytes, else whole when
-// that fits, else as a notice in its place (overBudget); a part with no
-// baseline or a notice goes whole when it fits, else as a notice when its
-// text changed. A part the session named that the plan no longer has is
+// that fits, else cut or as a notice in its place (overBudget); a part
+// with no baseline or a cut goes whole when it fits, else cut again when
+// what the cut shows changed. A part the session named that the plan no longer has is
 // named as gone in a message of its own, last. A folder that cannot be
 // read goes to the report and the delivery goes on.
 func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
@@ -185,8 +185,6 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 		sections := d.sectionsOf(part)
 		rendered := d.render(part)
 		whole := Stamp(rendered, now)
-		sum := sha256.Sum256([]byte(rendered))
-		hash := hex.EncodeToString(sum[:])
 		base := s.state.Parts[part]
 		next := &partBaseline{Sections: sections}
 		var text string
@@ -205,10 +203,13 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 				text = whole
 				break
 			}
+			cut, basis := s.overBudget(d, part, rendered, maxBytes-stampSize(d.noun))
+			sum := sha256.Sum256([]byte(basis))
+			hash := hex.EncodeToString(sum[:])
 			if base != nil && base.Notice == hash {
 				continue
 			}
-			text = Stamp(s.overBudget(d, part, rendered, maxBytes-stampSize(d.noun)), now)
+			text = Stamp(cut, now)
 			next = &partBaseline{Notice: hash}
 		}
 		headings := make([]string, len(sections))
@@ -238,35 +239,60 @@ func (s *Session) Deliver(now time.Time, maxBytes int) *SessionDelivery {
 }
 
 // overBudget is part, whose text rendered is too long for one message, as
-// a text of at most limit bytes without its stamp. A part read from one
-// place on disk is a notice that names that place, which always holds the
-// part as it is now: instructions.md for the standing instructions, the
-// memory folder for an index; the user part keeps its write rules, which
-// the model needs before it writes. A part generated from several places
-// (an assistant's list of projects, the maintenance warnings) is cut at a
-// line under limit, with a notice that it was cut.
-func (s *Session) overBudget(d *delivery, part Part, rendered string, limit int) string {
-	var source string
+// a text of at most limit bytes without its stamp, and the text whose hash
+// stands for it in the baseline. The standing instructions, one file the
+// model can read by name, go as a notice that names instructions.md, and
+// any change to them sends it again. Every other part is cut at a line
+// under limit, its facts in the index's order (by type, then by file name)
+// so the ones shown keep their file names, with a notice of how many
+// facts were left out and the folder that holds them; the user part keeps
+// its write rules after the cut. A cut part is sent again only when what
+// it shows changes, its count of facts left out included.
+func (s *Session) overBudget(d *delivery, part Part, rendered string, limit int) (text, basis string) {
+	if part == PartInstructions {
+		source := filepath.Join(s.plan.Home, agenthome.InstructionsFile)
+		text = s.plan.HeadingOf(part) + "\n\n" + fmt.Sprintf("[This part is %d bytes, more than one message reaches you whole, so it is not shown here. Read it from %s before you act.]", len(rendered), source) + "\n\n" + Ending
+		return text, rendered
+	}
+	var folder string
 	switch {
-	case part == PartInstructions:
-		source = filepath.Join(s.plan.Home, agenthome.InstructionsFile)
 	case part == PartHome:
-		source = folderShown(HomeDir(s.plan.Home))
+		folder = folderShown(HomeDir(s.plan.Home))
 	case part == PartProject && d.project != nil:
-		source = folderShown(s.plan.Projects[0].Dir)
+		folder = folderShown(s.plan.Projects[0].Dir)
 	case part == PartUser:
-		source = folderShown(s.plan.User)
+		folder = folderShown(s.plan.User)
 	}
-	if source == "" {
-		cutNotice := fmt.Sprintf("\n[This part is %d bytes, more than one message reaches you whole, so it is cut here.]\n\n%s", len(rendered), Ending)
-		end := max(strings.LastIndexByte(rendered[:max(limit-len(cutNotice), 0)], '\n'), 0)
-		return rendered[:end] + cutNotice
+	var shown []section
+	tail := "\n\n" + Ending
+	facts := 0
+	for _, sec := range d.sectionsOf(part) {
+		if sec.ID == "rules" {
+			tail = "\n\n" + sec.text + tail
+			continue
+		}
+		shown = append(shown, sec)
+		facts += len(sec.Entries)
 	}
-	text := s.plan.HeadingOf(part) + "\n\n" + fmt.Sprintf("[This part is %d bytes, more than one message reaches you whole, so it is not shown here. Read it from %s before you act.]", len(rendered), source)
-	if part == PartUser && d.rules != "" {
-		text += "\n\n" + escape(d.rules)
+	notice := func(left int) string {
+		if folder == "" {
+			return "\n[This part is longer than one message reaches you whole, so it is cut here.]"
+		}
+		return fmt.Sprintf("\n[This part is longer than one message reaches you whole, so it is cut here: %d more facts are files in %s, each opening with a description line.]", left, folder)
 	}
-	return text + "\n\n" + Ending
+	body := strings.TrimSuffix(d.text(part, shown), "\n\n"+Ending)
+	room := max(min(limit-len(notice(facts))-len(tail), len(body)), 0)
+	kept := body[:max(strings.LastIndexByte(body[:room], '\n'), 0)]
+	left := 0
+	for _, sec := range shown {
+		for _, e := range sec.Entries {
+			if !strings.Contains(kept, "("+e.Key) {
+				left++
+			}
+		}
+	}
+	text = kept + notice(left) + tail
+	return text, text
 }
 
 // Save publishes the run's state, provider its own part, in one atomic
