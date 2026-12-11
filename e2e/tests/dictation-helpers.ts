@@ -80,7 +80,7 @@ const centerY = (b: Box) => b.y + b.height / 2;
  * 11px off its column. This is the ladder's own fit check: every child
  * ends inside the content box.
  */
-async function waitForToolbarFit(page: Page): Promise<void> {
+export async function waitForToolbarFit(page: Page): Promise<void> {
   await expect.poll(() => page.getByTestId('composer-toolbar').evaluate((el) => {
     const box = el.getBoundingClientRect();
     const style = getComputedStyle(el);

@@ -1,20 +1,35 @@
 <script lang="ts">
   import type { ContextWindow } from '../../types/events';
   import type { Thread } from '../../types/models';
+  import type { ComposerMeterStyle } from '../../types/settings';
   import { formatTokens } from '../../utils/format';
   import { openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
   import { providerHasFeature } from '../../providers/catalog';
   import { providerSettingsSection } from '../../stores/settingsSections';
+  import Brain from '@lucide/svelte/icons/brain';
   import SlidersHorizontal from '@lucide/svelte/icons/sliders-horizontal';
   import Icon from '../primitives/Icon.svelte';
   import { useHoverPopover } from './hoverPopover.svelte';
+  import MeterBar from './MeterBar.svelte';
   import MeterRing, { METER_BUTTON_CLASS } from './MeterRing.svelte';
   import Popover from '../primitives/Popover.svelte';
   import ContextBreakdown from './ContextBreakdown.svelte';
 
   // `threadId` is the materialized row's id: null while the pane holds a draft
   // placeholder, which has no session to break down.
-  let { data, thread, threadId = null }: { data: ContextWindow; thread?: Thread | null; threadId?: string | null } = $props();
+  let {
+    data,
+    thread,
+    threadId = null,
+    style = 'rings',
+    showIcon = false,
+  }: {
+    data: ContextWindow;
+    thread?: Thread | null;
+    threadId?: string | null;
+    style?: ComposerMeterStyle;
+    showIcon?: boolean;
+  } = $props();
 
   let buttonEl: HTMLButtonElement | undefined = $state(undefined);
   // Expanding the breakdown is a click, not a hover: it costs a control
@@ -50,6 +65,9 @@
   let strokeColor = $derived(
     exceeded || percentage > 95 ? 'stroke-error' : percentage > 80 ? 'stroke-warning' : 'stroke-fg-subtle',
   );
+  let fillColor = $derived(
+    exceeded || percentage > 95 ? 'bg-error' : percentage > 80 ? 'bg-warning' : 'bg-fg-subtle',
+  );
 
   let displayPct = $derived(Math.round(percentage));
   // Keep the small numeric label readable; the popover spells out
@@ -80,7 +98,17 @@
   onfocus={popover.open}
   onblur={popover.scheduleClose}
 >
-  <MeterRing label={displayLabel} {percentage} strokeClass={strokeColor} />
+  {#if showIcon}
+    <span class="inline-flex shrink-0" data-meter-icon="brain">
+      <Icon icon={Brain} size={11} strokeWidth={1.8} class="text-fg-subtle opacity-80" />
+    </span>
+  {/if}
+  {#if style === 'bars'}
+    <MeterBar {percentage} fillClass={fillColor} />
+    <span class="shrink-0 tabular-nums text-fg-muted">{exceeded ? 'MAX' : `${displayPct}%`}</span>
+  {:else}
+    <MeterRing label={displayLabel} {percentage} strokeClass={strokeColor} />
+  {/if}
 </button>
 
 <Popover

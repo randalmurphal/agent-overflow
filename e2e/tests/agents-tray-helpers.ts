@@ -312,7 +312,7 @@ export async function expectAskCopyReadOnly(copyPane: Locator): Promise<void> {
   await expect(copyPane.getByTestId('user-message-bubble').first()).toBeVisible({ timeout: 30_000 });
   await expect(copyPane.getByLabel('Fork from this message')).toHaveCount(0);
   await expect(copyPane.getByLabel('Edit message and resend from here')).toHaveCount(0);
-  for (const id of ['composer-model-menu-trigger', 'composer-effort-trigger', 'composer-access-toggle', 'composer-mcp-trigger', 'composer-attach']) {
+  for (const id of ['composer-model-menu-trigger', 'composer-options-trigger', 'composer-attach']) {
     await expect(copyPane.getByTestId(id), id).toHaveCount(0);
   }
   // No branch or worktree picker, the desktop strip's or the compact header's:

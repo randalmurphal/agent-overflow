@@ -90,9 +90,7 @@ mode. Every component must work in desktop and compact layouts.
 - Use the shared long-press context-menu bridge and shared menu primitives. Do
   not add component-specific long-press handlers.
 - Popovers and context menus stay anchored under compact: at the trigger, or
-  at the pressed point. There is no bottom-sheet mode. A picker opened while
-  its trigger is hidden (the toolbar roll-up) is given the visible button as
-  its anchor through the picker registry.
+  at the pressed point. There is no bottom-sheet mode.
 - Android Back dismisses surfaces through `native/lifecycle.ts`, which runs
   the ladder in `stores/stepBack.ts`. Only commands marked `dismissesSurface`
   may run from that path.

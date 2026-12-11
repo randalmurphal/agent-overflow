@@ -88,30 +88,39 @@
 
   function handleKeydown(e: KeyboardEvent): void {
     if (disabled) return;
-    if (e.key === 'ArrowRight' || e.key === ' ' || isLocalEnter(e)) {
+    const isPlainL = e.key === 'l' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    const isPlainH = e.key === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (e.key === 'ArrowRight' || isPlainL || e.key === ' ' || isLocalEnter(e)) {
       e.preventDefault();
       e.stopPropagation();
       openImmediate();
       return;
     }
-    switch (e.key) {
-      case 'ArrowLeft':
-        if (open) {
-          e.preventDefault();
-          e.stopPropagation();
-          closeImmediate();
-        }
-        return;
-      case 'Escape':
-        if (open) {
-          // Close the submenu first; don't let the parent menu also see
-          // this Escape (which would close the whole menu stack).
-          e.preventDefault();
-          e.stopPropagation();
-          closeImmediate();
-          buttonEl?.focus({ preventScroll: true });
-        }
-        return;
+    if (e.key === 'ArrowLeft' || isPlainH) {
+      if (open) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeImmediate();
+      }
+      return;
+    }
+    if (e.key === 'Escape' && open) {
+      // Close the submenu first; don't let the parent menu also see
+      // this Escape (which would close the whole menu stack).
+      e.preventDefault();
+      e.stopPropagation();
+      closeImmediate();
+      buttonEl?.focus({ preventScroll: true });
+    }
+  }
+
+  function handleSubmenuKeydown(e: KeyboardEvent): void {
+    const isPlainH = e.key === 'h' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+    if (e.key === 'ArrowLeft' || isPlainH) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeImmediate();
+      buttonEl?.focus({ preventScroll: true });
     }
   }
 
@@ -194,6 +203,7 @@
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div
     {@attach closeOnInnerSelect}
+    onkeydown={handleSubmenuKeydown}
     onpointerenter={handleSubmenuPointerEnter}
     onpointerleave={handleSubmenuPointerLeave}
   >

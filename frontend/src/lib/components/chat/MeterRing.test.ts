@@ -4,7 +4,7 @@ import type { ComponentProps } from 'svelte';
 
 import MeterRing from './MeterRing.svelte';
 
-const CIRCUMFERENCE = 2 * Math.PI * 11.375;
+const CIRCUMFERENCE = 2 * Math.PI * 9;
 
 function renderRing(props: Partial<ComponentProps<typeof MeterRing>> = {}) {
   return render(MeterRing, {
@@ -22,32 +22,29 @@ describe('<MeterRing>', () => {
     const text = container.querySelector('svg text');
     expect(text).toBeTruthy();
     expect(text!.textContent).toBe('34');
-    expect(text!.getAttribute('x')).toBe('14');
-    expect(text!.getAttribute('y')).toBe('14');
+    expect(text!.getAttribute('x')).toBe('11');
+    expect(text!.getAttribute('y')).toBe('11');
     expect(text!.getAttribute('text-anchor')).toBe('middle');
     expect(text!.getAttribute('dominant-baseline')).toBe('central');
   });
 
-  // The viewBox must equal the h-7 rendered box at default zoom (28px):
+  // The viewBox must equal the h-[1.375rem] rendered box at default zoom (22px):
   // a mismatched svg is a scaled replaced-content node whose transform
   // cache Blink re-allocates on every dashoffset tick (see the comment
   // in MeterRing.svelte).
-  it('keeps the viewBox at the rendered 28px box so the svg is unscaled at default zoom', () => {
+  it('keeps the viewBox at the rendered 22px box so the svg is unscaled at default zoom', () => {
     const { container } = renderRing();
     const svg = container.querySelector('svg')!;
-    expect(svg.getAttribute('viewBox')).toBe('0 0 28 28');
-    expect(svg.getAttribute('class')).toContain('h-7');
-    expect(svg.getAttribute('class')).toContain('w-7');
+    expect(svg.getAttribute('viewBox')).toBe('0 0 22 22');
+    expect(svg.getAttribute('class')).toContain('h-[1.375rem]');
+    expect(svg.getAttribute('class')).toContain('w-[1.375rem]');
   });
 
-  // Label size is fixed in viewBox units so it scales with the ring
-  // through the single viewBox transform — the same ratio the old HTML
-  // label had (0.53125rem = 8.5px text in a 1.75rem = 28px ring, and
-  // the 28-unit viewBox is 1:1 with px at default zoom).
-  it('sizes the label in viewBox units at the legacy px ratio', () => {
-    const { container } = renderRing();
-    const text = container.querySelector('svg text')!;
-    expect(Number(text.getAttribute('font-size'))).toBe(8.5);
+  it('sizes the label in viewBox units and steps down for 3-character labels', () => {
+    const { container } = renderRing({ label: '34' });
+    expect(Number(container.querySelector('svg text')!.getAttribute('font-size'))).toBe(6.4);
+    const wide = renderRing({ label: 'MAX' });
+    expect(Number(wide.container.querySelector('svg text')!.getAttribute('font-size'))).toBe(5.5);
   });
 
   // The circles rotate -90° so the arc originates at 12 o'clock; the
@@ -55,7 +52,7 @@ describe('<MeterRing>', () => {
   it('rotates the circles but not the label', () => {
     const { container } = renderRing();
     const group = container.querySelector('svg g')!;
-    expect(group.getAttribute('transform')).toBe('rotate(-90 14 14)');
+    expect(group.getAttribute('transform')).toBe('rotate(-90 11 11)');
     expect(group.querySelectorAll('circle').length).toBe(2);
     expect(group.querySelector('text')).toBeNull();
   });
@@ -88,32 +85,31 @@ describe('<MeterRing>', () => {
   it('draws a single ring at the full stroke width without an inner limit', () => {
     const { container } = renderRing();
     const circles = [...container.querySelectorAll('svg circle')];
-    expect(circles.map((c) => c.getAttribute('r'))).toEqual(['11.375', '11.375']);
-    expect(circles.map((c) => c.getAttribute('stroke-width'))).toEqual(['3.5', '3.5']);
+    expect(circles.map((c) => c.getAttribute('r'))).toEqual(['9', '9']);
+    expect(circles.map((c) => c.getAttribute('stroke-width'))).toEqual(['2.5', '2.5']);
     expect(container.querySelector('[data-meter-arc="inner"]')).toBeNull();
   });
 
-  // With an inner limit both rings thin to fit the same 28-unit box: the
-  // main limit outside (outer edge 13 of 14), the inner one a unit inside it.
+  // With an inner limit both rings thin to fit the same 22-unit box.
   it('draws two thin concentric rings when an inner limit is given', () => {
     const { container } = renderRing({
       percentage: 50,
       inner: { percentage: 25, strokeClass: 'stroke-error' },
     });
     const circles = [...container.querySelectorAll('svg circle')];
-    expect(circles.map((c) => c.getAttribute('r'))).toEqual(['12', '12', '9', '9']);
-    expect(circles.map((c) => c.getAttribute('stroke-width'))).toEqual(['2', '2', '2', '2']);
+    expect(circles.map((c) => c.getAttribute('r'))).toEqual(['9.5', '9.5', '7', '7']);
+    expect(circles.map((c) => c.getAttribute('stroke-width'))).toEqual(['1.7', '1.7', '1.6', '1.6']);
 
     const main = container.querySelector('[data-meter-arc="main"]')!;
     expect(main.getAttribute('class')).toContain('stroke-fg-subtle');
-    expect(Number(main.getAttribute('stroke-dashoffset'))).toBeCloseTo(Math.PI * 12, 6);
+    expect(Number(main.getAttribute('stroke-dashoffset'))).toBeCloseTo(Math.PI * 9.5, 6);
 
     const inner = container.querySelector('[data-meter-arc="inner"]')!;
     expect(inner.getAttribute('class')).toContain('stroke-error');
-    expect(Number(inner.getAttribute('stroke-dasharray'))).toBeCloseTo(2 * Math.PI * 9, 6);
-    expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 9 * 0.75, 6);
+    expect(Number(inner.getAttribute('stroke-dasharray'))).toBeCloseTo(2 * Math.PI * 7, 6);
+    expect(Number(inner.getAttribute('stroke-dashoffset'))).toBeCloseTo(2 * Math.PI * 7 * 0.75, 6);
     // The viewBox and label are unchanged, so the meter keeps its footprint.
-    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 28 28');
+    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 22 22');
     expect(container.querySelector('svg text')!.textContent).toBe('34');
   });
 
@@ -122,7 +118,7 @@ describe('<MeterRing>', () => {
     expect(Number(over.container.querySelector('[data-meter-arc="inner"]')!.getAttribute('stroke-dashoffset'))).toBe(0);
     const nan = renderRing({ inner: { percentage: NaN, strokeClass: 'stroke-error' } });
     expect(Number(nan.container.querySelector('[data-meter-arc="inner"]')!.getAttribute('stroke-dashoffset')))
-      .toBeCloseTo(2 * Math.PI * 9, 6);
+      .toBeCloseTo(2 * Math.PI * 7, 6);
   });
 
   it('returns to the single ring when the inner limit goes away', async () => {
@@ -130,8 +126,8 @@ describe('<MeterRing>', () => {
     expect(container.querySelectorAll('svg circle').length).toBe(4);
     await rerender({ inner: undefined });
     const circles = [...container.querySelectorAll('svg circle')];
-    expect(circles.map((c) => c.getAttribute('r'))).toEqual(['11.375', '11.375']);
-    expect(circles.map((c) => c.getAttribute('stroke-width'))).toEqual(['3.5', '3.5']);
+    expect(circles.map((c) => c.getAttribute('r'))).toEqual(['9', '9']);
+    expect(circles.map((c) => c.getAttribute('stroke-width'))).toEqual(['2.5', '2.5']);
   });
 
   it('omits the arc when showArc is false, leaving only the track', () => {

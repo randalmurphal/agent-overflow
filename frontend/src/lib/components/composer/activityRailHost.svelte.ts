@@ -23,8 +23,10 @@
 import type { ThreadPane } from '../../stores/thread.svelte';
 import { getActiveTurn, isThreadWorking } from '../../stores/threadStatuses.svelte';
 import { isCompactLayout } from '../../stores/layoutMode.svelte';
+import { getSettings } from '../../stores/settings.svelte';
 import { UsageQuery } from '../../stores/bindings';
 import { createUsageStats, type UsageStats } from '../../stores/usageQuery.svelte';
+import { hasCompactRailMeters, usageChipVisible } from './composerTelemetry';
 import {
   createSharedNowClock,
   type SharedNowClock,
@@ -110,17 +112,19 @@ export function createActivityRailHost(
     return wantsClockForWorking || wantsClockForBackground || wantsClockForAgents;
   });
 
-  // Under compact the rail also carries the thread's usage chip (the
-  // workspace strip does not mount there), so it shows whenever the chip
-  // has something to say: a lifetime bucket, or the error the chip reports
-  // in its place. The host owns the query so the predicate and the chip
-  // read one fetch; on desktop the query is null and never runs.
+  // Under compact the rail also carries the thread's meters and usage chip
+  // (the workspace strip does not mount there), so it shows whenever either
+  // has something to display: a visible rate-limit/context meter, a lifetime
+  // bucket matching the token/cost toggles, or the error the chip reports in
+  // its place. The host owns the query so the predicate and the chip read one
+  // fetch; on desktop the query is null and never runs.
   const usage = createUsageStats(() => {
     const threadId = getPane().threadId;
     if (!isCompactLayout() || !threadId) return null;
     return new UsageQuery({ threadId });
   });
-  const hasSpend = $derived((usage.buckets?.[0] ?? null) !== null || usage.error !== null);
+  const hasSpend = $derived(usageChipVisible(usage, getSettings()));
+  const hasCompactMeters = $derived(isCompactLayout() && hasCompactRailMeters(getPane()));
 
   const railVisible = $derived(
     hasInputRequest() ||
@@ -128,7 +132,8 @@ export function createActivityRailHost(
       getPane().liveTodo !== null ||
       tray.count > 0 ||
       agents.shown > 0 ||
-      hasSpend,
+      hasSpend ||
+      hasCompactMeters,
   );
 
   return {

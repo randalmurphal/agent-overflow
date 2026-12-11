@@ -385,12 +385,10 @@ test('the chat header rolls its actions into one dropdown at the button', async 
   await expect(page.locator('section[data-pane-kind="review"]')).toBeVisible();
 });
 
-// Below the width where even icon-only pickers plus the meters fit, every
-// picker but the model folds into one roll-up; the model and the meters
-// stay (owner ruling, 2026-09-04: which model answers and the usage and
-// context readings are what a phone user reads before sending). Each
-// roll-up row opens the picker the chord would.
-test('the composer\'s densest rung keeps the model and the meters and rolls the rest up', async ({
+// On phone widths, usage and context meters live in the ActivityRail while
+// the composer toolbar keeps the Thread Options trigger, combined Model +
+// Effort trigger, and Send button on one non-overlapping row.
+test('the compact composer keeps meters in the rail and options, model, and send in the toolbar', async ({
   harness,
   page,
 }) => {
@@ -416,27 +414,29 @@ test('the composer\'s densest rung keeps the model and the meters and rolls the 
       },
     });
   }
-  await expect(toolbar.locator('[data-composer-toolbar-meter]')).toHaveCount(3);
-  // Tight, not minimal: with three meters beside Send the minimal rung's
-  // content runs 9px into the toolbar's end padding at this width, which
-  // the ladder reads as overflow (Send must end on its column).
-  await expect(toolbar).toHaveAttribute('data-density', 'tight');
+  // Under compact, the context ring and usage chip live in the composer's top
+  // ActivityRail (with 5h/7d rate limits inside the usage popover), leaving the
+  // bottom toolbar free for the options icon, full model+effort, and Send.
+  const rail = page.getByTestId('activity-rail');
+  await expect(rail.locator('[data-composer-meter]')).toHaveCount(1);
+  await expect(rail.getByTestId('composer-context-meter')).toBeVisible();
+  await expect(toolbar.locator('[data-composer-meter]')).toHaveCount(0);
+  await rail.getByTestId('usage-chip-trigger').tap();
+  await expect(page.getByTestId('usage-chip-limit-5h')).toContainText('20%');
+  await expect(page.getByTestId('usage-chip-limit-7d')).toContainText('30%');
+  await rail.getByTestId('usage-chip-trigger').tap();
+  await expect(page.getByTestId('usage-chip-popover')).toHaveCount(0);
+  await expect(page.getByTestId('composer-options-trigger')).toBeVisible();
   await expect(page.getByTestId('composer-model-menu-trigger')).toBeVisible();
-  await expect(page.getByTestId('composer-effort-trigger')).toBeHidden();
-  await expect(toolbar.locator('[data-composer-toolbar-meter]').first()).toBeVisible();
   await expect(page.getByTestId('composer-send')).toBeVisible();
   await expect
     .poll(() => toolbar.evaluate((el) => el.scrollWidth - el.clientWidth))
     .toBeLessThanOrEqual(1);
-  // Nothing overlaps: every visible toolbar control ends before the next
-  // one starts (the shrunk picker box once let the pickers paint over
-  // the meters while the ladder still read the row as fitting).
+  // Nothing overlaps in the toolbar: every visible control ends before the next starts.
   const overlaps = await toolbar.evaluate((el) => {
-    // One box per control: a meter is its wrapper (its inner button is
-    // the same box), every other control is its button.
-    const controls = [...el.querySelectorAll<HTMLElement>('button, [data-composer-toolbar-meter]')]
+    const controls = [...el.querySelectorAll<HTMLElement>('button')]
       .filter((c) => c.offsetParent !== null && c.getClientRects().length > 0)
-      .filter((c) => !c.parentElement?.closest('button, [data-composer-toolbar-meter]'))
+      .filter((c) => !c.parentElement?.closest('button'))
       .map((c) => ({
         id: c.dataset.testid ?? c.getAttribute('aria-label') ?? c.tagName,
         rect: c.getBoundingClientRect(),
@@ -452,30 +452,24 @@ test('the composer\'s densest rung keeps the model and the meters and rolls the 
   });
   expect(overlaps, 'toolbar controls must not overlap').toEqual([]);
 
-  const rollup = page.getByTestId('composer-pickers-rollup');
-  await rollup.tap();
-  const menu = page.locator('[data-popover]');
-  await expect(menu.getByRole('menuitem', { name: 'Model…' })).toHaveCount(0);
-  await menu.getByRole('menuitem', { name: /^Effort…/ }).tap();
-  // The row opened the picker itself: its (hidden) trigger reports open,
-  // and the picker's menu hangs from the roll-up button, the one control
-  // of the picker's that is on screen.
-  await expect(page.getByTestId('composer-effort-trigger')).toHaveAttribute('aria-expanded', 'true');
-  const picker = page.locator('[data-popover]');
-  await expect(picker.getByRole('menu')).toBeVisible();
-  await expectAnchored(page, picker, rollup);
+  const optionsBtn = page.getByTestId('composer-options-trigger');
+  await optionsBtn.tap();
+  const optionsPopover = page.locator('[data-popover]');
+  await expect(optionsPopover.getByTestId('composer-options-access-row')).toBeVisible();
+  await expectAnchored(page, optionsPopover, optionsBtn);
   await page.keyboard.press('Escape');
-  await expect(picker).toHaveCount(0);
+  await expect(optionsPopover).toHaveCount(0);
 
-  // The slash command opens the same picker with no anchor of its own.
-  // Its trigger is hidden by the rung, so the menu still hangs from the
-  // roll-up rather than from a button with no geometry.
+  // The `/effort` slash command opens the combined Model & Effort popover
+  // anchored to the model trigger with the Effort section highlighted.
+  const modelTrigger = page.getByTestId('composer-model-menu-trigger');
   const input = page.getByLabel('Message Input');
   await input.fill('/effort');
   // Return inserts a newline on the phone; Send runs the command.
   await page.getByTestId('composer-send').tap();
-  await expect(page.getByTestId('composer-effort-trigger')).toHaveAttribute('aria-expanded', 'true');
-  await expectAnchored(page, page.locator('[data-popover]'), rollup);
+  await expect(modelTrigger).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByTestId('composer-effort-section')).toHaveAttribute('data-effort-highlighted', 'true');
+  await expectAnchored(page, page.locator('[data-popover]'), modelTrigger);
 });
 
 // The soft keyboard shrinks the layout viewport (index.html asks for that

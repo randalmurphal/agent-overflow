@@ -32,7 +32,6 @@ func testSleepBudgetCheck() goFileCheck {
 		"internal/app/app_thread_agent_rows_peer_test.go":           1,
 		"internal/app/app_thread_agent_rows_runs_test.go":           1,
 		"internal/app/app_thread_agent_rows_stop_test.go":           1,
-		"internal/app/app_thread_announce_test.go":                  1,
 		"internal/app/app_thread_tools_boot_sweep_test.go":          1,
 		"internal/app/app_thread_tools_reach_owned_test.go":         1,
 		"internal/app/app_thread_tools_read_mark_test.go":           3,

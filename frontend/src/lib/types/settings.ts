@@ -27,6 +27,8 @@ export type SansFont = "geist" | "hack-nerd" | "system";
 export type MonoFont = "geist" | "hack-nerd" | "system";
 export type PaneDensityMode = "compact" | "comfortable" | "spacious";
 export type ActivityRunDefaultMode = "expanded" | "collapsed";
+export type ComposerMeterStyle = "rings" | "bars";
+export type ComposerMeterLabel = "window" | "percent" | "icon-percent";
 export type ProjectSortMode = "lastActivity" | "createdAt" | "manual";
 export type CommitMessageStyle = "conventional" | "repo" | "custom";
 /** Preferred order of the auto-switch pool; mirrors internal/settings AccountAutoSwitch*. */
@@ -242,6 +244,22 @@ export interface ClientPreferences {
   fontSize: number;
   diffWordWrap: boolean;
   collapseDiffPreviews: boolean;
+  /** Visual style for composer usage/context meters: mini rings or mini bars. */
+  composerMeterStyle: ComposerMeterStyle;
+  /** How rate-limit meters label each window: window name (5h/7d), window + percent, or icon + percent. */
+  composerMeterLabel: ComposerMeterLabel;
+  /** Whether the context-window meter shows a leading icon. */
+  composerMeterContextIcon: boolean;
+  /** Show the 5-hour rate-limit meter in the composer status strip / compact rail. */
+  composerShowMeter5h: boolean;
+  /** Show the 7-day rate-limit meter in the composer status strip / compact rail. */
+  composerShowMeter7d: boolean;
+  /** Show the context-window meter in the composer status strip / compact rail. */
+  composerShowMeterContext: boolean;
+  /** Show thread output token count in the composer usage chip. */
+  composerShowUsageTokens: boolean;
+  /** Show thread cost in the composer usage chip. */
+  composerShowUsageCost: boolean;
   streamingEnabled: boolean;
   lowPowerMode: boolean;
   paneDensity: PaneDensityMode;

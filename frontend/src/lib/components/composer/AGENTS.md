@@ -51,11 +51,16 @@ button share `deriveComposerSendState`'s `shell` input. The contract is in
 
 ## Toolbar and background work
 
-Composer controls register with the shared picker registry so keyboard commands,
-compact rollups, and visible triggers invoke the same handlers. The density
-ladder in `composerToolbarDensity.ts` preserves the model picker, context and
-rate-limit meters, Send, and compact rollup. Keep those controls non-shrinking;
-only the model label may ellipsize, and only at the tight rung below minimal.
+Composer controls register with the shared picker registry so keyboard commands
+(`composer.picker.options`, `composer.picker.model`, `composer.picker.effort`,
+`composer.picker.access`, `composer.picker.branch`) and visible triggers invoke
+the same handlers. Thread-level options (Mode, Access, MCP, Plan sidebar) live
+behind the icon-only `ThreadOptionsMenu` trigger with non-text status icons for
+non-default Plan mode or restricted Access; Model, Effort, Fast mode, and
+Context window share the combined `ModelProviderMenu` trigger and popover. The
+density ladder in `composerToolbarDensity.ts` (`full`, `compact`, `tight`)
+keeps the right-clustered options, model/effort, dictation, and Send controls
+on one line; only the model label ellipsizes at `tight`.
 
 Remote jobs use the shared background tray and retain their owning computer.
 Closing or navigating the composer must not redirect a completion to the newly
@@ -78,10 +83,13 @@ owns the cues that read it again.
 Use the stepped working indicator. Do not add a continuously animated spinner.
 
 The workspace strip resolves from the pane's `WorkspaceRef` and mounts only in
-the desktop layout: machine, branch, worktree, cost. The project is the chat
-header's crumb before the title. Under compact the chat header's facts line
-(`chat/ChatHeaderFactsLine.svelte`) mounts the same pickers trigger-less behind
-its own segments, and the usage chip sits at the right end of the activity
-rail. `activityRailHost.svelte.ts` owns the rail's visibility, and
+the desktop layout: machine, branch, worktree, and `ComposerTelemetry` (rate
+limits, context meter, and `UsageChip`, configured by the device composer meter
+settings). The project is the chat header's crumb before the title. Under
+compact the chat header's facts line (`chat/ChatHeaderFactsLine.svelte`) mounts
+the same pickers trigger-less behind its own segments, and the compact context
+ring plus `UsageChip` sit at the right end of the activity rail (with 5h/7d rate
+limits inside `UsageChip`'s tap popover so active working/todos/background/agents
+segments never crowd). `activityRailHost.svelte.ts` owns the rail's visibility, and
 `densityLadder.ts` owns the measured density ladders of the toolbar and the
-rail; keep every rung a single line and never clip controls or usage.
+rail; keep every rung a single line and never clip controls or telemetry.

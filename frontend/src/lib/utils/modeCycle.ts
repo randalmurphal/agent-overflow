@@ -1,6 +1,6 @@
 // Pure helper that toggles between the two agent modes available inside a
-// chat thread: chat ↔ plan. The Shift+Tab keyboard shortcut and the
-// AgentModeToggle button both call cycleMode so the two stay in lockstep.
+// chat thread: chat ↔ plan. The Shift+Tab keyboard shortcut and Thread Options
+// both use this mode model so the two stay in lockstep.
 
 export type CycleMode = 'chat' | 'plan';
 

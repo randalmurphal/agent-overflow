@@ -1,79 +1,203 @@
+<script module lang="ts">
+  type ModelPopoverComponent = typeof import('./ModelProviderPopover.svelte').default;
+  // Loaded on first open (or trigger hover/focus) so the favorites, provider
+  // submenus, effort/fast/context UI, and keyboard nav stay out of the startup
+  // bundle. Once resolved, cache the component synchronously so later opens
+  // mount at full size on frame 0 and Popover never measures an empty slot.
+  let popoverComponent = $state.raw<ModelPopoverComponent | null>(null);
+  let popoverModule: Promise<ModelPopoverComponent> | null = null;
+  function loadModelPopover(): Promise<ModelPopoverComponent> {
+    if (!popoverModule) {
+      popoverModule = import('./ModelProviderPopover.svelte').then(
+        (mod) => {
+          popoverComponent = mod.default;
+          return mod.default;
+        },
+        (err: unknown) => {
+          popoverModule = null;
+          throw err;
+        },
+      );
+    }
+    return popoverModule;
+  }
+</script>
+
 <script lang="ts">
+  // Combined Model, Effort, Fast Mode, and Context Window picker.
+  // Renders the fast-mode monochrome Zap indicator (when active) left of the
+  // options slot and right-clustered Model + Effort (+ non-default context)
+  // trigger. Registers both `model` (Cmd+Shift+M) and `effort` (Cmd+Shift+E)
+  // in composerPickerRegistry so both chords and `/model` / `/effort` land on
+  // the right section with full hjkl and arrow-key navigation across all rows.
+  import type { Snippet } from 'svelte';
   import { threadMachine } from '../../../stores/attachedBackends.svelte';
   import type { ThreadPane } from '../../../stores/thread.svelte';
-  import type { ModelInfo } from '../../../types/settings';
-  import type { ChatBarFavorite } from '../../../stores/bindings';
-  import {
-    ensureChatBarFavorites,
-    peekChatBarFavorites,
-    peekChatBarFavoritesError,
-    setChatBarFavorite,
-  } from '../../../stores/chatBarFavorites.svelte';
-  import { applyThreadModelSelection } from '../../../stores/threadModelControls';
-  import {
-    asProviderID,
-    getProviderDefinition,
-    providerIsEnabled,
-    PROVIDER_MODEL_MENU_ORDER,
-    type ProviderID,
-  } from '../../../providers/catalog';
+  import type {
+    ContextWindowOption,
+    ModelInfo,
+    ReasoningEffortOption,
+  } from '../../../types/settings';
+  import { asProviderID } from '../../../providers/catalog';
   import {
     ensureProviderModels,
     getProviderModels,
   } from '../../../stores/providerModels.svelte';
-  import { providerBinaryInstalled } from '../../../stores/providerStatus.svelte';
-  import ProviderIcon from '../../shared/ProviderIcon.svelte';
-  import { computerHasSetting, getSettings } from '../../../stores/settings.svelte';
-  import { addErrorToast, addToast } from '../../../stores/toast.svelte';
   import { errString } from '../../../utils/errors';
-  import { hiddenModelSlugs, pickerOffers } from '../../../utils/hiddenModels';
+  import { formatTokens } from '../../../utils/format';
+  import { effortLabel, FALLBACK_EFFORTS } from '../../../utils/effortLabels';
   import { displayModelLabel } from '../../../utils/modelLabels';
+  import { getFastModeReport } from '../../../stores/fastModeState.svelte';
+  import { fastModeContradictionText, isFastModeContradicted } from '../../../utils/fastMode';
+  import { ignoreRejection } from '../../../utils/ignoreFailure';
+  import Zap from '@lucide/svelte/icons/zap';
+  import Icon from '../../primitives/Icon.svelte';
   import Popover from '../../primitives/Popover.svelte';
-  import Menu from '../../primitives/Menu.svelte';
-  import MenuSubmenuItem from '../../primitives/MenuSubmenuItem.svelte';
-  import ChatBarFavoritesSection from './ChatBarFavoritesSection.svelte';
   import ModelProviderTrigger from './ModelProviderTrigger.svelte';
-  import ProviderModelsSubmenu from './ProviderModelsSubmenu.svelte';
+  import type { Effort, ModelFocusSection } from './ModelProviderPopover.svelte';
   import { registerComposerPicker } from '../../../stores/composerPickerRegistry.svelte';
   import { restorePickerFocus } from '../../panes/paneComposerFocus';
   import type { PopoverCloseReason } from '../../../utils/popoverOwnership';
 
   interface Props {
     pane: ThreadPane;
+    optionsSlot?: Snippet;
   }
 
-  let { pane }: Props = $props();
+  let { pane, optionsSlot }: Props = $props();
   let backend = $derived(threadMachine(pane.threadId ?? '', pane.thread?.projectId));
 
   let triggerEl: HTMLButtonElement | undefined = $state(undefined);
+  let popoverInstance: { focusSectionNow: (section: ModelFocusSection) => void } | undefined = $state(undefined);
   let open = $state(false);
   let applying = $state(false);
-  // Favorites are app state, not menu state: every mounted menu derives from
-  // the one shared list, so a star set in one pane lands in all of them.
-  let favorites = $derived(peekChatBarFavorites());
-  let favoritesError = $derived(peekChatBarFavoritesError());
+  let focusSection = $state<ModelFocusSection>('model');
 
-  async function ensureModels(provider: ProviderID): Promise<void> {
-    try {
-      await ensureProviderModels(provider, backend);
-    } catch (err) {
-      const label = getProviderDefinition(provider).label;
-      console.error('GetModelsForProvider failed:', err);
-      addErrorToast(`Failed to load ${label} models`, err);
-    }
+  let activeProvider = $derived(asProviderID(pane.thread?.provider));
+  // Effort/context/fast-mode settings belong to the durable requested model.
+  // A classifier fallback changes only the live model display; applying Opus
+  // capabilities here would mutate the saved Fable profile with the wrong menu.
+  let requestedModel = $derived(pane.thread?.model ?? '');
+  let activeModelInfo = $derived<ModelInfo | undefined>(
+    activeProvider
+      ? getProviderModels(activeProvider, backend).find((candidate) => candidate.slug === requestedModel)
+      : undefined,
+  );
+  let currentEffort = $derived<Effort>(
+    (pane.thread?.reasoningEffort as Effort | undefined) ?? 'medium',
+  );
+  let currentFast = $derived(pane.thread?.fastMode === true);
+  let currentContextWindow = $derived(pane.thread?.contextWindow ?? 0);
+
+  let contextOptions = $derived<ContextWindowOption[]>(activeModelInfo?.contextWindows ?? []);
+  let reasoningOptions = $derived<ReasoningEffortOption[]>(activeModelInfo?.reasoningEfforts ?? []);
+  let fastModeSupported = $derived(activeModelInfo?.capabilities?.includes('fast_mode') ?? false);
+  let fastModeTier = $derived(activeModelInfo?.fastModeTier);
+  let fastModeLabel = $derived(fastModeTier?.name?.trim() || 'Fast');
+  let fastModeSectionLabel = $derived(
+    fastModeLabel === 'Fast' ? 'Fast mode' : `${fastModeLabel} mode`,
+  );
+  let fastModeDescription = $derived(fastModeTier?.description?.trim() || undefined);
+  let fastModeReport = $derived(getFastModeReport(pane.threadId));
+  let fastModeContradicted = $derived(isFastModeContradicted(currentFast, fastModeReport));
+  let fastModeContradiction = $derived(
+    fastModeContradicted ? fastModeContradictionText(fastModeReport) : '',
+  );
+  let fastModeTitle = $derived(fastModeContradiction || fastModeDescription);
+
+  let availableEfforts = $derived<readonly ReasoningEffortOption[]>(
+    activeModelInfo ? reasoningOptions : FALLBACK_EFFORTS,
+  );
+  let showEffortSelection = $derived(availableEfforts.length > 0);
+  let currentEffortOption = $derived(
+    availableEfforts.find((option) => option.slug === currentEffort),
+  );
+
+  function contextLabel(tokens: number): string {
+    if (tokens === 1_050_000 || tokens === 1_048_576 || tokens === 1_000_000) return '1M';
+    if (tokens === 272_000) return '272k';
+    if (tokens === 128_000) return '128k';
+    if (tokens === 200_000) return '200k';
+    return formatTokens(tokens);
   }
 
-  function getModels(provider: ProviderID): ModelInfo[] {
-    return getProviderModels(provider, backend);
+  let showContextSelection = $derived(contextOptions.length > 1);
+  let defaultContextTokens = $derived(
+    contextOptions.find((option) => option.default)?.tokens ?? contextOptions[0]?.tokens ?? 0,
+  );
+  let currentContextOption = $derived(
+    contextOptions.find((option) => option.tokens === currentContextWindow),
+  );
+  let effectiveContextTokens = $derived(
+    currentContextWindow > 0 ? currentContextWindow : defaultContextTokens,
+  );
+  let nonDefaultContextChip = $derived.by(() => {
+    if (!showContextSelection || currentContextWindow <= 0) return '';
+    if (defaultContextTokens > 0 && currentContextWindow === defaultContextTokens) return '';
+    return currentContextOption
+      ? (currentContextOption.label || contextLabel(currentContextOption.tokens))
+      : contextLabel(currentContextWindow);
+  });
+
+  let showFastControl = $derived(fastModeSupported || currentFast);
+  let hasModelOptionsFooter = $derived(
+    showEffortSelection || showFastControl || showContextSelection,
+  );
+
+  let triggerEffortLabel = $derived(
+    showEffortSelection ? effortLabel(currentEffort, currentEffortOption?.label) : '',
+  );
+
+  let modelLabel = $derived.by(() => {
+    if (!pane.activeModel) return 'Provider default';
+    const prov = pane.thread?.provider ?? '';
+    const catalogModel = activeProvider
+      ? getProviderModels(activeProvider, backend).find((m) => m.slug === pane.activeModel)
+      : undefined;
+    return displayModelLabel(prov, pane.activeModel, catalogModel?.name);
+  });
+
+  // Eagerly load the model catalog once provider/model is known so effort
+  // tiers and non-default context chips render accurately on first paint.
+  $effect(() => {
+    if (!activeProvider || !requestedModel) return;
+    void ignoreRejection(ensureProviderModels(activeProvider, backend), 'best-effort');
+  });
+
+  function preloadPopover(): void {
+    void ignoreRejection(loadModelPopover(), 'best-effort');
+  }
+
+  function openSection(section: ModelFocusSection): void {
+    if (!pane.thread) return;
+    focusSection = section;
+    if (!open) {
+      open = true;
+    } else {
+      popoverInstance?.focusSectionNow(section);
+    }
   }
 
   function handleTrigger(): void {
-    open = !open;
     if (open) {
-      const provider = asProviderID(pane.thread?.provider);
-      if (provider) void ensureModels(provider);
-      ensureChatBarFavorites();
+      closeMenu();
+      return;
     }
+    openSection('model');
+  }
+
+  function handleFastPointerDown(e: Event): void {
+    // Keep Popover's document outside-press listener from closing before click
+    // when this popover is already open (mirrors the anchor exemption for triggerEl).
+    if (open) e.stopPropagation();
+  }
+
+  function handleFastIndicatorClick(): void {
+    if (open && focusSection === 'fast') {
+      closeMenu();
+      return;
+    }
+    openSection('fast');
   }
 
   function closeMenu(reason?: PopoverCloseReason): void {
@@ -82,115 +206,57 @@
   }
 
   $effect(() => {
-    return registerComposerPicker(pane.paneId, 'model', {
-      isOpen: () => open,
+    const unregModel = registerComposerPicker(pane.paneId, 'model', {
+      isOpen: () => open && focusSection !== 'effort',
+      open: () => openSection('model'),
+      close: closeMenu,
+    });
+    const unregEffort = registerComposerPicker(pane.paneId, 'effort', {
+      isOpen: () => open && focusSection === 'effort',
       open: () => {
-        if (!pane.thread) return;
-        open = true;
-        const provider = asProviderID(pane.thread?.provider);
-        if (provider) void ensureModels(provider);
-        ensureChatBarFavorites();
+        if (!pane.thread || !hasModelOptionsFooter) return;
+        openSection('effort');
       },
       close: closeMenu,
     });
+    return () => {
+      unregModel();
+      unregEffort();
+    };
   });
-
-  // The selection itself lives in threadModelControls — shared with the
-  // composer's `/model` command, so the placeholder branch and the
-  // live retry on reselect cannot drift between the two entry points.
-  async function handleSelectModel(
-    provider: ProviderID,
-    slug: string,
-  ): Promise<void> {
-    if (!pane.thread || applying) return;
-    applying = true;
-    closeMenu();
-    try {
-      const result = await applyThreadModelSelection(pane, provider, slug);
-      if (!result.ok && result.error) addToast('error', result.error);
-    } finally {
-      applying = false;
-    }
-  }
-
-  function isModelFavorite(provider: ProviderID, slug: string): boolean {
-    return favorites.some((fav) => fav.kind === 'model' && fav.provider === provider && fav.value === slug);
-  }
-
-  async function setFavorite(fav: ChatBarFavorite, starred: boolean): Promise<void> {
-    try {
-      await setChatBarFavorite(fav, starred);
-    } catch (err) {
-      console.error('setChatBarFavorite failed:', err);
-      addErrorToast(`Failed to update favorites: ${errString(err)}`, err);
-    }
-  }
-
-  function toggleModelFavorite(provider: ProviderID, model: ModelInfo): void {
-    const starred = !isModelFavorite(provider, model.slug);
-    void setFavorite({
-      kind: 'model',
-      provider,
-      value: model.slug,
-      label: displayModelLabel(provider, model.slug, model.name),
-      createdAt: 0,
-    }, starred);
-  }
-
-  let activeProvider = $derived(asProviderID(pane.thread?.provider));
-  let modelLabel = $derived.by(() => {
-    if (!pane.activeModel) return 'Provider default';
-    const prov = pane.thread?.provider ?? '';
-    const catalogModel = activeProvider
-      ? getModels(activeProvider).find((m) => m.slug === pane.activeModel)
-      : undefined;
-    return displayModelLabel(prov, pane.activeModel, catalogModel?.name);
-  });
-
-  let settings = $derived(getSettings(backend));
-  let isLocked = $derived(pane.isLocked);
-  let visibleFavorites = $derived.by(() => {
-    if (!open) return [];
-    // Hidden sets built once per provider per recompute, not per
-    // favorite (the list holds up to 30 entries).
-    const hiddenByProvider = new Map<ProviderID, ReadonlySet<string>>();
-    return favorites.filter((fav) => {
-      const provider = asProviderID(fav.provider);
-      if (!provider) return false;
-      // Favorites for hidden models are filtered, not deleted — the
-      // star reappears as-is when the model is re-shown in settings.
-      let hidden = hiddenByProvider.get(provider);
-      if (!hidden) {
-        hidden = hiddenModelSlugs(settings, provider);
-        hiddenByProvider.set(provider, hidden);
-      }
-      if (hidden.has(fav.value)) return false;
-      // A model the provider stopped listing leaves Favorites the same way it
-      // leaves the submenu; the star returns if the provider lists it again.
-      if (getModels(provider).some((model) => model.slug === fav.value && !pickerOffers(model))) return false;
-      // A starred model is reachable exactly when its provider's own
-      // submenu is — one rule, so a favorite can never be the back door
-      // onto a provider the picker is not offering.
-      return showProviderSubmenu(provider);
-    });
-  });
-
-  // This menu is where a new thread picks its provider, so it is where a
-  // provider disabled in Settings, missing on an older computer, or not
-  // installed has to disappear. The pane's OWN provider is exempt: turning a
-  // provider off is a statement about new work, and must never strand a live
-  // thread without a model picker (an existing claude-tui thread keeps every
-  // affordance it had).
-  function showProviderSubmenu(provider: ProviderID): boolean {
-    if (activeProvider === provider) return true;
-    if (isLocked) return false;
-    const def = getProviderDefinition(provider);
-    if (!computerHasSetting(def.settings.enabledKey, backend)) return false;
-    if (!providerIsEnabled(settings, provider)) return false;
-    if (!providerBinaryInstalled(provider, backend)) return false;
-    return true;
-  }
 </script>
+
+<div class="flex shrink-0 items-center [&:not(:empty)]:-mr-0.5" data-testid="composer-icon-cluster">
+  {#if currentFast}
+    <button
+      type="button"
+      onpointerenter={preloadPopover}
+      onfocus={preloadPopover}
+      onpointerdown={handleFastPointerDown}
+      onmousedown={handleFastPointerDown}
+      onclick={handleFastIndicatorClick}
+      disabled={!pane.thread || applying}
+      aria-label={fastModeContradicted ? `${fastModeLabel} mode (off by provider)` : `${fastModeLabel} mode active`}
+      title={fastModeContradiction || `${fastModeSectionLabel} active`}
+      data-testid="composer-fast-indicator"
+      data-contradicted={fastModeContradicted ? 'true' : undefined}
+      class={[
+        'inline-flex h-7 w-6 compact:h-9 compact:w-7 shrink-0 items-center justify-center rounded-[var(--radius-field)]',
+        'transition-colors cursor-pointer',
+        fastModeContradicted
+          ? 'text-fg-hint/60 hover:text-fg-muted hover:bg-surface-2/30'
+          : 'text-fg-muted hover:text-fg hover:bg-surface-2/30',
+        'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+        'disabled:opacity-60 disabled:cursor-not-allowed',
+      ].join(' ')}
+    >
+      <span class="inline-flex" data-meter-icon="zap">
+        <Icon icon={Zap} size={13} strokeWidth={1.75} />
+      </span>
+    </button>
+  {/if}
+  {@render optionsSlot?.()}
+</div>
 
 <ModelProviderTrigger
   bind:buttonEl={triggerEl}
@@ -198,45 +264,61 @@
   disabled={!pane.thread || applying}
   provider={pane.thread?.provider ?? ''}
   {modelLabel}
+  effortLabel={triggerEffortLabel}
+  contextChip={nonDefaultContextChip}
+  titleDetail={fastModeContradiction}
   onClick={handleTrigger}
+  onPreload={preloadPopover}
 />
+
+{#snippet renderPopover(PopoverContent: ModelPopoverComponent)}
+  <PopoverContent
+    bind:this={popoverInstance}
+    {pane}
+    {backend}
+    {activeProvider}
+    {currentEffort}
+    {currentFast}
+    {contextOptions}
+    {availableEfforts}
+    {showEffortSelection}
+    {showFastControl}
+    {showContextSelection}
+    {hasModelOptionsFooter}
+    {effectiveContextTokens}
+    {fastModeSectionLabel}
+    {fastModeContradicted}
+    {fastModeTitle}
+    {focusSection}
+    {applying}
+    onApplyingChange={(next) => (applying = next)}
+    onClose={closeMenu}
+  />
+{/snippet}
 
 <Popover
   anchor={triggerEl}
   {open}
   onClose={closeMenu}
-  placement="top-start"
+  placement="top-end"
   role="none"
 >
-  <Menu ariaLabel="Model and Provider" onClose={closeMenu}>
-    <ChatBarFavoritesSection
-      favorites={visibleFavorites}
-      error={favoritesError}
-      {activeProvider}
-      currentModel={pane.activeModel}
-      onSelectModel={(provider, model) => void handleSelectModel(provider, model)}
-    />
-
-    {#each PROVIDER_MODEL_MENU_ORDER as provider (provider)}
-      {@const definition = getProviderDefinition(provider)}
-      {#if showProviderSubmenu(provider)}
-        <MenuSubmenuItem label={definition.label}>
-          {#snippet icon()}
-            <ProviderIcon {provider} size={13} />
-          {/snippet}
-          {#snippet children()}
-            <ProviderModelsSubmenu
-              {pane}
-              {provider}
-              {getModels}
-              {ensureModels}
-              onSelect={(slug) => handleSelectModel(provider, slug)}
-              isFavorite={isModelFavorite}
-              onToggleFavorite={(model) => toggleModelFavorite(provider, model)}
-            />
-          {/snippet}
-        </MenuSubmenuItem>
-      {/if}
-    {/each}
-  </Menu>
+  {#if popoverComponent}
+    {@render renderPopover(popoverComponent)}
+  {:else}
+    {#await loadModelPopover()}
+      <div class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[270px] px-3 py-2 text-xs text-fg-muted">
+        Loading models…
+      </div>
+    {:then PopoverContent}
+      {@render renderPopover(PopoverContent)}
+    {:catch err}
+      <div
+        class="bg-surface-1 border border-border-subtle rounded-[var(--radius-control)] shadow-menu min-w-[270px] px-3 py-2 text-xs text-error"
+        data-testid="composer-model-error"
+      >
+        Failed to load model picker: {errString(err)}
+      </div>
+    {/await}
+  {/if}
 </Popover>

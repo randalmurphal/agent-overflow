@@ -679,9 +679,10 @@ type Thread struct {
 	// later completion can be detected as unread even if the user switched
 	// away before the first turn settled. NULL (nil) means "never tracked"
 	// and is treated as read by the UI so pre-migration rows don't all show
-	// as unread on first launch. Set by MarkThreadRead, stamped to zero by
-	// MarkThreadUnread, and auto-refreshed when the user switches into a
-	// thread.
+	// as unread on first launch. Set by MarkThreadRead and MarkThreadsRead
+	// (the client marks a thread read once the person can see it), by a
+	// delivered spawn answer (MarkThreadReadThrough) and a quiet tick turn
+	// (KeepThreadReadPast), and stamped to zero by MarkThreadUnread.
 	LastReadAt *int64 `json:"lastReadAt,omitempty"`
 	// Attention is the flag the thread's agent raised for the user
 	// (SetThreadAttention), nil when it raised none. It is pending while

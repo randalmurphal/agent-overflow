@@ -656,7 +656,10 @@ export const recoveryRules: RecoveryRule[] = [
     table: 'ui_state',
     rows: `((s.scope LIKE 'client:%' OR s.scope LIKE 'device:%') AND s.key IN (
       'timestampFormat', 'sansFont', 'monoFont', 'fontSize', 'diffWordWrap',
-      'collapseDiffPreviews', 'streamingEnabled', 'lowPowerMode', 'paneDensity',
+      'collapseDiffPreviews', 'composerMeterStyle', 'composerMeterLabel',
+      'composerMeterContextIcon', 'composerShowMeter5h', 'composerShowMeter7d',
+      'composerShowMeterContext', 'composerShowUsageTokens', 'composerShowUsageCost',
+      'streamingEnabled', 'lowPowerMode', 'paneDensity',
       'activityRunLiveDefault', 'activityRunWindowRows', 'usagePeriod',
       'spinnerVerbsEnabled', 'spinnerAnimationsEnabled', 'spinnerCustomVerbs',
       'spinnerBuiltinVerbsDisabled', 'spinnerDisabledAnimations',

@@ -207,15 +207,15 @@ Mechanism in
   shows and sorts by its busiest child. An expanded group cuts its members
   with the project's preview rules. The order is in
   `frontend/src/lib/utils/sidebarTree.ts`.
-- Two writers mark a thread read without the person asking. Its computer
-  stamps it read whenever a pane loads it (`SwitchThread`), a pane
-  restored by a reload included. After that, the focused pane marks its
-  thread read as news arrives only while the person can see it: the page
-  is visible, the app's window is in front, a connected browser's lock
-  cover is down, and on the compact layout the strip shows the focused
-  pane, not the list or another pane. A companion that is not a thread of
-  its own (review, plan, browser, the terminal mirror) counts as viewing
-  its source thread, focused or shown.
+- The focused pane is the only screen that marks a thread read without
+  the person asking, and only while the person can see it: the page is
+  visible, the app's window is in front, a connected browser's lock cover
+  is down, and on the compact layout the strip shows the focused pane,
+  not the list or another pane. A companion that is not a thread of its own (review, plan,
+  browser, the terminal mirror) counts as viewing its source thread,
+  focused or shown. On a computer running this release, loading a thread
+  into a pane (a click, a restore, a reload, an unfocused pane) reads
+  nothing.
   Focus inside the built-in browser's native page may leave the app page
   without focus, which defers the read until focus returns to it.
   Completed, Failed, Interrupted and an attention flag all follow this
@@ -224,15 +224,18 @@ Mechanism in
   turn ends, so it notifies. The read lands when the person comes back
   (`isFocusedPaneAttended` in `frontend/src/lib/stores/screenPresence.ts`).
   The phone shell's unlock cover is not part of the rule: the thread
-  under it is read before the person unlocks. The pane's read carries
-  the newest completion, flag or error time the pane held, and the
-  thread's computer never stamps past it (`MarkThreadReadShown`): a read
-  sent late, behind a write in flight, a pending grant or a reconnect,
-  leaves news timed after that time unread and its flag pending. A
-  computer on an earlier release stamps through whatever the thread holds
-  when the write runs. One read is not covered yet: a reload loads every
-  restored pane, so a reload in a background or locked tab reads them
-  all.
+  under it is read before the person unlocks. A read the person earned
+  reaches the thread's computer even if the pane moves on or closes
+  (`persistThreadRead` in `frontend/src/lib/stores/threads.svelte.ts`).
+  It carries the newest completion, flag or error time the pane held,
+  and the thread's computer never stamps past it
+  (`MarkThreadReadShown`). So a read whose write runs late, when an
+  earlier write for the thread settles, when a pending grant answers,
+  after a reconnect or behind the store's writer, leaves news timed after
+  that time unread and its flag pending, even if by then the person
+  looked away or the pane shows another thread. A computer on an earlier
+  release stamps a read through whatever the thread holds when the write
+  runs, and marks a thread read when a pane loads it.
 
 - Multi-computer ownership and UI follow [Connected computers](specs/connected-computers.md): frontend-local preferences, selectable host configuration, portable conversations, optional peer tools, and machine names in the existing metadata row. No additional sidebar attention feed or artifact dashboard.
 

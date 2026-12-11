@@ -9,7 +9,12 @@
     rateLimitWindowLabel,
   } from '../../stores/rateLimitsInfo.svelte';
   import type { ProviderID } from '../../types/providers';
+  import type { ComposerMeterLabel, ComposerMeterStyle } from '../../types/settings';
+  import Clock from '@lucide/svelte/icons/clock';
+  import CalendarDays from '@lucide/svelte/icons/calendar-days';
+  import Icon from '../primitives/Icon.svelte';
   import { useHoverPopover } from './hoverPopover.svelte';
+  import MeterBar from './MeterBar.svelte';
   import MeterRing, { METER_BUTTON_CLASS } from './MeterRing.svelte';
   import Popover from '../primitives/Popover.svelte';
 
@@ -30,6 +35,8 @@
     accountId,
     accountEmail,
     subscriptionType,
+    style = 'rings',
+    labelMode = 'window',
   }: {
     backend?: BackendKey;
     windowMins: number;
@@ -37,6 +44,8 @@
     accountId?: string;
     accountEmail?: string;
     subscriptionType?: string;
+    style?: ComposerMeterStyle;
+    labelMode?: ComposerMeterLabel;
   } = $props();
 
   // The recognized provider-wide default is the sole source for the main
@@ -97,14 +106,36 @@
         ? 'stroke-warning'
         : 'stroke-fg-subtle';
   }
+  function thresholdFill(value: number): string {
+    return value > 95
+      ? 'bg-error'
+      : value > 80
+        ? 'bg-warning'
+        : 'bg-fg-subtle';
+  }
   let strokeColor = $derived(entry ? thresholdStroke(percentage) : 'stroke-fg-subtle');
+  let fillColor = $derived(entry ? thresholdFill(percentage) : 'bg-fg-subtle');
   let innerRing = $derived.by(() => {
     if (!scopedEntry) return undefined;
     const scopedPercentage = normalizedPercentage(scopedEntry.usedPercent);
     return { percentage: scopedPercentage, strokeClass: thresholdStroke(scopedPercentage) };
   });
+  let innerBar = $derived.by(() => {
+    if (!scopedEntry) return undefined;
+    const scopedPercentage = normalizedPercentage(scopedEntry.usedPercent);
+    return { percentage: scopedPercentage, fillClass: thresholdFill(scopedPercentage) };
+  });
 
   let displayPct = $derived(Math.round(percentage));
+  let windowIcon = $derived(
+    windowMins === 300 ? Clock : windowMins === 10080 ? CalendarDays : null,
+  );
+  let windowIconName = $derived(
+    windowMins === 300 ? 'clock' : windowMins === 10080 ? 'calendar' : null,
+  );
+  let ringLabel = $derived(
+    labelMode === 'window' ? label : entry ? `${displayPct}` : '–',
+  );
   let ariaLabel = $derived.by(() => {
     if (!entry) return `${popoverHeader}: awaiting first update`;
     const main = `${popoverHeader}: ${displayPct}% used`;
@@ -143,13 +174,43 @@
   onfocus={popover.open}
   onblur={popover.scheduleClose}
 >
-  <MeterRing
-    {label}
-    {percentage}
-    strokeClass={strokeColor}
-    showArc={!!entry}
-    inner={innerRing}
-  />
+  {#if style === 'bars'}
+    {#if labelMode === 'icon-percent' && windowIcon}
+      <span class="inline-flex shrink-0" data-meter-icon={windowIconName ?? undefined}>
+        <Icon icon={windowIcon} size={11} strokeWidth={1.8} class="text-fg-subtle opacity-80" />
+      </span>
+    {:else}
+      <span class="shrink-0 text-fg-subtle">{label}</span>
+    {/if}
+    <MeterBar
+      {percentage}
+      fillClass={fillColor}
+      showArc={!!entry}
+      inner={innerBar}
+    />
+    {#if labelMode !== 'window'}
+      <span class="shrink-0 tabular-nums text-fg-muted">{entry ? `${displayPct}%` : '–'}</span>
+    {/if}
+  {:else}
+    {#if labelMode === 'icon-percent'}
+      {#if windowIcon}
+        <span class="inline-flex shrink-0" data-meter-icon={windowIconName ?? undefined}>
+          <Icon icon={windowIcon} size={11} strokeWidth={1.8} class="text-fg-subtle opacity-80" />
+        </span>
+      {:else}
+        <span class="shrink-0 text-fg-subtle">{label}</span>
+      {/if}
+    {:else if labelMode === 'percent'}
+      <span class="shrink-0 text-fg-subtle">{label}</span>
+    {/if}
+    <MeterRing
+      label={ringLabel}
+      {percentage}
+      strokeClass={strokeColor}
+      showArc={!!entry}
+      inner={innerRing}
+    />
+  {/if}
 </button>
 
 <Popover

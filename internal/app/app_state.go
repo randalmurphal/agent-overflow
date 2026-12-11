@@ -202,16 +202,6 @@ type appTurnObserverState struct {
 	nextID   uint64
 }
 
-// appMarkThreadReadState joins the background thread read-state stamps
-// (`app_session_bindings.go`).
-type appMarkThreadReadState struct {
-	// SwitchThread starts one stamp per focus so the RPC the UI blocks on
-	// doesn't queue behind the store's single writer connection. Stamps
-	// start from any focus while shutdown or a test waits on them; Close is
-	// shutdown's refusal, and joins them before the store closes.
-	wg workgroup.Group
-}
-
 // appMemoryReportsState joins the reads of a thread's memory for its
 // warning rows that run off a session start or the provider event worker
 // (goMemoryReport), which start while shutdown or a test waits on them.

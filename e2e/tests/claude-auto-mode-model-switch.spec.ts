@@ -90,7 +90,7 @@ async function seedAutoThread(
 
   await harness.open(page);
   await openThread(page, title);
-  await expect(page.getByTestId('composer-access-toggle')).toHaveAttribute('data-mode', 'auto');
+  await expect(page.getByTestId('composer-access-indicator')).toHaveAttribute('data-mode', 'auto');
   return threadId;
 }
 
@@ -118,7 +118,7 @@ test('switching an auto session to a model without auto mode shows the mode Clau
     'Third answer.',
   ]);
   const firstModel = (await harness.rpc<{ model: string }>('GetThread', threadId)).model;
-  const access = page.getByTestId('composer-access-toggle');
+  const access = page.getByTestId('composer-access-indicator');
   const notices = page.getByTestId('notification-row');
 
   await harness.startSession(threadId);
@@ -169,7 +169,7 @@ test('switching models in plan drops Auto when plan ends and restores it, with o
   const threadId = await seedAutoThread(harness, page, 'Auto thread planning', ['Here is the plan.']);
   const firstModel = (await harness.rpc<{ model: string }>('GetThread', threadId)).model;
   const restoreNotice = `Auto is back on for ${firstModel}. This thread's access is Auto again.`;
-  const access = page.getByTestId('composer-access-toggle');
+  const access = page.getByTestId('composer-access-indicator');
   const notices = page.getByTestId('notification-row');
 
   await harness.startSession(threadId);
@@ -242,7 +242,7 @@ test('switching back to an auto model in plan restores Auto through the restart,
   const threadId = await seedAutoThread(harness, page, 'Auto thread back in plan', ['First answer.']);
   const firstModel = (await harness.rpc<{ model: string }>('GetThread', threadId)).model;
   const restoreNotice = `Auto is back on for ${firstModel}. This thread's access is Auto again.`;
-  const access = page.getByTestId('composer-access-toggle');
+  const access = page.getByTestId('composer-access-indicator');
   const notices = page.getByTestId('notification-row');
 
   await harness.startSession(threadId);
@@ -288,7 +288,7 @@ test('switching a supervised session to a model without auto mode that remembers
   page,
 }) => {
   const threadId = await seedAutoThread(harness, page, 'Supervised thread switching model', ['First answer.', 'Second answer.']);
-  const access = page.getByTestId('composer-access-toggle');
+  const access = page.getByTestId('composer-access-indicator');
   const notices = page.getByTestId('notification-row');
   await harness.rpc('UpdateThreadRuntimeMode', threadId, 'approval-required');
   await expect(access).toHaveAttribute('data-mode', 'approval-required');

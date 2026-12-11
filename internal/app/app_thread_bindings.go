@@ -391,9 +391,9 @@ func (a *App) RenameThread(id string, title string) error {
 // beats holding the RPC open.
 //
 // Broadcasts the stamped row so the other devices' sidebars stop showing the
-// pill too. Opening a thread whose marker already covers its newest turn
-// changes nothing and says nothing, which is what keeps every thread switch
-// off the wire.
+// pill too. A read whose marker already covers the thread's newest turn
+// changes nothing and says nothing, which keeps a settled thread's repeat
+// reads off the wire.
 //
 //ao:scope threads:operate
 //ao:route thread

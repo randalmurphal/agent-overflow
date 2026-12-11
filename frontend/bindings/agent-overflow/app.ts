@@ -4141,9 +4141,9 @@ export function MarkPRReady(pr: git$0.PRReference): $CancellablePromise<app$0.PR
  * beats holding the RPC open.
  * 
  * Broadcasts the stamped row so the other devices' sidebars stop showing the
- * pill too. Opening a thread whose marker already covers its newest turn
- * changes nothing and says nothing, which is what keeps every thread switch
- * off the wire.
+ * pill too. A read whose marker already covers the thread's newest turn
+ * changes nothing and says nothing, which keeps a settled thread's repeat
+ * reads off the wire.
  */
 export function MarkThreadRead(id: string): $CancellablePromise<void> {
     return $Call.ByID(1480646012, id);
@@ -7273,22 +7273,11 @@ export function SwitchProviderAccount(providerName: string, accountID: string): 
  * SwitchThread returns the requested thread. Provider sessions are
  * started lazily on first send, not on focus.
  * 
- * The read-state stamp runs OFF this RPC's critical path. It is a write,
- * so it queues for the store's single writer connection behind whatever
- * that connection is already doing — a retention sweep's delete batch, a
- * streaming flush, a checkpoint — and doing it first put the thread load
- * the UI is blocked on behind an unrelated write.
- * 
- * Nothing downstream depends on the returned row carrying the new stamp.
- * The sidebar badge is the frontend's own state: ChatView patches
- * lastReadAt locally the moment the thread is focused and persists it
- * through the MarkThreadRead binding on a debounce, and it deliberately
- * re-enters that path when a row arrives carrying an OLDER lastReadAt
- * than it holds. So a returned row that predates the stamp is a state
- * the frontend already handles rather than a stale badge. The write
- * itself cannot lose a race either: MarkThreadReadNow never moves
- * last_read_at backward, so a late async stamp cannot revert a newer one
- * the user's own mark-read landed in the meantime.
+ * Loading a thread acknowledges nothing: a pane restored at boot, behind
+ * another app or unfocused loads its thread too. The frontend marks a
+ * thread read through MarkThreadReadShown, never past the newest time the
+ * pane held, once the person can see it (docs/decisions.md, "Sidebar,
+ * threads, drafts").
  */
 export function SwitchThread(threadID: string): $CancellablePromise<store$0.Thread> {
     return $Call.ByID(3897387725, threadID).then(($result: any) => {

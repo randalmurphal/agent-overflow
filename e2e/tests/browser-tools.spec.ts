@@ -57,9 +57,10 @@ test('built-in browser MCP reaches both provider launch boundaries and composer 
 
   await harness.open(page);
   await page.getByText('Claude browser').click();
-  const trigger = page.getByTestId('composer-mcp-trigger');
-  await trigger.click();
-  let browserRow = page.getByRole('menu', { name: 'MCP servers' })
+  await page.getByTestId('composer-options-trigger').click();
+  await page.getByTestId('composer-options-mcp-row').click();
+  const mcpBody = page.locator('[data-options-body="mcp"]');
+  let browserRow = mcpBody
     .getByRole('menuitem')
     .filter({ hasText: browserServer });
   await expect(browserRow).toBeVisible();
@@ -72,7 +73,7 @@ test('built-in browser MCP reaches both provider launch boundaries and composer 
     return current.find((row) => row.name === browserServer)?.disabled;
   }).toBe(true);
 
-  browserRow = page.getByRole('menu', { name: 'MCP servers' })
+  browserRow = mcpBody
     .getByRole('menuitem')
     .filter({ hasText: browserServer });
   await expect(browserRow).toContainText('Off');
