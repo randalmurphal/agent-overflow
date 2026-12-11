@@ -82,6 +82,7 @@ import {
   stepSidebarCursor,
 } from './sidebarCursor.svelte';
 import {
+  openSidebarPeek,
   revealSidebar,
   sidebarPresentation,
   toggleSidebarCollapsed,
@@ -182,22 +183,28 @@ function openWorkspaceReview(pane: ThreadPane): void {
  * — the search input it focuses, or the row order it steps through
  * (`getVisibleSidebarThreadIds` reads the rendered tree).
  *
- * Collapsing the sidebar unmounts all of that. Rather than let these
- * chords become silent no-ops (or worse, act on rows the user cannot
- * see), a sidebar-relative command brings the sidebar back and then
- * runs: the action lands on a row that is on screen. The numbered jumps
- * are not sidebar-relative: they open a thread and leave the sidebar as
- * it is (components/sidebar/sidebarListing.ts). `tick()` is what
- * makes that ordering real — the sidebar's search input re-registers
- * its focus callback from an effect, and the row order is a DOM query,
- * so both need the expand to have flushed.
+ * The rail unmounts all of that. Rather than let these chords become
+ * silent no-ops (or worse, act on rows the user cannot see), a
+ * sidebar-relative command brings the sidebar back and then runs: the
+ * action lands on a row that is on screen. Stepping the row cursor docks
+ * the sidebar, since the person keeps working its rows; focusing search
+ * opens the peek, which the focus holds open until it leaves, and leaves
+ * the rail choice alone. The numbered jumps are not sidebar-relative:
+ * they open a thread and leave the sidebar as it is
+ * (components/sidebar/sidebarListing.ts). `tick()` is what makes that
+ * ordering real — the sidebar's search input re-registers its focus
+ * callback from an effect, and the row order is a DOM query, so both
+ * need the sidebar to have mounted.
  */
-function withSidebarVisible(run: () => void): void {
-  if (sidebarPresentation() !== 'rail') {
+function withSidebarVisible(run: () => void, via: 'dock' | 'peek' = 'dock'): void {
+  const shown = sidebarPresentation();
+  // The cursor docks even from an open peek; search is served by either.
+  if (shown === 'docked' || (via === 'peek' && shown === 'peek')) {
     run();
     return;
   }
-  revealSidebar();
+  if (via === 'dock') revealSidebar();
+  else openSidebarPeek();
   void tick().then(run);
 }
 
@@ -707,20 +714,19 @@ export function registerBuiltinCommands(hooks: BuiltinCommandHooks): void {
     id: 'search.threads',
     label: 'Threads: Focus Search',
     icon: '⌕',
-    run: () => withSidebarVisible(focusThreadSearch),
+    run: () => withSidebarVisible(focusThreadSearch, 'peek'),
   });
 
-  // Alias command reachable from the ⌘K global chord. Same behaviour as
-  // search.threads; kept as a separate id so the keybindings cheat sheet
-  // lists "Sidebar: Focus Search" under its own row (matches what users
-  // expect when they glance at the sidebar ⌘K hint).
+  // Same behaviour as search.threads under the id the default chord
+  // (mod+/) and the search field's hint name, so the keybindings cheat
+  // sheet lists "Sidebar: Focus Search" under its own row.
   registerCommand({
     id: 'sidebar.focus-search',
     label: 'Sidebar: Focus Search',
     description: 'Move focus to the sidebar search input.',
     icon: '⌕',
     editableReachable: true,
-    run: () => withSidebarVisible(focusThreadSearch),
+    run: () => withSidebarVisible(focusThreadSearch, 'peek'),
   });
 
   registerCommand({

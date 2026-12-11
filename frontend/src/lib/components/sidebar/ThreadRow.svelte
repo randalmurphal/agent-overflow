@@ -281,7 +281,9 @@
   }
 
   async function saveRename() {
-    if (saving) return;
+    // The blur of a field Escape just closed (Chromium blurs a removed
+    // focused element) is not a save.
+    if (saving || !editing) return;
     saving = true;
     let refused: string | null = null;
     try {

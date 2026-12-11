@@ -110,7 +110,9 @@
   }
 
   async function saveRename(): Promise<void> {
-    if (saving) return;
+    // The blur of a field Escape just closed (Chromium blurs a removed
+    // focused element) is not a save.
+    if (saving || !editing) return;
     // A blank name is not a rename the backend will take, and round-tripping
     // to be told so would cost a toast the user did not earn. Treat it the
     // way Escape is treated.

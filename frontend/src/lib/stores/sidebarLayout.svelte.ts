@@ -18,7 +18,9 @@
 // beside one pane at the minimum pane width, where the strip would start
 // to scroll) and `narrowPinned` (the person expanded it while narrow).
 // A narrow window shows the rail without writing `collapsed`, so widening
-// it back restores the sidebar.
+// it back restores the sidebar. While the rail shows, `peekOpen` lays the
+// whole sidebar over the panes without moving them
+// (`components/sidebar/sidebarPeek.ts` owns when).
 
 import {
   appStorageAdoptLegacyKey,
@@ -88,6 +90,7 @@ const store = createStore();
 const width = store.state(readPersistedWidth);
 const collapsed = store.state(readPersistedCollapsed);
 const narrowPinned = store.state(() => false);
+const peekOpen = store.state(() => false);
 
 /** Stored preferred width at 100% zoom. */
 export function getSidebarWidth(): number {
@@ -121,15 +124,31 @@ function hiddenToRail(): boolean {
   return collapsed.current || (isSidebarNarrow() && !narrowPinned.current);
 }
 
-export type SidebarPresentation = 'docked' | 'rail';
+export type SidebarPresentation = 'docked' | 'rail' | 'peek';
 
 /**
  * What the sidebar shows. Compact always shows the list (it is a screen
  * there, never a rail), whatever the desktop choice.
  */
 export function sidebarPresentation(): SidebarPresentation {
-  if (isCompactLayout()) return 'docked';
-  return hiddenToRail() ? 'rail' : 'docked';
+  if (isCompactLayout() || !hiddenToRail()) return 'docked';
+  return peekOpen.current ? 'peek' : 'rail';
+}
+
+/** Lays the sidebar over the panes while it shows its rail. */
+export function openSidebarPeek(): void {
+  if (sidebarPresentation() === 'rail') peekOpen.current = true;
+}
+
+export function closeSidebarPeek(): void {
+  peekOpen.current = false;
+}
+
+/** The peek's width: the preferred width at the current zoom, never below
+ *  the sidebar's floor, never wider than the window. */
+export function getSidebarPeekWidth(): number {
+  const preferred = Math.max(sidebarUncappedFloor(), Math.round(width.current * zoomScale()));
+  return Math.min(getAppShellWidth(), preferred);
 }
 
 /** Displayed width on screen: the stored 100%-zoom preference scaled by
@@ -154,6 +173,7 @@ function setPersistedCollapsed(next: boolean): void {
  */
 export function revealSidebar(): void {
   if (isSidebarNarrow()) narrowPinned.current = true;
+  peekOpen.current = false;
   setPersistedCollapsed(false);
 }
 
@@ -182,10 +202,12 @@ export function toggleSidebarCollapsed(): void {
 
 /**
  * Drops the narrow pin once the window is no longer narrow, so the next
- * narrowing collapses again. A pruning effect in `Sidebar.svelte` calls it.
+ * narrowing collapses again, and an open peek once the rail is gone. A
+ * pruning effect in `Sidebar.svelte` calls it.
  */
-export function pruneSidebarNarrowPin(): void {
+export function pruneSidebarTransientState(): void {
   if (narrowPinned.current && !isSidebarNarrow()) narrowPinned.current = false;
+  if (peekOpen.current && sidebarPresentation() === 'docked') peekOpen.current = false;
 }
 
 /**

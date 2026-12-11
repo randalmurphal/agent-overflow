@@ -1,5 +1,6 @@
 import { untrack } from 'svelte';
 import { compactShownPaneId, getCompactScreen, isCompactLayout, showCompactList, showCompactThread } from './layoutMode.svelte';
+import { closeSidebarPeek } from './sidebarLayout.svelte';
 import type { Thread } from '../types/models';
 import { createThreadPane, type ThreadPane } from './thread.svelte';
 import type { ThreadPaneIngest } from './threadPaneRoles';
@@ -159,8 +160,10 @@ function requestPanePersistence(): void {
  */
 export function revealPane(paneId: string): void {
   if (typeof window === 'undefined' || !paneId) return;
-  // Under the compact layout "show this pane" also means "leave the list".
+  // Under the compact layout "show this pane" also means "leave the list",
+  // and on desktop it closes a sidebar peek laid over the panes.
   showCompactThread();
+  closeSidebarPeek();
   requestPaneReveal(paneId);
 }
 

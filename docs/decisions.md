@@ -494,6 +494,14 @@ Mechanism in
   while narrow pins the sidebar open and saves it expanded; collapsing while
   narrow only drops the pin, so widening the window restores the sidebar.
   The rule is `isSidebarNarrow` in `frontend/src/lib/stores/sidebarLayout.svelte.ts`.
+- While the rail shows, resting the mouse on it (not on its Expand button)
+  lays the whole sidebar over the panes without moving them, and focusing
+  sidebar search from the rail opens that peek with the search focused
+  instead of expanding the sidebar for good; neither saves anything (owner
+  ruling 2026-12-11). Stepping the sidebar row cursor still expands it,
+  from an open peek as well. The docked sidebar and the peek are one body,
+  so a dialog the sidebar opened survives the window crossing the
+  collapse width either way: narrowing under it shows it as a peek.
 
 ## Subagents and background work
 

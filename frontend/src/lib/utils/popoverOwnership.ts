@@ -19,6 +19,24 @@
 /** A portaled popover's floating element, carrying its anchor reference. */
 export type PopoverFloatingEl = HTMLElement & { __popoverAnchor?: HTMLElement };
 
+// Every portaled surface that carries an anchor: Popover's floating element
+// (anchored at its trigger), and ContextMenu's root and Modal's host
+// (anchored where they were rendered, through `portalToBodyAnchored`).
+const ANCHORED_SURFACES = '[data-popover], [data-context-menu], [data-modal-host]';
+
+/**
+ * Moves a surface to <body> and stamps the element it was rendered in as
+ * its anchor, so ownership still reaches the component that opened it.
+ * Returns the removal; Svelte only knows the original parent.
+ */
+export function portalToBodyAnchored(node: HTMLElement): () => void {
+  (node as PopoverFloatingEl).__popoverAnchor = node.parentElement ?? undefined;
+  document.body.appendChild(node);
+  return () => {
+    node.remove();
+  };
+}
+
 /**
  * Why a Popover invoked `onClose`. Dismissals aimed at the popup itself
  * ('escape', 'tab') warrant the caller's focus restore; closes caused by
@@ -56,7 +74,8 @@ const MAX_CHAIN_DEPTH = 16;
 
 /**
  * Whether `popover`'s anchor chain lands inside `container` — either
- * directly, or through however many intermediate popovers spawned it.
+ * directly, or through however many intermediate anchored surfaces
+ * (popovers, context menus, dialogs) spawned it.
  */
 export function popoverAnchorChainReaches(
   popover: PopoverFloatingEl,
@@ -67,7 +86,7 @@ export function popoverAnchorChainReaches(
     const anchor = cur.__popoverAnchor;
     if (!anchor) return false;
     if (container.contains(anchor)) return true;
-    const next = anchor.closest('[data-popover]') as PopoverFloatingEl | null;
+    const next = anchor.closest(ANCHORED_SURFACES) as PopoverFloatingEl | null;
     if (!next || next === cur) return false;
     cur = next;
   }
@@ -114,6 +133,18 @@ export function hasOpenPopoverOwnedBy(container: HTMLElement): boolean {
   for (const popover of document.querySelectorAll<PopoverFloatingEl>('[data-popover]')) {
     if (popover === container) continue;
     if (popoverAnchorChainReaches(popover, container)) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether any open popover, context menu or dialog was opened from inside
+ * `container`: a surface that must keep its opener mounted while it is up.
+ */
+export function hasOpenSurfaceOwnedBy(container: HTMLElement): boolean {
+  for (const surface of document.querySelectorAll<PopoverFloatingEl>(ANCHORED_SURFACES)) {
+    if (surface === container) continue;
+    if (popoverAnchorChainReaches(surface, container)) return true;
   }
   return false;
 }

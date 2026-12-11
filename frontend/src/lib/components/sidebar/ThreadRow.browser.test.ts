@@ -212,3 +212,31 @@ it('fits the Sidebar settings controls within a compact page', async () => {
     expect(rect.right).toBeLessThanOrEqual(320);
   }
 });
+
+// Chromium blurs a focused field the DOM removes, so the editor's own blur
+// save runs as Escape closes it: a cancelled rename must not save there.
+it('Escape cancels a thread or group rename without saving what was typed', async () => {
+  setBindingMock('SwitchThread', async () => thread);
+  const renameThread = setBindingMock('RenameThread', async () => thread);
+  const renameGroup = setBindingMock('RenameThreadGroup', async () => undefined);
+  const row = render(ThreadRow, { thread, pane: null });
+  await userEvent.dblClick(row.getByTestId('thread-row-title'));
+  const threadField = await waitFor(() => row.getByRole('textbox', { name: 'Rename Thread' }));
+  await userEvent.fill(threadField, 'Typed then cancelled');
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(row.queryByRole('textbox', { name: 'Rename Thread' })).toBeNull());
+  row.unmount();
+
+  const groupRow = render(ThreadGroupRow, {
+    group: { id: 'group', projectId: 'project', name: 'Work', createdAt: 0, updatedAt: 0 },
+    pane: null, expanded: false, memberCount: 1,
+  });
+  await userEvent.dblClick(groupRow.getByTestId('thread-group-row-name'));
+  const groupField = await waitFor(() => groupRow.container.querySelector('input')!);
+  await userEvent.fill(groupField, 'Typed then cancelled');
+  await userEvent.keyboard('{Escape}');
+  await waitFor(() => expect(groupRow.container.querySelector('input')).toBeNull());
+  await tick();
+  expect(renameThread).not.toHaveBeenCalled();
+  expect(renameGroup).not.toHaveBeenCalled();
+});

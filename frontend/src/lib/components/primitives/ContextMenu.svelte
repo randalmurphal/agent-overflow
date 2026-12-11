@@ -18,6 +18,7 @@
   import { onMount, type Snippet } from 'svelte';
   import Menu from './Menu.svelte';
   import { airspaceSurface } from '../../utils/paneAirspace.svelte';
+  import { portalToBodyAnchored } from '../../utils/popoverOwnership';
   import { createLifetime } from '../../utils/lifetime';
   import { viewportSize } from '../../utils/viewportSize';
 
@@ -46,14 +47,9 @@
   // (every pane section, a header's `z-10`) would cap the menu's z-index
   // at that context's level, so a neighboring pane or the composer overlay
   // painted over the part of the menu that reached it. Declared before the
-  // clamp so the clamp measures the menu where it is shown. The node is
-  // removed explicitly because Svelte only knows its original parent.
-  function portalToBody(node: HTMLDivElement): () => void {
-    document.body.appendChild(node);
-    return () => {
-      node.remove();
-    };
-  }
+  // clamp so the clamp measures the menu where it is shown. The place it
+  // was rendered stays its anchor, so a surface that must not unmount
+  // under an open menu (the sidebar peek) can tell the menu is its own.
 
   // Menu dimensions are only known once it is in the DOM, so the clamp runs
   // in an attachment rather than at init: it runs after the insert and before
@@ -134,7 +130,7 @@
   data-context-menu
   data-placement="point"
   use:airspaceSurface
-  {@attach portalToBody}
+  {@attach portalToBodyAnchored}
   {@attach reclampOnResize}
   {@attach clampToViewport}
 >

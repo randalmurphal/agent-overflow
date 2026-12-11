@@ -10,6 +10,13 @@ import { DEFAULT_METHOD_BUDGET_MS, METHOD_ANSWER_MARGIN_MS } from './transport/m
 export const TOAST_MS = 5_000;
 
 /**
+ * The desktop sidebar peek (components/sidebar/sidebarPeek.ts): the dwell on
+ * the rail before it opens, and the grace after whatever held it open lets go.
+ */
+export const PEEK_OPEN_DWELL_MS = 180;
+export const PEEK_LEAVE_GRACE_MS = 150;
+
+/**
  * The startup read budget of a computer's catalog rows (stores/computerRows.ts)
  * and of its UI state (stores/appStorage.ts): past it, the answer commits
  * late and the boot proceeds without it.

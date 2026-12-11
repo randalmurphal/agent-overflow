@@ -1,13 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   SIDEBAR_MIN_WIDTH,
+  closeSidebarPeek,
   getSidebarMaxWidth,
+  getSidebarPeekWidth,
+  openSidebarPeek,
   getSidebarMinWidth,
   getSidebarShownWidth,
   getSidebarWidth,
   isSidebarNarrow,
   persistSidebarWidth,
-  pruneSidebarNarrowPin,
+  pruneSidebarTransientState,
   readPersistedCollapsed,
   readPersistedWidth,
   revealSidebar,
@@ -19,6 +22,7 @@ import {
   toggleSidebarCollapsed,
 } from './sidebarLayout.svelte';
 import { setCompactLayoutForTest } from './layoutMode.svelte';
+import { revealPane } from './panes.svelte';
 import { setCustomMinPaneWidth, setPaneDensityMode } from './paneDensity.svelte';
 import { appStorageGet, appStorageSet, reinitAppStorageForTest } from './appStorage';
 import { setAppShellWidth } from './layoutMetrics.svelte';
@@ -127,11 +131,12 @@ describe('sidebar layout store', () => {
     // Compact density: the floor (200px at 100%) beside a 560px pane.
     const NARROW_BELOW = SIDEBAR_MIN_WIDTH + 560;
 
-    function arrange(opts: { collapsed?: boolean; narrow?: boolean; pinned?: boolean; compact?: boolean }): void {
+    function arrange(opts: { collapsed?: boolean; narrow?: boolean; pinned?: boolean; peek?: boolean; compact?: boolean }): void {
       if (opts.collapsed) appStorageSet(COLLAPSED_KEY, '1');
       syncSidebarLayoutFromAppStorage();
       setAppShellWidth(opts.narrow || opts.pinned ? NARROW_BELOW - 1 : 1600);
       if (opts.pinned) revealSidebar();
+      if (opts.peek) openSidebarPeek();
       if (opts.compact) setCompactLayoutForTest(true);
     }
 
@@ -143,6 +148,11 @@ describe('sidebar layout store', () => {
       ['pinned open in a narrow window', { pinned: true }, 'docked'],
       ['collapsed under compact', { collapsed: true, compact: true }, 'docked'],
       ['narrow under compact', { narrow: true, compact: true }, 'docked'],
+      ['peeking while collapsed', { collapsed: true, peek: true }, 'peek'],
+      ['peeking while narrow', { narrow: true, peek: true }, 'peek'],
+      ['asked to peek while docked', { peek: true }, 'docked'],
+      ['asked to peek while pinned', { pinned: true, peek: true }, 'docked'],
+      ['peeking, then compact', { collapsed: true, peek: true, compact: true }, 'docked'],
     ] as const)('%s is %s', (_title, opts, expected) => {
       arrange(opts);
       expect(sidebarPresentation()).toBe(expected);
@@ -222,10 +232,10 @@ describe('sidebar layout store', () => {
 
     it('a pin lasts until the window is wide again', () => {
       arrange({ pinned: true });
-      pruneSidebarNarrowPin();
+      pruneSidebarTransientState();
       expect(sidebarPresentation()).toBe('docked');
       setAppShellWidth(1600);
-      pruneSidebarNarrowPin();
+      pruneSidebarTransientState();
       setAppShellWidth(NARROW_BELOW - 1);
       expect(sidebarPresentation()).toBe('rail');
     });
@@ -237,6 +247,46 @@ describe('sidebar layout store', () => {
         expect(sidebarPresentation()).toBe('docked');
         appStorageSet(COLLAPSED_KEY, '0');
       }
+    });
+
+    it('a peek never writes the stored flag and closes when the rail goes', () => {
+      arrange({ narrow: true, peek: true });
+      expect(sidebarPresentation()).toBe('peek');
+      expect(appStorageGet(COLLAPSED_KEY)).toBeNull();
+      closeSidebarPeek();
+      expect(sidebarPresentation()).toBe('rail');
+
+      openSidebarPeek();
+      setAppShellWidth(1600);
+      pruneSidebarTransientState();
+      setAppShellWidth(NARROW_BELOW - 1);
+      expect(sidebarPresentation()).toBe('rail');
+    });
+
+    it('revealing a pane (opening a thread) closes the peek', () => {
+      arrange({ collapsed: true, peek: true });
+      revealPane('pane-1');
+      expect(sidebarPresentation()).toBe('rail');
+    });
+
+    it('expanding from a peek docks the sidebar', () => {
+      arrange({ collapsed: true, peek: true });
+      toggleSidebarCollapsed();
+      expect(sidebarPresentation()).toBe('docked');
+      expect(appStorageGet(COLLAPSED_KEY)).toBe('0');
+      toggleSidebarCollapsed();
+      expect(sidebarPresentation()).toBe('rail');
+    });
+
+    it('sizes the peek from the preferred width at zoom, never the narrow clamp', () => {
+      setSidebarWidth(320);
+      arrange({ narrow: true, peek: true });
+      expect(getSidebarShownWidth()).toBe(SIDEBAR_MIN_WIDTH);
+      expect(getSidebarPeekWidth()).toBe(320);
+      applySettingsSnapshot(makeSettings({ fontSize: 26 }));
+      expect(getSidebarPeekWidth()).toBe(640);
+      setAppShellWidth(500);
+      expect(getSidebarPeekWidth()).toBe(500);
     });
 
     it('collapsing flushes an unpersisted drag width and keeps the preferred width', () => {
