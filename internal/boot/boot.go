@@ -394,6 +394,14 @@ type bootTransportOptions struct {
 	// (olderComputerSurface). Only harness mode sets it
 	// (diagenv.HarnessOlderComputer).
 	HarnessOlderComputer bool
+	// HarnessProtocolVersion overrides the wire protocol version advertised
+	// in /healthz and hello frames and expected from paired peers. Only
+	// harness mode sets it (diagenv.HarnessProtocolVersion).
+	HarnessProtocolVersion int
+	// HarnessPageProtocolVersion overrides the expected wire protocol version
+	// served to the SPA in Bootstrap.HarnessPageProtocolVersion. Only harness
+	// mode sets it (diagenv.HarnessPageProtocolVersion).
+	HarnessPageProtocolVersion int
 }
 
 // bootBrowserCDPRelay binds the loopback endpoint the Windows launcher's
@@ -526,6 +534,9 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 	appservice.SetDeviceNameIdentity(appService, appidentity.NewDeviceName(bootSettingsDir()))
 	attached := bootAttachedBackends(opts.HarnessTiming.PairingProbe)
 	if attached != nil {
+		if opts.HarnessReceiver != nil && opts.HarnessProtocolVersion > 0 {
+			attached.SetLocalProtocolVersion(opts.HarnessProtocolVersion)
+		}
 		appservice.SetAttachedBackends(appService, attached)
 	}
 
@@ -552,10 +563,12 @@ func bootTransport(appService *appservice.App, listenAddr string, opts bootTrans
 		ThreadToolsOlderThan: harnessThreadToolsOlderThan(opts),
 		// The same boot's App groups by the absorbed rule
 		// (app.IsolationConfig.OmitRunMembersOnSight).
-		OmitRunMembersOnSight: opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		OmitWorkflowRemote:    opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
-		WatermarkInterval:     opts.HarnessTiming.Watermark,
-		FrontendTiming:        opts.HarnessTiming.Frontend,
+		OmitRunMembersOnSight:      opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
+		OmitWorkflowRemote:         opts.HarnessReceiver != nil && opts.HarnessOlderComputer,
+		WatermarkInterval:          opts.HarnessTiming.Watermark,
+		FrontendTiming:             opts.HarnessTiming.Frontend,
+		ProtocolVersion:            harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessProtocolVersion),
+		HarnessPageProtocolVersion: harnessProtocolOverride(opts.HarnessReceiver != nil, opts.HarnessPageProtocolVersion),
 		// Late-bound for the same reason: the store opens during
 		// ServiceStartup, after this config is built. The transport only
 		// ever sees two strings.
@@ -1167,6 +1180,13 @@ func harnessThreadToolsOlderThan(opts bootTransportOptions) string {
 		return transport.CapabilityThreadToolsV2
 	}
 	return ""
+}
+
+func harnessProtocolOverride(isHarness bool, v int) int {
+	if !isHarness || v <= 0 {
+		return 0
+	}
+	return v
 }
 
 func envTruthy(v string) bool {

@@ -904,3 +904,40 @@ export const ROUTE_BY_ID_FAMILY: Readonly<Record<number, IdFamily | { family: Id
 	2006703348: 'workflowItem', // WorkflowUnbindThread
 	146795716: 'terminal', // WriteTerminal
 };
+
+/** Methods allowed across a peer-outdated protocol mismatch (//ao:bridge), by id. */
+export const BRIDGE_METHOD_IDS: ReadonlySet<number> = new Set([
+	1636383463, // BeginDeviceStepUp
+	3214812657, // BeginPasskeyStepUp
+	3773103567, // CancelServiceUpdate
+	639991547, // CheckServiceUpdate
+	2458746978, // CloseTerminalsForUpdate
+	3310838678, // DeviceStepUpStatus
+	1264610035, // FinishDeviceStepUp
+	1569276637, // FinishPasskeyStepUp
+	2230314013, // GetServiceUpdateStatus
+	4211718354, // ListServiceReleases
+	3093237072, // RequestServiceUpdate
+]);
+
+/** Methods allowed across a peer-outdated protocol mismatch (//ao:bridge), by name. */
+export const BRIDGE_METHOD_NAMES: ReadonlySet<string> = new Set([
+	'BeginDeviceStepUp',
+	'BeginPasskeyStepUp',
+	'CancelServiceUpdate',
+	'CheckServiceUpdate',
+	'CloseTerminalsForUpdate',
+	'DeviceStepUpStatus',
+	'FinishDeviceStepUp',
+	'FinishPasskeyStepUp',
+	'GetServiceUpdateStatus',
+	'ListServiceReleases',
+	'RequestServiceUpdate',
+]);
+
+/** Whether an RPC belongs to the //ao:bridge allowlist. */
+export function isBridgeMethod(methodId?: number, method?: string): boolean {
+	if (typeof methodId === 'number' && methodId !== 0) return BRIDGE_METHOD_IDS.has(methodId);
+	if (typeof method === 'string') return BRIDGE_METHOD_NAMES.has(method);
+	return false;
+}

@@ -47,6 +47,10 @@ const (
 // ends when its caller's connection does. Every other method's context
 // ends only at server shutdown (callcontext.go).
 //
+// Bridge comes from //ao:bridge and marks a method allowed across a
+// peer-outdated protocol mismatch so a newer client can drive updates and
+// step-up ceremonies on an older computer.
+//
 // Budget comes from //ao:budget: how long the method's server side may run
 // when that is longer than DefaultMethodBudget. Zero means the default;
 // read it through MethodBudget.
@@ -58,6 +62,7 @@ type MethodMeta struct {
 	StepUp      bool
 	Remote      bool
 	CallerBound bool
+	Bridge      bool
 	Budget      time.Duration
 }
 
@@ -84,14 +89,14 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "AttachThreadWorktree", ID: 2367642633, Scope: "git:operate", Route: "thread", Budget: 12 * time.Minute},                          // main.App.AttachThreadWorktree
 	{Name: "AutoResumeThread", ID: 4095667805, Scope: "threads:operate", Route: "thread"},                                                    // main.App.AutoResumeThread
 	{Name: "BackgroundClaudeTask", ID: 2098425262, Scope: "threads:operate", Route: "thread"},                                                // main.App.BackgroundClaudeTask
-	{Name: "BeginDeviceStepUp", ID: 1636383463, Scope: "session", Route: "home", Remote: true},                                               // main.App.BeginDeviceStepUp
+	{Name: "BeginDeviceStepUp", ID: 1636383463, Scope: "session", Route: "home", Remote: true, Bridge: true},                                 // main.App.BeginDeviceStepUp
 	{Name: "BeginDeviceStepUpEnrollment", ID: 1906694983, Scope: "access:admin", Route: "home", Remote: true},                                // main.App.BeginDeviceStepUpEnrollment
 	{Name: "BeginDictation", ID: 3647000619, Scope: "threads:operate", Route: "selected"},                                                    // main.App.BeginDictation
 	{Name: "BeginDraftProjectTransfer", ID: 3256859589, Scope: "threads:operate", Route: "thread", Remote: true},                             // main.App.BeginDraftProjectTransfer
 	{Name: "BeginLiveDictation", ID: 110177777, Scope: "threads:operate", Route: "selected"},                                                 // main.App.BeginLiveDictation
 	{Name: "BeginPairedPasskeyRegistration", ID: 197469012, Scope: "access:admin", Route: "home", Remote: true},                              // main.App.BeginPairedPasskeyRegistration
 	{Name: "BeginPasskeyRegistration", ID: 1189501287, Scope: "access:admin", Route: "home", StepUp: true, Remote: true},                     // main.App.BeginPasskeyRegistration
-	{Name: "BeginPasskeyStepUp", ID: 3214812657, Scope: "session", Route: "home"},                                                            // main.App.BeginPasskeyStepUp
+	{Name: "BeginPasskeyStepUp", ID: 3214812657, Scope: "session", Route: "home", Bridge: true},                                              // main.App.BeginPasskeyStepUp
 	{Name: "BeginThreadTransfer", ID: 3037746585, Scope: "threads:operate", Route: "thread", Remote: true},                                   // main.App.BeginThreadTransfer
 	{Name: "BindThreadTransferDestination", ID: 3259519667, Scope: "threads:operate", Route: "thread", Remote: true},                         // main.App.BindThreadTransferDestination
 	{Name: "BookmarkUIRenderTrace", ID: 1374242488, Scope: "host", Route: "home"},                                                            // main.App.BookmarkUIRenderTrace
@@ -113,7 +118,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "CancelProviderLogin", ID: 341374423, Scope: "access:admin", Route: "home"},                                                       // main.App.CancelProviderLogin
 	{Name: "CancelRestartToUpdate", ID: 73679326, Scope: "host", Route: "home"},                                                              // main.App.CancelRestartToUpdate
 	{Name: "CancelSSHConnection", ID: 812773075, Scope: "host", Route: "home"},                                                               // main.App.CancelSSHConnection
-	{Name: "CancelServiceUpdate", ID: 3773103567, Scope: "access:admin", Route: "selected"},                                                  // main.App.CancelServiceUpdate
+	{Name: "CancelServiceUpdate", ID: 3773103567, Scope: "access:admin", Route: "selected", Bridge: true},                                    // main.App.CancelServiceUpdate
 	{Name: "CancelSessionImport", ID: 2562316972, Scope: "threads:operate", Route: "selected"},                                               // main.App.CancelSessionImport
 	{Name: "CancelThreadRemoteCommand", ID: 378941854, Scope: "terminal:operate", Route: "thread"},                                           // main.App.CancelThreadRemoteCommand
 	{Name: "CancelThreadTransfer", ID: 930267104, Scope: "threads:operate", Route: "thread"},                                                 // main.App.CancelThreadTransfer
@@ -122,7 +127,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "CheckBackendRoutes", ID: 1054906143, Scope: "host", Route: "home", Remote: true},                                                 // main.App.CheckBackendRoutes
 	{Name: "CheckForUpdate", ID: 2347956003, Scope: "host", Route: "home", Budget: 1 * time.Minute},                                          // main.App.CheckForUpdate
 	{Name: "CheckProviderUpdates", ID: 987486764, Scope: "access:admin", Route: "selected", Budget: 2 * time.Minute},                         // main.App.CheckProviderUpdates
-	{Name: "CheckServiceUpdate", ID: 639991547, Scope: "access:admin", Route: "selected"},                                                    // main.App.CheckServiceUpdate
+	{Name: "CheckServiceUpdate", ID: 639991547, Scope: "access:admin", Route: "selected", Bridge: true},                                      // main.App.CheckServiceUpdate
 	{Name: "CheckThreadImportUpdates", ID: 2932719708, Scope: "threads:operate", Route: "thread"},                                            // main.App.CheckThreadImportUpdates
 	{Name: "ClearBrowserSiteData", ID: 544013229, Scope: "terminal:operate", Route: "home"},                                                  // main.App.ClearBrowserSiteData
 	{Name: "ClearPushSenderCredential", ID: 1055713894, Scope: "access:admin", Route: "home", StepUp: true},                                  // main.App.ClearPushSenderCredential
@@ -131,7 +136,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "CloneProjects", ID: 3698926104, Scope: "git:operate", Route: "selected", Budget: 30 * time.Minute},                               // main.App.CloneProjects
 	{Name: "CloseComputerPairing", ID: 2321581502, Scope: "access:admin", Route: "home"},                                                     // main.App.CloseComputerPairing
 	{Name: "CloseTerminal", ID: 2702963191, Scope: "terminal:operate", Route: "home"},                                                        // main.App.CloseTerminal
-	{Name: "CloseTerminalsForUpdate", ID: 2458746978, Scope: "access:admin", Route: "selected"},                                              // main.App.CloseTerminalsForUpdate
+	{Name: "CloseTerminalsForUpdate", ID: 2458746978, Scope: "access:admin", Route: "selected", Bridge: true},                                // main.App.CloseTerminalsForUpdate
 	{Name: "CloseThreadTerminals", ID: 1705768020, Scope: "terminal:operate", Route: "thread"},                                               // main.App.CloseThreadTerminals
 	{Name: "CompactCodexThread", ID: 4090329093, Scope: "threads:operate", Route: "thread"},                                                  // main.App.CompactCodexThread
 	{Name: "CompleteTrackerSprint", ID: 3259977090, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                        // main.App.CompleteTrackerSprint
@@ -166,7 +171,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "DeleteTrackerComment", ID: 1742610839, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                         // main.App.DeleteTrackerComment
 	{Name: "DeleteTrackerWorklog", ID: 2679403039, Scope: "tracker:operate", Route: "home", Budget: 3 * time.Minute},                         // main.App.DeleteTrackerWorklog
 	{Name: "DevicePairingStatus", ID: 604263015, Scope: "access:admin", Route: "home"},                                                       // main.App.DevicePairingStatus
-	{Name: "DeviceStepUpStatus", ID: 3310838678, Scope: "session", Route: "home", Remote: true},                                              // main.App.DeviceStepUpStatus
+	{Name: "DeviceStepUpStatus", ID: 3310838678, Scope: "session", Route: "home", Remote: true, Bridge: true},                                // main.App.DeviceStepUpStatus
 	{Name: "DictationSources", ID: 1721991996, Scope: "threads:operate", Route: "selected"},                                                  // main.App.DictationSources
 	{Name: "DisallowPreviewPort", ID: 1061100039, Scope: "access:admin", Route: "selected"},                                                  // main.App.DisallowPreviewPort
 	{Name: "DiscardUnpreparedThreadTransfer", ID: 2309612888, Scope: "threads:operate", Route: "selected"},                                   // main.App.DiscardUnpreparedThreadTransfer
@@ -189,12 +194,12 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "EvaluateTrackerDashboard", ID: 2206254666, Scope: "tracker:read", Route: "home", CallerBound: true},                              // main.App.EvaluateTrackerDashboard
 	{Name: "ExportPortableSettings", ID: 3035213857, Scope: "settings:read", Route: "selected"},                                              // main.App.ExportPortableSettings
 	{Name: "FetchForgeAttachment", ID: 1594348919, Scope: "git:operate", Route: "selected", Budget: 11 * time.Minute},                        // main.App.FetchForgeAttachment
-	{Name: "FinishDeviceStepUp", ID: 1264610035, Scope: "session", Route: "home", Remote: true},                                              // main.App.FinishDeviceStepUp
+	{Name: "FinishDeviceStepUp", ID: 1264610035, Scope: "session", Route: "home", Remote: true, Bridge: true},                                // main.App.FinishDeviceStepUp
 	{Name: "FinishDeviceStepUpEnrollment", ID: 310415259, Scope: "access:admin", Route: "home", Remote: true},                                // main.App.FinishDeviceStepUpEnrollment
 	{Name: "FinishDictation", ID: 2178028847, Scope: "threads:operate", Route: "selected", Budget: 3 * time.Minute},                          // main.App.FinishDictation
 	{Name: "FinishLiveDictation", ID: 3774452621, Scope: "threads:operate", Route: "selected"},                                               // main.App.FinishLiveDictation
 	{Name: "FinishPasskeyRegistration", ID: 1601396603, Scope: "access:admin", Route: "home", Remote: true},                                  // main.App.FinishPasskeyRegistration
-	{Name: "FinishPasskeyStepUp", ID: 1569276637, Scope: "session", Route: "home"},                                                           // main.App.FinishPasskeyStepUp
+	{Name: "FinishPasskeyStepUp", ID: 1569276637, Scope: "session", Route: "home", Bridge: true},                                             // main.App.FinishPasskeyStepUp
 	{Name: "FinishProviderAccountReset", ID: 3520335973, Scope: "access:admin", Route: "home", Budget: 1 * time.Minute},                      // main.App.FinishProviderAccountReset
 	{Name: "FollowTrackerPoker", ID: 2943151489, Scope: "tracker:read", Route: "home"},                                                       // main.App.FollowTrackerPoker
 	{Name: "ForgetAccessDevice", ID: 516065248, Scope: "access:admin", Route: "home"},                                                        // main.App.ForgetAccessDevice
@@ -258,7 +263,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "GetReviewDiffFileSizes", ID: 2795814304, Scope: "files:read", Route: "workspace"},                                                // main.App.GetReviewDiffFileSizes
 	{Name: "GetReviewDiffImage", ID: 3506270873, Scope: "files:read", Route: "workspace"},                                                    // main.App.GetReviewDiffImage
 	{Name: "GetSSHConnection", ID: 324671375, Scope: "host", Route: "home"},                                                                  // main.App.GetSSHConnection
-	{Name: "GetServiceUpdateStatus", ID: 2230314013, Scope: "access:admin", Route: "selected"},                                               // main.App.GetServiceUpdateStatus
+	{Name: "GetServiceUpdateStatus", ID: 2230314013, Scope: "access:admin", Route: "selected", Bridge: true},                                 // main.App.GetServiceUpdateStatus
 	{Name: "GetSettings", ID: 2554697378, Scope: "settings:read", Route: "home"},                                                             // main.App.GetSettings
 	{Name: "GetSoundFiles", ID: 3138117849, Scope: "settings:read", Route: "home"},                                                           // main.App.GetSoundFiles
 	{Name: "GetSpinnerFiles", ID: 2622552651, Scope: "settings:read", Route: "home"},                                                         // main.App.GetSpinnerFiles
@@ -357,7 +362,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ListRecentTurns", ID: 1083162294, Scope: "threads:read", Route: "thread"},                                                        // main.App.ListRecentTurns
 	{Name: "ListReleases", ID: 397986043, Scope: "host", Route: "home"},                                                                      // main.App.ListReleases
 	{Name: "ListSSHConfigHosts", ID: 3545362942, Scope: "host", Route: "home", Remote: true},                                                 // main.App.ListSSHConfigHosts
-	{Name: "ListServiceReleases", ID: 4211718354, Scope: "access:admin", Route: "selected"},                                                  // main.App.ListServiceReleases
+	{Name: "ListServiceReleases", ID: 4211718354, Scope: "access:admin", Route: "selected", Bridge: true},                                    // main.App.ListServiceReleases
 	{Name: "ListStandingAgentWakes", ID: 2939129659, Scope: "threads:read", Route: "all"},                                                    // main.App.ListStandingAgentWakes
 	{Name: "ListTerminals", ID: 2445206506, Scope: "terminal:operate", Route: "thread"},                                                      // main.App.ListTerminals
 	{Name: "ListThreadAgentRows", ID: 2323998099, Scope: "threads:read", Route: "thread"},                                                    // main.App.ListThreadAgentRows
@@ -504,7 +509,7 @@ var GeneratedMethods = []MethodMeta{
 	{Name: "ReportFrontendErrorBatch", ID: 2174329377, Scope: "host", Route: "home"},                                                         // main.App.ReportFrontendErrorBatch
 	{Name: "ReportNativeNetworkState", ID: 2325136475, Scope: "host", Route: "home"},                                                         // main.App.ReportNativeNetworkState
 	{Name: "ReportUpdateInstallStatus", ID: 314214419, Scope: "host", Route: "home"},                                                         // main.App.ReportUpdateInstallStatus
-	{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", StepUp: true, Remote: true},                     // main.App.RequestServiceUpdate
+	{Name: "RequestServiceUpdate", ID: 3093237072, Scope: "access:admin", Route: "selected", StepUp: true, Remote: true, Bridge: true},       // main.App.RequestServiceUpdate
 	{Name: "RequestWebviewMemoryTrim", ID: 2045178958, Scope: "host", Route: "home"},                                                         // main.App.RequestWebviewMemoryTrim
 	{Name: "RerequestPRReview", ID: 2068518611, Scope: "git:operate", Route: "selected"},                                                     // main.App.RerequestPRReview
 	{Name: "ResetKeybindings", ID: 2775767393, Scope: "settings:write", Route: "home"},                                                       // main.App.ResetKeybindings

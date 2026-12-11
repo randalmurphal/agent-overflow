@@ -121,7 +121,7 @@ function capitalize(text: string): string {
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
-function pageSource(): PageSource {
+export function pageSource(): PageSource {
   if (isNativeShell() || hasHomeEndpoint()) return 'device';
   if (isClientMode()) return 'local';
   return 'served';

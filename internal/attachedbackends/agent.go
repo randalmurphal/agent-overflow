@@ -299,6 +299,9 @@ func pairingRefusal(err error) error {
 func openPeerRPC(ctx context.Context, held *carrier, capability string) (*rpcclient.Client, error) {
 	rpc, err := held.openRPC(ctx, capability)
 	if err != nil {
+		if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+			return nil, errorsx.Public("protocol_mismatch", mismatch.Error(), mismatch)
+		}
 		switch {
 		case errors.Is(err, errUnsupportedPeerOperation):
 			return nil, unsupportedPeerError(capability, err)

@@ -551,6 +551,7 @@ func (a *App) DeletePasskey(passkeyID string) (bool, error) {
 //
 //ao:scope session
 //ao:route home
+//ao:bridge
 func (a *App) BeginPasskeyStepUp(ctx context.Context) (PasskeyChallengeResult, error) {
 	state, err := a.accessState()
 	if err != nil {
@@ -580,6 +581,7 @@ func (a *App) BeginPasskeyStepUp(ctx context.Context) (PasskeyChallengeResult, e
 //
 //ao:scope session
 //ao:route home
+//ao:bridge
 func (a *App) FinishPasskeyStepUp(ctx context.Context, ceremonyID string, response json.RawMessage) (PasskeyStepUpGrant, error) {
 	sessionID := transport.SessionFromContext(ctx)
 	if sessionID == "" {

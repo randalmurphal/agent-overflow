@@ -35,9 +35,11 @@ func (c *Client) refreshRecoverySupport(ctx context.Context, held Session) (bool
 	if header.Get(RefreshRecoveryHeader) != "1" {
 		return false, nil
 	}
-	if err := healthIdentity(body, held.BackendID); err != nil {
+	info, err := healthIdentity(body, held.BackendID)
+	if err != nil {
 		return false, fmt.Errorf("deviceclient: check renewal support: %w", err)
 	}
+	c.recordHealth(info)
 	return true, nil
 }
 

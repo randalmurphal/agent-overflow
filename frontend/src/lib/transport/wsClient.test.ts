@@ -73,6 +73,7 @@
 //     replays what it actually missed across a reconnect
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { BootstrapRejectedError } from './bootstrap';
 import {
   BACKOFF_RESET_AFTER_MS,
@@ -1220,11 +1221,11 @@ describe('WSClient', () => {
     await flushMicrotasks();
     const id = ws.sent.find((f) => f.type === 'rpc')!.id as string;
 
-    // A hello carrying fields this build has never seen, alongside the
-    // ones it has.
+    // A hello carrying additive fields this build has never seen (within the
+    // same wire protocol), alongside the ones it has.
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 2,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: ['demo.feature'],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),

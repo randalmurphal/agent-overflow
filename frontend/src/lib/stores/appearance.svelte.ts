@@ -50,12 +50,14 @@
 //                     adopting it would silently revert the pick with nothing
 //                     to heal it.
 
+import { untrack } from 'svelte';
 import { BUILTIN_CODE_THEME_ID, BUILTIN_UI_THEME_ID } from '../theme/builtins';
 import {
   parseTheme,
   type ParsedTheme,
   type ThemeWarning,
 } from '../theme/themeParse';
+import { HOME_BACKEND } from '../transport/backendKey';
 import { hasScope, pageGrantsResolved } from '../transport/scopes';
 import { appendFNV1a32, FNV_OFFSET_BASIS_32 } from '../utils/fnv1a';
 import { errString } from '../utils/errors';
@@ -65,7 +67,12 @@ import { SetAppearance, SetWindowBackgroundColor, ThemeAppearance } from './bind
 import { readAppearanceFiles, usesFrontendAssetLibrary } from './appearanceFiles';
 import { onFrontendAssetsChanged } from './frontendAssets';
 import type { ThemeFiles } from './bindings';
-import { isMethodUnavailableError, onTransportStatusChange } from './transportStatus.svelte';
+import {
+  getProtocolMismatchFor,
+  isMethodUnavailableError,
+  isProtocolMismatchError,
+  onTransportStatusChange,
+} from './transportStatus.svelte';
 import { wailsEventOn } from './wailsEvents';
 
 /** Mode enum, mirroring `internal/theme`'s `allowedModes`. */
@@ -226,7 +233,7 @@ export function getAppearanceFilesStamp(): string {
 }
 
 function writesBlocked(): boolean {
-  return writesRefused.current || !hasScope('host');
+  return writesRefused.current || !hasScope('host') || getProtocolMismatchFor(HOME_BACKEND) !== null;
 }
 
 // ---------------------------------------------------------------------------
@@ -498,6 +505,11 @@ export async function setAppearance(patch: Partial<AppearanceSelection>): Promis
       writesRefused.current = true;
       return;
     }
+    if (isProtocolMismatchError(err)) {
+      // Protocol mismatch: keep the local choice without rolling back while
+      // the mismatch banner owns recovery.
+      return;
+    }
     console.error('Failed to save appearance:', err);
     writeGeneration.current = {};
     setSelection(normalizeSelection({ ...selection.current, ...replacedKeys(previous, patch, next, selection.current) }));
@@ -528,14 +540,18 @@ function toWire(value: AppearanceSelection): ThemeAppearance {
  */
 export async function syncWindowBackground(hex: string): Promise<void> {
   if (!HEX_PATTERN.test(hex)) return;
-  if (writesBlocked()) return;
-  if (hex === selection.current.windowBackground) return;
+  if (untrack(writesBlocked)) return;
+  // Read untracked: App.svelte calls this inside its applied-theme $effect,
+  // so subscribing that effect to `selection` would re-fire on any failed
+  // SetAppearance rollback and spin in a microtask loop.
+  if (hex === untrack(() => selection.current.windowBackground)) return;
   // Aborted by the reset between tests (nothing resets this store in the
   // app): the paint's answer then caches nothing.
   const { signal } = store.lifetime;
   try {
     await SetWindowBackgroundColor(hex);
   } catch (err) {
+    if (isProtocolMismatchError(err)) return;
     if (!isMethodUnavailableError(err)) {
       console.warn('Failed to paint the native window background:', err);
     }

@@ -28,6 +28,7 @@ import { applyReadAloudSourceChanged } from './readAloudSource.svelte';
 import { refreshProviderMemory } from './providerMemory.svelte';
 import { providerLabel } from '../providers/catalog';
 import { installComputerHydration } from './computerHydration';
+import { initProtocolMismatchAutoReload } from './protocolMismatch.svelte';
 import { applyProviderUpdatesEvent } from './providerUpdates.svelte';
 import { setSystemStats } from './systemStats.svelte';
 import { applyThreadGroupUpdated } from './threadGroups.svelte';
@@ -156,6 +157,7 @@ export function setupEventListeners(): () => void {
   };
 
   track(installComputerHydration());
+  track(initProtocolMismatchAutoReload());
 
   track(
     wailsEventOn('browser:companion-state', (event) =>

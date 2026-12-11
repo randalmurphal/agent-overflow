@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,6 +106,14 @@ func runHarness(flags cliFlags) {
 	if err != nil {
 		fatalf("harness: %v", err)
 	}
+	harnessProtocolVersion, err := parseHarnessProtocolVersion(diagenv.HarnessProtocolVersion, diagenv.Value(diagenv.HarnessProtocolVersion))
+	if err != nil {
+		fatalf("harness: %v", err)
+	}
+	harnessPageProtocolVersion, err := parseHarnessProtocolVersion(diagenv.HarnessPageProtocolVersion, diagenv.Value(diagenv.HarnessPageProtocolVersion))
+	if err != nil {
+		fatalf("harness: %v", err)
+	}
 	paths, err := prepareHarness(flags)
 	if err != nil {
 		fatalf("harness: %v", err)
@@ -152,14 +161,16 @@ func runHarness(flags cliFlags) {
 	appservice.SetForgeAPI(appService, appservice.ForgeAPI{BaseURL: forgeAPI.BaseURL, Token: forgeAPI.Token})
 	defer forgeAPIServer.Shutdown()
 	srv := bootTransport(appService, flags.listenAddr, bootTransportOptions{
-		IgnorePersistedNetwork: true,
-		HarnessReceiver:        h,
-		HarnessNonActivity:     harnessrpc.NonActivityMethods(),
-		HarnessPageMarker:      harnessrpc.PageMarker(h),
-		HarnessMethodsSink:     func(names []string) { harnessrpc.SetWireMethods(h, names) },
-		AllowDevServerAssets:   true,
-		HarnessTiming:          timing,
-		HarnessOlderComputer:   isolation.OlderComputer,
+		IgnorePersistedNetwork:     true,
+		HarnessReceiver:            h,
+		HarnessNonActivity:         harnessrpc.NonActivityMethods(),
+		HarnessPageMarker:          harnessrpc.PageMarker(h),
+		HarnessMethodsSink:         func(names []string) { harnessrpc.SetWireMethods(h, names) },
+		AllowDevServerAssets:       true,
+		HarnessTiming:              timing,
+		HarnessOlderComputer:       isolation.OlderComputer,
+		HarnessProtocolVersion:     harnessProtocolVersion,
+		HarnessPageProtocolVersion: harnessPageProtocolVersion,
 	})
 	log.Printf("transport: harness mode (data dir %s)", paths.DataDir)
 
@@ -245,6 +256,18 @@ func runHarness(flags cliFlags) {
 // harnessHoldPoll is how often a held harness boot looks for its release
 // file.
 const harnessHoldPoll = 50 * time.Millisecond
+
+func parseHarnessProtocolVersion(name, raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", name, raw)
+	}
+	return v, nil
+}
 
 // holdHarnessStartup reports the harness.hold_startup boot phase through
 // begin until the release file exists (diagenv.HarnessHoldStartup) or ctx

@@ -1,4 +1,5 @@
 import type { ComposerDraftStore } from './composerDraft.svelte';
+import { hasWaitingDraftWrites } from './composerDraftSnapshots';
 import { createStore } from '../utils/store.svelte';
 
 const store = createStore();
@@ -39,4 +40,18 @@ export function registerComposerDraft(
  */
 export function getComposerDraftForPane(paneId: string): ComposerDraftStore | undefined {
   return draftsByPane.get(paneId);
+}
+
+/**
+ * Whether any mounted composer holds unsaved text, attachments, or terminal
+ * chips that reloading the page would lose (a pending or in-flight save, or
+ * content on an unbacked/local-only draft).
+ */
+export function hasUnsavedComposerDrafts(): boolean {
+  for (const draft of draftsByPane.values()) {
+    if (draft.hasPendingSave) return true;
+    if (draft.threadId !== null && hasWaitingDraftWrites(draft.threadId)) return true;
+    if (draft.hasDraft && (!draft.persists || draft.threadId === null)) return true;
+  }
+  return false;
 }

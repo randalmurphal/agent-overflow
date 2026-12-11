@@ -425,16 +425,42 @@ func firstVerifiedRoute(ctx context.Context, probes *workgroup.Group, candidates
 
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string) error {
+// HealthInfo is the credential-free identity and wire protocol version
+// reported by a verified GET /healthz response.
+type HealthInfo struct {
+	Version         string
+	BackendID       string
+	ProtocolVersion int
+}
+
+func (c *Client) recordHealth(info HealthInfo) {
+	if info.BackendID == "" {
+		return
+	}
+	c.mu.Lock()
+	c.lastHealth = info
+	c.hasHealth = true
+	c.mu.Unlock()
+}
+
+// LastHealth returns the most recent verified /healthz response observed by
+// this client, if any.
+func (c *Client) LastHealth() (HealthInfo, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastHealth, c.hasHealth
+}
+
+func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string) (HealthInfo, error) {
 	if backendID == "" {
-		return errors.New("computer identity is unavailable")
+		return HealthInfo{}, errors.New("computer identity is unavailable")
 	}
 	status, _, body, err := healthProbe(ctx, stepRouteProbe, &http.Client{Transport: route.transport, CheckRedirect: noRedirect}, route.Endpoint)
 	if err != nil {
-		return err
+		return HealthInfo{}, err
 	}
 	if status != http.StatusOK {
-		return routeHTTPStatus(status)
+		return HealthInfo{}, routeHTTPStatus(status)
 	}
 	return healthIdentity(body, backendID)
 }
@@ -477,22 +503,32 @@ func (s routeHTTPStatus) Error() string {
 	return fmt.Sprintf("computer health answered HTTP %d", int(s))
 }
 
-// healthIdentity checks that a health body names the paired computer.
-func healthIdentity(body []byte, backendID string) error {
+// healthIdentity checks that a health body names the paired computer and
+// extracts its version and normalized wire protocol version.
+func healthIdentity(body []byte, backendID string) (HealthInfo, error) {
 	var health struct {
-		Version   string `json:"version"`
-		BackendID string `json:"backendId"`
+		Version         string `json:"version"`
+		BackendID       string `json:"backendId"`
+		ProtocolVersion int    `json:"protocolVersion"`
 	}
 	if err := json.Unmarshal(body, &health); err != nil {
-		return err
+		return HealthInfo{}, err
 	}
 	if health.BackendID == "" && health.Version != "" {
-		return errPeerStarting
+		return HealthInfo{}, errPeerStarting
 	}
 	if health.BackendID != backendID {
-		return errDifferentComputer
+		return HealthInfo{}, errDifferentComputer
 	}
-	return nil
+	proto := health.ProtocolVersion
+	if proto <= 0 {
+		proto = 1
+	}
+	return HealthInfo{
+		Version:         health.Version,
+		BackendID:       health.BackendID,
+		ProtocolVersion: proto,
+	}, nil
 }
 
 // ObserveBootstrap learns alternatives only from the authenticated, pinned

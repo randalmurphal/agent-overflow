@@ -14,7 +14,6 @@ import (
 	"agent-overflow/internal/logging"
 	"agent-overflow/internal/owndevices"
 	"agent-overflow/internal/rpcclient"
-	"agent-overflow/internal/transport"
 	"github.com/coder/websocket"
 )
 
@@ -76,6 +75,9 @@ func logSlowStep(step string, started time.Time, err error) {
 }
 
 func (c *carrier) openRPC(ctx context.Context, capability string) (*rpcclient.Client, error) {
+	if err := c.checkProtocolBeforeDial(ctx); err != nil {
+		return nil, err
+	}
 	c.peers.mu.Lock()
 	generation := c.peers.generation
 	c.peers.mu.Unlock()
@@ -125,8 +127,13 @@ func (c *carrier) openRPC(ctx context.Context, capability string) (*rpcclient.Cl
 	started = time.Now()
 	hello, err := rpc.Hello(ctx)
 	logSlowStep(stepPeerHello, started, err)
-	if err == nil && (hello.BackendID != c.client.Session().BackendID || hello.ProtocolVersion != transport.ProtocolVersion) {
-		err = errors.New("paired computer identity or protocol changed")
+	if err == nil && hello.BackendID != c.client.Session().BackendID {
+		err = errors.New("paired computer identity changed")
+	}
+	if err == nil {
+		if mismatch := c.recordProtocol(hello.ProtocolVersion, hello.BundleVersion); mismatch != nil {
+			err = mismatch
+		}
 	}
 	if err == nil && !slices.Contains(hello.Capabilities, capability) {
 		err = errUnsupportedPeerOperation

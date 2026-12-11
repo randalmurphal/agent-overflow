@@ -72,7 +72,19 @@ import {
 } from './frames';
 import { isEntityFilteredChannel } from './entityFilteredChannels';
 import { isNullablePayloadEventChannel } from '../generated/eventContracts';
-import { DEFAULT_METHOD_BUDGET_MS, METHOD_ANSWER_MARGIN_MS, METHOD_BUDGETS_MS } from './methodRoutes';
+import {
+  DEFAULT_METHOD_BUDGET_MS,
+  METHOD_ANSWER_MARGIN_MS,
+  METHOD_BUDGETS_MS,
+  isBridgeMethod,
+} from './methodRoutes';
+import {
+  BRIDGE_EVENT_CHANNELS,
+  protocolMismatchErrorMessage,
+  protocolMismatchFromHello,
+  sameProtocolMismatch,
+  type ProtocolMismatch,
+} from './protocol';
 import {
   RECONNECT_FLOOR_MS,
   RECONNECT_INITIAL_MS,
@@ -638,6 +650,12 @@ export class TransportError extends Error {
   }
 }
 
+export type { ProtocolMismatch };
+
+export function isProtocolMismatchError(err: unknown): boolean {
+  return err instanceof TransportError && err.code === 'protocol_mismatch';
+}
+
 /** The rejection for an RPC frame's `error` from `backend`. */
 export function transportErrorFromFrame(error: NonNullable<ServerRPCFrame['error']>, backend: BackendKey): TransportError {
   return new TransportError(error.code, clampString(error.message ?? ''), {
@@ -819,6 +837,16 @@ class PendingRPCs {
 
   queued(): MapIterator<string> {
     return this.unsent.keys();
+  }
+
+  claimQueued(predicate: (frame: ClientRPCFrame) => boolean): ClaimedCall[] {
+    const claimed: ClaimedCall[] = [];
+    for (const [id, frame] of this.unsent) {
+      if (!predicate(frame)) continue;
+      const call = this.claim(id);
+      if (call !== undefined) claimed.push(call);
+    }
+    return claimed;
   }
 
   // Whether a call's frame has never been written: it waits in the queue
@@ -1058,6 +1086,7 @@ type StatusHandler = (snapshot: TransportStatusSnapshot) => void;
  *  replay recovers what that connection had delivered. */
 type ReplayHandler = (phase: 'start' | 'complete' | 'cancel', resumed: boolean) => void;
 type HelloHandler = (hello: TransportHello | null) => void;
+type ProtocolMismatchHandler = (mismatch: ProtocolMismatch | null) => void;
 
 // WSConstructor matches the global WebSocket signature plus enough state
 // to drive a fake in tests. We keep this typed (not `any`) so the test
@@ -1374,6 +1403,7 @@ export class WSClient {
   private readonly subscribers = new Map<string, Set<EventHandler>>();
   private readonly statusHandlers = new Set<StatusHandler>();
   private readonly helloHandlers = new Set<HelloHandler>();
+  private readonly mismatchHandlers = new Set<ProtocolMismatchHandler>();
   private readonly replayHandlers = new Set<ReplayHandler>();
   private recoveringReplay = false;
   // The most recent hello. Survives a disconnect on purpose: the same
@@ -1383,6 +1413,7 @@ export class WSClient {
   // with that backend's frame, which is the only case where the old
   // answer was wrong.
   private helloSnapshot: TransportHello | null = null;
+  private protocolMismatch: ProtocolMismatch | null = null;
 
   // Forward-tolerance accounting: how much wire input this build could
   // not address, and of what kinds. See noteUnknownInput.
@@ -1679,7 +1710,9 @@ export class WSClient {
       );
     }
     this.watch = { threads: next, scopes: nextScopes };
-    this.sendFrame(watchFrame(this.watch));
+    if (this.protocolMismatch === null) {
+      this.sendFrame(watchFrame(this.watch));
+    }
   }
 
   /**
@@ -1705,7 +1738,9 @@ export class WSClient {
     this.lease = state;
     if (state === 'active') this.resumeWatchdog();
     else this.setAwaitingFrameSinceResume(false);
-    this.sendFrame({ type: 'lease', state });
+    if (this.protocolMismatch === null) {
+      this.sendFrame({ type: 'lease', state });
+    }
     this.applyLeaseToDormantLadder();
   }
 
@@ -1774,7 +1809,9 @@ export class WSClient {
       return;
     }
     this.presence = { focused, threads };
-    this.sendFrame({ type: 'presence', focused, threads });
+    if (this.protocolMismatch === null) {
+      this.sendFrame({ type: 'presence', focused, threads });
+    }
   }
 
   /** Current transport status snapshot. Cheap; safe to call repeatedly. */
@@ -1843,6 +1880,34 @@ export class WSClient {
     return () => {
       this.helloHandlers.delete(handler);
     };
+  }
+
+  /** Current wire protocol mismatch verdict for this backend, or null when compatible/unknown. */
+  getProtocolMismatch(): ProtocolMismatch | null {
+    return this.protocolMismatch;
+  }
+
+  /**
+   * Subscribe to protocol mismatch transitions. Fires synchronously with the
+   * current verdict, then whenever a hello frame changes compatibility.
+   */
+  onProtocolMismatchChange(handler: ProtocolMismatchHandler): () => void {
+    this.mismatchHandlers.add(handler);
+    handler(this.protocolMismatch);
+    return () => {
+      this.mismatchHandlers.delete(handler);
+    };
+  }
+
+  private rpcAllowedUnderMismatch(spec: { methodId?: number; method?: string }): boolean {
+    return this.protocolMismatch?.compatibility === 'peer-outdated'
+      && isBridgeMethod(spec.methodId, spec.method);
+  }
+
+  private protocolMismatchError(mismatch: ProtocolMismatch): TransportError {
+    return new TransportError('protocol_mismatch', protocolMismatchErrorMessage(mismatch), {
+      backend: this.backend,
+    });
   }
 
   /**
@@ -2299,6 +2364,9 @@ export class WSClient {
     if (this.life.disposed) {
       return Promise.reject(this.disconnected('closed', 'client closed'));
     }
+    if (this.protocolMismatch !== null && !this.rpcAllowedUnderMismatch(spec)) {
+      return Promise.reject(this.protocolMismatchError(this.protocolMismatch));
+    }
     // A call can be the first thing to run after the machine slept, ahead of
     // the sleep watch's tick and the overdue attempt: a gap it finds wakes
     // the ladder now, so the call waits on that attempt.
@@ -2354,6 +2422,10 @@ export class WSClient {
       this.collapseBackoffForDemand();
       this.ensureConnected().then(
         () => {
+          if (this.protocolMismatch !== null && !this.rpcAllowedUnderMismatch(spec)) {
+            this.pending.claim(id)?.reject(this.protocolMismatchError(this.protocolMismatch));
+            return;
+          }
           // queue ignores a call already settled (a close, its timeout, or
           // close()): its frame must not be written after its answer.
           this.pending.queue(id, frame);
@@ -2596,74 +2668,56 @@ export class WSClient {
     // proved stable (BACKOFF_RESET_AFTER_MS).
     socket.connectedAt = Date.now();
     this.lastConnectedAt = socket.connectedAt;
-    // Restate the watched set BEFORE the replay request, and on the same
-    // socket. The backend handles inbound frames in order on one read loop,
-    // so a watch written first is applied before the replay it precedes —
-    // which is what stops a reconnect replaying every watched channel's
-    // whole ring for threads this client stopped looking at, and every
-    // subagent's rows for agents it is not viewing. A connection that has
-    // composed no set skips this and stays wildcard.
-    if (this.watch !== null) {
-      this.sendFrame(watchFrame(this.watch));
-    }
-    // And restate the lease, for the same reason and on the same terms: the
-    // backend starts every connection ACTIVE, so a phone that went to sleep
-    // and reconnected on the OS's schedule would otherwise be streamed at
-    // full rate while its screen is off. Only a non-active state is worth a
-    // frame — `active` is what the new connection already is.
-    if (this.lease !== 'active') {
-      this.sendFrame({ type: 'lease', state: this.lease });
-    }
-    // And the screen presence, on the same terms — but unconditionally for a
-    // client that has composed one, because there is no resting value the new
-    // connection already holds: the backend treats an unstated presence as
-    // UNATTENDED, so a focused screen that reconnected without restating
-    // would start raising notifications for what it is looking at.
-    if (this.presence !== null) {
+    // Restate the watched set, lease, presence, and replay cursors when
+    // protocol-compatible. Under a known mismatch, suppress ordinary state
+    // frames and narrow replay to bridge update channels (peer-outdated) or
+    // skip replay altogether (self-outdated).
+    if (this.protocolMismatch === null) {
+      if (this.watch !== null) {
+        this.sendFrame(watchFrame(this.watch));
+      }
+      if (this.lease !== 'active') {
+        this.sendFrame({ type: 'lease', state: this.lease });
+      }
+      if (this.presence !== null) {
+        this.sendFrame({
+          type: 'presence',
+          focused: this.presence.focused,
+          threads: this.presence.threads,
+        });
+      }
+      const scope = bootstrap.launchId ?? '';
+      const replay: Record<string, number> = {};
+      if (!this.isRemoteSession(bootstrap.remote === true)) {
+        replay[NOTIFICATION_ACTIVATED_CHANNEL] = loadNotificationActivationSeq(scope);
+        this.notificationCheckpointScope = scope;
+      } else {
+        this.notificationCheckpointScope = null;
+      }
+      socket.replayBuffer = new ReplayBuffer();
+      socket.replayStartedAt = Date.now();
+      for (const [channel, cursor] of this.lastSeqByChannel) {
+        replay[channel] = cursor.seq;
+      }
       this.sendFrame({
-        type: 'presence',
-        focused: this.presence.focused,
-        threads: this.presence.threads,
+        type: 'replay',
+        lastSeqByChannel: replay,
       });
-    }
-    // First-frame after open: replay any missed events. The server
-    // only acts on this if the map is non-empty; it's still cheap
-    // to send unconditionally since channel-by-channel reconciliation
-    // is exactly what a reconnect needs.
-    // Scoped by launch id: the checkpoint is a per-tab dedup for
-    // notification replay, and a backend that restarted numbers its
-    // events from scratch, so a checkpoint from the previous launch must
-    // not suppress the new one's replay.
-    const scope = bootstrap.launchId ?? '';
-    const replay: Record<string, number> = {};
-    // The zero-seeded notification cursor is a LOCAL cold-launch
-    // mechanism, not a general one: it exists because a Windows toast can
-    // start the desktop window, so the click that launched it landed
-    // before this page had a socket to hear it on. A remote page was not
-    // launched by a toast on that host, so asking for the channel's
-    // retained ring would hand it every activation the desk has produced
-    // since boot — and the queue on the other end OPENS each one, which
-    // would walk a phone's panes through all of them on every fresh
-    // attach. It asks for nothing here and receives live activations
-    // only; the ordinary cursor loop below still replays what it actually
-    // missed across a reconnect. Scope stays null for the same reason: a
-    // checkpoint nothing reads back is only writes to sessionStorage per
-    // click.
-    if (!this.isRemoteSession(bootstrap.remote === true)) {
-      replay[NOTIFICATION_ACTIVATED_CHANNEL] = loadNotificationActivationSeq(scope);
-      this.notificationCheckpointScope = scope;
+    } else if (this.protocolMismatch.compatibility === 'peer-outdated') {
+      const replay: Record<string, number> = {};
+      for (const channel of BRIDGE_EVENT_CHANNELS) {
+        const cursor = this.lastSeqByChannel.get(channel);
+        if (cursor !== undefined) replay[channel] = cursor.seq;
+      }
+      socket.replayBuffer = new ReplayBuffer();
+      socket.replayStartedAt = Date.now();
+      this.sendFrame({
+        type: 'replay',
+        lastSeqByChannel: replay,
+      });
     } else {
-      this.notificationCheckpointScope = null;
+      this.publishReplay('cancel');
     }
-    socket.replayBuffer = new ReplayBuffer();
-    socket.replayStartedAt = Date.now();
-    for (const [channel, cursor] of this.lastSeqByChannel) {
-      replay[channel] = cursor.seq;
-    }
-    this.sendFrame({
-      type: 'replay',
-      lastSeqByChannel: replay,
-    });
     // After the replay frame, so the connection's event cursor is
     // reconciled before queued work, including re-sends, lands on it.
     this.flushRPCs();
@@ -3290,6 +3344,10 @@ export class WSClient {
       while (this.openSocket() !== null) {
         const frame = this.pending.nextForWire();
         if (frame === undefined) break;
+        if (this.protocolMismatch !== null && !this.rpcAllowedUnderMismatch(frame)) {
+          this.pending.claim(frame.id)?.reject(this.protocolMismatchError(this.protocolMismatch));
+          continue;
+        }
         this.sendFrame(frame);
       }
     } finally {
@@ -3595,8 +3653,36 @@ export class WSClient {
       shellBuild: Number.isSafeInteger(frame.shellBuild) ? Number(frame.shellBuild) : 0,
       bootFailures: parseBootFailures(frame.bootFailures),
     };
+    const nextMismatch = protocolMismatchFromHello(next);
+    const previousMismatch = this.protocolMismatch;
+    this.protocolMismatch = nextMismatch;
+    if (nextMismatch !== null) {
+      const err = this.protocolMismatchError(nextMismatch);
+      for (const call of this.pending.claimQueued((queued) => !this.rpcAllowedUnderMismatch(queued))) {
+        call.reject(err);
+      }
+    } else if (previousMismatch !== null && this.openSocket() !== null) {
+      if (this.watch !== null) this.sendFrame(watchFrame(this.watch));
+      if (this.lease !== 'active') this.sendFrame({ type: 'lease', state: this.lease });
+      if (this.presence !== null) {
+        this.sendFrame({
+          type: 'presence',
+          focused: this.presence.focused,
+          threads: this.presence.threads,
+        });
+      }
+    }
     const previous = this.helloSnapshot;
     this.helloSnapshot = next;
+    if (!sameProtocolMismatch(previousMismatch, nextMismatch)) {
+      for (const handler of Array.from(this.mismatchHandlers)) {
+        try {
+          handler(nextMismatch);
+        } catch (err) {
+          console.warn('wsClient: protocol mismatch handler threw', err);
+        }
+      }
+    }
     // Publish only on a real change. A reconnect to the same backend
     // repeats the same answer except for the clock reading, and waking
     // every consumer for a few milliseconds of skew would turn a routine

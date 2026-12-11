@@ -116,10 +116,11 @@ type Manager struct {
 	// closed refuses new carriers once Close has begun, and renewals joins
 	// the renewal, reachability-probe, device-name, and clock-watch
 	// goroutines.
-	closed       bool
-	renewals     workgroup.Group
-	netWatchMu   sync.Mutex
-	netWatchStop func()
+	closed               bool
+	localProtocolVersion int
+	renewals             workgroup.Group
+	netWatchMu           sync.Mutex
+	netWatchStop         func()
 	// life ends when shutdown begins (BeginClose), with errShuttingDown as
 	// its cause. Network waits the manager owns end with it: rotations
 	// (deviceclient.WithLifetime), a redemption not yet sent, and the
@@ -258,6 +259,7 @@ func (m *Manager) wire(built *carrier, id string) {
 	}
 	built.id = id
 	built.wg = &m.renewals
+	built.localProto = m.localProtocolLocked()
 	built.life = m.life
 	built.labelGetter, built.platform = m.localLabel, m.platform
 	built.nameSyncChanged = func() { m.notifyChanged(SetChange{Action: SetDeviceNameSync, ID: id}) }
@@ -678,9 +680,16 @@ type carrier struct {
 	client        *deviceclient.Client
 	proxy         *backendproxy.Carrier
 
-	// reachMu guards reachability state, the renewal goroutine, and the single
-	// per-carrier reachability prober so transitions and Close never race.
+	// reachMu guards reachability state, protocol compatibility verdict,
+	// the renewal goroutine, and the single per-carrier reachability prober
+	// so transitions and Close never race.
 	reachMu          sync.Mutex
+	localProto       int
+	peerProtoVerdict transport.ProtocolCompatibility
+	peerProtoVersion int
+	peerProtoRelease string
+	protoProbeAt     time.Time
+	protoProbeDelay  time.Duration
 	left             bool
 	unreachable      bool
 	unreachableErr   error
@@ -921,11 +930,18 @@ func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, err
 }
 
 func (c *carrier) CarryUpgrade(w http.ResponseWriter, r *http.Request) {
+	c.resetProtocolProbeBackoff()
 	c.syncDeviceName()
 	c.proxy.CarryUpgrade(w, r)
 }
 
 func (c *carrier) CarryTransfer(w http.ResponseWriter, r *http.Request) {
+	if err := c.checkProtocolBeforeDial(r.Context()); err != nil {
+		if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+			writeProtocolMismatchHTTP(w, mismatch)
+			return
+		}
+	}
 	c.proxy.CarryTransfer(w, r)
 }
 

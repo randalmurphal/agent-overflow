@@ -39,7 +39,8 @@ func SelectPairingRoute(ctx context.Context, backendID, name string, candidates 
 	ctx, cancel := context.WithTimeout(ctx, routeProbeTimeout)
 	defer cancel()
 	if route := firstVerifiedRoute(ctx, &probes, routes, nil, func(ctx context.Context, route *dialRoute) error {
-		return verifyComputerRoute(ctx, route, backendID)
+		_, err := verifyComputerRoute(ctx, route, backendID)
+		return err
 	}); route != nil {
 		return route.Route, nil
 	}
