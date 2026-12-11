@@ -619,7 +619,7 @@ func TestRunMemoryContextCutsAnIndexOverTheBound(t *testing.T) {
 	if len(messages) != 2 || !strings.Contains(messages[0], "Canary fact gamma.") {
 		t.Fatalf("messages = %d, want the project part whole and the user part", len(messages))
 	}
-	left := requireCut(t, f, messages[1], 200)
+	requireCut(t, f, messages[1], 200)
 	if !strings.Contains(messages[1], "(fact-000.md") || strings.Contains(messages[1], "(fact-199.md") {
 		t.Fatalf("the cut does not show the first facts by file name:\n%.600s", messages[1])
 	}
@@ -639,7 +639,7 @@ func TestRunMemoryContextCutsAnIndexOverTheBound(t *testing.T) {
 	if len(got) != 1 || !strings.Contains(got[0], "Canary changed fact the cut shows.") {
 		t.Fatalf("a change to a fact the cut shows got %.300q, want the cut again with it", got)
 	}
-	left = requireCut(t, f, got[0], 200)
+	left := requireCut(t, f, got[0], 200)
 	writeFact(t, f.userDir, "zz-new.md", "Canary fact past the cut.")
 	if got := h.prompt(t); len(got) != 1 || requireCut(t, f, got[0], 201) != left+1 {
 		t.Fatalf("a fact added past the cut got %.300q, want the cut again with one more left out", got)
