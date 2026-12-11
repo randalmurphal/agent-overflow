@@ -414,11 +414,18 @@ test('the compact composer keeps meters in the rail and options, model, and send
       },
     });
   }
-  // Under compact, meters live in the composer's top ActivityRail, leaving
-  // the bottom toolbar free for the options icon, full model+effort, and Send.
+  // Under compact, the context ring and usage chip live in the composer's top
+  // ActivityRail (with 5h/7d rate limits inside the usage popover), leaving the
+  // bottom toolbar free for the options icon, full model+effort, and Send.
   const rail = page.getByTestId('activity-rail');
-  await expect(rail.locator('[data-composer-meter]')).toHaveCount(3);
+  await expect(rail.locator('[data-composer-meter]')).toHaveCount(1);
+  await expect(rail.getByTestId('composer-context-meter')).toBeVisible();
   await expect(toolbar.locator('[data-composer-meter]')).toHaveCount(0);
+  await rail.getByTestId('usage-chip-trigger').tap();
+  await expect(page.getByTestId('usage-chip-limit-5h')).toContainText('20%');
+  await expect(page.getByTestId('usage-chip-limit-7d')).toContainText('30%');
+  await rail.getByTestId('usage-chip-trigger').tap();
+  await expect(page.getByTestId('usage-chip-popover')).toHaveCount(0);
   await expect(page.getByTestId('composer-options-trigger')).toBeVisible();
   await expect(page.getByTestId('composer-model-menu-trigger')).toBeVisible();
   await expect(page.getByTestId('composer-send')).toBeVisible();

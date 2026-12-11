@@ -3,7 +3,7 @@
   // desktop workspace strip and compact activity rail share size, hover, and
   // focus ring.
   export const METER_BUTTON_CLASS =
-    'inline-flex items-center justify-center gap-1 rounded-[var(--radius-field)] px-1 py-0.5 text-[0.6875rem] leading-none text-fg-muted bg-transparent border-none cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 hover:bg-surface-2/30 hover:text-fg transition-colors compact:px-0.5 compact:py-1 compact:select-none';
+    'inline-flex items-center justify-center gap-1 rounded-[var(--radius-field)] px-1 py-0.5 text-[0.6875rem] leading-none text-fg-muted bg-transparent border-none cursor-help focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 hover:bg-surface-2/30 hover:text-fg transition-colors compact:px-0.5 compact:py-0 compact:select-none';
 </script>
 
 <script lang="ts">

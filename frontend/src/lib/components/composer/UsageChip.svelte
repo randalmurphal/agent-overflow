@@ -108,17 +108,13 @@
   let usageEnabled = $derived(usageChipVisible(lifetime, settings));
 
   // On compact (`rail`), 5h/7d rate limits live inside this popover (while the
-  // compact Context ring rides inline beside UsageChip on the rail) so active
-  // turns with working/todos/background/agents never crowd on phone widths.
+  // compact Context ring rides inline beside UsageChip on the rail with its own
+  // breakdown popover) so active turns never crowd on phone widths.
   let railMeterTarget = $derived(variant === 'rail' ? resolveComposerMeterTarget(pane, settings) : null);
   let hasRailLimitMeters = $derived(
     variant === 'rail' && (railMeterTarget?.limitWindows.length ?? 0) > 0,
   );
-  let showPopoverMeters = $derived(
-    variant === 'rail' &&
-      railMeterTarget !== null &&
-      (railMeterTarget.limitWindows.length > 0 || railMeterTarget.showContext),
-  );
+  let showPopoverMeters = $derived(hasRailLimitMeters);
 
   function clampPercent(value: number | undefined): number {
     return typeof value === 'number' && Number.isFinite(value)
@@ -126,8 +122,8 @@
       : 0;
   }
 
-  function meterFillClass(percentage: number, exceeded = false): string {
-    return exceeded || percentage > 95
+  function meterFillClass(percentage: number): string {
+    return percentage > 95
       ? 'bg-error'
       : percentage > 80
         ? 'bg-warning'
@@ -168,21 +164,6 @@
         }),
       };
     });
-  });
-
-  let railContextSummary = $derived.by(() => {
-    if (!showPopoverMeters || !open || !railMeterTarget?.showContext || !pane.contextWindow) return null;
-    const cw = pane.contextWindow;
-    const pct = clampPercent(cw.usedPercentage);
-    const exceeded = cw.exceeded === true;
-    const used = formatTokens(cw.usedTokens ?? 0);
-    const max = cw.maxTokens ? formatTokens(cw.maxTokens) : '';
-    return {
-      percentage: pct,
-      displayPct: exceeded ? 'MAX' : `${Math.round(pct)}%`,
-      fillClass: meterFillClass(pct, exceeded),
-      tokens: max ? `${used} / ${max}` : used,
-    };
   });
 
   let chipLabel = $derived.by(() => {
@@ -258,12 +239,12 @@
         data-testid="usage-chip-popover"
       >
         {#if showPopoverMeters}
-          <div class="space-y-2" data-testid="usage-chip-meters">
+          <div class="space-y-1" data-testid="usage-chip-meters">
             <p class="text-[0.625rem] font-semibold text-fg-subtle uppercase tracking-wider">
-              Limits &amp; context
+              Rate limits
             </p>
             {#each railLimitSections as section (section.windowMins)}
-              <div class="space-y-1 text-xs text-fg-muted" data-testid={`usage-chip-limit-${section.slug}`}>
+              <div class="space-y-0.5 text-xs text-fg-muted" data-testid={`usage-chip-limit-${section.slug}`}>
                 {#if section.entries.length === 0}
                   <div class="flex items-center justify-between gap-3">
                     <span>{section.title}</span>
@@ -288,21 +269,11 @@
                 {/if}
               </div>
             {/each}
-            {#if railContextSummary}
-              <div class="flex items-center justify-between gap-3 text-xs text-fg-muted" data-testid="usage-chip-context">
-                <span>Context</span>
-                <span class="flex shrink-0 items-center gap-1.5 tabular-nums">
-                  <MeterBar percentage={railContextSummary.percentage} fillClass={railContextSummary.fillClass} />
-                  <span class="w-8 text-right text-fg">{railContextSummary.displayPct}</span>
-                  <span class="text-[0.6875rem] text-fg-hint">{railContextSummary.tokens}</span>
-                </span>
-              </div>
-            {/if}
           </div>
         {/if}
 
         {#if lifetimeBucket}
-          <div class={showPopoverMeters ? 'mt-2.5 border-t border-border-subtle pt-2' : ''}>
+          <div class={showPopoverMeters ? 'mt-2 border-t border-border-subtle pt-1.5' : ''}>
             <p class="mb-1.5 text-[0.625rem] font-semibold text-fg-subtle uppercase tracking-wider">
               Usage
             </p>

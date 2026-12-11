@@ -86,7 +86,6 @@ test('phone usage popover meters, attachments, workspace and command details rem
   await expect(popover.getByTestId('usage-chip-limit-7d')).toContainText('68%');
   await expect(popover.getByTestId('usage-chip-limit-7d')).toContainText('Sonnet');
   await expect(popover.getByTestId('usage-chip-limit-7d')).toContainText('25%');
-  await expect(popover.getByTestId('usage-chip-context')).toContainText('%');
   await expect(popover.getByTestId('usage-chip-cost')).toContainText('$');
   const popBox = (await popover.boundingBox())!;
   expect(popBox.x).toBeGreaterThanOrEqual(0);

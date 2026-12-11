@@ -124,7 +124,6 @@ it('protects both controls and holds the row height across sprites, widths and l
     await fireEvent.click(usage);
     expect(await screen.findByTestId('usage-chip-limit-5h')).toMatchTextContent('42%');
     expect(await screen.findByTestId('usage-chip-limit-7d')).toMatchTextContent('68%');
-    expect(await screen.findByTestId('usage-chip-context')).toMatchTextContent('15%');
     expect(await screen.findByTestId('usage-chip-cost')).toMatchTextContent('$5.49');
     // A tray row keeps its state word and truncates its title at the phone floor.
     target.style.width = '272px';

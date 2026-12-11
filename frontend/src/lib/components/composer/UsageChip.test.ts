@@ -307,7 +307,7 @@ it('shows rate limits and context inside the compact rail popover (not desktop s
   expect(desktop.queryByTestId('usage-chip-meters')).toBeNull();
   desktop.unmount();
 
-  // Compact rail shows tokens on the chip and surfaces 5h/7d/context inside its popover.
+  // Compact rail shows tokens on the chip and surfaces 5h/7d rate limits inside its popover.
   const rail = render(UsageChip, { props: { pane, variant: 'rail' } });
   const trigger = await rail.findByTestId('usage-chip-trigger');
   await waitFor(() => expect(trigger.textContent?.trim()).toBe('45.7k'));
@@ -317,8 +317,6 @@ it('shows rate limits and context inside the compact rail popover (not desktop s
   expect(meters.textContent).toContain('68%');
   expect(meters.textContent).toContain('Sonnet');
   expect(meters.textContent).toContain('25%');
-  expect(rail.getByTestId('usage-chip-context').textContent).toContain('12%');
-  expect(rail.getByTestId('usage-chip-context').textContent).toContain('120.0k / 1.0M');
 
   // Hiding tokens and cost leaves the compact Gauge fallback trigger when meters are active.
   setBindingMock('GetSettings', async () =>
