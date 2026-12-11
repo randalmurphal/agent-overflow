@@ -321,7 +321,9 @@ func (f agyMemoryFixture) memoryRoutes(t *testing.T, session string) int {
 
 // A session that resumes a dead process's conversation with memory off
 // gets nothing, even while the dead session's route is not yet removed:
-// the new process starts with an empty index.
+// the new process starts with an empty index. The dead session started with
+// memory on: only such a session publishes the route whose removal the test
+// holds.
 func TestAgyMemoryOffReplacementGetsNoMemory(t *testing.T) {
 	t.Parallel()
 	f := newAgyMemoryFixture(t)
@@ -351,6 +353,12 @@ func TestAgyMemoryOffReplacementGetsNoMemory(t *testing.T) {
 	if !ok {
 		t.Fatal("no live session after the first prompt")
 	}
+	// Memory goes off while the first session runs with it on. The app may
+	// start the replacement on its own as soon as the process dies, and a
+	// session reads the setting when it starts, so it is off before the death.
+	if _, err := f.app.settings.Update(map[string]any{"sharedMemoryEnabled": false}); err != nil {
+		t.Fatal(err)
+	}
 	armed.Store(true)
 	// The process dies under the prompt, so the send may fail with it.
 	if _, err := f.app.SendMessageWithOptions(context.Background(), thread.ID, "please die", pageSendOptions(uuid.NewString())); err != nil {
@@ -365,9 +373,6 @@ func TestAgyMemoryOffReplacementGetsNoMemory(t *testing.T) {
 		live, ok := f.app.sessionManager().get(thread.ID)
 		return !ok || live.Token != dead.Token
 	})
-	if _, err := f.app.settings.Update(map[string]any{"sharedMemoryEnabled": false}); err != nil {
-		t.Fatal(err)
-	}
 	writeUserFact(t, f.app, "beta.md", "Canary fact beta.")
 	if resumed := f.send(t, thread, "after the death"); resumed != session {
 		t.Fatalf("the restart opened %s, want a resume of %s", resumed, session)
