@@ -8,6 +8,7 @@ import (
 
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/transport"
 )
 
 // A spawn on a paired computer in a listing: the rows that computer answered,
@@ -276,8 +277,11 @@ func threadAgentPeerUnavailable(computer string, err error) string {
 	if computer == "" {
 		computer = "That computer"
 	}
-	if errors.Is(err, errThreadAgentPeerOlder) {
-		return computer + " runs an older version: its agents are not shown or stopped from here"
+	if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+		if mismatch.Compatibility == transport.ProtocolPeerOutdated {
+			return computer + " runs an older version of Agent Overflow; update it to view its agents"
+		}
+		return computer + " runs a newer version of Agent Overflow; update this computer to view its agents"
 	}
 	if errors.Is(err, errThreadAgentPeerUnpaired) {
 		return computer + " is no longer paired"

@@ -546,7 +546,6 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	config.SSHHome = paths.CredentialHome
 	// Dev-server discovery; see internal/previewapp.
 	config.ScanScopePIDs = opts.ScanScopePIDs
-	config.OmitOwnerOps = opts.OlderComputer
 	config.TrackerOrigin = opts.TrackerOrigin
 	// v0.0.19 groups agent messages and notifications by the absorbed
 	// rule and never reads membersOnSight; bootTransport leaves the

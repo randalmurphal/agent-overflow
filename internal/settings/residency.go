@@ -29,7 +29,7 @@ import (
 // storage and nothing else has to be told.
 //
 // STORAGE FORMAT. One `ui_state` row per settings key, the key spelled
-// EXACTLY as the settings JSON key ("fontSize", "confirmDelete", …) and the
+// EXACTLY as the settings JSON key ("notifyDesktop", "soundVolume", …) and the
 // value the JSON encoding of the typed field. The store stays opaque: typed
 // validation happens in this package before the write, which is what §6's
 // "typed validation over the same store" means.

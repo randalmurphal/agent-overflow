@@ -188,7 +188,7 @@ func answeringOwnPeer(t *testing.T, catalog owndevices.List, requests *atomic.In
 		}
 		defer func() { _ = conn.CloseNow() }()
 		ctx := r.Context()
-		hello := map[string]any{"type": "hello", "backendId": "peer", "protocolVersion": transport.ProtocolVersion, "capabilities": []string{owndevices.Capability}}
+		hello := map[string]any{"type": "hello", "backendId": "peer", "protocolVersion": transport.ProtocolVersion}
 		if wsjson.Write(ctx, conn, hello) != nil {
 			return
 		}

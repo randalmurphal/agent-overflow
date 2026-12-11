@@ -88,7 +88,7 @@ function followPaneThread(pane: ThreadPane, draft: ComposerDraftStore) {
  * be on the wire keeps failing the test.
  */
 function sentWith(options: Record<string, unknown>): Record<string, unknown> {
-  return { sendId: expect.any(String), reconcileBySendId: true, consumeDraft: expect.any(Object), ...options };
+  return { sendId: expect.any(String), consumeDraft: expect.any(Object), ...options };
 }
 
 function installDraftMocks() {

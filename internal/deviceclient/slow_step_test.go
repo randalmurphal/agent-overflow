@@ -87,31 +87,6 @@ func TestSlowStep_RefusedRenewalReportsTheOutcome(t *testing.T) {
 	expectOneSlowStep(t, steps, "renew", "refused", 60*time.Millisecond)
 }
 
-// A renewal that first asks whether the backend supports recovery logs the
-// probe and the exchange as two steps, so either one can be the slow one.
-func TestSlowStep_RenewalSupportProbeIsItsOwnStep(t *testing.T) {
-	lowerSlowStepThreshold(t, 20*time.Millisecond)
-	be := newBackend(t)
-	client, _ := openAgainst(t, be, func(s *Session) { s.RefreshRecovery = nil })
-	be.stall.Store(int64(60 * time.Millisecond))
-	logs := testutil.CaptureLogOutput(t)
-
-	if err := client.Renew(context.Background()); err != nil {
-		t.Fatalf("Renew: %v", err)
-	}
-	steps := slowSteps(t, logs.String(), "refresh-", "ao1.")
-	if len(steps) != 2 || steps[0].Step != "renewal_support" || steps[1].Step != "renew" {
-		t.Fatalf("slow steps = %+v, want renewal_support then renew", steps)
-	}
-	// The fixture is a legacy host: its health answers 404, which the probe
-	// reports as refused and the renewal reads as no recovery support.
-	for i, outcome := range []string{"refused", "ok"} {
-		if step := steps[i]; step.Outcome != outcome || step.Duration < 60*time.Millisecond {
-			t.Fatalf("slow step = %+v, want outcome=%s duration>=60ms", step, outcome)
-		}
-	}
-}
-
 // A step its caller's deadline ended reports a timeout.
 func TestSlowStep_DeadlineReportsATimeout(t *testing.T) {
 	lowerSlowStepThreshold(t, 20*time.Millisecond)
@@ -195,7 +170,7 @@ func TestSlowStep_HealthProbeLogsTheAnswersStatus(t *testing.T) {
 			t.Cleanup(server.Close)
 			logs := testutil.CaptureLogOutput(t)
 
-			status, _, _, err := healthProbe(context.Background(), stepRouteProbe, server.Client(), server.URL)
+			status, _, err := healthProbe(context.Background(), stepRouteProbe, server.Client(), server.URL)
 			if err != nil || status != tc.status {
 				t.Fatalf("healthProbe = %d, %v; want %d", status, err, tc.status)
 			}
@@ -213,10 +188,10 @@ func TestSlowStep_CancelledHealthProbeLogsTheCancellation(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(60*time.Millisecond, cancel)
-	if _, _, _, err := healthProbe(ctx, stepRenewalSupport, server.Client(), server.URL); !errors.Is(err, context.Canceled) {
+	if _, _, err := healthProbe(ctx, stepRouteProbe, server.Client(), server.URL); !errors.Is(err, context.Canceled) {
 		t.Fatalf("healthProbe err = %v, want context.Canceled", err)
 	}
-	expectOneSlowStep(t, slowSteps(t, logs.String()), "renewal_support", "canceled", 60*time.Millisecond)
+	expectOneSlowStep(t, slowSteps(t, logs.String()), "route_probe", "canceled", 60*time.Millisecond)
 }
 
 // Steps inside the threshold write nothing: the line is for the step that

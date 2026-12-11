@@ -453,27 +453,12 @@ type Config struct {
 	// ordinary boots, which do not expose the harness bridge.
 	PageMarker string
 
-	// ThreadToolsOlderThan, a thread peer protocol generation
-	// (CapabilityThreadTools or a later one), drops it and every later
-	// generation from the hello frame so this backend stands in for a build
-	// that predates it. Empty advertises them all. Test isolation only:
-	// internal/boot sets CapabilityThreadTools from diagenv.HarnessOldPeer and
-	// only on a harness boot, which is what an end-to-end test needs to
-	// reach the thread_unsupported refusal.
-	ThreadToolsOlderThan string
-
 	// OmitRunMembersOnSight leaves CapabilityRunMembersOnSight
 	// out of the hello frame, so this backend stands in for a build that
 	// predates it. Test isolation only: internal/boot sets it on a harness boot
 	// standing in for v0.0.19 (diagenv.HarnessOlderComputer), whose App
 	// also groups by the absorbed rule (app.IsolationConfig).
 	OmitRunMembersOnSight bool
-
-	// OmitWorkflowRemote leaves CapabilityWorkflowRemote out of the hello
-	// frame, so this backend stands in for a build that predates remote
-	// workflow execution. Test isolation only: internal/boot sets it on the same
-	// harness boot as OmitRunMembersOnSight.
-	OmitWorkflowRemote bool
 
 	// CrossOriginIsolate makes every asset response carry
 	// cross-origin isolation headers (COOP/COEP/CORP) so the SPA runs
@@ -2718,7 +2703,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 			// Resolved per accept, not at boot: the browser Manager picks
 			// its engine during the App's startup, which runs after this
 			// Config is built.
-			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews, s.cfg.ThreadToolsOlderThan, s.cfg.omittedCapabilities()),
+			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews, s.cfg.omittedCapabilities()),
 			BackendID:    backendID,
 			LaunchID:     s.launchID,
 			BackendName:  backendName,
@@ -2769,12 +2754,8 @@ func (s *Server) computerRoutes(backendID string) []computerroute.Route {
 // omittedCapabilities are the capabilities a harness boot standing in for an
 // older build leaves out of its hello frame.
 func (c Config) omittedCapabilities() []string {
-	var omit []string
 	if c.OmitRunMembersOnSight {
-		omit = append(omit, CapabilityRunMembersOnSight)
+		return []string{CapabilityRunMembersOnSight}
 	}
-	if c.OmitWorkflowRemote {
-		omit = append(omit, CapabilityWorkflowRemote)
-	}
-	return omit
+	return nil
 }

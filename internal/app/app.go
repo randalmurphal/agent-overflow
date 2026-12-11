@@ -1009,9 +1009,6 @@ type App struct {
 	// bound on a forwarded Agents listing (threadAgentPeerListBound), for a
 	// test. Zero keeps the product bound.
 	threadAgentPeerListOverride time.Duration
-	// ownerOpsOmitted answers agent_owner_op as a build before owner
-	// operations does (IsolationConfig.OmitOwnerOps). False serves them.
-	ownerOpsOmitted bool
 	// runMembersOnSightOmitted groups every history read by the
 	// absorbed rule, as a build before the members-on-sight rule
 	// does (IsolationConfig.OmitRunMembersOnSight). False serves the

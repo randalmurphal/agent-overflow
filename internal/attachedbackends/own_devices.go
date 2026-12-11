@@ -12,7 +12,6 @@ import (
 	"agent-overflow/internal/computerroute"
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/logging"
-	"agent-overflow/internal/owndevices"
 	"agent-overflow/internal/rpcclient"
 	"github.com/coder/websocket"
 )
@@ -42,7 +41,7 @@ func (m *Manager) CallOwnDevice(ctx context.Context, id, method string, result a
 	if err != nil {
 		return err
 	}
-	rpc, err := held.openRPC(ctx, owndevices.Capability)
+	rpc, err := held.openRPC(ctx)
 	if err != nil {
 		return err
 	}
@@ -74,7 +73,7 @@ func logSlowStep(step string, started time.Time, err error) {
 	logging.LogSlowStep(slowStepComponent, step, started, logging.ErrorOutcome(err))
 }
 
-func (c *carrier) openRPC(ctx context.Context, capability string) (*rpcclient.Client, error) {
+func (c *carrier) openRPC(ctx context.Context) (*rpcclient.Client, error) {
 	if err := c.checkProtocolBeforeDial(ctx); err != nil {
 		return nil, err
 	}
@@ -134,9 +133,6 @@ func (c *carrier) openRPC(ctx context.Context, capability string) (*rpcclient.Cl
 		if mismatch := c.recordProtocol(hello.ProtocolVersion, hello.BundleVersion); mismatch != nil {
 			err = mismatch
 		}
-	}
-	if err == nil && !slices.Contains(hello.Capabilities, capability) {
-		err = errUnsupportedPeerOperation
 	}
 	if err == nil {
 		err = c.client.ObserveComputerRoutes(ctx, hello.BackendID, hello.Routes)

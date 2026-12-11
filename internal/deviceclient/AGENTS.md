@@ -57,22 +57,19 @@ and rely on `Client.Probe` (credential-free `GET /healthz` through
 `routeTransport`) to detect recovery.
 
 Renewal's shared contract is [session-renewal.md](../../docs/architecture/session-renewal.md).
-Save the proposed successor before sending to `/auth/token/recover`. Never
-fall back to the legacy endpoint with a pending operation. Transient HTTP or
-proof failures and unknown future refusal codes preserve pairing. The exchange
-runs detached from the caller that started it: a cancelled caller returns at
-once while the rotation completes for every waiter, bounded by the HTTP
-timeout and the lock waits. Retirement ends the rotation, whose answer a
+Save the proposed successor before sending to `/auth/token/recover`. Transient
+HTTP or proof failures and unknown future refusal codes preserve pairing. The
+exchange runs detached from the caller that started it: a cancelled caller
+returns at once while the rotation completes for every waiter, bounded by the
+HTTP timeout and the lock waits. Retirement ends the rotation, whose answer a
 retired client never writes, and the owner's lifetime (`WithLifetime`) ends it
-too unless a legacy exchange has been sent: nothing is spent before the
-exchange, and a recoverable one is completed by the next rotation from its
-saved successor. So a rotation can outlive the test that cancelled
+too because the proposed successor is already saved and completed by the next
+rotation. So a rotation can outlive the test that cancelled
 it, still touching the profile directory's lock files: `openAgainst` registers
 a cleanup that waits for it before the TempDir is removed, and a fixture that
 builds a client another way owes the same wait. Session/key file locks cover short local
 transactions and their wait is bounded by `profileWriteTimeout` even for a
-caller with no deadline; only the separate legacy-renewal lock spans bounded
-network work. Reload profiles under their OS lock and compare the current pairing
+caller with no deadline. Reload profiles under their OS lock and compare the current pairing
 and refresh generation after the response. A late reply/refusal cannot
 replace/delete a newer generation, rename or re-pairing. Unknown JSON fields
 survive every update. Retired clients never write again.

@@ -175,7 +175,7 @@ func (m *Manager) reconcileOwnPeer(ctx context.Context, id string, hooks OwnDevi
 	if cause, down := held.unreachableError(); down {
 		return errCachedUnreachable(held.client.Session(), cause)
 	}
-	rpc, err := held.openRPC(ctx, owndevices.Capability)
+	rpc, err := held.openRPC(ctx)
 	if err != nil {
 		if held.client.Retired() {
 			// The far side ended this session: openRPC retired the row,
@@ -338,8 +338,6 @@ func (c *carrier) ownError() string {
 	defer c.nameErrorMu.Unlock()
 	return c.ownSyncError
 }
-
-var errUnsupportedPeerOperation = errors.New("paired computer needs an update to support this operation")
 
 // Tombstones remove only profiles created by own-device enrollment. Ordinary
 // limited shares are separate grants and are never absorbed into group policy.

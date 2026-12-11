@@ -1009,19 +1009,19 @@ Ruling 36, as built:
   or a `release` for a moved thread's cache, and an unarchive a
   `supersede` of an archive already sent. The sidebar's doors and
   `thread_update` make one attempt, all of them within 5 s, before they
-  return: a worker whose computer has not taken it is named pending with
-  its computer (`WorkerFailure.pending`, `computer`), one on a computer
-  that predates this as running an older version, and one on a computer
-  whose pairing ended (forgotten in Settings → Devices → Computers, or expired) as no longer
-  connected; neither of those is asked again, and forgetting a computer
-  drops what is owed to it. The sidebar's archive and delete say so in one toast per
-  computer, told apart by its id (`WorkerFailure.computerId`), since two
-  can share a name, after the toast for the workers here and with no
-  action: `Archived "<owner>". Its worker "<title>" is pending on
-  <computer>. <reason>` while pending, and `Archived "<owner>", but its
-  worker "<title>" on <computer> is still open: <reason>` (a delete's:
-  `Deleted ... stays: <reason>`) for an older or no longer connected
-  computer. Workers with
+  return: a worker whose computer has not taken it (including a peer on
+  an incompatible wire protocol) is named pending with its computer
+  (`WorkerFailure.pending`, `computer`), and one on a computer whose
+  pairing ended (forgotten in Settings → Devices → Computers, or expired)
+  as no longer connected; a computer whose pairing ended is not asked
+  again, and forgetting a computer drops what is owed to it. The
+  sidebar's archive and delete say so in one toast per computer, told
+  apart by its id (`WorkerFailure.computerId`), since two can share a
+  name, after the toast for the workers here and with no action:
+  `Archived "<owner>". Its worker "<title>" is pending on <computer>.
+  <reason>` while pending, and `Archived "<owner>", but its worker
+  "<title>" on <computer> is still open: <reason>` (a delete's:
+  `Deleted ... stays: <reason>`) for a no longer connected computer. Workers with
   different reasons keep each one: the reasons follow, each after the
   workers it applies to (`"<title>", "<title>": <reason>. "<title>":
   <reason>.`). Such a door holds what its write owes from inside that
@@ -1029,8 +1029,7 @@ Ruling 36, as built:
   it made: the request sweep leaves a held operation alone, and a door
   that finds an earlier operation's attempt on its way to the spawn waits
   for it within those 5 s, then makes its own, taking that attempt's
-  answer when it found the computer on an older version or no longer
-  connected. The request sweep sends the rest, 5 s after an attempt
+  answer when it found the computer no longer connected. The request sweep sends the rest, 5 s after an attempt
   doubling to 10 min, until that computer answers
   (`deliverOwedOwnerOps`); a refusal or a computer that does not answer
   never undoes the archive or delete here. That computer reads the
@@ -1224,7 +1223,7 @@ Ruling 36, as built:
   Past; with no answer remembered, as after a restart, its recorded open
   work keeps it open, waiting. Only an answer
   closes it: rest there, or a refusal of the thread as not the spawn's.
-  A computer with `thread-tools.v2` tells the spawner which tokens
+  A paired computer tells the spawner which tokens
   changed, including work below an already open worker. The spawner
   reads the affected state in batches. A pane reads the full tree when
   it displays a changed link. A newly held prompt reaches its spawner during an ordinary read.

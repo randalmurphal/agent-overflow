@@ -16,6 +16,7 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
+	"agent-overflow/internal/transport"
 )
 
 // Owner operations: what archiving or deleting a thread owes the workers it
@@ -36,8 +37,7 @@ import (
 // each sequence once, the delete by its claim (store.ClaimLinkedDelete).
 
 // threadOwnerOpTool is the forwarded write tool that carries one owner
-// operation. A computer that predates it answers that it is not a thread
-// tools write call (threadAgentPeerOlder).
+// operation.
 const threadOwnerOpTool = "agent_owner_op"
 
 // What the other computer answers an owner operation. applied, gone and
@@ -393,8 +393,6 @@ func ownerOpVerb(op string) string {
 type ownerOpAttempt struct {
 	// settled: answered for good, or replaced by a newer operation.
 	settled bool
-	// older: the computer predates owner operations; dropped.
-	older bool
 	// unpaired: the pairing with the computer ended; dropped.
 	unpaired bool
 	// reason says why a pending operation did not land, in a person's words.
@@ -405,9 +403,8 @@ type ownerOpAttempt struct {
 }
 
 // deliverOwnerOps delivers what a door owed, as reach says, and reports
-// what did not land: a worker whose computer did not take it yet, pending,
-// or one that predates owner operations. targets are the owing spawns,
-// read while they still existed (ownerOpTargets); nil reads them now.
+// what did not land. targets are the owing spawns, read while they still
+// existed (ownerOpTargets); nil reads them now.
 func (a *App) deliverOwnerOps(ops []store.OwnerOp, targets map[string]store.ThreadRequest, reach ownerOpReach) []workerFailure {
 	if len(ops) == 0 {
 		return nil
@@ -460,10 +457,8 @@ func (a *App) deliverOwnerOps(ops []store.OwnerOp, targets map[string]store.Thre
 		}
 		target := targets[op.Token]
 		failure := workerFailure{threadID: target.TargetThreadID, title: target.TargetThreadTitle, computer: computer, computerID: op.ComputerID,
-			pending: !attempt.older && !attempt.unpaired}
+			pending: !attempt.unpaired}
 		switch {
-		case attempt.older:
-			failure.err = fmt.Errorf("%s runs an older version, so the worker there was not %s", computer, ownerOpVerb(op.Op))
 		case attempt.unpaired:
 			failure.err = fmt.Errorf("%s is no longer connected, so the worker there was not %s", computer, ownerOpVerb(op.Op))
 		case attempt.reason != "":
@@ -508,12 +503,12 @@ func (a *App) ownerOpTargets(ops []store.OwnerOp) map[string]store.ThreadRequest
 }
 
 // deliverOwnerOp makes one attempt at op: marked sent before its call, and
-// settled when its computer answered it for good, predates owner operations
-// or is no longer paired (threadPairingEnded), rescheduled on the retry
-// ladder otherwise. An attempt that may not begin (beginOwnerOpSend), or
-// finds op replaced by a newer operation, does nothing. A door's attempt
-// that waited for one that found the computer takes no owner operation
-// takes that answer without calling it again.
+// settled when its computer answered it for good or is no longer paired
+// (threadPairingEnded), rescheduled on the retry ladder otherwise (including
+// when the peer runs an incompatible wire protocol). An attempt that may not
+// begin (beginOwnerOpSend), or finds op replaced by a newer operation, does
+// nothing. A door's attempt that waited for one that found the computer no
+// longer paired takes that answer without calling it again.
 func (a *App) deliverOwnerOp(ctx context.Context, op store.OwnerOp, by ownerOpAttempter) ownerOpAttempt {
 	send, prior, ok := a.beginOwnerOpSend(ctx, op.Token, by)
 	if !ok {
@@ -542,11 +537,11 @@ func (a *App) deliverOwnerOp(ctx context.Context, op store.OwnerOp, by ownerOpAt
 	if err != nil {
 		code, _, _ = threadErrorDetails("owner operation", err)
 	}
+	if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+		a.rescheduleOwnerOp(op)
+		return ownerOpAttempt{reason: mismatch.Error()}
+	}
 	switch {
-	case errors.Is(err, errThreadAgentPeerOlder):
-		refusal = err
-		a.settleOwnerOp(op)
-		return ownerOpAttempt{older: true}
 	case err != nil && threadPairingEnded(code):
 		// Nothing can deliver it until the person pairs the computer again.
 		refusal = err
@@ -595,9 +590,6 @@ func (a *App) callOwnerOp(ctx context.Context, op store.OwnerOp) (threadOwnerOpA
 	if err := a.backends.CallThreadPeer(ctx, op.ComputerID, "ThreadToolCall", &reply, ThreadPeerCall{
 		Tool: threadOwnerOpTool, Args: encoded, Source: a.threadAgentCaller(op.SourceThreadID),
 	}); err != nil {
-		if threadAgentPeerOlder(err) {
-			return threadOwnerOpAnswer{}, errThreadAgentPeerOlder
-		}
 		return threadOwnerOpAnswer{}, err
 	}
 	var answer threadOwnerOpAnswer

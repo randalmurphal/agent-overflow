@@ -28,11 +28,15 @@ func routedPeer(t *testing.T) (*Manager, string, *httptest.Server, string) {
 		switch r.URL.Path {
 		case "/healthz":
 			_ = json.NewEncoder(w).Encode(map[string]string{"backendId": "peer"})
-		case "/auth/token":
+		case "/auth/token/recover":
+			var req struct {
+				NextRefreshSecret string `json:"nextRefreshSecret"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sessionId": "session", "credential": "cred-1",
 				"expiresAtMs":   time.Now().Add(time.Hour).UnixMilli(),
-				"refreshSecret": "refresh-1", "refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
+				"refreshSecret": req.NextRefreshSecret, "refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
 			})
 		default:
 			http.NotFound(w, r)
@@ -44,10 +48,8 @@ func routedPeer(t *testing.T) (*Manager, string, *httptest.Server, string) {
 	}))
 	t.Cleanup(other.Close)
 	m, dir := newManager(t)
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: peer.URL, CertFingerprint: servercert.Fingerprint(peer.Certificate().Raw),
+		BackendID: "peer", Endpoint: peer.URL, CertFingerprint: servercert.Fingerprint(peer.Certificate().Raw),
 		SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),

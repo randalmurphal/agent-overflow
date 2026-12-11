@@ -973,7 +973,7 @@ func TestE2E_InterruptMidTurn(t *testing.T) {
 		t.Fatalf("StartSession: %v", err)
 	}
 
-	if _, err := app.SendMessageWithOptions(t.Context(), thread.ID, "start", SendMessageOptions{SendID: "interrupt-start", ReconcileBySendID: true}); err != nil {
+	if _, err := app.SendMessageWithOptions(t.Context(), thread.ID, "start", SendMessageOptions{SendID: "interrupt-start"}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
 
@@ -993,7 +993,7 @@ func TestE2E_InterruptMidTurn(t *testing.T) {
 		t.Fatal("session vanished after interrupt")
 	}
 
-	if _, err := app.SendMessageWithOptions(t.Context(), thread.ID, "continue", SendMessageOptions{SendID: "interrupt-continue", ReconcileBySendID: true}); err != nil {
+	if _, err := app.SendMessageWithOptions(t.Context(), thread.ID, "continue", SendMessageOptions{SendID: "interrupt-continue"}); err != nil {
 		t.Fatalf("SendMessage after interrupt: %v", err)
 	}
 	after := bus.nextProviderEventOfKind(t, provider.EventTextDelta, 5*time.Second)

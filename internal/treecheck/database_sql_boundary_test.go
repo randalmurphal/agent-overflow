@@ -35,8 +35,6 @@ var sqlOwnerPackages = []string{
 	"internal/transport",
 	// Harness commands that clone, query and inspect a database file.
 	"cmd/ao-harness",
-	// Rebuilds the baked upgrade-corpus databases.
-	"cmd/db-rebake",
 	// Prints schema_head.sql from a migrated database.
 	"cmd/dump-schema",
 }

@@ -147,11 +147,6 @@ type IsolationConfig struct {
 	// writes, so a spec sees a span written without waiting out minutes.
 	// Zero keeps the product value.
 	ActivityFlush time.Duration
-	// OmitOwnerOps makes this computer answer agent_owner_op as a build
-	// before owner operations does, an unknown write call, so a paired
-	// spawner's archive or delete names it as running an older version.
-	// Only a harness boot sets it (diagenv.HarnessOlderComputer).
-	OmitOwnerOps bool
 	// OmitRunMembersOnSight makes this computer group every history
 	// read by store.AbsorbedAfterMember whatever the request asks, as a
 	// build before transport.CapabilityRunMembersOnSight does; its
@@ -185,7 +180,6 @@ func ConfigureIsolation(a *App, config IsolationConfig) {
 	a.previewApplication().ScopeScan(config.ScanScopePIDs)
 	a.downloadsIsolated = true
 	a.threadPollOverride = config.ThreadRequestPoll
-	a.ownerOpsOmitted = config.OmitOwnerOps
 	a.runMembersOnSightOmitted = config.OmitRunMembersOnSight
 	a.usageProbeGap = config.UsageProbeGap
 	a.usagePollInterval = config.UsagePollInterval

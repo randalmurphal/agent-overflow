@@ -1284,7 +1284,7 @@ var channelPolicies = []ChannelPolicy{
 			"the push. Retention default, not latest-only: each frame names " +
 			"a DIFFERENT set of keys, so the newest does not supersede the " +
 			"ones before it, and a client that dropped the frame naming " +
-			"`fontSize` would keep rendering the old size forever.",
+			"`notifyDesktop` would keep rendering the old setting forever.",
 	},
 	{
 		Channel:   eventchan.SoundChanged,

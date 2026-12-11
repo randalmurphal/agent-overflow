@@ -80,10 +80,10 @@ type ThreadPeerReply struct {
 type ThreadPeerRequest struct {
 	Token string `json:"token"`
 	Known bool   `json:"known"`
-	// Admitting marks, in a status answer, a token with no receipt here that
-	// a spawn, send or ask handler is still running for, and so may still
-	// admit (peerAdmissions). A computer on thread-tools.v2 sends it; from
-	// one, an unknown token without it was never started there.
+	// Admitting marks, in a ThreadToolRequestStatus answer, a token with no
+	// receipt here that a spawn, send or ask handler is still running for,
+	// and so may still admit (peerAdmissions). In a status answer, an unknown
+	// token without Admitting was never started there.
 	Admitting      bool   `json:"admitting,omitempty"`
 	Kind           string `json:"kind,omitempty"`
 	TargetThreadID string `json:"targetThreadId,omitempty"`

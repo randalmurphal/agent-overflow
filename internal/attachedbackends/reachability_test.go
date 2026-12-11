@@ -54,13 +54,17 @@ func TestCarrierReachabilityParksRenewalAndRecoversViaProbe(t *testing.T) {
 		case "/bootstrap.json":
 			bootstrapHits.Add(1)
 			_ = json.NewEncoder(w).Encode(map[string]string{"backendId": "peer", "backendName": "Peer"})
-		case "/auth/token":
+		case "/auth/token/recover":
 			tokenHits.Add(1)
+			var req struct {
+				NextRefreshSecret string `json:"nextRefreshSecret"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"sessionId":          "session",
 				"credential":         "cred-1",
 				"expiresAtMs":        time.Now().Add(time.Hour).UnixMilli(),
-				"refreshSecret":      "refresh-1",
+				"refreshSecret":      req.NextRefreshSecret,
 				"refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
 			})
 		default:
@@ -95,10 +99,8 @@ func TestCarrierReachabilityParksRenewalAndRecoversViaProbe(t *testing.T) {
 		return len(reachable)
 	}
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -164,7 +166,7 @@ func TestCarrierHTTP503OnRenewalDoesNotParkAsUnreachable(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"backendId": "peer"})
 		case "/bootstrap.json":
 			_ = json.NewEncoder(w).Encode(map[string]string{"backendId": "peer", "backendName": "Peer"})
-		case "/auth/token":
+		case "/auth/token/recover":
 			tokenHits.Add(1)
 			w.WriteHeader(http.StatusServiceUnavailable)
 		default:
@@ -174,10 +176,8 @@ func TestCarrierHTTP503OnRenewalDoesNotParkAsUnreachable(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	manager, dir := newManager(t)
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(30 * time.Second).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -246,10 +246,8 @@ func TestCarrierCarryUpgradeOnlyMarksReachableOn101(t *testing.T) {
 		}
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -328,10 +326,8 @@ func TestCarrierManifestBodyReadErrorDoesNotMarkUnreachable(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	manager, dir := newManager(t)
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -406,10 +402,8 @@ func TestCarrierProberTwoPhaseBackoffAndWakeReset(t *testing.T) {
 		return nil, errors.New("offline")
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -504,10 +498,8 @@ func TestCarrierPassiveDemandNudgesProberWithFloor(t *testing.T) {
 		return nil, errors.New("offline")
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -624,10 +616,8 @@ func TestCarrierFlappingPeerBackoffGrowsInsteadOfLoopingAt1s(t *testing.T) {
 		}
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -684,10 +674,8 @@ func TestCarrierCallerDeadlineDoesNotMarkUnreachable(t *testing.T) {
 	})
 
 	manager, dir := newManager(t)
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -748,10 +736,8 @@ func TestCarrierCloseDuringInFlightProbe(t *testing.T) {
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -807,9 +793,8 @@ func TestReconcileOwnDevicesSkipsUnreachableCarrier(t *testing.T) {
 		return nil, errors.New("offline")
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		OwnDevice: true, RefreshRecovery: &legacy, Nickname: " Nexus\n",
+		OwnDevice: true, Nickname: " Nexus\n",
 		BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
@@ -876,9 +861,8 @@ func TestCarrierOpenRPCRedactsTicketBeforeCachingUnreachable(t *testing.T) {
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, addr)
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		OwnDevice: true, RefreshRecovery: &legacy,
+		OwnDevice: true,
 		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
@@ -888,7 +872,7 @@ func TestCarrierOpenRPCRedactsTicketBeforeCachingUnreachable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := held.openRPC(context.Background(), "own-devices"); err == nil {
+	if _, err := held.openRPC(context.Background()); err == nil {
 		t.Fatal("openRPC with dropped ws dial succeeded, want error")
 	} else if strings.Contains(err.Error(), secretTicket) {
 		t.Fatalf("openRPC error leaked ticket: %v", err)
@@ -959,10 +943,8 @@ func TestCarrierProbeRecognizesStartingPeerAndSurfacesStartupProgress(t *testing
 		}
 	})
 
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
+		BackendID: "peer", Endpoint: srv.URL, SessionID: "session", Credential: "cred-0",
 		ExpiresAtMs:   time.Now().Add(time.Hour).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})

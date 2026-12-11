@@ -644,7 +644,7 @@ func TestAnAsksCopyRefusesAPersonsMessageAndKeep(t *testing.T) {
 			t.Fatalf("%s on the ask's copy = %v; want it refused as %s", what, err, askCopyReadOnlyCode)
 		}
 	}
-	_, err = f.app.SendMessageWithOptions(t.Context(), copyRow.ID, "and also the docs", SendMessageOptions{ReconcileBySendID: true, SendID: "person-send"})
+	_, err = f.app.SendMessageWithOptions(t.Context(), copyRow.ID, "and also the docs", SendMessageOptions{SendID: "person-send"})
 	refused("SendMessageWithOptions", err)
 	_, err = f.app.PromoteScratchThread(t.Context(), copyRow.ID)
 	refused("Keep", err)

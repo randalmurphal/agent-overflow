@@ -44,9 +44,7 @@ func TestBeginThreadTransferRefusesProtocolMismatchedPeerBeforeWritingRow(t *tes
 	if _, err := deviceclient.EnrollDeviceKey(dir); err != nil {
 		t.Fatalf("EnrollDeviceKey: %v", err)
 	}
-	legacy := false
 	if err := deviceclient.SaveSession(dir, deviceclient.Session{
-		RefreshRecovery:    &legacy,
 		BackendID:          peerID,
 		BackendName:        "Newer Peer",
 		Endpoint:           peerSrv.URL,
@@ -123,9 +121,7 @@ func TestDurableOutgoingTransferRefusesProtocolMismatchedPeerBeforeDial(t *testi
 	if _, err := deviceclient.EnrollDeviceKey(dir); err != nil {
 		t.Fatalf("EnrollDeviceKey: %v", err)
 	}
-	legacy := false
 	if err := deviceclient.SaveSession(dir, deviceclient.Session{
-		RefreshRecovery:    &legacy,
 		BackendID:          peerID,
 		BackendName:        "Newer Peer",
 		Endpoint:           peerSrv.URL,

@@ -8,12 +8,11 @@ import (
 
 // Credential steps, as logged.
 const (
-	stepPair           = "pair"
-	stepRenew          = "renew"
-	stepTicket         = "ticket"
-	stepRenewalSupport = "renewal_support"
-	stepRouteProbe     = "route_probe"
-	stepProfileLock    = "profile_lock"
+	stepPair        = "pair"
+	stepRenew       = "renew"
+	stepTicket      = "ticket"
+	stepRouteProbe  = "route_probe"
+	stepProfileLock = "profile_lock"
 )
 
 // logSlowStep logs a credential step that outlasted the threshold

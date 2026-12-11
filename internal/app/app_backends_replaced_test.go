@@ -32,8 +32,7 @@ func TestAReplacedPairingsWaitAnnouncesNothing(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, deviceclient.SessionsDirName), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	legacy := false
-	if err := deviceclient.SaveSession(dir, deviceclient.Session{RefreshRecovery: &legacy, BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "later", Credential: "c"}); err != nil {
+	if err := deviceclient.SaveSession(dir, deviceclient.Session{BackendID: "peer", Endpoint: "http://127.0.0.1:1", SessionID: "later", Credential: "c"}); err != nil {
 		t.Fatal(err)
 	}
 	rec := &emitRecorder{}

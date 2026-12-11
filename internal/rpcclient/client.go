@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net"
 	"reflect"
-	"slices"
 	"sync"
 
 	"agent-overflow/internal/computerroute"
@@ -42,10 +41,7 @@ type Client struct {
 	// waiting for does not outlive the connection.
 	closing   chan struct{}
 	closeOnce sync.Once
-	// capabilities are what the far side's hello advertised on this
-	// connection, set once by Hello.
-	launch       string
-	capabilities []string
+	launch    string
 }
 
 // New wraps an open connection. The read bound is the transport's own
@@ -136,16 +132,7 @@ func (c *Client) Hello(ctx context.Context) (Hello, error) {
 		return frame, fmt.Errorf("computer did not identify itself")
 	}
 	c.launch = frame.LaunchID
-	c.capabilities = frame.Capabilities
 	return frame, nil
-}
-
-// Advertises reports whether the hello read on this connection advertised
-// capability. A connection whose hello was never read advertises nothing.
-func (c *Client) Advertises(capability string) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return slices.Contains(c.capabilities, capability)
 }
 
 // Error is a refusal the far side answered: its wire code and message, and
@@ -167,13 +154,6 @@ func (e *Error) Error() string { return dispatchrefusal.Message(e.Code, e.Messag
 // arguments), or nil for any other answer. Such a call did not run there.
 func (e *Error) DispatchRefusal() *dispatchrefusal.Refusal {
 	return dispatchrefusal.Read(e.Code, e.Message, e.Dispatch)
-}
-
-// Unsupported reports whether the far side does not have the method: the
-// answer an older release gives for a call it predates.
-func (e *Error) Unsupported() bool {
-	refusal := e.DispatchRefusal()
-	return refusal != nil && refusal.Kind == dispatchrefusal.KindUnsupported
 }
 
 // NotSentError marks a failed call whose request frame never reached the

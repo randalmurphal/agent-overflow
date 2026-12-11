@@ -209,8 +209,6 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 		"device-name.v1",
 		"computer-routes.v1",
 		"transport.heartbeat.v1",
-		"thread-tools.v1",
-		"thread-tools.v2",
 		"timeline.scopes.v1",
 		"timeline.digests.v1",
 		"sends-pending.v1",
@@ -222,13 +220,12 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 		"git-tags.v1",
 		"activity-runs.members-on-sight.v1",
 		"gap-omits-data.v1",
-		"workflow.remote.v1",
 	}
 	assertCapabilities(t, serverCapabilities, want)
 	assertCapabilities(t, serverCapabilitiesWithBrowser, append(append([]string{}, want...), "browser"))
 	for _, browser := range []bool{false, true} {
-		base := advertisedCapabilities(func() bool { return browser }, false, false, "", nil)
-		withTransfers := advertisedCapabilities(func() bool { return browser }, true, false, "", nil)
+		base := advertisedCapabilities(func() bool { return browser }, false, false, nil)
+		withTransfers := advertisedCapabilities(func() bool { return browser }, true, false, nil)
 		assertCapabilities(t, withTransfers, append(slices.Clone(base), "conversation.transfer.v1", "draft.project-transfer.v2"))
 	}
 }
@@ -236,59 +233,33 @@ func TestServer_AdvertisedCapabilitiesAreFrozen(t *testing.T) {
 func TestFilePreviewCapabilityRequiresExecutionHostSupport(t *testing.T) {
 	for _, browser := range []bool{false, true} {
 		for _, transfers := range []bool{false, true} {
-			base := advertisedCapabilities(func() bool { return browser }, transfers, false, "", nil)
+			base := advertisedCapabilities(func() bool { return browser }, transfers, false, nil)
 			for _, flag := range base {
 				if flag == CapabilityFilePreview {
 					t.Fatal("frontend controller advertised file previews")
 				}
 			}
-			withFiles := advertisedCapabilities(func() bool { return browser }, transfers, true, "", nil)
+			withFiles := advertisedCapabilities(func() bool { return browser }, transfers, true, nil)
 			assertCapabilities(t, withFiles, append(append([]string{}, base...), "preview.files.v1"))
 		}
 	}
 }
 
-// The two subtractions the set allows, and the reason they exist: an
-// isolated boot standing in for an older build, so an end-to-end test can
-// reach what an older destination answers. One that predates a thread peer
-// protocol generation takes that generation and every later one; one that
-// predates the members-on-sight rule takes that capability, also
-// beside an older thread peer protocol. Each takes nothing else, in every
-// deployment shape.
 func TestCapabilitiesCanBeOmittedForAnOlderBuildStandIn(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		base    string   // the thread peer generation of the backend compared against
-		standIn string   // the stand-in's thread peer generation
-		omit    []string // the capabilities the stand-in omits by name
-		dropped []string
-	}{
-		{"thread tools v1", "", CapabilityThreadTools, nil, []string{CapabilityThreadTools, CapabilityThreadToolsV2}},
-		{"thread tools v2", "", CapabilityThreadToolsV2, nil, []string{CapabilityThreadToolsV2}},
-		{"members on sight", "", "", []string{CapabilityRunMembersOnSight}, []string{CapabilityRunMembersOnSight}},
-		{"members on sight beside thread tools v2", CapabilityThreadToolsV2, CapabilityThreadToolsV2, []string{CapabilityRunMembersOnSight}, []string{CapabilityRunMembersOnSight}},
-		{"workflow remote", "", "", []string{CapabilityWorkflowRemote}, []string{CapabilityWorkflowRemote}},
-		{"an older computer", CapabilityThreadToolsV2, CapabilityThreadToolsV2, Config{OmitRunMembersOnSight: true, OmitWorkflowRemote: true}.omittedCapabilities(),
-			[]string{CapabilityRunMembersOnSight, CapabilityWorkflowRemote}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			for _, browser := range []bool{false, true} {
-				for _, transfers := range []bool{false, true} {
-					for _, previews := range []bool{false, true} {
-						full := advertisedCapabilities(func() bool { return browser }, transfers, previews, tc.base, nil)
-						for _, name := range tc.dropped {
-							if !slices.Contains(full, name) {
-								t.Fatalf("an ordinary backend did not advertise %s", name)
-							}
-						}
-						want := slices.DeleteFunc(slices.Clone(full), func(name string) bool {
-							return slices.Contains(tc.dropped, name)
-						})
-						assertCapabilities(t, advertisedCapabilities(func() bool { return browser }, transfers, previews, tc.standIn, tc.omit), want)
-					}
+	omit := Config{OmitRunMembersOnSight: true}.omittedCapabilities()
+	for _, browser := range []bool{false, true} {
+		for _, transfers := range []bool{false, true} {
+			for _, previews := range []bool{false, true} {
+				full := advertisedCapabilities(func() bool { return browser }, transfers, previews, nil)
+				if !slices.Contains(full, CapabilityRunMembersOnSight) {
+					t.Fatalf("an ordinary backend did not advertise %s", CapabilityRunMembersOnSight)
 				}
+				want := slices.DeleteFunc(slices.Clone(full), func(name string) bool {
+					return name == CapabilityRunMembersOnSight
+				})
+				assertCapabilities(t, advertisedCapabilities(func() bool { return browser }, transfers, previews, omit), want)
 			}
-		})
+		}
 	}
 }
 

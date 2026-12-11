@@ -155,7 +155,7 @@ func TestSendMessage_MixedAttachmentTurnReachesTheWire(t *testing.T) {
 	thread, capturePath := newMixedTurnThread(t, app, "thread-mixed-send")
 	ids, fileLine := mixedTurnFixture(t, app, thread.ID)
 
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, mixedTurnMessage, SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, AttachmentIDs: ids}); err != nil {
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, mixedTurnMessage, SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: ids}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
 	envelopes := waitForCapturedUserEnvelopes(t, capturePath, 1)

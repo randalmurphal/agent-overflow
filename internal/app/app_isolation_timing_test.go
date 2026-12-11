@@ -61,20 +61,6 @@ func TestIsolationTimingReachesThreadPollAndTransferJobs(t *testing.T) {
 	}
 }
 
-// TestIsolationReachesTheOlderOwnerOpsPeer: a harness boot's older-peer
-// switch is what the owner operation door reads.
-func TestIsolationReachesTheOlderOwnerOpsPeer(t *testing.T) {
-	t.Parallel()
-	f := newRequestFixture(t)
-	if f.app.ownerOpsOmitted {
-		t.Fatal("an unconfigured app has owner ops omitted")
-	}
-	ConfigureIsolation(f.app, IsolationConfig{OmitOwnerOps: true})
-	if !f.app.ownerOpsOmitted {
-		t.Fatal("the older owner operations peer was not configured")
-	}
-}
-
 func TestThreadWakeRetryDelayScalesWithItsBase(t *testing.T) {
 	ladder := func(a *App) []time.Duration {
 		var out []time.Duration

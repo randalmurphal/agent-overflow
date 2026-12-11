@@ -21,11 +21,11 @@ import (
 func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 	remotetest.Require(t)
 	for _, tc := range []struct {
-		name, peer                  string
-		capability, refuse, success bool
+		name, peer                string
+		oldProto, refuse, success bool
 	}{
-		{"success", "peer", true, false, true}, {"rename during failure", "peer", true, false, true}, {"rename while finishing", "peer", true, false, true}, {"wrong identity", "other", true, false, false},
-		{"old peer", "peer", false, false, false}, {"refusal", "peer", true, true, false},
+		{"success", "peer", false, false, true}, {"rename during failure", "peer", false, false, true}, {"rename while finishing", "peer", false, false, true}, {"wrong identity", "other", false, false, false},
+		{"old peer", "peer", true, false, false}, {"refusal", "peer", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var calls atomic.Int32
@@ -46,11 +46,11 @@ func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 				}()
 				ctx, cancel := context.WithTimeout(r.Context(), time.Second)
 				defer cancel()
-				caps := []string{}
-				if tc.capability {
-					caps = append(caps, transport.CapabilityDeviceName)
+				proto := transport.ProtocolVersion
+				if tc.oldProto {
+					proto = transport.ProtocolVersion - 1
 				}
-				if wsjson.Write(ctx, conn, map[string]any{"type": "hello", "backendId": tc.peer, "protocolVersion": transport.ProtocolVersion, "capabilities": caps}) != nil {
+				if wsjson.Write(ctx, conn, map[string]any{"type": "hello", "backendId": tc.peer, "protocolVersion": proto}) != nil {
 					return
 				}
 				var frame transport.ClientFrame
@@ -145,7 +145,7 @@ func TestDeviceNameSyncChecksPeerAndPersistsOnlySuccess(t *testing.T) {
 			if got.Label != want || got.Nickname != "my override" || got.Credential != "credential" {
 				t.Fatalf("profile=%+v", got)
 			}
-			if !tc.capability || tc.peer != "peer" {
+			if tc.oldProto || tc.peer != "peer" {
 				if calls.Load() != 0 {
 					t.Fatal("mutated unverified peer")
 				}

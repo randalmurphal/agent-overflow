@@ -25,10 +25,8 @@ func seedExpiring(t *testing.T, dir string, p *peer, in time.Duration) {
 	p.mu.Lock()
 	p.credential, p.window = "credential-0", in
 	p.mu.Unlock()
-	legacy := false
 	seed(t, dir, deviceclient.Session{
-		RefreshRecovery: &legacy,
-		BackendID:       "peer", Endpoint: p.URL, SessionID: "session", Credential: "credential-0",
+		BackendID: "peer", Endpoint: p.URL, SessionID: "session", Credential: "credential-0",
 		ExpiresAtMs:   time.Now().Add(in).UnixMilli(),
 		RefreshSecret: "refresh-0", RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	})
@@ -122,10 +120,10 @@ func TestRemovingACarrierStopsItsRenewal(t *testing.T) {
 	}
 }
 
-// TestCloseJoinsRenewalsAndRefusesNewCarriers: Close is the shutdown join.
-// A rotation already sent runs to completion, because the far side may have
-// committed it, and Close returns only after it and the renewal loop have
-// ended. Nothing starts another renewal afterwards.
+// TestCloseJoinsRenewalsAndRefusesNewCarriers: Close cancels an in-flight
+// recoverable renewal (whose proposed successor is already saved on disk),
+// returns only after it and the renewal loop have ended, and refuses new
+// carriers afterwards.
 func TestCloseJoinsRenewalsAndRefusesNewCarriers(t *testing.T) {
 	remotetest.Require(t)
 	manager, dir := newManager(t)
@@ -151,18 +149,13 @@ func TestCloseJoinsRenewalsAndRefusesNewCarriers(t *testing.T) {
 	}()
 	select {
 	case <-closed:
-		t.Fatal("Close returned while a rotation was in flight")
-	case <-time.After(200 * time.Millisecond):
+	case <-time.After(10 * time.Second):
+		t.Fatal("Close did not cancel the in-flight recoverable renewal")
 	}
 	answer()
-	select {
-	case <-closed:
-	case <-time.After(10 * time.Second):
-		t.Fatal("Close did not return after the rotation was answered")
-	}
 	requireNoRenewals(t)
-	if session, err := deviceclient.LoadSession(dir, "peer"); err != nil || session.Credential != "credential-1" {
-		t.Fatalf("the rotation's successor was not saved: %+v, %v", session, err)
+	if session, err := deviceclient.LoadSession(dir, "peer"); err != nil || session.RefreshSecret != "refresh-0" || session.PendingNextSecret == "" {
+		t.Fatalf("the in-flight renewal's recovery state was not preserved: %+v, %v", session, err)
 	}
 	if _, err := manager.carrier(context.Background(), "peer"); !errors.Is(err, ErrClosed) {
 		t.Fatalf("carrier after Close = %v, want ErrClosed", err)

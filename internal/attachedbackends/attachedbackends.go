@@ -69,7 +69,6 @@ type Manager struct {
 
 	// changed is the one observer of set mutations (SetChanged).
 	changed     func(SetChange)
-	reached     atomic.Pointer[func(string)]
 	invalidated atomic.Pointer[func(string, error)]
 	// labelGetter reads this installation's current name; label is the static
 	// fallback for embedders. Platform describes this process, not a pairing.
@@ -250,11 +249,6 @@ func (m *Manager) wire(built *carrier, id string) {
 	built.peers.invalidated = func(err error) {
 		if notify := m.invalidated.Load(); notify != nil {
 			(*notify)(id, err)
-		}
-	}
-	built.onContact = func() {
-		if f := m.reached.Load(); f != nil {
-			(*f)(id)
 		}
 	}
 	built.id = id
@@ -671,7 +665,6 @@ type carrier struct {
 	nameSyncChanged func()
 	// onEnded is the manager's verdict path (endSession), fired once per
 	// carrier by ended below.
-	onContact     func()
 	onReachable   func()
 	onEnded       func()
 	nameErrorMu   sync.Mutex
@@ -820,9 +813,6 @@ func (c *carrier) leave(verdict error) {
 func (c *carrier) reached() {
 	c.lastReachedMs.Store(time.Now().UnixMilli())
 	c.markReachable()
-	if c.onContact != nil {
-		c.onContact()
-	}
 }
 
 // SetPeerInvalidationObserver receives carrier and launch changes outside the connection lock.
@@ -832,15 +822,6 @@ func (m *Manager) SetPeerInvalidationObserver(f func(string, error)) {
 		return
 	}
 	m.invalidated.Store(&f)
-}
-
-// SetContactObserver receives successful contact on any carrier.
-func (m *Manager) SetContactObserver(f func(string)) {
-	if f == nil {
-		m.reached.Store(nil)
-		return
-	}
-	m.reached.Store(&f)
 }
 
 // ended reports a typed verdict that this pairing is finished and hands it

@@ -12,7 +12,6 @@ import (
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/buildvariant"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/transport"
 	"agent-overflow/internal/workgroup"
 )
 
@@ -25,12 +24,10 @@ type ownerUpdates struct {
 }
 
 type ownerPeer struct {
-	origin  attachedbackends.PeerRead
-	cancel  context.CancelFunc
-	done    chan struct{}
-	reprobe chan struct{}
-	legacy  bool
-	ready   bool
+	origin attachedbackends.PeerRead
+	cancel context.CancelFunc
+	done   chan struct{}
+	ready  bool
 	// owed holds one entry per token the peer reported, until a reader's batch
 	// has applied it.
 	owed         map[string]ownerObligation
@@ -88,7 +85,7 @@ func (a *App) refreshOwnerPeers() error {
 		p := o.peers[id]
 		if p == nil {
 			ctx, cancel := context.WithCancel(a.lifeCtx())
-			p = &ownerPeer{cancel: cancel, done: make(chan struct{}), reprobe: make(chan struct{}, 1)}
+			p = &ownerPeer{cancel: cancel, done: make(chan struct{})}
 			o.peers[id] = p
 			if !o.workers.Go(func() {
 				defer close(p.done)
@@ -127,24 +124,16 @@ func (a *App) runOwnerPeer(ctx context.Context, id string, p *ownerPeer) {
 		}
 		a.ownerUpdates.mu.Lock()
 		p.ready = false
-		p.legacy = attachedbackends.Unsupported(err)
-		legacy := p.legacy
 		a.ownerUpdates.mu.Unlock()
 		if errors.Is(err, errOwnerCursorReset) {
 			continue
 		}
-		if legacy {
-			delay = threadRequestExpiryInterval
-		} else {
-			log.Printf("owner updates on %s: retrying after %s: %v", id, delay, err)
-		}
+		log.Printf("owner updates on %s: retrying after %s: %v", id, delay, err)
 		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
-		case <-p.reprobe:
-			timer.Stop()
 		case <-timer.C:
 		}
 		delay = min(2*delay, threadAgentPeerBackoffMax)
@@ -208,7 +197,7 @@ func (a *App) recoverOwnerPeer(ctx context.Context, id, launch string) error {
 	for key := (&OwnerPageKey{}); key != nil; {
 		var page OwnerRecoveryPage
 		call, cancel := context.WithTimeout(ctx, threadPollCallTimeout)
-		origin, err := a.backends.ReadThreadPeer(call, id, transport.CapabilityThreadToolsV2, "", "ThreadOwnerRecovery", &page, launch, *key)
+		origin, err := a.backends.ReadThreadPeer(call, id, "ThreadOwnerRecovery", &page, launch, *key)
 		cancel()
 		if err != nil {
 			return err

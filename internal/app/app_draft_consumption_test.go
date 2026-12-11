@@ -98,7 +98,7 @@ func TestComposerAdmissionConsumesOnlyCapturedDraft(t *testing.T) {
 				if err := app.SaveDraft(t.Context(), thread.ID, saved, nil, nil, nil); err != nil {
 					t.Fatal(err)
 				}
-				opts := SendMessageOptions{SendID: "draft-send", ReconcileBySendID: true, ConsumeDraft: &DraftSnapshot{Content: "raw composer"}}
+				opts := SendMessageOptions{SendID: "draft-send", ConsumeDraft: &DraftSnapshot{Content: "raw composer"}}
 				if path != "direct" {
 					holdFlushQueue(app)
 				}

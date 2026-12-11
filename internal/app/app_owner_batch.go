@@ -9,7 +9,6 @@ import (
 
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/transport"
 )
 
 // An owner batch applies request status and link state from one peer observation.
@@ -43,7 +42,7 @@ func (a *App) applyOwnerStatus(id string, answer ThreadPeerRequest, started time
 	if !answer.Known && row.State == store.ThreadRequestUnconfirmed {
 		return nil, nil
 	}
-	wakes, err := a.applyKnownPeerRow(row, answer, threadPeerHearing{at: started, v2: true})
+	wakes, err := a.applyKnownPeerRow(row, answer, threadPeerHearing{at: started, admissionMarked: true})
 	if err != nil || !answer.Known || !store.ThreadReceiptSettled(answer.State) {
 		return wakes, err
 	}
@@ -122,7 +121,7 @@ func (a *App) readOwnerBatch(ctx context.Context, id, launch string, keys []stri
 	}
 	var reply ThreadPeerPollReply
 	started := time.Now()
-	origin, err := a.backends.ReadThreadPeer(call, id, transport.CapabilityThreadToolsV2, "", "ThreadToolRequestStatus", &reply, poll)
+	origin, err := a.backends.ReadThreadPeer(call, id, "ThreadToolRequestStatus", &reply, poll)
 	if err != nil {
 		return err
 	}
@@ -199,5 +198,5 @@ func (a *App) ackOwnerEdits(ctx context.Context, id, launch string, acks []store
 	}
 	call, cancel := context.WithTimeout(ctx, threadPollCallTimeout)
 	defer cancel()
-	return a.backends.CallThreadPeerOn(call, id, transport.CapabilityThreadToolsV2, "ThreadToolRequestStatus", &ThreadPeerPollReply{}, ThreadPeerPoll{Launch: launch, StructuralAck: acks})
+	return a.backends.CallThreadPeer(call, id, "ThreadToolRequestStatus", &ThreadPeerPollReply{}, ThreadPeerPoll{Launch: launch, StructuralAck: acks})
 }

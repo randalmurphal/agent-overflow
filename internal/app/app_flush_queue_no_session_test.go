@@ -144,7 +144,7 @@ func TestLaterSendWaitsBehindAMessageQueuedWithNoSession(t *testing.T) {
 	unlock()
 
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "second, sent", SendMessageOptions{
-		SendID: "send-second", ReconcileBySendID: true, ConsumeDraft: &DraftSnapshot{},
+		SendID: "send-second", ConsumeDraft: &DraftSnapshot{},
 	}); err != nil {
 		t.Fatalf("SendMessageWithOptions: %v", err)
 	}

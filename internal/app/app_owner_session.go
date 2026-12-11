@@ -8,7 +8,6 @@ import (
 
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/store"
-	"agent-overflow/internal/transport"
 )
 
 // A session receives changes independently of its two readers. An observation
@@ -36,7 +35,7 @@ func (a *App) waitOwnerChanges(ctx context.Context, id string, cursor OwnerCurso
 		hook(call, cursor)
 	}
 	var changes OwnerChanges
-	origin, err := a.backends.ReadThreadPeer(call, id, transport.CapabilityThreadToolsV2, "", "ThreadOwnerChanges", &changes, cursor)
+	origin, err := a.backends.ReadThreadPeer(call, id, "ThreadOwnerChanges", &changes, cursor)
 	return changes, origin, err
 }
 
@@ -44,9 +43,7 @@ func (a *App) runOwnerSession(ctx context.Context, id string, p *ownerPeer) erro
 	read := a.ownerReads.start(ctx, id, nil)
 	first, origin, err := a.waitOwnerChanges(ctx, id, OwnerCursor{})
 	if err != nil {
-		if !attachedbackends.Unsupported(err) || p.launch != "" {
-			a.invalidateOwnerRead(read, err)
-		}
+		a.invalidateOwnerRead(read, err)
 		return err
 	}
 	if !first.Reset || first.Launch == "" {
@@ -63,7 +60,7 @@ func (a *App) runOwnerSession(ctx context.Context, id string, p *ownerPeer) erro
 		a.ownerUpdates.mu.Lock()
 		defer a.ownerUpdates.mu.Unlock()
 		p.origin = origin
-		p.ready, p.legacy, p.launch, p.disconnected = false, false, first.Launch, origin.Disconnected()
+		p.ready, p.launch, p.disconnected = false, first.Launch, origin.Disconnected()
 		if p.owed == nil {
 			p.owed = make(map[string]ownerObligation)
 		}

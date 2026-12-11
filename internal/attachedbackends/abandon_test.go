@@ -118,8 +118,7 @@ func TestAddUnpairedRefusesAComputerAlreadyPaired(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	manager, dir := newManager(t)
-	legacy := false
-	seed(t, dir, deviceclient.Session{RefreshRecovery: &legacy, BackendID: "peer", Endpoint: server.URL, SessionID: "working", Credential: "c"})
+	seed(t, dir, deviceclient.Session{BackendID: "peer", Endpoint: server.URL, SessionID: "working", Credential: "c"})
 	payload, err := json.Marshal(deviceclient.Link{Version: deviceclient.LinkVersion, Purpose: "own-device", BackendID: "peer", Endpoint: server.URL, Token: "one-time"})
 	if err != nil {
 		t.Fatal(err)

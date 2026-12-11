@@ -6659,14 +6659,6 @@ export class SendMessageOptions {
      */
     "sendId"?: string;
 
-    /**
-     * ReconcileBySendID declares that the caller finds its message's row by
-     * SendID, rather than predicting user:<turn>. Windows older than v0.0.15
-     * send SendID without it, so its presence alone cannot say this; a
-     * client send without it is refused (sendClientMessage).
-     */
-    "reconcileBySendId"?: boolean;
-
     /** Creates a new SendMessageOptions instance. */
     constructor($$source: Partial<SendMessageOptions> = {}) {
         if (!("attachmentIds" in $$source)) {
@@ -9130,10 +9122,10 @@ export class ThreadPeerRequest {
     "known": boolean;
 
     /**
-     * Admitting marks, in a status answer, a token with no receipt here that
-     * a spawn, send or ask handler is still running for, and so may still
-     * admit (peerAdmissions). A computer on thread-tools.v2 sends it; from
-     * one, an unknown token without it was never started there.
+     * Admitting marks, in a ThreadToolRequestStatus answer, a token with no
+     * receipt here that a spawn, send or ask handler is still running for,
+     * and so may still admit (peerAdmissions). In a status answer, an unknown
+     * token without Admitting was never started there.
      */
     "admitting"?: boolean;
     "kind"?: string;

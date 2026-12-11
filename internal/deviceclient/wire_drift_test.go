@@ -42,11 +42,9 @@ func TestWireConstantsMatchTheTransport(t *testing.T) {
 	for name, pair := range map[string][2]string{
 		"pair route":              {authPairPath, transport.AuthPairPath},
 		"recoverable token route": {authTokenRecoverPath, transport.AuthTokenRecoverPath},
-		"token route":             {authTokenPath, transport.AuthTokenPath},
 		"ticket route":            {authTicketPath, transport.AuthTicketPath},
 		"bootstrap route":         {bootstrapPath, transport.BootstrapPath},
 		"upgrade route":           {wsPath, transport.WSPath},
-		"refresh recovery header": {RefreshRecoveryHeader, transport.RefreshRecoveryHeader},
 		"session header":          {SessionCredentialHeader, transport.SessionCredentialHeader},
 		"device key header":       {DeviceKeyHeader, transport.DeviceKeyHeader},
 		"ticket parameter":        {WSTicketParam, transport.WSTicketParam},

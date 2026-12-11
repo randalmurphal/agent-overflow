@@ -35,7 +35,6 @@ func testSleepBudgetCheck() goFileCheck {
 		"internal/app/app_thread_tools_boot_sweep_test.go":          1,
 		"internal/app/app_thread_tools_reach_owned_test.go":         1,
 		"internal/app/app_thread_tools_read_mark_test.go":           3,
-		"internal/app/app_thread_transfer_legacy_test.go":           2,
 		"internal/app/app_thread_transfer_test.go":                  1,
 		"internal/app/app_update_restart_test.go":                   1,
 		"internal/app/app_updater_wsl_boot_test.go":                 1,

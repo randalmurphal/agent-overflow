@@ -35,6 +35,7 @@ func (m *Manager) SetLocalProtocolVersion(v int) {
 	m.mu.Unlock()
 	for _, c := range carriers {
 		c.client.ClearLastHealth()
+		c.peers.dropIdle()
 	}
 }
 

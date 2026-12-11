@@ -465,7 +465,7 @@ func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string
 	if backendID == "" {
 		return HealthInfo{}, errors.New("computer identity is unavailable")
 	}
-	status, _, body, err := healthProbe(ctx, stepRouteProbe, &http.Client{Transport: route.transport, CheckRedirect: noRedirect}, route.Endpoint)
+	status, body, err := healthProbe(ctx, stepRouteProbe, &http.Client{Transport: route.transport, CheckRedirect: noRedirect}, route.Endpoint)
 	if err != nil {
 		return HealthInfo{}, err
 	}
@@ -475,30 +475,28 @@ func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string
 	return healthIdentity(body, backendID)
 }
 
-// healthProbe is the one credential-free GET /healthz: TLS trust is verified
-// on the way and the bounded body comes back with the status and headers.
-// Route verification and the renewal-support check are both this probe, so
-// neither can send something the other would not. step names the caller's
-// purpose in a slow-step line.
-func healthProbe(ctx context.Context, step string, client *http.Client, endpoint string) (status int, _ http.Header, _ []byte, err error) {
+// healthProbe is the credential-free GET /healthz for route verification: TLS
+// trust is verified on the way and the bounded body comes back with the status.
+// step names the caller's purpose in a slow-step line.
+func healthProbe(ctx context.Context, step string, client *http.Client, endpoint string) (status int, _ []byte, err error) {
 	defer func(started time.Time) { logSlowHTTPStep(step, started, status, err) }(time.Now())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/healthz", nil)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	response, err := client.Do(logging.TraceHTTPRequest(req, "device-health"))
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	if len(body) > maxResponseBytes {
-		return 0, nil, nil, errors.New("computer health response is too large")
+		return 0, nil, errors.New("computer health response is too large")
 	}
-	return response.StatusCode, response.Header, body, nil
+	return response.StatusCode, body, nil
 }
 
 var (

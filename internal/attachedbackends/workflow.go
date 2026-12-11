@@ -7,7 +7,6 @@ import (
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/rpcclient"
-	"agent-overflow/internal/transport"
 )
 
 // workflowPeerMethods is the whole surface a workflow run reaches on a paired
@@ -20,10 +19,8 @@ var workflowPeerMethods = map[string]struct{}{
 	"WorkflowRemoteCollect": {}, "WorkflowRemoteObjects": {}, "WorkflowRemoteDownload": {},
 }
 
-// HoldWorkflowPeer runs use with calls that share one connection to a
-// computer advertising transport.CapabilityWorkflowRemote, as the chunks of
-// one object pack do. A computer without the capability is refused before
-// anything is sent (Unsupported).
+// HoldWorkflowPeer runs use with calls that share one connection to a paired
+// computer, as the chunks of one object pack do.
 //
 // There is no originating opt-in. The person who starts a run chose the
 // workflow, and its elements are the same work they would run here; what a
@@ -33,7 +30,7 @@ func (m *Manager) HoldWorkflowPeer(ctx context.Context, id string, use func(Peer
 	if !entityid.Valid(id) {
 		return rpcclient.NotSentError{Err: errorsx.Public("workflow_remote_invalid_computer", "The element names a computer that is not a computer ID.", nil)}
 	}
-	_, err := m.holdPeer(ctx, id, transport.CapabilityWorkflowRemote, "", nil, func(call PeerCall) error {
+	_, err := m.holdPeer(ctx, id, nil, func(call PeerCall) error {
 		return use(func(ctx context.Context, method string, result any, params ...any) error {
 			if _, ok := workflowPeerMethods[method]; !ok {
 				return rpcclient.NotSentError{Err: errors.New("this method is not available to remote workflow execution")}

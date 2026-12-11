@@ -29,7 +29,7 @@ func TestEmptySendRefusedBeforeDraftHistoryQueueOrRuntimeEffects(t *testing.T) {
 				if _, err := app.store.UpsertThreadDraft(store.ThreadDraft{ThreadID: thread.ID, Content: "keep my draft", Attachments: "[]", TerminalChips: "[]"}); err != nil {
 					t.Fatal(err)
 				}
-				opts := SendMessageOptions{RuntimeMode: "plan", SendID: "empty-attempt", AttachmentIDs: []string{"", " "}, ReconcileBySendID: true}
+				opts := SendMessageOptions{RuntimeMode: "plan", SendID: "empty-attempt", AttachmentIDs: []string{"", " "}}
 				var err error
 				switch entry {
 				case "send", "workflow":
@@ -69,7 +69,7 @@ func TestEmptyRetryReturnsAcceptedQueueReceiptAcrossSendMethods(t *testing.T) {
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatal(err)
 	}
-	opts := SendMessageOptions{SendID: "accepted", ReconcileBySendID: true}
+	opts := SendMessageOptions{SendID: "accepted"}
 	holdFlushQueue(app)
 	first, err := app.RegisterQueueItem(context.Background(), thread.ID, "accepted once", opts)
 	if err != nil {
@@ -172,7 +172,7 @@ func TestAttachmentOnlySendStillReachesProvider(t *testing.T) {
 	app := newMixedTurnApp(t)
 	thread, capture := newMixedTurnThread(t, app, "attachment-only-send")
 	ids, fileLine := mixedTurnFixture(t, app, thread.ID)
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "", SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, AttachmentIDs: ids}); err != nil {
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "", SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: ids}); err != nil {
 		t.Fatal(err)
 	}
 	blocks := waitForCapturedUserEnvelopes(t, capture, 1)[0]
