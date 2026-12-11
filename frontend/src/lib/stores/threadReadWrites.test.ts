@@ -16,6 +16,8 @@ import {
 } from './threads.svelte';
 import { noteThreadRowFrame } from './threadRowFrames';
 import { noteThread } from '../transport/entityIndex';
+import { getPinnedBackend } from '../transport/backends';
+import { methodNotFound } from '../../test/helpers/olderComputer';
 import { syncThreadRow } from './eventsThreadRows';
 import type { Thread } from '../types/models';
 
@@ -123,6 +125,20 @@ describe('threadReadWrites', () => {
     await read;
     expect(pendingLocalReadMarker('t-moved')).toEqual({ held: true, lastReadAt: 2_000 });
     release();
+  });
+
+  // A computer without MarkThreadReadShown answers method_not_found; its
+  // MarkThreadRead fallback goes to that same computer.
+  it('sends the older computer\'s fallback read to the computer that refused', async () => {
+    replaceAllThreads([mkThread('t-laptop', 100)]);
+    noteThread('t-laptop', 'laptop', 1);
+    const pins: (string | null)[] = [];
+    setBindingMock('MarkThreadReadShown', async () => { throw methodNotFound(); });
+    setBindingMock('MarkThreadRead', async () => { pins.push(getPinnedBackend()); return null; });
+
+    await markThreadRead('t-laptop', 1_234, 1_234);
+
+    expect(pins).toEqual(['laptop']);
   });
 
   it('swallows a failed read stamp and still releases the claim', async () => {

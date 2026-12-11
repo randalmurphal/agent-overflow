@@ -30,6 +30,7 @@ import { notifyStandingAgentEnded } from './standingAgentEnded';
 import { releaseThreadTerminalState } from './terminalStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
+import { threadOwner } from '../transport/threadOwner';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
 import { claimLocalReadMarker, forgetLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
 import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
@@ -408,11 +409,17 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * gets the promise and the rejection is logged here.
  */
 export function markThreadRead(id: string, lastReadAt: number, shownAt: number): Promise<void> {
+  // Pinned to the thread's owner as the route names it now, so a computer
+  // without MarkThreadReadShown gets its MarkThreadRead fallback, not
+  // whichever computer the route names when the refusal returns. An owner
+  // not known yet is left to the route.
+  const owner = threadOwner(id);
+  const send = () => (owner === undefined
+    ? MarkThreadReadShown(id, shownAt)
+    : withBackendTarget(owner, () => MarkThreadReadShown(id, shownAt)));
   // A marker of 0 is a never-tracked thread's baseline, which patches
   // nothing locally, so there is no local write for a claim to protect.
-  const write = lastReadAt > 0
-    ? withLocalReadMarker(id, lastReadAt, () => MarkThreadReadShown(id, shownAt))
-    : MarkThreadReadShown(id, shownAt);
+  const write = lastReadAt > 0 ? withLocalReadMarker(id, lastReadAt, send) : send();
   return write
     .catch((err) => {
       console.error('Failed to mark thread read:', err);
