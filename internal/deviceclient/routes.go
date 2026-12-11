@@ -451,6 +451,16 @@ func (c *Client) LastHealth() (HealthInfo, bool) {
 	return c.lastHealth, c.hasHealth
 }
 
+// ClearLastHealth discards any cached /healthz observation so a subsequent
+// probe against a booting peer cannot re-seat stale health from before a
+// restart.
+func (c *Client) ClearLastHealth() {
+	c.mu.Lock()
+	c.lastHealth = HealthInfo{}
+	c.hasHealth = false
+	c.mu.Unlock()
+}
+
 func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string) (HealthInfo, error) {
 	if backendID == "" {
 		return HealthInfo{}, errors.New("computer identity is unavailable")

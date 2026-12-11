@@ -3656,7 +3656,6 @@ export class WSClient {
       bootFailures: parseBootFailures(frame.bootFailures),
     };
     const nextMismatch = protocolMismatchFromHello(next);
-    const previousMismatch = this.protocolMismatch;
     this.protocolMismatch = nextMismatch;
 
     // Bootstrap can remain cached across healthy reconnects. Only the socket's
@@ -3694,16 +3693,6 @@ export class WSClient {
       const err = this.protocolMismatchError(nextMismatch);
       for (const call of this.pending.claimQueued((queued) => !this.rpcAllowedUnderMismatch(queued))) {
         call.reject(err);
-      }
-    } else if (previousMismatch !== null && this.readySocket() !== null) {
-      if (this.watch !== null) this.sendFrame(watchFrame(this.watch));
-      if (this.lease !== 'active') this.sendFrame({ type: 'lease', state: this.lease });
-      if (this.presence !== null) {
-        this.sendFrame({
-          type: 'presence',
-          focused: this.presence.focused,
-          threads: this.presence.threads,
-        });
       }
     }
     if (this.life.disposed || socket.life.disposed) return;
