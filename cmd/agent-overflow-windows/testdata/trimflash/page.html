@@ -1,0 +1,159 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Trim flash probe</title>
+<style>
+  /* Synthetic stand-in for the app shell: the layer types the real page
+     composites (a will-change scroll surface, CSS mask sprites, a running
+     sprite animation, a backdrop-filter toast, a composer whose height is
+     set by an appended style rule). */
+  html, body { margin: 0; height: 100%; background: #16161e; color: #d6d6e0;
+    font: 13px/1.45 "Segoe UI", system-ui, sans-serif; overflow: hidden; }
+  #shell { display: grid; grid-template-columns: 190px 1fr; height: 100%; }
+  #sidebar { background: #1c1c26; border-right: 1px solid #2a2a38; padding: 8px; overflow: hidden; }
+  .thread { padding: 6px 8px; border-radius: 6px; margin-bottom: 2px; color: #b8b8c8;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .thread.active { background: #2b2b3c; color: #fff; }
+  #main { display: flex; flex-direction: column; min-width: 0; height: 100%; }
+  #header { height: 38px; flex: none; border-bottom: 1px solid #2a2a38; display: flex;
+    align-items: center; padding: 0 12px; font-weight: 600; background: #181822; }
+  #timeline { flex: 1; overflow-y: auto; will-change: scroll-position; padding: 10px 16px;
+    padding-bottom: var(--composer-pad, 12px); }
+  .msg { margin: 0 0 10px; padding: 8px 10px; border-radius: 8px; background: #1e1e2a; }
+  .msg.user { background: #263046; margin-left: 15%; }
+  .msg .who { font-size: 11px; color: #8a8aa0; margin-bottom: 2px; }
+  #composer { flex: none; border-top: 1px solid #2a2a38; background: #191923; padding: 8px 12px; }
+  #agents { border: 1px solid #2a2a38; border-radius: 8px; margin-bottom: 8px; }
+  .agent { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; }
+  .agent .icon { width: 14px; height: 14px; background: #7aa2f7; flex: none;
+    -webkit-mask: var(--sprite) center / 100% 100% no-repeat; mask: var(--sprite) center / 100% 100% no-repeat; }
+  .agent .state { margin-left: auto; color: #8a8aa0; }
+  .agent.running .state { color: #9ece6a; }
+  #input-row { display: flex; align-items: flex-end; gap: 8px; }
+  #input { flex: 1; min-height: 36px; border-radius: 8px; background: #22222e; border: 1px solid #333344;
+    padding: 8px; color: #d6d6e0; }
+  #sprite { width: 16px; height: 16px; border-radius: 3px; background: #e0af68;
+    animation: spin 1.2s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  #toasts { position: fixed; right: 14px; bottom: 120px; display: flex; flex-direction: column; gap: 6px; z-index: 50; }
+  .toast { width: 260px; padding: 10px 12px; border-radius: 10px; background: rgba(40, 40, 56, 0.55);
+    border: 1px solid rgba(255,255,255,0.08); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px);
+    box-shadow: 0 6px 20px rgba(0,0,0,0.35); }
+  #planted { position: fixed; inset: 0; background: #ff00ff; z-index: 1000; }
+</style>
+</head>
+<body>
+<div id="shell">
+  <div id="sidebar"></div>
+  <div id="main">
+    <div id="header">Synthetic thread</div>
+    <div id="timeline"></div>
+    <div id="composer">
+      <div id="agents"></div>
+      <div id="input-row"><div id="input">Message</div><div id="sprite"></div></div>
+    </div>
+  </div>
+</div>
+<div id="toasts"></div>
+<script>
+(() => {
+  const words = 'the compositor frame layer surface present tile raster commit paint style layout timeline composer agent worker review build test branch window memory target update turn'.split(' ');
+  let seed = 7;
+  const rand = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x7fffffff; };
+  const sentence = (n) => Array.from({ length: n }, () => words[Math.floor(rand() * words.length)]).join(' ');
+
+  const sidebar = document.getElementById('sidebar');
+  for (let i = 1; i <= 14; i++) {
+    const d = document.createElement('div');
+    d.className = 'thread' + (i === 3 ? ' active' : '');
+    d.textContent = 'Thread ' + i + ' ' + sentence(3);
+    sidebar.appendChild(d);
+  }
+
+  const timeline = document.getElementById('timeline');
+  let turn = 0;
+  const addMessage = (user) => {
+    const m = document.createElement('div');
+    m.className = 'msg' + (user ? ' user' : '');
+    const who = document.createElement('div');
+    who.className = 'who';
+    who.textContent = user ? 'You' : 'Assistant, turn ' + (++turn);
+    const body = document.createElement('div');
+    body.textContent = sentence(user ? 12 : 40 + Math.floor(rand() * 30));
+    m.append(who, body);
+    timeline.appendChild(m);
+  };
+  for (let i = 0; i < 30; i++) addMessage(i % 3 === 0);
+  timeline.scrollTop = timeline.scrollHeight;
+
+  const sprites = [
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12" rx="3"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M8 1l7 14H1z"/></svg>',
+  ];
+  const agents = document.getElementById('agents');
+  const agentRows = [];
+  for (let i = 0; i < 4; i++) {
+    const row = document.createElement('div');
+    row.className = 'agent' + (i < 2 ? ' running' : '');
+    const icon = document.createElement('div');
+    icon.className = 'icon';
+    icon.style.setProperty('--sprite', 'url("data:image/svg+xml,' + encodeURIComponent(sprites[i % sprites.length]) + '")');
+    const name = document.createElement('span');
+    name.textContent = 'Worker ' + (i + 1) + ': ' + sentence(3);
+    const state = document.createElement('span');
+    state.className = 'state';
+    state.textContent = i < 2 ? 'running' : 'done';
+    row.append(icon, name, state);
+    agents.appendChild(row);
+    agentRows.push(row);
+  }
+
+  // Composer height rules are appended as new text nodes in one style
+  // element, the way the app adds a rule per never-seen height.
+  const heightStyle = document.createElement('style');
+  document.head.appendChild(heightStyle);
+  let height = 36;
+
+  const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
+  const toasts = document.getElementById('toasts');
+
+  // A turn completing: new timeline message, agent row change, composer
+  // height change, scroll to the end, and a blurred toast that leaves
+  // after 1.2 s.
+  window.__update = () => {
+    addMessage(false);
+    const row = agentRows[turn % agentRows.length];
+    const running = row.classList.toggle('running');
+    row.querySelector('.state').textContent = running ? 'running' : 'done';
+    height = height >= 84 ? 36 : height + 12;
+    heightStyle.appendChild(document.createTextNode('#input{min-height:' + height + 'px}'));
+    document.documentElement.style.setProperty('--composer-pad', (12 + (height % 24)) + 'px');
+    timeline.scrollTop = timeline.scrollHeight;
+    const t = document.createElement('div');
+    t.className = 'toast';
+    t.textContent = 'Turn ' + turn + ' finished: ' + sentence(6);
+    toasts.appendChild(t);
+    setTimeout(() => t.remove(), 1200);
+    return turn;
+  };
+
+  // Planted flash: a full-viewport magenta overlay that is present for
+  // exactly `frames` animation frames.
+  window.__plant = async (frames) => {
+    await raf();
+    const o = document.createElement('div');
+    o.id = 'planted';
+    document.body.appendChild(o);
+    for (let i = 0; i < frames; i++) await raf();
+    o.remove();
+    await raf();
+    return true;
+  };
+
+  window.__ready = true;
+})();
+</script>
+</body>
+</html>

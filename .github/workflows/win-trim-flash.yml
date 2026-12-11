@@ -1,0 +1,57 @@
+name: WebView2 memory target flash experiment
+
+# Experiment branch only: does WebView2's LOW memory usage target level, its
+# return to NORMAL, or suspend and resume produce a one-frame flash when the
+# page then updates? See cmd/agent-overflow-windows/trim_flash_windows_test.go.
+on:
+  push:
+    branches:
+      - investigate/win-trim-flash
+
+permissions:
+  contents: read
+
+concurrency:
+  group: win-trim-flash
+  cancel-in-progress: true
+
+jobs:
+  trim-flash:
+    name: WebView2 trim flash (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Compile the experiment
+        env:
+          CGO_ENABLED: "0"
+        run: go test -trimpath -tags noremote -c -o trimflash.test.exe ./cmd/agent-overflow-windows
+      - name: Run the detector unit test
+        working-directory: cmd/agent-overflow-windows
+        run: ../../trimflash.test.exe -test.run 'TestTrimFlashDetector' -test.v -test.count=1
+      - name: Run the experiment
+        working-directory: cmd/agent-overflow-windows
+        env:
+          AO_WIN_TRIM_FLASH: "1"
+          AO_WIN_TRIM_FLASH_OUT: ${{ runner.temp }}/trim-flash
+        run: ../../trimflash.test.exe -test.run 'TestNativeWebView2TrimFlash' -test.v -test.count=1 -test.timeout 40m
+      - name: Summary
+        if: always()
+        run: |
+          if [ -f "$RUNNER_TEMP/trim-flash/report.md" ]; then
+            cat "$RUNNER_TEMP/trim-flash/report.md" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: trim-flash-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/trim-flash
+          if-no-files-found: warn
+          retention-days: 14
