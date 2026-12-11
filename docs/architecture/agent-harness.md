@@ -328,7 +328,7 @@ Windows relay. Call methods **by name**
 
 A driver sends through `HarnessSend`, which sends as the page's default
 send does: the options `buildSendOptions` builds (a fresh `sendId`,
-`reconcileBySendId`, an empty `consumeDraft`), so a send to a working thread
+an empty `consumeDraft`), so a send to a working thread
 queues and the user row's id derives from the send id. Those options are
 `frontend/src/test/fixtures/pageDefaultSend.json`, which a frontend test holds
 to the builder and a Go test holds to the harness's. `HarnessApp.send`

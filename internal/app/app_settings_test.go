@@ -347,11 +347,11 @@ func TestUpdateSettings_DoesNotRefreshEditorCacheForUnrelatedPatch(t *testing.T)
 		t.Fatalf("test pre-condition: detection cache should be primed")
 	}
 
-	if _, err := app.UpdateSettings(context.Background(), map[string]any{"theme": "dark"}); err != nil {
-		t.Fatalf("UpdateSettings(theme): %v", err)
+	if _, err := app.UpdateSettings(context.Background(), map[string]any{"notificationsEnabled": false}); err != nil {
+		t.Fatalf("UpdateSettings(notificationsEnabled): %v", err)
 	}
 
 	if _, ok := editor.PeekDetectionCache(); !ok {
-		t.Fatalf("UpdateSettings(theme) wrongly invalidated the editor detection cache")
+		t.Fatalf("UpdateSettings(notificationsEnabled) wrongly invalidated the editor detection cache")
 	}
 }

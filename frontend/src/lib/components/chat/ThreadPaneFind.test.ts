@@ -1,6 +1,7 @@
 // The thread find host: it offers find only for an owner that serves the
 // find contract, re-reads the open find when the transcript's text changes,
 // and drops the hits and searches again across a same-thread reload.
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { render, waitFor } from '@testing-library/svelte';
 import { flushSync } from 'svelte';
@@ -20,7 +21,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 
 function hello(capabilities: string[]) {
   __setTransportHelloForTest({
-    protocolVersion: 1, capabilities, backendId: '', backendName: '',
+    protocolVersion: PROTOCOL_VERSION, capabilities, backendId: '', backendName: '',
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }

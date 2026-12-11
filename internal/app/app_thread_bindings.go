@@ -207,7 +207,6 @@ func (a *App) createThreadRow(ctx context.Context, opts CreateThreadOptions, rem
 func (a *App) createThreadRowCutting(
 	ctx context.Context, opts CreateThreadOptions, cut *threadapp.WorktreeCut, rememberDefaults bool,
 ) (store.Thread, threadapp.CutWorktree, error) {
-	settingsBucket, settingsClass := a.callerSettingsScreen(ctx)
 	thread, made, err := a.threadApplication().CreateWithWorktree(threadapp.CreateOptions{
 		ProjectID:                  opts.ProjectID,
 		GroupID:                    opts.GroupID,
@@ -230,8 +229,6 @@ func (a *App) createThreadRowCutting(
 		SpawnInstructions:          opts.spawnInstructions,
 		SpawnLevel:                 opts.spawnLevel,
 		CreatedByDevice:            creatingDevice(ctx),
-		SettingsBucket:             settingsBucket,
-		SettingsClass:              string(settingsClass),
 		// Judged on the RESOLVED mode, inside Create, where an omitted
 		// argument has already become whatever the seed profile says.
 		AuthorizeRuntimeMode: func(mode string) error {
@@ -394,9 +391,9 @@ func (a *App) RenameThread(id string, title string) error {
 // beats holding the RPC open.
 //
 // Broadcasts the stamped row so the other devices' sidebars stop showing the
-// pill too. Opening a thread whose marker already covers its newest turn
-// changes nothing and says nothing, which is what keeps every thread switch
-// off the wire.
+// pill too. A read whose marker already covers the thread's newest turn
+// changes nothing and says nothing, which keeps a settled thread's repeat
+// reads off the wire.
 //
 //ao:scope threads:operate
 //ao:route thread
@@ -406,6 +403,31 @@ func (a *App) MarkThreadRead(id string) error {
 		err = fmt.Errorf("mark thread read %s: %w", id, store.ErrThreadReadRefused)
 	}
 	return err
+}
+
+// MarkThreadReadShown is the read a pane makes while the person can see
+// the thread. shownAt is the newest completion, attention flag or error
+// time the pane held, all times this computer produced, and the stamp
+// never passes it (store.MarkThreadReadShown). When the write runs, news
+// timed after shownAt stays unread and a flag raised after it keeps its
+// notification. A computer without this method takes
+// MarkThreadRead instead (frontend/src/lib/stores/bindings.ts).
+//
+//ao:scope threads:operate
+func (a *App) MarkThreadReadShown(ctx context.Context, threadID string, shownAt int64) error {
+	ctx, cancel := context.WithTimeout(ctx, markThreadReadTimeout)
+	defer cancel()
+	row, changed, flagRead, err := a.threadApplication().MarkReadShown(ctx, threadID, shownAt)
+	if err != nil {
+		return err
+	}
+	if changed {
+		a.announceThreadIfChanged(triage.ThreadActionFull, row.ID, true)
+	}
+	if flagRead {
+		a.withdrawAttention(threadID)
+	}
+	return nil
 }
 
 // MarkThreadsRead is MarkThreadRead for every thread named, in one call: an

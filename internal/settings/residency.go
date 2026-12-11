@@ -29,7 +29,7 @@ import (
 // storage and nothing else has to be told.
 //
 // STORAGE FORMAT. One `ui_state` row per settings key, the key spelled
-// EXACTLY as the settings JSON key ("fontSize", "confirmDelete", …) and the
+// EXACTLY as the settings JSON key ("notifyDesktop", "soundVolume", …) and the
 // value the JSON encoding of the typed field. The store stays opaque: typed
 // validation happens in this package before the write, which is what §6's
 // "typed validation over the same store" means.
@@ -176,11 +176,6 @@ func (c Caller) Get() Settings {
 // returns the caller's own view of the result.
 func (c Caller) Update(patch map[string]any) (Settings, error) {
 	return c.svc.update(c.bucket, c.class, patch)
-}
-
-// AddRecentWorkspace pushes a workspace path onto this caller's recent list.
-func (c Caller) AddRecentWorkspace(path string) {
-	c.svc.addRecentWorkspace(c.bucket, c.class, path)
 }
 
 // getFor is Get plus the caller's class defaults and then its device overlay.

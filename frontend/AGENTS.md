@@ -66,7 +66,9 @@ through `stores/layoutMode.svelte.ts`.
   has, a read of a feature it lacks answers empty. A settings key it lacks is
   one its settings answer does not name (`computerHasSetting` in
   `stores/settings.svelte.ts`): nothing writes that key there, and a page for
-  it shows `SettingsOlderComputer` instead of its editors. Tests answer as
+  it shows `SettingsOlderComputer` instead of its editors. Device-tier
+  preference mirroring uses `SyncDeviceSettings`, which skips unknown or
+  invalid keys per computer instead of rejecting sibling keys. Tests answer as
   v0.0.19 with `test/helpers/olderComputer.ts`. Any other call it lacks, or
   whose arguments it cannot read, fails with a message that already says
   which computer refused, what the page knows about the two versions, and
@@ -88,9 +90,7 @@ mode. Every component must work in desktop and compact layouts.
 - Use the shared long-press context-menu bridge and shared menu primitives. Do
   not add component-specific long-press handlers.
 - Popovers and context menus stay anchored under compact: at the trigger, or
-  at the pressed point. There is no bottom-sheet mode. A picker opened while
-  its trigger is hidden (the toolbar roll-up) is given the visible button as
-  its anchor through the picker registry.
+  at the pressed point. There is no bottom-sheet mode.
 - Android Back dismisses surfaces through `native/lifecycle.ts`, which runs
   the ladder in `stores/stepBack.ts`. Only commands marked `dismissesSurface`
   may run from that path.
@@ -171,6 +171,16 @@ per-token root style writes. Theme architecture is documented in
   band in `scripts/eagerBudget.json` (`scripts/eagerBudget.ts`).
 - Key global CSS selectors on a class, id, element, or attribute. Avoid
   featureless selector compounds that broaden style invalidation.
+- Keep WebKit style and animation caches bounded: start Web Animations via
+  `utils/releaseAnimation.ts#animateAndRelease` (never direct `.animate()`,
+  `new Animation`, or `new KeyframeEffect`), apply same-document
+  `mask-image: url(#...)` via shared stylesheet classes (`utils/maskSprite.ts`
+  or the `@lucide/svelte` patch), avoid inline CSS custom properties (`--*`)
+  across `frontend/src/` (shrink-only; use static classes or bounded shared
+  stylesheets like `utils/composerHeightClass.ts`), and avoid `style:`
+  directives on hot pane, timeline, and virtualizer surfaces (use static
+  classes or a single `style="..."` attribute). `src/lib/architecture.test.ts`
+  enforces all four rules.
 - Random identifiers come from `utils/randomId.ts`; plain HTTP remote clients
   cannot rely on `crypto.randomUUID`.
 - Build sends with `utils/sendOptions.ts#buildSendOptions` so retries retain one

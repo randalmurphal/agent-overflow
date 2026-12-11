@@ -616,10 +616,37 @@ index f55f6d212a0815a1bf7022f5ca97c440e7e45d1c..325e65eae0f02d4f71a5dcddfbc4eaa1
  
  			prev = current;
 diff --git a/src/internal/client/dom/elements/transitions.js b/src/internal/client/dom/elements/transitions.js
-index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..bd1cb896a1dbc42bd0af2c64dc70f2290ab926ec 100644
+index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..b064699c5162817d79d7933c97e053edf3d09f37 100644
 --- a/src/internal/client/dom/elements/transitions.js
 +++ b/src/internal/client/dom/elements/transitions.js
-@@ -100,17 +100,27 @@ export function animation(element, get_fn, get_params) {
+@@ -65,6 +65,26 @@ function css_to_keyframe(css) {
+ /** @param {number} t */
+ const linear = (t) => t;
+ 
++// PATCH(agent-overflow waapi-webkit-release): WebKit retains a WebAnimation,
++// its KeyframeEffect, and any detached target element on DocumentTimeline after
++// cancel() unless effect, timeline, and event handlers are all cleared.
++/** @param {globalThis.Animation} anim */
++function release_animation(anim) {
++	// Clear handlers before cancel() so neither late finish (#13681) nor cancel
++	// fires, and no JSEventListener wrapper remains pinned on the WebAnimation.
++	anim.onfinish = null;
++	anim.oncancel = null;
++	anim.cancel();
++	// This prevents memory leaks in Chromium and WebKit
++	anim.effect = null;
++	try {
++		anim.timeline = null;
++	} catch {
++		// Engines whose Animation.prototype.timeline is getter-only (and
++		// test/polyfill stubs without a setter) throw TypeError in strict mode.
++	}
++}
++
+ /** @type {Effect | null} */
+ let animation_effect_override = null;
+ 
+@@ -100,17 +120,28 @@ export function animation(element, get_fn, get_params) {
  	var frozen_width = '';
  	/** Captured pre-absolute size, set by `capture_size`, consumed by `set_position`. */
  	var frozen_height = '';
@@ -641,6 +668,7 @@ index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..bd1cb896a1dbc42bd0af2c64dc70f229
 +		abort() {
  			animation?.abort();
 -
++			animation = undefined;
 +		},
 +		measure_to() {
  			to = this.element.getBoundingClientRect();
@@ -650,7 +678,7 @@ index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..bd1cb896a1dbc42bd0af2c64dc70f229
  			if (
  				from.left !== to.left ||
  				from.right !== to.right ||
-@@ -169,10 +179,19 @@ export function animation(element, get_fn, get_params) {
+@@ -169,10 +200,19 @@ export function animation(element, get_fn, get_params) {
  			style.width = frozen_width;
  			style.height = frozen_height;
  		},
@@ -672,6 +700,120 @@ index 49a14576bf1b0b263daeeef31a9a1977cfb9d772..bd1cb896a1dbc42bd0af2c64dc70f229
  
  			if (from.left !== to.left || from.top !== to.top) {
  				var style = /** @type {HTMLElement | SVGElement} */ (this.element).style;
+@@ -293,6 +333,7 @@ export function transition(flags, element, get_fn, get_params) {
+ 			}
+ 
+ 			element.inert = true;
++			var finished = false;
+ 
+ 			outro = animate(
+ 				element,
+@@ -303,14 +344,24 @@ export function transition(flags, element, get_fn, get_params) {
+ 					dispatch_event(element, 'outrostart');
+ 				},
+ 				() => {
++					finished = true;
+ 					dispatch_event(element, 'outroend');
+ 					fn?.();
+ 				}
+ 			);
++
++			// PATCH(agent-overflow waapi-webkit-release): when duration === 0 and
++			// delay === 0, animate() completes synchronously before `outro` is
++			// assigned, so neither on_finish nor transition.stop() saw it yet.
++			if (finished && !element.isConnected) {
++				outro.abort();
++				outro = current_options = undefined;
++			}
+ 		},
+ 		stop: () => {
+ 			intro?.abort();
+ 			outro?.abort();
++			intro = outro = current_options = undefined;
+ 		}
+ 	};
+ 
+@@ -389,7 +440,7 @@ function animate(element, options, counterpart, t2, on_begin, on_finish) {
+ 
+ 	const { delay = 0, duration = 0, css, tick, easing = linear } = options ?? {};
+ 
+-	/** @type {globalThis.Animation} */
++	/** @type {globalThis.Animation | undefined} */
+ 	var animation;
+ 
+ 	var get_t = () => 1 - t2;
+@@ -448,16 +499,14 @@ function animate(element, options, counterpart, t2, on_begin, on_finish) {
+ 		}
+ 
+ 		get_t = () => {
+-			var time = /** @type {number} */ (
+-				/** @type {globalThis.Animation} */ (animation).currentTime
+-			);
++			var time = /** @type {number} */ (animation?.currentTime ?? 0);
+ 
+ 			return t1 + delta * easing(time / d);
+ 		};
+ 
+ 		if (tick) {
+ 			loop(() => {
+-				if (animation.playState !== 'running') return false;
++				if (animation?.playState !== 'running') return false;
+ 
+ 				var t = get_t();
+ 				tick(t, 1 - t);
+@@ -499,11 +548,15 @@ function animate(element, options, counterpart, t2, on_begin, on_finish) {
+ 			//
+ 			// fill forwards to prevent the element from rendering without styles applied
+ 			// see https://github.com/sveltejs/svelte/issues/14732
+-			animation = element.animate(keyframes, { duration: delay, fill: 'forwards' });
++			// PATCH(agent-overflow waapi-webkit-release): release the dummy animation
++			// completely (effect, timeline, handlers) before start() overwrites `animation`.
++			var dummy = element.animate(keyframes, { duration: delay, fill: 'forwards' });
++			animation = dummy;
+ 
+-			animation.onfinish = () => {
++			dummy.onfinish = () => {
+ 				// remove dummy animation from the stack to prevent conflict with main animation
+-				animation.cancel();
++				release_animation(dummy);
++				if (animation === dummy) animation = undefined;
+ 				start();
+ 			};
+ 		});
+@@ -514,13 +567,9 @@ function animate(element, options, counterpart, t2, on_begin, on_finish) {
+ 			aborted = true;
+ 
+ 			if (animation) {
+-				animation.cancel();
+-				// This prevents memory leaks in Chromium
+-				animation.effect = null;
+-				// This prevents onfinish to be launched after cancel(),
+-				// which can happen in some rare cases
+-				// see https://github.com/sveltejs/svelte/issues/13681
+-				animation.onfinish = noop;
++				// PATCH(agent-overflow waapi-webkit-release)
++				release_animation(animation);
++				animation = undefined;
+ 			}
+ 		},
+ 		deactivate: () => {
+diff --git a/src/internal/client/dom/operations.js b/src/internal/client/dom/operations.js
+index 306e813eaabb28fbb60b2c7bd2567a7cfde299af..303b94771e8fb85be7b5b969065a02292ef45b37 100644
+--- a/src/internal/client/dom/operations.js
++++ b/src/internal/client/dom/operations.js
+@@ -758,7 +758,11 @@ export function set_css_text(element, value) {
+ 		current_renderer.setAttribute(element, 'style', value);
+ 		return;
+ 	}
+-	element.style.cssText = value;
++	// PATCH(agent-overflow set-style-attr): write the style attribute directly
++	// instead of `element.style.cssText`. Reading `element.style` allocates a
++	// per-element InlineCSSStyleProperties wrapper and forces MutableStyleProperties
++	// in WebKit, bypassing inlineStyleCache and MatchedDeclarationsCache.
++	element.setAttribute('style', value);
+ }
+ 
+ /**
 diff --git a/src/internal/client/dom/task.js b/src/internal/client/dom/task.js
 index 8c513614672b07a41e4626dc041f8d216345e014..ad67cdacb8c293d850486481936a84262ecadea5 100644
 --- a/src/internal/client/dom/task.js
@@ -1217,7 +1359,7 @@ index 2f6f3ae4a52c6f5c34df4e837467c48d31ec7ae1..492ba6b0ba0657479ac01dc5d3b01769
  	}
  }
 diff --git a/src/internal/client/reactivity/effects.js b/src/internal/client/reactivity/effects.js
-index 71902016ef034efa52a4266a47c1cedd337cb0ab..d61dace6194da48f62b8f4ba38fefd1c62c8eca8 100644
+index 71902016ef034efa52a4266a47c1cedd337cb0ab..1981e6ffa25cfdcb05d4658d53cc66b412010383 100644
 --- a/src/internal/client/reactivity/effects.js
 +++ b/src/internal/client/reactivity/effects.js
 @@ -45,7 +45,12 @@ import * as e from '../errors.js';
@@ -1479,11 +1621,16 @@ index 71902016ef034efa52a4266a47c1cedd337cb0ab..d61dace6194da48f62b8f4ba38fefd1c
  		remove_reactions(effect);
  
  		var transitions = effect.nodes && effect.nodes.t;
-@@ -554,7 +715,26 @@ export function destroy_effect(effect, remove_dom = true) {
+@@ -554,7 +715,31 @@ export function destroy_effect(effect, remove_dom = true) {
  			}
  		}
  
 -		execute_effect_teardown(effect);
++		// PATCH(agent-overflow waapi-webkit-release): abort any in-flight FLIP
++		// animation when its branch effect is destroyed so a detached element
++		// cannot stay pinned on DocumentTimeline if onfinish never fires.
++		effect.nodes?.a?.abort();
++
 +		try {
 +			execute_effect_teardown(effect);
 +		} catch (error) {

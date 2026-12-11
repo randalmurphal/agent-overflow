@@ -35,25 +35,10 @@ const (
 	// variable in a WSL shell on the other side of two WSLENV hops.
 	HarnessRealBrowser = "AO_HARNESS_REAL_BROWSER"
 
-	// HarnessOldPeer makes an isolated boot leave every thread-tools
-	// generation out of its hello frame, so a paired computer calling it sees the
-	// thread_unsupported refusal a build older than the agent thread
-	// tools produces. Test isolation only: honored solely by a harness
-	// boot, ignored by every other one, and the only way an end-to-end
-	// test can stand up a destination that does not have the surface.
-	HarnessOldPeer = "AO_HARNESS_OLD_THREAD_TOOLS_PEER"
-
 	// HarnessOlderComputer makes an isolated boot answer as a computer on
-	// v0.0.19: an App method added since answers method_not_found,
-	// ArchiveThread and DeleteThread answer a success with null,
-	// agent_owner_op is an unknown thread tools write call, so a paired
-	// computer archiving or deleting a spawner whose worker is here names
-	// this one as running an older version, its hello advertises
-	// thread-tools.v1 without thread-tools.v2 and without
-	// activity-runs.members-on-sight.v1, and it groups agent messages
-	// and notifications by the absorbed rule whatever a request asks. Test isolation only:
-	// honored solely by a harness boot, and the only way an end-to-end test
-	// can stand up such a computer.
+	// v0.0.19: an App method added since answers method_not_found and
+	// ArchiveThread and DeleteThread answer a success with null. Test
+	// isolation only: honored solely by a harness boot.
 	HarnessOlderComputer = "AO_HARNESS_OLDER_COMPUTER"
 
 	// HarnessHoldStartup holds a harness boot before App.Start until the
@@ -71,6 +56,13 @@ const (
 	// a duration that is not positive, or one the timer's destination
 	// cannot hold exactly (internal/boot/harness.go harnessTimers).
 	HarnessTiming = "AO_HARNESS_TIMING"
+
+	// HarnessProtocolVersion overrides the wire protocol version a harness
+	// boot advertises in /healthz and hello frames and expects from paired
+	// peers (positive integer). Test isolation only: honored solely by a
+	// harness boot so end-to-end tests can exercise protocol mismatch in
+	// both directions.
+	HarnessProtocolVersion = "AO_HARNESS_PROTOCOL_VERSION"
 
 	// ShellOriginExtra names one additional page origin the transport
 	// admits as the shell's, so an end-to-end test can serve the bundle

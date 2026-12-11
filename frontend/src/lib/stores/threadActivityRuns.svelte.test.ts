@@ -9,7 +9,6 @@ import type { PaneScrollController } from './threadPaneShared';
 import { installDiagnosticsCapture } from '../../test/helpers/diagnostics';
 import { makeItem } from '../../test/helpers/chat';
 import { pass, registry, rows } from '../../test/helpers/activityRuns';
-import { MEMBERS_ON_SIGHT_RULE } from '../utils/activityRunSpans';
 
 describe('collapse state', () => {
   it('collapses historical runs by default until explicitly expanded', () => {
@@ -30,7 +29,6 @@ describe('collapse state', () => {
   it('an explicit override survives toggling openLive in either direction', () => {
     let openLive = true;
     const runs = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => openLive,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -69,7 +67,6 @@ describe('always-collapsed mode (openLive: false)', () => {
   it('clears stale openedLive holds and inner position when switching to always-collapsed mid-session', () => {
     let openLive = true;
     const runs = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => openLive,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -115,7 +112,6 @@ describe('always-collapsed mode (openLive: false)', () => {
     let openLive = true;
     const item = makeItem({ id: 'tool', threadId: 'thread-1', kind: 'tool_call' });
     const runs = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => openLive,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -452,7 +448,6 @@ describe('mount window', () => {
   it('tracks the setting until the user pulls in another chunk', () => {
     let windowRows = 30;
     const runs = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => true,
       windowRows: () => windowRows,
       windowVerified: () => true,
@@ -547,7 +542,6 @@ describe('mount window', () => {
   it('an anchored window keeps tracking the size setting', () => {
     let windowRows = 30;
     const runs = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => true,
       windowRows: () => windowRows,
       windowVerified: () => true,
@@ -1105,7 +1099,6 @@ describe('viewport hold ownership', () => {
       },
     };
     const runs = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => overrides.openLive ?? true,
       windowRows: () => 30,
       windowVerified: () => true,

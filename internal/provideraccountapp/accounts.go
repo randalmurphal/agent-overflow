@@ -289,9 +289,11 @@ type AutoSwitchPool struct {
 
 // AutoSwitchPool reads the provider's selection and pool from saved
 // metadata. It reads no credential and makes no request, so the send path
-// can call it.
+// can call it. A single-account provider lists its one account as selected
+// and never in the pool: it can wait out a usage limit but never switch.
 func (m *Manager) AutoSwitchPool(providerName string) AutoSwitchPool {
-	if m.store == nil || !SupportsMultipleAccounts(providerName) {
+	multi := SupportsMultipleAccounts(providerName)
+	if m.store == nil || (!multi && !IsSingleAccountProvider(providerName)) {
 		return AutoSwitchPool{}
 	}
 	m.mu.RLock()
@@ -308,7 +310,7 @@ func (m *Manager) AutoSwitchPool(providerName string) AutoSwitchPool {
 			Label: describeProviderAccount(provideraccounts.Account{
 				ID: account.ID, Email: account.Email, DisplayName: account.DisplayName,
 			}),
-			InPool: account.AutoSwitch,
+			InPool: multi && account.AutoSwitch,
 			// Zero is unknown and never expired.
 			LoginExpired: account.RefreshTokenExpiresAt > 0 && account.RefreshTokenExpiresAt <= now,
 		}

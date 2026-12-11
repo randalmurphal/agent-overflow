@@ -71,10 +71,10 @@ func forkLevelParityResults(t *testing.T) map[string]string {
 	for _, th := range threads {
 		items, err := s.ListItems(th)
 		record(th+"/ListItems", items, err)
-		page, err := s.ListThreadSliceAround(ctx, th, "", 100, testRunWindowRows, TimelineSelection{}, MembersOnSight)
+		page, err := s.ListThreadSliceAround(ctx, th, "", 100, testRunWindowRows, TimelineSelection{})
 		record(th+"/window", page.Items, err)
 		for _, root := range []string{"imp-launch-0", "loc-launch-2"} {
-			page, err := s.ListThreadSliceAround(ctx, th, "", 100, testRunWindowRows, TimelineSelection{ScopeRootID: root}, MembersOnSight)
+			page, err := s.ListThreadSliceAround(ctx, th, "", 100, testRunWindowRows, TimelineSelection{ScopeRootID: root})
 			record(th+"/agent scope "+root, page.Items, err)
 		}
 		hits, err := s.SearchThreadItems(ctx, th, "answer", TimelineSelection{}, 50, nil)

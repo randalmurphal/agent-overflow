@@ -23,7 +23,7 @@ function fixture() {
   const fetcher = createActivityRunMemberFetch({
     threadId: () => 'thread', records: () => records,
     shape: () => ({ inlinePreviews: true, runWindowRows: 30, maxBytes: 10000 }),
-    mountMembers: vi.fn(() => []), reloadWindow, reportFailure, onStubApplied, answerApplies: () => true,
+    mountMembers: vi.fn(() => []), reloadWindow, reportFailure, onStubApplied,
   });
   return { records, record, stub, fetcher, reloadWindow, onStubApplied, reportFailure };
 }
@@ -222,7 +222,7 @@ it('keeps a requested member page when concurrent metadata describes the same lo
   foldPageStub(f.records, { ...f.stub }, null);
   result.resolve({ items: [], stub: f.stub });
   await pending;
-  expect(f.onStubApplied).toHaveBeenCalledExactlyOnceWith(f.stub, expect.any(String));
+  expect(f.onStubApplied).toHaveBeenCalledExactlyOnceWith(f.stub);
   f.fetcher.dispose();
 });
 
@@ -291,7 +291,7 @@ it.each([
   f.fetcher.scheduleRefresh();
   await vi.advanceTimersByTimeAsync(5000);
   expect(rpc).toHaveBeenCalledOnce();
-  expect(f.onStubApplied).toHaveBeenCalledExactlyOnceWith(answer, expect.any(String));
+  expect(f.onStubApplied).toHaveBeenCalledExactlyOnceWith(answer);
   expect(f.record.refusedThrough).toBeNull();
   expect(f.reloadWindow).toHaveBeenCalledTimes(reloads);
   expect(f.reportFailure.mock.calls.map(call => [call[0], call[2]]))
@@ -331,5 +331,31 @@ it('mounts nothing for a navigation that ended while the members loaded', async 
   answer.resolve({ items: [{ id: 'm', threadId: 'thread' }], stub: f.stub });
   expect(await held).toEqual([]);
   expect(f.onStubApplied).not.toHaveBeenCalled();
+  f.fetcher.dispose();
+});
+
+it('stops refreshing a run whose span stays stale after a window reload', async () => {
+  const f = fixture();
+  const rpc = vi.fn(async () => { throw stale(); });
+  setBindingMock('ListActivityRunMembers', rpc);
+  f.record.dirty = true;
+  f.fetcher.scheduleRefresh();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(f.reloadWindow).toHaveBeenCalledOnce();
+  expect(rpc).toHaveBeenCalledTimes(1);
+
+  // Reload resolved without changing the span; the next stale refusal
+  // marks the span unreconciled and stops further refreshes.
+  f.fetcher.scheduleRefresh();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(f.reloadWindow).toHaveBeenCalledOnce();
+  expect(rpc).toHaveBeenCalledTimes(2);
+  expect(f.reportFailure.mock.calls.filter(call => call[2] === false))
+    .toEqual([['Activity history could not be reconciled with this computer', expect.anything(), false]]);
+
+  // Further refresh schedules do not issue another RPC while unreconciled.
+  f.fetcher.scheduleRefresh();
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect(rpc).toHaveBeenCalledTimes(2);
   f.fetcher.dispose();
 });

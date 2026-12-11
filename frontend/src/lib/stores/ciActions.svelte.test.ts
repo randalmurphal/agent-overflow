@@ -6,6 +6,7 @@
 // log view following a retried job (ciSubject.svelte.ts#findCIJobRetry),
 // and one pending action shared by every subject showing its run.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SvelteMap } from 'svelte/reactivity';
 import { tick } from 'svelte';
@@ -68,7 +69,7 @@ async function attached(first: CIPipeline = FAILED) {
 }
 
 function hello(launchId: string): void {
-  __setTransportHelloForTest({ protocolVersion: 1, capabilities: [], launchId } as never);
+  __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: [], launchId } as never);
 }
 
 beforeEach(() => {

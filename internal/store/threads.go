@@ -97,10 +97,7 @@ var threadRowColumns = `id, COALESCE(project_id, ''),
          AND EXISTS (` + proposedPlanItemSQL() + `)
     ),
     ` + newestTurnStateSQL() + `,
-    (
-      threads.newest_turn_error_at IS NOT NULL
-      AND (threads.last_read_at IS NULL OR threads.last_read_at < threads.newest_turn_error_at)
-    ),
+    threads.newest_turn_error_at,
     NOT EXISTS (SELECT 1 FROM timeline_items WHERE timeline_items.thread_id = threads.id),
     (SELECT COALESCE(MAX(ownership_epoch),0) FROM thread_transfers
       WHERE thread_id = threads.id AND direction = 'incoming' AND phase = 'complete'),
@@ -245,12 +242,19 @@ func validAutoCompactPercent(percent int) bool {
 	return percent >= 0 && percent <= 90
 }
 
+// errorUnread is whether the thread's newest turn error (its
+// newest_turn_error_at) is after its read marker, which lights the Failed
+// pill for an error with no turn of its own.
+func errorUnread(errorAt, lastReadAt sql.NullInt64) bool {
+	return errorAt.Valid && (!lastReadAt.Valid || lastReadAt.Int64 < errorAt.Int64)
+}
+
 func scanThread(scanner interface{ Scan(...any) error }) (Thread, error) {
 	var t Thread
-	var archived, fastMode, hasActionableProposedPlan, hasFailedTurn, isDraft, askCopy int
+	var archived, fastMode, hasActionableProposedPlan, isDraft, askCopy int
 	var newestTurn newestTurnState
 	var agentRecord sql.NullString
-	var latestTurnCompletedAt, lastReadAt, pinnedAt, pinGroup, agentSupersededAt, attentionAt sql.NullInt64
+	var latestTurnCompletedAt, lastReadAt, pinnedAt, pinGroup, agentSupersededAt, attentionAt, newestErrorAt sql.NullInt64
 	var attentionKind, attentionReason string
 	var ticketLink sql.NullString
 	if err := scanner.Scan(
@@ -265,7 +269,7 @@ func scanThread(scanner interface{ Scan(...any) error }) (Thread, error) {
 		&t.GroupID, &t.Placement,
 		&t.WorktreeSetupState, &t.ImportSource,
 		&t.CreatedByDevice, &t.Origin.Branch, &t.Origin.HeadCommit,
-		&hasActionableProposedPlan, &newestTurn, &hasFailedTurn, &isDraft, &t.OwnershipEpoch,
+		&hasActionableProposedPlan, &newestTurn, &newestErrorAt, &isDraft, &t.OwnershipEpoch,
 		&agentRecord, &t.PastAgentID, &agentSupersededAt, &t.HelperOfAgentID, &t.NextOfAgentID, &t.SpawnedByThreadID, &t.SpawnedByComputerID,
 		&attentionKind, &attentionReason, &attentionAt,
 		&t.SpawnInstructions, &t.SpawnLevel, &askCopy, &ticketLink,
@@ -278,7 +282,11 @@ func scanThread(scanner interface{ Scan(...any) error }) (Thread, error) {
 	t.HasActionableProposedPlan = hasActionableProposedPlan != 0
 	t.HasIncompleteTurn = newestTurn == newestTurnInterruptedUnread
 	t.HasOpenTurn = newestTurn == newestTurnOpen
-	t.HasFailedTurn = newestTurn == newestTurnErrorUnread || hasFailedTurn != 0
+	t.HasFailedTurn = newestTurn == newestTurnErrorUnread || errorUnread(newestErrorAt, lastReadAt)
+	if newestErrorAt.Valid {
+		v := newestErrorAt.Int64
+		t.NewestTurnErrorAt = &v
+	}
 	t.IsDraft = isDraft != 0
 	if latestTurnCompletedAt.Valid {
 		v := latestTurnCompletedAt.Int64
@@ -329,10 +337,10 @@ func scanThread(scanner interface{ Scan(...any) error }) (Thread, error) {
 func scanThreads(rows *sql.Rows, initialCap int, scanErrPrefix string) ([]Thread, error) {
 	var threads []Thread
 	var t Thread
-	var archived, fastMode, hasActionableProposedPlan, hasFailedTurn, isDraft, askCopy int
+	var archived, fastMode, hasActionableProposedPlan, isDraft, askCopy int
 	var newestTurn newestTurnState
 	var agentRecord, ticketLink sql.NullString
-	var latestTurnCompletedAt, lastReadAt, pinnedAt, pinGroup, agentSupersededAt, attentionAt sql.NullInt64
+	var latestTurnCompletedAt, lastReadAt, pinnedAt, pinGroup, agentSupersededAt, attentionAt, newestErrorAt sql.NullInt64
 	var attentionKind, attentionReason string
 	targets := []any{
 		&t.ID, &t.ProjectID, &t.ProjectPath, &t.Title, &t.Provider, &t.Model,
@@ -346,18 +354,18 @@ func scanThreads(rows *sql.Rows, initialCap int, scanErrPrefix string) ([]Thread
 		&t.GroupID, &t.Placement,
 		&t.WorktreeSetupState, &t.ImportSource,
 		&t.CreatedByDevice, &t.Origin.Branch, &t.Origin.HeadCommit,
-		&hasActionableProposedPlan, &newestTurn, &hasFailedTurn, &isDraft, &t.OwnershipEpoch,
+		&hasActionableProposedPlan, &newestTurn, &newestErrorAt, &isDraft, &t.OwnershipEpoch,
 		&agentRecord, &t.PastAgentID, &agentSupersededAt, &t.HelperOfAgentID, &t.NextOfAgentID, &t.SpawnedByThreadID, &t.SpawnedByComputerID,
 		&attentionKind, &attentionReason, &attentionAt,
 		&t.SpawnInstructions, &t.SpawnLevel, &askCopy, &ticketLink,
 	}
 	for rows.Next() {
 		t = Thread{}
-		archived, fastMode, hasActionableProposedPlan, hasFailedTurn, isDraft, askCopy = 0, 0, 0, 0, 0, 0
+		archived, fastMode, hasActionableProposedPlan, isDraft, askCopy = 0, 0, 0, 0, 0
 		newestTurn = 0
 		agentRecord, ticketLink = sql.NullString{}, sql.NullString{}
-		latestTurnCompletedAt, lastReadAt, pinnedAt, pinGroup, agentSupersededAt, attentionAt =
-			sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}
+		latestTurnCompletedAt, lastReadAt, pinnedAt, pinGroup, agentSupersededAt, attentionAt, newestErrorAt =
+			sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}, sql.NullInt64{}
 		attentionKind, attentionReason = "", ""
 		if err := rows.Scan(targets...); err != nil {
 			return nil, fmt.Errorf("%s: %w", scanErrPrefix, err)
@@ -368,7 +376,11 @@ func scanThreads(rows *sql.Rows, initialCap int, scanErrPrefix string) ([]Thread
 		t.HasActionableProposedPlan = hasActionableProposedPlan != 0
 		t.HasIncompleteTurn = newestTurn == newestTurnInterruptedUnread
 		t.HasOpenTurn = newestTurn == newestTurnOpen
-		t.HasFailedTurn = newestTurn == newestTurnErrorUnread || hasFailedTurn != 0
+		t.HasFailedTurn = newestTurn == newestTurnErrorUnread || errorUnread(newestErrorAt, lastReadAt)
+		if newestErrorAt.Valid {
+			v := newestErrorAt.Int64
+			t.NewestTurnErrorAt = &v
+		}
 		t.IsDraft = isDraft != 0
 		if latestTurnCompletedAt.Valid {
 			v := latestTurnCompletedAt.Int64
@@ -1145,8 +1157,8 @@ func (s *Store) MarkThreadActivity(threadID string, at int64) error {
 }
 
 // threadReadTargetColumns are the four timestamps a read stamp clamps to,
-// over a `threads` row: the newest completed turn, an interrupted newest
-// turn's start, the newest turn error that lights the Failed pill, and the
+// over a `threads` row: the newest completed turn, the newest turn's start
+// while it is still open (no completion yet), the newest turn error that lights the Failed pill, and the
 // attention flag its agent raised. The error stamp is the column
 // hasFailedTurn compares and the flag shows while the marker is before its
 // time, so a pill and the read that clears it cannot disagree.
@@ -1179,17 +1191,30 @@ const MarkThreadsReadLimit = 500
 
 // markThreadsReadSQL stamps every named thread that is still owed a read,
 // in one statement, and returns the ids it stamped. ?1 is the JSON array of
-// ids, ?2 the current unix-ms. Each stamp is the later of now and the
-// thread's newest read target (threadReadTargetColumns): provider
-// timestamps can run ahead of the wall clock, and a stamp short of the
-// target would leave the pill on. A thread is owed a read unless its marker
-// already covers that target, or, with no target, covers now. Only a thread
+// ids, ?2 the current unix-ms, ?3 the newest read-target time the client's
+// pane held, or NULL for a read a person asked for.
+//
+// With ?3 NULL each stamp is the later of now and the thread's newest read
+// target (threadReadTargetColumns): provider timestamps can run ahead of
+// the wall clock, and a stamp short of the target would leave the pill on.
+// A thread is owed a read unless its marker already covers that target,
+// or, with no target, covers now.
+//
+// With ?3 set the stamp is the earlier of ?3 and the target: it never
+// passes the newest time the pane held, nor the target this computer
+// holds, so news timed after ?3 stays unread when the write runs. A thread is owed it while its marker
+// is below it, or is NULL ("never tracked", which reads as read): a NULL
+// marker with no target at all gets now as its baseline, so the first news
+// after it reads as unread. Only a thread
 // this computer may change is stamped: not a holder, not mid fork
 // preparation, and not refused by its transfer state
 // (threadTransferReadableExpr), the same rows CheckThreadExecutionAccess
 // passes but for the provider session's native transfer, which governs
 // execution, not read state.
-var markThreadsReadSQL = `UPDATE threads SET last_read_at = MAX(?2, marks.target)
+var markThreadsReadSQL = `UPDATE threads SET last_read_at = CASE
+       WHEN ?3 IS NULL THEN MAX(?2, marks.target)
+       WHEN marks.target < 0 THEN ?2
+       ELSE MIN(?3, marks.target) END
   FROM (WITH targets(id, marker, completed, started, errored, flagged) AS (
           SELECT id, last_read_at,` + threadReadTargetColumns + `
             FROM threads
@@ -1198,14 +1223,20 @@ var markThreadsReadSQL = `UPDATE threads SET last_read_at = MAX(?2, marks.target
         SELECT id, marker, MAX(COALESCE(completed, -1), COALESCE(started, -1), COALESCE(errored, -1), COALESCE(flagged, -1)) AS target
           FROM targets) AS marks
  WHERE threads.id = marks.id
-   AND (marks.marker IS NULL OR (marks.target >= 0 AND marks.marker < marks.target) OR (marks.target < 0 AND marks.marker < ?2))
+   AND CASE
+       WHEN ?3 IS NULL THEN marks.marker IS NULL OR (marks.target >= 0 AND marks.marker < marks.target) OR (marks.target < 0 AND marks.marker < ?2)
+       WHEN marks.target < 0 THEN marks.marker IS NULL
+       ELSE marks.marker IS NULL OR marks.marker < MIN(?3, marks.target) END
 RETURNING id`
 
 // pendingFlagsSQL lists the ids of ?1 whose attention flag is pending
-// (attentionPending): the flags a stamp of them covers.
+// (attentionPending) and that a stamp of them covers: every pending flag
+// for a read a person asked for (?2 NULL), and for a read carrying the
+// newest time a pane held, a flag raised no later than that time.
 var pendingFlagsSQL = `SELECT id FROM threads
  WHERE id IN (SELECT value FROM json_each(?1))
    AND attention_at IS NOT NULL AND (last_read_at IS NULL OR attention_at > last_read_at)
+   AND (?2 IS NULL OR attention_at <= ?2)
  ORDER BY id`
 
 // threadReadMutableSQL is markThreadsReadSQL's predicate for a `threads`
@@ -1225,10 +1256,10 @@ var markThreadsReadRefusedSQL = `SELECT value FROM json_each(?1)
 var threadRowsByJSONIDsSQL = `SELECT ` + threadColumns + ` FROM threads WHERE id IN (SELECT value FROM json_each(?1)) ORDER BY id`
 
 // MarkThreadReadNow stamps last_read_at with the current unix-ms, clamped to
-// the latest sidebar read target (markThreadsReadSQL). Completed turns key
-// off completed_at; an interrupted newest turn keys off started_at so
-// opening it clears the durable Interrupted pill just like opening a
-// completed thread clears Completed.
+// the latest sidebar read target (markThreadsReadSQL). Completed turns,
+// interrupted ones included, key off completed_at, which is the time the
+// durable Interrupted pill compares (newestTurnStateSQL); only a newest turn
+// that is still open keys off its started_at.
 //
 // Does NOT bump updated_at: read-state is UI bookkeeping, not a thread
 // mutation, and bumping would thrash the sidebar ordering.
@@ -1247,7 +1278,24 @@ var threadRowsByJSONIDsSQL = `SELECT ` + threadColumns + ` FROM threads WHERE id
 // broadcasts nothing. A thread that is gone, or that this computer may not
 // change, is ErrThreadReadRefused.
 func (s *Store) MarkThreadReadNow(ctx context.Context, id string) (row Thread, changed, flagRead bool, err error) {
-	rows, flagsRead, refused, err := s.MarkThreadsReadNow(ctx, []string{id})
+	return s.markThreadRead(ctx, id, nil)
+}
+
+// MarkThreadReadShown is the read a pane makes while the person can see
+// the thread. shownAt is the newest completion, flag or error time the
+// pane held, all times this computer produced. The stamp never passes
+// shownAt, nor the target this computer holds when the write runs, so news
+// timed after shownAt stays unread and only a flag raised no later than
+// shownAt is read (markThreadsReadSQL). It answers as MarkThreadReadNow does.
+func (s *Store) MarkThreadReadShown(ctx context.Context, id string, shownAt int64) (row Thread, changed, flagRead bool, err error) {
+	if shownAt < 0 {
+		return Thread{}, false, false, fmt.Errorf("store: mark thread read %s: shown target %d is negative", id, shownAt)
+	}
+	return s.markThreadRead(ctx, id, &shownAt)
+}
+
+func (s *Store) markThreadRead(ctx context.Context, id string, shownAt *int64) (row Thread, changed, flagRead bool, err error) {
+	rows, flagsRead, refused, err := s.markThreadsRead(ctx, []string{id}, shownAt)
 	if err != nil {
 		return Thread{}, false, false, err
 	}
@@ -1270,6 +1318,16 @@ func (s *Store) MarkThreadReadNow(ctx context.Context, id string) (row Thread, c
 // that is gone or that this computer may not change. A thread whose marker
 // was already current is in none of them.
 func (s *Store) MarkThreadsReadNow(ctx context.Context, ids []string) (changed []Thread, flagsRead, refused []string, err error) {
+	return s.markThreadsRead(ctx, ids, nil)
+}
+
+// markThreadsRead is MarkThreadsReadNow, or with shownAt set the stamp of
+// MarkThreadReadShown, in the same four statements.
+func (s *Store) markThreadsRead(ctx context.Context, ids []string, shownAt *int64) (changed []Thread, flagsRead, refused []string, err error) {
+	var shown any
+	if shownAt != nil {
+		shown = *shownAt
+	}
 	ids = slices.Compact(slices.Sorted(slices.Values(ids)))
 	if len(ids) > MarkThreadsReadLimit {
 		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: at most %d in one call", len(ids), MarkThreadsReadLimit)
@@ -1286,11 +1344,11 @@ func (s *Store) MarkThreadsReadNow(ctx context.Context, ids []string) (changed [
 		return nil, nil, nil, fmt.Errorf("store: begin mark %d threads read: %w", len(ids), err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	flagged, err := queryStringsTx(tx, pendingFlagsSQL, string(encoded))
+	flagged, err := queryStringsTx(tx, pendingFlagsSQL, string(encoded), shown)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: list pending flags: %w", len(ids), err)
 	}
-	stamped, err := queryStringsTx(tx, markThreadsReadSQL, string(encoded), nowMillis())
+	stamped, err := queryStringsTx(tx, markThreadsReadSQL, string(encoded), nowMillis(), shown)
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("store: mark %d threads read: %w", len(ids), err)
 	}

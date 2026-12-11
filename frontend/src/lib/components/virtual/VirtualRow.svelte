@@ -64,9 +64,8 @@
   {@attach registerRow}
   {@attach trackRowIndex}
   data-virtual-row
-  style="contain: layout style; position: absolute; width: 100%; left: 0px;"
-  style:top="{offset}px"
-  style:visibility={measured ? undefined : 'hidden'}
+  class="ao-virtual-row"
+  style={measured ? `top:${offset}px` : `top:${offset}px;visibility:hidden`}
 >
   {@render children(item, index)}
 </div>

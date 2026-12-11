@@ -21,6 +21,8 @@ import (
 	"agent-overflow/internal/testutil/waitfor"
 	"agent-overflow/internal/textgen"
 	"agent-overflow/internal/threadtitle"
+	"agent-overflow/internal/trackerapp"
+	"agent-overflow/internal/transport"
 	"agent-overflow/internal/triage"
 )
 
@@ -660,7 +662,7 @@ func TestGeneratedThreadTitle_CodexPathHappy(t *testing.T) {
 	}
 	got, err := app.generateThreadTitlePrompt(
 		thread,
-		threadtitle.BuildPrompt("Fix title generation for Codex threads.", []store.Attachment{record}),
+		threadtitle.BuildPrompt("Fix title generation for Codex threads.", []store.Attachment{record}, threadtitle.Ticket{}),
 		[]string{imagePath},
 	)
 	if err != nil {
@@ -710,7 +712,7 @@ func TestGeneratedThreadTitle_RoutesToClaudeWhenConfigured(t *testing.T) {
 	}
 
 	claudeReportsModels(app)
-	got, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix title generation.", nil), nil)
+	got, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix title generation.", nil, threadtitle.Ticket{}), nil)
 	if err != nil {
 		t.Fatalf("generateThreadTitlePrompt() error = %v", err)
 	}
@@ -765,7 +767,7 @@ func TestGeneratedThreadTitle_Layer2PrimaryFailsAlternateSucceeds(t *testing.T) 
 	}
 
 	claudeReportsModels(app)
-	got, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix title gen.", nil), nil)
+	got, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("Fix title gen.", nil, threadtitle.Ticket{}), nil)
 	if err != nil {
 		t.Fatalf("generateThreadTitlePrompt: %v", err)
 	}
@@ -806,7 +808,7 @@ func TestGeneratedThreadTitle_Layer2BothFailReturnsPrimaryError(t *testing.T) {
 		return textgen.CLIResult{Stderr: stderr, ExitCode: 1}, nil
 	}
 
-	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil), nil)
+	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil, threadtitle.Ticket{}), nil)
 	if err == nil {
 		t.Fatal("expected error when both providers fail")
 	}
@@ -839,7 +841,7 @@ func TestGeneratedThreadTitle_Layer2AlternateMissingNoRetry(t *testing.T) {
 		return textgen.CLIResult{Stderr: "codex boom", ExitCode: 1}, nil
 	}
 
-	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil), nil)
+	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil, threadtitle.Ticket{}), nil)
 	if err == nil {
 		t.Fatal("expected error")
 	}
@@ -867,7 +869,7 @@ func TestGeneratedThreadTitle_Layer2ContextCanceledNoRetry(t *testing.T) {
 		return textgen.CLIResult{}, context.Canceled
 	}
 
-	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil), nil)
+	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil, threadtitle.Ticket{}), nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
@@ -906,11 +908,88 @@ func TestGeneratedThreadTitle_Layer1SubstitutesThenLayer2NoAlternate(t *testing.
 	}
 
 	claudeReportsModels(app)
-	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil), nil)
+	_, err := app.generateThreadTitlePrompt(thread, threadtitle.BuildPrompt("anything", nil, threadtitle.Ticket{}), nil)
 	if err == nil {
 		t.Fatal("expected error from claude failing")
 	}
 	if calls != 1 {
 		t.Fatalf("executor called %d times, want 1 (Layer 1 substituted to Claude, Layer 2 alternate Codex unavailable)", calls)
+	}
+}
+
+func TestThreadTitleWiresTrackersEnabledAndLinkedTicket(t *testing.T) {
+	t.Parallel()
+	f := newTrackerBoardFixture(t)
+	ctx, _ := newTestConnection(t, transport.ConnPrincipal{})
+	f.subscribe(t, ctx)
+	f.boardEvent(t, "for the first read", func(e trackerapp.BoardEvent) bool { return slices.Contains(e.Changed, "10101") })
+
+	thread := testThread("thread-title-ticket-link")
+	thread.ProjectID = f.project
+	thread.Title = threadtitle.Default
+	thread.Provider = string(provider.Claude)
+	if err := f.a.store.CreateThread(thread); err != nil {
+		t.Fatalf("CreateThread() error = %v", err)
+	}
+	linked, err := f.a.SetThreadTicket(ctx, thread.ID, ThreadTicketRef{
+		Kind:    store.TrackerKindJira,
+		Site:    "https://example.atlassian.net",
+		IssueID: "10101",
+	})
+	if err != nil {
+		t.Fatalf("SetThreadTicket() error = %v", err)
+	}
+	if linked.TicketLink == nil || linked.TicketLink.Key == "" || linked.TicketLink.Title == "" {
+		t.Fatalf("linked.TicketLink = %+v, want key and title", linked.TicketLink)
+	}
+	if _, err := f.a.store.UpsertItem(store.Item{
+		ID:       "user:0",
+		ThreadID: thread.ID,
+		Kind:     "user_text",
+		Role:     "user",
+		Summary:  "implement this",
+		Status:   "completed",
+	}, nil); err != nil {
+		t.Fatalf("UpsertItem() error = %v", err)
+	}
+
+	prompts := make(chan string, 2)
+	f.a.threadTitleGenerator = func(_ store.Thread, prompt string, _ []string) (string, error) {
+		prompts <- prompt
+		return threadtitle.Default, nil
+	}
+	t.Cleanup(func() { f.a.threadTitleApplication().Close() })
+	events := captureThreadTitleEvents(t, f.a)
+
+	wantBlock := "\n\nLinked ticket:\nKey: " + linked.TicketLink.Key + "\nTitle: " + linked.TicketLink.Title + "\n\n"
+	waitCompletions := func(want int) {
+		t.Helper()
+		waitfor.Until(t, strconv.Itoa(want)+" title completions", func() bool {
+			return events.completionCountFor(thread.ID) >= want
+		})
+	}
+
+	// Trackers off: Regenerate reads the linked thread from SQLite and must omit the ticket link.
+	if _, err := f.a.settings.Update(map[string]any{"issueTrackersEnabled": false}); err != nil {
+		t.Fatalf("disable issueTrackersEnabled: %v", err)
+	}
+	if err := f.a.RegenerateThreadTitle(thread.ID); err != nil {
+		t.Fatalf("RegenerateThreadTitle() error = %v", err)
+	}
+	waitCompletions(1)
+	if prompt := <-prompts; strings.Contains(prompt, "Linked ticket:") {
+		t.Fatalf("Regenerate prompt leaked linked ticket while trackers off:\n%s", prompt)
+	}
+
+	// Trackers on: Regenerate includes the hydrated linked ticket's key and title.
+	if _, err := f.a.settings.Update(map[string]any{"issueTrackersEnabled": true}); err != nil {
+		t.Fatalf("enable issueTrackersEnabled: %v", err)
+	}
+	if err := f.a.RegenerateThreadTitle(thread.ID); err != nil {
+		t.Fatalf("RegenerateThreadTitle() error = %v", err)
+	}
+	waitCompletions(2)
+	if prompt := <-prompts; !strings.Contains(prompt, wantBlock) {
+		t.Fatalf("Regenerate prompt missing linked ticket while trackers on:\n%s", prompt)
 	}
 }

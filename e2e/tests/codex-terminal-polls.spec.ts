@@ -1,6 +1,7 @@
 // Empty terminal polls preserve process state without history rows. Late runtime
 // events cannot split a Codex answer; live activity expansion survives batching.
 import { test, expect } from './fixtures.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 import { advance, seedAgentThread, startMock, waitForGate } from './agent-visibility-helpers.js';
 
 const ANSWER = 'One complete answer continues through the late activity.';
@@ -20,7 +21,7 @@ interface Row { id: string; kind: string; summary: string; status: string; itemI
 
 for (const interrupted of [false, true]) {
   test(`${interrupted ? 'interrupted' : 'normal'} polls leave the working chip and answer intact`, async ({ harness, page }) => {
-    await harness.rpc('UpdateSettings', { spinnerVerbsEnabled: true, spinnerCustomVerbs: ['Vibing'], spinnerBuiltinVerbsDisabled: true });
+    await setClientPreferences(harness, { spinnerVerbsEnabled: true, spinnerCustomVerbs: ['Vibing'], spinnerBuiltinVerbsDisabled: true });
     const answerSteps = [
       emit([event('item/agentMessage/delta', { itemId: 'answer', delta: PREFIX })]), gate('answer-started'),
       emit([poll(interrupted ? 'turn-1' : '${TURN_ID}'), poll(interrupted ? 'turn-1' : '${TURN_ID}'),

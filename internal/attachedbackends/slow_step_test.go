@@ -62,7 +62,7 @@ func (p *stalledPeer) route(w http.ResponseWriter, r *http.Request) {
 	defer func() { _ = conn.CloseNow() }()
 	ctx := context.Background()
 	time.Sleep(p.hello)
-	if wsjson.Write(ctx, conn, map[string]any{"type": "hello", "backendId": p.id, "protocolVersion": transport.ProtocolVersion, "capabilities": []string{owndevices.Capability}}) != nil {
+	if wsjson.Write(ctx, conn, map[string]any{"type": "hello", "backendId": p.id, "protocolVersion": transport.ProtocolVersion}) != nil {
 		return
 	}
 	for {

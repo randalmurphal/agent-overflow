@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 
+	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/settings"
 	"agent-overflow/internal/threadmode"
 	"agent-overflow/internal/transport"
@@ -167,22 +169,18 @@ func (a *App) requireAutonomyForThread(ctx context.Context, threadID, selected s
 //     machine itself — the listeners it binds, the binaries it spawns, the
 //     authorities it hands a provider session.
 //
-// An UNCLASSIFIED key is host tier and false from settings.TierForKey, and is
-// treated as host here for the same fail-closed reason that answer exists: a
-// key nobody assigned a tier to is not one to write from a phone.
+// An unknown key is refused with ErrCodeUnknownSetting for every caller
+// (host-present and remote alike) before tier evaluation, after session
+// liveness is checked. That keeps unknown keys fail-closed without
+// misclassifying them as host-tier step-up prompts or silently dropping them
+// on host-present writes.
 //
 // The METHOD's own //ao:scope floor is `session` — any live session — so a
 // device-tier-only patch reaches this function on session presence alone and
-// the three rules above are the whole answer. That floor is what makes the
-// first rule true rather than aspirational: while the floor was
-// settings:write, a view-only device could not reach this function to set its
-// own font size.
+// the three rules above are the whole answer.
 func (a *App) requireSettingsTier(ctx context.Context, patch map[string]any) error {
 	granted, refusal, hasSession := a.callerGrants(ctx)
-	if !hasSession {
-		return nil
-	}
-	if refusal != "" {
+	if hasSession && refusal != "" {
 		return transport.AuthRefused(refusal)
 	}
 
@@ -194,6 +192,19 @@ func (a *App) requireSettingsTier(ctx context.Context, patch map[string]any) err
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+
+	for _, key := range keys {
+		if _, ok := settings.TierForKey(key); !ok {
+			return errorsx.Public(
+				transport.ErrCodeUnknownSetting,
+				fmt.Sprintf("unknown setting %q", key),
+				nil,
+			)
+		}
+	}
+	if !hasSession {
+		return nil
+	}
 
 	for _, key := range keys {
 		tier, _ := settings.TierForKey(key)

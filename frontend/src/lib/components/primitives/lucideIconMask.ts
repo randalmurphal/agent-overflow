@@ -5,18 +5,18 @@ export type LucideIconComponent = Component<LucideProps>;
 
 export interface ResolvedLucideMask {
   readonly nameClass: string;
-  readonly maskRef: string;
+  readonly maskClass: string;
   readonly maskId: string;
 }
 
-/** Build the inline box + same-document mask-sprite style for a square icon span. */
-export function maskIconStyle(size: number, maskRef: string): string {
-  return `width:${size}px;height:${size}px;-webkit-mask-image:${maskRef};mask-image:${maskRef}`;
+/** Build the inline box size style for a square icon span. */
+export function maskIconStyle(size: number): string {
+  return `width:${size}px;height:${size}px`;
 }
 
 // Per-(IconComponent, strokeWidth) cache of resolved same-document mask sprite
 // metadata. Probing each distinct lucide icon component once extracts the
-// `url(#ao-lucide-N)` reference and `lucide-<name>` class registered by the
+// `ao-lucide-N` mask class and `lucide-<name>` class registered by the
 // @lucide/svelte mask-icon patch so mounted <Icon> and hot-path icon call sites
 // render a single lightweight <span> directly (1 Svelte component instead of 3,
 // zero dynamic $.component() anchors, zero $.rest_props / $.spread_props).
@@ -30,9 +30,15 @@ export function resolveLucideMask(
   let byStroke = resolvedCache.get(IconComponent);
   const cached = byStroke?.get(strokeWidth);
   if (cached !== undefined) {
-    // Re-probe if the sprite root was removed from document.body (e.g. a test
-    // cleared body) so @lucide/svelte's ensureSpriteRoot() reattaches the mask.
-    if (cached === null || document.getElementById(cached.maskId) !== null) {
+    // Re-probe if the sprite root or its stylesheet was removed (e.g. a test
+    // cleared body/head) so @lucide/svelte reattaches both.
+    if (
+      cached === null
+      || (
+        document.getElementById(cached.maskId) !== null
+        && document.querySelector('style[data-mask-sprite-styles="lucide"]') !== null
+      )
+    ) {
       return cached;
     }
   }
@@ -51,20 +57,20 @@ export function resolveLucideMask(
         && host.childElementCount === 1
         && span.classList.contains('lucide-icon')
       ) {
-        const style = span.getAttribute('style') ?? '';
-        const match = /mask-image:\s*url\(\s*["']?(#(ao-lucide-\d+))["']?\s*\)/.exec(style);
-        if (match) {
-          let nameClass = '';
-          for (const cls of span.classList) {
-            if (cls.startsWith('lucide-') && cls !== 'lucide-icon') {
-              nameClass = cls;
-              break;
-            }
+        let maskClass = '';
+        let nameClass = '';
+        for (const cls of span.classList) {
+          if (cls.startsWith('ao-lucide-')) {
+            maskClass = cls;
+          } else if (cls.startsWith('lucide-') && cls !== 'lucide-icon') {
+            nameClass = cls;
           }
+        }
+        if (maskClass) {
           result = {
             nameClass,
-            maskRef: `url(${match[1]})`,
-            maskId: match[2],
+            maskClass,
+            maskId: maskClass,
           };
         }
       }

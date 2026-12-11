@@ -20,7 +20,7 @@
   import {
     ForkThreadFromMessage,
   } from '../../stores/bindings';
-  import { markThreadRead, prependThreadReply, updateThreadReadState } from '../../stores/threads.svelte';
+  import { persistThreadRead, prependThreadReply, updateThreadReadState } from '../../stores/threads.svelte';
   import { threadRowFrameMark } from '../../stores/threadRowFrames';
   import { getFocusedThreadPaneId, openThreadInPane } from '../../stores/panes.svelte';
   import { revealProject } from '../../stores/sidebarEntryContinuity.svelte';
@@ -48,6 +48,7 @@
   } from '../../utils/uiRenderTrace';
   import { summarizePaneForTrace } from '../../stores/uiTraceFile';
   import { createLifetime } from '../../utils/lifetime';
+  import { composerHeightClass } from '../../utils/composerHeightClass';
 
   interface Props {
     pane: ThreadPane;
@@ -154,29 +155,32 @@
             delta: next - composerHeight,
           });
         }
-        // Publish the layout-affecting CSS variable synchronously, in
-        // the same RO phase as the composer growth, so the user never
-        // sees a frame where padding has grown but scrollTop still
-        // targets the old bottom.
+        // Publish the layout-affecting `--composer-height` class synchronously,
+        // in the same RO phase as the composer growth, so the user never sees
+        // a frame where padding has grown but scrollTop still targets the old
+        // bottom.
         //
-        // The naive synchronous path (writing only `composerHeight =
-        // next`, then notifying the controller) reads stale
-        // `scrollEl.scrollHeight` because Svelte's reactive flush happens
-        // in a microtask AFTER this RO callback. The fix: write the CSS
-        // variable DIRECTLY on chatColumn, bypassing Svelte's microtask
-        // boundary for the layout-relevant change. When the controller
-        // reads scrollHeight, the browser forces layout, applies the new
-        // `--composer-height`, recomputes scrollEl's padding-bottom, and
-        // returns the post-grow scrollHeight before the next paint.
+        // The naive synchronous path (writing only `composerHeight = next`,
+        // then notifying the controller) reads stale `scrollEl.scrollHeight`
+        // because Svelte's reactive flush happens in a microtask AFTER this RO
+        // callback. Swapping the shared `ao-ch-N` class directly on chatColumn
+        // (via composerHeightClass, keeping `--composer-height` off inline
+        // styles) bypasses Svelte's microtask boundary for the layout-relevant
+        // change: when the controller reads scrollHeight, the browser forces
+        // layout, applies the new `--composer-height`, recomputes scrollEl's
+        // padding-bottom, and returns the post-grow scrollHeight before the
+        // next paint.
         //
-        // composerHeight is still written as Svelte state for the
-        // template's style binding; Svelte's microtask flush writes
-        // the same CSS variable value again (idempotent). Reading
-        // composerHeight before the assignment captures the previous
-        // value for the trace.
+        // composerHeight is still written as Svelte state for the template's
+        // class binding; Svelte's microtask flush resolves the same class name
+        // again (idempotent). Reading composerHeight before the assignment
+        // captures the previous class to remove.
+        const prevClass = composerHeightClass(composerHeight);
+        const nextClass = composerHeightClass(next);
         composerHeight = next;
         if (chatColumn) {
-          chatColumn.style.setProperty('--composer-height', `${next}px`);
+          chatColumn.classList.remove(prevClass);
+          chatColumn.classList.add(nextClass);
         }
         // The observation is escape-aware (bails on escapedFromLockState /
         // pauseDepth>0 / !isAtBottomState) so a user who scrolled up between
@@ -192,18 +196,6 @@
   }
   let lastHydratedThreadId: string | null = null;
   let lastReadMarker: string | null = null;
-  let lastReadPersistStartedAt = 0;
-  let readPersistInFlight = false;
-  let queuedReadThreadId: string | null = null;
-  // The read stamp travels with its thread id through the debounce: the
-  // store claims the marker at that value while the RPC is in flight, so
-  // a queued persist that lost its value would claim the wrong one.
-  let queuedReadAt = 0;
-  // Owns the queued read-persist timer; disposed in onDestroy.
-  const readPersistLife = createLifetime();
-  let queuedReadTimer: (() => void) | null = null;
-
-  const READ_PERSIST_DEBOUNCE_MS = 100;
 
   $effect(() => {
     const current = pane.threadId;
@@ -211,59 +203,6 @@
     lastHydratedThreadId = current;
     void draft.setThread(current);
   });
-
-  function startPersistThreadRead(threadId: string, readAt: number): void {
-    lastReadPersistStartedAt = Date.now();
-    readPersistInFlight = true;
-    // markThreadRead, not the raw RPC: the store holds a claim on this
-    // thread's read marker for as long as the write is in flight, which
-    // is what stops a thread:updated row that another client's
-    // mark-unread produced from winning against a stamp the backend has
-    // not been told about yet.
-    void markThreadRead(threadId, readAt)
-      .finally(() => {
-        readPersistInFlight = false;
-        if (queuedReadThreadId && queuedReadTimer === null) {
-          schedulePersistThreadRead(queuedReadThreadId, queuedReadAt);
-        }
-      });
-  }
-
-  function flushQueuedThreadRead(): void {
-    queuedReadTimer = null;
-    if (readPersistInFlight) return;
-    const threadId = queuedReadThreadId;
-    const readAt = queuedReadAt;
-    queuedReadThreadId = null;
-    if (threadId) {
-      startPersistThreadRead(threadId, readAt);
-    }
-  }
-
-  function schedulePersistThreadRead(threadId: string, readAt: number): void {
-    // MarkThreadRead rides `threads:operate` — the read stamp is a write
-    // on the thread row. Reading a thread is the most ordinary thing a
-    // view-only device does, so a session without that grant would issue
-    // one refused RPC per thread open and per settling turn. The local
-    // read state below still updates; only the durable stamp is skipped.
-    if (threadScopeGrant('threads:operate', pane.threadId, pane.thread?.projectId) !== 'granted') return;
-    const elapsed = Date.now() - lastReadPersistStartedAt;
-    const canPersistNow =
-      !readPersistInFlight
-      && queuedReadTimer === null
-      && queuedReadThreadId === null
-      && elapsed >= READ_PERSIST_DEBOUNCE_MS;
-    if (canPersistNow) {
-      startPersistThreadRead(threadId, readAt);
-      return;
-    }
-
-    queuedReadThreadId = threadId;
-    queuedReadAt = readAt;
-    queuedReadTimer?.();
-    const delay = Math.max(READ_PERSIST_DEBOUNCE_MS - elapsed, 0);
-    queuedReadTimer = readPersistLife.timeout(flushQueuedThreadRead, delay);
-  }
 
   // Keep the active thread stamped as read — both on switch and as turns
   // settle. Without this, the active thread would light up its own
@@ -301,14 +240,15 @@
       thread.attention?.at ?? '',
       thread.hasIncompleteTurn ? 'interrupted' : '',
       thread.hasFailedTurn ? 'failed' : '',
+      thread.newestTurnErrorAt ?? '',
       pane.latestSettledTurn?.turnId ?? '',
       pane.latestSettledTurn?.completedAt ?? '',
     ].join(':');
     if (marker === lastReadMarker) return;
     lastReadMarker = marker;
-    // Interrupted and Failed are unseen read-state with no completion
-    // of their own to read up to (an orphan error has no turn at all),
-    // so they force a stamp at now.
+    // Interrupted and Failed are unseen read-state the local marker may
+    // already pass (an error the row has no time for), so they always
+    // clear locally and always send.
     const forceReadNow = thread.hasIncompleteTurn === true || thread.hasFailedTurn === true;
     // Completion knowledge lives in two places that advance
     // independently: the thread row (turn_completed push / sidebar
@@ -318,22 +258,36 @@
     // user was looking at, so the sidebar "Completed" pill could never
     // clear after the final turn_completed fell into a transport gap.
     // An attention flag its agent raised is read the same way, up to the
-    // time it was raised.
+    // time it was raised, and an error with no turn of its own up to its
+    // time. All of these are the computer's own times: the read carries
+    // the newest of them, and the computer's stamp never passes it
+    // (MarkThreadReadShown), so news timed after it stays unread when the
+    // write runs. Only a row from a computer that predates the error time
+    // can force a read with none; such a computer stamps through now
+    // whatever the read carries.
     const completions = [
       thread.latestTurnCompletedAt,
       pane.latestSettledTurn?.completedAt,
       thread.attention?.at,
+      thread.newestTurnErrorAt,
     ].filter((value): value is number => value !== undefined);
     const readTarget = completions.length > 0
       ? Math.max(...completions)
       : (forceReadNow ? Date.now() : undefined);
     if (readTarget === undefined) {
+      // A thread never tracked (a NULL marker, which reads as read) with
+      // nothing to read yet gets its baseline from its computer, so the
+      // first news after the person looked shows as unread. Nothing local
+      // changes.
+      if (thread.lastReadAt === undefined) untrack(() => persistThreadRead(thread.id, 0, 0, thread.projectId));
       return;
     }
     if (!forceReadNow && thread.lastReadAt !== undefined && thread.lastReadAt >= readTarget) {
       return;
     }
-    const readAt = Math.max(Date.now(), readTarget);
+    // The local marker never moves back: a forced read whose target is
+    // behind it (an error the row has no time for) keeps it.
+    const readAt = Math.max(readTarget, thread.lastReadAt ?? 0);
     const readPatch = forceReadNow
       ? { lastReadAt: readAt, hasIncompleteTurn: false, hasFailedTurn: false }
       : { lastReadAt: readAt };
@@ -347,8 +301,8 @@
       // stale "Completed" dot for the active thread while the sidebar
       // dot correctly clears.
       pane.replaceThread({ ...thread, ...readPatch });
+      persistThreadRead(thread.id, readAt, readTarget, thread.projectId);
     });
-    schedulePersistThreadRead(pane.threadId, readAt);
   });
 
   // Error and Interrupted pills are attention state, like Completed. Once
@@ -460,22 +414,13 @@
     releaseComposerDraft = null;
     void draft.flushPending();
     editResend.destroy();
-    queuedReadTimer = null;
-    readPersistLife.dispose();
-    if (queuedReadThreadId && !readPersistInFlight) {
-      const threadId = queuedReadThreadId;
-      const readAt = queuedReadAt;
-      queuedReadThreadId = null;
-      startPersistThreadRead(threadId, readAt);
-    }
   });
 </script>
 
 {#snippet chatColumnBody()}
   <div
     bind:this={chatColumn}
-    class="relative flex flex-col min-h-0 flex-1 min-w-0"
-    style="--composer-height: {composerHeight}px;"
+    class="relative flex flex-col min-h-0 flex-1 min-w-0 {composerHeightClass(composerHeight)}"
   >
     <ChatHeader {pane} {onPaneDragStart} />
     <ThreadPaneFind

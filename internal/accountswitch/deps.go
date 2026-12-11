@@ -29,7 +29,7 @@ type Config struct {
 type Account struct {
 	ID     string
 	Label  string
-	InPool bool // Auto-switch is ticked on its card
+	InPool bool // Auto-switch is ticked on its card; never for a single-account provider
 	Usable bool // false when it needs a sign-in
 }
 

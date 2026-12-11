@@ -488,6 +488,23 @@
     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/50',
     'cursor-pointer',
   ].join(' ');
+
+  const CONTAINER_STYLE = `width:${NAV_RAIL_HIT_WIDTH_PX}px;bottom:calc(var(--composer-height, 0px) + 1rem)`;
+  const FIRST_ARROW_STYLE = `left:${ARROW_LEFT_PX}px;width:${ARROW_SIZE_PX}px;height:${ARROW_SIZE_PX}px;top:${-(ARROW_GAP_PX + ARROW_SIZE_PX)}px;visibility:hidden`;
+  const LATEST_ARROW_STYLE = `left:${ARROW_LEFT_PX}px;width:${ARROW_SIZE_PX}px;height:${ARROW_SIZE_PX}px;top:calc(100% + ${ARROW_GAP_PX}px);visibility:hidden`;
+  const CLIP_WRAPPER_STYLE = `top:${-CLIP_GRACE_PX}px;bottom:${-CLIP_GRACE_PX}px`;
+  const STRIP_TRACK_STYLE = `top:${CLIP_GRACE_PX}px`;
+  const MARKER_STYLE = `left:${MARKER_CENTER_X_PX}px;top:0%;visibility:hidden`;
+
+  function tickStyle(i: number, count: number): string {
+    const base = `left:${NAV_RAIL_TICK_LEFT_PX}px;top:${tickFraction(i, count) * 100}%;width:${TICK_REST_WIDTH_PX}px`;
+    const transform = tickStyleTransform(i);
+    return transform ? `${base};transform:${transform}` : base;
+  }
+
+  function previewCardStyle(card: typeof previewCard): string {
+    return `left:${NAV_RAIL_HIT_WIDTH_PX}px;top:${card?.top ?? '0px'};transform:${card?.translateY ?? 'none'}`;
+  }
 </script>
 
 {#if visible}
@@ -498,8 +515,7 @@
   <div
     bind:this={containerEl}
     class="pointer-events-none absolute left-0 top-8 z-30"
-    style:width={`${NAV_RAIL_HIT_WIDTH_PX}px`}
-    style:bottom={`calc(var(--composer-height, 0px) + 1rem)`}
+    style={CONTAINER_STYLE}
     data-testid="message-nav-rail"
     {@attach observeAvailableHeight}
   >
@@ -514,10 +530,7 @@
     <button
       type="button"
       class="pointer-events-auto absolute cursor-pointer bg-transparent"
-      style:left={`${NAV_RAIL_TICK_LEFT_PX}px`}
-      style:width={`${resolvedActive === null ? TICK_REST_WIDTH_PX : TICK_FULL_WIDTH_PX}px`}
-      style:top={`calc(${railTop} - ${STRIP_PAD_PX}px)`}
-      style:height={`${railH + STRIP_PAD_PX * 2}px`}
+      style={`left:${NAV_RAIL_TICK_LEFT_PX}px;width:${resolvedActive === null ? TICK_REST_WIDTH_PX : TICK_FULL_WIDTH_PX}px;top:calc(${railTop} - ${STRIP_PAD_PX}px);height:${railH + STRIP_PAD_PX * 2}px`}
       tabindex="-1"
       aria-hidden="true"
       data-testid="nav-rail-strip"
@@ -532,39 +545,39 @@
       <!-- Jump arrows exist only while the strip is clipped, and each is
            born hidden: the sync module reveals one only while ITS end
            tick is clipped out of the window (at the strip's end the
-           tick itself is visible and the arrow yields). -->
-      <button
-        bind:this={firstArrowEl}
-        type="button"
-        class={ARROW_CLASSES}
-        style:left={`${ARROW_LEFT_PX}px`}
-        style:width={`${ARROW_SIZE_PX}px`}
-        style:height={`${ARROW_SIZE_PX}px`}
-        style:top={`calc(${railTop} - ${ARROW_GAP_PX + ARROW_SIZE_PX}px)`}
-        style:visibility="hidden"
-        aria-label="Jump to first message"
-        title="Jump to first message"
-        data-testid="nav-rail-jump-first"
-        onclick={() => onJumpToItem(ticks[0].id)}
+           tick itself is visible and the arrow yields). Each button's
+           style attribute stays static so dynamic railTop/railH updates
+           on the wrapper never clobber the sync module's imperative
+           style.visibility writes. -->
+      <div
+        class="pointer-events-none absolute left-0 w-full"
+        style={`top:${railTop};height:${railH}px`}
       >
-        <Icon icon={ChevronsUp} size={13} strokeWidth={2.5} />
-      </button>
-      <button
-        bind:this={latestArrowEl}
-        type="button"
-        class={ARROW_CLASSES}
-        style:left={`${ARROW_LEFT_PX}px`}
-        style:width={`${ARROW_SIZE_PX}px`}
-        style:height={`${ARROW_SIZE_PX}px`}
-        style:top={`calc(${railTop} + ${railH + ARROW_GAP_PX}px)`}
-        style:visibility="hidden"
-        aria-label="Jump to latest message"
-        title="Jump to latest message"
-        data-testid="nav-rail-jump-latest"
-        onclick={() => onJumpToItem(ticks[ticks.length - 1].id)}
-      >
-        <Icon icon={ChevronsDown} size={13} strokeWidth={2.5} />
-      </button>
+        <button
+          bind:this={firstArrowEl}
+          type="button"
+          class={ARROW_CLASSES}
+          style={FIRST_ARROW_STYLE}
+          aria-label="Jump to first message"
+          title="Jump to first message"
+          data-testid="nav-rail-jump-first"
+          onclick={() => onJumpToItem(ticks[0].id)}
+        >
+          <Icon icon={ChevronsUp} size={13} strokeWidth={2.5} />
+        </button>
+        <button
+          bind:this={latestArrowEl}
+          type="button"
+          class={ARROW_CLASSES}
+          style={LATEST_ARROW_STYLE}
+          aria-label="Jump to latest message"
+          title="Jump to latest message"
+          data-testid="nav-rail-jump-latest"
+          onclick={() => onJumpToItem(ticks[ticks.length - 1].id)}
+        >
+          <Icon icon={ChevronsDown} size={13} strokeWidth={2.5} />
+        </button>
+      </div>
     {/if}
 
     <!-- The rail proper: a vertically centered WINDOW onto the tick
@@ -582,56 +595,53 @@
          transform on every tick was a renderer-wide memory cost. -->
     <div
       class="absolute left-0 w-full"
-      style:top={railTop}
-      style:height={`${railH}px`}
+      style={`top:${railTop};height:${railH}px`}
       aria-hidden="true"
     >
       <div
         class="absolute inset-x-0 overflow-hidden"
-        style:top={`${-CLIP_GRACE_PX}px`}
-        style:bottom={`${-CLIP_GRACE_PX}px`}
+        style={CLIP_WRAPPER_STYLE}
       >
+        <!-- stripEl keeps a static style attribute so dynamic naturalH
+             updates on its inner sizing child never overwrite the sync
+             module's imperative style.transform writes. -->
         <div
           bind:this={stripEl}
           class="absolute inset-x-0"
-          style:top={`${CLIP_GRACE_PX}px`}
-          style:height={`${naturalH}px`}
+          style={STRIP_TRACK_STYLE}
           data-testid="nav-rail-strip-track"
         >
-          {#each ticks as tick, i (tick.id)}
-            <div
-              use:sync.registerTick={i}
-              data-current="false"
-              data-hovered={resolvedActive === i ? 'true' : 'false'}
-              class="nav-rail-tick absolute -mt-px h-0.5 origin-left rounded-full transition-transform duration-150 motion-reduce:transition-none"
-              style:left={`${NAV_RAIL_TICK_LEFT_PX}px`}
-              style:top={`${tickFraction(i, ticks.length) * 100}%`}
-              style:width={`${TICK_REST_WIDTH_PX}px`}
-              style:transform={tickStyleTransform(i)}
-            ></div>
-          {/each}
+          <div class="relative w-full" style={`height:${naturalH}px`}>
+            {#each ticks as tick, i (tick.id)}
+              <div
+                use:sync.registerTick={i}
+                data-current="false"
+                data-hovered={resolvedActive === i ? 'true' : 'false'}
+                class="nav-rail-tick absolute -mt-px h-0.5 origin-left rounded-full transition-transform duration-150 motion-reduce:transition-none"
+                style={tickStyle(i, ticks.length)}
+              ></div>
+            {/each}
 
-          {#if ticks.length > 0}
-            <!-- Position dot: sits IN the tick column, x-centered on the
-                 resting tick lines, centered in the gap between the two
-                 ticks the reader is between, and hops to the next gap on
-                 reaching the next message. Shows ONLY while no user message
-                 is on screen — whenever one is, the current tick's fill is
-                 the position claim and the dot yields (the sync module owns
-                 that exclusivity). Smaller and dimmer than the fill on
-                 purpose: it is the between-messages state, not the primary
-                 marker. style.top and visibility are written imperatively
-                 by the sync module; born hidden so it never paints before
-                 the first sync. -->
-            <div
-              bind:this={markerEl}
-              class="absolute h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/75"
-              style:left={`${MARKER_CENTER_X_PX}px`}
-              style:top="0%"
-              style:visibility="hidden"
-              data-testid="nav-rail-marker"
-            ></div>
-          {/if}
+            {#if ticks.length > 0}
+              <!-- Position dot: sits IN the tick column, x-centered on the
+                   resting tick lines, centered in the gap between the two
+                   ticks the reader is between, and hops to the next gap on
+                   reaching the next message. Shows ONLY while no user message
+                   is on screen — whenever one is, the current tick's fill is
+                   the position claim and the dot yields (the sync module owns
+                   that exclusivity). Smaller and dimmer than the fill on
+                   purpose: it is the between-messages state, not the primary
+                   marker. style.top and visibility are written imperatively
+                   by the sync module; born hidden so it never paints before
+                   the first sync. -->
+              <div
+                bind:this={markerEl}
+                class="absolute h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-accent/75"
+                style={MARKER_STYLE}
+                data-testid="nav-rail-marker"
+              ></div>
+            {/if}
+          </div>
         </div>
       </div>
     </div>
@@ -645,9 +655,7 @@
       <div
         role="tooltip"
         class="pointer-events-auto absolute z-40 w-80 max-w-[min(20rem,60vw)] cursor-text select-text rounded-lg border border-border-subtle bg-card p-3 shadow-sheet"
-        style:left={`${NAV_RAIL_HIT_WIDTH_PX}px`}
-        style:top={previewCard?.top ?? '0px'}
-        style:transform={previewCard?.translateY ?? 'none'}
+        style={previewCardStyle(previewCard)}
         onmouseleave={handleHoverLeave}
         data-testid="nav-rail-preview"
       >

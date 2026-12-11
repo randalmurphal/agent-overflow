@@ -210,25 +210,34 @@ func TestAWithdrawalLeavesAPendingFlagsCard(t *testing.T) {
 	h.expectSends(n, "retract attention:"+h.thread)
 }
 
-// Opening a thread (SwitchThread's read stamp) that covers a pending flag
-// withdraws the flag's notification; opening one with no flag sends
-// nothing.
-func TestOpeningAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
+// Loading a flagged thread into a pane (SwitchThread) leaves the flag's
+// notification standing; reading it (MarkThreadRead, which the focused pane
+// sends once the person sees the thread) takes the notification back.
+// Reading one with no flag sends nothing.
+func TestReadingAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 	t.Parallel()
 	open := func(h *tickTurnHarness) {
 		h.t.Helper()
 		if _, err := h.app.SwitchThread(h.thread); err != nil {
 			h.t.Fatal(err)
 		}
-		h.app.waitMarkThreadReads()
+	}
+	read := func(h *tickTurnHarness) {
+		h.t.Helper()
+		if err := h.app.MarkThreadRead(h.thread); err != nil {
+			h.t.Fatal(err)
+		}
 	}
 	t.Run("a raised flag", func(t *testing.T) {
 		t.Parallel()
 		h := newTickTurnHarness(t, "flag-open-raised")
 		n := h.expectSends(0, "retract thread:"+h.thread)
 		h.raise(store.AttentionDecision)
+		n = h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread)
 		open(h)
-		h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread, "retract attention:"+h.thread)
+		n = h.expectSends(n)
+		read(h)
+		h.expectSends(n, "retract attention:"+h.thread)
 	})
 	t.Run("no flag", func(t *testing.T) {
 		t.Parallel()
@@ -236,8 +245,31 @@ func TestOpeningAFlaggedThreadTakesItsNotificationBack(t *testing.T) {
 		h.end()
 		n := h.expectSends(0, "retract thread:"+h.thread, string(notify.KindTurnComplete)+" thread:"+h.thread)
 		open(h)
+		read(h)
 		h.expectSends(n)
 	})
+}
+
+// A screen's read carries the target it showed: a flag raised after that
+// target keeps its notification, and a read that covers it takes it back.
+func TestAShownReadWithdrawsOnlyAFlagItShowed(t *testing.T) {
+	t.Parallel()
+	h := newTickTurnHarness(t, "flag-shown-read")
+	n := h.expectSends(0, "retract thread:"+h.thread)
+	h.raise(store.AttentionDecision)
+	n = h.expectSends(n, string(notify.KindThreadAttention)+" attention:"+h.thread)
+	row, err := h.app.store.GetThread(h.thread)
+	if err != nil || row.Attention == nil {
+		t.Fatalf("GetThread = %+v, %v; want the raised flag", row.Attention, err)
+	}
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, row.Attention.At-1); err != nil {
+		t.Fatal(err)
+	}
+	n = h.expectSends(n)
+	if err := h.app.MarkThreadReadShown(context.Background(), h.thread, row.Attention.At); err != nil {
+		t.Fatal(err)
+	}
+	h.expectSends(n, "retract attention:"+h.thread)
 }
 
 // thread_attention raises the caller's flag and moves the thread up the
@@ -443,9 +475,14 @@ func (h *tickTurnHarness) init(opener provider.TurnOpener) {
 	h.handle(provider.ProviderEvent{Kind: provider.EventInit, Meta: meta})
 }
 
+// end ends the running turn cleanly and waits for the completion to be
+// mapped: it is mapped on the notification queue against the flag pending
+// when its job runs, so a raise, lower or read that lands first changes
+// what it says.
 func (h *tickTurnHarness) end() {
 	h.t.Helper()
 	h.handle(provider.ProviderEvent{Kind: provider.EventTurnComplete, TurnComplete: &provider.WireTurnCompleteMeta{StopReason: "end_turn"}})
+	h.app.notifications.queue.Wait()
 }
 
 const (

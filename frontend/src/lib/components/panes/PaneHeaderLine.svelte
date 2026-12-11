@@ -21,7 +21,7 @@
 {#if line}
   <span
     class="accent-hairline pointer-events-none absolute inset-x-0 -bottom-px z-10 block h-px"
-    style:--hairline-color={`var(--${line.color})`}
+    style={`--hairline-color:var(--${line.color})`}
     aria-hidden="true"
     data-testid="pane-header-line"
     data-line={line.color}

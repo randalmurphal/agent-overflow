@@ -1,11 +1,17 @@
 // Whole-number settings bounded by their generated range, so a field and the
 // backend's validator cannot disagree about what a save accepts.
 
-import { FRONTEND_SETTING_RANGES } from '../generated/settingsDefaults';
+import { BACKEND_SETTING_RANGES } from '../generated/settingsDefaults';
+import { CLIENT_PREFERENCE_RANGES } from './clientPreferencesSchema';
 import type { Settings } from '../types/settings';
 
+const ALL_SETTING_RANGES: Partial<Record<keyof Settings, readonly [number, number]>> = {
+  ...BACKEND_SETTING_RANGES,
+  ...CLIENT_PREFERENCE_RANGES,
+};
+
 export function settingRange(key: keyof Settings): readonly [number, number] {
-  const range = FRONTEND_SETTING_RANGES[key];
+  const range = ALL_SETTING_RANGES[key];
   if (!range) throw new Error(`${key} has no generated range`);
   return range;
 }

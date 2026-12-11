@@ -24,12 +24,7 @@ allocates a fresh response turn.
 
 The frontend creates one send ID per message and uses that same ID for every
 retry. It draws no row of its own for the message. Identified backend messages
-derive an opaque row ID from the send ID, and a client send says it finds its
-row that way with `reconcileBySendId`. A window older than v0.0.15 does not:
-it draws a provisional row and predicts `user:<turn>` for it. Its send is
-refused before anything else with `dispatchrefusal.Unreadable`, a repeat of a
-send it made before an upgrade included, and its existing rollback restores
-the draft. Internal sends without a send ID keep numeric IDs. Moving a
+derive an opaque row ID from the send ID. Internal sends without a send ID keep numeric IDs. Moving a
 message does not rename it; numeric IDs in stored history remain valid. Only
 row coordinates determine ordering.
 

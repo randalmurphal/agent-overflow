@@ -9,7 +9,6 @@ import (
 
 	"agent-overflow/internal/deviceclient"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/transport"
 )
 
 // TestEveryConnectionCheckedOutOfAPairingEndsWithIt: however a pairing's
@@ -108,7 +107,7 @@ func TestAConnectionThatOpensAfterItsPairingEndedIsClosed(t *testing.T) {
 	}
 	// The owner still authorizes, as it does until a replacement retires it.
 	held.leave(ErrPairingReplaced)
-	if rpc, err := held.openRPC(ctx, transport.CapabilityThreadTools); !errors.Is(err, ErrPairingReplaced) {
+	if rpc, err := held.openRPC(ctx); !errors.Is(err, ErrPairingReplaced) {
 		t.Fatalf("a connection opened after the carrier left = %v, %v; want the verdict", rpc, err)
 	}
 	if got := p.nextClosed(t); got != 1 {

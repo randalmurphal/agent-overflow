@@ -514,12 +514,12 @@ func TestSendMessageAnswersARepeatedSendFromItsItem(t *testing.T) {
 	})
 
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "one message", SendMessageOptions{
-		SendID: "send-once", ReconcileBySendID: true,
+		SendID: "send-once",
 	}); err != nil {
 		t.Fatalf("first send: %v", err)
 	}
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "one message", SendMessageOptions{
-		SendID: "send-once", ReconcileBySendID: true,
+		SendID: "send-once",
 	}); err != nil {
 		t.Fatalf("repeated send: %v", err)
 	}
@@ -537,7 +537,7 @@ func TestSendMessageAnswersARepeatedSendFromItsItem(t *testing.T) {
 	// A DIFFERENT id on the same text is a different message: somebody typed
 	// the same thing twice, which is theirs to do.
 	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "one message", SendMessageOptions{
-		SendID: "send-twice", ReconcileBySendID: true,
+		SendID: "send-twice",
 	}); err != nil {
 		t.Fatalf("second distinct send: %v", err)
 	}

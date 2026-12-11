@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { makeThread as makeBaseThread } from '../../../test/helpers/chat';
 import { readSidebarCatalogs } from '../../../test/helpers/sidebarCatalogs';
 import { takePinnedBackend } from '../../transport/backends';
@@ -1694,7 +1695,7 @@ describe('<ThreadRow> machine chip', () => {
   it('says only the machine when it has them', async () => {
     stageBackend({
       hello: {
-        protocolVersion: 1,
+        protocolVersion: PROTOCOL_VERSION,
         capabilities: ['browser'],
         backendId: REMOTE_BACKEND_UUID,
         backendName: 'Laptop',

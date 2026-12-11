@@ -21,6 +21,7 @@ import { advanceGate, awaitGate, awaitToolAnswer, awaitTurnCompleted, setScenari
 import { backgroundShellSteps } from './agents-tray-helpers.js';
 import { laterMessage } from './standing-agent-wake-helpers.js';
 import { screenshot } from '../src/screenshot.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -353,7 +354,7 @@ async function rowMenuItem(view: Page, layout: 'desktop' | 'compact', id: string
 test('workers two computers away are placed on their own computers, and archiving the lead archives both', async ({ page, browser }) => {
   test.setTimeout(300_000);
   page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false });
+  await setClientPreferences(home, { confirmArchive: false });
   const lead = await seed(home, 'three-owned-lead', 'Owning lead');
   const [child, grand] = [
     (await studio.rpc<{ projects: SeededProject[] }>('HarnessSeed', { projects: [{ name: 'three-owned-child', repo: {}, threads: [] }] })).projects[0],

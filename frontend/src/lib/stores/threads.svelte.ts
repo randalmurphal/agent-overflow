@@ -10,11 +10,12 @@ import { forgetThreadRowFrames } from './threadRowFrames';
 import { clearProposedPlansForThread } from './proposedPlans.svelte';
 import { clearActiveDiffReviewSourceForThread } from './diffReviewComments.svelte';
 import { owesRead } from '../utils/threadStatusPill';
+import { isDraftPlaceholderId } from '../utils/draftPlaceholderId';
 import { clearThreadScrollSnapshot } from '../utils/threadScrollSnapshots';
 import { clearThreadSizePriors } from '../utils/virtual/priors';
 import { evictDiffSpansForThread } from './diffSpanCache.svelte';
 import { clearItemProjectionSourcesForThread } from './itemProjectionSource.svelte';
-import { ListThreads, MarkThreadRead, MarkThreadsRead, MarkThreadUnread } from './bindings';
+import { ListThreads, MarkThreadReadShown, MarkThreadsRead, MarkThreadUnread } from './bindings';
 import { dropActivityRailUiPrefs, dropLiveTodoUiPrefs } from './liveTodoState.svelte';
 import { threadItemCache } from './threadItemCache';
 import { removeReplicaWindow } from '../replica';
@@ -30,12 +31,15 @@ import { notifyStandingAgentEnded } from './standingAgentEnded';
 import { releaseThreadTerminalState } from './terminalStore.svelte';
 import { createKeyedSignalRegistry } from './keyedSignalRegistry.svelte';
 import { onBackendDetached, withBackendTarget } from '../transport/backends';
+import { threadOwner } from '../transport/threadOwner';
 import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
-import { claimLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
+import { claimLocalReadMarker, forgetLocalReadMarker, withLocalReadMarker } from './threadReadWrites';
 import { threadReplyRow, threadRowFrameMark, threadRowFramedSince } from './threadRowFrames';
 import { settleCatalogAnswers } from './catalogLoad.svelte';
 import { createStore } from '../utils/store.svelte';
 import { MARK_THREADS_READ_LIMIT } from '../generated/storeConstants';
+import { threadScopeGrant } from '../transport/entityScopes';
+import { pageGrantsKnown, pageGrantsKnownTracked, type EntityScopeGrant } from '../transport/scopes';
 
 type ThreadReadStatePatch = Partial<Pick<Thread, 'lastReadAt' | 'hasIncompleteTurn' | 'hasFailedTurn'>>;
 
@@ -115,7 +119,9 @@ function oneCurrentThreadPerAssistant(before: readonly Thread[], rows: readonly 
 // otherwise removing the destination could expose the old offline snapshot.
 // A read of the former owner still in flight needs nothing: admission
 // (currentThreadRow) drops the moved row from its answer.
-onThreadOwnershipChanged((_id, previousBackend) => {
+onThreadOwnershipChanged((id, previousBackend) => {
+  forgetLocalReadMarker(id);
+  dropOwedRead(id);
   invalidateReplicaCatalog(previousBackend, 'threads');
   catalogWriter.changed(previousBackend);
 });
@@ -301,6 +307,7 @@ function removeThreadInternal(id: string, permanent: boolean): void {
     forgetThreadRowFrames(id);
     forgetThreadWorkerSummary(id);
     forgetMessageRevertForThread(id);
+    dropOwedRead(id);
   }
   clearProposedPlansForThread(id);
   clearActiveDiffReviewSourceForThread(id);
@@ -389,7 +396,12 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
 }
 
 /**
- * Persist the read stamp this client just applied locally.
+ * Persist the read this client just applied locally. `lastReadAt` is the
+ * local marker it patched, which the claim holds; `shownAt` is the newest
+ * time the pane held, which the thread's computer stamps through and no
+ * further (MarkThreadReadShown). The two differ when a forced read keeps a
+ * marker ahead of its target: a claim at the target would merge a row that
+ * arrives mid-call down to it.
  *
  * The RPC and the claim are one call because they have to be: the claim
  * is what tells `mergeThreadRowWithLocal` that a row arriving mid-flight
@@ -401,11 +413,158 @@ export function updateThreadLastRead(id: string, lastReadAt: number | undefined)
  * that lingers, not something to interrupt anyone over — so the caller
  * gets the promise and the rejection is logged here.
  */
-export function markThreadRead(id: string, lastReadAt: number): Promise<void> {
-  return withLocalReadMarker(id, lastReadAt, () => MarkThreadRead(id))
+export function markThreadRead(id: string, lastReadAt: number, shownAt: number): Promise<void> {
+  // A lookup that throws (two computers claiming the thread) is the
+  // rejection logged below, never a throw out of this call: callers count
+  // a read in flight until the promise settles.
+  let write: Promise<void>;
+  try {
+    // Pinned to the thread's owner as the route names it now, so a
+    // computer without MarkThreadReadShown gets its MarkThreadRead
+    // fallback, not whichever computer the route names when the refusal
+    // returns. An owner not known yet is left to the route.
+    const owner = threadOwner(id);
+    const send = () => (owner === undefined
+      ? MarkThreadReadShown(id, shownAt)
+      : withBackendTarget(owner, () => MarkThreadReadShown(id, shownAt)));
+    // A marker of 0 is a never-tracked thread's baseline, which patches
+    // nothing locally, so there is no local write for a claim to protect.
+    write = lastReadAt > 0 ? withLocalReadMarker(id, lastReadAt, send) : send();
+  } catch (err) {
+    write = Promise.reject(err);
+  }
+  return write
     .catch((err) => {
       console.error('Failed to mark thread read:', err);
     });
+}
+
+/**
+ * A read this client earned and owes the thread's computer
+ * (persistThreadRead), one per thread.
+ */
+interface OwedRead {
+  projectId: string | undefined;
+  /** The newest local marker earned; the claim markThreadRead holds is at it. */
+  readAt: number;
+  /** The newest time a pane held when it earned a read; the stamp never passes it. */
+  shownAt: number;
+  /** A read earned since the last write was sent. */
+  owed: boolean;
+  inFlight: boolean;
+  /** Ends the wait for a grant that has not answered. */
+  stopGrantWait: (() => void) | null;
+}
+
+const owedReads = store.collection(new Map<string, OwedRead>());
+store.onReset(() => {
+  for (const entry of owedReads.values()) entry.stopGrantWait?.();
+});
+
+/**
+ * Persist a read the pane earned (components/chat/ChatView.svelte), after
+ * it has patched the read locally.
+ *
+ * The queue is the thread's, not the pane's, so a read is never lost to
+ * the pane that earned it switching thread or closing. One write per
+ * thread is in flight at a time; reads earned meanwhile become one more
+ * write when it settles. A burst of settles on the active thread therefore
+ * sends at most two writes, and the pane needs no debounce. A read on a
+ * computer whose grant has not answered waits for the answer; a refused
+ * grant (a view-only device) keeps the read local. A read owed to a
+ * computer the thread moves away from, or one that is detached, is
+ * dropped (dropOwedRead), so it is never replayed to the new owner; so is
+ * one owed to a thread that is deleted.
+ */
+export function persistThreadRead(id: string, readAt: number, shownAt: number, projectId?: string): void {
+  // A new thread's placeholder has no row to stamp.
+  if (isDraftPlaceholderId(id)) return;
+  let entry = owedReads.get(id);
+  if (!entry) {
+    entry = { projectId, readAt, shownAt, owed: true, inFlight: false, stopGrantWait: null };
+    owedReads.set(id, entry);
+  } else {
+    entry.projectId = projectId ?? entry.projectId;
+    // Only a read still owed takes the newer of the two. An entry owing
+    // nothing (a write in flight, or a read Mark unread dropped) holds an
+    // earlier read's times, which this read must not inherit.
+    entry.readAt = entry.owed ? Math.max(entry.readAt, readAt) : readAt;
+    entry.shownAt = entry.owed ? Math.max(entry.shownAt, shownAt) : shownAt;
+    entry.owed = true;
+  }
+  sendOwedRead(id, entry);
+}
+
+// This screen marks the thread unread: a read it earned earlier and has
+// not sent would undo that, so it is dropped. A write already in flight
+// keeps its slot, so a read earned after the unread still queues behind it.
+function forgetUnsentRead(id: string): void {
+  const entry = owedReads.get(id);
+  if (!entry) return;
+  entry.stopGrantWait?.();
+  entry.owed = false;
+  if (!entry.inFlight) owedReads.delete(id);
+}
+
+// The thread moved to another computer, its computer was detached, or it
+// was deleted: what it owed goes with it, grant wait included.
+function dropOwedRead(id: string): void {
+  const entry = owedReads.get(id);
+  if (!entry) return;
+  entry.stopGrantWait?.();
+  owedReads.delete(id);
+}
+
+// Before the bootstrap manifest has spoken, every answer is a placeholder,
+// and read outside a reactive context it would never be revisited. The
+// grant wait passes `tracked`, so its effect re-runs when the manifest
+// answers; it and the send then agree, and the wait never re-arms itself.
+function owedReadGrant(id: string, entry: OwedRead, tracked = false): EntityScopeGrant {
+  const known = tracked ? pageGrantsKnownTracked() : pageGrantsKnown();
+  return known ? threadScopeGrant('threads:operate', id, entry.projectId) : 'pending';
+}
+
+function sendOwedRead(id: string, entry: OwedRead): void {
+  if (owedReads.get(id) !== entry || entry.inFlight || !entry.owed) return;
+  const grant = owedReadGrant(id, entry);
+  if (grant !== 'granted' && grant !== 'refused') {
+    waitForReadGrant(id, entry);
+    return;
+  }
+  entry.stopGrantWait?.();
+  if (grant === 'refused') {
+    owedReads.delete(id);
+    return;
+  }
+  entry.owed = false;
+  entry.inFlight = true;
+  void markThreadRead(id, entry.readAt, entry.shownAt).finally(() => {
+    entry.inFlight = false;
+    if (entry.owed) sendOwedRead(id, entry);
+    else if (owedReads.get(id) === entry) owedReads.delete(id);
+  });
+}
+
+// The grant answers through scope reactivity, so the wait is an effect
+// root that lives only until it does.
+function waitForReadGrant(id: string, entry: OwedRead): void {
+  if (entry.stopGrantWait) return;
+  const stop = $effect.root(() => {
+    $effect(() => {
+      const grant = owedReadGrant(id, entry, true);
+      if (grant === 'pending' || grant === 'unrouted') return;
+      queueMicrotask(() => {
+        if (entry.stopGrantWait !== release) return;
+        release();
+        sendOwedRead(id, entry);
+      });
+    });
+  });
+  const release = (): void => {
+    if (entry.stopGrantWait === release) entry.stopGrantWait = null;
+    stop();
+  };
+  entry.stopGrantWait = release;
 }
 
 /** The most threads one MarkThreadsRead call takes (store.MarkThreadsReadLimit). */
@@ -467,6 +626,7 @@ export async function markThreadsRead(threads: readonly Thread[]): Promise<void>
  * one on the numbers alone.
  */
 export async function markThreadUnread(id: string): Promise<void> {
+  forgetUnsentRead(id);
   await withLocalReadMarker(id, 0, async () => {
     await MarkThreadUnread(id);
     updateThreadLastRead(id, 0);
@@ -564,6 +724,7 @@ export function dropThreadsForDetachedBackend(ids: readonly string[]): void {
     dropLiveTodoUiPrefs(id);
     dropActivityRailUiPrefs(id);
     releaseThreadTerminalState(id);
+    dropOwedRead(id);
   }
   const gone = new Set(ids);
   const kept = threads.current.filter((t) => !gone.has(t.id));

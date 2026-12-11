@@ -19,6 +19,7 @@ import { __setTransportStatusForTest } from './transportStatus.svelte';
 import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
 import { methodNotFound } from '../../test/helpers/olderComputer';
+import { TransportError } from '../transport/wsClient';
 import { resetRegistry } from '../../test/resetRegistry';
 import { resetToLocalPage } from '../../test/helpers/scopes';
 
@@ -549,6 +550,20 @@ describe('syncWindowBackground', () => {
     await setAppearance({ mode: 'light' });
     await syncWindowBackground('#303037');
     expect(getBindingMock('SetWindowBackgroundColor')!.mock.calls).toHaveLength(0);
+  });
+
+  it('stops on protocol_mismatch without calling SetAppearance or rolling back into a retry loop', async () => {
+    await loadAppearance();
+    const mismatchErr = new TransportError('protocol_mismatch', 'protocol mismatch');
+    setBindingMock('SetWindowBackgroundColor', async () => { throw mismatchErr; });
+    const setAppearanceMock = setBindingMock('SetAppearance', async () => { throw mismatchErr; });
+
+    await syncWindowBackground('#404047');
+    expect(setAppearanceMock.mock.calls).toHaveLength(0);
+
+    // Direct setAppearance keeps the local selection instead of rolling back.
+    await setAppearance({ mode: 'light' });
+    expect(getAppearance().mode).toBe('light');
   });
 });
 

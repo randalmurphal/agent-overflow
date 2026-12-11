@@ -106,18 +106,6 @@ func (r *setupRecorder) Start(thread store.Thread) {
 	_ = r.store.SetThreadWorktreeSetupState(thread.ID, store.WorktreeSetupStateRunning)
 }
 
-type recentRecorder struct {
-	paths   []string
-	buckets []string
-	classes []string
-}
-
-func (r *recentRecorder) AddRecentWorkspace(bucket, class, path string) {
-	r.buckets = append(r.buckets, bucket)
-	r.classes = append(r.classes, class)
-	r.paths = append(r.paths, path)
-}
-
 func newServiceFixture(t *testing.T) (*Service, *store.Store, *testModels) {
 	t.Helper()
 	database := storetest.Clone(t)
@@ -170,12 +158,10 @@ func TestCreateRecordsBranchVerbatimAndRefusesAnInvalidOne(t *testing.T) {
 func TestCreatePreservesProjectAndWorkspaceDistinction(t *testing.T) {
 	service, database, _ := newServiceFixture(t)
 	setup := &setupRecorder{store: database}
-	recent := &recentRecorder{}
 	service.deps.Workspace = &testWorkspace{
 		findPath: "/repo-worktrees/feature", findBranch: "feature/one",
 	}
 	service.deps.WorktreeSetup = setup
-	service.deps.RecentWorkspaces = recent
 
 	thread, err := service.Create(CreateOptions{
 		ProjectID: "project", WorktreePath: "/repo-worktrees/feature",
@@ -194,9 +180,6 @@ func TestCreatePreservesProjectAndWorkspaceDistinction(t *testing.T) {
 	}
 	if len(setup.started) != 0 {
 		t.Fatalf("setup calls = started %v", setup.started)
-	}
-	if len(recent.paths) != 1 || recent.paths[0] != thread.WorkspacePath {
-		t.Fatalf("recent paths = %v", recent.paths)
 	}
 }
 
@@ -559,8 +542,6 @@ func TestDefaultsCarriesItsCallersDeadlineIntoTheStore(t *testing.T) {
 // choices are refused beside a home, and a relative home is refused.
 func TestCreateInAHome(t *testing.T) {
 	service, database, _ := newServiceFixture(t)
-	recent := &recentRecorder{}
-	service.deps.RecentWorkspaces = recent
 	service.deps.Workspace = &testWorkspace{currentBranch: "main", origin: store.ThreadOrigin{Branch: "main", HeadCommit: "0123456789abcdef0123456789abcdef01234567"}}
 	ids := []string{"assistant", "helper"}
 	made := 0
@@ -583,9 +564,6 @@ func TestCreateInAHome(t *testing.T) {
 	if reloaded.ProjectID != "" || reloaded.WorkspacePath != "/config/agents/a1" || reloaded.Branch != "" || !reloaded.Origin.IsZero() || reloaded.HelperOfAgentID != "" {
 		t.Fatalf("home thread = project %q workspace %q branch %q origin %+v helperOf %q",
 			reloaded.ProjectID, reloaded.WorkspacePath, reloaded.Branch, reloaded.Origin, reloaded.HelperOfAgentID)
-	}
-	if len(recent.paths) != 0 {
-		t.Fatalf("a home joined the recent workspaces: %v", recent.paths)
 	}
 	if err := database.CreateStandingAgent(store.StandingAgent{ID: "a1", ThreadID: thread.ID, Home: "/config/agents/a1"}); err != nil {
 		t.Fatal(err)

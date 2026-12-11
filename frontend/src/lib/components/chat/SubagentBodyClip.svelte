@@ -108,7 +108,7 @@
     {@attach followClip}
     data-testid="subagent-group-scroll"
     data-scroll-owner="controller"
-    style:max-height={maxHeight}
+    style={`max-height:${maxHeight}`}
   >
     <TimelineVirtualizer
       bind:this={listRef}
@@ -131,7 +131,7 @@
     aria-hidden="true"
     class="scroll-top-fade right-0"
     class:opacity-0={!fadedTop}
-    style:--scroll-top-fade-depth="24px"
+    style="--scroll-top-fade-depth:24px"
     data-testid="subagent-group-top-fade"
   ></div>
   <OverlayScrollbar

@@ -38,15 +38,10 @@ var portableKeys = []string{
 // notPortable names every other user-tier key and why it stays on its
 // computer. The reasons are for review; they never reach a caller.
 var notPortable = map[string]string{
-	// Each window keeps these itself and shows them on every computer.
-	"confirmArchive":       "kept by each window",
-	"confirmDelete":        "kept by each window",
-	"autoPinNewThreads":    "kept by each window",
-	"projectSortMode":      "kept by each window",
-	"defaultThreadEnvMode": "kept by each window",
-	"claudeHiddenModels":   "kept by each window",
-	"codexHiddenModels":    "kept by each window",
-	"agyHiddenModels":      "kept by each window",
+	// Model availability varies per computer.
+	"claudeHiddenModels": "model availability varies per computer",
+	"codexHiddenModels":  "model availability varies per computer",
+	"agyHiddenModels":    "model availability varies per computer",
 	// Free text can carry private prose.
 	"commitMessageStyleCustom": "free text",
 	"claudePromptOverrides":    "prompt text",

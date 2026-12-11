@@ -46,10 +46,13 @@ func startHeldIntroduction(t *testing.T, backendID string) *heldIntroduction {
 	arrived := make(chan struct{})
 	held := &heldIntroduction{backendID: backendID, release: make(chan struct{}), done: make(chan heldAnswer, 1),
 		rotations: &atomic.Int32{}, published: &atomic.Int32{}}
-	grant := func(w http.ResponseWriter) {
+	grant := func(w http.ResponseWriter, secret string) {
+		if secret == "" {
+			secret = "refresh-" + time.Now().String()
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"sessionId": "session-1", "credential": "ao1.issued", "expiresAtMs": time.Now().Add(time.Hour).UnixMilli(),
-			"refreshSecret": "refresh-" + time.Now().String(), "refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
+			"refreshSecret": secret, "refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
 			"scopes": []string{"threads:read"},
 		})
 	}
@@ -60,10 +63,14 @@ func startHeldIntroduction(t *testing.T, backendID string) *heldIntroduction {
 		case "/auth/pair":
 			close(arrived)
 			<-held.release
-			grant(w)
-		case "/auth/token":
+			grant(w, "")
+		case "/auth/token/recover":
 			held.rotations.Add(1)
-			grant(w)
+			var req struct {
+				NextRefreshSecret string `json:"nextRefreshSecret"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			grant(w, req.NextRefreshSecret)
 		default:
 			http.NotFound(w, r)
 		}

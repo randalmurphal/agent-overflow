@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
 import { within } from '@testing-library/svelte';
@@ -110,7 +111,7 @@ describe('<SystemsSection>', () => {
   });
 
   it('keeps a failed address editable and clears its inline error after retry', async () => {
-    __setTransportHelloForTest({ backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.nearby.v1'], protocolVersion: 1, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.nearby.v1'], protocolVersion: PROTOCOL_VERSION, serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     setBindingMock('DiscoverComputers', async () => []);
     setBindingMock('ListBackends', async () => []);
     const add = setBindingMock('AddBackend', async () => { throw new Error('Open Allow a device to connect on this computer first.'); });

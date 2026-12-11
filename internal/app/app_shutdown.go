@@ -405,15 +405,6 @@ func (a *App) Shutdown(ctx context.Context) error {
 	a.stopSessionImports()
 	record("stop session imports", nil)
 
-	// Step 3g: join the background thread read-state stamps. Each one is a
-	// SQLite write, so it has to land before Step 9 closes the store.
-	// Bounded without a timeout here: every stamp's write carries its own
-	// markThreadReadTimeout, and its wait to announce the row ends with the
-	// app context Step 1b cancelled, so the join cannot outlast the longest
-	// write already in flight.
-	a.stopMarkThreadReads()
-	record("stop thread read stamps", nil)
-
 	// Step 3h: end any provider sign-in still waiting on a person. It holds a
 	// provider CLI open and a temporary credential home on disk, and joining
 	// here is what removes the home: a login abandoned by process exit leaves

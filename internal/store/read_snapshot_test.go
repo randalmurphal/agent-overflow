@@ -86,19 +86,19 @@ func TestTimelineReadsHonorCallerCancellation(t *testing.T) {
 		read func() error
 	}{
 		{"slice", func() error {
-			_, err := s.ListThreadSliceAround(ctx, "t", "", 20, 5, TimelineSelection{}, MembersOnSight)
+			_, err := s.ListThreadSliceAround(ctx, "t", "", 20, 5, TimelineSelection{})
 			return err
 		}},
 		{"before", func() error {
-			_, err := s.ListItemsBeforeCursor(ctx, "t", TimelineCursor{TurnIndex: 0}, 20, 5, TimelineSelection{}, MembersOnSight)
+			_, err := s.ListItemsBeforeCursor(ctx, "t", TimelineCursor{TurnIndex: 0}, 20, 5, TimelineSelection{})
 			return err
 		}},
 		{"after", func() error {
-			_, err := s.ListItemsAfterCursor(ctx, "t", TimelineCursor{TurnIndex: 0}, 20, 5, TimelineSelection{}, MembersOnSight)
+			_, err := s.ListItemsAfterCursor(ctx, "t", TimelineCursor{TurnIndex: 0}, 20, 5, TimelineSelection{})
 			return err
 		}},
 		{"members", func() error {
-			_, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{RunFirstItemID: "r", Direction: ActivityRunMembersBefore, Limit: 5}, MembersOnSight)
+			_, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{RunFirstItemID: "r", Direction: ActivityRunMembersBefore, Limit: 5})
 			return err
 		}},
 	}
@@ -213,23 +213,23 @@ func TestHistoryReadsLeaveAConnectionForOtherReads(t *testing.T) {
 		read func(context.Context) error
 	}{
 		{"window", func(ctx context.Context) error {
-			_, err := s.SyncThreadWindow(ctx, "t", "", 20, 5, HistoryStamp{}, nil, TimelineSelection{}, MembersOnSight)
+			_, err := s.SyncThreadWindow(ctx, "t", "", 20, 5, HistoryStamp{}, nil, TimelineSelection{})
 			return err
 		}},
 		{"slice", func(ctx context.Context) error {
-			_, err := s.ListThreadSliceAround(ctx, "t", "", 20, 5, TimelineSelection{}, MembersOnSight)
+			_, err := s.ListThreadSliceAround(ctx, "t", "", 20, 5, TimelineSelection{})
 			return err
 		}},
 		{"before", func(ctx context.Context) error {
-			_, err := s.ListItemsBeforeCursor(ctx, "t", TimelineCursor{TurnIndex: 9}, 20, 5, TimelineSelection{}, MembersOnSight)
+			_, err := s.ListItemsBeforeCursor(ctx, "t", TimelineCursor{TurnIndex: 9}, 20, 5, TimelineSelection{})
 			return err
 		}},
 		{"after", func(ctx context.Context) error {
-			_, err := s.ListItemsAfterCursor(ctx, "t", TimelineCursor{TurnIndex: 0}, 20, 5, TimelineSelection{}, MembersOnSight)
+			_, err := s.ListItemsAfterCursor(ctx, "t", TimelineCursor{TurnIndex: 0}, 20, 5, TimelineSelection{})
 			return err
 		}},
 		{"members", func(ctx context.Context) error {
-			_, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{RunFirstItemID: "r", Direction: ActivityRunMembersBefore, Limit: 5}, MembersOnSight)
+			_, err := s.ListActivityRunMembers(ctx, "t", ActivityRunMembersRequest{RunFirstItemID: "r", Direction: ActivityRunMembersBefore, Limit: 5})
 			return err
 		}},
 		{"recompute", func(ctx context.Context) error {

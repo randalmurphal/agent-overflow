@@ -148,6 +148,13 @@ export const REFRESH_RECOVERY_HEADER = 'X-AO-Refresh-Recovery';
 export const PAIRING_FRAGMENT_PREFIX = '#pair=';
 
 /**
+ * The wire protocol dialect this build speaks.
+ *
+ * From `internal/transport.ProtocolVersion`.
+ */
+export const PROTOCOL_VERSION = 2;
+
+/**
  * The calls one connection may have in flight before the server refuses the
  * next.
  *

@@ -28,6 +28,7 @@ import {
   REACTION_RAN,
 } from '../../../../node_modules/svelte/src/internal/client/constants.js';
 import { queue_micro_task } from '../../../../node_modules/svelte/src/internal/client/dom/task.js';
+import { set_style } from '../../../../node_modules/svelte/src/internal/client/dom/elements/style.js';
 import { invoke_error_boundary } from '../../../../node_modules/svelte/src/internal/client/error-handling.js';
 import {
   FLUSH_SYNC_MAX_LAPS,
@@ -35,6 +36,7 @@ import {
 } from '../../../../node_modules/svelte/src/internal/client/flush-caps.js';
 
 export const queueSvelteMicroTask = queue_micro_task;
+export const setSvelteStyle = set_style;
 
 export const DESTROYED_FLAG = DESTROYED;
 export const SETTLED_BOUNDARY_FLAGS = BOUNDARY_EFFECT | REACTION_RAN;

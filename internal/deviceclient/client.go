@@ -56,6 +56,10 @@ type Client struct {
 	// session is the stored pair, held in memory because it is read on
 	// every request and written only on rotation.
 	session Session
+	// lastHealth is the most recent verified /healthz answer observed for
+	// this paired computer (routes.go, refresh_recovery.go).
+	lastHealth HealthInfo
+	hasHealth  bool
 	// Retired clients cannot write a replacement profile or authorize a
 	// request. This fences late renewals after removal or re-pairing.
 	retired bool
@@ -155,7 +159,6 @@ func (r *Refusal) Error() string {
 // because a refusal and a grant arrive on the same route and reading them
 // apart would mean deciding which to decode before knowing which it is.
 type grant struct {
-	refreshRecovery      bool
 	SessionID            string   `json:"sessionId"`
 	Credential           string   `json:"credential"`
 	ExpiresAtMs          int64    `json:"expiresAtMs"`
@@ -279,7 +282,6 @@ func Redeem(ctx context.Context, dir string, link Link, label, platform string, 
 		client: client,
 		session: Session{
 			OwnDevice:          link.Purpose == "own-device" || link.Purpose == "own-introduction",
-			RefreshRecovery:    &issued.refreshRecovery,
 			BackendID:          link.BackendID,
 			BackendName:        link.BackendName,
 			Endpoint:           link.Endpoint,
@@ -393,10 +395,6 @@ func (c *Client) Session() Session {
 		held.Scopes = append([]string{}, held.Scopes...)
 	}
 	held.Routes = slices.Clone(held.Routes)
-	if held.RefreshRecovery != nil {
-		supported := *held.RefreshRecovery
-		held.RefreshRecovery = &supported
-	}
 	return held
 }
 
@@ -657,21 +655,6 @@ func (c *Client) mintTicket(ctx context.Context) (_ string, err error) {
 	if minted.Ticket == "" {
 		return "", errors.New("deviceclient: the backend answered a socket ticket with no ticket in it")
 	}
-	c.mu.Lock()
-	knownRecovery := c.session.RefreshRecovery != nil && *c.session.RefreshRecovery
-	c.mu.Unlock()
-	if !knownRecovery && resp.Header.Get(RefreshRecoveryHeader) == "1" {
-		if err := c.sessionTransaction(ctx, func(path string, latest *Session) error {
-			if latest.RefreshRecovery != nil && *latest.RefreshRecovery {
-				return nil
-			}
-			supported := true
-			latest.RefreshRecovery = &supported
-			return writeSession(path, *latest)
-		}); err != nil {
-			return "", err
-		}
-	}
 	return minted.Ticket, nil
 }
 
@@ -709,10 +692,8 @@ func (c *Client) renewIfStale(ctx context.Context) error {
 func (c *Client) Renew(ctx context.Context) error { return c.renew(ctx) }
 
 // WaitRenewal blocks until the rotation in flight, if any, has finished and
-// saved its outcome. Shutdown calls it so that a rotation the backend may
-// already have committed is not cut off before its successor is saved. The
-// HTTP client's timeout bounds the wait; once the owner's lifetime has ended,
-// only a legacy exchange already sent is still waited for (rotationWait).
+// saved its outcome. The HTTP client's timeout and the owner's lifetime bound
+// the wait (rotationWait).
 func (c *Client) WaitRenewal() {
 	c.rotations.Wait()
 }
@@ -850,7 +831,6 @@ func (c *Client) exchange(ctx context.Context, hc *http.Client, path string, bod
 		}
 		return grant{}, &Refusal{Status: resp.StatusCode, Reason: answered.Reason}
 	}
-	answered.refreshRecovery = resp.Header.Get(RefreshRecoveryHeader) == "1"
 	return answered, nil
 }
 

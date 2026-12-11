@@ -43,6 +43,7 @@
   } from '../../stores/providerAccounts.svelte';
   import { displacement, dropIndex, moveItem } from '../../utils/listReorder';
   import { motionReduced } from '../../utils/reducedMotion';
+  import { animateAndRelease } from '../../utils/releaseAnimation';
   import { getProviderRateLimits } from '../../stores/rateLimitsInfo.svelte';
   import { providerFieldId, type SettingsProvider } from './fields';
   import { providerHasFeature } from '../../providers/catalog';
@@ -171,13 +172,23 @@
   let edgeScrollFrame = 0;
   let reorderNotice = $state('');
   let canReorder = $derived(multiAccount && admin && accounts.length > 1);
+  const settleReleases = new Set<() => void>();
+  let destroyed = false;
+
+  function releaseSettleAnimations(): void {
+    const pending = [...settleReleases];
+    settleReleases.clear();
+    for (const release of pending) release();
+  }
 
   // Settings can close mid-drag (Escape, navigation): the edge-scroll frame
-  // must not outlive the cards it moves.
+  // and any in-flight card settle animations must not outlive the cards they move.
   onDestroy(() => {
+    destroyed = true;
     if (edgeScrollFrame) cancelAnimationFrame(edgeScrollFrame);
     edgeScrollFrame = 0;
     drag = null;
+    releaseSettleAnimations();
   });
 
   function cardOffset(index: number): number {
@@ -198,17 +209,24 @@
   // order puts it, so neither a release nor a key press jumps.
   async function settle(before: Map<string, number>, focusId?: string): Promise<void> {
     await tick();
+    if (destroyed) return;
     if (focusId) listEl?.querySelector<HTMLElement>(`[data-reorder-handle="${focusId}"]`)?.focus();
+    releaseSettleAnimations();
     if (motionReduced()) return;
     for (const card of cardElements()) {
       const from = before.get(card.dataset.accountCard ?? '');
       if (from === undefined) continue;
       const delta = from - card.getBoundingClientRect().top;
       if (Math.abs(delta) < 0.5) continue;
-      card.animate(
+      const { release } = animateAndRelease(
+        card,
         [{ transform: `translateY(${delta}px)` }, { transform: 'none' }],
         { duration: SETTLE_MS, easing: 'cubic-bezier(0.33, 1, 0.68, 1)' },
+        () => {
+          settleReleases.delete(release);
+        },
       );
+      settleReleases.add(release);
     }
   }
 

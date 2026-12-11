@@ -70,6 +70,24 @@ func ConfigHosts(ctx context.Context, home string) ([]string, error) {
 	return readConfigHosts(ctx, home, os.Stat, filepath.Glob)
 }
 
+// ConfigHostsFor resolves the home directory from an explicit isolation pair
+// and reads its SSH Host aliases. When isolated is false it uses UserHome;
+// when isolated is true and home is empty it returns an empty non-nil slice.
+func ConfigHostsFor(ctx context.Context, isolated bool, home string) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !isolated {
+		var err error
+		if home, err = UserHome(); err != nil {
+			return nil, err
+		}
+	} else if home == "" {
+		return []string{}, nil
+	}
+	return ConfigHosts(ctx, home)
+}
+
 // readConfigHosts is ConfigHosts with its stat and glob, which tests
 // replace to change a file between its check and its open, and to watch
 // what is expanded.

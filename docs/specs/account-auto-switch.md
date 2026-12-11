@@ -22,6 +22,9 @@ work have finished.
   **Auto-switch** checkbox is cleared on their card. Auto-switch acts for a
   provider only while the selected account is in the pool and the pool has
   another usable account. An account that needs a sign-in is not usable.
+  A single-account provider (Antigravity) has no pool: its one account is
+  selected, is never switched, and can still
+  [continue after a limit](#continue-after-a-limit).
 - **Provider-wide limit**: a limit that applies to every model (Claude
   `session` and `weekly_all`, Codex `codex`). Every other limit is **scoped**.
 - **Applies**: a provider-wide limit applies to every model. A scoped limit

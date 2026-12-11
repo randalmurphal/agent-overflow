@@ -3,6 +3,7 @@
 // tinted on the range's half only, and a submit failure shows its whole
 // sentence.
 
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { page, userEvent } from 'vitest/browser';
@@ -74,7 +75,7 @@ describe('a sent comment\'s header actions', () => {
       refreshThreads: async () => {},
       showPostedComment: () => {},
     });
-    __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities: ['pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: ['pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     const extras = createReviewCommentExtras({
       backend: HOME_BACKEND,
       ref: () => ({ forge: 'github', host: 'github.com', namespace: 'o', repo: 'r', number: 1 }),

@@ -24,50 +24,31 @@ const (
 	frameTypeSessionEnded = "session-ended"
 )
 
-// ProtocolVersion is the wire dialect this build speaks, stated in the
-// hello frame on every connection.
+// ProtocolVersion is the wire dialect this build speaks, stated in both
+// /healthz (credential-free) and the opening hello frame on every WebSocket
+// connection.
 //
-// It is a FACT, not a gate. Nothing on either side compares it to decide
-// whether to proceed: features negotiate through capability flags, so a
-// client asks "does this backend have X" and degrades on the answer
-// instead of guessing from a number
-// (docs/specs/remote-access.md §9, compatibility policy). The version is
-// here for logs, bug reports, and the day a change is genuinely not
-// expressible as a flag — at which point the decision to gate on it is
-// made deliberately, with this comment as the record that no such
-// decision has been made yet.
+// Both sides enforce strict equality (docs/specs/remote-access.md §9):
+//   - Go carriers (internal/attachedbackends) classify a peer from /healthz or
+//     hello before dialing or carrying transfers, and refuse mismatched peers
+//     with ProtocolMismatchError without deleting pairings.
+//   - Frontend WSClient classifies each socket's opening hello before sending
+//     watch/lease/presence/replay or flushing RPCs: compatible proceeds;
+//     peer-outdated allows only the generated //ao:bridge update/step-up
+//     methods and service-update event channels; self-outdated blocks all RPCs
+//     and events.
 //
-// Bump it only for a change that alters what an EXISTING frame or field
-// means. Adding a frame type, a field, or a channel is additive and does
-// not move it: additive-only is the discipline that makes the swap window
-// (an old bundle live against a just-updated backend) safe.
-const ProtocolVersion = 1
+// Bump it only for a breaking wire change (removing/retyping a method or
+// field, or changing the meaning of an existing frame). Additive changes
+// (new methods, new optional result fields, new event channels) stay within
+// the same ProtocolVersion.
+const ProtocolVersion = 2
 
-// serverCapabilities is the set every connection is told about.
-//
-// A capability says the backend HAS a behavior, never that the caller is
-// allowed to use it: authorization is re-checked per RPC, and hello flags
-// are compatibility hints only (spec §5, frontend capability model).
-// Deliberately not per-connection for the same reason — anything that
-// varies by who is asking is authorization, and belongs in the scope
-// table rather than here.
-//
-// Rules for a name, which apply from the first entry:
-//
-//   - It is a stable string that never changes meaning once shipped. A
-//     client on an older bundle may still be asking about it. Retiring
-//     one means the backend stops advertising it, never that it starts
-//     meaning something else.
-//   - It names a BEHAVIOR a client can degrade around, not a version, a
-//     build flag, or a deployment mode.
-//   - Order is fixed so the frame bytes are stable across boots: a
-//     diffable log line, and nothing downstream has to sort.
-//
-// A flag must ship in the SAME release as the behavior it names. Added
-// later, it lies about every build in between: those advertise nothing
-// while having the behavior, and a client asking the question gets the
-// wrong answer forever. That is why the list is not deferred until
-// something reads it — the reader can come later, the flag cannot.
+// Deployment capabilities (CapabilityBrowser, CapabilityConversationTransfer,
+// CapabilityDraftProjectTransferV2, CapabilityFilePreview) report what this
+// runtime deployment is configured to host; authorization is always re-checked
+// per RPC. Capability slice order is fixed so hello frames stay diffable.
+
 // CapabilityDeviceName supports installation names and authenticated client self-name updates.
 const CapabilityDeviceName = "device-name.v1"
 
@@ -131,11 +112,9 @@ const CapabilityPRSuggestionsReactions = "pr-suggestions-reactions.v1"
 // client reading a backend without it offers no tags.
 const CapabilityGitTags = "git-tags.v1"
 
-// CapabilityRunMembersOnSight names agent messages and notifications as
-// activity-run members on sight: a page, members or sync request whose
-// shape sets membersOnSight groups them so, and one that does not groups
-// them by the v0.0.19 absorbed rule. A client reading a backend without it
-// groups both by the absorbed rule and does not set the field.
+// CapabilityRunMembersOnSight is retained in serverCapabilities for stale
+// v0.0.20..v0.0.22 browser tabs so they apply the current on-sight grouping
+// rule until they reload onto v0.1.0 (v0.0.19 predated this capability).
 const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 
 // CapabilityGapOmitsData guarantees that standalone gap markers omit the JSON
@@ -144,18 +123,11 @@ const CapabilityRunMembersOnSight = "activity-runs.members-on-sight.v1"
 // piggybacked emission rather than a legacy standalone marker.
 const CapabilityGapOmitsData = "gap-omits-data.v1"
 
-// CapabilityWorkflowRemote names remote workflow execution: a paired
-// computer may send this backend one workflow element to run
-// (WorkflowRemoteDispatch, WorkflowRemoteStatus, WorkflowRemoteStop,
-// WorkflowRemoteCollect, WorkflowRemoteObjects, WorkflowRemoteDownload).
-// A computer whose run places an element on a backend without it parks
-// the run naming that computer and asking for it to be updated, and sends
-// nothing.
-const CapabilityWorkflowRemote = "workflow.remote.v1"
-
+// Frozen 18-flag compatibility list retained for stale v0.0.19..v0.0.22 browser
+// tabs until they reload onto v0.1.0.
+//
+//ao:compat-expire v0.1.2
 var serverCapabilities = []string{
-	CapabilityRemoteNotifications,
-	CapabilityPasskeys,
 	CapabilityRemoteCommands,
 	CapabilityPairingNetworks,
 	CapabilityNearbyPairing,
@@ -163,8 +135,6 @@ var serverCapabilities = []string{
 	CapabilityDeviceName,
 	CapabilityComputerRoutes,
 	CapabilityHeartbeat,
-	CapabilityThreadTools,
-	CapabilityThreadToolsV2,
 	CapabilityTimelineScopes,
 	CapabilityTimelineDigests,
 	CapabilitySendsPending,
@@ -176,7 +146,6 @@ var serverCapabilities = []string{
 	CapabilityGitTags,
 	CapabilityRunMembersOnSight,
 	CapabilityGapOmitsData,
-	CapabilityWorkflowRemote,
 }
 
 // serverCapabilitiesWithBrowser is that list plus the one flag whose
@@ -185,40 +154,17 @@ var serverCapabilities = []string{
 // so the frozen prefix's bytes are byte-identical either way.
 var serverCapabilitiesWithBrowser = append(slices.Clone(serverCapabilities), CapabilityBrowser)
 
-var serverCapabilitiesWithTransfers = append(slices.Clone(serverCapabilities), CapabilityConversationTransfer, CapabilityDraftProjectTransfer, CapabilityDraftProjectTransferV2)
-var serverCapabilitiesWithBrowserAndTransfers = append(slices.Clone(serverCapabilitiesWithBrowser), CapabilityConversationTransfer, CapabilityDraftProjectTransfer, CapabilityDraftProjectTransferV2)
+var serverCapabilitiesWithTransfers = append(slices.Clone(serverCapabilities), CapabilityConversationTransfer, CapabilityDraftProjectTransferV2)
+var serverCapabilitiesWithBrowserAndTransfers = append(slices.Clone(serverCapabilitiesWithBrowser), CapabilityConversationTransfer, CapabilityDraftProjectTransferV2)
 
 // CapabilityConversationTransfer names the complete v1 offer/upload/ownership
 // wire contract. Only listeners with an app handoff adapter advertise it.
 const CapabilityConversationTransfer = "conversation.transfer.v1"
-const CapabilityDraftProjectTransfer = "draft.project-transfer.v1"
 
-// CapabilityDraftProjectTransferV2 adds exact operation status and per-thread MCP choices.
+// CapabilityDraftProjectTransferV2 names draft project transfer with exact operation status and per-thread MCP choices.
 const CapabilityDraftProjectTransferV2 = "draft.project-transfer.v2"
 
 const CapabilityRemoteCommands = "commands.remote.v1"
-
-// CapabilityThreadTools names the ao-thread-tools peer surface: thread
-// resolution, the read tools, the write tools that mint a request, the
-// request status poll and the export chunk reader. A destination without
-// it answers thread_unsupported rather than method_not_found. The
-// caller-bound thread wait (ThreadToolWatch) came later under the same
-// capability; a v0.0.19 destination answers it method_not_found.
-const CapabilityThreadTools = "thread-tools.v1"
-
-// CapabilityThreadToolsV2 names the second generation of the thread peer
-// protocol, advertised beside CapabilityThreadTools, and peer behavior
-// newer than v1 is keyed on it. A destination that advertises it answers a
-// ThreadToolCall whose token it already holds from that receipt, never
-// settling it, so a source may send a request that may have arrived again
-// with the same token, and its ThreadToolRequestStatus marks a token it
-// holds no receipt for while a handler for it is still running, so an
-// unmarked one was never started there.
-const CapabilityThreadToolsV2 = "thread-tools.v2"
-
-// threadToolsGenerations are the thread peer protocol generations, oldest
-// first.
-var threadToolsGenerations = []string{CapabilityThreadTools, CapabilityThreadToolsV2}
 
 // CapabilityPairingNetworks allows an invitation to name LAN or Tailscale
 // explicitly, without changing the host's enabled network listeners.
@@ -239,17 +185,7 @@ const CapabilityFilePreview = "preview.files.v1"
 // and never from the caller.
 //
 // A nil hook means the same thing false does: no browser tools here.
-//
-// threadToolsOlderThan and omitRunMembersOnSight are the two
-// subtractions, and both are test isolation only: an isolated boot
-// standing in for a build that predates a thread peer protocol generation
-// drops it and every later one, and one standing in for a build before
-// CapabilityRunMembersOnSight or CapabilityWorkflowRemote drops those named
-// in omit, so a caller takes the path an older destination gives it.
-// Config.ThreadToolsOlderThan, Config.OmitRunMembersOnSight and
-// Config.OmitWorkflowRemote say when, and only a test or a harness boot sets
-// them.
-func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool, threadToolsOlderThan string, omit []string) []string {
+func advertisedCapabilities(browserAvailable func() bool, transfers, filePreviews bool) []string {
 	var capabilities []string
 	if browserAvailable != nil && browserAvailable() {
 		if transfers {
@@ -265,47 +201,8 @@ func advertisedCapabilities(browserAvailable func() bool, transfers, filePreview
 	if filePreviews {
 		capabilities = append(slices.Clone(capabilities), CapabilityFilePreview)
 	}
-	var omitted []string
-	if first := slices.Index(threadToolsGenerations, threadToolsOlderThan); first >= 0 {
-		omitted = threadToolsGenerations[first:]
-	}
-	if len(omit) > 0 {
-		omitted = append(slices.Clone(omitted), omit...)
-	}
-	if len(omitted) == 0 {
-		return capabilities
-	}
-	return slices.DeleteFunc(slices.Clone(capabilities), func(name string) bool {
-		return slices.Contains(omitted, name)
-	})
+	return capabilities
 }
-
-// CapabilityRemoteNotifications says this backend delivers the
-// notification channels (`notification:send`, `notification:activated`)
-// to non-loopback connections. Before it, both were loopback-only, so an
-// attached remote client was told nothing when a turn finished and had no
-// way to discover that other than never receiving a frame — indeterminate
-// between "no notifications configured" and "backend too old".
-//
-// It says the frames ARRIVE. It does not say a client should raise
-// anything, which is that client's own decision, and it is not
-// authorization: emitting stays host-side only.
-const CapabilityRemoteNotifications = "notifications.remote"
-
-// CapabilityPasskeys says this backend speaks the passkey ceremonies:
-// the sign-in routes on the credential surface, the registration and
-// step-up methods on the wire, and ClientFrame.StepUpToken as a proof it
-// will actually read. Without it a client cannot tell "this backend
-// refuses my step-up" from "this backend is too old to have been asked",
-// and the honest fallback — telling the person to go to the machine — is
-// only correct in the second case.
-//
-// It says the ceremonies EXIST. Whether one can be run on the caller's
-// host right now is a configuration-dependent question the bootstrap
-// manifest and /healthz answer (Bootstrap.PasskeysAvailable), because a
-// ceremony needs a live canonical domain or active Tailscale HTTPS host
-// matching the request host.
-const CapabilityPasskeys = "passkeys"
 
 // CapabilityBrowser says this backend can drive a web browser for an
 // agent: the browser MCP server is offered to threads, and the browser
@@ -756,6 +653,10 @@ const (
 	// client-side cap code (wsClient.ts), so a caller branching on it
 	// reads one answer whichever side ran out of slots first.
 	ErrCodeClientOverloaded = "client_overloaded"
+	// ErrCodeUnknownSetting refuses a settings patch that names a key this
+	// backend does not define, for every caller (host-present and remote
+	// alike), before tier authorization runs.
+	ErrCodeUnknownSetting = "unknown_setting"
 )
 
 // AuthFailure builds the refusal envelope for a caller whose session

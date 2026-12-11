@@ -17,11 +17,11 @@ func TestGetReturnsDefaultsOnMissingFile(t *testing.T) {
 	svc := NewService(t.TempDir())
 	got := svc.Get()
 
-	if got.TimestampFormat != "locale" {
-		t.Errorf("TimestampFormat = %q, want %q", got.TimestampFormat, "locale")
+	if got.NotifyQuietWhen != "focused" {
+		t.Errorf("NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, "focused")
 	}
-	if got.StreamingEnabled != true {
-		t.Error("StreamingEnabled = false, want true")
+	if got.NotificationsEnabled != true {
+		t.Error("NotificationsEnabled = false, want true")
 	}
 	if got.ClaudeEnabled != true {
 		t.Error("ClaudeEnabled = false, want true")
@@ -29,23 +29,14 @@ func TestGetReturnsDefaultsOnMissingFile(t *testing.T) {
 	if got.CodexEnabled != true {
 		t.Error("CodexEnabled = false, want true")
 	}
-	if got.AutoPinNewThreads != true {
-		t.Error("AutoPinNewThreads = false, want true")
-	}
 	if !got.BrowserEnabled || !got.BrowserPersistSiteData {
 		t.Errorf("browser defaults = enabled:%v persistence:%v, want both true", got.BrowserEnabled, got.BrowserPersistSiteData)
 	}
 	if got.BrowserAllowOutsideWorkspace {
 		t.Error("BrowserAllowOutsideWorkspace = true, want false")
 	}
-	if got.DefaultThreadEnvMode != "local" {
-		t.Errorf("DefaultThreadEnvMode = %q, want %q", got.DefaultThreadEnvMode, "local")
-	}
 	if got.WorktreeBranchPrefix != "ao-" {
 		t.Errorf("WorktreeBranchPrefix = %q, want %q", got.WorktreeBranchPrefix, "ao-")
-	}
-	if got.RecentWorkspaces != nil {
-		t.Errorf("RecentWorkspaces = %v, want nil", got.RecentWorkspaces)
 	}
 	if got.ObservabilityTracingEnabled {
 		t.Error("ObservabilityTracingEnabled = true, want false by default")
@@ -56,20 +47,8 @@ func TestGetReturnsDefaultsOnMissingFile(t *testing.T) {
 	if got.ObservabilityOtlpEndpoint != "" {
 		t.Errorf("ObservabilityOtlpEndpoint = %q, want empty by default", got.ObservabilityOtlpEndpoint)
 	}
-	if got.ProjectSortMode != "lastActivity" {
-		t.Errorf("ProjectSortMode = %q, want %q", got.ProjectSortMode, "lastActivity")
-	}
 	if got.Retention.Days != 30 {
 		t.Errorf("Retention.Days default = %d, want 30", got.Retention.Days)
-	}
-	if got.FontSize != 13 {
-		t.Errorf("FontSize default = %d, want 13", got.FontSize)
-	}
-	if got.ActivityRunLiveDefault != "expanded" {
-		t.Errorf("ActivityRunLiveDefault default = %q, want %q", got.ActivityRunLiveDefault, "expanded")
-	}
-	if got.ActivityRunWindowRows != 30 {
-		t.Errorf("ActivityRunWindowRows default = %d, want 30", got.ActivityRunWindowRows)
 	}
 }
 
@@ -82,14 +61,14 @@ func TestMalformedJSONPreservesOriginalFile(t *testing.T) {
 	}
 
 	got := NewService(dir).Get()
-	if got.TimestampFormat != "locale" {
-		t.Errorf("TimestampFormat = %q, want %q", got.TimestampFormat, "locale")
+	if got.NotifyQuietWhen != "focused" {
+		t.Errorf("NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, "focused")
 	}
-	if got.StreamingEnabled != true {
-		t.Error("StreamingEnabled = false, want true")
+	if got.NotificationsEnabled != true {
+		t.Error("NotificationsEnabled = false, want true")
 	}
-	if got.ConfirmDelete != true {
-		t.Error("ConfirmDelete = false, want true")
+	if got.BackgroundGitFetch != true {
+		t.Error("BackgroundGitFetch = false, want true")
 	}
 
 	// The original settings.json must be moved aside, not silently
@@ -131,19 +110,19 @@ func TestUpdatePersistsAndSparseSerializes(t *testing.T) {
 	dir := t.TempDir()
 	svc := NewService(dir)
 
-	updated, err := svc.Update(map[string]any{"timestampFormat": "24-hour"})
+	updated, err := svc.Update(map[string]any{"notifyQuietWhen": "never"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if updated.TimestampFormat != "24-hour" {
-		t.Errorf("TimestampFormat = %q, want %q", updated.TimestampFormat, "24-hour")
+	if updated.NotifyQuietWhen != "never" {
+		t.Errorf("NotifyQuietWhen = %q, want %q", updated.NotifyQuietWhen, "never")
 	}
 	// All other fields should still be defaults.
-	if updated.StreamingEnabled != true {
-		t.Error("StreamingEnabled = false, want true")
+	if updated.NotificationsEnabled != true {
+		t.Error("NotificationsEnabled = false, want true")
 	}
-	if updated.ConfirmArchive != true {
-		t.Error("ConfirmArchive = false, want true")
+	if updated.BackgroundGitFetch != true {
+		t.Error("BackgroundGitFetch = false, want true")
 	}
 	if updated.ClaudeBinaryPath != "claude" {
 		t.Errorf("ClaudeBinaryPath = %q, want %q", updated.ClaudeBinaryPath, "claude")
@@ -160,15 +139,15 @@ func TestUpdatePersistsAndSparseSerializes(t *testing.T) {
 		t.Fatalf("unmarshal settings file: %v", err)
 	}
 
-	// "timestampFormat" is the user-set value; "$schemaVersion" is stamped on
+	// "notifyQuietWhen" is the user-set value; "$schemaVersion" is stamped on
 	// every write so a future loader can branch on a missing/older
 	// version. Two entries total — anything else means a sparse-write
 	// regression that's writing default-valued fields.
 	if len(fileMap) != 2 {
-		t.Errorf("file contains %d keys, want 2 (theme + $schemaVersion); contents: %s", len(fileMap), string(data))
+		t.Errorf("file contains %d keys, want 2 (notifyQuietWhen + $schemaVersion); contents: %s", len(fileMap), string(data))
 	}
-	if fileMap["timestampFormat"] != "24-hour" {
-		t.Errorf("file timestampFormat = %v, want %q", fileMap["timestampFormat"], "24-hour")
+	if fileMap["notifyQuietWhen"] != "never" {
+		t.Errorf("file notifyQuietWhen = %v, want %q", fileMap["notifyQuietWhen"], "never")
 	}
 	// SchemaVersion stamped at write time. The literal value matches
 	// CurrentSchemaVersion; if the version bumps we update both.
@@ -178,11 +157,11 @@ func TestUpdatePersistsAndSparseSerializes(t *testing.T) {
 
 	// A fresh service reads the same state back from the file.
 	got := NewService(dir).Get()
-	if got.TimestampFormat != "24-hour" {
-		t.Errorf("re-read TimestampFormat = %q, want %q", got.TimestampFormat, "24-hour")
+	if got.NotifyQuietWhen != "never" {
+		t.Errorf("re-read NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, "never")
 	}
-	if got.StreamingEnabled != true {
-		t.Error("re-read StreamingEnabled = false, want true")
+	if got.NotificationsEnabled != true {
+		t.Error("re-read NotificationsEnabled = false, want true")
 	}
 }
 
@@ -292,8 +271,8 @@ func TestBoolTogglesRoundTripAndSparseDefault(t *testing.T) {
 		key string
 		def bool
 	}{
-		{key: "collapseDiffPreviews", def: true},
-		{key: "lowPowerMode", def: false},
+		{key: "notificationsEnabled", def: true},
+		{key: "assistantsEnabled", def: false},
 		{key: "backgroundGitFetch", def: true},
 	} {
 		t.Run(tc.key, func(t *testing.T) {
@@ -410,11 +389,11 @@ func TestGetReloadsWhenFileChangesOnDisk(t *testing.T) {
 	path := filepath.Join(dir, "settings.json")
 	svc := NewService(dir)
 
-	if got := svc.Get(); got.TimestampFormat != "locale" {
-		t.Fatalf("initial TimestampFormat = %q, want %q", got.TimestampFormat, "locale")
+	if got := svc.Get(); got.NotifyQuietWhen != "focused" {
+		t.Fatalf("initial NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, "focused")
 	}
 
-	data := []byte("{\n  \"timestampFormat\": \"24-hour\"\n}\n")
+	data := []byte("{\n  \"notifyQuietWhen\": \"never\"\n}\n")
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
@@ -424,8 +403,8 @@ func TestGetReloadsWhenFileChangesOnDisk(t *testing.T) {
 	}
 
 	got := svc.Get()
-	if got.TimestampFormat != "24-hour" {
-		t.Fatalf("TimestampFormat after external edit = %q, want %q", got.TimestampFormat, "24-hour")
+	if got.NotifyQuietWhen != "never" {
+		t.Fatalf("NotifyQuietWhen after external edit = %q, want %q", got.NotifyQuietWhen, "never")
 	}
 }
 
@@ -444,23 +423,22 @@ func TestConcurrentReadWrite(t *testing.T) {
 			defer wg.Done()
 			for range 50 {
 				got := svc.Get()
-				// Just verify no panic and we get a valid timestamp format.
-				if got.TimestampFormat == "" {
-					t.Error("Get returned empty timestamp format")
+				if got.NotifyQuietWhen == "" {
+					t.Error("Get returned empty notifyQuietWhen")
 				}
 			}
 		}()
 	}
 
 	// Spin up writers.
-	formats := []string{"24-hour", "12-hour", "locale"}
+	modes := []string{"never", "focused", "focusedAndThreadVisible", "threadVisible"}
 	for i := range writers {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for j := range 20 {
-				format := formats[(i+j)%len(formats)]
-				_, err := svc.Update(map[string]any{"timestampFormat": format})
+				mode := modes[(i+j)%len(modes)]
+				_, err := svc.Update(map[string]any{"notifyQuietWhen": mode})
 				if err != nil {
 					t.Errorf("Update failed: %v", err)
 				}
@@ -472,53 +450,8 @@ func TestConcurrentReadWrite(t *testing.T) {
 
 	// Final read should return a valid settings object.
 	final := svc.Get()
-	if final.TimestampFormat == "" {
-		t.Error("final Get returned empty timestamp format")
-	}
-}
-
-func TestAddRecentWorkspaceDeduplicatesAndCaps(t *testing.T) {
-	dir := t.TempDir()
-	svc := NewService(dir)
-
-	// Add 12 workspaces.
-	for i := range 12 {
-		svc.AddRecentWorkspace(filepath.Join("/projects", string(rune('a'+i))))
-	}
-
-	got := svc.Get()
-	if len(got.RecentWorkspaces) != 10 {
-		t.Fatalf("RecentWorkspaces length = %d, want 10", len(got.RecentWorkspaces))
-	}
-
-	// Most recent should be the last added (index 11 -> 'l').
-	if got.RecentWorkspaces[0] != filepath.Join("/projects", "l") {
-		t.Errorf("first workspace = %q, want %q", got.RecentWorkspaces[0], filepath.Join("/projects", "l"))
-	}
-
-	// Oldest surviving should be index 2 -> 'c' (a and b were evicted).
-	if got.RecentWorkspaces[9] != filepath.Join("/projects", "c") {
-		t.Errorf("last workspace = %q, want %q", got.RecentWorkspaces[9], filepath.Join("/projects", "c"))
-	}
-
-	// Add a duplicate that's already in the list (e.g., 'f' at index 6 from original).
-	svc.AddRecentWorkspace(filepath.Join("/projects", "f"))
-	got = svc.Get()
-
-	if len(got.RecentWorkspaces) != 10 {
-		t.Fatalf("after dedup, RecentWorkspaces length = %d, want 10", len(got.RecentWorkspaces))
-	}
-	if got.RecentWorkspaces[0] != filepath.Join("/projects", "f") {
-		t.Errorf("after dedup, first = %q, want %q", got.RecentWorkspaces[0], filepath.Join("/projects", "f"))
-	}
-
-	// Verify no duplicates.
-	seen := make(map[string]bool)
-	for _, ws := range got.RecentWorkspaces {
-		if seen[ws] {
-			t.Errorf("duplicate workspace: %q", ws)
-		}
-		seen[ws] = true
+	if final.NotifyQuietWhen == "" {
+		t.Error("final Get returned empty notifyQuietWhen")
 	}
 }
 
@@ -587,12 +520,12 @@ func TestRetiredChatDefaultSettingsAreDropped(t *testing.T) {
 
 	svc := NewService(dir)
 
-	updated, err := svc.Update(map[string]any{"timestampFormat": "24-hour"})
+	updated, err := svc.Update(map[string]any{"notifyQuietWhen": "never"})
 	if err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
-	if updated.TimestampFormat != "24-hour" {
-		t.Fatalf("TimestampFormat = %q, want 24-hour", updated.TimestampFormat)
+	if updated.NotifyQuietWhen != "never" {
+		t.Fatalf("NotifyQuietWhen = %q, want never", updated.NotifyQuietWhen)
 	}
 
 	data, err := os.ReadFile(path)
@@ -671,7 +604,7 @@ func TestUpdatePreservesUnknownFields(t *testing.T) {
 
 	// Seed the file with known + unknown fields of varied types.
 	initial := map[string]any{
-		"timestampFormat":   "locale",
+		"notifyQuietWhen":   "focused",
 		"futureFlag":        true,
 		"futureString":      "hello",
 		"futureNumber":      42,
@@ -689,7 +622,7 @@ func TestUpdatePreservesUnknownFields(t *testing.T) {
 
 	svc := NewService(dir)
 	// Updating an unrelated known field must not drop the unknowns.
-	if _, err := svc.Update(map[string]any{"timestampFormat": "24-hour"}); err != nil {
+	if _, err := svc.Update(map[string]any{"notifyQuietWhen": "never"}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
@@ -704,8 +637,8 @@ func TestUpdatePreservesUnknownFields(t *testing.T) {
 	}
 
 	// Known field should reflect the update.
-	if fileMap["timestampFormat"] != "24-hour" {
-		t.Errorf("theme = %v, want %q", fileMap["timestampFormat"], "24-hour")
+	if fileMap["notifyQuietWhen"] != "never" {
+		t.Errorf("notifyQuietWhen = %v, want %q", fileMap["notifyQuietWhen"], "never")
 	}
 
 	// All unknowns must round-trip.
@@ -739,40 +672,6 @@ func TestUpdatePreservesUnknownFields(t *testing.T) {
 	// Null must be present as a key; it survives as nil in map[string]any.
 	if _, present := fileMap["futureNullLiteral"]; !present {
 		t.Errorf("futureNullLiteral key missing")
-	}
-}
-
-// TestAddRecentWorkspacePreservesUnknownFields guards the other writer on
-// the service. Adding a workspace path must not drop unknowns either, since
-// it goes through writeSparse.
-func TestAddRecentWorkspacePreservesUnknownFields(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "settings.json")
-
-	initial := map[string]any{
-		"futureFlag": true,
-	}
-	raw, err := json.MarshalIndent(initial, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, raw, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	svc := NewService(dir)
-	svc.AddRecentWorkspace("/tmp/workspace")
-
-	after, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fileMap map[string]any
-	if err := json.Unmarshal(after, &fileMap); err != nil {
-		t.Fatalf("unmarshal after add: %v", err)
-	}
-	if v, ok := fileMap["futureFlag"].(bool); !ok || v != true {
-		t.Errorf("futureFlag = %v (%T), want true", fileMap["futureFlag"], fileMap["futureFlag"])
 	}
 }
 
@@ -813,113 +712,18 @@ func TestObservabilityOtlpEndpointBlankSerializesAsDefault(t *testing.T) {
 // a re-write.
 func TestLoad_AcceptsAnySchemaVersion(t *testing.T) {
 	for _, tc := range []struct{ name, raw string }{
-		{name: "unversioned", raw: `{"timestampFormat":"24-hour"}`},
-		{name: "forward version", raw: `{"$schemaVersion":99,"timestampFormat":"24-hour"}`},
+		{name: "unversioned", raw: `{"notifyQuietWhen":"never"}`},
+		{name: "forward version", raw: `{"$schemaVersion":99,"notifyQuietWhen":"never"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
 			if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(tc.raw), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if got := NewService(dir).Get(); got.TimestampFormat != "24-hour" {
-				t.Fatalf("TimestampFormat = %q, want 24-hour (loader rejected %s file?)", got.TimestampFormat, tc.name)
+			if got := NewService(dir).Get(); got.NotifyQuietWhen != "never" {
+				t.Fatalf("NotifyQuietWhen = %q, want never (loader rejected %s file?)", got.NotifyQuietWhen, tc.name)
 			}
 		})
-	}
-}
-
-func TestProjectSortModeRoundTrip(t *testing.T) {
-	dir := t.TempDir()
-	svc := NewService(dir)
-
-	updated, err := svc.Update(map[string]any{
-		"projectSortMode": "manual",
-	})
-	if err != nil {
-		t.Fatalf("Update() error = %v", err)
-	}
-	if updated.ProjectSortMode != "manual" {
-		t.Errorf("ProjectSortMode = %q, want %q", updated.ProjectSortMode, "manual")
-	}
-
-	reloaded := NewService(dir).Get()
-	if reloaded.ProjectSortMode != "manual" {
-		t.Errorf("reloaded ProjectSortMode = %q, want %q", reloaded.ProjectSortMode, "manual")
-	}
-
-	// Resetting to default should sparse-omit the key.
-	updated, err = svc.Update(map[string]any{
-		"projectSortMode": "lastActivity",
-	})
-	if err != nil {
-		t.Fatalf("Update(reset) error = %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "settings.json"))
-	if err != nil {
-		t.Fatalf("ReadFile() error = %v", err)
-	}
-	var fileMap map[string]any
-	if err := json.Unmarshal(data, &fileMap); err != nil {
-		t.Fatalf("unmarshal: %v", err)
-	}
-	if _, ok := fileMap["projectSortMode"]; ok {
-		t.Errorf("file still contains projectSortMode when default; contents: %s", string(data))
-	}
-}
-
-func TestProjectSortModeValidation(t *testing.T) {
-	dir := t.TempDir()
-	svc := NewService(dir)
-
-	_, err := svc.Update(map[string]any{"projectSortMode": "bogus"})
-	if err == nil {
-		t.Fatal("expected error for invalid projectSortMode, got nil")
-	}
-
-	for _, mode := range []string{"lastActivity", "createdAt", "manual"} {
-		_, err := svc.Update(map[string]any{"projectSortMode": mode})
-		if err != nil {
-			t.Errorf("Update(projectSortMode=%q) error = %v", mode, err)
-		}
-	}
-}
-
-// TestUsagePeriodRoundTripAndValidation — the usage period persists in
-// Go settings (not webview localStorage: the transport binds an
-// ephemeral port, so the webview origin — and its localStorage —
-// changes every launch). Round-trip, reject-invalid, and sanitize-on-
-// load must all hold or the selection silently resets to the default.
-func TestUsagePeriodRoundTripAndValidation(t *testing.T) {
-	dir := t.TempDir()
-	svc := NewService(dir)
-
-	if got := svc.Get().UsagePeriod; got != "month" {
-		t.Fatalf("default UsagePeriod = %q, want month", got)
-	}
-
-	for _, period := range []string{"day", "week", "all", "month"} {
-		if _, err := svc.Update(map[string]any{"usagePeriod": period}); err != nil {
-			t.Errorf("Update(usagePeriod=%q) error = %v", period, err)
-		}
-	}
-	if _, err := svc.Update(map[string]any{"usagePeriod": "week"}); err != nil {
-		t.Fatalf("Update() error = %v", err)
-	}
-	if reloaded := NewService(dir).Get().UsagePeriod; reloaded != "week" {
-		t.Errorf("reloaded UsagePeriod = %q, want week", reloaded)
-	}
-
-	if _, err := svc.Update(map[string]any{"usagePeriod": "30d"}); err == nil {
-		t.Fatal("expected error for invalid usagePeriod (legacy rolling value), got nil")
-	}
-
-	// Load path: dirty JSON sanitizes back to the default.
-	raw := `{"usagePeriod":"bogus"}`
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(raw), 0o600); err != nil {
-		t.Fatalf("WriteFile() error = %v", err)
-	}
-	if loaded := NewService(dir).Get().UsagePeriod; loaded != "month" {
-		t.Errorf("sanitized UsagePeriod = %q, want month", loaded)
 	}
 }
 

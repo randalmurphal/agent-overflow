@@ -103,9 +103,7 @@ type Bootstrap struct {
 	// Here rather than in the hello frame's capability list because it is
 	// CONFIGURATION, not a dialect fact: it changes when the owner edits a
 	// setting, and it has to reach a page that holds no credential and has
-	// not opened a socket. The capability list answers the other half:
-	// whether this backend speaks the ceremonies at all
-	// (CapabilityPasskeys).
+	// not opened a socket.
 	//
 	// Omitted when false, and absent is safe to read as false: a backend
 	// too old to send it has no passkey surface either, so both answers
@@ -361,6 +359,10 @@ type Config struct {
 	// refuses it without Harness, so no other boot can put a page into
 	// shortened timing.
 	FrontendTiming map[string]int64
+	// ProtocolVersion overrides the wire protocol version this server
+	// advertises in /healthz and hello frames. Zero defaults to
+	// ProtocolVersion. Test and harness knob only.
+	ProtocolVersion int
 	// CoalesceWindow overrides DefaultCoalesceWindow. Zero defaults to it.
 	// Test knob, like KeepaliveInterval.
 	CoalesceWindow time.Duration
@@ -450,28 +452,6 @@ type Config struct {
 	// PageMarker authenticates the harness page identity. Empty is valid for
 	// ordinary boots, which do not expose the harness bridge.
 	PageMarker string
-
-	// ThreadToolsOlderThan, a thread peer protocol generation
-	// (CapabilityThreadTools or a later one), drops it and every later
-	// generation from the hello frame so this backend stands in for a build
-	// that predates it. Empty advertises them all. Test isolation only:
-	// internal/boot sets CapabilityThreadTools from diagenv.HarnessOldPeer and
-	// only on a harness boot, which is what an end-to-end test needs to
-	// reach the thread_unsupported refusal.
-	ThreadToolsOlderThan string
-
-	// OmitRunMembersOnSight leaves CapabilityRunMembersOnSight
-	// out of the hello frame, so this backend stands in for a build that
-	// predates it. Test isolation only: internal/boot sets it on a harness boot
-	// standing in for v0.0.19 (diagenv.HarnessOlderComputer), whose App
-	// also groups by the absorbed rule (app.IsolationConfig).
-	OmitRunMembersOnSight bool
-
-	// OmitWorkflowRemote leaves CapabilityWorkflowRemote out of the hello
-	// frame, so this backend stands in for a build that predates remote
-	// workflow execution. Test isolation only: internal/boot sets it on the same
-	// harness boot as OmitRunMembersOnSight.
-	OmitWorkflowRemote bool
 
 	// CrossOriginIsolate makes every asset response carry
 	// cross-origin isolation headers (COOP/COEP/CORP) so the SPA runs
@@ -717,6 +697,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.FrontendTiming != nil && !cfg.Harness {
 		return nil, fmt.Errorf("transport: Config.FrontendTiming is served only by a harness boot (Config.Harness)")
+	}
+	if cfg.ProtocolVersion < 0 {
+		return nil, fmt.Errorf("transport: Config.ProtocolVersion must be non-negative, got %d", cfg.ProtocolVersion)
 	}
 	for name, ms := range cfg.FrontendTiming {
 		if strings.TrimSpace(name) == "" || ms <= 0 || ms > MaxFrontendTimingMs {
@@ -2191,6 +2174,19 @@ type Health struct {
 	// party configured, so a bare browser that received 404 from
 	// /bootstrap.json can still offer "Sign in with a passkey".
 	PasskeysAvailable bool `json:"passkeysAvailable,omitempty"`
+	// ProtocolVersion is the wire protocol dialect this backend speaks.
+	// Omitted by releases before this field existed, which callers read as 1
+	// (NormalizeProtocolVersion).
+	ProtocolVersion int `json:"protocolVersion,omitempty"`
+}
+
+// advertisedProtocolVersion returns the wire protocol version this server
+// announces on /healthz and every hello frame.
+func (s *Server) advertisedProtocolVersion() int {
+	if s.cfg.ProtocolVersion > 0 {
+		return s.cfg.ProtocolVersion
+	}
+	return ProtocolVersion
 }
 
 // requestPasskeyHost extracts the normalized host label a passkey ceremony or
@@ -2342,6 +2338,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		Version:           s.cfg.Version,
 		BackendID:         backendID,
 		PasskeysAvailable: s.healthPasskeysAvailable(r),
+		ProtocolVersion:   s.advertisedProtocolVersion(),
 	})
 }
 
@@ -2694,11 +2691,12 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 		sessionRecheck:    s.cfg.SessionRecheckInterval,
 		maxLifetime:       s.cfg.MaxRemoteConnLifetime,
 		hello: helloFrame{
-			Routes: routes,
+			ProtocolVersion: s.advertisedProtocolVersion(),
+			Routes:          routes,
 			// Resolved per accept, not at boot: the browser Manager picks
 			// its engine during the App's startup, which runs after this
 			// Config is built.
-			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews, s.cfg.ThreadToolsOlderThan, s.cfg.omittedCapabilities()),
+			Capabilities: advertisedCapabilities(browserAvailable, s.cfg.ThreadTransfers != nil, s.cfg.FilePreviews),
 			BackendID:    backendID,
 			LaunchID:     s.launchID,
 			BackendName:  backendName,
@@ -2744,17 +2742,4 @@ func (s *Server) computerRoutes(backendID string) []computerroute.Route {
 		return nil
 	}
 	return computerroute.Merge(nil, s.cfg.ComputerRoutes())
-}
-
-// omittedCapabilities are the capabilities a harness boot standing in for an
-// older build leaves out of its hello frame.
-func (c Config) omittedCapabilities() []string {
-	var omit []string
-	if c.OmitRunMembersOnSight {
-		omit = append(omit, CapabilityRunMembersOnSight)
-	}
-	if c.OmitWorkflowRemote {
-		omit = append(omit, CapabilityWorkflowRemote)
-	}
-	return omit
 }

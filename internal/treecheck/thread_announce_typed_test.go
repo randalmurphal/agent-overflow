@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 
 	"agent-overflow/internal/testutil/reporoot"
@@ -60,10 +61,7 @@ func TestThreadUpdatedFramesComeFromTheAnnouncer(t *testing.T) {
 	t.Parallel()
 	reporoot.ObserveGoSources(t)
 	root := reporoot.Dir(t)
-	pkgs, err := listPackagesWithExports(root)
-	if err != nil {
-		t.Fatal(err)
-	}
+	pkgs := cachedPackagesWithExports(t, root)
 	found, err := threadFrameViolations(root, pkgs)
 	if err != nil {
 		t.Fatal(err)
@@ -91,11 +89,30 @@ type listedPackage struct {
 // embed and builds no export data, but its Go source type-checks the same.
 const modulePath = "agent-overflow"
 
+var (
+	exportedPkgsOnce sync.Once
+	exportedPkgs     []listedPackage
+	exportedPkgsErr  error
+)
+
+// cachedPackagesWithExports runs listPackagesWithExports once per treecheck
+// test binary so multiple go/types checks share a single `go list -export -deps`.
+func cachedPackagesWithExports(t *testing.T, root string) []listedPackage {
+	t.Helper()
+	exportedPkgsOnce.Do(func() {
+		exportedPkgs, exportedPkgsErr = listPackagesWithExports(root)
+	})
+	if exportedPkgsErr != nil {
+		t.Fatal(exportedPkgsErr)
+	}
+	return exportedPkgs
+}
+
 // listPackagesWithExports lists the module's packages and their
 // dependencies with compiled export data, so production packages can be
 // type-checked from source against their imports' export data.
 func listPackagesWithExports(root string) ([]listedPackage, error) {
-	cmd := exec.Command("go", "list", "-e", "-json", "-export", "-compiled", "-deps", ".", "./cmd/...", "./internal/...")
+	cmd := exec.Command("go", "list", "-trimpath", "-e", "-json", "-export", "-compiled", "-deps", ".", "./cmd/...", "./internal/...")
 	cmd.Dir = root
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

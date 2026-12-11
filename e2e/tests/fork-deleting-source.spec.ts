@@ -19,6 +19,7 @@
 // fork_lineage_test.go). This level shows the refusal crossing the wire and
 // reaching the user from each entry point, with no fork created.
 import { expect, test, type SeedResult } from './fixtures.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 import { methodIdByName } from './offhost-helpers.js';
 import { threadRows } from './thread-tools-helpers.js';
 
@@ -35,7 +36,7 @@ interface ThreadEvent {
 const exactly = (title: string) => new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`);
 
 test('a fork from a thread whose delete has begun is refused and creates no thread', async ({ harness, page }) => {
-  await harness.rpc('UpdateSettings', { confirmDelete: true });
+  await setClientPreferences(harness, { confirmDelete: true });
   const seed = await harness.rpc<SeedResult>('HarnessSeed', {
     projects: [
       {

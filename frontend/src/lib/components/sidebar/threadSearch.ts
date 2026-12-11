@@ -7,15 +7,16 @@ import { isHiddenThreadMode } from '../../utils/threadModes';
  *
  * `query` must be pre-normalised (trimmed + lowercased); `''` means "no
  * filter" and always matches. A thread matches when the query is a substring
- * of its title, its workspace path, or (while issue trackers are on for its
- * computer) its linked ticket's key or title — the single source of truth for
- * what "matches the search" means in the project-grouped list (`threadsByProject`).
+ * of its title, its workspace path, its branch, or (while issue trackers are
+ * on for its computer) its linked ticket's key or title — the single source
+ * of truth for what "matches the search" means in the project-grouped list
+ * (`threadsByProject`).
  */
 export function threadMatchesQuery(thread: Thread, query: string): boolean {
   if (isHiddenThreadMode(thread.mode)) return false;
   if (!query) return true;
   const link = threadTrackersOn(thread.id) ? thread.ticketLink : undefined;
-  const hay = `${thread.title ?? ''} ${thread.workspacePath ?? ''}${link ? ` ${link.key} ${link.title}` : ''}`.toLowerCase();
+  const hay = `${thread.title ?? ''} ${thread.workspacePath ?? ''} ${thread.branch ?? ''}${link ? ` ${link.key} ${link.title}` : ''}`.toLowerCase();
   return hay.includes(query);
 }
 

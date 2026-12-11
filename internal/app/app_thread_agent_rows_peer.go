@@ -11,10 +11,8 @@ import (
 	"agent-overflow/internal/attachedbackends"
 	"agent-overflow/internal/entityid"
 	"agent-overflow/internal/errorsx"
-	"agent-overflow/internal/rpcclient"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/transport"
 )
 
 // The Agents rows across computers: a thread spawned on a paired computer
@@ -107,23 +105,6 @@ var errThreadAgentPeerTimedOut = errors.New("the call timed out")
 // paired: nothing is asked of it.
 var errThreadAgentPeerUnpaired = errors.New("that computer is no longer paired")
 
-// errThreadAgentPeerOlder marks a paired computer that predates the
-// forwarded Agents tools.
-var errThreadAgentPeerOlder = errors.New("that computer runs an older version: its background work and agents are not shown or stopped from here")
-
-// threadAgentPeerOlder reports a refusal that is an older computer not
-// knowing the tool: it names the tool as not a thread tools call.
-func threadAgentPeerOlder(err error) bool {
-	var remote *rpcclient.Error
-	if errors.As(err, &remote) {
-		return remote.Code == threadtools.CodeInvalidRequest && strings.Contains(remote.Message, " is not a thread tools ")
-	}
-	if code, text, ok := errorsx.PublicDetails(err); ok {
-		return code == threadtools.CodeInvalidRequest && strings.Contains(text, " is not a thread tools ")
-	}
-	return false
-}
-
 // callThreadAgentPeer forwards one Agents tool to a paired computer.
 func (a *App) callThreadAgentPeer(ctx context.Context, method, computerID, sourceThreadID string, args threadAgentPeerArgs, out any) (attachedbackends.PeerRead, error) {
 	if a.backends == nil {
@@ -140,13 +121,10 @@ func (a *App) callThreadAgentPeer(ctx context.Context, method, computerID, sourc
 	call, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var reply ThreadPeerReply
-	origin, err := a.backends.ReadThreadPeer(call, computerID, transport.CapabilityThreadTools, "", method, &reply, ThreadPeerCall{
+	origin, err := a.backends.ReadThreadPeer(call, computerID, method, &reply, ThreadPeerCall{
 		Tool: tool, Args: encoded, Token: newThreadRequestToken(), Source: a.threadAgentCaller(sourceThreadID),
 	})
 	if err != nil {
-		if threadAgentPeerOlder(err) {
-			return origin, errThreadAgentPeerOlder
-		}
 		err = a.threadOperationError(tool, computerID, args.ThreadID, err)
 		if errors.Is(call.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
 			return origin, fmt.Errorf("%w: %w", errThreadAgentPeerTimedOut, err)

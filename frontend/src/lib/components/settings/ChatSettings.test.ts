@@ -1,8 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import ChatSettings from './ChatSettings.svelte';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
+import { getSettings } from '../../stores/settings.svelte';
 import {
   CUSTOM_MIN_PANE_WIDTH_MIN_PX,
   getMinPaneWidth,
@@ -14,6 +15,7 @@ import { makeSettings } from '../../../test/helpers/settings';
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -35,9 +37,12 @@ describe('<ChatSettings> — Messages', () => {
 
     await fireEvent.click(toggle);
 
-    const mock = getBindingMock('UpdateSettings');
+    expect(getSettings().collapseDiffPreviews).toBe(false);
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ collapseDiffPreviews: false });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).collapseDiffPreviews).toBe(false);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
   it('renders the collapse toggle unchecked when the setting is off', async () => {
@@ -59,9 +64,12 @@ describe('<ChatSettings> — Pane density', () => {
     const input = option.querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(input);
 
-    const mock = getBindingMock('UpdateSettings');
+    expect(getSettings().paneDensity).toBe('spacious');
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ paneDensity: 'spacious' });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).paneDensity).toBe('spacious');
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
   it('dispatches chatFullWidth patch from the full-width toggle, off by default', async () => {
@@ -71,7 +79,10 @@ describe('<ChatSettings> — Pane density', () => {
 
     await fireEvent.click(toggle);
 
-    expect(getBindingMock('UpdateSettings')!.mock.calls[0][0]).toEqual({ chatFullWidth: true });
+    expect(getSettings().chatFullWidth).toBe(true);
+    const mock = getBindingMock('SetClientPreferences')!;
+    await waitFor(() => expect(mock.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock.mock.calls.at(-1)![0])).chatFullWidth).toBe(true);
   });
 
   it('dispatches separateSidebarZoom patch from its toggle, off by default', async () => {
@@ -81,7 +92,10 @@ describe('<ChatSettings> — Pane density', () => {
 
     await fireEvent.click(toggle);
 
-    expect(getBindingMock('UpdateSettings')!.mock.calls[0][0]).toEqual({ separateSidebarZoom: true });
+    expect(getSettings().separateSidebarZoom).toBe(true);
+    const mock = getBindingMock('SetClientPreferences')!;
+    await waitFor(() => expect(mock.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock.mock.calls.at(-1)![0])).separateSidebarZoom).toBe(true);
   });
 
   it('activates custom min-width in frontend storage, clamps invalid input, and exits cleanly back to a preset', async () => {
@@ -91,6 +105,7 @@ describe('<ChatSettings> — Pane density', () => {
     const customRadio = getByTestId('pane-density-option-custom').querySelector('input[type="radio"]') as HTMLInputElement;
     await fireEvent.click(customRadio);
     expect(isCustomMinPaneWidthActive()).toBe(true);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
     expect(getBindingMock('UpdateSettings')!.mock.calls).toHaveLength(0);
 
     const widthInput = getByTestId('pane-density-custom-width') as HTMLInputElement;
@@ -128,8 +143,11 @@ describe('<ChatSettings> — Activity runs', () => {
 
     await fireEvent.click(collapsedInput);
 
-    const mock = getBindingMock('UpdateSettings');
+    expect(getSettings().activityRunLiveDefault).toBe('collapsed');
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ activityRunLiveDefault: 'collapsed' });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).activityRunLiveDefault).toBe('collapsed');
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 });

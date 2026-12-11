@@ -349,6 +349,9 @@ type MethodEntry struct {
 	Remote bool
 	// CallerBound comes from //ao:callerbound.
 	CallerBound bool
+	// Bridge comes from //ao:bridge: allowed across a peer-outdated wire
+	// protocol mismatch so the client can drive remote updates and step-up.
+	Bridge bool
 	// Budget comes from //ao:budget; zero means defaultBudget.
 	Budget time.Duration
 	// Family and optional FamilyField classify a home-routed method's entity ID
@@ -627,6 +630,7 @@ func scanReceivers(root string, specs []receiverSpec, skip, scopes, routes map[s
 					StepUp:      ann.stepUp,
 					Remote:      ann.remote,
 					CallerBound: ann.callerBound,
+					Bridge:      ann.bridge,
 					Budget:      ann.budget,
 					Family:      family,
 					FamilyField: familyField,
@@ -864,6 +868,8 @@ func methodAnnotations(doc *ast.CommentGroup) (methodAnnotation, error) {
 			ann.remote = true
 		case c.Text == callerBoundDirective:
 			ann.callerBound = true
+		case c.Text == bridgeDirective:
+			ann.bridge = true
 		case strings.HasPrefix(c.Text, scopeDirective):
 			value := strings.TrimSpace(strings.TrimPrefix(c.Text, scopeDirective))
 			if value == "" {
@@ -939,10 +945,10 @@ func parseBudget(value string) (time.Duration, error) {
 
 // methodAnnotation is what one method's //ao: directives declare.
 type methodAnnotation struct {
-	scope, route                string
-	family, familyField         string
-	stepUp, remote, callerBound bool
-	budget                      time.Duration
+	scope, route                        string
+	family, familyField                 string
+	stepUp, remote, callerBound, bridge bool
+	budget                              time.Duration
 }
 
 // The directive spellings, named once so the parser and every error
@@ -957,6 +963,9 @@ const (
 	// callerBoundDirective marks a method whose context ends when its
 	// caller's connection does (internal/transport/callcontext.go).
 	callerBoundDirective = "//ao:callerbound"
+	// bridgeDirective marks a method allowed across a peer-outdated wire
+	// protocol mismatch so a newer client can update an older computer.
+	bridgeDirective = "//ao:bridge"
 	// budgetDirective declares a method's server-side run bound.
 	budgetDirective = "//ao:budget"
 )
@@ -1068,6 +1077,10 @@ const (
 // ends when its caller's connection does. Every other method's context
 // ends only at server shutdown (callcontext.go).
 //
+// Bridge comes from //ao:bridge and marks a method allowed across a
+// peer-outdated protocol mismatch so a newer client can drive updates and
+// step-up ceremonies on an older computer.
+//
 // Budget comes from //ao:budget: how long the method's server side may run
 // when that is longer than DefaultMethodBudget. Zero means the default;
 // read it through MethodBudget.
@@ -1079,6 +1092,7 @@ type MethodMeta struct {
 	StepUp      bool
 	Remote      bool
 	CallerBound bool
+	Bridge      bool
 	Budget      time.Duration
 }
 
@@ -1098,6 +1112,9 @@ var GeneratedMethods = []MethodMeta{
 		}
 		if e.CallerBound {
 			buf.WriteString(", CallerBound: true")
+		}
+		if e.Bridge {
+			buf.WriteString(", Bridge: true")
 		}
 		if e.Budget != 0 {
 			fmt.Fprintf(&buf, ", Budget: %s", durationLiteral(e.Budget))
@@ -1184,6 +1201,29 @@ export const METHOD_BUDGETS_MS: Readonly<Record<number, number>> = {
 			fmt.Fprintf(&buf, "\t%d: '%s', // %s\n", e.ID, e.Family, e.Name)
 		}
 	}
-	buf.WriteString("};\n")
+	buf.WriteString("};\n\n")
+	buf.WriteString("/** Methods allowed across a peer-outdated protocol mismatch (//ao:bridge), by id. */\n")
+	buf.WriteString("export const BRIDGE_METHOD_IDS: ReadonlySet<number> = new Set([\n")
+	for _, e := range entries {
+		if e.Bridge {
+			fmt.Fprintf(&buf, "\t%d, // %s\n", e.ID, e.Name)
+		}
+	}
+	buf.WriteString("]);\n\n")
+	buf.WriteString("/** Methods allowed across a peer-outdated protocol mismatch (//ao:bridge), by name. */\n")
+	buf.WriteString("export const BRIDGE_METHOD_NAMES: ReadonlySet<string> = new Set([\n")
+	for _, e := range entries {
+		if e.Bridge {
+			fmt.Fprintf(&buf, "\t'%s',\n", e.Name)
+		}
+	}
+	buf.WriteString("]);\n\n")
+	buf.WriteString(`/** Whether an RPC belongs to the //ao:bridge allowlist. */
+export function isBridgeMethod(methodId?: number, method?: string): boolean {
+	if (typeof methodId === 'number' && methodId !== 0) return BRIDGE_METHOD_IDS.has(methodId);
+	if (typeof method === 'string') return BRIDGE_METHOD_NAMES.has(method);
+	return false;
+}
+`)
 	return buf.Bytes()
 }

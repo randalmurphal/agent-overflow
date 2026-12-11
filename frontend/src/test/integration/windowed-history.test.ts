@@ -18,6 +18,7 @@
 // a regression that only shows up with the router, sidebar, and
 // command registry wired in can't sneak past the unit layer.
 
+import { PROTOCOL_VERSION } from '../../lib/generated/transportConstants';
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import App from '../../App.svelte';
@@ -290,7 +291,7 @@ describe('App integration — windowed thread history', () => {
     let scopedSearch!: ReturnType<typeof setBindingMock>;
     const { __setTransportHelloForTest } = await import('../../lib/stores/transportStatus.svelte');
     __setTransportHelloForTest({
-      protocolVersion: 1, capabilities: ['timeline.scopes.v1', 'thread-find.v1'], backendId: '', backendName: '',
+      protocolVersion: PROTOCOL_VERSION, capabilities: ['timeline.scopes.v1', 'thread-find.v1'], backendId: '', backendName: '',
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const { findByTestId, queryByTestId } = await mountAndActivateThread(

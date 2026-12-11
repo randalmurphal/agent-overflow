@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
 import { tick } from 'svelte';
@@ -64,7 +65,7 @@ describe('Device name field', () => {
   });
 
   it('renames the local desktop installation through its own backend', async () => {
-    __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['device-name.v1'], backendId: 'local', backendName: 'Mac', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: ['device-name.v1'], backendId: 'local', backendName: 'Mac', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     let name = 'Mac';
     setBindingMock('GetDeviceName', async () => name);
     const set = setBindingMock('SetDeviceName', (value: string) => {
@@ -81,7 +82,7 @@ describe('Device name field', () => {
   });
 
   it('accepts live host-name updates only from its own computer and keeps edits', async () => {
-    __setTransportHelloForTest({ protocolVersion: 1, capabilities: ['device-name.v1'], backendId: 'local', backendName: 'Mac', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
+    __setTransportHelloForTest({ protocolVersion: PROTOCOL_VERSION, capabilities: ['device-name.v1'], backendId: 'local', backendName: 'Mac', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 });
     setBackendIdentityFromBootstrap('local', 'generation', 'Mac');
     setBindingMock('GetDeviceName', async () => 'Mac');
     const view = render(DeviceNameField);
@@ -111,7 +112,7 @@ describe('Device name field', () => {
 
   it('targets an explicitly selected host even on a paired phone', async () => {
     phone();
-    stageBackend({ id: 'gpu', hello: { protocolVersion: 1, capabilities: ['device-name.v1'], backendId: 'gpu-id', backendName: 'GPU', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
+    stageBackend({ id: 'gpu', hello: { protocolVersion: PROTOCOL_VERSION, capabilities: ['device-name.v1'], backendId: 'gpu-id', backendName: 'GPU', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
     setCarriedSessionScopes('gpu', ['session', 'access:admin']);
     let name = 'GPU';
     setBindingMock('GetDeviceName', async () => name);
@@ -129,7 +130,7 @@ describe('Device name field', () => {
   });
 
   it('shows the host name without allowing a view-only session to change it', async () => {
-    stageBackend({ id: 'gpu', hello: { protocolVersion: 1, capabilities: ['device-name.v1'], backendId: 'gpu-id', backendName: 'GPU', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
+    stageBackend({ id: 'gpu', hello: { protocolVersion: PROTOCOL_VERSION, capabilities: ['device-name.v1'], backendId: 'gpu-id', backendName: 'GPU', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 } });
     setCarriedSessionScopes('gpu', ['session']);
     setBindingMock('GetDeviceName', async () => 'GPU');
     const view = render(DeviceNameField, { backend: 'gpu', fieldId: 'remote.device-name' });

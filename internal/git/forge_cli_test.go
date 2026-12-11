@@ -3,6 +3,7 @@ package git
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -41,6 +42,16 @@ func TestMain(m *testing.M) {
 			CLI:   os.Getenv(ForgeCLINameEnv),
 		})
 		os.Exit(0)
+	}
+	// Every git child of these tests, the package's own and the fixtures',
+	// reads no global or system configuration, so a url rewrite, identity or
+	// hook on the machine cannot change what a test sees. A test that needs a
+	// setting writes its own file (globalGitConfig).
+	for name, value := range map[string]string{"GIT_CONFIG_GLOBAL": os.DevNull, "GIT_CONFIG_NOSYSTEM": "1"} {
+		if err := os.Setenv(name, value); err != nil {
+			fmt.Fprintf(os.Stderr, "set %s: %v\n", name, err)
+			os.Exit(1)
+		}
 	}
 	os.Exit(fixturedir.Guard(func() int { return providerpath.Run(m) }))
 }

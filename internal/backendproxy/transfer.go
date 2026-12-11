@@ -89,9 +89,10 @@ type carriedTransfer struct {
 	// before that, nothing reached it to act on.
 	reached atomic.Bool
 	// stopLeave stops the callback that ends the page's read when the
-	// request's context ends; calls counts that callback and a fire while
-	// they touch rc, which finish waits for. Admission happens under mu
-	// while phase is not phaseDone, so calls itself is never stopped.
+	// request's context ends; calls counts that callback, a fire, and a
+	// body close while they touch rc, which finish waits for. Admission
+	// happens under mu while phase is not phaseDone, so calls itself is
+	// never stopped.
 	stopLeave func() bool
 	calls     workgroup.Group
 
@@ -282,9 +283,9 @@ func (t *carriedTransfer) abortRead() {
 	}
 }
 
-// finish ends the transfer once the carry returned. It waits for a fire
-// or a leave callback that began: neither may touch the page's connection
-// once the handler gave it back.
+// finish ends the transfer once the carry returned. It waits for a fire,
+// a leave callback, or a body close that began: none may touch the page's
+// connection once the handler gave it back.
 func (t *carriedTransfer) finish() {
 	t.mu.Lock()
 	t.phase = phaseDone
@@ -321,9 +322,14 @@ func (b *pageBody) Read(p []byte) (int, error) {
 // read.
 func (b *pageBody) Close() error {
 	b.t.mu.Lock()
-	whole := b.t.whole
+	abort := !b.t.whole && b.t.phase != phaseDone
+	var end func()
+	if abort {
+		end, _ = b.t.calls.Enter()
+	}
 	b.t.mu.Unlock()
-	if !whole {
+	if abort {
+		defer end()
 		b.t.abortRead()
 	}
 	return b.ReadCloser.Close()

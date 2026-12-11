@@ -425,44 +425,78 @@ func firstVerifiedRoute(ctx context.Context, probes *workgroup.Group, candidates
 
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
-func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string) error {
-	if backendID == "" {
-		return errors.New("computer identity is unavailable")
+// HealthInfo is the credential-free identity and wire protocol version
+// reported by a verified GET /healthz response.
+type HealthInfo struct {
+	Version         string
+	BackendID       string
+	ProtocolVersion int
+}
+
+func (c *Client) recordHealth(info HealthInfo) {
+	if info.BackendID == "" {
+		return
 	}
-	status, _, body, err := healthProbe(ctx, stepRouteProbe, &http.Client{Transport: route.transport, CheckRedirect: noRedirect}, route.Endpoint)
+	c.mu.Lock()
+	c.lastHealth = info
+	c.hasHealth = true
+	c.mu.Unlock()
+}
+
+// LastHealth returns the most recent verified /healthz response observed by
+// this client, if any.
+func (c *Client) LastHealth() (HealthInfo, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.lastHealth, c.hasHealth
+}
+
+// ClearLastHealth discards any cached /healthz observation so a subsequent
+// probe against a booting peer cannot re-seat stale health from before a
+// restart.
+func (c *Client) ClearLastHealth() {
+	c.mu.Lock()
+	c.lastHealth = HealthInfo{}
+	c.hasHealth = false
+	c.mu.Unlock()
+}
+
+func verifyComputerRoute(ctx context.Context, route *dialRoute, backendID string) (HealthInfo, error) {
+	if backendID == "" {
+		return HealthInfo{}, errors.New("computer identity is unavailable")
+	}
+	status, body, err := healthProbe(ctx, stepRouteProbe, &http.Client{Transport: route.transport, CheckRedirect: noRedirect}, route.Endpoint)
 	if err != nil {
-		return err
+		return HealthInfo{}, err
 	}
 	if status != http.StatusOK {
-		return routeHTTPStatus(status)
+		return HealthInfo{}, routeHTTPStatus(status)
 	}
 	return healthIdentity(body, backendID)
 }
 
-// healthProbe is the one credential-free GET /healthz: TLS trust is verified
-// on the way and the bounded body comes back with the status and headers.
-// Route verification and the renewal-support check are both this probe, so
-// neither can send something the other would not. step names the caller's
-// purpose in a slow-step line.
-func healthProbe(ctx context.Context, step string, client *http.Client, endpoint string) (status int, _ http.Header, _ []byte, err error) {
+// healthProbe is the credential-free GET /healthz for route verification: TLS
+// trust is verified on the way and the bounded body comes back with the status.
+// step names the caller's purpose in a slow-step line.
+func healthProbe(ctx context.Context, step string, client *http.Client, endpoint string) (status int, _ []byte, err error) {
 	defer func(started time.Time) { logSlowHTTPStep(step, started, status, err) }(time.Now())
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/healthz", nil)
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	response, err := client.Do(logging.TraceHTTPRequest(req, "device-health"))
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	defer func() { err = errors.Join(err, response.Body.Close()) }()
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes+1))
 	if err != nil {
-		return 0, nil, nil, err
+		return 0, nil, err
 	}
 	if len(body) > maxResponseBytes {
-		return 0, nil, nil, errors.New("computer health response is too large")
+		return 0, nil, errors.New("computer health response is too large")
 	}
-	return response.StatusCode, response.Header, body, nil
+	return response.StatusCode, body, nil
 }
 
 var (
@@ -477,22 +511,32 @@ func (s routeHTTPStatus) Error() string {
 	return fmt.Sprintf("computer health answered HTTP %d", int(s))
 }
 
-// healthIdentity checks that a health body names the paired computer.
-func healthIdentity(body []byte, backendID string) error {
+// healthIdentity checks that a health body names the paired computer and
+// extracts its version and normalized wire protocol version.
+func healthIdentity(body []byte, backendID string) (HealthInfo, error) {
 	var health struct {
-		Version   string `json:"version"`
-		BackendID string `json:"backendId"`
+		Version         string `json:"version"`
+		BackendID       string `json:"backendId"`
+		ProtocolVersion int    `json:"protocolVersion"`
 	}
 	if err := json.Unmarshal(body, &health); err != nil {
-		return err
+		return HealthInfo{}, err
 	}
 	if health.BackendID == "" && health.Version != "" {
-		return errPeerStarting
+		return HealthInfo{}, errPeerStarting
 	}
 	if health.BackendID != backendID {
-		return errDifferentComputer
+		return HealthInfo{}, errDifferentComputer
 	}
-	return nil
+	proto := health.ProtocolVersion
+	if proto <= 0 {
+		proto = 1
+	}
+	return HealthInfo{
+		Version:         health.Version,
+		BackendID:       health.BackendID,
+		ProtocolVersion: proto,
+	}, nil
 }
 
 // ObserveBootstrap learns alternatives only from the authenticated, pinned

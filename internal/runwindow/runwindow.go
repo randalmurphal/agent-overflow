@@ -1,8 +1,8 @@
-// Package runwindow holds the bounds of the activityRunWindowRows setting:
+// Package runwindow holds the bounds of the activityRunWindowRows preference:
 // how many of a run's newest rows a page ships and a client keeps mounted.
-// It imports nothing, so internal/settings (which validates the setting)
-// and internal/store (which clamps the value riding a page request) share
-// one definition without either importing the other.
+// It imports nothing, so internal/store (which clamps the value riding a page
+// request), internal/app (which normalizes page requests), and constgen
+// (which exports the same bounds to the frontend schema) share one definition.
 package runwindow
 
 // The floor keeps the tail window large enough to overfill a run's height

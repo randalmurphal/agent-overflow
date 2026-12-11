@@ -3,16 +3,14 @@
 // 0.8125rem = 13px at that default. All text-[Npx] classes have been
 // converted to rem equivalents so they respond to this.
 
-import { SETTINGS_DEFAULTS } from '../generated/settingsDefaults';
+import { CLIENT_PREFERENCE_DEFAULTS } from '../utils/clientPreferencesSchema';
 import { settingRange } from '../utils/settingRange';
 import { getSettings, updateSetting } from './settings.svelte';
 import { createStore } from '../utils/store.svelte';
 import { createLifetime } from '../utils/lifetime';
 import { appStorageGet, appStorageSet } from './appStorage';
 
-// Mirrors internal/settings.DefaultSettings.FontSize and
-// internal/settings.{Min,Max}FontSize through the generated settings defaults.
-export const BODY_TEXT_PX = SETTINGS_DEFAULTS.fontSize;
+export const BODY_TEXT_PX = CLIENT_PREFERENCE_DEFAULTS.fontSize;
 export const [MIN_FONT_SIZE, MAX_FONT_SIZE] = settingRange('fontSize');
 const BROWSER_DEFAULT_ROOT_PX = 16;
 
@@ -75,8 +73,9 @@ export function installZoomKeybindings(): () => void {
   return life.dispose;
 }
 
-// Ctrl+wheel zooms the sidebar and the panes (CSS `zoom` on the elements
-// marked `data-zoom-section`), on top of the global font size above. One
+// Ctrl+wheel zooms the sidebar and the panes' transcript rows and composer
+// (CSS `zoom`), on top of the global font size above. Pane widths, density
+// and chat margins stay fixed; `data-zoom-section` marks the zones. One
 // value drives both unless the separateSidebarZoom setting is on; then each
 // zone under the pointer zooms alone. Per-client view state, so the values
 // persist through appStorage, not Settings.
@@ -188,15 +187,4 @@ export function installSectionZoomWheel(): () => void {
   });
   life.listen(window, 'blur', disarm);
   return life.dispose;
-}
-
-/** Screen px (pointer clientX travel) to the section's own layout px. */
-export function screenToSectionPx(px: number, zoom: number): number {
-  return px / zoom;
-}
-
-/** Inline `zoom` for a section; none at 100%, so the default adds no style. */
-export function sectionZoomStyle(section: ZoomSection): string | undefined {
-  const zoom = getSectionZoom(section);
-  return zoom === 1 ? undefined : `zoom: ${zoom}`;
 }

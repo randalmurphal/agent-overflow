@@ -1,12 +1,22 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import {
   getSettings,
   loadSettings,
+  mirrorFrontendPreferences,
   resyncSettings,
   typographySignature,
   updateSetting,
+  updateSettingsPatch,
 } from './settings.svelte';
-import { __setFrontendPreferencesForTest } from './frontendPreferences.svelte';
+import { getPinnedBackend } from '../transport/backends';
+import { HOME_BACKEND, type BackendKey } from '../transport/backendKey';
+import { setCarriedSessionScopes } from '../transport/scopes';
+import { TransportError, type TransportHello } from '../transport/wsClient';
+import { resetStagedBackends, stageBackend } from '../../test/helpers/backends';
+import { readStorageValue, writeStorageValue } from '../utils/webStorage';
+import { setFrontendDiagnosticObserverForTest } from '../utils/frontendErrorCapture';
+import { __setFrontendPreferencesForTest, loadClientPreferences } from './frontendPreferences.svelte';
 import type { Settings } from '../types/settings';
 import { setBindingMock, getBindingMock } from '../../test/mocks/bindings-app';
 import { makeSettings } from '../../test/helpers/settings';
@@ -14,7 +24,6 @@ import { resetRegistry } from '../../test/resetRegistry';
 
 const FULL_SETTINGS: Settings = makeSettings({
   timestampFormat: 'locale',
-  recentWorkspaces: ['/tmp/a'],
   diffWordWrap: true,
   claudeBinaryPath: '/usr/local/bin/claude',
   codexBinaryPath: '/usr/local/bin/codex',
@@ -159,23 +168,22 @@ describe('settings store', () => {
 
   describe('updateSetting() optimistic update', () => {
     it('applies the change immediately and persists', async () => {
-      const serverReturn: Settings = { ...FULL_SETTINGS, timestampFormat: '24-hour' };
-      setBindingMock('UpdateSettings', async () => serverReturn);
+      const synced: unknown[] = [];
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        synced.push(values);
+        return { skipped: [] };
+      });
 
-      const promise = updateSetting('timestampFormat', '24-hour');
+      const promise = updateSetting('notifyQuietWhen', 'never');
       // Optimistic: visible before RPC resolves.
-      expect(getSettings().timestampFormat).toBe('24-hour');
+      expect(getSettings().notifyQuietWhen).toBe('never');
       await promise;
-      // After resolution the server return wins.
-      expect(getSettings().timestampFormat).toBe('24-hour');
-
-      const mock = getBindingMock('UpdateSettings');
-      expect(mock).toBeDefined();
-      expect(mock!.mock.calls[0][0]).toEqual({ timestampFormat: '24-hour' });
+      await vi.waitFor(() => expect(synced).toEqual([{ notifyQuietWhen: 'never' }]));
+      expect(getSettings().notifyQuietWhen).toBe('never');
     });
 
     it('keeps frontend preferences when an offline host cannot mirror them', async () => {
-      setBindingMock('UpdateSettings', async () => { throw new Error('rpc fail'); });
+      setBindingMock('SyncDeviceSettings', async () => { throw new Error('rpc fail'); });
       const consoleErr = vi.spyOn(console, 'error').mockImplementation(() => {});
 
       const original = getSettings().timestampFormat;
@@ -413,6 +421,482 @@ describe('settings store', () => {
       await updateSetting('paneDensity', 'spacious');
       await updateSetting('timestampFormat', '24-hour');
       expect(typographySignature()).toBe(before);
+    });
+  });
+
+  describe('SyncDeviceSettings mirror and hidden-models migration', () => {
+    it('skips unknown keys and invalid values per hello without blocking sibling keys or wedging', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const calls: Array<{ backend: BackendKey; values: Partial<Settings> }> = [];
+      let currentHello: TransportHello = {
+        protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'nexus-id', backendName: 'Nexus',
+        serverTimeMs: 0, clockSkewMs: 0, bundleId: 'b1', bundleVersion: '0.1.0', minShellBuild: 0, shellBuild: 0,
+      };
+      stageBackend({
+        id: 'nexus',
+        backendId: 'nexus-id',
+        hello: currentHello,
+      });
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        const patch = values as Partial<Settings>;
+        const backend = getPinnedBackend() ?? HOME_BACKEND;
+        calls.push({ backend, values: patch });
+        if (backend === 'nexus') {
+          const skipped: Array<{ key: string; reason: string }> = [];
+          if ('notifyThreadAttention' in patch) skipped.push({ key: 'notifyThreadAttention', reason: 'unknown' });
+          if (patch.notifyQuietWhen === 'focusedAndThreadVisible') skipped.push({ key: 'notifyQuietWhen', reason: 'invalid' });
+          return { skipped };
+        }
+        return { skipped: [] };
+      });
+      try {
+        await loadSettings('nexus');
+        calls.length = 0;
+
+        await updateSettingsPatch({
+          notifyThreadAttention: false,
+          notifyQuietWhen: 'focusedAndThreadVisible',
+          notificationsEnabled: false,
+        });
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            {
+              backend: 'nexus',
+              values: {
+                notifyThreadAttention: false,
+                notifyQuietWhen: 'focusedAndThreadVisible',
+                notificationsEnabled: false,
+              },
+            },
+          ]);
+        });
+
+        // Re-mirroring with the same hello omits both the unknown key and the
+        // rejected value, while a sibling key still lands cleanly.
+        calls.length = 0;
+        await updateSettingsPatch({
+          notifyThreadAttention: true,
+          notifyQuietWhen: 'focusedAndThreadVisible',
+          notifyError: false,
+        });
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            { backend: 'nexus', values: { notifyError: false } },
+          ]);
+        });
+
+        // Changing the previously invalid key to a DIFFERENT valid value lands immediately.
+        calls.length = 0;
+        await updateSetting('notifyQuietWhen', 'focused');
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            { backend: 'nexus', values: { notifyQuietWhen: 'focused' } },
+          ]);
+        });
+
+        // Once the peer upgrades (new hello), skipped unknown keys are retried.
+        currentHello = { ...currentHello, bundleVersion: '0.1.1', launchId: 'l2' };
+        stageBackend({ id: 'nexus', backendId: 'nexus-id', hello: currentHello });
+        calls.length = 0;
+        mirrorFrontendPreferences('nexus', { notifyThreadAttention: true });
+        await vi.waitFor(() => {
+          expect(calls.filter((c) => c.backend === 'nexus')).toEqual([
+            { backend: 'nexus', values: { notifyThreadAttention: true } },
+          ]);
+        });
+      } finally {
+        resetStagedBackends();
+        warn.mockRestore();
+      }
+    });
+
+    it('retries only transient transport drops (including timeout and shutting_down) and drops deterministic refusals without wedging or blocking host edits', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const diagnostics = vi.fn();
+      setFrontendDiagnosticObserverForTest(diagnostics);
+      stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+      let mode: 'transient' | 'timeout' | 'shutting_down' | 'auth' | 'stepup' | 'hang' | 'ok' = 'transient';
+      const releaseHang: { current?: () => void } = {};
+      const received: Partial<Settings>[] = [];
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      setBindingMock('UpdateSettings', async (patch: unknown) => ({ ...FULL_SETTINGS, ...(patch as Partial<Settings>) }));
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        if (getPinnedBackend() !== 'nexus') return { skipped: [] };
+        received.push(values as Partial<Settings>);
+        if (mode === 'transient') throw new TransportError('temporarily_unavailable', 'socket closed');
+        if (mode === 'timeout') throw new TransportError('timeout', 'rpc timed out');
+        if (mode === 'shutting_down') throw new TransportError('shutting_down', 'backend restarting');
+        if (mode === 'auth') throw new TransportError('auth_failed', 'session expired');
+        if (mode === 'stepup') throw new TransportError('step_up_required', 'host presence needed');
+        if (mode === 'hang') {
+          await new Promise<void>((resolve) => { releaseHang.current = resolve; });
+          return { skipped: [] };
+        }
+        return { skipped: [] };
+      });
+      try {
+        await loadSettings('nexus');
+        received.length = 0;
+
+        // Transient failures (temporarily_unavailable, timeout, shutting_down) preserve pending state for retry.
+        for (const transientMode of ['transient', 'timeout', 'shutting_down'] as const) {
+          mode = transientMode;
+          received.length = 0;
+          await updateSetting('notificationsEnabled', transientMode === 'timeout');
+          await vi.waitFor(() => expect(received).toEqual([{ notificationsEnabled: transientMode === 'timeout' }]));
+
+          mode = 'ok';
+          mirrorFrontendPreferences('nexus', { notifyError: transientMode === 'timeout' });
+          await vi.waitFor(() => expect(received.at(-1)).toEqual({
+            notificationsEnabled: transientMode === 'timeout',
+            notifyError: transientMode === 'timeout',
+          }));
+        }
+
+        // Deterministic refusals (auth_failed, step_up_required) drop and report diagnostics without wedging.
+        for (const refusalMode of ['auth', 'stepup'] as const) {
+          mode = refusalMode;
+          received.length = 0;
+          diagnostics.mockClear();
+          await updateSetting('notifyTurnComplete', refusalMode === 'auth');
+          await vi.waitFor(() => expect(diagnostics).toHaveBeenCalledWith('Device settings mirror refused', expect.any(String)));
+          expect(received).toEqual([{ notifyTurnComplete: refusalMode === 'auth' }]);
+
+          mode = 'ok';
+          received.length = 0;
+          await updateSetting('notifyAppUpdate', refusalMode === 'auth');
+          await vi.waitFor(() => expect(received).toEqual([{ notifyAppUpdate: refusalMode === 'auth' }]));
+        }
+
+        // An unresponsive mirror must never block UpdateSettings on the same backend.
+        mode = 'hang';
+        received.length = 0;
+        await updateSetting('notifyHiddenThreads', true);
+        await vi.waitFor(() => expect(received).toEqual([{ notifyHiddenThreads: true }]));
+        expect(releaseHang.current).toBeDefined();
+        const hostWrite = await updateSetting('claudeHiddenModels', ['claude-haiku-4-5'], 'nexus');
+        expect(hostWrite.status).toBe('saved');
+        releaseHang.current?.();
+      } finally {
+        releaseHang.current?.();
+        setFrontendDiagnosticObserverForTest(() => {});
+        resetStagedBackends();
+        warn.mockRestore();
+      }
+    });
+
+    it('migrates legacy hidden models from a v0.0.22 preferences blob even when seedFrontendPreferences rewrites missing keys and after intervening preference edits', async () => {
+      // Simulate a real v0.0.22 upgrade: localStorage has legacy hidden models
+      // and activityRunDefault, and is MISSING activityRunLiveDefault (so
+      // seedFrontendPreferences rewrites the preferences blob before migration runs).
+      localStorage.clear();
+      writeStorageValue('agent-overflow:frontend:preferences', JSON.stringify({
+        fontSize: 15,
+        activityRunDefault: 'collapsed',
+        claudeHiddenModels: ['claude-haiku-4-5', ' claude-haiku-4-5 ', ''],
+        codexHiddenModels: ['gpt-5-mini'],
+      }));
+      // Restart both stores so frontendPreferences.read() runs fresh from storage.
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      const updates: Array<{ backend: BackendKey; patch: Partial<Settings> }> = [];
+      setBindingMock('GetSettings', async () => {
+        if (getPinnedBackend() === 'nexus') {
+          return { ...FULL_SETTINGS, claudeHiddenModels: ['claude-opus-4-8'], codexHiddenModels: [] };
+        }
+        return { ...FULL_SETTINGS, claudeHiddenModels: [], codexHiddenModels: [] };
+      });
+      setBindingMock('UpdateSettings', async (patch: unknown) => {
+        const backend = getPinnedBackend() ?? HOME_BACKEND;
+        updates.push({ backend, patch: patch as Partial<Settings> });
+        return { ...FULL_SETTINGS, ...(patch as Partial<Settings>) };
+      });
+      stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+      setCarriedSessionScopes('nexus', ['settings:read', 'settings:write']);
+      try {
+        await loadSettings(HOME_BACKEND);
+        expect(updates.filter((u) => u.backend === HOME_BACKEND)).toEqual([
+          { backend: HOME_BACKEND, patch: { claudeHiddenModels: ['claude-haiku-4-5'], codexHiddenModels: ['gpt-5-mini'] } },
+        ]);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBe('1');
+        // seedFrontendPreferences wrote activityRunLiveDefault to the preferences blob.
+        expect(JSON.parse(readStorageValue('agent-overflow:frontend:preferences') ?? '{}')).toHaveProperty('activityRunLiveDefault');
+
+        // User edits a frontend preference before the second computer connects:
+        // that rewrites the preferences blob, yet nexus must still migrate!
+        await updateSetting('fontSize', 16);
+
+        await loadSettings('nexus');
+        expect(updates.filter((u) => u.backend === 'nexus')).toEqual([
+          { backend: 'nexus', patch: { codexHiddenModels: ['gpt-5-mini'] } },
+        ]);
+
+        // Direct edit writes through UpdateSettings as a real TierUser setting.
+        updates.length = 0;
+        const write = await updateSetting('claudeHiddenModels', ['claude-sonnet-4-6']);
+        expect(write.status).toBe('saved');
+        expect(updates).toEqual([{ backend: HOME_BACKEND, patch: { claudeHiddenModels: ['claude-sonnet-4-6'] } }]);
+      } finally {
+        resetStagedBackends();
+      }
+    });
+
+    it('clamps oversized legacy hidden-model lists to 100, retries timeout/shutting_down, and marks permanent refusals once', async () => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const diagnostics = vi.fn();
+      setFrontendDiagnosticObserverForTest(diagnostics);
+      localStorage.clear();
+      const oversized = Array.from({ length: 120 }, (_, i) => `model-${i}`);
+      writeStorageValue('agent-overflow:frontend:preferences', JSON.stringify({
+        claudeHiddenModels: oversized,
+      }));
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      let receivedLen = -1;
+      let calls = 0;
+      let failure: TransportError | null = new TransportError('timeout', 'rpc timed out');
+      setBindingMock('GetSettings', async () => ({ ...FULL_SETTINGS, claudeHiddenModels: [] }));
+      setBindingMock('UpdateSettings', async (patch: unknown) => {
+        calls += 1;
+        receivedLen = ((patch as Partial<Settings>).claudeHiddenModels ?? []).length;
+        if (failure) throw failure;
+        return { ...FULL_SETTINGS, ...(patch as Partial<Settings>) };
+      });
+      try {
+        // Timeout and shutting_down must NOT set the marker so the next load retries.
+        await loadSettings(HOME_BACKEND);
+        expect(receivedLen).toBe(100);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBeNull();
+
+        failure = new TransportError('shutting_down', 'backend restarting');
+        await loadSettings(HOME_BACKEND);
+        expect(calls).toBe(2);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBeNull();
+
+        // A deterministic refusal (method_error) sets the marker and diagnoses once.
+        failure = new TransportError('method_error', 'validation failed');
+        await loadSettings(HOME_BACKEND);
+        expect(calls).toBe(3);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBe('1');
+        expect(diagnostics).toHaveBeenCalledWith('Failed to migrate locally hidden models to backend', expect.any(String));
+
+        // Subsequent load must not retry a permanently refused migration forever.
+        await loadSettings(HOME_BACKEND);
+        expect(calls).toBe(3);
+
+        // Clearing the marker and recovering from timeout succeeds on retry.
+        localStorage.removeItem('agent-overflow:migrated:hiddenModels');
+        failure = new TransportError('timeout', 'rpc timed out');
+        await loadSettings(HOME_BACKEND);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBeNull();
+        failure = null;
+        await loadSettings(HOME_BACKEND);
+        expect(readStorageValue('agent-overflow:migrated:hiddenModels')).toBe('1');
+        expect(calls).toBe(5);
+      } finally {
+        setFrontendDiagnosticObserverForTest(() => {});
+        warn.mockRestore();
+      }
+    });
+
+    it('restores UI preferences from home GetClientPreferences when localStorage is empty (moved webview origin)', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      setBindingMock('GetClientPreferences', async () => JSON.stringify({
+        fontSize: 17,
+        sansFont: 'hack-nerd',
+        paneDensity: 'compact',
+        confirmDelete: false,
+        projectSortMode: 'manual',
+        lowPowerMode: true,
+      }));
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+
+      await loadSettings(HOME_BACKEND);
+
+      expect(getSettings().fontSize).toBe(17);
+      expect(getSettings().sansFont).toBe('hack-nerd');
+      expect(getSettings().paneDensity).toBe('compact');
+      expect(getSettings().confirmDelete).toBe(false);
+      expect(getSettings().projectSortMode).toBe('manual');
+      expect(getSettings().lowPowerMode).toBe(true);
+    });
+
+    it('persists UI preference edits through SetClientPreferences and never mirrors them through SyncDeviceSettings', async () => {
+      stageBackend({ id: 'nexus', backendId: 'nexus-id' });
+      const savedBlobs: string[] = [];
+      const mirrored: Array<{ backend: BackendKey | null; values: unknown }> = [];
+      setBindingMock('GetSettings', async () => FULL_SETTINGS);
+      setBindingMock('GetClientPreferences', async () => '');
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+      setBindingMock('SyncDeviceSettings', async (values: unknown) => {
+        mirrored.push({ backend: getPinnedBackend(), values });
+        return { skipped: [] };
+      });
+      try {
+        await loadSettings(HOME_BACKEND);
+        await loadSettings('nexus');
+        savedBlobs.length = 0;
+        mirrored.length = 0;
+
+        await updateSetting('fontSize', 16);
+        await updateSetting('confirmDelete', false);
+        await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+        const latest = JSON.parse(savedBlobs.at(-1) ?? '{}');
+        expect(latest.fontSize).toBe(16);
+        expect(latest.confirmDelete).toBe(false);
+        expect(mirrored).toEqual([]);
+
+        // Notification keys (TierDevice) still mirror via SyncDeviceSettings.
+        await updateSetting('notificationsEnabled', false);
+        await vi.waitFor(() => expect(mirrored).toEqual([
+          { backend: HOME_BACKEND, values: { notificationsEnabled: false } },
+          { backend: 'nexus', values: { notificationsEnabled: false } },
+        ]));
+
+        // A transient SetClientPreferences failure retries on the next loadSettings/reconnect.
+        let failSave = true;
+        savedBlobs.length = 0;
+        setBindingMock('GetClientPreferences', async () => JSON.stringify({ fontSize: 16 }));
+        setBindingMock('SetClientPreferences', async (raw: unknown) => {
+          if (failSave) throw new TransportError('temporarily_unavailable', 'socket closed');
+          savedBlobs.push(String(raw));
+        });
+        await updateSetting('fontSize', 18);
+        await vi.waitFor(() => expect(getSettings().fontSize).toBe(18));
+        expect(savedBlobs).toEqual([]);
+        failSave = false;
+        await loadClientPreferences();
+        await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+        expect(JSON.parse(savedBlobs.at(-1) ?? '{}').fontSize).toBe(18);
+      } finally {
+        resetStagedBackends();
+      }
+    });
+
+    it('does not plant client defaults into localStorage when GetClientPreferences fails, so a later hydrate restores the durable blob', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      let failRead = true;
+      const savedBlobs: string[] = [];
+      // A v0.1.0 backend returns only Go-owned keys (no client preference keys).
+      setBindingMock('GetSettings', async () => ({ claudeEnabled: true, notificationsEnabled: true }));
+      setBindingMock('GetClientPreferences', async () => {
+        if (failRead) throw new TransportError('temporarily_unavailable', 'store busy');
+        return JSON.stringify({ fontSize: 19, paneDensity: 'spacious', confirmDelete: false });
+      });
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+
+      await loadSettings(HOME_BACKEND);
+      // No client preference defaults may be planted in localStorage while unhydrated.
+      const storedAfterFailure = JSON.parse(readStorageValue('agent-overflow:frontend:preferences') ?? '{}');
+      expect(storedAfterFailure).not.toHaveProperty('fontSize');
+      expect(storedAfterFailure).not.toHaveProperty('paneDensity');
+      expect(storedAfterFailure).not.toHaveProperty('confirmDelete');
+      expect(savedBlobs).toEqual([]);
+
+      // When hydration subsequently succeeds, every durable preference is restored.
+      failRead = false;
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().fontSize).toBe(19);
+      expect(getSettings().paneDensity).toBe('spacious');
+      expect(getSettings().confirmDelete).toBe(false);
+    });
+
+    it('reconciles a stale migrated backend blob when localStorage already holds newer preferences', async () => {
+      localStorage.clear();
+      writeStorageValue('agent-overflow:frontend:preferences', JSON.stringify({
+        confirmDelete: true,
+        projectSortMode: 'lastActivity',
+        fontSize: 15,
+      }));
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      const savedBlobs: string[] = [];
+      setBindingMock('GetSettings', async () => ({ claudeEnabled: true }));
+      // Boot migration folded stale v0.0.22 user:default rows into the blob.
+      setBindingMock('GetClientPreferences', async () => JSON.stringify({
+        confirmDelete: false,
+        projectSortMode: 'manual',
+        fontSize: 15,
+      }));
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+
+      await loadSettings(HOME_BACKEND);
+      expect(getSettings().confirmDelete).toBe(true);
+      expect(getSettings().projectSortMode).toBe('lastActivity');
+      await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+      const reconciled = JSON.parse(savedBlobs.at(-1) ?? '{}');
+      expect(reconciled).toMatchObject({
+        confirmDelete: true,
+        projectSortMode: 'lastActivity',
+        fontSize: 15,
+      });
+    });
+
+    it('defers SetClientPreferences until the first hydrate completes so an early edit cannot clobber the durable blob', async () => {
+      localStorage.clear();
+      expect(await resetRegistry.resetModules([
+        'src/lib/stores/frontendPreferences.svelte.ts',
+        'src/lib/stores/settings.svelte.ts',
+      ])).toEqual([]);
+
+      let resolveRead!: (value: string) => void;
+      let readCalls = 0;
+      const savedBlobs: string[] = [];
+      setBindingMock('GetClientPreferences', () => {
+        readCalls += 1;
+        return new Promise<string>((resolve) => { resolveRead = resolve; });
+      });
+      setBindingMock('SetClientPreferences', async (raw: unknown) => {
+        savedBlobs.push(String(raw));
+      });
+
+      // Concurrent loadClientPreferences calls single-flight into one RPC.
+      const first = loadClientPreferences();
+      const second = loadClientPreferences();
+      expect(readCalls).toBe(1);
+
+      // User edits fontSize before hydrate resolves: local state updates,
+      // but SetClientPreferences must NOT fire yet with a truncated one-key blob.
+      await updateSetting('fontSize', 18);
+      expect(getSettings().fontSize).toBe(18);
+      expect(savedBlobs).toEqual([]);
+
+      // Once hydrate resolves with the rest of the durable blob, the merged
+      // snapshot is persisted intact (keeping paneDensity and the new fontSize).
+      resolveRead(JSON.stringify({ paneDensity: 'spacious', fontSize: 13, confirmDelete: false }));
+      await Promise.all([first, second]);
+      await vi.waitFor(() => expect(savedBlobs.length).toBeGreaterThan(0));
+      expect(JSON.parse(savedBlobs.at(-1) ?? '{}')).toEqual({
+        confirmDelete: false,
+        fontSize: 18,
+        paneDensity: 'spacious',
+      });
     });
   });
 });

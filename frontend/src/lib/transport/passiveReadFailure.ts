@@ -8,6 +8,7 @@ import { ReadDeadlineError } from '../utils/readBeforeDeadline';
 export function isPassiveConnectionFailure(error: unknown): boolean {
   return error instanceof DisconnectedError
     || error instanceof ReadDeadlineError
-    // A credential refusal, whatever its reason: retrying cannot succeed.
-    || (error instanceof TransportError && error.code === 'auth_failed');
+    // A credential refusal or wire-protocol mismatch: connection banners own
+    // these states during automatic reads so background polling stays quiet.
+    || (error instanceof TransportError && (error.code === 'auth_failed' || error.code === 'protocol_mismatch'));
 }

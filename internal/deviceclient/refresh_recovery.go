@@ -7,41 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"agent-overflow/internal/atomicfile"
 )
 
-// RefreshRecoveryHeader is additive; absence means a legacy server. Keep its
-// spelling in sync with the wire contract without importing the server.
-const RefreshRecoveryHeader = "X-AO-Refresh-Recovery"
-
-// refreshRecoverySupport probes only the already trusted endpoint, without
-// credentials. An uncertain exchange must never downgrade to legacy rotation.
-func (c *Client) refreshRecoverySupport(ctx context.Context, held Session) (bool, error) {
-	if held.RefreshRecovery != nil {
-		return *held.RefreshRecovery, nil
-	}
-	status, header, body, err := healthProbe(ctx, stepRenewalSupport, c.http, c.base)
-	if err != nil {
-		return false, fmt.Errorf("deviceclient: check renewal support: %w", err)
-	}
-	if status == http.StatusNotFound {
-		return false, nil
-	}
-	if status != http.StatusOK {
-		return false, fmt.Errorf("deviceclient: check renewal support (HTTP %d)", status)
-	}
-	if header.Get(RefreshRecoveryHeader) != "1" {
-		return false, nil
-	}
-	if err := healthIdentity(body, held.BackendID); err != nil {
-		return false, fmt.Errorf("deviceclient: check renewal support: %w", err)
-	}
-	return true, nil
-}
-
-func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
+func (c *Client) rotate(ctx context.Context, observed Session) error {
 	// Read first: another process may already have renewed or renamed this file.
 	var held Session
 	if err := c.sessionTransaction(ctx, func(_ string, latest *Session) error { held = *latest; return nil }); err != nil {
@@ -53,48 +23,19 @@ func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
 	if held.RefreshSecret == "" {
 		return ErrSessionEnded
 	}
-	// Nothing is spent before the exchange is sent, so the owner's lifetime
-	// ends every wait until then.
-	unspent, endUnspent := c.rotationWait(ctx, true)
-	defer endUnspent()
-	support, err := c.refreshRecoverySupport(unspent, held)
-	if err != nil {
-		return err
-	}
-	if !support {
-		// Old hosts cannot recognize an identical retry. Serialize their exchange
-		// across current client processes with a separate lock; profile transactions
-		// and forgetting/renaming remain available while the network is slow.
-		wait, cancel := context.WithTimeout(unspent, profileWriteTimeout)
-		release, lockErr := lockProfile(wait, c.dir, "legacy-renewal-"+held.BackendID)
-		cancel()
-		if lockErr != nil {
-			return lockErr
-		}
-		defer func() { err = errors.Join(err, release()) }()
-	}
+	// Persist the proposed successor before sending to /auth/token/recover so
+	// another process or a retry after a lost reply completes the same renewal.
 	ready := false
 	if err := c.sessionTransaction(ctx, func(path string, latest *Session) error {
 		if latest.RefreshSecret != held.RefreshSecret {
 			return nil
 		}
-		if latest.RefreshRecovery != nil {
-			support = *latest.RefreshRecovery
-		}
-		if latest.PendingNextSecret != "" && !support {
-			return errors.New("deviceclient: pending renewal requires a backend with renewal recovery support")
-		}
-		changed := latest.RefreshRecovery == nil
-		latest.RefreshRecovery = &support
-		if support && latest.PendingNextSecret == "" {
+		if latest.PendingNextSecret == "" {
 			secret := make([]byte, 32)
 			if _, err := rand.Read(secret); err != nil {
 				return err
 			}
 			latest.PendingNextSecret = base64.RawURLEncoding.EncodeToString(secret)
-			changed = true
-		}
-		if changed {
 			if err := writeSession(path, *latest); err != nil {
 				return err
 			}
@@ -115,15 +56,12 @@ func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
 	if err != nil {
 		return err
 	}
-	path := authTokenPath
-	if support {
-		path = authTokenRecoverPath
-	}
-	if err := unspent.Err(); err != nil {
+	exchangeCtx, endExchange := c.rotationWait(ctx)
+	if err := exchangeCtx.Err(); err != nil {
+		endExchange()
 		return err
 	}
-	exchangeCtx, endExchange := c.rotationWait(ctx, support)
-	issued, exchangeErr := c.exchange(exchangeCtx, c.http, path, body, &held, "")
+	issued, exchangeErr := c.exchange(exchangeCtx, c.http, authTokenRecoverPath, body, &held, "")
 	endExchange()
 	// Compare AFTER the network too. A suspended process's late grant/refusal
 	// cannot roll back a newer generation, delete a re-pairing, or lose a rename.
@@ -157,10 +95,6 @@ func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
 		latest.RefreshSecret = issued.RefreshSecret
 		latest.RefreshExpiresAtMs = issued.RefreshExpiresAtMs
 		latest.PendingNextSecret = ""
-		if issued.refreshRecovery {
-			supported := true
-			latest.RefreshRecovery = &supported
-		}
 		if len(issued.Scopes) > 0 {
 			latest.Scopes = issued.Scopes
 		}
@@ -168,16 +102,14 @@ func (c *Client) rotate(ctx context.Context, observed Session) (err error) {
 	})
 }
 
-// rotationWait is what a rotation's network and lock waits run on. ctx is
-// the rotation's own, which retirement ends (retireLocked). The
-// owner's lifetime (WithLifetime) ends a wait when ownerMayEnd: before the
-// exchange is sent nothing is spent, and a recoverable exchange's successor
-// was saved before sending, so the next rotation, in this process or the
-// next, completes the same operation. A legacy exchange the backend may
-// already have committed runs to completion so its answer is saved.
-func (c *Client) rotationWait(ctx context.Context, ownerMayEnd bool) (context.Context, context.CancelFunc) {
+// rotationWait is what a rotation's network wait runs on. ctx is the
+// rotation's own, which retirement ends (retireLocked). The owner's lifetime
+// (WithLifetime) ends the wait immediately because PendingNextSecret was saved
+// before sending, so the next rotation, in this process or the next, completes
+// the same operation.
+func (c *Client) rotationWait(ctx context.Context) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithCancel(ctx)
-	if !ownerMayEnd || c.lifetime == nil {
+	if c.lifetime == nil {
 		return ctx, cancel
 	}
 	stop := context.AfterFunc(c.lifetime, cancel)

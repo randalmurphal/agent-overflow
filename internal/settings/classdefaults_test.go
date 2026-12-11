@@ -22,16 +22,17 @@ func TestClassDefaultsCoverEveryDeclaredClass(t *testing.T) {
 	}
 }
 
-// Product defaults: normal power on every screen. Saved choices remain
-// covered by the layer tests below, using a synthetic differing class row.
-func TestAllDeviceClassesDefaultToNormalPower(t *testing.T) {
+// Product defaults: every device class starts from DefaultSettings. Saved
+// choices remain covered by the layer tests below, using a synthetic differing
+// class row.
+func TestAllDeviceClassesDefaultToEmptyOverrides(t *testing.T) {
 	for _, class := range DeviceClasses {
 		if len(classDefaults[class]) != 0 {
 			t.Errorf("%s has unexpected overrides: %v", class, classDefaults[class])
 		}
 	}
-	if DefaultSettings.LowPowerMode {
-		t.Fatal("low-power mode must be opt-in")
+	if DefaultSettings.NotifyHiddenThreads {
+		t.Fatal("notifyHiddenThreads must be opt-in")
 	}
 }
 
@@ -41,7 +42,7 @@ func withPhoneClassDefault(t *testing.T) {
 	t.Helper()
 	previous := classRows
 	rows := maps.Clone(previous())
-	rows[DevicePhone] = map[string]string{"lowPowerMode": "true"}
+	rows[DevicePhone] = map[string]string{"notifyHiddenThreads": "true"}
 	classRows = func() map[DeviceClass]map[string]string { return rows }
 	t.Cleanup(func() { classRows = previous })
 }
@@ -133,26 +134,26 @@ func TestDeviceClassDefaultsResolveUnderTheBucketsOwnWrite(t *testing.T) {
 
 	// 1. Default < class. A phone that never wrote the key reads its class's
 	//    answer; a desktop with the same empty bucket reads the global one.
-	if !svc.For(bucket, DevicePhone).Get().LowPowerMode {
+	if !svc.For(bucket, DevicePhone).Get().NotifyHiddenThreads {
 		t.Fatal("a phone with no rows did not pick up its class default")
 	}
-	if svc.For(bucket, DeviceDesktop).Get().LowPowerMode {
+	if svc.For(bucket, DeviceDesktop).Get().NotifyHiddenThreads {
 		t.Fatal("a desktop with no rows picked up the phone's class default")
 	}
-	if DefaultSettings.LowPowerMode {
+	if DefaultSettings.NotifyHiddenThreads {
 		t.Fatal("the global default is already on; this test proves nothing")
 	}
 
 	// 2. Class < write, and the write may be the class default's OPPOSITE.
 	//    Without the class in mutate's pre-read this patch would move
 	//    nothing, persist nothing, and read back as true.
-	if _, err := svc.For(bucket, DevicePhone).Update(map[string]any{"lowPowerMode": false}); err != nil {
+	if _, err := svc.For(bucket, DevicePhone).Update(map[string]any{"notifyHiddenThreads": false}); err != nil {
 		t.Fatalf("phone Update: %v", err)
 	}
-	if got := store.scopes[bucket]["lowPowerMode"]; got != "false" {
-		t.Fatalf("%s[lowPowerMode] = %q, want an explicit false", bucket, got)
+	if got := store.scopes[bucket]["notifyHiddenThreads"]; got != "false" {
+		t.Fatalf("%s[notifyHiddenThreads] = %q, want an explicit false", bucket, got)
 	}
-	if svc.For(bucket, DevicePhone).Get().LowPowerMode {
+	if svc.For(bucket, DevicePhone).Get().NotifyHiddenThreads {
 		t.Fatal("the phone's own write did not outrank its class default")
 	}
 
@@ -160,8 +161,8 @@ func TestDeviceClassDefaultsResolveUnderTheBucketsOwnWrite(t *testing.T) {
 	//    only clear that exists is dropping the row — store.DeleteUIState reaches
 	//    these rows, since they share the bucket — and with the row gone the
 	//    read falls through to the layer below it, which is the class's.
-	delete(store.scopes[bucket], "lowPowerMode")
-	if !svc.For(bucket, DevicePhone).Get().LowPowerMode {
+	delete(store.scopes[bucket], "notifyHiddenThreads")
+	if !svc.For(bucket, DevicePhone).Get().NotifyHiddenThreads {
 		t.Fatal("clearing the row fell through to the global default instead of the class default")
 	}
 }
@@ -174,41 +175,40 @@ func TestAClassDefaultIsNeverWrittenIntoTheBucket(t *testing.T) {
 	const bucket = "device:phone-0002"
 
 	phone := svc.For(bucket, DevicePhone)
-	if !phone.Get().LowPowerMode {
+	if !phone.Get().NotifyHiddenThreads {
 		t.Fatal("the class default did not resolve")
 	}
 	// An unrelated device-tier write is the moment a naive implementation
 	// would flush the whole resolved slice into the bucket.
-	if _, err := phone.Update(map[string]any{"fontSize": 17}); err != nil {
+	if _, err := phone.Update(map[string]any{"notifyTurnComplete": false}); err != nil {
 		t.Fatalf("phone Update: %v", err)
 	}
-	phone.AddRecentWorkspace("/repo/one")
 
-	if _, written := store.scopes[bucket]["lowPowerMode"]; written {
+	if _, written := store.scopes[bucket]["notifyHiddenThreads"]; written {
 		t.Errorf("the class default was persisted into %s: %v", bucket, store.scopes[bucket])
 	}
 	// Still resolved, and still only from the table.
-	if !phone.Get().LowPowerMode {
+	if !phone.Get().NotifyHiddenThreads {
 		t.Error("the class default stopped resolving after an unrelated write")
 	}
 }
 
 // A class layer belongs to ONE caller. The shared snapshot every bucket-less
 // backend read serves must not carry it, or a phone's write would make
-// lowPowerMode this backend's answer for every screen.
+// notifyHiddenThreads this backend's answer for every screen.
 func TestAClassDefaultDoesNotLeakIntoTheSharedSnapshot(t *testing.T) {
 	withPhoneClassDefault(t)
 	svc, _ := tieredService(t)
-	if _, err := svc.For("device:phone-0003", DevicePhone).Update(map[string]any{"fontSize": 17}); err != nil {
+	if _, err := svc.For("device:phone-0003", DevicePhone).Update(map[string]any{"notifyTurnComplete": false}); err != nil {
 		t.Fatalf("phone Update: %v", err)
 	}
-	if svc.Get().LowPowerMode {
+	if svc.Get().NotifyHiddenThreads {
 		t.Error("the phone's class default reached the shared snapshot")
 	}
-	if svc.BackendScreen().Get().LowPowerMode {
+	if svc.BackendScreen().Get().NotifyHiddenThreads {
 		t.Error("the phone's class default reached the backend's own screen")
 	}
-	if svc.For("client:desk-0003", DeviceDesktop).Get().LowPowerMode {
+	if svc.For("client:desk-0003", DeviceDesktop).Get().NotifyHiddenThreads {
 		t.Error("the phone's class default reached another screen")
 	}
 }
@@ -220,7 +220,7 @@ func TestAClassDefaultDoesNotLeakIntoTheSharedSnapshot(t *testing.T) {
 func TestAStoreLessServiceIgnoresClassDefaults(t *testing.T) {
 	withPhoneClassDefault(t)
 	svc := NewService(t.TempDir())
-	if svc.For("device:phone-0004", DevicePhone).Get().LowPowerMode {
+	if svc.For("device:phone-0004", DevicePhone).Get().NotifyHiddenThreads {
 		t.Error("a store-less service applied a class default")
 	}
 }
@@ -232,13 +232,13 @@ func TestTwoPhonesResolveTheSameClassAndKeepSeparateWrites(t *testing.T) {
 	svc, _ := tieredService(t)
 	const kept, changed = "device:phone-kept", "device:phone-changed"
 
-	if _, err := svc.For(changed, DevicePhone).Update(map[string]any{"lowPowerMode": false}); err != nil {
+	if _, err := svc.For(changed, DevicePhone).Update(map[string]any{"notifyHiddenThreads": false}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if !svc.For(kept, DevicePhone).Get().LowPowerMode {
+	if !svc.For(kept, DevicePhone).Get().NotifyHiddenThreads {
 		t.Error("one phone's write reached another phone")
 	}
-	if svc.For(changed, DevicePhone).Get().LowPowerMode {
+	if svc.For(changed, DevicePhone).Get().NotifyHiddenThreads {
 		t.Error("the phone that wrote lost its own value")
 	}
 }

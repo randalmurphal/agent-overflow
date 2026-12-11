@@ -147,9 +147,8 @@ export class ActivityRunStub {
      * FirstItemID and LastItemID are the run's physical edges. A run is
      * identified by FirstItemID. Runs grow at their newer end; the one
      * row that can join ahead of the first member is an agent message
-     * placed at the head of its turn under MembersOnSight, after
-     * which a call naming the old first member is refused as stale
-     * (ErrActivityRunStale).
+     * placed at the head of its turn, after which a call naming the old
+     * first member is refused as stale (ErrActivityRunStale).
      */
     "firstItemId": string;
     "lastItemId": string;
@@ -1894,9 +1893,10 @@ export class Thread {
      * later completion can be detected as unread even if the user switched
      * away before the first turn settled. NULL (nil) means "never tracked"
      * and is treated as read by the UI so pre-migration rows don't all show
-     * as unread on first launch. Set by MarkThreadRead, stamped to zero by
-     * MarkThreadUnread, and auto-refreshed when the user switches into a
-     * thread.
+     * as unread on first launch. Set by MarkThreadRead and MarkThreadsRead
+     * (the client marks a thread read once the person can see it), by a
+     * delivered spawn answer (MarkThreadReadThrough) and a quiet tick turn
+     * (KeepThreadReadPast), and stamped to zero by MarkThreadUnread.
      */
     "lastReadAt"?: number | null;
 
@@ -2097,6 +2097,14 @@ export class Thread {
     "hasFailedTurn": boolean;
 
     /**
+     * NewestTurnErrorAt is the time of the thread's newest turn error
+     * (newest_turn_error_at), the time HasFailedTurn compares with the read
+     * marker for an error that has no turn of its own. A pane's read
+     * carries it among the times it held (MarkThreadReadShown).
+     */
+    "newestTurnErrorAt"?: number | null;
+
+    /**
      * TicketLink is the tracker ticket the thread is linked to
      * (thread_tickets), nil for none. Its State and ConnectionID are
      * derived by the computer that reads the row; nothing stores them from
@@ -2204,7 +2212,7 @@ export class Thread {
         const $$createField28_0 = $$createType28;
         const $$createField36_0 = $$createType29;
         const $$createField43_0 = $$createType5;
-        const $$createField52_0 = $$createType31;
+        const $$createField53_0 = $$createType31;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("attention" in $$parsedSource) {
             $$parsedSource["attention"] = $$createField28_0($$parsedSource["attention"]);
@@ -2216,7 +2224,7 @@ export class Thread {
             $$parsedSource["agentProjectIds"] = $$createField43_0($$parsedSource["agentProjectIds"]);
         }
         if ("ticketLink" in $$parsedSource) {
-            $$parsedSource["ticketLink"] = $$createField52_0($$parsedSource["ticketLink"]);
+            $$parsedSource["ticketLink"] = $$createField53_0($$parsedSource["ticketLink"]);
         }
         return new Thread($$parsedSource as Partial<Thread>);
     }

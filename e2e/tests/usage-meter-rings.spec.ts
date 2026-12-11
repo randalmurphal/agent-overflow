@@ -59,12 +59,12 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
     }
   };
 
-  // Weekly only: no 5h meter, and the 7d meter is today's single ring.
-  const weekly = page.getByTestId('composer-rate-limit-7d');
+  // Weekly only: no 5h meter, and the 7d meter sits in the bottom workspace strip.
+  const weekly = page.getByTestId('composer-workspace-strip').getByTestId('composer-rate-limit-7d');
   await expect(weekly.getByRole('button')).toHaveAttribute('aria-label', '7-day limit: 40% used');
   await noFiveHourMeter();
   await expect(weekly.locator('[data-meter-arc="inner"]')).toHaveCount(0);
-  await expect(weekly.locator('[data-meter-arc="main"]')).toHaveAttribute('stroke-width', '3.5');
+  await expect(weekly.locator('[data-meter-arc="main"]')).toHaveAttribute('stroke-width', '2.5');
   const singleBox = (await weekly.locator('svg').boundingBox())!;
 
   await harness.send(threadId, 'again');
@@ -77,7 +77,7 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
   const main = weekly.locator('[data-meter-arc="main"]');
   const inner = weekly.locator('[data-meter-arc="inner"]');
   await expect(inner).toHaveCount(1);
-  await expect(main).toHaveAttribute('stroke-width', '2');
+  await expect(main).toHaveAttribute('stroke-width', '1.7');
   const strokes = await weekly.locator('svg').evaluate((svg) => ({
     main: getComputedStyle(svg.querySelector('[data-meter-arc="main"]')!).stroke,
     inner: getComputedStyle(svg.querySelector('[data-meter-arc="inner"]')!).stroke,
@@ -86,31 +86,31 @@ test('a weekly-only account shows one 7d meter, with a scoped weekly limit as it
   await noFiveHourMeter();
 
   // The meter keeps its footprint, and the painted label sits wholly inside
-  // the inner ring's inner edge (radius 9 minus half its 2-unit stroke).
+  // the inner ring's inner edge (radius 7 minus half its 1.6-unit stroke = 6.2).
   const doubleBox = (await weekly.locator('svg').boundingBox())!;
   expect(doubleBox.width).toBeCloseTo(singleBox.width, 1);
   expect(doubleBox.height).toBeCloseTo(singleBox.height, 1);
   const labelClearance = () => weekly.locator('svg').evaluate((svg) => {
     const box = svg.getBoundingClientRect();
-    const unit = box.width / 28;
+    const unit = box.width / 22;
     const center = { x: box.left + box.width / 2, y: box.top + box.height / 2 };
     const text = svg.querySelector('text')!.getBoundingClientRect();
     const farthest = Math.max(...[text.left, text.right].flatMap((x) =>
       [text.top, text.bottom].map((y) => Math.hypot(x - center.x, y - center.y))));
     return { farthestUnits: farthest / unit, width: box.width };
   });
-  expect((await labelClearance()).farthestUnits).toBeLessThan(8);
+  expect((await labelClearance()).farthestUnits).toBeLessThan(6.2);
 
   // The same holds at both ends of the app zoom range, where the rem-sized
   // ring is a scaled svg and its root font-size is fractional.
   const defaultWidth = (await labelClearance()).width;
   for (let step = 0; step < 7; step++) await page.keyboard.press('Control+=');
   await expect.poll(async () => (await labelClearance()).width).toBeGreaterThan(defaultWidth * 1.4);
-  expect((await labelClearance()).farthestUnits).toBeLessThan(8);
+  expect((await labelClearance()).farthestUnits).toBeLessThan(6.2);
   await page.keyboard.press('Control+0');
   for (let step = 0; step < 3; step++) await page.keyboard.press('Control+-');
   await expect.poll(async () => (await labelClearance()).width).toBeLessThan(defaultWidth * 0.8);
-  expect((await labelClearance()).farthestUnits).toBeLessThan(8);
+  expect((await labelClearance()).farthestUnits).toBeLessThan(6.2);
   await page.keyboard.press('Control+0');
   await expect.poll(async () => (await labelClearance()).width).toBeCloseTo(defaultWidth, 1);
 

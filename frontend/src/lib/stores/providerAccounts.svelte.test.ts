@@ -4,6 +4,7 @@
 // switch resolves to (the picker closes only on true), and the optimistic
 // removal projection that keeps the active badge from blanking.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync } from 'svelte';
 import {
@@ -54,7 +55,7 @@ import { probeReactivity } from '../../test/helpers/reactivity.svelte';
 
 function hello(launchId: string): TransportHello {
   return {
-    protocolVersion: 1, capabilities: [], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
+    protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 0,
     bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0, launchId,
   } as TransportHello;
 }

@@ -35,9 +35,8 @@ func TestServeHandsTheActivationProbeToItsComputers(t *testing.T) {
 		t.Fatal(err)
 	}
 	const id = "11111111-1111-4111-8111-111111111111"
-	legacy := false
 	if err := deviceclient.SaveSession(profiles, deviceclient.Session{
-		RefreshRecovery: &legacy, BackendID: id, Endpoint: remote.URL, SessionID: "s1", Credential: "c1",
+		BackendID: id, Endpoint: remote.URL, SessionID: "s1", Credential: "c1",
 		ExpiresAtMs: time.Now().Add(time.Hour).UnixMilli(), RefreshSecret: "r1",
 		RefreshExpiresAtMs: time.Now().Add(24 * time.Hour).UnixMilli(),
 	}); err != nil {

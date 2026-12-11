@@ -924,17 +924,19 @@ to migrate legacy view state into its own storage.
   (embedded webview, WSL relay, `--connect` stub) presents the same
   channel session and one shared bucket would regress multi-screen.
   The user tier and typed validation remain phase-4 work.
-- Device tier (defaults per device class; `lowPowerMode` is opt-in
-  on every class, including phones): `lowPowerMode`, fonts + `fontSize`, `paneDensity`,
-  `activityRunWindowRows`, `activityRunLiveDefault`, `streamingEnabled`,
-  `diffWordWrap`, `collapseDiffPreviews`, `timestampFormat`,
-  `editor.preference`, `backgroundGitFetch`, `usagePeriod`,
-  `recentWorkspaces`, plus the six spinner-appearance keys the taxonomy
-  wave classified device (display, like fonts and motion).
-  `projectSortMode` was device here until 2026-09-03 and is user tier
-  now (how a person orders their projects follows the person); its
-  value is promoted out of the screen bucket on first read
-  (`retieredKeys`, internal/settings/residency.go).
+- Device tier (per-screen notification and sound settings read by the backend
+  notification gate, mirrored via `SyncDeviceSettings` and resolved per caller
+  bucket): `notificationsEnabled`, `notifyTurnComplete`, `notifyInputNeeded`,
+  `notifyError`, `notifyAppUpdate`, `notifyHiddenThreads`,
+  `notifyThreadAttention`, `notifyQuietWhen`, and the `notifySound*` keys.
+  Purely frontend UI preferences (`fontSize`, `sansFont`, `monoFont`,
+  `paneDensity`, `activityRunWindowRows`, `activityRunLiveDefault`,
+  `streamingEnabled`, `diffWordWrap`, `collapseDiffPreviews`,
+  `timestampFormat`, `lowPowerMode`, `usagePeriod`, spinner-appearance keys,
+  `confirmArchive`, `confirmDelete`, `autoPinNewThreads`,
+  `defaultThreadEnvMode`, `projectSortMode`) live in the frontend-owned
+  `ClientPreferences` document persisted per screen as an opaque JSON blob
+  via `GetClientPreferences` / `SetClientPreferences` (`client:preferences`).
 
   Adjudicated OUT of this list (2026-08-31, phase-4 design):
   - **Theme** is client-file-resident by design (appearance.json on a
@@ -1007,9 +1009,7 @@ waves:
   `client:<id>`); other devices start from device-class defaults.
   Moved keys join `retiredSettingsFieldNames`. Never-overwrite,
   log-and-continue — the pattern `migrateUIStateFromSettings` set.
-- **Backend-initiated writers**: `recentWorkspaces` is written on
-  thread creation, which is an RPC and therefore has a caller to
-  attribute the write to. Window geometry has no caller and stays a
+- **Backend-initiated writers**: window geometry has no caller and stays a
   host-tier file value (adjudication above).
 - **The session floor** lands as a scope value meaning "any named
   session" carried by `UpdateSettings` (and `GetUIState`),
@@ -1086,7 +1086,7 @@ it beside `host` as a method property no session can be granted, in
 its own `TierSession` below observe (a floor call is not read-only; a
 device-tier settings write rides it), and `AuthorizeSessionMethod`
 admits it on session presence alone, liveness re-read per call.
-`UpdateSettings` and `GetUIState` carry it; the frozen
+`UpdateSettings`, `SyncDeviceSettings`, `GetUIState`, `GetClientPreferences` and `SetClientPreferences` carry it; the frozen
 floor set, "never a grant", and the event-filter bit are each pinned
 by test. `GetSettings` deliberately stays `settings:read` — it answers
 the merged host+user+device view, more than the caller's own bucket.
@@ -2016,44 +2016,52 @@ Prerequisite sweep, valuable standalone:
 
 ## 9. Wire evolution, phone, notifications
 
-- **Hello frame lands in phase 1** (not later): server states protocol
-  version, capability flags, and **server time** (phones behind captive
-  portals drift, and silent DPoP skew failures are undebuggable).
-  Additive-only discipline on frames and channels. An HTTP
-  `/healthz`-with-version endpoint doubles as the update watchdog probe
-  and the pre-WS compatibility check. LANDED 2026-08-31 (wave 4a):
-  `hello` is written synchronously before the pump goroutines exist, so
-  first-frame ordering is a contract; `serverTimeMs` samples at accept,
-  the client derives `clockSkewMs` at receipt; capabilities serialize
-  `[]`-never-`null` and are frozen by a test (`notifications.remote` is
-  the first); `/healthz` answers `{version, backendId}` with no
-  credential — both consumers run exactly when none is held — behind the
-  Host guard with no CORS read-back, and has its `internal/surfaces`
-  row. The client exposes `backendHasCapability()` and deliberately no
-  version accessor.
-- **Compatibility policy** (what the hello frame enforces): features
-  gate on capability flags, never version comparison. A client asks
-  "does the server have X", so mismatched pairs degrade instead of
-  guessing. Frames and channels evolve additively. With bundle sync
-  (below), the six-month support window is *not* a promise to lagging
-  everyday clients. They self-update. Its real consumers are old
-  native shells pinning old bundles, and federation peers: backends
-  on other people's machines, updating on other people's schedules,
-  where nobody can push code. Below the window a client gets a typed
-  `update-required` refusal at hello, not undefined behavior. The
-  swap window itself (an old bundle live against a just-updated
-  backend for minutes) requires one-step wire tolerance by
-  construction; the shared client is made and kept forward-tolerant
-  (unknown events, fields, and frame types ignored), tested with a
-  future-dialect fixture. Tolerance LANDED 2026-08-31 (wave 4a):
-  unknown input is counted (`noteUnknownInput`, bounded per-kind tally,
-  one `console.debug` per kind, never error-level), a `batch` missing
-  `events` drops whole rather than dispatching a prefix, and event
-  entries are shape-checked before they touch the replay cursor —
-  one `undefined`/NaN entry used to cost the session its entire gap
-  recovery. Fixtures at both levels: `wsClient.test.ts` (salted
-  future-dialect stream, exact counts, silent console) and
-  `e2e/tests/transport-forward-tolerance.spec.ts`.
+- **Hello frame and `/healthz` protocol advertisement**: server states
+  `protocolVersion`, deployment capability flags (`browser`, transfers,
+  `preview.files.v1`), and **server time** (phones behind captive portals
+  drift, and silent DPoP skew failures are undebuggable). `hello` is written
+  synchronously before the pump goroutines exist, so first-frame ordering is a
+  contract; `serverTimeMs` samples at accept, the client derives `clockSkewMs`
+  at receipt; capabilities serialize `[]`-never-`null`; `/healthz` answers
+  `{version, backendId, protocolVersion}` with no credential (absent
+  `protocolVersion` normalizes to 1) behind the Host guard with no CORS
+  read-back, and has its `internal/surfaces` row.
+- **Compatibility policy (wire protocol gate, ProtocolVersion = 2 in v0.1.0+)**:
+  each dialer classifies wire compatibility strictly from `protocolVersion`
+  (`equal` = compatible, `peer < local` = `peer-outdated`, `peer > local` =
+  `self-outdated`):
+  - **Go carriers (`internal/attachedbackends`)** probe credential-free
+    `/healthz` (falling back to `hello.protocolVersion`) before minting a
+    ticket, dialing a peer RPC, carrying transfers, or running durable outgoing
+    thread transfers. Incompatible peers fail with typed `protocol_mismatch`
+    without deleting pairings and re-probe on backoff (5s–30s, invalidated on
+    `CarryUpgrade` and network wake). `CarryUpgrade` stays open so the SPA can
+    read `hello` and drive the upgrade bridge.
+  - **Frontend `WSClient`** holds `watch`/`lease`/`presence`/`replay` and all
+    queued RPCs until each socket's opening `hello` is classified. On
+    `peer-outdated`, it narrows `watch` to `[]`, allows only the generated
+    `//ao:bridge` service-update and step-up RPCs and `service:update-*` event
+    channels, and blocks all other RPCs/events locally. On `self-outdated`, it
+    sends empty `watch` + `background` lease and blocks every RPC and event.
+    Served pages mismatched with their own home backend auto-reload once
+    (guarded fail-closed by `sessionStorage` and held while composers hold
+    unsaved drafts) and show a non-dismissible reload banner.
+  - **Within a protocol version**, frames, channels, RPC methods, and optional
+    result fields evolve additively. Unknown frame types, fields, and event
+    channels are ignored and counted (`noteUnknownInput`, bounded per-kind
+    tally, one `console.debug` per kind, never error-level), a `batch` missing
+    `events` drops whole rather than dispatching a prefix, and event entries
+    are shape-checked before touching the replay cursor. Fixtures at both
+    levels: `wsClient.test.ts` and `e2e/tests/transport-forward-tolerance.spec.ts`.
+    A breaking change (removing or retyping a method/field, or changing the
+    meaning of an existing request/frame) increments `ProtocolVersion`.
+  - **Stale `v0.0.x` browser tabs**: until `v0.1.2` (`//ao:compat-expire v0.1.2`),
+    `hello` keeps a frozen 18-flag compatibility list read by stale
+    `v0.0.19..v0.0.22` tabs and `UpdateSettings` strips retired UI-preference
+    keys so tabs left open during the `v0.0.22 -> v0.1.0` upgrade continue
+    functioning until reloaded (a stale `v0.0.19` tab predated
+    `activity-runs.members-on-sight.v1` and sees mismatched activity-run
+    grouping until reloaded).
 - **The phone app is the same app.** Capacitor shell around the
   existing SPA: same Svelte code, same TS transport client and
   generated bindings, same IndexedDB replica. No Swift/Kotlin
@@ -2093,8 +2101,10 @@ Prerequisite sweep, valuable standalone:
   if distribution ever widens. With this, the SPA layer is effectively
   skew-free for the single-backend common case. Multi-backend selects
   the newest attached release, adopting only a version strictly newer
-  than both the executing bundle and APK-packaged bundle; older peers
-  remain usable through capability flags. Release order comes from
+  than both the executing bundle and APK-packaged bundle; peers on an older
+  wire protocol enter the update-required bridge state (only `//ao:bridge`
+  service-update and step-up RPCs stay callable), while peers on the same
+  protocol interoperate additively. Release order comes from
   SemVer in hashed `bundle-release.json`, never hash or arrival order.
   A release build (`AO_RELEASE_BUILD=1`, set by `scripts/build-release.sh`
   and the release workflow) stamps the package version; every other
@@ -2239,7 +2249,9 @@ Prerequisite sweep, valuable standalone:
   announce themselves); the client applies it WITHOUT a cached row,
   into the keyed live-activity box, never merged into the row object.
   The Failed pill rides a new `thread:error_notice` channel
-  (`{threadId, itemId}`, wildcard by design), emitted from the ONE
+  (`{threadId, itemId, errorAt}`, wildcard by design; `errorAt` is the
+  row's stored time, which the read that clears the pill carries),
+  emitted from the ONE
   persist funnel every error row crosses — the classes that never
   produce a `provider:turn_completed` (non-fatal wire errors, orphan
   error results, the ambiguous-turn-start timeout, flush-dispatch and
@@ -2653,24 +2665,24 @@ text above was deviated from:
   is re-pushed while there is still somewhere to go back to. At the
   list with nothing open there is no sentinel, so Back leaves the page,
   as the shell exits. Nothing is pushed off compact or in the native
-  shell; URL scrubs use `replaceState` and are untouched. The
-  composer's densest rung folds every picker but the model into a
-  roll-up and keeps the model, the rate-limit and context meters, and
-  Send (owner ruling, same day). The header is two rows (owner ruling,
+  shell; URL scrubs use `replaceState` and are untouched. The composer
+  toolbar keeps Thread Options (icon-only sliders plus non-default status
+  icons), the combined Model + Effort trigger, and Send on one
+  non-overlapping row. The header is two rows (owner ruling,
   2026-09-13): the title, which fades at its edge and swipes rather
   than wrapping, the diff badge and the menu; then a full-width facts
   line, `machine · project · branch · worktree`, each segment a direct
   tap into its picker (`chat/ChatHeaderFactsLine.svelte`), the branch
   the only segment that ellipsizes and the worktree an icon pinned at
   the end. The composer's workspace strip does not mount under compact;
-  the usage chip takes the right end of the activity rail, which steps
-  down its own measured density ladder so nothing clips. On every
+  the compact context ring and `UsageChip` take the right end of the activity
+  rail, with 5h/7d rate limits surfaced inside `UsageChip`'s tap popover so
+  active working, todos, background, and agents segments never crowd on phone
+  widths. On every
   platform the project is the header's crumb before the title.
   Popovers anchor to their trigger as on desktop (`Popover` has no sheet
-  mode; a picker opened from the toolbar roll-up anchors to the roll-up
-  button, the one control of its that is on screen), overlays fill the
-  screen, Return inserts a newline (`enterSends`), the nav rail and its
-  gutter are gone. Deviation from the design text above: the terminal is
+  mode), overlays fill the screen, Return inserts a newline (`enterSends`),
+  the nav rail and its gutter are gone. Deviation from the design text above: the terminal is
   a stacked screen over the chat column rather than a route of its own,
   and "settings, devices, workflows, git as stacked screens" is met by
   the existing overlays filling the screen, not by new screens.

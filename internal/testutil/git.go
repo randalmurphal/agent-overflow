@@ -273,12 +273,13 @@ func RunGit(t *testing.T, cwd string, args ...string) {
 
 // isolatedGitEnv drops inherited GIT_* variables. Git exports GIT_DIR to the
 // processes it spawns from a linked worktree (hooks, aliases, `git bisect
-// run`), and a test repo initialised under it would reinitialise that
+// run`), and a test repo initialized under it would reinitialize that
 // worktree and write into its shared config instead.
 //
-// It also hides the user's global git config, so a fixture that needs an
-// identity or a setting carries its own and behaves the same on a machine
-// that has neither.
+// It also hides the user's global and the system git config, so a url
+// rewrite, identity or hook on the machine cannot change a fixture. A
+// fixture that needs an identity or a setting carries its own and behaves
+// the same on a machine that has neither.
 func isolatedGitEnv() []string {
 	env := os.Environ()
 	kept := env[:0]
@@ -287,7 +288,7 @@ func isolatedGitEnv() []string {
 			kept = append(kept, kv)
 		}
 	}
-	return append(kept, "GIT_CONFIG_GLOBAL="+os.DevNull)
+	return append(kept, "GIT_CONFIG_GLOBAL="+os.DevNull, "GIT_CONFIG_NOSYSTEM=1")
 }
 
 // RunGitAllowError executes a git command, returning any error instead of

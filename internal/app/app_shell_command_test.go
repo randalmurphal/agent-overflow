@@ -636,7 +636,7 @@ func TestResendingACommandMessageSendsTheSameBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The bound composer entry point, which opts into command expansion.
-	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "!ls /workflow", SendMessageOptions{SendID: uuid.NewString(), ReconcileBySendID: true, AttachmentIDs: []string{record.ID}}); err != nil {
+	if _, err := app.SendMessageWithOptions(context.Background(), thread.ID, "!ls /workflow", SendMessageOptions{SendID: uuid.NewString(), AttachmentIDs: []string{record.ID}}); err != nil {
 		t.Fatalf("SendMessage: %v", err)
 	}
 	texts := waitForCapturedUserMessages(t, capturePath, 1)

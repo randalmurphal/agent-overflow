@@ -1,11 +1,12 @@
 import { describe, it, expect, afterEach } from 'vitest';
 // Import the REAL production stylesheet: the mask-icon contract is split
-// between the components (shape + box size, via inline mask-image and px)
-// and app.css (`.lucide-icon`/`.mask-icon` — display, background-color:
-// currentColor, mask-size/position/repeat, and the `forced-colors: active` →
-// CanvasText fallback). These assertions are cascade-coupled on purpose:
-// delete the app.css rule and every icon in the app renders as an empty box,
-// which happy-dom cannot see.
+// between the generated mask-sprite stylesheet (`.ao-lucide-N`/`.ao-mi-N`
+// shape classes), inline px size on the span, and app.css
+// (`.lucide-icon`/`.mask-icon`: display, background-color: currentColor,
+// mask-size/position/repeat, and the `forced-colors: active` -> CanvasText
+// fallback). These assertions are cascade-coupled on purpose: delete the
+// app.css rule and every icon in the app renders as an empty box, which
+// happy-dom cannot see.
 import '../../../../app.css';
 import { mount, unmount } from 'svelte';
 import Search from '@lucide/svelte/icons/search';
@@ -44,6 +45,7 @@ describe('mask icons (cascade-coupled)', () => {
     // singleton roster) in Blink, and those documents' tiny long-lived
     // singletons pinned near-empty Oilpan pages (renderer floor ratchet,
     // 2026-08-25).
+    expect(span.getAttribute('style') ?? '').not.toMatch(/mask-image/i);
     expect(cs.maskImage).toContain('#ao-lucide-');
     expect(cs.maskImage).not.toContain('data:');
     expect(cs.backgroundColor).toBe('rgb(10, 200, 30)');
@@ -62,6 +64,7 @@ describe('mask icons (cascade-coupled)', () => {
     const span = host.querySelector('span.mask-icon') as HTMLElement;
     expect(span).not.toBeNull();
     const cs = getComputedStyle(span);
+    expect(span.getAttribute('style') ?? '').not.toMatch(/mask-image/i);
     expect(cs.maskImage).toContain('#ao-mi-');
     expect(cs.maskImage).not.toContain('data:');
     expect(cs.display).toBe('inline-block');

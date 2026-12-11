@@ -26,7 +26,12 @@ import {
   readBackendDescriptors,
   setBackendManifestFetcher,
 } from './manifestBackends';
-import { readHarnessTimingFromBootstrap, setHarnessPageMarkerFromBootstrap, setHarnessSessionFromBootstrap, setHarnessTimingFromBootstrap } from './harnessMode';
+import {
+  readHarnessTimingFromBootstrap,
+  setHarnessPageMarkerFromBootstrap,
+  setHarnessSessionFromBootstrap,
+  setHarnessTimingFromBootstrap,
+} from './harnessMode';
 import { passkeysSupported, probePasskeyOffer, setPasskeysAvailableFromBootstrap } from './passkey';
 import { setBackendIdentityFromBootstrap } from './backendIdentity';
 import { clampString } from './frames';

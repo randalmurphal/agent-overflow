@@ -56,13 +56,6 @@ type CreateOptions struct {
 	// backend created the thread on its own behalf. Root reads it off the
 	// connection; this package only records it.
 	CreatedByDevice string
-	// SettingsBucket names the ui_state bucket holding the calling
-	// connection's device-tier settings, empty for a backend-initiated
-	// create. SettingsClass names the kind of screen behind it. The
-	// recent-workspace write is attributed to the pair — see
-	// RecentWorkspaces.
-	SettingsBucket string
-	SettingsClass  string
 	// AuthorizeRuntimeMode, when set, is asked to approve the RESOLVED
 	// runtime mode — the argument if one was given, otherwise whatever the
 	// seed profile supplies — before the thread persists. Returning an
@@ -348,9 +341,6 @@ func (s *Service) create(opts CreateOptions, cutOut *CutWorktree) (store.Thread,
 	}
 	if cutOut != nil {
 		*cutOut = cut
-	}
-	if s.deps.RecentWorkspaces != nil && home == "" {
-		s.deps.RecentWorkspaces.AddRecentWorkspace(opts.SettingsBucket, opts.SettingsClass, workspace)
 	}
 	if cutWorktree && s.deps.WorktreeSetup != nil {
 		s.deps.WorktreeSetup.Start(created)

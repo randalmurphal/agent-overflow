@@ -45,6 +45,18 @@ const Timeout = 3 * time.Minute
 // narrowest supported window width.
 const MaxRunes = 50
 
+// maxTicketChars bounds the linked-ticket prompt section so an oversized
+// tracker summary cannot crowd out the user message or thread transcript.
+const maxTicketChars = 1_000
+
+// Ticket carries the key and title of a thread's linked issue tracker ticket
+// so title generation can preserve the key and subject even when the user's
+// message is terse or earlier turns were truncated.
+type Ticket struct {
+	Key   string
+	Title string
+}
+
 // CodexSchemaJSON is the JSON schema passed to `codex exec
 // --output-schema`. Deliberately carries NO maxLength: length is
 // enforced by the prompt's editorial rules and by Sanitize's MaxRunes
@@ -57,8 +69,9 @@ const CodexSchemaJSON = `{"type":"object","properties":{"title":{"type":"string"
 const ClaudeSchemaJSON = `{"type":"object","properties":{"title":{"type":"string"}},"required":["title"]}`
 
 // initialInstructions is the instruction block of the first-turn
-// prompt. Everything after it is data: the user's message, then the
-// attachment metadata section when there is one.
+// prompt. Everything after it is data: the optional linked-ticket
+// section, the user's message, then the attachment metadata section
+// when there is one.
 const initialInstructions = `Generate a title that will help the user recognize this thread weeks later.
 Return JSON with exactly one key: title.
 
@@ -72,6 +85,7 @@ Title the subject and outcome. Discard incidental instructions.
 Editorial rules:
 - 3-8 words, fewer than 40 characters.
 - Use a compact noun phrase or clear action phrase.
+- When the thread is centered on a specific issue or ticket key (including a linked ticket), lead with that key followed by a space (e.g., "ABC-123 Fix login timeout").
 - Capture the umbrella goal when the request lists several symptoms or steps.
 - Name the product change, not the mock, plan, report, branch, or PR used to produce it.
 - Models, subagents, tools, output formats, and monitoring instructions do not belong in the title unless they are themselves the topic.
@@ -100,6 +114,7 @@ Determine the title in this order:
 Editorial rules:
 - 3-8 words, fewer than 40 characters.
 - Use a compact noun phrase or clear action phrase.
+- When the thread is centered on a specific issue or ticket key (including a linked ticket), lead with that key followed by a space (e.g., "ABC-123 Fix login timeout").
 - Preserve the umbrella subject when later messages focus on one finding, provider, platform, or implementation detail.
 - A thread progressing through research, planning, implementation, review, CI, merge, and monitoring has usually not changed subjects.
 - Ignore deliverables and operations such as mocks, plans, HTML, branches, PRs, tests, CI, commits, merging, and monitoring unless they are the actual topic.
@@ -119,16 +134,15 @@ Examples of the distinction:
 - A QR-sharing overhaul that ends with CI and merge work remains about QR sharing, not the PR lifecycle.`
 
 // BuildPrompt assembles the first-turn instruction sent to the provider
-// CLI: the editorial rules, the user's message, and — when the send
-// carried attachments — their metadata. Both data sections are budgeted
-// through textgen.LimitPromptSection.
-func BuildPrompt(message string, attachments []store.Attachment) string {
-	prompt := []string{
-		initialInstructions,
-		"",
-		"User message:",
-		textgen.LimitPromptSection(message, 8_000),
+// CLI: the editorial rules, an optional linked-ticket section, the user's
+// message, and — when the send carried attachments — their metadata. Data
+// sections are budgeted through textgen.LimitPromptSection.
+func BuildPrompt(message string, attachments []store.Attachment, ticket Ticket) string {
+	prompt := []string{initialInstructions}
+	if ticketSection := formatTicket(ticket); ticketSection != "" {
+		prompt = append(prompt, "", "Linked ticket:", ticketSection)
 	}
+	prompt = append(prompt, "", "User message:", textgen.LimitPromptSection(message, 8_000))
 
 	if len(attachments) > 0 {
 		prompt = append(prompt, "", "Attachment metadata:", textgen.LimitPromptSection(FormatAttachments(attachments), 4_000))
@@ -141,9 +155,33 @@ func BuildPrompt(message string, attachments []store.Attachment) string {
 // thread the user asked to regenerate. threadContents is the output of
 // FormatThreadContext — already windowed and budgeted, so it is
 // appended verbatim.
-func BuildRegeneratePrompt(previousTitle, threadContents string) string {
-	return fmt.Sprintf(regenerateInstructions, strconv.Quote(previousTitle)) +
-		"\n\nThread contents:\n" + threadContents
+func BuildRegeneratePrompt(previousTitle, threadContents string, ticket Ticket) string {
+	prompt := []string{fmt.Sprintf(regenerateInstructions, strconv.Quote(previousTitle))}
+	if ticketSection := formatTicket(ticket); ticketSection != "" {
+		prompt = append(prompt, "", "Linked ticket:", ticketSection)
+	}
+	prompt = append(prompt, "", "Thread contents:", threadContents)
+	return strings.Join(prompt, "\n")
+}
+
+func formatTicket(ticket Ticket) string {
+	key := normalizeSingleLine(ticket.Key)
+	title := normalizeSingleLine(ticket.Title)
+	if key == "" && title == "" {
+		return ""
+	}
+	var lines []string
+	if key != "" {
+		lines = append(lines, "Key: "+key)
+	}
+	if title != "" {
+		lines = append(lines, "Title: "+title)
+	}
+	return textgen.LimitPromptSection(strings.Join(lines, "\n"), maxTicketChars)
+}
+
+func normalizeSingleLine(s string) string {
+	return strings.Join(strings.Fields(s), " ")
 }
 
 // FormatAttachments renders attachment metadata for the prompt's

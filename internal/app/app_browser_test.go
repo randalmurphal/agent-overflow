@@ -86,7 +86,7 @@ func TestPatchTouchesBrowserSettings(t *testing.T) {
 	if !patchTouchesBrowserSettings(map[string]any{"browserEnabled": false}) {
 		t.Fatal("browser setting not detected")
 	}
-	if patchTouchesBrowserSettings(map[string]any{"streamingEnabled": false}) {
+	if patchTouchesBrowserSettings(map[string]any{"notificationsEnabled": false}) {
 		t.Fatal("unrelated setting detected")
 	}
 }

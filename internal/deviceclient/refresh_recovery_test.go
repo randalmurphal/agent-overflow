@@ -28,7 +28,6 @@ func recoveryClient(t *testing.T) (*Client, *atomic.Int32) {
 	var mu sync.Mutex
 	operations := map[string]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set(RefreshRecoveryHeader, "1")
 		if r.URL.Path == "/healthz" {
 			if err := json.NewEncoder(w).Encode(map[string]string{"backendId": "backend-a"}); err != nil {
 				t.Errorf("encode response: %v", err)
@@ -75,7 +74,7 @@ func recoveryClient(t *testing.T) (*Client, *atomic.Int32) {
 	}))
 	t.Cleanup(server.Close)
 	be := &backend{Server: server}
-	client, _ := openAgainst(t, be, func(s *Session) { supported := true; s.RefreshRecovery = &supported })
+	client, _ := openAgainst(t, be, nil)
 	return client, &calls
 }
 
@@ -267,66 +266,23 @@ func TestProfileLockValidatesAndHonoursContention(t *testing.T) {
 	}
 }
 
-func TestRecoveryCannotDowngradeOrFollowCredentialRedirect(t *testing.T) {
-	t.Run("older host", func(t *testing.T) {
-		be := newBackend(t)
-		client, _ := openAgainst(t, be, func(s *Session) { supported := true; s.RefreshRecovery = &supported })
-		for i := 0; i < 2; i++ {
-			if err := client.renew(t.Context()); err == nil {
-				t.Fatal("unsupported endpoint succeeded")
-			}
-		}
-		if be.rotations.Load() != 0 {
-			t.Fatal("older host consumed a recoverable renewal")
-		}
-		held, err := LoadSession(client.dir, "backend-a")
-		if err != nil || held.PendingNextSecret == "" {
-			t.Fatal("pending recovery was discarded")
-		}
-	})
-	t.Run("redirect", func(t *testing.T) {
-		var leaked atomic.Int32
-		target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked.Add(1); w.WriteHeader(200) }))
-		defer target.Close()
-		redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
-		}))
-		defer redirect.Close()
-		client, _ := openAgainst(t, &backend{Server: redirect}, nil)
-		if err := client.renew(t.Context()); err == nil {
-			t.Fatal("redirected renewal succeeded")
-		}
-		if leaked.Load() != 0 {
-			t.Fatal("credential followed a redirect")
-		}
-		if _, err := LoadSession(client.dir, "backend-a"); err != nil {
-			t.Fatal(err)
-		}
-	})
-}
-
-func TestLegacyRenewalIsSerializedAcrossClientsSharingAProfile(t *testing.T) {
-	be := newBackend(t)
-	first, dir := openAgainst(t, be, nil)
-	second, err := Open(dir, first.Session())
-	if err != nil {
-		t.Fatal(err)
+func TestRecoveryCannotFollowCredentialRedirect(t *testing.T) {
+	var leaked atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { leaked.Add(1); w.WriteHeader(200) }))
+	defer target.Close()
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer redirect.Close()
+	client, _ := openAgainst(t, &backend{Server: redirect}, nil)
+	if err := client.renew(t.Context()); err == nil {
+		t.Fatal("redirected renewal succeeded")
 	}
-	held := heldRotationTransport{base: first.http.Transport, arrived: make(chan struct{}), resume: make(chan struct{})}
-	first.http.Transport = held
-	one, two := make(chan error, 1), make(chan error, 1)
-	go func() { one <- first.renew(t.Context()) }()
-	<-held.arrived
-	go func() { two <- second.renew(t.Context()) }()
-	close(held.resume)
-	if err := <-one; err != nil {
-		t.Fatal(err)
+	if leaked.Load() != 0 {
+		t.Fatal("credential followed a redirect")
 	}
-	if err := <-two; err != nil {
+	if _, err := LoadSession(client.dir, "backend-a"); err != nil {
 		t.Fatal(err)
-	}
-	if be.rotations.Load() != 1 {
-		t.Fatal("two callers spent the same legacy secret")
 	}
 }
 

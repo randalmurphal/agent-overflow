@@ -288,9 +288,6 @@ func (a *App) stopRemoteAgentRequestBy(ctx context.Context, current store.Thread
 	}
 	remote, err := a.peerThreadAgentStop(ctx, current.TargetComputerID, current.MadeIn(), current.TargetThreadID, "")
 	if err != nil {
-		if errors.Is(err, errThreadAgentPeerOlder) {
-			stopTurn()
-		}
 		result.Failures = append(result.Failures, "stop its work: "+err.Error())
 		return
 	}

@@ -80,8 +80,8 @@ func (b *backend) route(w http.ResponseWriter, r *http.Request) {
 
 	switch r.URL.Path {
 	case "/auth/pair":
-		b.grant(w, "pending-verification")
-	case "/auth/token":
+		b.grant(w, "", "pending-verification")
+	case "/auth/token/recover":
 		b.rotate(w, r)
 	case "/auth/ticket":
 		if b.ticketDrops.Add(-1) >= 0 {
@@ -116,7 +116,8 @@ func (b *backend) rotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		RefreshSecret string `json:"refreshSecret"`
+		RefreshSecret     string `json:"refreshSecret"`
+		NextRefreshSecret string `json:"nextRefreshSecret"`
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	b.mu.Lock()
@@ -128,16 +129,19 @@ func (b *backend) rotate(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"reason": "refresh_reused"})
 		return
 	}
-	b.grant(w, "")
+	b.grant(w, body.NextRefreshSecret, "")
 }
 
-func (b *backend) grant(w http.ResponseWriter, verification string) {
+func (b *backend) grant(w http.ResponseWriter, nextSecret, verification string) {
 	issued := int(b.rotations.Load())
+	if nextSecret == "" {
+		nextSecret = "refresh-" + strconv.Itoa(issued+1)
+	}
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"sessionId":          "session-1",
 		"credential":         "ao1.issued-" + strconv.Itoa(issued),
 		"expiresAtMs":        time.Now().Add(time.Hour).UnixMilli(),
-		"refreshSecret":      "refresh-" + strconv.Itoa(issued+1),
+		"refreshSecret":      nextSecret,
 		"refreshExpiresAtMs": time.Now().Add(24 * time.Hour).UnixMilli(),
 		"verificationNumber": verification,
 		"scopes":             []string{"threads:read"},
@@ -157,9 +161,7 @@ func openAgainst(t *testing.T, be *backend, mutate func(*Session)) (*Client, str
 	if _, err := EnrollDeviceKey(dir); err != nil {
 		t.Fatalf("EnrollDeviceKey: %v", err)
 	}
-	legacy := false
 	session := Session{
-		RefreshRecovery:    &legacy,
 		BackendID:          "backend-a",
 		Endpoint:           be.URL,
 		SessionID:          "session-1",

@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../lib/generated/transportConstants';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { backendClockSkew } from '../lib/transport/backendClock';
 import { backendById } from '../lib/transport/backends';
@@ -8,7 +9,7 @@ import type { TransportHello } from '../lib/transport/wsClient';
 // break no other module's registration: the home backend registers its
 // clock once, when its entry is made, and that entry outlives the steps.
 const hello: TransportHello = {
-  protocolVersion: 1, capabilities: [], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 4321,
+  protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: '', backendName: '', serverTimeMs: 0, clockSkewMs: 4321,
   bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 

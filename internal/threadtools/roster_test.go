@@ -1,8 +1,6 @@
 package threadtools
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
 	"maps"
 	"reflect"
@@ -16,42 +14,6 @@ import (
 // model reads text as providerName's grammar does, as the roster does.
 func model(providerName, text string) provider.ModelRef {
 	return provider.ParseModelRef(providerName, text)
-}
-
-// olderPeer answers thread_options as a computer that predates spawn
-// instructions does: without the field that says it adds them.
-type olderPeer struct{ *serverPeer }
-
-func (p olderPeer) Query(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-	raw, err := p.serverPeer.Query(ctx, name, args)
-	if err != nil || name != "thread_options" {
-		return raw, err
-	}
-	var answer map[string]any
-	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, err
-	}
-	delete(answer, "spawn_instructions")
-	delete(answer, "model_families")
-	delete(answer, "profiles")
-	return json.Marshal(answer)
-}
-
-// exactOnlyPeer answers thread_options as a computer that reads a spawn's
-// model only as an exact ID does: without model_families.
-type exactOnlyPeer struct{ *serverPeer }
-
-func (p exactOnlyPeer) Query(ctx context.Context, name string, args json.RawMessage) (json.RawMessage, error) {
-	raw, err := p.serverPeer.Query(ctx, name, args)
-	if err != nil || name != "thread_options" {
-		return raw, err
-	}
-	var answer map[string]any
-	if err := json.Unmarshal(raw, &answer); err != nil {
-		return nil, err
-	}
-	delete(answer, "model_families")
-	return json.Marshal(answer)
 }
 
 var (
@@ -556,175 +518,63 @@ func TestSpawnByProfileRunsOnAPairedComputerThatOffersIt(t *testing.T) {
 	if got := p.local.spawns[0]; got.ComputerID != "studio" || got.Provider != "codex" || got.Model != "sol" || got.Instructions != "Look for bugs." {
 		t.Fatalf("spawn = %+v", got)
 	}
-	p.local.peers["studio"] = exactOnlyPeer{p.peer}
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
-	if !strings.Contains(message, `"Opus" cannot run: Claude Code does not run on Studio.`) {
-		t.Errorf("refusal = %q", message)
-	}
 }
 
-// A computer that predates spawn instructions would drop them silently, so
-// a spawn there that carries any is refused.
-func TestSpawnInstructionsAreRefusedForAComputerThatPredatesThem(t *testing.T) {
-	p := newPair(t)
-	p.local.catalog = Catalog{Reachable: true, Providers: []ProviderOption{claudeOption}}
-	p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "opus-5"})
-	p.local.peers["studio"] = olderPeer{p.peer}
-
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","instructions":"Be terse.","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
-	if !strings.Contains(message, "older version") {
-		t.Errorf("refusal = %q", message)
-	}
-	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
-	if len(p.local.spawns) != 1 {
-		t.Fatalf("a spawn without instructions did not go through: %v", p.local.spawns)
-	}
-}
-
-// A computer that reads model families (model_families) receives the family
-// and resolves it from the catalog read that creates the thread, here or
-// paired; a paired computer that reads only exact IDs receives the exact
-// model the caller resolved against its list.
-func TestAFamilySpawnCarriesTheFamilyOnlyToAComputerThatReadsOne(t *testing.T) {
+// A spawn carrying a model family passes the family through to the destination
+// computer without an extra thread_options preflight round trip.
+func TestAFamilySpawnCarriesTheFamilyToTheDestination(t *testing.T) {
 	older := liveClaude
 	older.DefaultModel, older.Models, older.Unlisted = "claude-opus-5", []ModelOption{liveClaude.Models[4], liveClaude.Models[3]}, nil
-	spawns := func(exactOnly bool) []string {
-		p := newPair(t)
-		if exactOnly {
-			p.local.peers["studio"] = exactOnlyPeer{p.peer}
-		}
-		p.local.catalog = Catalog{Reachable: true, Providers: []ProviderOption{liveClaude}}
-		p.remote.catalog = Catalog{Reachable: true, Providers: []ProviderOption{older}}
-		p.local.roster = familyRoster()
-		p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"})
-		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
-		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-haiku","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
-		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus"}`)
-		call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-opus-5"}`)
-		got := []string{}
-		for _, spawn := range p.local.spawns {
-			got = append(got, spawn.Model)
-		}
-		return got
-	}
-	if got, want := spawns(false), []string{"claude-opus", "claude-haiku", "claude-opus", "claude-opus-5"}; !slices.Equal(got, want) {
-		t.Errorf("spawns to computers that read families carried %v, want %v", got, want)
-	}
-	if got, want := spawns(true), []string{"claude-opus-5", "claude-haiku-5-5", "claude-opus", "claude-opus-5"}; !slices.Equal(got, want) {
-		t.Errorf("spawns with an exact-only paired computer carried %v, want %v", got, want)
-	}
-}
-
-// A family that a paired computer predating families lists no member of
-// refuses the spawn on the caller, naming the profile and the computer;
-// with a family as the model and no profile it names the family and the
-// computer. Nothing is spawned. A paired computer that reads families
-// receives the same spawn unresolved, to refuse from the catalog read
-// that would create the thread
-// (TestAFamilyProfileRunsTheNewestModelEachComputerLists in the app
-// package).
-func TestAFamilySpawnTheTargetCannotRunIsRefused(t *testing.T) {
 	p := newPair(t)
 	p.local.catalog = Catalog{Reachable: true, Providers: []ProviderOption{liveClaude}}
-	p.remote.catalog = Catalog{Reachable: true, Providers: []ProviderOption{{ID: "claude", DefaultModel: "claude-haiku-5-5", Models: []ModelOption{{Slug: "claude-haiku-5-5"}}}}}
+	p.remote.catalog = Catalog{Reachable: true, Providers: []ProviderOption{older}}
 	p.local.roster = familyRoster()
 	p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"})
-
-	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Fable","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
-	if got := p.local.spawns; len(got) != 1 || got[0].Profile != "Fable" || got[0].Model != "claude-fable" {
-		t.Fatalf("spawns = %+v, want Fable's family carried to the computer that reads one", got)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-haiku","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Opus"}`)
+	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-opus-5"}`)
+	var got []string
+	for _, spawn := range p.local.spawns {
+		got = append(got, spawn.Model)
 	}
-	// The caller asks only for the spawn's provider, to learn the flag.
-	if got := p.remote.catalogs; len(got) != 1 || got[0].Provider != "claude" || got[0].What != OptionsModels {
-		t.Errorf("the paired computer was asked for %+v, want Claude's models alone", got)
+	if want := []string{"claude-opus", "claude-haiku", "claude-opus", "claude-opus-5"}; !slices.Equal(got, want) {
+		t.Errorf("spawns carried %v, want %v", got, want)
 	}
-	p.local.spawns = nil
-	p.local.peers["studio"] = exactOnlyPeer{p.peer}
-
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","profile":"Fable","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
-	if want := `Agent profile "Fable" cannot run: Claude Code offers no claude-fable model on Studio. It offers: claude-haiku-5-5.`; !strings.Contains(message, want) {
-		t.Errorf("profile refusal = %q, want %q", message, want)
-	}
-	message = callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","model":"claude-fable","computer_id":"studio","project_id":"4f1c2b9e-5d3a-4c7e-9b1a-2e6f8d0c3a51"}`, CodeInvalidRequest)
-	if want := "Claude Code offers no claude-fable model on Studio."; !strings.Contains(message, want) {
-		t.Errorf("model refusal = %q, want %q", message, want)
-	}
-	rows := rows(t, field(t, rows(t, call(t, p.server, localCaller(), "thread_options", `{"what":"models"}`)["computers"])[1], "profiles"))
-	for _, row := range rows {
-		if name := field(t, row, "name"); name != "Haiku" {
-			t.Errorf("Studio lists profile %v, which it has no model for", name)
-		}
-	}
-	if len(p.local.spawns) != 0 {
-		t.Fatalf("refused spawns reached the app: %v", p.local.spawns)
+	if len(p.remote.catalogs) != 0 {
+		t.Errorf("caller made unexpected preflight catalog reads: %+v", p.remote.catalogs)
 	}
 }
 
-// A fork with a family as its model, on a paired computer that reads only
-// exact IDs, takes the exact model that computer lists, and is refused when
-// it lists none.
-func TestAForkWithAFamilyModelCarriesAnExactModelToAnExactOnlyComputer(t *testing.T) {
-	p := newPair(t)
-	p.local.peers["studio"] = exactOnlyPeer{p.peer}
-	p.local.catalog = Catalog{Reachable: true, Providers: []ProviderOption{liveClaude}}
-	p.remote.catalog = Catalog{Reachable: true, Providers: []ProviderOption{liveClaude}}
-	p.local.addThread(Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"})
-	p.remote.addThread(Thread{ID: remoteThreadID, Title: "Origin", Provider: "claude"})
-
-	call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","from_thread":"`+remoteThreadID+`","model":"claude-sonnet"}`)
-	if got := p.local.spawns[0]; got.Model != "claude-sonnet-5-5" || got.ComputerID != "studio" {
-		t.Fatalf("fork = %+v, want claude-sonnet-5-5 on Studio", got)
-	}
-	message := callErr(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","from_thread":"`+remoteThreadID+`","model":"claude-poem"}`, CodeInvalidRequest)
-	if !strings.Contains(message, "Claude Code offers no claude-poem model on Studio.") {
-		t.Errorf("refusal = %q", message)
-	}
-}
-
-// A fork runs on its source's provider, so the call's model is read by
-// that provider's version rule, not the caller's: a Codex thread forking
-// a Claude thread with claude-opus runs Claude's newest Opus, and the
-// reverse runs Codex's newest Sol. A computer that reads families, here
-// or paired, receives the family and reads it with the source it holds, so
-// the caller asks no thread_show; a paired computer that reads only exact
-// IDs receives the exact model, read with the provider its thread_show
-// names.
-func TestAForkAcrossProvidersReadsTheModelByTheSourcesProvider(t *testing.T) {
+// A fork passes its model family directly to the destination computer without
+// calling thread_show first.
+func TestAForkAcrossProvidersCarriesTheModelFamily(t *testing.T) {
 	cases := []struct {
 		caller, source Thread
-		model, want    string
+		model          string
 	}{
-		{Thread{ID: "caller-thread", Provider: "codex", Model: "gpt-6.2-sol"}, Thread{Provider: "claude", Model: "claude-opus-5"}, "claude-opus", "claude-opus-5-5"},
-		{Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"}, Thread{Provider: "codex", Model: "gpt-6-luna"}, "gpt-sol", "gpt-6.2-sol"},
+		{Thread{ID: "caller-thread", Provider: "codex", Model: "gpt-6.2-sol"}, Thread{Provider: "claude", Model: "claude-opus-5"}, "claude-opus"},
+		{Thread{ID: "caller-thread", Provider: "claude", Model: "claude-opus-5-5"}, Thread{Provider: "codex", Model: "gpt-6-luna"}, "gpt-sol"},
 	}
 	for _, tc := range cases {
-		for _, exactOnly := range []bool{false, true} {
-			p := newPair(t)
-			if exactOnly {
-				p.local.peers["studio"] = exactOnlyPeer{p.peer}
-			}
-			both := Catalog{Reachable: true, Providers: []ProviderOption{liveClaude, liveCodex}}
-			p.local.catalog, p.remote.catalog = both, both
-			p.local.addThread(tc.caller)
-			here, there := tc.source, tc.source
-			here.ID, here.Title = localThreadID, "Here"
-			there.ID, there.Title = remoteThreadID, "There"
-			p.local.addThread(here)
-			p.remote.addThread(there)
+		p := newPair(t)
+		both := Catalog{Reachable: true, Providers: []ProviderOption{liveClaude, liveCodex}}
+		p.local.catalog, p.remote.catalog = both, both
+		p.local.addThread(tc.caller)
+		here, there := tc.source, tc.source
+		here.ID, here.Title = localThreadID, "Here"
+		there.ID, there.Title = remoteThreadID, "There"
+		p.local.addThread(here)
+		p.remote.addThread(there)
 
-			for _, source := range []string{localThreadID, remoteThreadID} {
-				want := tc.model
-				if exactOnly && source == remoteThreadID {
-					want = tc.want
-				}
-				call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","from_thread":"`+source+`","model":"`+tc.model+`"}`)
-				if got := p.local.spawns[len(p.local.spawns)-1]; got.Model != want {
-					t.Errorf("%s caller forking a %s thread (%s, exact-only %v) with %s: carried %q, want %q", tc.caller.Provider, tc.source.Provider, source, exactOnly, tc.model, got.Model, want)
-				}
+		for _, source := range []string{localThreadID, remoteThreadID} {
+			call(t, p.server, localCaller(), "thread_spawn", `{"prompt":"x","from_thread":"`+source+`","model":"`+tc.model+`"}`)
+			if got := p.local.spawns[len(p.local.spawns)-1]; got.Model != tc.model {
+				t.Errorf("%s caller forking a %s thread (%s) with %s: carried %q, want %q", tc.caller.Provider, tc.source.Provider, source, tc.model, got.Model, tc.model)
 			}
-			if shown := slices.Contains(p.peer.queries, "thread_show"); shown != exactOnly {
-				t.Errorf("exact-only %v: the caller asked thread_show %v, want %v", exactOnly, shown, exactOnly)
-			}
+		}
+		if slices.Contains(p.peer.queries, "thread_show") {
+			t.Errorf("caller unexpectedly queried thread_show during fork")
 		}
 	}
 }

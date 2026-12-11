@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/kerneltest"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provideraccounts"
@@ -61,7 +62,7 @@ func TestGetSettingsReturnsCurrentServiceState(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	svc := settings.NewService(dir)
-	if _, err := svc.Update(map[string]any{"timestampFormat": "24-hour"}); err != nil {
+	if _, err := svc.Update(map[string]any{"notifyQuietWhen": "never"}); err != nil {
 		t.Fatalf("Update() error = %v", err)
 	}
 
@@ -70,8 +71,8 @@ func TestGetSettingsReturnsCurrentServiceState(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings() error = %v", err)
 	}
-	if got.TimestampFormat != "24-hour" {
-		t.Fatalf("TimestampFormat = %q, want 24-hour", got.TimestampFormat)
+	if got.NotifyQuietWhen != "never" {
+		t.Fatalf("NotifyQuietWhen = %q, want never", got.NotifyQuietWhen)
 	}
 }
 
@@ -81,25 +82,25 @@ func TestUpdateSettingsPersistsPatch(t *testing.T) {
 	app := &App{settings: settings.NewService(dir)}
 
 	got, err := app.UpdateSettings(context.Background(), map[string]any{
-		"timestampFormat": "24-hour",
-		"paneDensity":     "spacious",
+		"notifyQuietWhen":    "never",
+		"commitMessageStyle": "repo",
 	})
 	if err != nil {
 		t.Fatalf("UpdateSettings() error = %v", err)
 	}
-	if got.TimestampFormat != "24-hour" {
-		t.Fatalf("TimestampFormat = %q, want 24-hour", got.TimestampFormat)
+	if got.NotifyQuietWhen != "never" {
+		t.Fatalf("NotifyQuietWhen = %q, want never", got.NotifyQuietWhen)
 	}
-	if got.PaneDensity != "spacious" {
-		t.Fatalf("PaneDensity = %q, want spacious", got.PaneDensity)
+	if got.CommitMessageStyle != "repo" {
+		t.Fatalf("CommitMessageStyle = %q, want repo", got.CommitMessageStyle)
 	}
 
 	reloaded := settings.NewService(dir).Get()
-	if reloaded.TimestampFormat != "24-hour" {
-		t.Fatalf("reloaded TimestampFormat = %q, want 24-hour", reloaded.TimestampFormat)
+	if reloaded.NotifyQuietWhen != "never" {
+		t.Fatalf("reloaded NotifyQuietWhen = %q, want never", reloaded.NotifyQuietWhen)
 	}
-	if reloaded.PaneDensity != "spacious" {
-		t.Fatalf("reloaded PaneDensity = %q, want spacious", reloaded.PaneDensity)
+	if reloaded.CommitMessageStyle != "repo" {
+		t.Fatalf("reloaded CommitMessageStyle = %q, want repo", reloaded.CommitMessageStyle)
 	}
 }
 
@@ -113,12 +114,12 @@ func TestUpdateSettingsRefusesTheWorkflowPauseKey(t *testing.T) {
 	app := newTestAppWithStore(t)
 	previous := app.currentSettings()
 	if _, err := app.UpdateSettings(context.Background(), map[string]any{
-		"timestampFormat": "24-hour", "workflowPaused": true,
+		"notifyQuietWhen": "never", "workflowPaused": true,
 	}); err == nil {
 		t.Fatal("UpdateSettings wrote workflowPaused through the generic patch")
 	}
 	current := app.currentSettings()
-	if current.TimestampFormat != previous.TimestampFormat || current.WorkflowPaused != previous.WorkflowPaused {
+	if current.NotifyQuietWhen != previous.NotifyQuietWhen || current.WorkflowPaused != previous.WorkflowPaused {
 		t.Fatalf("a refused patch still moved something: got %+v, previous %+v", current, previous)
 	}
 }
@@ -430,29 +431,6 @@ func TestCreateThreadDetectsGitProjectPath(t *testing.T) {
 	}
 }
 
-func TestCreateThreadAddsRecentWorkspace(t *testing.T) {
-	t.Parallel()
-	app := newTestAppWithStore(t)
-	app.settings = settings.NewService(t.TempDir())
-
-	workspace := filepath.Join(t.TempDir(), "workspace")
-	if err := os.MkdirAll(workspace, 0o755); err != nil {
-		t.Fatalf("MkdirAll() error = %v", err)
-	}
-
-	if _, err := createTestThread(t, app, string(provider.Codex), workspace, "gpt-5.4", ""); err != nil {
-		t.Fatalf("CreateThread() error = %v", err)
-	}
-
-	got := app.settings.Get()
-	if len(got.RecentWorkspaces) != 1 {
-		t.Fatalf("len(RecentWorkspaces) = %d, want 1", len(got.RecentWorkspaces))
-	}
-	if !samePath(got.RecentWorkspaces[0], workspace) {
-		t.Fatalf("RecentWorkspaces[0] = %q, want %q", got.RecentWorkspaces[0], workspace)
-	}
-}
-
 func TestAutoResumeThreadIsNoOp(t *testing.T) {
 	t.Parallel()
 	app := newTestAppWithStore(t)
@@ -479,45 +457,63 @@ func TestAutoResumeThreadIsNoOp(t *testing.T) {
 	}
 }
 
-// TestSwitchThreadMarksThreadReadAsync pins the split contract: the RPC
-// answers with the thread read (never blocked behind the store's single
-// writer connection), and the read-state stamp lands durably right after
-// on its own goroutine.
-func TestSwitchThreadMarksThreadReadAsync(t *testing.T) {
+// Loading a thread into a pane acknowledges nothing: a restored or
+// unfocused pane loads its thread too, so an unread completion and a
+// pending attention flag stay unread, and no row frame goes out. The row
+// is read back after the App has shut down, which joins any write a
+// switch could have started.
+func TestSwitchThreadLeavesReadStateAlone(t *testing.T) {
 	t.Parallel()
-	app := newTestAppWithStore(t)
-	thread := testThread("thread-switch-read")
+	app, dbPath := newTestAppWithStorePath(t)
+	thread := testThread("thread-switch-unread")
 	if err := app.store.CreateThread(thread); err != nil {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
-	completedAt := time.Now().UnixMilli() + 60_000
-	insertCompletedTurnForAppTest(t, app, thread.ID, "turn-switch-read", completedAt-1000, completedAt)
+	completedAt := time.Now().UnixMilli()
+	insertCompletedTurnForAppTest(t, app, thread.ID, "turn-switch-unread", completedAt-1000, completedAt)
+	if _, _, err := app.store.MarkThreadUnread(thread.ID); err != nil {
+		t.Fatalf("MarkThreadUnread: %v", err)
+	}
+	if _, _, err := app.store.SetThreadAttention(thread.ID, "decision", "Pick one", completedAt+1); err != nil {
+		t.Fatalf("SetThreadAttention: %v", err)
+	}
 
+	frames := captureOrderedEmissions(app, string(eventchan.ThreadUpdated))
 	got, err := app.SwitchThread(thread.ID)
 	if err != nil {
 		t.Fatalf("SwitchThread() error = %v", err)
 	}
-	if got.ID != thread.ID {
-		t.Fatalf("returned thread id = %q, want %q", got.ID, thread.ID)
+	if got.ID != thread.ID || got.LatestTurnCompletedAt == nil {
+		t.Fatalf("SwitchThread() = %+v, want the thread with its completed turn", got)
 	}
-	if got.LatestTurnCompletedAt == nil {
-		t.Fatalf("returned LatestTurnCompletedAt = nil, want completed turn")
+	if err := app.Shutdown(context.Background()); err != nil {
+		t.Fatalf("Shutdown: %v", err)
+	}
+	if sent := frames(); len(sent) != 0 {
+		t.Fatalf("SwitchThread sent %d thread frames, want none", len(sent))
 	}
 
-	app.waitMarkThreadReads()
-
-	stored, err := app.store.GetThread(thread.ID)
+	reopened, err := store.New(dbPath)
+	if err != nil {
+		t.Fatalf("reopen store: %v", err)
+	}
+	defer func() {
+		if err := reopened.Close(); err != nil {
+			t.Errorf("close reopened store: %v", err)
+		}
+	}()
+	stored, err := reopened.GetThread(thread.ID)
 	if err != nil {
 		t.Fatalf("GetThread() error = %v", err)
 	}
-	if stored.LatestTurnCompletedAt == nil {
-		t.Fatalf("stored LatestTurnCompletedAt = nil, want completed turn")
-	}
 	if stored.LastReadAt == nil {
-		t.Fatalf("stored LastReadAt = nil, want >= latest turn completed")
+		t.Fatal("stored LastReadAt = nil, want the explicit unread 0 kept")
 	}
-	if *stored.LastReadAt < *stored.LatestTurnCompletedAt {
-		t.Fatalf("stored LastReadAt = %d, want >= latest turn completed %d", *stored.LastReadAt, *stored.LatestTurnCompletedAt)
+	if *stored.LastReadAt != 0 {
+		t.Fatalf("stored LastReadAt = %d, want the explicit unread 0 kept", *stored.LastReadAt)
+	}
+	if !stored.AttentionPending() {
+		t.Fatalf("stored attention = %+v, read at %d; want the flag still pending", stored.Attention, *stored.LastReadAt)
 	}
 }
 
@@ -554,13 +550,7 @@ func TestSwitchThreadAnswersWhileTheWriterIsHeld(t *testing.T) {
 		_, _ = held.ExecContext(context.Background(), "ROLLBACK")
 		_ = held.Close()
 	}
-	// The async stamp is still parked on the held lock when the test
-	// body ends; release before the fixture's store.Close so shutdown
-	// isn't the thing waiting it out.
-	t.Cleanup(func() {
-		releaseWriteLock()
-		app.waitMarkThreadReads()
-	})
+	t.Cleanup(releaseWriteLock)
 
 	start := time.Now()
 	got, err := app.SwitchThread(thread.ID)

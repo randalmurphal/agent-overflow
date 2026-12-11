@@ -367,7 +367,7 @@
   function holdStreamingFloor(_itemId: string): (el: HTMLElement) => (() => void) | undefined {
     return (el) => {
       if (!streaming || typeof ResizeObserver !== 'function') {
-        if (el.style.minHeight) el.style.minHeight = '';
+        if (el.hasAttribute('style') && el.style.minHeight) el.style.minHeight = '';
         return;
       }
       return holdFloor(el);

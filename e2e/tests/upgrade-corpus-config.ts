@@ -650,6 +650,26 @@ export const recoveryRules: RecoveryRule[] = [
     name: 'expired-pairing-links', writer: 'identity.(*Sessions).PruneCredentials (store.DeletePairingLinksExpiredBefore)',
     table: 'pairing_links', rows: `s.expires_at < ${prunedBefore} AND s.redeemed_at IS NULL`, removes: true,
   },
+  {
+    name: 'legacy-client-preferences',
+    writer: 'app.migrateClientPreferencesFromLegacy',
+    table: 'ui_state',
+    rows: `((s.scope LIKE 'client:%' OR s.scope LIKE 'device:%') AND s.key IN (
+      'timestampFormat', 'sansFont', 'monoFont', 'fontSize', 'diffWordWrap',
+      'collapseDiffPreviews', 'composerMeterStyle', 'composerMeterLabel',
+      'composerMeterContextIcon', 'composerShowMeter5h', 'composerShowMeter7d',
+      'composerShowMeterContext', 'composerShowUsageTokens', 'composerShowUsageCost',
+      'streamingEnabled', 'lowPowerMode', 'paneDensity',
+      'activityRunLiveDefault', 'activityRunWindowRows', 'usagePeriod',
+      'spinnerVerbsEnabled', 'spinnerAnimationsEnabled', 'spinnerCustomVerbs',
+      'spinnerBuiltinVerbsDisabled', 'spinnerDisabledAnimations',
+      'spinnerCompactionAnimation', 'recentWorkspaces', 'activityRunDefault'
+    )) OR (s.scope = 'user:default' AND s.key IN (
+      'confirmArchive', 'confirmDelete', 'autoPinNewThreads',
+      'defaultThreadEnvMode', 'projectSortMode'
+    ))`,
+    removes: true,
+  },
 ];
 
 /**

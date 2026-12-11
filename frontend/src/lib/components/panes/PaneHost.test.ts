@@ -32,7 +32,8 @@ import {
   setMainPaneLayoutForTest,
   setPaneLayoutItemsForTest,
 } from '../../stores/paneLayout.svelte';
-import { setPaneDensityMode } from '../../stores/paneDensity.svelte';
+import { PANE_DENSITY_MIN_WIDTHS, setPaneDensityMode } from '../../stores/paneDensity.svelte';
+import { setSectionZoom } from '../../stores/zoom';
 import { stubScrollController } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
 import { makeSettings } from '../../../test/helpers/settings';
@@ -272,6 +273,25 @@ describe('PaneHost', () => {
       expect(leftOffset).toBeGreaterThanOrEqual(width);
     }
   });
+
+  it.each(['compact', 'comfortable', 'spacious'] as const)(
+    'keeps %s density widths unzoomed at any Ctrl+wheel zoom',
+    async (mode) => {
+      await setPaneDensityMode(mode);
+      registerPaneForTest('left', createThreadPane({ paneId: 'left' }));
+      setPaneLayoutItemsForTest([{ id: 'left-item', paneId: 'left', kind: 'thread', widthPx: 1400 }]);
+      for (const zoom of [0.62, 2]) {
+        setSectionZoom('main', zoom);
+        const rendered = render(PaneHost);
+        const strip = rendered.getByTestId('pane-strip');
+        const left = rendered.container.querySelector<HTMLElement>('[data-pane-id="left"]')!;
+        expect(strip.style.zoom).toBe('');
+        expect(left.style.minWidth).toBe(`${PANE_DENSITY_MIN_WIDTHS[mode]}px`);
+        rendered.unmount();
+      }
+      setSectionZoom('main', 1);
+    },
+  );
 
   // Compact shows the pane last revealed. A shown pane that leaves the
   // strip with no reveal naming the next one is not left on record: the

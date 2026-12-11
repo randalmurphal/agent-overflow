@@ -3,8 +3,6 @@ package attachedbackends
 import (
 	"context"
 	"time"
-
-	"agent-overflow/internal/transport"
 )
 
 // SyncDeviceName updates connected peers without delaying ordinary traffic.
@@ -65,7 +63,7 @@ func (c *carrier) syncDeviceName() {
 }
 
 func (c *carrier) sendDeviceName(ctx context.Context, name string) error {
-	rpc, err := c.openRPC(ctx, transport.CapabilityDeviceName)
+	rpc, err := c.openRPC(ctx)
 	if err != nil {
 		return err
 	}

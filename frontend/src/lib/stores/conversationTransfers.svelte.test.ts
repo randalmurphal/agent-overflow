@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { setBindingMock } from '../../test/mocks/bindings-app';
 import { emitWailsEvent } from '../../test/mocks/wailsio-runtime';
@@ -21,7 +22,7 @@ import { methodNotFound } from '../../test/helpers/olderComputer';
 
 vi.mock('./eventsThreadRows', () => ({ refreshSidebarProjections: vi.fn() }));
 const SOURCE = '11111111-2222-4333-8444-555555555555';
-const hello = (id: string) => ({ protocolVersion: 1, backendId: id, capabilities: ['conversation.transfer.v1'], backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }) as TransportHello;
+const hello = (id: string) => ({ protocolVersion: PROTOCOL_VERSION, backendId: id, capabilities: ['conversation.transfer.v1'], backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }) as TransportHello;
 const thread = makeThread({ id: 'conversation', projectId: 'project-source' });
 const row = (patch: Partial<ConversationTransfer> = {}): ConversationTransfer => ({ id: 'op-1', threadId: thread.id, targetThreadId: 'copy-id', peerBackendId: REMOTE_BACKEND_UUID, kind: 'copy', direction: 'outgoing', phase: 'preparing', needsDestination: true, ownershipEpoch: 0, createdAt: 1, updatedAt: 1, ...patch });
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));

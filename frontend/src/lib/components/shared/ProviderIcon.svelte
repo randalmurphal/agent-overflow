@@ -1,8 +1,8 @@
 <script lang="ts">
   import antigravityIconUrl from '../primitives/brand/antigravity.png';
   import { maskIconStyle } from '../primitives/lucideIconMask';
-  import { claudeMaskRef } from '../primitives/brand/ClaudeIcon.svelte';
-  import { openaiMaskRef } from '../primitives/brand/OpenAIIcon.svelte';
+  import { claudeMaskClass } from '../primitives/brand/ClaudeIcon.svelte';
+  import { openaiMaskClass } from '../primitives/brand/OpenAIIcon.svelte';
   import { asProviderID } from '../../types/providers';
 
   let {
@@ -22,13 +22,13 @@
   // provider at a glance.
   let maskIcon = $derived.by(() => {
     if (providerID === 'codex') {
-      return { ref: openaiMaskRef(), brandClass: 'lucide-openai' };
+      return { maskClass: openaiMaskClass(), brandClass: 'lucide-openai' };
     }
     if (providerID === 'claude-tui') {
-      return { ref: claudeMaskRef(), brandClass: 'lucide-claude text-provider-claude-tui' };
+      return { maskClass: claudeMaskClass(), brandClass: 'lucide-claude text-provider-claude-tui' };
     }
     if (providerID === 'claude') {
-      return { ref: claudeMaskRef(), brandClass: 'lucide-claude text-provider-claude' };
+      return { maskClass: claudeMaskClass(), brandClass: 'lucide-claude text-provider-claude' };
     }
     return null;
   });
@@ -37,8 +37,8 @@
 {#if maskIcon}
   <span
     aria-hidden="true"
-    class="mask-icon {maskIcon?.brandClass ?? ''} shrink-0 opacity-95 {className}"
-    style={maskIconStyle(size, maskIcon?.ref ?? '')}
+    class="mask-icon {maskIcon?.maskClass ?? ''} {maskIcon?.brandClass ?? ''} shrink-0 opacity-95 {className}"
+    style={maskIconStyle(size)}
   ></span>
 {:else if providerID === 'agy'}
   <img

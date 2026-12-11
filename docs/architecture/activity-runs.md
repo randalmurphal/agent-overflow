@@ -67,18 +67,9 @@ so the notice is a run of one between two prose rows. A notification that
 lands mid-turn sits at the current write head
 (`backgroundCompletionTurnIndex`), inside the live run, and stays in it;
 breaking there minted a fresh tail id on every Monitor event and remounted
-its rows from a one-row unfaded clip.
-
-That is the member rule, the rule of a backend with the
-`activity-runs.members-on-sight.v1` capability. A thread whose backend
-lacks it is grouped by that backend's absorbed rule (v0.0.19), under which
-an agent message or a notification joins a run only when a member sits
-right before it (`isActivityRunAbsorbedRow`, applied by `isAbsorbedRow` in
-`activityRunGrouping.ts`) and renders standalone otherwise. An absorbed
-row that trails a run stays in it, so settling never pops it out. Every
-grouping pass takes the thread's rule explicitly (`ActivityRunRule`, from
-`threadActivityRunRule`); how the rule is chosen per connection is in
-[timeline-window-pages.md §1](timeline-window-pages.md#1-run-membership-on-the-server).
+its rows from a one-row unfaded clip. See
+[timeline-window-pages.md §1](timeline-window-pages.md#1-run-membership-on-the-server)
+for how the server and client share the exact same grouping vectors.
 
 The header line counts agent messages as `N agent message(s)` and
 notifications as `N notification(s)`, ranked in that order after tools and
@@ -95,7 +86,7 @@ notification (`isWarningNotificationKind`) shows its notification term, or
 that lone line, in the warning color, whether the warning is loaded, shed
 or counted by a stub (`hasWarning`): the term is all a collapsed run
 leaves of a notice the reader has to act on. The store
-applies the same membership (`activityScanRow.isMember` and `isAbsorbed`,
+applies the same membership (`activityScanRow.isMember`,
 with `agentMessageRowExpr` the SQL reading of `isAgentMessageItem`), held
 to the client by the shared activity-run vectors.
 
@@ -197,8 +188,8 @@ projection pass. The registry is the only thing that carries a run across
 passes, and identity is the load-bearing part.
 
 No member id is stable: lazy older-paging extends a run backward (new first
-member), so does an agent message placed ahead of a run's first member
-under the member rule, and the live-window prune trims its head, the last happening
+member), so does an agent message placed ahead of a run's first member,
+and the live-window prune trims its head, the last happening
 mid-stream on exactly the long runs this feature exists to bound. Keying on
 any member would remount the row and recreate its scroll controller mid-turn.
 So the registry mints a `runId` once and migrates it by membership: an entry
@@ -1155,13 +1146,13 @@ them through `stores/activityRunPrefs.svelte.ts`; the UI is
 
 Unit (`pnpm test`): `activityRunGrouping.test.ts` (boundary rules, the
 `proposed_plan` exemption splitting a run, agent messages and notifications
-as members under the member rule and absorbed under the other, composition with
+as run members, composition with
 read/subagent/wait groups, identity migration across backfill / prune /
 split / merge, window resolution in row space),
 `activityRunVectors.test.ts` and Go's `TestActivityRunVectors` (the shared
-membership and stub vectors, under each rule a case names),
-`threadActivityRunRule.svelte.test.ts` (a pane against a backend of each
-rule, a hello that changes it, a disagreement no reload settles),
+membership and stub vectors),
+`activityRunMemberFetch.test.ts` (stale refusal recovery and unreconciled
+run guard),
 `activityRunSummary.test.ts` (count aggregation, failure, running label),
 `AgentMessageRow.test.ts` (an agent message inside a run, collapsed and
 expanded, a lone one's header, a jump to one), `editResendFlow.test.ts` (the dim of a run a cut goes through),

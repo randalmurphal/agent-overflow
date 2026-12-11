@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSidebarCatalogs } from '../../test/helpers/sidebarCatalogs';
 import { modelCatalog } from '../../test/helpers/modelCatalog';
@@ -46,7 +47,6 @@ import {
 } from '../../test/helpers/chat';
 import type { ProviderStatusEvent } from '../types/events';
 import type { Item, ProjectWithCounts } from '../types/models';
-import { ABSORBED_AFTER_MEMBER_RULE } from '../utils/activityRunSpans';
 
 function providerStatusEvent(overrides: Partial<ProviderStatusEvent> = {}): ProviderStatusEvent {
   return {
@@ -377,7 +377,7 @@ describe('setupEventListeners', () => {
       newestLoadedTurnIndex: 0,
       hasMoreHistory: false,
       hasMoreNewer: false,
-      latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+      latestSettledTurn: null,
     });
     cacheModule.threadItemCache.set('thread-other', {
       items: [makeItem({ id: 'cached-other', threadId: 'thread-other' })],
@@ -385,7 +385,7 @@ describe('setupEventListeners', () => {
       newestLoadedTurnIndex: 0,
       hasMoreHistory: false,
       hasMoreNewer: false,
-      latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+      latestSettledTurn: null,
     });
     expect(cacheModule.threadItemCache.size).toBe(2);
 
@@ -432,7 +432,7 @@ describe('setupEventListeners', () => {
       newestLoadedTurnIndex: 0,
       hasMoreHistory: false,
       hasMoreNewer: false,
-      latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+      latestSettledTurn: null,
     });
     cacheModule.threadItemCache.set('thread-a', snapshot('thread-a'));
     cacheModule.threadItemCache.set('thread-closed', snapshot('thread-closed'));
@@ -483,7 +483,7 @@ describe('setupEventListeners', () => {
       newestLoadedTurnIndex: 0,
       hasMoreHistory: false,
       hasMoreNewer: false,
-      latestSettledTurn: null, activityRunRule: ABSORBED_AFTER_MEMBER_RULE,
+      latestSettledTurn: null,
     });
 
     emitWailsEvent('provider:item_event', {
@@ -1196,7 +1196,7 @@ describe('setupEventListeners', () => {
 
   it('projects provider:sends_pending onto a thread this client has no pane for', () => {
     __setTransportHelloForTest({
-      protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
+      protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     try {
@@ -1211,7 +1211,7 @@ describe('setupEventListeners', () => {
 
   it("keeps this client's queued message running across the frames batched before its reply", async () => {
     __setTransportHelloForTest({
-      protocolVersion: 1, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
+      protocolVersion: PROTOCOL_VERSION, capabilities: ['sends-pending.v1'], backendId: '', backendName: '',
       serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
     });
     const frame = (pending: boolean, sequence: number) => emitWailsEvent(

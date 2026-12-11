@@ -1,12 +1,14 @@
 import type { TransportStatus } from '../../transport/wsClient';
 
 /** What a computer's transport strip is showing, when it shows. */
-export type TransportBannerReason = 'outage' | 'checking' | 'syncing' | 'notice';
+export type TransportBannerReason = 'outage' | 'protocol-mismatch' | 'checking' | 'syncing' | 'notice';
 
 export interface TransportBannerInput {
   /** A paired computer, as opposed to this page's own. */
   paired: boolean;
   status: TransportStatus;
+  /** Connected backend advertises an incompatible wire protocol version. */
+  protocolMismatch?: boolean;
   /** The connection is open and a resume check is asking it to answer. */
   checking: boolean;
   /** A reconnect's recovery is replaying what this page missed. */
@@ -29,7 +31,8 @@ export interface TransportBannerInput {
  * earlier (a drop, a refusal, a resume check, a resync) is held to that,
  * so a connection that comes and goes never shows, hides or resizes
  * anything; the composer of an open thread there says at once that a
- * message cannot be sent. While connected, its notice still shows.
+ * message cannot be sent. While connected, a protocol mismatch or notice
+ * still shows.
  *
  * This page's own computer shows a problem at once, except a start or a
  * first connect: a start only for a computer this page already used (a
@@ -39,9 +42,11 @@ export function transportBannerReason(input: TransportBannerInput): TransportBan
   const connected = input.status === 'connected';
   if (input.paired) {
     if (!connected) return input.unreachableSettled ? 'outage' : null;
+    if (input.protocolMismatch) return 'protocol-mismatch';
     return input.notice ? 'notice' : null;
   }
   if (connected) {
+    if (input.protocolMismatch) return 'protocol-mismatch';
     if (input.checking) return 'checking';
     if (input.resyncing) return 'syncing';
     return input.notice ? 'notice' : null;

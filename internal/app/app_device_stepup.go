@@ -55,6 +55,7 @@ func deviceStepUpChallengeResult(ch identity.DeviceStepUpChallenge) DeviceStepUp
 //ao:scope session
 //ao:route home
 //ao:remote
+//ao:bridge
 func (a *App) DeviceStepUpStatus(ctx context.Context) (DeviceStepUpStatusResult, error) {
 	sessionID := transport.SessionFromContext(ctx)
 	if sessionID == "" {
@@ -129,6 +130,7 @@ func (a *App) FinishDeviceStepUpEnrollment(
 //ao:scope session
 //ao:route home
 //ao:remote
+//ao:bridge
 func (a *App) BeginDeviceStepUp(ctx context.Context) (DeviceStepUpChallengeResult, error) {
 	sessionID := transport.SessionFromContext(ctx)
 	if sessionID == "" {
@@ -151,6 +153,7 @@ func (a *App) BeginDeviceStepUp(ctx context.Context) (DeviceStepUpChallengeResul
 //ao:scope session
 //ao:route home
 //ao:remote
+//ao:bridge
 func (a *App) FinishDeviceStepUp(ctx context.Context, ceremonyID, signature string) (PasskeyStepUpGrant, error) {
 	sessionID := transport.SessionFromContext(ctx)
 	if sessionID == "" {

@@ -73,6 +73,7 @@
 //     replays what it actually missed across a reconnect
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { BootstrapRejectedError } from './bootstrap';
 import {
   BACKOFF_RESET_AFTER_MS,
@@ -975,14 +976,14 @@ describe('WSClient', () => {
 
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: ['demo.feature'],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),
     });
 
     expect(client.getHello()?.backendId).toBe('backend-uuid-1');
-    expect(client.getHello()?.protocolVersion).toBe(1);
+    expect(client.getHello()?.protocolVersion).toBe(PROTOCOL_VERSION);
     expect(client.hasCapability('demo.feature')).toBe(true);
     // An unrecognised name is false, never a guess from the version.
     expect(client.hasCapability('some.future.feature')).toBe(false);
@@ -1003,11 +1004,11 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
-    first.acceptOpen();
+    first.acceptOpen(false);
     await vi.advanceTimersByTimeAsync(0);
     const hello = {
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: ['demo.feature'],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),
@@ -1021,7 +1022,7 @@ describe('WSClient', () => {
 
     await vi.advanceTimersByTimeAsync(300);
     const second = MockWebSocket.instances[1]!;
-    second.acceptOpen();
+    second.acceptOpen(false);
     await vi.advanceTimersByTimeAsync(0);
     // Same backend, same answer but a fresh clock: waking every consumer
     // for a few milliseconds of skew would turn a routine reconnect into
@@ -1095,7 +1096,7 @@ describe('WSClient', () => {
 
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: [],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),
@@ -1114,7 +1115,7 @@ describe('WSClient', () => {
     // than refusing an update it could probably run.
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: [],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),
@@ -1143,12 +1144,12 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
+    ws.acceptOpen(false);
     await flushMicrotasks();
 
     const hello = {
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: [],
       backendId: 'backend-uuid-1',
       serverTimeMs: 1_000,
@@ -1176,11 +1177,11 @@ describe('WSClient', () => {
     client.subscribe('thread:updated', () => {});
     await flushMicrotasks();
     const ws = MockWebSocket.instances[0]!;
-    ws.acceptOpen();
+    ws.acceptOpen(false);
     await flushMicrotasks();
 
     const failed = { phase: 'app.recover_crashed_turns', detail: 'Settling interrupted turns', error: 'database is locked' };
-    const hello = { type: 'hello', protocolVersion: 1, capabilities: [], backendId: 'backend-uuid-1', serverTimeMs: 1_000 };
+    const hello = { type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'backend-uuid-1', serverTimeMs: 1_000 };
     ws.pushFrame(hello);
     expect(client.getHello()?.bootFailures).toEqual([]);
     ws.pushFrame({ ...hello, bootFailures: [failed, 'not a failure'] });
@@ -1220,11 +1221,11 @@ describe('WSClient', () => {
     await flushMicrotasks();
     const id = ws.sent.find((f) => f.type === 'rpc')!.id as string;
 
-    // A hello carrying fields this build has never seen, alongside the
-    // ones it has.
+    // A hello carrying additive fields this build has never seen (within the
+    // same wire protocol), alongside the ones it has.
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 2,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: ['demo.feature'],
       backendId: 'backend-uuid-1',
       serverTimeMs: Date.now(),
@@ -1444,7 +1445,7 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
     first.acceptOpen();
-    first.pushFrame({ type: 'hello', launchId, replayBaseline: { 'provider:turn_completed': 8 } });
+    first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId, replayBaseline: { 'provider:turn_completed': 8 } });
     first.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 4, data: 'old launch' });
     first.pushFrame({ type: 'replay' });
 
@@ -1458,7 +1459,7 @@ describe('WSClient', () => {
       'provider:item_event': 4,
       'provider:turn_completed': 8,
     });
-    second.pushFrame({ type: 'hello', launchId, replayBaseline: { 'provider:item_event': 10, 'provider:turn_completed': 12 } });
+    second.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId, replayBaseline: { 'provider:item_event': 10, 'provider:turn_completed': 12 } });
     // The restarted process already has more events than the old cursor.
     // Numeric overlap cannot produce a server gap: launch identity must
     // demand snapshot recovery, even for a quiet completion channel.
@@ -1485,19 +1486,19 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
     first.acceptOpen();
-    first.pushFrame({ type: 'hello', launchId: 'before-restart' });
+    first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId: 'before-restart' });
     first.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 50, data: 'old process' });
     first.triggerClose();
     await vi.advanceTimersByTimeAsync(125);
     const second = MockWebSocket.instances[1]!;
     second.acceptOpen();
-    second.pushFrame({ type: 'hello', launchId: 'after-restart' });
+    second.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId: 'after-restart' });
     second.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 1, data: 'partial replay' });
     second.triggerClose();
     await vi.advanceTimersByTimeAsync(250);
     const third = MockWebSocket.instances[2]!;
     third.acceptOpen();
-    third.pushFrame({ type: 'hello', launchId: 'after-restart' });
+    third.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId: 'after-restart' });
     expect(gaps).toEqual([]);
     expect(items).toEqual(['old process']);
     third.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 1, data: 'complete replay' });
@@ -1527,7 +1528,7 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
     first.acceptOpen();
-    first.pushFrame({ type: 'hello', launchId });
+    first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId });
     first.pushFrame({ type: 'event', channel: 'thread:updated', seq: 40, data: {} });
     first.pushFrame({ type: 'event', channel: 'provider:item_event', seq: 50, data: {} });
     first.pushFrame({ type: 'event', channel: 'provider:turn_completed', seq: 60, data: {} });
@@ -1537,7 +1538,7 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(125);
     const second = MockWebSocket.instances[1]!;
     second.acceptOpen();
-    second.pushFrame({ type: 'hello', launchId });
+    second.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, launchId });
     return { client, second, gaps };
   }
 
@@ -1994,7 +1995,7 @@ describe('WSClient', () => {
     // markers carrying `data: null` or omitting `data` fire only `transport:gap`.
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: [],
       backendId: 'home-id',
       backendName: 'Home',
@@ -2022,7 +2023,7 @@ describe('WSClient', () => {
     // explicit `data: null` with seq > 0 on nullable channels IS a real piggybacked emission.
     ws.pushFrame({
       type: 'hello',
-      protocolVersion: 1,
+      protocolVersion: PROTOCOL_VERSION,
       capabilities: ['gap-omits-data.v1'],
       backendId: 'home-id',
       backendName: 'Home',
@@ -3439,7 +3440,7 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     const first = MockWebSocket.instances[0]!;
     first.acceptOpen();
-    first.pushFrame({ type: 'hello', protocolVersion: 1, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now() });
+    first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now() });
     first.pushFrame({ type: 'replay' });
     await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS + STALE_CHECK_INTERVAL_MS);
     expect(first.readyState).toBe(3);
@@ -3453,7 +3454,7 @@ describe('WSClient', () => {
     await vi.advanceTimersByTimeAsync(0);
     const ws = MockWebSocket.instances[0]!;
     ws.acceptOpen();
-    ws.pushFrame({ type: 'hello', protocolVersion: 1, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now() });
+    ws.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now() });
     ws.pushFrame({ type: 'replay' });
     client.setLease('background');
     window.dispatchEvent(new Event('online'));
@@ -3590,7 +3591,7 @@ describe('WSClient', () => {
 
     // Socket #1 proves heartbeats, goes silent, and is force-closed.
     first.pushFrame(proof === 'ping' ? { type: 'ping' } : {
-      type: 'hello', protocolVersion: 1, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now(),
+      type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: ['transport.heartbeat.v1'], serverTimeMs: Date.now(),
     });
     await vi.advanceTimersByTimeAsync(STALE_TRAFFIC_THRESHOLD_MS + STALE_CHECK_INTERVAL_MS);
     await vi.advanceTimersByTimeAsync(1_000);

@@ -11,7 +11,6 @@ import (
 	"agent-overflow/internal/agenthome"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/transport"
 )
 
 // The collection half of the request ledger: one status call to a paired
@@ -83,7 +82,6 @@ func (a *App) pollThreadRequestsOn(now time.Time, computerID string, rows []stor
 	unlock := a.lockComputerPairing(computerID)
 	err = read.commit(origin, "", nil, func() error {
 		a.clearThreadRequestAcks(acks)
-		heard := threadPeerHearing{at: now, v2: origin.ProvedGeneration()}
 		answers := make(map[string]ThreadPeerRequest, len(reply.Requests))
 		for _, answer := range reply.Requests {
 			answers[answer.Token] = answer
@@ -97,7 +95,7 @@ func (a *App) pollThreadRequestsOn(now time.Time, computerID string, rows []stor
 				a.rescheduleThreadRequest(row, threadPollErrorDelay, "The other computer did not report this request.")
 				continue
 			}
-			owed, err := a.applyCurrentPeerRow(row.Token, computerID, answer, heard)
+			owed, err := a.applyCurrentPeerRow(row.Token, computerID, answer, threadPeerHearing{at: now, admissionMarked: true})
 			wakes = append(wakes, owed...)
 			if err != nil {
 				logThreadRequestSweep("apply request "+row.Token, err)
@@ -221,15 +219,11 @@ func (a *App) withOpenThreadRequestsOn(computerID string, due []store.ThreadRequ
 	return due
 }
 
-// callThreadRequestStatusProving is callThreadRequestStatus that also
-// reports whether the destination that answered is on thread-tools.v2,
-// whose answer marks a token a handler there may still admit.
 func (a *App) readThreadRequestStatus(computerID string, poll ThreadPeerPoll) (ThreadPeerPollReply, attachedbackends.PeerRead, error) {
 	ctx, cancel := context.WithTimeout(a.lifeCtx(), threadPollCallTimeout)
 	defer cancel()
 	var reply ThreadPeerPollReply
-	origin, err := a.backends.ReadThreadPeer(ctx, computerID, transport.CapabilityThreadTools, transport.CapabilityThreadToolsV2,
-		"ThreadToolRequestStatus", &reply, poll)
+	origin, err := a.backends.ReadThreadPeer(ctx, computerID, "ThreadToolRequestStatus", &reply, poll)
 	if err != nil {
 		return ThreadPeerPollReply{}, origin, a.threadOperationError("status", computerID, "", err)
 	}
@@ -365,6 +359,16 @@ func (a *App) retireThreadRequestPoll(token string) {
 	}
 }
 
+// threadPeerHearing carries the timestamp and admission-marking property of
+// one peer request answer. Only ThreadToolRequestStatus reports whether a
+// handler is still admitting an unknown token (answer.Admitting); a call's
+// own reply (ThreadToolCall) never sets Admitting and cannot conclusively
+// rule out an in-flight admission on its own.
+type threadPeerHearing struct {
+	at              time.Time
+	admissionMarked bool
+}
+
 // applyThreadPeerRequest writes what the destination reported onto the
 // source row, with the acknowledgement it owes that computer, and returns
 // the wakes the write owes its caller thread. The caller delivers those,
@@ -488,21 +492,13 @@ func threadPeerTarget(row store.ThreadRequest, answer ThreadPeerRequest) string 
 	return ""
 }
 
-// threadPeerHearing is how an answer was heard: at, the moment it is judged
-// at, and v2, whether the destination that gave it is on thread-tools.v2,
-// whose status answer marks a token a handler there may still admit.
-type threadPeerHearing struct {
-	at time.Time
-	v2 bool
-}
-
 // threadRequestNeverStarted reports whether an answer that the destination
 // holds no receipt for an unconfirmed row's token is conclusive: no attempt
-// started the request there and none still can. Either the destination is
-// on thread-tools.v2 and has no handler in flight for it, or the last
-// moment any attempt's handler could admit it has passed.
+// started the request there and none still can. Either a status answer
+// reports no handler in flight for it, or the last moment any attempt's
+// handler could admit it has passed.
 func threadRequestNeverStarted(row store.ThreadRequest, answer ThreadPeerRequest, heard threadPeerHearing) bool {
-	return (heard.v2 && !answer.Admitting) || heard.at.UnixMilli() >= row.AdmitUntil
+	return (heard.admissionMarked && !answer.Admitting) || heard.at.UnixMilli() >= row.AdmitUntil
 }
 
 // settleUnknownRemoteRequest answers a token the destination does not hold.

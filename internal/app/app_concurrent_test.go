@@ -230,13 +230,13 @@ func TestConcurrent_SettingsUpdateDuringStartup(t *testing.T) {
 		}
 	}()
 
-	themes := []string{"system", "light", "dark"}
+	quietModes := []string{"never", "focused", "threadVisible"}
 	for i := 0; i < 10; i++ {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
 			if _, err := app.UpdateSettings(context.Background(), map[string]any{
-				"theme": themes[i%len(themes)],
+				"notifyQuietWhen": quietModes[i%len(quietModes)],
 			}); err != nil {
 				t.Errorf("UpdateSettings[%d]: %v", i, err)
 			}

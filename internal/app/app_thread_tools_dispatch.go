@@ -14,7 +14,6 @@ import (
 	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadtools"
-	"agent-overflow/internal/transport"
 )
 
 // startRemoteRequest is the source half of a spawn, send or ask on another
@@ -110,7 +109,7 @@ func (t threadToolsApp) dispatchedAck(
 ) (threadtools.RequestAck, error) {
 	var failed error
 	if sendErr == nil {
-		err := t.app.recordDispatchStatus(computer.ID, row.Token, read, reply)
+		err := t.app.recordDispatchStatus(computer.ID, row.Token, read, reply, false)
 		if errors.Is(err, errReadSuperseded) || errors.Is(err, errPeerReadInvalidated) {
 			ctx, cancel := context.WithTimeout(ctx, threadPollCallTimeout)
 			for (errors.Is(err, errReadSuperseded) || errors.Is(err, errPeerReadInvalidated)) && ctx.Err() == nil {
@@ -128,9 +127,6 @@ func (t threadToolsApp) dispatchedAck(
 		failed = errors.Join(failed, fmt.Errorf("read the request back: %w", err))
 	}
 	if failed == nil {
-		if sendErr == nil {
-			ack.Notice = t.unownedSpawnNotice(call, reply.ThreadPeerRequest, computer.ID)
-		}
 		return ack, nil
 	}
 	reference := uuid.NewString()
@@ -156,22 +152,22 @@ func (a *App) rereadDispatchStatus(ctx context.Context, computer, token string) 
 	read := a.ownerReads.start(ctx, computer, []string{token})
 	defer read.close()
 	var reply ThreadPeerPollReply
-	origin, err := a.backends.ReadThreadPeer(ctx, computer, transport.CapabilityThreadTools, "", "ThreadToolRequestStatus", &reply, ThreadPeerPoll{Tokens: []string{token}})
+	origin, err := a.backends.ReadThreadPeer(ctx, computer, "ThreadToolRequestStatus", &reply, ThreadPeerPoll{Tokens: []string{token}})
 	if err != nil {
 		return err
 	}
 	if len(reply.Requests) != 1 || reply.Requests[0].Token != token || !reply.Requests[0].Known {
 		return fmt.Errorf("peer did not confirm the dispatched request %s", token)
 	}
-	return a.recordDispatchStatus(computer, token, read, peerDispatchReply{ThreadPeerRequest: reply.Requests[0], origin: origin})
+	return a.recordDispatchStatus(computer, token, read, peerDispatchReply{ThreadPeerRequest: reply.Requests[0], origin: origin}, true)
 }
 
-func (a *App) recordDispatchStatus(computer, token string, read ownerRead, reply peerDispatchReply) error {
+func (a *App) recordDispatchStatus(computer, token string, read ownerRead, reply peerDispatchReply, admissionMarked bool) error {
 	var wakes []threadWakeRef
 	unlock := a.lockComputerPairing(computer)
 	err := read.commit(reply.origin, "", nil, func() error {
 		var err error
-		wakes, err = a.applyCurrentPeerRow(token, computer, reply.ThreadPeerRequest, threadPeerHearing{at: time.Now()})
+		wakes, err = a.applyCurrentPeerRow(token, computer, reply.ThreadPeerRequest, threadPeerHearing{at: time.Now(), admissionMarked: admissionMarked})
 		return err
 	})
 	unlock()
@@ -212,22 +208,6 @@ func (t threadToolsApp) admitRemoteRequest(
 	return peer, done, nil
 }
 
-// unownedSpawnNotice says when an owned spawn's thread was not owned on the
-// computer that accepted it: one that predates ownership across computers
-// reports no placement, ignores the level that makes the spawn its
-// caller's worker there, and gives the thread a sidebar row. An acceptance
-// whose thread is still being made there names no thread, and so no
-// placement, yet.
-func (t threadToolsApp) unownedSpawnNotice(call any, reply ThreadPeerRequest, computerID string) string {
-	spawn, ok := call.(threadtools.SpawnCall)
-	if !ok || spawn.Level < 1 || reply.TargetThreadID == "" || reply.Placement != "" {
-		return ""
-	}
-	name, _ := t.threadToolsBackendName(computerID)
-	return threadtools.NameOfComputer(threadtools.Computer{ID: computerID, Name: name}) +
-		" runs an older version, so the thread has a sidebar row there."
-}
-
 // threadPeerAdmissionAttempts is how many times one request-minting call is
 // sent before the source stops waiting to hear whether it was accepted.
 // Every attempt carries the same token, so a destination that already
@@ -257,27 +237,15 @@ type peerDispatchReply struct {
 // (rpcclient.NotSent) or the destination answered it with a refusal, which
 // it gives only for a request it did not start. Only an attempt that may
 // have started it is tried again, with the same token, because what was
-// lost may be the reply and not the work. A send makes nothing and is sent
-// again to any destination; a spawn or an ask only to one whose first
-// attempt's connection proved thread-tools.v2, which answers a token it
-// holds from its receipt. One that predates it settles a receipt whose
-// thread is still being made and lets that thread run anyway, so such a
-// call is left to the poll, and no attempt is recorded that is not sent. A
-// refusal of a later attempt says nothing about the work an earlier one may
-// have started, so the request stays open for the poller.
+// lost may be the reply and not the work: a protocol-2 destination answers a
+// token it already holds from its receipt. A refusal of a later attempt says
+// nothing about the work an earlier one may have started, so the request
+// stays open for the poller.
 func (a *App) callThreadPeerRequest(ctx context.Context, computer threadtools.Computer, call ThreadPeerCall) (peerDispatchReply, time.Time, error) {
 	var sent time.Time
 	var failed error
-	v2 := false
 	for attempt := 1; ; attempt++ {
-		protocol := transport.CapabilityThreadTools
 		if attempt > 1 {
-			if call.Tool != "thread_send" {
-				if !v2 {
-					return peerDispatchReply{}, sent, failed
-				}
-				protocol = transport.CapabilityThreadToolsV2
-			}
 			if err := a.store.DispatchThreadRequest(call.Token, time.Now().Add(threadRequestAdmissionWindow).UnixMilli()); err != nil {
 				// Unrecorded, the poll could read this attempt's token as
 				// never started while it is being admitted: it is not sent,
@@ -289,15 +257,9 @@ func (a *App) callThreadPeerRequest(ctx context.Context, computer threadtools.Co
 		dispatched := time.Now()
 		rpc, cancel := context.WithTimeout(ctx, threadPeerCallWait("ThreadToolCall"))
 		var reply ThreadPeerReply
-		origin, err := a.backends.ReadThreadPeer(rpc, computer.ID, protocol, transport.CapabilityThreadToolsV2, "ThreadToolCall", &reply, call)
+		origin, err := a.backends.ReadThreadPeer(rpc, computer.ID, "ThreadToolCall", &reply, call)
 		cancel()
-		if attempt == 1 {
-			v2 = origin.ProvedGeneration()
-		}
 		if err != nil {
-			if attempt > 1 && attachedbackends.Unsupported(err) {
-				return peerDispatchReply{}, sent, failed
-			}
 			_, _, uncertain := threadErrorDetails(call.Tool, err)
 			if uncertain {
 				sent = dispatched

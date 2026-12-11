@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"agent-overflow/internal/errorsx"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/store"
+	"agent-overflow/internal/threadtools"
 	"agent-overflow/internal/transport"
 )
 
@@ -111,5 +113,52 @@ func TestWakeRowsStayInTheirThread(t *testing.T) {
 	}
 	if row, _, _ := a.store.GetAgentWake(loop.ID); row.State != store.AgentWakeArmed {
 		t.Fatalf("thread B's loop after thread A's cancel = %+v; want it armed", row)
+	}
+}
+
+// A watch runs a shell script outside every provider permission check, so a
+// Read-only thread may not create or replace one. It may still cancel one
+// and register a loop, which only sends text.
+func TestReadOnlyThreadCannotCreateOrReplaceAWatch(t *testing.T) {
+	t.Parallel()
+	f := newAssistantFixture(t)
+	f.assistantCaller(t)
+	t.Cleanup(func() { f.app.stopAgentWakeRunsForThread(f.caller.ID) })
+	caller := f.callerIdentity()
+	if err := f.app.applyRuntimeMode(f.caller.ID, provider.RuntimeApprovalRequired); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := f.adapter().Watch(t.Context(), caller, threadtools.WatchCall{Label: "kept", Command: "true", EverySeconds: 3600})
+	if err != nil {
+		t.Fatalf("a watch before Read-only: %v", err)
+	}
+	if err := f.app.applyRuntimeMode(f.caller.ID, provider.RuntimeReadOnly); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, call := range []threadtools.WatchCall{
+		{Label: "new", Command: "touch x", EverySeconds: 3600},
+		{Label: "process", Command: "touch x", LongRunning: true},
+		{Label: "kept", Command: "touch x", EverySeconds: 3600},
+	} {
+		_, err := f.adapter().Watch(t.Context(), caller, call)
+		code, message, public := errorsx.PublicDetails(err)
+		if !public || code != threadtools.CodeInvalidRequest || !strings.Contains(message, "Read-only") || !strings.Contains(message, "thread_cancel") {
+			t.Fatalf("watch %q from a Read-only thread = %v; want the Read-only refusal", call.Label, err)
+		}
+	}
+	rows, err := f.app.store.ListAgentWakes(f.caller.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].Label != "kept" || rows[0].Command != kept.Command {
+		t.Fatalf("wakes after the refusals = %+v; want only the earlier watch, unchanged", rows)
+	}
+
+	if _, err := f.adapter().Loop(t.Context(), caller, threadtools.LoopCall{Label: "board", Note: "n", EverySeconds: 3600}); err != nil {
+		t.Fatalf("a loop from a Read-only thread: %v", err)
+	}
+	if _, cancelled, err := f.adapter().CancelWake(t.Context(), caller, "kept", store.AgentWakeWatch); err != nil || !cancelled {
+		t.Fatalf("cancelling a watch from a Read-only thread = %v, %v; want it cancelled", cancelled, err)
 	}
 }

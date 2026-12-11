@@ -478,3 +478,41 @@ func TestRemoteWorkflowReceiptsInterruptedByARestartAreAnswered(t *testing.T) {
 		t.Fatalf("receipt after restart = %+v err=%v", stored, err)
 	}
 }
+
+func TestClassifyWorkflowPeerErrorProtocolMismatch(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		compat   transport.ProtocolCompatibility
+		wantKind workflowhost.RemoteFailure
+		wantCode string
+	}{
+		{
+			name:     "peer outdated maps to RemoteUnsupported",
+			compat:   transport.ProtocolPeerOutdated,
+			wantKind: workflowhost.RemoteUnsupported,
+			wantCode: "",
+		},
+		{
+			name:     "self outdated maps to RemoteRefused with protocol_mismatch",
+			compat:   transport.ProtocolSelfOutdated,
+			wantKind: workflowhost.RemoteRefused,
+			wantCode: "protocol_mismatch",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mismatch := &transport.ProtocolMismatchError{
+				Compatibility: tc.compat, LocalVersion: 2, PeerVersion: 1, PeerRelease: "0.0.22",
+			}
+			wrapped := rpcclient.NotSentError{Err: errorsx.Public("protocol_mismatch", mismatch.Error(), mismatch)}
+			got := classifyWorkflowPeerError(wrapped)
+			var remoteErr *workflowhost.RemoteCallError
+			if !errors.As(got, &remoteErr) {
+				t.Fatalf("classifyWorkflowPeerError = %T (%v), want *workflowhost.RemoteCallError", got, got)
+			}
+			if remoteErr.Kind != tc.wantKind || remoteErr.Code != tc.wantCode || !strings.Contains(remoteErr.Message, "incompatible version") {
+				t.Fatalf("remoteErr = %+v, want kind=%v code=%q", remoteErr, tc.wantKind, tc.wantCode)
+			}
+		})
+	}
+}

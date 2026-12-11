@@ -90,10 +90,13 @@ func classifyRouteCheck(err error) (outcome RouteOutcome, detail string, recorde
 	return RouteUnreachable, detail, true
 }
 
-// verify is verifyComputerRoute recording the route's outcome.
+// verify is verifyComputerRoute recording the route's outcome and last verified health.
 func (t *routeTransport) verify(ctx context.Context, route *dialRoute, backendID string) error {
-	err := verifyComputerRoute(ctx, route, backendID)
+	info, err := verifyComputerRoute(ctx, route, backendID)
 	t.record(route.Route, err)
+	if err == nil && info.BackendID != "" {
+		t.owner.recordHealth(info)
+	}
 	return err
 }
 

@@ -7,13 +7,11 @@ import {
 import type { ActivityRunNode, TimelineNode } from './subagentGrouping';
 import type { Item } from '../../lib/types/models';
 import { makeItem } from '../../test/helpers/chat';
-import { ABSORBED_AFTER_MEMBER_RULE, MEMBERS_ON_SIGHT_RULE, type ActivityRunRule } from './activityRunSpans';
 
 // The real per-pane registry, not a stand-in: identity migration is the
 // subtlest part of this pass, and a fake would only prove the fake works.
 function identity(): ThreadActivityRuns {
   return createThreadActivityRuns({
-    activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
     openLive: () => true,
     windowRows: () => 30,
     windowVerified: () => true,
@@ -135,14 +133,11 @@ function project(
     withheld?: TimelineNode[];
     /** Default true; false models a window loaded short of the thread's tail. */
     windowReachesTail?: boolean;
-    /** Default the member-on-sight rule. */
-    rule?: ActivityRunRule;
   } = {},
 ): TimelineNode[] {
   const live = new Map((options.live ?? []).map((item) => [item.id, item]));
   return groupActivityRuns(nodes, {
     identity: options.identity ?? identity(),
-    rule: options.rule ?? MEMBERS_ON_SIGHT_RULE,
     getItem: (id) => live.get(id),
     withheld: options.withheld ?? [],
     windowReachesTail: options.windowReachesTail ?? true,
@@ -254,31 +249,6 @@ describe('run boundaries', () => {
       ]);
       expect(afterProse.map((n) => n.kind)).toEqual(['activity_run', 'leaf', 'activity_run']);
       expect(run(afterProse, 2).memberItemIds).toEqual(['rec', 't1']);
-    });
-
-    // A backend without the member capability classifies its history by
-    // the v0.0.19 rule, so the pane groups that thread the same way.
-    describe('under the absorbed rule', () => {
-      const absorbed = { rule: ABSORBED_AFTER_MEMBER_RULE };
-
-      it('a bell joins only the run it follows', () => {
-        const nodes = project([tool('t1', 'Bash'), bell('bell'), tool('t2', 'Bash')], absorbed);
-
-        expect(nodes.map((n) => n.kind)).toEqual(['activity_run']);
-        expect(run(nodes, 0).memberItemIds).toEqual(['t1', 'bell', 't2']);
-      });
-
-      it('a bell with no open run stays standalone', () => {
-        const nodes = project([prose('p1'), bell('bell'), tool('t1', 'Bash')], absorbed);
-
-        expect(nodes.map((n) => n.kind)).toEqual(['leaf', 'leaf', 'activity_run']);
-      });
-
-      it('a withheld bell keeps the tail run live', () => {
-        const nodes = project([tool('t1', 'Bash')], { ...absorbed, withheld: [bell('bell')] });
-
-        expect(run(nodes, 0).live).toBe(true);
-      });
     });
   });
 
@@ -671,7 +641,6 @@ describe('a window short of the thread tail', () => {
   // settled run and record a hold nobody watched.
   it('stamps neither tail nor live, and records no hold', () => {
     const id = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -869,7 +838,6 @@ describe('identity migration', () => {
     // would look settled: the working one would close on the spot and nothing
     // would ever fold.
     const id = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => true,
       windowRows: () => 30,
       windowVerified: () => true,
@@ -898,7 +866,6 @@ describe('identity migration', () => {
     // in front of the reader who watched it stream. The hold is keyed on
     // tail-ness instead: the newest revealed run shows its work.
     const id = createThreadActivityRuns({
-      activityRunRule: () => MEMBERS_ON_SIGHT_RULE,
       openLive: () => true,
       windowRows: () => 30,
       windowVerified: () => true,

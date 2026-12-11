@@ -12,7 +12,6 @@ import (
 	"agent-overflow/internal/keyedlock"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/acp"
-	"agent-overflow/internal/settings"
 	"agent-overflow/internal/store"
 	"agent-overflow/internal/threadapp"
 )
@@ -21,12 +20,11 @@ import (
 func (a *App) threadApplication() *threadapp.Service {
 	a.threadAppOnce.Do(func() {
 		a.threadApp = threadapp.New(threadapp.Deps{
-			Store:            a.store,
-			Models:           threadModelPolicy{app: a},
-			Workspace:        threadWorkspacePort{app: a},
-			WorktreeSetup:    threadWorktreeSetupPort{app: a},
-			RecentWorkspaces: threadRecentWorkspacePort{app: a},
-			LifeContext:      a.lifeCtx,
+			Store:         a.store,
+			Models:        threadModelPolicy{app: a},
+			Workspace:     threadWorkspacePort{app: a},
+			WorktreeSetup: threadWorktreeSetupPort{app: a},
+			LifeContext:   a.lifeCtx,
 		})
 	})
 	return a.threadApp
@@ -188,24 +186,6 @@ type threadWorktreeSetupPort struct{ app *App }
 
 func (p threadWorktreeSetupPort) Start(thread store.Thread) {
 	p.app.startThreadWorktreeSetup(thread)
-}
-
-type threadRecentWorkspacePort struct{ app *App }
-
-// AddRecentWorkspace attributes the write to the connection that asked for the
-// thread. The list is device tier, so an empty bucket — a backend-initiated
-// create, an import, a test — lands on the backend machine's own screen
-// rather than being dropped (internal/settings/residency.go).
-//
-// The class travels with the bucket because a Caller is one screen, not two
-// halves. It moves no key on this path — the only key the write touches is
-// recentWorkspaces, which no class row names — but it is what the pre-write
-// projection is taken against, and a Caller assembled from a bucket and
-// somebody else's class is the bug the pair exists to prevent.
-func (p threadRecentWorkspacePort) AddRecentWorkspace(bucket, class, path string) {
-	if p.app.settings != nil {
-		p.app.settings.For(bucket, settings.DeviceClass(class)).AddRecentWorkspace(path)
-	}
 }
 
 // Thread action locks are owned by threadapp. Session config-apply locks stay

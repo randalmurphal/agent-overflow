@@ -370,3 +370,29 @@ func TestConfigHostsStopsExpandingIncludes(t *testing.T) {
 		t.Fatalf("an ended request expanded %v; want only %v", expanded, want)
 	}
 }
+
+func TestConfigHostsFor(t *testing.T) {
+	t.Parallel()
+	home := t.TempDir()
+	write(t, home, map[string]string{".ssh/config": "Host nexus\n"})
+
+	hosts, err := ConfigHostsFor(t.Context(), true, home)
+	if err != nil || !slices.Equal(hosts, []string{"nexus"}) {
+		t.Fatalf("isolated populated = %#v, %v; want [nexus]", hosts, err)
+	}
+
+	empty, err := ConfigHostsFor(t.Context(), true, "")
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("isolated empty = %#v, %v; want empty non-nil slice", empty, err)
+	}
+
+	if _, err := ConfigHostsFor(t.Context(), false, ""); err == nil {
+		t.Fatal("non-isolated under testing.Testing() succeeded; want UserHome refusal")
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := ConfigHostsFor(ctx, true, home); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled ctx = %v; want context.Canceled", err)
+	}
+}

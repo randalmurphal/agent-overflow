@@ -3,6 +3,7 @@
 // permission gate on the subject's computer, the PR-owned drafts, and the
 // calls that need a chat refusing.
 
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, tick } from 'svelte';
 import { reviewStateForPane, type CommentAnchor, type ReviewPaneState } from './reviewPane.svelte';
@@ -533,7 +534,7 @@ describe('pinned comments and actions', () => {
   });
 
   describe('on a backend with the draft submit', () => {
-    beforeEach(() => __setTransportHelloForTest({ launchId: 'l', protocolVersion: 1, capabilities: ['pr-review-drafts.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }));
+    beforeEach(() => __setTransportHelloForTest({ launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: ['pr-review-drafts.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 }));
     afterEach(() => __setTransportHelloForTest(null));
 
     // The backend's draft submit over the PR's drafts, recording each

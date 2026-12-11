@@ -19,10 +19,9 @@ var profileWriteTimeout = 5 * time.Second
 // assigns it.
 var releaseProfileLock = releaseProfile
 
-// lockProfile provides OS ownership across processes. Session/key file locks
-// cover short transactions only; a separate legacy-renewal lock serializes
-// exchanges with hosts lacking recovery. Ownership ends on exit or crash;
-// the lock file itself stays so all contenders keep opening the same inode.
+// lockProfile provides OS ownership across processes for short local session
+// and key transactions. Ownership ends on exit or crash; the lock file itself
+// stays so all contenders keep opening the same inode.
 func lockProfile(ctx context.Context, dir, name string) (func() error, error) {
 	if dir == "" || name == "" || name == "." || name == ".." || filepath.Base(name) != name {
 		return nil, errors.New("deviceclient: invalid profile lock location")

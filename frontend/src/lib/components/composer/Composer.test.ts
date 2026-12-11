@@ -88,7 +88,7 @@ function followPaneThread(pane: ThreadPane, draft: ComposerDraftStore) {
  * be on the wire keeps failing the test.
  */
 function sentWith(options: Record<string, unknown>): Record<string, unknown> {
-  return { sendId: expect.any(String), reconcileBySendId: true, consumeDraft: expect.any(Object), ...options };
+  return { sendId: expect.any(String), consumeDraft: expect.any(Object), ...options };
 }
 
 function installDraftMocks() {
@@ -2603,7 +2603,7 @@ describe('<Composer>', () => {
     const { findByTestId } = render(Composer, { props: { pane, draft } });
     const button = await findByTestId('composer-plan-sidebar-toggle');
 
-    expect(button.textContent?.trim()).toBe('Plan');
+    expect(button).toHaveAttribute('aria-label', 'Toggle Plan Sidebar');
   });
 
   it.each([

@@ -298,6 +298,41 @@ describe('PerItemSmoother', () => {
     expect(clock.pendingCount()).toBe(0);
   });
 
+  it('dispose releases retained text buffers, caches, and callbacks', () => {
+    const { clock, reveals, smoother } = makeSmoother();
+    smoother.appendDelta('alpha beta gamma ');
+    smoother.appendDelta('delta epsilon zeta');
+    clock.tickFrame(16);
+    expect(smoother.getReceived().length).toBeGreaterThan(0);
+    expect(smoother.getLag()).toBeGreaterThan(0);
+
+    smoother.dispose();
+
+    expect(smoother.getReceived()).toBe('');
+    expect(smoother.getRevealed()).toBe('');
+    expect(smoother.getLag()).toBe(0);
+    expect(smoother.isCaughtUp()).toBe(true);
+    const internals = smoother as unknown as {
+      receivedParts: string[];
+      receivedCache: string | null;
+      pendingUnitEnds: number[];
+      onReveal: unknown;
+      revealImmediately: unknown;
+    };
+    expect(internals.receivedParts).toEqual([]);
+    expect(internals.receivedCache).toBe('');
+    expect(internals.pendingUnitEnds).toEqual([]);
+    expect(internals.onReveal).toBeNull();
+    expect(internals.revealImmediately).toBeUndefined();
+
+    const revealsAtDispose = reveals.length;
+    smoother.appendDelta('ignored after dispose');
+    smoother.snap();
+    clock.tickFrame(100);
+    expect(reveals.length).toBe(revealsAtDispose);
+    expect(smoother.getReceived()).toBe('');
+  });
+
   it('appendDelta after dispose is a no-op', () => {
     const { clock, reveals, smoother } = makeSmoother();
     smoother.dispose();
@@ -945,8 +980,8 @@ describe('PerItemSmoother — never skips (the queue is self-correcting)', () =>
       smoother.appendDelta('ignored');
       smoother.snap();
       clock.tickFrame(100);
-      expect(smoother.getReceived()).toBe(expectedReceived);
-      expect(smoother.getRevealed()).toBe(expectedReceived);
+      expect(smoother.getReceived()).toBe('');
+      expect(smoother.getRevealed()).toBe('');
     });
   });
 });

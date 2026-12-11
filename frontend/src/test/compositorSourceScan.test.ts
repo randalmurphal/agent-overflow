@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { findCompositorSourceFindings, GPU_SURFACE_KINDS } from './compositorSourceScan';
+import {
+  findCompositorSourceFindings,
+  findDirectAnimateCalls,
+  findInlineCustomPropertyFindings,
+  findInlineMaskImageFindings,
+  findStyleDirectiveFindings,
+  GPU_SURFACE_KINDS,
+} from './compositorSourceScan';
 
 function kinds(source: string): string[] {
   return findCompositorSourceFindings(source).map((finding) => finding.kind);
@@ -114,5 +121,152 @@ describe('compositor source scan', () => {
     `;
     expect(findCompositorSourceFindings(source)).toEqual([]);
     expect(kinds(`const label = \`\${count}\`;\n<div class="animate-spin">`)).toEqual(['continuous spin animation']);
+  });
+});
+
+describe('inline mask-image source scan', () => {
+  it.each([
+    ['inline style attribute', '<span style="width:12px;-webkit-mask-image:url(#ao-mi-1);mask-image:url(#ao-mi-1)"></span>'],
+    ['dynamic inline style attribute', '<span style="mask-image:{ref}"></span>'],
+    ['Svelte style directive', '<span style:mask-image={ref}></span>'],
+    ['prefixed Svelte style directive', '<span style:-webkit-mask-image={ref}></span>'],
+    ['DOM setProperty', "icon.style.setProperty('mask-image', ref);"],
+    ['DOM prefixed setProperty', "icon.style.setProperty('-webkit-mask-image', ref);"],
+    ['DOM style property assignment', 'icon.style.maskImage = ref;'],
+    ['HTML attribute builder', "attribute('style', `width:13px;mask-image:${ref}`)"],
+    ['inline style string builder', 'return `width:${size}px;mask-image:${maskRef}`;'],
+  ])('flags %s', (_label, source) => {
+    expect(findInlineMaskImageFindings(source).length).toBeGreaterThan(0);
+  });
+
+  it('allows shared stylesheet class rules and <style> blocks', () => {
+    const source = `
+      const rule = \`.\${id}{-webkit-mask-image:url(#\${id});mask-image:url(#\${id})}\`;
+      // style="mask-image:url(#ignored)"
+      <span class="mask-icon ao-mi-0" style="width:14px;height:14px"></span>
+      <style>
+        .fade {
+          -webkit-mask-image: linear-gradient(to bottom, #000, transparent);
+          mask-image: linear-gradient(to bottom, #000, transparent);
+        }
+      </style>
+    `;
+    expect(findInlineMaskImageFindings(source)).toEqual([]);
+  });
+});
+
+describe('direct .animate() source scan', () => {
+  it('catches direct .animate(), indirect/bracketed calls, and WAAPI constructors', () => {
+    expect(findDirectAnimateCalls('el.animate([{ opacity: 0 }], { duration: 100 });')).toHaveLength(1);
+    expect(findDirectAnimateCalls('el?.animate([{ opacity: 0 }]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('el.animate?.([{ opacity: 0 }]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('el.animate.call(el, [{ opacity: 0 }]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('el.animate.apply(el, [frames]);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('const fn = el.animate.bind(el);')).toHaveLength(1);
+    expect(findDirectAnimateCalls("el['animate']([{ opacity: 0 }]);")).toHaveLength(1);
+    expect(findDirectAnimateCalls('el["animate"].call(el, frames);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('new Animation(effect, document.timeline);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('new KeyframeEffect(el, frames, opts);')).toHaveLength(1);
+    expect(findDirectAnimateCalls('const x = `${el.animate([])}`;')).toHaveLength(1);
+    expect(findDirectAnimateCalls(
+      '<script lang="ts">card.animate([{ transform: "none" }]);</script><button onclick={() => el.animate([])}>Go</button>',
+    )).toHaveLength(2);
+  });
+
+  it('ignores comments, strings, regexes, and standalone animate()', () => {
+    const tsSource = `
+      // el.animate([{ opacity: 0 }]); new Animation(); new KeyframeEffect();
+      /* card.animate([]); */
+      const msg = "el.animate([]) new Animation()";
+      const single = 'el.animate([]) new KeyframeEffect()';
+      const tpl = \`el.animate([]) \${ok} el.animate([])\`;
+      const re = /\\.animate\\(/;
+      function animate() {}
+      animate();
+    `;
+    expect(findDirectAnimateCalls(tsSource)).toEqual([]);
+
+    const svelteSource = `
+      <!-- <button onclick={() => el.animate([])}>ignored</button> -->
+      <script lang="ts">
+        // card.animate([])
+        const hint = "call el.animate([]) via animateAndRelease";
+      </script>
+      <div title="el.animate([])"></div>
+      <style>/* el.animate([]) */</style>
+    `;
+    expect(findDirectAnimateCalls(svelteSource)).toEqual([]);
+  });
+});
+
+describe('inline CSS custom-property source scan', () => {
+  it.each([
+    ['Svelte style:-- directive', '<div style:--rail-w="{w}px"></div>', 'Svelte custom-property style directive'],
+    ['Svelte component --prop="..."', '<Child --card-bg="red" />', 'Svelte component custom-property prop'],
+    ['Svelte component --prop={expr}', '<Child --card-bg={bg} />', 'Svelte component custom-property prop'],
+    ['static inline style attribute', '<div style="--scroll-top-fade-depth: 24px"></div>', 'inline style attribute custom property'],
+    ['interpolated inline style attribute', '<div style="--gutter-w: {gutter}ch"></div>', 'inline style attribute custom property'],
+    ['template-expression inline style attribute', '<div style={`right:${px}px;--scroll-top-fade-depth:${depth}px`}></div>', 'inline style attribute custom property'],
+    ['DOM setProperty', "el.style.setProperty('--fade-left', '12px');", 'DOM custom-property setProperty'],
+    ['DOM template setProperty', 'el.style.setProperty(`--${name}`, value);', 'DOM custom-property setProperty'],
+    ['bare CSSStyleDeclaration setProperty', "style.setProperty('--ambient-glow-t', glowT);", 'DOM custom-property setProperty'],
+    ['non-literal style.setProperty', 'el.style.setProperty(PROP_NAME, value);', 'DOM non-literal style.setProperty'],
+    ['non-literal template style.setProperty', 'el.style.setProperty(`${prop}`, value);', 'DOM non-literal style.setProperty'],
+  ])('flags %s', (_label, source, expectedKind) => {
+    expect(findInlineCustomPropertyFindings(source).map((finding) => finding.kind)).toContain(expectedKind);
+  });
+
+  it('counts multiple custom properties in one inline style attribute', () => {
+    const findings = findInlineCustomPropertyFindings(
+      '<span style="--working-sprite-aspect:{aspect};--working-sprite-frames:{sprite.frames}"></span>',
+    );
+    expect(findings).toHaveLength(2);
+  });
+
+  it('ignores comments, <style> blocks, standard literal setProperty, Tailwind arbitrary classes, shared stylesheets, and var() reads', () => {
+    const source = `
+      // el.style.setProperty('--ignored', '1');
+      // el.style.setProperty(PROP_NAME, '1');
+      /* style="--ignored: 1" */
+      <!-- <div style:--ignored="1" style="--ignored: 1"></div> <Child --ignored="1" /> -->
+      el.style.setProperty('font-size', '14px');
+      el.style.setProperty('-webkit-line-clamp', '2');
+      const rule = \`.\${className}{--composer-height:\${px}px}\`;
+      <div class="[--card-pad-bottom:0.625rem]" style="width: var(--gutter-w); bottom: calc(var(--composer-height, 0px) + 0.5rem);"></div>
+      <style>
+        .box { --local-var: 1px; }
+      </style>
+    `;
+    expect(findInlineCustomPropertyFindings(source)).toEqual([]);
+    expect(findInlineCustomPropertyFindings('const arg = " --flag=\\"value\\"";', { svelte: false })).toEqual([]);
+  });
+});
+
+describe('Svelte style: directive source scan', () => {
+  it.each([
+    ['style:top', '<div style:top="0px"></div>'],
+    ['style:visibility', '<div style:visibility={hidden ? "hidden" : undefined}></div>'],
+    ['style:min-height', '<div style:min-height="{h}px"></div>'],
+    ['style:--custom', '<div style:--depth="20px"></div>'],
+    ['style:color|important', '<div style:color|important="red"></div>'],
+    ['shorthand style:color', '<div style:color></div>'],
+  ])('flags %s', (_label, source) => {
+    expect(findStyleDirectiveFindings(source)).toHaveLength(1);
+  });
+
+  it('ignores comments, <script>, <style>, and plain style="..." attributes', () => {
+    const source = `
+      <!-- <div style:top="0px" style:visibility="hidden"></div> -->
+      <script lang="ts">
+        // style:top="0px"
+        const doc = 'style:visibility={hidden}';
+      </script>
+      <div style="top: 0px; visibility: hidden;"></div>
+      <style>
+        /* style:top="0px" */
+        .row { top: 0; }
+      </style>
+    `;
+    expect(findStyleDirectiveFindings(source)).toEqual([]);
   });
 });

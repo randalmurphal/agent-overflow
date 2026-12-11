@@ -355,9 +355,8 @@ export class ActivityRunMembersRequest {
 
     /**
      * Shape applies as it does to a page: InlinePreviews projects the
-     * rows, MaxBytes bounds them, MembersOnSight names the rule the
-     * run is found by. RunWindowRows has no meaning here — the caller
-     * names the count it wants with Limit.
+     * rows, MaxBytes bounds them. RunWindowRows has no meaning here — the
+     * caller names the count it wants with Limit.
      */
     "shape": PageShape;
 
@@ -4889,16 +4888,6 @@ export class PageShape {
      */
     "maxBytes"?: number;
 
-    /**
-     * MembersOnSight asks for agent messages and notifications grouped as
-     * activity-run members on sight (store.MembersOnSight). A client sets it
-     * exactly when this backend advertised
-     * transport.CapabilityRunMembersOnSight; a request without it,
-     * which is every older client's, is grouped by
-     * store.AbsorbedAfterMember, the rule that client applies.
-     */
-    "membersOnSight"?: boolean;
-
     /** Creates a new PageShape instance. */
     constructor($$source: Partial<PageShape> = {}) {
 
@@ -6659,14 +6648,6 @@ export class SendMessageOptions {
      */
     "sendId"?: string;
 
-    /**
-     * ReconcileBySendID declares that the caller finds its message's row by
-     * SendID, rather than predicting user:<turn>. Windows older than v0.0.15
-     * send SendID without it, so its presence alone cannot say this; a
-     * client send without it is refused (sendClientMessage).
-     */
-    "reconcileBySendId"?: boolean;
-
     /** Creates a new SendMessageOptions instance. */
     constructor($$source: Partial<SendMessageOptions> = {}) {
         if (!("attachmentIds" in $$source)) {
@@ -7463,12 +7444,6 @@ export class SyncThreadWindowRequest {
     "maxBytes"?: number;
 
     /**
-     * MembersOnSight is PageShape.MembersOnSight: the run
-     * membership rule the page is grouped by.
-     */
-    "membersOnSight"?: boolean;
-
-    /**
      * HaveWindow describes the ROWS the caller already holds, and is nil
      * when it holds none. It is the answer to the case the stamps cannot
      * serve: a turn on the open thread moves the thread's rev, so the
@@ -7505,13 +7480,13 @@ export class SyncThreadWindowRequest {
      */
     static createFrom($$source: any = {}): SyncThreadWindowRequest {
         const $$createField0_0 = $$createType9;
-        const $$createField9_0 = $$createType122;
+        const $$createField8_0 = $$createType122;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
             $$parsedSource["selection"] = $$createField0_0($$parsedSource["selection"]);
         }
         if ("haveWindow" in $$parsedSource) {
-            $$parsedSource["haveWindow"] = $$createField9_0($$parsedSource["haveWindow"]);
+            $$parsedSource["haveWindow"] = $$createField8_0($$parsedSource["haveWindow"]);
         }
         return new SyncThreadWindowRequest($$parsedSource as Partial<SyncThreadWindowRequest>);
     }
@@ -9130,10 +9105,10 @@ export class ThreadPeerRequest {
     "known": boolean;
 
     /**
-     * Admitting marks, in a status answer, a token with no receipt here that
-     * a spawn, send or ask handler is still running for, and so may still
-     * admit (peerAdmissions). A computer on thread-tools.v2 sends it; from
-     * one, an unknown token without it was never started there.
+     * Admitting marks, in a ThreadToolRequestStatus answer, a token with no
+     * receipt here that a spawn, send or ask handler is still running for,
+     * and so may still admit (peerAdmissions). In a status answer, an unknown
+     * token without Admitting was never started there.
      */
     "admitting"?: boolean;
     "kind"?: string;
@@ -10034,16 +10009,6 @@ export class TimelinePageOptions {
      * to it.
      */
     "maxBytes"?: number;
-
-    /**
-     * MembersOnSight asks for agent messages and notifications grouped as
-     * activity-run members on sight (store.MembersOnSight). A client sets it
-     * exactly when this backend advertised
-     * transport.CapabilityRunMembersOnSight; a request without it,
-     * which is every older client's, is grouped by
-     * store.AbsorbedAfterMember, the rule that client applies.
-     */
-    "membersOnSight"?: boolean;
     "selection"?: store$0.TimelineSelection;
 
     /** Creates a new TimelinePageOptions instance. */
@@ -10056,10 +10021,10 @@ export class TimelinePageOptions {
      * Creates a new TimelinePageOptions instance from a string or object.
      */
     static createFrom($$source: any = {}): TimelinePageOptions {
-        const $$createField4_0 = $$createType9;
+        const $$createField3_0 = $$createType9;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("selection" in $$parsedSource) {
-            $$parsedSource["selection"] = $$createField4_0($$parsedSource["selection"]);
+            $$parsedSource["selection"] = $$createField3_0($$parsedSource["selection"]);
         }
         return new TimelinePageOptions($$parsedSource as Partial<TimelinePageOptions>);
     }

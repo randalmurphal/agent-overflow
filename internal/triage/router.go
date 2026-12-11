@@ -1497,11 +1497,15 @@ func (r *Router) emitThreadRow(threadID string) {
 }
 
 // ThreadErrorNoticeEvent announces that a row of kind `error` was
-// persisted and emitted for a thread. Ids only: the prose is on the item
-// itself, which the panes that want it already receive.
+// persisted and emitted for a thread. The prose is on the item itself,
+// which the panes that want it already receive. ErrorAt is the row's
+// stored created_at, the time the thread's newest_turn_error_at takes from
+// it: a client lights Failed with it, so a read that clears the pill can
+// carry a time that covers the error.
 type ThreadErrorNoticeEvent struct {
 	ThreadID string `json:"threadId"`
 	ItemID   string `json:"itemId"`
+	ErrorAt  int64  `json:"errorAt,omitempty"`
 }
 
 // emitErrorNotice fires the wildcard companion to an emitted `error`
@@ -1525,6 +1529,7 @@ func (r *Router) emitErrorNotice(item store.Item) {
 	r.emit(ThreadErrorNoticeChannel.With(ThreadErrorNoticeEvent{
 		ThreadID: item.ThreadID,
 		ItemID:   item.ID,
+		ErrorAt:  item.CreatedAt,
 	}))
 }
 

@@ -6,6 +6,7 @@
 // the top with focus elsewhere sees the arrival push the cards down; with
 // focus inside the feed the place is held there too.
 
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import '../../../app.css';
@@ -53,7 +54,7 @@ const INITIAL = Array.from({ length: 12 }, (_, index) => note(`n${index + 1}`, i
 let threads: ReviewThread[] = INITIAL;
 let seq = 1;
 
-const HELLO = { launchId: 'l', protocolVersion: 1, capabilities: ['pr-review-drafts.v1', 'pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
+const HELLO = { launchId: 'l', protocolVersion: PROTOCOL_VERSION, capabilities: ['pr-review-drafts.v1', 'pr-comment-actions.v1', 'pr-suggestions-reactions.v1'], backendId: 'b1', backendName: '', serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0 };
 
 let app: ReturnType<typeof mount> | undefined;
 let target: HTMLDivElement;

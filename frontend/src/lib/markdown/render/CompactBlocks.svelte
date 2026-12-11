@@ -33,7 +33,7 @@
 		type Extension
 	} from '../parser/index';
 	import { reconcileParagraphGapsInNodes } from './paragraphSpacing';
-	import { observePanXIn } from '../../utils/panXFade';
+	import { observePanXIn, unobservePanXIn } from '../../utils/panXFade';
 	import { renderStaticTokenHtml, type StaticTokenHtmlOutcome } from './staticHtml';
 
 	type Mounted = ReturnType<typeof mount>;
@@ -210,6 +210,7 @@
 			removeComponentRecord(record);
 			return;
 		}
+		unobservePanXIn(record.nodes);
 		for (const node of record.nodes) node.remove();
 	}
 
@@ -264,6 +265,7 @@
 			reconcileParagraphGapsInNodes(nodes);
 			observePanXIn(nodes);
 		} catch (error) {
+			unobservePanXIn(nodes);
 			for (const node of nodes) node.remove();
 			throw error;
 		}
@@ -333,6 +335,7 @@
 					}
 				} catch (error) {
 					for (let i = 0; i < buckets.length; i++) {
+						unobservePanXIn(buckets[i]);
 						for (const node of buckets[i]) node.remove();
 					}
 					throw error;
@@ -435,6 +438,7 @@
 			}
 		} catch (error) {
 			for (let i = 0; i < buckets.length; i++) {
+				unobservePanXIn(buckets[i]);
 				for (const node of buckets[i]) node.remove();
 			}
 			throw error;
@@ -630,6 +634,7 @@
 				reconcileParagraphGapsInNodes(nodes);
 				observePanXIn(nodes);
 			} catch (error) {
+				unobservePanXIn(nodes);
 				for (const node of nodes) node.remove();
 				record.retryStatic = true;
 				retryableComponentCount++;

@@ -81,7 +81,7 @@ func (p *reachPair) runCommandThere(t *testing.T) (id string, stopped func() boo
 func TestANewPairingContinuesTheWorkOfTheOneItReplaced(t *testing.T) {
 	t.Parallel()
 	remotetest.Require(t)
-	p := newOwnerOpPair(t, false)
+	p := newOwnerOpPair(t)
 	installMockClaudeReplies(t, p.source, "noted")
 	p.source.setStartSessionFn(func(string) error { return nil })
 	command, stopped := p.runCommandThere(t)

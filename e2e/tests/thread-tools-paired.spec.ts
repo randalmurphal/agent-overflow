@@ -53,6 +53,7 @@ import { join } from 'node:path';
 import { HARNESS_TIMING, launchHarness, type HarnessApp, type HarnessMockEventData } from '../src/harness.js';
 import { headlessPairing, pairOwnDevice } from './headless-pairing-helpers.js';
 import { launchFrontendClient } from './frontend-client-helpers.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 import { startTogether } from './launch-helpers.js';
 import { primeTransferRecipient } from './conversation-transfer-helpers.js';
 import { centerInTimeline } from './standing-agent-home-contents-helpers.js';
@@ -1864,7 +1865,7 @@ test('an accepted send shows the approval blocking a busy ordinary thread on the
 
 test('a reconnected owner sees resting worker edits and confirms only surviving workers', async ({ page }) => {
   test.setTimeout(240_000);
-  await home.rpc('UpdateSettings', { confirmDelete: true });
+  await setClientPreferences(home, { confirmDelete: true });
   const kept = await spawnOwnedThere('reconcile-kept', 'Recovered caller', 'Worker before rename');
   const gone = await spawnOwnedThere('reconcile-gone', 'Recent caller', 'Worker to remove');
   const old = await spawnOwnedThere('reconcile-old', 'Older caller', 'Older worker to remove');
@@ -1907,7 +1908,7 @@ test('a reconnected owner sees resting worker edits and confirms only surviving 
 test('archiving and deleting the spawner archive and delete its worker over there', async ({ page, browser }) => {
   test.setTimeout(300_000);
   page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false, confirmDelete: true });
+  await setClientPreferences(home, { confirmArchive: false, confirmDelete: true });
   const archived = await spawnOwnedThere('owner-archive', 'Archived owner', 'Archived worker');
   const deleted = await spawnOwnedThere('owner-delete', 'Deleted owner', 'Deleted worker');
   const dialog = page.getByRole('dialog').or(page.getByRole('alertdialog'));
@@ -1945,7 +1946,7 @@ test('archiving and deleting the spawner archive and delete its worker over ther
 test('archiving and deleting the spawner while the other computer is stopped say so, and land when it is back', async ({ page }) => {
   test.setTimeout(300_000);
   page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false, confirmDelete: false });
+  await setClientPreferences(home, { confirmArchive: false, confirmDelete: false });
   const archived = await spawnOwnedThere('pending-archive', 'Pending archive owner', 'Pending archive worker');
   const deleted = await spawnOwnedThere('pending-delete', 'Pending delete owner', 'Pending delete worker');
   await home.open(page);
@@ -1984,135 +1985,6 @@ test('archiving and deleting the spawner while the other computer is stopped say
   // Back, the other computer takes both.
   await expect.poll(() => archivedThere(remote, archived.worker), { timeout: 150_000 }).toBe(true);
   await expect.poll(() => archivedThere(remote, deleted.worker), { timeout: 150_000 }).toBeNull();
-});
-
-test('a computer on v0.0.19: its threads archive and delete from this window, and a spawner here names it once', async ({ page, browser }) => {
-  test.setTimeout(300_000);
-  page.setDefaultTimeout(30_000);
-  await home.rpc('UpdateSettings', { confirmArchive: false, confirmDelete: false });
-  // A computer that answers as v0.0.19 does: the methods added since are
-  // missing, archive and delete answer null, and owner operations are an
-  // unknown write (diagenv.HarnessOlderComputer).
-  const older = await launchHarness({ env: { AO_HARNESS_OLDER_COMPUTER: '1' } });
-  let olderID = '';
-  const missing: string[] = [];
-  page.on('console', (message) => {
-    if (/method_not_found|unknown method/i.test(message.text())) missing.push(message.text());
-  });
-  const phoneContext = await browser.newContext({ ...devices['Pixel 7'] });
-  try {
-    olderID = await pairOwnDevice(home, older, 'Old computer');
-    await expect(older.rpc('ListThreadAgentRows', 'any')).rejects.toThrow(/method_not_found/);
-
-    // Its own threads, from this window that has it attached, on the
-    // desktop and on the phone: each action goes through the method that
-    // release has and reports nothing more.
-    const own = await seed(older, 'older-own', ['Older archive me', 'Older delete me', 'Older phone delete'], true);
-    const [archiveMe, deleteMe, phoneDelete] = own.threadIds;
-    await home.open(page);
-    for (const id of own.threadIds) await expect(sidebarRow(page, id)).toBeVisible({ timeout: 60_000 });
-    await rowMenuItem(page, 'desktop', archiveMe, 'Archive Thread');
-    await expect(sidebarRow(page, archiveMe)).toHaveCount(0);
-    await expect.poll(() => archivedThere(older, archiveMe)).toBe(true);
-    await rowMenuItem(page, 'desktop', deleteMe, 'Delete');
-    await expect(sidebarRow(page, deleteMe)).toHaveCount(0);
-    await expect.poll(() => archivedThere(older, deleteMe)).toBeNull();
-    const phone = await phoneContext.newPage();
-    phone.on('console', (message) => {
-      if (/method_not_found|unknown method/i.test(message.text())) missing.push(message.text());
-    });
-    // Confirmed, so the confirmation reads what the delete takes: that
-    // release has no such read, and its answer is nothing more.
-    await home.rpc('UpdateSettings', { confirmDelete: true });
-    await home.open(phone);
-    await rowMenuItem(phone, 'compact', phoneDelete, 'Delete');
-    const confirmDelete = phone.getByRole('button', { name: 'Delete', exact: true });
-    await expect(confirmDelete).toBeEnabled();
-    await expect(phone.getByText('This will permanently delete this thread and all its messages. This action cannot be undone.', { exact: true })).toBeVisible();
-    await confirmDelete.tap();
-    await home.rpc('UpdateSettings', { confirmDelete: false });
-    await expect(sidebarRow(phone, phoneDelete)).toHaveCount(0);
-    await expect.poll(() => archivedThere(older, phoneDelete)).toBeNull();
-    // Opening a thread there reads no Agents segment and fails nothing.
-    const kept = await seed(older, 'older-kept', ['Older kept'], true);
-    await sidebarRow(page, kept.threadIds[0]).click();
-    await expect(chatShowing(page, kept.threadIds[0])).toBeVisible();
-    await expect(page.getByTestId('activity-rail-agents-toggle')).toHaveCount(0);
-    for (const view of [page, phone]) await expect(view.getByTestId('toast')).toHaveCount(0);
-    expect(missing).toEqual([]);
-
-    // Its settings name none of the keys added since: each page for them
-    // says so and offers nothing to change there.
-    await page.getByTestId('sidebar-settings-button').click();
-    const allSettings = page.getByRole('button', { name: 'All settings', exact: true });
-    if (await allSettings.isVisible()) await allSettings.click();
-    const tabs = page.getByRole('tablist', { name: 'Settings Sections' });
-    await tabs.getByRole('tab', { name: 'Experimental', exact: true }).click();
-    await page.getByRole('combobox', { name: 'Computer', exact: true }).selectOption(olderID);
-    for (const [tab, testId, lacks] of [
-      ['Experimental', 'settings-experimental', 'experimental features'],
-      ['Agent profiles', 'settings-agent-profiles', 'agent profiles'],
-      ['Memory', 'settings-memory', 'memory settings'],
-    ] as const) {
-      await tabs.getByRole('tab', { name: tab, exact: true }).click();
-      const pageBody = page.getByTestId(testId);
-      await expect(pageBody.getByTestId('settings-older-computer')).toHaveText(`Old computer runs an older version: it has no ${lacks}.`);
-      await expect(pageBody.locator('input, textarea, select, button, [role="switch"]')).toHaveCount(0);
-      if (tab === 'Memory') await capture(page, 'settings-older-computer-memory.png', pageBody);
-    }
-    await page.getByRole('button', { name: 'Close Settings', exact: true }).click();
-    await expect(page.getByTestId('toast')).toHaveCount(0);
-    expect(missing).toEqual([]);
-
-    const there = await seed(older, 'older-owner-work', []);
-    await setScenario(older, there.path, plainScenario({ name: 'older-owner-worker', provider: 'claude', texts: ['Done on the old computer.'] }));
-    const owners: Array<{ caller: string; worker: string }> = [];
-    for (const title of ['Older archive owner', 'Older delete owner']) {
-      const caller = await seed(home, title.toLowerCase().replaceAll(' ', '-'), [title]);
-      await setScenario(home, caller.path, threadToolsScenario({
-        name: `${title}-script`, provider: 'claude',
-        turns: [
-          { steps: [{ call: {
-            tool: 'thread_spawn',
-            args: { prompt: 'Work on the old computer.', title: `${title} worker`, computer_id: olderID, project_id: there.projectId, notify: true },
-            timeoutMs: 120_000,
-          } }], text: 'Started it there.' },
-          { text: 'Noted.' },
-        ],
-        afterTurns: 'repeatLast',
-      }));
-      await home.send(caller.threadIds[0], 'work on the old computer');
-      const spawn = await awaitToolAnswer<{ thread_id: string }>(home, { tool: 'thread_spawn', cwd: caller.path, timeoutMs: 120_000 });
-      expect(spawn.isError, spawn.text).toBe(false);
-      await awaitTurnCompleted(older, spawn.value!.thread_id);
-      owners.push({ caller: caller.threadIds[0], worker: spawn.value!.thread_id });
-    }
-    await home.open(page);
-
-    await rowMenuItem(page, 'desktop', owners[0].caller, 'Archive Thread');
-    const archiveToast = page.getByTestId('toast').filter({ hasText: 'Older archive owner worker' });
-    await expect(archiveToast.getByTestId('toast-message')).toHaveText(
-      'Archived "Older archive owner", but its worker "Older archive owner worker" on Old computer is still open: Old computer runs an older version, so the worker there was not archived.',
-      { timeout: 60_000 },
-    );
-    await expect(archiveToast.getByRole('button', { name: 'Archive again' })).toHaveCount(0);
-    await page.mouse.move(800, 400);
-    await capture(page, 'owned-remote-older-archive-toast.png', archiveToast);
-
-    await rowMenuItem(page, 'desktop', owners[1].caller, 'Delete');
-    const deleteToast = page.getByTestId('toast').filter({ hasText: 'Older delete owner worker' });
-    await expect(deleteToast.getByTestId('toast-message')).toHaveText(
-      'Deleted "Older delete owner", but its worker "Older delete owner worker" on Old computer stays: Old computer runs an older version, so the worker there was not deleted.',
-      { timeout: 60_000 },
-    );
-    // That computer keeps both workers.
-    expect(await archivedThere(older, owners[0].worker)).toBe(false);
-    expect(await archivedThere(older, owners[1].worker)).toBe(false);
-  } finally {
-    await phoneContext.close();
-    if (olderID !== '') await home.rpc('RemoveBackend', olderID, true);
-    await older.close();
-  }
 });
 
 test('a nested row on the other computer names the wake row its answer reached there', async () => {
@@ -2597,11 +2469,11 @@ test('a responder on a switched-off destination answers with thread_reply', asyn
   }
 });
 
-test('a computer whose hello lacks the thread-tools capability fails as thread_unsupported', async () => {
+test('a computer on an older wire protocol fails with protocol_mismatch before starting work', async () => {
   test.setTimeout(180_000);
-  // A backend that advertises everything except thread-tools.v1, which is
-  // what a build older than these tools looks like on the wire.
-  const older = await launchHarness({ env: { AO_HARNESS_OLD_THREAD_TOOLS_PEER: '1' } });
+  // A backend advertising wire protocol 1 (as v0.0.x does) is refused before
+  // any ticket or WebSocket call leaves the calling computer.
+  const older = await launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '1' } });
   let olderID = '';
   try {
     const pairing = await headlessPairing(older);
@@ -2655,8 +2527,9 @@ test('a computer whose hello lacks the thread-tools capability fails as thread_u
       timeoutMs: 120_000,
     });
     expect(spawn.isError).toBe(true);
-    expect(spawn.text).toContain('does not support agent thread tools');
-    expect(spawn.text).toContain('Update Agent Overflow on that computer');
+    expect(spawn.text).toContain('protocol_mismatch');
+    expect(spawn.text).toContain('older incompatible version');
+    expect(spawn.text).toContain('update Agent Overflow on that computer');
 
     // Nothing was started there, and nothing is left open here: the
     // refusal happened before the destination ever saw the call.

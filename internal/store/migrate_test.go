@@ -26,9 +26,7 @@ import (
 // Schema and runner invariants for the squashed v1 migration.
 //
 // Transition tests for the pre-v0.0.1 migration chain (v1..v51) were
-// dropped when those migrations were squashed; cmd/db-rebake rewrites
-// existing databases to a single (1, 'initial_schema') row, so there
-// is nothing to step forward through any more.
+// dropped when those migrations were squashed to a single (1, 'initial_schema') row.
 
 func openSQLiteDB(t *testing.T) *sql.DB {
 	t.Helper()

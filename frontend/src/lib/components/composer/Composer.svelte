@@ -52,7 +52,8 @@
   } from '../../stores/dictation.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { getSettings } from '../../stores/settings.svelte';
-  import { composerColumnStyle } from '../chat/messageNavRail';
+  import { composerCardStyle, composerColumnStyle } from '../chat/messageNavRail';
+  import { getSectionZoom } from '../../stores/zoom';
   import { deriveComposerSendState } from './composerSendState';
   import { dispatchSend } from './composerSend';
   import { runInterrupt } from '../../stores/threadInterrupt.svelte';
@@ -168,6 +169,7 @@
   ));
   let compactLayout = $derived(isCompactLayout());
   let columnStyle = $derived(composerColumnStyle(compactLayout, getSettings().chatFullWidth));
+  let cardStyle = $derived(composerCardStyle(getSettings().chatFullWidth, getSectionZoom('main')));
 
   // Dictation records here and transcribes on the computer the thread runs
   // on. A session belongs to one thread on one computer: switching either
@@ -1166,7 +1168,7 @@
   <!-- The caption floats above the card from this box, which carries the
        card's width so the two share their edges; the card itself clips
        (overflow-hidden) and could not host it. -->
-  <div class="pointer-events-none relative mx-auto w-full max-w-[68rem]" style={columnStyle ? 'max-width: none' : undefined}>
+  <div class="pointer-events-none relative mx-auto w-full max-w-[68rem]" style={cardStyle}>
   {#if showDictation && dictation}
     <ComposerDictationCaption session={dictation} />
   {/if}

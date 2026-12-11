@@ -212,9 +212,6 @@ func (c *session) spawn(ctx context.Context, raw json.RawMessage) (any, error) {
 	if err := c.checkSpawnDestination(ctx, &call); err != nil {
 		return nil, err
 	}
-	if err := c.checkSpawnChoice(ctx, &call, choice, spawner); err != nil {
-		return nil, err
-	}
 	ack, err := c.app.Spawn(ctx, c.caller, call)
 	if err != nil {
 		return nil, err

@@ -679,9 +679,10 @@ type Thread struct {
 	// later completion can be detected as unread even if the user switched
 	// away before the first turn settled. NULL (nil) means "never tracked"
 	// and is treated as read by the UI so pre-migration rows don't all show
-	// as unread on first launch. Set by MarkThreadRead, stamped to zero by
-	// MarkThreadUnread, and auto-refreshed when the user switches into a
-	// thread.
+	// as unread on first launch. Set by MarkThreadRead and MarkThreadsRead
+	// (the client marks a thread read once the person can see it), by a
+	// delivered spawn answer (MarkThreadReadThrough) and a quiet tick turn
+	// (KeepThreadReadPast), and stamped to zero by MarkThreadUnread.
 	LastReadAt *int64 `json:"lastReadAt,omitempty"`
 	// Attention is the flag the thread's agent raised for the user
 	// (SetThreadAttention), nil when it raised none. It is pending while
@@ -822,6 +823,11 @@ type Thread struct {
 	// by reading like Interrupted, superseded by the next turn. It is not
 	// a persisted threads column.
 	HasFailedTurn bool `json:"hasFailedTurn"`
+	// NewestTurnErrorAt is the time of the thread's newest turn error
+	// (newest_turn_error_at), the time HasFailedTurn compares with the read
+	// marker for an error that has no turn of its own. A pane's read
+	// carries it among the times it held (MarkThreadReadShown).
+	NewestTurnErrorAt *int64 `json:"newestTurnErrorAt,omitempty"`
 	// TicketLink is the tracker ticket the thread is linked to
 	// (thread_tickets), nil for none. Its State and ConnectionID are
 	// derived by the computer that reads the row; nothing stores them from

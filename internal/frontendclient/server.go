@@ -34,6 +34,11 @@ type Config struct {
 	// (attachedbackends.DisableLANDiscovery). Only the end-to-end fixture
 	// sets it, from network.IsolatedReach.
 	LoopbackOnly bool
+	// SSHConfigHome and SSHConfigIsolated mirror App's sshSetup config so
+	// tests and fixtures can supply a deterministic home or empty list
+	// rather than hitting UserHome's testing guard.
+	SSHConfigHome     string
+	SSHConfigIsolated bool
 }
 
 type Server struct {

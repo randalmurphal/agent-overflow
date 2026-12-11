@@ -34,10 +34,9 @@ var BuiltinNotifyCues = []string{
 // kebab-case ASCII, the same rule internal/soundlib applies to a cue's
 // filename stem.
 //
-// Restated rather than imported, for the reason workingAnimationIDPattern is
-// (working_indicator.go): this package stays dependency-free. Unlike that one the
-// vocabulary here is not wider — a `custom:` value can only ever name a file
-// in the sounds directory — so the two are pinned equal by
+// Restated rather than imported so this package stays dependency-free. The
+// vocabulary here is exact — a `custom:` value can only ever name a file in
+// the sounds directory — so the two are pinned equal by
 // TestNotifyCueCustomIDGrammarMatchesSoundlib, which imports soundlib from
 // the test side where a dependency costs nothing.
 const notifyCueCustomIDGrammar = `[a-z0-9][a-z0-9-]{0,63}`
@@ -46,7 +45,7 @@ const notifyCueCustomIDGrammar = `[a-z0-9][a-z0-9-]{0,63}`
 // a regular-expression SOURCE, and it is the ONE authority for that rule.
 //
 // It is exported because the frontend needs the same answer: gendefaults
-// emits it into FRONTEND_SETTING_PATTERNS, and frontendPreferences validates
+// emits it into BACKEND_SETTING_PATTERNS, and frontendPreferences validates
 // a locally stored preference against it. These three keys are the only ones
 // whose legal values are not a closed list — a cue the user added an hour ago
 // is legal and no generated enum could name it — so a mirrored option list

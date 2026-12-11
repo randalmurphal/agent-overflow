@@ -658,9 +658,6 @@ type App struct {
 	// sessionImport is the session-import concern
 	// (`app_session_import*.go`): the scan cache and the one live run.
 	sessionImport appSessionImportState
-	// markThreadRead joins the background thread read-state stamps
-	// (`app_session_bindings.go`).
-	markThreadRead appMarkThreadReadState
 	// threadTitleApp owns title-generation singleflight, store coordination,
 	// and automatic/heal/regeneration policy. This shell injects the provider CLI
 	// adapter and projects callbacks onto the stable Wails event shapes.
@@ -1012,14 +1009,6 @@ type App struct {
 	// bound on a forwarded Agents listing (threadAgentPeerListBound), for a
 	// test. Zero keeps the product bound.
 	threadAgentPeerListOverride time.Duration
-	// ownerOpsOmitted answers agent_owner_op as a build before owner
-	// operations does (IsolationConfig.OmitOwnerOps). False serves them.
-	ownerOpsOmitted bool
-	// runMembersOnSightOmitted groups every history read by the
-	// absorbed rule, as a build before the members-on-sight rule
-	// does (IsolationConfig.OmitRunMembersOnSight). False serves the
-	// rule a request asks for.
-	runMembersOnSightOmitted bool
 	// remoteWatchPoll replaces the remote-job watcher's cadence for a
 	// running job (IsolationConfig.RemoteWatchPoll). Zero keeps the
 	// product cadence.

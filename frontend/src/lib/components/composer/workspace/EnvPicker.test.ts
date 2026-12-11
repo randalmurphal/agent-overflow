@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../../generated/transportConstants';
 import { tick } from 'svelte';
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, waitFor } from '@testing-library/svelte';
@@ -995,7 +996,7 @@ describe('<EnvPicker>', () => {
   it('scopes transport:gap worktree list refreshes to the pane\'s own backend', async () => {
     stageBackend({
       hello: {
-        protocolVersion: 1,
+        protocolVersion: PROTOCOL_VERSION,
         capabilities: [],
         backendId: REMOTE_BACKEND_UUID,
         backendName: 'Laptop',

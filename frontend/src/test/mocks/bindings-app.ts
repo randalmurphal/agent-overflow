@@ -217,11 +217,18 @@ const PASSIVE_LOADS: Record<string, (...args: never[]) => unknown> = {
   // (stores/activityRecorder.ts): the computer takes it and answers
   // nothing (app_activity.go RecordActivity).
   RecordActivity: async () => undefined,
+  // Device settings mirror (stores/settings.svelte.ts).
+  GetClientPreferences: async () => '',
+  SetClientPreferences: async () => undefined,
+  SyncDeviceSettings: async () => ({ skipped: [] }),
   // A thread the pane opens, as the backend holds an idle thread with no
   // history: resuming it does nothing (app_session_bindings.go), and its
   // ticks, plans, turns, tray tasks, wakes and pending requests are empty
   // (app_paging.go, app_agent_wake_rows.go, app_approval.go).
   AutoResumeThread: async () => undefined,
+  // The focused pane's read: a never-tracked thread's baseline is sent as
+  // the pane opens it (app_thread_bindings.go MarkThreadReadShown).
+  MarkThreadReadShown: async () => undefined,
   GetThreadUserMessageTicks: async () => [],
   ListThreadProposedPlans: async () => [],
   ListRecentTurns: async () => [],
@@ -409,6 +416,7 @@ export const DiscardUnpreparedThreadTransfer = dispatch('DiscardUnpreparedThread
 export const GetThread = dispatch('GetThread');
 export const ListThreads = dispatch('ListThreads');
 export const MarkThreadRead = dispatch('MarkThreadRead');
+export const MarkThreadReadShown = dispatch('MarkThreadReadShown');
 export const MarkThreadsRead = dispatch('MarkThreadsRead');
 export const MarkThreadUnread = dispatch('MarkThreadUnread');
 export const PinThread = dispatch('PinThread');
@@ -534,6 +542,9 @@ export const FinishProviderAccountReset = dispatch('FinishProviderAccountReset')
 
 export const GetSettings = dispatch('GetSettings');
 export const UpdateSettings = dispatch('UpdateSettings');
+export const GetClientPreferences = dispatch('GetClientPreferences');
+export const SetClientPreferences = dispatch('SetClientPreferences');
+export const SyncDeviceSettings = dispatch('SyncDeviceSettings');
 export const GetClaudeTranscriptRetention = dispatch('GetClaudeTranscriptRetention');
 export const ClearBrowserSiteData = dispatch('ClearBrowserSiteData');
 export const BrowserCompanionRevealPageFile = dispatch('BrowserCompanionRevealPageFile');

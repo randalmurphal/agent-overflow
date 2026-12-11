@@ -46,8 +46,6 @@ type Session struct {
 	extraFields map[string]json.RawMessage
 	// PendingNextSecret is saved before a recoverable renewal reaches the wire.
 	PendingNextSecret string `json:"pendingNextSecret,omitempty"`
-	// RefreshRecovery is learned from this backend, never guessed from client version.
-	RefreshRecovery *bool `json:"refreshRecovery,omitempty"`
 	// BackendID is the key this file is named by and the identity a
 	// person names on the command line.
 	BackendID string `json:"backendId"`

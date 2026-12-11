@@ -1,6 +1,6 @@
 import type { Item } from '../types/models';
 import type { PagedItems, TimelineSelection } from '../../../bindings/agent-overflow/internal/store/models';
-import { ListItemsBeforeCursor, ListItemsAfterCursor, type RuledRead } from './bindings';
+import { ListItemsBeforeCursor, ListItemsAfterCursor } from './bindings';
 import { SLICE_AROUND_ITEM_BUDGET, type TimelinePageShape } from './threadPaneShared';
 import { compareCursors, mergeItemsById } from './threadItems';
 import { groupActivityRunSpans } from '../utils/activityRunSpans';
@@ -15,7 +15,7 @@ import { threadBackend } from '../transport/entityIndex';
 export function captureRetainedTimelineWindow(
   items: readonly Item[],
   window: Pick<ThreadTimelineWindow, 'oldestLoadedCursor' | 'newestLoadedCursor'>,
-  runs: Pick<ThreadActivityRuns, 'loadedItems' | 'isLoadedMember' | 'readerPinnedSpan' | 'activityRunRule'>,
+  runs: Pick<ThreadActivityRuns, 'loadedItems' | 'readerPinnedSpan'>,
   followingTail: boolean,
   selection: TimelineSelection = {},
 ) {
@@ -25,7 +25,7 @@ export function captureRetainedTimelineWindow(
     oldest: window.oldestLoadedCursor ? { ...window.oldestLoadedCursor } : null,
     newest: window.newestLoadedCursor ? { ...window.newestLoadedCursor } : null,
     count: loaded.filter(includes).length,
-    runs: groupActivityRunSpans(loaded, runs.activityRunRule(), item => runs.isLoadedMember(item.id), includes).map(span => ({
+    runs: groupActivityRunSpans(loaded, includes).map(span => ({
       ...span,
       readerPinned: runs.readerPinnedSpan(span.firstItemId, span.lastItemId),
     })),
@@ -36,12 +36,12 @@ export function captureRetainedTimelineWindow(
 /** Assemble fresh bounded pages before replacing an already visible window. */
 export async function refreshRetainedTimelineWindow(options: {
   threadId: string;
-  page: RuledRead<PagedItems>;
+  page: PagedItems;
   retained: ReturnType<typeof captureRetainedTimelineWindow>;
   shape: TimelinePageShape;
   isCurrent(): boolean;
   selection?: TimelineSelection;
-}): Promise<RuledRead<PagedItems>> {
+}): Promise<PagedItems> {
   const { threadId, retained, shape, selection = {} } = options;
   const ownership = threadBackend(threadId);
   const backend = requireEntityBackend(ownership);
@@ -49,7 +49,7 @@ export async function refreshRetainedTimelineWindow(options: {
   let page = options.page;
   // Copies on the first change and updates that copy after, so a page that
   // needed nothing keeps its identity (callers compare it).
-  const revise = (patch: Partial<RuledRead<PagedItems>>) => {
+  const revise = (patch: Partial<PagedItems>) => {
     page = page === options.page ? { ...page, ...patch } : Object.assign(page, patch);
   };
   const floor = retained.oldest;
@@ -66,9 +66,7 @@ export async function refreshRetainedTimelineWindow(options: {
     const before = page.oldestCursor;
     const older = await withBackendTarget(backend, () => ListItemsBeforeCursor(threadId, before,
       SLICE_AROUND_ITEM_BUDGET, shape, selection));
-    // A read of another rule (the hello changed mid-refresh) joins no page
-    // of this one.
-    if (!current() || older.activityRunRule !== page.activityRunRule) return options.page;
+    if (!current()) return options.page;
     if (older.items.length === 0) {
       if (older.hasMoreOlder) throw new Error('History refresh returned no older rows with more history remaining');
       revise({ hasMore: false, hasMoreOlder: false });
@@ -85,7 +83,7 @@ export async function refreshRetainedTimelineWindow(options: {
     const after = page.newestCursor;
     const newer = await withBackendTarget(backend, () => ListItemsAfterCursor(threadId, after,
       SLICE_AROUND_ITEM_BUDGET, shape, selection));
-    if (!current() || newer.activityRunRule !== page.activityRunRule) return options.page;
+    if (!current()) return options.page;
     if (newer.items.length === 0) {
       if (newer.hasMoreNewer) throw new Error('History refresh returned no newer rows with more history remaining');
       revise({ hasMoreNewer: false });

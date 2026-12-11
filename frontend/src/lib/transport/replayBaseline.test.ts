@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { createWSClient } from './wsClient';
 import { FakeCtor, flushMicrotasks, MockWebSocket } from '../../test/helpers/mockWebSocket';
 
@@ -51,7 +52,7 @@ it.each([0, 7])('replays a completion never received by this client (baseline %i
   await vi.advanceTimersByTimeAsync(0);
   const first = MockWebSocket.instances[0]!;
   first.acceptOpen();
-  first.pushFrame({ type: 'hello', protocolVersion: 1, capabilities: [], serverTimeMs: 0,
+  first.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], serverTimeMs: 0,
     replayBaseline: { 'provider:turn_started': 10, 'provider:turn_completed': completedBeforeConnect },
   });
   first.pushFrame({ type: 'event', channel: 'provider:turn_started', seq: 11, data: { turnId: 'turn' } });
@@ -64,7 +65,7 @@ it.each([0, 7])('replays a completion never received by this client (baseline %i
     'provider:turn_started': 11, 'provider:turn_completed': completedBeforeConnect,
   } });
   // The new hello must not advance the old cursor past the missed event.
-  second.pushFrame({ type: 'hello', protocolVersion: 1, capabilities: [], serverTimeMs: 1,
+  second.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], serverTimeMs: 1,
     replayBaseline: { 'provider:turn_completed': completedBeforeConnect + 1 },
   });
   second.pushFrame({ type: 'event', channel: 'provider:turn_completed',
@@ -91,7 +92,7 @@ it('ignores invalid baseline cursors and preserves historical notification activ
   await vi.advanceTimersByTimeAsync(0);
   const socket = MockWebSocket.instances[0]!;
   socket.acceptOpen();
-  socket.pushFrame({ type: 'hello', protocolVersion: 1, capabilities: [], serverTimeMs: 0,
+  socket.pushFrame({ type: 'hello', protocolVersion: PROTOCOL_VERSION, capabilities: [], serverTimeMs: 0,
     replayBaseline: {
       'notification:activated': 100, 'provider:turn_completed': -1,
       fraction: 0.5, string: '3', unsafe: Number.MAX_SAFE_INTEGER + 1,

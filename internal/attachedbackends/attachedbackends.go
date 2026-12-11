@@ -69,7 +69,6 @@ type Manager struct {
 
 	// changed is the one observer of set mutations (SetChanged).
 	changed     func(SetChange)
-	reached     atomic.Pointer[func(string)]
 	invalidated atomic.Pointer[func(string, error)]
 	// labelGetter reads this installation's current name; label is the static
 	// fallback for embedders. Platform describes this process, not a pairing.
@@ -116,10 +115,11 @@ type Manager struct {
 	// closed refuses new carriers once Close has begun, and renewals joins
 	// the renewal, reachability-probe, device-name, and clock-watch
 	// goroutines.
-	closed       bool
-	renewals     workgroup.Group
-	netWatchMu   sync.Mutex
-	netWatchStop func()
+	closed               bool
+	localProtocolVersion int
+	renewals             workgroup.Group
+	netWatchMu           sync.Mutex
+	netWatchStop         func()
 	// life ends when shutdown begins (BeginClose), with errShuttingDown as
 	// its cause. Network waits the manager owns end with it: rotations
 	// (deviceclient.WithLifetime), a redemption not yet sent, and the
@@ -251,13 +251,9 @@ func (m *Manager) wire(built *carrier, id string) {
 			(*notify)(id, err)
 		}
 	}
-	built.onContact = func() {
-		if f := m.reached.Load(); f != nil {
-			(*f)(id)
-		}
-	}
 	built.id = id
 	built.wg = &m.renewals
+	built.localProto = m.localProtocolLocked()
 	built.life = m.life
 	built.labelGetter, built.platform = m.localLabel, m.platform
 	built.nameSyncChanged = func() { m.notifyChanged(SetChange{Action: SetDeviceNameSync, ID: id}) }
@@ -669,7 +665,6 @@ type carrier struct {
 	nameSyncChanged func()
 	// onEnded is the manager's verdict path (endSession), fired once per
 	// carrier by ended below.
-	onContact     func()
 	onReachable   func()
 	onEnded       func()
 	nameErrorMu   sync.Mutex
@@ -678,9 +673,16 @@ type carrier struct {
 	client        *deviceclient.Client
 	proxy         *backendproxy.Carrier
 
-	// reachMu guards reachability state, the renewal goroutine, and the single
-	// per-carrier reachability prober so transitions and Close never race.
+	// reachMu guards reachability state, protocol compatibility verdict,
+	// the renewal goroutine, and the single per-carrier reachability prober
+	// so transitions and Close never race.
 	reachMu          sync.Mutex
+	localProto       int
+	peerProtoVerdict transport.ProtocolCompatibility
+	peerProtoVersion int
+	peerProtoRelease string
+	protoProbeAt     time.Time
+	protoProbeDelay  time.Duration
 	left             bool
 	unreachable      bool
 	unreachableErr   error
@@ -811,9 +813,6 @@ func (c *carrier) leave(verdict error) {
 func (c *carrier) reached() {
 	c.lastReachedMs.Store(time.Now().UnixMilli())
 	c.markReachable()
-	if c.onContact != nil {
-		c.onContact()
-	}
 }
 
 // SetPeerInvalidationObserver receives carrier and launch changes outside the connection lock.
@@ -823,15 +822,6 @@ func (m *Manager) SetPeerInvalidationObserver(f func(string, error)) {
 		return
 	}
 	m.invalidated.Store(&f)
-}
-
-// SetContactObserver receives successful contact on any carrier.
-func (m *Manager) SetContactObserver(f func(string)) {
-	if f == nil {
-		m.reached.Store(nil)
-		return
-	}
-	m.reached.Store(&f)
 }
 
 // ended reports a typed verdict that this pairing is finished and hands it
@@ -921,11 +911,18 @@ func (c *carrier) Manifest(ctx context.Context) (transport.AttachedManifest, err
 }
 
 func (c *carrier) CarryUpgrade(w http.ResponseWriter, r *http.Request) {
+	c.invalidateProtocolVerdict()
 	c.syncDeviceName()
 	c.proxy.CarryUpgrade(w, r)
 }
 
 func (c *carrier) CarryTransfer(w http.ResponseWriter, r *http.Request) {
+	if err := c.checkProtocolBeforeDial(r.Context()); err != nil {
+		if mismatch, ok := transport.AsProtocolMismatch(err); ok {
+			writeProtocolMismatchHTTP(w, mismatch)
+			return
+		}
+	}
 	c.proxy.CarryTransfer(w, r)
 }
 

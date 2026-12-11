@@ -1,15 +1,17 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { render, fireEvent } from '@testing-library/svelte';
+import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import TypographySettings from './TypographySettings.svelte';
 import { BODY_TEXT_PX, MAX_FONT_SIZE, MIN_FONT_SIZE } from '../../stores/zoom';
 import { loadSettingsFixture as loadSettings } from '../../../test/helpers/settingsFixture';
 import { setBindingMock, getBindingMock } from '../../../test/mocks/bindings-app';
+import { getSettings } from '../../stores/settings.svelte';
 import type { Settings } from '../../types/settings';
 import { makeSettings } from '../../../test/helpers/settings';
 
 async function seed(overrides: Partial<Settings> = {}): Promise<Settings> {
   const merged = makeSettings(overrides);
   setBindingMock('GetSettings', async () => merged);
+  setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   setBindingMock('UpdateSettings', async (patch: unknown) => {
     const p = (patch as Record<string, unknown>) ?? {};
     return { ...merged, ...p };
@@ -46,9 +48,12 @@ describe('<TypographySettings> — Interface scale', () => {
     select.value = value;
     await fireEvent.change(select);
 
-    const mock = getBindingMock('UpdateSettings');
+    expect(getSettings().fontSize).toBe(fontSize);
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ fontSize });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0])).fontSize).toBe(fontSize);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 
   it('reflects a chord-stepped size that is not a round percentage', async () => {
@@ -80,14 +85,17 @@ describe('<TypographySettings> — Font selectors', () => {
   it.each([
     ['sansFont', 'settings-sans-font', 'hack-nerd'],
     ['monoFont', 'settings-mono-font', 'system'],
-  ])('dispatches %s patch on change', async (key, testId, value) => {
+  ] as const)('dispatches %s patch on change', async (key, testId, value) => {
     const { getByTestId } = render(TypographySettings);
     const select = getByTestId(testId) as HTMLSelectElement;
     select.value = value;
     await fireEvent.change(select);
 
-    const mock = getBindingMock('UpdateSettings');
+    expect(getSettings()[key]).toBe(value);
+    const mock = getBindingMock('SetClientPreferences');
     expect(mock).toBeDefined();
-    expect(mock!.mock.calls[0][0]).toEqual({ [key]: value });
+    await waitFor(() => expect(mock!.mock.calls.length).toBeGreaterThan(0));
+    expect(JSON.parse(String(mock!.mock.calls.at(-1)![0]))[key]).toBe(value);
+    expect(getBindingMock('SyncDeviceSettings')!.mock.calls).toHaveLength(0);
   });
 });

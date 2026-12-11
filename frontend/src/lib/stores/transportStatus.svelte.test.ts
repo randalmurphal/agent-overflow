@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../generated/transportConstants';
 import { describe, expect, it, vi } from 'vitest';
 import { resetRegistry } from '../../test/resetRegistry';
 import { HOME_BACKEND } from '../transport/backendKey';
@@ -15,7 +16,7 @@ import {
 } from './transportStatus.svelte';
 
 const HELLO: TransportHello = {
-  protocolVersion: 1, capabilities: [], backendId: 'ghost-id', backendName: 'Ghost', serverTimeMs: 0, clockSkewMs: 0,
+  protocolVersion: PROTOCOL_VERSION, capabilities: [], backendId: 'ghost-id', backendName: 'Ghost', serverTimeMs: 0, clockSkewMs: 0,
   bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 

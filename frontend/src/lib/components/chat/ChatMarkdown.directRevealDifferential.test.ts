@@ -48,7 +48,7 @@ function normalizeElement(root: Element): NormalizedElement {
       name.startsWith('data-streamdown-')
         ? ''
         : name === 'class'
-          ? value.trim().replace(/\s+/g, ' ')
+          ? value.trim().replace(/\b(?:ao-lucide|ao-mi)-\d+\b/g, 'ao-mask-ICON').replace(/\s+/g, ' ')
           : name === 'style'
             ? normalizeStyle(value)
             : value.replace(/((?:footnote|citation)-popover-)c\d+/g, '$1INSTANCE'),

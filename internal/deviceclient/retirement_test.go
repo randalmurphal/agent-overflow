@@ -18,7 +18,7 @@ type heldRotationTransport struct {
 
 func (h heldRotationTransport) RoundTrip(request *http.Request) (*http.Response, error) {
 	response, err := h.base.RoundTrip(request)
-	if request.URL.Path == authTokenPath {
+	if request.URL.Path == authTokenRecoverPath {
 		close(h.arrived)
 		select {
 		case <-h.resume:
@@ -37,7 +37,7 @@ type gatedRotationTransport struct {
 }
 
 func (g gatedRotationTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if request.URL.Path == authTokenPath {
+	if request.URL.Path == authTokenRecoverPath {
 		select {
 		case <-g.resume: // The gate is spent; later rotations are ordinary.
 		default:

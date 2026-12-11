@@ -575,13 +575,7 @@ The computer that creates the thread is the only one that resolves the
 spawn's model and refuses one it cannot run, from the catalog read that
 creates the thread, so a list that changes after the call was made runs
 what it lists then. The spawn carries its profile's name, so that
-computer's refusal names the profile. A paired computer whose
-`thread_options` answer lacks `model_families` predates families, reads
-every model as exact and knows no profiles: for it alone the caller
-resolves the choice against that computer's list, refuses naming the
-profile, and carries the exact ID a family resolves to, and for a fork
-first asks that computer's `thread_show` for the source's provider. That
-path is deleted once no supported release lacks `model_families`.
+computer's refusal names the profile.
 
 `thread_spawn` `profile` names one, compared without case. Explicit
 `provider`, `model`, `effort` and `runtime_mode` override the matching
@@ -601,10 +595,7 @@ call's. They are stored with the thread (`threads.spawn_instructions`),
 appended on every start and resume of Claude, Claude's terminal, Codex
 and agy sessions, kept by a fork (which appends its own call's), and
 carried by a transfer. A provider that cannot append a system prompt is
-refused. A paired computer that does not list `spawn_instructions` in
-its options is refused rather than dropping them, and a transfer to a
-computer whose offer does not carry them is refused before anything
-moves, saying to update that computer first. The request records them
+refused. The request records them
 as the new thread stores them (a fork's source's included) when it names
 the thread: the receipt on the computer that ran it, and the request
 row on the caller's (`spawn_instructions` on both), so the spawn's reply
@@ -1429,11 +1420,7 @@ and why.
 
 An attempt whose failure may have reached the destination, a lost reply
 or a dropped connection, is tried again with the same token, up to three
-attempts. A send makes nothing and is sent again to any destination. A
-spawn or an ask is sent again only to a destination that advertises
-`thread-tools.v2`: an older one would settle a row whose thread is still
-being made and let that thread run, so such a call is never sent to it
-twice, whatever its status says. When no attempt brought back the
+attempts. When no attempt brought back the
 destination's row and any may have reached it, the request stays
 `unconfirmed` and the call returns its token, never only an error, even
 when a later attempt was refused, because the lost reply may have been
@@ -1443,8 +1430,8 @@ the destination reported and says what failed. Either way the watcher
 (below) reconciles the request against the destination, asking at its
 normal pace once the call has returned, so a receipt the destination
 holds is collected within one poll. A destination that holds no row for
-the token never started it only when that answer is conclusive: it
-advertises `thread-tools.v2` and its status answer does not mark the
+the token never started it only when that answer is conclusive: a
+`ThreadToolRequestStatus` answer does not mark the
 token as still being admitted (it marks a token a spawn, send or ask
 handler there is running for, from the handler's entry to its exit), or
 the request's admission deadline has passed. The deadline is one call's
@@ -1740,14 +1727,16 @@ holds as already collected. Upgrading from v0.0.19, which kept no such
 debt, owes one acknowledgement again for each answer the other computer
 could still hold, at the revision the source holds.
 
-A `thread-tools.v2` destination reports changes to accepted and running
-requests. An unconfirmed dispatch still needs a status check on its own
-clock. A settled request awaiting a late reply needs a final successful
-read begun at or after the reply deadline. The durable acknowledgement
-collector serves both generations.
+The destination reports changes to accepted and running
+requests through the owner-updates session. An unconfirmed dispatch still
+needs a status check on its own clock. A settled request awaiting a late
+reply needs a final successful read begun at or after the reply deadline.
+The durable acknowledgement collector reconciles acknowledgements and
+late replies.
 
-On an older destination an open request is polled every five seconds, or every two while a wait
-is parked on it. A poll for a due request also asks about the other
+While a destination's owner-updates session is not yet ready, or for an
+unconfirmed request on its own clock, an open request is polled every five
+seconds, or every two while a wait is parked on it. A poll for a due request also asks about the other
 requests the same thread still has open on that computer, so answers
 one turn or one restart wrote there are normally collected in one pass
 and told to their caller in one message; a poll that lands while that
@@ -2056,7 +2045,12 @@ switch is never applied as the server flag: the effective state of a
 thread is "switch on, or an open request from another computer targets
 this thread", and the composer toggle is the per-thread flag on top of
 that. Read-only means the responder's own runtime, not what it may
-delegate: a read-only thread can still spawn, send and organize.
+delegate: a read-only thread can still spawn, send, reply and organize,
+and register loops and reminders, which only send text. It cannot create
+or replace a `thread_watch` watch: the app runs a watch's command as a
+shell script on this computer, outside every provider permission check.
+It can still stop one. A watch registered before the switch to
+Read-only keeps running.
 
 Workflow phase sessions don't get it; their CLI stays grant-scoped.
 The tools never raise a permission prompt, in any runtime mode, on
@@ -2112,18 +2106,11 @@ transition writes from the computer's last name onto records that kept
 none.
 
 The peer methods are `ThreadToolCall` (tool name, arguments, and the
-caller's thread identity) and `ThreadToolRequestStatus`, added to the
-`CallAgentPeer` allowlist and advertised as the `thread-tools.v1`
-capability in the hello so an older destination fails as
-`thread_unsupported` ("Update Agent Overflow on that computer") rather
-than with a confusing method error. Each later generation of the thread
-peer protocol is advertised beside it as `thread-tools.v2` and so on,
-and peer behavior newer than v1 is keyed on that capability. An isolated boot with `AO_HARNESS_OLD_THREAD_TOOLS_PEER=1`
-leaves that capability out of its hello, which is how an end-to-end test
-stands up such a destination; no other boot honors it. A `thread_ids`
-wait is forwarded over `ThreadToolWatch`, which ends there when the
-caller's call ends here; a computer on v0.0.19 does not serve it and is
-asked through its read call instead. The destination
+caller's thread identity), `ThreadToolQuery`, `ThreadToolWatch` and
+`ThreadToolRequestStatus`, gated on wire protocol equality (`transport.ProtocolVersion`)
+so an older destination fails with `protocol_mismatch` before sending the call.
+A `thread_ids` wait is forwarded over `ThreadToolWatch`, which ends there when
+the caller's call ends here. The destination
 authorizes every call with the
 authenticated device of the originating computer (the same principal
 that owns remote jobs there) and runs the handler with a caller scope
@@ -2184,14 +2171,10 @@ again under a new token after a wait of a minute, doubled with each
 return up to 30 minutes; its owner changes report the spawn when the
 wait ends, not when the prompt is given back. The prompts a call names as held renew the
 lease of a destination on an older version, which gives a prompt to its
-person two minutes after it was routed or last named. `agent_owner_op` carries what archiving or
-deleting the spawner owes the worker, sent until that computer answers.
-A computer that predates `agent_owner_op` answers that it is not a
-thread tools write call, and the operation is reported once as on a
-computer that runs an older version. An isolated boot with `AO_HARNESS_OLDER_COMPUTER=1` answers
-`agent_owner_op` that way, as a computer on v0.0.19 does
-([testing harness](testing-harness.md#8-e2e-and-gates)); no other boot
-honors it.
+person two minutes after it was routed or last named. `agent_owner_op` carries what archiving or deleting the spawner owes the
+worker, sent until that computer answers or the pairing ends; if the
+peer runs an incompatible wire protocol, the operation stays pending and
+retries once both sides match.
 
 Errors follow the remote-commands shape: stable codes, prose that names
 the operation, the computer and the thread with the ids beside the
@@ -2473,8 +2456,8 @@ codex 0.153.4); outcomes recorded in the
       a destination with its switch off still accepts spawns and asks,
       its responder can `thread_reply`, and the server is off again in
       that session once the request settles; revoking the pairing
-      settles outstanding requests `errored`; an older destination
-      fails as `thread_unsupported`.
+      settles outstanding requests `errored`; a destination on an
+      incompatible wire protocol fails as `protocol_mismatch`.
 - [x] `/side-chat` opens a companion fork during a running turn,
       survives nothing across restart, closes with its source or a
       thread switch, and Keep promotes it to the sidebar in place.

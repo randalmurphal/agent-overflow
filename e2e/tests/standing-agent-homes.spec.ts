@@ -25,6 +25,7 @@ import { join } from 'node:path';
 import type { Page } from '@playwright/test';
 
 import { test, expect, type SeedResult } from './fixtures.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 import type { HarnessApp } from '../src/harness.js';
 import { blockOf, changesOf, changesWith, deliveryOf, expectQuietPrompts, promptRunsOf, startRunsOf } from './standing-agent-home-contents-helpers.js';
 import { capture } from './wake-rows-helpers.js';
@@ -162,7 +163,7 @@ for (const provider of ['claude', 'codex'] as const satisfies readonly ProviderN
 
     // ---- Delete, with confirmDelete off: one confirm naming the home, and
     // the home goes with the record.
-    await harness.rpc('UpdateSettings', { confirmDelete: false });
+    await setClientPreferences(harness, { confirmDelete: false });
     await harness.open(page);
     const agentRow = row(page, thread);
     await expect(agentRow).toHaveAttribute('data-sidebar-agent', '');

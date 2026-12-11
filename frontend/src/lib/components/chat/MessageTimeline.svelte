@@ -54,7 +54,8 @@
   import { getActiveTurn } from '../../stores/threadStatuses.svelte';
   import Button from '../primitives/Button.svelte';
   import MessageNavRail from './MessageNavRail.svelte';
-  import { rowShellStyle as buildRowShellStyle } from './messageNavRail';
+  import { rowShellStyle as buildRowShellStyle, zoomedRowShellStyle } from './messageNavRail';
+  import { getSectionZoom } from '../../stores/zoom';
   import OverlayScrollbar from '../shared/OverlayScrollbar.svelte';
   import ScrollToBottomButton from './ScrollToBottomButton.svelte';
   import TimelineNodeView from './TimelineNodeView.svelte';
@@ -518,7 +519,8 @@
     getListRef: () => listRef,
     getRevealedNodes: () => revealedNodes,
     getScrollSurfaceContentWidth: () => scrollSurfaceContentWidth,
-    getTypographySignature: () => typographySignature(),
+    // Row zoom changes row heights like a font setting does.
+    getTypographySignature: () => `${typographySignature()}/z${getSectionZoom('main')}`,
     getRestoredThreadId: () => restore.restoredThreadId,
   });
 
@@ -590,9 +592,12 @@
   // Compact has no rail (a desktop affordance, per the phone design), so
   // the left gutter it reserves goes too and the row is symmetric.
   // The chatFullWidth setting lifts the cap and slims the side margins.
+  // Ctrl+wheel zoom scales only the transcript rows; the margins stay.
   const ROW_SHELL_CLASSES = 'mx-auto w-full';
   let compact = $derived(isCompactLayout());
-  let rowShellStyle = $derived(buildRowShellStyle(compact, getSettings().chatFullWidth));
+  let paneZoom = $derived(getSectionZoom('main'));
+  let rowShellStyle = $derived(buildRowShellStyle(compact, getSettings().chatFullWidth, paneZoom));
+  let rowZoomShellStyle = $derived(zoomedRowShellStyle(compact, getSettings().chatFullWidth, paneZoom));
 
   const jump = createTimelineJump({
     getPane: () => pane,
@@ -1078,10 +1083,9 @@
     bind:this={scrollEl}
     {@attach holdScrollSurface}
     class="pane-scroll-surface flex-1 min-h-0 w-full overflow-y-auto focus-visible:outline-none"
-    style:width={forceShortStreamTiling ? `max(100%, ${WEBKIT_TILING_WIDTH_PX}px)` : undefined}
-    style:overscroll-behavior-y="contain"
-    style:overflow-anchor="none"
-    style:padding-bottom={`calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`}
+    style={forceShortStreamTiling
+      ? `width:max(100%, ${WEBKIT_TILING_WIDTH_PX}px);overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`
+      : `overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`}
     tabindex="-1"
     data-pane-scroller
     data-testid="message-timeline-scroll"
@@ -1110,10 +1114,10 @@
            ChatView bottom overlay, outside the virtualized history. -->
       <div class={`w-[100cqw] ${ROW_SHELL_CLASSES} pt-8`} style={rowShellStyle}></div>
     {:else}
-      <!-- The outer wrapper is the warm-up gate's hide target. contentEl is
-           the virtualizer's stable mounted-row plane and the controller's
-           registered geometry target (geometry itself is
-           engine-sourced: the virtualizer's container has `contain:
+      <!-- The inner wrapper inside `.ao-reset-composer-height` is the warm-up
+           gate's hide target. contentEl is the virtualizer's stable mounted-row
+           plane and the controller's registered geometry target (geometry
+           itself is engine-sourced: the virtualizer's container has `contain:
            size; height: totalSize+'px'`, so the samples it publishes
            through the geometry subscription above report the content
            height the controller would otherwise have had to
@@ -1131,16 +1135,20 @@
            `visibility: visible` would override the inherited hidden that
            the compact screen swap keys on and paint the timeline over the
            thread list (found on-device 2026-09-04). -->
-      <!-- `--composer-height` is inherited, and ChatView rewrites it on an
-           ancestor every time the composer overlay resizes. Pinning it here
-           keeps that change from restyling every mounted row: only the
-           scroller, the nav rail and the scroll-to-bottom button read it,
-           and all three sit outside this wrapper. -->
-      <div
-        class="w-[100cqw]"
-        style:visibility={hideContentForWarmup ? 'hidden' : undefined}
-        style:--composer-height="0px"
-      >
+      <!-- `--composer-height` is inherited, and ChatView updates it on an
+           ancestor whenever the composer overlay resizes. Pinning it on its
+           own untouched static wrapper (separate from BOTH `w-[100cqw]` above,
+           which WebKit excludes from MatchedDeclarationsCache because of the
+           container-query unit, and the inner warmup wrapper whose inline
+           `visibility:hidden` toggles on every thread switch) keeps composer
+           resizes from restyling mounted rows AND keeps WebKit from allocating
+           a fresh StyleCustomPropertyData pointer per switch (which would miss
+           MatchedDeclarationsCache across the entire timeline subtree). Only
+           the scroller, nav rail, and scroll-to-bottom button read
+           `--composer-height`, and all three sit outside here. -->
+      <div class="w-[100cqw]">
+        <div class="ao-reset-composer-height">
+          <div style={hideContentForWarmup ? 'visibility:hidden' : undefined}>
         {#key pane.threadId}
         <TimelineVirtualizer
           bind:this={listRef}
@@ -1223,7 +1231,7 @@
               <div data-row-geometry-content>
                 <!-- Row column: see rowShellStyle for the rail clearance
                      contract shared by every row-aligned surface. -->
-                <div class={ROW_SHELL_CLASSES} style={rowShellStyle}>
+                <div class={ROW_SHELL_CLASSES} style={rowZoomShellStyle}>
                   {#if rows.rowDecorations.responseDividerIndexes.has(index)}
                     <ResponseDivider
                       final={rows.rowDecorations.responsePillIndexes.has(index)}
@@ -1292,6 +1300,8 @@
           {/snippet}
         </TimelineVirtualizer>
         {/key}
+          </div>
+        </div>
       </div>
     {/if}
   </div>
@@ -1304,8 +1314,7 @@
   <div
     aria-hidden="true"
     class="scroll-top-fade"
-    style:right={`${SCROLLBAR_SAFE_PX}px`}
-    style:--scroll-top-fade-depth={`${TOP_FADE_PX}px`}
+    style={`right:${SCROLLBAR_SAFE_PX}px;--scroll-top-fade-depth:${TOP_FADE_PX}px`}
     data-testid="message-timeline-top-fade"
   ></div>
 
@@ -1342,14 +1351,13 @@
       <div
         aria-hidden="true"
         class="pointer-events-none absolute inset-x-0"
-        style:top={`${jump.flash.top}px`}
-        style:height={`${jump.flash.height}px`}
+        style={`top:${jump.flash.top}px;height:${jump.flash.height}px`}
         data-testid="timeline-jump-flash"
       >
         <div class={`${ROW_SHELL_CLASSES} h-full`} style={rowShellStyle}>
           <div
             class="nav-jump-flash h-full w-full rounded-lg bg-accent/10"
-            style:animation-duration={`${JUMP_FLASH_DURATION_MS}ms`}
+            style={`animation-duration:${JUMP_FLASH_DURATION_MS}ms`}
           ></div>
         </div>
       </div>

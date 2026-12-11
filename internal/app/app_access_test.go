@@ -345,12 +345,12 @@ func TestViewOnlyDeviceReadsWithoutOperatingOrLosingItsOwnScreen(t *testing.T) {
 	if refusal := transport.AuthorizeSessionMethod(grant.Scopes, "UpdateSettings", transport.CallerProof{}); refusal != nil {
 		t.Fatalf("a view-only device could not reach UpdateSettings: %+v", refusal)
 	}
-	if err := app.requireSettingsTier(callFrom(grant.SessionID, false), map[string]any{"fontSize": 15}); err != nil {
-		t.Errorf("a view-only device setting its own font size: %v", err)
+	if err := app.requireSettingsTier(callFrom(grant.SessionID, false), map[string]any{"notificationsEnabled": false}); err != nil {
+		t.Errorf("a view-only device setting its own notification preference: %v", err)
 	}
 	// The user tier is still a grant it does not hold.
 	wantScopeRefusal(t, app.requireSettingsTier(callFrom(grant.SessionID, false),
-		map[string]any{"confirmDelete": false}), transport.ScopeSettingsWrite)
+		map[string]any{"backgroundGitFetch": false}), transport.ScopeSettingsWrite)
 }
 
 // TestDevicePairingStatus_WalksTheExchange pins the state machine the

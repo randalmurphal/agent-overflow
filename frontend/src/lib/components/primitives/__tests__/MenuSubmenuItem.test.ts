@@ -108,4 +108,25 @@ describe('<MenuSubmenuItem>', () => {
     // stopPropagation prevents the event from bubbling up.
     expect(onParentClose).not.toHaveBeenCalled();
   });
+
+  it.each(['h', 'ArrowLeft'])('plain l opens the submenu and %s from inside closes it and restores trigger focus', async (closeKey) => {
+    render(Harness);
+    await flushMicrotasks();
+
+    const trigger = submenuTrigger();
+    trigger.focus();
+    await fireEvent.keyDown(trigger, { key: 'l' });
+    await flushMicrotasks();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    const nested = Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
+      .find((el) => el.textContent?.trim() === 'Nested-One');
+    expect(nested).toBeTruthy();
+    nested!.focus();
+    await fireEvent.keyDown(nested!, { key: closeKey });
+    await flushMicrotasks();
+
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+  });
 });

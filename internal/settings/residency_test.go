@@ -75,9 +75,9 @@ func TestUpdateRoutesEachTierToItsOwnStorage(t *testing.T) {
 	svc, store := tieredService(t)
 
 	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{
-		"retention":     map[string]any{"days": 7}, // host
-		"confirmDelete": false,                     // user
-		"fontSize":      17,                        // device
+		"retention":            map[string]any{"days": 7}, // host
+		"backgroundGitFetch":   false,                     // user
+		"notificationsEnabled": false,                     // device
 	}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -86,49 +86,49 @@ func TestUpdateRoutesEachTierToItsOwnStorage(t *testing.T) {
 	if _, ok := file["retention"]; !ok {
 		t.Fatalf("settings.json is missing the host key: %v", slices.Sorted(maps.Keys(file)))
 	}
-	for _, key := range []string{"confirmDelete", "fontSize"} {
+	for _, key := range []string{"backgroundGitFetch", "notificationsEnabled"} {
 		if _, ok := file[key]; ok {
 			t.Errorf("settings.json still holds the %s key", key)
 		}
 	}
-	if got := store.scopes[UserScope]["confirmDelete"]; got != "false" {
-		t.Errorf("%s[confirmDelete] = %q, want false", UserScope, got)
+	if got := store.scopes[UserScope]["backgroundGitFetch"]; got != "false" {
+		t.Errorf("%s[backgroundGitFetch] = %q, want false", UserScope, got)
 	}
-	if got := store.scopes["client:phone"]["fontSize"]; got != "17" {
-		t.Errorf("client:phone[fontSize] = %q, want 17", got)
+	if got := store.scopes["client:phone"]["notificationsEnabled"]; got != "false" {
+		t.Errorf("client:phone[notificationsEnabled] = %q, want false", got)
 	}
-	if _, leaked := store.scopes[testBackendBucket]["fontSize"]; leaked {
-		t.Error("the phone's font size landed in the backend's own bucket")
+	if _, leaked := store.scopes[testBackendBucket]["notificationsEnabled"]; leaked {
+		t.Error("the phone's notificationsEnabled landed in the backend's own bucket")
 	}
 }
 
-// The device tier is resolved per caller. Two screens, one backend, two font
-// sizes: and one shared answer for everything else.
+// The device tier is resolved per caller. Two screens, one backend, two
+// notification modes: and one shared answer for everything else.
 func TestDeviceTierResolvesPerCaller(t *testing.T) {
 	svc, _ := tieredService(t)
 
-	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{"fontSize": 17}); err != nil {
+	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{"notifyQuietWhen": NotifyQuietNever}); err != nil {
 		t.Fatalf("phone Update: %v", err)
 	}
-	if _, err := svc.For("client:desk", DeviceDesktop).Update(map[string]any{"fontSize": 20, "confirmDelete": false}); err != nil {
+	if _, err := svc.For("client:desk", DeviceDesktop).Update(map[string]any{"notifyQuietWhen": NotifyQuietWhenThreadVisible, "backgroundGitFetch": false}); err != nil {
 		t.Fatalf("desk Update: %v", err)
 	}
 
-	if got := svc.For("client:phone", DeviceDesktop).Get().FontSize; got != 17 {
-		t.Errorf("phone FontSize = %d, want 17", got)
+	if got := svc.For("client:phone", DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietNever {
+		t.Errorf("phone NotifyQuietWhen = %q, want %q", got, NotifyQuietNever)
 	}
-	if got := svc.For("client:desk", DeviceDesktop).Get().FontSize; got != 20 {
-		t.Errorf("desk FontSize = %d, want 20", got)
+	if got := svc.For("client:desk", DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietWhenThreadVisible {
+		t.Errorf("desk NotifyQuietWhen = %q, want %q", got, NotifyQuietWhenThreadVisible)
 	}
 	// A caller with no device of its own reads the default, because it has no
 	// screen whose preference it could be asking for.
-	if got := svc.Get().FontSize; got != DefaultSettings.FontSize {
-		t.Errorf("bucket-less FontSize = %d, want the default %d", got, DefaultSettings.FontSize)
+	if got := svc.Get().NotifyQuietWhen; got != DefaultSettings.NotifyQuietWhen {
+		t.Errorf("bucket-less NotifyQuietWhen = %q, want the default %q", got, DefaultSettings.NotifyQuietWhen)
 	}
 	// The user tier is shared: one write, both callers see it.
 	for _, bucket := range []string{"client:phone", "client:desk"} {
-		if svc.For(bucket, DeviceDesktop).Get().ConfirmDelete {
-			t.Errorf("%s still sees confirmDelete on", bucket)
+		if svc.For(bucket, DeviceDesktop).Get().BackgroundGitFetch {
+			t.Errorf("%s still sees backgroundGitFetch on", bucket)
 		}
 	}
 }
@@ -143,8 +143,8 @@ func TestValidatorsRunForEveryDestination(t *testing.T) {
 		scope string
 		key   string
 	}{
-		{"device", map[string]any{"fontSize": 99}, "client:phone", "fontSize"},
-		{"user", map[string]any{"defaultThreadEnvMode": "remote"}, UserScope, "defaultThreadEnvMode"},
+		{"device", map[string]any{"notifyQuietWhen": "bogus"}, "client:phone", "notifyQuietWhen"},
+		{"user", map[string]any{"commitMessageStyle": "bogus"}, UserScope, "commitMessageStyle"},
 		{"host", map[string]any{"retention": map[string]any{"days": -1}}, "", "retention"},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -171,35 +171,35 @@ func TestSeedingMovesFileValuesIntoTheirScopes(t *testing.T) {
 	dir := t.TempDir()
 	writeSettingsFile(t, dir, `{
 		"retention": {"days": 7},
-		"confirmDelete": false,
-		"fontSize": 17,
-		"paneDensity": "spacious"
+		"backgroundGitFetch": false,
+		"notificationsEnabled": false,
+		"notifyQuietWhen": "never"
 	}`)
 
 	svc := NewService(dir)
 	store := newFakeTierStore()
 	svc.AttachTierStore(store, testBackendBucket)
 
-	if got := store.scopes[UserScope]["confirmDelete"]; got != "false" {
-		t.Errorf("%s[confirmDelete] = %q, want false", UserScope, got)
+	if got := store.scopes[UserScope]["backgroundGitFetch"]; got != "false" {
+		t.Errorf("%s[backgroundGitFetch] = %q, want false", UserScope, got)
 	}
-	if got := store.scopes[testBackendBucket]["fontSize"]; got != "17" {
-		t.Errorf("%s[fontSize] = %q, want 17", testBackendBucket, got)
+	if got := store.scopes[testBackendBucket]["notificationsEnabled"]; got != "false" {
+		t.Errorf("%s[notificationsEnabled] = %q, want false", testBackendBucket, got)
 	}
 	if _, seeded := store.scopes[UserScope]["retention"]; seeded {
 		t.Error("a host key was seeded into the user scope")
 	}
 	// The values are live through the ordinary read paths.
-	if got := svc.Get().ConfirmDelete; got {
+	if got := svc.Get().BackgroundGitFetch; got {
 		t.Error("the seeded user value is not visible through Get")
 	}
-	if got := svc.For(testBackendBucket, DeviceDesktop).Get().PaneDensity; got != "spacious" {
-		t.Errorf("seeded PaneDensity = %q, want spacious", got)
+	if got := svc.For(testBackendBucket, DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietNever {
+		t.Errorf("seeded NotifyQuietWhen = %q, want %q", got, NotifyQuietNever)
 	}
 	// A device that never paired starts from the defaults, not from this
 	// machine's screen.
-	if got := svc.For("client:phone", DeviceDesktop).Get().FontSize; got != DefaultSettings.FontSize {
-		t.Errorf("a fresh device's FontSize = %d, want the default %d", got, DefaultSettings.FontSize)
+	if got := svc.For("client:phone", DeviceDesktop).Get().NotificationsEnabled; got != DefaultSettings.NotificationsEnabled {
+		t.Errorf("a fresh device's NotificationsEnabled = %v, want the default %v", got, DefaultSettings.NotificationsEnabled)
 	}
 }
 
@@ -208,24 +208,24 @@ func TestSeedingMovesFileValuesIntoTheirScopes(t *testing.T) {
 // has since chosen: which is also what makes a second boot a no-op.
 func TestSeedingNeverOverwritesAnExistingRow(t *testing.T) {
 	dir := t.TempDir()
-	writeSettingsFile(t, dir, `{"confirmDelete": false, "fontSize": 17}`)
+	writeSettingsFile(t, dir, `{"backgroundGitFetch": false, "notifyQuietWhen": "never"}`)
 
 	store := newFakeTierStore()
-	if err := store.SetUIState(UserScope, map[string]string{"confirmDelete": "true"}); err != nil {
+	if err := store.SetUIState(UserScope, map[string]string{"backgroundGitFetch": "true"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetUIState(testBackendBucket, map[string]string{"fontSize": "20"}); err != nil {
+	if err := store.SetUIState(testBackendBucket, map[string]string{"notifyQuietWhen": `"threadVisible"`}); err != nil {
 		t.Fatal(err)
 	}
 
 	svc := NewService(dir)
 	svc.AttachTierStore(store, testBackendBucket)
 
-	if got := store.scopes[UserScope]["confirmDelete"]; got != "true" {
-		t.Errorf("%s[confirmDelete] = %q, want the existing true", UserScope, got)
+	if got := store.scopes[UserScope]["backgroundGitFetch"]; got != "true" {
+		t.Errorf("%s[backgroundGitFetch] = %q, want the existing true", UserScope, got)
 	}
-	if got := store.scopes[testBackendBucket]["fontSize"]; got != "20" {
-		t.Errorf("%s[fontSize] = %q, want the existing 20", testBackendBucket, got)
+	if got := store.scopes[testBackendBucket]["notifyQuietWhen"]; got != `"threadVisible"` {
+		t.Errorf("%s[notifyQuietWhen] = %q, want the existing \"threadVisible\"", testBackendBucket, got)
 	}
 }
 
@@ -233,12 +233,12 @@ func TestSeedingNeverOverwritesAnExistingRow(t *testing.T) {
 // and a row holding the default would pin a key the user never touched.
 func TestSeedingSkipsValuesThatOnlyRestateADefault(t *testing.T) {
 	dir := t.TempDir()
-	writeSettingsFile(t, dir, fmt.Sprintf(`{"fontSize": %d}`, DefaultSettings.FontSize))
+	writeSettingsFile(t, dir, fmt.Sprintf(`{"notifyQuietWhen": %q}`, DefaultSettings.NotifyQuietWhen))
 
 	store := newFakeTierStore()
 	NewService(dir).AttachTierStore(store, testBackendBucket)
 
-	if _, seeded := store.scopes[testBackendBucket]["fontSize"]; seeded {
+	if _, seeded := store.scopes[testBackendBucket]["notifyQuietWhen"]; seeded {
 		t.Errorf("a default-valued key was seeded: %v", store.scopes[testBackendBucket])
 	}
 }
@@ -248,25 +248,25 @@ func TestSeedingSkipsValuesThatOnlyRestateADefault(t *testing.T) {
 // there, so a stale copy can never outrank the row.
 func TestMovedKeysLeaveTheFileOnTheNextHostWrite(t *testing.T) {
 	dir := t.TempDir()
-	writeSettingsFile(t, dir, `{"fontSize": 17, "confirmDelete": false}`)
+	writeSettingsFile(t, dir, `{"notifyQuietWhen": "never", "backgroundGitFetch": false}`)
 
 	svc := NewService(dir)
 	store := newFakeTierStore()
 	svc.AttachTierStore(store, testBackendBucket)
 
 	// Change the row out from under the stale file value.
-	if _, err := svc.For(testBackendBucket, DeviceDesktop).Update(map[string]any{"fontSize": 20}); err != nil {
+	if _, err := svc.For(testBackendBucket, DeviceDesktop).Update(map[string]any{"notifyQuietWhen": NotifyQuietWhenThreadVisible}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	if got := svc.For(testBackendBucket, DeviceDesktop).Get().FontSize; got != 20 {
-		t.Fatalf("FontSize = %d, want the row's 20 rather than the file's 17", got)
+	if got := svc.For(testBackendBucket, DeviceDesktop).Get().NotifyQuietWhen; got != NotifyQuietWhenThreadVisible {
+		t.Fatalf("NotifyQuietWhen = %q, want the row's %q rather than the file's never", got, NotifyQuietWhenThreadVisible)
 	}
 
 	if _, err := svc.Update(map[string]any{"retention": map[string]any{"days": 7}}); err != nil {
 		t.Fatalf("host Update: %v", err)
 	}
 	file := fileObject(t, svc)
-	for _, key := range []string{"fontSize", "confirmDelete"} {
+	for _, key := range []string{"notifyQuietWhen", "backgroundGitFetch"} {
 		if _, ok := file[key]; ok {
 			t.Errorf("settings.json still holds the moved key %s", key)
 		}
@@ -288,7 +288,7 @@ func TestADeviceOnlyWriteLeavesTheFileAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{"fontSize": 17}); err != nil {
+	if _, err := svc.For("client:phone", DeviceDesktop).Update(map[string]any{"notificationsEnabled": false}); err != nil {
 		t.Fatalf("device Update: %v", err)
 	}
 	after, err := os.Stat(svc.Path())
@@ -304,10 +304,12 @@ func TestADeviceOnlyWriteLeavesTheFileAlone(t *testing.T) {
 // machine's own screen, rather than being dropped.
 func TestABucketLessDeviceWriteLandsOnTheBackendScreen(t *testing.T) {
 	svc, store := tieredService(t)
-	svc.AddRecentWorkspace("/repo/one")
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false}); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
 
-	if got := store.scopes[testBackendBucket]["recentWorkspaces"]; got != `["/repo/one"]` {
-		t.Errorf("%s[recentWorkspaces] = %q", testBackendBucket, got)
+	if got := store.scopes[testBackendBucket]["notificationsEnabled"]; got != "false" {
+		t.Errorf("%s[notificationsEnabled] = %q", testBackendBucket, got)
 	}
 }
 
@@ -397,36 +399,21 @@ func TestNotificationPreferencesDefaultOnExceptTheHiddenThreadOptIn(t *testing.T
 	}
 }
 
-// The recent list is per caller on both sides, so a screen sees the
-// workspaces IT opened.
-func TestRecentWorkspacesArePerCaller(t *testing.T) {
-	svc, _ := tieredService(t)
-	svc.For("client:phone", DeviceDesktop).AddRecentWorkspace("/repo/phone")
-	svc.For("client:desk", DeviceDesktop).AddRecentWorkspace("/repo/desk")
-
-	if got := svc.For("client:phone", DeviceDesktop).Get().RecentWorkspaces; !slices.Equal(got, []string{"/repo/phone"}) {
-		t.Errorf("phone RecentWorkspaces = %v", got)
-	}
-	if got := svc.For("client:desk", DeviceDesktop).Get().RecentWorkspaces; !slices.Equal(got, []string{"/repo/desk"}) {
-		t.Errorf("desk RecentWorkspaces = %v", got)
-	}
-}
-
 // A store-less Service is the pre-phase-4 one: main.go and main_desktop.go
 // build one before the database exists, and every tier stays in the file.
 func TestAStoreLessServiceKeepsEveryTierInTheFile(t *testing.T) {
 	svc := NewService(t.TempDir())
-	if _, err := svc.Update(map[string]any{"fontSize": 17, "confirmDelete": false}); err != nil {
+	if _, err := svc.Update(map[string]any{"notificationsEnabled": false, "backgroundGitFetch": false}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 	file := fileObject(t, svc)
-	for _, key := range []string{"fontSize", "confirmDelete"} {
+	for _, key := range []string{"notificationsEnabled", "backgroundGitFetch"} {
 		if _, ok := file[key]; !ok {
 			t.Errorf("settings.json is missing %s", key)
 		}
 	}
-	if got := svc.Get().FontSize; got != 17 {
-		t.Errorf("FontSize = %d, want 17", got)
+	if got := svc.Get().NotificationsEnabled; got {
+		t.Errorf("NotificationsEnabled = %v, want false", got)
 	}
 }
 
@@ -434,17 +421,17 @@ func TestAStoreLessServiceKeepsEveryTierInTheFile(t *testing.T) {
 func TestAnUnreadableRowDoesNotCostTheWholeBucket(t *testing.T) {
 	svc, store := tieredService(t)
 	if err := store.SetUIState("client:phone", map[string]string{
-		"fontSize":    `"not a number"`,
-		"paneDensity": `"spacious"`,
+		"notificationsEnabled": `"not a bool"`,
+		"notifyQuietWhen":      `"never"`,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	got := svc.For("client:phone", DeviceDesktop).Get()
-	if got.PaneDensity != "spacious" {
-		t.Errorf("PaneDensity = %q, want spacious", got.PaneDensity)
+	if got.NotifyQuietWhen != NotifyQuietNever {
+		t.Errorf("NotifyQuietWhen = %q, want %q", got.NotifyQuietWhen, NotifyQuietNever)
 	}
-	if got.FontSize != DefaultSettings.FontSize {
-		t.Errorf("FontSize = %d, want the default %d", got.FontSize, DefaultSettings.FontSize)
+	if got.NotificationsEnabled != DefaultSettings.NotificationsEnabled {
+		t.Errorf("NotificationsEnabled = %v, want the default %v", got.NotificationsEnabled, DefaultSettings.NotificationsEnabled)
 	}
 }
 
@@ -453,8 +440,8 @@ func TestAnUnreadableRowDoesNotCostTheWholeBucket(t *testing.T) {
 func TestAnUnreadableBucketFallsBackToDefaults(t *testing.T) {
 	svc, store := tieredService(t)
 	store.readErr = fmt.Errorf("ui_state is unavailable")
-	if got := svc.For("client:phone", DeviceDesktop).Get().FontSize; got != DefaultSettings.FontSize {
-		t.Errorf("FontSize = %d, want the default %d", got, DefaultSettings.FontSize)
+	if got := svc.For("client:phone", DeviceDesktop).Get().NotifyQuietWhen; got != DefaultSettings.NotifyQuietWhen {
+		t.Errorf("NotifyQuietWhen = %q, want the default %q", got, DefaultSettings.NotifyQuietWhen)
 	}
 }
 
@@ -469,24 +456,24 @@ func writeSettingsFile(t *testing.T, dir, body string) {
 // not leave the cached user tier standing.
 func TestInvalidateTierCacheRereadsTheUserTier(t *testing.T) {
 	svc, store := tieredService(t)
-	if _, err := svc.Update(map[string]any{"confirmDelete": false}); err != nil {
+	if _, err := svc.Update(map[string]any{"backgroundGitFetch": false}); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 
 	// A wipe the service never heard about.
-	delete(store.scopes[UserScope], "confirmDelete")
-	if svc.Get().ConfirmDelete {
+	delete(store.scopes[UserScope], "backgroundGitFetch")
+	if svc.Get().BackgroundGitFetch {
 		t.Fatal("the cache was not holding the user value to begin with")
 	}
 	svc.InvalidateTierCache()
-	if !svc.Get().ConfirmDelete {
+	if !svc.Get().BackgroundGitFetch {
 		t.Fatal("the user tier did not reload after its row was dropped")
 	}
 }
 
-// sortModeLeftTheDevice is a retiered-keys table for a move of
-// projectSortMode from the device tier to the user tier, where it lives.
-var sortModeLeftTheDevice = map[string]Tier{"projectSortMode": TierDevice}
+// commitStyleLeftTheDevice is a synthetic retiered-keys table for a move of
+// commitMessageStyle from the device tier to the user tier, where it lives.
+var commitStyleLeftTheDevice = map[string]Tier{"commitMessageStyle": TierDevice}
 
 // A key that CHANGED tier is a key whose value is sitting in the wrong home.
 // Without the promotion the read below answers the default, which the user
@@ -494,21 +481,21 @@ var sortModeLeftTheDevice = map[string]Tier{"projectSortMode": TierDevice}
 func TestARetieredKeyIsPromotedOutOfTheScreenThatWroteIt(t *testing.T) {
 	svc, store := tieredService(t)
 	const screen = "client:the-screen-that-wrote-it"
-	if err := store.SetUIState(screen, map[string]string{"projectSortMode": `"manual"`}); err != nil {
+	if err := store.SetUIState(screen, map[string]string{"commitMessageStyle": `"repo"`}); err != nil {
 		t.Fatalf("seed the old device row: %v", err)
 	}
 
-	svc.promoteKeys(screen, sortModeLeftTheDevice)
+	svc.promoteKeys(screen, commitStyleLeftTheDevice)
 	got := svc.For(screen, DeviceDesktop).Get()
-	if got.ProjectSortMode != "manual" {
-		t.Fatalf("ProjectSortMode = %q, want the value the screen still held", got.ProjectSortMode)
+	if got.CommitMessageStyle != "repo" {
+		t.Fatalf("CommitMessageStyle = %q, want the value the screen still held", got.CommitMessageStyle)
 	}
-	if value := store.scopes[UserScope]["projectSortMode"]; value != `"manual"` {
+	if value := store.scopes[UserScope]["commitMessageStyle"]; value != `"repo"` {
 		t.Fatalf("user scope row = %q, want the promoted value", value)
 	}
 	// The old row is left where it is: applyRows filters by tier, so it is
 	// inert, and deleting it would lose the value on a downgrade.
-	if value := store.scopes[screen]["projectSortMode"]; value != `"manual"` {
+	if value := store.scopes[screen]["commitMessageStyle"]; value != `"repo"` {
 		t.Fatalf("old device row = %q, want it left alone", value)
 	}
 }
@@ -518,19 +505,19 @@ func TestARetieredKeyIsPromotedOutOfTheScreenThatWroteIt(t *testing.T) {
 func TestPromotingARetieredKeyNeverOverwritesItsNewHome(t *testing.T) {
 	svc, store := tieredService(t)
 	const screen = "client:stale-screen"
-	if err := store.SetUIState(screen, map[string]string{"projectSortMode": `"manual"`}); err != nil {
+	if err := store.SetUIState(screen, map[string]string{"commitMessageStyle": `"repo"`}); err != nil {
 		t.Fatalf("seed the old device row: %v", err)
 	}
-	if err := store.SetUIState(UserScope, map[string]string{"projectSortMode": `"createdAt"`}); err != nil {
+	if err := store.SetUIState(UserScope, map[string]string{"commitMessageStyle": `"custom"`}); err != nil {
 		t.Fatalf("seed the user row: %v", err)
 	}
 
-	svc.promoteKeys(screen, sortModeLeftTheDevice)
+	svc.promoteKeys(screen, commitStyleLeftTheDevice)
 	got := svc.For(screen, DeviceDesktop).Get()
-	if got.ProjectSortMode != "createdAt" {
-		t.Fatalf("ProjectSortMode = %q, want the value already in its new home", got.ProjectSortMode)
+	if got.CommitMessageStyle != "custom" {
+		t.Fatalf("CommitMessageStyle = %q, want the value already in its new home", got.CommitMessageStyle)
 	}
-	if value := store.scopes[UserScope]["projectSortMode"]; value != `"createdAt"` {
+	if value := store.scopes[UserScope]["commitMessageStyle"]; value != `"custom"` {
 		t.Fatalf("user scope row = %q, want it untouched", value)
 	}
 }
@@ -541,16 +528,16 @@ func TestPromotingARetieredKeyNeverOverwritesItsNewHome(t *testing.T) {
 func TestAPromotedKeyReachesEveryOtherScreen(t *testing.T) {
 	svc, store := tieredService(t)
 	const first = "client:first-screen"
-	if err := store.SetUIState(first, map[string]string{"projectSortMode": `"manual"`}); err != nil {
+	if err := store.SetUIState(first, map[string]string{"commitMessageStyle": `"repo"`}); err != nil {
 		t.Fatalf("seed the old device row: %v", err)
 	}
-	svc.promoteKeys(first, sortModeLeftTheDevice)
-	if got := svc.For(first, DeviceDesktop).Get(); got.ProjectSortMode != "manual" {
-		t.Fatalf("first screen read %q", got.ProjectSortMode)
+	svc.promoteKeys(first, commitStyleLeftTheDevice)
+	if got := svc.For(first, DeviceDesktop).Get(); got.CommitMessageStyle != "repo" {
+		t.Fatalf("first screen read %q", got.CommitMessageStyle)
 	}
 
-	if got := svc.For("device:a-phone", DevicePhone).Get(); got.ProjectSortMode != "manual" {
-		t.Fatalf("second screen read %q, want the promoted value", got.ProjectSortMode)
+	if got := svc.For("device:a-phone", DevicePhone).Get(); got.CommitMessageStyle != "repo" {
+		t.Fatalf("second screen read %q, want the promoted value", got.CommitMessageStyle)
 	}
 }
 
@@ -560,12 +547,12 @@ func TestAnUnreadableBucketPromotesNothing(t *testing.T) {
 	svc, store := tieredService(t)
 	store.readErr = fmt.Errorf("bucket unreadable")
 
-	svc.promoteKeys("client:unreadable", sortModeLeftTheDevice)
+	svc.promoteKeys("client:unreadable", commitStyleLeftTheDevice)
 	got := svc.For("client:unreadable", DeviceDesktop).Get()
-	if got.ProjectSortMode != DefaultSettings.ProjectSortMode {
-		t.Fatalf("ProjectSortMode = %q, want the default", got.ProjectSortMode)
+	if got.CommitMessageStyle != DefaultSettings.CommitMessageStyle {
+		t.Fatalf("CommitMessageStyle = %q, want the default", got.CommitMessageStyle)
 	}
-	if _, ok := store.scopes[UserScope]["projectSortMode"]; ok {
+	if _, ok := store.scopes[UserScope]["commitMessageStyle"]; ok {
 		t.Fatal("an unreadable bucket wrote a user row anyway")
 	}
 }
@@ -601,12 +588,12 @@ func TestTheUserTierIsReadWithNoSettingsFile(t *testing.T) {
 	if _, err := os.Stat(svc.Path()); !os.IsNotExist(err) {
 		t.Fatalf("fixture wrote a settings file: %v", err)
 	}
-	if err := store.SetUIState(UserScope, map[string]string{"confirmDelete": `false`}); err != nil {
+	if err := store.SetUIState(UserScope, map[string]string{"backgroundGitFetch": `false`}); err != nil {
 		t.Fatalf("seed the user row: %v", err)
 	}
 
-	if got := svc.Get(); got.ConfirmDelete {
-		t.Fatal("ConfirmDelete = true; the user tier was ignored because the file is absent")
+	if got := svc.Get(); got.BackgroundGitFetch {
+		t.Fatal("BackgroundGitFetch = true; the user tier was ignored because the file is absent")
 	}
 }
 
@@ -617,11 +604,11 @@ func TestTheUserTierSurvivesACorruptSettingsFile(t *testing.T) {
 	if err := os.WriteFile(svc.Path(), []byte("{not json"), 0o600); err != nil {
 		t.Fatalf("write a corrupt settings file: %v", err)
 	}
-	if err := store.SetUIState(UserScope, map[string]string{"confirmDelete": `false`}); err != nil {
+	if err := store.SetUIState(UserScope, map[string]string{"backgroundGitFetch": `false`}); err != nil {
 		t.Fatalf("seed the user row: %v", err)
 	}
 
-	if got := svc.Get(); got.ConfirmDelete {
-		t.Fatal("ConfirmDelete = true; the user tier was dropped with the corrupt file")
+	if got := svc.Get(); got.BackgroundGitFetch {
+		t.Fatal("BackgroundGitFetch = true; the user tier was dropped with the corrupt file")
 	}
 }

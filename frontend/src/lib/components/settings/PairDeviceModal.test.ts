@@ -1,3 +1,4 @@
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
@@ -12,7 +13,7 @@ const INVITE = {
   expiresAtMs: Date.now() + 300_000,
 };
 const LEGACY_HELLO = {
-  backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: 1,
+  backendId: 'mac', backendName: 'Mac', capabilities: [], protocolVersion: PROTOCOL_VERSION,
   serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
 };
 
@@ -266,7 +267,7 @@ afterEach(() => { __setTransportHelloForTest(null); });
 
 function enableNetworkChoice(): void {
   __setTransportHelloForTest({
-    backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: 1,
+    backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: PROTOCOL_VERSION,
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
 }
@@ -344,7 +345,7 @@ it('keeps the modal where it was when turning the network on fails', async () =>
 
 it('opens discovery pairing for another computer while preserving QR pairing for phones', async () => {
   __setTransportHelloForTest({
-    backendId: 'mac', backendName: 'Studio Mac', capabilities: ['pairing.networks.v1', 'pairing.nearby.v1'], protocolVersion: 1,
+    backendId: 'mac', backendName: 'Studio Mac', capabilities: ['pairing.networks.v1', 'pairing.nearby.v1'], protocolVersion: PROTOCOL_VERSION,
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true }));

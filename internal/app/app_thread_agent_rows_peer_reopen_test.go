@@ -111,26 +111,3 @@ func TestARemoteSendToARestedWorkerIsOneRow(t *testing.T) {
 		t.Fatalf("past = %+v, %v; want the spawn kept there", past, err)
 	}
 }
-
-// A computer that predates the forwarded Agents calls never says its thread
-// is at rest, so a run there never ends here: its rows read as they did
-// before runs were kept, by their requests' state, and a send of the
-// spawner's to its worker there is still one row with the spawn's.
-func TestAnOlderComputersWorkerIsOneRowAsBefore(t *testing.T) {
-	t.Parallel()
-	pair := newAgentPeerPair(t, serveOlderAgentsPeer)
-	send := pair.sendThere(t, pair.child, "and one more thing")
-	if row := pair.request(t, send.Token); row.RunBase == nil || *row.RunBase != (store.RunFigures{}) {
-		t.Fatalf("the send there %+v; want a run from nothing, as nothing was reported", row)
-	}
-	listing := pair.listRowsUntil(t, func(rows ThreadAgentRows) bool {
-		parent, _ := agentRowByToken(rows.Rows, pair.spawn.Token)
-		return parent.NestedUnavailable != ""
-	})
-	if len(listing.Rows) != 1 || listing.Rows[0].Token != pair.spawn.Token || !listing.Rows[0].open() {
-		t.Fatalf("rows %+v; want the spawn's row alone, open, for the worker", listing.Rows)
-	}
-	if spawn := pair.request(t, pair.spawn.Token); !spawn.RunOpen() {
-		t.Fatalf("the spawn %+v; want its run open, never ended by an answer", spawn)
-	}
-}

@@ -9,13 +9,20 @@ import { refreshBrowserCompanionStates } from './browserCompanion.svelte';
 // Refresh computer-owned snapshots on reconnect and first attachment. Each
 // read is pinned; one offline or ungranted computer cannot block the others.
 import { refreshSidebarProjections } from './eventsThreadRows';
-import { refreshTimelineSurfaces } from './timelineSurfaces';
 import type { BackendKey } from '../transport/backendKey';
 import { HOME_BACKEND } from '../transport/backendKey';
 import { isFrontendOnly } from '../transport/runMode';
 import { attachedBackends } from '../transport/backends';
 import { hasScope } from '../transport/scopes';
-import { getTransportHelloFor, getTransportStatusFor, onBackendHelloChange, onBackendStatusChange } from './transportStatus.svelte';
+import {
+  getProtocolMismatchFor,
+  getTransportHelloFor,
+  getTransportStatusFor,
+  onBackendHelloChange,
+  onBackendProtocolMismatchChange,
+  onBackendStatusChange,
+} from './transportStatus.svelte';
+import { loadClientPreferences } from './frontendPreferences.svelte';
 import { loadSettings, getSettings, mirrorFrontendPreferences } from './settings.svelte';
 import { preloadProviderModelsForSettings } from './providerModels.svelte';
 import { loadProviderAccounts, hydrateProviderLogins } from './providerAccounts.svelte';
@@ -42,7 +49,11 @@ export function installComputerHydration(): () => void {
       pending.clear();
       let refreshRows = false;
       for (const backend of targets) {
-        if (getTransportStatusFor(backend).status !== 'connected' || !getTransportHelloFor(backend)) continue;
+        if (
+          getTransportStatusFor(backend).status !== 'connected'
+          || !getTransportHelloFor(backend)
+          || getProtocolMismatchFor(backend) !== null
+        ) continue;
         refreshRows = true;
         hydrate(backend);
       }
@@ -52,10 +63,6 @@ export function installComputerHydration(): () => void {
   function hydrate(backend: BackendKey): void {
     mirrorFrontendPreferences(backend);
     resyncDraftsForBackend(backend);
-    // The scoped timelines this computer owns (agent panes, agent cards),
-    // as the panes below: a changed hello can change the activity-run rule
-    // their windows were read under (activityRunRule.ts).
-    if (hasScope('threads:read', backend)) refreshTimelineSurfaces({ backend });
     for (const pane of iterPanes()) {
       const threadId = pane.threadId;
       if (!threadId || threadBackend(threadId) !== backend || !hasScope('threads:read', backend)) continue;
@@ -66,6 +73,7 @@ export function installComputerHydration(): () => void {
         }
       }));
     }
+    if (backend === HOME_BACKEND) void loadClientPreferences();
     if (backend === HOME_BACKEND && hasScope('settings:read', backend)) void resyncKeybindings();
     // The browser's state channel has no replay: what changed while away is
     // read again.
@@ -113,8 +121,9 @@ export function installComputerHydration(): () => void {
   // independently authoritative. An initial hello can also arrive after open.
   const cancelStatus = onBackendStatusChange((backend, status) => { if (status.status === 'connected') schedule(backend); });
   const cancelHello = onBackendHelloChange((backend, hello) => { if (hello) schedule(backend); });
+  const cancelMismatch = onBackendProtocolMismatchChange((backend, mismatch) => { if (mismatch === null) schedule(backend); });
   // A frontend-only boot can open its local catalog before mounting the app.
   // Include computers that already completed their handshake in that interval.
   for (const entry of attachedBackends()) if (!entry.home) schedule(entry.id);
-  return () => { stopped = true; pending.clear(); cancelStatus(); cancelHello(); };
+  return () => { stopped = true; pending.clear(); cancelStatus(); cancelHello(); cancelMismatch(); };
 }

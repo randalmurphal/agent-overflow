@@ -42,6 +42,7 @@
   import { backendById, attachedBackendCount } from '../../transport/backends';
   import { isNativeShell } from '../../native/platform';
   import { openComputerConnectionDetails, openSettingsOverlay } from '../../stores/settingsOverlay.svelte';
+  import { handleExternalURL } from '../../stores/externalLinks';
   import { computerConnectionDetailsAvailable } from '../../stores/computerConnectionDetails';
   import { attachedBackendEntry, backendDisplayName } from '../../stores/attachedBackends.svelte';
   let { backend }: { backend: BackendKey } = $props();
@@ -57,6 +58,7 @@
   import { formatTimeWithDate, relativeTime } from '../../utils/format';
   import {
     backendUnreachableSettled,
+    getProtocolMismatchFor,
     getTransportStatus,
     getTransportStatusFor,
     redialAfterSignIn,
@@ -78,6 +80,7 @@
   // the previous instance's residue, says so in every hello. It outranks
   // the bundle notice: it is about the data this backend serves now.
   import { dismissBootFailureNotice, getBootFailureNotice } from '../../stores/bootFailureNotice.svelte';
+  import type { ProtocolMismatchBanner } from '../../stores/protocolMismatchBanner';
   import { isBackendResyncing, onBackendRecovery } from '../../stores/transportRecovery';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
   import { installTapHold } from '../../utils/tapHold';
@@ -125,6 +128,28 @@
 
   let bundleNotice = $derived(getBundleNotice());
   let bootFailure = $derived(getBootFailureNotice(backend));
+  let rawProtocolMismatch = $derived(getProtocolMismatchFor(backend));
+  let bannerResolver = $state.raw<((b: BackendKey) => ProtocolMismatchBanner | null) | null>(null);
+  $effect(() => {
+    if (rawProtocolMismatch === null || bannerResolver !== null) return;
+    let cancelled = false;
+    void import('../../stores/protocolMismatchBanner').then((mod) => {
+      if (!cancelled) bannerResolver = mod.getProtocolMismatchBannerFor;
+    });
+    return () => { cancelled = true; };
+  });
+  let protocolMismatch = $derived.by((): ProtocolMismatchBanner | null => {
+    if (rawProtocolMismatch === null) return null;
+    if (bannerResolver !== null) return bannerResolver(backend);
+    return {
+      kind: rawProtocolMismatch.compatibility === 'peer-outdated' ? 'peer-outdated' : 'self-outdated',
+      message: rawProtocolMismatch.compatibility === 'peer-outdated'
+        ? 'This computer runs an older incompatible version of Agent Overflow.'
+        : 'This computer runs a newer incompatible version of Agent Overflow.',
+      unsavedDrafts: false,
+      action: null,
+    };
+  });
   let connectedNotice = $derived(bootFailure || bundleNotice);
   // Only a connection that replaced one this page used has anything to
   // resync. A first connection's recovery is its boot, which the startup
@@ -148,6 +173,7 @@
   let reason = $derived(transportBannerReason({
     paired: backend !== HOME_BACKEND,
     status: snapshot.status,
+    protocolMismatch: protocolMismatch !== null,
     checking: snapshot.checkingConnection === true,
     resyncing,
     unreachableSettled: backendUnreachableSettled(backend),
@@ -158,6 +184,7 @@
   let visible = $derived(reason !== null);
   let checking = $derived(reason === 'checking');
   let syncing = $derived(reason === 'syncing');
+  let showingMismatch = $derived(reason === 'protocol-mismatch' && protocolMismatch !== null);
   let showingBootFailure = $derived(reason === 'notice' && bootFailure !== '');
   // Every action button on the strip, spelled once.
   const STRIP_BUTTON =
@@ -170,6 +197,28 @@
   function handleUpdateApp(): void {
     installApkUpdate();
     openSettingsOverlay('updates');
+  }
+
+  function handleMismatchAction(): void {
+    const action = protocolMismatch?.action;
+    if (!action) return;
+    switch (action.kind) {
+      case 'reload':
+        location.reload();
+        return;
+      case 'update-peer':
+        openSettingsOverlay('updates', backend);
+        return;
+      case 'open-browser':
+        void handleExternalURL(action.url);
+        return;
+      case 'update-app':
+        handleUpdateApp();
+        return;
+      case 'check-local-update':
+        openSettingsOverlay('updates');
+        return;
+    }
   }
 
   // A page that mounted while the transport was TERMINAL loaded nothing.
@@ -222,6 +271,9 @@
   });
 
   let bannerClasses = $derived.by(() => {
+    if (showingMismatch) {
+      return 'bg-warning/15 border-warning/30 text-warning';
+    }
     if (showingBootFailure) {
       return 'bg-error/15 border-error/30 text-error';
     }
@@ -275,6 +327,7 @@
   });
 
   let message = $derived.by(() => {
+    if (showingMismatch && protocolMismatch) return protocolMismatch.message;
     if (checking) return 'Checking connection…';
     if (syncing) return 'Syncing…';
     if (snapshot.status === 'connected') return connectedNotice;
@@ -414,8 +467,8 @@
   <div
     role="alert"
     aria-live="polite"
-    data-testid="transport-status-banner"
-    data-status={snapshot.status}
+    data-testid={showingMismatch ? 'protocol-mismatch-banner' : 'transport-status-banner'}
+    data-status={showingMismatch ? 'protocol-mismatch' : snapshot.status}
     class="border-b {bannerClasses} px-4 py-1.5 flex items-center gap-2 text-xs compact:flex-wrap"
   >
     <!-- Wraps as far as it needs to: on a phone there is no hover to
@@ -423,7 +476,18 @@
          unreadable (the two-line clamp still cut the bundle notice on a
          real phone, 2026-09-04). A backend's hostname can be one
          unbreakable token, hence the wrap anywhere. -->
-    <p class="flex-1 min-w-0 [overflow-wrap:anywhere] compact:basis-auto">{computerName && (snapshot.status !== 'connected' || checking || syncing || showingBootFailure) ? `${computerName}: ` : ''}{signInError || message}</p>
+    <p class="flex-1 min-w-0 [overflow-wrap:anywhere] compact:basis-auto">{computerName && !showingMismatch && (snapshot.status !== 'connected' || checking || syncing || showingBootFailure) ? `${computerName}: ` : ''}{signInError || message}</p>
+    {#if showingMismatch && protocolMismatch?.action}
+      <button
+        type="button"
+        onclick={handleMismatchAction}
+        data-testid="protocol-mismatch-action"
+        data-action={protocolMismatch.action.kind}
+        class={STRIP_BUTTON}
+      >
+        {protocolMismatch.action.label}
+      </button>
+    {/if}
     {#if signInOffered}
       <button
         type="button"

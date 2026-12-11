@@ -55,7 +55,7 @@ func WithRetryRemedy(then string) Option {
 }
 
 // WithLifetime is the owner's lifetime. When it ends, a rotation in flight
-// stops at once unless a legacy exchange has been sent (Client.rotationWait).
+// stops at once because its proposed successor is already saved (Client.rotationWait).
 // A client without one finishes every rotation, bounded by the HTTP timeout.
 func WithLifetime(lifetime context.Context) Option {
 	return func(o *options) { o.lifetime = lifetime }

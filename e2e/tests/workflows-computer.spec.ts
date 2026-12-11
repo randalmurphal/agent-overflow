@@ -180,12 +180,12 @@ test('a crash of the run’s computer reconciles with the dispatch instead of se
   }
 });
 
-test('a paired computer too old to run elements parks the run naming it, with nothing sent', async () => {
+test('a paired computer on an older protocol parks the run naming it, with nothing sent', async () => {
   test.setTimeout(120_000);
   let home: HarnessApp | undefined;
   let older: HarnessApp | undefined;
   try {
-    [home, older] = await startTogether(launchHarness(), launchHarness({ env: { AO_HARNESS_OLDER_COMPUTER: '1' } }));
+    [home, older] = await startTogether(launchHarness(), launchHarness({ env: { AO_HARNESS_PROTOCOL_VERSION: '1' } }));
     const olderId = await pairOwnDevice(home, older, 'Old box');
     const source = await verifiedProject(home, 'older-source', [{ name: 'remote-flow', yaml: placedWorkflow(olderId) }], SENDER_PROFILE);
     const item = await start(home, source.projectId, 'remote-flow');

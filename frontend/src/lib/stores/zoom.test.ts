@@ -9,8 +9,6 @@ import {
   installSectionZoomWheel,
   linkSidebarZoomToPanes,
   installZoomKeybindings,
-  screenToSectionPx,
-  sectionZoomStyle,
   setSectionZoom,
   syncSectionZoomFromAppStorage,
 } from './zoom';
@@ -301,17 +299,9 @@ describe('section zoom', () => {
     expect(getSectionZoom('main')).toBe(1);
   });
 
-  it('converts pointer travel to the zoomed section px for divider drags', () => {
-    expect(screenToSectionPx(100, 1)).toBe(100);
-    expect(screenToSectionPx(100, 1.25)).toBe(80);
-    expect(screenToSectionPx(-60, 0.5)).toBe(-120);
-  });
-
   it('persists each section and adopts the hydrated values', () => {
     setSectionZoom('main', 1.5);
     expect(appStorageGet('zoom:main')).toBe('1.5');
-    expect(sectionZoomStyle('main')).toBe('zoom: 1.5');
-    expect(sectionZoomStyle('sidebar')).toBeUndefined();
 
     appStorageSet('zoom:sidebar', '0.7');
     appStorageSet('zoom:main', 'garbage');

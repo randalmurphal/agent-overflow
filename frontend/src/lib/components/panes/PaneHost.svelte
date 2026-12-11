@@ -23,7 +23,6 @@
     getPane,
   } from '../../stores/panes.svelte';
   import { getMinPaneWidth } from '../../stores/paneDensity.svelte';
-  import { sectionZoomStyle } from '../../stores/zoom';
   import {
     demotePane,
     getPaneLayoutItems,
@@ -576,8 +575,11 @@
   // context, so a layer inside a pane (the message rail's z-30) orders
   // only within that pane and never paints over the promoted one.
   function sectionStyle(item: PaneLayoutItem): string {
-    if (shownPromotedId !== item.paneId) return paneSectionStyle(item);
-    return `position:absolute;top:0;bottom:0;left:${promotion.lockedLeft}px;width:100%;z-index:30`;
+    const base = shownPromotedId === item.paneId
+      ? `position:absolute;top:0;bottom:0;left:${promotion.lockedLeft}px;width:100%;z-index:30`
+      : paneSectionStyle(item);
+    const clip = promotion.clipFor(item.paneId);
+    return clip ? `${base};clip-path:${clip}` : base;
   }
 
 </script>
@@ -592,7 +594,6 @@
   class="compact-screen compact-screen-thread relative flex flex-1 min-w-0 min-h-0"
   data-testid="pane-strip"
   data-zoom-section="main"
-  style={sectionZoomStyle('main')}
   ondragover={drag.onHostDragOver}
   ondrop={drag.onHostDrop}
   ondragleave={drag.onHostDragLeave}
@@ -644,7 +645,6 @@
       {#if !companion && !isSurfaceKind(item.kind) && !pane}
         <section
           style={sectionStyle(item)}
-          style:clip-path={promotion.clipFor(item.paneId)}
           class="isolate flex min-h-0 min-w-0 shrink-0 items-center justify-center bg-surface-0 text-sm text-error"
           data-pane-id={item.paneId}
           data-pane-kind={item.kind}
@@ -668,7 +668,6 @@
         <section
           use:measurePane={{ paneId: item.paneId, onPresenceChange: handlePanePresenceChange, promoted }}
           style={sectionStyle(item)}
-          style:clip-path={promotion.clipFor(item.paneId)}
           class={[
             'isolate flex min-h-0 min-w-0 shrink-0 flex-col overflow-hidden border-r border-border-subtle/70 focus:outline-none',
             item.kind === 'take-control' || paired ? 'take-control-pair-top' : '',
@@ -790,16 +789,14 @@
       {#if lit}
         <div
           class="pointer-events-none absolute top-0 bottom-0 z-40 from-accent/25 to-accent/0 {lit.seam === 'left' ? 'bg-linear-to-r' : 'bg-linear-to-l'}"
-          style:left={`${lit.left}px`}
-          style:width={`${lit.width}px`}
+          style={`left:${lit.left}px;width:${lit.width}px`}
           data-testid="pane-drop-half"
           data-seam-side={lit.seam}
         ></div>
       {/if}
       <div
         class="pointer-events-none absolute top-0 bottom-0 z-40 rounded-full bg-accent"
-        style:left={`${drag.dropIndicator.seamLeft}px`}
-        style:width={`${PANE_DROP_SEAM_PX}px`}
+        style={`left:${drag.dropIndicator.seamLeft}px;width:${PANE_DROP_SEAM_PX}px`}
         data-testid="pane-drop-seam"
         data-drop-kind={drag.dropTarget.kind}
         data-insert-index={drag.dropTarget.insertIndex}

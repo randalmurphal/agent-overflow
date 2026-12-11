@@ -1,6 +1,7 @@
 // Compact activity rail: both controls, a wide animation, elapsed time and
 // tokens fit one fixed-height row; the usage popover retains cost.
 import { test, expect } from './fixtures.js';
+import { setClientPreferences } from './client-preferences-helpers.js';
 import {
   RESULT_LINE, advance, asyncAgentAckLine, backgroundTasksChangedLine,
   claudeUsageResult, emit, seedAgentThread, startMock, taskNotificationLine,
@@ -8,7 +9,7 @@ import {
 } from './agent-visibility-helpers.js';
 
 test('todos and background controls fit beside a wide spinner and tokens', async ({ harness, page }) => {
-  await harness.rpc('UpdateSettings', { spinnerAnimationsEnabled: true, spinnerCompactionAnimation: 'nyan-cat' });
+  await setClientPreferences(harness, { spinnerAnimationsEnabled: true, spinnerCompactionAnimation: 'nyan-cat' });
   const tasks = Array.from({ length: 4 }, (_, i) => ({ task_id: `task-${i}`, task_type: 'local_agent', description: `Research source ${i}` }));
   await harness.rpc('HarnessSetScenario', { scenario: {
     version: 1, name: 'compact-rail', provider: 'claude', afterTurns: 'silent',

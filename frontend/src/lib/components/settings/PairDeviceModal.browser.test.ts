@@ -1,5 +1,6 @@
 // The network controls and QR must fit a phone-width settings dialog using
 // the real CSS; happy-dom cannot detect clipped or overflowing controls.
+import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { afterEach, expect, it } from 'vitest';
 import { page } from 'vitest/browser';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
@@ -13,7 +14,7 @@ afterEach(() => __setTransportHelloForTest(null));
 it.each([360, 1280])('keeps the network choice and QR inside a %ipx viewport', async (width) => {
   await page.viewport(width, 800);
   __setTransportHelloForTest({
-    backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: 1,
+    backendId: 'mac', backendName: 'Mac', capabilities: ['pairing.networks.v1'], protocolVersion: PROTOCOL_VERSION,
     serverTimeMs: 0, clockSkewMs: 0, bundleId: '', bundleVersion: '', minShellBuild: 0, shellBuild: 0,
   });
   setBindingMock('GetNetworkSettings', async () => ({ bindAll: true, tailnet: { running: true, dnsName: 'mac.ts.net' } }));

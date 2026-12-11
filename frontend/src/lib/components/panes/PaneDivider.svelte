@@ -10,7 +10,6 @@
     minAnchorPaneLayoutWidths,
   } from '../../stores/paneLayout.svelte';
   import { getPane } from '../../stores/panes.svelte';
-  import { getSectionZoom, screenToSectionPx } from '../../stores/zoom';
   import { MAX_PANE_WIDTH_PX } from '../../utils/paneWidths';
   import { edgeAutoScrollVelocity, type HorizontalEdges } from './edgeAutoScroll';
 
@@ -50,7 +49,6 @@
   // — diffing would feed that clamp back into the delta and compound
   // the shrink every frame.
   let autoScrolledPx = 0;
-  let dragZoom = 1;
   let hostRect: HorizontalEdges = { left: 0, right: 0, width: 0 };
   let startWidths: Map<string, number> = new Map();
   let overflowPx = 0;
@@ -73,8 +71,7 @@
   }
 
   function applyLive(): void {
-    // Pointer travel is in screen px; pane widths and scrollLeft are in the zoomed strip's px.
-    const delta = screenToSectionPx(lastClientX - startClientX, dragZoom) + autoScrolledPx;
+    const delta = lastClientX - startClientX + autoScrolledPx;
     if (delta === lastAppliedDelta) return;
     lastAppliedDelta = delta;
     applyPaneBoundaryDrag({
@@ -119,7 +116,6 @@
     startClientX = event.clientX;
     lastClientX = event.clientX;
     autoScrolledPx = 0;
-    dragZoom = getSectionZoom('main');
     prevGestureTravelPx = gestureTravelPx;
     gestureTravelPx = 0;
     overflowPx = host ? Math.max(0, host.scrollWidth - host.clientWidth) : 0;

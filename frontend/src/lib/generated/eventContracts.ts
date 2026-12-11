@@ -985,6 +985,7 @@ export interface ThreadDownload {
 export interface ThreadErrorNoticeEvent {
   threadId: string;
   itemId: string;
+  errorAt?: number;
 }
 
 export interface ThreadModeChangedEvent {

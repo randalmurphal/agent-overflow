@@ -14,9 +14,9 @@ const STORAGE_KEY = 'agent-overflow:usage:period';
 
 describe('usage period store', () => {
   beforeEach(() => {
-    // setUsagePeriod writes through to Go settings; default the RPC to
+    // setUsagePeriod mirrors through to Go device settings; default the RPC to
     // a no-op so tests that aren't about persistence stay quiet.
-    setBindingMock('UpdateSettings', async () => null);
+    setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
   });
 
   it('defaults to month when nothing is persisted', () => {
@@ -42,19 +42,21 @@ describe('usage period store', () => {
     }
   });
 
-  it('setUsagePeriod writes through to Go settings (localStorage is not durable)', async () => {
-    // The webview origin changes every launch (ephemeral transport
-    // port), so localStorage alone silently resets the period; the Go
-    // settings patch is the durable copy. A device preference reaches the
-    // computer once its settings answer names the key.
-    setBindingMock('GetSettings', async () => ({ usagePeriod: 'month' }));
-    const updateMock = setBindingMock('UpdateSettings', async () => null);
+  it('setUsagePeriod persists to home SetClientPreferences once hydrated (localStorage is not durable)', async () => {
+    // The webview origin can move when the transport port changes, so
+    // localStorage alone is not durable; SetClientPreferences persists the
+    // UI preferences blob to the home backend after initial hydration.
+    setBindingMock('GetSettings', async () => ({}));
+    setBindingMock('GetClientPreferences', async () => '');
+    const saveMock = setBindingMock('SetClientPreferences', async () => {});
+    const syncMock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
     setUsagePeriod('day');
-    expect(updateMock).not.toHaveBeenCalled();
+    expect(saveMock).not.toHaveBeenCalled();
     await loadSettings();
-    expect(updateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ usagePeriod: 'day' }),
-    );
+    await vi.waitFor(() => expect(saveMock).toHaveBeenCalled());
+    const payload = JSON.parse(String(saveMock.mock.calls.at(-1)![0]));
+    expect(payload.usagePeriod).toBe('day');
+    expect(syncMock).not.toHaveBeenCalled();
     expect(getUsagePeriod()).toBe('day');
   });
 
@@ -81,9 +83,9 @@ describe('usage period store', () => {
       // Go instead of clobbering the user's choice.
       setUsagePeriod('week');
 
-      const updateMock = setBindingMock('UpdateSettings', async () => null);
+      const syncMock = setBindingMock('SyncDeviceSettings', async () => ({ skipped: [] }));
       syncUsagePeriodFromSettings();
-      expect(updateMock).not.toHaveBeenCalled();
+      expect(syncMock).not.toHaveBeenCalled();
       expect(getUsagePeriod()).toBe('week');
     });
   });

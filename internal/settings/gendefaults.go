@@ -76,36 +76,29 @@ func FrontendDefaultsSource() string {
 	b.WriteString("// the wire, and mergeSettingsWithDefaults fills them back in from here.\n")
 	b.WriteString("// Fields the TS Settings type leaves optional and the frontend deliberately\n")
 	b.WriteString("// leaves undefined are on the generator's deny-list, not missing by accident.\n\n")
-	b.WriteString("import type { Settings } from '../types/settings';\n\n")
-	b.WriteString("export const SETTINGS_DEFAULTS = ")
+	b.WriteString("import type { BackendSettings } from '../types/settings';\n\n")
+	b.WriteString("export const BACKEND_SETTINGS_DEFAULTS = ")
 	// A computer's starting roster is its own, read through the app's
 	// AgentRosterSeeds, and the settings answer of every release with a
 	// roster names it, so the frontend holds no copy of the seeds.
 	shipped := DefaultSettings
 	shipped.AgentProfiles, shipped.AgentNotes = nil, nil
 	b.WriteString(emitStruct(reflect.ValueOf(shipped), "", frontendDefaultsDenied))
-	b.WriteString(" satisfies Settings;\n")
-	b.WriteString("\n// Frontend-owned preferences. Backend persistence remains a migration/notification mirror.\n")
-	b.WriteString("export const FRONTEND_SETTINGS_KEYS = [\n")
-	var keys []string
+	b.WriteString(" satisfies BackendSettings;\n")
+	b.WriteString("\n// Backend-consumed device-tier keys (notifications and sound cues) mirrored\n")
+	b.WriteString("// to each connection's device-scoped backend bucket via SyncDeviceSettings.\n")
+	b.WriteString("export const DEVICE_SETTINGS_KEYS = [\n")
+	var deviceKeys []string
 	for key, tier := range tierByKey {
-		if tier == TierDevice || key == "confirmArchive" || key == "confirmDelete" || key == "autoPinNewThreads" || key == "projectSortMode" || key == "defaultThreadEnvMode" || key == "claudeHiddenModels" || key == "codexHiddenModels" || key == "agyHiddenModels" {
-			keys = append(keys, key)
+		if tier == TierDevice {
+			deviceKeys = append(deviceKeys, key)
 		}
 	}
-	sort.Strings(keys)
-	for _, key := range keys {
+	sort.Strings(deviceKeys)
+	for _, key := range deviceKeys {
 		b.WriteString("  " + strconv.Quote(key) + ",\n")
 	}
-	b.WriteString("] as const satisfies readonly (keyof Settings)[];\n")
-	b.WriteString("\n// Keys mirrored to each connection's device-scoped backend bucket.\n")
-	b.WriteString("export const FRONTEND_DEVICE_SETTINGS_KEYS = [\n")
-	for _, key := range keys {
-		if tierByKey[key] == TierDevice {
-			b.WriteString("  " + strconv.Quote(key) + ",\n")
-		}
-	}
-	b.WriteString("] as const satisfies readonly (keyof Settings)[];\n")
+	b.WriteString("] as const satisfies readonly (keyof BackendSettings)[];\n")
 	b.WriteString("\n// Keys a settings answer leaves out while empty (`omitempty`). Every other key is in\n")
 	b.WriteString("// every answer of this build, so an answer without one is from a release without it.\n")
 	b.WriteString("export const SETTINGS_KEYS_OMITTED_WHEN_EMPTY = [\n")
@@ -252,20 +245,17 @@ func tsString(s string) string {
 	return string(b)
 }
 
-// Export the existing validator tables so offline preferences obey the same
-// rules as their server mirror. New options change in one place.
+// Export the backend validator tables so frontend validation matches Go's
+// rules for backend-owned keys. Purely frontend UI preferences live in
+// frontend/src/lib/utils/clientPreferencesSchema.ts instead.
 func emitFrontendConstraints(b *strings.Builder) {
 	options := map[string]map[string]struct{}{
-		"timestampFormat": allowedTimestampFormats, "sansFont": allowedFonts,
-		"monoFont": allowedFonts, "defaultThreadEnvMode": allowedThreadEnvModes,
-		"paneDensity": allowedPaneDensities, "activityRunLiveDefault": allowedActivityRunLiveDefaults,
-		"notifyQuietWhen": allowedNotifyQuietWhen, "projectSortMode": allowedProjectSortModes,
-		"usagePeriod":               allowedUsagePeriods,
+		"notifyQuietWhen":           allowedNotifyQuietWhen,
 		"accountAutoSwitchStrategy": allowedAccountAutoSwitchStrategies,
 		"claudeOwnMemoryOff":        allowedOwnMemoryOff,
 		"codexOwnMemoryOff":         allowedOwnMemoryOff,
 	}
-	b.WriteString("\nexport const FRONTEND_SETTING_OPTIONS: Partial<Record<keyof Settings, readonly string[]>> = {\n")
+	b.WriteString("\nexport const BACKEND_SETTING_OPTIONS: Partial<Record<keyof BackendSettings, readonly string[]>> = {\n")
 	keys := make([]string, 0, len(options))
 	for key := range options {
 		keys = append(keys, key)
@@ -286,14 +276,12 @@ func emitFrontendConstraints(b *strings.Builder) {
 	// list could enumerate. The regular-expression source is Go's
 	// (settings.NotifyCuePatternSource), so the frontend validates against
 	// the same rule the backend enforces rather than a hand-kept copy.
-	b.WriteString("\nexport const FRONTEND_SETTING_PATTERNS: Partial<Record<keyof Settings, string>> = {\n")
+	b.WriteString("\nexport const BACKEND_SETTING_PATTERNS: Partial<Record<keyof BackendSettings, string>> = {\n")
 	for _, key := range notifyCueKeys {
 		fmt.Fprintf(b, "  %s: %s,\n", strconv.Quote(key), tsString(NotifyCuePatternSource))
 	}
 	b.WriteString("};\n")
-	b.WriteString("\nexport const FRONTEND_SETTING_RANGES: Partial<Record<keyof Settings, readonly [number, number]>> = {\n")
-	fmt.Fprintf(b, "  fontSize: [%d, %d],\n", MinFontSize, MaxFontSize)
-	fmt.Fprintf(b, "  activityRunWindowRows: [%d, %d],\n", MinActivityRunWindowRows, MaxActivityRunWindowRows)
+	b.WriteString("\nexport const BACKEND_SETTING_RANGES: Partial<Record<keyof BackendSettings, readonly [number, number]>> = {\n")
 	fmt.Fprintf(b, "  claudeMaxCommandTimeoutHours: [%d, %d],\n",
 		MinClaudeMaxCommandTimeoutHours, MaxClaudeMaxCommandTimeoutHours)
 	fmt.Fprintf(b, "  accountAutoSwitchThreshold: [%d, %d],\n",

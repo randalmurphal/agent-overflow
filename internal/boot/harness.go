@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -105,6 +106,10 @@ func runHarness(flags cliFlags) {
 	if err != nil {
 		fatalf("harness: %v", err)
 	}
+	harnessProtocolVersion, err := parseHarnessProtocolVersion(diagenv.HarnessProtocolVersion, diagenv.Value(diagenv.HarnessProtocolVersion))
+	if err != nil {
+		fatalf("harness: %v", err)
+	}
 	paths, err := prepareHarness(flags)
 	if err != nil {
 		fatalf("harness: %v", err)
@@ -160,6 +165,7 @@ func runHarness(flags cliFlags) {
 		AllowDevServerAssets:   true,
 		HarnessTiming:          timing,
 		HarnessOlderComputer:   isolation.OlderComputer,
+		HarnessProtocolVersion: harnessProtocolVersion,
 	})
 	log.Printf("transport: harness mode (data dir %s)", paths.DataDir)
 
@@ -245,6 +251,18 @@ func runHarness(flags cliFlags) {
 // harnessHoldPoll is how often a held harness boot looks for its release
 // file.
 const harnessHoldPoll = 50 * time.Millisecond
+
+func parseHarnessProtocolVersion(name, raw string) (int, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return 0, fmt.Errorf("%s must be a positive integer, got %q", name, raw)
+	}
+	return v, nil
+}
 
 // holdHarnessStartup reports the harness.hold_startup boot phase through
 // begin until the release file exists (diagenv.HarnessHoldStartup) or ctx
@@ -453,7 +471,7 @@ var resultlessAtV0019 = []string{"ArchiveThread", "DeleteThread"}
 
 // settingsAfterV0019 are the non-omitempty Settings keys v0.0.19's Settings does not have.
 var settingsAfterV0019 = []string{
-	"accountAutoSwitchWeeklyThreshold", "activityRunLiveDefault", "agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
+	"accountAutoSwitchWeeklyThreshold", "agentNotes", "agentProfiles", "agyBinaryPath", "agyEnabled",
 	"assistantsEnabled", "claudeOwnMemoryOff",
 	"codexOwnMemoryOff", "issueTrackersEnabled", "notifyThreadAttention", "sharedMemoryEnabled", "subThreadLevels",
 }
@@ -528,12 +546,7 @@ func isolationConfig(paths harnessPaths, opts isolationOptions) appservice.Isola
 	config.SSHHome = paths.CredentialHome
 	// Dev-server discovery; see internal/previewapp.
 	config.ScanScopePIDs = opts.ScanScopePIDs
-	config.OmitOwnerOps = opts.OlderComputer
 	config.TrackerOrigin = opts.TrackerOrigin
-	// v0.0.19 groups agent messages and notifications by the absorbed
-	// rule and never reads membersOnSight; bootTransport leaves the
-	// capability out of its hello for the same boot.
-	config.OmitRunMembersOnSight = opts.OlderComputer
 	return config
 }
 

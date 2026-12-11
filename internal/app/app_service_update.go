@@ -481,6 +481,7 @@ func (a *App) publishServiceUpdate(mutate func(status *ServiceUpdateStatus)) {
 //
 //ao:scope access:admin
 //ao:route selected
+//ao:bridge
 func (a *App) GetServiceUpdateStatus() (ServiceUpdateStatus, error) {
 	return a.serviceUpdateDriver().status(), nil
 }
@@ -501,6 +502,7 @@ func (d supervisedServiceUpdates) status() ServiceUpdateStatus {
 //
 //ao:scope access:admin
 //ao:route selected
+//ao:bridge
 func (a *App) ListServiceReleases() ([]ReleaseSummary, error) {
 	releases, err := a.serviceUpdateDriver().releases(a.lifeCtx())
 	if err != nil {
@@ -536,6 +538,7 @@ func (d supervisedServiceUpdates) releases(ctx context.Context) ([]ReleaseSummar
 //
 //ao:scope access:admin
 //ao:route selected
+//ao:bridge
 func (a *App) CheckServiceUpdate(ctx context.Context) (ServiceUpdateStatus, error) {
 	if a.shuttingDown.Load() {
 		return ServiceUpdateStatus{}, ErrShuttingDown
@@ -587,6 +590,7 @@ func (d supervisedServiceUpdates) check(ctx context.Context) error {
 //ao:stepup
 //ao:route selected
 //ao:remote
+//ao:bridge
 func (a *App) RequestServiceUpdate(ctx context.Context, tag string) error {
 	if err := a.requireStepUp(ctx, "installing a different version of this backend"); err != nil {
 		return err
@@ -665,6 +669,7 @@ func (d supervisedServiceUpdates) request(tag string) error {
 //
 //ao:scope access:admin
 //ao:route selected
+//ao:bridge
 func (a *App) CancelServiceUpdate() error {
 	return a.serviceUpdateDriver().cancel()
 }
