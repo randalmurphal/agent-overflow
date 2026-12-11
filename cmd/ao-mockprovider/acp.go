@@ -277,8 +277,10 @@ func (a *acpAdapter) handleRequest(id json.RawMessage, method string, params jso
 	}
 }
 
-// hookFolderSession reports whether a session/new opens in a folder that
-// holds agy hooks.
+// hookFolderSession reports whether a session/new opens in one of the
+// app's hook folders, <configDir>/agy-hooks/process-* with its hooks.json
+// (agy.CreateHookFolder). A workspace that holds hooks of its own opens a
+// thread's session.
 func hookFolderSession(params json.RawMessage) bool {
 	var req struct {
 		CWD string `json:"cwd"`
@@ -286,7 +288,11 @@ func hookFolderSession(params json.RawMessage) bool {
 	if json.Unmarshal(params, &req) != nil || req.CWD == "" {
 		return false
 	}
-	_, err := os.Stat(filepath.Join(req.CWD, ".agents", "hooks.json"))
+	dir := filepath.Clean(req.CWD)
+	if filepath.Base(filepath.Dir(dir)) != "agy-hooks" || !strings.HasPrefix(filepath.Base(dir), "process-") {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, ".agents", "hooks.json"))
 	return err == nil
 }
 

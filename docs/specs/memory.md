@@ -373,34 +373,51 @@ An assistant's assigned projects' folders are additional directories too
 agy has neither event. Its `PreInvocation` hook runs before every model
 call (`agent-overflow __agy-memory-context <configDir>`, registered on
 every agy process AO starts;
-[agy](../references/agy-wire.md#memory)), and each run delivers the
-plan's parts as the prompt's run of the other providers' hook does:
-every part whole the first time, then only what changed, nothing when
-nothing did, from the same records. One run sends every part with
+[agy](../references/agy-wire.md#memory)). One run sends every part with
 something to send, each as a system message of its own, and every
 message carries the delivery's time. The hook finds the thread from an
 index the app writes when agy opens the thread's session; any other
 conversation gets nothing.
 
-agy keeps each delivered message in the conversation's history, so a
-run checks the history before it trusts the records, and sends:
+agy keeps each delivered message in the conversation's history, and
+only the history says what the model received. So the hook keeps, per
+session, what the history has confirmed of each part (its baseline),
+not the other providers' records. A run stages what it sends; the next
+run confirms a message only when the history holds it, with the
+delivery's time, at the place agy gave it, and only then makes it the
+part's baseline. A part is in one of these states:
 
-- every part whole when the session has no state from an earlier run,
-  when its history cannot be read, or when the history holds a
-  compaction checkpoint since the last run, whose summary only
-  paraphrases what came before it;
-- a part whole when the history does not hold the last run's message
-  for it, as when the call it was for never happened.
+| State of the part | What the next run sends |
+|---|---|
+| Never sent | The part whole, or a pointer when the whole is over 40,000 bytes. |
+| Received whole | Nothing when unchanged; the changes when they fit, else the whole; a pointer when the whole is over 40,000 bytes. |
+| Received as a pointer | The part whole once it fits; nothing while its text is unchanged; a new pointer when it changed. |
+| Sent, not yet confirmed | Confirmed, the part takes the sent state above; not confirmed, it keeps the state it had, and the run works it out again. |
+| Left the plan, removal sent, not yet confirmed | Confirmed, the part is forgotten; not confirmed, the removal is sent again. |
+
+A part the plan no longer has is named as gone in a message of its own.
+A compaction checkpoint since the last run, a history position before
+the last run's, or a history the run cannot read drops every present
+part's baseline, so each goes whole; a part that left the plan keeps
+its baseline, so its removal is still sent. A run that dies or cannot
+save its state leaves the last saved state, so the next run sends the
+same delivery again.
 
 **Size on agy.** The model sees about the first 48,900 bytes of one
-message. A part, or its delivery of changes, over 40,000 bytes is sent
-as a pointer instead: its heading, its size, and the file or folder to
-read before acting. A part over 10,000 bytes still opens with the size
-notice the other providers need.
+message. A part over 40,000 bytes is sent as a pointer instead: its
+heading, its size, and a file in the thread's records that holds the
+whole part, written before the run prints. The user part's pointer
+keeps the write rules. A part over 10,000 bytes still opens with the
+size notice the other providers need.
 
-A run that fails adds nothing and agy shows nothing: no row, no frame.
-Its records are not written, so the next call delivers what it would
-have.
+A run that fails adds nothing and agy shows nothing: no row, no frame,
+and nothing is confirmed, so the next call delivers what it would have.
+The thread is not told when the plan is gone after the session opened,
+the index cannot be read, or the hook cannot start or times out; these
+are silent. A process whose hook folder cannot be made or registered
+runs without the memory hook, and each thread with memory that starts
+a session on it gets the warning row; a `read-only` process does not
+start without its gate.
 
 **Migration limit.** An agy conversation opened before memory moved to
 the hook keeps the copy of the memory its system prompt carried then,

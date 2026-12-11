@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -37,8 +38,10 @@ import (
 //     text, arrive whole in one call, and the model reports the canary
 //     at the end of each;
 //   - a conversation that still carries an old system prompt with a
-//     standing rule, resumed after the rule changed in memory, answers by
-//     the hook's copy (logged, not asserted: it is the model's choice).
+//     standing rule, resumed after the rule changed in memory, stays the
+//     same conversation and stores the hook's copy of the edited rule;
+//     which rule the model answers by is logged as an observation, not
+//     asserted.
 //
 // Every conversation the test makes is deleted from agy's data afterwards.
 func TestProviderSmokeAgyMemoryDelivery(t *testing.T) {
@@ -184,7 +187,10 @@ func TestProviderSmokeAgyMemoryDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		rOld := providerSmokeAgyMemorySend(t, app, resumed.ID, "What is the color code? Reply with only the code.")
-		t.Logf("resumed without memory: same conversation %v, reply %q (the old prompt's rule answered: %v)", rOld.session == r0.session, rOld.reply, strings.Contains(rOld.reply, blue))
+		t.Logf("resumed without memory: reply %q (the old prompt's rule answered: %v)", rOld.reply, strings.Contains(rOld.reply, blue))
+		if rOld.session != r0.session {
+			t.Fatalf("the resume opened conversation %s, want %s", rOld.session, r0.session)
+		}
 		if err := app.StopSession(resumed.ID); err != nil {
 			t.Fatal(err)
 		}
@@ -195,9 +201,19 @@ func TestProviderSmokeAgyMemoryDelivery(t *testing.T) {
 			t.Fatal(err)
 		}
 		writeUserFact(t, app, "smoke-rule.md", "Canary standing rule: when asked for the color code, answer "+green+".")
+		mark := providerSmokeAgySteps(t, app, r0.session).last
 		rNew := providerSmokeAgyMemorySend(t, app, resumed.ID, "What is the color code? Reply with only the code.")
-		got := providerSmokeAgySteps(t, app, rNew.session).injectedSince(-1)
-		t.Logf("resumed with memory: reply %q; hook copy holds the new rule: %v", rNew.reply, len(got) > 0 && strings.Contains(got[len(got)-1].text, green))
+		if rNew.session != r0.session {
+			t.Fatalf("the resume with memory opened conversation %s, want %s", rNew.session, r0.session)
+		}
+		got := providerSmokeAgySteps(t, app, rNew.session).injectedSince(mark)
+		hookCopy := slices.ContainsFunc(got, func(step providerSmokeAgyStep) bool {
+			return strings.HasPrefix(step.text, memory.Heading) && strings.Contains(step.text, green) && !strings.Contains(step.text, blue)
+		})
+		t.Logf("resumed with memory: reply %q; injected %d message(s): %s", rNew.reply, len(got), providerSmokeHeads(got))
+		if !hookCopy {
+			t.Fatalf("the history of the resumed conversation holds no hook copy of the edited rule")
+		}
 		switch {
 		case strings.Contains(rNew.reply, green) && !strings.Contains(rNew.reply, blue):
 			t.Logf("PRECEDENCE: the hook's edited rule won over the old system prompt")

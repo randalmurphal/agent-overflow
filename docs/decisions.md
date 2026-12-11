@@ -589,9 +589,9 @@ Mechanism in
   arrive is a non-fatal error row, not a failed turn
   ([memory](specs/memory.md#delivery)). agy has neither hook event: its
   PreInvocation hook delivers the same parts before each model call, and
-  sends a part whole again when the conversation's history holds a
-  compaction checkpoint since the last delivery or lacks that delivery,
-  never trusting the records alone; its system prompt carries no memory
+  takes a delivery as received only once the conversation's history holds
+  it; a compaction checkpoint since the last delivery sends the parts
+  whole again. Its system prompt carries no memory
   ([memory](specs/memory.md#agy)).
 - Assistants live above projects: an assistant serves projects it is
   assigned, runs in its home, keeps helpers to its own work under it
