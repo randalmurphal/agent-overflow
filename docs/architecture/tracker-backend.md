@@ -2618,7 +2618,7 @@ closes a database of its own.
 | The board, its status groups and the viewer of an evaluation | `trackerapp` |
 | The dashboards a project keeps (the setup file's `dashboards` section) and the widgets agents proposed | `trackerapp` (`dashboard_setup.go`, `dashboards.go`) |
 | A board's summary row and its number widgets' limits (the setup file's `board_tiles` section) | `trackerapp` (`board_tiles.go`) |
-| Bound methods, scopes and the older-computer surface | `app` (`app_tracker_dashboards.go`) |
+| Bound methods and scopes | `app` (`app_tracker_dashboards.go`) |
 | The answer on screen, when it is counted again, the dashboard picked, the range, Team or Mine and the drill; the summary row's answer (`row`); the person's Refresh and Read again of your logged time | `frontend/src/lib/stores/trackerDashboard.svelte.ts` |
 | When your logged time is read and which days: from evaluations, one turn per connection, the newest days again, a failure held for the person | `trackerapp/worklog_reads.go` |
 | Where logged time counts and where it is not known, what an evaluation needs of it, and the sentences of a widget that cannot count it | `trackerdash/worklogs.go` |

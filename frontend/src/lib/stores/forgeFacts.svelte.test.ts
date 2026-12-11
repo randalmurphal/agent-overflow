@@ -20,10 +20,8 @@ import {
   type ResolveForgeFactsCall,
 } from './forgeFacts.svelte';
 import { attachPR, applyPRUpdatedEvent } from './prReviewStore.svelte';
-import { __setBackendStatusForTest } from './transportStatus.svelte';
-import { HOME_BACKEND } from '../transport/backendKey';
 import { __addFactScanForTest, type FactScan } from '../utils/forgeReferenceExtension';
-import { getBindingMock, setBindingMock } from '../../test/mocks/bindings-app';
+import { setBindingMock } from '../../test/mocks/bindings-app';
 import { prKey, type PRRef } from '../utils/prReference';
 import type { PRDetail, ReviewComment, ReviewThread } from '../types/models';
 import { labelIndex, labelIndexCounters, linesFactKey, type ForgeFact } from '../utils/forgeFacts';
@@ -907,49 +905,6 @@ describe('a key a reader is asked for that no body named', () => {
     await settle();
     expect(calls).toHaveLength(0);
     expect(__forgeFactsKeysForTest()).toEqual([]);
-  });
-});
-
-describe('a computer without ResolveForgeFacts', () => {
-  // The binding answers null there (stores/bindings.ts): the raw method
-  // answering null stands in for that answer through the real binding.
-  async function learnOnce(): Promise<void> {
-    noteForgeFactsWorkspace(KEY, WS);
-    noteForgeFactsWorkspace(OTHER, WS);
-    setBindingMock('ResolveForgeFacts', async () => null);
-    observePRFacts(KEY, REF, snapshot('#1 and ~bug', [comment('c1', '@ana')]));
-    expect(forgeFactReader(KEY)!.get('labels:group/widget')).toBe('pending');
-    await settle();
-  }
-
-  it('is learned from the first answer: what it held is dropped, and nothing is marked or asked again', async () => {
-    await learnOnce();
-    const raw = getBindingMock('ResolveForgeFacts');
-    expect(raw).toHaveBeenCalledTimes(1);
-    const reader = forgeFactReader(KEY)!;
-    for (const key of ['ref:group/widget#1', 'labels:group/widget', 'user:ana']) {
-      expect(reader.get(key)).toBeUndefined();
-      expect(reader.signature(key)).toBe('');
-    }
-    const { scans, calls, requestArrays } = forgeFactsCounters.current;
-    // New bodies, edited ones and another PR on the same computer.
-    observePRFacts(KEY, REF, snapshot('#1, #2 and ~bug', [comment('c1', '@ana'), comment('c2', '%v1')]));
-    observePRFacts(OTHER, OTHER_REF, snapshot('#7 ~other'));
-    noteForgeFactsRevision(KEY, WS, { baseRef: 'main', baseSHA: 'b1', headSHA: 'h1' });
-    await settle();
-    expect(raw).toHaveBeenCalledTimes(1);
-    expect(forgeFactsCounters.current).toMatchObject({ scans, calls, requestArrays });
-    expect(forgeFactReader(KEY)!.get('ref:group/widget#2')).toBeUndefined();
-    expect(forgeFactReader(OTHER)!.get('labels:group/widget')).toBeUndefined();
-  });
-
-  it('is asked again once its connection changes', async () => {
-    await learnOnce();
-    __setBackendStatusForTest(HOME_BACKEND, { status: 'disconnected', nextAttemptAt: null });
-    __setBackendStatusForTest(HOME_BACKEND, { status: 'connected', nextAttemptAt: null });
-    observePRFacts(KEY, REF, snapshot('#1 and ~bug', [comment('c1', '@ana')]));
-    expect(getBindingMock('ResolveForgeFacts')).toHaveBeenCalledTimes(2);
-    expect(forgeFactReader(KEY)!.get('ref:group/widget#1')).toBe('pending');
   });
 });
 

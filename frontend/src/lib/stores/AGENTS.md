@@ -67,7 +67,7 @@ exists. Use `transport/entityScopes.ts` for entity scope checks and
 Scope grants are transport facts, not store state. Import `hasScope` directly
 from `transport/scopes.ts`; do not wrap or re-export it. A passive loader checks
 the exact RPC scope before firing, except a read whose answer is what says
-a computer lacks the feature or refuses this device (the tracker
+whether this device may read the feature (the tracker
 connections): it asks whatever the grant, and that answer stands until the
 computer connects again (`trackerConnections.svelte.ts`). Mount effects may rely on scope reactivity,
 but one-shot startup work must await `pageGrantsResolved()`. A thread switch can
@@ -147,8 +147,7 @@ frame's revision is the reader's own answer (`REVISION_FACT_KEY`), never
 asked for, so a moved head lexes again only the blocks that read it. A key
 a reader is asked for that no snapshot body named (a draft, an editor
 preview, a form the scan missed) is asked for once, by the next
-microtask. Nothing asks per mount or timer, and nothing on a computer
-whose binding answered null until its connection changes. A found answer
+microtask. Nothing asks per mount or timer. A found answer
 is never asked for again by the clock; only an answer that can change on
 its own is (unavailable, or an LFS object not local, a minute after it;
 absent ten minutes after it), and the reader's refresh or reload asks the

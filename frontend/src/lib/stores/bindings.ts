@@ -139,7 +139,7 @@ export {
   GetPayloadChunk,
   GetPayloadData,
 
-  // Settings (GetSettings and UpdateSettings are below: answers as sent)
+  // Settings (GetSettings and UpdateSettings are re-exported below)
   GetClaudeTranscriptRetention,
   ClearBrowserSiteData,
   BrowserCompanionDo,

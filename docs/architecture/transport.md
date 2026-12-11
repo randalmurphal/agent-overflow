@@ -267,8 +267,8 @@ constructor. Its message, built when first read, names the computer and
 says what the page knows about the two versions (the page's own
 `PAGE_VERSION` against the computer's hello `bundleVersion`, captured when
 the refusal arrived). It gives the remedy that knowledge supports
-(`frontend/src/lib/stores/versionMismatch.ts`). What did not fit, or an
-older release's own text, is the error's `cause`. The shared error surfaces
+(`frontend/src/lib/stores/versionMismatch.ts`). What did not fit is the
+error's `cause`. The shared error surfaces
 show the refusal, or a forwarded one, whole beside the caller's headline;
 its toast stays until dismissed and is not shown twice under one headline. A computer that forwards another computer's dispatcher
 refusal answers `remote_unsupported` without the field. Its message names

@@ -195,9 +195,9 @@ export function getThemeDirectory(): string {
 
 /**
  * False when this session has no themes directory to read: the theme files
- * RPC answered `method_not_found`, so only the built-ins are selectable.
- * Says nothing about whether the selection can be PERSISTED: that is
- * {@link isAppearanceWritable}.
+ * RPC was refused by scope (`settings:read`), so only the built-ins are
+ * selectable. Says nothing about whether the selection can be PERSISTED: that
+ * is {@link isAppearanceWritable}.
  */
 export function isThemeDirectoryAvailable(): boolean {
   return readAvailable.current;

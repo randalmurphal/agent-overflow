@@ -364,7 +364,8 @@ export async function checkServiceUpdate(key: BackendKey): Promise<void> {
     if (statusReads.get(key) === request) applyServiceUpdateStatus(key, status);
     patch(key, { checkedUpToDate: (machines.get(key).status?.latestVersion ?? '') === '' });
   } catch (err) {
-    //ao:compat-expire v0.1.2 — v0.0.19..v0.0.22 supervised hosts predate on-demand CheckServiceUpdate on the update bridge.
+    // v0.0.19..v0.0.22 supervised hosts predate on-demand CheckServiceUpdate on the update bridge.
+    //ao:compat-expire v0.1.2
     if (err instanceof TransportError && err.code === 'method_not_found') {
       patch(key, { checkUnavailable: true });
       return;

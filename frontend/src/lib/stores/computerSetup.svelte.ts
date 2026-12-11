@@ -101,9 +101,9 @@ export function setupComputerName(backend: BackendKey): string {
 
 /**
  * How one copyable preference compares between the two computers: it would
- * change; it is the same; the destination's release lacks it; the source
- * withheld it (its value depends on something not copied); or this window
- * does not copy it (a newer source's key).
+ * change; it is the same; the source withheld it (its value depends on
+ * something not copied); or this window does not copy it (a newer source's
+ * key).
  */
 export type PreferenceRowStatus = 'change' | 'same' | 'withheld' | 'unknown';
 
@@ -129,8 +129,7 @@ function sameValue(a: unknown, b: unknown): boolean {
 
 /**
  * Reads the source's copyable preferences and the destination's current
- * settings and says, per preference, what a copy would change. A key the
- * destination's release lacks is a named skip, never written.
+ * settings and says, per preference, what a copy would change.
  */
 export async function previewPreferenceCopy(source: BackendKey, destination: BackendKey): Promise<PreferencePreview> {
   const exported = await withBackendTarget(source, () => ExportPortableSettings());

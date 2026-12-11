@@ -89,7 +89,7 @@ class HeldConnections {
     try {
       const list = await withBackendTarget(this.backend, () => TrackerConnections());
       if (this.dropped) return;
-      this.settle(list ?? [], 'list');
+      this.settle(list, 'list');
     } catch (err) {
       if (this.dropped) return;
       if (isScopeRefusal(err)) {

@@ -448,8 +448,7 @@ export class AgentComputer {
  * runs here, the newest of its family for a family; Unreadable, the models
  * a family profile's provider lists here that its version rule cannot read
  * and so never runs; Family, that the profile's model reads as a family by
- * its provider's version rule, which the editor reads from its window's
- * own computer to hold back a family on a computer that predates them.
+ * its provider's version rule.
  */
 export class AgentProfileCheck {
     "problem"?: string;
@@ -479,9 +478,7 @@ export class AgentProfileCheck {
 
 /**
  * AgentRosterSeeds are the profiles and notes this computer's release
- * starts with (settings.DefaultSettings), which Restore writes back. A
- * computer without the method predates model families: the editor says so
- * in place of restoring there, and holds back a family typed there.
+ * starts with (settings.DefaultSettings), which Restore writes back.
  */
 export class AgentRosterSeeds {
     "profiles": settings$0.AgentProfile[];

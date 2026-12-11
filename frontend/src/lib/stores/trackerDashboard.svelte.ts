@@ -488,10 +488,10 @@ export function createTrackerDashboard(opts: {
       try {
         const answer = await withBackendTarget(s.backend, () => TrackerDashboards(s.subscription));
         if (seq !== listSeq) return;
-        dashboards = answer?.dashboards ?? [];
-        proposals = answer?.proposals ?? [];
-        tiles = answer?.tiles ?? null;
-        ask = answer?.ask ?? '';
+        dashboards = answer.dashboards ?? [];
+        proposals = answer.proposals ?? [];
+        tiles = answer.tiles ?? null;
+        ask = answer.ask ?? '';
         dashboardsError = null;
       } catch (err) {
         if (seq !== listSeq) return;
