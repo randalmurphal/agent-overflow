@@ -1,7 +1,7 @@
 // Subagent history beyond the old wholesale cap: only a run window is sent,
 // additional members load on demand, and a cold pane retains the same history.
 import { test, expect } from './fixtures.js';
-import { RESULT_LINE, claudeScenario, emit, emitBurst, seedAgentThread, startMock,
+import { RESULT_LINE, claudeScenario, emitBurst, seedAgentThread, startMock,
   taskStartedLine, taskUpdatedLine, textLines, toolUseLine, toolResultLine } from './agent-visibility-helpers.js';
 
 const COUNT = 2100;

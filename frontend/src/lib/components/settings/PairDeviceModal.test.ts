@@ -1,5 +1,6 @@
 import { PROTOCOL_VERSION } from '../../generated/transportConstants';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
+import { flushSync } from 'svelte';
 import { render, fireEvent, waitFor } from '@testing-library/svelte';
 import { __setTransportHelloForTest } from '../../stores/transportStatus.svelte';
 import PairDeviceModal from './PairDeviceModal.svelte';
@@ -677,13 +678,13 @@ describe('<PairDeviceModal> across a hello refresh', () => {
     // Reconnect republishes hello: the modal neither reloads networks nor
     // resets the user's selected network.
     __setTransportHelloForTest({ ...HELLO, serverTimeMs: 1 });
-    await Promise.resolve();
+    flushSync();
     expect(networks).toHaveBeenCalledTimes(1);
     expect(lan.getAttribute('aria-checked')).toBe('true');
     await clickEnabledPhone(view);
     await view.findByLabelText('Pairing link');
     __setTransportHelloForTest({ ...HELLO, serverTimeMs: 2 });
-    await Promise.resolve();
+    flushSync();
     expect(networks).toHaveBeenCalledTimes(1);
     expect(view.getByLabelText('Pairing link')).toBeTruthy();
   });
