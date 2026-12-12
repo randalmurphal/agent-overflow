@@ -174,6 +174,10 @@ func checkLiveSnapshotFixture(t *testing.T, fixture string, comment []string, li
 // and reads as idle once the user has read the thread.
 func TestThreadStateOfInterruptedTurn(t *testing.T) {
 	q := newQueuedRequests(t)
+	// Unread for the reason TestThreadStateOfCrashLeftTurn gives.
+	if _, _, err := q.f.app.store.MarkThreadUnread(q.target.ID); err != nil {
+		t.Fatalf("MarkThreadUnread: %v", err)
+	}
 	tools := q.f.app.threadTools()
 	ctx := t.Context()
 	q.handle(t, "turn 0 aborted", provider.ProviderEvent{
@@ -246,6 +250,10 @@ func TestThreadStateOfCrashLeftTurn(t *testing.T) {
 // sweep records the turn as interrupted (store/turn_newest.go).
 func TestThreadStateWhenSettleWriteFails(t *testing.T) {
 	q := newQueuedRequests(t)
+	// Unread for the reason TestThreadStateOfCrashLeftTurn gives.
+	if _, _, err := q.f.app.store.MarkThreadUnread(q.target.ID); err != nil {
+		t.Fatalf("MarkThreadUnread: %v", err)
+	}
 	tools := q.f.app.threadTools()
 	ctx := t.Context()
 	execOnStore(t, q.f.dbPath, `CREATE TRIGGER refuse_turn_settle BEFORE UPDATE OF completed_at ON turns
