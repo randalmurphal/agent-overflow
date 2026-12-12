@@ -52,12 +52,12 @@ type processBound struct {
 	lastSettled    settledTurnOutcome
 	lastSettledSet bool
 
-	// postsTurns are this process's turns in posts mode, by turn index:
-	// every top-level row the router writes into one stands in it
-	// (store.PostsTurn, markPostsRow). Admission decides a turn's mode for the
-	// session that runs it, and a replacement reuses turn indexes, so the
-	// mode goes with the process.
-	postsTurns map[int]struct{}
+	// postsTurns are this process's turns in posts mode, by turn index,
+	// with each one's live state (postsTurn): every top-level row the
+	// router writes into one stands in it (store.PostsTurn, markPostsRow).
+	// Admission decides a turn's mode for the session that runs it, and a
+	// replacement reuses turn indexes, so the mode goes with the process.
+	postsTurns map[int]*postsTurn
 	// postsSession is true when the app admitted this process's session as
 	// a posts session at its registration (AdmitPostsSession): every turn
 	// it opens enters posts mode (enterPostsTurnLocked).

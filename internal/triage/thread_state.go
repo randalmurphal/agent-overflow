@@ -319,7 +319,7 @@ type threadState struct {
 	// session persisted or asked about, so parent validation and scope
 	// placement do not re-read them per event. Bounded by
 	// maxToolCallLinksPerThread; swept with the threadState and dropped
-	// by ForgetToolCallLinks when a live cut deletes rows. See
+	// by ForgetCutHistory when a live cut deletes rows. See
 	// tool_call_links.go.
 	toolCalls toolCallLinks
 

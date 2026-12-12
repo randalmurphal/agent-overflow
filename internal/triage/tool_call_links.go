@@ -20,7 +20,7 @@ import (
 // asked.
 //
 // A conversation cut deletes rows whose links may be cached;
-// ForgetToolCallLinks drops the thread's links so a later event cannot
+// ForgetCutHistory drops the thread's links so a later event cannot
 // place a row at a deleted scope's turn.
 
 // maxToolCallLinksPerThread bounds the links one thread holds. An entry
@@ -136,12 +136,13 @@ func (r *Router) lookupItemLink(threadID, itemID string) (itemLink, bool, error)
 	return itemLink{kind: row.Kind, parentID: row.ParentID, turnIndex: row.TurnIndex}, true, nil
 }
 
-// ForgetToolCallLinks drops the thread's cached links. The app calls it
-// after a conversation cut deletes rows while the session stays live
-// (Codex thread/revert): a deleted scope's
-// cached turn would otherwise place a late event in a turn index the next
-// turn reuses.
-func (r *Router) ForgetToolCallLinks(threadID string) {
+// ForgetCutHistory drops what the router holds about the turns a
+// conversation cut deleted, fromTurn on, while the session stays live
+// (Codex thread/revert). The next turn reuses fromTurn's index, so it must
+// not inherit them: the thread's cached links, whose deleted scope's turn
+// would place a late event there, and the posts turns, whose Stop or
+// reminder would decide the new turn's check.
+func (r *Router) ForgetCutHistory(threadID string, fromTurn int) {
 	if r == nil {
 		return
 	}
@@ -150,6 +151,11 @@ func (r *Router) ForgetToolCallLinks(threadID string) {
 	if st := r.threadStateIfPresent(threadID); st != nil {
 		st.toolCalls = toolCallLinks{}
 		st.firstChildProbed = nil
+		for turn := range st.postsTurns {
+			if turn >= fromTurn {
+				delete(st.postsTurns, turn)
+			}
+		}
 	}
 }
 

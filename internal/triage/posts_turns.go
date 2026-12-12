@@ -40,9 +40,11 @@ func (st *threadState) enterPostsTurnLocked(turnIndex int) bool {
 		return false
 	}
 	if st.postsTurns == nil {
-		st.postsTurns = map[int]struct{}{}
+		st.postsTurns = map[int]*postsTurn{}
 	}
-	st.postsTurns[turnIndex] = struct{}{}
+	if st.postsTurns[turnIndex] == nil {
+		st.postsTurns[turnIndex] = &postsTurn{}
+	}
 	return true
 }
 
@@ -63,4 +65,66 @@ func (r *Router) stampPostsTurnRows(threadID string, turnIndex int) error {
 		r.emitItemUpsert(row)
 	}
 	return nil
+}
+
+// postsTurn is the live state of one posts turn, from its start for as long
+// as its process runs. It is the turn's logical state, so a compaction or a
+// reopened soft close keeps it.
+type postsTurn struct {
+	// reminders counts the turn-end reminders the turn was sent
+	// (DecideTurnEnd): one at most.
+	reminders int
+	// stopped is the person's Stop of the turn, which ends it without a
+	// reminder (SetPostsTurnStopped).
+	stopped bool
+}
+
+// outputResolved reports whether the turn showed the person a post or ended
+// quiet. thread_post and thread_quiet do not exist yet, so no turn has.
+func (pt *postsTurn) outputResolved() bool {
+	return false
+}
+
+// DecideTurnEnd answers a posts session's turn-end check: true when the
+// turn ending now must go on with one reminder, which it counts. The turn
+// ending is the open one, or the one a soft round close settled, whose
+// result the check runs before (Claude). It lets the turn end when the
+// session is retired or not a posts session, no posts turn is ending, the
+// person stopped the turn, the turn resolved its output, or it was already
+// reminded once.
+func (r *Router) DecideTurnEnd(threadID, sessionToken string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.frameRetiredLocked(threadID, sessionToken) {
+		return false
+	}
+	st := r.threadStateIfPresent(threadID)
+	if st == nil {
+		return false
+	}
+	// Only a posts session's turns are in postsTurns.
+	turn, ok := st.openTurn, st.openTurnSet
+	if !ok {
+		turn, ok = st.softClosedTurn, st.softClosedTurnSet
+	}
+	pt := st.postsTurns[turn]
+	if !ok || pt == nil || pt.stopped || pt.outputResolved() || pt.reminders > 0 {
+		return false
+	}
+	pt.reminders++
+	return true
+}
+
+// SetPostsTurnStopped records whether the person's Stop of turnIndex
+// stands, for DecideTurnEnd: set when the Stop is about to be sent, cleared
+// when its interrupt was not delivered and the turn runs on. A turn that is
+// not a posts turn of the thread's current process keeps nothing.
+func (r *Router) SetPostsTurnStopped(threadID string, turnIndex int, stopped bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if st := r.threadStateIfPresent(threadID); st != nil {
+		if pt := st.postsTurns[turnIndex]; pt != nil {
+			pt.stopped = stopped
+		}
+	}
 }

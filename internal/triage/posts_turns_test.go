@@ -94,6 +94,15 @@ func TestAPostsTurnMarksTheRowsItHeldWhenItStarted(t *testing.T) {
 	}
 
 	// The admission goes with the process: a replacement starts unadmitted.
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	startTurnOf(t, r, "t1", "posts", 5)
+	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("reminded a posts turn that had ended")
+	}
+
+	startTurnOf(t, r, "t1", "posts", 6)
 	r.MarkThreadActive("t1", "next")
 	persistUserRowAt(t, r, "t1", "user-next", 3)
 	startTurnOf(t, r, "t1", "next", 3)
@@ -207,5 +216,115 @@ func TestADirectSendDrainedIntoAPostsTurnStandsInItsOwnTurn(t *testing.T) {
 	}
 	if upsert, ok := lastUpsertOf(emissions, "user:1"); !ok || upsert.Posts != store.PostsTurn {
 		t.Fatalf("the client's last copy of the row: %+v (sent %v)", upsert, ok)
+	}
+}
+
+func endTurnOf(t *testing.T, r *Router, threadID, token string, meta provider.TurnCompleteMeta) {
+	t.Helper()
+	if err := r.Handle(provider.ProviderEvent{
+		Kind: provider.EventTurnComplete, ThreadID: threadID, SessionToken: token,
+		TurnComplete: meta, Timestamp: time.Now(),
+	}); err != nil {
+		t.Fatalf("turn complete: %v", err)
+	}
+}
+
+// A live conversation cut forgets the posts turns it deleted: the next
+// turn reuses the cut turn's index and is reminded, though the person
+// stopped the turn that held the index before. A turn before the cut keeps
+// its state.
+func TestALiveCutForgetsThePostsTurnsItDeleted(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+
+	startTurnOf(t, r, "t1", "posts", 1)
+	if !r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("turn 1 was not reminded")
+	}
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	startTurnOf(t, r, "t1", "posts", 2)
+	r.SetPostsTurnStopped("t1", 2, true)
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "interrupted", Aborted: true})
+
+	r.ForgetCutHistory("t1", 2)
+	startTurnOf(t, r, "t1", "posts", 2)
+	if !r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("the turn that reused the cut turn's index inherited its Stop")
+	}
+	r.mu.Lock()
+	kept := r.state("t1").postsTurns[1]
+	r.mu.Unlock()
+	if kept == nil || kept.reminders != 1 {
+		t.Fatalf("the turn before the cut = %+v, want its reminder kept", kept)
+	}
+}
+
+// The turn-end check reminds a posts turn once: the open turn, or the one
+// a soft round close settled ahead of its result. It lets every other end
+// go: a turn of a session that is not a posts session, a retired
+// session's, a second end of a reminded turn, a stopped turn, and an end
+// with no posts turn ending.
+func TestDecideTurnEndRemindsAPostsTurnOnce(t *testing.T) {
+	r, st, _ := newTestRouter(t)
+	createTestThread(t, st, "t1")
+
+	r.MarkThreadActive("t1", "plain")
+	startTurnOf(t, r, "t1", "plain", 1)
+	if r.DecideTurnEnd("t1", "plain") {
+		t.Fatal("reminded a turn of a session that is not a posts session")
+	}
+	endTurnOf(t, r, "t1", "plain", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+
+	r.MarkThreadActive("t1", "posts")
+	r.AdmitPostsSession("t1", "posts")
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("reminded with no turn open")
+	}
+	startTurnOf(t, r, "t1", "posts", 2)
+	if r.DecideTurnEnd("t1", "plain") {
+		t.Fatal("reminded for a retired session")
+	}
+	if !r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("the posts turn was not reminded")
+	}
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("the posts turn was reminded twice")
+	}
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("reminded after the turn ended")
+	}
+
+	startTurnOf(t, r, "t1", "posts", 3)
+	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
+	if !r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("the turn a soft round close settled was not reminded")
+	}
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+
+	startTurnOf(t, r, "t1", "posts", 4)
+	r.SetPostsTurnStopped("t1", 4, true)
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("reminded a stopped turn")
+	}
+	r.SetPostsTurnStopped("t1", 4, false)
+	if !r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("a turn whose stop was withdrawn was not reminded")
+	}
+
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	startTurnOf(t, r, "t1", "posts", 5)
+	endTurnOf(t, r, "t1", "posts", &provider.SoftRoundCloseMeta{StopReason: "end_turn"})
+	endTurnOf(t, r, "t1", "posts", &provider.WireTurnCompleteMeta{StopReason: "end_turn"})
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("reminded a posts turn that had ended")
+	}
+
+	startTurnOf(t, r, "t1", "posts", 6)
+	r.MarkThreadActive("t1", "next")
+	if r.DecideTurnEnd("t1", "posts") {
+		t.Fatal("reminded for a session another replaced")
 	}
 }

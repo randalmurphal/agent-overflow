@@ -46,6 +46,7 @@ import (
 	"agent-overflow/internal/observability/goroutinedump"
 	"agent-overflow/internal/observability/pprofserve"
 	"agent-overflow/internal/platform"
+	"agent-overflow/internal/postshook"
 	"agent-overflow/internal/provider/agy"
 	"agent-overflow/internal/provider/claudetui"
 	"agent-overflow/internal/servercert"
@@ -160,6 +161,13 @@ func Main(cfg Config) {
 	// output. Same tiny-sidecar shape. See internal/memory/hook.go.
 	if len(os.Args) > 1 && os.Args[1] == memory.HookSubcommand {
 		os.Exit(memory.RunHook(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
+	}
+
+	// A posts session's provider runs this binary as its Stop hook at every
+	// turn end; it prints the provider's block output when the app answers
+	// with one. Same sidecar shape. See internal/postshook.
+	if len(os.Args) > 1 && os.Args[1] == postshook.Subcommand {
+		os.Exit(postshook.Run(os.Args[2:], os.Stdin, os.Stdout))
 	}
 
 	// A read-only agy process runs this binary as its PreToolUse hook before
