@@ -4,12 +4,12 @@
 //
 // Wheel input is real (`wheelAt`), so the compositor scrolls and the events
 // arrive in the browser's own order.
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it } from 'vitest';
 import { createUseStickToBottomController, type UseStickToBottomController } from './index.svelte';
 import { connectTestList } from './testGeometry';
 import { READER_SCROLL_IDLE_MS, RECENT_DOWN_INTENT_WINDOW_MS } from './intent';
 import { registerNestedScroller } from './wheelAttribution';
-import { raf, waitFor, wheelAt, withinFrames } from '../../../test/helpers/browserFrames';
+import { holdGestureClock, raf, waitFor, wheelAt, withinFrames } from '../../../test/helpers/browserFrames';
 
 const VIEWPORT_PX = 500;
 const CHUNK_PX = 12;
@@ -77,32 +77,6 @@ async function frames(count: number): Promise<void> {
   for (let i = 0; i < count; i++) await raf();
 }
 
-/**
- * Holds the page clock through a gesture and advances it one frame's worth per
- * frame, so consecutive wheel events stay inside one gesture session however
- * long the runner takes to deliver them. `release` returns the real clock.
- */
-function holdClock(): { frames(count: number): Promise<void>; release(): void } {
-  let now = performance.now();
-  const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
-  let released = false;
-  const release = () => {
-    if (released) return;
-    released = true;
-    spy.mockRestore();
-  };
-  cleanups.push(release);
-  return {
-    async frames(count: number) {
-      for (let i = 0; i < count; i++) {
-        await raf();
-        now += 16;
-      }
-    },
-    release,
-  };
-}
-
 /** Output keeps streaming, a chunk a frame, until the gesture has long ended. */
 async function streamPastGestureEnd(surface: Surface): Promise<void> {
   const until = performance.now() + PAST_GESTURE_END_MS;
@@ -150,7 +124,7 @@ it('a gesture that leaves a nested box at its top and chains to the outer scroll
   // owns the session. The compositor applies a wheel before the page sees it,
   // so the box keeps room after the first event. Events stay inside the
   // session gap, as a trackpad's do.
-  const clock = holdClock();
+  const clock = holdGestureClock();
   await wheelAt(100, 250, -10);
   await clock.frames(1);
   await wheelAt(100, 250, -20);
@@ -182,7 +156,7 @@ it('a slight upward scroll with a one-pixel rebound while follow runs stays esca
 
   // Output streams and follow carries it to the bottom; follow is still live
   // there between chunks when the reader touches the trackpad.
-  const clock = holdClock();
+  const clock = holdGestureClock();
   surface.grow(CHUNK_PX * 4);
   for (let i = 0; i < 120 && distanceToBottom(scroller) > 0.5; i++) await clock.frames(1);
   expect(distanceToBottom(scroller), 'follow reaches the new bottom').toBeLessThanOrEqual(0.5);
@@ -210,7 +184,7 @@ it('a same-frame pre-commit rebound (-3 then +1 before scrollTop moves) stays es
   const { scroller, controller } = surface;
   await waitFor(() => distanceToBottom(scroller) <= 0.5 && !controller.autoScrollInFlight(), 'resting at the bottom');
 
-  const clock = holdClock();
+  const clock = holdGestureClock();
   surface.grow(CHUNK_PX * 4);
   for (let i = 0; i < 120 && distanceToBottom(scroller) > 0.5; i++) await clock.frames(1);
   expect(distanceToBottom(scroller)).toBeLessThanOrEqual(0.5);

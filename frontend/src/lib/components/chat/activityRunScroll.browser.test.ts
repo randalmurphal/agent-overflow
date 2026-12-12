@@ -17,7 +17,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
 import { tick } from 'svelte';
 import { makeItem } from '../../../test/helpers/chat';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { holdGestureClock, raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
   expandActivityRuns,
   mountTimeline,
@@ -410,15 +410,17 @@ describe('activity run: an earlier chunk fetched from the server', () => {
     const { clip, boundary, answerFetch, fetchOut } = await mountFetchable();
     boundary.click();
     await settleTasks(fetchOut, 'the member fetch');
+    const clock = holdGestureClock();
     clip.scrollTop -= 90;
-    await raf();
+    await clock.frames(1);
     const anchor = clip.querySelector(`[data-item-id="a${MEMBERS - 1}"]`) as HTMLElement;
     const before = anchor.getBoundingClientRect().top;
     await answerFetch();
-    await raf();
+    await clock.frames(1);
     expect(anchor.isConnected).toBe(true);
     expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(DRIFT_PX);
     clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -90, bubbles: true }));
+    clock.release();
     await raf();
     expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(DRIFT_PX);
   });

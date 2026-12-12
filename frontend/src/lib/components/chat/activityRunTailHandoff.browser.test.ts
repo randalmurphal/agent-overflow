@@ -27,7 +27,7 @@ import '../../../app.css';
 import { tick } from 'svelte';
 import { registerNestedScroller } from '../../utils/scroll/wheelAttribution';
 import { makeItem } from '../../../test/helpers/chat';
-import { raf, waitFor } from '../../../test/helpers/browserFrames';
+import { holdGestureClock, raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
   expandActivityRuns,
   mountTimeline,
@@ -462,22 +462,23 @@ describe('tail handoff', () => {
 
   it.each(['live', 'settled', 'closing'])('remembers a scroll before the wheel in a %s run', async (phase) => {
     const { pane, threadId, clip, runId, close } = await mountInputRun(phase);
+    const clock = holdGestureClock();
     clip.scrollTop -= 80;
     const parked = clip.scrollTop;
-    await raf();
+    await clock.frames(1);
     if (phase === 'closing') await close();
     const bar = barOf(clip);
     bar.dispatchEvent(new PointerEvent('pointerenter'));
     await tick();
     // A late row may land between native travel and script input.
     await burstGrowth(pane, threadId, 21, 1);
-    await raf();
-    await raf();
+    await clock.frames(2);
     expect(clip.scrollTop, 'an intervening resize must not pin').toBe(parked);
     expect(Number(bar.getAttribute('aria-valuenow'))).toBe(
       Math.round(100 * parked / (clip.scrollHeight - clip.clientHeight)),
     );
     clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    clock.release();
     await tick();
     await raf();
     expect(clip.scrollTop, 'no pin during handoff').toBe(parked);
