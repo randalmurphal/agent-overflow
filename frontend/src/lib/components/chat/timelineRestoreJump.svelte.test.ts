@@ -10,7 +10,7 @@ import type { ThreadPane } from '../../stores/thread.svelte';
 import type { LoadUntilItemResult } from '../../stores/threadPaneShared';
 import type { TimelineNode } from '../../utils/subagentGrouping';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
-import type { UseStickToBottomController } from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import { createTimelineRestore } from './timelineRestore.svelte';
 import { getToasts } from '../../stores/toast.svelte';
 import type { Item } from '../../types/models';
@@ -61,15 +61,12 @@ function harness(opts: { revealed?: string[]; grouped?: string[]; nodes?: Timeli
     }),
     releaseEndedNavigation: vi.fn(),
   };
-  const stick = {
-    markEscaped: vi.fn(),
-    clearRestoreConsent: vi.fn(),
-  };
+  const stick = createUseStickToBottomController();
   const scrollToIndex = vi.fn();
   let listRef: TimelineVirtualizerHandle | undefined = { scrollToIndex } as unknown as TimelineVirtualizerHandle;
   const restore = createTimelineRestore({
     getPane: () => pane as unknown as ThreadPane,
-    stick: stick as unknown as UseStickToBottomController,
+    stick,
     getListRef: () => listRef,
     getScrollEl: () => undefined,
     getRevealedNodes: () => revealed,
@@ -81,7 +78,6 @@ function harness(opts: { revealed?: string[]; grouped?: string[]; nodes?: Timeli
     },
     persistSizePriors: () => {},
     persistSizePriorsExact: () => {},
-    armWarmupWithReset: () => {},
     resetAutoLoadGates: () => {},
   });
   /** Answer the newest pending lookup and let the jump run to its end. */
@@ -112,11 +108,11 @@ describe('scrollToItem', () => {
   it('centers the row once its window holds it, escaping bottom follow', async () => {
     const h = harness();
     const jump = h.restore.scrollToItem('b');
-    expect(h.stick.clearRestoreConsent).toHaveBeenCalled();
+    expect(h.stick.owner).toBe('following');
     expect(h.scrollToIndex).not.toHaveBeenCalled();
     await h.answer('loaded');
     expect(await jump).toBe(true);
-    expect(h.stick.markEscaped).toHaveBeenCalled();
+    expect(h.stick.owner).toBe('reading');
     expect(h.scrollToIndex).toHaveBeenCalledWith(1, { align: 'center' });
   });
 
@@ -135,12 +131,12 @@ describe('scrollToItem', () => {
     const jump = h.restore.scrollToItem('b');
     // Starting the jump leaves the hold alone: a jump that fails must not
     // strand a hold's restore.
-    expect(h.restore.isHoldCurrent(hold)).toBe(true);
+    expect(hold.aborted).toBe(false);
     const during = h.restore.beginHold();
     await h.answer('loaded');
     expect(await jump).toBe(true);
-    expect(h.restore.isHoldCurrent(hold)).toBe(false);
-    expect(h.restore.isHoldCurrent(during)).toBe(false);
+    expect(hold.aborted).toBe(true);
+    expect(during.aborted).toBe(true);
   });
 
   it('leaves holds current when it ends without writing', async () => {
@@ -149,7 +145,7 @@ describe('scrollToItem', () => {
     const hold = h.restore.beginHold();
     await h.answer('missing');
     expect(await jump).toBe(false);
-    expect(h.restore.isHoldCurrent(hold)).toBe(true);
+    expect(hold.aborted).toBe(false);
   });
 
   it('yields to a newer navigation without a word', async () => {

@@ -8,7 +8,8 @@
   import Icon from '../primitives/Icon.svelte';
   import LongListVirtualizer, { type LongListHandle } from '../virtual/LongListVirtualizer.svelte';
   import type { CommitFile } from '../../types/git';
-  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
+  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost } from '../../utils/scroll/list';
   import { randomId } from '../../utils/randomId';
   import { commitFileStatus, splitPath } from './commitFiles';
 
@@ -42,12 +43,7 @@
   let scrollEl: HTMLElement | undefined = $state();
   let listRef: LongListHandle | undefined = $state();
 
-  function applyScrollTarget(top: number): void {
-    if (scrollEl) scrollEl.scrollTop = top;
-  }
-  const scrollHost = standaloneScrollHost(applyScrollTarget, {
-    onCompensation: (compensation) => applyScrollTarget(compensation.target),
-  });
+  const scrollHost = standaloneScrollHost(() => scrollEl, 'row');
 
   // The engine tail-seeds until its first scroll input; the list opens at
   // its top.

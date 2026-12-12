@@ -30,7 +30,7 @@ func wheel(_ pixels: Int32, phase: Int64 = 0, momentum: Int64 = 0) {
 
 // Hold the web content thread at the write without spinning or delaying AppKit.
 final class Swipe: NSObject, WKUIDelegate {
-    var finished = false
+    var finished = 0
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
                  initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         wheel(100, phase: 1)
@@ -41,7 +41,7 @@ final class Swipe: NSObject, WKUIDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { wheel(40, momentum: 2) }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
             wheel(0, momentum: 3)
-            self.finished = true
+            self.finished += 1
         }
     }
 }
@@ -61,7 +61,8 @@ web.loadHTMLString("""
     """, baseURL: nil)
 
 func offsets(_ layer: CALayer) -> [CGFloat] {
-    if layer.bounds.size == CGSize(width: 200, height: 240),
+    // The reader's viewport shrinks during the input handoff.
+    if layer.bounds.width == 200,
        let position = layer.presentation()?.bounds.minY, position > 0 {
         return [position]
     }
@@ -77,7 +78,7 @@ func dispatch(_ name: String) {
 }
 
 var swipeStart: CGFloat?
-var handoff = false
+var verifiedSwipes = 0
 var lastTop: CGFloat?
 let timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { _ in
     let title = web.title ?? ""
@@ -90,17 +91,26 @@ let timer = Timer.scheduledTimer(withTimeInterval: 0.01, repeats: true) { _ in
             }
             lastTop = top
             if title == "escaped", top == start - 100 {
-                print("WKWebView yielded through scroll, layout and delayed wheel at \(top)")
+                print("WKWebView yielded through scroll, resize and delayed wheel at \(top)")
                 exit(0)
             }
         } else if title == "pinned", positions == [start, start] {
             lastTop = start
             wheel(100)
-        } else if !handoff, swipe.finished, let next = Double(title), next > start,
+        } else if swipe.finished > verifiedSwipes, let next = Double(title),
                   positions.sorted() == [next - 340, start] {
-            print("WKWebView preserved 340 px of swipe and momentum across the in-flight step")
-            handoff = true
-            dispatch("handoff")
+            verifiedSwipes += 1
+            if verifiedSwipes == 1 {
+                guard next > start else { print("Missing spring step"); exit(1) }
+                print("WKWebView preserved 340 px of swipe and momentum across the in-flight step")
+                dispatch("prepend")
+            } else if verifiedSwipes == 2 {
+                print("WKWebView preserved 340 px of swipe and momentum across a prepend")
+                dispatch("index")
+            } else {
+                print("WKWebView preserved 340 px of swipe and momentum across an index correction")
+                dispatch("handoff")
+            }
         }
     } else if positions.count == 2 {
         if positions[0] != positions[1] {

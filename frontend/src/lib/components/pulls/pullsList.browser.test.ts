@@ -254,6 +254,24 @@ describe('PullsList', () => {
     expect(onScreenKeys(scrollEl, 'data-pr-key')[0]).toBe(pullRow(NEEDS_YOU - 1, 'needs_you').key);
   });
 
+  it('keeps the chosen top when a refresh prepends a project error during sorting', async () => {
+    const { props, scrollEl } = mountPulls();
+    await settle(scrollEl);
+    scrollEl.scrollTop = 40_000;
+    await settle(scrollEl);
+    props.orderKey = 'updated:reversed';
+    flushSync();
+    expect(scrollEl.scrollTop).toBe(0);
+
+    // A refresh can land while the first row of the new order is measuring.
+    props.projectErrors = [{
+      projectId: 'p2', name: 'other', message: 'Unavailable', failure: null, forge: 'gitlab',
+    }];
+    flushSync();
+    await settle(scrollEl);
+    expect(scrollEl.scrollTop).toBe(0);
+  });
+
   it('walks rows with Tab past the mounted window', async () => {
     const { scrollEl } = mountPulls();
     await settle(scrollEl);

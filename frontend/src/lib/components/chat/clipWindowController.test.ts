@@ -1,17 +1,13 @@
 import { expect, it, vi } from 'vitest';
 import { createClipWindowController } from './clipWindowController';
-import type { UseStickToBottomController } from '../../utils/scroll/index.svelte';
+import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
 import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
 
 it('retains the visible reader range and releases it when following resumes', () => {
-  let atBottom = false;
-  let escaped = true;
   let offset = 20;
-  const stick = {
-    get isAtBottom() { return atBottom; }, get escapedFromLock() { return escaped; },
-    observe: vi.fn(), pauseAutoScroll: vi.fn(), autoScrollInFlight: vi.fn(),
-    markStructuralContentPending: vi.fn(), armWarmup: vi.fn(), preserveScrollAnchor: vi.fn(),
-  } as unknown as UseStickToBottomController;
+  const stick = createUseStickToBottomController();
+  vi.spyOn(stick, 'observe');
+  stick.stopFollowing();
   const list = { getScrollOffset: () => offset, getViewportSize: () => 30,
     findItemIndex: (position: number) => Math.floor(position / 10) } as TimelineVirtualizerHandle;
   const nodes = Array.from({ length: 100 }, (_, i) => [`item-${i}`, `child-${i}`]);
@@ -21,10 +17,10 @@ it('retains the visible reader range and releases it when following resumes', ()
   expect(controller.canPreserveTimelineWindow!(id => id !== 'item-90')).toBe(true);
   offset = 40;
   expect(controller.canPreserveTimelineWindow!(id => id !== 'child-3')).toBe(true);
-  atBottom = true; escaped = false;
+  stick.followReplacement();
   expect(controller.visibleTimelineItemIds!()).toBeNull();
   expect(controller.canPreserveTimelineWindow!(() => false)).toBe(true);
-  escaped = true;
+  stick.stopFollowing();
   expect(controller.canPreserveTimelineWindow!(() => false)).toBe(false);
   controller.observe('content');
   expect(stick.observe).toHaveBeenCalledExactlyOnceWith('content');

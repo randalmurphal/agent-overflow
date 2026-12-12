@@ -6,6 +6,7 @@
 // arrive in the browser's own order.
 import { afterEach, expect, it, vi } from 'vitest';
 import { createUseStickToBottomController, type UseStickToBottomController } from './index.svelte';
+import { connectTestList } from './testGeometry';
 import { READER_SCROLL_IDLE_MS, RECENT_DOWN_INTENT_WINDOW_MS } from './intent';
 import { registerNestedScroller } from './wheelAttribution';
 import { raf, waitFor, wheelAt, withinFrames } from '../../../test/helpers/browserFrames';
@@ -39,11 +40,12 @@ function mountSurface(initialHeight = 3000): Surface {
   content.style.height = `${height}px`;
   scroller.appendChild(content);
   document.body.appendChild(scroller);
-  const controller = createUseStickToBottomController({ externalContentGeometry: true, liveContentActive: () => true });
-  const deliver = () => controller.deliverContentGeometry({
+  const controller = createUseStickToBottomController({ liveContentActive: () => true });
+  const publish = connectTestList(controller);
+  const deliver = () => publish({
     height, viewportHeight: VIEWPORT_PX, width: 300, windowMeasured: true, maxFirstMeasureCorrectionPx: 0,
   });
-  controller.attach(scroller, content);
+  controller.attach(scroller, 'virtualizer');
   deliver();
   controller.skipWarmup();
   cleanups.push(() => {
@@ -142,7 +144,7 @@ it('a gesture that leaves a nested box at its top and chains to the outer scroll
   nested.scrollTop = 30;
   await frames(2);
   expect(document.elementFromPoint(100, 250), 'the wheel point is over the nested box').toBe(nestedContent);
-  expect(controller.escapedFromLock).toBe(false);
+  expect(controller.owner).toBe('following');
 
   // The gesture starts inside the nested box, which can still move up, so it
   // owns the session. The compositor applies a wheel before the page sees it,
@@ -154,22 +156,22 @@ it('a gesture that leaves a nested box at its top and chains to the outer scroll
   await wheelAt(100, 250, -20);
   await clock.frames(1);
   expect(nested.scrollTop, 'nested box reaches its top').toBe(0);
-  expect(controller.escapedFromLock, 'the nested box owns the gesture').toBe(false);
+  expect(controller.owner, 'the nested box owns the gesture').toBe('following');
 
   // A row above the reader grows and the engine shifts the scroller to hold
   // it. That shift's scroll event lands in the same frame as the chained
   // travel, so one event reports both while the shift is still unacknowledged.
   const coalesced = coalesceNextScrollEvent(scroller);
   surface.resize(20);
-  controller.applyRelativeShift(20, 'preserveScrollAnchor', { skipClampAdjustment: true });
+  controller.applyMeasuredShift(20);
   await wheelAt(100, 250, -60);
-  await withinFrames(() => controller.escapedFromLock, 'the chained gesture escapes follow', 30);
+  await withinFrames(() => controller.owner !== 'following', 'the chained gesture escapes follow', 30);
   expect(coalesced(), 'the shift shared its scroll event with the chained travel').toBe(true);
   clock.release();
 
   const readerTop = scroller.scrollTop;
   await streamPastGestureEnd(surface);
-  expect(controller.escapedFromLock).toBe(true);
+  expect(controller.owner).not.toBe('following');
   expect(scroller.scrollTop).toBe(readerTop);
 });
 
@@ -190,16 +192,16 @@ it('a slight upward scroll with a one-pixel rebound while follow runs stays esca
   // one-pixel rebound before the next chunk arrives.
   await wheelAt(100, 250, -3);
   await clock.frames(1);
-  expect(controller.escapedFromLock).toBe(true);
+  expect(controller.owner).not.toBe('following');
   await wheelAt(100, 250, 1);
   await clock.frames(2);
   clock.release();
   expect(distanceToBottom(scroller)).toBeGreaterThan(0.5);
-  expect(controller.escapedFromLock, 'a rebound that does not reach the bottom is not a return').toBe(true);
+  expect(controller.owner, 'a rebound that does not reach the bottom is not a return').not.toBe('following');
 
   const readerTop = scroller.scrollTop;
   await streamPastGestureEnd(surface);
-  expect(controller.escapedFromLock).toBe(true);
+  expect(controller.owner).not.toBe('following');
   expect(scroller.scrollTop).toBe(readerTop);
 });
 
@@ -222,9 +224,9 @@ it('a same-frame pre-commit rebound (-3 then +1 before scrollTop moves) stays es
   scroller.dispatchEvent(new Event('scroll'));
   clock.release();
 
-  expect(controller.escapedFromLock, 'same-frame rebound must not clear escape before upward scroll commits').toBe(true);
+  expect(controller.owner, 'same-frame rebound must not clear escape before upward scroll commits').not.toBe('following');
   const readerTop = scroller.scrollTop;
   await streamPastGestureEnd(surface);
-  expect(controller.escapedFromLock).toBe(true);
+  expect(controller.owner).not.toBe('following');
   expect(scroller.scrollTop).toBe(readerTop);
 });

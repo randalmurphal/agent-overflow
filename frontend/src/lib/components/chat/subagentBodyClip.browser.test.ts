@@ -53,14 +53,21 @@ describe('subagent body clip', () => {
     const clip = getByTestId('subagent-group-scroll');
     // The observer's first delivery runs after layout, just before the
     // first paint of the mounted clip.
-    const firstPaint = await new Promise<{ capped: boolean; distance: number }>((resolve) => {
+    const firstPaint = await new Promise<{ capped: boolean; distance: number; tailVisible: boolean }>((resolve) => {
       const observer = new ResizeObserver(() => {
         observer.disconnect();
-        resolve({ capped: clip.scrollHeight > clip.clientHeight, distance: distanceFromBottom(clip) });
+        const viewport = clip.getBoundingClientRect();
+        const tail = clip.querySelector('[data-item-id="clip-row-179"]')?.getBoundingClientRect();
+        resolve({
+          capped: clip.scrollHeight > clip.clientHeight,
+          distance: distanceFromBottom(clip),
+          tailVisible: !!tail && tail.bottom > viewport.top && tail.top < viewport.bottom,
+        });
       });
       observer.observe(clip);
     });
     expect(firstPaint.capped).toBe(true);
+    expect(firstPaint.tailVisible).toBe(true);
     expect(Math.abs(firstPaint.distance)).toBeLessThanOrEqual(2);
   });
 

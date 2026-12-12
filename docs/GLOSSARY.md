@@ -100,7 +100,7 @@ Source: `docs/architecture/frontend-scroll.md`, `docs/architecture/scroll-contra
 
 | Term | Definition |
 |---|---|
-| **stick / escape / re-stick** | The sticky-bottom intent model. Any upward user input escapes synchronously; re-stick only via input-backed scroll near bottom, explicit `forceStick`, or wheel-down while clamped. Intent is event-sourced, never geometry-inferred. |
+| **stick / escape / re-stick** | The sticky-bottom intent model. An upward gesture on the scroller escapes synchronously. An input-backed arrival or an explicit jump to the bottom resumes follow. See [scroll intent](architecture/scroll-contracts.md#intent). |
 | **spring chase** | The velocity-spring animation the viewport uses to follow a moving bottom. All autonomous growth while pinned takes this one route. |
 | **glide** | A spring chase in flight, as the user sees it. |
 | **warm gate** | Quiescence gate over content deliveries: growth stays sync-pinned until the content observer has been quiet or a failsafe trips. Stops a thread restore from chasing its own mount cascade. |

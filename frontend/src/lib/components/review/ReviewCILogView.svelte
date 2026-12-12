@@ -178,22 +178,11 @@
   // before the scroller's attachments run.
   let listRef: LongListHandle | undefined = $state();
 
-  const stick = createUseStickToBottomController({
-    externalContentGeometry: true,
-    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
-  });
+  const stick = createUseStickToBottomController();
 
-  // The scroller exists only while there are rows, so unlike chat's it
-  // comes and goes: each detaches the controller on its way out.
   function attachStick(scroll: HTMLElement): () => void {
-    stick.attach(scroll);
+    stick.attach(scroll, 'virtualizer');
     return () => stick.detach();
-  }
-  // After attachStick: the subscription replays the virtualizer's
-  // current sample, and a sample the controller gets before it has an
-  // element is dropped and never offered again.
-  function subscribeGeometry(): (() => void) | undefined {
-    return listRef?.subscribeContentGeometry(stick.deliverContentGeometry);
   }
 
   // A job's log is placed at its end the first time it has rows. The
@@ -212,17 +201,7 @@
       if (anchoredJobId === job) return;
       anchoredJobId = job;
       stick.armWarmup();
-      placeAtEnd(ref, count);
-    });
-  }
-
-  function placeAtEnd(ref: LongListHandle, count: number): void {
-    stick.requestBottom({
-      takeover: 'claim',
-      write: () => {
-        ref.scrollToIndex(count - 1, { align: 'end' });
-        stick.markAtBottom();
-      },
+      stick.jumpToBottom({ list: ref, lastIndex: count - 1 });
     });
   }
 
@@ -232,7 +211,7 @@
   // grows.
   function endFollow(): void {
     listRef?.revalidate();
-    stick.markEscaped();
+    stick.stopFollowing();
   }
 
   // The reader acted (a section opened or closed, all of them): follow
@@ -293,20 +272,21 @@
   /** Find: scrolls the line's row so the line sits a third down the view,
    * ending bottom-follow. */
   export function revealFindLine(line: number): void {
-    endFollow();
     const index = rows.findIndex((row) => row.kind === 'lines' && row.from <= line && line < row.to);
     const ref = listRef;
-    if (index < 0 || !ref) return;
+    if (index < 0 || !ref) return endFollow();
+    ref.revalidate();
     const row = rows[index] as Extract<LogRow, { kind: 'lines' }>;
-    ref.scrollToIndex(index, { offset: (line - row.from) * LINE_ESTIMATE_PX - Math.round(ref.getViewportSize() / 3) });
+    const offset = (line - row.from) * LINE_ESTIMATE_PX - Math.round(ref.getViewportSize() / 3);
+    stick.readAt({ list: ref, index, offset });
   }
 
   /** Find: moves the view by `delta` pixels through the scroll owner. */
   export function scrollFindBy(delta: number): void {
     const el = scrollEl;
     if (!el || delta === 0) return;
-    endFollow();
-    stick.applyScrollTarget(Math.max(0, el.scrollTop + delta));
+    listRef?.revalidate();
+    stick.readAt(Math.max(0, el.scrollTop + delta));
   }
 
   let copiedKey: string | null = $state(null);
@@ -445,7 +425,6 @@
     <div
       bind:this={scrollEl}
       {@attach attachStick}
-      {@attach subscribeGeometry}
       {@attach placeJobAtEnd}
       class="min-h-0 flex-1 overflow-y-auto focus:outline-none"
       style:overflow-anchor="none"

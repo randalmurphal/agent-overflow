@@ -16,9 +16,8 @@ function stubSnapshot(
   return {
     paneId,
     threadId: `thread-${paneId}`,
-    isAtBottom: true,
+    owner: 'following',
     isSticky: true,
-    escapedFromLock: false,
     isWarm: true,
     scrollTop: 0,
     scrollHeight: 0,

@@ -69,7 +69,7 @@ describe('createReconnectRecovery', () => {
         return () => state.released++;
       },
       readBottomGeometry: () => ({ target: state.bounds.height - VIEWPORT, scrollTop: 400 }),
-      spring: { cancel: () => {}, start: () => state.glides++, clearStopRequest: () => {} },
+      spring: { cancel: () => {}, start: () => state.glides++ },
       snapToBottom: (target) => state.snaps.push(target),
     });
     return { state, begin };

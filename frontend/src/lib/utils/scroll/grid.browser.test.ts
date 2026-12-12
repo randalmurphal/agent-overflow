@@ -30,7 +30,7 @@ it('calibrates the real engine across scale changes without moving an existing s
       expect(document.querySelectorAll('*').length).toBe(nodes);
       expect(documentScrollGrid(document), 'unchanged scale reuses the measurement').toBe(grid);
       expect(grid.quantum).toBeCloseTo(1 / zoom, 5);
-      const ledger = createScrollLedger({ scrollGrid: () => grid });
+      const ledger = createScrollLedger(() => grid);
       const checkStep = (k: number) => {
         const current = scroller.scrollTop;
         const target = k > 0 ? 900 : 0;

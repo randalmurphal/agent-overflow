@@ -24,7 +24,6 @@
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
   import { installTimelineReconciliation } from './timelineReconciliation.svelte';
   import { installTimelineReconnect } from './timelineReconnect';
-  import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { getChatContentWidthPx, getSettings, typographySignature } from '../../stores/settings.svelte';
   import { getProject } from '../../stores/projects.svelte';
   import { isCompactLayout } from '../../stores/layoutMode.svelte';
@@ -40,7 +39,7 @@
     CHAT_MARKDOWN_PRESENCE_CONTEXT,
     CHAT_MARKDOWN_SETTLED_CONTEXT,
   } from './markdownSettledContext';
-  import type { TimelineVirtualizerHandle } from '../../utils/virtual/types';
+  import type { ContentGeometrySample, TimelineVirtualizerHandle } from '../../utils/virtual/types';
   import TimelineVirtualizer from '../virtual/TimelineVirtualizer.svelte';
   import {
     timelineNodeKey,
@@ -190,32 +189,9 @@
   // <ScrollToBottomButton> outside the scroll content (see template
   // comment for why).
   let viewportEl: HTMLDivElement | undefined = $state(undefined);
-  let viewportSurface: HTMLDivElement | undefined;
-  function holdViewportSurface(node: HTMLDivElement): () => void {
-    viewportSurface = node;
-    return () => {
-      viewportSurface = undefined;
-    };
-  }
   let scrollEl: HTMLDivElement | undefined = $state(undefined);
-  // The same element for the controller and width effects below. Not
-  // reactive: the element is static for this component's life and is set
-  // before those effects first run, so they keep their declaration order.
-  let scrollSurface: HTMLDivElement | undefined;
-  function holdScrollSurface(node: HTMLDivElement): () => void {
-    scrollSurface = node;
-    return () => {
-      scrollSurface = undefined;
-    };
-  }
-  // Wrapper around <TimelineVirtualizer>: the warm-up visibility gate's
-  // hide target, and the controller's registered content element. The
-  // controller does NOT observe it (`externalContentGeometry`) — content
-  // geometry arrives engine-sourced through the virtualizer's geometry
-  // subscription, post-flush and before the paint that displays the
-  // change.
+  // The mounted row plane feeds diagnostics. Geometry comes from the list.
   let contentEl: HTMLDivElement | undefined = $state(undefined);
-  const scrollbarGeometry = createContentGeometryNotifier();
   const userMessageOverflow = createUserMessageOverflowCoordinator();
   setContext(USER_MESSAGE_OVERFLOW_COORDINATOR_CONTEXT, userMessageOverflow);
 
@@ -311,58 +287,13 @@
   const rows = createTimelineRowProjection({ getPane: () => pane });
   let revealedNodes = $derived(rows.revealedNodes);
 
-  // Animation mode is keyed on whether LIVE timeline content advanced
-  // recently (`pane.lastLiveContentAt`), NOT on whether a provider turn
-  // is active. Streaming chunks come in fast enough that the contentRO
-  // sync-pin would land them invisibly; the spring chase gives the user
-  // the familiar "viewport follows the text as it streams in" UX. Keying
-  // on content rather than turn lifecycle is what makes the spring follow
-  // a turn that ends mid-stream and the word-by-word drain tail that
-  // reveals for seconds after the wire turn closes; it also keeps late
-  // Streamdown typesetting on settled content sync-pinned, because
-  // typesetting grows row height but never advances content (it never
-  // stamps `lastLiveContentAt`). The controller's warm gate (quiescence-
-  // based, with a 2.5s failsafe) independently defends against the
-  // e00723f regression where mount-time row remeasurement + Streamdown
-  // typesetting would spring-chase a thread restore visibly.
-  // Warm-gate aggregation: rising-edge-once boolean that flips true the
-  // first time ANY ChatMarkdown rendered inside the timeline tree fires
-  // `onsettled` since the last `armWarmup()` call. Reset to false by
-  // `armWarmupWithReset()` below. The controller reads this via
-  // `quietContextSignal` to shorten the warm-gate quiet window from
-  // QUIET_MS (100ms) to SETTLED_QUIET_MS (16ms) once we have first-hand
-  // evidence that the visible async-typesetting cascade (shiki / katex
-  // / mermaid) finished — the conservative 100ms wait exists to defend
-  // against a late typesetting wave landing an RO event after the gate
-  // lifts, and that defense is no longer needed once we know
-  // typesetting is done.
+  // Typesetting evidence belongs to the current warm-up. Registration
+  // happens during child mount and teardown, so the count is read only
+  // by the controller's imperative quiet signal.
   let anyMarkdownSettledSinceArm = $state(false);
-  // Live count of ChatMarkdown instances mounted in this timeline tree
-  // (registered via CHAT_MARKDOWN_PRESENCE_CONTEXT). Zero means the
-  // mounted window has nothing to typeset, so the quiet signal reports
-  // settled-by-absence — without this, a thread whose visible tail has
-  // no markdown rows (all tool output / terminals / images) never flips
-  // the settled boolean and the warm gate holds hidden content until
-  // the 2.5s failsafe.
-  //
-  // Deliberately NOT $state: registrations mutate it from child mount /
-  // teardown effects (an unsafe-mutation context for reactive state),
-  // and its only reader is the controller's imperative
-  // quietContextSignal getter — no template or $derived tracks it.
   let mountedMarkdownCount = 0;
 
-  // Is timeline content still arriving? LIVENESS ONLY — it does not pick
-  // spring vs sync-pin (growth while pinned at the bottom always glides;
-  // see utils/scroll/resolver.ts springGateIsOpen). It keeps the spring's
-  // post-arrival sentinel alive across inter-chunk gaps and lets an
-  // activity-rail composer resize ride an in-flight glide.
-  //
-  // The pane stamps `lastLiveContentAt` on prose/reasoning reveals,
-  // direct text patches, new text-like provider rows, visible-field
-  // updates to already mounted rows (tool output previews,
-  // running→completed result chrome), and gated wire appends / reveal
-  // releases (armLiveContentAppendSpring). The 500ms hold is pure
-  // tuning; see utils/liveContentActivity.ts.
+  // Reveals and preview updates can outlast the provider's turn.
   function liveContentActiveNow(): boolean {
     return isLiveContentActive(
       nowMs(),
@@ -419,21 +350,11 @@
     onWarmupArmed: () => {
       anyMarkdownSettledSinceArm = false;
     },
-    // The virtualizer is the content-geometry source (its spacer height
-    // IS the content height) — the controller creates no contentEl RO;
-    // samples arrive through the geometry subscription below, which is
-    // taken after `attach` so the first one cannot be delivered (and
-    // lost) while this controller is still detached.
-    externalContentGeometry: true,
-    onContentGeometryProcessed: scrollbarGeometry.notify,
-    // ... and learns every controller write the moment it lands, so the
-    // offset its compensations are computed from never trails a glide
-    // by a frame (see VirtualEngine.noteScrollOffset).
-    onScrollTopWritten: (top, kind) => listRef?.noteScrollTopWritten(top, kind),
+    onVirtualGeometry: handleVirtualGeometry,
+    onViewportTravel: (offset, delta) => paging.readerMove(offset, delta),
     onAttributedReaderInput: (input) => {
-      paging.armGatesOnUserGesture();
       restore.noteReaderGesture();
-      if (input.direction < 0) paging.probeOlderOnUpwardGesture();
+      paging.readerGesture(input.direction);
     },
   });
 
@@ -465,105 +386,32 @@
   }
   setContext(CHAT_MARKDOWN_PRESENCE_CONTEXT, registerMarkdownPresence);
 
-  function armWarmupWithReset(): void {
-    stick.armWarmup();
-  }
-
   // Pane-move reconciliation ('host-layout' observations from PaneHost):
   // insertBefore can leave the scroller with transiently bad geometry, so
   // the virtualizer re-reads viewport + offset (revalidate) and sticky
   // panes re-pin to the bottom. The re-pin is system-initiated, so it
-  // goes through `requestBottom` as a 'yield' — a glide mid-flight
-  // across the pane move keeps owning the trip instead of being snapped
-  // over. The scrollToIndex write goes through the controller chokepoint
-  // (applyScrollTarget), so it is tagged programmatic and preserves
-  // intent.
+  // revalidates the window before requesting a placement at its new end.
   function notifyHostLayoutSettled(): void {
-    const lastIndex = revealedNodes.length - 1;
-    const shouldStickToBottom = !pane.hasMoreNewer && !stick.escapedFromLock;
-    if (lastIndex < 0) {
-      if (shouldStickToBottom) {
-        stick.markAtBottom();
-      } else {
-        stick.observe('content');
-      }
+    if (revealedNodes.length === 0) {
+      if (pane.hasMoreNewer) stick.observe('content');
       return;
     }
-    const list = listRef;
-    if (!list) return;
-    list.revalidate();
-    if (shouldStickToBottom) {
-      windowAnchor.restoreBottomEdge('yield');
-    }
+    if (!listRef) return;
+    listRef.revalidate();
+    if (!pane.hasMoreNewer && stick.owner === 'following') windowAnchor.repinBottom();
   }
 
   // ============================================================
   // Extracted timeline sessions
   // ============================================================
-  // (`findTimelineNodeIndex`, referenced below, is declared with the
-  // rest of the Helpers section further down — `function` declarations
-  // are hoisted, so the forward reference is safe.)
-  // Restore session (timelineRestore.svelte.ts), row-size priors
-  // (timelineSizePriors.svelte.ts), load-older/newer paging
-  // (timelinePaging.ts), and the timeline-window prune anchor
-  // transaction (timelineWindowAnchor.svelte.ts) cross-reference each
-  // other's methods. Every cross-reference below is arrow-wrapped so it
-  // isn't evaluated until the wrapping closure is actually CALLED — by
-  // then every factory in this block has finished constructing, so
-  // construction order doesn't matter (TDZ-protection; mirrors
-  // thread.svelte.ts's `getScrollController: () => scrollController`
-  // pattern for the same reason).
-  const sizePriors = createTimelineSizePriors({
+  const timeline = {
     getPane: () => pane,
     getListRef: () => listRef,
     getRevealedNodes: () => revealedNodes,
-    getScrollSurfaceContentWidth: () => scrollSurfaceContentWidth,
-    getTypographySignature: () => typographySignature(),
-    getRestoredThreadId: () => restore.restoredThreadId,
-  });
-
-  // A down-scroll can re-stick after its scroll event has already saved
-  // an anchor. Persist that intent even when no further movement follows.
-  $effect(() => {
-    const atBottom = stick.isAtBottom;
-    void pane.scrollStateKey;
-    if (atBottom) untrack(() => restore.saveScrollSnapshot());
-  });
-
-  // The current virtualizer's latest content-geometry `windowMeasured`. Not
-  // reactive: the quiet passes read it when they run.
-  let windowMeasured = false;
-  const paging = createTimelinePaging({
-    getPane: () => pane,
-    stick,
-    getListRef: () => listRef,
-    getScrollEl: () => scrollEl,
-    getRevealedNodes: () => revealedNodes,
-    isWindowMeasured: () => windowMeasured,
-    getRestoredThreadId: () => restore.restoredThreadId,
-    beginNavigation: () => restore.beginNavigation(),
-    claimNavigation: (token) => restore.claimNavigation(token),
-    saveScrollSnapshot: () => restore.saveScrollSnapshot(),
-  });
-
-  const windowAnchor = createTimelineWindowAnchor({
-    getPane: () => pane,
-    stick,
-    getListRef: () => listRef,
-    getScrollEl: () => scrollEl,
-    getRevealedNodes: () => revealedNodes,
-    findTimelineNodeIndex,
-    saveScrollSnapshot: () => restore.saveScrollSnapshot(),
-    beginHold: () => restore.beginHold(),
-    isHoldCurrent: (token) => restore.isHoldCurrent(token),
-  });
-
+  };
+  const viewport = { ...timeline, stick, getScrollEl: () => scrollEl };
   const restore = createTimelineRestore({
-    getPane: () => pane,
-    stick,
-    getListRef: () => listRef,
-    getScrollEl: () => scrollEl,
-    getRevealedNodes: () => revealedNodes,
+    ...viewport,
     getGroupedNodes: () => rows.groupedNodes,
     windowVerified: () => !pane.historyWindowPending,
     resolveTimelineNode: (itemId, nodes) => resolveVisibleTimelineNode(nodes, pane.items, itemId),
@@ -573,8 +421,36 @@
     // capture past both the rate bound and the size gate.
     persistSizePriors: () => sizePriors.maybePersistSizePriorsInterim(),
     persistSizePriorsExact: () => sizePriors.persistSizePriorsFinal(),
-    armWarmupWithReset,
     resetAutoLoadGates: () => paging.resetGates(),
+  });
+
+  const sizePriors = createTimelineSizePriors({
+    ...timeline,
+    getScrollSurfaceContentWidth: () => scrollSurfaceContentWidth,
+    getTypographySignature: () => typographySignature(),
+    getRestoredThreadId: () => restore.restoredThreadId,
+  });
+
+  // A down-scroll can re-stick after its scroll event has already saved
+  // an anchor. Persist that intent even when no further movement follows.
+  $effect(() => {
+    const atBottom = stick.owner === 'following';
+    void pane.scrollStateKey;
+    if (atBottom) untrack(() => restore.saveScrollSnapshot());
+  });
+
+  const paging = createTimelinePaging({
+    ...viewport,
+    getRestoredThreadId: () => restore.restoredThreadId,
+    beginNavigation: restore.beginNavigation,
+    saveScrollSnapshot: restore.saveScrollSnapshot,
+  });
+
+  const windowAnchor = createTimelineWindowAnchor({
+    ...viewport,
+    findTimelineNodeIndex,
+    saveScrollSnapshot: restore.saveScrollSnapshot,
+    beginHold: restore.beginHold,
   });
 
   // Explicit-jump session (nav-rail clicks, jump-to-first) + the landing
@@ -593,18 +469,14 @@
   const jump = createTimelineJump({
     getPane: () => pane,
     getListRef: () => listRef,
-    scrollToItem: (id) => restore.scrollToItem(id),
+    scrollToItem: restore.scrollToItem,
     findTimelineNodeIndex,
   });
 
   const diag = createTimelineDiagnostics({
-    getPane: () => pane,
-    stick,
-    getScrollEl: () => scrollEl,
+    ...viewport,
     getViewportEl: () => viewportEl,
     getContentEl: () => contentEl,
-    getListRef: () => listRef,
-    getRevealedNodes: () => revealedNodes,
     getScrollSurfaceContentWidth: () => scrollSurfaceContentWidth,
     getRestoredThreadId: () => restore.restoredThreadId,
   });
@@ -644,15 +516,11 @@
         run: () => paging.maybeFillViewport(),
       },
       createTimelineActivityRunAutoCollapse({
-        getPane: () => pane,
-        getListRef: () => listRef,
-        getRevealedNodes: () => revealedNodes,
+        ...timeline,
         geometryReady: visibilityGeometry.ready,
       }),
       createTimelineRowUiPrune({
-        getPane: () => pane,
-        getListRef: () => listRef,
-        getRevealedNodes: () => revealedNodes,
+        ...timeline,
       }),
     ],
   });
@@ -683,12 +551,12 @@
     // markdown has not typeset yet, so the settled-since-arm latch must
     // start this cycle false or the shortened quiet window would open on
     // a stale settle.
-    armWarmup: armWarmupWithReset,
+    armWarmup: stick.armWarmup,
     autoScrollInFlight: () => stick.autoScrollInFlight(),
     canPreserveTimelineWindow: windowAnchor.canPreserveTimelineWindow,
     visibleTimelineItemIds: windowAnchor.visibleTimelineItemIds,
     preserveViewportBottom: windowAnchor.preserveViewportBottom,
-    followReplacement: () => stick.markAtBottom(),
+    followReplacement: stick.followReplacement,
     stickToLatest: () => {
       void paging.jumpToLatest();
     },
@@ -697,12 +565,7 @@
     persistSizePriors: () => sizePriors.persistSizePriorsFinal(),
   };
 
-  // Hide contentEl while the virtualizer and async row content settle.
-  // Priors-miss mounts start from kind-table/flat estimates; the per-row
-  // ResizeObserver then corrects actual heights. The controller keeps
-  // scrollTop pinned, but rows can still shift between paints. The
-  // warmup gate reveals content after QUIET_MS=100ms of contentRO
-  // silence or the FAILSAFE_MS=2500ms ceiling.
+  // Avoid exposing the initial measurement pass on long histories.
   const WARMUP_HIDE_THRESHOLD = 5;
   let hideContentForWarmup = $derived(!stick.isWarm && pane.items.length > WARMUP_HIDE_THRESHOLD);
 
@@ -720,109 +583,49 @@
     return () => currentPane.detachScrollController(paneScrollController);
   });
 
-  // Bind the controller to the persistent scroll surface element only.
-  // Under `externalContentGeometry: true`, `contentEl` (`renderPlane`) is
-  // never observed and remounts on every `{#key pane.threadId}` switch;
-  // attaching on `scrollEl` alone keeps listeners stable across switches
-  // and avoids wiping `$effect.pre` setup (like placeholder `skipWarmup()`).
-  $effect(() => {
-    const surface = scrollSurface;
-    if (!surface) return;
-    stick.attach(surface);
-    const unregisterAmbientGlowExclusion = registerAmbientGlowExcludedRoot(surface);
+  // The surface owns input for its whole life, including keyed list replacements.
+  function attachScrollSurface(surface: HTMLDivElement): () => void {
+    stick.attach(surface, 'virtualizer');
+    const unregister = registerAmbientGlowExcludedRoot(surface);
     return () => {
-      unregisterAmbientGlowExclusion();
+      unregister();
       stick.detach();
     };
-  });
+  }
 
-  // Content geometry: the virtualizer IS the source (see the template
-  // comment on contentEl), and this is the ONLY consumer of it here.
-  //
-  // Subscription (the virtualizer has no geometry prop), declared AFTER
-  // the attach effect above so it runs after it: a prop-delivered sample
-  // that lands before `stick.attach` has an element is dropped by the
-  // controller and then suppressed forever by the virtualizer's
-  // field-by-field dedupe, because the tuple never changes again — a
-  // populated first mount then sat at scrollTop=0 claiming the bottom.
-  // The subscription replays this instance's current sample on
-  // subscribe, so ordering is a contract instead of a race. The
-  // `{#key pane.threadId}` remount makes each virtualizer a fresh
-  // source; the teardown unsubscribes the old instance before the new
-  // one is subscribed, and instance identity is what lets an identical
-  // tuple from the new virtualizer through.
-  $effect(() => {
-    const list = listRef;
-    windowMeasured = false;
-    if (!list) {
-      stick.resetContentGeometry();
-      scrollbarGeometry.notify(false);
-      return;
+  function handleVirtualGeometry(sample: ContentGeometrySample | undefined): void {
+    const fillDue = paging.noteMeasurement(sample?.windowMeasured ?? false);
+    if (!sample) return;
+    const underCeiling = sample.height <= WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX;
+    if (underCeiling !== contentUnderTilingCeiling) {
+      contentUnderTilingCeiling = underCeiling;
     }
-    return list.subscribeContentGeometry((sample) => {
-      stick.deliverContentGeometry(sample);
-      windowMeasured = sample.windowMeasured;
-      const underCeiling = sample.height <= WEBKIT_SHORT_STREAM_HEIGHT_CEILING_PX;
-      if (underCeiling !== contentUnderTilingCeiling) {
-        contentUnderTilingCeiling = underCeiling;
-      }
-      if (underCeiling && liveContentActiveNow()) {
-        extendShortStreamTileHold();
-      }
-      // A hidden document invalidates the collapse gate's cached viewport.
-      // This existing post-flush geometry delivery is the first trustworthy
-      // point after resume; schedule exactly once when it clears the barrier.
-      const resumed = visibilityGeometry.noteGeometrySample();
-      // The viewport fill waits for the window to measure (timelinePaging).
-      const fillDue = windowMeasured && paging.noteWindowMeasured();
-      if (resumed || fillDue) quietWork.schedule();
-      // Streaming growth and remeasure shift row offsets without a
-      // scroll event; keep the rail's marker + in-view fill honest.
-      // rAF-coalesced inside the rail, so bursts cost one recompute
-      // per frame.
-      navRail?.scheduleViewportSync();
-    });
-  });
+    if (underCeiling && liveContentActiveNow()) {
+      extendShortStreamTileHold();
+    }
+    // A hidden document invalidates the collapse gate's cached viewport.
+    // This existing post-flush geometry delivery is the first trustworthy
+    // point after resume; schedule exactly once when it clears the barrier.
+    const resumed = visibilityGeometry.noteGeometrySample();
+    if (resumed || fillDue) quietWork.schedule();
+    // Streaming growth and remeasure shift row offsets without a
+    // scroll event; keep the rail's marker + in-view fill honest.
+    // rAF-coalesced inside the rail, so bursts cost one recompute
+    // per frame.
+    navRail?.scheduleViewportSync();
+  }
 
   $effect(() => visibilityGeometry.install());
 
-  // The scroll surface's CONTENT-box width, sourced ONLY from the async
-  // ResizeObserver inside observeScrollSurfaceContentWidth. It feeds the
-  // size-priors width dimension (timelineSizePriors.svelte.ts's capture
-  // and its lazy-once validity check). This effect
-  // must not depend on the width it writes: it never reads
-  // `scrollSurfaceContentWidth` and never seeds it from a synchronous layout
-  // query. Either would re-subscribe the effect to the width state, so any
-  // write — including the surface RO's own async delivery — re-triggers it;
-  // the re-run disconnects and re-creates the observer, and a fresh
-  // observe() always schedules an initial delivery (per spec). With a
-  // border-box gBCR seed disagreeing with that
-  // content-box delivery, the two values never converge, so the effect re-fires
-  // forever at literal idle — re-rendering every visible row each time. That is
-  // the width-oscillation feedback loop documented on
-  // observeScrollSurfaceContentWidth (idle CPU/heap-churn incident 2026-06-26;
-  // the CPU trace caught this exact effect re-running ~33k times in 30s of
-  // idle). The RO's first delivery — content-box, before paint — sets the
-  // initial width; until then it stays 0, which the priors validity check
-  // reads as "layout hasn't reported yet" and optimistically trusts the
-  // entry's captured width (see buildRowEstimate in
-  // timelineSizePriors.svelte.ts).
-  $effect(() => {
-    const surface = viewportSurface;
-    if (!surface) {
-      scrollSurfaceContentWidth = 0;
-      return;
-    }
+  // The viewport outlives the keyed list. Its asynchronous content-box
+  // width keys the row measurements reused when switching back.
+  function observeViewportWidth(surface: HTMLDivElement): () => void {
     return observeScrollSurfaceContentWidth(surface, (width) => {
-      // This observer targets the scroll surface, above every virtual row.
-      // Resolve descendant user-message overflow here before row observers
-      // process the same width reflow. A child observer that inserted its
-      // toggle after the row delivery changed an already-delivered ancestor,
-      // which Chromium reported as an undelivered ResizeObserver loop.
+      // Resolve overflow before the row observers process this reflow.
       userMessageOverflow.measureAll();
       scrollSurfaceContentWidth = width;
     });
-  });
+  }
 
   // Structural-append spring arming, the live-content latch stamp for
   // appends, and the post-flush 'live-content' nudge are owned entirely
@@ -914,26 +717,14 @@
   // ============================================================
   // Virtualizer scroll callbacks → snapshot persist
   // ============================================================
-  // The native scroll listener bound by the controller drives intent.
-  // Virtualizer's callbacks here are only for snapshot persistence so
-  // back-button / thread-switch returns to the same place.
-
+  // Snapshots and the navigation rail track every offset, including writes.
+  // Paging receives movement separately from the controller.
   function handleTimelineScroll(offset: number): void {
     restore.saveScrollSnapshot({ skipPriors: true });
     // Both are O(1)-ish on this 60Hz path: noteScroll is a subtraction,
     // and the rail sync is rAF-coalesced binary-search math.
     jump.noteScroll(offset);
     navRail?.scheduleViewportSync();
-    // Older and newer zones are geometrically exclusive in a normal window
-    // (you can't be near both edges at once), but a degenerate window that
-    // fits in the viewport could satisfy both; one direction per frame
-    // keeps a single scroll event to one load. Pages at the two edges may
-    // still be in flight together: each claims only its own edge.
-    if (paging.maybeAutoLoadOlder(offset)) return;
-    paging.maybeAutoLoadNewer(offset);
-    // No prune here: this fires every scroll frame (60Hz under the
-    // spring), and pruning is a memory bound, not a render input.
-    // Scroll-end + structural effects cover it.
   }
 
   function handleTimelineScrollEnd(): void {
@@ -983,11 +774,8 @@
   // in. Taken once, so a remount cannot replay it. A marked request lands
   // through the explicit-jump session, which flashes the row.
   //
-  // An owned request can be withdrawn after it was taken (a find query
-  // replaced or closed): the withdrawal starts a newer navigation, the
-  // scroller's own supersession, if the request's navigation is still the
-  // current one, so its pending lookup lands nowhere and flashes nothing.
-  let ownedNavigation: { owner: object; navigation: number } | null = null;
+  // Withdrawing a find request leaves any later navigation alone.
+  let ownedNavigation: { owner: object; withdraw: () => boolean } | null = null;
   $effect(() => {
     if (!pane.scrollToItemRequest || pane.loading) return;
     const request = untrack(() => pane.scrollToItemRequest);
@@ -995,7 +783,7 @@
     if (!itemId || !request) return;
     if (request.mark) void jump.jumpToItem(itemId);
     else void restore.scrollToItem(itemId);
-    ownedNavigation = request.owner ? { owner: request.owner, navigation: restore.navigation } : null;
+    ownedNavigation = request.owner ? { owner: request.owner, withdraw: restore.captureWithdrawal() } : null;
   });
   $effect(() => {
     const withdrawal = pane.scrollToItemWithdrawal;
@@ -1003,9 +791,7 @@
     if (!withdrawal || !owned || withdrawal.owner !== owned.owner) return;
     ownedNavigation = null;
     untrack(() => {
-      if (restore.navigation !== owned.navigation) return;
-      restore.beginNavigation();
-      jump.invalidate();
+      if (owned.withdraw()) jump.invalidate();
     });
   });
 
@@ -1014,8 +800,6 @@
     quietWork.dispose();
     restore.invalidateRestore();
     restore.saveSnapshotOnDestroy();
-    paging.dispose();
-    stick.detach();
   });
 </script>
 
@@ -1060,19 +844,19 @@
      appearance — with no bar there is nothing to reserve against, and
      the centered column cannot shift when content first overflows
      mid-stream. Intent is stated, not inferred: the overlay bar's
-     gestures report through onUserScrollStart/onUserScrollEnd (the
+     gestures report through the surface control (the
      intent machine's geometric gutter hit test reads offsetWidth −
      clientWidth, which is now always 0 — dead on this surface by
      design). See the contract notes in OverlayScrollbar.svelte. -->
 <div
   bind:this={viewportEl}
-  {@attach holdViewportSurface}
+  {@attach observeViewportWidth}
   class="timeline-viewport relative flex h-full flex-col overflow-x-clip [container-type:inline-size]"
   data-testid="message-timeline-viewport"
 >
   <div
     bind:this={scrollEl}
-    {@attach holdScrollSurface}
+    {@attach attachScrollSurface}
     class="pane-scroll-surface flex-1 min-h-0 w-full overflow-y-auto focus-visible:outline-none"
     style={forceShortStreamTiling
       ? `width:max(100%, ${WEBKIT_TILING_WIDTH_PX}px);overscroll-behavior-y:contain;overflow-anchor:none;padding-bottom:calc(var(--composer-height, 0px) + ${BOTTOM_PAD_PX}px)`
@@ -1105,23 +889,8 @@
            ChatView bottom overlay, outside the virtualized history. -->
       <div class={`w-[100cqw] ${ROW_SHELL_CLASSES} pt-8`} style={rowShellStyle}></div>
     {:else}
-      <!-- The inner wrapper inside `.ao-reset-composer-height` is the warm-up
-           gate's hide target. contentEl is the virtualizer's stable mounted-row
-           plane and the controller's registered geometry target (geometry
-           itself is engine-sourced: the virtualizer's container has `contain:
-           size; height: totalSize+'px'`, so the samples it publishes
-           through the geometry subscription above report the content
-           height the controller would otherwise have had to
-           re-observe). {#key pane.threadId} forces the
-           <TimelineVirtualizer> to remount on every thread switch so its
-           engine resets with the timeline. `estimate` replays the
-           previous visit's measured sizes when the priors validity key
-           still matches (width + structure + expansion), so a revisited
-           thread mounts at its final height instead of re-running the
-           estimate→measure cascade — the thread-switch flicker. On any
-           mismatch the estimate degrades per-row to the kind table /
-           flat default. See utils/virtual/priors.ts and
-           docs/architecture/frontend-scroll.md. -->
+      <!-- A thread switch replaces the row engine and its geometry
+           subscription. Valid measurements replay through `estimate`. -->
       <!-- Warm-up clears to no inline value, never `visible`: an explicit
            `visibility: visible` would override the inherited hidden that
            the compact screen swap keys on and paint the timeline over the
@@ -1309,23 +1078,11 @@
     data-testid="message-timeline-top-fade"
   ></div>
 
-  <!-- The pane's scrollbar. A sibling of the scroller (nothing that starts
-       on the strip reaches the scroller on its own), consuming zero layout
-       width so overflow transitions can never re-wrap the transcript.
-       Gestures state intent through the callback pair, mirroring what the
-       native-gutter hit test used to arm: a drag/track-click/strip-wheel
-       escapes bottom-follow (which also bails any in-flight spring), and
-       releasing at the bottom re-sticks exactly like the jump chip. Owner
-       writes — the follow spring pinning per streamed chunk, and every
-       preserveViewportBottom transaction's shrink-clamp + restore (those
-       run under a pause lease, so isSticky is false exactly then) — keep
-       the bar faded via positionOwnerDriven. -->
+  <!-- Keep the scroll width constant when the bar appears. -->
   <OverlayScrollbar
     target={scrollEl}
-    contentGeometry={scrollbarGeometry}
     ariaLabel="Scroll message history"
     placement="inset-y-0 right-0.5 w-1.5"
-    ownerDrivenPosition={() => stick.positionOwnerDriven}
     control={stick.overlayScrollbarControl}
   />
 
@@ -1371,16 +1128,12 @@
     />
   {/if}
 
-  <!-- Visible when the user has escaped or is no longer near the bottom.
-       Wiring this to `!isSticky` would also pop the chip during sidebar/
-       drawer resize leases (pauseDepth > 0) even though the user is
-       geometrically glued to the bottom. `restorePending` suppresses it
-       across a thread switch: the escape there is the controller's own
-       defensive one and there is no restored position yet to be away
-       from. Anchored to the outer wrapper (which does not scroll), so the
-       chip stays fixed in the visible area regardless of transcript
-       scrollTop. -->
-  <ScrollToBottomButton visible={!stick.restorePending && (!stick.isAtBottom || pane.hasMoreNewer)} onClick={() => { void paging.jumpToLatest(); }} />
+  {#key pane.scrollStateKey}
+    <ScrollToBottomButton
+      visible={stick.owner === 'reading' || (stick.owner === 'following' && pane.hasMoreNewer)}
+      onClick={() => { void paging.jumpToLatest(); }}
+    />
+  {/key}
 </div>
 
 <style>

@@ -18,6 +18,7 @@ import {
   refusedView,
   skeletonPhase,
 } from '../../../test/fixtures/runMap';
+import { createStore } from '../../utils/store.svelte';
 import WorkflowRunMap from './WorkflowRunMap.svelte';
 import WorkflowRunMapWave from './WorkflowRunMapWave.svelte';
 import { WORKFLOWS_SCROLLER_KEY } from './workflowsScroller';
@@ -134,23 +135,21 @@ function asScroller(el: HTMLElement): HTMLElement {
   return el;
 }
 
-function renderMap(itemId: string) {
-  // The getter is what the pane hands down, so it can answer with an
-  // element that does not exist yet — which is exactly the case here.
-  const scroller: { el: HTMLElement | null } = { el: null };
-  const rendered = render(WorkflowRunMap, {
+function renderMap(itemId: string, binding = createStore().raw<HTMLElement | null>(() => null)) {
+  return render(WorkflowRunMap, {
     props: { itemId },
     context: new Map<symbol, () => HTMLElement | null>([
-      [WORKFLOWS_SCROLLER_KEY, () => scroller.el],
+      [WORKFLOWS_SCROLLER_KEY, () => binding.current],
     ]),
   });
-  scroller.el = asScroller(rendered.container as HTMLElement);
-  return rendered;
 }
 
 function mountMap(view: WorkflowRunMapView, itemId = view.rootItemId) {
   setBindingMock('WorkflowGetRunMap', async () => view);
-  return renderMap(itemId);
+  const binding = createStore().raw<HTMLElement | null>(() => null);
+  const rendered = renderMap(itemId, binding);
+  binding.current = asScroller(rendered.container as HTMLElement);
+  return rendered;
 }
 
 /** One wave rendered on its own, for the node/fan cases the map only hosts. */
@@ -412,6 +411,21 @@ describe('WorkflowRunMap — the surface', () => {
   it('refuses to mount without the workflows scroller its writes need', () => {
     setBindingMock('WorkflowGetRunMap', async () => campaignView());
     expect(() => render(WorkflowRunMap, { itemId: 'wave-1' })).toThrow(/scroller context is missing/);
+  });
+
+  it('places a ready run once its scroller binds and listens on that element', async () => {
+    const view = campaignView();
+    setBindingMock('WorkflowGetRunMap', async () => view);
+    const scroller = createStore().raw<HTMLElement | null>(() => null);
+    const map = renderMap(view.rootItemId, scroller);
+    await waitFor(() => expect(map.getAllByTestId('workflow-map-wave')).toHaveLength(3));
+    const body = asScroller(map.container as HTMLElement);
+    body.scrollTop = 180;
+    scroller.current = body;
+    await waitFor(() => expect(body.scrollTop).not.toBe(180));
+    body.scrollTop = 40;
+    await fireEvent.wheel(body, { deltaY: -10 });
+    expect(map.getByTestId('workflow-map-follow')).toBeTruthy();
   });
 
   it('renders under reduced motion without branching on it', async () => {

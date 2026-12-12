@@ -41,12 +41,12 @@ const SURFACES: Surface[] = [
     file: 'ReviewCILogView.svelte',
     reporters: ['takeOver'],
     findOwn: ['openFindSection', 'revealFindLine', 'scrollFindBy'],
-    keepsPlace: ['placeAtEnd'],
+    keepsPlace: ['placeJobAtEnd'],
     exports: ['findReadingLine', 'findLineText', 'findLineLoad', 'openFindSection', 'revealFindLine', 'scrollFindBy'],
   },
 ];
 
-const WRITE = /\b(?:scrollToIndex|applyScrollTarget|preserveScrollAnchor|requestBottom|scrollTo|scrollBy)\(|\.(?:scrollTop|scrollLeft)\s*(?:[+-]?=)(?!=)/;
+const WRITE = /\b(?:scrollToIndex|readAt|applyScrollTarget|preserveScrollAnchor|jumpToBottom|repinBottom|scrollTo|scrollBy)\(|\.(?:scrollTop|scrollLeft)\s*(?:[+-]?=)(?!=)/;
 
 interface Fn { name: string; exported: boolean; body: string }
 interface Write { line: string; within: string | null }

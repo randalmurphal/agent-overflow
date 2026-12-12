@@ -15,16 +15,18 @@
 <script lang="ts">
   import LongListVirtualizer, { type LongListHandle } from './LongListVirtualizer.svelte';
   import type { HeldLimits } from '../../utils/virtual/heldRows';
-  import { standaloneScrollHost, type RowEstimate } from '../../utils/virtual/types';
+  import type { RowEstimate } from '../../utils/virtual/types';
+  import { standaloneScrollHost, type ListAnchor } from '../../utils/scroll/list';
 
   interface Props {
     initialRows: LongListRow[];
     limits?: HeldLimits;
     viewportPx?: number;
+    anchor?: ListAnchor;
     readerInputRevision?: () => number;
   }
 
-  let { initialRows, limits, viewportPx = 600, readerInputRevision }: Props = $props();
+  let { initialRows, limits, viewportPx = 600, anchor = 'row', readerInputRevision }: Props = $props();
 
   // svelte-ignore state_referenced_locally -- seed copy by design; the
   // fixture owns the rows after mount (setRows).
@@ -45,15 +47,8 @@
     return listRef;
   }
 
-  function applyScrollTarget(top: number): void {
-    if (scrollEl) scrollEl.scrollTop = top;
-  }
-
   const scrollHost = $derived(
-    standaloneScrollHost(applyScrollTarget, {
-      readerInputRevision,
-      onCompensation: (compensation) => applyScrollTarget(compensation.target),
-    }),
+    standaloneScrollHost(() => scrollEl, anchor, { readerInputRevision }),
   );
 </script>
 

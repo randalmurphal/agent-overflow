@@ -1,28 +1,7 @@
-// Auto-collapse for settled activity runs. A run that opened as the
-// timeline's newest activity keeps rendering open after prose displaces it
-// (`openedLive` in the pane's run
-// registry); this gate releases that hold once doing so is invisible and
-// unwanted by nobody — off-screen, well behind the tail, nothing the reader
-// engaged with inside. Released, the run collapses instantly.
-//
-// Instant-while-hidden is the whole design. The fold animation this replaced
-// collapsed the run in front of the reader, and no easing made losing a
-// viewport of height under your eyes acceptable; scheduling the same change
-// for when it cannot be seen needs no easing at all. The geometric half is
-// pure (utils/activityRunAutoCollapse.ts); this module owns the reader half,
-// because it reads the pane's registries.
-//
-// Scheduling — structural changes + scroll end, debounced, never during
-// reader-visible motion — lives in the shared quiet scheduler
-// (timelineQuietWork.ts); this module is its 'quiet' pass, so a release
-// can only run while no glide is running or armed. That stand-down can
-// only see motion that already exists when the pass runs, so the
-// transaction itself also yields: an append landing between the release
-// and its bottom restore (structural triggers make gate passes
-// inherently append-adjacent) arms the structural spring, and the
-// restore hands the trip to it instead of writing a bottom that already
-// contains the new row. The transaction is the registry's own — see
-// `ThreadActivityRuns.releaseOpenedLive` for its `takeover: 'yield'`.
+// Release a settled run only when it is off-screen, behind the tail
+// and untouched by the reader. The quiet scheduler waits for motion to
+// finish. If an append starts during the collapse, the viewport restore
+// in releaseOpenedLive yields to the new chase.
 
 import type {
   RowUiRegistry,
@@ -136,10 +115,6 @@ export function createTimelineActivityRunAutoCollapse(
     // no-ops on unknown ids. Nothing here may create entries.
     if (eligible.length === 0) return false;
 
-    // Collected first so a pass with nothing to do never pauses the spring:
-    // the registry runs the batch inside ONE yield-takeover viewport-bottom
-    // hold (`ThreadActivityRuns.releaseOpenedLive` carries the full
-    // rationale, incl. the collapse-vs-append race its 'yield' answers).
     pane.activityRuns.releaseOpenedLive(eligible);
     return true;
   }

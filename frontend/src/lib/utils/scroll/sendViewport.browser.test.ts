@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import { createUseStickToBottomController } from './index.svelte';
+import { connectTestList } from './testGeometry';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 
 it('a viewport-only delivery cannot snap a sent message’s glide to the bottom', async () => {
@@ -9,12 +10,13 @@ it('a viewport-only delivery cannot snap a sent message’s glide to the bottom'
   content.style.height = '1000px';
   scroller.appendChild(content);
   document.body.appendChild(scroller);
-  const controller = createUseStickToBottomController({ externalContentGeometry: true });
-  const deliver = (height: number, viewportHeight: number) => controller.deliverContentGeometry({
+  const controller = createUseStickToBottomController();
+  const publish = connectTestList(controller);
+  const deliver = (height: number, viewportHeight: number) => publish({
     height, viewportHeight, width: 400, windowMeasured: true, maxFirstMeasureCorrectionPx: 0,
   });
   try {
-    controller.attach(scroller, content);
+    controller.attach(scroller, 'virtualizer');
     deliver(1000, 600);
     controller.skipWarmup();
     expect(scroller.scrollTop).toBe(400);
@@ -45,15 +47,16 @@ it('a prepared replacement follows through the send spring from an escaped reade
   content.style.height = '3000px';
   scroller.appendChild(content);
   document.body.appendChild(scroller);
-  const controller = createUseStickToBottomController({ externalContentGeometry: true });
-  const deliver = (height: number) => controller.deliverContentGeometry({ height, viewportHeight: 600, width: 400, windowMeasured: true, maxFirstMeasureCorrectionPx: 0 });
+  const controller = createUseStickToBottomController();
+  const publish = connectTestList(controller);
+  const deliver = (height: number) => publish({ height, viewportHeight: 600, width: 400, windowMeasured: true, maxFirstMeasureCorrectionPx: 0 });
   try {
-    controller.attach(scroller, content);
+    controller.attach(scroller, 'virtualizer');
     deliver(3000); controller.skipWarmup();
-    controller.markEscaped();
+    controller.stopFollowing();
     scroller.scrollTop = 400;
     await raf();
-    controller.markAtBottom();
+    controller.followReplacement();
     controller.markStructuralContentPending();
     content.style.height = '1400px';
     deliver(1400);

@@ -1,22 +1,5 @@
-// The pane scrollbar's activity fade must attribute scroll events to the
-// READER, not to the owner's own choreography.
-//
-// The 2026-08-29 report: the bar is meant to stay hidden unless the reader
-// scrolls, but it faded in at the bottom right as a glide ended. Mechanism:
-// every `preserveViewportBottom` transaction (the auto-collapse gate's
-// releases, run collapse, restore snaps) runs under a `pauseAutoScroll`
-// lease, and the timeline keyed `ownerDrivenPosition` on `stick.isSticky` —
-// which demands `pauseDepth === 0`. So the transaction's own bottom-restore
-// write and the browser's shrink-clamp arrived at the bar as "not owner
-// driven" and revealed it, exactly when the reader had touched nothing. The
-// gate cannot run during a glide (autoScrollInFlight stand-down), which is
-// why the flash landed at glide-end, alongside the collapse work's frame
-// cost. The fix keys the fade on `positionOwnerDriven` (!escapedFromLock):
-// the position is the owner's until an explicit reader escape, and escape
-// arms on the input event itself, before its scroll event dispatches.
-//
-// Phases are ordered inside one mount because the positive control escapes
-// the controller, which would pollute the owner-attribution phases.
+// Follow stays in charge during a layout pause. Only reader-driven
+// movement should reveal the thumb.
 import { describe, expect, it } from 'vitest';
 import '../../../app.css';
 import { __setWebKitEngineForTest } from './MessageTimeline.svelte';
@@ -382,11 +365,10 @@ describe('overlay scrollbar owner-hold attribution', () => {
 
     // Transition thread -> placeholder (New thread).
     pane.clear();
+    await raf();
+    expect(host.querySelector('[data-testid="scroll-to-bottom"]'),
+      'the first draft frame must not show the previous thread’s jump button').toBeNull();
     await waitFor(() => track.dataset.visible === 'false', 'empty placeholder must clear the scrollbar thumb');
-    await waitFor(
-      () => host.querySelector('[data-testid="scroll-to-bottom"]') === null,
-      'empty placeholder must dismiss the scroll-to-bottom chip',
-    );
     expect(track.classList.contains('pointer-events-none')).toBe(true);
     expect(host.querySelector('[data-testid="overlay-scrollbar-thumb"]')).toBeNull();
 

@@ -354,9 +354,11 @@ test('the navigator leaves agent messages out of history it has not loaded', asy
   await expect(scroller.getByText('Rail question 0', { exact: true })).toHaveCount(0);
   await expect(ticks(page)).toHaveCount(161);
   await page.getByTestId('message-nav-rail').getByRole('button', { name: 'Jump to first message', exact: true }).click();
-  await expect(scroller.getByText('Rail question 0', { exact: true })).toBeInViewport();
-  await expandActivityRuns(page);
-  await expect(agentRows(page).first()).toBeAttached();
+  const firstMessage = scroller.getByText('Rail question 0', { exact: true });
+  await expect(firstMessage).toBeVisible();
+  await expect(firstMessage).toBeInViewport();
+  await expandActivityRuns(scroller);
+  await expect(agentRows(page).first()).toBeVisible();
   await expect(ticks(page)).toHaveCount(161);
 });
 

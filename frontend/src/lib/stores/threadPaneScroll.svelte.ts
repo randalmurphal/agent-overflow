@@ -219,21 +219,8 @@ export function createThreadPaneScroll(
     return true;
   }
 
-  /**
-   * A wire append to the loaded tail (or a reveal-gate release mounting
-   * withheld rows) IS live content advancing: arm the structural spring
-   * AND stamp live content, sharing the arm's restore gates.
-   *
-   * Neither signal picks the animation — growth while pinned always
-   * glides (see `utils/scroll/resolver.ts#springGateIsOpen`). They tell
-   * the controller more content is expected imminently, which keeps the
-   * spring sentinel alive across delivery gaps instead of cancelling on
-   * each arrival, and lets the viewport-change path distinguish an
-   * append from idle composer geometry. The 250ms one-shot covers only
-   * the append's first growth delivery; the stamp opens the rolling
-   * liveness window a background-task completion needs while its
-   * payload preview / markdown / highlight spans settle after turn end.
-   */
+  // The structural mark covers the first delivery. The live stamp
+  // keeps the spring ready for the preview and markdown that follow.
   function armLiveContentAppendSpring(): void {
     if (armStructuralSpring()) options.stampLiveContent();
   }

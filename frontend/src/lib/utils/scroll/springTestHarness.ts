@@ -140,12 +140,12 @@ export function makeHarness(
     matches: (t) => acceptedTarget !== null && Math.abs(acceptedTarget - t) <= ARRIVAL_DISTANCE_PX
       && Math.abs(scrollTop - t) <= ARRIVAL_DISTANCE_PX,
     record: (t) => { acceptedTarget = scrollTop !== t && Math.abs(scrollTop - t) <= ARRIVAL_DISTANCE_PX ? t : null; },
-    shouldWriteExact: (t) => scrollTop !== t && !arrival.matches(t),
+    shouldWriteExact: (t) => scrollTop !== t && !arrival.matches(t, scrollTop),
     writeExact: (caller, t) => {
       writes.push({ caller, value: t });
       const before = scrollTop;
       store(t);
-      arrival.record(t);
+      arrival.record(t, scrollTop);
       return { status: 'applied', kind: 'follow', top: scrollTop, actualDelta: scrollTop - before };
     },
     clear: () => { acceptedTarget = null; },
@@ -159,27 +159,18 @@ export function makeHarness(
     opts.floorGrid ? (quantum() === 1 ? 'floor' : quantum() / 2) : 0);
   const deps: SpringChaseDeps = {
     getScrollEl: () => attached ? el : undefined,
-    isPaused: () => false,
-    isAtBottom: () => true,
-    isEscaped: () => false,
+    canFollow: () => true,
     selectionActive: () => selectionActive,
-    targetScrollTop: (force?: boolean) => {
-      if (force) {
-        forcedGeometryReadCount += 1;
-        if (unobservedLiveTarget !== null) {
-          target = unobservedLiveTarget;
-          unobservedLiveTarget = null;
-        }
+    targetScrollTop: () => target,
+    currentScrollTop: () => scrollTop,
+    currentClientHeight: () => opts.clientHeight ?? 0,
+    readBottomGeometry: () => {
+      forcedGeometryReadCount += 1;
+      if (unobservedLiveTarget !== null) {
+        target = unobservedLiveTarget;
+        unobservedLiveTarget = null;
       }
-      return target;
-    },
-    currentScrollTop: (force?: boolean) => {
-      if (force) forcedGeometryReadCount += 1;
-      return scrollTop;
-    },
-    currentClientHeight: (force?: boolean) => {
-      if (force) forcedGeometryReadCount += 1;
-      return opts.clientHeight ?? 0;
+      return { target, scrollTop };
     },
     arrival,
     pinBottom: (caller, value) => {

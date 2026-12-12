@@ -83,8 +83,8 @@ How the app works today. Under [`architecture/`](architecture/).
 | [`theme-system.md`](architecture/theme-system.md) | The token vocabulary, the two independent appearance axes, and the client-side `themes/` directory. |
 | [`chat-rewrite.md`](architecture/chat-rewrite.md) | The item-model spec of record: item ID schemas, channels, the background tray. Cited by invariants and the event types. |
 | [`settle-flicker-analysis.md`](architecture/settle-flicker-analysis.md) | Root-cause record for the settle-flicker class; the standing-oracle tests cite it. |
-| [`scroll-arbitration-plan.md`](architecture/scroll-arbitration-plan.md) | Quiet-work deferral and scroll arbitration design; cited by `timelineQuietWork` and the interleaving tests. |
-| [`scroll-rearchitecture-plan.md`](architecture/scroll-rearchitecture-plan.md) | The scroll re-architecture design the resolver implements. |
+| [`scroll-arbitration-plan.md`](architecture/scroll-arbitration-plan.md) | Historical rationale for deferring work during motion. See [frontend scrolling](architecture/frontend-scroll.md) for the current API. |
+| [`scroll-rearchitecture-plan.md`](architecture/scroll-rearchitecture-plan.md) | Historical design of the scroll resolver. |
 | [`virtualizer-replacement-plan.md`](architecture/virtualizer-replacement-plan.md) | Design behind `utils/virtual/`. |
 | [`agent-thread-tools-plan.md`](architecture/agent-thread-tools-plan.md) | Data model, ownership, edge cases and build record for the `ao-thread-tools` spec; amendments it makes to the spec are listed at its top. Implemented 2026-09-19. |
 | [`review-pane-design.md`](architecture/review-pane-design.md) | The review-pane surface `internal/gitdiff` feeds. |

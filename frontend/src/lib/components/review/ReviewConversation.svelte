@@ -7,6 +7,7 @@
   import ReviewHeldReplies from './ReviewHeldReplies.svelte';
   import ReviewPRCommentField from './ReviewPRCommentField.svelte';
   import { EMPTY_PATH_REFS } from '../../utils/pathLinkify';
+  import { shiftWithContent, travelSinceLayout } from '../../utils/scroll/ledger';
   import { relativeTime } from '../../utils/format';
   import { REVIEW_JUMP_PULSE_MS } from '../../utils/reviewJumpPulse';
   import { visibleBody } from '../../utils/reviewComments';
@@ -82,15 +83,12 @@
     return id ? { id, offset: el.getBoundingClientRect().top - top } : null;
   }
 
-  // Until the remembered place is restored, the mount's own layout must
-  // not overwrite it.
-  let placed = false;
-  // The scrollTop the hold last wrote. Its scroll event can arrive after
-  // a later growth above the reader, so it must not re-record the anchor
-  // from a layout the hold has not compensated yet.
-  let heldScrollTop: number | null = null;
+  // Top when we measured the anchor or last compensated it. Null until
+  // mount restoration. A reader can move again before the scroll event.
+  let placedTop: number | null = null;
 
   function recordPlace(scroller: HTMLElement): void {
+    placedTop = scroller.scrollTop;
     review.setConversationAnchor(topEntry(scroller));
     noteArrivalSeen(scroller);
   }
@@ -110,19 +108,22 @@
   // things stand. Runs after every feed change and every size change.
   function holdPlace(): void {
     const scroller = scrollerOf();
-    if (!scroller || !placed) return;
+    if (!scroller || placedTop === null) return;
     const anchor = review.conversationAnchor;
     const el = anchor ? entryOf(anchor.id) : null;
     if (!anchor || !el || !placeHeld(scroller)) {
       recordPlace(scroller);
       return;
     }
-    const drift = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top - anchor.offset;
-    if (Math.abs(drift) >= 0.5) {
-      scroller.scrollTop += drift;
-      heldScrollTop = scroller.scrollTop;
+    const travel = travelSinceLayout(scroller, placedTop, scroller.scrollTop);
+    const offset = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    const growth = offset - anchor.offset + travel;
+    if (Math.abs(growth) >= 0.5) shiftWithContent(scroller, growth);
+    if (travel !== 0) recordPlace(scroller);
+    else {
+      placedTop = scroller.scrollTop;
+      noteArrivalSeen(scroller);
     }
-    noteArrivalSeen(scroller);
   }
 
   // Scrolls the section alone (never the diff around it) so `el` is in
@@ -171,17 +172,15 @@
           if (offset > 0) scroller.scrollTop = offset;
         }
       }
-      placed = true;
+      placedTop = scroller.scrollTop;
       holdPlace();
     }), scroller);
     life.listen(scroller, 'scroll', () => {
-      if (!placed) return;
-      const own = heldScrollTop !== null && Math.abs(scroller.scrollTop - heldScrollTop) < 1;
-      heldScrollTop = null;
-      if (own) noteArrivalSeen(scroller);
+      if (placedTop === null) return;
+      if (scroller.scrollTop === placedTop) noteArrivalSeen(scroller);
       else recordPlace(scroller);
     }, { passive: true });
-    life.add(() => { placed = false; });
+    life.add(() => { placedTop = null; });
     return life.dispose;
   });
 
@@ -212,7 +211,7 @@
         const el = entryOf(target);
         if (!scroller || !el) return;
         scrollEntryIntoView(scroller, el);
-        if (placed) recordPlace(scroller);
+        if (placedTop !== null) recordPlace(scroller);
       });
     });
   });
@@ -291,7 +290,7 @@
       if (scroller) review.setOverviewSectionScrollTop('conversation', scroller.scrollTop);
       // The jump is the reader's new place: held from here, before a
       // late layout could be taken for growth above the old one.
-      if (scroller && placed) recordPlace(scroller);
+      if (scroller && placedTop !== null) recordPlace(scroller);
     });
     untrack(() => {
       pulse = { threadId: target, generation: (pulse?.generation ?? 0) + 1 };

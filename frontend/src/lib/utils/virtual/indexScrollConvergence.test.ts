@@ -25,22 +25,20 @@ function setup() {
     top: 0,
     revision: 0 as number | undefined,
     writes: [] as number[],
-    placed: [] as [number, string][],
   };
   const maxTop = () => Math.max(0, engine.getTotalSize() - VIEWPORT_PX);
   const convergence = createIndexScrollConvergence({
     engine,
     keys: () => state.keys,
     headerSize: () => 0,
-    footerSize: () => 0,
     scroller: () => ({ scrollHeight: engine.getTotalSize(), clientHeight: VIEWPORT_PX }),
     viewportTop: () => state.top,
     readerInputRevision: () => state.revision,
     applyScrollTarget: (top) => {
       state.writes.push(top);
       state.top = Math.max(0, Math.min(top, maxTop()));
+      return state.top;
     },
-    noteScrollTopWritten: (top, kind) => state.placed.push([top, kind]),
   });
   /** A row above the viewport resizes and the adapter compensates it. */
   function resizeAbove(index: number, size: number): void {
@@ -63,11 +61,11 @@ describe('createIndexScrollConvergence', () => {
     vi.useRealTimers();
   });
 
-  it('writes the destination target and forwards the readback as a placement', () => {
+  it('writes the destination once when the readback reaches it', () => {
     const { state, convergence } = setup();
     convergence.start('row-30', 30);
     expect(state.writes).toEqual([30 * ROW_PX]);
-    expect(state.placed).toEqual([[30 * ROW_PX, 'place']]);
+    expect(state.top).toBe(30 * ROW_PX);
     expect(convergence.isActive()).toBe(true);
 
     // A landed, unchanged target writes nothing.

@@ -20,14 +20,14 @@ list; only held rows have scroll offsets.
 - The adapter never writes `scrollTop` or calls `scrollBy` directly (enforced
   by `scrollContracts.static.test.ts`). Both virtualizers take one required
   `scrollHost: VirtualizerScrollHost` (`utils/virtual/types.ts`), whose
-  `applyScrollTarget` performs every write for the surface's scroll owner.
-- Controller-backed surfaces pass `stick.virtualizerHost`, a
-  `ControlledVirtualizerScrollHost` with every member required, and forward
-  authored write readbacks through `noteScrollTopWritten(top, kind)`. A
-  surface with its own reading-anchor policy spreads that host and replaces
-  `trackReadingAnchor`. Standalone lists build theirs with
-  `standaloneScrollHost(applyScrollTarget, overrides)`; absent members keep
-  the adapter defaults. `getScrollOffset()` answers from
+  `applyScrollTarget` places index targets and `onCompensation` handles
+  layout shifts.
+- Controller-backed surfaces use `stick.attach(scroller, 'virtualizer')` and
+  pass `stick.virtualizerHost`. The adapter connects write readbacks and
+  geometry for the lifetime of each list. A surface can override
+  `trackReadingAnchor` for its reading anchor policy. Static lists choose the offset,
+  reading row or reading row with a pinned start in
+  `standaloneScrollHost` (`utils/scroll/list.ts`). `getScrollOffset()` answers from
   `knownScrollTop()` when wired so silent ledger resyncs never lag consumer
   offset reads, while the internal mirror stays pre-clamp for shift accounting.
   Follow steps (`kind === 'follow'`) never discard a queued coordinate-frame

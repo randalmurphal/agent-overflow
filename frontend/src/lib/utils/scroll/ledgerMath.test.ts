@@ -17,15 +17,13 @@ function sum(values: readonly number[]): number {
 function clampInput(overrides: Partial<ShiftClampInput>): ShiftClampInput {
   return {
     delta: -100,
-    preTop: null,
     priorKnown: 1000,
     before: 1000,
     maxScroll: 2000,
-    mark: null,
+    mark: { preTop: 1000, clampDelta: 0, knownTopSeq: 0, knownAtMark: 1000 },
     totalClampDelta: 0,
     nonClampKnownTopSeq: 0,
     lastClampPreNonClampSeq: 0,
-    skipClampAdjustment: false,
     ...overrides,
   };
 }
@@ -35,8 +33,7 @@ function travelInput(overrides: Partial<PreShiftTravelInput>): PreShiftTravelInp
     priorKnown: 1000,
     before: 1000,
     maxScroll: 2000,
-    preTop: null,
-    usedFreshPreTop: false,
+    freshPreTop: null,
     unwitnessedClamp: 0,
     unackedShifts: [],
     unackedShift: 0,
@@ -106,10 +103,10 @@ describe('pendingEpochTravelBounds', () => {
 });
 
 describe('resolveShiftClamp', () => {
-  it('passes positive shifts and opted-out shifts through untouched', () => {
+  it('applies growth and post-layout displacements without deducting a clamp', () => {
     for (const input of [
       clampInput({ delta: 80, before: 2000 }),
-      clampInput({ before: 2000, skipClampAdjustment: true }),
+      clampInput({ before: 900, maxScroll: 900, mark: 'measured' }),
     ]) {
       const result = resolveShiftClamp(input);
       expect(result.clampedByBrowser).toBe(0);
@@ -118,9 +115,9 @@ describe('resolveShiftClamp', () => {
   });
 
   it('deducts only clamps witnessed after the mark', () => {
-    const mark = { clampDelta: -30, knownTopSeq: 4, knownAtMark: 1000 };
+    const mark = { preTop: 1000, clampDelta: -30, knownTopSeq: 4, knownAtMark: 1000 };
     const result = resolveShiftClamp(
-      clampInput({ mark, totalClampDelta: -70, preTop: 1000, lastClampPreNonClampSeq: 3 }),
+      clampInput({ mark, totalClampDelta: -70, lastClampPreNonClampSeq: 3 }),
     );
     expect(result.witnessedClamp).toBe(-40);
     expect(result.clampedByBrowser).toBe(-40);
@@ -129,43 +126,42 @@ describe('resolveShiftClamp', () => {
   });
 
   it('corrects a witnessed clamp measured from a stale mark position', () => {
-    const mark = { clampDelta: 0, knownTopSeq: 4, knownAtMark: 1000 };
+    const mark = { preTop: 980, clampDelta: 0, knownTopSeq: 4, knownAtMark: 1000 };
     const result = resolveShiftClamp(
-      clampInput({ mark, totalClampDelta: -50, preTop: 980, lastClampPreNonClampSeq: 4 }),
+      clampInput({ mark, totalClampDelta: -50, lastClampPreNonClampSeq: 4 }),
     );
     expect(result.staleWitnessedGap).toBe(20);
     expect(result.clampedByBrowser).toBe(-30);
   });
 
   it('infers an unwitnessed clamp at the new bottom from the fresh preTop', () => {
-    const mark = { clampDelta: 0, knownTopSeq: 4, knownAtMark: 1000 };
+    const mark = { preTop: 1000, clampDelta: 0, knownTopSeq: 4, knownAtMark: 1000 };
     const result = resolveShiftClamp(
-      clampInput({ mark, maxScroll: 960, before: 960, preTop: 1000, nonClampKnownTopSeq: 4 }),
+      clampInput({ mark, maxScroll: 960, before: 960, nonClampKnownTopSeq: 4 }),
     );
-    expect(result.usedFreshPreTop).toBe(true);
+    expect(result.freshPreTop).toBe(1000);
     expect(result.clampedByBrowser).toBe(-40);
     expect(result.unwitnessedClamp).toBe(-40);
     expect(result.remaining).toBe(-60);
   });
 
   it('measures from priorKnown when knownTop advanced after the mark', () => {
-    const mark = { clampDelta: 0, knownTopSeq: 4, knownAtMark: 900 };
+    const mark = { preTop: 900, clampDelta: 0, knownTopSeq: 4, knownAtMark: 900 };
     const result = resolveShiftClamp(
       clampInput({
         mark,
         priorKnown: 990,
         maxScroll: 960,
         before: 960,
-        preTop: 900,
         nonClampKnownTopSeq: 5,
       }),
     );
-    expect(result.usedFreshPreTop).toBe(false);
+    expect(result.freshPreTop).toBeNull();
     expect(result.clampedByBrowser).toBe(-30);
   });
 
   it('infers no clamp away from the bottom', () => {
-    const result = resolveShiftClamp(clampInput({ preTop: 1000 }));
+    const result = resolveShiftClamp(clampInput({}));
     expect(result.clampedByBrowser).toBe(0);
   });
 });
@@ -187,12 +183,11 @@ describe('resolvePreShiftTravel', () => {
   it('includes preTop - priorKnown when preTop owns the baseline', () => {
     expect(
       resolvePreShiftTravel(
-        travelInput({ preTop: 980, usedFreshPreTop: true, before: 980 }),
+        travelInput({ freshPreTop: 980, before: 980 }),
       ),
     ).toBe(-20);
-    // A null preTop cannot own the baseline, whatever the clamp reported.
     expect(
-      resolvePreShiftTravel(travelInput({ preTop: null, usedFreshPreTop: true, before: 980 })),
+      resolvePreShiftTravel(travelInput({ freshPreTop: null, before: 980 })),
     ).toBe(-20);
   });
 
@@ -201,7 +196,7 @@ describe('resolvePreShiftTravel', () => {
     expect(resolvePreShiftTravel(travelInput({ maxScroll: 900, before: 900 }))).toBe(0);
     expect(
       resolvePreShiftTravel(
-        travelInput({ preTop: 980, usedFreshPreTop: true, unwitnessedClamp: -30, before: 950 }),
+        travelInput({ freshPreTop: 980, unwitnessedClamp: -30, before: 950 }),
       ),
     ).toBe(-20);
   });

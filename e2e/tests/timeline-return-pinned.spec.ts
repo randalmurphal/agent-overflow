@@ -2,15 +2,10 @@
 // runs and returns after it finished, lands on the newest content or is
 // offered the jump-to-latest chip.
 //
-// The return pins the fetched tail. Its rows are heavy in bytes and short on
-// screen, so the viewport fill pages older history in under a paused
-// auto-scroll. A row at the tail grows while that page is in flight (here a
-// diagram finishing its render), below the pinned viewport. The test holds
-// both the page and the diagram's renderer, so the render finishes inside the
-// pause rather than racing the fill's start. The older page lands as a head
-// splice, which arms the virtualizer's reading hold, and the pause release
-// pins to the new bottom. The hold must not then pull the viewport back up by
-// the growth (docs/architecture/frontend-scroll.md, Load Paging).
+// The return pins a tail short enough to trigger viewport fill. Hold both
+// the older page and the diagram renderer to grow that tail while the page
+// is pending, then release the prepend. Neither fetching nor measurement
+// can strand the viewport above the end.
 import type { Page } from '@playwright/test';
 import { test, expect, type SeedResult } from './fixtures.js';
 import {
@@ -144,8 +139,7 @@ async function geometry(page: Page) {
 
 // Every painted frame once the older page has landed (the content grows
 // past `fromHeight`): how far the viewport sat above the bottom while no
-// jump-to-latest chip was offered. The splice and the pause release run in
-// one task, so no frame paints between them.
+// jump-to-latest chip was offered.
 async function sampleStrandedFrames(page: Page, fromHeight: number): Promise<() => Promise<{ frames: number; worst: number }>> {
   await page.evaluate((fromHeight) => {
     const el = document.querySelector('[data-testid="message-timeline-scroll"]') as HTMLElement;
@@ -219,14 +213,14 @@ test('a pinned reader whose turn finishes while the return loads history lands o
   await expect.poll(() => olderPages.heldCount(), { message: 'the return pages older history in' }).toBeGreaterThan(0);
   await expect(timeline.getByText(FINISHED)).toBeAttached();
   await expect.poll(() => diagramRender.requested(), { message: 'the diagram waits on its renderer' }).toBe(true);
-  expect((await settledGeometry(page)).distance, 'pinned before the diagram renders').toBeLessThanOrEqual(2);
+  const beforeDiagram = await settledGeometry(page);
+  expect(beforeDiagram.distance, 'pinned before the diagram renders').toBeLessThanOrEqual(2);
   diagramRender.release();
   await expect(timeline.locator('[data-mermaid-svg]').getByText('Stage 3', { exact: true })).toBeAttached({ timeout: 30_000 });
-  // The precondition: the diagram grew the tail while the fill's pause held
-  // the pinned viewport, so the release has somewhere to pin to.
   const beforeSplice = await settledGeometry(page);
-  expect(beforeSplice.distance, 'tail grew under the paused fill').toBeGreaterThan(2);
-  expect(beforeSplice.chip, 'follow intent kept through the pause').toBe(false);
+  expect(beforeSplice.scrollHeight, 'diagram grew the tail').toBeGreaterThan(beforeDiagram.scrollHeight + 2);
+  expect(beforeSplice.distance, 'following while the older page is still pending').toBeLessThanOrEqual(2);
+  expect(beforeSplice.chip, 'follow intent kept during paging').toBe(false);
   // The older page adds far more than any relayout below the viewport.
   const stranded = await sampleStrandedFrames(page, beforeSplice.scrollHeight + 200);
   olderPages.release();

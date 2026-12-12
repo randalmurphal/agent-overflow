@@ -1,23 +1,4 @@
-// The virtualizer's content-geometry SUBSCRIPTION seam
-// (TimelineVirtualizerHandle.subscribeContentGeometry).
-//
-// The fire-and-forget geometry prop this seam REPLACED lost any sample
-// published before its consumer could take it: dropped by the consumer
-// AND then suppressed forever by the adapter's field-by-field dedupe,
-// because the tuple never changed again. In chat that consumer is the
-// scroll controller, and the lost sample was the first-fire bottom pin —
-// a populated first mount rendered at scrollTop=0 while claiming the
-// bottom. The prop is gone; the harness's `onContentGeometry` is itself
-// a mount-time subscription now.
-//
-// The subscription is the repair: instance-bound, and it replays on
-// subscribe, so a consumer can wire its own machinery up FIRST
-// (`stick.attach`) and still get the sample this source already
-// published. These tests drive the real component through a controllable
-// ResizeObserver — happy-dom measures nothing, so the scroller's RO
-// entry is synthesized, which is exactly the input the adapter's width /
-// viewport bookkeeping reads.
-
+// Real list and controller with only layout and ResizeObserver supplied by the test.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import TimelineVirtualizerHarness, { type HarnessRow } from './TimelineVirtualizerHarness.svelte';
@@ -48,6 +29,8 @@ function mountHarness(
   target: HTMLElement,
   props: {
     initialRows: HarnessRow[];
+    intrinsicViewportMaxHeight?: string;
+    controlledHost?: UseStickToBottomController['virtualizerHost'];
     renderAll: boolean;
     estimate: RowEstimate;
     onContentGeometry: (sample: ContentGeometrySample) => void;
@@ -78,14 +61,15 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
   let originalRO: typeof ResizeObserver | undefined;
   const mounted: MountedSource[] = [];
   let controller: UseStickToBottomController | undefined;
-  let controllerEls: { scrollEl: HTMLDivElement; contentEl: HTMLDivElement } | undefined;
 
-  function mountSource(rows = makeRows(ROW_COUNT)): MountedSource {
+  function mountSource(rows = makeRows(ROW_COUNT), intrinsicViewportMaxHeight?: string): MountedSource {
     const host = document.createElement('div');
     document.body.appendChild(host);
     const propSamples: ContentGeometrySample[] = [];
     const app = mountHarness(host, {
       initialRows: rows,
+      intrinsicViewportMaxHeight,
+      controlledHost: controller?.virtualizerHost,
       renderAll: true,
       estimate: { at: () => ROW_PX },
       onContentGeometry: (sample) => propSamples.push(sample),
@@ -111,24 +95,16 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
     return source;
   }
 
-  /** A sticky controller over the same 1000/600 geometry the source reports. */
-  function attachController(): { controller: UseStickToBottomController; geom: Geometry } {
-    const scrollEl = document.createElement('div');
-    const contentEl = document.createElement('div');
-    scrollEl.appendChild(contentEl);
-    document.body.appendChild(scrollEl);
+  function stubScroller(source: MountedSource): { scrollEl: HTMLElement; geom: Geometry } {
+    const scrollEl = source.app.scroller()!;
     const geom: Geometry = {
       scrollHeight: CONTENT_PX,
       clientHeight: VIEWPORT_PX,
       scrollTop: 0,
       contentHeight: CONTENT_PX,
     };
-    stubGeometry(scrollEl, contentEl, geom);
-    const created = createUseStickToBottomController({ externalContentGeometry: true });
-    created.attach(scrollEl, contentEl);
-    controller = created;
-    controllerEls = { scrollEl, contentEl };
-    return { controller: created, geom };
+    stubGeometry(scrollEl, scrollEl.firstElementChild as HTMLElement, geom);
+    return { scrollEl, geom };
   }
 
   beforeEach(() => {
@@ -141,8 +117,6 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
   afterEach(() => {
     controller?.detach();
     controller = undefined;
-    controllerEls?.scrollEl.remove();
-    controllerEls = undefined;
     for (const source of mounted.splice(0)) {
       unmount(source.app);
       source.host.remove();
@@ -150,6 +124,25 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
     if (originalRO) {
       (globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver = originalRO;
     }
+  });
+
+  it.each(['row', 'limit'])('waits for complete intrinsic geometry with the %s first', async (first) => {
+    const source = mountSource(makeRows(ROW_COUNT), '600px');
+    await tick();
+    const limit = source.host.querySelector('[data-virtual-intrinsic-viewport-limit]')!;
+    const observer = MockResizeObserver.instances.find((ro) => ro.observed.includes(limit))!;
+    const row = observer.observed.find((element) => element.querySelector('[data-row-index]'))!;
+    const fireRow = () => observer.fire(row, ROW_PX, CONTENT_WIDTH_PX);
+    const fireLimit = () => observer.fire(limit, VIEWPORT_PX);
+    const [start, finish] = first === 'row' ? [fireRow, fireLimit] : [fireLimit, fireRow];
+    start();
+    await tick();
+    expect(source.propSamples).toHaveLength(0);
+    finish();
+    await tick();
+    expect(source.propSamples).toMatchObject([{
+      height: CONTENT_PX, width: CONTENT_WIDTH_PX, viewportHeight: VIEWPORT_PX,
+    }]);
   });
 
   it('replays the already-published sample to a subscriber that arrives after it', async () => {
@@ -173,38 +166,73 @@ describe('TimelineVirtualizer content-geometry subscription', () => {
     expect(source.propSamples).toHaveLength(1);
   });
 
-  it('lands a sticky controller on the true bottom from the replayed sample alone', async () => {
-    // The deterministic repro: content is published at 1000px before the
-    // controller can take it, the viewport is 600px, and the sticky
-    // controller must end up at 400 rather than sitting at 0.
+  it.each(['sample', 'attachment'])('lands at the bottom with %s first', async (first) => {
+    controller = createUseStickToBottomController();
     const source = mountSource();
-    await source.reportScrollerBox();
-    const { controller: stick, geom } = attachController();
+    await tick();
+    const { scrollEl, geom } = stubScroller(source);
+    if (first === 'sample') await source.reportScrollerBox();
     expect(geom.scrollTop).toBe(0);
-
-    source.app.handle()?.subscribeContentGeometry((sample) => stick.deliverContentGeometry(sample));
-
+    controller.attach(scrollEl, 'virtualizer');
+    if (first === 'attachment') await source.reportScrollerBox();
     expect(geom.scrollTop).toBe(BOTTOM_TARGET_PX);
-    expect(stick.isAtBottom).toBe(true);
+    expect(controller.owner).toBe('following');
+    expect(source.app.handle()?.getScrollOffset()).toBe(BOTTOM_TARGET_PX);
   });
 
-  it('replays an identical tuple from a NEW source instance', async () => {
-    // What the `{#key pane.threadId}` remount produces: a fresh
-    // virtualizer whose geometry happens to match the old one's. Dedupe
-    // is per instance, so identity — not the tuple — decides.
-    const first = mountSource();
-    await first.reportScrollerBox();
-    const firstSeen: ContentGeometrySample[] = [];
-    first.app.handle()?.subscribeContentGeometry((sample) => firstSeen.push(sample));
-    expect(firstSeen).toHaveLength(1);
+  it('stops delivering on detach and replays current geometry on reattachment', async () => {
+    const received: number[] = [];
+    controller = createUseStickToBottomController({
+      onVirtualGeometry: (sample) => { if (sample) received.push(sample.height); },
+    });
+    const source = mountSource();
+    await tick();
+    const { scrollEl, geom } = stubScroller(source);
+    controller.attach(scrollEl, 'virtualizer');
+    await source.reportScrollerBox();
+    controller.detach();
+    geom.scrollHeight += ROW_PX;
+    source.app.setRows(makeRows(ROW_COUNT + 1));
+    await source.reportScrollerBox();
+    expect(received).toEqual([CONTENT_PX]);
+    expect(geom.scrollTop).toBe(BOTTOM_TARGET_PX);
+    controller.attach(scrollEl, 'virtualizer');
+    expect(geom.scrollTop).toBe(BOTTOM_TARGET_PX + ROW_PX);
+    expect(received).toEqual([CONTENT_PX, CONTENT_PX + ROW_PX]);
+  });
 
-    const second = mountSource();
-    await second.reportScrollerBox();
-    const secondSeen: ContentGeometrySample[] = [];
-    second.app.handle()?.subscribeContentGeometry((sample) => secondSeen.push(sample));
+  it('reconnects a keyed list on the same scroller and follows growth on the new list', async () => {
+    const heights: number[] = [];
+    controller = createUseStickToBottomController({
+      onVirtualGeometry: (sample) => { if (sample) heights.push(sample.height); },
+    });
+    const source = mountSource();
+    await tick();
+    const { scrollEl, geom } = stubScroller(source);
+    controller.attach(scrollEl, 'virtualizer');
+    await source.reportScrollerBox();
+    const first = source.app.handle();
+    expect(geom.scrollTop).toBe(BOTTOM_TARGET_PX);
+    controller.readAt(120);
 
-    expect(secondSeen).toHaveLength(1);
-    expect(secondSeen[0]).toEqual(firstSeen[0]);
+    source.app.setListKey('second');
+    await source.reportScrollerBox();
+    expect(source.app.scroller()).toBe(scrollEl);
+    expect(source.app.handle()).not.toBe(first);
+    expect(heights).toEqual([CONTENT_PX, CONTENT_PX]);
+    expect(geom.scrollTop).toBe(120);
+    expect(controller.owner).toBe('reading');
+
+    controller.jumpToBottom();
+    geom.scrollHeight += ROW_PX;
+    source.app.setRows(makeRows(ROW_COUNT + 1));
+    await source.reportScrollerBox();
+    expect(heights.at(-1)).toBe(CONTENT_PX + ROW_PX);
+    expect(geom.scrollTop).toBe(BOTTOM_TARGET_PX + ROW_PX);
+
+    // Detach clears the controller's cached offset, exposing the list's own copy.
+    controller.detach();
+    expect(source.app.handle()?.getScrollOffset()).toBe(BOTTOM_TARGET_PX + ROW_PX);
   });
 
   it('stops delivering to an unsubscribed consumer', async () => {

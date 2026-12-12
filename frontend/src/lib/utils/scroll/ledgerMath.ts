@@ -104,19 +104,16 @@ export function pendingEpochTravelBounds(
 export interface ShiftClampInput {
   /** The requested relative shift. */
   readonly delta: number;
-  /** Live pre-mutation position captured when the shift was queued. */
-  readonly preTop: number | null | undefined;
   /** `knownTop` before this write. */
   readonly priorKnown: number | null;
   /** Live bounded position read just before this write. */
   readonly before: number;
   readonly maxScroll: number;
   /** Shrink-clamp mark captured when the shift was queued. */
-  readonly mark: ScrollShiftMark | null;
+  readonly mark: ScrollShiftMark | 'measured';
   readonly totalClampDelta: number;
   readonly nonClampKnownTopSeq: number;
   readonly lastClampPreNonClampSeq: number;
-  readonly skipClampAdjustment: boolean;
 }
 
 export interface ShiftClamp {
@@ -127,69 +124,38 @@ export interface ShiftClamp {
   /** Correction when the witnessed clamp was measured from a stale
    * `mark.knownAtMark` rather than `preTop`. */
   readonly staleWitnessedGap: number;
-  /** Whether `preTop`, not `priorKnown`, is the pre-shrink baseline. */
-  readonly usedFreshPreTop: boolean;
+  /** The pre-layout offset when it is still the freshest baseline. */
+  readonly freshPreTop: number | null;
   /** The clamp deduction not already recorded as a witnessed clamp. */
   readonly unwitnessedClamp: number;
   /** What remains of `delta` for the DOM write. */
   readonly remaining: number;
 }
 
-/**
- * For negative shifts (above-viewport shrink or head prune), deduct any
- * browser maxScroll clamp already applied for THIS shift:
- * - Marked callers (`clampMark` captured before the shrink) deduct
- *   `totalClampDelta - mark.clampDelta` (strictly scoped, zero stale leakage).
- * - `preTop` is the live pre-mutation read captured at queue time; prefer
- *   `priorKnown` over `preTop` ONLY when `knownTop` advanced strictly after
- *   the mark was captured, so stale pre-scroll `knownTop` never overwrites
- *   a fresh `preTop` and erases unobserved upward travel.
- * - If no clamp was witnessed yet, check whether the live position sits at
- *   the clamped boundary (`before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX`).
- */
+// A row displacement measured after layout already includes the browser
+// clamp. An engine estimate predates layout, so deduct the absorbed part.
 export function resolveShiftClamp(input: ShiftClampInput): ShiftClamp {
-  const { delta, preTop, priorKnown, before, maxScroll, mark } = input;
+  const { delta, priorKnown, before, maxScroll, mark } = input;
   let clampedByBrowser = 0;
   let witnessedClamp = 0;
   let staleWitnessedGap = 0;
-  let usedFreshPreTop = false;
-  if (delta < 0 && !input.skipClampAdjustment) {
-    witnessedClamp = mark !== null ? input.totalClampDelta - mark.clampDelta : 0;
-    const knownAdvancedSinceMark =
-      mark !== null && input.nonClampKnownTopSeq > mark.knownTopSeq;
+  let freshPreTop: number | null = null;
+  if (delta < 0 && mark !== 'measured') {
+    witnessedClamp = input.totalClampDelta - mark.clampDelta;
     if (witnessedClamp < 0) {
-      // When an intervening clamp reconcile measured from stale
-      // `mark.knownAtMark` (no non-clamp commit happened before the clamp,
-      // even if a reader move was observed afterwards), adjust the witnessed
-      // clamp by `mark.knownAtMark - preTop` rather than capping against
-      // post-regrowth `maxScroll - preTop`.
-      if (
-        mark !== null
-        && mark.knownAtMark !== null
-        && input.lastClampPreNonClampSeq === mark.knownTopSeq
-        && preTop !== undefined
-        && preTop !== null
-        && Math.abs(mark.knownAtMark - preTop) > ELASTIC_EDGE_TOLERANCE_PX
-      ) {
-        staleWitnessedGap = mark.knownAtMark - preTop;
+      // The clamp may have been measured from a stale ledger position
+      // before the corresponding native scroll event arrived.
+      if (mark.knownAtMark !== null && input.lastClampPreNonClampSeq === mark.knownTopSeq
+        && Math.abs(mark.knownAtMark - mark.preTop) > ELASTIC_EDGE_TOLERANCE_PX) {
+        staleWitnessedGap = mark.knownAtMark - mark.preTop;
       }
-      const effectiveWitnessedClamp = Math.min(0, witnessedClamp + staleWitnessedGap);
-      clampedByBrowser = Math.max(delta, effectiveWitnessedClamp);
+      clampedByBrowser = Math.max(delta, Math.min(0, witnessedClamp + staleWitnessedGap));
     } else {
-      let clampBase: number;
-      if (preTop !== undefined && preTop !== null) {
-        if (knownAdvancedSinceMark && priorKnown !== null) {
-          clampBase = priorKnown;
-        } else {
-          clampBase = preTop;
-          usedFreshPreTop = mark !== null || (priorKnown !== null && preTop < priorKnown);
-        }
-      } else {
-        clampBase = priorKnown ?? before;
-      }
-      const maxPossibleClamp = Math.min(0, maxScroll - clampBase);
+      const advanced = input.nonClampKnownTopSeq > mark.knownTopSeq;
+      if (!advanced || priorKnown === null) freshPreTop = mark.preTop;
       if (before >= maxScroll - LEDGER_CLAMP_TOLERANCE_PX) {
-        clampedByBrowser = Math.max(delta, maxPossibleClamp);
+        const base = advanced && priorKnown !== null ? priorKnown : mark.preTop;
+        clampedByBrowser = Math.max(delta, Math.min(0, maxScroll - base));
       }
     }
   }
@@ -197,7 +163,7 @@ export function resolveShiftClamp(input: ShiftClampInput): ShiftClamp {
     clampedByBrowser,
     witnessedClamp,
     staleWitnessedGap,
-    usedFreshPreTop,
+    freshPreTop,
     unwitnessedClamp: witnessedClamp < 0 ? 0 : clampedByBrowser,
     remaining: delta - clampedByBrowser,
   };
@@ -207,10 +173,7 @@ export interface PreShiftTravelInput {
   readonly priorKnown: number | null;
   readonly before: number;
   readonly maxScroll: number;
-  readonly preTop: number | null | undefined;
-  /** `ShiftClamp.usedFreshPreTop`: fresh `preTop` owns the pre-shrink
-   * baseline. */
-  readonly usedFreshPreTop: boolean;
+  readonly freshPreTop: number | null;
   /** `ShiftClamp.unwitnessedClamp`. */
   readonly unwitnessedClamp: number;
   readonly unackedShifts: readonly number[];
@@ -230,19 +193,12 @@ export interface PreShiftTravelInput {
  * the same strict travel sign.
  */
 export function resolvePreShiftTravel(input: PreShiftTravelInput): number {
-  const { priorKnown, before, maxScroll, preTop, unwitnessedClamp, unackedShifts, unackedShift } =
+  const { priorKnown, before, maxScroll, freshPreTop, unwitnessedClamp, unackedShifts, unackedShift } =
     input;
   let pendingPreShiftTravel = input.pendingPreShiftTravel;
   if (priorKnown === null) return pendingPreShiftTravel;
-  // Where `before` sits if no reader travel happened since the baseline:
-  // `preTop` when it owns the pre-shrink baseline, else `priorKnown`.
-  const preTopBaseline =
-    input.usedFreshPreTop && preTop !== undefined && preTop !== null ? preTop : null;
-  const expectedBefore = clampBounded(
-    (preTopBaseline ?? priorKnown) + unwitnessedClamp,
-    maxScroll,
-  );
-  const preClampTravel = preTopBaseline !== null ? preTopBaseline - priorKnown : 0;
+  const expectedBefore = clampBounded((freshPreTop ?? priorKnown) + unwitnessedClamp, maxScroll);
+  const preClampTravel = freshPreTop !== null ? freshPreTop - priorKnown : 0;
   if (unackedShifts.length === 0) {
     const preShiftTravel = (before - expectedBefore) + preClampTravel;
     if (Math.abs(preShiftTravel) > ELASTIC_EDGE_TOLERANCE_PX) {

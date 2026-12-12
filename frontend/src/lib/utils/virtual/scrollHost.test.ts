@@ -1,16 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import {
-  standaloneScrollHost,
-  type ControlledVirtualizerScrollHost,
-  type VirtualizerScrollHostMethods,
-} from './types';
+import type { ControlledVirtualizerScrollHost, StandaloneVirtualizerScrollHost } from './types';
 
-type HostMember = keyof VirtualizerScrollHostMethods;
+type HostMember = Exclude<keyof ControlledVirtualizerScrollHost, 'kind'>;
 
 // Every member of the handshake, checked both ways: a member added to the
 // interface without a line here fails `pnpm run check`, as does a name here
 // that the interface lacks.
 const HOST_MEMBERS = [
+  'connect',
   'applyScrollTarget',
   'onCompensation',
   'knownScrollTop',
@@ -37,39 +34,22 @@ describe('VirtualizerScrollHost', () => {
     // @ts-expect-error a controlled host cannot omit trackReadingAnchor
     const halfWired: ControlledVirtualizerScrollHost = {
       kind: 'controlled',
+      connect: () => () => {},
       applyScrollTarget: () => {},
-      onCompensation: () => {},
+      onCompensation: () => ({ status: 'declined', reason: 'detached' }),
       knownScrollTop: () => null,
       liveScrollTopForMutation: () => null,
-      captureShiftMark: () => ({ clampDelta: 0, knownTopSeq: 0, knownAtMark: null }),
+      captureShiftMark: (preTop) => ({ preTop, clampDelta: 0, knownTopSeq: 0, knownAtMark: null }),
       readerInputRevision: () => 0,
     };
     expect(halfWired.kind).toBe('controlled');
   });
 
   it('rejects a compensation handler narrower than the delivered type', () => {
-    const headSpliceOnly = (compensation: { kind: 'head-splice'; delta: number; target: number }) =>
-      compensation.delta;
+    const headSpliceOnly = (_change: { kind: 'head-splice'; delta: number; target: number }) =>
+      'shift' as const;
     // @ts-expect-error onCompensation receives every EngineCompensation kind
-    const host = standaloneScrollHost(() => {}, { onCompensation: headSpliceOnly });
-    expect(host.onCompensation).toBe(headSpliceOnly);
-  });
-
-  it('builds a standalone host from a writer and optional overrides', () => {
-    const writes: number[] = [];
-    const bare = standaloneScrollHost((top) => writes.push(top));
-    expect(bare.kind).toBe('standalone');
-    bare.applyScrollTarget(40);
-    expect(writes).toEqual([40]);
-    for (const member of HOST_MEMBERS) {
-      if (member !== 'applyScrollTarget') expect(bare[member]).toBeUndefined();
-    }
-
-    const trackReadingAnchor = () => false;
-    const readerInputRevision = () => 3;
-    const overridden = standaloneScrollHost(() => {}, { trackReadingAnchor, readerInputRevision });
-    expect(overridden.trackReadingAnchor).toBe(trackReadingAnchor);
-    expect(overridden.readerInputRevision).toBe(readerInputRevision);
-    expect(overridden.onCompensation).toBeUndefined();
+    const handler: StandaloneVirtualizerScrollHost['onCompensation'] = headSpliceOnly;
+    expect(handler).toBe(headSpliceOnly);
   });
 });

@@ -406,6 +406,23 @@ describe('activity run: an earlier chunk fetched from the server', () => {
     expect(gaps.filter((gap) => gap > DRIFT_PX)).toEqual([]);
   });
 
+  it('yields to travel after the earlier button was activated, even before the wheel arrives', async () => {
+    const { clip, boundary, answerFetch, fetchOut } = await mountFetchable();
+    boundary.click();
+    await settleTasks(fetchOut, 'the member fetch');
+    clip.scrollTop -= 90;
+    await raf();
+    const anchor = clip.querySelector(`[data-item-id="a${MEMBERS - 1}"]`) as HTMLElement;
+    const before = anchor.getBoundingClientRect().top;
+    await answerFetch();
+    await raf();
+    expect(anchor.isConnected).toBe(true);
+    expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(DRIFT_PX);
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -90, bubbles: true }));
+    await raf();
+    expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(DRIFT_PX);
+  });
+
   it('keeps the rows of a reader who scrolls on while the fetch is out', async () => {
     const { clip, answerFetch, fetchOut } = await mountFetchable();
     // The wheel is a reader leaving the tail, and the runway position it

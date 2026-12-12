@@ -7,6 +7,25 @@
 // browser clamps. Not a vitest file — no test hooks; the suites own
 // their own clocks and lifecycles.
 
+import type { ContentGeometrySample } from '../virtual/types';
+import type { UseStickToBottomController } from './types';
+
+/** Drive a controller through the same subscription as a mounted list. */
+export function connectTestList(controller: UseStickToBottomController) {
+  let receive: ((sample: ContentGeometrySample) => void) | undefined;
+  controller.virtualizerHost.connect({
+    noteScrollTopWritten() {},
+    subscribeContentGeometry(listener) {
+      receive = listener;
+      return () => { receive = undefined; };
+    },
+  });
+  return (sample: ContentGeometrySample) => {
+    if (!receive) throw new Error('Test list has no attached scroller');
+    receive(sample);
+  };
+}
+
 export interface Geometry {
   scrollHeight: number;
   clientHeight: number;
@@ -62,19 +81,20 @@ export class MockResizeObserver {
   disconnect(): void {
     this.observed = [];
   }
-  /** Fire the callback synchronously with a single entry for the given element, height, and optional width. */
   fire(el: Element, height: number, width = 0): void {
+    this.fireTogether([el, height, width]);
+  }
+
+  fireTogether(...sizes: [Element, number, number?][]): void {
     this.callback(
-      [
-        {
-          target: el,
-          contentRect: { height, width, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0, toJSON: () => ({}) } as DOMRectReadOnly,
-          borderBoxSize: [],
-          contentBoxSize: [],
-          devicePixelContentBoxSize: [],
-        } as ResizeObserverEntry,
-      ],
-      this as unknown as ResizeObserver,
+      sizes.map(([target, height, width = 0]) => ({
+        target,
+        contentRect: new DOMRect(0, 0, width, height),
+        borderBoxSize: [],
+        contentBoxSize: [],
+        devicePixelContentBoxSize: [],
+      })),
+      this,
     );
   }
 }

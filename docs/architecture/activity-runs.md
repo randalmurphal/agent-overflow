@@ -241,7 +241,7 @@ moved.
 A header that is always there, and under it a clip that comes and goes. Closed
 is the header alone; open is both, and `collapsed` on the node is exactly
 which. Liveness is already folded into it upstream, see [A working run shows
-what it is doing](#a-working-run-shows-what-it-is-doing).
+what it is doing](#a-working-run-shows-what-it-is-doing-unless-always-collapsed).
 
 **Header** (`ActivityRunHeader.svelte`) is one line whose chevron sits centred
 on the rail's x, OUTSIDE the rail itself (the border spans only the clip below,
@@ -456,21 +456,10 @@ only when it clears the barrier. No sample means deliberate over-retention —
 an old run stays open until later geometry rather than folding against an
 unproven viewport.
 
-The gate also stands down while a reader-visible glide is in flight or armed
-(`PaneScrollController.autoScrollInFlight`): a release
-routes through the bottom-held transaction, whose pinned restore is a
-direct write, and landing that mid-glide, or in the armed gap before the
-spring's first frame, would turn the animation into a snap to the bottom.
-Deferring loses nothing, because the settle that ends the glide synthesizes
-the scrollend that re-runs the gate in quiet. The stand-down can only see
-motion that exists when the pass runs (an append can still land in the
-flushes between the release and its restore), so the transaction also
-restores with takeover `'yield'` (`PreserveViewportBottomOptions`): the
-restore's `requestBottom` stands down when the append has armed the
-structural spring, which then glides the new row in
-(regression: appendAfterQuiet.browser.test.ts). Runs that never opened live
-(history loads, revived archive entries, thread switches) carry no hold and follow the defaults
-outright, which is why a loaded thread does not arrive as a wall of clips.
+The gate waits for visual quiet while `autoScrollInFlight()` reports a
+glide or a pending append. If a new append arrives during the batch's
+flush, the automatic re-pin yields to that glide. A run that never opened
+live follows the historical defaults.
 
 Both tail facts are claims about the thread, and the projection only makes
 them when it can (`timelineRowProjection.tailFacts.svelte.test.ts`):
@@ -511,19 +500,10 @@ expansion can sit on any row a group renders: a wait group's children or
 its folded completion, an opened subagent card's transcript. Failure keeps
 the membership scope, matching what the collapsed chip summarizes.
 
-The release itself is batched: the gate hands the whole eligible set to
-`releaseOpenedLive(runIds)`, and the registry runs it inside ONE
-`withViewportBottomHeld`, the same anchored transaction every
-reader-clicked collapse uses, owned by the registry's mutators rather than
-their callers. For a bottom-pinned
-reader the browser's own `scrollTop` clamp already cancels a shrink above the
-viewport; the transaction is what makes zero motion deterministic for
-everyone else. A reader parked mid-list below a released run gets their
-anchor row put back after the flush instead of trusting the engine to
-compensate an estimate-driven height change above them. The zero-motion claim
-is asserted per-frame in real Chromium, for a mounted run and for one whose
-row has left the virtualizer's buffer entirely
-(`activityRunAutoCollapse.browser.test.ts`).
+`releaseOpenedLive(runIds)` batches the eligible runs in one
+`withViewportBottomHeld` transaction. While the reader is in history,
+the virtualizer's relative compensation holds the reading row through
+offscreen changes. See [Run Height Changes](frontend-scroll.md#run-height-changes).
 
 The registry learns about clip presence from the same resolution.
 `saveScrollSnapshot` refuses a save for a run with no clip. The refusal has
@@ -536,25 +516,10 @@ next projection is refused too.
 
 ### A toggle opens upward
 
-Every path that flips collapse state (the header, the rail, and the
-auto-collapse gate's batch release) runs inside
-`withViewportBottomHeld`, which holds the viewport's BOTTOM edge across the
-change. The hold lives inside the registry's mutators, not at the call
-sites; the one hold-free write is `expandForReveal`, for jumps that retarget
-the viewport themselves (see
-[frontend-scroll.md §Run Height Changes](frontend-scroll.md#run-height-changes)).
-
-Two things follow, and both are the reason it exists. A run expands over the
-rows above it instead of shoving the rows the reader is looking at down the
-page (the change lands on the side of the viewport they are not reading), and
-collapsing gives that height back the same way. And the spring is paused for
-the duration: a toggle while bottom-pinned would otherwise reach the scroll
-controller as content growth and animate across the whole delta, which for a
-collapse-all is most of the conversation.
-
-The one thing it cannot do is open upward past the top of the thread. Opening
-upward spends `scrollTop`, so a run near the start of a short thread clamps at
-0 and the remainder falls downward.
+The header and rail use the same registry mutation. A reader toggle holds
+the lower edge and pauses automatic updates until the virtualizer measures
+the changed run. Expansion uses the available space above the viewport.
+At the start of a short thread, the remaining height extends below it.
 
 ### Collapsing forgets the reading position
 
@@ -571,61 +536,18 @@ asked to mount, which closing the clip does not contradict.
 
 ### A resting clip is held on its last row while content settles
 
-The position write happens once, at the instant the clip mounts, and the rows
-inside are not finished then. Payload bodies resolve, highlight spans land, a
-row remounts already expanded from its lease and lifts the cap. Each grows the
-run AFTER the write, and `scrollTop` does not follow on its own, so a run the
-reader just opened drifts out from under them. Barely visible expanding one
-already-measured run; unmissable expanding many at once from the header, where
-none of them is measured.
+A historical clip observes its own height and its content height. While
+following, either change can move the end. A late payload or highlight
+does not change the reader's choice to follow. The last authored position
+distinguishes a layout change from pending native travel. The same
+`ScrollGesture` and `UnclaimedTravel` used by the timeline handle nested
+input and a scroll event arriving before its wheel.
 
-`ActivityRun.svelte` therefore observes the clip AND its content (the two ways
-the gap opens are unrelated: content growing under a fixed clip, and the clip
-growing when cap inflation gives it more room than its content needs) and
-re-writes the bottom while `followingBottom`.
-
-That flag is **stored, not measured**, and the difference is the whole
-mechanism. "Is the clip at the bottom right now" is unanswerable during a
-settle: the clip is written to the bottom, a row inside then resolves and grows
-it, and the `scroll` event from the write is delivered after that growth,
-correctly reporting a position that is no longer the bottom. Re-deriving from
-it dropped the follow on the very first row to resolve, which is what left a
-run reopened by a bulk expand sitting near its top and staying
-there. So growth never clears the flag; only a reader gesture does
-(`readerScrolling`, armed by wheel / touch / key / bar drag), and every write
-the component makes states the flag rather than measuring it, via
-`positionWritten(clip, following)`. The one thing still read back from live
-geometry is the top fade, which is a pure function of it.
-
-The same fact is what the scroll snapshot's `escaped` field carries, from
-whichever half of the run owns it: the tail run's controller as
-`escapedFromLock`, a run without one as `!followingBottom`. A run changes which
-half owns it when a newer node displaces it, so the snapshot must not care which
-wrote it.
-
-Only for a run with no controller: the tail run's spring owns bottom-following,
-with intent handling this cannot see, and a second pinner would contend for the
-same pixels.
-
-Both halves are owner-driven for the overlay scrollbar. Its
-`ownerDrivenPosition` answers `!escapedFromLock` while the controller exists
-and `followingBottom` once it does not, so neither the spring's writes nor
-the settle observer's bottom-hold (nor the browser's clamp when content
-shrinks under a resting clip) show the thumb. Only positions the reader
-produced do. Answering for the controller half alone made every
-settle-observer write flash the bar as if the reader had scrolled.
-
-This **narrows accepted tradeoff 4** ("a historical run does not chase when it
-grows") rather than reversing it. Growth is followed only while the reader is
-resting on the newest row, the one position where following is what they are
-looking at. A run they scrolled inside still never moves under them, which the
-browser suite asserts alongside the following case.
-
-`saveScrollSnapshot` refuses a save for a run with no clip, and that refusal is
-load-bearing rather than defensive. A run losing its clip tears that clip
-down *through* the method, and a detached element reports `scrollTop`
-0, so without it every collapse-then-expand would reopen the run at its first
-row (observed).
+The active controller owns the live clip. Its handoff transfers follow
+intent to the resting clip without writing a position. Snapshots carry
+that intent as `escaped` regardless of which side saved them. The overlay
+asks the current control whether it is following, so automatic movement
+does not flash the thumb.
 
 ### Expanded bodies lift the cap
 
@@ -715,7 +637,7 @@ leaving the strip, and one pointer owns a drag until it ends; a track click
 pages toward it; the strip is `touch-action: none` so a touch drag is the
 control's gesture rather than a native pan of the surface behind it; opacity
 follows scroll activity, suppressed while the position is the owner's
-(`ownerDrivenPosition`) so a run that auto-follows for a whole turn does not
+(`OverlayScrollbarControl.following`) so a run that auto-follows for a whole turn does not
 hold a permanent bar.
 
 A wheel over the strip is the bar's to apply. It sits BESIDE the clip, not
@@ -726,13 +648,10 @@ the event out of the tree; at the clip's own edge it does none of that, so the
 gesture chains outward exactly as a nested box's does (same `canConsumeDelta`
 as `wheelAttribution.ts`, so the two cannot disagree about where an edge is).
 
-A zero-width bar makes `offsetWidth - clientWidth === 0`, so `intent.ts`'s
-geometric scrollbar-gutter hit test can never fire for the clip. That is the
-correct outcome (no false positives from a bar that is not there), but it
-means a drag has to state its intent rather than have it inferred:
-`pointerdown` → `markEscaped()`, and a release at the bottom
-re-sticks via `markAtBottom()`. That matches the package's own rule that
-intent is event-sourced, never geometry-inferred.
+A zero-width bar has no native gutter to hit. `OverlayScrollbarControl`
+reports the press, movement and release to the same owner, including when
+closing prose arrives during a drag. Press escapes and release at the end
+resumes follow.
 
 The geometric form of this guard is unobservable in the browser project as
 configured: measured, Chromium reserves 10px for a classic bar when headed and
@@ -761,45 +680,17 @@ Prose REVEALED after a run still closes it: the next activity row starts a
 new run; existing members may still receive late output or enrichment. Since
 a settled turn usually ends `[…, activity_run, assistant_text]`, scanning
 backward past revealed prose would hand nearly every thread's last run a
-controller it can never use. Same factory, spring constants, motion floor,
-and scrollTop-only glide as the main pane, so a streaming run feels identical
-to a streaming thread. Historical runs are plain `overflow-y: auto` with a
-restored `scrollTop`: they never chase, so a controller each would be a
-spring, an observer set, and intent listeners per run in the buffer for
-physics only one of them can use.
+controller it can never use. The live clip uses the pane's spring and
+calibrated scrolling grid. Historical clips need no animation controller.
 
-A displaced run retains its controller while the inner chase is in flight.
-`holdForGlide` follows actual completion or user escape, not a position epsilon
-or deadline: a selection drag may pause the chase for any duration. Tail
-return cancels retirement without reattaching; collapse/unmount disposes the
-controller. Once displaced, unrelated prose cannot prolong its arrival
-sentinel through the pane's live-content timestamp.
+A displaced run subscribes to `autoScrollInFlight()` until the inner
+chase completes or the reader escapes. This includes selection pauses.
+Returning to the tail keeps the controller, and collapse or unmount
+disposes it. A scrollbar drag keeps its original owner through release.
+The clip reports `data-scroll-owner="controller" | "settle"` for diagnostics.
 
-Teardown transfers current follow intent and persists the position without
-writing `scrollTop`. The former 1.5-second deadline could move a selecting
-reader directly to the bottom; a teardown write is no longer part of the
-handover. The controller sees escapes the component may not (selection
-auto-scroll, middle-click autoscroll, a scrollbar drag), so its current escape
-state remains authoritative. Svelte's previous-value teardown reads must not
-turn that state back into bottom-follow. Guards:
-`activityRunTailHandoff.browser.test.ts` and `intentSnapshot.svelte.test.ts`.
-The clip carries `data-scroll-owner="controller" | "settle"` for diagnostics.
-
-- It leaves `externalContentGeometry` unset. There is no virtualizer inside a
-  run, so the controller's own contentEl ResizeObserver is the right geometry
-  source.
-- That source is the CONTENT box only, so a clip-VIEWPORT change — the cap
-  lift retracting when a body inside collapses, the `50vh` half on a window
-  resize — must reach the controller separately: the component's clip
-  ResizeObserver calls `observe('composer-geometry')` (escape-aware,
-  live-capable), the same seam the conversation uses for its composer.
-  Without it, a collapse's two layout passes (content shrink, then the
-  cap retraction one RO round later) race: the shrink delivery re-pins
-  against whichever cap is current at delivery time, and when the
-  retraction resolves last the grown scrollable range is a delta no
-  content delivery ever reports — the pinned run strands the retracted
-  height above its newest row (2026-08-31, "the collapse doesn't collapse
-  in the right direction").
+- The controller observes both the content and the clip viewport. Cap
+  changes and window resizes can change the end without a content change.
 - `liveContentActive` wires to `pane.lastLiveContentAt` through
   `isLiveContentActive`.
 - It **never** calls `pane.attachScrollController`. That slot is
@@ -812,17 +703,12 @@ prose stationary, and it also keeps `rowDelta === 0` for the straddling row
 during pure inner scrolling, so the reading-anchor measurer from `7f4b626d`
 is never called against inner movement.
 
-Inner position survives the virtualizer evicting the row: controller lifetime
-and position persistence are ONE effect, because the saved snapshot carries
-the controller's escape flag and splitting them would make the saved value
-depend on which teardown Svelte happened to run first. The snapshot is also
-written on every inner scroll and on every position the run writes itself
-(`positionWritten`: a jump's placement, prepend compensation, the head-splice
-hold), not only at teardown: an evicted row's teardown reads a detached clip
-and refuses to save, so a jump archived only there would remount on the run's
-tail (`activityRunScroll.browser.test.ts`). A thread switch clears
-the registry synchronously with the data change, well before Svelte tears the
-row down.
+`attachClip` saves the position and current ownership together during
+handoff. Reader scrolls and explicit placements also save while the
+clip still has geometry, since a detached clip has no usable offset.
+`mountClip` restores the snapshot once per mounted element. Switching
+between the controller and settled mode on that element keeps the live
+position.
 
 ## The mount window
 
@@ -905,15 +791,9 @@ at the bottom" and drop them at the run's tail.
   Not scrollable means there was no gesture to act on. The two paths share one
   in-flight guard. Overlapping mounts would each measure a `scrollHeight` the
   other is about to change and compensate by the wrong amount.
-- **The trigger arms on the gesture, not on the geometry it produced.** A
-  wheel, a touch drag, a key, or an overlay-bar drag arms it; every position
-  the run writes itself (`positionWritten`) disarms it. Without that the mount
-  write is indistinguishable from the reader arriving at the top: it aims at
-  `scrollHeight`, but the rows inside are not measured at that instant, so it
-  lands inside the runway, pages a chunk in, and the compensation that follows
-  strands the reader up there with the settle observer switched off. Same rule
-  the scroll package states for the conversation: intent is event-sourced,
-  never inferred from where the surface ended up.
+- **Paging starts on reader input.** A wheel, touch drag, scroll key or
+  scrollbar drag arms paging. `notePlacement` disarms it so positioning an
+  unmeasured run inside the runway cannot request older rows.
 - **No head trim.** Growth cannot accumulate DOM on its own: the window is a
   window, not a high-water mark, so a run that streams to 500 rows still
   mounts `mountedRows` of them, and a jump relocates the window without
@@ -941,16 +821,15 @@ glides through its first `mountedRows` rows and starts teleporting from the next
 one on: streaming tool calls jumped while thinking text growing 1→2→3 lines
 (growth with no slide) glided throughout, which is exactly how it was reported.
 
-`ActivityRun.svelte` compensates the head advance in two halves of one flush:
+`ActivityRun.svelte` compensates the head advance in one flush.
 
-- `$effect.pre` sees the new window against the DOM that still holds the old
-  one (the only moment the departing rows can be priced) and records where the
-  incoming head row sits in the clip's viewport.
-- The post-flush effect puts that row back where it was
-  (`activityRunScrollTopHoldingRow`), which leaves the appended row exactly one
-  row below the clip's edge, and then states the growth the observer could not
-  see: `markStructuralContentPending()` + `observe('live-content')`. The spring
-  glides that row into view.
+- Before the DOM update, `captureActivityRunHead` records the surviving
+  row's position within the clip and the clip's scroll offset.
+- After the update, `activityRunHeadShift` separates the change in layout
+  from the reader's travel. The shift accounts for any shrink the browser
+  already absorbed. `markStructuralContentPending()` and
+  `observe('live-content')` let the spring follow the new tail even when
+  the total mounted height stayed constant.
 
 The head is tracked by row identity (`timelineNodeKey`, carried on the wrapper
 as `data-run-key`), not by `mountedFrom`. Members fetched above the loaded span
@@ -958,12 +837,9 @@ shift every index without moving a mounted row, so an index read against the
 previous flush's DOM names a different row, and the hold would apply a bogus
 splice and start a follow glide.
 
-Both writes are the controller's, never the element's:
-`applyEngineCompensation({ kind: 'head-splice' })` is the engine's own name for
-this change (content above the viewport spliced out, anchor holds) and the
-resolver applies it verbatim. A bare `scrollTop =` on a run with a controller would read as
-a reader gesture and escape bottom-follow. A run with no controller writes
-directly, because there is no intent machine to mislead.
+`applyMeasuredShift` applies the displacement remaining after layout,
+including any native clamp. Only a settled clip without a controller
+writes its element directly.
 
 **Advances only.** The new head is an advance exactly when the old window
 already mounted it. A head that retreats is a chunk the reader paged in, which

@@ -17,7 +17,6 @@
 // flow, in padding the column already has. Absolute positioning cannot
 // affect width in any state, which is the whole point.
 //
-// Pure on purpose — every number below is testable without a DOM.
 
 import { clamp } from '../math';
 import type { ScrollMetrics } from './types';
@@ -36,6 +35,29 @@ export const MIN_THUMB_PX = 24;
 
 /** Sub-pixel overflow is rounding noise, not a scrollable surface. */
 const OVERFLOW_EPSILON_PX = 1;
+
+// One surface has one bar. Only overflow has to survive a late mount.
+// A hidden bar reads fresh positions on reveal, never on streaming frames.
+type GeometryListener = (metrics: ScrollMetrics | null) => void;
+
+export class ScrollbarGeometry {
+  private listener?: GeometryListener;
+  private overflow = false;
+
+  get scrollable(): boolean {
+    return this.overflow;
+  }
+
+  update(metrics: ScrollMetrics | null): void {
+    this.overflow = metrics !== null && scrollableRange(metrics) > OVERFLOW_EPSILON_PX;
+    this.listener?.(this.overflow ? metrics : null);
+  }
+
+  subscribe(listener: GeometryListener): () => void {
+    this.listener = listener;
+    return () => { this.listener = undefined; };
+  }
+}
 
 function scrollableRange(metrics: ScrollMetrics): number {
   return metrics.scrollHeight - metrics.clientHeight;
@@ -132,6 +154,12 @@ export function wheelDeltaPx(deltaY: number, deltaMode: number, clientHeight: nu
   if (deltaMode === 1) return deltaY * WHEEL_LINE_PX;
   if (deltaMode === 2) return deltaY * Math.max(1, clientHeight);
   return deltaY;
+}
+
+// A position write leaves the range intact. Reuse the sample unless
+// the scroller actually moved, without re-reading layout dimensions.
+export function atScrollTop(metrics: ScrollMetrics, scrollTop: number): ScrollMetrics {
+  return metrics.scrollTop === scrollTop ? metrics : { ...metrics, scrollTop };
 }
 
 export function readScrollMetrics(el: Element): ScrollMetrics {

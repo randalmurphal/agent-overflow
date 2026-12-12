@@ -37,26 +37,25 @@ it.each([1, 1.25, 1.5, 2, 0.8].flatMap((zoom) =>
   const continuousGrid = new ScrollGrid(1e-8);
   const accept = (_: number, position: number) => position;
   const grid = documentScrollGrid(document);
-  const ledger = createScrollLedger({ scrollGrid: () => grid });
+  const ledger = createScrollLedger(() => grid);
   let target = 160;
   let nextGrowth = 1000 / 7.5;
-  ledger.claimPosition(scroller, 96, target);
+  ledger.claimPosition(scroller, 96);
   referenceTop = scroller.scrollTop;
   const writes = createWriteChokepoint({
     getScrollEl: () => scroller,
     ledger,
     followBlock: () => null,
-    scrollTopIsAtTarget: (top) => Math.abs(scroller.scrollTop - top) <= 1,
-    setIsNearBottomFromDistance: () => {},
+    waitForScroll: () => {},
     noteProgrammaticWrite: () => {},
-    traceState: () => ({
-      isAtBottomState: true, escapedFromLockState: false, pauseDepth: 0, isNearBottomState: false,
-    }),
+    traceState: () => ({ owner: 'following', pauseDepth: 0 }),
   });
   const spring = createSpringChase({
-    getScrollEl: () => scroller, isPaused: () => false, isAtBottom: () => true,
-    isEscaped: () => false, selectionActive: () => false,
+    getScrollEl: () => scroller, canFollow: () => true,
+    selectionActive: () => false,
     targetScrollTop: () => target, currentScrollTop: () => scroller.scrollTop,
+    readBottomGeometry: () => ledger.readBottomGeometry(scroller),
+    currentClientHeight: () => scroller.clientHeight,
     arrival: writes.arrivalReadback,
     pinBottom: writes.pinBottom,
     writeFrame: writes.writeFrame,

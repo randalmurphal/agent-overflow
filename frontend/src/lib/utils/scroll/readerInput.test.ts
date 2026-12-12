@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { trackLiveListeners } from '../../../test/helpers/liveListeners';
-import { setScrollIntentPlatformForTest } from './intent';
-import { watchReaderScrollInput } from './readerInput';
+import { setScrollIntentPlatformForTest, watchReaderScrollInput } from './readerInput';
 
 // Which input events on a scroller are the reader scrolling it.
 describe('watchReaderScrollInput', () => {

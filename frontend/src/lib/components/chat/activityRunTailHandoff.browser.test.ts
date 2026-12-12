@@ -25,6 +25,7 @@ import { describe, expect, it } from 'vitest';
 // Real production cascade: the clip's cap and row heights come from app.css.
 import '../../../app.css';
 import { tick } from 'svelte';
+import { registerNestedScroller } from '../../utils/scroll/wheelAttribution';
 import { makeItem } from '../../../test/helpers/chat';
 import { raf, waitFor } from '../../../test/helpers/browserFrames';
 import {
@@ -378,6 +379,162 @@ describe('tail handoff', () => {
     await waitFor(() => barShowing(bar), 'bar to show on a reader scroll');
   });
 
+  async function mountInputRun(phase: string) {
+    const threadId = 'thread-handoff-input';
+    const tools = Array.from({ length: 18 }, (_, i) => tool(`t${i}`, i + 1, threadId));
+    const seed = [prose('p0', 0, threadId), ...tools, thinking('th0', 20, threadId, 'streaming')];
+    const { pane, host } = await mountTimeline(threadId, seed, QUIET_BOTTOM);
+    const clip = clipOf(host);
+    const close = async (): Promise<void> => {
+      pane.applyProviderItemUpserts([prose('p1', 40, threadId)]);
+      await tick();
+      await raf();
+    };
+    if (phase === 'settled') await close();
+    const runId = clip.closest<HTMLElement>('[data-run-id]')?.dataset.runId;
+    if (!runId) throw new Error('no run identity');
+    return { pane, clip, threadId, runId, close };
+  }
+
+  it.each(['wheel', 'touch'])('keeps a nested %s gesture at its edge until the clip actually moves', async (source) => {
+    const { pane, clip, threadId } = await mountInputRun('settled');
+    const output = document.createElement('div');
+    output.style.cssText = 'position:absolute; height:40px; width:100px; overflow:auto';
+    output.appendChild(document.createElement('div')).style.height = '200px';
+    clip.firstElementChild!.appendChild(output);
+    output.scrollTop = 80;
+    const release = registerNestedScroller(output);
+    const touch = (type: string, y: number) => {
+      output.dispatchEvent(new TouchEvent(type, {
+        bubbles: true, touches: [new Touch({ identifier: 1, target: output, clientY: y })],
+      }));
+    };
+    const up = (y: number) => {
+      if (source === 'wheel') output.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+      else touch('touchmove', y);
+    };
+    try {
+      if (source === 'touch') touch('touchstart', 0);
+      up(80);
+      output.scrollTop = 0;
+      up(120);
+      await burstGrowth(pane, threadId, 21, 1);
+      await raf();
+      await raf();
+      expect(clipGap(clip)).toBeLessThanOrEqual(DRIFT_PX);
+
+      // Once the same gesture chains to the clip, that position belongs
+      // to the reader even if the nested box is still the event target.
+      output.scrollTop = 20;
+      up(140);
+      clip.scrollTop -= 40;
+      const parked = clip.scrollTop;
+      // The resize runs in this frame. The compositor's scroll event
+      // confirming that the gesture moved the clip comes next frame.
+      await burstGrowth(pane, threadId, 22, 1);
+      await raf();
+      expect(clip.scrollTop, 'before the next wheel or touch').toBe(parked);
+      await burstGrowth(pane, threadId, 23, 1);
+      await raf();
+      await raf();
+      expect(clip.scrollTop).toBe(parked);
+    } finally {
+      release();
+    }
+  });
+
+  it.each(['live', 'settled', 'closing'])('yields to wheel input before native travel in a %s run', async (phase) => {
+    const { pane, threadId, clip, close } = await mountInputRun(phase);
+    const before = clip.scrollTop;
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    if (phase === 'closing') await close();
+    await burstGrowth(pane, threadId, 21, 1);
+    await raf();
+    await raf();
+    expect(clipGap(clip)).toBeGreaterThan(DRIFT_PX);
+    expect(clip.scrollTop).toBe(before);
+    clip.scrollTop -= 80;
+    await raf();
+    await burstGrowth(pane, threadId, 22, 1);
+    await watchBar(clip, 6);
+    expect(clip.scrollTop).toBe(before - 80);
+  });
+
+  it.each(['live', 'settled', 'closing'])('remembers a scroll before the wheel in a %s run', async (phase) => {
+    const { pane, threadId, clip, runId, close } = await mountInputRun(phase);
+    clip.scrollTop -= 80;
+    const parked = clip.scrollTop;
+    await raf();
+    if (phase === 'closing') await close();
+    const bar = barOf(clip);
+    bar.dispatchEvent(new PointerEvent('pointerenter'));
+    await tick();
+    // A late row may land between native travel and script input.
+    await burstGrowth(pane, threadId, 21, 1);
+    await raf();
+    await raf();
+    expect(clip.scrollTop, 'an intervening resize must not pin').toBe(parked);
+    expect(Number(bar.getAttribute('aria-valuenow'))).toBe(
+      Math.round(100 * parked / (clip.scrollHeight - clip.clientHeight)),
+    );
+    clip.dispatchEvent(new WheelEvent('wheel', { deltaY: -80, bubbles: true }));
+    await tick();
+    await raf();
+    expect(clip.scrollTop, 'no pin during handoff').toBe(parked);
+    expect(pane.activityRuns.scrollSnapshot(runId)).toMatchObject({
+      escaped: true, scrollTop: parked,
+    });
+    await burstGrowth(pane, threadId, 22, 2);
+    await watchBar(clip, 6);
+    expect(clip.scrollTop, 'new rows preserve the reader').toBe(parked);
+  });
+
+  it.each(['closing', 'reopening'])('keeps a thumb drag across %s the run', async (turn) => {
+    const threadId = 'thread-handoff-drag';
+    const tools = Array.from({ length: 18 }, (_, i) => tool(`t${i}`, i + 1, threadId));
+    const seed = [prose('p0', 0, threadId), ...tools, thinking('th0', 20, threadId, 'streaming')];
+    const closing = prose('p1', 40, threadId);
+    const { pane, host } = await mountTimeline(threadId, seed, QUIET_BOTTOM);
+    if (turn === 'reopening') {
+      pane.applyProviderItemUpserts([closing]);
+      await tick();
+      await raf();
+    }
+    const clip = clipOf(host);
+    const bar = barOf(clip);
+    bar.dispatchEvent(new PointerEvent('pointerenter'));
+    await tick();
+    const thumb = bar.querySelector<HTMLElement>('[data-testid="overlay-scrollbar-thumb"]');
+    if (!thumb) throw new Error('no draggable thumb');
+    const { y, height } = thumb.getBoundingClientRect();
+    // Synthetic pointer events have no browser pointer to capture.
+    bar.setPointerCapture = () => {};
+    function pointer(type: string, dy: number): void {
+      bar.dispatchEvent(new PointerEvent(type, {
+        pointerId: 1, bubbles: true, clientY: y + height / 2 + dy,
+      }));
+    }
+    pointer('pointerdown', 0);
+    await tick();
+    expect(bar.dataset.dragging).toBe('true');
+    if (turn === 'closing') pane.applyProviderItemUpserts([closing]);
+    else pane.removeItemById(closing.id, threadId);
+    await tick();
+    await raf();
+
+    const before = clip.scrollTop;
+    pointer('pointermove', -60);
+    const parked = clip.scrollTop;
+    pointer('pointerup', -60);
+    expect(parked, 'the captured thumb still controls the clip').toBeLessThan(before - 40);
+    await tick();
+    await raf();
+    expect(clip.dataset.scrollOwner).toBe(turn === 'closing' ? 'settle' : 'controller');
+    await burstGrowth(pane, threadId, 21, 2);
+    await watchBar(clip, 6);
+    expect(clip.scrollTop, 'growth after release preserves the drag').toBeCloseTo(parked, 0);
+  });
+
   it('an escaped reader survives the handoff unpinned', async () => {
     // The controller records escapes this component never gets a gesture
     // for, so the handoff must cross the FOLLOW STATE with the position: a
@@ -396,11 +553,7 @@ describe('tail handoff', () => {
     );
     expect(clip.dataset.scrollOwner, 'the tail run must own a controller').toBe('controller');
 
-    // An escape the COMPONENT never sees: middle-click autoscroll latches
-    // `escapedFromLock` inside the controller (`intent.ts` handlePointerDown,
-    // button 1) but `readerGestures` only arms on wheel/touch/key — so the
-    // component's own `followingBottom` never learns. That divergence is
-    // exactly what the handoff must reconcile.
+    // Middle-click autoscroll must stay escaped when the live controller retires.
     clip.dispatchEvent(new PointerEvent('pointerdown', { button: 1, bubbles: true }));
     await raf();
     for (let i = 0; i < 3; i += 1) {

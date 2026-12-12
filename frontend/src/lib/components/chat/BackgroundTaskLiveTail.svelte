@@ -22,7 +22,6 @@
   } from '../../stores/backgroundTaskOutput.svelte';
   import type { EntityAttachment } from '../../stores/entityStore.svelte';
   import { createUseStickToBottomController } from '../../utils/scroll/index.svelte';
-  import { createContentGeometryNotifier } from '../../utils/scroll/contentGeometryNotifier';
   import { nestedScroll } from '../../utils/scroll/wheelAttribution';
   import { isLiveContentActive, LIVE_CONTENT_ACTIVE_HOLD_MS } from '../../utils/liveContentActivity';
   import { nowMs } from '../../utils/clock';
@@ -49,11 +48,9 @@
   let error = $derived(tail?.error ?? attachError);
   let waiting = $derived(tail !== null && !tail.ended && text === '' && error === null);
 
-  const scrollbarGeometry = createContentGeometryNotifier();
   const stick = createUseStickToBottomController({
     liveContentActive: () =>
       isLiveContentActive(nowMs(), tail?.lastAppendAt ?? 0, LIVE_CONTENT_ACTIVE_HOLD_MS),
-    onContentGeometryProcessed: scrollbarGeometry.notify,
   });
 
   let scrollEl = $state<HTMLElement | undefined>();
@@ -68,7 +65,7 @@
       // observer's first delivery, after the output renders and before it
       // paints, places the claimed bottom. Later growth then follows
       // through the same spring the timeline uses.
-      stick.forceStick();
+      stick.jumpToBottom();
     });
     return () => stick.detach();
   }
@@ -81,7 +78,7 @@
 <div
   class="relative"
   data-testid="background-task-live-tail"
-  data-following={stick.isAtBottom ? 'true' : 'false'}
+  data-following={stick.owner === 'following' ? 'true' : 'false'}
   data-ended={tail?.ended ? 'true' : undefined}
   data-truncated={tail?.truncated ? 'true' : undefined}
 >
@@ -128,10 +125,8 @@
   ></div>
   <OverlayScrollbar
     target={scrollEl}
-    contentGeometry={scrollbarGeometry}
     ariaLabel="Scroll live command output"
     placement="inset-y-0 right-0.5 w-1.5"
-    ownerDrivenPosition={() => stick.positionOwnerDriven}
     control={stick.overlayScrollbarControl}
   />
 </div>

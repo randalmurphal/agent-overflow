@@ -45,18 +45,17 @@ function row(turnIndex: number): Item {
 
 type Edge = 'older' | 'newer';
 
-// A window of six rows: taller than the viewport, so it scrolls, and
-// shorter than the viewport plus both auto-load zones, so only the fill
-// pages it. More history lies past `edge` and nowhere else.
-async function openShortWindow(edge: Edge) {
-  const items = [10, 11, 12, 13, 14, 15].map(row);
+// Six rows fit between the auto-load zones. A longer window must
+// wait for travel to an edge, even if it opens at the end of a page.
+async function openWindow(edge: Edge, pending?: Promise<object>, count = 6) {
+  const items = Array.from({ length: count }, (_, i) => row(10 + i));
   installPaneMocks(items);
   setBindingMock('ListThreadSliceAround', async () => ({
     items,
     oldestCursor: cursorFromItem(items[0]),
     newestCursor: cursorFromItem(items.at(-1)!),
     oldestTurnIndex: 10,
-    newestTurnIndex: 15,
+    newestTurnIndex: items.at(-1)!.turnIndex,
     hasMore: true,
     hasMoreOlder: edge === 'older',
     hasMoreNewer: edge === 'newer',
@@ -66,6 +65,7 @@ async function openShortWindow(edge: Edge) {
   let answer: (() => object) | null = null;
   const method = edge === 'older' ? 'ListItemsBeforeCursor' : 'ListItemsAfterCursor';
   const pages = setBindingMock(method, async () => {
+    if (pending) return pending;
     if (!answer) throw new Error(`${edge} page failed`);
     return answer();
   });
@@ -92,6 +92,66 @@ async function settles(predicate: () => boolean, ms: number): Promise<boolean> {
   return predicate();
 }
 
+it('does not page from a restore or follow write, then pages from native travel', async () => {
+  const { scrollEl, pages } = await openWindow('newer', undefined, 30);
+  await waitFor(() => {
+    const range = scrollEl.scrollHeight - scrollEl.clientHeight;
+    return range > 1600 && range - scrollEl.scrollTop <= 1;
+  }, 'opened at the loaded end of a long window');
+  await raf();
+  await raf();
+  expect(pages).not.toHaveBeenCalled();
+
+  // An actual move in the trigger zone is enough, including momentum
+  // without a preceding wheel event.
+  scrollEl.scrollTop -= 50;
+  await waitFor(() => pages.mock.calls.length === 1, 'page at the newest edge');
+});
+
+it('holds a reader through a prepend even if they move while the page is pending', async () => {
+  let finish!: () => void;
+  const page = new Promise<object>((resolve) => {
+    finish = () => resolve({ items: [row(8), row(9)], hasMore: false, hasMoreOlder: false, hasMoreNewer: false });
+  });
+  const { pane, scrollEl } = await openWindow('older', page);
+  await waitFor(() => pane.loadingOlder, 'pending older page');
+  scrollEl.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }));
+  scrollEl.scrollTop -= 100;
+  await raf();
+  const anchor = scrollEl.querySelector<HTMLElement>('[data-item-id="row-12"]')!;
+  const before = anchor.getBoundingClientRect().top;
+  finish();
+  await waitFor(() => !pane.loadingOlder, 'history loaded');
+  await raf();
+  await raf();
+  expect(scrollEl.querySelector('[data-item-id="row-8"]')).not.toBeNull();
+  expect(Math.abs(anchor.getBoundingClientRect().top - before)).toBeLessThanOrEqual(1);
+});
+
+it('keeps following across a viewport resize while the older page is pending', async () => {
+  let finish!: () => void;
+  const page = new Promise<object>((resolve) => {
+    finish = () => resolve({ items: [row(9)], hasMore: false, hasMoreOlder: false, hasMoreNewer: false });
+  });
+  const { pane, scrollEl, host } = await openWindow('older', page);
+  const gap = () => scrollEl.scrollHeight - scrollEl.clientHeight - scrollEl.scrollTop;
+  try {
+    await waitFor(() => pane.loadingOlder, 'pending older page');
+    expect(gap()).toBeLessThanOrEqual(1);
+    const before = scrollEl.clientHeight;
+    host.style.height = `${VIEWPORT_H_PX - 140}px`;
+    await waitFor(() => scrollEl.clientHeight === before - 140, 'viewport resize');
+    await raf();
+    await raf();
+    expect(gap()).toBeLessThanOrEqual(1);
+  } finally {
+    finish();
+  }
+  await waitFor(() => !pane.loadingOlder, 'history loaded');
+  await raf();
+  expect(gap()).toBeLessThanOrEqual(1);
+});
+
 describe('a viewport fill whose page failed', () => {
   it.each([
     ['older', 'by itself'],
@@ -100,7 +160,7 @@ describe('a viewport fill whose page failed', () => {
     ['older', 'on a scroll end'],
     ['newer', 'on a scroll end'],
   ] as const)('does not send the %s page again %s until that edge moves', async (edge, trigger) => {
-    const t = await openShortWindow(edge);
+    const t = await openWindow(edge);
     const loading = () => (edge === 'older' ? t.pane.loadingOlder : t.pane.loadingNewer);
     await waitFor(() => t.pages.mock.calls.length === 1 && !loading(), 'the fill to send its first page and fail');
     // The geometry this case is about: scrollable, and too short for the

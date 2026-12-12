@@ -1,8 +1,9 @@
-import { expect, it } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 import '../../../app.css';
 import { distanceToBottom, mountTimeline, setupTimelineHarness, userScrollTo } from '../../../test/helpers/timelineBrowserHarness';
 import { installThreadSwitchMocks, makeItem, makeThread } from '../../../test/helpers/chat';
 import { setBindingMock } from '../../../test/mocks/bindings-app';
+import { prependThread, removeDeletedThread } from '../../stores/threads.svelte';
 import { threadItemCache } from '../../stores/threadItemCache';
 import { removeReplicaWindow } from '../../replica';
 import { loadSettings } from '../../stores/settings.svelte';
@@ -35,7 +36,7 @@ function visibleRow(scrollEl: HTMLElement, selector: string): Element | null {
   return row && getComputedStyle(row).visibility === 'visible' ? row : null;
 }
 
-for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 'reading', 'unchanged'] as const) {
+for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 'reading', 'reading via draft', 'unchanged'] as const) {
   it(`places verified history before paint with ${activity} activity`, async () => {
     setBindingMock('GetSettings', async () => makeSettings({ activityRunLiveDefault: 'collapsed' }));
     await loadSettings();
@@ -56,7 +57,7 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
       { stableFrames: 12, frameBudget: 600, epsilonPx: 2 });
 
     let reading: { itemId: string; top: number } | null = null;
-    if (activity === 'reading') {
+    if (activity === 'reading' || activity === 'reading via draft') {
       await userScrollTo(scrollEl, scrollEl.scrollTop - 800);
       await waitFor(() => getThreadScrollSnapshot(thread.id)?.kind === 'anchor', 'reading position saved');
       const saved = getThreadScrollSnapshot(thread.id);
@@ -66,9 +67,19 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
       reading = { itemId: saved.itemId, top: rowTop(scrollEl, row) };
     }
 
-    const other = makeThread({ id: 'other' });
-    installThreadSwitchMocks(other, [makeItem({ threadId: other.id })]);
-    await pane.switchThread(other);
+    if (activity === 'reading via draft') {
+      // New Thread caches the outgoing pane only for a thread still in the sidebar.
+      prependThread(thread);
+      onTestFinished(() => removeDeletedThread(thread.id));
+      pane.startDraftPlaceholder({
+        id: 'project-1', path: '/tmp/workspace', name: 'Workspace',
+        sortPosition: 0, createdAt: 0, updatedAt: 0, archived: false,
+      });
+    } else {
+      const other = makeThread({ id: 'other' });
+      installThreadSwitchMocks(other, [makeItem({ threadId: other.id })]);
+      await pane.switchThread(other);
+    }
     for (let i = 0; i < 20; i++) await raf();
     if (activity === 'cold') {
       threadItemCache.evictMatching(id => id === thread.id);
@@ -145,10 +156,10 @@ for (const activity of ['unchanged-child', 'streaming-child', 'parent', 'cold', 
     expect(first, 'the verified window paints').toBeGreaterThanOrEqual(0);
     const painted = frames.slice(first);
 
-    if (activity === 'reading') {
+    if (reading) {
       const tops = painted.map(frame => frame.readingTop);
       expect(tops.every(top => top !== null), 'the reading row is visible in every painted frame').toBe(true);
-      const drift = Math.max(...tops.map(top => Math.abs((top ?? Infinity) - reading!.top)));
+      const drift = Math.max(...tops.map(top => Math.abs((top ?? Infinity) - reading.top)));
       expect(drift, 'the verified window paints at the reading position and holds it').toBeLessThanOrEqual(2);
       expect(Math.min(...painted.map(frame => frame.gap)), 'the reader is not pulled to the bottom').toBeGreaterThan(2);
 

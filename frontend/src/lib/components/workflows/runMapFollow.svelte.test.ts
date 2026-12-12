@@ -73,7 +73,6 @@ interface Harness {
   setTarget(row: RowModel | null): void;
   setFollowDefault(value: boolean): void;
   detachScroller(): void;
-  reattachScroller(): void;
 }
 
 // ===== Frame control =====
@@ -115,8 +114,8 @@ function fire(el: HTMLElement, type: string, props: Record<string, unknown> = {}
   el.dispatchEvent(event);
 }
 
-function touch(y: number): { clientY: number }[] {
-  return [{ clientY: y }];
+function touch(y: number): { clientX: number; clientY: number }[] {
+  return [{ clientX: 0, clientY: y }];
 }
 
 // ===== ResizeObserver stub =====
@@ -169,7 +168,6 @@ function makeHarness(
 ): Harness {
   const layout = { scrollTop: 0 };
   let followDefault = options.followDefault ?? true;
-  let detached = false;
 
   const scroller = document.createElement('div');
   Object.defineProperty(scroller, 'scrollTop', {
@@ -207,7 +205,6 @@ function makeHarness(
   const writes: RunMapScrollWrite[] = [];
 
   const follow = createRunMapFollow({
-    scroller: () => (detached ? null : scroller),
     followTargetEl: () => target?.el ?? null,
     followDefault: () => followDefault,
     onWrite: (write) => writes.push(write),
@@ -228,12 +225,7 @@ function makeHarness(
     setFollowDefault: (value) => {
       followDefault = value;
     },
-    detachScroller: () => {
-      detached = true;
-    },
-    reattachScroller: () => {
-      detached = false;
-    },
+    detachScroller: follow.attach(scroller),
   };
 }
 
@@ -241,7 +233,6 @@ function makeHarness(
 function engagedHarness(): Harness {
   const h = makeHarness();
   h.follow.placeOnOpen();
-  h.follow.attach();
   h.writes.length = 0;
   return h;
 }
@@ -291,7 +282,7 @@ describe('placeOnOpen', () => {
     expect(h.follow.chipVisible).toBe(false);
   });
 
-  it('never animates, even under reduced motion, and runs before attach()', () => {
+  it('places synchronously even under reduced motion', () => {
     getSettings().lowPowerMode = true;
     const h = makeHarness({ followDefault: true });
     h.follow.placeOnOpen();
@@ -299,7 +290,6 @@ describe('placeOnOpen', () => {
     expect(frameCount()).toBe(0);
     // Placement ran with no listeners installed; attaching afterwards is
     // the component's real order (bind:this, then the $effect).
-    expect(() => h.follow.attach()()).not.toThrow();
   });
 
   it('re-reads followDefault per open', () => {
@@ -376,6 +366,15 @@ describe('escape is event-sourced', () => {
     expect(h.follow.engaged).toBe(engaged);
   });
 
+  it('counts a slow finger drag even when each touch event moves a single pixel', () => {
+    const h = engagedHarness();
+    fire(h.scroller, 'touchstart', { touches: touch(300) });
+    fire(h.scroller, 'touchmove', { touches: touch(301) });
+    expect(h.follow.engaged).toBe(true);
+    fire(h.scroller, 'touchmove', { touches: touch(302) });
+    expect(h.follow.engaged).toBe(false);
+  });
+
   it('a scroll event never escapes, not even one raised by a glide frame', () => {
     const h = engagedHarness();
     h.setScrollTop(0);
@@ -420,7 +419,6 @@ describe('escape is event-sourced', () => {
       configurable: true,
     });
     h.follow.placeOnOpen();
-    h.follow.attach();
     fire(h.scroller, 'wheel', { deltaY: -10 });
     expect(h.follow.engaged).toBe(true);
     expect(h.follow.chipVisible).toBe(false);
@@ -481,7 +479,6 @@ describe('engage', () => {
   it('does not throw with no follow target', () => {
     const h = makeHarness({ targetIndex: null, followDefault: false });
     h.follow.placeOnOpen();
-    h.follow.attach();
     h.writes.length = 0;
     expect(() => h.follow.engage()).not.toThrow();
     expect(h.writes).toEqual([]);
@@ -521,6 +518,27 @@ describe('onFollowTargetChanged', () => {
     drainFrames();
     expect(h.writes.every((w) => w.cause === 'follow')).toBe(true);
     expect(h.scrollTop()).toBe(1600 - REST_LINE_PX);
+  });
+
+  it('adds only this animation step when native movement beats the wheel event', () => {
+    const h = engagedHarness();
+    const from = h.scrollTop();
+    h.rows[2]!.docY = 1600;
+    h.follow.onFollowTargetChanged();
+    runFrame(0);
+    runFrame(100);
+    const parked = h.scrollTop() - 80;
+    h.setScrollTop(parked);
+    fire(h.scroller, 'scroll');
+    runFrame(125);
+    expect(h.follow.engaged).toBe(true);
+    // Halfway through a cubic ease-out, the curve has covered 7/8.
+    const expected = from + (1600 - REST_LINE_PX - from) * 7 / 8 - 80;
+    expect(h.scrollTop()).toBeCloseTo(expected);
+    fire(h.scroller, 'wheel', { deltaY: -80 });
+    drainFrames(125);
+    expect(h.follow.engaged).toBe(false);
+    expect(h.scrollTop()).toBeCloseTo(expected);
   });
 
   it('writes nothing while the target is still inside the band', () => {
@@ -632,7 +650,6 @@ describe('holdAnchor', () => {
   function anchorHarness(followDefault = false): Harness {
     const h = makeHarness({ followDefault });
     h.follow.placeOnOpen();
-    h.follow.attach();
     h.setScrollTop(250);
     h.writes.length = 0;
     return h;
@@ -745,6 +762,15 @@ describe('holdAnchor', () => {
       });
     }
 
+    it('preserves travel made while replacing the map', () => {
+      const h = anchorHarness();
+      const release = h.follow.captureAnchor();
+      h.setScrollTop(170);
+      replaceModel(h, [520, 200, 40]);
+      release();
+      expect(h.scrollTop()).toBe(170 + 320);
+    });
+
     it('holds the reader where they were when every row changes at once', () => {
       const h = anchorHarness();
       // Row 1 (docY 200) straddles the viewport top at scrollTop 250.
@@ -815,7 +841,7 @@ describe('holdAnchor', () => {
       const h = anchorHarness();
       const release = h.follow.captureAnchor();
       replaceModel(h, [520, 200, 40]);
-      h.follow.attach();
+      h.follow.attach(h.scroller);
 
       release();
       expect(h.writes).toEqual([]);
@@ -872,7 +898,7 @@ describe('chipVisible', () => {
 
   it('drops a pending scroll measurement on cleanup', () => {
     const h = engagedHarness();
-    const cleanup = h.follow.attach();
+    const cleanup = h.follow.attach(h.scroller);
     fire(h.scroller, 'scroll');
     expect(frameCount()).toBe(1);
     cleanup();
@@ -988,7 +1014,6 @@ describe('chipVisible — the disengaged offer is only rendered when it travels'
       followDefault: false,
     });
     h.follow.placeOnOpen();
-    h.follow.attach();
     // Parked at the end of the document, marker on screen: the rest line is
     // clamped to where they already are, so there is nothing to offer.
     h.setScrollTop(SCROLL_HEIGHT - CLIENT_HEIGHT);
@@ -1012,9 +1037,25 @@ describe('chipVisible — the disengaged offer is only rendered when it travels'
 });
 
 describe('attach / detach', () => {
+  it('cannot move an element after giving up its input listeners', () => {
+    const h = makeHarness();
+    const detach = h.follow.attach(h.scroller);
+    h.follow.placeOnOpen();
+    detach();
+    h.setScrollTop(0);
+    h.writes.length = 0;
+    h.follow.onFollowTargetChanged();
+    h.follow.engage();
+    h.follow.placeOnOpen();
+    drainFrames();
+    expect(h.follow.chipVisible).toBe(false);
+    expect(h.writes).toEqual([]);
+    expect(frameCount()).toBe(0);
+  });
+
   it('cleanup removes every input listener', () => {
     const h = engagedHarness();
-    const cleanup = h.follow.attach();
+    const cleanup = h.follow.attach(h.scroller);
     cleanup();
     for (const [, type, props] of ESCAPING_INPUTS) {
       fire(h.scroller, type, props);
@@ -1027,7 +1068,7 @@ describe('attach / detach', () => {
   it('cleanup cancels an in-flight glide', () => {
     const h = makeHarness();
     h.follow.placeOnOpen();
-    const cleanup = h.follow.attach();
+    const cleanup = h.follow.attach(h.scroller);
     h.setScrollTop(0);
     h.follow.engage();
     expect(frameCount()).toBe(1);
@@ -1037,89 +1078,26 @@ describe('attach / detach', () => {
 
   it('re-attaching does not double-install, and cleanup is idempotent', () => {
     const h = engagedHarness();
-    const cleanup = h.follow.attach();
+    const cleanup = h.follow.attach(h.scroller);
     fire(h.scroller, 'wheel', { deltaY: -10 });
     expect(h.follow.engaged).toBe(false);
     cleanup();
     expect(() => cleanup()).not.toThrow();
   });
 
-  // §9.2 turns "attach did nothing" into a product defect, not a nuisance: the
-  // write chokepoint reaches the scroller through the live getter whether or
-  // not a listener was ever installed, so a silent no-op leaves follow running
-  // with no escape. It therefore waits for a late bind and then gets loud.
-  it('waits for a scroller that has not rendered yet, then installs on it', () => {
+  it('a new attachment restores both input and writes after a detach', () => {
     const h = makeHarness();
     h.detachScroller();
-    const cleanup = h.follow.attach();
-    expect(frameCount()).toBe(1);
-
-    h.reattachScroller();
-    runFrame(0);
-    expect(frameCount()).toBe(0);
-
-    // Installed for real: the listeners are live on the element that arrived.
-    h.follow.placeOnOpen();
-    fire(h.scroller, 'wheel', { deltaY: -10 });
-    expect(h.follow.engaged).toBe(false);
-    cleanup();
-  });
-
-  // The throw is the REPORT. On its own it changed no controller state, and
-  // the write chokepoint reaches the element through the live getter rather
-  // than through anything the failed install owned — so a scroller that turned
-  // up moments later (the getter answering again) left follow gliding with not
-  // one input listener attached, which is the inescapable follow §9.2 forbids
-  // and the message itself names.
-  it('exhausting the attach frames latches the controller shut, not just loud', () => {
-    const h = makeHarness();
-    h.follow.placeOnOpen();
-    expect(h.follow.engaged).toBe(true);
-    h.detachScroller();
-    h.follow.attach();
-    runFrame(0);
-    runFrame(16);
-    expect(() => runFrame(32)).toThrow(/overlay scroller never rendered/);
-
-    expect([h.follow.engaged, h.follow.chipVisible]).toEqual([false, false]);
-    // The element is back, and every writer stays inert: nothing may move a
-    // viewport the reader has no way to take back.
-    h.reattachScroller();
-    h.writes.length = 0;
     h.follow.placeOnOpen();
     h.follow.engage();
-    h.follow.onFollowTargetChanged();
-    h.follow.holdAnchor(() => {});
-    drainFrames();
     expect(h.writes).toEqual([]);
-    expect([h.follow.engaged, h.follow.chipVisible]).toEqual([false, false]);
-  });
-
-  it('a later successful attach clears the latch completely', () => {
-    const h = makeHarness();
-    h.detachScroller();
-    h.follow.attach();
-    runFrame(0);
-    runFrame(16);
-    expect(() => runFrame(32)).toThrow(/overlay scroller never rendered/);
-
-    h.reattachScroller();
-    h.follow.attach();
-    h.writes.length = 0;
+    expect(frameCount()).toBe(0);
+    h.follow.attach(h.scroller);
     h.follow.placeOnOpen();
-    expect(h.follow.engaged).toBe(true);
     expect(h.writes.map((write) => write.cause)).toEqual(['place']);
-    // And the listeners are live again, so the reader can escape.
+    expect(h.follow.engaged).toBe(true);
     fire(h.scroller, 'wheel', { deltaY: -10 });
     expect(h.follow.engaged).toBe(false);
-  });
-
-  it('cleanup cancels a pending install rather than throwing later', () => {
-    const h = makeHarness();
-    h.detachScroller();
-    const cleanup = h.follow.attach();
-    cleanup();
-    expect(frameCount()).toBe(0);
   });
 
   // Two attaches, then the FIRST cleanup: the stale closure must not tear down
@@ -1128,8 +1106,8 @@ describe('attach / detach', () => {
   it('a stale cleanup does not tear down a newer attachment', () => {
     const h = makeHarness();
     h.follow.placeOnOpen();
-    const firstCleanup = h.follow.attach();
-    h.follow.attach();
+    const firstCleanup = h.follow.attach(h.scroller);
+    h.follow.attach(h.scroller);
 
     firstCleanup();
     fire(h.scroller, 'wheel', { deltaY: -10 });
@@ -1170,7 +1148,6 @@ describe('resize', () => {
     const fireResize = installResizeObserver();
     const h = makeHarness({ followDefault: false });
     h.follow.placeOnOpen();
-    h.follow.attach();
     h.writes.length = 0;
 
     h.rows[2]!.docY = 1600;
@@ -1186,7 +1163,7 @@ describe('resize', () => {
     getSettings().lowPowerMode = true;
     const h = makeHarness();
     h.follow.placeOnOpen();
-    const cleanup = h.follow.attach();
+    const cleanup = h.follow.attach(h.scroller);
     h.writes.length = 0;
 
     cleanup();
@@ -1201,7 +1178,6 @@ describe('holdAnchor rejects an async mutation', () => {
   it('throws rather than compensating against a layout that has not moved', () => {
     const h = makeHarness({ followDefault: false });
     h.follow.placeOnOpen();
-    h.follow.attach();
     h.setScrollTop(250);
     h.writes.length = 0;
     expect(() => h.follow.holdAnchor(async () => 'later')).toThrow(/must be synchronous/);

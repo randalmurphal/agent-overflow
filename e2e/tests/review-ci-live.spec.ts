@@ -42,6 +42,9 @@ import {
 } from './forge-helpers.js';
 import { screenshot } from '../src/screenshot.js';
 
+// Running logs use a native scrollbar. Chromium hides it in headless runs.
+test.use({ launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] } });
+
 const TITLE = 'CI thread';
 const JOB_ID = 7_001;
 // Enough lines that an expanded section scrolls, so following its end is
@@ -156,37 +159,55 @@ test('a running GitLab job shows its sections, follows its trace into an open se
   expect(await scroll.evaluate((el) => el.scrollTop)).toBe(0);
   await screenshot(page, { path: testInfo.outputPath('ci-log-sections-gitlab-running.png') });
 
-  // A reader who moves to the end follows the trace as it grows, with no
-  // click.
+  async function expectFollowThroughStep(step: number) {
+    await expect(scroll).toContainText(`step ${step - 1} done`);
+    await expect.poll(() => distanceFromBottom(scroll)).toBeLessThanOrEqual(24);
+    repo = await moveCI(harness, repo, { jobs: [{ id: JOB_ID, name: 'unit', stage: 'test', status: 'running', log: gitlabTrace(step) }] });
+    await expect(scroll).toContainText(`step ${step} done`);
+    await expect.poll(() => distanceFromBottom(scroll)).toBeLessThanOrEqual(24);
+  }
+
+  // Wheel to the end, follow one update, then leave follow again.
   await scroll.hover();
   await page.mouse.wheel(0, 100_000);
-  await expect(scroll).toContainText('step 1 done');
-  await expect.poll(() => distanceFromBottom(scroll)).toBeLessThanOrEqual(24);
-  repo = await moveCI(harness, repo, { jobs: [{ id: JOB_ID, name: 'unit', stage: 'test', status: 'running', log: gitlabTrace(2) }] });
-  await expect(scroll).toContainText('step 2 done');
-  await expect.poll(() => distanceFromBottom(scroll)).toBeLessThanOrEqual(24);
+  await expectFollowThroughStep(2);
+  await page.mouse.wheel(0, -100_000);
+  await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(0);
+
+  // Release immediately. Chromium can deliver the landing after pointerup.
+  // The outside of the gutter belongs to the pane resize handle.
+  const thumb = await scroll.evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    return { x: box.left + el.clientWidth + 2, y: box.top + 12, end: box.bottom - 2 };
+  });
+  await page.mouse.move(thumb.x, thumb.y);
+  await page.mouse.down();
+  await page.mouse.move(thumb.x, thumb.end);
+  await page.mouse.up();
+  await expectFollowThroughStep(3);
   await screenshot(page, { path: testInfo.outputPath('ci-log-store-gitlab-following.png') });
   expect(countRoute(await forgeInvocations(harness), 'glab api job trace')).toBeGreaterThan(1);
 
   // A reader who scrolled up keeps their place when more arrives. The
   // scroll is a wheel gesture: a bare scrollTop write carries no intent,
   // and the follow would re-pin over it.
+  await scroll.hover();
   await page.mouse.wheel(0, -100_000);
   await expect.poll(() => scroll.evaluate((el) => el.scrollTop)).toBe(0);
   const tracesBefore = countRoute(await forgeInvocations(harness), 'glab api job trace');
-  repo = await moveCI(harness, repo, { jobs: [{ id: JOB_ID, name: 'unit', stage: 'test', status: 'running', log: gitlabTrace(3) }] });
+  repo = await moveCI(harness, repo, { jobs: [{ id: JOB_ID, name: 'unit', stage: 'test', status: 'running', log: gitlabTrace(4) }] });
   // The backend has read the grown trace and the page shows it: the row
   // counted the lines as they came. A read after that is a cadence later,
   // and the position must have held through both.
   await expect.poll(async () => countRoute(await forgeInvocations(harness), 'glab api job trace')).toBeGreaterThan(tracesBefore);
-  await expect(script.getByTestId('review-ci-section-lines')).toHaveText('484 lines');
+  await expect(script.getByTestId('review-ci-section-lines')).toHaveText('515 lines');
   const tracesShown = countRoute(await forgeInvocations(harness), 'glab api job trace');
   await expect.poll(async () => countRoute(await forgeInvocations(harness), 'glab api job trace')).toBeGreaterThan(tracesShown);
   expect(await scroll.evaluate((el) => el.scrollTop)).toBe(0);
   await expect(scroll).toContainText('Preparing the "docker" executor');
 
   // The job completes: the final trace and the status land on their own.
-  await moveCI(harness, repo, { jobs: [{ id: JOB_ID, name: 'unit', stage: 'test', status: 'success', log: gitlabTrace(3, true) }] });
+  await moveCI(harness, repo, { jobs: [{ id: JOB_ID, name: 'unit', stage: 'test', status: 'success', log: gitlabTrace(4, true) }] });
   await expect(log).toContainText('success');
   await expect(script).toHaveAttribute('data-status', 'done');
   await expect(script).toContainText('1m 6s');
@@ -207,7 +228,7 @@ test('a running GitLab job shows its sections, follows its trace into an open se
   await expect(saved).toContainText('Saved to ');
   const savedText = await readFile((await saved.innerText()).replace(/^Saved to /, '').trim(), 'utf8');
   expect(savedText).toContain('Using docker image alpine:3.20\n');
-  expect(savedText).toContain('step 3 done\njob finished\n');
+  expect(savedText).toContain('step 4 done\njob finished\n');
   expect(savedText).not.toContain('section_');
 
   // One section goes to the chat as text, without markers either.

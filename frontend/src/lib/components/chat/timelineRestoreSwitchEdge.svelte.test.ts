@@ -19,6 +19,7 @@ import {
   createUseStickToBottomController,
   type UseStickToBottomController,
 } from '../../utils/scroll/index.svelte';
+import { connectTestList } from '../../utils/scroll/testGeometry';
 import { MockResizeObserver, stubGeometry, type Geometry } from '../../utils/scroll/testGeometry';
 import { createTimelineRestore, type TimelineRestore } from './timelineRestore.svelte';
 import { createTimelineWindowAnchor } from './timelineWindowAnchor.svelte';
@@ -44,11 +45,12 @@ interface Harness {
   stick: UseStickToBottomController;
   geom: Geometry;
   scrollEl: HTMLDivElement;
-  armWarmupWithReset: ReturnType<typeof vi.fn>;
+  onWarmupArmed: ReturnType<typeof vi.fn>;
   resetAutoLoadGates: ReturnType<typeof vi.fn>;
   /** Mutate the pane the restore session reads through its getter. */
   pane: {
     threadId: string | null;
+    thread?: { isDraft: boolean };
     scrollStateKey: string | null;
     items: unknown[];
     loading: boolean;
@@ -71,12 +73,15 @@ function makeHarness(nodes: TimelineNode[]): Harness {
   const geom = makeGeometry();
   stubGeometry(scrollEl, contentEl, geom);
 
+  const onWarmupArmed = vi.fn();
   let restoreRef: TimelineRestore | undefined;
   const stick = createUseStickToBottomController({
-    externalContentGeometry: true,
+    onWarmupArmed,
     onAttributedReaderInput: () => restoreRef?.noteReaderGesture(),
   });
-  stick.attach(scrollEl, contentEl);
+  const publish = connectTestList(stick);
+  stick.attach(scrollEl, 'virtualizer');
+  onWarmupArmed.mockClear();
 
   const pane = {
     threadId: null as string | null,
@@ -101,7 +106,6 @@ function makeHarness(nodes: TimelineNode[]): Harness {
     scrollToIndex: () => {},
   } as unknown as TimelineVirtualizerHandle;
 
-  const armWarmupWithReset = vi.fn(() => stick.armWarmup());
   const resetAutoLoadGates = vi.fn();
 
   const restore = createTimelineRestore({
@@ -118,7 +122,6 @@ function makeHarness(nodes: TimelineNode[]): Harness {
     },
     persistSizePriors: () => {},
     persistSizePriorsExact: () => {},
-    armWarmupWithReset,
     resetAutoLoadGates,
   });
   restoreRef = restore;
@@ -128,7 +131,7 @@ function makeHarness(nodes: TimelineNode[]): Harness {
     stick,
     geom,
     scrollEl,
-    armWarmupWithReset,
+    onWarmupArmed,
     resetAutoLoadGates,
     pane,
     setListRefPresent(present: boolean) {
@@ -138,7 +141,7 @@ function makeHarness(nodes: TimelineNode[]): Harness {
       windowVerified = verified;
     },
     deliverGeometry(height = geom.contentHeight) {
-      stick.deliverContentGeometry({
+      publish({
         height,
         width: 800,
         windowMeasured: false,
@@ -181,33 +184,24 @@ describe('timeline restore switch edges', () => {
   });
 
   it('arms warm-up and the restore snap on the FIRST mount of a populated pane', () => {
-    // The regression: a page refresh restoring a pane layout, or an
-    // existing thread opened in a new pane, mounts with rows already
-    // there. The nullable-sentinel classifier read that as
-    // placeholder→materialized (skipWarmup + markAtBottom, no consent),
-    // so the restore below was refused and the reader was left at
-    // scrollTop=0 over a tail-seeded transcript.
     const nodes = [leaf('a'), leaf('b'), leaf('c')];
     const h = (harness = makeHarness(nodes));
     mountThread(h, 'thread-first-mount');
 
     h.restore.handleSwitchEdgePre('thread-first-mount', 0);
 
-    expect(h.armWarmupWithReset).toHaveBeenCalledTimes(1);
+    expect(h.onWarmupArmed).toHaveBeenCalledTimes(1);
     expect(h.resetAutoLoadGates).toHaveBeenCalledTimes(1);
-    // armRestoreSnap's defensive escape, and the warm gate still closed
-    // — the two things the optimistic branch would have got wrong
-    // (skipWarmup opens the gate; no arm leaves escape false).
-    expect(h.stick.escapedFromLock).toBe(true);
+    expect(h.stick.owner).toBe('restoring');
     expect(h.stick.isWarm).toBe(false);
 
     h.restore.maybeRestoreAfterFlush();
 
-    // The restore executed: forceStick({reason:'restore'}) passed the
+    // The restore executed: finishRestore('bottom') passed the
     // consent gate and landed the viewport on the bottom target.
     expect(h.restore.restoredThreadId).toBe('thread-first-mount');
     expect(h.geom.scrollTop).toBe(400);
-    expect(h.stick.isAtBottom).toBe(true);
+    expect(h.stick.owner).toBe('following');
   });
 
   it('restores a cached thread only after its window is verified', () => {
@@ -251,19 +245,18 @@ describe('timeline restore switch edges', () => {
 
     // Draft placeholder first: no thread, nothing to anchor against.
     h.restore.handleSwitchEdgePre(null, 0);
-    expect(h.stick.isAtBottom).toBe(true);
-    expect(h.stick.escapedFromLock).toBe(false);
+    expect(h.stick.owner).toBe('following');
 
     mountThread(h, 'thread-materialized', 1);
+    h.pane.thread = { isDraft: true };
     h.restore.handleSwitchEdgePre('thread-materialized', 0);
 
     // Optimistic: the row renders immediately (warm gate skipped), the
     // controller claims the bottom, and no restore consent is armed
     // because there is no measurement cascade to restore across.
-    expect(h.armWarmupWithReset).not.toHaveBeenCalled();
+    expect(h.onWarmupArmed).not.toHaveBeenCalled();
     expect(h.stick.isWarm).toBe(true);
-    expect(h.stick.isAtBottom).toBe(true);
-    expect(h.stick.escapedFromLock).toBe(false);
+    expect(h.stick.owner).toBe('following');
   });
 
   it('re-arms and resets the restore session on a thread switch', () => {
@@ -273,14 +266,14 @@ describe('timeline restore switch edges', () => {
     h.restore.handleSwitchEdgePre('thread-one', 0);
     h.restore.maybeRestoreAfterFlush();
     expect(h.restore.restoredThreadId).toBe('thread-one');
-    h.armWarmupWithReset.mockClear();
+    h.onWarmupArmed.mockClear();
 
     mountThread(h, 'thread-two');
     h.restore.handleSwitchEdgePre('thread-two', 0);
 
     expect(h.restore.restoredThreadId).toBeNull();
-    expect(h.armWarmupWithReset).toHaveBeenCalledTimes(1);
-    expect(h.stick.escapedFromLock).toBe(true);
+    expect(h.onWarmupArmed).toHaveBeenCalledTimes(1);
+    expect(h.stick.owner).toBe('restoring');
     expect(h.stick.isWarm).toBe(false);
 
     h.geom.scrollTop = 0;
@@ -296,19 +289,19 @@ describe('timeline restore switch edges', () => {
     mountThread(h, 'thread-reload');
     h.restore.handleSwitchEdgePre('thread-reload', 0);
     h.restore.maybeRestoreAfterFlush();
-    h.armWarmupWithReset.mockClear();
+    h.onWarmupArmed.mockClear();
     h.resetAutoLoadGates.mockClear();
 
     // The effect.pre re-running over an unchanged edge must do nothing.
     h.restore.handleSwitchEdgePre('thread-reload', 0);
-    expect(h.armWarmupWithReset).not.toHaveBeenCalled();
+    expect(h.onWarmupArmed).not.toHaveBeenCalled();
     expect(h.resetAutoLoadGates).not.toHaveBeenCalled();
     expect(h.restore.restoredThreadId).toBe('thread-reload');
 
     h.restore.handleSwitchEdgePre('thread-reload', 1);
     expect(h.restore.restoredThreadId).toBeNull();
-    expect(h.armWarmupWithReset).toHaveBeenCalledTimes(1);
-    expect(h.stick.escapedFromLock).toBe(true);
+    expect(h.onWarmupArmed).toHaveBeenCalledTimes(1);
+    expect(h.stick.owner).toBe('restoring');
   });
 
   it('leaves the reader alone when a gesture escapes between the arm and the restore', () => {
@@ -335,6 +328,60 @@ describe('timeline restore switch edges', () => {
     expect(h.geom.scrollTop).toBe(120);
   });
 
+  it('does not start a saved-anchor lookup after the reader has moved during verification', async () => {
+    const h = (harness = makeHarness([leaf('a'), leaf('b'), leaf('c')]));
+    mountThread(h, 'verifying');
+    setThreadScrollSnapshot('verifying', { kind: 'anchor', itemId: 'c', offsetTop: 40 });
+    const load = vi.spyOn(h.pane, 'loadUntilItem');
+    h.setWindowVerified(false);
+    h.restore.handleSwitchEdgePre('verifying', 0);
+    h.restore.maybeRestoreAfterFlush();
+    h.scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120 }));
+    h.geom.scrollTop = 120;
+    h.scrollEl.dispatchEvent(new Event('scroll'));
+    h.setWindowVerified(true);
+    h.restore.maybeRestoreAfterFlush();
+    await tick();
+    expect(load).not.toHaveBeenCalled();
+    expect(h.stick.owner).toBe('reading');
+    expect(h.geom.scrollTop).toBe(120);
+  });
+
+  it('starts following a new thread while an old anchor lookup is still outstanding', async () => {
+    const h = (harness = makeHarness([leaf('a'), leaf('b'), leaf('c')]));
+    mountThread(h, 'outgoing');
+    setThreadScrollSnapshot('outgoing', { kind: 'anchor', itemId: 'b', offsetTop: 40 });
+    let complete!: () => void;
+    h.pane.loadUntilItem = () => new Promise((resolve) => { complete = () => resolve('missing'); });
+    h.restore.handleSwitchEdgePre('outgoing', 0);
+    h.restore.maybeRestoreAfterFlush();
+    await tick();
+    expect(complete).toBeTypeOf('function');
+
+    mountThread(h, 'incoming');
+    h.restore.handleSwitchEdgePre('incoming', 1);
+    h.restore.maybeRestoreAfterFlush();
+    expect(h.stick.isSticky).toBe(true);
+    h.geom.scrollHeight += 64;
+    h.stick.observe('content');
+    expect(h.geom.scrollTop).toBe(464);
+    complete();
+    await tick();
+    expect(h.geom.scrollTop).toBe(464);
+  });
+
+  it('a newer navigation ends the restore even if its page has no rows to land on', async () => {
+    const h = (harness = makeHarness([leaf('a'), leaf('b')]));
+    mountThread(h, 'paging');
+    setThreadScrollSnapshot('paging', { kind: 'anchor', itemId: 'b', offsetTop: 40 });
+    h.restore.handleSwitchEdgePre('paging', 0);
+    h.restore.maybeRestoreAfterFlush();
+    expect(h.stick.owner).toBe('restoring');
+    h.restore.beginNavigation();
+    await tick();
+    expect(h.stick.owner).toBe('reading');
+  });
+
   it('a scroll inside the pending window does not overwrite the anchor snapshot', async () => {
     // The anchor path sets `restoredThreadId` before its awaits, so the
     // restored-guard no longer stops a save. A scroll event landing in
@@ -348,7 +395,7 @@ describe('timeline restore switch edges', () => {
 
     h.restore.handleSwitchEdgePre('thread-anchor-hold', 0);
     h.restore.maybeRestoreAfterFlush();
-    expect(h.stick.restorePending).toBe(true);
+    expect(h.stick.owner).toBe('restoring');
 
     // The switch's own scroll event, before the restore's awaits resolve.
     h.geom.scrollTop = 0;
@@ -363,7 +410,7 @@ describe('timeline restore switch edges', () => {
     await tick();
     await tick();
     await tick();
-    expect(h.stick.restorePending).toBe(false);
+    expect(h.stick.owner).toBe('reading');
   });
 
   it('a no-listref bail leaves no restore consent behind', async () => {
@@ -378,15 +425,13 @@ describe('timeline restore switch edges', () => {
 
     h.restore.handleSwitchEdgePre('thread-no-listref', 0);
     h.restore.maybeRestoreAfterFlush();
-    expect(h.stick.restorePending).toBe(true);
+    expect(h.stick.owner).toBe('restoring');
 
     h.setListRefPresent(false);
     await tick();
     await tick();
 
-    expect(h.stick.restorePending).toBe(false);
-    // Nothing was placed: the defensive escape is still standing.
-    expect(h.stick.escapedFromLock).toBe(true);
+    expect(h.stick.owner).toBe('reading');
     expect(h.geom.scrollTop).toBe(0);
   });
   it('saves the end of an older loaded window as an anchor until newer history is loaded', () => {
@@ -394,7 +439,7 @@ describe('timeline restore switch edges', () => {
     mountThread(h, 'older-window');
     h.restore.handleSwitchEdgePre('older-window', 0);
     h.restore.maybeRestoreAfterFlush();
-    expect(h.stick.isAtBottom).toBe(true);
+    expect(h.stick.owner).toBe('following');
     h.pane.hasMoreNewer = true;
     h.restore.saveScrollSnapshot();
     expect(getThreadScrollSnapshot('older-window')?.kind).toBe('anchor');
@@ -441,8 +486,7 @@ describe('timeline restore switch edges', () => {
     await tick();
 
     expect(h.geom.scrollTop).toBe(180);
-    expect(h.stick.escapedFromLock).toBe(true);
-    expect(h.stick.restorePending).toBe(false);
+    expect(h.stick.owner).toBe('reading');
   });
 
   it('preserveViewportBottom yields without restoring when a reader gesture lands during its tick', async () => {
@@ -451,7 +495,7 @@ describe('timeline restore switch edges', () => {
     mountThread(h, 'thread-preserve-bottom-yield');
     h.restore.handleSwitchEdgePre('thread-preserve-bottom-yield', 0);
     h.restore.maybeRestoreAfterFlush();
-    expect(h.stick.isAtBottom).toBe(true);
+    expect(h.stick.owner).toBe('following');
 
     const scrollToIndex = vi.fn();
     const listRef = {
@@ -473,11 +517,10 @@ describe('timeline restore switch edges', () => {
         nodes.findIndex((node) => (node as { item?: { id?: string } }).item?.id === itemId),
       saveScrollSnapshot: () => h.restore.saveScrollSnapshot(),
       beginHold: () => h.restore.beginHold(),
-      isHoldCurrent: (token) => h.restore.isHoldCurrent(token),
     });
 
     const change = vi.fn();
-    anchor.preserveViewportBottom(change, { takeover: 'claim' });
+    anchor.preserveViewportBottom(change, { source: 'reader', runId: 'a' });
     expect(change).toHaveBeenCalledTimes(1);
 
     // Real reader wheel-up lands before the post-tick restore runs.
@@ -491,7 +534,7 @@ describe('timeline restore switch edges', () => {
 
     expect(scrollToIndex).not.toHaveBeenCalled();
     expect(h.geom.scrollTop).toBe(220);
-    expect(h.stick.escapedFromLock).toBe(true);
+    expect(h.stick.owner).toBe('reading');
   });
 
   it('thread -> placeholder resets cached scroll metrics and observer baseline', () => {
@@ -522,12 +565,12 @@ describe('timeline restore switch edges', () => {
     // cached scrollHeight > clientHeight and escape stick-to-bottom.
     h.scrollEl.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true }));
     h.scrollEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }));
-    expect(h.stick.escapedFromLock).toBe(false);
-    expect(h.stick.isAtBottom).toBe(true);
+    expect(h.stick.owner).toBe('following');
 
     // Sending the first message materializes a new thread; its first geometry
     // delivery must take the firstFire snap path (not diff against the old
     // thread's 1000px baseline).
+    h.pane.thread = { isDraft: true };
     h.pane.threadId = 'thread-new';
     h.pane.scrollStateKey = 'thread-new';
     h.pane.items = [leaf('first')];
@@ -538,7 +581,7 @@ describe('timeline restore switch edges', () => {
     h.geom.scrollTop = 0;
     h.deliverGeometry(800);
     expect(h.geom.scrollTop).toBe(200);
-    expect(h.stick.isAtBottom).toBe(true);
+    expect(h.stick.owner).toBe('following');
   });
 
 });

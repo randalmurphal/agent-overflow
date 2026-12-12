@@ -1,6 +1,5 @@
 <script lang="ts" module>
   import type { ContentGeometrySample, ScrollToIndexAlign } from '../../utils/virtual/types';
-  import type { ScrollWriteKind } from '../../utils/scroll/types';
 
   /** The handle of a LongListVirtualizer. Indices are indices of `data`;
    * offsets are scroll offsets of the rows the DOM holds. */
@@ -11,8 +10,6 @@
      * follows the bottom (`TimelineVirtualizerHandle.subscribeContentGeometry`).
      * The height is that of the held rows. */
     subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
-    /** A scroll controller wrote scrollTop (`TimelineVirtualizerHandle.noteScrollTopWritten`). */
-    noteScrollTopWritten(top: number, kind?: ScrollWriteKind): void;
     /** The scroll offset the virtualizer last saw. */
     getScrollOffset(): number;
     /** The scroller's content-box height. */
@@ -255,13 +252,6 @@
     const inner = list;
     if (!inner) throw new Error('LongListVirtualizer: subscribeContentGeometry before mount');
     return inner.subscribeContentGeometry(onSample);
-  }
-
-  export function noteScrollTopWritten(
-    top: number,
-    kind?: ScrollWriteKind,
-  ): void {
-    list?.noteScrollTopWritten(top, kind);
   }
 
   export function getScrollOffset(): number {

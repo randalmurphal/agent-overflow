@@ -14,13 +14,8 @@
 // discovers a lazy `import('mermaid')` mid-run (the cold-cache re-optimize
 // reload documented by the experiment).
 //
-// "User scroll" = a direction-matched wheel event followed by stepped, direct
-// scrollEl.scrollTop writes. The wheel event is load-bearing: it is the
-// controller's ONLY escape-intent signal (bare scroll events never set
-// escapedFromLock — without it the controller re-pins the viewport to the
-// bottom mid-away). The writes are deliberately UNTAGGED so the controller
-// classifies them as user scrolls, which is the scenario under test; a
-// controller-routed jump would keep "programmatic" intent.
+// A wheel supplies direction and intent. Stepped scrollTop changes
+// supply the travel a native gesture would deliver afterwards.
 //
 // Thresholds are calibrated from healthy runs with ~2x headroom (same method
 // as streamingOutcome.browser.test.ts); the healthy-run numbers are recorded

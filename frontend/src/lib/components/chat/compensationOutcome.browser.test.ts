@@ -22,7 +22,7 @@
 //     of a visible ~1s spring chase (20260622T041049Z's +2276px write).
 //
 // (seq-509 — restore-consent — is pane/controller choreography with no
-// virtualizer writer involved; it stays covered by the forceStick consent-gate
+// virtualizer writer involved; it stays covered by the jumpToBottom consent-gate
 // unit tests in utils/scroll/index.svelte.test.ts. Every mount here also
 // exercises the mount-cascade compensation window: mountTimeline fails
 // unless the post-cascade settle lands at the bottom.)

@@ -302,15 +302,8 @@ export interface ThreadActivityRuns extends ActivityRunIdentity {
    * The run's next projection renders it as a header-only chip, and its inner
    * position is forgotten the same way a clicked collapse forgets it.
    *
-   * Takes the batch because the gate releases everything eligible at once,
-   * and the whole batch runs inside ONE `withViewportBottomHeld` with
-   * `takeover: 'yield'`: the change is UNASKED, so when a structural append
-   * lands in the flushes between the change and its restore, the restore
-   * stands down and the armed spring glides the new row in instead of a
-   * bottom write landing it instantly (bug-report-20260731T141600Z;
-   * regression: appendAfterQuiet.browser.test.ts). The transaction only
-   * opens when the batch actually collapses something: a batch with no
-   * releasable id pauses no spring and burns no hold token.
+   * Apply the batch as one automatic change so a concurrent append keeps
+   * its glide. An empty batch leaves any reader transaction alone.
    */
   releaseOpenedLive(runIds: readonly string[]): void;
   /**
@@ -1643,7 +1636,7 @@ export function createThreadActivityRuns(
   function setCollapsed(runId: string, collapsed: boolean): void {
     withViewportBottomHeld(options.scrollController(), () => {
       writeCollapsed(runId, collapsed);
-    });
+    }, { source: 'reader', runId });
   }
 
   /**
@@ -1748,11 +1741,7 @@ export function createThreadActivityRuns(
             revision += 1;
           }
         },
-        // 'yield': nobody asked for this collapse, so a wire append landing
-        // between the release and its restore hands the trip to the
-        // structural spring instead of writing a bottom that already contains
-        // the new row (regression: appendAfterQuiet.browser.test.ts).
-        { takeover: 'yield' },
+        { source: 'automatic', runIds: releasable },
       );
     },
     setMountWindow: (runId, window) => {

@@ -16,7 +16,7 @@
 // Pending-epoch decoding and shift-clamp arithmetic are pure functions in
 // ledgerMath.ts; this module passes them a snapshot of its state.
 
-import { claimScrollPosition, type ScrollGrid } from './grid';
+import { claimScrollPosition, documentScrollGrid, type ScrollGrid } from './grid';
 import type { SampledPosition } from './position';
 import {
   clampBounded,
@@ -27,7 +27,23 @@ import {
   resolvePreShiftTravel,
   resolveShiftClamp,
 } from './ledgerMath';
-import type { ScrollMetrics, ScrollShiftMark } from './types';
+import type { BottomGeometry, ScrollMetrics, ScrollShiftMark } from './types';
+
+// A shrinking document can pull the viewport up to its new end. The
+// anchor has already absorbed that displacement. Keep only native travel.
+export function travelSinceLayout(el: ScrollMetrics, before: number, top: number): number {
+  if (top < before) {
+    const end = Math.max(0, el.scrollHeight - el.clientHeight);
+    if (before > end && top >= end - LEDGER_CLAMP_TOLERANCE_PX) return 0;
+  }
+  return top - before;
+}
+
+// A surface without a controller has no pending writes to reconcile.
+// Its layout corrections still have to compose with native travel.
+export function shiftWithContent(el: HTMLElement, delta: number): void {
+  if (delta !== 0) documentScrollGrid(el.ownerDocument).applyScrollDelta(el, delta);
+}
 
 /**
  * Classification of an observed raw DOM `scrollTop` sample against the ledger.
@@ -93,21 +109,16 @@ export type LedgerFollowWriteResult =
       readonly liveTop: number;
       readonly travel: number;
     };
-export interface ScrollLedgerOptions {
-  scrollGrid(): ScrollGrid;
-  /** Whether the surface publishes authoritative bottom targets (virtualizer or cached RO). */
-  cacheBottomTarget?: boolean;
-}
 
 export interface ScrollLedger {
   /** Current accepted bounded position, or null before the first write/observation after attach. */
   knownTop(): number | null;
   /** Current position for hot-path consumers (cached when valid, else live read). */
-  currentTop(scrollEl: HTMLElement | undefined, forceLayoutRead?: boolean): number;
+  currentTop(scrollEl: HTMLElement | undefined): number;
   /** Monotonic clamp counter; sentinel checks `clampSeq() !== seqAtEntry`. */
   clampSeq(): number;
   /** Opaque shrink-clamp mark for scoping negative `writeShift` calls. */
-  captureShiftMark(): ScrollShiftMark;
+  captureShiftMark(preTop: number): ScrollShiftMark;
   /** Unacknowledged relative `scrollBy` delta awaiting ScrollingTree commit. */
   unackedShift(): number;
   /** Whether a bounded cached `knownTop` is currently valid. */
@@ -116,27 +127,21 @@ export interface ScrollLedger {
   isFloored(): boolean;
   /** Cached metrics snapshot if both metrics and `knownTop` are valid. */
   cachedMetrics(): ScrollMetrics | null;
-  /** Cached scrollability hint (`scrollHeight - clientHeight > 1`), or null if unknown. */
-  cachedScrollableHint(): boolean | null;
-  /** Cached clientHeight (reads DOM only when forced or uncached). */
-  currentClientHeight(scrollEl: HTMLElement | undefined, forceLayoutRead?: boolean): number;
-  /** Cached bottom target when valid and `cacheBottomTarget` is enabled, else live DOM read. */
-  targetScrollTop(scrollEl: HTMLElement | undefined, forceLayoutRead?: boolean): number;
+  /** Last observed viewport, or a live measurement before the first observation. */
+  currentClientHeight(scrollEl: HTMLElement | undefined): number;
+  /** Both dimensions are observed for the lifetime of an attached scroller. */
+  targetScrollTop(scrollEl: HTMLElement | undefined): number;
+  /** Refresh the range without accepting a new position. */
+  measureTarget(scrollEl: ScrollMetrics): number;
   /** Live DOM geometry read (updates all caches and witnesses any clamp against `knownTop`). */
-  readBottomGeometry(scrollEl: HTMLElement | undefined): {
+  readBottomGeometry(scrollEl: ScrollMetrics | undefined): {
     target: number;
     scrollTop: number;
     distFromBottom: number;
     clamped: boolean;
   };
-  /** Read-free sample inputs from an authoritative virtualizer geometry delivery, or null if cache invalid. */
-  contentGeometryForSample(
-    scrollEl: HTMLElement | undefined,
-    height: number,
-    viewportHeight: number,
-  ): { target: number; scrollTop: number } | null;
-  /** Publish an authoritative external bottom target (`height - viewportHeight`). */
-  cacheExternalBottomTarget(height: number, viewportHeight: number): void;
+  /** On stable-viewport growth the list supplies the range. Unknown or floored positions need a live read. */
+  acceptVirtualGrowth(height: number, viewportHeight: number): BottomGeometry | null;
   /** Force the next bottom-target read to query the DOM (e.g. composer padding change). */
   invalidateBottomTarget(): void;
 
@@ -153,8 +158,8 @@ export interface ScrollLedger {
   detectUnobservedUpwardTravel(scrollEl: HTMLElement): { liveTop: number; travel: number } | null;
 
   /** Explicit takeover. Only this operation replaces outstanding native movement. */
-  claimPosition(scrollEl: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult;
-  writeVirtualTarget(scrollEl: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult;
+  claimPosition(scrollEl: HTMLElement, top: number | 'bottom'): LedgerWriteResult & { requested: number };
+  writeVirtualTarget(scrollEl: HTMLElement, top: number): LedgerWriteResult;
   /** Both follow operations yield to upward travel already visible on the main thread. */
   pinBottom(scrollEl: HTMLElement, target: number): LedgerFollowWriteResult;
   writeFrame(scrollEl: HTMLElement, position: SampledPosition, target: number, grid: ScrollGrid): LedgerFollowWriteResult;
@@ -170,13 +175,12 @@ export interface ScrollLedger {
   writeShift(
     scrollEl: HTMLElement,
     delta: number,
-    preTop?: number | null,
-    opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
+    mark: ScrollShiftMark | 'measured',
   ): LedgerShiftResult;
 
   /** Live DOM scrollTop resolved against any pending unacked relative shift,
    * for pre-mutation virtualizer anchoring (ResizeObserver / keyed splice). */
-  liveTopForMutation(scrollEl: HTMLElement | undefined): number | null;
+  liveTopForMutation(scrollEl: HTMLElement): number;
   /** Reset all position, unacked, clamp, and metric caches (called on detach). */
   reset(): void;
 }
@@ -200,9 +204,7 @@ export function bottomClampTolerancePx(grid: ScrollGrid): number {
   return LEDGER_CLAMP_TOLERANCE_PX + readbackEpsilon(grid);
 }
 
-export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
-  const cacheBottomTarget = options.cacheBottomTarget === true;
-
+export function createScrollLedger(scrollGrid: () => ScrollGrid): ScrollLedger {
   let knownTop: number | null = null;
   // Monotonic sequence bumped on every non-clamp `knownTop` commit so
   // `captureShiftMark()` knows whether `knownTop` advanced via observation or
@@ -255,48 +257,26 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     clampSeq += 1;
   }
 
-  let cachedScrollHeight = 0;
-  let cachedClientHeight = 0;
-  let cachedMetricsValid = false;
-  let cachedGeometryFloored = false;
-  let cachedBottomTarget = 0;
-  let cachedBottomTargetValid = false;
+  // One range for spring frames, input and the scrollbar. Computing a
+  // second range from fractional padding can disagree by a CSS pixel.
+  let cachedClientHeight: number | undefined;
+  let cachedBottomTarget: number | null = null;
 
-  function readMaxScroll(scrollEl: HTMLElement): {
-    scrollHeight: number;
-    clientHeight: number;
-    maxScroll: number;
-  } {
-    const scrollHeight = scrollEl.scrollHeight;
-    const clientHeight = scrollEl.clientHeight;
-    const maxScroll = Math.max(0, scrollHeight - clientHeight);
-    cachedScrollHeight = scrollHeight;
-    cachedClientHeight = clientHeight;
-    cachedMetricsValid = true;
-    cachedGeometryFloored = scrollHeight <= clientHeight;
-    if (cacheBottomTarget) {
-      cachedBottomTarget = maxScroll;
-      cachedBottomTargetValid = true;
-    }
-    return { scrollHeight, clientHeight, maxScroll };
+  function measureTarget(metrics: ScrollMetrics): number {
+    cachedClientHeight = metrics.clientHeight;
+    cachedBottomTarget = Math.max(0, metrics.scrollHeight - cachedClientHeight);
+    return cachedBottomTarget;
   }
 
-  function targetScrollTop(scrollEl: HTMLElement | undefined, forceLayoutRead = false): number {
+  function targetScrollTop(scrollEl: HTMLElement | undefined): number {
     if (!scrollEl) return 0;
-    if (!forceLayoutRead && cacheBottomTarget && cachedBottomTargetValid) {
-      return cachedBottomTarget;
-    }
-    return readMaxScroll(scrollEl).maxScroll;
+    return cachedBottomTarget ?? measureTarget(scrollEl);
   }
 
-  function currentClientHeight(scrollEl: HTMLElement | undefined, forceLayoutRead = false): number {
+  function currentClientHeight(scrollEl: HTMLElement | undefined): number {
     if (!scrollEl) return 0;
-    if (!forceLayoutRead && cachedClientHeight > 0) {
-      return cachedClientHeight;
-    }
-    const clientHeight = scrollEl.clientHeight;
-    cachedClientHeight = clientHeight;
-    return clientHeight;
+    if (!cachedClientHeight) cachedClientHeight = scrollEl.clientHeight;
+    return cachedClientHeight;
   }
 
   function boundedForDecision(rawTop: number, maxScroll: number): number {
@@ -343,24 +323,17 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     return { bounded, clamped: false, from };
   }
 
-  function currentTop(scrollEl: HTMLElement | undefined, forceLayoutRead = false): number {
+  function currentTop(scrollEl: HTMLElement | undefined): number {
     if (!scrollEl) return 0;
-    if (!forceLayoutRead && cacheBottomTarget && knownTop !== null) {
+    if (knownTop !== null) {
       return knownTop;
     }
     const raw = scrollEl.scrollTop;
-    const maxScroll = cachedMetricsValid
-      ? Math.max(0, cachedScrollHeight - cachedClientHeight)
-      : Number.POSITIVE_INFINITY;
-    if (knownTop === null) {
-      setKnownTop(Number.isFinite(maxScroll) ? clampBounded(raw, maxScroll) : Math.max(0, raw));
-    } else if (forceLayoutRead && cachedMetricsValid && Number.isFinite(maxScroll)) {
-      reconcileClamp(raw, maxScroll, true);
-    }
+    const maxScroll = cachedBottomTarget ?? Number.POSITIVE_INFINITY;
     return boundedForDecision(raw, maxScroll);
   }
 
-  function readBottomGeometry(scrollEl: HTMLElement | undefined): {
+  function readBottomGeometry(scrollEl: ScrollMetrics | undefined): {
     target: number;
     scrollTop: number;
     distFromBottom: number;
@@ -370,7 +343,7 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
       return { target: 0, scrollTop: 0, distFromBottom: 0, clamped: false };
     }
     const rawTop = scrollEl.scrollTop;
-    const { maxScroll } = readMaxScroll(scrollEl);
+    const maxScroll = measureTarget(scrollEl);
     const { clamped } = reconcileClamp(rawTop, maxScroll, true);
     const decisionTop = boundedForDecision(rawTop, maxScroll);
     return {
@@ -381,45 +354,11 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     };
   }
 
-  function syncAfterWrite(
-    scrollEl: HTMLElement | undefined,
-    scrollTop: number,
-    bottomTarget?: number,
-  ): number {
-    let target = bottomTarget;
-    if (target === undefined) {
-      target = scrollEl ? readMaxScroll(scrollEl).maxScroll : 0;
-    } else if (target > 0) {
-      cachedGeometryFloored = false;
-    }
-    setKnownTop(clampBounded(scrollTop, Math.max(target, scrollTop)));
-    return target - (knownTop ?? scrollTop);
-  }
-
-  function contentGeometryForSample(
-    scrollEl: HTMLElement | undefined,
-    height: number,
-    viewportHeight: number,
-  ): { target: number; scrollTop: number } | null {
-    if (!scrollEl || knownTop === null || cachedGeometryFloored) return null;
-    // Match CSSOM integer rounding of `scrollHeight` and `clientHeight` so
-    // WebKit's floor-on-write never turns fractional layout into a 1px bottom gap.
-    const target = Math.max(0, Math.round(height) - Math.round(viewportHeight));
-    return { target, scrollTop: knownTop };
-  }
-
-  function cacheExternalBottomTarget(height: number, viewportHeight: number): void {
-    const target = Math.round(height) - Math.round(viewportHeight);
-    if (!Number.isFinite(target)) {
-      cachedBottomTargetValid = false;
-      return;
-    }
-    cachedBottomTarget = Math.max(0, target);
-    cachedBottomTargetValid = true;
-    if (cachedMetricsValid && Number.isFinite(height) && Number.isFinite(viewportHeight)) {
-      const padding = Math.max(0, cachedClientHeight - viewportHeight);
-      cachedScrollHeight = Math.max(cachedClientHeight, Math.round(height + padding));
-    }
+  function acceptVirtualGrowth(height: number, viewportHeight: number): BottomGeometry | null {
+    if (knownTop === null || cachedBottomTarget === 0) return null;
+    // CSSOM rounds each dimension before subtraction.
+    cachedBottomTarget = Math.max(0, Math.round(height) - Math.round(viewportHeight));
+    return { target: cachedBottomTarget, scrollTop: knownTop };
   }
 
   function evaluateObservation(
@@ -461,14 +400,12 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
 
     // Top elastic rubber-band (rawTop < 0): never reader content travel or a shrink clamp.
     if (rawTop < 0) {
-      const dist = cachedMetricsValid
-        ? Math.max(0, cachedScrollHeight - cachedClientHeight)
-        : Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
+      const dist = cachedBottomTarget ?? Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
       return { kind: 'elastic', top: 0, rawTop, distFromBottom: dist };
     }
 
     const maxScroll = commit
-      ? readMaxScroll(scrollEl).maxScroll
+      ? measureTarget(scrollEl)
       : Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight);
 
     // Bottom elastic rubber-band (rawTop > maxScroll): macOS WKWebView emits
@@ -600,30 +537,33 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
 
   function detectUnobservedUpwardTravel(scrollEl: HTMLElement): { liveTop: number; travel: number } | null {
     if (knownTop === null) return null;
-    return detectUnobservedUpwardTravelFrom(scrollEl.scrollTop, scrollEl, options.scrollGrid());
+    return detectUnobservedUpwardTravelFrom(scrollEl.scrollTop, scrollEl, scrollGrid());
   }
 
   // A placement establishes a new baseline. A content shift instead carries
   // fractional displacement and waits for its scroll events in writeShift.
-  function commitPosition(el: HTMLElement, after: number, bottomTarget: number | undefined): void {
+  function commitPosition(after: number): void {
     clearUnackedShifts();
     pendingPreShiftTravel = 0;
     subpixelShiftResidual = 0;
-    syncAfterWrite(el, after, bottomTarget);
+    setKnownTop(Math.max(0, after));
   }
 
-  function claimPosition(el: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult {
+  function claimPosition(el: HTMLElement, top: number | 'bottom'): LedgerWriteResult & { requested: number } {
+    const target = measureTarget(el);
+    const requested = top === 'bottom' ? target : top;
     const before = knownTop ?? el.scrollTop;
-    const after = claimScrollPosition(el, top);
-    commitPosition(el, after, bottomTarget);
-    return { before, after, actualDelta: after - before };
+    const after = claimScrollPosition(el, requested);
+    commitPosition(after);
+    return { before, after, requested, actualDelta: after - before };
   }
 
-  function writeVirtualTarget(el: HTMLElement, top: number, bottomTarget?: number): LedgerWriteResult {
+  function writeVirtualTarget(el: HTMLElement, top: number): LedgerWriteResult {
+    measureTarget(el);
     const live = el.scrollTop;
     const before = knownTop ?? live;
-    const after = options.scrollGrid().applyRelativePosition(el, live, top);
-    commitPosition(el, after, bottomTarget);
+    const after = scrollGrid().applyRelativePosition(el, live, top);
+    commitPosition(after);
     return { before, after, actualDelta: after - before };
   }
 
@@ -633,44 +573,41 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     if (unobserved) return { written: false, liveTop: unobserved.liveTop, travel: unobserved.travel };
     const before = knownTop ?? live;
     const after = grid.applyRelativePosition(el, live, target, sample);
-    commitPosition(el, after, target);
+    cachedBottomTarget = target;
+    commitPosition(after);
     return { written: true, before, after, actualDelta: after - before };
   }
 
   function writeShift(
     scrollEl: HTMLElement,
     delta: number,
-    preTop?: number | null,
-    opts?: { skipClampAdjustment?: boolean; clampMark?: ScrollShiftMark | null },
+    mark: ScrollShiftMark | 'measured',
   ): LedgerShiftResult {
     if (!Number.isFinite(delta) || delta === 0) {
       const pos = knownTop ?? scrollEl.scrollTop;
       return { before: pos, after: pos, actualDelta: 0, clampedByBrowser: 0, sentDelta: 0 };
     }
 
-    const { maxScroll } = readMaxScroll(scrollEl);
+    const maxScroll = measureTarget(scrollEl);
     const liveRaw = scrollEl.scrollTop;
     const before = clampBounded(liveRaw, maxScroll);
     const priorKnown = knownTop;
-    const { clampedByBrowser, staleWitnessedGap, usedFreshPreTop, unwitnessedClamp, remaining } =
+    const { clampedByBrowser, staleWitnessedGap, freshPreTop, unwitnessedClamp, remaining } =
       resolveShiftClamp({
         delta,
-        preTop,
         priorKnown,
         before,
         maxScroll,
-        mark: opts?.clampMark ?? null,
+        mark,
         totalClampDelta,
         nonClampKnownTopSeq,
         lastClampPreNonClampSeq,
-        skipClampAdjustment: opts?.skipClampAdjustment === true,
       });
     pendingPreShiftTravel = resolvePreShiftTravel({
       priorKnown,
       before,
       maxScroll,
-      preTop,
-      usedFreshPreTop,
+      freshPreTop,
       unwitnessedClamp,
       unackedShifts,
       unackedShift,
@@ -692,7 +629,7 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     }
 
     const requested = remaining + subpixelShiftResidual;
-    const sentDelta = options.scrollGrid().applyScrollDelta(scrollEl, requested);
+    const sentDelta = scrollGrid().applyScrollDelta(scrollEl, requested);
     const afterRaw = scrollEl.scrollTop;
     const after = clampBounded(afterRaw, maxScroll);
     const appliedDom = after - before;
@@ -733,7 +670,7 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     }
     clearUnackedShifts();
     if (!scrollEl) return;
-    const { maxScroll } = readMaxScroll(scrollEl);
+    const maxScroll = measureTarget(scrollEl);
     setKnownTop(clampBounded(scrollEl.scrollTop, maxScroll));
   }
 
@@ -743,11 +680,8 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     }
   }
 
-  function liveTopForMutation(scrollEl: HTMLElement | undefined): number | null {
-    if (!scrollEl) return knownTop;
-    const maxScroll = cachedMetricsValid
-      ? Math.max(0, cachedScrollHeight - cachedClientHeight)
-      : Number.POSITIVE_INFINITY;
+  function liveTopForMutation(scrollEl: HTMLElement): number {
+    const maxScroll = cachedBottomTarget ?? Number.POSITIVE_INFINITY;
     const raw = boundedForDecision(scrollEl.scrollTop, maxScroll);
     if (knownTop === null) return raw;
     if (unackedShifts.length === 0) return raw;
@@ -766,43 +700,38 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     clampSeq = 0;
     lastClampPreNonClampSeq = 0;
     totalClampDelta = 0;
-    cachedScrollHeight = 0;
-    cachedClientHeight = 0;
-    cachedMetricsValid = false;
-    cachedGeometryFloored = false;
-    cachedBottomTarget = 0;
-    cachedBottomTargetValid = false;
+    cachedClientHeight = undefined;
+    cachedBottomTarget = null;
   }
 
   return {
     knownTop: () => knownTop,
     currentTop,
     clampSeq: () => clampSeq,
-    captureShiftMark: () => ({
+    captureShiftMark: (preTop) => ({
+      preTop,
       clampDelta: totalClampDelta,
       knownTopSeq: nonClampKnownTopSeq,
       knownAtMark: knownTop,
     }),
     unackedShift: () => unackedShift,
     hasKnownTop: () => knownTop !== null,
-    isFloored: () => cachedGeometryFloored,
+    isFloored: () => cachedBottomTarget === 0,
     cachedMetrics: () =>
-      cachedMetricsValid && knownTop !== null
+      cachedClientHeight !== undefined && cachedBottomTarget !== null && knownTop !== null
         ? {
             scrollTop: knownTop,
-            scrollHeight: cachedScrollHeight,
+            scrollHeight: cachedClientHeight + cachedBottomTarget,
             clientHeight: cachedClientHeight,
           }
         : null,
-    cachedScrollableHint: () =>
-      cachedMetricsValid ? cachedScrollHeight - cachedClientHeight > 1 : null,
     currentClientHeight,
     targetScrollTop,
+    measureTarget,
     readBottomGeometry,
-    contentGeometryForSample,
-    cacheExternalBottomTarget,
+    acceptVirtualGrowth,
     invalidateBottomTarget: () => {
-      cachedBottomTargetValid = false;
+      cachedBottomTarget = null;
     },
     observe,
     classify,
@@ -811,7 +740,7 @@ export function createScrollLedger(options: ScrollLedgerOptions): ScrollLedger {
     detectUnobservedUpwardTravel,
     claimPosition,
     writeVirtualTarget,
-    pinBottom: (el, target) => follow(el, target, options.scrollGrid()),
+    pinBottom: (el, target) => follow(el, target, scrollGrid()),
     writeFrame: (el, position, target, grid) => follow(el, target, grid, position),
     writeShift,
     liveTopForMutation,

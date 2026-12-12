@@ -84,55 +84,38 @@ export interface ContentGeometrySample {
   windowMeasured: boolean;
   /** Max |measured − estimated| px over all first measurements since mount. */
   maxFirstMeasureCorrectionPx: number;
-  /**
-   * Scroller content-box height from the adapter's own ResizeObserver —
-   * async RO data, never a synchronous layout read. The controller's
-   * read-free delta path (scroll/observers.ts) keys on it. While the
-   * viewport holds still, the post-delta bottom target is pure
-   * arithmetic. A change here signals that the content-box viewport
-   * moved and cached scrollTop must be refreshed. Optional because RO-sourced
-   * pipelines (the controller's own contentEl RO) have no scroller entry —
-   * absent means "unknown", which disables the arithmetic path, never
-   * misclassifies.
-   */
-  viewportHeight?: number;
+  /** Content-box height measured by the list, including any cap on an intrinsic viewport. */
+  viewportHeight: number;
 }
 
-import type { ScrollShiftMark, ScrollWriteKind } from '../scroll/types';
+import type { ScrollShiftMark, ScrollWriteKind, ScrollWriteOutcome } from '../scroll/types';
+
+export type ScrollWriteListener = (top: number, kind: ScrollWriteKind) => void;
 
 export type ScrollToIndexAlign = 'start' | 'center' | 'end' | 'nearest';
 
-/**
- * The scroll owner a TimelineVirtualizer (or LongListVirtualizer) talks to.
- * The adapter never writes scrollTop: every imperative write goes through
- * `applyScrollTarget`, and every geometry change above the viewport goes
- * through `onCompensation`. The remaining members let a scroll controller
- * keep the adapter's offset mirror, shift accounting, navigation
- * cancellation and reading anchor consistent with the position ledger.
- */
-// Function-valued properties, not method signatures: TypeScript checks
-// property parameters contravariantly, so a handler that accepts only part
-// of a parameter type (one compensation kind) is rejected.
-export interface VirtualizerScrollHostMethods {
+export interface VirtualizerConnection {
+  readonly noteScrollTopWritten: ScrollWriteListener;
+  readonly subscribeContentGeometry: TimelineVirtualizerHandle['subscribeContentGeometry'];
+}
+
+// Function properties keep compensation parameters contravariant. The
+// controller must accept every kind of geometry change from the adapter.
+export interface ControlledVirtualizerScrollHost {
+  readonly kind: 'controlled';
+  /** One list lifetime. Register the write listener before replaying geometry. */
+  readonly connect: (list: VirtualizerConnection) => () => void;
   /** Performs an imperative scroll write (scrollToIndex convergence). */
   readonly applyScrollTarget: (top: number) => void;
-  /** Engine compensation observation, delivered post-flush and pre-paint.
-   * `preTop` is the adapter's offset when the shift was queued;
-   * `clampMark` is the shrink-clamp mark captured at that moment. */
-  readonly onCompensation: (
-    compensation: EngineCompensation,
-    preTop?: number | null,
-    clampMark?: ScrollShiftMark | null,
-  ) => void;
+  /** Use the first pre-layout sample for all changes in the same flush. */
+  readonly captureShiftMark: (preTop: number) => ScrollShiftMark;
+  readonly onCompensation: (change: EngineCompensation, mark: ScrollShiftMark) => ScrollWriteOutcome;
   /** Authoritative bounded scroll position from the position ledger, so a
    * pre-commit scroll event never recenters the window to a stale offset. */
   readonly knownScrollTop: () => number | null;
   /** Live position resolved against any pending unacked `scrollBy` shift,
    * for pre-mutation anchoring and measurement classification. */
   readonly liveScrollTopForMutation: () => number | null;
-  /** Monotonic shrink-clamp mark captured when compensation is queued, so
-   * the controller deducts only clamps witnessed after it. */
-  readonly captureShiftMark: () => ScrollShiftMark;
   /** Monotonic reader-input revision; a change cancels an in-flight
    * `scrollToIndex` convergence. */
   readonly readerInputRevision: () => number;
@@ -142,37 +125,21 @@ export interface VirtualizerScrollHostMethods {
   readonly trackReadingAnchor: (offset?: number) => boolean;
 }
 
-/** A surface backed by the scroll controller (`virtualizerHost` on
- * `UseStickToBottomController`). Every member is required so a
- * controller-backed surface cannot be half-wired. */
-export interface ControlledVirtualizerScrollHost extends VirtualizerScrollHostMethods {
-  readonly kind: 'controlled';
-}
-
-/** Optional members of a standalone host. Absent members keep the adapter's
- * own defaults: no compensation consumer, the DOM offset as truth, no
- * reader-input cancellation, and an always-tracked reading anchor. */
-export type StandaloneScrollHostOverrides = Partial<
-  Omit<VirtualizerScrollHostMethods, 'applyScrollTarget'>
->;
-
-/** A surface that owns its scroller without the scroll controller (static
- * lists, diff views, test harnesses). */
-export interface StandaloneVirtualizerScrollHost extends StandaloneScrollHostOverrides {
+// Standalone documents use DOM offsets. Only the controller has a ledger,
+// with a pre-layout clamp mark and a separate live position.
+export interface StandaloneVirtualizerScrollHost {
   readonly kind: 'standalone';
   readonly applyScrollTarget: (top: number) => void;
+  readonly connect?: ControlledVirtualizerScrollHost['connect'];
+  readonly trackReadingAnchor?: (offset?: number) => boolean;
+  readonly readerInputRevision?: () => number;
+  /** Move from the live DOM offset. The browser may have absorbed part of a shrink. */
+  readonly onCompensation?: (change: EngineCompensation, liveTop: number) => 'place' | 'shift';
 }
 
 export type VirtualizerScrollHost =
   | ControlledVirtualizerScrollHost
   | StandaloneVirtualizerScrollHost;
-
-export function standaloneScrollHost(
-  applyScrollTarget: (top: number) => void,
-  overrides: StandaloneScrollHostOverrides = {},
-): StandaloneVirtualizerScrollHost {
-  return { ...overrides, kind: 'standalone', applyScrollTarget };
-}
 
 /**
  * Imperative surface of components/virtual/TimelineVirtualizer.svelte
@@ -190,36 +157,11 @@ export function standaloneScrollHost(
 export interface TimelineVirtualizerHandle {
   scrollToIndex(index: number, opts?: { align?: ScrollToIndexAlign; offset?: number }): void;
   revalidate(): void;
-  /** Resolves after mounted rows have remeasured and their geometry has committed. */
-  measureMountedRows(signal: AbortSignal): Promise<void>;
-  /**
-   * Subscribe to this INSTANCE's content-geometry samples — the ONLY
-   * way geometry leaves the virtualizer. The new subscriber
-   * synchronously receives the current sample when the scroller has
-   * already reported a width (the gate that starts deliveries); later
-   * samples arrive as they are produced. The returned function
-   * unsubscribes, and an unsubscribed source delivers nothing.
-   *
-   * Replayable and instance-bound on purpose. The fire-and-forget
-   * geometry prop this replaced lost any sample published before its
-   * consumer could take it — the scroll controller not yet attached —
-   * dropped by the controller AND then suppressed forever by the
-   * adapter's field-by-field dedupe, because the tuple never changed
-   * again. That
-   * left a populated first mount rendered at scrollTop=0 under a
-   * sticky-bottom claim. Subscribing after attach, with the replay,
-   * closes that window with no second observer and no polling; instance
-   * identity is what makes an identical tuple from a NEW virtualizer
-   * (the `{#key pane.threadId}` remount) replay rather than dedupe.
-   */
+  /** Resolve after the selected mounted rows have remeasured and the
+   * resulting window has committed. Omit select for a full replacement. */
+  measureMountedRows(signal: AbortSignal, select?: (index: number) => boolean): Promise<void>;
+  /** Replay the current complete sample synchronously, then publish changes after flush. */
   subscribeContentGeometry(onSample: (sample: ContentGeometrySample) => void): () => void;
-  /**
-   * The scroll controller wrote scrollTop (browser-rounded readback).
-   * Wired from the controller's `onScrollTopWritten` option so the
-   * engine's offset never lags an authored write — see
-   * `VirtualEngine.noteScrollOffset`.
-   */
-  noteScrollTopWritten(top: number, kind?: ScrollWriteKind): void;
   getScrollOffset(): number;
   getViewportSize(): number;
   getScrollSize(): number;

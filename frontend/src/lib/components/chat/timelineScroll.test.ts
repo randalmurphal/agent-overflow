@@ -295,11 +295,9 @@ describe('timelineScroll', () => {
   it('disarm() blocks shouldLoad even when geometry and progress would pass', () => {
     const gate = createAutoLoadGate();
 
-    expect(gate.armed).toBe(true);
     expect(gate.shouldLoad(gateState({ floorCursor: { turnIndex: 10, itemIndex: 0 } }))).toBe(true);
 
     gate.disarm();
-    expect(gate.armed).toBe(false);
 
     // Even with a fresh floor (would normally satisfy the progress guard),
     // the gate refuses while disarmed. This is the cascade prevention.
@@ -317,85 +315,22 @@ describe('timelineScroll', () => {
     // A real user gesture (wheel / touchmove / keydown wired by
     // MessageTimeline.svelte) re-arms exactly once.
     gate.armOnGesture();
-    expect(gate.armed).toBe(true);
     expect(gate.shouldLoad(gateState({ floorCursor: { turnIndex: 8, itemIndex: 0 } }))).toBe(true);
   });
 
-  it('disarm cooldown re-arms after the fallback timeout', () => {
-    vi.useFakeTimers();
-    try {
-      const gate = createAutoLoadGate();
-      gate.disarm();
-      expect(gate.armed).toBe(false);
-
-      // Cooldown is AUTO_LOAD_COOLDOWN_MS = 350ms. Anything before that must
-      // keep the gate disarmed (gesture detection is the primary mechanism;
-      // the timer is a fallback).
-      vi.advanceTimersByTime(349);
-      expect(gate.armed).toBe(false);
-
-      vi.advanceTimersByTime(2);
-      expect(gate.armed).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('reset() re-arms and clears the cooldown timer on thread switch', () => {
-    vi.useFakeTimers();
-    try {
-      const gate = createAutoLoadGate();
-      gate.disarm();
-      expect(gate.armed).toBe(false);
-
-      gate.reset();
-      expect(gate.armed).toBe(true);
-
-      // The pending cooldown timer must be cleared so it can't fire later
-      // and surprise a freshly-switched thread.
-      vi.advanceTimersByTime(1000);
-      expect(gate.armed).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('dispose() clears the cooldown timer and arms none afterwards', () => {
-    vi.useFakeTimers();
-    try {
-      const gate = createAutoLoadGate();
-      gate.disarm();
-      expect(vi.getTimerCount()).toBe(1);
-
-      gate.dispose();
-      expect(vi.getTimerCount()).toBe(0);
-      vi.advanceTimersByTime(1000);
-      expect(gate.armed).toBe(false);
-
-      gate.disarm();
-      expect(vi.getTimerCount()).toBe(0);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('armOnGesture() clears the cooldown so a future disarm gets a fresh window', () => {
-    vi.useFakeTimers();
+  it('admits momentum at the deadline of the most recent page', () => {
+    vi.useFakeTimers({ toFake: ['performance'] });
     try {
       const gate = createAutoLoadGate();
       gate.disarm();
       vi.advanceTimersByTime(100);
       gate.armOnGesture();
-      expect(gate.armed).toBe(true);
-
-      // The original cooldown's leftover 250ms must NOT fire and mistakenly
-      // "re-arm" the gate after a subsequent disarm.
+      expect(gate.shouldLoad(gateState())).toBe(true);
       gate.disarm();
-      vi.advanceTimersByTime(250);
-      expect(gate.armed).toBe(false);
-
-      vi.advanceTimersByTime(101);
-      expect(gate.armed).toBe(true);
+      vi.advanceTimersByTime(349);
+      expect(gate.shouldLoad(gateState())).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(gate.shouldLoad(gateState())).toBe(true);
     } finally {
       vi.useRealTimers();
     }
