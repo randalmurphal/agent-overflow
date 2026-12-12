@@ -19,5 +19,10 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == MemoryContextSubcommand {
 		os.Exit(RunMemoryContext(context.Background(), os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
 	}
+	// TestConversationDBLookupsKeepThisProcessesWALReadLock runs this
+	// binary as another process checkpointing a conversation DB.
+	if len(os.Args) > 2 && os.Args[1] == checkpointRestartArg {
+		os.Exit(runCheckpointRestart(os.Args[2]))
+	}
 	os.Exit(providerpath.Run(m))
 }

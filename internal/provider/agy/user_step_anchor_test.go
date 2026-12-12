@@ -212,6 +212,7 @@ func TestCanVerifyPromptStepAndStatNegativeCache(t *testing.T) {
 
 	opens := 0
 	f.promptStepOpenHook = func() { opens++ }
+	ageConversationDB(t, dbPath)
 
 	// Repeated misses while DB+WAL are unchanged must open SQLite only once.
 	for i := 0; i < 8; i++ {
