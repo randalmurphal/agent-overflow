@@ -117,7 +117,6 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 				}
 
 				feedClaudeWire(t, a, thread.ID, parser, handle, wireSoftClose)
-				wantClientAnswer(t, rec, thread.ID, "completed")
 				soft := turnZero(t, a, thread.ID)
 				if soft.CompletedAt == nil || soft.StopReason != "end_turn" || soft.AssistantMessageID != "msg_answer" || soft.TokenUsageJSON != "" {
 					t.Fatalf("turn 0 at the soft close = completed_at %v stop %q amid %q usage %q, want settled end_turn msg_answer with no usage",
@@ -127,6 +126,11 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 				if n := turnCompletions(rec); n != 1 {
 					t.Fatalf("turn_completed emissions at the soft close = %d, want 1", n)
 				}
+				// The soft close's own settlement publishes the answer's
+				// settled status (settleTurnStreaming waits out the
+				// thread's settles in flight), so it is sent by the time
+				// the handler returns, whatever the wire refresh timer does.
+				wantClientAnswer(t, rec, thread.ID, "completed")
 
 				feedClaudeWire(t, a, thread.ID, parser, handle, wireResult)
 				settled := turnZero(t, a, thread.ID)
@@ -173,20 +177,20 @@ func wantSettledAnswer(t *testing.T, a *App, threadID, tool string) {
 	}
 }
 
-// wantClientAnswer folds the item frames a client was sent into turn 0's
-// answer row, as a client does (an upsert, then text deltas and patches),
-// and checks the row it holds carries the answer and, unless status is
-// empty, that status.
+// wantClientAnswer folds the item frames a top-level client applies into
+// turn 0's answer row, as a client does (an upsert, then text deltas and
+// patches of that row, all outside any agent's scope), and checks the row
+// it holds carries the answer and, unless status is empty, that status.
 func wantClientAnswer(t *testing.T, rec *emitRecorder, threadID, status string) {
 	t.Helper()
 	var id, held, text string
 	for _, c := range rec.snapshot() {
 		evt, ok := c.Data.(triage.ItemStreamEvent)
-		if c.Channel != string(eventchan.ProviderItemEvent) || !ok || evt.ThreadID != threadID {
+		if c.Channel != string(eventchan.ProviderItemEvent) || !ok || evt.ThreadID != threadID || evt.EventScopeRootID() != "" {
 			continue
 		}
 		switch {
-		case evt.Item != nil && evt.Item.Kind == "assistant_text":
+		case evt.Action == "upsert" && evt.Item != nil && evt.Item.Kind == "assistant_text":
 			id, held = evt.Item.ID, evt.Item.Status
 			// A streaming row is pushed with its text blanked for the
 			// deltas to fill; a settled one carries it.
@@ -194,14 +198,14 @@ func wantClientAnswer(t *testing.T, rec *emitRecorder, threadID, status string) 
 				text = evt.Item.Summary
 			}
 		case id == "" || evt.ItemID != id:
-		case evt.Patch != nil:
+		case evt.Action == "patch" && evt.Patch != nil:
 			if evt.Patch.Status != nil {
 				held = *evt.Patch.Status
 			}
 			if evt.Patch.Summary != nil {
 				text = *evt.Patch.Summary
 			}
-		default:
+		case evt.Action == "delta":
 			text += evt.Delta
 		}
 	}

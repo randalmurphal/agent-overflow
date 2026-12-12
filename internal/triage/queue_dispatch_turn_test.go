@@ -349,12 +349,14 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// One clock for the case, each step after the one before:
-			// turn 0 starts, the first echo, its response, the soft
-			// close, the second echo.
+			// turn 0 starts, the first echo, its response, the case's
+			// own step, the second echo.
 			startAt := time.Now()
 			echo1At := startAt.Add(time.Second)
 			responseAt := startAt.Add(2 * time.Second)
-			softAt := startAt.Add(3 * time.Second)
+			// The case's own step: the queued message, the tool's start or
+			// the soft close.
+			stepAt := startAt.Add(3 * time.Second)
 			echo2At := startAt.Add(4 * time.Second)
 			router, st, emissions := newTestRouter(t)
 			createTestThread(t, st, "t1")
@@ -398,9 +400,11 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 			case tc.queued:
 				router.RegisterQueueItem("t1", makeQueueItem("queue:0", "next question"))
 			case tc.runningTool:
-				handleEvents(t, router, makeToolStartEvent("t1", "tool-fg"))
+				toolStart := makeToolStartEvent("t1", "tool-fg")
+				toolStart.Timestamp = stepAt
+				handleEvents(t, router, toolStart)
 			case tc.softClosed:
-				handleEvents(t, router, softCloseEvent("msg_soft", softAt))
+				handleEvents(t, router, softCloseEvent("msg_soft", stepAt))
 			}
 
 			// Second queued message consumed in the same round.
@@ -427,9 +431,9 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 				t.Fatalf("turns row t1:1: found=%v err=%v", found, err)
 			}
 			if tc.softClosed {
-				if completedAt(turn1) != softAt.UnixMilli() || turn1.StopReason != "end_turn" || turn1.AssistantMessageID != "msg_soft" {
+				if completedAt(turn1) != stepAt.UnixMilli() || turn1.StopReason != "end_turn" || turn1.AssistantMessageID != "msg_soft" {
 					t.Fatalf("turn 1 = completed_at %d stop %q amid %q, want the soft close's %d end_turn msg_soft",
-						completedAt(turn1), turn1.StopReason, turn1.AssistantMessageID, softAt.UnixMilli())
+						completedAt(turn1), turn1.StopReason, turn1.AssistantMessageID, stepAt.UnixMilli())
 				}
 			} else {
 				// Predecessor turn 1: settled at the second echo's timestamp,
