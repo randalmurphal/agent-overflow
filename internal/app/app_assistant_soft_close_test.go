@@ -3,6 +3,7 @@ package app
 import (
 	"testing"
 
+	"agent-overflow/internal/eventchan"
 	"agent-overflow/internal/provider"
 	"agent-overflow/internal/provider/claude"
 	"agent-overflow/internal/store"
@@ -72,7 +73,12 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 			}
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				a, rec := newAppForFlushQueueRPC(t)
+				// The production router, whose emits reach the recorder where
+				// they reach a client's bus.
+				a := newTestAppWithStore(t)
+				rec := &emitRecorder{}
+				a.setTestEmitHook(rec.capture)
+				a.setTriageRouter(triage.NewRouter(a.triageRouterConfig(a.store)))
 				thread := testThread("soft-close")
 				thread.Provider = string(provider.Claude)
 				thread.Model = "claude-opus-4-7"
@@ -95,10 +101,23 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 				}
 				a.triageRouter().RegisterPendingSendWithExpectation(thread.ID, "user:0", 0, triage.PendingSendExpectation{})
 				feedClaudeWire(t, a, thread.ID, parser, handle, mockClaudeInitLine)
-				feedClaudeWire(t, a, thread.ID, parser, handle, turn.frames...)
 				rec.reset()
+				feedClaudeWire(t, a, thread.ID, parser, handle, turn.frames...)
+
+				// Before the soft close: a client was sent the answer's
+				// text, and the turn is open with no round completed. The
+				// row's settled status reaches the client at the next wire
+				// refresh, a quiet second away or the turn's completion.
+				wantClientAnswer(t, rec, thread.ID, "")
+				if open := turnZero(t, a, thread.ID); open.CompletedAt != nil {
+					t.Fatalf("turn 0 before the soft close = %+v, want it open", open)
+				}
+				if n := turnCompletions(rec); n != 0 {
+					t.Fatalf("turn_completed emissions before the soft close = %d, want 0", n)
+				}
 
 				feedClaudeWire(t, a, thread.ID, parser, handle, wireSoftClose)
+				wantClientAnswer(t, rec, thread.ID, "completed")
 				soft := turnZero(t, a, thread.ID)
 				if soft.CompletedAt == nil || soft.StopReason != "end_turn" || soft.AssistantMessageID != "msg_answer" || soft.TokenUsageJSON != "" {
 					t.Fatalf("turn 0 at the soft close = completed_at %v stop %q amid %q usage %q, want settled end_turn msg_answer with no usage",
@@ -114,9 +133,8 @@ func TestASoftCloseSettlesTheTurnOnAnAssistantsThreadAsOnAnyThread(t *testing.T)
 				if settled.TokenUsageJSON == "" {
 					t.Fatal("the result folded no usage into turn 0")
 				}
-				if *settled.CompletedAt != *soft.CompletedAt || settled.StopReason != "end_turn" || settled.AssistantMessageID != "msg_answer" {
-					t.Fatalf("turn 0 after the result = completed_at %d stop %q amid %q, want the soft close's %d end_turn msg_answer",
-						*settled.CompletedAt, settled.StopReason, settled.AssistantMessageID, *soft.CompletedAt)
+				if settled.CompletedAt == nil || *settled.CompletedAt != *soft.CompletedAt || settled.StopReason != "end_turn" || settled.AssistantMessageID != "msg_answer" {
+					t.Fatalf("turn 0 after the result = %+v, want the soft close's completed_at %d, end_turn and msg_answer", settled, *soft.CompletedAt)
 				}
 				wantSettledAnswer(t, a, thread.ID, turn.tool)
 				if n := turnCompletions(rec); n != 1 {
@@ -152,6 +170,43 @@ func wantSettledAnswer(t *testing.T, a *App, threadID, tool string) {
 	}
 	if row, found, err := a.store.GetThreadItem(threadID, tool); err != nil || !found || row.Status != "completed" {
 		t.Fatalf("tool %s = (%+v, %v, %v), want completed", tool, row, found, err)
+	}
+}
+
+// wantClientAnswer folds the item frames a client was sent into turn 0's
+// answer row, as a client does (an upsert, then text deltas and patches),
+// and checks the row it holds carries the answer and, unless status is
+// empty, that status.
+func wantClientAnswer(t *testing.T, rec *emitRecorder, threadID, status string) {
+	t.Helper()
+	var id, held, text string
+	for _, c := range rec.snapshot() {
+		evt, ok := c.Data.(triage.ItemStreamEvent)
+		if c.Channel != string(eventchan.ProviderItemEvent) || !ok || evt.ThreadID != threadID {
+			continue
+		}
+		switch {
+		case evt.Item != nil && evt.Item.Kind == "assistant_text":
+			id, held = evt.Item.ID, evt.Item.Status
+			// A streaming row is pushed with its text blanked for the
+			// deltas to fill; a settled one carries it.
+			if evt.Item.Summary != "" || held != "streaming" {
+				text = evt.Item.Summary
+			}
+		case id == "" || evt.ItemID != id:
+		case evt.Patch != nil:
+			if evt.Patch.Status != nil {
+				held = *evt.Patch.Status
+			}
+			if evt.Patch.Summary != nil {
+				text = *evt.Patch.Summary
+			}
+		default:
+			text += evt.Delta
+		}
+	}
+	if id == "" || text != "The backfill touched 41,220 rows." || (status != "" && held != status) {
+		t.Fatalf("the answer a client holds = %q %s %q, want the answer, status %q", id, held, text, status)
 	}
 }
 

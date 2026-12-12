@@ -337,7 +337,6 @@ func TestHandleTurnStart_PendingSendTurnIndex_MultiEntryFIFO_HeadWins(t *testing
 // place. After a soft close the predecessor is no longer open: the echo
 // settles nothing and the row keeps what the soft close wrote.
 func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
-	softAt := time.Now().Add(time.Second)
 	// A running tool holds any queue flush, so each settle case holds one
 	// of them.
 	for _, tc := range []struct {
@@ -349,6 +348,14 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 		{name: "after a soft close", softClosed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			// One clock for the case, each step after the one before:
+			// turn 0 starts, the first echo, its response, the soft
+			// close, the second echo.
+			startAt := time.Now()
+			echo1At := startAt.Add(time.Second)
+			responseAt := startAt.Add(2 * time.Second)
+			softAt := startAt.Add(3 * time.Second)
+			echo2At := startAt.Add(4 * time.Second)
 			router, st, emissions := newTestRouter(t)
 			createTestThread(t, st, "t1")
 			rec := &recordingDispatcher{}
@@ -356,7 +363,7 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 
 			if err := router.Handle(provider.ProviderEvent{
 				Kind: provider.EventTurnStart, ThreadID: "t1", TurnIndex: 0,
-				Timestamp: time.Now(),
+				Timestamp: startAt,
 			}); err != nil {
 				t.Fatalf("turn 0 start: %v", err)
 			}
@@ -365,13 +372,13 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 			router.RegisterPendingFlushSendWithExpectation("t1", "queue:q1", store.Item{
 				ID: "user:1:flush:1", ThreadID: "t1", TurnIndex: 1,
 				Kind: "user_text", Role: "user", Status: "completed", Summary: "first queued",
-			}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
+			}, startAt.UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-1"})
 
 			emissions.reset()
 			if err := router.Handle(provider.ProviderEvent{
 				Kind: provider.EventUserText, ThreadID: "t1", Content: "first queued",
 				Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-1"}`),
-				Timestamp: time.Now(),
+				Timestamp: echo1At,
 			}); err != nil {
 				t.Fatalf("first echo: %v", err)
 			}
@@ -383,7 +390,7 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 			// CLI drains the next queued message: no wire result.
 			if err := router.Handle(provider.ProviderEvent{
 				Kind: provider.EventTextDelta, ThreadID: "t1",
-				Content: "response to first", Timestamp: time.Now(),
+				Content: "response to first", Timestamp: responseAt,
 			}); err != nil {
 				t.Fatalf("first response text: %v", err)
 			}
@@ -400,10 +407,9 @@ func TestDeferredFlushEcho_SecondEchoSettlesPredecessorTurn(t *testing.T) {
 			router.RegisterPendingFlushSendWithExpectation("t1", "queue:q2", store.Item{
 				ID: "user:2:flush:1", ThreadID: "t1", TurnIndex: 2,
 				Kind: "user_text", Role: "user", Status: "completed", Summary: "second queued",
-			}, time.Now().UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
+			}, responseAt.UnixMilli(), PendingSendExpectation{ProviderItemID: "ao-uuid-2"})
 
 			emissions.reset()
-			echo2At := time.Now().Add(3 * time.Second)
 			if err := router.Handle(provider.ProviderEvent{
 				Kind: provider.EventUserText, ThreadID: "t1", Content: "second queued",
 				Meta:      json.RawMessage(`{"provider_item_id":"ao-uuid-2"}`),

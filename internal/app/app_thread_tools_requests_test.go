@@ -2243,28 +2243,8 @@ func TestThreadReminderFiresAfterARestart(t *testing.T) {
 func bootOverAThread(t *testing.T, seed func(st *store.Store, threadID string)) (*App, string) {
 	t.Helper()
 	a := newBootTestApp(t)
-	dbPath := filepath.Join(a.dataDirOverride, "agent-overflow", databaseFileName)
-	migratedDatabaseAt(t, dbPath)
-	st, err := store.New(dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	now := time.Now().UnixMilli()
-	workspace := t.TempDir()
-	if _, err := st.CreateProject(store.Project{ID: defaultTestProjectID, Path: workspace, Name: "Project", CreatedAt: now, UpdatedAt: now}); err != nil {
-		t.Fatal(err)
-	}
 	const threadID = "thread-booted"
-	if err := st.CreateThread(store.Thread{
-		ID: threadID, ProjectID: defaultTestProjectID, Title: "Booted", Provider: string(provider.Claude),
-		WorkspacePath: workspace, Model: "claude-opus-4-7", Mode: threadmode.ModeChat, CreatedAt: now, UpdatedAt: now,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	seed(st, threadID)
-	if err := st.Close(); err != nil {
-		t.Fatal(err)
-	}
+	seedBootDatabase(t, filepath.Join(a.dataDirOverride, "agent-overflow", databaseFileName), threadID, seed)
 	a.setStartSessionFn(func(string) error { return nil })
 	ParkUnattendedWork(a)
 	t.Cleanup(func() {
@@ -2276,6 +2256,34 @@ func bootOverAThread(t *testing.T, seed func(st *store.Store, threadID string)) 
 		t.Fatalf("Start: %v", err)
 	}
 	return a, threadID
+}
+
+// seedBootDatabase writes a migrated database with one Claude thread and
+// what seed adds, and closes it before it returns, a failed seed included.
+func seedBootDatabase(t *testing.T, dbPath, threadID string, seed func(st *store.Store, threadID string)) {
+	t.Helper()
+	migratedDatabaseAt(t, dbPath)
+	st, err := store.New(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := st.Close(); err != nil {
+			t.Errorf("close the seeded database: %v", err)
+		}
+	}()
+	now := time.Now().UnixMilli()
+	workspace := t.TempDir()
+	if _, err := st.CreateProject(store.Project{ID: defaultTestProjectID, Path: workspace, Name: "Project", CreatedAt: now, UpdatedAt: now}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateThread(store.Thread{
+		ID: threadID, ProjectID: defaultTestProjectID, Title: "Booted", Provider: string(provider.Claude),
+		WorkspacePath: workspace, Model: "claude-opus-4-7", Mode: threadmode.ModeChat, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seed(st, threadID)
 }
 
 // queuedWakes returns the rows of the thread's durable queue whose send id
@@ -2323,8 +2331,8 @@ func TestAReminderOverdueAtStartupFiresOnceFromTheBootsSweep(t *testing.T) {
 		t.Fatalf("reminder message = %q, want the note", wake.Message)
 	}
 	a.threadRequestSettling.Wait()
-	if row, _, _ := a.store.GetThreadRequest(token); row.State != store.ThreadRequestFinished || row.DeliveredHow != store.ThreadWakeQueued {
-		t.Fatalf("reminder = %+v, want it finished with its wake queued", row)
+	if row, found, err := a.store.GetThreadRequest(token); err != nil || !found || row.State != store.ThreadRequestFinished || row.DeliveredHow != store.ThreadWakeQueued {
+		t.Fatalf("reminder = %+v found=%v err=%v, want it finished with its wake queued", row, found, err)
 	}
 	if wakes := queuedWakes(t, a, threadID, isWake); len(wakes) != 1 {
 		t.Fatalf("queued wakes = %+v, want one", wakes)
