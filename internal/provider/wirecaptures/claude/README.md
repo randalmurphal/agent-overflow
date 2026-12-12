@@ -280,6 +280,13 @@ behavior. These back parser replay tests and the reference docs in
   drift from the 2.1.88 SDK schema (`autocompactSource` and two new
   `messageBreakdown` keys). Backs
   `internal/provider/claude/context_usage.go`.
+- `mcp_tool_call_meta_20261211.ndjson`: `tools/call` requests claude
+  2.1.335 sent a loopback MCP server, in order: a foreground subagent's
+  call, the main agent's, then a background subagent's. Each `_meta`
+  carries only `claudecode/toolUseId` and `progressToken`, so a request
+  alone does not say which agent made it: the stream frame that names the
+  same tool_use id does (`parent_tool_use_id`). Requests only; ids
+  synthetic. Backs `internal/provider/claude/mcp_caller.go`.
 - `*_summary.json`: notes captured during the spike runs
 
 ## Refresh

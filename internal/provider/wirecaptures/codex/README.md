@@ -69,3 +69,14 @@ first frame, `proc` the process (`p1`, then `p2` spawned with
   `thread/resume` responses cut to the thread's id, session id, parent and
   status plus `model`, `approvalPolicy`, `approvalsReviewer` and
   `reasoningEffort`; turn items emptied; host paths synthetic.
+
+MCP request metadata on codex-cli 0.177.1, `gpt-6-astra`, one run:
+
+- `mcp_tool_call_meta_20261211.ndjson`: the `tools/call` requests a
+  loopback MCP server received, the main thread's and then a
+  `spawn_agent` child's. `_meta.threadId` is the calling thread and
+  `_meta.sessionId` the root; `x-codex-turn-metadata` names the calling
+  thread and turn, and on the child adds `parent_thread_id`,
+  `forked_from_thread_id`, `subagent_kind` and `thread_source`. Requests
+  only; the turn metadata's model, sandbox and review fields dropped; ids
+  synthetic. Backs `internal/provider/codex/mcp_caller.go`.

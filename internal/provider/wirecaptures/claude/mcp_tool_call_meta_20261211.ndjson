@@ -1,0 +1,3 @@
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"post","arguments":{"text":"from-fg-sub"},"_meta":{"claudecode/toolUseId":"toolu_01SubagentFgCallAAAAAAAA","progressToken":2}}}
+{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"post","arguments":{"text":"from-main"},"_meta":{"claudecode/toolUseId":"toolu_01MainAgentCallBBBBBBBBBB","progressToken":3}}}
+{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"post","arguments":{"text":"from-bg-sub"},"_meta":{"claudecode/toolUseId":"toolu_01SubagentBgCallCCCCCCCC","progressToken":4}}}

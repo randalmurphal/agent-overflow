@@ -728,6 +728,10 @@ type Request struct {
 type ToolCall struct {
 	Name      string          `json:"name"`
 	Arguments json.RawMessage `json:"arguments"`
+	// Meta is the call's params._meta as the client sent it, opaque here:
+	// a provider package reads its own keys from it (the caller's identity,
+	// such as provider.ToolCaller). Nil when the call carries none.
+	Meta json.RawMessage `json:"_meta,omitempty"`
 }
 
 // MCP envelopes may carry client metadata and protocol extensions. Only the
