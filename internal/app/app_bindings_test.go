@@ -611,7 +611,7 @@ func TestUpdateThreadModelUpdatesStoredModelWithoutRestartWhenSessionInactive(t 
 		return nil
 	})
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.4-mini")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "gpt-5.4-mini")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection() error = %v", err)
 	}
@@ -650,7 +650,7 @@ func TestUpdateThreadModelRemembersClaudeModelAndContextDefaults(t *testing.T) {
 	// Switching models adopts the *new* model's registry default: 1M where
 	// the model offers it, and Haiku 4.5's only tier, 200k — so this
 	// round-trip also proves the two defaults stay independent.
-	opus, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "claude-opus-4-7")
+	opus, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "claude-opus-4-7")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection(opus): %v", err)
 	}
@@ -658,7 +658,7 @@ func TestUpdateThreadModelRemembersClaudeModelAndContextDefaults(t *testing.T) {
 		t.Fatalf("opus context = %d, want %d", opus.ContextWindow, provider.ClaudeExtendedContextWindow)
 	}
 
-	haiku, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "claude-haiku-4-5")
+	haiku, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "claude-haiku-4-5")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection(haiku): %v", err)
 	}
@@ -700,7 +700,7 @@ func TestUpdateThreadModelSanitizesStaleProfileContext(t *testing.T) {
 		t.Fatalf("createTestThread: %v", err)
 	}
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.3-codex-spark")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "gpt-5.3-codex-spark")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection(spark): %v", err)
 	}
@@ -731,7 +731,7 @@ func TestUpdateThreadModelSelectionUsesTargetProviderModelProfile(t *testing.T) 
 		t.Fatalf("UpdateThread(max): %v", err)
 	}
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.4")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.4")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection: %v", err)
 	}
@@ -770,7 +770,7 @@ func TestUpdateThreadModelSelectionClampsStaleCodexGPT55Profile(t *testing.T) {
 		t.Fatalf("createTestThread: %v", err)
 	}
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.5")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.5")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection: %v", err)
 	}
@@ -794,7 +794,7 @@ func TestUpdateThreadModelSelectionFallsBackToTargetModelDefaults(t *testing.T) 
 		t.Fatalf("UpdateThread(max): %v", err)
 	}
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.5")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.5")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection: %v", err)
 	}
@@ -819,7 +819,7 @@ func TestUpdateThreadModelSelectionClearsProviderResumeRefs(t *testing.T) {
 		t.Fatalf("SetThreadForkResume(refs): %v", err)
 	}
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.5")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.5")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection: %v", err)
 	}
@@ -851,7 +851,7 @@ func TestUpdateThreadModelSelectionRejectsCrossProviderAfterItems(t *testing.T) 
 		t.Fatalf("InsertItem: %v", err)
 	}
 
-	_, err = app.UpdateThreadModelSelection(thread.ID, "codex", "gpt-5.5")
+	_, err = app.UpdateThreadModelSelection(context.Background(), thread.ID, "codex", "gpt-5.5")
 	if err == nil {
 		t.Fatal("UpdateThreadModelSelection on used thread error = nil, want lock error")
 	}
@@ -901,7 +901,7 @@ func TestCreateThreadUsesRememberedClaudeModelAndContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create source thread: %v", err)
 	}
-	if _, err := app.UpdateThreadModelSelection(source.ID, source.Provider, "claude-opus-4-7"); err != nil {
+	if _, err := app.UpdateThreadModelSelection(context.Background(), source.ID, source.Provider, "claude-opus-4-7"); err != nil {
 		t.Fatalf("UpdateThreadModelSelection(opus): %v", err)
 	}
 
@@ -982,7 +982,7 @@ func TestUpdateThreadModelReconnectsSessionWithoutLiveUpdateSurface(t *testing.T
 		return nil
 	})
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.4-mini")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "gpt-5.4-mini")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection() error = %v", err)
 	}
@@ -1021,7 +1021,7 @@ func TestUpdateThreadModelKeepsSelectionOnRestartFailure(t *testing.T) {
 		return fmt.Errorf("restart boom")
 	})
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "gpt-5.4-mini")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "gpt-5.4-mini")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection() error = %v", err)
 	}
@@ -1092,7 +1092,7 @@ func TestUpdateThreadModelRejectsBlankModel(t *testing.T) {
 		t.Fatalf("CreateThread() error = %v", err)
 	}
 
-	_, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "   ")
+	_, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "   ")
 	if err == nil {
 		t.Fatal("UpdateThreadModelSelection() error = nil, want blank model validation error")
 	}

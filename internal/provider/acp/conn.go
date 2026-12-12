@@ -212,7 +212,10 @@ type Conn struct {
 	sessions map[string]*Session
 	replays  map[string]*replayCapture
 
-	closing               atomic.Bool
+	closing atomic.Bool
+	// guardFailed is set once a session on the process ran a call its
+	// access guard refuses (Session.ProcessGuardFailed).
+	guardFailed           atomic.Bool
 	closeOnce             sync.Once
 	testWriteNotification func(ctx context.Context, method string, params any) error
 	closeErr              error

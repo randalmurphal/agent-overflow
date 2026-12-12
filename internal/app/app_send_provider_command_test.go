@@ -113,10 +113,12 @@ func installCapturingClaudeSession(t *testing.T, app *App, thread store.Thread, 
 		t.Fatalf("claude.NewSession: %v", err)
 	}
 	t.Cleanup(func() { closeSessionChecked(t, sess) })
+	// The mode a session started from the row runs in.
 	app.sessionManager().put(thread.ID, session{
-		Provider: string(provider.Claude),
-		Token:    "provider-command-token",
-		Claude:   sess,
+		Provider:      string(provider.Claude),
+		Token:         "provider-command-token",
+		Claude:        sess,
+		LaunchOptions: provider.SessionOptions{RuntimeMode: provider.NormalizeRuntimeMode(thread.RuntimeMode)},
 	})
 }
 

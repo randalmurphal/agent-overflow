@@ -31,6 +31,9 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 	// the worker handles the event, a replacement start may have bumped
 	// it. Zero for every other event.
 	handle := func(evt provider.ProviderEvent, deathEpoch uint64) {
+		if hook := a.providerEventHandleForTest; hook != nil {
+			hook(threadID, evt)
+		}
 		// Whether this session still owns the thread. A replacement start
 		// retires it, whether it ran while this worker was stalled behind
 		// the frames before this one (the frame is refused at entry) or
@@ -91,11 +94,6 @@ func (a *App) sessionEventHandler(threadID, sessionToken, providerType string) f
 			case string(provider.Agy):
 				a.followAgyPermissionMode(threadID, sessionToken)
 			}
-		}
-
-		// A call the read-only policy refuses ended without the guard's refusal.
-		if evt.Kind == provider.EventAccessBreach {
-			a.handleAccessBreach(threadID, sessionToken, evt)
 		}
 
 		// Antigravity can write a plan artifact (ArtifactMetadata.RequestFeedback=true)

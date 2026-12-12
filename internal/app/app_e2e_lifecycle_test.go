@@ -1486,7 +1486,7 @@ func TestE2E_ThreadModelSwitchMidSession(t *testing.T) {
 		t.Fatal("session not registered after StartSession")
 	}
 
-	updated, err := app.UpdateThreadModelSelection(thread.ID, thread.Provider, "claude-fable-5")
+	updated, err := app.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "claude-fable-5")
 	if err != nil {
 		t.Fatalf("UpdateThreadModelSelection: %v", err)
 	}

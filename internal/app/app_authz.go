@@ -133,18 +133,23 @@ func (a *App) requireAutonomy(ctx context.Context, mode string) error {
 // which applies an override if given and leaves the thread's mode alone if
 // not. Sending into a full-access thread commits the agent to acting
 // without approval gates just as surely as selecting full-access does, and
-// §5's boundary is the outcome.
+// §5's boundary is the outcome. A message that could join a running turn
+// is also judged on that turn's access (requireAutonomyForRunningTurn): an
+// override does not reach a turn already under way.
 //
-// The thread read happens only when there is a session to judge AND no
-// override was given, so an in-process caller and an explicit selection
-// both cost nothing. A thread that cannot be loaded passes: the method's
-// own lookup is a step away and answers with the truthful error.
+// The thread is read only when there is a session to judge, so an
+// in-process caller costs nothing. A thread that cannot be loaded passes:
+// the method's own lookup is a step away and answers with the truthful
+// error.
 func (a *App) requireAutonomyForThread(ctx context.Context, threadID, selected string) error {
 	if transport.SessionFromContext(ctx) == "" {
 		return nil
 	}
-	if strings.TrimSpace(selected) != "" {
-		return a.requireAutonomy(ctx, selected)
+	overridden := strings.TrimSpace(selected) != ""
+	if overridden {
+		if err := a.requireAutonomy(ctx, selected); err != nil {
+			return err
+		}
 	}
 	if a.store == nil {
 		return nil
@@ -153,7 +158,12 @@ func (a *App) requireAutonomyForThread(ctx context.Context, threadID, selected s
 	if err != nil {
 		return nil
 	}
-	return a.requireAutonomy(ctx, thread.RuntimeMode)
+	if !overridden {
+		if err := a.requireAutonomy(ctx, thread.RuntimeMode); err != nil {
+			return err
+		}
+	}
+	return a.requireAutonomyForRunningTurn(ctx, thread)
 }
 
 // requireSettingsTier refuses a settings patch that reaches further than the

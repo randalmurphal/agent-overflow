@@ -503,7 +503,7 @@ func TestAFirstSendTheAccountRefusesMovesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.app.UpdateThreadModelSelection(next.ID, defaults.Provider, defaults.Model); err != nil {
+	if _, err := f.app.UpdateThreadModelSelection(t.Context(), next.ID, defaults.Provider, defaults.Model); err != nil {
 		t.Fatalf("pick Codex: %v", err)
 	}
 

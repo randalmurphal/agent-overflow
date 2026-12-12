@@ -5253,7 +5253,10 @@ removed and the working tree stayed clean.
 `control_request` that adds or removes a tool mid-session. A live
 runtime-mode change into or out of read-only therefore requires a session
 restart, not a `set_permission_mode`, enforced by
-`claude.PlanLiveUpdate` comparing `Config.DisallowedTools`.
+`claude.PlanLiveUpdate` comparing `Config.DisallowedTools`. The restart is
+deferred while a turn runs; a fresh prompt to a quiet thread whose session
+still runs wider than the thread's mode restarts it first
+(`moveSessionForAccessLocked`, `internal/app/app_runtime_mode.go`).
 
 ### `set_permission_mode` accepts `dontAsk`
 

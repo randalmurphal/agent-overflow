@@ -618,6 +618,25 @@ func (a *App) sendMessageLocked(
 		}
 	}()
 
+	// Again under the action lock, which every mode change and turn start
+	// takes: the thread may have been widened, or a turn started, since the
+	// caller was authorized.
+	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
+		return store.Item{}, err
+	}
+	// Before placement, so a queued message runs in the mode its caller was
+	// authorized for (requireAutonomyForThread judges the override): the
+	// queue dispatches under the thread's mode. A change into read-only that
+	// stops an agy turn leaves the thread idle, and the message goes direct.
+	if prepared.hasRuntimeMode {
+		if err := a.applyRuntimeModeLocked(threadID, prepared.runtimeMode); err != nil {
+			return store.Item{}, fmt.Errorf("send message: runtime mode: %w", err)
+		}
+		if thread, err = a.store.GetThread(threadID); err != nil {
+			return store.Item{}, fmt.Errorf("send message: load thread: %w", err)
+		}
+	}
+
 	intent := messageDirect
 	switch opts.Admission {
 	case admitQueueing:
@@ -657,19 +676,13 @@ func (a *App) sendMessageLocked(
 		return store.Item{}, err
 	}
 
-	if prepared.hasRuntimeMode {
-		if err := a.applyRuntimeModeLocked(threadID, prepared.runtimeMode); err != nil {
-			return store.Item{}, fmt.Errorf("send message: runtime mode: %w", err)
-		}
-	}
-
 	thread, err = a.store.GetThread(threadID)
 	if err != nil {
 		return store.Item{}, fmt.Errorf("send message: load thread: %w", err)
 	}
 	// Before this send's own row is written, which would count as a prompt
 	// waiting for its turn.
-	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		return store.Item{}, fmt.Errorf("send message: %w", err)
 	}
 	if len(opts.OutputSchema) == 0 && thread.Mode == threadmode.ModeWorkflow {

@@ -1130,7 +1130,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 	defer unlock()
 
 	groups := a.groupFlushDispatch(threadID, items)
-	for i, group := range groups {
+	retried := false
+	for i := 0; i < len(groups); i++ {
+		group := groups[i]
 		if !a.isFlushDispatchGenerationCurrent(threadID, generation) {
 			return
 		}
@@ -1174,6 +1176,18 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			}
 		}
 		flushedItems, flushedEmitted, requeue, written, err := a.dispatchFlushGroup(threadID, group, &doneSettle)
+		if errors.Is(err, errFlushSessionMustMove) && !retried {
+			// The turn the group was to join ended before the steer, and
+			// the session must move for the thread's access. The group goes
+			// again now, from its commit, ahead of anything queued since:
+			// that attempt moves the session first. A second refusal
+			// requeues it (kickMovedFlush).
+			retried = true
+			releaseSettle()
+			groups[i] = requeue
+			i--
+			continue
+		}
 		if errors.Is(err, errEmptyUserMessage) {
 			// Older clients admitted empty rows. They have no input to retry
 			// or restore, and must not block the meaningful tail of the queue.
@@ -1255,6 +1269,9 @@ func (a *App) dispatchFlushWithGeneration(threadID string, items []triage.Queued
 			releaseSettle()
 			a.noteFlushDispatchGroupSettled(threadID, back)
 			a.emitQueueStateChanged(threadID)
+			if errors.Is(err, errFlushSessionMustMove) {
+				a.kickMovedFlush(threadID)
+			}
 			return
 		}
 		if !flushedEmitted {
@@ -1532,6 +1549,32 @@ func flushGroupIDs(group []triage.QueuedFlushItem) string {
 	return strings.Join(ids, " ")
 }
 
+// kickMovedFlush sends again a batch requeued a second time because its
+// session must move: the session's move waited for work in flight. That
+// work's end is a turn boundary that drains the queue, unless it ended
+// before the batch was back, so a thread already quiet now is flushed here.
+// The check follows the requeue, so a boundary either finds the batch or
+// came first and leaves the thread quiet for this check.
+func (a *App) kickMovedFlush(threadID string) {
+	live, ok := a.sessionManager().get(threadID)
+	if !ok {
+		return
+	}
+	quiet, err := a.threadQuietForSessionMove(threadID, live)
+	if err != nil {
+		log.Printf("flush dispatch: thread=%s: a batch waiting for its session to move: %v", threadID, err)
+		return
+	}
+	if quiet {
+		a.triageRouter().FlushQueuedItems(threadID)
+	}
+}
+
+// errFlushSessionMustMove is a flush whose turn ended before the steer and
+// whose session must move for the thread's access
+// (sessionMustMoveForAccess): the fresh prompt waits for the move.
+var errFlushSessionMustMove = errors.New("the running turn ended and the session must move for the thread's access before a fresh prompt")
+
 // dispatchFlushGroup dispatches one group as a single provider message. On
 // error the returned requeue value is the group to re-register in order:
 // copies of the input whose StaleUserItemID tracks the
@@ -1655,7 +1698,7 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 	if err != nil {
 		return nil, false, requeue, "", fmt.Errorf("load thread: %w", err)
 	}
-	if err := a.moveAgySessionForAccessLocked(thread); err != nil {
+	if err := a.moveSessionForAccessLocked(thread); err != nil {
 		return nil, false, requeue, "", err
 	}
 	var demandModels []string
@@ -1958,6 +2001,13 @@ func (a *App) dispatchFlushGroup(threadID string, group []triage.QueuedFlushItem
 			(sess.ACP != nil && errors.Is(dispatchErr, acp.ErrNoActiveTurn))
 		if isNoActiveTurn {
 			a.triageRouter().ClearPendingSendForFailure(threadID, userItem.ID)
+			// A fresh prompt runs with the thread's access. A session kept
+			// for the turn that just ended in a mode the thread left must
+			// move first, which the group's next attempt does
+			// (moveSessionForAccessLocked, dispatchFlushWithGeneration).
+			if sessionMustMoveForAccess(sess.Provider, sess.LaunchOptions.RuntimeMode, provider.NormalizeRuntimeMode(thread.RuntimeMode)) {
+				return nil, eagerPersist, requeue, "", unclaim(errFlushSessionMustMove)
+			}
 			fallback, allocErr := a.resolveUserMessagePlacement(thread, messageFlushFallback)
 			if allocErr != nil {
 				return nil, eagerPersist, requeue, "", unclaim(allocErr)
@@ -2124,6 +2174,9 @@ func (a *App) dispatchFlushToProvider(threadID string, sess session, content str
 	if sess.Codex != nil {
 		return sess.Codex.Steer(sendCtx, content, opts)
 	}
+	if hook := a.flushSteerForTest; hook != nil {
+		hook(threadID)
+	}
 	if sess.ACP != nil {
 		return sess.ACP.Steer(sendCtx, content, opts)
 	}
@@ -2165,9 +2218,16 @@ func (a *App) persistFlushDispatchError(threadID string, turnIndex int, dispatch
 // `--connect` peers, additional webviews) that may be observing the
 // same thread.
 //
+// A queued message runs in the thread's runtime mode, so an override is
+// refused rather than judged and dropped: a mode change is
+// UpdateThreadRuntimeMode, or a send that carries it.
+//
 //ao:scope threads:operate
 func (a *App) RegisterQueueItem(ctx context.Context, threadID string, message string, opts SendMessageOptions) (RegisteredQueueItem, error) {
-	if err := a.requireAutonomyForThread(ctx, threadID, opts.RuntimeMode); err != nil {
+	if strings.TrimSpace(opts.RuntimeMode) != "" {
+		return RegisteredQueueItem{}, errors.New("register queue item: a queued message runs in the thread's runtime mode; change the mode before queueing")
+	}
+	if err := a.requireAutonomyForThread(ctx, threadID, ""); err != nil {
 		return RegisteredQueueItem{}, err
 	}
 	if err := refusePRDraftSource(opts); err != nil {

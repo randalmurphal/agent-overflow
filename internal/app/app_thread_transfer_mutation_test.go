@@ -41,16 +41,18 @@ func TestThreadTransferFencesUserMutationsUntilCopySeals(t *testing.T) {
 		"archive":            func() error { return archiveThread(a, thread.ID) },
 		"unarchive":          func() error { return mustErr(a.UnarchiveThread(thread.ID)) },
 		"rename":             func() error { return a.RenameThread(thread.ID, "changed") },
-		"model":              func() error { return mustErr(a.UpdateThreadModelSelection(thread.ID, thread.Provider, "changed")) },
-		"effort":             func() error { return mustErr(a.UpdateThreadReasoningEffort(thread.ID, "high")) },
-		"fast mode":          func() error { return mustErr(a.UpdateThreadFastMode(thread.ID, true)) },
-		"mode":               func() error { return mustErr(a.UpdateThreadMode(thread.ID, "plan")) },
-		"runtime":            func() error { return a.applyRuntimeMode(thread.ID, provider.RuntimeReadOnly) },
-		"context":            func() error { return mustErr(a.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{})) },
-		"workspace":          func() error { return a.ensureThreadChangeAllowed(thread.ID) },
-		"fork":               func() error { return mustErr(a.ForkThread(ctx, thread.ID, nil)) },
-		"message fork":       func() error { return mustErr(a.ForkThreadFromMessage(ctx, thread.ID, "message")) },
-		"queue":              func() error { return mustErr(a.RegisterQueueItem(ctx, thread.ID, "late prompt", SendMessageOptions{})) },
+		"model": func() error {
+			return mustErr(a.UpdateThreadModelSelection(context.Background(), thread.ID, thread.Provider, "changed"))
+		},
+		"effort":       func() error { return mustErr(a.UpdateThreadReasoningEffort(thread.ID, "high")) },
+		"fast mode":    func() error { return mustErr(a.UpdateThreadFastMode(thread.ID, true)) },
+		"mode":         func() error { return mustErr(a.UpdateThreadMode(thread.ID, "plan")) },
+		"runtime":      func() error { return a.applyRuntimeMode(thread.ID, provider.RuntimeReadOnly) },
+		"context":      func() error { return mustErr(a.updateThreadContextSettings(thread.ID, ContextSettingsUpdate{})) },
+		"workspace":    func() error { return a.ensureThreadChangeAllowed(thread.ID) },
+		"fork":         func() error { return mustErr(a.ForkThread(ctx, thread.ID, nil)) },
+		"message fork": func() error { return mustErr(a.ForkThreadFromMessage(ctx, thread.ID, "message")) },
+		"queue":        func() error { return mustErr(a.RegisterQueueItem(ctx, thread.ID, "late prompt", SendMessageOptions{})) },
 		"plan comment": func() error {
 			return mustErr(a.CreateProposedPlanComment(ctx, thread.ID, store.ProposedPlanCommentInput{}))
 		},

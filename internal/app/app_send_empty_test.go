@@ -37,6 +37,9 @@ func TestEmptySendRefusedBeforeDraftHistoryQueueOrRuntimeEffects(t *testing.T) {
 				case "legacy":
 					_, err = app.SendMessageWithOptions(context.Background(), thread.ID, "", pageSendOptions(uuid.NewString()))
 				case "queue":
+					// RegisterQueueItem refuses any runtime mode before it
+					// reads the message.
+					opts.RuntimeMode = ""
 					_, err = app.RegisterQueueItem(context.Background(), thread.ID, " \n\t", opts)
 				}
 				if err == nil || !strings.Contains(err.Error(), "enter a message or attach a file") {

@@ -2,6 +2,8 @@ package acp
 
 import (
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -141,5 +143,91 @@ func TestSessionWithoutAccessGuardReportsNoBreach(t *testing.T) {
 	defer mu.Unlock()
 	if got := breaches(t, events); len(got) != 0 {
 		t.Fatalf("breach without a guard: %+v", got)
+	}
+}
+
+// Breached runs once for each breach, with its meta, on the read loop after
+// the process is marked guard-failed and before the breach's event is
+// emitted; a call the guard denied or one the policy allows does neither.
+func TestBreachedRunsBeforeTheBreachIsEmitted(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var events []provider.ProviderEvent
+	s := guardedUnitSession(t, &events, &mu)
+	var emittedBefore []int
+	var seen []provider.AccessBreachMeta
+	s.accessGuard.Breached = func(meta provider.AccessBreachMeta) {
+		mu.Lock()
+		defer mu.Unlock()
+		emittedBefore = append(emittedBefore, len(breaches(t, events)))
+		seen = append(seen, meta)
+		if !s.ProcessGuardFailed() {
+			t.Error("Breached ran before the process was marked guard-failed")
+		}
+	}
+	start := func(id, name string) {
+		s.handleToolCallStart(&ToolCallUpdate{ToolCallID: id, Name: name, Status: "in_progress", RawInput: json.RawMessage(`{"Path":"/w/a.txt"}`)}, "")
+	}
+	end := func(id, status string, out json.RawMessage) {
+		s.handleToolCallComplete(&ToolCallUpdate{ToolCallID: id, Status: status, RawOutput: out}, "")
+	}
+	start("denied", "write_file")
+	end("denied", "failed", output(testGuardDenial+": file changes are refused."))
+	start("read", "read_file")
+	end("read", "completed", nil)
+	if s.ProcessGuardFailed() {
+		t.Fatal("a denied call or an allowed one marked the process guard-failed")
+	}
+	start("ran", "write_file")
+	end("ran", "completed", nil)
+	start("again", "edit_file")
+	end("again", "failed", output("exit status 1"))
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(emittedBefore) != 2 || emittedBefore[0] != 0 || emittedBefore[1] != 1 {
+		t.Fatalf("Breached saw %v breaches already emitted at each run, want [0 1]", emittedBefore)
+	}
+	got := breaches(t, events)
+	if len(got) != 2 {
+		t.Fatalf("breaches = %+v, want ran and again", got)
+	}
+	if len(seen) != 2 || seen[0] != got["ran"] || seen[1] != got["again"] {
+		t.Fatalf("Breached got %+v, want the breaches' meta %+v and %+v", seen, got["ran"], got["again"])
+	}
+}
+
+// A session whose process's guard failed writes no prompt: neither a fresh
+// turn's nor a steer's reaches the wire.
+func TestNoPromptReachesAGuardFailedProcess(t *testing.T) {
+	t.Parallel()
+	proc, out := spawnStdinRecorder(t)
+	c := newTestConn(t, proc)
+	s := c.newSession("t-guard", DefaultFlavor{Kind: provider.Agy}, func(provider.ProviderEvent) {}, nil)
+	s.sessionID = "11111111-1111-4111-8111-111111111111"
+	t.Cleanup(func() {
+		s.stopOnConnLost()
+		s.waitWorkers()
+	})
+	c.guardFailed.Store(true)
+	if err := s.Send(t.Context(), "fresh", provider.SendOptions{}); !errors.Is(err, ErrProcessGuardFailed) {
+		t.Fatalf("Send = %v, want ErrProcessGuardFailed", err)
+	}
+	s.mu.Lock()
+	s.turnOpen = true
+	s.activeTurnID = "turn-1"
+	s.mu.Unlock()
+	if err := s.Steer(t.Context(), "steer", provider.SendOptions{}); !errors.Is(err, ErrProcessGuardFailed) {
+		t.Fatalf("Steer = %v, want ErrProcessGuardFailed", err)
+	}
+	if err := proc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	written, err := os.ReadFile(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(written), "session/prompt") {
+		t.Fatalf("a prompt reached the guard-failed process: %s", written)
 	}
 }
