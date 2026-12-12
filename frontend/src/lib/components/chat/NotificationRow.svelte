@@ -44,7 +44,9 @@
       // Codex HAS the queue API but could not be asked, so a queued message
       // can be neither confirmed nor returned to the composer until a later
       // session start reads the queue.
-      kind === 'codex_queue_unreconciled'
+      kind === 'codex_queue_unreconciled' ||
+      // A posts session runs without its turn-end check.
+      kind === 'turn_end_check'
     ) {
       return AlertTriangle;
     }

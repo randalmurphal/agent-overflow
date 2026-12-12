@@ -13,8 +13,9 @@ const (
 )
 
 type activityRunVectorFile struct {
-	Note  string              `json:"note"`
-	Cases []activityRunVector `json:"cases"`
+	Note                 string              `json:"note"`
+	StandingWarningKinds []string            `json:"standingWarningKinds"`
+	Cases                []activityRunVector `json:"cases"`
 }
 
 type activityRunVector struct {
@@ -80,6 +81,19 @@ func TestActivityRunVectors(t *testing.T) {
 			assertVectorRuns(t, vector, units)
 			assertVectorStubs(t, vector, units)
 		})
+	}
+}
+
+// TestStandingWarningKindsAreTheSharedList holds the store's set to the
+// list the client's set is held to, so the two cannot name different kinds.
+func TestStandingWarningKindsAreTheSharedList(t *testing.T) {
+	file := loadActivityRunVectors(t)
+	want := map[string]struct{}{}
+	for _, kind := range file.StandingWarningKinds {
+		want[kind] = struct{}{}
+	}
+	if len(want) == 0 || !reflect.DeepEqual(standingWarningKinds, want) {
+		t.Fatalf("standingWarningKinds = %v, the shared list is %v", standingWarningKinds, file.StandingWarningKinds)
 	}
 }
 

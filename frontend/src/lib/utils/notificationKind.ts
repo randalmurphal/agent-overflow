@@ -11,7 +11,28 @@ export function notificationKindOf(item: Item, meta = parseJsonObject(item.meta)
   return typeof meta?.kind === 'string' ? meta.kind : item.toolName || '';
 }
 
+/**
+ * Kinds of a standing warning: a notification that stays in view on its own
+ * row, outside any activity run (`isStandingWarningRow`). The store's twin
+ * is `standingWarningKinds` (internal/store/activity_runs.go); both equal
+ * the shared activity-run vectors' `standingWarningKinds`.
+ */
+export const STANDING_WARNING_KINDS: ReadonlySet<string> = new Set([
+  // A posts session's turn-end check did not reach the app, so its turns
+  // end without the reminder to post (internal/app/app_posts_hooks.go).
+  'turn_end_check',
+]);
+
+/**
+ * A standing warning's row. Triage writes a notification's kind as its tool
+ * name, which is what the store reads, so this reads the same field.
+ */
+export function isStandingWarningRow(item: Pick<Item, 'kind' | 'toolName'>): boolean {
+  return item.kind === 'notification' && STANDING_WARNING_KINDS.has(item.toolName ?? '');
+}
+
 const WARNING_KINDS: ReadonlySet<string> = new Set([
+  ...STANDING_WARNING_KINDS,
   'warning',
   'deprecation_notice',
   'model_verification',

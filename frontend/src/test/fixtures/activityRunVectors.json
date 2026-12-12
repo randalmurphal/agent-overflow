@@ -1,5 +1,8 @@
 {
-  "note": "Shared activity-run vectors. Each case is a sequence of visible top-level rows in timeline order. `runs` is the maximal-run classification of docs/architecture/timeline-window-pages.md §1: a row is a member when it is a rail row (kind tool_call, tool_completion, terminal_interaction or thinking, payload kind not proposed_plan), an agent message (a user_text row an agent wrote, not the person: its meta `origin` is agent-thread, agent-wake or peer-session without `expandComposerCommands`, or it carries `agent_message.sender`), a notification, or the model's prose or generated image in a posts turn (an assistant_text row whose `posts` is 1, whose meta has no `questions` array and no non-empty `generatedImage.error`). An item's `posts` is items.posts: 0 (absent) for an ordinary row, 1 for a row of a posts turn, 2 for a post. A run's `posts` is true when any member's `posts` is not 0; a stub's `unshippedPosts` says the same of the members it does not ship. Both default to false when absent. Each run's `stubs` state §4's aggregate for one shipped span: `shippedIds` are the members a page shipped, in order, and the remaining fields are what the server's ActivityRunStub and the client's own classification of the same rows must both produce. `unshippedGroups` is sorted by (kind, toolName, mcp) and `unshippedPairedLaunchIds` by id. Shared by internal/store/activity_runs.go and frontend/src/lib/utils/activityRunGrouping.ts with components/chat/activityRunSummary.ts; the two copies of this file must stay byte-identical.",
+  "note": "Shared activity-run vectors. Each case is a sequence of visible top-level rows in timeline order. `runs` is the maximal-run classification of docs/architecture/timeline-window-pages.md §1: a row is a member when it is a rail row (kind tool_call, tool_completion, terminal_interaction or thinking, payload kind not proposed_plan), an agent message (a user_text row an agent wrote, not the person: its meta `origin` is agent-thread, agent-wake or peer-session without `expandComposerCommands`, or it carries `agent_message.sender`), a notification other than a standing warning (one whose toolName is in `standingWarningKinds`, which each side's set must equal), or the model's prose or generated image in a posts turn (an assistant_text row whose `posts` is 1, whose meta has no `questions` array and no non-empty `generatedImage.error`). An item's `posts` is items.posts: 0 (absent) for an ordinary row, 1 for a row of a posts turn, 2 for a post. A run's `posts` is true when any member's `posts` is not 0; a stub's `unshippedPosts` says the same of the members it does not ship. Both default to false when absent. Each run's `stubs` state §4's aggregate for one shipped span: `shippedIds` are the members a page shipped, in order, and the remaining fields are what the server's ActivityRunStub and the client's own classification of the same rows must both produce. `unshippedGroups` is sorted by (kind, toolName, mcp) and `unshippedPairedLaunchIds` by id. Shared by internal/store/activity_runs.go and frontend/src/lib/utils/activityRunGrouping.ts with components/chat/activityRunSummary.ts; the two copies of this file must stay byte-identical.",
+  "standingWarningKinds": [
+    "turn_end_check"
+  ],
   "cases": [
     {
       "name": "a proposed plan breaks the run",
@@ -3132,6 +3135,149 @@
           ],
           "posts": true,
           "stubs": []
+        }
+      ]
+    },
+    {
+      "name": "a standing warning stands outside runs",
+      "why": "A standing warning (a notification whose kind is in the standing-warning set, here turn_end_check) is never a member: it ends the run before it, the notification after it opens the next run, and between prose it is no run at all. Every other notification kind, an ordinary warning included, still joins its run.",
+      "items": [
+        {
+          "id": "t1",
+          "kind": "tool_call",
+          "toolName": "Bash",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "w1",
+          "kind": "notification",
+          "toolName": "turn_end_check",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"kind\":\"turn_end_check\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "n1",
+          "kind": "notification",
+          "toolName": "warning",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"kind\":\"warning\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "t2",
+          "kind": "tool_call",
+          "toolName": "Read",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "a0",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "w2",
+          "kind": "notification",
+          "toolName": "turn_end_check",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{\"kind\":\"turn_end_check\"}",
+          "payloadMeta": ""
+        },
+        {
+          "id": "a1",
+          "kind": "assistant_text",
+          "toolName": "",
+          "status": "completed",
+          "completionOf": "",
+          "payloadKind": "",
+          "isBackground": false,
+          "meta": "{}",
+          "payloadMeta": ""
+        }
+      ],
+      "runs": [
+        {
+          "firstItemId": "t1",
+          "lastItemId": "t1",
+          "memberIds": [
+            "t1"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [
+                "t1"
+              ],
+              "memberCount": 1,
+              "loadedFirstItemId": "t1",
+              "loadedLastItemId": "t1",
+              "unshippedBefore": 0,
+              "unshippedAfter": 0,
+              "unshippedGroups": [],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null
+            }
+          ]
+        },
+        {
+          "firstItemId": "n1",
+          "lastItemId": "t2",
+          "memberIds": [
+            "n1",
+            "t2"
+          ],
+          "stubs": [
+            {
+              "shippedIds": [
+                "t2"
+              ],
+              "memberCount": 2,
+              "loadedFirstItemId": "t2",
+              "loadedLastItemId": "t2",
+              "unshippedBefore": 1,
+              "unshippedAfter": 0,
+              "unshippedGroups": [
+                {
+                  "kind": "notification",
+                  "toolName": "warning",
+                  "mcp": "",
+                  "rows": 1
+                }
+              ],
+              "unshippedPairedLaunchIds": [],
+              "shippedSupersededLaunchIds": [],
+              "unshippedFailed": false,
+              "runningBefore": null,
+              "runningAfter": null
+            }
+          ]
         }
       ]
     }

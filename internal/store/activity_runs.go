@@ -52,15 +52,38 @@ func (r activityScanRow) isRail() bool {
 	return r.PayloadKind != railExemptPayloadKind
 }
 
+// TurnEndCheckNotificationKind is the tool_name and `meta.kind` of the
+// warning that a posts session's turn-end check did not reach the app
+// (internal/app/app_posts_hooks.go). It is a standing warning.
+const TurnEndCheckNotificationKind = "turn_end_check"
+
+// standingWarningKinds are the notification kinds of a standing warning: a
+// row that stays in view on its own, so it is not a run member wherever it
+// lands. Triage writes a notification's kind as its tool_name. The client's
+// twin is STANDING_WARNING_KINDS
+// (frontend/src/lib/utils/notificationKind.ts); both equal the shared
+// activity-run vectors' standingWarningKinds.
+var standingWarningKinds = map[string]struct{}{
+	TurnEndCheckNotificationKind: {},
+}
+
 // isMember reports a row that is a run member on sight, wherever it lands:
-// a rail row, an agent message, a notification, or a posts turn's folded
-// model output. Agent messages and notifications are activity the reader
-// did not write and the model did not say, and a posts turn's prose and
-// images are not what it posted, so they group exactly as a tool row does.
-// The client's twin is isActivityRunMemberRow
-// (frontend/src/lib/utils/activityRunSpans.ts).
+// a rail row, an agent message, a notification other than a standing
+// warning, or a posts turn's folded model output. Agent messages and
+// notifications are activity the reader did not write and the model did
+// not say, and a posts turn's prose and images are not what it posted, so
+// they group exactly as a tool row does. The client's twin is
+// isActivityRunMemberRow (frontend/src/lib/utils/activityRunSpans.ts).
 func (r activityScanRow) isMember() bool {
-	return r.isRail() || r.AgentMessage || r.Kind == notificationKind || r.PostsFolded
+	return r.isRail() || r.AgentMessage || r.isFoldedNotification() || r.PostsFolded
+}
+
+func (r activityScanRow) isFoldedNotification() bool {
+	if r.Kind != notificationKind {
+		return false
+	}
+	_, standing := standingWarningKinds[r.ToolName]
+	return !standing
 }
 
 // isFailedStatus and isRunningStatus are §4's status rules.
