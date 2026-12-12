@@ -320,6 +320,113 @@ func (f agyMemoryFixture) memoryRoutes(t *testing.T, session string) int {
 	return n
 }
 
+// routes reports whether the index folder index routes session.
+func (f agyMemoryFixture) routes(t *testing.T, index, session string) bool {
+	t.Helper()
+	_, ok, err := agy.ReadMemorySession(index, session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ok
+}
+
+// soleIndex is the one live process's index folder, which must route
+// session.
+func (f agyMemoryFixture) soleIndex(t *testing.T, session string) string {
+	t.Helper()
+	indexes := f.indexes(t)
+	if len(indexes) != 1 || !f.routes(t, indexes[0], session) {
+		t.Fatalf("indexes %q, want one that routes %s", indexes, session)
+	}
+	return indexes[0]
+}
+
+// otherIndex is the one index folder besides index.
+func (f agyMemoryFixture) otherIndex(t *testing.T, index string) string {
+	t.Helper()
+	others := slices.DeleteFunc(f.indexes(t), func(dir string) bool { return dir == index })
+	if len(others) != 1 {
+		t.Fatalf("indexes besides %s: %q, want one", index, others)
+	}
+	return others[0]
+}
+
+// exitWatchDone reports whether the exit watch of conn's process, which
+// deletes the process's index, has finished (trackAgyProcessMemory).
+func (f agyMemoryFixture) exitWatchDone(t *testing.T, conn provider.Connection) bool {
+	t.Helper()
+	c, ok := conn.(*acp.Conn)
+	if !ok {
+		t.Fatalf("connection %T, want an agy one", conn)
+	}
+	p := &f.app.agyProcesses
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	_, live := p.memory[c]
+	return !live
+}
+
+// requireMemoryHookOn fails t unless call ran exactly one memory hook, the
+// one that reads index.
+func (f agyMemoryFixture) requireMemoryHookOn(t *testing.T, call fakeAgyCall, index string) {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := agy.MemoryContextHook(exe, f.app.configDir, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	memoryHooks := slices.DeleteFunc(slices.Clone(call.Hooks), func(command string) bool {
+		return !strings.Contains(command, agy.MemoryContextSubcommand)
+	})
+	if len(memoryHooks) != 1 || memoryHooks[0] != want.Command {
+		t.Fatalf("the prompt ran memory hooks %q, want only %q", memoryHooks, want.Command)
+	}
+}
+
+// holdAgyIndex makes nothing removable from index, so neither a session's
+// release nor its process's exit deletes an entry from it, until the
+// returned function or the test's end. A user who may unlink from a
+// read-only folder, as root may, cannot hold it, so the test is skipped.
+func holdAgyIndex(t *testing.T, index string) (letGo func()) {
+	t.Helper()
+	probe := t.TempDir()
+	entry := filepath.Join(probe, "entry")
+	if err := os.WriteFile(entry, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(probe, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	removeErr := os.Remove(entry)
+	if err := os.Chmod(probe, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if removeErr == nil {
+		t.Skip("this user may remove a file from a read-only folder, so the test cannot keep the dead process's index")
+	}
+	if !errors.Is(removeErr, os.ErrPermission) {
+		t.Fatal(removeErr)
+	}
+	if err := os.Chmod(index, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	restore := sync.OnceValue(func() error { return os.Chmod(index, 0o700) })
+	t.Cleanup(func() {
+		if err := restore(); err != nil {
+			t.Errorf("let %s be removed: %v", index, err)
+		}
+	})
+	return func() {
+		t.Helper()
+		if err := restore(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // A session that resumes a dead process's conversation with memory off
 // gets nothing, even while the dead process's index still routes the
 // session to the thread's memory: the replacement process's hook reads only
@@ -335,29 +442,8 @@ func TestAgyMemoryOffReplacementGetsNoMemory(t *testing.T) {
 	if !ok {
 		t.Fatal("no live session after the first prompt")
 	}
-	indexes := f.indexes(t)
-	routed := func(index string) bool {
-		t.Helper()
-		_, ok, err := agy.ReadMemorySession(index, session)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return ok
-	}
-	if len(indexes) != 1 || !routed(indexes[0]) {
-		t.Fatalf("indexes %q, want one that routes %s", indexes, session)
-	}
-	old := indexes[0]
-	// Nothing can be unlinked from the dead process's index, so neither the
-	// session's release nor the process's exit removes its entry.
-	if err := os.Chmod(old, 0o500); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := os.Chmod(old, 0o700); err != nil {
-			t.Errorf("let the dead process's index be removed: %v", err)
-		}
-	})
+	old := f.soleIndex(t, session)
+	holdAgyIndex(t, old)
 	// Memory goes off while the first session runs with it on. The app may
 	// start the replacement on its own as soon as the process dies, and a
 	// session reads the setting when it starts, so it is off before the death.
@@ -376,18 +462,15 @@ func TestAgyMemoryOffReplacementGetsNoMemory(t *testing.T) {
 	if resumed := f.send(t, thread, "after the death"); resumed != session {
 		t.Fatalf("the restart opened %s, want a resume of %s", resumed, session)
 	}
-	if !routed(old) {
+	if !f.routes(t, old, session) {
 		t.Fatal("the dead process's index lost its entry, so the replacement ran without it")
 	}
-	replacement := slices.DeleteFunc(f.indexes(t), func(index string) bool { return index == old })
-	if len(replacement) != 1 || routed(replacement[0]) {
-		t.Fatalf("replacement indexes %q, want one that does not route %s", replacement, session)
+	replacement := f.otherIndex(t, old)
+	if f.routes(t, replacement, session) {
+		t.Fatalf("the memory-off replacement's index %s routes %s", replacement, session)
 	}
 	call := f.lastCall(t, session)
-	hook := slices.IndexFunc(call.Hooks, func(command string) bool { return strings.Contains(command, agy.MemoryContextSubcommand) })
-	if hook < 0 || !strings.Contains(call.Hooks[hook], replacement[0]) || strings.Contains(call.Hooks[hook], old) {
-		t.Fatalf("the replacement's prompt ran hooks %q, want the memory hook on %s", call.Hooks, replacement[0])
-	}
+	f.requireMemoryHookOn(t, call, replacement)
 	if len(call.Messages) != 0 {
 		t.Fatalf("the memory-off replacement got %q", call.Messages)
 	}
@@ -431,7 +514,9 @@ func TestAgyUnconfirmedMemoryWarnsTheThreadOnce(t *testing.T) {
 // The release of a session whose process died runs after agy's
 // "disconnected", which starts the resume of the same conversation; a
 // release that lands after the resumed session published its route
-// removes only its own, so the resumed session keeps its memory.
+// removes only its own, so the resumed session keeps its memory. The dead
+// process's index is held until its exit watch is done, so only the late
+// release can remove the dead session's entry.
 func TestAgyLateReleaseKeepsTheResumedSessionsRoute(t *testing.T) {
 	t.Parallel()
 	f := newAgyMemoryFixture(t)
@@ -455,6 +540,8 @@ func TestAgyLateReleaseKeepsTheResumedSessionsRoute(t *testing.T) {
 	if !ok {
 		t.Fatal("no live session after the first prompt")
 	}
+	old := f.soleIndex(t, session)
+	unhold := holdAgyIndex(t, old)
 	armed.Store(true)
 	opts := pageSendOptions(uuid.NewString())
 	// The process dies under the prompt, so the send may fail with it.
@@ -477,8 +564,18 @@ func TestAgyLateReleaseKeepsTheResumedSessionsRoute(t *testing.T) {
 	if got := f.lastCall(t, session).Messages; len(got) != 1 || !strings.Contains(got[0], "Canary fact beta.") {
 		t.Fatalf("the resumed session got %q, want the change", got)
 	}
+	replacement := f.otherIndex(t, old)
+	if !f.routes(t, old, session) || !f.routes(t, replacement, session) {
+		t.Fatalf("after the resume, the dead index routes %s: %t, the replacement's: %t; want both",
+			session, f.routes(t, old, session), f.routes(t, replacement, session))
+	}
+	waitfor.Until(t, "the dead process's exit watch to finish", func() bool { return f.exitWatchDone(t, dead.Conn) })
+	unhold()
 	release()
-	waitfor.Until(t, "the dead session's route to go", func() bool { return f.memoryRoutes(t, session) < 2 })
+	waitfor.Until(t, "the late release to remove the dead session's entry", func() bool { return !f.routes(t, old, session) })
+	if !f.routes(t, replacement, session) {
+		t.Fatal("the late release removed the resumed session's route")
+	}
 	writeUserFact(t, f.app, "gamma.md", "Canary fact gamma.")
 	if got := f.lastCall(t, f.send(t, thread, "after the release")).Messages; len(got) != 1 || !strings.Contains(got[0], "Canary fact gamma.") {
 		t.Fatalf("the resumed session got %q after the late release, want the change", got)
